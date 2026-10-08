@@ -1,0 +1,42 @@
+*.claude/
+*.codex/
+*.agents/
+__pycache__/
+*.venv/
+*.codegraph/
+*.understand-anything/
+.greennode.json
+.agentbase/
+
+
+__node_modules__/
+
+*.env
+*.env.dev
+*.env.local
+*.env.prod
+
+CLAUDE.md
+CLAUDE.local.md
+
+# Python tooling / runtime artifacts
+.pytest_cache/
+*.egg-info/
+
+# Runtime storage (uploaded CVs, generated reports)
+data/storage/
+
+# Local scratch (test audio, throwaway files)
+tmp/
+
+# AgentBase / GreenNode credentials and token cache
+.greennode.json
+.agentbase/
+
+# Per-service AgentBase runtime env files (real secrets; templates *.example are committed)
+.env.*.prod
+
+# Local files
+.local/
+# Chat template sinh tự động bởi deploy/start.sh
+deploy/templates/
