@@ -1,0 +1,225 @@
+import { API } from '@/constants/api.js'
+import { STATUS_MAP } from '@/constants/result.js'
+import { authHeaders } from '@/utils/auth.js'
+
+function formatSchedule(date) {
+  const label = date.toLocaleString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  return label.replace(',', ' ·')
+}
+
+function normalize(r) {
+  const scheduledAt = r.scheduled_at ? new Date(r.scheduled_at) : null
+  const score = r.report?.overall_score ?? null
+  return {
+    id: r.id,
+    candidateName: r.candidate_name || 'Unknown',
+    role: r.position || '—',
+    seniority: '',
+    scheduledAt,
+    scheduledLabel: scheduledAt ? formatSchedule(scheduledAt) : '—',
+    meetingLink: r.meeting_url || `${window.location.origin}/interview/${r.id}`,
+    status: STATUS_MAP[r.status] ?? r.status,
+    score: score,
+    maxScore: r.report?.max_score ?? 5,
+    reportUrl: r.status === 'completed' ? `${API}/interviews/${r.id}/report` : null,
+    rawReport: r.report || null,
+  }
+}
+
+export async function fetchSlots(hoursAhead = 8, fromDate = null) {
+  let url = `${API}/interviews/slots?hours_ahead=${hoursAhead}`
+  if (fromDate) url += `&from_utc=${encodeURIComponent(fromDate.toISOString())}`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error('Failed to load available slots')
+  return res.json()
+}
+
+export async function loadInterviews() {
+  const res = await fetch(`${API}/interviews`, { headers: authHeaders() })
+  if (!res.ok) throw new Error('Failed to load interviews')
+  const list = await res.json()
+  return list.map(normalize)
+}
+
+export async function submitInterview(form) {
+  const fd = new FormData()
+  fd.append('candidate_name', form.candidateName.trim())
+  if (form.email) fd.append('candidate_email', form.email.trim())
+  fd.append('position', form.role.trim())
+  fd.append('jd_text', form.jd.trim())
+  if (form.requests) fd.append('special_requirements', form.requests.trim())
+  fd.append('interview_language', form.language || 'en')
+  if (form.cvFile) fd.append('cv_file', form.cvFile)
+  if (form.scheduledAt) fd.append('scheduled_at', form.scheduledAt)
+
+  const res = await fetch(`${API}/interviews/generate-link`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: fd,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to create interview')
+  }
+  const data = await res.json()
+
+  const scheduledAt = data.scheduled_at ? new Date(data.scheduled_at) : null
+  return {
+    id: data.interview_id,
+    candidateName: data.candidate_name || form.candidateName.trim(),
+    role: data.position || form.role.trim(),
+    seniority: form.seniority || '',
+    scheduledAt: data.scheduled_at || null,
+    scheduledLabel: scheduledAt ? formatSchedule(scheduledAt) : '—',
+    meetingLink: data.meeting_url || `${window.location.origin}/interview/${data.interview_id}`,
+    status: 'Scheduled',
+    score: null,
+    maxScore: 5,
+    reportUrl: null,
+    rawReport: null,
+  }
+}
+
+export async function sendChat(interviewId, message) {
+  const res = await fetch(`${API}/interviews/${interviewId}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Chat request failed')
+  }
+  return res.json()
+}
+
+// Report an anti-cheat signal (secondary monitor, tab switch, gaze-away) to the
+// backend. Fire-and-forget: a failed report must never disrupt the interview.
+// `event` is { kind, severity, detail?, ts }.
+export async function reportProctorEvent(interviewId, event) {
+  try {
+    await fetch(`${API}/interviews/${interviewId}/proctor-event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(event),
+      keepalive: true,
+    })
+  } catch (e) {
+    console.warn('[proctor] failed to report event:', e)
+  }
+}
+
+export async function endInterview(interviewId) {
+  const res = await fetch(`${API}/interviews/${interviewId}/end`, { method: 'POST' })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to end interview')
+  }
+  return res.json()
+}
+
+export async function fetchInterview(interviewId) {
+  const res = await fetch(`${API}/interviews/${interviewId}`)
+  if (!res.ok) throw new Error('Interview not found')
+  return res.json()
+}
+
+// Upload one in-progress recording chunk. Fire-and-forget backup: if this fails,
+// the final uploadRecording() call still captures everything still in memory.
+export async function uploadChunk(interviewId, blob) {
+  const fd = new FormData()
+  fd.append('file', blob, 'chunk.webm')
+  const res = await fetch(`${API}/interviews/${interviewId}/recording/chunk`, {
+    method: 'POST',
+    body: fd,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Chunk upload failed')
+  }
+  return res.json()
+}
+
+// Upload a recorded session blob (webm) for an interview. Streamed into MinIO
+// by the backend.
+export async function uploadRecording(interviewId, blob) {
+  const fd = new FormData()
+  fd.append('file', blob, 'recording.webm')
+  const res = await fetch(`${API}/interviews/${interviewId}/recording`, {
+    method: 'POST',
+    body: fd,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to upload recording')
+  }
+  return res.json()
+}
+
+// Download the evaluation report PDF. The endpoint requires auth, so a plain
+// <a href> (which can't send the Bearer token) 401s — fetch it with the auth
+// header, then trigger a browser download from the returned blob.
+export async function downloadReportPdf(interviewId, candidateName) {
+  const res = await fetch(`${API}/interviews/${interviewId}/report.pdf`, {
+    headers: authHeaders(),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'PDF report not available')
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const safeName = (candidateName || interviewId).replace(/\s+/g, '_')
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `danh-gia-${safeName}.pdf`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
+// HR-facing candidate dossier (keyed by interview id). Returns CV, evaluation
+// report, recording link, session info, and transcript.
+export async function fetchCandidate(candidateId) {
+  const res = await fetch(`${API}/candidate/${candidateId}`, { headers: authHeaders() })
+  if (!res.ok) throw new Error('Candidate not found')
+  return res.json()
+}
+
+// Subscribe to SSE events for an interview. Returns a cleanup function.
+// `onEvent` receives the parsed event object (e.g. { event: 'report_ready' }).
+export function subscribeToEvents(interviewId, onEvent) {
+  const es = new EventSource(`${API}/interviews/${interviewId}/events`)
+  es.onmessage = (e) => {
+    try {
+      const msg = JSON.parse(e.data)
+      if (msg.event !== 'connected') onEvent(msg)
+    } catch { /* ignore malformed SSE payloads */ }
+  }
+  es.onerror = () => es.close()
+  return () => es.close()
+}
+
+// Ask the in-editor coding assistant. `messages` is the full chat history
+// ([{ role: 'user' | 'assistant', content }]); `code` is the current editor
+// contents attached as context. Returns { reply }.
+export async function codeAssist(interviewId, messages, code) {
+  const res = await fetch(`${API}/interviews/${interviewId}/code-assist`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, code, language: 'python' }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Assistant request failed')
+  }
+  return res.json()
+}

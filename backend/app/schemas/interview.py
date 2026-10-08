@@ -1,0 +1,207 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.common.enums import InterviewStatus
+from app.schemas.cv import CVFields
+from app.schemas.plan import InterviewPlan
+
+
+class GenerateLinkResponse(BaseModel):
+    """Returned to the HR UI when the 'generate link' button is confirmed."""
+
+    interview_id: UUID
+    candidate_name: str | None = None
+    position: str | None = None
+    language: str = "en"
+    status: InterviewStatus
+    meeting_url: str = Field(description="Human-facing link the candidate opens")
+    room_name: str
+    scheduled_at: datetime
+    plan: InterviewPlan
+    assignment: dict | None = None
+    cv_fields: CVFields
+
+
+class JoinTokenResponse(BaseModel):
+    """Everything a client needs to join the LiveKit room."""
+
+    interview_id: UUID
+    room_name: str
+    livekit_url: str
+    token: str
+    identity: str
+    expires_in: int
+
+
+class EndInterviewResponse(BaseModel):
+    """Returned after ending the session. Report is None while EVALUATING."""
+
+    interview_id: UUID
+    status: InterviewStatus
+    report: dict | None = None
+
+
+class ReportResponse(BaseModel):
+    """HR-only: full report with scores. Never sent to the candidate."""
+
+    interview_id: UUID
+    status: InterviewStatus
+    report: dict
+    report_path: str | None = None
+
+
+class InterviewDetail(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: InterviewStatus
+    candidate_name: str | None
+    candidate_email: str | None
+    position: str | None
+    cv_filename: str | None
+    cv_fields: dict | None
+    plan: dict | None
+    assignment: dict | None = None
+    assignment_result: dict | None = None
+    current_code: str | None = None
+    sandbox_files: dict | None = None
+    cognitive_answers: list | None = None
+    assignment_finished: bool = False
+    coding_assistant_enabled: bool = False
+    room_name: str | None
+    meeting_url: str | None
+    scheduled_at: datetime | None
+    report: dict | None
+    assistant_enabled: bool = True
+    created_at: datetime
+    updated_at: datetime
+
+
+class InterviewSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: InterviewStatus
+    candidate_name: str | None
+    position: str | None
+    scheduled_at: datetime | None
+    meeting_url: str | None
+    report: dict | None
+    created_at: datetime
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(
+        default="",
+        description="Candidate message; send empty string to start the interview",
+    )
+
+
+class ChatResponse(BaseModel):
+    response: str
+    is_final: bool
+    question_number: int
+    total_questions: int
+
+
+class ProctorEventRequest(BaseModel):
+    """A single anti-cheat signal reported by the candidate's browser."""
+
+    kind: Literal[
+        "secondary_monitor",
+        "tab_switch",
+        "gaze_away",
+        "multiple_faces",
+        "phone_detected",
+        "detection_unsupported",
+    ] = Field(description="Which proctoring signal fired")
+    severity: Literal["info", "low", "high"] = Field(
+        default="low", description="How serious the signal is"
+    )
+    detail: str | None = Field(
+        default=None, description="Human-readable context for the event"
+    )
+    ts: float | None = Field(
+        default=None, description="Epoch seconds when the event happened in the browser"
+    )
+
+
+class SyncCodeRequest(BaseModel):
+    code: str
+
+
+class SyncSandboxRequest(BaseModel):
+    files: dict[str, str]
+
+
+class SyncAnswersRequest(BaseModel):
+    answers: list[str | None]
+
+
+class TranscriptAppendRequest(BaseModel):
+    role: Literal["agent", "candidate"]
+    content: str
+    ts: float | None = None
+
+
+class RunCodeRequest(BaseModel):
+    code: str
+    language: str = Field(default="python", description="Only 'python' supported in MVP")
+
+
+class AssistantMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class CodeAssistRequest(BaseModel):
+    messages: list[AssistantMessage] = Field(
+        default_factory=list, description="Full chat history so far, oldest first"
+    )
+    code: str | None = Field(
+        default=None, description="Candidate's current editor code, as context"
+    )
+    language: str = Field(default="python")
+
+
+class CodeAssistResponse(BaseModel):
+    reply: str
+
+
+class SetAssistantRequest(BaseModel):
+    enabled: bool
+
+
+class SlotInfo(BaseModel):
+    start: datetime
+    end: datetime
+    active_count: int
+    available: bool
+    max_sessions: int
+
+
+class SlotsResponse(BaseModel):
+    slots: list[SlotInfo]
+    session_window_minutes: int
+    max_concurrent_sessions: int
+    instant_available: bool
+
+
+class TestResult(BaseModel):
+    label: str
+    passed: bool
+    expected: str
+    got: str
+
+
+class RunCodeResponse(BaseModel):
+    stdout: str
+    stderr: str
+    exit_code: int
+    timed_out: bool = False
+    test_results: list[TestResult] = Field(default_factory=list)
+    tests_passed: int = 0
+    tests_total: int = 0

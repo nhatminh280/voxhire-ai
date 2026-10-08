@@ -1,0 +1,89 @@
+"""Gọi Inspector (Judge) Agent ở ai-services để chấm điểm + sinh report.
+
+Mirror cách planning_agent.py gọi ai-services: POST sang inspector, nhận
+EvaluationResponse (report dict + markdown + PDF base64). Upload PDF lên MinIO
+(bucket reports), trả (report, report_path=object key) để /end lưu lại.
+Inspector lỗi/không phản hồi → RAISE (không sinh report mock): caller giữ
+interview ở trạng thái EVALUATING (pending) để UI chờ Inspector thật.
+"""
+
+import base64
+import logging
+
+import httpx
+
+from app.config import settings
+from app.models.interview import Interview
+from app.services import report_storage
+
+logger = logging.getLogger(__name__)
+
+
+def _to_backward_compatible(report: dict) -> dict:
+    """Bổ sung các key mà frontend ReportBlock đang đọc, giữ nguyên data đầy đủ.
+
+    ScoreCard mới dùng ``competencies``/``summary``; frontend cũ đọc
+    ``competency_scores``/``interview_summary``/``max_score``/``is_mock``."""
+    comps = report.get("competencies") or []
+    report.setdefault("max_score", 5.0)
+    report["competency_scores"] = [
+        {
+            "competency": c.get("name"),
+            "score": c.get("score"),
+            "weight": c.get("weight", 0),
+        }
+        for c in comps
+    ]
+    report["interview_summary"] = report.get("summary", "")
+    report["is_mock"] = False
+    return report
+
+
+async def generate_report(
+    interview: Interview, proctor_events: list[dict] | None = None
+) -> tuple[dict, str | None]:
+    """Chấm điểm + sinh report PDF. Trả (report_dict, report_path).
+
+    report_path là object key của PDF trên MinIO (bucket reports), để HR tải.
+    Inspector không phản hồi hợp lệ → RAISE (không mock)."""
+    plan = interview.plan or {}
+    payload = {
+        "interview_id": str(interview.id),
+        "candidate_name": interview.candidate_name or "Candidate",
+        "position": interview.position or "",
+        "language": interview.language or "en",  # ngôn ngữ report HR chọn ở UI
+        "track": None,  # ai-services suy từ assignment.type
+        "evaluation_brief": plan.get("evaluation_brief", ""),
+        "interview_brief": plan.get("interview_brief", ""),
+        "transcript": interview.conversation_history or [],
+        "assignment": interview.assignment,
+        "assignment_result": interview.assignment_result,
+        "last_run_result": interview.last_run_result,
+        "proctor_events": proctor_events or [],
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=settings.ai_request_timeout) as client:
+            resp = await client.post(settings.inspector_url, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as exc:  # noqa: BLE001 - không mock; để caller giữ pending
+        logger.warning(
+            "Inspector agent unavailable (%s); leaving interview pending.", exc
+        )
+        raise
+
+    report = _to_backward_compatible(dict(data.get("report") or {}))
+    report["report_markdown"] = data.get("report_markdown", "")
+
+    pdf_b64 = data.get("pdf_base64") or ""
+    report_path: str | None = None
+    if pdf_b64:
+        try:
+            report_path = report_storage.upload_report(
+                interview.id, base64.b64decode(pdf_b64)
+            )
+        except Exception as exc:  # noqa: BLE001 - upload hỏng không nên chặn report
+            logger.warning("could not upload report PDF to MinIO: %s", exc)
+
+    return report, report_path

@@ -1,0 +1,114 @@
+import json
+from datetime import timedelta
+from uuid import UUID
+
+from livekit import api
+
+from app.config import settings
+
+
+def _http_url(ws_url: str) -> str:
+    return ws_url.replace("wss://", "https://").replace("ws://", "http://")
+
+
+def room_name_for(interview_id: UUID) -> str:
+    return f"interview-{interview_id}"
+
+
+def meeting_url_for(interview_id: UUID) -> str:
+    """Human-facing link the candidate opens (handled by the frontend)."""
+    return f"{settings.frontend_url.rstrip('/')}/interview/{interview_id}"
+
+
+async def send_room_data(room_name: str, payload: dict) -> None:
+    """Broadcast a JSON data message to all participants in a LiveKit room."""
+    lkapi = api.LiveKitAPI(
+        url=_http_url(settings.livekit_url),
+        api_key=settings.livekit_api_key,
+        api_secret=settings.livekit_api_secret,
+    )
+    try:
+        await lkapi.room.send_data(
+            api.SendDataRequest(
+                room=room_name,
+                data=json.dumps(payload).encode(),
+            )
+        )
+    finally:
+        await lkapi.aclose()
+
+
+async def agent_in_room(room_name: str) -> bool:
+    """Return True if the interview agent is already participating in the room."""
+    lkapi = api.LiveKitAPI(
+        url=_http_url(settings.livekit_url),
+        api_key=settings.livekit_api_key,
+        api_secret=settings.livekit_api_secret,
+    )
+    try:
+        participants = await lkapi.room.list_participants(
+            api.ListParticipantsRequest(room=room_name)
+        )
+        return any(
+            p.identity.startswith("agent-") or p.identity == settings.livekit_agent_name
+            for p in (participants.participants or [])
+        )
+    except Exception:
+        return False
+    finally:
+        await lkapi.aclose()
+
+
+async def dispatch_interview_agent(
+    room_name: str,
+    interview_id: UUID,
+    language: str,
+) -> dict:
+    """Ensure the configured LiveKit interview agent is dispatched to a room."""
+    lkapi = api.LiveKitAPI(
+        url=_http_url(settings.livekit_url),
+        api_key=settings.livekit_api_key,
+        api_secret=settings.livekit_api_secret,
+    )
+    try:
+        metadata = {
+            "interview_id": str(interview_id),
+            "config": {"language": (language or "en").lower()},
+        }
+        dispatch = await lkapi.agent_dispatch.create_dispatch(
+            api.CreateAgentDispatchRequest(
+                room=room_name,
+                agent_name=settings.livekit_agent_name,
+                metadata=json.dumps(metadata),
+            )
+        )
+        return {
+            "dispatched": True,
+            "agent_name": getattr(dispatch, "agent_name", settings.livekit_agent_name),
+        }
+    finally:
+        await lkapi.aclose()
+
+
+def create_access_token(
+    room: str,
+    identity: str,
+    name: str | None = None,
+    ttl: int | None = None,
+) -> str:
+    """Mint a LiveKit JWT granting join rights to ``room``."""
+    grants = api.VideoGrants(
+        room_join=True,
+        room=room,
+        can_publish=True,
+        can_subscribe=True,
+        can_publish_data=True,
+    )
+    token = (
+        api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
+        .with_identity(identity)
+        .with_name(name or identity)
+        .with_grants(grants)
+        .with_ttl(timedelta(seconds=ttl or settings.livekit_token_ttl))
+    )
+    return token.to_jwt()

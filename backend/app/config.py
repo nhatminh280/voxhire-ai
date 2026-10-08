@@ -1,0 +1,181 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import model_validator
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+import os
+
+REPO_ROOT = Path(os.environ.get("GREENTEMIS_REPO_ROOT", Path(__file__).resolve().parents[2]))
+CONFIG_FILE = REPO_ROOT / "configs" / "backend-services.yml"
+
+_deploy_env = os.environ.get("DEPLOY_ENV", "dev")
+
+
+def _load_yaml_config() -> dict[str, Any]:
+    if not CONFIG_FILE.exists():
+        return {}
+    with CONFIG_FILE.open("r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh) or {}
+    if isinstance(data, dict) and isinstance(data.get("backend"), dict):
+        return data["backend"]
+    return data if isinstance(data, dict) else {}
+
+
+class YamlConfigSource(PydanticBaseSettingsSource):
+    """Lowest-priority settings source backed by backend-services.yml."""
+
+    def __init__(self, settings_cls):
+        super().__init__(settings_cls)
+        self._data = _load_yaml_config()
+
+    def get_field_value(self, field, field_name):
+        return self._data.get(field_name), field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return {k: v for k, v in self._data.items() if v is not None}
+
+
+class Settings(BaseSettings):
+    # Non-secret defaults from yaml; secrets from .env.{deploy_env}.
+    # Precedence: env > .env.{deploy_env} > yaml.
+
+    model_config = SettingsConfigDict(
+        env_file=str(REPO_ROOT / f".env.{_deploy_env}"),
+        env_file_encoding="utf-8",
+        env_prefix="",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- Service ---
+    app_name: str
+    app_env: str
+    api_prefix: str
+    host: str
+    port: int
+    cors_origins: str
+
+    # --- Deploy environment ---
+    deploy_env: str = "dev"
+
+    # --- Database ---
+    database_url: str = ""
+    db_echo: bool = False
+
+    # --- AI agents ---
+    ai_service_url: str
+    planning_endpoint: str
+    assignment_endpoint: str
+    coding_assistant_endpoint: str
+    inspector_endpoint: str = "/api/v1/inspector/evaluate"
+    ai_request_timeout: float
+
+    # --- LiveKit ---
+    livekit_url: str = ""
+    livekit_public_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+    livekit_token_ttl: int = 14400
+    livekit_agent_name: str = "interview-agent"
+
+    # --- Frontend / scheduling / storage ---
+    frontend_url: str
+    schedule_offset_minutes: int
+    storage_dir: str
+
+    # --- Slot / concurrency ---
+    max_concurrent_sessions: int = 3
+    session_window_minutes: int = 18
+    slot_open_buffer_minutes: int = 10
+
+    # --- Object storage (S3-compatible: MinIO for dev, vStorage for prod) ---
+    minio_endpoint: str = "minio:9000"
+    minio_public_endpoint: str = "localhost:9000"
+    minio_access_key: str = ""
+    minio_secret_key: str = ""
+    minio_secure: bool = False
+    minio_public_secure: bool = False
+    minio_region: str = "us-east-1"
+    minio_bucket_cvs: str = "cvs"
+    minio_bucket_recordings: str = "recordings"
+    minio_bucket_reports: str = "reports"
+    recording_url_ttl: int = 604800
+
+    # --- JWT auth (jwt_secret: env only) ---
+    jwt_secret: str
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 1440  # 24 hours
+
+    # --- Internal service auth ---
+    # Shared secret between backend and ai-services for service-to-service calls.
+    # Set INTERNAL_SERVICE_KEY in .env. Leave empty to disable service-key auth.
+    internal_service_key: str = ""
+
+    # --- ClickHouse ---
+    clickhouse_host: str = "localhost"
+    clickhouse_port: int = 8123
+    clickhouse_user: str = "default"
+    clickhouse_password: str = ""
+    clickhouse_db: str = "greentemis_logs"
+    clickhouse_secure: bool = False
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            YamlConfigSource(settings_cls),
+            file_secret_settings,
+        )
+
+    @model_validator(mode="after")
+    def _resolve_storage_dir(self) -> "Settings":
+        path = Path(self.storage_dir)
+        if not path.is_absolute():
+            self.storage_dir = str(REPO_ROOT / path)
+        return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        if self.cors_origins.strip() == "*":
+            return ["*"]
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def planning_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.planning_endpoint}"
+
+    @property
+    def assignment_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.assignment_endpoint}"
+
+    @property
+    def coding_assistant_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.coding_assistant_endpoint}"
+
+    @property
+    def inspector_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.inspector_endpoint}"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()
