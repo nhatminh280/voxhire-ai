@@ -6,7 +6,7 @@ export const FLOW = [
     d: 'Upload the candidate CV, the JD, and any special requests.',
   },
   {
-    t: 'Temis plans the interview',
+    t: 'VoxHire plans the interview',
     d: 'The Planning Agent builds a tailored plan for the other agents.',
   },
   {

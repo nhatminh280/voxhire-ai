@@ -32,9 +32,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="GreenTemis Backend API",
+    title="VoxHire Backend API",
     description=(
-        "Backend for the GreenTemis agentic interview platform. Generates "
+        "Backend for the VoxHire agentic interview platform. Generates "
         "interview links from a CV + JD, hosts LiveKit interview rooms, and "
         "produces evaluation reports."
     ),
@@ -70,9 +70,8 @@ async def root() -> dict:
 
 @app.get("/health", include_in_schema=False)
 async def health_root() -> dict:
-    # Top-level liveness probe required by AgentBase Runtime (must return 200 on
-    # port 8080 for the runtime to reach ACTIVE). Intentionally dependency-free —
-    # deeper checks live at {api_prefix}/health.
+    # Top-level liveness probe for container platforms and compose healthchecks.
+    # Intentionally dependency-free — deeper checks live at {api_prefix}/health.
     return {"status": "ok", "service": settings.app_name}
 
 

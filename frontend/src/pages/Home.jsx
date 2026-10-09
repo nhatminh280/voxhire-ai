@@ -12,10 +12,10 @@ export default function Home({ onStart }) {
           </span>
           <h1>
             Run smarter interviews with{' '}
-            <span className="grad">GreenAI Platform</span>
+            <span className="grad">VoxHire</span>
           </h1>
           <p className="hero__lede">
-            Hand <b>Temis</b>, your AI hiring assistant, a CV, a job description
+            Hand <b>VoxHire</b>, your AI hiring assistant, a CV, a job description
             and your special requests — and let four cooperating agents host a
             complete virtual interview and return a detailed evaluation report.
           </p>
@@ -63,7 +63,7 @@ export default function Home({ onStart }) {
           <span className="eyebrow">
             <Icon name="route" size={14} /> The agent panel
           </span>
-          <h1>Meet the team behind Temis</h1>
+          <h1>Meet the team behind VoxHire</h1>
           <p>
             Every interview is run by four specialized agents, coordinated from a
             single plan so the whole panel stays consistent.

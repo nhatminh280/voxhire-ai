@@ -105,7 +105,7 @@ export default function Interview({ onCreate }) {
         <h1>Create a virtual interview</h1>
         <p>
           Provide the candidate details, the job description and any special
-          requests. Temis will plan the session and generate a meeting link with
+          requests. VoxHire will plan the session and generate a meeting link with
           a scheduled time.
         </p>
       </div>
@@ -174,7 +174,7 @@ export default function Interview({ onCreate }) {
                 onChange={set('language')}
               >
                 <option value="en">English</option>
-                <option value="vi">Tiếng Việt</option>
+                <option value="vi">Vietnamese</option>
               </select>
               <span className="hint">
                 The interview is conducted in this language.
@@ -213,7 +213,7 @@ export default function Interview({ onCreate }) {
             <textarea
               className="textarea"
               style={{ minHeight: 90 }}
-              placeholder="Anything Temis should focus on — system design depth, culture fit, specific tech…"
+              placeholder="Anything VoxHire should focus on — system design depth, culture fit, specific tech…"
               value={form.requests}
               onChange={set('requests')}
             />
@@ -252,7 +252,7 @@ export default function Interview({ onCreate }) {
             </button>
             <span className="hint">
               {valid
-                ? 'Choose a time slot, then Temis builds the plan.'
+                ? 'Choose a time slot, then VoxHire builds the plan.'
                 : 'All fields marked * are required.'}
             </span>
           </div>

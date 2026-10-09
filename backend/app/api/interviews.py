@@ -138,9 +138,9 @@ async def _evaluate_background(
         await _notify_report_ready(str(interview_id))
 
     except Exception:  # noqa: BLE001
-        # KHÔNG sinh report mock, KHÔNG đánh FAILED — giữ nguyên EVALUATING để UI
-        # hiển thị "đang chấm" (pending) và chờ Inspector thật. Gọi lại /end để thử
-        # lại khi Inspector sẵn sàng.
+        # NO mock report and NO FAILED status — stay in EVALUATING so the UI shows
+        # "scoring" (pending) and waits for the real Inspector. Call /end again to
+        # retry once the Inspector is available.
         logger.exception(
             "_evaluate_background failed for interview %s — staying EVALUATING "
             "(pending, no mock)", interview_id
@@ -1360,21 +1360,21 @@ async def get_report_pdf(
     if not key or not key.endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="PDF report not available (chưa /end hoặc report là mock).",
+            detail="PDF report not available (interview not ended yet, or the report is a mock).",
         )
     try:
         pdf_bytes = report_storage.download_report(key)
-    except Exception:  # noqa: BLE001 - object thiếu/MinIO lỗi → coi như chưa có PDF
+    except Exception:  # noqa: BLE001 - missing object / storage error → treat as no PDF yet
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="PDF report not available (chưa /end hoặc report là mock).",
+            detail="PDF report not available (interview not ended yet, or the report is a mock).",
         )
     safe_name = (interview.candidate_name or str(interview_id)).replace(" ", "_")
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="danh-gia-{safe_name}.pdf"'
+            "Content-Disposition": f'attachment; filename="evaluation-{safe_name}.pdf"'
         },
     )
 

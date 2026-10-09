@@ -157,7 +157,7 @@ export default function CandidateProfile({ candidateId }) {
         <div>
           <Section icon="inbox" title="Candidate info">
             <Field label="Email" value={data.candidate_email} />
-            <Field label="Language" value={data.language === 'vi' ? 'Tiếng Việt' : 'English'} />
+            <Field label="Language" value={data.language === 'vi' ? 'Vietnamese' : 'English'} />
             <Field label="Scheduled" value={scheduled} />
           </Section>
 
@@ -237,7 +237,7 @@ export default function CandidateProfile({ candidateId }) {
                 rel="noreferrer"
                 download
               >
-                <Icon name="doc" size={13} /> Tải PDF
+                <Icon name="doc" size={13} /> Download PDF
               </a>
             ) : null}
           >

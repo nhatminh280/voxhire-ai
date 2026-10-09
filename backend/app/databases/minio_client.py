@@ -1,11 +1,12 @@
 """S3-compatible object storage client.
 
-Works with MinIO (dev via Docker) and VNG Cloud vStorage (prod) — both expose
-the S3 API so the same boto3 client handles both; only env vars change.
+Works with any S3-compatible store (RustFS in the compose stacks, MinIO,
+AWS S3, ...) — the same boto3 client handles all of them; only env vars change.
+The MINIO_* variable names are historical.
 
-Buckets configured via MINIO_BUCKET_CVS / _RECORDINGS / _REPORTS.
-On vStorage, point all three at the same bucket (e.g. hr-interview-platform)
-and object keys naturally separate data by prefix.
+Buckets configured via MINIO_BUCKET_CVS / _RECORDINGS / _REPORTS. On providers
+that allow a single bucket, point all three at it — object keys are prefixed by
+interview id, so data stays separated.
 """
 
 import logging
@@ -67,8 +68,8 @@ def init_minio() -> None:
                     logger.error("S3: could not create bucket '%s': %s", bucket, create_exc)
                     raise
             elif code in ("403", "AccessDenied", "Forbidden"):
-                # vStorage forbids HeadBucket for some keys even when object
-                # read/write is allowed. The bucket exists — don't disable
+                # Some S3 providers forbid HeadBucket for keys that can still
+                # read and write objects. The bucket exists — don't disable
                 # storage over a metadata-only permission gap.
                 logger.info(
                     "S3: bucket '%s' exists but HeadBucket is forbidden — "

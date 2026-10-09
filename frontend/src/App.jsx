@@ -243,8 +243,8 @@ export default function App() {
 
         <footer className="footer">
           <div className="container" style={{ display: 'flex', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 8 }}>
-            <span>© 2026 GreenAI Platform — internal HR tool.</span>
-            <span>Powered by Temis · 4-agent interview panel</span>
+            <span>© 2026 VoxHire — internal HR tool.</span>
+            <span>Powered by a 4-agent AI interview panel</span>
           </div>
         </footer>
       </div>
@@ -256,10 +256,10 @@ export default function App() {
       <header className="nav">
         <div className="container nav__inner">
           <div className="brand">
-            <div className="brand__mark"><Icon name="leaf" size={21} /></div>
+            <div className="brand__mark"><Icon name="mic" size={21} /></div>
             <div>
-              <div className="brand__name">GreenAI Platform</div>
-              <div className="brand__sub">AI interview assistant · Temis</div>
+              <div className="brand__name">VoxHire</div>
+              <div className="brand__sub">AI voice interview platform</div>
             </div>
           </div>
 
@@ -284,8 +284,8 @@ export default function App() {
 
       <footer className="footer">
         <div className="container" style={{ display: 'flex', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 8 }}>
-          <span>© 2026 GreenAI Platform — internal HR tool.</span>
-          <span>Powered by Temis · 4-agent interview panel</span>
+          <span>© 2026 VoxHire — internal HR tool.</span>
+          <span>Powered by a 4-agent AI interview panel</span>
         </div>
       </footer>
     </div>

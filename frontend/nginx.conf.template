@@ -1,10 +1,10 @@
 server {
-    # AgentBase Runtime routes all traffic to port 8080.
+    # The container listens on 8080; compose maps it to the host port.
     listen 8080;
     root /usr/share/nginx/html;
     index index.html;
 
-    # AgentBase health probe — must return 200 for the runtime to reach ACTIVE.
+    # Liveness probe for container platforms.
     location = /health {
         access_log off;
         add_header Content-Type text/plain;
@@ -16,8 +16,8 @@ server {
     client_max_body_size 2g;
 
     # Proxy API calls to the backend. Injected at container start (envsubst):
-    #   BACKEND_PROXY = full scheme://host  (local: http://backend:8000,
-    #                   AgentBase: https://endpoint-xxxx...vngcloud.vn)
+    #   BACKEND_PROXY = full scheme://host  (compose: http://backend:8000,
+    #                   or any https:// backend URL)
     #   BACKEND_HOST  = host only, used for the upstream Host header + TLS SNI.
     # Same image works in both places; a resolvable default keeps nginx from
     # dying at startup before the backend is wired.

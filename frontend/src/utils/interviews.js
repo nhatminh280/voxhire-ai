@@ -179,7 +179,7 @@ export async function downloadReportPdf(interviewId, candidateName) {
   const safeName = (candidateName || interviewId).replace(/\s+/g, '_')
   const a = document.createElement('a')
   a.href = url
-  a.download = `danh-gia-${safeName}.pdf`
+  a.download = `evaluation-${safeName}.pdf`
   document.body.appendChild(a)
   a.click()
   a.remove()

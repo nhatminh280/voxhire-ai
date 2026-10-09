@@ -34,18 +34,18 @@ export default function RegisterPage({ onRegister, onGoLogin, initialEmail = '' 
         <div className="auth-panel-left">
           <div className="auth-panel-left__brand">
             <div className="brand__mark">
-              <Icon name="leaf" size={22} />
+              <Icon name="mic" size={22} />
             </div>
             <div>
-              <div className="brand__name">GreenAI</div>
-              <div className="brand__sub">Temis · HR Platform</div>
+              <div className="brand__name">VoxHire</div>
+              <div className="brand__sub">AI Interview Platform</div>
             </div>
           </div>
 
           <div className="auth-panel-left__tagline">
             <h3>Start your free HR account</h3>
             <p>
-              Join your team on GreenAI Platform and manage AI-assisted
+              Join your team on VoxHire and manage AI-assisted
               interviews from candidate submission to final report.
             </p>
             <div className="auth-panel-left__features">

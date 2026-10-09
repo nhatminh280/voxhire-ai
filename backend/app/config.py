@@ -12,7 +12,7 @@ from pydantic_settings import (
 
 import os
 
-REPO_ROOT = Path(os.environ.get("GREENTEMIS_REPO_ROOT", Path(__file__).resolve().parents[2]))
+REPO_ROOT = Path(os.environ.get("VOXHIRE_REPO_ROOT", Path(__file__).resolve().parents[2]))
 CONFIG_FILE = REPO_ROOT / "configs" / "backend-services.yml"
 
 _deploy_env = os.environ.get("DEPLOY_ENV", "dev")
@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     session_window_minutes: int = 18
     slot_open_buffer_minutes: int = 10
 
-    # --- Object storage (S3-compatible: MinIO for dev, vStorage for prod) ---
+    # --- Object storage (S3-compatible: RustFS in compose, any S3 in prod) ---
     minio_endpoint: str = "minio:9000"
     minio_public_endpoint: str = "localhost:9000"
     minio_access_key: str = ""
@@ -123,7 +123,7 @@ class Settings(BaseSettings):
     clickhouse_port: int = 8123
     clickhouse_user: str = "default"
     clickhouse_password: str = ""
-    clickhouse_db: str = "greentemis_logs"
+    clickhouse_db: str = "voxhire_logs"
     clickhouse_secure: bool = False
 
     @classmethod

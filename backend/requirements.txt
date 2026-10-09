@@ -22,7 +22,7 @@ python-docx==1.2.0
 # LiveKit interview rooms / access tokens
 livekit-api==1.1.0
 
-# Object storage (interview recordings, CVs, reports) — S3-compatible (MinIO dev / vStorage prod)
+# Object storage (interview recordings, CVs, reports) — S3-compatible (RustFS / MinIO / AWS S3)
 boto3==1.38.0
 
 # ClickHouse — system/runtime/timing logs

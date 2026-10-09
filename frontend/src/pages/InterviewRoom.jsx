@@ -616,9 +616,9 @@ function Shell({
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             color: '#0a0e27', fontSize: 12, fontWeight: 700,
           }}>
-            <Icon name="leaf" size={13} />
+            <Icon name="mic" size={13} />
           </div>
-          <span style={{ fontWeight: 600, fontSize: 14 }}>Temis Interview</span>
+          <span style={{ fontWeight: 600, fontSize: 14 }}>VoxHire Interview</span>
         </div>
 
         {interview && (

@@ -1,6 +1,6 @@
 import { API } from '@/constants/api.js'
 
-const TOKEN_KEY = 'gt_access_token'
+const TOKEN_KEY = 'vh_access_token'
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY)

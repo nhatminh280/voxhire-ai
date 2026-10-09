@@ -1,10 +1,10 @@
-"""Gọi Inspector (Judge) Agent ở ai-services để chấm điểm + sinh report.
+"""Call the Inspector (Judge) Agent in ai-services to score and build the report.
 
-Mirror cách planning_agent.py gọi ai-services: POST sang inspector, nhận
-EvaluationResponse (report dict + markdown + PDF base64). Upload PDF lên MinIO
-(bucket reports), trả (report, report_path=object key) để /end lưu lại.
-Inspector lỗi/không phản hồi → RAISE (không sinh report mock): caller giữ
-interview ở trạng thái EVALUATING (pending) để UI chờ Inspector thật.
+Mirrors how planning_agent.py calls ai-services: POST to the inspector, receive an
+EvaluationResponse (report dict + markdown + base64 PDF). The PDF is uploaded to
+object storage (reports bucket) and (report, report_path=object key) is returned
+for /end to persist. Inspector error / no response → RAISE (no mock report): the
+caller keeps the interview in EVALUATING (pending) so the UI waits for the real one.
 """
 
 import base64
@@ -20,9 +20,9 @@ logger = logging.getLogger(__name__)
 
 
 def _to_backward_compatible(report: dict) -> dict:
-    """Bổ sung các key mà frontend ReportBlock đang đọc, giữ nguyên data đầy đủ.
+    """Add the keys the frontend ReportBlock reads, keeping all the original data.
 
-    ScoreCard mới dùng ``competencies``/``summary``; frontend cũ đọc
+    The new ScoreCard uses ``competencies``/``summary``; the older frontend reads
     ``competency_scores``/``interview_summary``/``max_score``/``is_mock``."""
     comps = report.get("competencies") or []
     report.setdefault("max_score", 5.0)
@@ -42,17 +42,17 @@ def _to_backward_compatible(report: dict) -> dict:
 async def generate_report(
     interview: Interview, proctor_events: list[dict] | None = None
 ) -> tuple[dict, str | None]:
-    """Chấm điểm + sinh report PDF. Trả (report_dict, report_path).
+    """Score + render the PDF report. Returns (report_dict, report_path).
 
-    report_path là object key của PDF trên MinIO (bucket reports), để HR tải.
-    Inspector không phản hồi hợp lệ → RAISE (không mock)."""
+    report_path is the PDF's object key in storage (reports bucket), for HR downloads.
+    No valid Inspector response → RAISE (no mock)."""
     plan = interview.plan or {}
     payload = {
         "interview_id": str(interview.id),
         "candidate_name": interview.candidate_name or "Candidate",
         "position": interview.position or "",
-        "language": interview.language or "en",  # ngôn ngữ report HR chọn ở UI
-        "track": None,  # ai-services suy từ assignment.type
+        "language": interview.language or "en",  # report language chosen by HR in the UI
+        "track": None,  # ai-services infers it from assignment.type
         "evaluation_brief": plan.get("evaluation_brief", ""),
         "interview_brief": plan.get("interview_brief", ""),
         "transcript": interview.conversation_history or [],
@@ -67,7 +67,7 @@ async def generate_report(
             resp = await client.post(settings.inspector_url, json=payload)
             resp.raise_for_status()
             data = resp.json()
-    except Exception as exc:  # noqa: BLE001 - không mock; để caller giữ pending
+    except Exception as exc:  # noqa: BLE001 - no mock; the caller keeps it pending
         logger.warning(
             "Inspector agent unavailable (%s); leaving interview pending.", exc
         )
@@ -83,7 +83,7 @@ async def generate_report(
             report_path = report_storage.upload_report(
                 interview.id, base64.b64decode(pdf_b64)
             )
-        except Exception as exc:  # noqa: BLE001 - upload hỏng không nên chặn report
+        except Exception as exc:  # noqa: BLE001 - a failed upload must not block the report
             logger.warning("could not upload report PDF to MinIO: %s", exc)
 
     return report, report_path

@@ -45,11 +45,11 @@ export default function LoginPage({ onLogin, onGoRegister }) {
         <div className="auth-panel-left">
           <div className="auth-panel-left__brand">
             <div className="brand__mark">
-              <Icon name="leaf" size={22} />
+              <Icon name="mic" size={22} />
             </div>
             <div>
-              <div className="brand__name">GreenAI</div>
-              <div className="brand__sub">Temis · HR Platform</div>
+              <div className="brand__name">VoxHire</div>
+              <div className="brand__sub">AI Interview Platform</div>
             </div>
           </div>
 

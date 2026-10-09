@@ -1,128 +1,140 @@
-# GreenTemis Backend
+# VoxHire Backend
 
-`backend/` là API trung tâm của GreenTemis Agent. Service này giữ trạng thái chính của hệ thống: user HR, buổi phỏng vấn, CV, kế hoạch phỏng vấn, room LiveKit, transcript, assignment, recording, proctoring events và report.
+`backend/` is VoxHire's central API. It owns the system's state: HR users, interviews,
+CVs, interview plans, LiveKit rooms, transcripts, assignments, recordings, proctoring
+events and reports.
 
-Backend không tự chạy LLM. Khi cần AI, nó gọi `ai-services` qua REST; khi cần realtime, nó gọi LiveKit API để cấp token, dispatch Interview Agent và gửi data message tới room.
+The backend never runs an LLM itself. For AI it calls `ai-services` over REST; for
+real-time features it calls the LiveKit API to mint tokens, dispatch the Interview Agent
+and send data messages into rooms.
 
-## Use Case
+## Use cases
 
-- HR đăng ký/đăng nhập bằng JWT.
-- HR tạo interview link từ CV, JD, vị trí, yêu cầu bổ sung, ngôn ngữ và slot hẹn.
-- Backend trích xuất CV, gọi Planning Agent và Assignment Agent, lưu plan/assignment vào Postgres.
-- Backend cấp LiveKit join token cho candidate và dispatch `interview-agent` khi candidate vào room.
-- Frontend/agent đồng bộ transcript, code, Sandpack files, cognitive answers và kết quả chạy code.
-- Backend nhận proctoring events từ browser, log lại và broadcast cho agent trong room.
-- Backend upload CV, recording và report PDF lên MinIO/S3-compatible storage.
-- Backend gọi Inspector Agent khi interview kết thúc và phát SSE khi report sẵn sàng.
-- HR xem danh sách interview, tải report PDF và mở hồ sơ candidate.
+- HR users register / log in with JWT.
+- HR creates an interview link from a CV, a JD, the job title, extra requirements, a
+  language and a time slot.
+- The backend extracts the CV, calls the Planning Agent and the Assignment Agent, and
+  stores the plan/assignment in Postgres.
+- The backend issues a LiveKit join token to the candidate and dispatches
+  `interview-agent` when the candidate joins.
+- The frontend and the agent sync the transcript, code, Sandpack files, cognitive answers
+  and code-run results.
+- The backend receives proctoring events from the browser, logs them and broadcasts them
+  to the agent in the room.
+- The backend uploads CVs, recordings and report PDFs to S3-compatible storage.
+- The backend calls the Inspector Agent when an interview ends and emits an SSE event
+  when the report is ready.
+- HR lists interviews, downloads report PDFs and opens candidate profiles.
 
-## Tech Stack
+## Tech stack
 
-| Nhóm | Công nghệ |
+| Area | Technology |
 | --- | --- |
 | API | Python 3.12, FastAPI, Uvicorn |
 | Config | pydantic-settings, YAML config, `.env.{DEPLOY_ENV}` |
 | Database | PostgreSQL, SQLAlchemy 2 async, asyncpg |
-| Auth | JWT bằng `python-jose`, password hash bằng bcrypt |
-| Realtime | LiveKit API: access token, room data, agent dispatch |
-| File/CV | `pypdf`, `python-docx`, S3-compatible storage qua boto3 |
-| Logging | ClickHouse qua `clickhouse-connect`, activity/conversation logs |
+| Auth | JWT via `python-jose`, bcrypt password hashing |
+| Realtime | LiveKit API: access tokens, room data, agent dispatch |
+| Files / CVs | `pypdf`, `python-docx`, S3-compatible storage via boto3 |
+| Logging | ClickHouse via `clickhouse-connect`, activity/conversation logs |
 | HTTP client | httpx |
-| Test | pytest, pytest-asyncio/httpx qua requirements dev |
+| Tests | pytest, pytest-asyncio / httpx via the dev requirements |
 
-## Kiến Trúc Backend
+## Architecture
 
-![Sơ đồ tương tác Backend với các service bên ngoài](../assets/backend-service-interactions.svg)
+![Backend interactions with external services](../assets/backend-service-interactions.svg)
 
-Pipeline tạo interview:
+Creating an interview:
 
 ```text
 POST /api/v1/interviews/generate-link
-  -> đọc CV upload
+  -> read the uploaded CV
   -> extract CV fields/text
-  -> gọi Planning Agent và Assignment Agent song song
-  -> tạo room_name + meeting_url
-  -> lưu Interview vào Postgres
-  -> trả link cho HR
+  -> call the Planning Agent and the Assignment Agent in parallel
+  -> build room_name + meeting_url
+  -> store the Interview in Postgres
+  -> return the link to HR
 ```
 
-Pipeline candidate join:
+A candidate joining:
 
 ```text
 GET /api/v1/interviews/{id}/join-token
-  -> kiểm tra slot open/expired
-  -> tạo LiveKit access token
-  -> dispatch interview-agent nếu chưa có agent trong room
-  -> chuyển status scheduled -> in_progress
+  -> check whether the slot is open / expired
+  -> mint a LiveKit access token
+  -> dispatch interview-agent if no agent is in the room yet
+  -> move status scheduled -> in_progress
 ```
 
-Pipeline kết thúc:
+Ending an interview:
 
 ```text
 POST /api/v1/interviews/{id}/end
-  -> chuyển status -> evaluating
-  -> chạy Inspector Agent ở background
-  -> lưu report/report_path khi xong
-  -> phát SSE report_ready
+  -> move status -> evaluating
+  -> run the Inspector Agent in the background
+  -> store report/report_path when done
+  -> emit the SSE report_ready event
 ```
 
-## API Chính
+## Main API
 
-| Method | Path | Mục đích |
+| Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/health` | Liveness probe |
-| `POST` | `/api/v1/auth/register` | Tạo HR user và trả JWT |
-| `POST` | `/api/v1/auth/login` | Đăng nhập HR |
-| `GET` | `/api/v1/auth/me` | Lấy user hiện tại |
-| `GET` | `/api/v1/interviews/slots` | Lấy slot trống |
-| `POST` | `/api/v1/interviews/generate-link` | CV + JD -> plan + assignment + meeting link |
-| `GET` | `/api/v1/interviews` | Danh sách interview của HR hoặc service caller |
-| `GET` | `/api/v1/interviews/{id}` | Chi tiết interview |
-| `GET` | `/api/v1/interviews/{id}/join-token` | Token LiveKit cho candidate/agent |
-| `POST` | `/api/v1/interviews/{id}/end` | Kết thúc và bắt đầu evaluation |
-| `GET` | `/api/v1/interviews/{id}/report` | Lấy report JSON |
-| `GET` | `/api/v1/interviews/{id}/report.pdf` | Tải report PDF |
+| `POST` | `/api/v1/auth/register` | Create an HR user and return a JWT |
+| `POST` | `/api/v1/auth/login` | HR login |
+| `GET` | `/api/v1/auth/me` | Current user |
+| `GET` | `/api/v1/interviews/slots` | Free time slots |
+| `POST` | `/api/v1/interviews/generate-link` | CV + JD → plan + assignment + meeting link |
+| `GET` | `/api/v1/interviews` | Interviews for the HR user or a service caller |
+| `GET` | `/api/v1/interviews/{id}` | Interview details |
+| `GET` | `/api/v1/interviews/{id}/join-token` | LiveKit token for the candidate/agent |
+| `POST` | `/api/v1/interviews/{id}/end` | End the interview and start the evaluation |
+| `GET` | `/api/v1/interviews/{id}/report` | Report as JSON |
+| `GET` | `/api/v1/interviews/{id}/report.pdf` | Download the report PDF |
 | `GET` | `/api/v1/interviews/{id}/events` | SSE report lifecycle |
-| `POST` | `/api/v1/interviews/{id}/proctor-event` | Nhận tín hiệu proctoring |
-| `POST` | `/api/v1/interviews/{id}/generate-assignment` | Tạo lại assignment |
-| `POST` | `/api/v1/interviews/{id}/submit-assignment` | Nộp bài coding/cognitive/sandbox |
-| `POST` | `/api/v1/interviews/{id}/code-assist` | Gọi AI coding assistant |
-| `GET` | `/api/v1/candidate/{candidate_id}` | Hồ sơ đầy đủ của candidate |
+| `POST` | `/api/v1/interviews/{id}/proctor-event` | Receive a proctoring signal |
+| `POST` | `/api/v1/interviews/{id}/generate-assignment` | Regenerate the assignment |
+| `POST` | `/api/v1/interviews/{id}/submit-assignment` | Submit coding/cognitive/sandbox work |
+| `POST` | `/api/v1/interviews/{id}/code-assist` | Call the AI coding assistant |
+| `GET` | `/api/v1/candidate/{candidate_id}` | Full candidate profile |
 
 Swagger UI: <http://localhost:8000/docs>
 
-## Cấu Hình
+## Configuration
 
-Thứ tự ưu tiên cấu hình:
+Precedence:
 
 ```text
-biến môi trường > .env.{DEPLOY_ENV} > configs/backend-services.yml
+environment variables > .env.{DEPLOY_ENV} > configs/backend-services.yml
 ```
 
-`configs/backend-services.yml` chỉ chứa giá trị không secret. Các secret như database URL, JWT secret, LiveKit secret, MinIO key và ClickHouse password phải lấy từ env file hoặc biến môi trường.
+`configs/backend-services.yml` only holds non-secret values. Secrets such as the database
+URL, the JWT secret, the LiveKit secret, storage keys and the ClickHouse password must
+come from an env file or the environment.
 
-Biến quan trọng:
+Key variables:
 
-| Biến | Vai trò |
+| Variable | Role |
 | --- | --- |
-| `DEPLOY_ENV` | Chọn `.env.dev` hoặc `.env.prod` cho backend |
+| `DEPLOY_ENV` | Picks `.env.dev` or `.env.prod` for the backend |
 | `DATABASE_URL` | Async PostgreSQL DSN |
-| `JWT_SECRET` | Ký access token HR |
-| `INTERNAL_SERVICE_KEY` | Cho phép ai-services gọi endpoint cần quyền service |
-| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Cấp token và dispatch agent |
-| `AI_SERVICE_URL` | Base URL của ai-services |
-| `MINIO_*` | S3-compatible storage cho CV, recording, report |
-| `CLICKHOUSE_*` | Log hệ thống và testcase |
+| `JWT_SECRET` | Signs HR access tokens |
+| `INTERNAL_SERVICE_KEY` | Lets ai-services call service-only endpoints |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Token minting and agent dispatch |
+| `AI_SERVICE_URL` | ai-services base URL |
+| `MINIO_*` | S3-compatible storage for CVs, recordings, reports (the names are historical; any S3 store works) |
+| `CLICKHOUSE_*` | System and test-case logs |
 
-## Chạy Local
+## Running locally
 
-Khởi động hạ tầng từ repo root:
+Start the infrastructure from the repo root:
 
 ```bash
-docker compose up -d postgres livekit minio clickhouse ai-services
+docker compose up -d postgres livekit rustfs clickhouse ai-services
 ```
 
-Chạy backend native:
+Run the backend natively:
 
 ```bash
 cd backend
@@ -133,13 +145,13 @@ cd ..
 uvicorn backend.app.main:app --reload --port 8000
 ```
 
-Hoặc chạy bằng Docker Compose:
+Or with Docker Compose:
 
 ```bash
 docker compose up -d --build backend
 ```
 
-## Test
+## Tests
 
 ```bash
 cd backend
@@ -147,9 +159,9 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-Một số test API cần Postgres test database khả dụng qua `TEST_DATABASE_URL`.
+Some API tests need a Postgres test database reachable via `TEST_DATABASE_URL`.
 
-## Cấu Trúc Thư Mục
+## Layout
 
 ```text
 backend/
@@ -169,10 +181,14 @@ backend/
 └── Dockerfile
 ```
 
-## Ghi Chú Phát Triển
+## Development notes
 
-- Backend không import model từ `ai-services`; khi đổi schema assignment/plan/evaluation cần cập nhật cả hai phía.
-- MinIO và ClickHouse là optional khi dev: app vẫn start, nhưng chức năng liên quan sẽ degrade.
-- Endpoint dùng cho cả HR và service nên dùng `require_hr_or_service` để chấp nhận JWT hoặc `X-Service-Key`.
-- `run-code` hiện chỉ hỗ trợ Python MVP và chạy subprocess với timeout.
-- Report generation chạy background; frontend nên theo dõi `/events` thay vì chờ `/end` trả report ngay.
+- The backend does not import models from `ai-services`; when the assignment / plan /
+  evaluation schemas change, update both sides.
+- Object storage and ClickHouse are optional in development: the app still starts, but the
+  related features degrade.
+- Endpoints used by both HR and services should use `require_hr_or_service`, which accepts
+  either a JWT or `X-Service-Key`.
+- `run-code` only supports Python for now and runs a subprocess with a timeout.
+- Report generation runs in the background; the frontend should follow `/events` rather
+  than wait for `/end` to return a report.

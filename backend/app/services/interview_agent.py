@@ -42,17 +42,17 @@ def process_message(
         session["current_q"] = 0
         if questions:
             reply = (
-                f"Xin chào **{interview.candidate_name or 'bạn'}**! "
-                f"Tôi là Temis, trợ lý phỏng vấn ảo cho vị trí "
-                f"**{interview.position or 'này'}**. "
-                "Hãy thoải mái và trả lời theo cách tự nhiên nhất nhé.\n\n"
-                f"**Câu hỏi 1/{total}:** {questions[0]}"
+                f"Hello **{interview.candidate_name or 'there'}**! "
+                f"I'm VoxHire, your virtual interviewer for the "
+                f"**{interview.position or 'open'}** role. "
+                "Relax and answer as naturally as you can.\n\n"
+                f"**Question 1/{total}:** {questions[0]}"
             )
             q_num = 1
         else:
             reply = (
-                f"Xin chào **{interview.candidate_name or 'bạn'}**! "
-                "Hãy bắt đầu bằng cách giới thiệu bản thân bạn."
+                f"Hello **{interview.candidate_name or 'there'}**! "
+                "Let's start with a short introduction about yourself."
             )
             q_num = 0
         session["messages"].append({"role": "agent", "content": reply})
@@ -64,16 +64,16 @@ def process_message(
 
     if next_q < total:
         reply = (
-            f"Cảm ơn câu trả lời của bạn!\n\n"
-            f"**Câu hỏi {next_q + 1}/{total}:** {questions[next_q]}"
+            f"Thanks for your answer!\n\n"
+            f"**Question {next_q + 1}/{total}:** {questions[next_q]}"
         )
         session["messages"].append({"role": "agent", "content": reply})
         return reply, False, next_q + 1, total
 
     reply = (
-        f"Cảm ơn **{interview.candidate_name or 'bạn'}** đã hoàn thành buổi phỏng vấn! "
-        "Chúng tôi sẽ xem xét kết quả và phản hồi sớm nhất có thể. "
-        "Chúc bạn may mắn!"
+        f"Thank you, **{interview.candidate_name or 'there'}**, for completing the interview! "
+        "We'll review your results and get back to you as soon as possible. "
+        "Good luck!"
     )
     session["messages"].append({"role": "agent", "content": reply})
     return reply, True, total, total

@@ -107,10 +107,10 @@ export function ReasoningStream({ role, seniority, candidateName, onComplete }) 
         <span className={`reasoning__dot${done ? ' reasoning__dot--done' : ''}`} />
         <span className="reasoning__title">
           {!started
-            ? 'Spinning up Temis agents…'
+            ? 'Spinning up VoxHire agents…'
             : done
               ? 'Plan complete — finalising…'
-              : 'Temis is planning the session…'}
+              : 'VoxHire is planning the session…'}
         </span>
       </div>
 
