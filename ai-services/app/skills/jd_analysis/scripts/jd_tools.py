@@ -1,17 +1,18 @@
 """
-JD Analysis tools — grounding facts cho Planning Agent.
+JD Analysis tools — grounding facts for the Planning Agent.
 
-Triết lý hybrid (xem thiết kế agent):
-  - Tool CHỈ trích xuất *facts* từ JD (keyword/regex deterministic, không gọi LLM).
-  - Việc *suy luận & sinh nội dung* (competencies, weights, câu hỏi, rubric) là
-    của LLM brain (Gemma) — KHÔNG hardcode template trong tool.
-  - Lý do tool không tự gọi LLM: mỗi tool-call là 1 round-trip; với extraction thì
-    heuristic vừa nhanh vừa đủ chính xác, để dành "trí tuệ" cho LLM tổng hợp.
+Hybrid philosophy (see the agent design):
+  - Tools ONLY extract *facts* from the JD (deterministic keyword/regex, no LLM).
+  - *Reasoning & content generation* (competencies, weights, questions, rubric)
+    belongs to the LLM — templates are NEVER hardcoded in tools.
+  - Why tools don't call the LLM themselves: each tool call is a round-trip; for
+    extraction, heuristics are fast and accurate enough, saving the
+    "intelligence" for the LLM's synthesis.
 
-Matching được làm CHẶT (word-boundary + alias) để tránh false positive kinh điển
-khi dò bằng substring: "go" lọt trong "google/good/ago", "java" lọt trong
-"javascript", còn "nodejs/k8s/postgres" lại KHÔNG khớp dạng chuẩn. Helper
-``skill_present`` ở đây là nguồn chân lý duy nhất, dùng chung cho cả planning skill.
+Matching is STRICT (word-boundary + aliases) to avoid the classic substring false
+positives: "go" inside "google/good/ago", "java" inside "javascript", while
+"nodejs/k8s/postgres" would NOT match their canonical forms. ``skill_present``
+here is the single source of truth, shared with the planning skill.
 """
 
 import re
@@ -20,7 +21,7 @@ from typing import Annotated
 from agent_framework import tool
 from pydantic import Field
 
-# Mapping seniority level từ keyword trong JD
+# Seniority level mapping from JD keywords
 _LEVEL_KEYWORDS = {
     "junior": ["junior", "fresher", "entry", "intern", "0-2 year", "1 year"],
     "mid": ["mid", "intermediate", "2-5 year", "3 year", "4 year"],
@@ -28,14 +29,14 @@ _LEVEL_KEYWORDS = {
     "manager": ["manager", "head of", "director", "vp of", "engineering manager"],
 }
 
-# Khi nhiều cấp cùng xuất hiện (vd "Senior ... 1 year leading a team"), hòa điểm
-# thì ưu tiên CẤP CAO — JD cấp cao thường vô tình chứa keyword cấp thấp, không
-# phải ngược lại.
+# When several levels appear (e.g. "Senior ... 1 year leading a team"), ties go
+# to the HIGHER level — senior JDs often contain junior keywords by accident, not
+# the other way round.
 _LEVEL_RANK = {"junior": 0, "mid": 1, "senior": 2, "manager": 3}
 
-# Nhóm kỹ năng phổ biến theo domain — tên CHUẨN (canonical) của mỗi skill.
-# Chỉ liệt kê token an toàn với word-boundary; token đơn-lẻ mơ hồ ("r", "rest")
-# bị bỏ qua để khỏi sinh false positive ("rest" lọt trong "interest"…).
+# Common skill groups per domain — the CANONICAL name of each skill.
+# Only tokens that are safe with word boundaries are listed; ambiguous single
+# tokens ("r", "rest") are skipped to avoid false positives ("rest" in "interest"…).
 _TECH_SKILL_DOMAINS = {
     "backend": ["python", "java", "go", "rust", "scala", "kotlin", "c#", "c++",
                 "dotnet", "php", "laravel", "ruby", "rails", "node", "express",
@@ -55,9 +56,9 @@ _TECH_SKILL_DOMAINS = {
            "prompt engineering", "agent", "rag"],
 }
 
-# Các biến thể bề mặt (viết tắt / đồng nghĩa) NGOÀI tên canonical. Chỉ liệt kê
-# đồng nghĩa THẬT — word-boundary bên dưới đã chặn false positive trong-từ, nên
-# không cần liệt kê biến dạng vô nghĩa.
+# Surface variants (abbreviations / synonyms) BEYOND the canonical name. Only REAL
+# synonyms are listed — the word-boundary check below already blocks in-word false
+# positives, so meaningless variants are not needed.
 _SKILL_VARIANTS = {
     "go": ["go", "golang"],
     "node": ["node", "nodejs", "node.js"],
@@ -92,10 +93,10 @@ def _variants(skill: str) -> list[str]:
 
 
 def _token_present(token: str, text_lower: str) -> bool:
-    """Khớp ``token`` như MỘT đơn vị: ký tự alnum hai biên phải KHÔNG có thêm.
+    """Match ``token`` as ONE unit: no extra alphanumeric character on either side.
 
-    Chặn được "go" trong "google", "java" trong "javascript"… nhưng vẫn cho "ci/cd"
-    (dấu "/" ở giữa coi như ranh giới) và "node.js" khớp đúng.
+    Blocks "go" in "google", "java" in "javascript"… while still letting "ci/cd"
+    (the "/" counts as a boundary) and "node.js" match correctly.
     """
     return re.search(
         rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", text_lower
@@ -103,16 +104,16 @@ def _token_present(token: str, text_lower: str) -> bool:
 
 
 def skill_present(skill: str, text_lower: str) -> bool:
-    """Skill canonical này có xuất hiện trong text (alias-aware, boundary-safe)?
+    """Does this canonical skill appear in the text (alias-aware, boundary-safe)?
 
-    Nguồn chân lý chung cho cả JD-analysis lẫn interview-planning skill.
-    ``text_lower`` PHẢI đã ``.lower()`` trước (gọi nhiều lần nên không tự lower).
+    Shared source of truth for both the JD-analysis and interview-planning skills.
+    ``text_lower`` MUST already be ``.lower()``-ed (called often, so it doesn't lower).
     """
     return any(_token_present(v, text_lower) for v in _variants(skill))
 
 
 def detect_domain(text_lower: str, position: str = "") -> str:
-    """Đoán domain chính từ position + nội dung JD (dùng cho problem bank)."""
+    """Guess the main domain from the position + JD text (used for the problem bank)."""
     blob = f"{position} {text_lower}".lower()
     scores = {
         domain: sum(1 for skill in skills if skill_present(skill, blob))
@@ -123,10 +124,11 @@ def detect_domain(text_lower: str, position: str = "") -> str:
 
 
 def _detect_seniority(text_lower: str) -> str:
-    """Chấm điểm mọi cấp rồi chọn cấp nhiều tín hiệu nhất; hòa → ưu tiên cao hơn.
+    """Score every level and pick the one with the most signals; ties → the higher.
 
-    Khác bản cũ (lặp dict, ``break`` ở match đầu → thiên về junior một cách sai
-    lệch), bản này không phụ thuộc thứ tự khai báo và bền với JD nhiễu keyword.
+    Unlike the old version (iterate the dict, ``break`` on the first match → wrongly
+    biased toward junior), this does not depend on declaration order and is robust
+    to keyword-noisy JDs.
     """
     scores = {
         lvl: sum(1 for kw in kws if kw in text_lower)
@@ -149,16 +151,16 @@ def extract_requirements(
 
     level = _detect_seniority(text_lower)
 
-    # Skill mentions: word-boundary + alias để khớp đúng tên canonical, không
-    # nhân bản và không false positive.
+    # Skill mentions: word-boundary + aliases to match the canonical name, with
+    # no duplicates and no false positives.
     required_skills: list[str] = []
     for skills in _TECH_SKILL_DOMAINS.values():
         for skill in skills:
             if skill not in required_skills and skill_present(skill, text_lower):
                 required_skills.append(skill)
 
-    # Số năm KN tối thiểu: lấy CẬN DƯỚI của lần đề cập đầu tiên ("2-5 years" → 2,
-    # "5+ years" → 5, "3 years" → 3). Bản cũ vướng dải "2-5" trả nhầm 5.
+    # Minimum years of experience: the LOWER BOUND of the first mention
+    # ("2-5 years" → 2, "5+ years" → 5, "3 years" → 3). The old version returned 5 for "2-5".
     exp_match = re.search(r"(\d+)\s*(?:-\s*\d+\s*)?\+?\s*years?", text_lower)
     min_years = int(exp_match.group(1)) if exp_match else 0
 

@@ -1,26 +1,31 @@
 # JD Analysis Skill
 
-Trích xuất **grounding facts** từ Job Description cho Planning Agent.
+Extracts **grounding facts** from a job description for the Planning Agent.
 
-## Triết lý
+## Philosophy
 
-Skill này **chỉ trích facts** (deterministic, không gọi LLM). Việc suy luận và
-sinh nội dung (competencies, weights, câu hỏi) là của LLM brain — xem thiết kế
-hybrid trong `app/agents/planning_agent.py`.
+This skill **only extracts facts** (deterministic, no LLM calls). Reasoning and
+content generation (competencies, weights, questions) belong to the LLM — see the
+hybrid design in `app/agents/planning/agent.py`.
 
 ## Tool
 
-- `extract_requirements(jd_text, position)` → dict facts:
-  - `required_skills`: skill xuất hiện trong JD
+- `extract_requirements(jd_text, position)` → a dict of facts:
+  - `required_skills`: skills mentioned in the JD
   - `min_years_experience`, `seniority_level`
   - `nice_to_have`
-  - `domain`: backend / frontend / data / devops / ai (dùng cho problem bank)
+  - `domain`: backend / frontend / data / devops / ai (used for the problem bank)
 
-## Khi nào dùng
+Matching is strict (word boundaries + aliases), so `go` does not match inside
+`google` and `java` does not match inside `javascript`. `skill_present` is the
+single source of truth, shared with the interview-planning skill.
 
-Gọi **đầu tiên** trong workflow planning, trước khi đối chiếu CV.
+## When to use
+
+Call it **first** in the planning workflow, before matching against the CV.
 
 ## Input / Output
 
-- Input: JD text thô (markdown hoặc plaintext) — không cần tiền xử lý.
-- Output: structured dict facts. LLM tự quyết định competencies/câu hỏi từ facts này.
+- Input: raw JD text (markdown or plain text) — no preprocessing needed.
+- Output: a structured dict of facts. The LLM decides competencies and questions
+  from these facts.

@@ -1,10 +1,10 @@
-"""Schemas cho Inspector (Judge) Agent — chấm điểm buổi phỏng vấn + sinh report.
+"""Schemas for the Inspector (Judge) Agent — scores the interview, renders the report.
 
-Triết lý giống Planning/Assignment: LLM chỉ lo phần *reasoning* (chấm điểm, lý
-giải bằng evidence) và trả về một ``ScoreCard`` có cấu trúc; phần *facts* định
-lượng để vẽ biểu đồ chính là các con số trong ScoreCard đó — code render chart
-là deterministic (không gọi LLM). Integrity (chống gian lận) được tính
-deterministic từ proctor_events, KHÔNG để LLM bịa.
+Same philosophy as Planning/Assignment: the LLM only does the *reasoning*
+(scoring, justifying with evidence) and returns a structured ``ScoreCard``; the
+quantitative *facts* behind the charts are exactly the numbers in that ScoreCard
+— chart rendering is deterministic (no LLM). Integrity (anti-cheating) is
+computed deterministically from proctor_events and is NEVER left to the LLM.
 """
 
 from enum import Enum
@@ -13,14 +13,14 @@ from pydantic import BaseModel, Field
 
 
 class Track(str, Enum):
-    """Loại vai trò → quyết định bộ biểu đồ trong report."""
+    """Role type → decides which charts the report contains."""
 
-    tech = "tech"        # role viết code → thêm coding chart
-    nontech = "nontech"  # role phi kỹ thuật → radar năng lực là chart chủ đạo
+    tech = "tech"        # coding role → adds the coding chart
+    nontech = "nontech"  # non-technical role → the competency radar leads
 
 
 class Recommendation(str, Enum):
-    """Khuyến nghị tuyển dụng (thang 5 mức, ánh xạ màu badge trong report)."""
+    """Hiring recommendation (5-level scale, mapped to badge colours in the report)."""
 
     strong_hire = "strong_hire"
     hire = "hire"
@@ -30,66 +30,66 @@ class Recommendation(str, Enum):
 
 
 class CompetencyScore(BaseModel):
-    """Một năng lực được chấm, kèm trọng số ưu tiên và evidence."""
+    """One scored competency, with its priority weight and evidence."""
 
     name: str = Field(
-        description="Tên năng lực, NGẮN GỌN (≤ ~22 ký tự) để hiển thị đẹp trên chart"
+        description="Competency name, SHORT (≤ ~22 chars) so it fits on charts"
     )
-    score: float = Field(ge=0, le=5, description="Điểm 0..5")
+    score: float = Field(ge=0, le=5, description="Score 0..5")
     weight: float = Field(
-        default=0.0, ge=0, le=1, description="Trọng số ưu tiên 0..1 (từ evaluation_brief)"
+        default=0.0, ge=0, le=1, description="Priority weight 0..1 (from evaluation_brief)"
     )
-    rationale: str = Field(description="1-2 câu lý do, bám sát evidence quan sát được")
+    rationale: str = Field(description="1-2 sentence justification grounded in observed evidence")
     evidence: str | None = Field(
-        default=None, description="Trích dẫn/diễn giải ngắn từ transcript hoặc code"
+        default=None, description="Short quote/paraphrase from the transcript or code"
     )
 
 
 class CodingEval(BaseModel):
-    """Đánh giá phần coding — CHỈ cho track tech. Các trục dùng để vẽ chart."""
+    """Coding evaluation — tech track ONLY. These axes feed the coding chart."""
 
-    correctness: float = Field(ge=0, le=5, description="Tính đúng đắn của lời giải")
-    code_quality: float = Field(ge=0, le=5, description="Chất lượng/độ sạch của code")
-    problem_solving: float = Field(ge=0, le=5, description="Tư duy giải quyết vấn đề")
-    communication: float = Field(ge=0, le=5, description="Giải thích/diễn đạt khi code")
-    tests_passed: int | None = Field(default=None, description="Số test pass (nếu có)")
-    tests_total: int | None = Field(default=None, description="Tổng test (nếu có)")
-    notes: str = Field(default="", description="Nhận xét ngắn về phần coding")
+    correctness: float = Field(ge=0, le=5, description="Correctness of the solution")
+    code_quality: float = Field(ge=0, le=5, description="Code quality / cleanliness")
+    problem_solving: float = Field(ge=0, le=5, description="Problem-solving approach")
+    communication: float = Field(ge=0, le=5, description="Explaining their thinking while coding")
+    tests_passed: int | None = Field(default=None, description="Tests passed (if any)")
+    tests_total: int | None = Field(default=None, description="Total tests (if any)")
+    notes: str = Field(default="", description="Short note on the coding part")
 
 
 class ScoreCard(BaseModel):
-    """Structured output của Inspector/Judge Agent — nguồn dữ liệu cho report.
+    """Structured output of the Inspector/Judge Agent — the data source for the report.
 
-    ``candidate_name``/``position``/``track`` sẽ được ghi đè deterministic từ
-    request sau khi parse (không tin LLM cho mấy trường định danh này)."""
+    ``candidate_name``/``position``/``track`` are overwritten deterministically from
+    the request after parsing (the LLM is not trusted with identity fields)."""
 
     candidate_name: str = Field(default="Candidate")
     position: str = Field(default="")
     track: Track = Field(default=Track.tech)
     overall_score: float = Field(
-        ge=0, le=5, description="Điểm tổng 0..5 (cân theo trọng số các năng lực)"
+        ge=0, le=5, description="Overall score 0..5 (weighted by competency weights)"
     )
-    recommendation: Recommendation = Field(description="Khuyến nghị tuyển dụng")
-    headline: str = Field(description="MỘT câu kết luận súc tích về ứng viên")
-    summary: str = Field(description="Tóm tắt điều hành 3-5 câu cho HR")
+    recommendation: Recommendation = Field(description="Hiring recommendation")
+    headline: str = Field(description="ONE concise verdict sentence about the candidate")
+    summary: str = Field(description="3-5 sentence executive summary for HR")
     competencies: list[CompetencyScore] = Field(
-        min_length=3, description="≥ 3 năng lực, bám theo evaluation_brief"
+        min_length=3, description="≥ 3 competencies, following evaluation_brief"
     )
-    strengths: list[str] = Field(default_factory=list, description="Điểm mạnh (bullet)")
-    concerns: list[str] = Field(default_factory=list, description="Điểm cần lưu ý")
+    strengths: list[str] = Field(default_factory=list, description="Strengths (bullets)")
+    concerns: list[str] = Field(default_factory=list, description="Concerns to watch")
     red_flags: list[str] = Field(
-        default_factory=list, description="Cảnh báo nghiêm trọng (nếu có)"
+        default_factory=list, description="Serious red flags (if any)"
     )
     coding_eval: CodingEval | None = Field(
-        default=None, description="Chỉ điền cho track tech; null cho nontech"
+        default=None, description="Tech track only; null for nontech"
     )
     next_steps: str | None = Field(
-        default=None, description="Đề xuất bước tiếp theo cho HR (vòng sau, lưu ý...)"
+        default=None, description="Suggested next steps for HR (next round, caveats...)"
     )
 
 
 class IntegritySummary(BaseModel):
-    """Tóm tắt liêm chính buổi thi — tính DETERMINISTIC từ proctor_events."""
+    """Session integrity summary — computed DETERMINISTICALLY from proctor_events."""
 
     total_violations: int = 0
     high_severity_count: int = 0
@@ -99,46 +99,47 @@ class IntegritySummary(BaseModel):
 
 
 class EvaluationRequest(BaseModel):
-    """Payload backend gửi sang Inspector Agent khi kết thúc phỏng vấn."""
+    """Payload the backend sends to the Inspector Agent when an interview ends."""
 
     interview_id: str
     candidate_name: str = "Candidate"
     position: str = ""
     language: str = Field(
         default="en",
-        description="Ngôn ngữ report ('en' | 'vi') — HR chọn ở UI khi tạo interview",
+        description="Report language ('en' | 'vi') — chosen by HR when creating the interview",
     )
     track: str | None = Field(
         default=None,
-        description="'tech' | 'nontech'. Bỏ trống → suy ra từ assignment.type",
+        description="'tech' | 'nontech'. Empty → inferred from assignment.type",
     )
     evaluation_brief: str = Field(
-        default="", description="Tiêu chí chấm điểm do Planning Agent sinh ra"
+        default="", description="Scoring criteria produced by the Planning Agent"
     )
     interview_brief: str = Field(
-        default="", description="Bối cảnh ứng viên (tùy chọn, giúp chấm chính xác hơn)"
+        default="", description="Candidate context (optional, improves scoring accuracy)"
     )
     transcript: list[dict] = Field(
         default_factory=list, description="conversation_history: [{role, content}]"
     )
-    assignment: dict | None = Field(default=None, description="Bài tập đã sinh")
+    assignment: dict | None = Field(default=None, description="The generated assignment")
     assignment_result: dict | None = Field(
-        default=None, description="Bài làm + kết quả của ứng viên"
+        default=None, description="The candidate's answers + results"
     )
     last_run_result: dict | None = Field(
-        default=None, description="Kết quả chạy code gần nhất"
+        default=None, description="Latest code run result"
     )
     proctor_events: list[dict] = Field(
-        default_factory=list, description="Tín hiệu chống gian lận trong phiên"
+        default_factory=list, description="Anti-cheating signals from the session"
     )
 
 
 class EvaluationResponse(BaseModel):
-    """Kết quả Inspector trả về backend.
+    """What the Inspector returns to the backend.
 
-    ai-services KHÔNG giữ DB/đĩa: trả PDF dưới dạng base64 để backend tự lưu.
-    ``report`` là dict có cấu trúc (scorecard + integrity + meta) để lưu DB/hiển
-    thị; ``report_markdown`` là bản markdown; ``pdf_base64`` là PDF đã render."""
+    ai-services keeps NO database/disk: the PDF comes back base64-encoded for the
+    backend to store. ``report`` is a structured dict (scorecard + integrity +
+    meta) to persist/display; ``report_markdown`` is the markdown copy;
+    ``pdf_base64`` is the rendered PDF."""
 
     interview_id: str
     report: dict

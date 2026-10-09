@@ -1,19 +1,19 @@
-"""Bộ render biểu đồ cho Inspector report — matplotlib, trả PNG bytes.
+"""Chart renderers for the Inspector report — matplotlib, returning PNG bytes.
 
-Đây là phần "tool vẽ" của Judge Agent: deterministic (KHÔNG gọi LLM). Tham số
-vào là các con số trong ``ScoreCard`` mà LLM đã chấm — nên report đẹp *và* chính
-xác là nhờ điểm số đúng, không phải nhờ LLM tự bịa toạ độ.
+This is the Judge Agent's "drawing tool": deterministic (NO LLM calls). Inputs are
+the numbers in the ``ScoreCard`` the LLM produced — so the report is pretty *and*
+accurate because the scores are right, not because the LLM invented coordinates.
 
-Theme thống nhất (palette xanh emerald của GreenTemis, font DejaVu để hiện được
-tiếng Việt, thang màu theo điểm) để mọi biểu đồ trong một report — và giữa các
-report — trông đồng bộ, cao cấp.
+One shared theme (VoxHire's emerald palette, the DejaVu font so Vietnamese
+renders, a score-based colour scale) keeps every chart in a report — and across
+reports — consistent and polished.
 
-Bộ chart:
-- ``overall_gauge``        : đồng hồ bán nguyệt cho điểm tổng (cả 2 track).
-- ``competency_radar``     : radar/mạng nhện magnitude năng lực (chủ đạo nontech).
-- ``score_breakdown_barh`` : bar ngang xếp hạng năng lực (cả 2 track).
-- ``coding_dimensions``    : bar các trục coding (chỉ track tech).
-- ``test_pass_donut``      : donut tỉ lệ pass test (tech, nếu có test).
+Charts:
+- ``overall_gauge``        : semicircle dial for the overall score (both tracks).
+- ``competency_radar``     : competency radar / spider chart (leads for nontech).
+- ``score_breakdown_barh`` : horizontal bars ranking competencies (both tracks).
+- ``coding_dimensions``    : bars for the coding axes (tech track only).
+- ``test_pass_donut``      : test pass-rate donut (tech, when tests exist).
 """
 
 import io
@@ -21,25 +21,25 @@ from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # headless: không cần display
+matplotlib.use("Agg")  # headless: no display needed
 
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
 from matplotlib.patches import Circle, Wedge  # noqa: E402
 
-# ── Palette (đồng bộ với report PDF) ──────────────────────────────────────────
-INK = "#0f172a"          # slate-900 — chữ chính
-MUTED = "#64748b"        # slate-500 — chữ phụ
-GRID = "#e2e8f0"         # slate-200 — lưới / track nền của bar
+# ── Palette (kept in sync with the PDF report) ───────────────────────────────
+INK = "#0f172a"          # slate-900 — primary text
+MUTED = "#64748b"        # slate-500 — secondary text
+GRID = "#e2e8f0"         # slate-200 — grid / bar background track
 ACCENT = "#10b981"       # emerald-500 — brand
 ACCENT_DARK = "#047857"  # emerald-700
 WHITE = "#ffffff"
 
-# Thang màu theo điểm (0..max): đỏ → hổ phách → teal → emerald.
+# Score colour scale (0..max): red → amber → teal → emerald.
 _SCALE = [(0.40, "#ef4444"), (0.60, "#f59e0b"), (0.80, "#14b8a6"), (1.01, "#10b981")]
 
-# Font DejaVu bundle trong repo (đủ glyph tiếng Việt) — đồng bộ với pdf.py.
+# DejaVu font bundled in the repo (full Vietnamese glyphs) — same as pdf.py.
 _FONT_DIR = Path(__file__).resolve().parents[3] / "infra" / "fonts"
 _FONT_FAMILY = "DejaVu Sans"
 _FONTS_REGISTERED = False
@@ -87,7 +87,7 @@ def _score_color(score: float, max_score: float = 5.0) -> str:
 
 
 def _wrap(label: str, width: int = 13) -> str:
-    """Ngắt nhãn dài thành tối đa 2 dòng cho gọn quanh radar/trục."""
+    """Wrap long labels onto at most 2 lines so they fit around the radar/axes."""
     words = str(label).split()
     if not words:
         return ""
@@ -113,7 +113,7 @@ def _png(fig, dpi: int = 200) -> bytes:
 
 # ── Charts ────────────────────────────────────────────────────────────────────
 def overall_gauge(score: float, *, max_score: float = 5.0, label: str = "") -> bytes:
-    """Đồng hồ bán nguyệt: 4 cung màu theo thang điểm + kim chỉ + số lớn ở giữa."""
+    """Semicircle dial: 4 coloured bands by score + needle + large number in the middle."""
     _theme()
     fig, ax = plt.subplots(figsize=(5.0, 3.1))
     ax.set_aspect("equal")
@@ -149,10 +149,10 @@ def competency_radar(
     labels: list[str], scores: list[float], *, max_score: float = 5.0,
     title: str | None = None,
 ) -> bytes:
-    """Radar/mạng nhện magnitude năng lực. Cần ≥ 3 trục để thành đa giác."""
+    """Competency radar / spider chart. Needs ≥ 3 axes to form a polygon."""
     _theme()
     n = len(labels)
-    if n < 3:  # radar 2 trục vô nghĩa — đệm cho đủ 3
+    if n < 3:  # a 2-axis radar is meaningless — pad to 3
         labels = list(labels) + [""] * (3 - n)
         scores = list(scores) + [0.0] * (3 - n)
         n = 3
@@ -186,7 +186,7 @@ def score_breakdown_barh(
     items: list[dict], *, max_score: float = 5.0, title: str | None = None,
     language: str = "en",
 ) -> bytes:
-    """Bar ngang xếp hạng năng lực (cao → thấp). items: {name, score, weight}."""
+    """Horizontal bars ranking competencies (high → low). items: {name, score, weight}."""
     _theme()
     wt_lbl = "tr.số" if str(language).lower().startswith("vi") else "wt."
     items = sorted(items, key=lambda x: x.get("score", 0.0))
@@ -226,7 +226,7 @@ def score_breakdown_barh(
 def coding_dimensions(
     dims: dict[str, float], *, max_score: float = 5.0, title: str | None = None,
 ) -> bytes:
-    """Bar dọc các trục đánh giá coding (track tech). dims: {tên_trục: điểm}."""
+    """Vertical bars for the coding axes (tech track). dims: {axis_name: score}."""
     _theme()
     names = [_wrap(k, 11) for k in dims]
     scores = [float(v) for v in dims.values()]
@@ -261,7 +261,7 @@ def coding_dimensions(
 def test_pass_donut(
     passed: int, total: int, *, title: str | None = None, language: str = "en",
 ) -> bytes:
-    """Donut tỉ lệ pass test (track tech, nếu có test)."""
+    """Test pass-rate donut (tech track, when tests exist)."""
     _theme()
     pass_lbl = "test đạt" if str(language).lower().startswith("vi") else "test pass"
     total = max(int(total), 0)

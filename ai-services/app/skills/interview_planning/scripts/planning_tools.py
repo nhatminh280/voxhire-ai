@@ -1,14 +1,15 @@
 """
-Interview Planning tools — grounding cho Planning Agent (hybrid design).
+Interview Planning tools — grounding for the Planning Agent (hybrid design).
 
-Hai tool duy nhất, đều deterministic, KHÔNG sinh nội dung phỏng vấn:
-  - match_skills      : đối chiếu CV vs required_skills → matched / gaps (tránh
-                        LLM "ảo giác" rằng ứng viên có kỹ năng không hề có trong CV).
-  - search_problem_bank: trả về các bài coding ỨNG VIÊN có test_cases đã kiểm chứng,
-                        để LLM CHỌN/điều chỉnh — không bịa bài coding với test sai.
+Just two tools, both deterministic, and neither generates interview content:
+  - match_skills      : CV vs required_skills → matched / gaps (stops the LLM from
+                        "hallucinating" that the candidate has a skill the CV lacks).
+  - search_problem_bank: returns CANDIDATE coding problems with verified test_cases
+                        for the LLM to PICK/adapt — instead of inventing a problem
+                        with wrong tests.
 
-Việc sinh competencies, câu hỏi, rubric do LLM brain tự suy luận từ CV/JD markdown
-+ các facts grounding này, rồi xuất ra InterviewPlan qua response_format.
+Competencies, questions and rubrics are reasoned out by the LLM from the CV/JD
+text plus these grounding facts.
 """
 
 from typing import Annotated
@@ -16,14 +17,15 @@ from typing import Annotated
 from agent_framework import tool
 from pydantic import Field
 
-# Dùng CHUNG bộ khớp skill (word-boundary + alias) với JD-analysis để
-# matched/gaps nhất quán với required_skills và không false positive ("go" trong
-# "google", "java" trong "javascript", còn "nodejs/k8s/postgres" vẫn khớp đúng).
+# SHARE the skill matcher (word-boundary + aliases) with JD analysis so matched/
+# gaps stay consistent with required_skills without false positives ("go" in
+# "google", "java" in "javascript", while "nodejs/k8s/postgres" still match).
 from app.skills.jd_analysis.scripts.jd_tools import skill_present
 
-# ── Kho bài coding theo (domain, level) — test_cases đã kiểm chứng ────────────
-# Quan trọng: test_cases ở đây phải chạy được, vì Code Assignment Agent sẽ dùng
-# chúng để chấm ứng viên. LLM được phép sửa nhẹ statement nhưng GIỮ test_cases.
+# ── Coding problem bank by (domain, level) — verified test_cases ─────────────
+# Important: these test_cases must actually run, because the Code Assignment Agent
+# uses them to grade candidates. The LLM may lightly edit the statement but must
+# KEEP the test_cases.
 _CODING_PROBLEMS = {
     ("backend", "junior"): {
         "title": "Two Sum",
@@ -195,7 +197,7 @@ def search_problem_bank(
     if you adapt one of these, rework the statement to fit the role."""
     level = level if level in _VALID_LEVELS else "mid"
 
-    # Ưu tiên đúng (domain, level), rồi (domain, mid), rồi backend cùng level.
+    # Prefer an exact (domain, level), then (domain, mid), then backend at the same level.
     candidates: list[dict] = []
     for key in [(domain, level), (domain, "mid"), ("backend", level), ("backend", "mid")]:
         problem = _CODING_PROBLEMS.get(key)

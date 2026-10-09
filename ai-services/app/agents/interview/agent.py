@@ -512,11 +512,12 @@ def _bridge_livekit_env() -> None:
 
 
 def _start_health_server() -> None:
-    """Minimal HTTP server on PORT (default 8080) for AgentBase liveness probe.
+    """Minimal HTTP server on PORT (default 8080) for container liveness probes.
 
-    AgentBase Runtime requires GET /health → 200 on port 8080 before marking
-    the runtime ACTIVE. The LiveKit worker doesn't expose HTTP, so we spin up
-    a tiny server in a daemon thread that stays alive for the worker's lifetime.
+    Container platforms commonly probe GET /health on $PORT before routing
+    traffic or marking a service healthy. The LiveKit worker doesn't expose
+    HTTP, so we spin up a tiny server in a daemon thread that stays alive for
+    the worker's lifetime.
     """
     import http.server
     import threading

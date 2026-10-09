@@ -1,2 +1,2 @@
-# Ảnh/PDF render ra khi chạy demo_report.py — artifact cục bộ, không commit.
+# Images/PDFs rendered by demo_report.py — local artifacts, do not commit.
 _out/

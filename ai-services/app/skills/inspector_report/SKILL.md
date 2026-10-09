@@ -77,9 +77,14 @@ python -m app.test.inspector.demo_report
 ## How Inspector Agent uses this skill
 
 `app/agents/inspector/agent.py` → `run_inspector_agent(EvaluationRequest)`:
-1. Derive `track` (tech/nontech) from assignment.
-2. LLM scores → `ScoreCard` JSON (JSON-in-prompt + retry — avoids `response_format` which Gemma truncates).
-3. Compute `IntegritySummary` deterministically from `proctor_events`.
-4. Call `build_pdf(sc, integrity)` + `build_markdown(sc, integrity)` → `EvaluationResponse`.
+1. Derive `track` (tech/nontech) from the assignment.
+2. Compute `IntegritySummary` deterministically from `proctor_events`.
+3. The LLM runs a tool loop: it pulls the evaluation brief, transcript evidence,
+   coding context and integrity summary, records each competency with
+   `score_competency()`, then locks the result in with `finalize_scorecard()`
+   (which also computes the weighted overall score if the LLM omits it).
+4. `generate_report()` calls `build_pdf(sc, integrity)` + `build_markdown(sc, integrity)`
+   → `EvaluationResponse` (the agent falls back to calling them directly if the
+   LLM skips that step).
 
 ai-services is stateless — returns PDF as base64; backend saves the file.

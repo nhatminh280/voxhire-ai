@@ -1,7 +1,7 @@
-"""Grounding 2 tầng: keyword base + overlay semantic phòng thủ (không network).
+"""Two-layer grounding: keyword base + defensive semantic overlay (no network).
 
-``_parse_grounding`` là chốt an toàn — JSON analyst hợp lệ thì overlay lên base,
-hỏng/thiếu field thì giữ nguyên base. Test thuần, không gọi LLM.
+``_parse_grounding`` is the safety latch — valid analyst JSON is overlaid on the
+base, broken/missing fields keep the base. Pure tests, no LLM calls.
 """
 
 import json
@@ -49,7 +49,7 @@ def test_parse_grounding_overlays_valid_json():
         "assignment": {"type": "coding", "mode": "dsa",
                        "ai_assistant": "disabled", "difficulty": "easy"},
     })
-    # LLM hay bọc thêm chữ/markdown — parser phải bóc { ... } ra được.
+    # LLMs often wrap the JSON in prose/markdown — the parser must extract { ... }.
     g = A._parse_grounding("Here you go:\n```json\n" + payload + "\n```", base)
 
     assert g["seniority_level"] == "mid"
@@ -57,7 +57,7 @@ def test_parse_grounding_overlays_valid_json():
     assert g["skill_gaps"] == ["airflow"]
     assert [c["name"] for c in g["competencies"]] == ["Data pipelines", "SQL modeling"]
     assert g["assignment"]["mode"] == "dsa"
-    # domain/level đổi → tham chiếu bài được làm tươi theo (data, mid).
+    # domain/level changed → the problem reference is refreshed to (data, mid).
     assert g["suggested_difficulty"] in ("easy", "medium", "hard")
 
 
@@ -68,22 +68,22 @@ def test_parse_grounding_overlays_evidence_and_mandatory():
         "skills_evidence": [
             {"name": "python", "years": 5, "evidence": "built 3 prod services"},
             {"name": "kafka", "years": 0, "evidence": ""},
-            {"name": "", "evidence": "ignored — no name"},   # sai → bỏ
-            "not-a-dict",                                      # sai kiểu → bỏ
+            {"name": "", "evidence": "ignored — no name"},   # invalid → dropped
+            "not-a-dict",                                      # wrong type → dropped
         ],
     })
     g = A._parse_grounding(payload, base)
 
     assert g["mandatory_skills"] == ["python", "kubernetes"]
     ev = g["skills_evidence"]
-    assert [e["name"] for e in ev] == ["python", "kafka"]   # 2 cái hợp lệ
+    assert [e["name"] for e in ev] == ["python", "kafka"]   # the 2 valid ones
     assert ev[0]["years"] == 5 and ev[0]["evidence"] == "built 3 prod services"
     assert ev[1]["years"] is None                            # years 0 → None
 
 
 def test_parse_grounding_renormalizes_competency_weights():
     base = A._ground(_REQ)
-    # LLM trả weight KHÔNG tổng 100 → parser phải renormalize về đúng 100.
+    # LLM weights that do NOT sum to 100 → the parser must renormalize to exactly 100.
     payload = json.dumps({
         "competencies": [
             {"name": "System design", "weight": 5},
@@ -104,13 +104,13 @@ def test_parse_grounding_broken_json_keeps_base():
 
 def test_parse_grounding_ignores_invalid_fields():
     base = A._ground(_REQ)
-    # seniority lạ + competencies sai kiểu → bỏ qua, giữ base; domain hợp lệ → nhận.
+    # unknown seniority + mistyped competencies → ignored, keep base; valid domain → accepted.
     payload = json.dumps({
         "seniority_level": "wizard",
         "domain": "frontend",
         "competencies": "not a list",
     })
     g = A._parse_grounding(payload, base)
-    assert g["seniority_level"] == base["seniority_level"]   # 'wizard' bị từ chối
-    assert g["domain"] == "frontend"                          # hợp lệ → overlay
-    assert g["competencies"] == base["competencies"]          # sai kiểu → giữ base
+    assert g["seniority_level"] == base["seniority_level"]   # 'wizard' is rejected
+    assert g["domain"] == "frontend"                          # valid → overlaid
+    assert g["competencies"] == base["competencies"]          # wrong type → keep base

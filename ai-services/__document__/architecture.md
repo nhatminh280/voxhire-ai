@@ -1,5 +1,10 @@
 # Architecture — Planning Agent
 
+> **Outdated in parts.** This document describes an earlier design where the Planning
+> Agent returned a single JSON `InterviewPlan` with structured topics. The current agent
+> produces three markdown briefs in sequence after a two-layer grounding step — see the
+> module docstring of `app/agents/planning/agent.py` and `app/skills/interview-planning/SKILL.md`.
+
 > **Audience:** engineers and AI assistants who need to understand the Planning
 > Agent end-to-end before reading, changing, or extending it. This document is
 > meant to be **self-contained**: every concept it relies on is explained here at
@@ -12,7 +17,7 @@
 
 ## 1. What this subsystem does
 
-The Planning Agent is the **first** of the four agents in GreenTemis (Planning →
+The Planning Agent is the **first** of the four agents in VoxHire (Planning →
 Interview → Code Assignment → Inspector). It is the **orchestrator's brain for a
 single candidate**: given the raw inputs of one hiring case, it produces the
 plan that the other three agents execute.
@@ -67,11 +72,11 @@ answer. **We never hand-roll this loop** — that is MAF's job.
 
 The chat client is `OpenAIChatCompletionClient` pointed at any
 **OpenAI-compatible** endpoint. Endpoint, model name, and key all come from
-`.env` (see [§6](#6-configuration)), so the *same code* runs against the company
-Gemma/MaaS gateway, a self-hosted vLLM, or a local Ollama.
+`.env` (see [§6](#6-configuration)), so the *same code* runs against a hosted
+gateway, a self-hosted vLLM, or a local Ollama.
 
 > **Why `OpenAIChatCompletionClient` and not `OpenAIChatClient`?** The latter
-> calls `/v1/responses`, a route many OpenAI-compatible gateways (incl. VNG MaaS)
+> calls `/v1/responses`, a route many OpenAI-compatible gateways
 > do not implement — it returns a misleading `404 "model not found"`.
 > `OpenAIChatCompletionClient` calls the universally-supported
 > `/v1/chat/completions`. This choice is load-bearing; do not "simplify" it.
@@ -191,7 +196,7 @@ All paths are under `ai-services/`.
 ## 5. The two output paths
 
 `run_planning_agent` is **defensive** about gateways that don't fully implement
-OpenAI features (the company Gemma gateway is the constraint we design around).
+OpenAI features (the hosted gateway it was first built against was the constraint).
 
 ```
    run_planning_agent(req)
@@ -241,8 +246,8 @@ Nothing is hardcoded.
 | Setting | Source | Default | Meaning |
 | --- | --- | --- | --- |
 | `openai_api_key` | `.env` / process env | `""` | Key for the LLM gateway. |
-| `openai_base_url` | YAML / process env | VNG MaaS URL | OpenAI-compatible endpoint. |
-| `planning_model` | YAML / process env | `google/gemma-4-31b-it` | Model name as the provider exposes it. |
+| `openai_base_url` | YAML / process env | `http://localhost:8100/v1` (local vLLM) | OpenAI-compatible endpoint. |
+| `planning_model` | YAML / process env | `Qwen/Qwen3-8B-AWQ` | Model name as the provider exposes it. |
 | `planning_temperature` | YAML / process env | `0.4` | Low → stable, fact-anchored plans. |
 | `planning_max_tokens` | YAML / process env | `8192` | Output ceiling — must fit a full plan or JSON truncates (see #7 in known-issues). |
 | `mcp_host` / `mcp_port` | YAML / process env | `0.0.0.0` / `8001` | Bind for the uvicorn server. |

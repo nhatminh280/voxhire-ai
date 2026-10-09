@@ -1,9 +1,9 @@
 """Prompts cho Inspector (Judge) Agent — tool-based agentic flow.
 
-Agent không nhận một prompt khổng lồ nữa. Thay vào đó:
-- System prompt: giải thích vai trò + hướng dẫn từng bước dùng tools.
-- User prompt: chỉ kick-off với thông tin tối thiểu (candidate + track).
-  Agent tự pull data qua tools khi cần.
+The agent no longer receives one giant prompt. Instead:
+- System prompt: explains the role + step-by-step guidance for using the tools.
+- User prompt: just a kick-off with minimal info (candidate + track).
+  The agent pulls data through the tools as needed.
 """
 
 from app.schemas.evaluation import EvaluationRequest
@@ -75,12 +75,12 @@ Adjust DOWN if there are serious integrity red_flags.
 5. **Call finalize_scorecard() exactly once**, at the very end.
 """.strip()
 
-# Tên ngôn ngữ chèn vào golden rule #4 — HR chọn ở UI khi tạo interview.
+# Language name injected into golden rule #4 — chosen by HR when creating the interview.
 _LANG_NAME = {"en": "English", "vi": "Vietnamese (tiếng Việt)"}
 
 
 def _norm_lang(language: str | None) -> str:
-    """Chuẩn hóa về 'en' | 'vi' (cùng quy ước với Interview Agent)."""
+    """Normalize to 'en' | 'vi' (same convention as the Interview Agent)."""
     return "vi" if str(language or "").lower().startswith("vi") else "en"
 
 
@@ -90,8 +90,8 @@ def build_instructions(language: str = "en") -> str:
 
 
 def build_user_prompt(req: EvaluationRequest, track: str) -> str:
-    """Kick-off message: chỉ đủ để agent biết ai, vị trí gì, track nào.
-    Mọi chi tiết còn lại (transcript, coding, criteria) agent tự pull qua tools."""
+    """Kick-off message: just enough for the agent to know who, which role, which track.
+    Everything else (transcript, coding, criteria) the agent pulls through tools."""
     name = _LANG_NAME[_norm_lang(req.language)]
     return (
         f"Evaluate the following candidate and produce a ScoreCard using your tools.\n\n"

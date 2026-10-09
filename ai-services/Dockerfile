@@ -4,7 +4,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     HF_HOME=/root/.cache/huggingface \
-    GREENTEMIS_REPO_ROOT=/app
+    VOXHIRE_REPO_ROOT=/app
 
 WORKDIR /app
 
@@ -26,10 +26,10 @@ RUN python scripts/prefetch_models.py
 
 COPY ai-services/app ./app
 COPY ai-services/mock ./mock
-# Bundle non-secret YAML config into the image (no volume mounts on AgentBase).
+# Bundle non-secret YAML config into the image (works without volume mounts).
 COPY configs ./configs
 
-# Local default 8001; AgentBase Runtime sets PORT=8080 (platform routes to 8080).
+# Local default 8001; container platforms can override it with PORT.
 # Set AGENT_MODE=interview to run the LiveKit voice worker instead of the REST server.
 EXPOSE 8001
 CMD ["sh", "-c", "if [ \"$AGENT_MODE\" = 'interview' ]; then exec python -m app.agents.interview.agent start; else exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8001}; fi"]

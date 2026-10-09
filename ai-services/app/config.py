@@ -9,7 +9,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-_REPO_ROOT = Path(os.environ.get("GREENTEMIS_REPO_ROOT", Path(__file__).resolve().parents[2]))
+_REPO_ROOT = Path(os.environ.get("VOXHIRE_REPO_ROOT", Path(__file__).resolve().parents[2]))
 _CONFIG_FILE = _REPO_ROOT / "configs" / "ai-services.yml"
 _DOTENV_SECRET_FIELDS = {
     "openai_api_key",
@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     coding_assistant_temperature: float = 0.3
     coding_assistant_max_tokens: int = 2048
 
-    # Inspector (Judge) Agent — chấm điểm + sinh report. Empty model → fallback
+    # Inspector (Judge) Agent — scoring + report. Empty model → fallback
     # planning_model. Defaults in configs/ai-services.yml.
     inspector_model: str = ""
     inspector_temperature: float = 0.3
@@ -176,10 +176,10 @@ class Settings(BaseSettings):
     proctoring_allow_interruptions: bool = False
 
     # Monitoring — OpenTelemetry export to Arize Phoenix UI (local)
-    otel_enabled: bool = False                            # bật/tắt tracing
+    otel_enabled: bool = False                            # turn tracing on/off
     otel_otlp_endpoint: str = "http://localhost:6006/v1/traces"  # Phoenix OTLP HTTP
     otel_console: bool = False                            # in span ra console (debug)
-    otel_sensitive: bool = True   # log cả nội dung prompt/response (dev only)
+    otel_sensitive: bool = True   # also log prompt/response content (dev only)
 
     @classmethod
     def settings_customise_sources(

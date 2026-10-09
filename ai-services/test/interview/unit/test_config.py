@@ -12,8 +12,8 @@ def test_non_secret_defaults():
 
     assert s.agent_name == "interview-agent"
     assert s.mcp_sse_url == "http://localhost:8001/mcp/sse"
-    assert s.openai_base_url == "https://maas-llm-aiplatform-hcm.api.vngcloud.vn/v1"
-    assert s.openai_model == "minimax/minimax-m2.5"
+    assert s.openai_base_url == "http://localhost:8100/v1"
+    assert s.openai_model == "Qwen/Qwen3-8B-AWQ"
     assert s.interview_max_tokens == 1000
     assert s.language == "en"
 
@@ -22,8 +22,8 @@ def test_non_secret_defaults():
     assert s.stt_model == yaml_defaults["stt_model"]
     assert s.stt_vi_base_url == yaml_defaults["stt_vi_base_url"]
     assert s.stt_vi_model == yaml_defaults["stt_vi_model"]
-    # TTS is the remote Kokoro deployment; its base_url is a tunnel that
-    # changes, so assert it tracks the yml config rather than a literal.
+    # Speech endpoints are deployment-specific, so assert they track the yml
+    # config rather than a literal.
     assert s.tts_base_url == yaml_defaults["tts_base_url"]
     assert s.tts_model == yaml_defaults["tts_model"]
     assert s.tts_voice == "af_bella"
@@ -58,5 +58,5 @@ def test_dotenv_only_loads_keys_and_secrets(tmp_path):
     yaml_defaults = _load_yaml_config()
 
     assert s.openai_api_key == "secret"
-    assert s.openai_model == "minimax/minimax-m2.5"
+    assert s.openai_model == "Qwen/Qwen3-8B-AWQ"
     assert s.stt_base_url == yaml_defaults["stt_base_url"]

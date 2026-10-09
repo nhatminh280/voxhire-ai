@@ -7,8 +7,8 @@ def test_non_secret_defaults_from_yaml():
     s = Settings(_env_file=None)
 
     assert s.backend_url == "http://localhost:8000"
-    assert s.openai_base_url == "https://maas-llm-aiplatform-hcm.api.vngcloud.vn/v1"
-    assert s.planning_model == "google/gemma-4-31b-it"
+    assert s.openai_base_url == "http://localhost:8100/v1"
+    assert s.planning_model == "Qwen/Qwen3-8B-AWQ"
     assert s.mcp_port == 8001
 
 
@@ -24,8 +24,8 @@ def test_dotenv_only_loads_openai_api_key(tmp_path):
     s = Settings(_env_file=env_file)
 
     assert s.openai_api_key == "secret"
-    assert s.openai_base_url == "https://maas-llm-aiplatform-hcm.api.vngcloud.vn/v1"
-    assert s.planning_model == "google/gemma-4-31b-it"
+    assert s.openai_base_url == "http://localhost:8100/v1"
+    assert s.planning_model == "Qwen/Qwen3-8B-AWQ"
 
 
 def test_process_env_can_override_runtime_config(monkeypatch):

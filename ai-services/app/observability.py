@@ -1,19 +1,21 @@
 """
-Monitoring cho agents — OpenTelemetry export sang Arize Phoenix UI (local).
+Agent monitoring — OpenTelemetry export to the Arize Phoenix UI (local).
 
-MAF (agent_framework) đã instrument sẵn mọi LLM call, tool call và agent run bằng
-OpenTelemetry. Ta chỉ cần cấu hình providers + exporter để trace chảy về Phoenix.
+MAF (agent_framework) already instruments every LLM call, tool call and agent run
+with OpenTelemetry. We only configure the providers + exporter so traces reach
+Phoenix.
 
-Cách dùng:
-  1. Chạy Phoenix local (UI ở http://localhost:6006):
+Usage:
+  1. Run Phoenix locally (UI at http://localhost:6006):
        pip install arize-phoenix
        python -m phoenix.server.main serve
-     hoặc docker:
+     or with docker:
        docker run -p 6006:6006 arizephoenix/phoenix:latest
-  2. Đặt OTEL_ENABLED=true trong .env rồi khởi động ai-services.
-  3. Gọi POST /api/v1/planning/plan → xem trace (LLM, tool, latency, token) ở Phoenix.
+  2. Set OTEL_ENABLED=true in .env, then start ai-services.
+  3. Call POST /api/v1/planning/plan → inspect the trace (LLM, tools, latency,
+     tokens) in Phoenix.
 
-Idempotent: gọi nhiều lần cũng chỉ cấu hình một lần.
+Idempotent: calling it repeatedly configures only once.
 """
 
 import logging
@@ -26,9 +28,9 @@ _CONFIGURED = False
 
 
 def setup_observability() -> None:
-    """Bật OpenTelemetry + đẩy trace tới Phoenix nếu settings.otel_enabled.
+    """Enable OpenTelemetry + ship traces to Phoenix when settings.otel_enabled.
 
-    No-op khi tắt hoặc khi đã cấu hình rồi — an toàn để gọi ở startup.
+    No-op when disabled or already configured — safe to call at startup.
     """
     global _CONFIGURED
     if _CONFIGURED or not settings.otel_enabled:
@@ -42,7 +44,7 @@ def setup_observability() -> None:
             configure_otel_providers,
             enable_instrumentation,
         )
-    except ImportError as exc:  # thiếu dep → cảnh báo, không làm chết app
+    except ImportError as exc:  # missing dependency → warn, don't crash the app
         logger.warning("Observability deps missing, tracing disabled: %s", exc)
         return
 

@@ -9,10 +9,10 @@ from app.config import settings
 BACKEND_URL = settings.backend_url
 
 mcp = FastMCP(
-    name="temis-interview-agent-tools",
+    name="voxhire-interview-agent-tools",
     instructions=(
         "You are an AI interviewer observing and conducting a technical interview "
-        "on the Temis platform. Use these tools to watch the candidate in real time, "
+        "on the VoxHire platform. Use these tools to watch the candidate in real time, "
         "ask follow-up questions, and switch between interview and code modes."
     ),
     host=settings.mcp_host,

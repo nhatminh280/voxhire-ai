@@ -1,7 +1,8 @@
-"""Competency theo CÔNG THỨC (thay chia đều) + chuẩn hoá weight.
+"""FORMULA-based competencies (instead of an even split) + weight normalization.
 
-Trọng số phải: must-have nặng hơn nice-to-have, gap nặng hơn skill đã có, và TỔNG
-luôn đúng 100 dù LLM trả số lệch. Test thuần, không network.
+Weights must: rank must-haves above nice-to-haves, gaps above skills already
+shown, and ALWAYS sum to exactly 100 even when the LLM returns skewed numbers.
+Pure tests, no network.
 """
 
 from app.agents.planning import agent as A
@@ -24,16 +25,16 @@ def test_renormalize_empty_is_empty():
 
 def test_normalize_competencies_dedupes_and_caps_six():
     comps = [{"name": f"c{i}", "weight": 10} for i in range(8)]
-    comps.append({"name": "C0", "weight": 99})  # trùng 'c0' (khác hoa/thường)
+    comps.append({"name": "C0", "weight": 99})  # duplicates 'c0' (case-insensitive)
     out = A._normalize_competencies(comps)
-    assert len(out) == 6                      # cắt còn 6
+    assert len(out) == 6                      # capped at 6
     names = [c["name"] for c in out]
-    assert len(names) == len(set(n.lower() for n in names))  # không trùng
+    assert len(names) == len(set(n.lower() for n in names))  # no duplicates
     assert sum(c["weight"] for c in out) == 100
 
 
 def test_skeleton_weights_gap_and_mandatory_higher():
-    # 'kafka' là gap + must-have → phải nặng nhất; 'docker' chỉ là required.
+    # 'kafka' is a gap + must-have → must weigh the most; 'docker' is only required.
     comps = A._competency_skeleton(
         required_skills=["python", "kafka", "docker"],
         skill_gaps=["kafka"],

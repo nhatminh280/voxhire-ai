@@ -23,7 +23,7 @@ throwaway rule-based code**:
 - `search_problem_bank` — a 4-entry Python dict; three domains have **zero**
   problems; some test cases don't even match the grader's contract.
 
-These are *mì ăn liền* (instant noodles): fast to cook, fine for a screenshot,
+These are *instant noodles*: fast to cook, fine for a screenshot,
 wrong the moment a real JD or CV arrives. **A plan built on wrong facts is a
 confidently wrong plan** — and it then drives three downstream agents and a
 hiring decision. The cost of a bad fact compounds.
@@ -303,7 +303,7 @@ every weighting traces to a stated requirement, not a model whim.
 
 ### 5.2 Close the loop with the Inspector
 
-GreenTemis has four agents; the Inspector produces *actual* scores per
+VoxHire has four agents; the Inspector produces *actual* scores per
 competency. That is **ground-truth signal the planner never sees today**. The
 calibration loop:
 

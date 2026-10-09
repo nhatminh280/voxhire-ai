@@ -1,9 +1,9 @@
 """
-AI Services entrypoint — chạy cả FastAPI (REST) và FastMCP (MCP/SSE) trên cùng port.
+AI Services entrypoint — serves FastAPI (REST) and FastMCP (MCP/SSE) on one port.
 
 Port 8001:
-  /api/v1/planning/plan  ← REST, backend gọi để tạo interview plan
-  /mcp/*                 ← MCP/SSE, Interview Agent (LLM) gọi để conduct interview
+  /api/v1/planning/plan  ← REST, called by the backend to build an interview plan
+  /mcp/*                 ← MCP/SSE, called by the Interview Agent (LLM) during an interview
 """
 
 from fastapi import FastAPI
@@ -17,12 +17,12 @@ from app.mcp.assignment_tools import mcp as assignment_mcp
 from app.mcp.interview_tools import mcp
 from app.observability import setup_observability
 
-# Bật OpenTelemetry → Phoenix (no-op nếu OTEL_ENABLED=false). Gọi trước khi
-# tạo agent để mọi LLM/tool call đều được trace.
+# Enable OpenTelemetry → Phoenix (no-op when OTEL_ENABLED=false). Called before
+# any agent is created so every LLM/tool call is traced.
 setup_observability()
 
 app = FastAPI(
-    title="GreenTemis AI Services",
+    title="VoxHire AI Services",
     description="Planning Agent (REST) + Interview Agent tools (MCP)",
     version="0.1.0",
 )
@@ -33,7 +33,7 @@ app.include_router(assignment_router)
 app.include_router(coding_assistant_router)
 app.include_router(inspector_router)
 
-# MCP server mount — Interview Agent dùng SSE transport tại /mcp/sse.
+# MCP server mount — the Interview Agent uses the SSE transport at /mcp/sse.
 # The child app is already mounted at /mcp, so keep FastMCP's internal mount
 # path at root. Passing /mcp here makes the SSE message endpoint /mcp/mcp/messages.
 app.mount("/mcp", mcp.sse_app(mount_path="/"))

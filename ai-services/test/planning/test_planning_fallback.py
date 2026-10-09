@@ -1,10 +1,11 @@
-"""Planning Agent degrade gracefully khi brief LLM hỏng.
+"""The Planning Agent degrades gracefully when an LLM brief fails.
 
-Một brief timeout/lỗi KHÔNG được làm sập cả request (bản cũ raise → 500). Thay
-vào đó brief lỗi rơi về fallback deterministic dựng từ grounding facts.
+A brief that times out or errors must NOT take down the whole request (the old
+version raised → 500). Instead the failed brief falls back to a deterministic one
+built from the grounding facts.
 
-Các test này CÔ LẬP network: mock ``_ground_semantic`` để trả thẳng keyword base
-(không gọi gateway thật) → kết quả deterministic, không phụ thuộc môi trường.
+These tests ISOLATE the network: ``_ground_semantic`` is mocked to return the
+keyword base directly (no real gateway) → deterministic, environment-independent.
 """
 
 import pytest
@@ -22,7 +23,7 @@ _REQ = PlanRequest(
 
 @pytest.fixture(autouse=True)
 def _no_network_grounding(monkeypatch):
-    """Bỏ qua tầng semantic (network) — giữ keyword base deterministic."""
+    """Skip the semantic layer (network) — keep the deterministic keyword base."""
     async def passthrough(client, req, base):
         return base
 
@@ -41,7 +42,7 @@ async def test_one_failed_brief_falls_back_others_use_llm(monkeypatch):
 
     assert plan.interview_brief == "LLM interview_brief"
     assert plan.evaluation_brief == "LLM evaluation_brief"
-    # Brief hỏng → fallback, và PHẢI mở đầu bằng directive máy-đọc được.
+    # Failed brief → fallback, which MUST open with the machine-readable directive.
     assert plan.assignment_brief.startswith("ASSIGNMENT DIRECTIVE → type: coding")
     assert plan.source == "planning-agent+fallback"
 
@@ -83,7 +84,7 @@ def test_verify_briefs_flags_drifted_brief():
         "interview_brief": "We probe System design and Coding in depth.",
         "evaluation_brief": "Score on something unrelated entirely.",
     }
-    # evaluation_brief bỏ sót cả 2 competency (> nửa) → bị đánh dấu; interview thì không.
+    # evaluation_brief misses both competencies (> half) → flagged; interview_brief is not.
     assert planning_agent._verify_briefs(briefs, facts) == ["evaluation_brief"]
 
 

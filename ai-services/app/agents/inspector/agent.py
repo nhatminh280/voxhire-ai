@@ -1,16 +1,16 @@
-"""Inspector (Judge) Agent — chấm điểm buổi phỏng vấn + sinh report cao cấp.
+"""Inspector (Judge) Agent — scores the interview and renders a polished report.
 
-Luồng (tool-based agentic):
-  1. Suy ``track`` (tech/nontech) từ assignment.
-  2. Tính integrity DETERMINISTIC từ proctor_events (không để LLM bịa).
-  3. Tạo 7 tools qua ``make_inspector_tools(req, integrity)``; agent tự pull
-     data (transcript, coding, brief...) qua tools và ghi điểm từng competency
-     bằng ``score_competency()``, cuối cùng gọi ``finalize_scorecard()``.
-  4. Ghi đè định danh + backfill test từ last_run_result.
+Flow (tool-based, agentic):
+  1. Infer ``track`` (tech/nontech) from the assignment.
+  2. Compute integrity DETERMINISTICALLY from proctor_events (never LLM-invented).
+  3. Build the tools via ``make_inspector_tools(req, integrity)``; the agent pulls
+     data (transcript, coding, briefs...) through tools, records each competency
+     with ``score_competency()``, and finally calls ``finalize_scorecard()``.
+  4. Overwrite identity fields + backfill test counts from last_run_result.
   5. Render charts theo track → build PDF + markdown.
 
-ai-services không giữ DB/đĩa → trả PDF base64 trong EvaluationResponse; backend
-tự lưu file và bản ghi.
+ai-services keeps no database/disk → the PDF goes back base64-encoded in the
+EvaluationResponse; the backend stores the file and the record.
 """
 
 import base64
@@ -50,7 +50,7 @@ def _derive_track(req: EvaluationRequest) -> str:
 
 
 def _summarize_integrity(events: list[dict] | None) -> IntegritySummary:
-    """Cuộn proctor_events thành mức rủi ro — thuần deterministic."""
+    """Roll proctor_events up into a risk level — purely deterministic."""
     events = events or []
     counts: dict[str, int] = {}
     high = 0
@@ -90,7 +90,7 @@ def _build_agent(tools: list, language: str) -> Agent:
 
 
 def _backfill(sc: ScoreCard, req: EvaluationRequest, track: str) -> ScoreCard:
-    """Ghi đè định danh + bổ sung số test từ last_run_result (nguồn tin cậy hơn LLM)."""
+    """Overwrite identity + fill test counts from last_run_result (more reliable than the LLM)."""
     sc.candidate_name = req.candidate_name or sc.candidate_name
     sc.position = req.position or sc.position
     sc.track = Track.tech if track == "tech" else Track.nontech
@@ -102,7 +102,7 @@ def _backfill(sc: ScoreCard, req: EvaluationRequest, track: str) -> ScoreCard:
 
 
 async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
-    """Chấm điểm + sinh report. Raise nếu agent không gọi finalize_scorecard()."""
+    """Score + render the report. Raises if the agent never calls finalize_scorecard()."""
     track = _derive_track(req)
     integrity = _summarize_integrity(req.proctor_events)
 

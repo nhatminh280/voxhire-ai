@@ -1,12 +1,12 @@
-"""Markdown → PDF (thuần Python, không cần system lib).
+"""Markdown → PDF (pure Python, no system libraries).
 
-Dùng ``markdown`` để md→HTML rồi ``fpdf2`` (``write_html``) để HTML→PDF. fpdf2
-chỉ phụ thuộc Pillow/fonttools (thuần Python) → không cần pango/cairo, chạy được
-trong container gọn nhẹ.
+Uses ``markdown`` for md→HTML, then ``fpdf2`` (``write_html``) for HTML→PDF. fpdf2
+only depends on Pillow/fonttools (pure Python) → no pango/cairo, so it runs in a
+slim container.
 
-Font DejaVu Sans (đủ glyph tiếng Việt) được bundle ngay trong repo và nhúng vào
-PDF, nên báo cáo hiển thị đúng tên ứng viên / yêu cầu HR tiếng Việt — core font
-latin-1 của PDF sẽ lỗi với các ký tự này.
+The DejaVu Sans font (full Vietnamese glyphs) is bundled in the repo and embedded
+in the PDF, so Vietnamese candidate names / HR requirements render correctly — the
+PDF's latin-1 core fonts would break on these characters.
 """
 
 import logging
@@ -35,9 +35,9 @@ def _new_pdf(title: str) -> FPDF:
 
 
 def markdown_to_pdf(report_markdown: str, title: str = "Interview Evaluation Report") -> bytes:
-    """Render báo cáo markdown thành PDF, trả về bytes.
+    """Render a markdown report to PDF and return the bytes.
 
-    Raise ``RuntimeError`` nếu fpdf2 không dựng được PDF.
+    Raises ``RuntimeError`` if fpdf2 cannot build the PDF.
     """
     html = _markdown.markdown(
         report_markdown,

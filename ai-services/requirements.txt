@@ -11,11 +11,11 @@ openai
 # tagging) before synthesis. See app/infra/tts/__init__.py.
 sea-g2p==0.7.6
 
-# Judge Agent — báo cáo đánh giá: markdown → PDF (thuần Python, không cần system lib)
+# Judge Agent — evaluation report: markdown → PDF (pure Python, no system libraries)
 markdown==3.7
 fpdf2==2.8.7
-# Judge Agent — biểu đồ report (radar/gauge/bar). matplotlib dùng backend Agg
-# (headless), kéo theo numpy/pillow.
+# Judge Agent — report charts (radar/gauge/bar). matplotlib uses the Agg backend
+# (headless) and pulls in numpy/pillow.
 matplotlib==3.9.2
 
 # Interview worker — LiveKit Agents (STT/LLM/TTS cascade + MCP client)

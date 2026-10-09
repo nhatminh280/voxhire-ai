@@ -4,9 +4,9 @@ from mcp.server.fastmcp import FastMCP
 from app.config import settings
 
 mcp = FastMCP(
-    name="temis-assignment-agent-tools",
+    name="voxhire-assignment-agent-tools",
     instructions=(
-        "Tools for the Code Assignment Agent on the Temis platform. Use them to "
+        "Tools for the Code Assignment Agent on the VoxHire platform. Use them to "
         "toggle the in-machine AI coding assistant for an interview: disable it for "
         "a DSA challenge (candidate solves unaided) and enable it for a project "
         "challenge (candidate may use AI)."

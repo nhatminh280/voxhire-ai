@@ -1,115 +1,131 @@
-# GreenTemis AI Services
+# VoxHire AI Services
 
-`ai-services/` chứa các AI agent và MCP tools của GreenTemis Agent. Service này có hai bề mặt chính:
+`ai-services/` holds VoxHire's AI agents and MCP tools. The service has two main surfaces:
 
-- REST APIs để backend gọi khi cần sinh plan, assignment, câu trả lời coding assistant và report đánh giá.
-- MCP/SSE tools để LiveKit Interview Agent quan sát, điều khiển và ghi trạng thái buổi phỏng vấn theo thời gian thực.
+- REST APIs the backend calls to produce plans, assignments, coding-assistant replies and
+  evaluation reports.
+- MCP/SSE tools the LiveKit Interview Agent uses to observe, control and record the
+  interview in real time.
 
-Cùng Docker image của thư mục này cũng được dùng để chạy `interview-agent` worker bằng command riêng trong `docker-compose.yml`.
+The same Docker image also runs the `interview-agent` worker, with its own command in
+`docker-compose.yml`.
 
-## Agent Trong Service
+## Agents
 
-| Agent | Vai trò |
+| Agent | Role |
 | --- | --- |
-| Planning Agent | Đọc CV + JD + yêu cầu HR, sinh interview brief, evaluation brief và assignment brief |
-| Assignment Agent | Sinh bài coding hoặc cognitive test từ bối cảnh tuyển dụng |
-| Coding Assistant | Trả lời câu hỏi của candidate trong editor khi được bật |
-| Inspector Agent | Chấm điểm transcript, assignment result và proctoring events, sinh report markdown/PDF |
-| Interview Agent Worker | Join LiveKit room, chạy STT -> LLM -> TTS, hỏi ứng viên và dùng MCP tools |
+| Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs |
+| Assignment Agent | Builds a coding or cognitive assignment from the hiring context |
+| Coding Assistant | Answers the candidate's questions in the editor when enabled |
+| Inspector Agent | Scores the transcript, assignment result and proctoring events; renders the markdown/PDF report |
+| Interview Agent worker | Joins the LiveKit room, runs STT -> LLM -> TTS, interviews the candidate and uses the MCP tools |
 
-## Use Case
+## Use cases
 
-- Backend gọi `POST /api/v1/planning/plan` khi HR tạo interview.
-- Backend gọi `POST /api/v1/assignment/generate` để tạo bài test sẵn trước khi candidate join.
-- Backend gọi `POST /api/v1/coding-assistant/chat` khi candidate hỏi AI trong editor.
-- Backend gọi `POST /api/v1/inspector/evaluate` khi interview kết thúc để sinh report.
-- Interview Agent dùng `/mcp/sse` để lấy context, transcript, code, run logs, chuyển mode UI, bật/tắt assistant và kết thúc interview.
-- Assignment Agent tools ở `/assignment-mcp/sse` điều khiển trạng thái AI coding assistant theo loại bài.
+- The backend calls `POST /api/v1/planning/plan` when HR creates an interview.
+- The backend calls `POST /api/v1/assignment/generate` to prepare the assignment before
+  the candidate joins.
+- The backend calls `POST /api/v1/coding-assistant/chat` when the candidate asks the AI
+  in the editor.
+- The backend calls `POST /api/v1/inspector/evaluate` when the interview ends to produce
+  the report.
+- The Interview Agent uses `/mcp/sse` to read context, the transcript, code and run logs,
+  switch the UI mode, toggle the assistant and end the interview.
+- The Assignment Agent tools at `/assignment-mcp/sse` control the AI coding assistant
+  according to the assignment type.
 
-## Tech Stack
+## Tech stack
 
-| Nhóm | Công nghệ |
+| Area | Technology |
 | --- | --- |
 | API | Python 3.12, FastAPI, Uvicorn |
 | Agent framework | Microsoft Agent Framework (`agent-framework`) |
 | MCP | `mcp[cli]`, FastMCP, SSE transport |
 | Voice worker | `livekit-agents[openai,silero,turn-detector,mcp]` |
-| AI provider | OpenAI-compatible LLM/STT/TTS endpoints |
+| AI provider | Any OpenAI-compatible LLM/STT/TTS endpoint (self-hosted vLLM, Kokoro and `tts-vi` by default) |
 | Config | pydantic-settings, YAML config, secret-only `.env` loading |
 | HTTP | httpx |
-| Report | markdown, fpdf2, matplotlib |
+| Reports | markdown, fpdf2, matplotlib |
 | Vietnamese TTS prep | `sea-g2p` |
 | Observability | OpenTelemetry OTLP exporter, Phoenix-compatible endpoint |
 
-## Kiến Trúc AI Services
+## Architecture
 
-![Sơ đồ tương tác 4 agent trong ai-services](../assets/ai-services-agent-interactions.svg)
+![How the four agents interact in ai-services](../assets/ai-services-agent-interactions.svg)
 
-Luồng Planning Agent:
+Planning Agent flow:
 
 ```text
 PlanRequest
   -> deterministic grounding: JD requirements, skill match, problem bank
-  -> LLM sinh 3 brief riêng: interview, evaluation, assignment
-  -> validate InterviewPlan
-  -> trả về backend
+  -> one "analyst" LLM call overlays meaning-aware grounding (falls back to keywords)
+  -> 3 separate LLM calls, in sequence: interview, evaluation and assignment briefs
+  -> validated InterviewPlan
+  -> returned to the backend
 ```
 
-Luồng Interview Agent Worker:
+Interview Agent worker flow:
 
 ```text
 LiveKit dispatch metadata: { interview_id, config }
-  -> fetch context từ backend qua MCP
-  -> tạo AgentSession(STT, LLM, TTS, VAD/turn detection)
-  -> nói intro
-  -> ghi transcript tăng dần
-  -> phản ứng proctoring, chuyển code mode, kết thúc interview
+  -> fetch the context from the backend
+  -> create an AgentSession (STT, LLM, TTS, VAD/turn detection)
+  -> speak the intro
+  -> record the transcript incrementally
+  -> react to proctoring, switch to the assignment, end the interview
 ```
 
 ## REST API
 
-| Method | Path | Mục đích |
+| Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Liveness probe |
-| `POST` | `/api/v1/planning/plan` | Sinh `InterviewPlan` từ CV/JD |
-| `POST` | `/api/v1/assignment/generate` | Sinh coding/cognitive assignment |
-| `POST` | `/api/v1/coding-assistant/chat` | Trả lời chat coding assistant |
-| `POST` | `/api/v1/inspector/evaluate` | Chấm điểm và sinh report |
+| `POST` | `/api/v1/planning/plan` | Build an `InterviewPlan` from the CV/JD |
+| `POST` | `/api/v1/assignment/generate` | Build a coding/cognitive assignment |
+| `POST` | `/api/v1/coding-assistant/chat` | Coding-assistant reply |
+| `POST` | `/api/v1/inspector/evaluate` | Score the interview and build the report |
 
-## MCP Tools
+## MCP tools
 
-Interview tools tại `/mcp/sse`:
+Interview tools at `/mcp/sse`:
 
-| Tool | Vai trò |
+| Tool | Role |
 | --- | --- |
-| `list_active_interviews` | Liệt kê interview đang chạy |
-| `get_interview_context` | Lấy thông tin candidate, JD, plan, assignment |
-| `get_transcript` | Lấy transcript hiện tại |
-| `get_problem_statement` | Lấy nội dung assignment để agent giải thích cho candidate |
-| `get_candidate_code` | Đọc code hiện tại của candidate |
-| `get_code_run_logs` | Đọc kết quả chạy code gần nhất |
-| `switch_mode` | Chuyển UI giữa `interview` và `code` |
-| `end_interview` | Kết thúc interview và rời room |
-| `send_message_to_candidate` | Gửi message qua LiveKit data channel |
-| `append_transcript_turn` | Ghi một lượt hội thoại vào backend |
-| `set_coding_assistant` | Bật/tắt coding assistant trong UI |
-| `get_live_snapshot` | Lấy snapshot tổng hợp để ra quyết định |
+| `list_active_interviews` | List interviews in progress |
+| `get_interview_context` | Candidate info, JD, plan, assignment |
+| `get_transcript` | The transcript so far |
+| `get_problem_statement` | The assignment content, for the agent to explain to the candidate |
+| `get_candidate_code` | The candidate's current code |
+| `get_code_run_logs` | The latest code-run result |
+| `switch_mode` | Switch the UI between `interview` and `code` |
+| `end_interview` | End the interview and leave the room |
+| `send_message_to_candidate` | Send a message over the LiveKit data channel |
+| `append_transcript_turn` | Write one conversation turn to the backend |
+| `set_coding_assistant` | Enable/disable the coding assistant in the UI |
+| `get_live_snapshot` | A combined snapshot for decision-making |
+| `get_sandbox_files` | Files from the Sandpack project (project mode) |
+| `analyze_candidate_code` | LLM review of the candidate's code with suggested follow-up questions |
 
-Assignment tools tại `/assignment-mcp/sse`:
+The voice agent only gets a whitelisted subset (see `app/infra/mcp_client.py`); tools such
+as `send_message_to_candidate` are left out on purpose because a weak LLM tends to "talk"
+through them instead of speaking.
 
-| Tool | Vai trò |
+Assignment tools at `/assignment-mcp/sse`:
+
+| Tool | Role |
 | --- | --- |
-| `enable_coding_assistant` | Bật AI assistant cho project challenge |
-| `disable_coding_assistant` | Tắt AI assistant cho DSA challenge |
-| `get_coding_assistant_status` | Đọc trạng thái assistant hiện tại |
+| `enable_coding_assistant` | Enable the AI assistant for a project challenge |
+| `disable_coding_assistant` | Disable the AI assistant for a DSA challenge |
+| `get_coding_assistant_status` | Read the current assistant state |
 
-## Cấu Hình
+## Configuration
 
-Giá trị không secret nằm trong `../configs/ai-services.yml`. Secret được đọc từ repo-root `.env` hoặc biến môi trường.
+Non-secret values live in `../configs/ai-services.yml`. Secrets come from the repo-root
+`.env` or the environment.
 
-Nhóm cấu hình chính:
+Main groups:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
 | REST/MCP | `backend_url`, `mcp_host`, `mcp_port`, `internal_service_key` |
 | Planning | `openai_base_url`, `planning_model`, `planning_temperature`, `planning_max_tokens` |
@@ -117,10 +133,10 @@ Nhóm cấu hình chính:
 | Coding Assistant | `coding_assistant_model`, `coding_assistant_temperature` |
 | Inspector | `inspector_model`, `inspector_temperature`, `inspector_max_tokens` |
 | Interview worker | `livekit_url`, `agent_name`, `language`, `mcp_sse_url`, `duration_minutes` |
-| STT/TTS | `stt_base_url`, `stt_model`, `tts_base_url`, `tts_voice`, các cấu hình tiếng Việt |
+| STT/TTS | `stt_base_url`, `stt_model`, `tts_base_url`, `tts_voice`, plus the Vietnamese variants |
 | Observability | `otel_enabled`, `otel_otlp_endpoint`, `otel_console`, `otel_sensitive` |
 
-Secret tiêu biểu:
+Typical secrets:
 
 - `OPENAI_API_KEY`
 - `STT_API_KEY`
@@ -131,7 +147,10 @@ Secret tiêu biểu:
 - `LIVEKIT_API_SECRET`
 - `INTERNAL_SERVICE_KEY`
 
-## Chạy Local
+For self-hosted endpoints (vLLM, Kokoro, `tts-vi`), set the keys to `local` — the LiveKit
+OpenAI plugin rejects an empty key even when the server needs none.
+
+## Running locally
 
 ```bash
 cd ai-services
@@ -141,9 +160,9 @@ pip install -r requirements.txt
 python -m app.main
 ```
 
-Server mặc định chạy ở <http://localhost:8001>.
+The server listens on <http://localhost:8001> by default.
 
-Chạy Interview Agent console/mock:
+Run the Interview Agent in console/mock mode:
 
 ```bash
 cd ai-services
@@ -151,13 +170,13 @@ source .venv/bin/activate
 python -m app.agents.interview.agent console
 ```
 
-Chạy worker thật thường dùng Docker Compose vì cần LiveKit:
+The real worker is usually run with Docker Compose because it needs LiveKit:
 
 ```bash
 docker compose up -d --build ai-services interview-agent
 ```
 
-## Test
+## Tests
 
 ```bash
 cd ai-services
@@ -165,7 +184,7 @@ pip install -r requirements-dev.txt
 python -m pytest test app/test
 ```
 
-## Cấu Trúc Thư Mục
+## Layout
 
 ```text
 ai-services/
@@ -191,10 +210,17 @@ ai-services/
 └── Dockerfile
 ```
 
-## Ghi Chú Phát Triển
+## Development notes
 
-- `app/config.py` cố ý chỉ lấy một số field secret từ `.env`; model name và base URL nên để trong YAML hoặc env runtime.
-- Planning Agent sinh các brief ngắn riêng biệt để giảm lỗi JSON dài/truncated từ OpenAI-compatible gateway.
-- Backend có bản copy schema assignment/plan riêng; khi đổi output contract cần cập nhật backend và test tương ứng.
-- `scripts/prefetch_models.py` tải trước asset LiveKit plugins trong Docker build để worker khởi động ổn định hơn.
-- `otel_sensitive=true` có thể ghi nội dung prompt/response vào tracing; chỉ bật trong môi trường dev an toàn.
+- `app/config.py` deliberately reads only a few secret fields from `.env`; model names and
+  base URLs belong in the YAML or the runtime environment.
+- The Planning Agent writes short, separate briefs to avoid the long / truncated JSON
+  failures seen with OpenAI-compatible gateways.
+- The backend keeps its own copy of the assignment/plan schemas; when the output contract
+  changes, update the backend and its tests too.
+- `scripts/prefetch_models.py` downloads the LiveKit plugin assets during the Docker build
+  so the worker starts reliably.
+- `otel_sensitive=true` can record prompt/response content in traces; only enable it in a
+  safe development environment.
+- Qwen3 served by vLLM must run with thinking disabled server-side (custom chat template),
+  because the agents never send `chat_template_kwargs` — see `deploy/README.md`.

@@ -84,8 +84,8 @@ _GAUGE_LABEL_VI: dict[str, str] = {
 _L: dict[str, dict[str, str]] = {
     "en": {
         "report_title":  "CANDIDATE EVALUATION REPORT",
-        "brand_line":    "GreenTemis  ·  AI Hiring Platform",
-        "footer":        "GreenTemis  ·  Candidate Evaluation Report  ·  Page",
+        "brand_line":    "VoxHire  ·  AI Hiring Platform",
+        "footer":        "VoxHire  ·  Candidate Evaluation Report  ·  Page",
         "date_fmt":      "%B %d, %Y",
         "track":         "Track",
         "kpi_total":     "Total Score",
@@ -145,8 +145,8 @@ _L: dict[str, dict[str, str]] = {
     },
     "vi": {
         "report_title":  "BÁO CÁO ĐÁNH GIÁ ỨNG VIÊN",
-        "brand_line":    "GreenTemis  ·  Nền tảng tuyển dụng AI",
-        "footer":        "GreenTemis  ·  Báo cáo đánh giá ứng viên  ·  Trang",
+        "brand_line":    "VoxHire  ·  Nền tảng tuyển dụng AI",
+        "footer":        "VoxHire  ·  Báo cáo đánh giá ứng viên  ·  Trang",
         "date_fmt":      "%d/%m/%Y",
         "track":         "Lĩnh vực",
         "kpi_total":     "Điểm tổng",
@@ -208,7 +208,7 @@ _L: dict[str, dict[str, str]] = {
 
 
 def _norm_lang(language: str | None) -> str:
-    """Chuẩn hóa về 'en' | 'vi' (cùng quy ước với Interview/Inspector prompt)."""
+    """Normalize to 'en' | 'vi' (same convention as the Interview/Inspector prompts)."""
     return "vi" if str(language or "").lower().startswith("vi") else "en"
 
 

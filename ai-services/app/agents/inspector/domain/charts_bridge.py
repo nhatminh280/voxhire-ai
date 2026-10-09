@@ -1,24 +1,28 @@
-"""Chọn & render bộ biểu đồ theo track từ một ScoreCard.
+"""Pick and render the chart set for a ScoreCard's track.
 
-Tách khỏi report.py để report chỉ lo layout, còn đây lo "scorecard → PNG nào".
-Gọi thẳng skill ``inspector_report`` (deterministic, không LLM).
+Split from report.py so the report only handles layout while this decides
+"scorecard → which PNGs". Calls the ``inspector_report`` skill directly
+(deterministic, no LLM).
+
+Note: not on the current report path — pdf_builder inlines its own chart
+selection to keep the skill self-contained.
 """
 
 from app.schemas.evaluation import ScoreCard, Track
 from app.skills.inspector_report.scripts import charts
 
-# Khuyến nghị → nhãn NGẮN cho gauge.
+# Recommendation → SHORT gauge label.
 _GAUGE_LABEL = {
-    "strong_hire": "RẤT NÊN TUYỂN",
-    "hire": "TUYỂN",
-    "lean_hire": "CÂN NHẮC",
-    "no_hire": "KHÔNG TUYỂN",
-    "strong_no_hire": "KHÔNG TUYỂN",
+    "strong_hire": "STRONG HIRE",
+    "hire": "HIRE",
+    "lean_hire": "LEAN HIRE",
+    "no_hire": "NO HIRE",
+    "strong_no_hire": "STRONG NO HIRE",
 }
 
 
 def render_for(sc: ScoreCard) -> dict:
-    """Trả dict tên→PNG bytes. Chart phụ thuộc track có thể vắng mặt."""
+    """Return a name → PNG bytes dict. Track-dependent charts may be absent."""
     figs: dict = {}
 
     figs["gauge"] = charts.overall_gauge(
@@ -36,10 +40,10 @@ def render_for(sc: ScoreCard) -> dict:
         ce = sc.coding_eval
         figs["coding"] = charts.coding_dimensions(
             {
-                "Đúng đắn": ce.correctness,
-                "Chất lượng code": ce.code_quality,
-                "Tư duy": ce.problem_solving,
-                "Giao tiếp": ce.communication,
+                "Correctness": ce.correctness,
+                "Code quality": ce.code_quality,
+                "Problem solving": ce.problem_solving,
+                "Communication": ce.communication,
             }
         )
         if ce.tests_total:

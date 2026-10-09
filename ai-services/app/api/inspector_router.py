@@ -12,10 +12,11 @@ router = APIRouter(prefix="/api/v1/inspector", tags=["inspector"])
 
 @router.post("/evaluate", response_model=EvaluationResponse)
 async def evaluate(req: EvaluationRequest) -> EvaluationResponse:
-    """Chấm điểm buổi phỏng vấn và sinh report (PDF + markdown + scorecard).
+    """Score the interview and produce the report (PDF + markdown + scorecard).
 
-    Backend gọi khi kết thúc phỏng vấn (/end). Lỗi → 500, backend tự fallback về
-    report mock để luồng không gãy.
+    Called by the backend when an interview ends (/end). On error → 500; the
+    backend then keeps the interview in EVALUATING (no mock report) so it can be
+    retried.
     """
     try:
         return await run_inspector_agent(req)

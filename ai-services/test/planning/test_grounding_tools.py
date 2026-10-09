@@ -1,8 +1,9 @@
-"""Tests cho grounding tool của Planning Agent (matching chặt + fallback).
+"""Tests for the Planning Agent's grounding tools (strict matching + fallback).
 
-Mục tiêu: tool "bắt đúng mọi trường hợp" — word-boundary chặn false positive,
-alias bắt biến thể; seniority chấm điểm không thiên junior; và pipeline KHÔNG
-sập khi một brief LLM hỏng (degrade về fallback deterministic).
+Goal: the tools "get every case right" — word boundaries block false positives,
+aliases catch variants; seniority scoring is not biased toward junior; and the
+pipeline does NOT break when an LLM brief fails (degrades to a deterministic
+fallback).
 """
 
 import pytest
@@ -36,7 +37,7 @@ def test_skill_present_blocks_substring_false_positives(skill, text):
     ("typescript", "ts everywhere"),
     ("machine learning", "applied ml to ranking"),
     ("ci/cd", "owns the cicd pipeline"),
-    # taxonomy mở rộng + alias
+    # extended taxonomy + aliases
     ("c#", "5 years of c# development"),
     ("dotnet", "built on .net core"),
     ("dotnet", "asp.net mvc apps"),
@@ -58,7 +59,7 @@ def test_skill_present_matches_aliases(canonical, text):
     ("swift", "answered swiftly"),                    # swift trong swiftly
     ("express", "an expression of interest"),         # express trong expression
     ("rails", "guardrails and trails"),               # rails trong guardrails/trails
-    ("sql", "uses mysql and postgresql only"),        # sql bare không khớp trong mysql
+    ("sql", "uses mysql and postgresql only"),        # bare sql must not match inside mysql
 ])
 def test_expanded_taxonomy_no_new_false_positives(skill, text):
     assert skill_present(skill, text) is False
@@ -75,13 +76,13 @@ def test_expanded_taxonomy_domain_detection(jd, position, domain):
 
 # ── extract_requirements ─────────────────────────────────────────────────────
 def test_seniority_is_scored_not_first_match():
-    """JD cấp cao lẫn keyword cấp thấp ('1 year') vẫn phải ra senior."""
+    """A senior JD containing a junior keyword ('1 year') must still come out senior."""
     req = extract_requirements(
         "Senior Backend Engineer. 1 year leading a team. Python, PostgreSQL, k8s.",
         "Senior Backend Engineer",
     )
     assert req["seniority_level"] == "senior"
-    assert "java" not in req["required_skills"]  # không lọt từ 'javascript' nào cả
+    assert "java" not in req["required_skills"]  # must not leak in from any 'javascript'
     assert {"python", "postgresql", "kubernetes"} <= set(req["required_skills"])
     assert req["domain"] == "backend"
 
@@ -111,15 +112,15 @@ def test_match_skills_is_alias_aware():
     assert res["match_score"] == 0.75
 
 
-# ── search_problem_bank: phủ thêm domain, vẫn an toàn fallback ────────────────
+# ── search_problem_bank: wider domain coverage, still a safe fallback ─────────
 @pytest.mark.parametrize("domain", ["frontend", "data", "devops", "backend", "ai"])
 def test_problem_bank_returns_domain_reference(domain):
     problems = search_problem_bank(domain, "mid")
     assert problems, f"no problem returned for {domain}"
-    # entry đầu phải đúng domain yêu cầu (không rơi thẳng về backend)
+    # the first entry must match the requested domain (not fall straight to backend)
     assert "title" in problems[0] and "difficulty" in problems[0]
 
 
 def test_problem_bank_unknown_level_clamps():
-    # 'manager' không có trong bank → clamp về mid, vẫn trả bài.
+    # 'manager' is not in the bank → clamped to mid, still returns problems.
     assert search_problem_bank("backend", "manager")

@@ -1,26 +1,27 @@
 """
-Planning Agent — sinh 3 "golden brief" cho buổi phỏng vấn (thiết kế tách-brief).
+Planning Agent — produces the 3 "golden briefs" for an interview (split-brief design).
 
-Vì sao tách brief thay vì xuất 1 JSON chứa cả 3 brief?
-  Gemma gateway (VNG MaaS) rất hay CẮT/treo khi phải trả một JSON DÀI chứa 3 khối
-  markdown (escape \\n nhiều, dễ hỏng → "Invalid JSON: EOF"). Đó là nguồn lỗi
-  định dạng + timeout chính. Brief vốn LÀ markdown thuần, không cần bọc JSON.
+Why separate briefs instead of one JSON holding all three?
+  The hosted gateway this was first built against often TRUNCATED or hung when
+  asked to return a LONG JSON wrapping 3 markdown blocks (lots of escaped \\n,
+  easy to break → "Invalid JSON: EOF"). That was the main source of format and
+  timeout failures. A brief IS plain markdown — it never needed a JSON wrapper.
 
-Thiết kế ổn định:
-  1. Grounding chạy TRỰC TIẾP (deterministic, không qua LLM): extract_requirements
-     → match_skills → search_problem_bank. Rẻ, không tốn round-trip.
-  2. Sinh 3 brief bằng 3 lời gọi LLM RIÊNG, mỗi lời trả MARKDOWN THUẦN (không
-     response_format, không JSON). Output mỗi lời ngắn → không bị cắt.
-  3. Ba lời gọi chạy TUẦN TỰ (từng brief một). Gateway MaaS chỉ phục vụ ~2
-     request đồng thời/key — bắn cả 3 song song khiến brief thứ 3 bị bỏ đói
-     (~34s) và dễ chạm timeout → plan degraded; tệ hơn khi nhiều link được tạo
-     cùng lúc trong production. Chạy nối tiếp đánh đổi một ít wall-clock danh
-     nghĩa lấy sự ỔN ĐỊNH: không starvation, không quá tải gateway, không timeout
-     dây chuyền.
+Stable design:
+  1. Grounding runs DIRECTLY (deterministic, no LLM): extract_requirements
+     → match_skills → search_problem_bank. Cheap, no extra round-trip.
+  2. The 3 briefs come from 3 SEPARATE LLM calls, each returning PLAIN MARKDOWN
+     (no response_format, no JSON). Each output is short → never truncated.
+  3. The three calls run SEQUENTIALLY (one brief at a time). The gateway served
+     only ~2 concurrent requests per key — firing all 3 in parallel starved the
+     third brief (~34s) and pushed it into timeouts → degraded plans, worse when
+     several links were created at once in production. Running them in series
+     trades a little nominal wall-clock for STABILITY: no starvation, no gateway
+     overload, no cascading timeouts.
 
-Mỗi brief được inject thẳng vào prompt của agent hạ nguồn:
-  - interview_brief  → Interview Agent (dẫn dắt hội thoại)
-  - evaluation_brief → Inspector Agent (chấm điểm)
+Each brief is injected straight into the prompt of a downstream agent:
+  - interview_brief  → Interview Agent (drives the conversation)
+  - evaluation_brief → Inspector Agent (scoring)
   - assignment_brief → Code Assignment Agent (CODING or COGNITIVE test)
 
 assignment_brief is a GENERIC brief: it does not produce the concrete task. It
@@ -51,14 +52,14 @@ logger = logging.getLogger(__name__)
 # The 3 briefs now run SEQUENTIALLY within a single request (see run_planning_agent),
 # so this semaphore no longer bounds in-request concurrency — it bounds CROSS-request
 # concurrency: when several links are created at once, it caps how many planning LLM
-# calls hit the gateway together. The MaaS gateway was measured to serve only ~2
+# calls hit the gateway together. The hosted gateway was measured to serve only ~2
 # concurrent requests per key (a 3rd is STARVED to ~34s), so keep this at 2 to match
 # the gateway's real capacity and never oversubscribe it. Module-level so all
 # simultaneous link creations share the cap.
 _LLM_CONCURRENCY = asyncio.Semaphore(2)
 
 
-# ── System prompt cho từng brief (mỗi lời gọi chỉ sinh ĐÚNG một brief) ─────────
+# ── System prompt per brief (each call produces EXACTLY one brief) ────────────
 _COMMON_RULES = (
     "You did the heavy CV+JD reading already (grounding facts are given). Write a "
     "dense, golden markdown block specific to THIS candidate — the reader should "
@@ -147,19 +148,19 @@ _DOMAINS = {"backend", "frontend", "data", "devops", "ai"}
 
 
 def _problem_ref(domain: str, level: str) -> tuple[str, str]:
-    """Bài bank gần nhất → (title, difficulty) làm tham chiếu độ khó."""
+    """Closest problem-bank entry → (title, difficulty), used as a difficulty reference."""
     problems = search_problem_bank(domain, level)
     p = problems[0] if problems else {}
     return p.get("title", "—"), p.get("difficulty", "medium")
 
 
 def _assignment_from(level: str, difficulty: str, has_tech_skills: bool = True) -> dict:
-    """Directive assignment suy ra deterministic (luôn hợp lệ).
+    """Deterministically derived assignment directive (always valid).
 
-    type quyết bằng TÍN HIỆU đáng tin: JD có tech-skill (taxonomy) → role coding;
-    không có tech-skill nào → role phi kỹ thuật → cognitive. (Trước đây luôn trả
-    coding, sai cho role marketing/sales.) coding: junior→dsa unaided, còn lại→
-    project có AI."""
+    The type is decided by a RELIABLE signal: the JD has tech skills (taxonomy) →
+    coding role; no tech skill at all → non-technical role → cognitive. (It used
+    to always return coding, which was wrong for marketing/sales roles.) Coding:
+    junior → unaided DSA, everyone else → project with the AI assistant."""
     if not has_tech_skills:
         return {"type": "cognitive", "mode": "n/a",
                 "ai_assistant": "disabled", "difficulty": difficulty}
@@ -171,21 +172,22 @@ def _assignment_from(level: str, difficulty: str, has_tech_skills: bool = True) 
 
 
 def _sanitize_assignment(a: dict, level: str) -> dict:
-    """Giữ directive NHẤT QUÁN sau khi overlay: cognitive→không mode/AI; coding→mode
-    hợp lệ (suy từ level nếu thiếu) + ai_assistant khớp mode."""
+    """Keep the directive CONSISTENT after an overlay: cognitive → no mode/AI;
+    coding → a valid mode (derived from level if missing) + ai_assistant matching it."""
     if a["type"] == "cognitive":
         a["mode"], a["ai_assistant"] = "n/a", "disabled"
     else:
         if a["mode"] not in ("dsa", "project"):
             a["mode"] = "dsa" if level == "junior" else "project"
-        # ai_assistant là HÀM của mode trong thiết kế (dsa solo, project được dùng AI).
+        # ai_assistant is a FUNCTION of mode by design (dsa solo, project may use AI).
         a["ai_assistant"] = "disabled" if a["mode"] == "dsa" else "enabled"
     return a
 
 
 def _renormalize(comps: list[dict]) -> list[dict]:
-    """Đưa weight về số nguyên dương, TỔNG đúng 100. Phần dư nhét vào item nặng
-    nhất để không tạo weight âm/0. Rỗng → rỗng."""
+    """Turn weights into positive integers summing to EXACTLY 100. The rounding
+    remainder goes to the heaviest item so no weight becomes negative/zero.
+    Empty → empty."""
     if not comps:
         return []
     total = sum(max(c["weight"], 0) for c in comps) or len(comps)
@@ -200,8 +202,9 @@ def _renormalize(comps: list[dict]) -> list[dict]:
 
 
 def _normalize_competencies(comps: list[dict]) -> list[dict]:
-    """Chuẩn hoá competency LLM trả: khử trùng tên, cắt tối đa 6, renormalize 100.
-    KHÔNG bịa thêm để đủ 3 (thà ít còn hơn invent) — caller fallback nếu rỗng."""
+    """Normalize LLM-returned competencies: dedupe names, cap at 6, renormalize to
+    100. NEVER invents extras to reach 3 (fewer beats invented) — the caller falls
+    back if empty."""
     seen: set[str] = set()
     clean: list[dict] = []
     for c in comps:
@@ -216,9 +219,9 @@ def _normalize_competencies(comps: list[dict]) -> list[dict]:
 def _competency_skeleton(
     required_skills: list, skill_gaps: list, mandatory_skills: list | None = None
 ) -> list[dict]:
-    """Bộ competency deterministic từ skill (base + fallback). Thay vì chia đều,
-    chấm trọng số theo CÔNG THỨC: must-have ×2, skill còn yếu/thiếu (gap) ×1.5 —
-    để gap được probe kỹ hơn — rồi renormalize tổng 100. Gaps đứng trước."""
+    """Deterministic competency set from skills (base + fallback). Instead of an
+    even split, weights follow a FORMULA: must-have ×2, weak/missing skill (gap)
+    ×1.5 — so gaps get probed harder — then renormalized to 100. Gaps come first."""
     ordered = skill_gaps + [s for s in required_skills if s not in skill_gaps]
     ordered = ordered[:5] or ["Core role competency"]
     mand = set(mandatory_skills or required_skills)
@@ -235,9 +238,10 @@ def _competency_skeleton(
 
 
 def _ground(req: PlanRequest) -> dict:
-    """Grounding KEYWORD (deterministic, không gọi LLM) — vừa là base, vừa là
-    FALLBACK khi tầng semantic hỏng. Bản thân nó NÔNG (khớp chữ), nên chỉ đóng vai
-    lưới an toàn; tầng ``_ground_semantic`` ở trên mới thật sự 'hiểu nghĩa'."""
+    """KEYWORD grounding (deterministic, no LLM call) — both the base and the
+    FALLBACK when the semantic layer fails. On its own it is SHALLOW (string
+    matching), so it is only a safety net; ``_ground_semantic`` is the layer that
+    actually 'understands meaning'."""
     reqs = extract_requirements(req.jd_text, req.position or "")
     skills = match_skills(req.cv_markdown, reqs["required_skills"])
     level, domain = reqs["seniority_level"], reqs["domain"]
@@ -292,10 +296,10 @@ Keep every array short and specific. Calibrate difficulty to the TRUE level."""
 
 
 def _parse_grounding(text: str, base: dict) -> dict:
-    """Parse JSON analyst PHÒNG THỦ; overlay field hợp lệ lên ``base``.
+    """DEFENSIVELY parse the analyst JSON; overlay valid fields onto ``base``.
 
-    Bất kỳ lỗi nào (JSON hỏng, thiếu/sai field) → field đó GIỮ giá trị keyword base.
-    Không bao giờ ném ra → grounding luôn có kết quả dùng được."""
+    Any error (broken JSON, missing/mistyped field) → that field KEEPS its keyword
+    base value. Never raises → grounding always has a usable result."""
     g = dict(base)
     try:
         s = text.strip()
@@ -318,8 +322,8 @@ def _parse_grounding(text: str, base: dict) -> dict:
         if isinstance(val, list) and all(isinstance(x, str) for x in val):
             g[key] = [x.strip() for x in val if x.strip()]
 
-    # Bằng chứng theo từng skill (name + năm KN + quote ngắn từ CV). Phòng thủ:
-    # field sai kiểu bị bỏ; quote bị cắt 140 ký tự để không phình prompt brief.
+    # Per-skill evidence (name + years of experience + a short CV quote). Defensive:
+    # mistyped fields are dropped; quotes are cut to 140 chars to keep prompts lean.
     ev = data.get("skills_evidence")
     if isinstance(ev, list):
         clean_ev = []
@@ -328,7 +332,7 @@ def _parse_grounding(text: str, base: dict) -> dict:
                 years = e.get("years")
                 proof = e.get("evidence")
                 clean_ev.append({
-                    # years 0/âm = "không nêu" → None (prompt cho phép omit/0).
+                    # years 0/negative = "not stated" → None (the prompt allows omit/0).
                     "name": e["name"].strip(),
                     "years": years if isinstance(years, (int, float)) and years > 0 else None,
                     "evidence": proof.strip()[:140] if isinstance(proof, str) else "",
@@ -352,8 +356,8 @@ def _parse_grounding(text: str, base: dict) -> dict:
         merged = dict(g["assignment"])
         if a.get("type") in ("coding", "cognitive"):
             proposed = a["type"]
-            # JD có tech-skill (tín hiệu keyword đáng tin) → role CODING. Chặn analyst
-            # lỡ flip sang cognitive cho role kỹ thuật (đã quan sát lỗi này thực tế).
+            # JD has tech skills (a reliable keyword signal) → CODING role. Stop the
+            # analyst from flipping a technical role to cognitive (seen in practice).
             if proposed == "cognitive" and base["required_skills"]:
                 proposed = "coding"
             merged["type"] = proposed
@@ -365,7 +369,7 @@ def _parse_grounding(text: str, base: dict) -> dict:
             merged["difficulty"] = a["difficulty"]
         g["assignment"] = _sanitize_assignment(merged, g["seniority_level"])
 
-    # domain/level có thể đã đổi → làm tươi tham chiếu bài + difficulty hint.
+    # domain/level may have changed → refresh the problem reference + difficulty hint.
     g["suggested_problem"], g["suggested_difficulty"] = _problem_ref(
         g["domain"], g["seniority_level"]
     )
@@ -375,11 +379,11 @@ def _parse_grounding(text: str, base: dict) -> dict:
 async def _ground_semantic(
     client: OpenAIChatCompletionClient, req: PlanRequest, base: dict
 ) -> dict:
-    """Một lời gọi LLM 'analyst' → grounding HIỂU NGHĨA; lỗi/timeout → trả ``base``.
+    """One 'analyst' LLM call → MEANING-AWARE grounding; error/timeout → ``base``.
 
-    Bị chặn bởi cùng timeout/semaphore như brief. Output là JSON PHẲNG & NGẮN nên
-    ít nguy cơ bị gateway cắt hơn nhiều so với JSON 3-brief (lý do thiết kế cũ bỏ
-    JSON là vì khối markdown DÀI, không phải vì JSON nhỏ)."""
+    Bound by the same timeout/semaphore as the briefs. Its output is FLAT, SHORT
+    JSON, far less likely to be truncated than the old 3-brief JSON (that design
+    dropped JSON because of the LONG markdown blocks, not because of small JSON)."""
     agent = Agent(client, _GROUNDING_SYS, name="PlanningAgent::grounding")
     t0 = time.perf_counter()
     try:
@@ -410,8 +414,8 @@ async def _ground_semantic(
 
 
 def _evidenced_block(facts: dict) -> str:
-    """Dòng 'evidenced_in_cv': ưu tiên bằng chứng có cấu trúc (skill + năm + quote)
-    để brief bám CHỨNG CỨ thật; rỗng → fallback liệt kê tên skill phẳng."""
+    """The 'evidenced_in_cv' line: prefer structured evidence (skill + years + quote)
+    so briefs stay grounded in REAL proof; empty → fall back to a flat skill list."""
     ev = facts.get("skills_evidence") or []
     if ev:
         lines = "\n".join(
@@ -449,7 +453,7 @@ def _facts_block(facts: dict) -> str:
 
 
 def _grounding_context(req: PlanRequest) -> str:
-    """Context thô (POSITION + JD + CV + HR) — dùng cho analyst grounding."""
+    """Raw context (POSITION + JD + CV + HR) — used for analyst grounding."""
     return f"""POSITION: {req.position or "Software Engineer"}
 
 === JOB DESCRIPTION ===
@@ -463,7 +467,7 @@ def _grounding_context(req: PlanRequest) -> str:
 
 
 def _context(req: PlanRequest, facts: dict) -> str:
-    """Phần user message dùng chung cho cả 3 brief = context thô + grounding facts."""
+    """The user message shared by all 3 briefs = raw context + grounding facts."""
     return f"{_grounding_context(req)}\n\n{_facts_block(facts)}"
 
 
@@ -472,10 +476,10 @@ def _duration_minutes(seniority: str) -> int:
 
 
 def _assignment_directive(facts: dict) -> str:
-    """Directive line máy-đọc cho Assignment Agent (downstream PARSE dòng này).
+    """Machine-readable directive line for the Assignment Agent (which PARSES it).
 
-    Đọc thẳng ``facts['assignment']`` — đã được grounding (semantic hoặc keyword)
-    quyết định sẵn, nên luôn hợp lệ kể cả khi brief LLM hỏng."""
+    Reads ``facts['assignment']`` directly — already decided by grounding (semantic
+    or keyword) — so it is always valid even when the LLM brief fails."""
     a = facts["assignment"]
     return (
         f"ASSIGNMENT DIRECTIVE → type: {a['type']} · mode: {a['mode']} · "
@@ -484,12 +488,12 @@ def _assignment_directive(facts: dict) -> str:
 
 
 def _ensure_directive(brief: str, facts: dict) -> str:
-    """Bảo chứng assignment_brief LUÔN mở đầu bằng directive DETERMINISTIC từ facts.
+    """Guarantee assignment_brief ALWAYS opens with the DETERMINISTIC directive.
 
-    Directive (type/mode/ai_assistant/difficulty) do grounding quyết — KHÔNG để brief
-    LLM tự viết/tự đoán (đã thấy nó lệch sang 'cognitive' cho role coding). Nếu LLM lỡ
-    viết một dòng directive, ta CẮT bỏ rồi thay bằng dòng chuẩn. Idempotent với fallback
-    brief (vốn đã có directive)."""
+    The directive (type/mode/ai_assistant/difficulty) is decided by grounding — the
+    LLM brief must NOT write or guess it (it was seen drifting to 'cognitive' for a
+    coding role). If the LLM wrote a directive line anyway, it is CUT and replaced
+    with the canonical one. Idempotent on the fallback brief (which already has it)."""
     body = brief.lstrip()
     if body.upper().startswith("ASSIGNMENT DIRECTIVE"):
         parts = body.split("\n", 1)
@@ -498,10 +502,11 @@ def _ensure_directive(brief: str, facts: dict) -> str:
 
 
 def _fallback_brief(label: str, req: PlanRequest, facts: dict) -> str:
-    """Brief deterministic dựng TỪ grounding facts khi lời gọi LLM hỏng.
+    """Deterministic brief built FROM the grounding facts when the LLM call fails.
 
-    Plainer than the LLM brief, nhưng tự chứa và dùng được ngay — giúp request
-    LUÔN trả 200 (degrade gracefully) thay vì 500 chỉ vì một brief treo/timeout.
+    Plainer than the LLM brief, but self-contained and immediately usable — so the
+    request ALWAYS returns 200 (degrades gracefully) instead of 500 because one
+    brief hung or timed out.
     """
     pos = req.position or "Software Engineer"
     level = facts["seniority_level"]
@@ -555,12 +560,12 @@ def _fallback_brief(label: str, req: PlanRequest, facts: dict) -> str:
 async def _gen_brief(
     client: OpenAIChatCompletionClient, system_prompt: str, context: str, label: str
 ) -> str:
-    """Sinh MỘT brief = một lời gọi LLM trả markdown thuần. Retry tối đa 2 lần
-    CHỈ khi rỗng/lỗi/timeout (không phải lỗi định dạng JSON — đã bỏ JSON).
+    """Produce ONE brief = one LLM call returning plain markdown. At most 2 attempts,
+    retried ONLY on empty output or an error (no JSON format errors — JSON is gone).
 
-    Mỗi attempt bị chặn bởi ``planning_request_timeout`` qua ``asyncio.wait_for``
-    để một gateway treo không kéo cả request đợi tới khi backend timeout; giữa
-    2 attempt có backoff nhẹ để dịu các lỗi tức thời (429/treo chớp nhoáng)."""
+    Each attempt is bounded by ``planning_request_timeout`` via ``asyncio.wait_for``
+    so a hung gateway cannot hold the request until the backend times out; a short
+    backoff between attempts softens transient errors (429s, brief stalls)."""
     agent = Agent(client, system_prompt, name=f"PlanningAgent::{label}")
     for attempt in (1, 2):
         # Log the launch time (monotonic): comparing the 3 briefs' start stamps
@@ -590,7 +595,7 @@ async def _gen_brief(
             queued = t_call - t0
             text = (result.text or "").strip()
             if text:
-                # Bỏ code-fence bao ngoài nếu model lỡ bọc cả khối.
+                # Strip an outer code fence if the model wrapped the whole block.
                 if text.startswith("```"):
                     body = text.split("```")
                     text = body[1] if len(body) > 1 else text
@@ -622,15 +627,16 @@ async def _gen_brief(
                 label, time.perf_counter() - t0, attempt, str(exc)[:160],
             )
         if attempt < 2:
-            await asyncio.sleep(0.5 * attempt)  # backoff nhẹ trước khi retry
+            await asyncio.sleep(0.5 * attempt)  # short backoff before retrying
     raise ValueError(f"Planning Agent could not generate {label} after retries.")
 
 
 def _verify_briefs(briefs: dict[str, str], facts: dict) -> list[str]:
-    """Check NHẤT QUÁN bằng CODE (0 round-trip): interview_brief & evaluation_brief
-    có thật sự nhắc tới bộ competency đã chốt không. Đây là LƯỚI QUAN SÁT — chỉ log
-    cảnh báo khi một brief bỏ sót quá nửa competency, KHÔNG sinh lại (giữ tốc độ) và
-    KHÔNG đổi nội dung. Trả danh sách brief lệch để caller log."""
+    """CONSISTENCY check in CODE (zero round-trips): do interview_brief and
+    evaluation_brief actually mention the agreed competency set? This is an
+    OBSERVABILITY net — it only logs a warning when a brief misses more than half
+    the competencies; it does NOT regenerate (keeps latency) and does NOT change
+    content. Returns the drifting briefs for the caller to log."""
     names = [c["name"] for c in facts["competencies"]]
     if not names:
         return []
@@ -648,21 +654,21 @@ def _verify_briefs(briefs: dict[str, str], facts: dict) -> list[str]:
 
 
 async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
-    """Sinh InterviewPlan: grounding trực tiếp + 3 brief markdown TUẦN TỰ."""
+    """Build the InterviewPlan: direct grounding + 3 markdown briefs in SEQUENCE."""
     client = OpenAIChatCompletionClient(
         model=settings.planning_model,
         api_key=settings.openai_api_key or None,
         base_url=settings.openai_base_url or None,
     )
-    # Analyst (grounding) có thể route sang model KHOẺ HƠN; rỗng → dùng planning_model.
+    # The analyst (grounding) may route to a STRONGER model; empty → planning_model.
     analyst_client = OpenAIChatCompletionClient(
         model=settings.planning_analyst_model or settings.planning_model,
         api_key=settings.openai_api_key or None,
         base_url=settings.openai_base_url or None,
     )
 
-    # Grounding 2 tầng: keyword (deterministic, tức thì) làm BASE + FALLBACK, rồi
-    # 1 lời gọi LLM 'analyst' HIỂU NGHĨA overlay lên trên. Analyst hỏng → giữ base.
+    # Two-layer grounding: keyword (deterministic, instant) as BASE + FALLBACK, then
+    # one meaning-aware 'analyst' LLM call overlaid on top. Analyst fails → keep base.
     t_ground = time.perf_counter()
     base = _ground(req)
     facts = await _ground_semantic(analyst_client, req, base)
@@ -674,11 +680,11 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
         len(context),
     )
 
-    # Sinh 3 brief TUẦN TỰ — từng brief một, chờ xong cái này mới gọi cái kế.
-    # Không bắn song song để KHÔNG oversubscribe gateway (~2 concurrent/key): tránh
-    # starvation/timeout dây chuyền vốn làm planning chậm + degraded trong production.
-    # Mỗi brief hỏng (timeout/treo) rơi về fallback deterministic riêng → request
-    # luôn 200, plan vẫn dùng được; một brief hỏng KHÔNG ảnh hưởng các brief sau.
+    # Produce the 3 briefs SEQUENTIALLY — one at a time, each waiting for the last.
+    # Not in parallel, so the gateway is NOT oversubscribed (~2 concurrent/key):
+    # avoids the starvation/cascading timeouts that made planning slow and degraded.
+    # A failed brief (timeout/hang) falls back to its own deterministic version →
+    # the request always returns 200 and later briefs are NOT affected.
     specs = (
         (_INTERVIEW_BRIEF_SYS, "interview_brief"),
         (_EVALUATION_BRIEF_SYS, "evaluation_brief"),
@@ -704,11 +710,11 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
         f" — {len(degraded)} fallback: {', '.join(degraded)}" if degraded else "",
     )
 
-    # Directive máy-đọc của assignment_brief LẤY TỪ facts (deterministic), không tin
-    # dòng LLM tự viết → type/mode/difficulty luôn khớp quyết định grounding.
+    # The machine-readable directive of assignment_brief COMES FROM facts
+    # (deterministic), never from the LLM → type/mode/difficulty always match grounding.
     briefs["assignment_brief"] = _ensure_directive(briefs["assignment_brief"], facts)
 
-    # Lưới quan sát nhất quán (chỉ log, không round-trip, không đổi nội dung).
+    # Consistency observability net (log only, no round-trip, no content change).
     _verify_briefs(briefs, facts)
 
     return InterviewPlan(
