@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     coding_assistant_endpoint: str
     inspector_endpoint: str = "/api/v1/inspector/evaluate"
     ai_request_timeout: float
+    # The inspector runs a multi-turn tool loop on the LLM (each turn re-sends
+    # the whole history) — a healthy run legitimately takes minutes, so it gets
+    # its own budget wider than the global one.
+    inspector_request_timeout: float = 360.0
 
     # --- LiveKit ---
     livekit_url: str = ""

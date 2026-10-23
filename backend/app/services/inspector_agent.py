@@ -63,8 +63,20 @@ async def generate_report(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=settings.ai_request_timeout) as client:
+        # Own (wider) timeout: the inspector's tool loop takes minutes on the
+        # local LLM — the global 120s budget would abandon a healthy run.
+        async with httpx.AsyncClient(
+            timeout=settings.inspector_request_timeout
+        ) as client:
             resp = await client.post(settings.inspector_url, json=payload)
+            if resp.status_code >= 400:
+                # ai-services puts the real cause (its own exception) in the
+                # body — raise_for_status alone would swallow it.
+                logger.warning(
+                    "Inspector agent error %s: %s",
+                    resp.status_code,
+                    resp.text[:1000],
+                )
             resp.raise_for_status()
             data = resp.json()
     except Exception as exc:  # noqa: BLE001 - no mock; the caller keeps it pending
