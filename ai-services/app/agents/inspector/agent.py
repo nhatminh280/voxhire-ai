@@ -106,23 +106,43 @@ async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
     track = _derive_track(req)
     integrity = _summarize_integrity(req.proctor_events)
 
-    tools, result = make_inspector_tools(req, integrity)
-    agent = _build_agent(tools, req.language)
+    # One retry with a firmer instruction: small local models sometimes answer in
+    # plain text instead of emitting a tool call, which ends the run with no
+    # ScoreCard. Fresh tools per attempt (they hold the accumulated state).
+    sc: ScoreCard | None = None
+    scored = 0
+    for attempt in (1, 2):
+        tools, result = make_inspector_tools(req, integrity)
+        agent = _build_agent(tools, req.language)
+        prompt = build_user_prompt(req, track)
+        if attempt == 2:
+            prompt += (
+                "\nIMPORTANT: complete the workflow ONLY by calling tools — do NOT"
+                " write a plain-text answer. Start by calling get_evaluation_brief()."
+            )
+        await agent.run(
+            prompt,
+            options={
+                "temperature": settings.inspector_temperature,
+                "max_tokens": settings.inspector_max_tokens,
+            },
+        )
+        sc = result.get("scorecard")
+        scored = result.get("scored", 0)
+        if sc is not None:
+            break
+        logger.warning(
+            "inspector attempt %d ended without finalize_scorecard() "
+            "(%d competencies scored)",
+            attempt,
+            scored,
+        )
 
-    prompt = build_user_prompt(req, track)
-    await agent.run(
-        prompt,
-        options={
-            "temperature": settings.inspector_temperature,
-            "max_tokens": settings.inspector_max_tokens,
-        },
-    )
-
-    sc: ScoreCard | None = result.get("scorecard")
     if sc is None:
         raise ValueError(
-            "Inspector Agent did not call finalize_scorecard(). "
-            "Check that the LLM supports tool/function calling."
+            f"Inspector Agent did not call finalize_scorecard() after 2 attempts "
+            f"({scored} competencies scored). The model likely answered in plain "
+            f"text instead of calling tools."
         )
 
     sc = _backfill(sc, req, track)

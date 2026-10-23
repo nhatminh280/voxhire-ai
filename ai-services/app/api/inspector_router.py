@@ -21,5 +21,5 @@ async def evaluate(req: EvaluationRequest) -> EvaluationResponse:
     try:
         return await run_inspector_agent(req)
     except Exception as exc:
-        logger.error("Inspector agent failed: %s", exc)
+        logger.exception("Inspector agent failed")  # full traceback server-side
         raise HTTPException(status_code=500, detail=f"Inspector agent error: {exc}")
