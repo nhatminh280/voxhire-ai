@@ -126,6 +126,16 @@ class Settings(BaseSettings):
     clickhouse_db: str = "voxhire_logs"
     clickhouse_secure: bool = False
 
+    # --- Email: interview invites (best-effort, never fatal) ---
+    # Empty smtp_host → invites are skipped and logged; everything else works.
+    # smtp_password is a secret → env only, never in yaml.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True  # STARTTLS on 587/25; port 465 is implicit TLS
+    mail_from: str = ""
+
     @classmethod
     def settings_customise_sources(
         cls,

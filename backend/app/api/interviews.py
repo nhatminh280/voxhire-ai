@@ -43,6 +43,7 @@ from app.schemas.interview import (
     JoinTokenResponse,
     ProctorEventRequest,
     ReportResponse,
+    ResendInviteResponse,
     RunCodeRequest,
     RunCodeResponse,
     SetAssistantRequest,
@@ -71,6 +72,7 @@ from app.services import (
     interview_agent,
     interview_service,
     livekit_service,
+    mail_service,
     recording_service,
     slot_service,
     report_storage,
@@ -260,6 +262,10 @@ async def generate_link(
     )
     await session.commit()
 
+    # Best-effort invite email (meeting link + slot) to the candidate.
+    # mail_service swallows every error, so this can never fail the 201.
+    invite = await mail_service.send_interview_invite(interview)
+
     return GenerateLinkResponse(
         interview_id=interview.id,
         candidate_name=interview.candidate_name,
@@ -269,10 +275,28 @@ async def generate_link(
         meeting_url=interview.meeting_url,
         room_name=interview.room_name,
         scheduled_at=interview.scheduled_at,
+        invite_email_sent=invite.sent,
         plan=InterviewPlan.model_validate(interview.plan),
         assignment=interview.assignment,
         cv_fields=cv_fields,
     )
+
+
+@router.post(
+    "/{interview_id}/resend-invite",
+    response_model=ResendInviteResponse,
+    summary="Resend the interview invite email (link + date/time) to the candidate",
+)
+async def resend_invite(
+    interview_id: UUID,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(get_current_user),
+) -> ResendInviteResponse:
+    """Manual retry for HR — e.g. after the first send failed or SMTP was
+    configured later. Same best-effort semantics as the automatic invite."""
+    interview = await _get_or_404(session, interview_id)
+    result = await mail_service.send_interview_invite(interview)
+    return ResendInviteResponse(sent=result.sent, reason=result.reason)
 
 
 @router.get(

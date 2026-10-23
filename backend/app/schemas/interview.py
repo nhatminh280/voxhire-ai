@@ -20,9 +20,23 @@ class GenerateLinkResponse(BaseModel):
     meeting_url: str = Field(description="Human-facing link the candidate opens")
     room_name: str
     scheduled_at: datetime
+    # Whether the invite email went out (best-effort: False when the candidate
+    # has no address or SMTP is not configured — the interview is still fine).
+    invite_email_sent: bool = False
     plan: InterviewPlan
     assignment: dict | None = None
     cv_fields: CVFields
+
+
+class ResendInviteResponse(BaseModel):
+    """Outcome of a manual invite resend (POST /{id}/resend-invite)."""
+
+    sent: bool
+    reason: str | None = Field(
+        default=None,
+        description="Why it was skipped or failed: no_candidate_email, "
+        "smtp_not_configured, send_failed",
+    )
 
 
 class JoinTokenResponse(BaseModel):
