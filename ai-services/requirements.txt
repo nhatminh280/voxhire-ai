@@ -1,4 +1,8 @@
-mcp[cli]>=1.27
+# v1 API only: the code imports mcp.server.fastmcp.FastMCP, which mcp 2.x
+# removed (renamed to MCPServer). Without a ceiling a fresh build pulled 2.x
+# and ai-services crashed at boot. This also constrains the transitive `mcp`
+# pulled in by livekit-agents[mcp]. Migrate to mcp 2.x before raising this.
+mcp[cli]>=1.27,<2
 httpx==0.28.1
 pydantic-settings==2.14.1
 PyYAML==6.0.3
