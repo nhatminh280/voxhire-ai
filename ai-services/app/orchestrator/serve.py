@@ -10,9 +10,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Body, FastAPI, HTTPException
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -20,6 +20,10 @@ from pydantic import BaseModel
 
 from app.contracts import InterviewRequest
 from app.orchestrator.sessions import SessionStore, SessionView
+
+if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg_pool import ConnectionPool
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +66,7 @@ def build_app(store: SessionStore, *, glue: bool = False,
         except ValueError as exc:  # includes pydantic's ValidationError
             raise HTTPException(422, str(exc)) from exc
         except RuntimeError as exc:
-            logger.error("%s", exc)
+            logger.error("%s", exc, exc_info=exc)
             raise HTTPException(500, str(exc)) from exc
 
     @app.get("/health")
@@ -100,7 +104,7 @@ def build_app(store: SessionStore, *, glue: bool = False,
     return app
 
 
-def postgres_checkpointer(dsn: str):
+def postgres_checkpointer(dsn: str) -> tuple["PostgresSaver", "ConnectionPool"]:
     """Saver on Postgres in schema ``orchestrator``; returns it with its pool (close the pool at shutdown)."""
     import psycopg
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -115,12 +119,22 @@ def postgres_checkpointer(dsn: str):
                 "options": f"-c search_path={_SCHEMA}"},
     )
     try:
+        pool.wait(timeout=10)  # unreachable database: fail here, not at the first request
         saver = PostgresSaver(pool)
         saver.setup()
     except Exception:
         pool.close()
         raise
     return saver, pool
+
+
+def _server_config(env: Mapping[str, str]) -> tuple[str, int, str, bool]:
+    """(host, port, dsn, glue) from env; empty or blank values fall back to the defaults."""
+    def get(name: str, default: str = "") -> str:
+        return env.get(name, "").strip() or default
+
+    return (get("ORCHESTRATOR_HOST", "0.0.0.0"), int(get("ORCHESTRATOR_PORT", "8002")),
+            get("ORCHESTRATOR_DSN"), get("ORCHESTRATOR_VOXHIRE_GLUE") == "1")
 
 
 def main() -> None:
@@ -132,7 +146,7 @@ def main() -> None:
 
     load_dotenv()  # DSN or LLM key may live in .env (git-ignored)
     logging.basicConfig(level=logging.INFO)
-    dsn = os.environ.get("ORCHESTRATOR_DSN", "").strip()
+    host, port, dsn, glue = _server_config(os.environ)
     on_shutdown: Callable[[], None] | None = None
     saver: BaseCheckpointSaver
     if dsn:
@@ -142,10 +156,8 @@ def main() -> None:
         from langgraph.checkpoint.memory import MemorySaver
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
-    glue = os.environ.get("ORCHESTRATOR_VOXHIRE_GLUE", "") == "1"
     app = build_app(SessionStore(live_session_ports, saver), glue=glue, on_shutdown=on_shutdown)
-    uvicorn.run(app, host=os.environ.get("ORCHESTRATOR_HOST", "0.0.0.0"),
-                port=int(os.environ.get("ORCHESTRATOR_PORT", "8002")))
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

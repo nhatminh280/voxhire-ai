@@ -1,6 +1,7 @@
 """HTTP server: endpoints of the API contract, error mapping, Postgres checkpoints."""
 
 import os
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +9,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import SeniorityLevel
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.serve import build_app, postgres_checkpointer
+from app.orchestrator.serve import _server_config, build_app, postgres_checkpointer
 from app.orchestrator.sessions import SessionStore
 from test.orchestrator.factories import FakeClock, make_request
 
@@ -115,21 +116,36 @@ def test_postgres_round_trip():
     if not dsn:
         pytest.skip("ORCHESTRATOR_TEST_DSN not set")
     import psycopg
-    iid = f"pg-{os.getpid()}"
+    iid = f"pg-{uuid.uuid4().hex}"  # fresh id per run: the test can be repeated
     body = {"interview_id": iid, "request": REQUEST}
     saver, pool = postgres_checkpointer(dsn)
     try:
         with TestClient(build_app(make_store(saver))) as c:
             assert c.post("/sessions", json=body).json()["state"] == "scheduled"
             assert c.post(f"/sessions/{iid}/events", json=JOINED).json()["state"] == "precheck"
-    finally:
         pool.close()
-    saver, pool = postgres_checkpointer(dsn)  # "restart": a new store, same database
-    try:
+        saver, pool = postgres_checkpointer(dsn)  # "restart": a new store, same database
         with TestClient(build_app(make_store(saver))) as c:
             assert c.get(f"/sessions/{iid}").json()["state"] == "precheck"
         with psycopg.connect(dsn, autocommit=True) as conn:
             row = conn.execute("SELECT to_regclass('orchestrator.checkpoints')").fetchone()
             assert row[0] is not None
     finally:
-        pool.close()
+        try:
+            saver.delete_thread(iid)  # leave no rows behind
+        finally:
+            pool.close()
+
+
+def test_server_config_defaults_and_blanks():
+    assert _server_config({}) == ("0.0.0.0", 8002, "", False)
+    blank = {"ORCHESTRATOR_HOST": " ", "ORCHESTRATOR_PORT": "", "ORCHESTRATOR_DSN": "  ",
+             "ORCHESTRATOR_VOXHIRE_GLUE": ""}
+    assert _server_config(blank) == ("0.0.0.0", 8002, "", False)
+
+
+def test_server_config_values():
+    env = {"ORCHESTRATOR_HOST": "127.0.0.1", "ORCHESTRATOR_PORT": " 8012 ",
+           "ORCHESTRATOR_DSN": " postgresql://x/y ", "ORCHESTRATOR_VOXHIRE_GLUE": "1"}
+    assert _server_config(env) == ("127.0.0.1", 8012, "postgresql://x/y", True)
+    assert _server_config({"ORCHESTRATOR_VOXHIRE_GLUE": "0"})[3] is False
