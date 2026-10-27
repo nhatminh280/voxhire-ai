@@ -12,7 +12,7 @@ import logging
 import os
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import Body, FastAPI, HTTPException
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -37,11 +37,7 @@ class CreateBody(BaseModel):
     interview_id: str
     request: dict[str, Any] | None = None
     voxhire_detail: dict[str, Any] | None = None
-
-
-def _request_from_detail(detail: dict[str, Any]) -> InterviewRequest:
-    """Seam for Task 6: the glue turns a VoxHire ``GET /interviews/{id}`` body into a request."""
-    raise NotImplementedError("voxhire_detail glue is not wired yet (Task 6)")
+    default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
 def build_app(store: SessionStore, *, glue: bool = False,
@@ -56,6 +52,11 @@ def build_app(store: SessionStore, *, glue: bool = False,
 
     app = FastAPI(title="Orchestrator", lifespan=lifespan)
     app.state.store = store
+    voxhire: Any = None  # the glue module, only with glue=True
+    hooks: dict[str, Any] = {}
+    if glue:
+        from app.orchestrator.adapters import voxhire  # temporary glue: imported only here (K1-K4)
+        hooks = {"follow_up": voxhire.follow_up, "action_filter": voxhire.action_filter}
 
     async def call(coro) -> SessionView:
         """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault)."""
@@ -82,10 +83,8 @@ def build_app(store: SessionStore, *, glue: bool = False,
             if body.voxhire_detail is not None:
                 if not glue:
                     raise HTTPException(422, GLUE_OFF_MESSAGE)
-                try:
-                    request = _request_from_detail(body.voxhire_detail)
-                except NotImplementedError as exc:
-                    raise HTTPException(501, str(exc)) from exc
+                return await voxhire.create_from_detail(store, body.interview_id, body.voxhire_detail,
+                                                        body.default_level)
             else:
                 # scheduled_at is the server's: store.create overwrites it with the clock (#19).
                 request = InterviewRequest(**{**body.request, "scheduled_at": 0})
@@ -95,7 +94,7 @@ def build_app(store: SessionStore, *, glue: bool = False,
 
     @app.post("/sessions/{interview_id}/events")
     async def send_event(interview_id: str, event: dict[str, Any] = Body(...)) -> SessionView:
-        return await call(store.send(interview_id, event))
+        return await call(store.send(interview_id, event, **hooks))
 
     @app.get("/sessions/{interview_id}")
     async def get_session(interview_id: str) -> SessionView:

@@ -1,0 +1,253 @@
+"""Temporary VoxHire glue (K1-K4): detail -> request, VoxHire problem, auto join, silent cognitive coding."""
+
+import ast
+import logging
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.contracts import Difficulty, ProblemSpec, SeniorityLevel
+from app.orchestrator.adapters import voxhire
+from app.orchestrator.adapters.mock import mock_ports
+from app.orchestrator.adapters.mock.planning import MockPlanning
+from app.orchestrator.fsm import THANKS
+from app.orchestrator.serve import build_app
+from app.orchestrator.sessions import SessionStore
+from test.orchestrator.factories import FakeClock, at_state
+
+JUNIOR = SeniorityLevel.junior
+# Shape of VoxHire's GET /api/v1/interviews/{id}: no jd_text, cv_text, language or level.
+DETAIL = {
+    "candidate_name": "Nguyễn Văn An",
+    "position": "Backend Intern",
+    "plan": {
+        "interview_brief": "Hỏi về Python, FastAPI và PostgreSQL.",
+        "evaluation_brief": "Chấm theo độ sâu kỹ thuật.",
+        "assignment_brief": "Bài code về mảng và băm.",
+    },
+    "cv_fields": {
+        "summary": "Sinh viên năm cuối, thích làm API.",
+        "skills": ["Python", "SQL"],
+        "experience": ["Thực tập 3 tháng tại công ty A"],
+        "education": ["ĐH Bách khoa"],
+    },
+    "assignment": {
+        "type": "coding",
+        "coding": {
+            "title": "Two Sum", "difficulty": "Medium", "statement": "Tìm hai số có tổng bằng target.",
+            "function_name": "two_sum", "starter_code": "def two_sum(nums, target):\n    pass\n",
+            "test_cases": [{"label": "Basic", "inputs": [[2, 7, 11, 15], 9], "expected": [0, 1]}],
+        },
+    },
+}
+COGNITIVE = {**DETAIL, "assignment": {"type": "cognitive", "coding": None}}
+JOINED = {"type": "candidate_joined"}
+SUBMIT = {"type": "part_submitted"}
+TICK = {"type": "tick"}
+
+
+def _says(view):
+    return [a["say"] for a in view.actions if "say" in a]
+
+
+@pytest.fixture
+def clock():
+    return FakeClock()
+
+
+@pytest.fixture
+def store(clock, tmp_path):
+    return SessionStore(mock_ports, MemorySaver(), clock, report_dir=tmp_path)
+
+
+async def _glue_send(store, event, iid="v1"):
+    return await store.send(iid, event, follow_up=voxhire.follow_up, action_filter=voxhire.action_filter)
+
+
+# ----- K1 ---------------------------------------------------------------------------------
+
+def test_k1_request_from_brief_and_cv_fields():
+    req = voxhire.request_from_detail(DETAIL, JUNIOR)
+    assert "FastAPI" in req.jd and "Bài code về mảng" in req.jd
+    assert "Python" in req.cv and "Bách khoa" in req.cv
+    assert req.level == JUNIOR
+    assert req.candidate_name == "Nguyễn Văn An" and req.position == "Backend Intern"
+    assert req.overrides.problems == [ProblemSpec(difficulty=Difficulty.medium, minutes=15)]
+
+
+def test_k1_skills_found_by_mock_planning():
+    plan = MockPlanning().plan(voxhire.request_from_detail(DETAIL, JUNIOR))
+    names = {s.name for s in plan.jd_skills}
+    assert {"python", "fastapi", "postgresql"} <= names and "programming" not in names
+
+
+def test_k1_level_rules():
+    assert voxhire.level_from_detail({"level": "intern"}, JUNIOR) == SeniorityLevel.intern
+    assert voxhire.level_from_detail({"level": "Senior"}, JUNIOR) == SeniorityLevel.senior  # case-insensitive
+    assert voxhire.level_from_detail({"level": "manager"}, JUNIOR) == JUNIOR  # no defaults for manager
+    assert voxhire.level_from_detail({"level": "boss"}, JUNIOR) == JUNIOR
+    assert voxhire.level_from_detail({}, SeniorityLevel.mid) == SeniorityLevel.mid
+    assert voxhire.request_from_detail({**DETAIL, "level": "intern"}, JUNIOR).level == SeniorityLevel.intern
+
+
+def test_k1_missing_plan_and_cv_fields():
+    bare = voxhire.request_from_detail({"candidate_name": "", "position": "Dev"}, JUNIOR)
+    assert bare.jd == "Dev" and bare.cv == "" and bare.candidate_name == "Ứng viên"
+    assert voxhire.request_from_detail({"plan": None, "cv_fields": None, "position": "Dev"}, JUNIOR).jd == "Dev"
+
+
+def test_k1_unknown_difficulty_is_medium_and_extra_problems_get_minutes():
+    odd = {**DETAIL, "assignment": {"type": "coding", "coding": {**DETAIL["assignment"]["coding"],
+                                                                  "difficulty": "legendary"}}}
+    assert voxhire.problems_from_detail(odd)[0].difficulty == Difficulty.medium
+    three = {**DETAIL, "assignment": {"problems": [
+        {"title": f"P{i}", "difficulty": d, "statement": "s"} for i, d in enumerate(["EASY", "hard", "medium"])]}}
+    req = voxhire.request_from_detail(three, JUNIOR)  # junior defaults: 15, 15 -> third reuses the last
+    assert [(p.difficulty.value, p.minutes) for p in req.overrides.problems] == [
+        ("easy", 15), ("hard", 15), ("medium", 15)]
+
+
+# ----- K2 ---------------------------------------------------------------------------------
+
+async def test_k2_session_uses_voxhire_problem(store):
+    view = await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    assert view.created and view.state == "scheduled"
+    a = (await store._open("v1")).ctx.assignment
+    assert a.source == "voxhire" and [p.title for p in a.problems] == ["Two Sum"]
+    assert a.problems[0].function_name == "two_sum" and a.problems[0].test_cases[0].label == "Basic"
+    assert a.quiz and a.qa_questions  # quiz and Q&A still come from the base assignment agent
+
+
+async def test_k2_cognitive_falls_back_to_mock_problems(store, caplog):
+    with caplog.at_level(logging.WARNING):
+        await voxhire.create_from_detail(store, "v1", COGNITIVE, "junior")
+    ctx = (await store._open("v1")).ctx
+    assert ctx.assignment.source == "voxhire-no-problem"
+    assert len(ctx.assignment.problems) == 2 and ctx.request.overrides is None  # mock items, level defaults
+    assert "no coding problem" in caplog.text
+
+
+async def test_k2_problem_count_must_fit_the_directive(store):
+    detail = {**DETAIL, "assignment": {"problems": [
+        {"title": f"P{i}", "difficulty": "easy", "statement": "s"} for i in range(3)]}}
+    with pytest.raises(ValueError):  # mid is project mode: at most 2 items
+        await voxhire.create_from_detail(store, "v1", detail, "mid")
+    with pytest.raises(ValueError):
+        await voxhire.create_from_detail(store, "v2", DETAIL, "boss")
+
+
+# ----- K3 ---------------------------------------------------------------------------------
+
+def _glue_client(store):
+    return TestClient(build_app(store, glue=True))
+
+
+def test_k3_join_auto_advances_to_qa(store):
+    body = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "junior"}
+    with _glue_client(store) as client:
+        created = client.post("/sessions", json=body)
+        assert created.status_code == 200 and created.json()["state"] == "scheduled"
+        r = client.post("/sessions/v1/events", json=JOINED)
+        assert r.status_code == 200 and r.json()["state"] == "in_qa"
+        assert any("say" in a for a in r.json()["actions"]) and r.json()["rejected"] == []
+    ctx = store._sessions["v1"].ctx
+    assert ctx.consent_at is not None and ctx.quiz_result is not None  # auto consent, quiz submitted at once
+    assert ctx.quiz_result.correct == 0  # quiz score 0/N: the glue answers nothing
+
+
+def test_k3_other_events_untouched():
+    assert voxhire.follow_up(at_state("in_qa"), {"type": "candidate_spoke", "text": "x"}) == []
+    assert voxhire.follow_up(at_state("in_coding"), {"type": "tick"}) == []
+    assert voxhire.follow_up(at_state("scheduled"), {"type": "tick"}) == []
+    assert voxhire.follow_up(at_state("in_quiz"), {"type": "precheck_result"}) == [SUBMIT]
+    assert voxhire.follow_up(at_state("precheck"), JOINED) == [
+        {"type": "precheck_result", "passed": True, "consent": True, "detail": "auto (keo K3)"}, SUBMIT]
+
+
+# ----- K4 ---------------------------------------------------------------------------------
+
+async def _to_coding(store, clock, detail, level="intern"):
+    await voxhire.create_from_detail(store, "v1", detail, level)
+    await _glue_send(store, JOINED)
+    clock.advance(841)  # Q&A time-up (12 min + 120 s grace)
+    return await _glue_send(store, TICK)
+
+
+async def test_k4_mutes_coding_says_without_voxhire_problem(store, clock):
+    view = await _to_coding(store, clock, COGNITIVE)
+    assert view.state == "in_coding" and {"switch_mode": "code"} in view.actions and _says(view) == []
+    await _glue_send(store, SUBMIT)  # review window of item 1, then item 2, then the end
+    seen = []
+    for _ in range(2):
+        clock.advance(121)
+        view = await _glue_send(store, TICK)
+        seen.append(view)
+        if view.state != "in_coding":
+            break
+        assert _says(view) == []
+        await _glue_send(store, SUBMIT)
+    assert view.state != "in_coding" and THANKS in _says(view)  # the closing line is kept
+
+
+async def test_k4_keeps_says_with_voxhire_problem(store, clock):
+    view = await _to_coding(store, clock, DETAIL)
+    assert view.state == "in_coding" and _says(view)  # problem intro is spoken
+
+
+async def test_k4_leaves_contract_sessions_alone(store, clock):
+    from test.orchestrator.factories import make_request
+    await store.create("v1", make_request(SeniorityLevel.junior))
+    await _glue_send(store, JOINED)  # follow-up auto joins as well (glue is on for the whole server)
+    clock.advance(841)
+    view = await _glue_send(store, TICK)
+    assert view.state == "in_coding" and _says(view)
+
+
+# ----- isolation --------------------------------------------------------------------------
+
+def _imports_glue(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(a.name.endswith("adapters.voxhire") for a in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            names = {a.name for a in node.names}
+            if module.endswith("adapters.voxhire") or (module.endswith("adapters") and "voxhire" in names):
+                return True
+            if node.level and (module == "voxhire" or (module == "" and "voxhire" in names)):
+                return True  # from . import voxhire / from .voxhire import x
+    return False
+
+
+def test_glue_is_isolated():
+    app_dir = Path(voxhire.__file__).resolve().parents[2]  # .../app
+    allowed = {app_dir / "orchestrator" / "serve.py", Path(voxhire.__file__).resolve()}
+    files = [p for p in app_dir.rglob("*.py") if "__pycache__" not in p.parts]
+    assert len(files) > 20 and allowed <= set(files)
+    offenders = [p for p in files if p.resolve() not in allowed and _imports_glue(ast.parse(p.read_text("utf-8")))]
+    assert offenders == []
+    assert _imports_glue(ast.parse("from app.orchestrator.adapters import voxhire"))  # the checker itself
+    assert _imports_glue(ast.parse("import app.orchestrator.adapters.voxhire as v"))
+    assert _imports_glue(ast.parse("from app.orchestrator.adapters.voxhire import follow_up"))
+    assert _imports_glue(ast.parse("from . import voxhire"))
+    assert _imports_glue(ast.parse("from .voxhire import follow_up"))
+    assert not _imports_glue(ast.parse("from app.orchestrator.adapters.mock import mock_ports"))
+
+
+# ----- serve.py wiring --------------------------------------------------------------------
+
+def test_serve_default_level_is_validated_and_glue_off_is_unchanged(store):
+    bad = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "boss"}
+    with _glue_client(store) as client:
+        assert client.post("/sessions", json=bad).status_code == 422
+        too_many = {"problems": [{"title": f"P{i}", "difficulty": "easy", "statement": "s"} for i in range(3)]}
+        body = {"interview_id": "v2", "voxhire_detail": {**DETAIL, "assignment": too_many},
+                "default_level": "mid"}
+        assert client.post("/sessions", json=body).status_code == 422  # does not fit the directive
+        assert client.get("/sessions/v1").status_code == 404 and client.get("/sessions/v2").status_code == 404
+    with TestClient(build_app(store)) as off:  # glue off: no hooks, same 422 as before
+        r = off.post("/sessions", json={"interview_id": "v3", "voxhire_detail": DETAIL})
+        assert r.status_code == 422 and "ORCHESTRATOR_VOXHIRE_GLUE=1" in r.json()["detail"]
