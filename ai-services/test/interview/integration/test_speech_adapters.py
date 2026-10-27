@@ -49,7 +49,9 @@ def test_kokoro_routes_through_raw_audio_path():
 
 def test_build_stt_uses_session_language():
     stt = build_stt(_settings(), "vi")
-    assert stt._opts.language == "vi"
+    # livekit-plugins-openai stores the language as a list (`languages`)
+    # on its private _STTOptions.
+    assert stt._opts.languages == ["vi"]
 
 
 def test_build_tts_routes_vietnamese_to_vieneu():

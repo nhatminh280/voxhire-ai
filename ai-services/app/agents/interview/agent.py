@@ -41,8 +41,9 @@ async def entrypoint(ctx: JobContext) -> None:
         )
         mcp_servers = [build_mcp_server(settings.mcp_sse_url)]
     else:
-        # No dispatch metadata (e.g. `python -m app.main console`): run a bundled
-        # mock plan with MCP disabled so the worker starts fully standalone. The
+        # No dispatch metadata (e.g. `python -m app.agents.interview.agent`
+        # without a job): run a bundled mock plan with MCP disabled so the
+        # worker starts fully standalone. The
         # session language comes from settings (LANGUAGE=vi runs a Vietnamese
         # console interview); the real path gets it from dispatch metadata.
         console_meta = {

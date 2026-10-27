@@ -14,7 +14,10 @@ def test_default_mock_session_loads_bundled_plan():
 
     assert isinstance(plan, InterviewPlan)
     assert isinstance(config, SessionConfig)
-    assert plan.interview_topics              # parsed a real plan
+    assert plan.interview_brief.strip()      # parsed a real plan
+    assert plan.evaluation_brief.strip()
+    assert plan.assignment_brief.strip()
+    assert plan.source == "mock"
     assert config.interview_id == "dev-console"
     assert config.duration_minutes == plan.duration_minutes
 
@@ -30,4 +33,4 @@ def test_explicit_path_and_metadata_override():
 
     assert config.interview_id == "iv-test"
     assert config.grace_minutes == 0          # from metadata
-    assert plan.summary                       # backend-engineer plan parsed
+    assert "# Interview Brief — Senior Backend Engineer" in plan.interview_brief
