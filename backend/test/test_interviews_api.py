@@ -42,7 +42,9 @@ async def test_generate_link_full_flow(app_client):
     assert body["meeting_url"].endswith(f"/interview/{body['interview_id']}")
     assert body["room_name"] == f"interview-{body['interview_id']}"
     assert body["scheduled_at"]
-    assert body["plan"]["competencies"]
+    assert body["plan"]["interview_brief"]
+    assert body["plan"]["evaluation_brief"]
+    assert body["plan"]["assignment_brief"]
     # CV extraction surfaced fields
     assert body["cv_fields"]["email"] == "a.nguyen@example.com"
     assert "Python" in body["cv_fields"]["skills"]

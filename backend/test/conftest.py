@@ -61,8 +61,8 @@ async def _db_ready() -> bool:
 @pytest_asyncio.fixture
 async def app_client(_db_ready, tmp_path_factory):
     """Async HTTP client bound to the app with a fresh schema per test."""
-    # if not _db_ready:
-    #     pytest.skip("PostgreSQL not reachable for integration tests")
+    if not _db_ready:
+        pytest.skip("PostgreSQL not reachable for integration tests")
 
     # Import here so DATABASE_URL override is already in place.
     from app.config import settings
