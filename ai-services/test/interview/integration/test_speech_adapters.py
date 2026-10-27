@@ -4,10 +4,12 @@ Construction is offline (no network until used), so we just assert the factory
 wires our settings into the openai plugin objects.
 """
 
+import pytest
+
 from livekit.plugins import openai
 
 from app.config import Settings
-from app.infra.llm import build_llm
+from app.infra.llm import LLMProviderError, build_llm
 from app.infra.stt import build_stt
 from app.infra.tts import (
     VietnameseNormalizingTTS,
@@ -28,6 +30,34 @@ def _settings() -> Settings:
 
 def test_build_llm_returns_openai_llm():
     assert isinstance(build_llm(_settings()), openai.LLM)
+
+
+def test_build_llm_model_and_base_url():
+    # The voice LLM wires model/endpoint/sampling from settings: livekit's
+    # openai plugin stores constructor args on _LLMOptions (_opts) and the
+    # SDK client on _client (same private layout as STT/TTS below).
+    llm = build_llm(
+        Settings(
+            _env_file=None,
+            openai_api_key="k",
+            openai_model="my-llm",
+            openai_base_url="http://voice:8100/v1",
+            interview_temperature=0.5,
+            interview_max_tokens=222,
+        )
+    )
+    assert llm._opts.model == "my-llm"
+    assert llm._opts.temperature == 0.5
+    assert llm._opts.max_completion_tokens == 222
+    assert str(llm._client.base_url).rstrip("/") == "http://voice:8100/v1"
+
+
+def test_build_llm_delegates_to_active_provider():
+    # build_llm is a real delegation to the provider registry, not a copy of
+    # the old body: an unimplemented provider id fails fast here.
+    s = Settings(_env_file=None, llm_provider="glm-api")
+    with pytest.raises(LLMProviderError):
+        build_llm(s)
 
 
 def test_build_stt_returns_openai_stt():
