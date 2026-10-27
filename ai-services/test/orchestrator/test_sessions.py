@@ -1,0 +1,384 @@
+"""SessionStore: per-session lock, server clock, attach after restart, idle ticks skipped."""
+
+import asyncio
+import json
+import threading
+import time
+
+import pytest
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.contracts import (
+    AgentReply,
+    GuardResult,
+    QuestionDraft,
+    QuestionSource,
+    SeniorityLevel,
+)
+from app.orchestrator.adapters.mock import mock_ports
+from app.orchestrator.config import TimingRules
+from app.orchestrator.fsm import REJOIN
+from app.orchestrator.sessions import SessionStore, SessionView, next_due
+from test.orchestrator.factories import FakeClock, at_state, make_request
+
+REQ = make_request(SeniorityLevel.junior)
+JOINED = {"type": "candidate_joined"}
+PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
+SUBMIT = {"type": "part_submitted"}
+TICK = {"type": "tick"}
+NUDGE = "Bạn còn đó không?"
+
+
+class TextOnSilence:
+    """Mock interview that also says a line on a Q&A silence (the plain mock stays quiet)."""
+
+    def __init__(self) -> None:
+        self._inner = mock_ports().interview
+
+    def next_turn(self, ctx, trigger):
+        if trigger == "qa_silence":
+            return AgentReply(text=NUDGE, log=QuestionDraft(
+                source=QuestionSource.fixed, guard=GuardResult.not_applicable,
+                final_source="fixed", move="nudge"))
+        return self._inner.next_turn(ctx, trigger)
+
+
+class SlowInterview:
+    """Mock interview that takes 0.2 s per turn and counts turns running at the same time."""
+
+    def __init__(self) -> None:
+        self._inner = mock_ports().interview
+        self._lock = threading.Lock()
+        self.running = 0
+        self.max_concurrent = 0
+
+    def next_turn(self, ctx, trigger):
+        with self._lock:
+            self.running += 1
+            self.max_concurrent = max(self.max_concurrent, self.running)
+        try:
+            time.sleep(0.2)
+            return self._inner.next_turn(ctx, trigger)
+        finally:
+            with self._lock:
+                self.running -= 1
+
+
+def _factory(interview=None):
+    def make():
+        ports = mock_ports()
+        if interview is not None:
+            ports.interview = interview
+        return ports
+    return make
+
+
+@pytest.fixture
+def clock():
+    return FakeClock()
+
+
+@pytest.fixture
+def saver():
+    return MemorySaver()
+
+
+@pytest.fixture
+def store(saver, clock, tmp_path):
+    return SessionStore(mock_ports, saver, clock, report_dir=tmp_path)
+
+
+@pytest.fixture
+def store_silence(saver, clock, tmp_path):
+    return SessionStore(_factory(TextOnSilence()), saver, clock, report_dir=tmp_path)
+
+
+@pytest.fixture
+def slow():
+    return SlowInterview()
+
+
+@pytest.fixture
+def store_slow(slow, saver, clock, tmp_path):
+    return SessionStore(_factory(slow), saver, clock, report_dir=tmp_path)
+
+
+async def _join(store, iid="i1"):
+    """Create the session and walk it to the first Q&A question; return that last view."""
+    await store.create(iid, REQ)
+    await store.send(iid, JOINED)
+    await store.send(iid, PRECHECK)
+    return await store.send(iid, SUBMIT)
+
+
+def _says(view):
+    return [a["say"] for a in view.actions if "say" in a]
+
+
+def _checkpoints(saver, iid):
+    return len(list(saver.list({"configurable": {"thread_id": iid}})))
+
+
+async def test_create_twice_does_not_recreate(store):
+    first = await store.create("i1", REQ)
+    await store.send("i1", JOINED)
+    second = await store.create("i1", REQ)
+    assert first.created and first.state == "scheduled"
+    assert not second.created and second.state == "precheck"  # not reset to "scheduled"
+
+
+async def test_scheduled_at_is_server_clock(store, clock):
+    await store.create("i1", REQ.model_copy(update={"scheduled_at": 0}))
+    assert store._sessions["i1"].ctx.request.scheduled_at == clock()
+    assert REQ.scheduled_at != 0  # the caller's request is not touched
+
+
+async def test_join_flow_reaches_first_question(store):
+    view = await _join(store)
+    assert view.state == "in_qa" and "say" in view.actions[-1]
+    assert view.rejected == []
+
+
+async def test_ts_in_body_is_overwritten(store, clock):
+    await _join(store)
+    clock.advance(30)
+    await store.send("i1", {"type": "candidate_spoke", "text": "A", "ts": 5.0})
+    turn = store._sessions["i1"].ctx.transcript.turns[-2]  # [-1] is the agent's next question
+    assert turn.role == "candidate" and turn.ts == clock()
+
+
+async def test_silence_tick_nudges(store_silence, clock):
+    await _join(store_silence)
+    clock.advance(21)
+    view = await store_silence.send("i1", TICK)
+    assert _says(view) == [NUDGE]
+
+
+async def test_qa_time_up_switches_screen(store, clock):
+    await _join(store)
+    clock.advance(720)
+    at_deadline = await store.send("i1", TICK)
+    assert {"switch_mode": "code"} not in at_deadline.actions  # 120 s answer grace
+    clock.advance(121)
+    late = await store.send("i1", TICK)
+    assert late.state == "in_coding" and late.actions[0] == {"switch_mode": "code"}
+
+
+async def _candidate_texts(store, iid):
+    return [t.content for t in store._sessions[iid].ctx.transcript.turns if t.role == "candidate"]
+
+
+async def test_events_of_one_session_run_one_at_a_time(store_slow, slow):
+    await _join(store_slow)
+    slow.max_concurrent = 0
+    await asyncio.gather(
+        store_slow.send("i1", {"type": "candidate_spoke", "text": "A"}),
+        store_slow.send("i1", {"type": "candidate_spoke", "text": "B"}),
+    )
+    assert slow.max_concurrent == 1
+    assert await _candidate_texts(store_slow, "i1") == ["A", "B"]
+
+
+async def test_two_sessions_run_in_parallel(store_slow, slow):
+    await _join(store_slow, "i1")
+    await _join(store_slow, "i2")
+    slow.max_concurrent = 0
+    await asyncio.gather(
+        store_slow.send("i1", {"type": "candidate_spoke", "text": "A"}),
+        store_slow.send("i2", {"type": "candidate_spoke", "text": "B"}),
+    )
+    assert slow.max_concurrent == 2
+
+
+async def test_restart_attaches_from_checkpoint(saver, clock, tmp_path):
+    first = SessionStore(mock_ports, saver, clock, report_dir=tmp_path)
+    await _join(first)
+    second = SessionStore(mock_ports, saver, clock, report_dir=tmp_path)  # a new process
+    assert (await second.create("i1", REQ)).created is False
+    assert (await second.get("i1")).state == "in_qa"
+    clock.advance(10)
+    view = await second.send("i1", {"type": "candidate_spoke", "text": "Em xem kế hoạch thực thi"})
+    assert view.state == "in_qa" and _says(view)
+
+
+async def test_rejoin_uses_fsm_rule(store, clock):
+    q0 = _says(await _join(store))[-1]
+    await store.send("i1", {"type": "candidate_left"})
+    clock.advance(100)
+    view = await store.send("i1", {"type": "candidate_rejoined"})
+    assert view.state == "in_qa" and view.actions == [{"say": REJOIN}, {"say": q0}]
+
+
+async def test_rejoin_after_window_ends(store, clock):
+    await _join(store)
+    await store.send("i1", {"type": "candidate_left"})
+    clock.advance(301)
+    view = await store.send("i1", {"type": "candidate_rejoined"})
+    assert view.state == "awaiting_hr" and view.actions == [{"end": True}]
+
+
+async def test_unknown_session_raises_key_error(store):
+    with pytest.raises(KeyError):
+        await store.get("nope")
+    with pytest.raises(KeyError):
+        await store.send("nope", TICK)
+
+
+async def test_bad_or_internal_event_is_value_error(store):
+    await store.create("i1", REQ)
+    for bad in ({"type": "nope"}, {"type": "candidate_spoke"},  # unknown type, missing field
+                {"type": "agent_turn", "trigger": "qa_start"}):  # produced by the runner only
+        with pytest.raises(ValueError):
+            await store.send("i1", bad)
+
+
+async def test_idle_tick_is_skipped(store, saver, clock):
+    await store.create("i1", REQ)
+    before = _checkpoints(saver, "i1")
+    clock.advance(5)  # far from the no-show deadline (scheduled_at + 300)
+    view = await store.send("i1", TICK)
+    assert view.actions == [] and view.state == "scheduled"
+    assert _checkpoints(saver, "i1") == before
+    clock.advance(400)  # past the no-show deadline: the tick reaches the FSM
+    view = await store.send("i1", TICK)
+    assert view.state == "canceled" and _checkpoints(saver, "i1") > before
+
+
+async def test_review_window_ticks_are_skipped(store, saver, clock):
+    await _join(store)
+    clock.advance(841)
+    assert (await store.send("i1", TICK)).state == "in_coding"
+    await store.send("i1", SUBMIT)  # post_problem_open: one 120 s window, no silence nudge
+    assert store._sessions["i1"].ctx.post_problem_open
+    before = _checkpoints(saver, "i1")
+    for _ in range(119):
+        clock.advance(1)
+        assert (await store.send("i1", TICK)).actions == []
+    assert _checkpoints(saver, "i1") == before
+    clock.advance(1)  # post_problem_cap_s reached: only this tick is processed
+    await store.send("i1", TICK)
+    assert _checkpoints(saver, "i1") > before
+
+
+async def _timeline(store, clock):
+    """Same events in both runs: answers, silence, leave / rejoin, Q&A time-up, 1 s ticks."""
+    script = {
+        0: [JOINED], 1: [PRECHECK], 2: [SUBMIT],
+        5: [{"type": "candidate_spoke", "text": "Em sẽ xem kế hoạch thực thi của truy vấn"}],
+        100: [{"type": "candidate_left"}], 150: [{"type": "candidate_rejoined"}],
+        170: [{"type": "candidate_spoke", "text": "Dạ em dùng Docker trong đồ án"}],
+        500: [{"type": "candidate_spoke", "text": "Em nghĩ vậy"}],
+    }
+    await store.create("i1", REQ)
+    actions = []
+    for sec in range(900):
+        for ev in script.get(sec, []):
+            actions += (await store.send("i1", ev)).actions
+        clock.advance(1)
+        actions += (await store.send("i1", TICK)).actions
+    ctx = store._sessions["i1"].ctx.model_dump(mode="json")
+    return actions, ctx
+
+
+async def test_tick_skipping_is_equivalent(tmp_path):
+    runs = []
+    for skip in (True, False):
+        clock = FakeClock()
+        store = SessionStore(_factory(TextOnSilence()), MemorySaver(), clock,
+                             report_dir=tmp_path, skip_idle_ticks=skip)
+        runs.append(await _timeline(store, clock))
+    (acts_skip, ctx_skip), (acts_all, ctx_all) = runs
+    assert acts_skip == acts_all
+    assert {"say": NUDGE} in acts_skip and {"say": REJOIN} in acts_skip  # silence + rejoin happened
+    assert ctx_skip == ctx_all
+    assert ctx_skip["state"] == "in_coding"  # Q&A time-up was reached in both
+
+
+async def test_follow_up_and_filter_hooks(store, clock):
+    await store.create("i1", REQ)
+    calls = []
+
+    def follow_up(ctx, event):
+        calls.append((ctx.state.value, event["type"]))
+        return [PRECHECK | {"ts": 999}, SUBMIT]  # body ts is replaced like any other
+
+    view = await store.send("i1", JOINED, follow_up=follow_up)
+    assert calls == [("precheck", "candidate_joined")]  # once, after the event; no recursion
+    assert view.state == "in_qa" and _says(view)
+
+    seen = []
+
+    def drop_say(ctx, actions):
+        seen.append((ctx.state.value, len(actions)))
+        return [a for a in actions if "say" not in a]
+
+    spoke = {"type": "candidate_spoke", "text": "Em xem kế hoạch thực thi"}
+    kept = await store.send("i1", spoke, action_filter=drop_say)
+    assert kept.actions == [] and seen and seen[0][0] == "in_qa" and seen[0][1] >= 1
+
+    def spoke_twice(ctx, event):
+        return [{"type": "candidate_spoke", "text": "X", "ts": 1}]
+
+    clock.advance(7)
+    await store.send("i1", {"type": "candidate_spoke", "text": "Y"}, follow_up=spoke_twice)
+    turns = store._sessions["i1"].ctx.transcript.turns
+    assert [t.content for t in turns if t.role == "candidate"][-2:] == ["Y", "X"]
+    assert [t.ts for t in turns if t.role == "candidate"][-1] == clock()
+
+
+async def _complete(store, clock, iid="i1"):
+    """Walk to awaiting_hr (no rejoin) then ask for a partial score: ends as completed."""
+    await _join(store, iid)
+    await store.send(iid, {"type": "candidate_left"})
+    clock.advance(301)
+    await store.send(iid, {"type": "candidate_rejoined"})
+    return await store.send(iid, {"type": "hr_decision", "choice": "score_partial", "actor": "hr-1"})
+
+
+async def test_report_written_on_completion(store, clock, tmp_path):
+    view = await _complete(store, clock)
+    assert view.state == "completed"
+    data = json.loads((tmp_path / "i1.json").read_text())
+    assert data["validity"] and data["scorecard"] is not None  # the FinalReport body
+
+
+async def test_ended_session_is_evicted(store, clock):
+    await _complete(store, clock)
+    assert "i1" not in store._sessions
+    assert (await store.get("i1")).state == "completed"
+    assert "i1" not in store._sessions  # attached for the read, then dropped again
+    stray = await store.send("i1", {"type": "candidate_spoke", "text": "?"})
+    assert stray.state == "completed" and stray.rejected and "i1" not in store._sessions
+
+
+async def test_unsafe_id_is_value_error(store):
+    for bad in ("../x", "a/b", "", ".hidden"):
+        with pytest.raises(ValueError):
+            await store.create(bad, REQ)
+
+
+async def test_no_report_dir_writes_nothing(saver, clock, tmp_path):
+    store = SessionStore(mock_ports, saver, clock, report_dir=None)
+    assert (await _complete(store, clock)).state == "completed"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_next_due_rules():
+    rules = TimingRules()
+    ctx = at_state("in_qa")
+    ctx = ctx.model_copy(update={"deadline": 1000.0, "silence_due": 900.0})
+    assert next_due(ctx, rules) == 880.0  # warning (deadline - 120) comes first
+    assert next_due(ctx.model_copy(update={"warned": True}), rules) == 900.0
+    assert next_due(ctx.model_copy(update={"warned": True, "silence_due": None}), rules) == 1000.0
+    assert next_due(ctx.model_copy(update={"post_problem_open": True}), rules) == 1000.0
+    assert next_due(ctx.model_copy(update={"qa_time_up": True}), rules) == 1000.0
+    assert next_due(ctx.model_copy(update={"deadline": None, "warned": True}), rules) == 900.0
+    idle = at_state("in_qa").model_copy(update={"deadline": None, "silence_due": None})
+    assert next_due(idle, rules) is None
+    scheduled = ctx.model_copy(update={"state": "scheduled", "silence_due": 10.0})
+    assert next_due(scheduled, rules) == 1000.0  # silence and warning only count in session
+
+
+def test_session_view_defaults():
+    view = SessionView(interview_id="x", state="scheduled")
+    assert view.created is False and view.actions == [] and view.rejected == []

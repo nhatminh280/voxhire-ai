@@ -107,3 +107,17 @@ def at_state(state, level: SeniorityLevel = SeniorityLevel.intern, variant: Vari
         if target == state:
             return ctx
     raise ValueError(f"at_state does not build {state}")
+
+
+class FakeClock:
+    """Wall clock the test moves by hand (epoch seconds, like ``time.time``)."""
+
+    def __init__(self, t: float = 1_700_000_000.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, s: float) -> float:
+        self.t += s
+        return self.t
