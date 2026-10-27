@@ -31,7 +31,8 @@ async def get_candidate(
             status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found"
         )
     if interview.created_by is not None and interview.created_by != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     await activity_log_service.log(
         session,
@@ -57,7 +58,8 @@ async def get_candidate(
     report_pdf_link: str | None = None
     if interview.report_path and interview.report_path.endswith(".pdf"):
         try:
-            report_pdf_link = report_storage.presigned_report_url(interview.report_path)
+            report_pdf_link = report_storage.presigned_report_url(
+                interview.report_path)
         except Exception:  # noqa: BLE001
             report_pdf_link = None
 
