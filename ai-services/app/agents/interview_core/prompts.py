@@ -1,7 +1,7 @@
-"""Nạp prompt Interview / guard theo phiên bản từ thư mục `prompts/`."""
+"""Nạp prompt Interview / guard theo phiên bản từ thư mục `prompt_files/`."""
 from pathlib import Path
 
-PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
+PROMPT_DIR = Path(__file__).resolve().parent / "prompt_files"
 
 _PHASE_FILES = {"qa": "qa.txt", "code": "code.txt"}
 
@@ -30,6 +30,6 @@ def load_interview_prompt(version: str, phase: str) -> str:
 
 
 def load_guard_prompt(version: str) -> str:
-    """Prompt guard của phiên bản (`prompts/guard/<version>/system.txt`)."""
+    """Prompt guard của phiên bản (`prompt_files/guard/<version>/system.txt`)."""
     base = _version_dir("guard", version)
     return (base / "system.txt").read_text(encoding="utf-8")

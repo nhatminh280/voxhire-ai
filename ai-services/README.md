@@ -184,6 +184,14 @@ pip install -r requirements-dev.txt
 python -m pytest test app/test
 ```
 
+## Orchestrator + Interview core (thesis import)
+
+`app/orchestrator/`, `app/agents/interview_core/`, `app/llm/` and `app/proctor/` hold the
+interview-flow orchestrator and Interview core imported from the thesis repo. They are not yet
+wired to the backend or the voice worker. Run them with
+`python -m pytest -q test/orchestrator` and `python -m app.orchestrator.run --all --quiet`;
+see [`__document__/orchestrator.md`](__document__/orchestrator.md).
+
 ## Layout
 
 ```text

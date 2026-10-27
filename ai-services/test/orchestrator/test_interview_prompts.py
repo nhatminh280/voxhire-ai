@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.agents.interview_core import moves, prompts
 
 HERE = Path(__file__).resolve().parent
-PROMPTS = HERE.parents[1] / "app" / "agents" / "interview_core" / "prompts"
+PROMPTS = HERE.parents[1] / "app" / "agents" / "interview_core" / "prompt_files"
 BENCH = HERE / "fixtures" / "bench-prompt-v5"
 
 RULE = "- rephrase, nudge, redirect, refer_hr: xem TÌNH HUỐNG ĐẶC BIỆT."

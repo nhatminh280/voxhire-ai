@@ -57,7 +57,7 @@ def test_invalid_scripted_move_is_a_clear_error():
         client.call("interview", [{"role": "user", "content": "x"}], turn_model(("clarify", "dig")))
 
 
-def test_orchestrator_never_imports_interview_agent():
+def test_orchestrator_never_imports_interview_core():
     root = Path(__file__).resolve().parents[2] / "app" / "orchestrator"
     # Ngoại lệ có từ đồ án: adapter live (nối Interview Agent thật) và mock/interview.py (dùng lại câu thoại scripted).
     live_dir, mock_interview = root / "adapters" / "live", root / "adapters" / "mock" / "interview.py"
