@@ -56,7 +56,7 @@ def test_happy_path_completes_with_a_valid_report():
     _finish_coding(s, _to_coding(s))
     ctx = s.ctx
     assert ctx.state == S.completed and ctx.report.validity == SessionValidity.valid
-    assert len(ctx.problem_results) == 3 and ctx.quiz_result.correct == 8
+    assert len(ctx.problem_results) == 2 and ctx.quiz_result.correct == 8
     assert {q.phase.value for q in ctx.question_log} == {"qa", "coding"}
 
 
@@ -102,7 +102,7 @@ def test_stale_agent_requests_are_skipped_on_a_long_fast_forward():
     s = Session.create("s-5", make_request(), Variant.V3, mock_ports())
     s.send(CandidateJoined(ts=T0))
     s.send(PrecheckResult(ts=T0 + 60, passed=True, consent=True))
-    s.send(Tick(ts=T0 + 841))  # crosses the quiz and Q&A deadlines in one step
+    s.send(Tick(ts=T0 + 1141))  # crosses the quiz and Q&A deadlines in one step
     assert s.ctx.state == S.in_coding
     assert [q.trigger for q in s.ctx.question_log] == ["problem_start"]
 

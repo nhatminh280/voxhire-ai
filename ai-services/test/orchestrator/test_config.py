@@ -13,11 +13,25 @@ def test_variant_presets():
     assert all(v3.model_dump().values())
 
 
-def test_intern_gets_three_item_coding_interview_without_ai():
+def test_intern_gets_two_item_coding_interview_without_ai():
     d = directive_for(SeniorityLevel.intern)
     assert d.coding_mode == CodingMode.dsa and not d.ai_assistant_enabled
-    assert [(p.difficulty.value, p.minutes) for p in d.problems] == [("easy", 7), ("easy", 7), ("medium", 12)]
-    assert (d.quiz_count, d.quiz_minutes, d.qa_minutes) == (8, 8, 5)
+    assert [(p.difficulty.value, p.minutes) for p in d.problems] == [("easy", 15), ("easy", 15)]
+    assert (d.quiz_count, d.quiz_minutes, d.qa_minutes) == (8, 8, 10)
+
+
+def test_level_defaults_match_decision_i31():
+    # ~1 hour excluding the precheck: intern/junior 2 x 15', mid/senior one 30' project
+    want = {
+        SeniorityLevel.intern: (CodingMode.dsa, 8, 8, 10, [("easy", 15), ("easy", 15)]),
+        SeniorityLevel.junior: (CodingMode.dsa, 10, 10, 12, [("easy", 15), ("medium", 15)]),
+        SeniorityLevel.mid: (CodingMode.project, 10, 10, 15, [("medium", 30)]),
+        SeniorityLevel.senior: (CodingMode.project, 8, 8, 18, [("hard", 30)]),
+    }
+    for level, (mode, quiz_count, quiz_minutes, qa_minutes, problems) in want.items():
+        d = directive_for(level)
+        assert (d.coding_mode, d.quiz_count, d.quiz_minutes, d.qa_minutes) == (mode, quiz_count, quiz_minutes, qa_minutes)
+        assert [(p.difficulty.value, p.minutes) for p in d.problems] == problems
 
 
 def test_mid_gets_one_project_with_ai():

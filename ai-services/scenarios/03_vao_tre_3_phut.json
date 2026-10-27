@@ -10,5 +10,5 @@
     {"do": "qa", "text": "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"},
     {"do": "items", "passed": 3, "total": 3}
   ],
-  "expect": {"state": "completed", "late_join_s": 180, "complete": true, "problems": 3, "quiz_early": false, "quiz_submitted_at": 720, "hr_notices": ["scheduled", "late_join", "report_ready"]}
+  "expect": {"state": "completed", "late_join_s": 180, "complete": true, "problems": 2, "quiz_early": false, "quiz_submitted_at": 720, "hr_notices": ["scheduled", "late_join", "report_ready"]}
 }

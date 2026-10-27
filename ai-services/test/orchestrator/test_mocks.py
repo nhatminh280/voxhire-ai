@@ -78,7 +78,7 @@ def test_short_answer_gets_a_live_followup(variant, text, guard):
 
 
 def test_last_question_is_announced():
-    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 300))  # 2' warning sets the flag (#9)
+    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 600))  # 2' warning sets the flag (#9)
     assert MockInterview().next_turn(ctx, "qa_start").text.startswith(LAST)
 
 

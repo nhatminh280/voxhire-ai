@@ -1,8 +1,8 @@
 """Inside the session: quiz → Q&A → coding, clocks, disconnects, HR, signals.
 
-Intern defaults: quiz 8 questions / 8', Q&A 5', items easy 7' + easy 7' + medium 12'.
-at_state times: quiz deadline T0+540; Q&A starts T0+120 (deadline T0+420);
-coding starts T0+121 (first item deadline T0+541).
+Intern defaults (I31): quiz 8 questions / 8', Q&A 10', items easy 15' + easy 15'.
+at_state times: quiz deadline T0+540; Q&A starts T0+120 (deadline T0+720);
+coding starts T0+121 (first item deadline T0+1021).
 """
 
 from app.contracts import (
@@ -58,7 +58,7 @@ def test_quiz_grading_records_missed_skills():
     res = ctx.quiz_result
     assert (res.correct, res.total, res.early) == (1, 8, True)
     assert res.wrong_skills == ["docker", "sql"]            # first-miss order, for the report
-    assert ctx.state == S.in_qa and ctx.deadline == T0 + 100 + 300  # no carry-over (#22)
+    assert ctx.state == S.in_qa and ctx.deadline == T0 + 100 + 600  # no carry-over (#22)
 
 
 def test_the_quiz_does_not_change_the_qa_questions():
@@ -68,7 +68,7 @@ def test_the_quiz_does_not_change_the_qa_questions():
 
 def test_quiz_timeout_moves_on_without_early_flag():
     ctx = apply(at_state(S.in_quiz), Tick(ts=T0 + 540))
-    assert ctx.state == S.in_qa and ctx.quiz_result.early is False and ctx.deadline == T0 + 840
+    assert ctx.state == S.in_qa and ctx.quiz_result.early is False and ctx.deadline == T0 + 1140
 
 
 def test_answer_outside_the_quiz_range_is_refused():
@@ -78,9 +78,9 @@ def test_answer_outside_the_quiz_range_is_refused():
 # --- Q&A --------------------------------------------------------------------
 
 def test_two_minute_warning_once_and_last_question_flag():
-    step = transition(at_state(S.in_qa), Tick(ts=T0 + 300), RULES)  # deadline T0+420
+    step = transition(at_state(S.in_qa), Tick(ts=T0 + 600), RULES)  # deadline T0+720
     assert _types(step) == ["timer_warning"] and step.ctx.qa_last_question
-    assert transition(step.ctx, Tick(ts=T0 + 310), RULES).effects == []
+    assert transition(step.ctx, Tick(ts=T0 + 610), RULES).effects == []
 
 
 def test_answer_asks_for_the_next_turn_and_the_question_is_logged():
@@ -96,26 +96,26 @@ def test_answer_asks_for_the_next_turn_and_the_question_is_logged():
 def test_agent_with_nothing_left_ends_qa():
     step = transition(at_state(S.in_qa), AgentTurn(ts=T0 + 200, trigger="qa_answer", text=None), RULES)
     assert step.ctx.state == S.in_coding
-    assert _types(step) == ["part_intro", "request_agent_turn"] and step.effects[0].items == 3
+    assert _types(step) == ["part_intro", "request_agent_turn"] and step.effects[0].items == 2
 
 
 def test_time_up_while_answering_waits_for_the_answer():
-    ctx = apply(at_state(S.in_qa), AgentTurn(ts=T0 + 400, trigger="qa_answer", text="Câu cuối nhé: ..."),
-                Tick(ts=T0 + 420))
+    ctx = apply(at_state(S.in_qa), AgentTurn(ts=T0 + 700, trigger="qa_answer", text="Câu cuối nhé: ..."),
+                Tick(ts=T0 + 720))
     assert ctx.state == S.in_qa and ctx.qa_time_up
-    ctx = apply(ctx, CandidateSpoke(ts=T0 + 450, text="..."))
-    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 450
+    ctx = apply(ctx, CandidateSpoke(ts=T0 + 750, text="..."))
+    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 750
 
 
 def test_silent_candidate_cannot_stall_qa():
-    ctx = apply(at_state(S.in_qa), AgentTurn(ts=T0 + 400, trigger="qa_answer", text="?"),
-                Tick(ts=T0 + 420 + 120))
-    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 540
+    ctx = apply(at_state(S.in_qa), AgentTurn(ts=T0 + 700, trigger="qa_answer", text="?"),
+                Tick(ts=T0 + 720 + 120))
+    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 840
 
 
 def test_time_up_on_the_agents_turn_goes_straight_to_coding():
-    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 420))
-    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 420
+    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 720))
+    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 720
 
 
 # --- coding -------------------------------------------------------------------
@@ -129,12 +129,12 @@ def test_early_submit_asks_about_complexity_then_starts_the_next_item():
     nxt = apply(step.ctx,
                 AgentTurn(ts=T0 + 301, trigger="problem_submitted", text="Độ phức tạp là gì, tối ưu được nữa không?"),
                 CandidateSpoke(ts=T0 + 330, text="O(n), dùng set thì nhanh hơn"))
-    assert nxt.problem_index == 1 and nxt.deadline == T0 + 330 + 7 * 60  # no carry-over (#22)
+    assert nxt.problem_index == 1 and nxt.deadline == T0 + 330 + 15 * 60  # no carry-over (#22)
 
 
 def test_timeout_submits_the_latest_saved_code():
     ctx = apply(at_state(S.in_coding), CodeSnapshot(ts=T0 + 200, code="draft"))
-    step = transition(ctx, Tick(ts=T0 + 541), RULES)
+    step = transition(ctx, Tick(ts=T0 + 1021), RULES)
     res = step.ctx.problem_results[0]
     assert res.auto_submitted and not res.early and res.code == "draft"
     assert _types(step) == ["say", "request_agent_turn"]
@@ -148,11 +148,10 @@ def test_no_review_question_starts_the_next_item_now():
 
 def test_last_item_ends_the_session_with_thanks():
     ctx = at_state(S.in_coding)
-    for t in (T0 + 200, T0 + 400):
-        ctx = apply(ctx, PartSubmitted(ts=t), AgentTurn(ts=t, trigger="problem_submitted", text=None))
-    ctx = apply(ctx, PartSubmitted(ts=T0 + 600))
-    step = transition(ctx, AgentTurn(ts=T0 + 600, trigger="problem_submitted", text=None), RULES)
-    assert step.ctx.state == S.evaluating and len(step.ctx.problem_results) == 3
+    ctx = apply(ctx, PartSubmitted(ts=T0 + 200), AgentTurn(ts=T0 + 200, trigger="problem_submitted", text=None))
+    ctx = apply(ctx, PartSubmitted(ts=T0 + 400))
+    step = transition(ctx, AgentTurn(ts=T0 + 400, trigger="problem_submitted", text=None), RULES)
+    assert step.ctx.state == S.evaluating and len(step.ctx.problem_results) == 2
     assert _types(step) == ["say", "run_evaluation"] and step.ctx.deadline is None
 
 
@@ -175,26 +174,26 @@ def test_agent_failure_during_coding():
 
 def test_disconnect_keeps_the_clock_running():
     ctx = apply(at_state(S.in_coding), CandidateLeft(ts=T0 + 200))
-    assert ctx.state == S.disconnected and ctx.deadline == T0 + 500 and ctx.saved_deadline == T0 + 541
+    assert ctx.state == S.disconnected and ctx.deadline == T0 + 500 and ctx.saved_deadline == T0 + 1021
     back = apply(ctx, CandidateRejoined(ts=T0 + 320))
-    assert back.state == S.in_coding and back.deadline == T0 + 541
+    assert back.state == S.in_coding and back.deadline == T0 + 1021
 
 
 def test_item_expiring_while_away_is_submitted_on_rejoin():
-    ctx = apply(at_state(S.in_coding), CodeSnapshot(ts=T0 + 400, code="half"), CandidateLeft(ts=T0 + 500))
-    back = apply(ctx, CandidateRejoined(ts=T0 + 700))
+    ctx = apply(at_state(S.in_coding), CodeSnapshot(ts=T0 + 400, code="half"), CandidateLeft(ts=T0 + 800))
+    back = apply(ctx, CandidateRejoined(ts=T0 + 1050))  # item deadline T0+1021 passed while away
     res = back.problem_results[0]
-    assert res.auto_submitted and res.code == "half" and res.submitted_at == T0 + 700
-    nxt = apply(back, AgentTurn(ts=T0 + 701, trigger="problem_submitted", text="Độ phức tạp là gì?"),
-                CandidateSpoke(ts=T0 + 730, text="O(n^2)"))
-    assert nxt.problem_index == 1 and nxt.problem_started_at == T0 + 730
+    assert res.auto_submitted and res.code == "half" and res.submitted_at == T0 + 1050
+    nxt = apply(back, AgentTurn(ts=T0 + 1051, trigger="problem_submitted", text="Độ phức tạp là gì?"),
+                CandidateSpoke(ts=T0 + 1080, text="O(n^2)"))
+    assert nxt.problem_index == 1 and nxt.problem_started_at == T0 + 1080
 
 
 def test_repeated_disconnects_do_not_reset_the_clock():
     ctx = apply(at_state(S.in_coding),
                 CandidateLeft(ts=T0 + 150), CandidateRejoined(ts=T0 + 210),
                 CandidateLeft(ts=T0 + 260), CandidateRejoined(ts=T0 + 330))
-    assert ctx.state == S.in_coding and ctx.deadline == T0 + 541 and ctx.problem_results == []
+    assert ctx.state == S.in_coding and ctx.deadline == T0 + 1021 and ctx.problem_results == []
 
 
 def _away_too_long():
@@ -244,9 +243,9 @@ def test_reschedule_after_a_failed_device_check_reuses_material():
 
 
 def test_long_fast_forward_crosses_deadlines_in_order():
-    ctx = apply(at_state(S.in_quiz), Tick(ts=T0 + 841))
+    ctx = apply(at_state(S.in_quiz), Tick(ts=T0 + 1141))
     assert ctx.state == S.in_coding and ctx.quiz_result.submitted_at == T0 + 540
-    assert ctx.problem_started_at == T0 + 840 and ctx.deadline == T0 + 840 + 420
+    assert ctx.problem_started_at == T0 + 1140 and ctx.deadline == T0 + 1140 + 900
 
 
 # --- device check, signals, wrong events --------------------------------------
@@ -334,10 +333,10 @@ def test_late_answer_does_not_fire_silence():
 
 
 def test_long_tick_into_coding_keeps_problem_intro():
-    step = transition(at_state(S.in_qa), Tick(ts=T0 + 500), RULES)  # Q&A ends at T0+420, coding silence due T0+480
+    step = transition(at_state(S.in_qa), Tick(ts=T0 + 800), RULES)  # Q&A ends at T0+720, coding silence due T0+780
     assert step.ctx.state == S.in_coding
     assert _rat(step) == ["problem_start"] and step.effects[-1].trigger == "problem_start"
-    assert step.ctx.silence_due == T0 + 480  # not consumed by this step
+    assert step.ctx.silence_due == T0 + 780  # not consumed by this step
 
 
 def test_silent_reply_to_qa_silence_keeps_qa_open():
@@ -354,13 +353,13 @@ def test_end_qa_flag_ends_qa_from_silence():
 
 
 def test_only_a_main_question_is_the_last_question():
-    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 300))  # 2' warning: the agent should say "câu cuối"
+    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 600))  # 2' warning: the agent should say "câu cuối"
     assert ctx.qa_last_question
     follow_up = QuestionDraft(source=QuestionSource.generated, guard=GuardResult.passed, move="clarify")
-    side = apply(ctx, AgentTurn(ts=T0 + 310, trigger="qa_answer", text="Rõ hơn được không?", log=follow_up))
+    side = apply(ctx, AgentTurn(ts=T0 + 610, trigger="qa_answer", text="Rõ hơn được không?", log=follow_up))
     assert not side.qa_last_asked
     main = follow_up.model_copy(update={"main_index": 1})
-    last = apply(ctx, AgentTurn(ts=T0 + 310, trigger="qa_answer", text="Câu cuối nhé: ...?", log=main))
+    last = apply(ctx, AgentTurn(ts=T0 + 610, trigger="qa_answer", text="Câu cuối nhé: ...?", log=main))
     assert last.qa_last_asked and last.question_log[0].main_index == 1
 
 
@@ -433,8 +432,8 @@ def test_end_qa_from_the_port_reaches_the_fsm_through_the_runner():
 
 
 def test_log_less_turn_still_marks_the_last_question():
-    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 300))
-    last = apply(ctx, AgentTurn(ts=T0 + 310, trigger="qa_answer", text="Câu cuối nhé: ...?"))
+    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 600))
+    last = apply(ctx, AgentTurn(ts=T0 + 610, trigger="qa_answer", text="Câu cuối nhé: ...?"))
     assert last.qa_last_asked
 
 
@@ -446,7 +445,7 @@ def test_new_problem_resets_latest_code_time():
 
 def test_speech_past_a_deadline_keeps_problem_intro():
     # Q&A runs out inside the same step as the candidate's sentence
-    step = transition(at_state(S.in_qa), CandidateSpoke(ts=T0 + 500, text="Em nghĩ là..."), RULES)
+    step = transition(at_state(S.in_qa), CandidateSpoke(ts=T0 + 800, text="Em nghĩ là..."), RULES)
     assert step.ctx.state == S.in_coding and _rat(step) == ["problem_start"]
     # the review window closes inside the same step: the next item's intro stays
     ctx = apply(at_state(S.in_coding), PartSubmitted(ts=T0 + 300))

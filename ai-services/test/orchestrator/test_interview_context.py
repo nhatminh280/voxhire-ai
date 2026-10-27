@@ -127,7 +127,7 @@ def test_silence_shows_nudge_counter():
 def _coding(level_dsa=True):
     ctx = at_state(S.in_coding)
     problem = CodingProblem(title="rw", difficulty=Difficulty.easy, statement="reverse_words(s): đảo thứ tự các từ.\nMột dấu cách giữa các từ.")
-    ctx = ctx.model_copy(update={"assignment": ctx.assignment.model_copy(update={"problems": [problem] * 3})})
+    ctx = ctx.model_copy(update={"assignment": ctx.assignment.model_copy(update={"problems": [problem] * 2})})
     return ctx
 
 
@@ -146,7 +146,7 @@ def test_coding_before_first_run():
     assert "**Đã hỏi trong bài:** chưa có." in out
     assert "- **Nhắc nói to đã dùng:** 0/2\n" in out
     assert "- **Sự kiện:** im lâu.\n" in out
-    assert out.startswith("- **Phần:** coding interview, bài 1/3 (dễ, ")
+    assert out.startswith("- **Phần:** coding interview, bài 1/2 (dễ, ")
     assert "đã chạy 0:40 · Python · Backend Intern.\n" in out
     assert "- **Đề:** reverse_words(s): đảo thứ tự các từ. Một dấu cách giữa các từ.\n" in out
 

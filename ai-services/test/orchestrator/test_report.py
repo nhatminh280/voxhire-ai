@@ -68,9 +68,9 @@ EP = ProctorEpisode(kind="phone_detected", start_ts=T0 + 250, end_ts=T0 + 260, n
 
 
 def _ended():
-    """A session that finished all three items normally (state ``evaluating``)."""
+    """A session that finished both items normally (state ``evaluating``)."""
     ctx = at_state(S.in_coding)
-    for t in (T0 + 200, T0 + 400, T0 + 600):
+    for t in (T0 + 200, T0 + 400):
         ctx = apply(ctx, PartSubmitted(ts=t), AgentTurn(ts=t, trigger="problem_submitted", text=None))
     return ctx
 

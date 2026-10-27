@@ -53,25 +53,25 @@ def _p(difficulty: Difficulty, minutes: int) -> ProblemSpec:
 
 _E, _M, _H = Difficulty.easy, Difficulty.medium, Difficulty.hard
 
-# Proposed numbers (interview-quyet-dinh.md, "Claude đề xuất"): easy ~7',
-# medium ~12', short project ~20'. Intern/junior get a coding interview,
-# mid/senior a project (I7, I9).
+# I31 (user, 2026-10-27): ~1 hour excluding the device precheck. Intern/junior:
+# 2 problems x 15'; mid/senior: one 30' project. Intern vs junior differ by the
+# second problem's difficulty. Intern/junior code DSA, mid/senior a project (I7, I9).
 LEVEL_DEFAULTS: dict[SeniorityLevel, LevelDefaults] = {
     SeniorityLevel.intern: LevelDefaults(
-        coding_mode=CodingMode.dsa, quiz_count=8, quiz_minutes=8, qa_minutes=5,
-        problems=[_p(_E, 7), _p(_E, 7), _p(_M, 12)],
+        coding_mode=CodingMode.dsa, quiz_count=8, quiz_minutes=8, qa_minutes=10,
+        problems=[_p(_E, 15), _p(_E, 15)],
     ),
     SeniorityLevel.junior: LevelDefaults(
-        coding_mode=CodingMode.dsa, quiz_count=10, quiz_minutes=10, qa_minutes=7,
-        problems=[_p(_E, 7), _p(_M, 12), _p(_M, 12)],
+        coding_mode=CodingMode.dsa, quiz_count=10, quiz_minutes=10, qa_minutes=12,
+        problems=[_p(_E, 15), _p(_M, 15)],
     ),
     SeniorityLevel.mid: LevelDefaults(
-        coding_mode=CodingMode.project, quiz_count=10, quiz_minutes=10, qa_minutes=8,
-        problems=[_p(_M, 20)],
+        coding_mode=CodingMode.project, quiz_count=10, quiz_minutes=10, qa_minutes=15,
+        problems=[_p(_M, 30)],
     ),
     SeniorityLevel.senior: LevelDefaults(
-        coding_mode=CodingMode.project, quiz_count=10, quiz_minutes=10, qa_minutes=10,
-        problems=[_p(_H, 20)],
+        coding_mode=CodingMode.project, quiz_count=8, quiz_minutes=8, qa_minutes=18,
+        problems=[_p(_H, 30)],
     ),
 }
 

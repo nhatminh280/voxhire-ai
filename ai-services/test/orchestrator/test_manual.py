@@ -51,7 +51,7 @@ def test_a_saved_session_replays_exactly(tmp_path):
     script = [
         "vao", "kiem_dat", "tl 1 A", "tl 2 B", "nop",
         "noi 'thêm index'", "noi 'Em sẽ xem kế hoạch thực thi trước'",
-        "tua 5", "noi 'Em nghĩ vậy là đủ'",
+        "tua 10", "noi 'Em nghĩ vậy là đủ'",
         "code 'def solution(): return 1'", "chay 1/3", "nop", "noi 'O(n)'",
         "tin_hieu tab_switch",
     ]
