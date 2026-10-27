@@ -1,45 +1,7 @@
 {
-  "summary": "15-minute conversational screen for a Data Scientist. Focus on problem framing, modelling rigor, and communicating results.",
+  "interview_brief": "# Interview Brief — Data Scientist\n\n**Role snapshot:** 15-minute conversational screen for a Data Scientist. Focus on problem framing, modelling rigor, and communicating results.\n\n## Competencies to assess (by priority)\n- **Problem framing** (0.35): translating a business question into a measurable modelling problem.\n- **Modelling & validation** (0.35): choosing approaches, avoiding leakage, validating honestly.\n- **Communication of results** (0.3): explaining findings and uncertainty to non-technical stakeholders.\n\n## Topics & questions\n### Problem framing\n- A product team asks you to 'reduce churn'. How do you turn that into a modelling problem?\n- What metric would you optimise, and why?\n\n### Modelling & validation\n- How do you guard against data leakage in your validation setup?\n- How do you decide a model is good enough to ship?\n",
+  "evaluation_brief": "# Evaluation Brief — Data Scientist\n\nScore the candidate on these observable criteria:\n- **Problem framing** (high): quality of problem framing and metric choice.\n- **Validation rigor** (high): rigor in validation and leakage avoidance.\n- **Uncertainty communication** (medium): ability to communicate uncertainty.\n- **Reasoning clarity** (medium): clarity of reasoning.\n",
+  "assignment_brief": "ASSIGNMENT DIRECTIVE → type: cognitive · topic: churn-reduction framing · difficulty: medium\n\nPick the right target metric and validation design for a churn-reduction modelling task.",
   "duration_minutes": 15,
-  "competencies": [
-    {
-      "name": "Problem framing",
-      "weight": 0.35,
-      "description": "Translating a business question into a measurable modelling problem."
-    },
-    {
-      "name": "Modelling & validation",
-      "weight": 0.35,
-      "description": "Choosing approaches, avoiding leakage, validating honestly."
-    },
-    {
-      "name": "Communication of results",
-      "weight": 0.3,
-      "description": "Explaining findings and uncertainty to non-technical stakeholders."
-    }
-  ],
-  "interview_topics": [
-    {
-      "title": "Problem framing",
-      "questions": [
-        "A product team asks you to 'reduce churn'. How do you turn that into a modelling problem?",
-        "What metric would you optimise, and why?"
-      ]
-    },
-    {
-      "title": "Modelling & validation",
-      "questions": [
-        "How do you guard against data leakage in your validation setup?",
-        "How do you decide a model is good enough to ship?"
-      ]
-    }
-  ],
-  "coding_assignment": null,
-  "inspector_criteria": [
-    "Quality of problem framing and metric choice",
-    "Rigor in validation and leakage avoidance",
-    "Ability to communicate uncertainty",
-    "Clarity of reasoning"
-  ],
   "source": "mock"
 }

@@ -1,0 +1,130 @@
+"""ProviderSpec — the base recipe every LLM provider implements.
+
+Model-id resolution is THE env seam of the refactor (plan decision D1):
+per-purpose env overrides first, then today's settings chain (verbatim, so
+main keeps reading model ids from configs/ai-services.yml), then the
+LLM_MODEL default, then fail-fast for non-mock providers.
+"""
+
+import os
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from typing import Any
+
+from agent_framework.openai import OpenAIChatCompletionClient
+from livekit.plugins import openai
+from openai import AsyncOpenAI
+
+from app.config import Settings
+
+PURPOSES = (
+    "planning",
+    "analyst",
+    "assignment",
+    "coding_assistant",
+    "inspector",
+    "code_review",
+)
+
+
+class LLMProviderError(ValueError):
+    """Unknown provider/purpose, or a non-mock provider with no model id."""
+
+
+# purpose -> TODAY's model expression, verbatim (legacy chain preserved)
+_LEGACY_MODEL_CHAINS: dict[str, Callable[[Settings], str]] = {
+    "planning": lambda s: s.planning_model,
+    "analyst": lambda s: s.planning_analyst_model or s.planning_model,
+    "assignment": lambda s: s.assignment_model,
+    "coding_assistant": lambda s: s.coding_assistant_model or s.planning_model,
+    "inspector": lambda s: s.inspector_model or s.planning_model,
+    "code_review": lambda s: s.openai_model or s.assignment_model,
+}
+
+# purpose -> TODAY's run options, verbatim values (2 literals preserved:
+# analyst temperature 0.1, code_review 0.3/512 — hardcoded today, no settings
+# knobs)
+_CHAT_OPTIONS: dict[str, Callable[[Settings], dict[str, Any]]] = {
+    "planning": lambda s: {
+        "temperature": s.planning_temperature,
+        "max_tokens": s.planning_max_tokens,
+    },
+    "analyst": lambda s: {
+        "temperature": 0.1,
+        "max_tokens": s.planning_analyst_max_tokens,
+    },
+    "assignment": lambda s: {
+        "temperature": s.assignment_temperature,
+        "max_tokens": s.assignment_max_tokens,
+    },
+    "coding_assistant": lambda s: {
+        "temperature": s.coding_assistant_temperature,
+        "max_tokens": s.coding_assistant_max_tokens,
+    },
+    "inspector": lambda s: {
+        "temperature": s.inspector_temperature,
+        "max_tokens": s.inspector_max_tokens,
+    },
+    "code_review": lambda s: {"temperature": 0.3, "max_tokens": 512},
+}
+
+
+class ProviderSpec(ABC):
+    """One provider's client recipes. Holds only a Settings reference —
+    stateless, cheap, constructed on demand (no client caching, no disposal)."""
+
+    provider_id: str = ""  # set by each subclass
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    # ── model-id resolution (concrete in base; THE env seam) ──────────────
+    def resolve_model_id(self, purpose: str) -> str:
+        """LLM_<PURPOSE>_MODEL env > legacy settings chain > LLM_MODEL env
+        > fail-fast (mock exempt). The legacy chain layer is what keeps main
+        byte-identical: model ids come from configs/ai-services.yml today."""
+        if purpose not in _LEGACY_MODEL_CHAINS:
+            raise LLMProviderError(
+                f"unknown LLM purpose {purpose!r}; expected one of {PURPOSES}"
+            )
+        override = os.environ.get(f"LLM_{purpose.upper()}_MODEL", "")
+        if override:
+            return override
+        legacy = _LEGACY_MODEL_CHAINS[purpose](self.settings)
+        if legacy:
+            return legacy
+        default = os.environ.get("LLM_MODEL", "")
+        if default:
+            return default
+        if self.provider_id == "mock":
+            return ""
+        raise LLMProviderError(
+            f"llm_provider {self.provider_id!r} has no model id for purpose "
+            f"{purpose!r}: set LLM_{purpose.upper()}_MODEL, LLM_MODEL, or the "
+            f"purpose's settings field (configs/ai-services.yml)"
+        )
+
+    # ── per-purpose run options (concrete in base; providers may override) ─
+    def chat_options(self, purpose: str) -> dict[str, Any]:
+        if purpose not in _CHAT_OPTIONS:
+            raise LLMProviderError(
+                f"unknown LLM purpose {purpose!r}; expected one of {PURPOSES}"
+            )
+        return _CHAT_OPTIONS[purpose](self.settings)
+
+    # ── extras + response post-process (seam surface; vllm no-ops both) ───
+    def request_extras(self) -> dict[str, Any]:
+        return dict(self.settings.llm_request_extras)
+
+    def postprocess_response(self, purpose: str, response: Any) -> Any:
+        return response  # identity in P2; glm-api (P3) overrides (e.g. strip reasoning)
+
+    # ── client factories (abstract; per provider) ──────────────────────────
+    @abstractmethod
+    def chat_client(self, purpose: str) -> OpenAIChatCompletionClient: ...
+
+    @abstractmethod
+    def raw_async_client(self, purpose: str) -> AsyncOpenAI: ...
+
+    @abstractmethod
+    def livekit_llm(self) -> openai.LLM: ...

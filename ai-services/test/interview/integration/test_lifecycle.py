@@ -27,4 +27,4 @@ async def test_prepare_session_builds_plan_and_config_from_context():
     assert config.interview_id == "iv-9"
     assert config.grace_minutes == 0          # from metadata
     assert config.duration_minutes == 15      # from plan
-    assert plan.interview_topics              # plan parsed
+    assert plan.interview_brief.strip()       # plan parsed

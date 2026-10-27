@@ -4,10 +4,12 @@ Construction is offline (no network until used), so we just assert the factory
 wires our settings into the openai plugin objects.
 """
 
+import pytest
+
 from livekit.plugins import openai
 
 from app.config import Settings
-from app.infra.llm import build_llm
+from app.infra.llm import LLMProviderError, build_llm
 from app.infra.stt import build_stt
 from app.infra.tts import (
     VietnameseNormalizingTTS,
@@ -30,6 +32,63 @@ def test_build_llm_returns_openai_llm():
     assert isinstance(build_llm(_settings()), openai.LLM)
 
 
+def test_build_llm_model_and_base_url():
+    # The voice LLM wires model/endpoint/sampling from settings: livekit's
+    # openai plugin stores constructor args on _LLMOptions (_opts) and the
+    # SDK client on _client (same private layout as STT/TTS below).
+    llm = build_llm(
+        Settings(
+            _env_file=None,
+            openai_api_key="k",
+            openai_model="my-llm",
+            openai_base_url="http://voice:8100/v1",
+            interview_temperature=0.5,
+            interview_max_tokens=222,
+        )
+    )
+    assert llm._opts.model == "my-llm"
+    assert llm._opts.temperature == 0.5
+    assert llm._opts.max_completion_tokens == 222
+    assert str(llm._client.base_url).rstrip("/") == "http://voice:8100/v1"
+
+
+def test_build_llm_delegates_to_active_provider():
+    # build_llm is a real delegation to the provider registry, not a copy of
+    # the old body: an unimplemented provider id fails fast here (mock until
+    # P4 — glm-api went live in P3).
+    s = Settings(_env_file=None, llm_provider="mock")
+    with pytest.raises(LLMProviderError):
+        build_llm(s)
+
+
+def test_build_llm_glm_api_carries_the_extras(monkeypatch):
+    # The delegation reaches the glm spec's livekit row: the GLM quirks ride
+    # as extra_body on the plugin options (max_tokens re-ridden inside it —
+    # the plugin only ever sends max_completion_tokens). llm_request_extras
+    # is the one asserted-derived field not pinned by init kwargs, and the
+    # real env outranks the yml — clear it so an exported deploy override
+    # (the documented way to run ai-services bare) cannot break this test.
+    monkeypatch.delenv("LLM_REQUEST_EXTRAS", raising=False)
+    llm = build_llm(
+        Settings(
+            _env_file=None,
+            llm_provider="glm-api",
+            openai_api_key="k",
+            openai_base_url="http://voice:8100/v1",
+            openai_model="my-llm",
+            interview_temperature=0.5,
+            interview_max_tokens=222,
+        )
+    )
+    assert isinstance(llm, openai.LLM)
+    assert llm._opts.model == "my-llm"
+    assert llm._opts.extra_body == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "low",
+        "max_tokens": 222,
+    }
+
+
 def test_build_stt_returns_openai_stt():
     assert isinstance(build_stt(_settings()), openai.STT)
 
@@ -49,7 +108,9 @@ def test_kokoro_routes_through_raw_audio_path():
 
 def test_build_stt_uses_session_language():
     stt = build_stt(_settings(), "vi")
-    assert stt._opts.language == "vi"
+    # livekit-plugins-openai stores the language as a list (`languages`)
+    # on its private _STTOptions.
+    assert stt._opts.languages == ["vi"]
 
 
 def test_build_tts_routes_vietnamese_to_vieneu():

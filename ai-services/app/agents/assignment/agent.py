@@ -2,11 +2,10 @@ import json
 import logging
 
 from agent_framework import Agent
-from agent_framework.openai import OpenAIChatCompletionClient
 
 from app.agents.assignment.domain.prompts import build_instructions, build_user_prompt
 from app.agents.assignment.domain.tools import search_problem_bank
-from app.config import settings
+from app.infra.llm import get_chat_client, get_chat_options
 from app.schemas.assignment import Assignment, AssignmentRequest
 
 logger = logging.getLogger(__name__)
@@ -20,11 +19,7 @@ def _build_agent() -> Agent:
     the returned assignment's ``ai_assistant_enabled`` field by the caller, so an
     extra tool round-trip (which also 404s when the interview row doesn't exist
     yet during link creation) is pure overhead."""
-    client = OpenAIChatCompletionClient(
-        model=settings.assignment_model,
-        api_key=settings.openai_api_key or None,
-        base_url=settings.openai_base_url or None,
-    )
+    client = get_chat_client("assignment")
     return Agent(
         client,
         build_instructions(),
@@ -65,10 +60,7 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
     for attempt in (1, 2):
         result = await agent.run(
             prompt,
-            options={
-                "temperature": settings.assignment_temperature,
-                "max_tokens": settings.assignment_max_tokens,
-            },
+            options=get_chat_options("assignment"),
         )
         last_text = (result.text or "").strip()
         if last_text:

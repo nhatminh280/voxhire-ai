@@ -1,8 +1,8 @@
 """Verify the mock plan fixtures match the real InterviewPlan contract.
 
 These JSON files stand in for the planning agent's output. They must validate
-against the schema and render to a non-empty prompt that contains every topic —
-catching contract drift early.
+against the 3-brief schema and render to a non-empty prompt — catching contract
+drift early.
 """
 
 import json
@@ -23,13 +23,23 @@ def test_mock_plans_exist():
 
 @pytest.mark.parametrize("path", PLAN_FILES, ids=lambda p: p.stem)
 def test_mock_plan_validates_and_renders(path):
-    plan = InterviewPlan(**json.loads(path.read_text()))
+    payload = json.loads(path.read_text())
+    # pydantic silently drops unknown keys (extra="ignore"), so check the raw
+    # key set too — the mocks must carry exactly the schema's fields.
+    assert set(payload) == set(InterviewPlan.model_fields)
 
-    # Design constraint: a 15-minute interview should have <= 4 topics.
+    plan = InterviewPlan(**payload)
+
+    # All three briefs are present and non-empty.
+    assert plan.interview_brief.strip()
+    assert plan.evaluation_brief.strip()
+    assert plan.assignment_brief.strip()
+    # Design constraint: mock screens are 15-minute conversations.
     assert plan.duration_minutes == 15
-    assert 1 <= len(plan.interview_topics) <= 4
+    assert plan.source == "mock"
 
+    # The brief carries the topics as markdown, so the rendered prompt keeps
+    # the "every topic is embedded" guarantee of the old topic-list contract.
+    assert "## Topics" in plan.interview_brief
     prompt = render_plan_to_prompt(plan)
-    assert prompt.strip()
-    for topic in plan.interview_topics:
-        assert topic.title in prompt
+    assert prompt == plan.interview_brief.strip()

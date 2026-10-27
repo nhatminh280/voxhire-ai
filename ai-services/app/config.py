@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -88,6 +89,14 @@ class Settings(BaseSettings):
     # configs/ai-services.yml. Secrets (OPENAI_API_KEY) go in repo-root .env.
     openai_api_key: str = ""
     openai_base_url: str = ""
+    # LLM provider seam (P2): which provider the single factory builds clients
+    # from. vllm = pass-through of today's args; glm-api (P3) injects the GLM
+    # gateway quirks; mock lands in P4.
+    llm_provider: str = "vllm"
+    # Extra per-request kwargs handed to the active provider (e.g. glm-api
+    # extra_body). The vllm provider ignores them (no extras); the glm-api
+    # provider merges them over its own defaults, per top-level key.
+    llm_request_extras: dict = {}
     planning_model: str = ""
     planning_temperature: float = 0.4
     planning_max_tokens: int = 8192
@@ -180,6 +189,16 @@ class Settings(BaseSettings):
     otel_otlp_endpoint: str = "http://localhost:6006/v1/traces"  # Phoenix OTLP HTTP
     otel_console: bool = False                            # in span ra console (debug)
     otel_sensitive: bool = True   # also log prompt/response content (dev only)
+
+    @field_validator("llm_provider")
+    @classmethod
+    def _validate_llm_provider(cls, value: str) -> str:
+        allowed = ("vllm", "glm-api", "mock")
+        if value not in allowed:
+            raise ValueError(
+                f"llm_provider must be one of {allowed}, got {value!r}"
+            )
+        return value
 
     @classmethod
     def settings_customise_sources(

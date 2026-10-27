@@ -17,13 +17,11 @@ import base64
 import logging
 
 from agent_framework import Agent
-from agent_framework.openai import OpenAIChatCompletionClient
 
 from app.agents.inspector.domain import report as report_builder
 from app.agents.inspector.domain.prompts import build_instructions, build_user_prompt
 from app.agents.inspector.domain.tools import make_inspector_tools
-
-from app.config import settings
+from app.infra.llm import get_chat_client, get_chat_options
 from app.schemas.evaluation import (
     EvaluationRequest,
     EvaluationResponse,
@@ -78,12 +76,7 @@ def _summarize_integrity(events: list[dict] | None) -> IntegritySummary:
 
 
 def _build_agent(tools: list, language: str) -> Agent:
-    model = settings.inspector_model or settings.planning_model
-    client = OpenAIChatCompletionClient(
-        model=model,
-        api_key=settings.openai_api_key or None,
-        base_url=settings.openai_base_url or None,
-    )
+    client = get_chat_client("inspector")
     return Agent(
         client, build_instructions(language), name="InspectorAgent", tools=tools
     )
@@ -122,10 +115,7 @@ async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
             )
         await agent.run(
             prompt,
-            options={
-                "temperature": settings.inspector_temperature,
-                "max_tokens": settings.inspector_max_tokens,
-            },
+            options=get_chat_options("inspector"),
         )
         sc = result.get("scorecard")
         scored = result.get("scored", 0)

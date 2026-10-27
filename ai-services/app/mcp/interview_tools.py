@@ -2,9 +2,14 @@ import json
 
 import httpx
 from mcp.server.fastmcp import FastMCP
-from openai import AsyncOpenAI
 
 from app.config import settings
+from app.infra.llm import (
+    get_chat_options,
+    get_model_id,
+    get_raw_async_client,
+    postprocess_response,
+)
 
 BACKEND_URL = settings.backend_url
 
@@ -82,7 +87,7 @@ async def list_active_interviews() -> list:
 @mcp.tool()
 async def get_interview_context(interview_id: str) -> dict:
     """Get complete context for an interview: candidate info, JD, and the
-    structured interview plan (topics, questions, coding assignment).
+    interview plan (three briefs: interview, evaluation, assignment).
     Call this first before starting to conduct the interview."""
     return await _get(interview_id)
 
@@ -107,15 +112,14 @@ async def get_problem_statement(interview_id: str) -> dict:
 
     Returns: title, difficulty, statement, function signature, and any examples."""
     data = await _get(interview_id)
-    plan = data.get("plan") or {}
     assignment = data.get("assignment") or {}
-    coding = (assignment.get("coding") or plan.get("coding_assignment") or {})
+    coding = assignment.get("coding") or {}
     return {
         "interview_id": interview_id,
         "title": coding.get("title", ""),
         "difficulty": coding.get("difficulty", ""),
         "mode": coding.get("mode", "dsa"),
-        "statement": coding.get("statement") or coding.get("assignment_brief") or coding.get("coding_brief") or "",
+        "statement": coding.get("statement", ""),
         "function_name": coding.get("function_name", ""),
         "starter_code": coding.get("starter_code", ""),
     }
@@ -128,13 +132,12 @@ async def get_candidate_code(interview_id: str) -> dict:
     what the candidate is actively writing. Use to review their approach before
     asking a follow-up question about it."""
     data = await _get(interview_id)
+    assignment = data.get("assignment") or {}
+    coding = assignment.get("coding") or {}
     return {
         "interview_id": interview_id,
         "current_code": data.get("current_code"),
-        "coding_problem": (
-            (data.get("plan") or {})
-            .get("coding_assignment", {})
-        ),
+        "coding_problem": coding,
     }
 
 
@@ -251,6 +254,10 @@ async def get_live_snapshot(interview_id: str) -> dict:
     last test run results. Use when you need full context to make a decision."""
     data = await _get(interview_id)
     transcript = await _get(f"{interview_id}/transcript")
+    plan = data.get("plan") or {}
+    assignment = data.get("assignment") or {}
+    coding = assignment.get("coding") or {}
+    cognitive = assignment.get("cognitive") or {}
     return {
         "candidate_name": data.get("candidate_name"),
         "position": data.get("position"),
@@ -259,13 +266,13 @@ async def get_live_snapshot(interview_id: str) -> dict:
         "current_code": data.get("current_code"),
         "last_run_result": data.get("last_run_result"),
         "plan_summary": {
-            "topics": [
-                t.get("title")
-                for t in ((data.get("plan") or {}).get("interview_topics") or [])
-            ],
-            "coding_assignment": (
-                (data.get("plan") or {}).get("coding_assignment", {}) or {}
-            ).get("title"),
+            "assignment_brief": (plan.get("assignment_brief") or "")[:800],
+            "assignment_type": assignment.get("type"),
+            "assignment_summary": assignment.get("summary"),
+            "coding_title": coding.get("title"),
+            "coding_mode": coding.get("mode"),
+            "difficulty": coding.get("difficulty"),
+            "cognitive_topic": cognitive.get("topic"),
         },
     }
 
@@ -351,16 +358,13 @@ Return ONLY valid JSON matching this schema exactly:
 }}
 Max 4 issues, 3 strengths, 3 questions. Be specific — reference actual code, not generic advice."""
 
-    client = AsyncOpenAI(
-        api_key=settings.openai_api_key,
-        base_url=settings.openai_base_url or None,
-    )
+    client = get_raw_async_client("code_review")
     response = await client.chat.completions.create(
-        model=settings.openai_model or settings.assignment_model,
+        model=get_model_id("code_review"),
         messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-        max_tokens=512,
+        **get_chat_options("code_review"),
     )
+    response = postprocess_response("code_review", response)
     raw = (response.choices[0].message.content or "").strip()
     # Strip markdown fences if the model wraps the JSON
     if raw.startswith("```"):

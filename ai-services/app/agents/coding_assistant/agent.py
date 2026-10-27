@@ -2,9 +2,8 @@ import logging
 from pathlib import Path
 
 from agent_framework import Agent
-from agent_framework.openai import OpenAIChatCompletionClient
 
-from app.config import settings
+from app.infra.llm import get_chat_client, get_chat_options, get_model_id
 from app.schemas.coding_assistant import CodeAssistRequest
 
 logger = logging.getLogger(__name__)
@@ -13,21 +12,13 @@ _PROMPT_FILE = Path(__file__).resolve().parent.parent / "prompts" / "coding_assi
 _ASSISTANT_INSTRUCTIONS = _PROMPT_FILE.read_text(encoding="utf-8").strip()
 
 
-def _model_name() -> str:
-    return settings.coding_assistant_model or settings.planning_model
-
-
 def _build_agent() -> Agent:
     """Build a stateless coding assistant: NO tools, NO memory.
 
     A fresh agent per request — the whole conversation is passed inline in the
     prompt, so nothing is retained between calls.
     """
-    client = OpenAIChatCompletionClient(
-        model=_model_name(),
-        api_key=settings.openai_api_key or None,
-        base_url=settings.openai_base_url or None,
-    )
+    client = get_chat_client("coding_assistant")
     return Agent(client, _ASSISTANT_INSTRUCTIONS, name="CodingAssistant", tools=[])
 
 
@@ -69,16 +60,13 @@ async def run_coding_assistant(req: CodeAssistRequest) -> dict:
     prompt = _build_prompt(req)
     result = await agent.run(
         prompt,
-        options={
-            "temperature": settings.coding_assistant_temperature,
-            "max_tokens": settings.coding_assistant_max_tokens,
-        },
+        options=get_chat_options("coding_assistant"),
     )
     tokens_input, tokens_output = _usage(result)
     return {
         "reply": (result.text or "").strip(),
         "prompt": prompt,
-        "model": _model_name(),
+        "model": get_model_id("coding_assistant"),
         "tokens_input": tokens_input,
         "tokens_output": tokens_output,
     }

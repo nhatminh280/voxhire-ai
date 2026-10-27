@@ -34,6 +34,7 @@ def _clock(**kwargs) -> tuple[PacingClock, FakeClock]:
         grace_minutes=3,
         dead_air_prompt_sec=20,
         max_silence_end_min=3,
+        wrap_soon_minutes=3,
         now=fake,
     )
     defaults.update(kwargs)
