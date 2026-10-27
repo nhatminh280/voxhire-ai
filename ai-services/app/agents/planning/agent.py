@@ -40,6 +40,7 @@ from agent_framework import Agent
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from app.config import settings
+from app.infra.llm import get_chat_client, get_chat_options
 from app.schemas.plan import InterviewPlan, PlanRequest
 from app.skills.jd_analysis.scripts.jd_tools import extract_requirements
 from app.skills.interview_planning.scripts.planning_tools import (
@@ -391,10 +392,7 @@ async def _ground_semantic(
             result = await asyncio.wait_for(
                 agent.run(
                     _grounding_context(req),
-                    options={
-                        "temperature": 0.1,
-                        "max_tokens": settings.planning_analyst_max_tokens,
-                    },
+                    options=get_chat_options("analyst"),
                 ),
                 timeout=settings.planning_request_timeout,
             )
@@ -584,10 +582,7 @@ async def _gen_brief(
                 result = await asyncio.wait_for(
                     agent.run(
                         context,
-                        options={
-                            "temperature": settings.planning_temperature,
-                            "max_tokens": settings.planning_max_tokens,
-                        },
+                        options=get_chat_options("planning"),
                     ),
                     timeout=settings.planning_request_timeout,
                 )
@@ -655,17 +650,9 @@ def _verify_briefs(briefs: dict[str, str], facts: dict) -> list[str]:
 
 async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
     """Build the InterviewPlan: direct grounding + 3 markdown briefs in SEQUENCE."""
-    client = OpenAIChatCompletionClient(
-        model=settings.planning_model,
-        api_key=settings.openai_api_key or None,
-        base_url=settings.openai_base_url or None,
-    )
+    client = get_chat_client("planning")
     # The analyst (grounding) may route to a STRONGER model; empty → planning_model.
-    analyst_client = OpenAIChatCompletionClient(
-        model=settings.planning_analyst_model or settings.planning_model,
-        api_key=settings.openai_api_key or None,
-        base_url=settings.openai_base_url or None,
-    )
+    analyst_client = get_chat_client("analyst")
 
     # Two-layer grounding: keyword (deterministic, instant) as BASE + FALLBACK, then
     # one meaning-aware 'analyst' LLM call overlaid on top. Analyst fails → keep base.

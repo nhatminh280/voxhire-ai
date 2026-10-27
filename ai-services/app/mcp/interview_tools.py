@@ -2,9 +2,14 @@ import json
 
 import httpx
 from mcp.server.fastmcp import FastMCP
-from openai import AsyncOpenAI
 
 from app.config import settings
+from app.infra.llm import (
+    get_chat_options,
+    get_model_id,
+    get_raw_async_client,
+    postprocess_response,
+)
 
 BACKEND_URL = settings.backend_url
 
@@ -353,16 +358,13 @@ Return ONLY valid JSON matching this schema exactly:
 }}
 Max 4 issues, 3 strengths, 3 questions. Be specific — reference actual code, not generic advice."""
 
-    client = AsyncOpenAI(
-        api_key=settings.openai_api_key,
-        base_url=settings.openai_base_url or None,
-    )
+    client = get_raw_async_client("code_review")
     response = await client.chat.completions.create(
-        model=settings.openai_model or settings.assignment_model,
+        model=get_model_id("code_review"),
         messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-        max_tokens=512,
+        **get_chat_options("code_review"),
     )
+    response = postprocess_response("code_review", response)
     raw = (response.choices[0].message.content or "").strip()
     # Strip markdown fences if the model wraps the JSON
     if raw.startswith("```"):
