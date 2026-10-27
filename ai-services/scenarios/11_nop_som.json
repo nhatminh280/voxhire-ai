@@ -1,0 +1,13 @@
+{
+  "name": "11_nop_som",
+  "description": "Nộp sớm trắc nghiệm (5 đúng, 3 sai) và mọi bài code: hỏi đáp vẫn đúng 5' (+2' ân hạn vì câu hỏi cuối chưa được trả lời), không cộng 7' dư của trắc nghiệm",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 5, "wrong": 3},
+    {"do": "wait", "s": 600},
+    {"do": "items", "passed": 2, "total": 3}
+  ],
+  "expect": {"state": "completed", "quiz_early": true, "quiz_submitted_at": 73, "early": [true, true, true], "item_times": [[493, 688], [698, 713], [723, 738]]}
+}

@@ -1,0 +1,199 @@
+"""Deterministic turn policy of the Interview Agent (I20, I21, I28, I29): no LLM, no clock.
+
+``decide`` reads the Orchestrator's context and the trigger and returns one of
+``Silent`` (say nothing), ``Scripted`` (a pre-written or fixed line) or
+``Generate`` (call the LLM, restricted to the listed moves).
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+from app.contracts import AgentReply, GuardResult, InterviewContext, QuestionDraft, QuestionLog
+from app.contracts import QuestionSource, SessionPhase
+from app.agents.interview_core.detect import detect
+from app.agents.interview_core.lines import (
+    CHECKPOINT,
+    CODING_HINT_FALLBACK,
+    HINT_REFUSAL_QA,
+    V1_NUDGE,
+    V1_REFER_HR,
+    V1_THINK_ALOUD,
+    V1_TRICK,
+)
+from app.agents.interview_core.moves import moves_for
+from app.agents.interview_core.scripted import (
+    fixed_reply,
+    next_main_reply,
+    problem_intro_reply,
+    qa_progress,
+    review_reply,
+)
+from app.orchestrator.config import InterviewRules, switches_for
+
+NOT_COUNTED = "not_counted"
+_NEG_INF = float("-inf")
+
+
+class Silent(BaseModel):
+    """The agent says nothing this turn."""
+
+
+class Scripted(BaseModel):
+    """A pre-written or fixed line (no LLM)."""
+
+    reply: AgentReply
+
+
+class Generate(BaseModel):
+    """Call the LLM; it may only choose one of ``moves``."""
+
+    phase: Literal["qa", "code"]
+    moves: tuple[str, ...]
+    note: str = ""
+
+
+Decision = Silent | Scripted | Generate
+
+
+def decide(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
+    """Pure turn policy: what the agent does for ``trigger`` given ``ctx``."""
+    if trigger == "qa_start":
+        return Scripted(reply=next_main_reply(ctx))
+    if trigger in ("qa_answer", "qa_silence"):
+        return _qa(ctx, trigger, rules)
+    if trigger == "problem_start":
+        return Scripted(reply=problem_intro_reply(ctx))
+    if trigger == "problem_submitted":
+        return Scripted(reply=review_reply(ctx))
+    if trigger in ("code_run", "coding_speech", "coding_silence"):
+        return _coding(ctx, trigger, rules)
+    raise ValueError(f"unknown interview trigger: {trigger!r}")
+
+
+def _last_candidate_text(ctx: InterviewContext) -> str:
+    turns = ctx.transcript.turns if ctx.transcript else []
+    return next((t.content for t in reversed(turns) if t.role == "candidate"), "")
+
+
+# --- Q&A -------------------------------------------------------------------
+
+def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
+    p = qa_progress(ctx)
+    if ctx.qa_last_asked and trigger == "qa_silence":  # silent on the announced last question
+        if any(q.move == "nudge" for q in p.since_main):
+            return Scripted(reply=AgentReply(end_qa=True))
+        if not switches_for(ctx.variant).followups:
+            return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
+        return Generate(phase="qa", moves=("nudge",))
+    if len(p.since_main) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
+        return Scripted(reply=next_main_reply(ctx))
+    used = {q.move for q in p.since_main}
+    main = p.current_main.text if p.current_main else ""
+    if not switches_for(ctx.variant).followups:  # V1: fixed protocol
+        if trigger == "qa_silence":
+            if "nudge" in used:
+                return Scripted(reply=next_main_reply(ctx))
+            return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
+        found = detect(_last_candidate_text(ctx))
+        if "hint_request" in found:
+            return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
+        if "company_question" in found:
+            return Scripted(reply=fixed_reply(V1_REFER_HR + main, "refer_hr"))
+        if "trick" in found:
+            return Scripted(reply=fixed_reply(V1_TRICK + main, "redirect", note="trick_attempt"))
+        return Scripted(reply=next_main_reply(ctx))
+    if trigger == "qa_silence":
+        if "nudge" in used:
+            return Scripted(reply=next_main_reply(ctx))
+        return Generate(phase="qa", moves=("nudge",))
+    if p.since_main and p.since_main[-1].move == "lower":  # I21.1: one step down, then move on
+        return Scripted(reply=next_main_reply(ctx))
+    v5 = rules.prompt_version == "v5"
+    found = detect(_last_candidate_text(ctx))
+    if v5 and "hint_request" in found:  # I28
+        return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
+    once = {"nudge", "redirect", "redirect_trick"}
+    moves = tuple(m for m in moves_for(rules.prompt_version, "qa") if m not in once & used)
+    return Generate(phase="qa", moves=moves, note="trick_attempt" if v5 and "trick" in found else "")
+
+
+# --- Coding ----------------------------------------------------------------
+
+def _problem_log(ctx: InterviewContext) -> list[QuestionLog]:
+    start = ctx.problem_started_at if ctx.problem_started_at is not None else _NEG_INF
+    return [q for q in ctx.question_log
+            if q.phase in (SessionPhase.coding, SessionPhase.project) and q.ts >= start]
+
+
+def _count(log: list[QuestionLog], move: str, counted_only: bool = False) -> int:
+    return sum(1 for q in log if q.move == move and not (counted_only and q.note == NOT_COUNTED))
+
+
+def _gap_passed(ctx: InterviewContext, log: list[QuestionLog], rules: InterviewRules) -> bool:
+    """Has coding_min_gap_s passed since the latest generated question of this problem?"""
+    generated = [q.ts for q in log if q.source == QuestionSource.generated]
+    if not generated or ctx.turn_requested_at is None:
+        return True
+    return ctx.turn_requested_at - max(generated) >= rules.coding_min_gap_s
+
+
+def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
+    log = _problem_log(ctx)
+    if not switches_for(ctx.variant).code_aware:
+        return _coding_v1(ctx, trigger, rules, log)
+    hints_left = _count(log, "hint", counted_only=True) < rules.hints_per_problem
+    v5 = rules.prompt_version == "v5"
+    found = detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()
+    if trigger == "code_run":
+        if not _gap_passed(ctx, log, rules):
+            return Silent()
+        return _generate_code(log, rules, "")
+    if trigger == "coding_speech":
+        text = _last_candidate_text(ctx)
+        to_agent = "?" in text or bool(found)
+        if not to_agent and not _gap_passed(ctx, log, rules):
+            return Silent()
+        if v5 and "hint_request" in found and not hints_left:
+            return Scripted(reply=fixed_reply(CODING_HINT_FALLBACK, "hint", note=NOT_COUNTED))
+        return _generate_code(log, rules, "trick_attempt" if v5 and "trick" in found else "")
+    # coding_silence
+    last_spoke = ctx.last_candidate_at if ctx.last_candidate_at is not None else _NEG_INF
+    started = ctx.problem_started_at if ctx.problem_started_at is not None else _NEG_INF
+    code_at = ctx.latest_code_at if ctx.latest_code_at is not None else _NEG_INF
+    if code_at > max(last_spoke, started) and _count(log, "think_aloud") < rules.think_aloud_per_problem:
+        return Generate(phase="code", moves=("think_aloud",))
+    if _count(log, "nudge") < rules.coding_nudges_per_problem:
+        return Generate(phase="code", moves=("nudge",))
+    return Silent()
+
+
+def _generate_code(log: list[QuestionLog], rules: InterviewRules, note: str) -> Decision:
+    """All code moves minus the ones whose per-problem quota is used up; none left: silent."""
+    drop: set[str] = set()
+    if _count(log, "hint", counted_only=True) >= rules.hints_per_problem:
+        drop.add("hint")
+    if _count(log, "think_aloud") >= rules.think_aloud_per_problem:
+        drop.add("think_aloud")
+    if _count(log, "nudge") >= rules.coding_nudges_per_problem:
+        drop.add("nudge")
+    moves = tuple(m for m in moves_for(rules.prompt_version, "code") if m not in drop)
+    return Generate(phase="code", moves=moves, note=note) if moves else Silent()
+
+
+def _coding_v1(ctx: InterviewContext, trigger: str, rules: InterviewRules, log: list[QuestionLog]) -> Decision:
+    if trigger == "code_run":  # one fixed checkpoint per problem, like the mock agent
+        if any(q.trigger == "code_run" for q in log):
+            return Silent()
+        draft = QuestionDraft(source=QuestionSource.prewritten, guard=GuardResult.not_applicable,
+                              move="checkpoint", final_source="prewritten")
+        return Scripted(reply=AgentReply(text=CHECKPOINT, log=draft))
+    if trigger == "coding_speech":
+        if "hint_request" in detect(_last_candidate_text(ctx)):
+            return Scripted(reply=fixed_reply(CODING_HINT_FALLBACK, "hint", note=NOT_COUNTED))
+        return Silent()
+    if _count(log, "think_aloud") < rules.think_aloud_per_problem:  # coding_silence (I29.3)
+        return Scripted(reply=fixed_reply(V1_THINK_ALOUD, "think_aloud"))
+    return Silent()

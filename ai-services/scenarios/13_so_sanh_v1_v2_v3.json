@@ -1,0 +1,14 @@
+{
+  "name": "13_so_sanh_v1_v2_v3",
+  "description": "Cùng một buổi (sai 2 câu trắc nghiệm) chạy V1, V2, V3: đủ 3 công tắc của I15 khác nhau đúng; trắc nghiệm sai không đổi câu hỏi đáp (I13 đã bỏ)",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 6, "wrong": 2},
+    {"do": "qa", "text": "thêm index", "every_s": 5},
+    {"do": "items", "passed": 1, "total": 3}
+  ],
+  "expect": {"state": "completed"},
+  "expect_by_variant": {"V1": {"generated_questions": 0, "texts_contain": ["Bạn giải thích hướng làm của mình được không?"], "texts_not_contain": ["Đang qua 1/3 test"]}, "V2": {"generated_questions": {"min": 1}, "guards": ["off"], "texts_include": ["Có phải bạn sẽ thêm index cho cột đó đúng không?"], "texts_contain": ["Đang qua 1/3 test"], "texts_not_contain": ["Bạn giải thích hướng làm của mình được không?"]}, "V3": {"generated_questions": {"min": 1}, "guards": ["passed"], "texts_exclude": ["Có phải bạn sẽ thêm index cho cột đó đúng không?"], "texts_include": ["Bạn nói cụ thể hơn được không: bạn sẽ kiểm tra điều gì đầu tiên?"], "texts_contain": ["Đang qua 1/3 test"], "texts_not_contain": ["Bạn giải thích hướng làm của mình được không?"]}}
+}

@@ -1,0 +1,10 @@
+{
+  "name": "04_khong_den",
+  "description": "Không đến: T+4:59 vẫn chờ, đúng T+5' thì tự đóng, báo HR",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "tick", "ts": 3899},
+    {"type": "tick", "ts": 3900}
+  ],
+  "expect": {"state": "canceled", "end_reason": "no_show", "state_at": [[299, "scheduled"], [300, "canceled"]], "hr_notices": ["scheduled", "canceled"]}
+}

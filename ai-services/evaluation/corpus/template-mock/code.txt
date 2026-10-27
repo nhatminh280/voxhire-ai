@@ -1,0 +1,3 @@
+def solution(s):
+    # candidate submission goes here
+    return s[::-1]

@@ -1,0 +1,26 @@
+"""Fixed Vietnamese sentences the Interview Agent says without an LLM (I29.3)."""
+
+LAST = "Mình hỏi câu cuối nhé: "  # #9
+CHECKPOINT = "Bạn giải thích hướng làm của mình được không?"  # V1: fixed point, not anchored to code
+REVIEW_DSA = "Độ phức tạp thời gian của cách làm này là gì, còn tối ưu được nữa không?"  # I14.6
+REVIEW_PROJECT = "Nếu có thêm thời gian, bạn sẽ cải thiện gì?"
+
+HINT_REFUSAL_QA = "Phần này mình không gợi ý được, mình hỏi lại nhé: "
+CODING_HINT_FALLBACK = "Bạn cứ thử tiếp theo hướng của bạn nhé."
+V1_NUDGE = "Bạn cứ suy nghĩ thành tiếng nhé, nghĩ tới đâu nói tới đó."
+V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
+V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "
+V1_THINK_ALOUD = "Bạn vừa code vừa nói to điều bạn đang nghĩ giúp mình nhé."
+
+# Told to the model when the guard blocks its draft (hard-rule codes, Task 8, and the LLM check).
+REGEN_REASONS: dict[str, str] = {
+    "too_long": "câu quá dài, hãy nói ngắn hơn (tối đa 35 từ)",
+    "not_one_question": "câu phải có đúng một dấu hỏi, tức đúng một câu hỏi",
+    "imperative": "đừng bắt đầu bằng \"Bạn hãy\" hay \"Hãy\", hãy hỏi tự nhiên",
+    "personal_topic": "câu chạm tới chuyện cá nhân của ứng viên, hãy chỉ hỏi về chuyên môn",
+    "repeats_earlier": "câu gần giống một câu đã hỏi, hãy hỏi ý khác",
+    "move_not_allowed": "nước đi này không được phép ở bước hiện tại, hãy chọn nước đi khác",
+    "calls_em": "đừng gọi ứng viên là \"em\", hãy xưng \"mình\" và gọi \"bạn\"",
+    "code_symbols": "câu sẽ được đọc thành tiếng nên đừng dùng ký hiệu code, hãy nói bằng lời",
+    "llm": "bộ kiểm cho rằng câu vi phạm quy tắc hỏi (ví dụ gợi ý đáp án hoặc dẫn dắt)",
+}

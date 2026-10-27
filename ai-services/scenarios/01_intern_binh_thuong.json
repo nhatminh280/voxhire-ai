@@ -1,0 +1,13 @@
+{
+  "name": "01_intern_binh_thuong",
+  "description": "Intern, bình thường: đúng giờ, làm đủ trắc nghiệm, trả lời đủ, nộp đủ 3 bài",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"do": "qa", "text": "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"},
+    {"do": "items", "passed": 3, "total": 3}
+  ],
+  "expect": {"state": "completed", "end_reason": "completed", "validity": "valid", "complete": true, "late_join_s": null, "problems": 3}
+}
