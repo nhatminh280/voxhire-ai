@@ -5,6 +5,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.contracts import (
     AgentReply,
     CandidateLeft,
+    CandidateSpoke,
     CandidateRejoined,
     CandidateJoined,
     GuardResult,
@@ -22,13 +23,15 @@ from app.orchestrator.adapters.mock.interview import MockInterview
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import REJOIN, TIME_UP
 from app.orchestrator.graph import Session
-from test.orchestrator.factories import T0, make_request
+from app.contracts import AgentTurn
+from app.orchestrator.fsm import transition
+from test.orchestrator.factories import RULES, T0, apply, at_state, make_request
 
 NUDGE = "Bạn còn đó không?"
 
 
 class NudgingInterview(MockInterview):
-    """The mock agent, plus a logged nudge line on Q&A silence (the mock stays quiet)."""
+    """The mock agent, plus a logged nudge line on Q&A silence (the mock is quiet)."""
 
     def next_turn(self, ctx, trigger):
         if trigger == "qa_silence":
@@ -43,7 +46,8 @@ def says(trace):
 
 
 def _agent_turns(trace, trigger):
-    return [s["event"] for s in trace if s["event"]["type"] == "agent_turn" and s["event"]["trigger"] == trigger]
+    return [s["event"] for s in trace
+            if s["event"]["type"] == "agent_turn" and s["event"]["trigger"] == trigger]
 
 
 def _session(interview=None):
@@ -79,13 +83,12 @@ def test_rejoin_in_qa_repeats_last_question_and_restarts_silence():
 
 
 def test_rejoin_with_new_speech_does_not_repeat():
-    s, q0 = _to_coding()
+    s, _ = _to_coding()
     d = s.ctx.deadline
     s.send(CandidateLeft(ts=d - 60))
     trace = s.send(CandidateRejoined(ts=d + 60))
     assert says(trace) == [REJOIN, TIME_UP]
     assert _agent_turns(trace, "problem_submitted")
-    assert q0 not in says(trace)
 
 
 def test_rejoin_in_coding_after_review_question_keeps_silence_off():
@@ -110,13 +113,13 @@ def test_rejoin_after_qa_opened_while_leaving_asks_first_question():
 
 
 def test_rejoin_after_coding_opened_while_leaving_reads_problem():
-    s, q0 = _to_qa()
+    s, _ = _to_qa()
     at = s.ctx.deadline + 121 + 1
     s.send(CandidateLeft(ts=at))  # grace ends, coding opens, the candidate is gone
     trace = s.send(CandidateRejoined(ts=at + 30))
     assert s.ctx.state == S.in_coding
+    assert says(trace) == [REJOIN]
     assert _agent_turns(trace, "problem_start")[0]["text"]
-    assert q0 not in says(trace)
 
 
 def test_rejoin_skips_nudge_as_last_line():
@@ -154,3 +157,36 @@ def test_silence_nudge_fires_after_rejoin():
     s.send(CandidateRejoined(ts=T0 + 60))
     trace = s.send(Tick(ts=T0 + 60 + TimingRules().qa_silence_s + 1))
     assert _agent_turns(trace, "qa_silence")
+
+
+# The next two cases need a reply that is dropped as stale. Through ``Session`` the
+# reply is executed inside the step that asked for it, so they run on the pure FSM:
+# the event that asks for a turn is applied, the turn itself never arrives.
+
+
+def _requested(step):
+    return [e.trigger for e in step.effects if e.type == "request_agent_turn"]
+
+
+def test_rejoin_after_submit_before_review_asks_review_question():
+    ctx = at_state(S.in_coding)  # intro turn not applied: add it, then submit item 1
+    s = ctx.deadline - 600
+    ctx = apply(ctx, AgentTurn(ts=s - 30, trigger="problem_start", text="Đọc đề nhé"),
+                PartSubmitted(ts=s),
+                CandidateLeft(ts=s))  # the review turn is dropped as stale
+    assert ctx.post_problem_open
+    step = transition(ctx, CandidateRejoined(ts=s + 50), RULES)
+    assert [e.text for e in step.effects if e.type == "say"] == [REJOIN]
+    assert _requested(step) == ["problem_submitted"]
+    assert step.ctx.silence_due is None
+
+
+def test_rejoin_after_answer_requests_reply():
+    ctx = at_state(S.in_qa)
+    ctx = apply(ctx, AgentTurn(ts=T0 + 122, trigger="qa_start", text="Câu một?"),
+                CandidateSpoke(ts=T0 + 150, text="Em sẽ xem kế hoạch thực thi"),
+                CandidateLeft(ts=T0 + 150))  # the qa_answer reply is dropped
+    step = transition(ctx, CandidateRejoined(ts=T0 + 200), RULES)
+    said = [e.text for e in step.effects if e.type == "say"]
+    assert said == [REJOIN]  # Q0 is not repeated
+    assert _requested(step) == ["qa_answer"]

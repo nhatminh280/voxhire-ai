@@ -358,27 +358,34 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
         effects += _on_deadline(c, e.ts, r)
     effects += _advance(c, e.ts, r)
     if c.state in (S.in_qa, S.in_coding):
-        effects[1:1] = [Say(text=REJOIN)] + _resume_line(c, e, r, effects[1:])  # I32
+        effects[1:1] = [Say(text=REJOIN)] + _resume(c, e, r, effects[1:])  # I32
     return effects
 
 
-def _resume_line(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
-                 fresh: list[Effect]) -> list[Effect]:
-    """I32: with nothing new to say, re-ask the line left hanging and restart the silence clock."""
+def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
+            fresh: list[Effect]) -> list[Effect]:
+    """I32: with nothing new to say, re-ask the line still unanswered; may restart ``silence_due``."""
     if any(x.type in ("say", "request_agent_turn") for x in fresh):
         return []
     coding = c.state == S.in_coding
-    phase, nudges = phase_of(c), {q.turn_index for q in c.question_log if q.trigger in NUDGE_TRIGGERS}
-    for i in reversed(range(len(c.transcript.turns))):
-        t = c.transcript.turns[i]
-        if t.role == "agent" and t.phase == phase and i not in nudges and not (
-                coding and t.ts < c.problem_started_at):
-            if not coding and not c.qa_time_up:
-                c.silence_due = e.ts + r.qa_silence_s
-            elif coding and not c.post_problem_open:
-                c.silence_due = e.ts + r.coding_silence_s
-            return [Say(text=t.content)]
-    # The part opened as the candidate left and its opening turn was dropped as stale (Claude chọn).
+    turns, phase = c.transcript.turns, phase_of(c)
+    nudges = {q.turn_index for q in c.question_log if q.trigger in NUDGE_TRIGGERS}
+    for i in reversed(range(len(turns))):
+        t = turns[i]
+        if t.role != "agent" or t.phase != phase or i in nudges or (coding and t.ts < c.problem_started_at):
+            continue
+        if coding and c.post_problem_open and t.ts < c.problem_results[-1].submitted_at:
+            break  # the review question of the item just submitted was never asked
+        if not coding and any(u.role == "candidate" and u.phase == phase for u in turns[i + 1:]):
+            return [RequestAgentTurn(trigger="qa_answer")]  # answered, but the reply was dropped as stale
+        if not coding and not c.qa_time_up:
+            c.silence_due = e.ts + r.qa_silence_s
+        elif coding and not c.post_problem_open:
+            c.silence_due = e.ts + r.coding_silence_s
+        return [Say(text=t.content)]
+    # The opening or review turn was dropped as stale while the candidate was leaving.
+    if coding and c.post_problem_open:
+        return [RequestAgentTurn(trigger="problem_submitted")]
     return [RequestAgentTurn(trigger="problem_start" if coding else "qa_start")]
 
 
