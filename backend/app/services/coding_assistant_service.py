@@ -10,11 +10,18 @@ logger = logging.getLogger(__name__)
 
 
 def _problem_statement(interview: Interview) -> str | None:
-    plan = interview.plan or {}
-    assignment = plan.get("coding_assignment") if isinstance(plan, dict) else None
-    if isinstance(assignment, dict):
-        return assignment.get("statement")
-    return None
+    """The coding statement from the generated assignment.
+
+    The assignment is generated and persisted at link creation, so its coding
+    sub-object is normally present; the plan's assignment_brief is the safety
+    net when the assignment is missing.
+    """
+    assignment = interview.assignment if isinstance(interview.assignment, dict) else {}
+    coding = assignment.get("coding")
+    if isinstance(coding, dict) and coding.get("statement"):
+        return coding["statement"]
+    plan = interview.plan if isinstance(interview.plan, dict) else {}
+    return plan.get("assignment_brief") or None
 
 
 async def get_assistant_reply(
