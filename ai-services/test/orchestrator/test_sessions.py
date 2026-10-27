@@ -10,7 +10,10 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import (
     AgentReply,
+    Difficulty,
     GuardResult,
+    HrOverrides,
+    ProblemSpec,
     QuestionDraft,
     QuestionSource,
     SeniorityLevel,
@@ -46,8 +49,9 @@ class TextOnSilence:
 class SlowInterview:
     """Mock interview that takes 0.2 s per turn and counts turns running at the same time."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: FakeClock | None = None) -> None:
         self._inner = mock_ports().interview
+        self._clock = clock  # when given, every turn moves it by 1 s (time passes while the port works)
         self._lock = threading.Lock()
         self.running = 0
         self.max_concurrent = 0
@@ -58,6 +62,8 @@ class SlowInterview:
             self.max_concurrent = max(self.max_concurrent, self.running)
         try:
             time.sleep(0.2)
+            if self._clock is not None:
+                self._clock.advance(1)
             return self._inner.next_turn(ctx, trigger)
         finally:
             with self._lock:
@@ -260,38 +266,58 @@ async def test_review_window_ticks_are_skipped(store, saver, clock):
     assert _checkpoints(saver, "i1") > before
 
 
-async def _timeline(store, clock):
-    """Same events in both runs: answers, silence, leave / rejoin, Q&A time-up, 1 s ticks."""
-    script = {
-        0: [JOINED], 1: [PRECHECK], 2: [SUBMIT],
-        5: [{"type": "candidate_spoke", "text": "Em sẽ xem kế hoạch thực thi của truy vấn"}],
-        100: [{"type": "candidate_left"}], 150: [{"type": "candidate_rejoined"}],
+_SPOKE = {"type": "candidate_spoke", "text": "Em sẽ xem kế hoạch thực thi của truy vấn"}
+_JOIN_FLOW = {0: [JOINED], 1: [PRECHECK], 2: [SUBMIT]}
+_FAST = REQ.model_copy(update={"overrides": HrOverrides(
+    qa_minutes=1, problems=[ProblemSpec(difficulty=Difficulty.easy, minutes=1)] * 2)})  # short parts: whole session in ~9'
+# name -> (request, {second: [events]}, seconds of 1 s ticks, state both runs must end in)
+TIMELINES = {
+    # answers, silence nudges, leave / rejoin, Q&A time-up into coding
+    "answers_silence_rejoin": (REQ, {
+        **_JOIN_FLOW, 5: [_SPOKE], 100: [{"type": "candidate_left"}], 150: [{"type": "candidate_rejoined"}],
         170: [{"type": "candidate_spoke", "text": "Dạ em dùng Docker trong đồ án"}],
-        500: [{"type": "candidate_spoke", "text": "Em nghĩ vậy"}],
-    }
-    await store.create("i1", REQ)
+        500: [{"type": "candidate_spoke", "text": "Em nghĩ vậy"}]}, 900, "in_coding"),
+    # left and never came back: the rejoin window runs out on a tick, then HR waits
+    "no_rejoin_awaiting_hr": (REQ, {**_JOIN_FLOW, 5: [_SPOKE], 100: [{"type": "candidate_left"}]}, 520,
+                              "awaiting_hr"),
+    # Q&A time-up, both coding items run to their deadline and their review window, then evaluation
+    "coding_to_deadline_and_cap": (_FAST, {
+        **_JOIN_FLOW, 10: [_SPOKE], 200: [{"type": "code_snapshot", "code": "def f():\n    return 1\n"}],
+        210: [{"type": "code_run", "passed": 1, "total": 3}],
+        220: [{"type": "candidate_spoke", "text": "Em đang thử cách duyệt một lần"}]}, 700, "completed"),
+}
+
+
+async def _run_timeline(store, clock, request, script, seconds):
+    """Same events in every run, a tick each second; return all actions and the final ctx."""
+    await store.create("i1", request)
     actions = []
-    for sec in range(900):
+    for sec in range(seconds):
         for ev in script.get(sec, []):
             actions += (await store.send("i1", ev)).actions
         clock.advance(1)
         actions += (await store.send("i1", TICK)).actions
-    ctx = store._sessions["i1"].ctx.model_dump(mode="json")
-    return actions, ctx
+    ctx = (await store._open("i1")).ctx  # an ended session is no longer cached
+    return actions, ctx.model_dump(mode="json")
 
 
-async def test_tick_skipping_is_equivalent(tmp_path):
+@pytest.mark.parametrize("name", TIMELINES)
+async def test_tick_skipping_is_equivalent(name, tmp_path):
+    request, script, seconds, final_state = TIMELINES[name]
     runs = []
     for skip in (True, False):
         clock = FakeClock()
         store = SessionStore(_factory(TextOnSilence()), MemorySaver(), clock,
                              report_dir=tmp_path, skip_idle_ticks=skip)
-        runs.append(await _timeline(store, clock))
+        runs.append(await _run_timeline(store, clock, request, script, seconds))
     (acts_skip, ctx_skip), (acts_all, ctx_all) = runs
     assert acts_skip == acts_all
-    assert {"say": NUDGE} in acts_skip and {"say": REJOIN} in acts_skip  # silence + rejoin happened
     assert ctx_skip == ctx_all
-    assert ctx_skip["state"] == "in_coding"  # Q&A time-up was reached in both
+    assert ctx_skip["state"] == final_state  # the script reached the part it is meant to cover
+    if name == "answers_silence_rejoin":
+        assert {"say": NUDGE} in acts_skip and {"say": REJOIN} in acts_skip  # not vacuous
+    if name == "coding_to_deadline_and_cap":
+        assert ctx_skip["problem_results"] and len(ctx_skip["problem_results"]) == 2
 
 
 async def test_follow_up_and_filter_hooks(store, clock):
@@ -355,6 +381,83 @@ async def test_unsafe_id_is_value_error(store):
     for bad in ("../x", "a/b", "", ".hidden"):
         with pytest.raises(ValueError):
             await store.create(bad, REQ)
+        with pytest.raises(ValueError):
+            await store.send(bad, TICK)
+        with pytest.raises(ValueError):
+            await store.get(bad)
+
+
+async def test_ts_never_goes_backwards_under_queueing(saver, tmp_path):
+    clock = FakeClock()
+    slow = SlowInterview(clock)  # the clock moves while a turn runs
+    store = SessionStore(_factory(slow), saver, clock, report_dir=tmp_path)
+    await _join(store)
+
+    def follow_up(ctx, event):
+        return [{"type": "candidate_spoke", "text": "X"}]
+
+    await asyncio.gather(
+        store.send("i1", {"type": "candidate_spoke", "text": "A"}, follow_up=follow_up),
+        store.send("i1", {"type": "candidate_spoke", "text": "B"}),
+    )
+    turns = [(t.content, t.ts) for t in store._sessions["i1"].ctx.transcript.turns if t.role == "candidate"]
+    assert [c for c, _ in turns] == ["A", "X", "B"]
+    stamps = [ts for _, ts in turns]
+    assert stamps == sorted(stamps) and stamps[0] < stamps[-1]
+
+
+async def test_failure_after_event_applied_is_runtime_error(store):
+    await _join(store)
+
+    def boom(ctx, event):
+        raise KeyError("glue bug")  # must not look like "unknown session"
+
+    with pytest.raises(RuntimeError):
+        await store.send("i1", {"type": "candidate_spoke", "text": "A"}, follow_up=boom)
+    with pytest.raises(RuntimeError):
+        await store.send("i1", {"type": "candidate_spoke", "text": "B"},
+                         action_filter=lambda ctx, actions: 1 / 0)
+    # A follow-up list with one bad event applies none of them.
+    with pytest.raises(RuntimeError):
+        await store.send("i1", {"type": "candidate_spoke", "text": "C"}, follow_up=lambda ctx, ev: [
+            {"type": "candidate_spoke", "text": "ok"}, {"type": "nope"}])
+    texts = await _candidate_texts(store, "i1")
+    assert "C" in texts and "ok" not in texts  # the main event is in; the extras were refused whole
+    with pytest.raises(KeyError):  # own pre-checks keep their types
+        await store.send("zzz", TICK)
+
+
+class RaiseOnce:
+    """Notifier that fails on its first call once armed: the step stays half done (#30)."""
+
+    def __init__(self) -> None:
+        self.armed = False
+        self._inner = mock_ports().notifier
+
+    def emit(self, interview_id, effect):
+        if self.armed:
+            self.armed = False
+            raise OSError("notifier down")
+        self._inner.emit(interview_id, effect)
+
+
+async def test_pending_step_is_not_skipped(saver, clock, tmp_path):
+    notifier = RaiseOnce()
+
+    def factory():
+        ports = mock_ports()
+        ports.notifier = notifier
+        return ports
+
+    store = SessionStore(factory, saver, clock, report_dir=tmp_path)
+    await _join(store)
+    notifier.armed = True
+    with pytest.raises(RuntimeError):  # candidate_left notifies HR: the step stops before its checkpoint
+        await store.send("i1", {"type": "candidate_left"})
+    assert (await store.get("i1")).state == "in_qa"  # the left is not applied yet
+    clock.advance(1)  # an idle tick by next_due, but a step is waiting to be finished
+    view = await store.send("i1", TICK)
+    assert view.state == "disconnected"
 
 
 async def test_no_report_dir_writes_nothing(saver, clock, tmp_path):

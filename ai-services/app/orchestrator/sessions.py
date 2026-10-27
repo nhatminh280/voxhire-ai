@@ -94,37 +94,59 @@ class SessionStore:
     async def create(self, interview_id: str, request: InterviewRequest,
                      ports: Ports | None = None) -> SessionView:
         """Start a session; one that already exists (here or in the checkpoints) is left alone."""
-        if not _SAFE_ID.fullmatch(interview_id):
-            raise ValueError(f"unsafe interview id: {interview_id!r}")
+        self._check_id(interview_id)
         async with self._lock(interview_id):
             if interview_id in self._sessions or await self._has_checkpoint(interview_id):
                 session = await self._open(interview_id)
                 return await self._view(session, created=False)
             request = request.model_copy(update={"scheduled_at": self._clock()})  # server time (#19)
-            session = await asyncio.to_thread(
-                Session.create, interview_id, request, Variant.V3,
-                ports or self.ports_factory(), self._rules, self._checkpointer)
+
+            def make() -> tuple[Session, list[dict[str, Any]]]:  # one thread: factory, FSM, trace read
+                session = Session.create(interview_id, request, Variant.V3, ports or self.ports_factory(),
+                                         self._rules, self._checkpointer)
+                return session, session.last_trace
+
+            session, trace = await asyncio.to_thread(make)
             self._sessions[interview_id] = session
-            return await self._view(session, created=True, trace=session.last_trace)
+            return await self._view(session, created=True, trace=trace)
 
     async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
                    action_filter: ActionFilter | None = None) -> SessionView:
-        """Apply one external event (stamped with the server clock) and return the actions."""
-        stamped = self._stamp(event)
-        ev = self._parse(stamped)
+        """Apply one external event (stamped with the server clock) and return the actions.
+
+        ``KeyError`` (no such session) and ``ValueError`` (bad id or event) come from the checks
+        before the event is applied. Anything that fails after that is a ``RuntimeError``: the
+        event is already in the checkpoint, so it is a server fault, not a bad request.
+        """
+        self._check_id(interview_id)
+        ev = self._parse(self._stamp(event))  # validate before waiting for the lock
         async with self._lock(interview_id):
+            # Stamp again: events queued on the lock must not carry a time older than the
+            # follow-ups of the call ahead of them (ts must never go backwards).
+            now = self._clock()
+            ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
-            ctx = await self._ctx(session)
-            if ev.type == "tick" and self._skip_idle_ticks and self._is_idle(ctx, ev.ts):
-                return await self._view(session)  # same result as the FSM, minus a checkpoint
-            trace = await asyncio.to_thread(session.send, ev)
-            if follow_up is not None:
-                # Called once with the ctx after the event; its events do not call it again [R3#10].
-                for extra in follow_up(await self._ctx(session), stamped):
-                    trace += await asyncio.to_thread(session.send, self._parse(self._stamp(extra)))
-            return await self._view(session, trace=trace, action_filter=action_filter)
+            if ev.type == "tick" and self._skip_idle_ticks:
+                ctx, pending = await asyncio.to_thread(self._snapshot, session)
+                if not pending and self._is_idle(ctx, now):
+                    return await self._view(session)  # same result as the FSM, minus a checkpoint
+            try:
+                trace = await asyncio.to_thread(session.send, ev)
+                if follow_up is not None:
+                    # Called once with the ctx after the event; its events do not call it again [R3#10].
+                    # All are validated before the first is sent, so a bad one applies none.
+                    extras = [self._parse(self._stamp(x))
+                              for x in follow_up(await self._ctx(session), {**event, "ts": now})]
+                    for extra in extras:
+                        extra = extra.model_copy(update={"ts": self._clock()})
+                        trace += await asyncio.to_thread(session.send, extra)
+                return await self._view(session, trace=trace, action_filter=action_filter)
+            except Exception as exc:
+                raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
+                                   f"the call failed: {type(exc).__name__}: {exc}") from exc
 
     async def get(self, interview_id: str) -> SessionView:
+        self._check_id(interview_id)
         async with self._lock(interview_id):
             return await self._view(await self._open(interview_id))
 
@@ -132,6 +154,12 @@ class SessionStore:
 
     def _lock(self, interview_id: str) -> asyncio.Lock:
         return self._locks.setdefault(interview_id, asyncio.Lock())
+
+    @staticmethod
+    def _check_id(interview_id: str) -> None:
+        """Ids name report files and lock entries: refuse odd ones before they reach either."""
+        if not _SAFE_ID.fullmatch(interview_id):
+            raise ValueError(f"unsafe interview id: {interview_id!r}")
 
     def _stamp(self, event: dict) -> dict:
         """Copy of ``event`` with ``ts`` = server clock, whatever the body said."""
@@ -163,17 +191,31 @@ class SessionStore:
             return session
         if not await self._has_checkpoint(interview_id):
             raise KeyError(interview_id)
-        try:
-            session = await asyncio.to_thread(
-                Session.attach, interview_id, self.ports_factory(), self._checkpointer, self._rules)
-        except ValueError as exc:  # checkpoints exist but hold no session state
-            raise KeyError(interview_id) from exc
+
+        def attach() -> Session:  # factory and attach in one thread (a live factory builds a client)
+            ports = self.ports_factory()
+            try:
+                return Session.attach(interview_id, ports, self._checkpointer, self._rules)
+            except ValueError as exc:  # checkpoints exist but hold no session state
+                raise KeyError(interview_id) from exc
+
+        session = await asyncio.to_thread(attach)
         self._sessions[interview_id] = session
         return session
 
     @staticmethod
     async def _ctx(session: Session) -> InterviewContext:
         return await asyncio.to_thread(lambda: session.ctx)
+
+    @staticmethod
+    def _snapshot(session: Session) -> tuple[InterviewContext, bool]:
+        """ctx plus whether a crash left a step half done (Session.send finishes it first, #30).
+
+        Reads the graph through Session's private fields: Session has no accessor and graph.py
+        is not ours to change (Claude chọn).
+        """
+        pending = session._graph.get_state(session._config).next == ("step",)
+        return session.ctx, pending
 
     async def _view(self, session: Session, *, created: bool = False, trace: list[dict[str, Any]] | None = None,
                     action_filter: ActionFilter | None = None) -> SessionView:
