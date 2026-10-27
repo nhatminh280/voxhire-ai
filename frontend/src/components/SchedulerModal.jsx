@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fetchSlots } from '../utils/interviews.js'
 import { Icon, Spinner } from './icons.jsx'
 
@@ -155,27 +155,36 @@ export default function SchedulerModal({ onConfirm, onCancel }) {
   const [instantAvailable, setInstantAvailable] = useState(false)
   const overlayRef = useRef(null)
 
-  const loadSlots = useCallback((date) => {
+  function handleSelectDate(d) {
     setLoading(true)
     setError(null)
     setSelected(null)
+    setSelectedDate(d)
+  }
+
+  // Fetch slots whenever the selected date changes. Synchronous state resets
+  // live in handleSelectDate (an event handler); the effect only fetches, and
+  // every setState sits in an async continuation behind a cancelled guard so
+  // a superseded fetch can't clobber the newer selection.
+  useEffect(() => {
+    let cancelled = false
     const today = getEffectiveToday()
-    const fromDate = isSameDay(date, today) ? null : startOfDay(date)
+    const fromDate = isSameDay(selectedDate, today) ? null : startOfDay(selectedDate)
     fetchSlots(8, fromDate)
       .then((data) => {
+        if (cancelled) return
         const filtered = (data.slots || []).filter(s =>
-          inWorkHours(s.start) && isSameDay(new Date(s.start), date)
+          inWorkHours(s.start) && isSameDay(new Date(s.start), selectedDate)
         )
         setSlots(filtered)
         setInstantAvailable(!!data.instant_available)
         const first = filtered.find(s => s.available)
         if (first) setSelected(first.start)
       })
-      .catch(err => setError(err.message))
-      .finally(() => setLoading(false))
-  }, [])
-
-  useEffect(() => { loadSlots(selectedDate) }, [selectedDate, loadSlots])
+      .catch(err => { if (!cancelled) setError(err.message) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [selectedDate])
 
   const selectedSlot = slots.find(s => s.start === selected)
 
@@ -198,7 +207,7 @@ export default function SchedulerModal({ onConfirm, onCancel }) {
 
         <div className="sched-content">
           <div className="sched-cal-panel">
-            <MiniCalendar selected={selectedDate} onSelect={setSelectedDate} />
+            <MiniCalendar selected={selectedDate} onSelect={handleSelectDate} />
           </div>
 
           <div className="sched-slots-panel">

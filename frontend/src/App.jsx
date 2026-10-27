@@ -12,6 +12,100 @@ import { POLL_MS, TABS } from './constants/app.js'
 
 const PROTECTED = new Set(['interview', 'result'])
 
+// Shared nav right — changes based on auth state. Module-scope so React sees
+// a stable component type and reconciles the header in place instead of
+// remounting it on every App render.
+function NavRight({
+  user,
+  dropdownOpen,
+  setDropdownOpen,
+  dropdownRef,
+  setAuthView,
+  setPendingTab,
+  onLogout,
+}) {
+  if (user === null) {
+    // Still checking token — render nothing to avoid flicker
+    return <div className="nav__right" />
+  }
+
+  if (!user) {
+    return (
+      <div className="nav__right">
+        <button
+          className="btn btn--ghost btn--sm"
+          onClick={() => { setPendingTab(null); setAuthView('login') }}
+        >
+          Sign in
+        </button>
+        <button
+          className="btn btn--primary btn--sm"
+          onClick={() => { setPendingTab(null); setAuthView('register') }}
+        >
+          Register
+        </button>
+      </div>
+    )
+  }
+
+  const initial = user.username?.[0]?.toUpperCase() ?? '?'
+  return (
+    <div className="nav__right" ref={dropdownRef}>
+      <button
+        className="user-avatar-btn"
+        onClick={() => setDropdownOpen((v) => !v)}
+        aria-expanded={dropdownOpen}
+      >
+        <div className="user-avatar">{initial}</div>
+        <span className="user-avatar__name">{user.username}</span>
+        <Icon name="chevron" size={14} style={{ transform: dropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.18s' }} />
+      </button>
+
+      {dropdownOpen && (
+        <div className="user-dropdown">
+          <div className="user-dropdown__info">
+            <div className="user-dropdown__avatar">{initial}</div>
+            <div>
+              <div className="user-dropdown__name">{user.username}</div>
+              <div className="user-dropdown__email">{user.email}</div>
+            </div>
+          </div>
+          <div className="user-dropdown__divider" />
+          <button className="user-dropdown__item user-dropdown__item--danger" onClick={onLogout}>
+            <Icon name="logout" size={15} />
+            Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Shared tabs nav — module-scope for the same reason.
+function NavTabs({ activeTab, authView, setAuthView, setPendingTab, setTab, onSelectTab }) {
+  return (
+    <nav className="tabs">
+      {TABS.map((t) => (
+        <button
+          key={t.id}
+          className={`tab${activeTab === t.id && !authView ? ' is-active' : ''}`}
+          onClick={() => {
+            if (!PROTECTED.has(t.id)) {
+              setAuthView(null)
+              setPendingTab(null)
+              setTab(t.id)
+            } else {
+              onSelectTab(t.id)
+            }
+          }}
+        >
+          {t.label}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
 export default function App() {
   const [tab, setTab] = useState(() => {
     const p = new URLSearchParams(window.location.search).get('tab')
@@ -130,90 +224,6 @@ export default function App() {
     selectTab(target)
   }
 
-  // Shared nav right — changes based on auth state
-  function NavRight() {
-    if (user === null) {
-      // Still checking token — render nothing to avoid flicker
-      return <div className="nav__right" />
-    }
-
-    if (!user) {
-      return (
-        <div className="nav__right">
-          <button
-            className="btn btn--ghost btn--sm"
-            onClick={() => { setPendingTab(null); setAuthView('login') }}
-          >
-            Sign in
-          </button>
-          <button
-            className="btn btn--primary btn--sm"
-            onClick={() => { setPendingTab(null); setAuthView('register') }}
-          >
-            Register
-          </button>
-        </div>
-      )
-    }
-
-    const initial = user.username?.[0]?.toUpperCase() ?? '?'
-    return (
-      <div className="nav__right" ref={dropdownRef}>
-        <button
-          className="user-avatar-btn"
-          onClick={() => setDropdownOpen((v) => !v)}
-          aria-expanded={dropdownOpen}
-        >
-          <div className="user-avatar">{initial}</div>
-          <span className="user-avatar__name">{user.username}</span>
-          <Icon name="chevron" size={14} style={{ transform: dropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.18s' }} />
-        </button>
-
-        {dropdownOpen && (
-          <div className="user-dropdown">
-            <div className="user-dropdown__info">
-              <div className="user-dropdown__avatar">{initial}</div>
-              <div>
-                <div className="user-dropdown__name">{user.username}</div>
-                <div className="user-dropdown__email">{user.email}</div>
-              </div>
-            </div>
-            <div className="user-dropdown__divider" />
-            <button className="user-dropdown__item user-dropdown__item--danger" onClick={handleLogout}>
-              <Icon name="logout" size={15} />
-              Sign out
-            </button>
-          </div>
-        )}
-      </div>
-    )
-  }
-
-  // Shared tabs nav
-  function NavTabs({ activeTab }) {
-    return (
-      <nav className="tabs">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            className={`tab${activeTab === t.id && !authView ? ' is-active' : ''}`}
-            onClick={() => {
-              if (!PROTECTED.has(t.id)) {
-                setAuthView(null)
-                setPendingTab(null)
-                setTab(t.id)
-              } else {
-                selectTab(t.id)
-              }
-            }}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-    )
-  }
-
   // Auth view (login/register) — no navigation pane, same background tone
   if (authView) {
     return (
@@ -263,8 +273,23 @@ export default function App() {
             </div>
           </div>
 
-          <NavTabs activeTab={tab} />
-          <NavRight />
+          <NavTabs
+            activeTab={tab}
+            authView={authView}
+            setAuthView={setAuthView}
+            setPendingTab={setPendingTab}
+            setTab={setTab}
+            onSelectTab={selectTab}
+          />
+          <NavRight
+            user={user}
+            dropdownOpen={dropdownOpen}
+            setDropdownOpen={setDropdownOpen}
+            dropdownRef={dropdownRef}
+            setAuthView={setAuthView}
+            setPendingTab={setPendingTab}
+            onLogout={handleLogout}
+          />
         </div>
       </header>
 

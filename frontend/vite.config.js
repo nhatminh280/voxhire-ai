@@ -12,8 +12,6 @@ function parseYml(content) {
   const cfg = {}
   const lines = content.split('\n')
   let currentSection = null
-  let currentSub = null
-  let indent = 0
 
   for (const line of lines) {
     // Skip comments and empty lines
@@ -24,7 +22,6 @@ function parseYml(content) {
     if (sectionMatch && !line.includes(': "') && !line.includes(": '")) {
       currentSection = sectionMatch[1]
       cfg[currentSection] = {}
-      currentSub = null
       continue
     }
 

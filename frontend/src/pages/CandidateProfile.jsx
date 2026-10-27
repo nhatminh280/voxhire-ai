@@ -102,7 +102,7 @@ export default function CandidateProfile({ candidateId }) {
         fetchCandidate(candidateId).then(setData).catch(() => {})
       }
     })
-  }, [data?.status, candidateId])
+  }, [data, candidateId])
 
   if (error) {
     return (
