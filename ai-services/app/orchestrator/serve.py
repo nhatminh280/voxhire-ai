@@ -1,0 +1,152 @@
+"""HTTP server of the Orchestrator, following the API contract (hop-dong-api.md, sections 2-3).
+
+``build_app`` wraps a ``SessionStore`` in FastAPI; ``main`` wires the real pieces from env vars.
+Nothing is opened at import time. Errors: unknown session -> 404, bad body / bad or internal
+event -> 422, a failure after an event was applied -> 500.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import Body, FastAPI, HTTPException
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from pydantic import BaseModel
+
+from app.contracts import InterviewRequest
+from app.orchestrator.sessions import SessionStore, SessionView
+
+logger = logging.getLogger(__name__)
+
+GLUE_OFF_MESSAGE = "voxhire_detail chỉ nhận khi ORCHESTRATOR_VOXHIRE_GLUE=1"
+_SCHEMA = "orchestrator"  # own schema in VoxHire's Postgres; backend tables stay untouched
+
+
+class CreateBody(BaseModel):
+    """``POST /sessions``: the contract body (``request``) or, with the glue on, a VoxHire detail."""
+
+    interview_id: str
+    request: dict[str, Any] | None = None
+    voxhire_detail: dict[str, Any] | None = None
+
+
+def _request_from_detail(detail: dict[str, Any]) -> InterviewRequest:
+    """Seam for Task 6: the glue turns a VoxHire ``GET /interviews/{id}`` body into a request."""
+    raise NotImplementedError("voxhire_detail glue is not wired yet (Task 6)")
+
+
+def build_app(store: SessionStore, *, glue: bool = False,
+              on_shutdown: Callable[[], None] | None = None) -> FastAPI:
+    """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown."""
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        if on_shutdown is not None:
+            await asyncio.to_thread(on_shutdown)
+
+    app = FastAPI(title="Orchestrator", lifespan=lifespan)
+    app.state.store = store
+
+    async def call(coro) -> SessionView:
+        """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault)."""
+        try:
+            return await coro
+        except KeyError as exc:
+            raise HTTPException(404, f"unknown session: {exc.args[0] if exc.args else ''}") from exc
+        except ValueError as exc:  # includes pydantic's ValidationError
+            raise HTTPException(422, str(exc)) from exc
+        except RuntimeError as exc:
+            logger.error("%s", exc)
+            raise HTTPException(500, str(exc)) from exc
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "service": "orchestrator"}
+
+    @app.post("/sessions")
+    async def create_session(body: CreateBody) -> SessionView:
+        if (body.request is None) == (body.voxhire_detail is None):
+            raise HTTPException(422, "send exactly one of 'request' or 'voxhire_detail'")
+
+        async def create() -> SessionView:
+            if body.voxhire_detail is not None:
+                if not glue:
+                    raise HTTPException(422, GLUE_OFF_MESSAGE)
+                try:
+                    request = _request_from_detail(body.voxhire_detail)
+                except NotImplementedError as exc:
+                    raise HTTPException(501, str(exc)) from exc
+            else:
+                # scheduled_at is the server's: store.create overwrites it with the clock (#19).
+                request = InterviewRequest(**{**body.request, "scheduled_at": 0})
+            return await store.create(body.interview_id, request)
+
+        return await call(create())
+
+    @app.post("/sessions/{interview_id}/events")
+    async def send_event(interview_id: str, event: dict[str, Any] = Body(...)) -> SessionView:
+        return await call(store.send(interview_id, event))
+
+    @app.get("/sessions/{interview_id}")
+    async def get_session(interview_id: str) -> SessionView:
+        return await call(store.get(interview_id))
+
+    return app
+
+
+def postgres_checkpointer(dsn: str):
+    """Saver on Postgres in schema ``orchestrator``; returns it with its pool (close the pool at shutdown)."""
+    import psycopg
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+
+    with psycopg.connect(dsn, autocommit=True) as conn:  # schema first: the pool's search_path needs it
+        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}")
+    pool = ConnectionPool(
+        dsn, open=True,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row,
+                "options": f"-c search_path={_SCHEMA}"},
+    )
+    try:
+        saver = PostgresSaver(pool)
+        saver.setup()
+    except Exception:
+        pool.close()
+        raise
+    return saver, pool
+
+
+def main() -> None:
+    """Run the server; settings come from ORCHESTRATOR_* env vars (the DSN is never logged)."""
+    import uvicorn
+    from dotenv import load_dotenv
+
+    from app.orchestrator.adapters.live.session_ports import live_session_ports
+
+    load_dotenv()  # DSN or LLM key may live in .env (git-ignored)
+    logging.basicConfig(level=logging.INFO)
+    dsn = os.environ.get("ORCHESTRATOR_DSN", "").strip()
+    on_shutdown: Callable[[], None] | None = None
+    saver: BaseCheckpointSaver
+    if dsn:
+        saver, pool = postgres_checkpointer(dsn)
+        on_shutdown = pool.close
+    else:
+        from langgraph.checkpoint.memory import MemorySaver
+        logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
+        saver = MemorySaver()
+    glue = os.environ.get("ORCHESTRATOR_VOXHIRE_GLUE", "") == "1"
+    app = build_app(SessionStore(live_session_ports, saver), glue=glue, on_shutdown=on_shutdown)
+    uvicorn.run(app, host=os.environ.get("ORCHESTRATOR_HOST", "0.0.0.0"),
+                port=int(os.environ.get("ORCHESTRATOR_PORT", "8002")))
+
+
+if __name__ == "__main__":
+    main()
