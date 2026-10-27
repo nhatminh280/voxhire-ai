@@ -1,7 +1,7 @@
 """Temporary glue between VoxHire's backend and the Orchestrator (lát 1).
 
-Every block is a stand-in for something the team will build (docs/orchestrator/hop-dong-api.md,
-section 8); delete the block when its requirement lands. Only ``serve.py`` imports this module
+Every block is a stand-in for something the team will build (requirements in
+docs/orchestrator/hop-dong-api.md section 8, the K1–K4 table in section 9); delete the block when its requirement lands. Only ``serve.py`` imports this module
 (and only with ``ORCHESTRATOR_VOXHIRE_GLUE=1``); the FSM never knows the glue exists.
 """
 
@@ -64,10 +64,10 @@ def level_from_detail(detail: dict, default: SeniorityLevel) -> SeniorityLevel:
 
 
 def request_from_detail(detail: dict, default_level: SeniorityLevel) -> InterviewRequest:
-    """Build the request: JD from the plan briefs, CV from ``cv_fields`` (no full text exists yet)."""
+    """Build the request: JD from position + plan briefs, CV from ``cv_fields`` (no full text exists yet)."""
     plan, cv_fields = detail.get("plan") or {}, detail.get("cv_fields") or {}
     position = _flatten(detail.get("position")) or DEFAULT_NAME
-    jd = _join([plan.get("interview_brief"), plan.get("assignment_brief")]) or position
+    jd = _join([position, plan.get("interview_brief"), plan.get("assignment_brief")])  # position first
     skills = ", ".join(str(s) for s in cv_fields.get("skills") or [] if str(s).strip())
     cv = _join([cv_fields.get("summary"), skills, cv_fields.get("experience"), cv_fields.get("education")])
     level = level_from_detail(detail, default_level)
@@ -134,21 +134,48 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
         logger.warning("interview %s: no coding problem in the detail; mock items are used", interview_id)
     ports = store.ports_factory()
     ports.assignment = VoxHireAssignment(ports.assignment, problems)  # always wrapped (K4 reads the source)
-    return await store.create(interview_id, request, ports=ports)
+    view = await store.create(interview_id, request, ports=ports)
+    if view.created:  # one line per glue-created session: what the glue made up
+        notes = ["consent auto (K3a)", "quiz auto-submitted, score 0/N (K3b)",
+                 "JD/CV built from position, plan briefs and cv_fields (K1)"]
+        if not problems:
+            notes.append("coding says muted, no VoxHire problem (K4)")
+        logger.warning("glue_notes interview_id=%s: %s", interview_id, "; ".join(notes))
+    return view
 
 
-# KEO TẠM — xoá khi: F2 (màn kiểm tra thiết bị, đồng ý ghi hình), F3 + D3 (màn quiz) — K3: tự qua precheck và quiz
-def follow_up(ctx: InterviewContext, event: dict) -> list[dict]:
-    """Events to send after ``event``, by the state it left: join -> device check + quiz, both automatic.
+_ENTRY = frozenset({"candidate_joined", "candidate_rejoined"})  # events that land in precheck / quiz
 
-    Fabricated data: recording consent is ``True`` and the quiz is submitted unanswered (score 0/N).
+
+# KEO TẠM — xoá khi: F2 (màn kiểm tra thiết bị, đồng ý ghi hình) — K3a: tự qua kiểm tra thiết bị
+def _auto_precheck(ctx: InterviewContext, event: dict) -> list[dict]:
+    """Join (or rejoin) into precheck -> pass it with consent. Fabricated: consent is ``True``.
+
+    Only on the join itself: an explicit ``precheck_result`` (even a refusal) is never overridden.
     """
-    if ctx.state == S.precheck:
-        return [{"type": "precheck_result", "passed": True, "consent": True, "detail": "auto (keo K3)"},
-                {"type": "part_submitted"}]
-    if ctx.state == S.in_quiz:
+    if ctx.state == S.precheck and event.get("type") in _ENTRY:
+        return [{"type": "precheck_result", "passed": True, "consent": True, "detail": "auto (keo K3)"}]
+    return []
+
+
+# KEO TẠM — xoá khi: F3 (màn quiz ABCD) — K3b: tự nộp quiz
+def _auto_quiz(ctx: InterviewContext, event: dict) -> list[dict]:
+    """Quiz just opened -> submit it unanswered (score 0/N). Never on ``quiz_answered``."""
+    if ctx.state == S.in_quiz and event.get("type") in _ENTRY | {"precheck_result"}:
         return [{"type": "part_submitted"}]
     return []
+
+
+def follow_up(ctx: InterviewContext, event: dict) -> list[dict]:
+    """Events to send after ``event`` (ctx is the state after it): K3a, then K3b.
+
+    Join into precheck -> auto precheck_result + part_submitted; an event that opened the quiz
+    -> part_submitted. Candidate input is never overridden.
+    """
+    precheck = _auto_precheck(ctx, event)
+    if precheck:  # the quiz opens after the auto precheck, so its submit follows at once
+        return precheck + [{"type": "part_submitted"}]
+    return _auto_quiz(ctx, event)
 
 
 # KEO TẠM — xoá khi: F3 + D3 (bài cognitive thành quiz) — K4: buổi cognitive im lặng khi làm bài

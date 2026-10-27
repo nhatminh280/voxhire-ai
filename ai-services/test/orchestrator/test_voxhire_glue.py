@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.contracts import Difficulty, ProblemSpec, SeniorityLevel
+from app.contracts import Difficulty, InterviewState as S, ProblemSpec, SeniorityLevel
 from app.orchestrator.adapters import voxhire
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.planning import MockPlanning
@@ -70,6 +70,7 @@ async def _glue_send(store, event, iid="v1"):
 
 def test_k1_request_from_brief_and_cv_fields():
     req = voxhire.request_from_detail(DETAIL, JUNIOR)
+    assert req.jd.splitlines()[0] == "Backend Intern"  # position first
     assert "FastAPI" in req.jd and "Bài code về mảng" in req.jd
     assert "Python" in req.cv and "Bách khoa" in req.cv
     assert req.level == JUNIOR
@@ -164,6 +165,48 @@ def test_k3_other_events_untouched():
     assert voxhire.follow_up(at_state("in_quiz"), {"type": "precheck_result"}) == [SUBMIT]
     assert voxhire.follow_up(at_state("precheck"), JOINED) == [
         {"type": "precheck_result", "passed": True, "consent": True, "detail": "auto (keo K3)"}, SUBMIT]
+    assert voxhire.follow_up(at_state("precheck"), {"type": "candidate_rejoined"})[-1] == SUBMIT
+    assert voxhire.follow_up(at_state("precheck"), {"type": "tick"}) == []  # not an entry event
+    assert voxhire.follow_up(at_state("precheck"), {"type": "precheck_result", "passed": False}) == []
+
+
+async def test_k3_respects_consent_refusal(store):
+    await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    await store.send("v1", JOINED)  # no hooks: the session waits in precheck
+    refusal = {"type": "precheck_result", "passed": True, "consent": False}
+    view = await _glue_send(store, refusal)
+    ctx = store._sessions["v1"].ctx
+    assert view.state == "precheck" and ctx.consent_at is None  # the candidate's answer stands
+    failed = await _glue_send(store, {"type": "precheck_result", "passed": False, "consent": True})
+    assert failed.state == "precheck"
+
+
+async def test_k3_does_not_submit_quiz_on_answer(store):
+    await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    await store.send("v1", JOINED)
+    await store.send("v1", {"type": "precheck_result", "passed": True, "consent": True})
+    assert store._sessions["v1"].ctx.state == S.in_quiz
+    view = await _glue_send(store, {"type": "quiz_answered", "index": 0, "choice": "A"})
+    assert view.state == "in_quiz"  # an answer is candidate input: no auto submit
+    assert (await _glue_send(store, {"type": "precheck_result", "passed": True, "consent": True})).rejected
+    assert voxhire.follow_up(store._sessions["v1"].ctx, {"type": "quiz_answered"}) == []
+    # opening the quiz through an explicit precheck_result still auto-submits it (K3b)
+    await voxhire.create_from_detail(store, "v2", DETAIL, "junior")
+    await store.send("v2", JOINED)
+    opened = await _glue_send(store, {"type": "precheck_result", "passed": True, "consent": True}, iid="v2")
+    assert opened.state == "in_qa"
+
+
+async def test_glue_notes_logged_once_per_created_session(store, caplog):
+    with caplog.at_level(logging.WARNING, logger="app.orchestrator.adapters.voxhire"):
+        await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+        await voxhire.create_from_detail(store, "v1", DETAIL, "junior")  # existing session: no new note
+        await voxhire.create_from_detail(store, "v2", COGNITIVE, "junior")
+    notes = [r.getMessage() for r in caplog.records if r.getMessage().startswith("glue_notes")]
+    assert len(notes) == 2
+    assert notes[0].startswith("glue_notes interview_id=v1: ") and "K3a" in notes[0] and "K3b" in notes[0]
+    assert "K1" in notes[0] and "K4" not in notes[0]
+    assert "glue_notes interview_id=v2" in notes[1] and "K4" in notes[1]
 
 
 # ----- K4 ---------------------------------------------------------------------------------
