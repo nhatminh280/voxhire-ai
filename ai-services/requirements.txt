@@ -6,7 +6,7 @@ mcp[cli]>=1.27,<2
 httpx==0.28.1
 pydantic-settings==2.14.1
 PyYAML==6.0.3
-agent-framework
+agent-framework==1.22.0
 fastapi
 uvicorn[standard]
 openai
