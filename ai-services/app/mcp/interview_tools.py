@@ -82,7 +82,7 @@ async def list_active_interviews() -> list:
 @mcp.tool()
 async def get_interview_context(interview_id: str) -> dict:
     """Get complete context for an interview: candidate info, JD, and the
-    structured interview plan (topics, questions, coding assignment).
+    interview plan (three briefs: interview, evaluation, assignment).
     Call this first before starting to conduct the interview."""
     return await _get(interview_id)
 
@@ -107,15 +107,14 @@ async def get_problem_statement(interview_id: str) -> dict:
 
     Returns: title, difficulty, statement, function signature, and any examples."""
     data = await _get(interview_id)
-    plan = data.get("plan") or {}
     assignment = data.get("assignment") or {}
-    coding = (assignment.get("coding") or plan.get("coding_assignment") or {})
+    coding = assignment.get("coding") or {}
     return {
         "interview_id": interview_id,
         "title": coding.get("title", ""),
         "difficulty": coding.get("difficulty", ""),
         "mode": coding.get("mode", "dsa"),
-        "statement": coding.get("statement") or coding.get("assignment_brief") or coding.get("coding_brief") or "",
+        "statement": coding.get("statement", ""),
         "function_name": coding.get("function_name", ""),
         "starter_code": coding.get("starter_code", ""),
     }
@@ -128,13 +127,12 @@ async def get_candidate_code(interview_id: str) -> dict:
     what the candidate is actively writing. Use to review their approach before
     asking a follow-up question about it."""
     data = await _get(interview_id)
+    assignment = data.get("assignment") or {}
+    coding = assignment.get("coding") or {}
     return {
         "interview_id": interview_id,
         "current_code": data.get("current_code"),
-        "coding_problem": (
-            (data.get("plan") or {})
-            .get("coding_assignment", {})
-        ),
+        "coding_problem": coding,
     }
 
 
@@ -251,6 +249,10 @@ async def get_live_snapshot(interview_id: str) -> dict:
     last test run results. Use when you need full context to make a decision."""
     data = await _get(interview_id)
     transcript = await _get(f"{interview_id}/transcript")
+    plan = data.get("plan") or {}
+    assignment = data.get("assignment") or {}
+    coding = assignment.get("coding") or {}
+    cognitive = assignment.get("cognitive") or {}
     return {
         "candidate_name": data.get("candidate_name"),
         "position": data.get("position"),
@@ -259,13 +261,13 @@ async def get_live_snapshot(interview_id: str) -> dict:
         "current_code": data.get("current_code"),
         "last_run_result": data.get("last_run_result"),
         "plan_summary": {
-            "topics": [
-                t.get("title")
-                for t in ((data.get("plan") or {}).get("interview_topics") or [])
-            ],
-            "coding_assignment": (
-                (data.get("plan") or {}).get("coding_assignment", {}) or {}
-            ).get("title"),
+            "assignment_brief": (plan.get("assignment_brief") or "")[:800],
+            "assignment_type": assignment.get("type"),
+            "assignment_summary": assignment.get("summary"),
+            "coding_title": coding.get("title"),
+            "coding_mode": coding.get("mode"),
+            "difficulty": coding.get("difficulty"),
+            "cognitive_topic": cognitive.get("topic"),
         },
     }
 
