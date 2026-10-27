@@ -2,17 +2,18 @@
 
 The registry is the second fail-fast layer: the Settings validator accepts
 the known provider ids (vllm | glm-api | mock), and this registry rejects
-valid-but-unimplemented ones until their phase lands (glm-api in P3,
-mock in P4).
+valid-but-unimplemented ones until their phase lands (mock in P4).
 """
 
 from app.config import Settings
 from app.infra.llm.providers.base import LLMProviderError, ProviderSpec
+from app.infra.llm.providers.glm_api import GLMApiProviderSpec
 from app.infra.llm.providers.vllm import VLLMProviderSpec
 
 PROVIDER_REGISTRY: dict[str, type[ProviderSpec]] = {
     "vllm": VLLMProviderSpec,
-    # P3: "glm-api": GLMApiProviderSpec   P4: "mock": MockProviderSpec
+    "glm-api": GLMApiProviderSpec,
+    # P4: "mock": MockProviderSpec
 }
 
 

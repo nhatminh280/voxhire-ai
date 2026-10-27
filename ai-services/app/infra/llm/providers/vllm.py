@@ -25,8 +25,9 @@ class VLLMProviderSpec(ProviderSpec):
         )
 
     def raw_async_client(self, purpose: str) -> AsyncOpenAI:
-        # purpose is unused here — uniform signature so P3's glm-api spec can
-        # pick provider-specific credentials per purpose.
+        # purpose is unused here — the uniform ProviderSpec signature keeps
+        # specs free to vary construction per purpose (glm-api currently
+        # keeps vllm's shape).
         return AsyncOpenAI(
             api_key=self.settings.openai_api_key,
             base_url=self.settings.openai_base_url or None,

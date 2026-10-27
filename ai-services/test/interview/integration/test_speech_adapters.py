@@ -54,10 +54,39 @@ def test_build_llm_model_and_base_url():
 
 def test_build_llm_delegates_to_active_provider():
     # build_llm is a real delegation to the provider registry, not a copy of
-    # the old body: an unimplemented provider id fails fast here.
-    s = Settings(_env_file=None, llm_provider="glm-api")
+    # the old body: an unimplemented provider id fails fast here (mock until
+    # P4 — glm-api went live in P3).
+    s = Settings(_env_file=None, llm_provider="mock")
     with pytest.raises(LLMProviderError):
         build_llm(s)
+
+
+def test_build_llm_glm_api_carries_the_extras(monkeypatch):
+    # The delegation reaches the glm spec's livekit row: the GLM quirks ride
+    # as extra_body on the plugin options (max_tokens re-ridden inside it —
+    # the plugin only ever sends max_completion_tokens). llm_request_extras
+    # is the one asserted-derived field not pinned by init kwargs, and the
+    # real env outranks the yml — clear it so an exported deploy override
+    # (the documented way to run ai-services bare) cannot break this test.
+    monkeypatch.delenv("LLM_REQUEST_EXTRAS", raising=False)
+    llm = build_llm(
+        Settings(
+            _env_file=None,
+            llm_provider="glm-api",
+            openai_api_key="k",
+            openai_base_url="http://voice:8100/v1",
+            openai_model="my-llm",
+            interview_temperature=0.5,
+            interview_max_tokens=222,
+        )
+    )
+    assert isinstance(llm, openai.LLM)
+    assert llm._opts.model == "my-llm"
+    assert llm._opts.extra_body == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "low",
+        "max_tokens": 222,
+    }
 
 
 def test_build_stt_returns_openai_stt():

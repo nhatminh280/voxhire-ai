@@ -9,9 +9,12 @@ All construction is offline — no network happens in these tests.
 """
 
 import pytest
+from agent_framework import Content, Message
 from agent_framework.openai import OpenAIChatCompletionClient
 from livekit.agents.types import NOT_GIVEN
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletion, ChatCompletionMessage
+from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from pydantic import ValidationError
 
 from app.config import Settings
@@ -25,8 +28,13 @@ from app.infra.llm import (
     postprocess_response,
 )
 from app.infra.llm.providers import PROVIDER_REGISTRY
+from app.infra.llm.providers import glm_api as glm_module
 from app.infra.llm.providers import vllm as vllm_module
 from app.infra.llm.providers.base import PURPOSES, ProviderSpec
+from app.infra.llm.providers.glm_api import (
+    GLMApiProviderSpec,
+    _glm_reasoning_fallback,
+)
 from app.infra.llm.providers.vllm import VLLMProviderSpec
 
 
@@ -54,6 +62,10 @@ def _clear_llm_env(monkeypatch):
     monkeypatch.delenv("LLM_MODEL", raising=False)
     for purpose in PURPOSES:
         monkeypatch.delenv(f"LLM_{purpose.upper()}_MODEL", raising=False)
+    # the glm extras merge reads this (pydantic-settings parses dict env
+    # fields as JSON), so an exported deploy override would break every
+    # exact-dict extras assertion below
+    monkeypatch.delenv("LLM_REQUEST_EXTRAS", raising=False)
     # the SDK layer under agent-framework reads these directly
     for var in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"):
         monkeypatch.delenv(var, raising=False)
@@ -65,8 +77,8 @@ def test_default_provider_is_vllm():
     provider = get_provider(_settings())
     assert isinstance(provider, VLLMProviderSpec)
     assert provider.provider_id == "vllm"
-    # glm-api lands in P3, mock in P4 — the P2 registry holds only vllm
-    assert set(PROVIDER_REGISTRY) == {"vllm"}
+    # mock lands in P4 — the registry now holds vllm + glm-api (P3)
+    assert set(PROVIDER_REGISTRY) == {"vllm", "glm-api"}
 
 
 def test_unknown_provider_id_rejected_by_settings():
@@ -79,10 +91,10 @@ def test_known_provider_ids_pass_the_validator(pid):
     assert Settings(_env_file=None, llm_provider=pid).llm_provider == pid
 
 
-@pytest.mark.parametrize("pid", ["glm-api", "mock"])
+@pytest.mark.parametrize("pid", ["mock"])
 def test_unimplemented_known_ids_fail_fast(pid):
-    # The validator accepts them, but the P2 registry has only vllm — the
-    # registry is the second fail-fast layer until P3/P4 land their specs.
+    # The validator accepts them, but the registry holds vllm + glm-api —
+    # it stays the second fail-fast layer until P4 lands mock.
     s = Settings(_env_file=None, llm_provider=pid)
     with pytest.raises(LLMProviderError, match="not implemented yet"):
         get_provider(s)
@@ -320,9 +332,232 @@ def test_postprocess_identity_in_p2():
     assert postprocess_response("code_review", obj, _settings()) is obj
 
 
-def test_request_extras_passthrough():
+def test_request_extras_passthrough(monkeypatch):
+    _clear_llm_env(monkeypatch)
     assert get_provider(_settings()).request_extras() == {}
     extras = {"extra_body": {"x": 1}}
     provider = get_provider(_settings(llm_request_extras=extras))
     assert provider.request_extras() == extras
-    # vllm ignores extras in P2 — accessor contract only, nothing wired yet
+    # vllm still ignores extras in chat_options (they ride only on glm-api);
+    # the accessor stays a pure passthrough for it.
+
+
+# ── glm-api provider (P3) ────────────────────────────────────────────────────
+
+def _glm_settings(**over) -> Settings:
+    over.setdefault("llm_provider", "glm-api")
+    return _settings(**over)
+
+
+def test_glm_provider_registered():
+    provider = get_provider(_glm_settings())
+    assert isinstance(provider, GLMApiProviderSpec)
+    assert provider.provider_id == "glm-api"
+
+
+def test_glm_request_extras_default_and_override(monkeypatch):
+    # Spec-level defaults, NOT Settings defaults (main stays inert). Deploy
+    # overrides win per top-level key but cannot remove a default.
+    _clear_llm_env(monkeypatch)
+    assert get_provider(_glm_settings()).request_extras() == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "low",
+    }
+    provider = get_provider(
+        _glm_settings(llm_request_extras={"reasoning_effort": "medium"})
+    )
+    assert provider.request_extras() == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "medium",
+    }
+
+
+@pytest.mark.parametrize(
+    "purpose, over, expected_max",
+    [
+        ("planning", {"planning_max_tokens": 1536}, 1536),
+        ("analyst", {"planning_analyst_max_tokens": 1100}, 1100),
+        ("assignment", {"assignment_max_tokens": 8192}, 8192),
+        ("coding_assistant", {"coding_assistant_max_tokens": 2048}, 2048),
+        ("inspector", {"inspector_max_tokens": 4096}, 4096),
+        ("code_review", {}, 512),  # literal in base.py
+    ],
+)
+def test_glm_chat_options_carry_extras(purpose, over, expected_max, monkeypatch):
+    _clear_llm_env(monkeypatch)
+    opts = get_chat_options(purpose, _glm_settings(**over))
+    assert opts["extra_body"] == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "low",
+        # re-ridden: agent-framework translates the top-level option to
+        # max_completion_tokens, which the official GLM API does not know
+        "max_tokens": expected_max,
+    }
+    assert opts["max_tokens"] == expected_max  # the cap itself is unchanged
+
+
+@pytest.mark.parametrize("purpose", list(PURPOSES))
+def test_vllm_chat_options_gain_no_extras(purpose):
+    # Regression: extras are the glm spec's override, never a factory-wide
+    # behavior — vllm keeps the pre-P3 options dict shape.
+    assert "extra_body" not in get_chat_options(purpose, _settings())
+
+
+def test_glm_chat_client_wires_reasoning_parser(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    c = get_chat_client("planning", _glm_settings())
+    assert c.model == "plan-model"
+    assert c.response_parser is _glm_reasoning_fallback
+
+
+def _message(**over) -> ChatCompletionMessage:
+    return ChatCompletionMessage.model_validate({"role": "assistant", **over})
+
+
+def test_glm_parser_surfaces_reasoning_when_content_empty():
+    msg = _message(content="", reasoning_content="ANSWER")
+    out = _glm_reasoning_fallback(msg, [])
+    assert [c.text for c in out] == ["ANSWER"]
+    assert all(c.type == "text" for c in out)
+
+
+def test_glm_parser_keeps_existing_contents():
+    # Covers text, refusal AND tool-call turns: agent-framework builds those
+    # contents before the parser runs, so any non-empty list passes through.
+    contents = [Content.from_text(text="real")]
+    assert _glm_reasoning_fallback(
+        _message(content="real", reasoning_content="R"), contents
+    ) is contents
+
+
+def test_glm_parser_opts_out_of_streaming_deltas():
+    delta = ChoiceDelta.model_validate({"reasoning_content": "R"})
+    contents: list[Content] = []
+    assert _glm_reasoning_fallback(delta, contents) is contents
+
+
+def test_glm_parser_noop_when_both_empty():
+    assert _glm_reasoning_fallback(_message(content=""), []) == []
+
+
+def _completion(content: str, reasoning: str | None = None) -> ChatCompletion:
+    message = {"role": "assistant", "content": content}
+    if reasoning is not None:
+        message["reasoning_content"] = reasoning
+    return ChatCompletion.model_validate(
+        {
+            "id": "x",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "m",
+            "choices": [
+                {"index": 0, "finish_reason": "stop", "message": message}
+            ],
+        }
+    )
+
+
+def test_glm_postprocess_identity_when_content_present():
+    response = _completion("solid answer")
+    assert postprocess_response("code_review", response, _glm_settings()) is (
+        response
+    )
+    assert response.choices[0].message.content == "solid answer"
+
+
+def test_glm_postprocess_rewrites_empty_content_from_reasoning():
+    response = _completion("", reasoning="the answer")
+    assert postprocess_response("code_review", response, _glm_settings()) is (
+        response
+    )
+    assert response.choices[0].message.content == "the answer"
+
+
+def test_glm_postprocess_raises_when_both_empty():
+    s = _glm_settings()
+    response = _completion("")
+    with pytest.raises(LLMProviderError, match="reasoning_content"):
+        postprocess_response("code_review", response, s)
+
+
+def test_glm_livekit_llm_args(monkeypatch):
+    # The voice row for glm-api: vllm's argument shape plus extras, with the
+    # api_key going through the NOT_GIVEN sentinel (the plugin raises on an
+    # explicitly given falsy key, unlike the chat path's `or None`).
+    _clear_llm_env(monkeypatch)
+    captured: dict = {}
+
+    class _CaptureLivekit:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(glm_module.openai, "LLM", _CaptureLivekit)
+
+    s = _glm_settings(
+        openai_api_key="",
+        openai_base_url="",
+        interview_temperature=0.5,
+        interview_max_tokens=222,
+    )
+    get_provider(s).livekit_llm()
+
+    assert captured["model"] == "voice-model"
+    assert captured["api_key"] is NOT_GIVEN  # empty -> sentinel, not a raise
+    assert captured["base_url"] is NOT_GIVEN
+    assert captured["temperature"] == 0.5
+    assert captured["max_completion_tokens"] == 222
+    # re-ridden: the plugin only ever sends max_completion_tokens
+    assert captured["extra_body"] == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "low",
+        "max_tokens": 222,
+    }
+
+    # truthy values pass through raw, extras still riding. interview_max_tokens
+    # is pinned (init kwargs beat a host export even though it matches the yml
+    # default).
+    s2 = _glm_settings(
+        openai_base_url="http://voice:8100/v1", interview_max_tokens=1000
+    )
+    get_provider(s2).livekit_llm()
+    assert captured["api_key"] == "k"
+    assert captured["base_url"] == "http://voice:8100/v1"
+    # no top-level max_tokens ever — the cap rides only in extra_body
+    assert "max_tokens" not in captured
+    assert captured["extra_body"]["max_tokens"] == 1000  # matches the yml default
+
+
+async def test_glm_chat_roundtrip_rides_extras_and_surfaces_reasoning(
+    monkeypatch,
+):
+    # Full loop through the real agent-framework client, offline — create() is
+    # stubbed at the SDK boundary: the options' extra_body rides into the
+    # create call and the response parser surfaces a reasoning-only reply.
+    _clear_llm_env(monkeypatch)
+    # planning_temperature pinned: init kwargs beat a host export (the yml
+    # default is 0.4, but the assert must not depend on that).
+    s = _glm_settings(planning_temperature=0.4, planning_max_tokens=1536)
+    client = get_chat_client("planning", s)
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _completion("", reasoning="ANSWER")
+
+    monkeypatch.setattr(client.client.chat.completions, "create", fake_create)
+
+    result = await client.get_response(
+        [Message(role="user", contents=["Reply with exactly: OK"])],
+        options=get_chat_options("planning", s),
+    )
+
+    assert captured["model"] == "plan-model"
+    assert captured["temperature"] == 0.4
+    # af's own translation — and the extra_body copy keeps the cap alive
+    assert captured["max_completion_tokens"] == 1536
+    assert captured["extra_body"] == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "low",
+        "max_tokens": 1536,
+    }
+    assert result.text == "ANSWER"  # the parser surfaced reasoning_content
