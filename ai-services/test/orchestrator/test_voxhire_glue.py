@@ -165,7 +165,8 @@ def test_k3_other_events_untouched():
     assert voxhire.follow_up(at_state("in_quiz"), {"type": "precheck_result"}) == [SUBMIT]
     assert voxhire.follow_up(at_state("precheck"), JOINED) == [
         {"type": "precheck_result", "passed": True, "consent": True, "detail": "auto (keo K3)"}, SUBMIT]
-    assert voxhire.follow_up(at_state("precheck"), {"type": "candidate_rejoined"})[-1] == SUBMIT
+    assert voxhire.follow_up(at_state("precheck"), {"type": "candidate_rejoined"}) == []  # K3a: join only
+    assert voxhire.follow_up(at_state("in_quiz"), {"type": "candidate_rejoined"}) == [SUBMIT]  # K3b, no answers
     assert voxhire.follow_up(at_state("precheck"), {"type": "tick"}) == []  # not an entry event
     assert voxhire.follow_up(at_state("precheck"), {"type": "precheck_result", "passed": False}) == []
 
@@ -179,6 +180,27 @@ async def test_k3_respects_consent_refusal(store):
     assert view.state == "precheck" and ctx.consent_at is None  # the candidate's answer stands
     failed = await _glue_send(store, {"type": "precheck_result", "passed": False, "consent": True})
     assert failed.state == "precheck"
+
+
+async def test_k3_rejoin_after_refusal_keeps_precheck(store):
+    await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    await store.send("v1", JOINED)  # no hooks: waits in precheck
+    await _glue_send(store, {"type": "precheck_result", "passed": True, "consent": False})
+    await _glue_send(store, {"type": "candidate_left"})
+    view = await _glue_send(store, {"type": "candidate_rejoined"})
+    assert view.state == "precheck" and store._sessions["v1"].ctx.consent_at is None
+
+
+async def test_k3_does_not_submit_half_answered_quiz(store):
+    await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    await store.send("v1", JOINED)
+    await store.send("v1", {"type": "precheck_result", "passed": True, "consent": True})
+    await _glue_send(store, {"type": "quiz_answered", "index": 0, "choice": "A"})
+    assert store._sessions["v1"].ctx.quiz_draft == {0: "A"}
+    await _glue_send(store, {"type": "candidate_left"})
+    view = await _glue_send(store, {"type": "candidate_rejoined"})
+    assert view.state == "in_quiz"  # answers exist: the candidate finishes the quiz
+    assert voxhire.follow_up(store._sessions["v1"].ctx, {"type": "candidate_rejoined"}) == []
 
 
 async def test_k3_does_not_submit_quiz_on_answer(store):

@@ -144,24 +144,32 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
     return view
 
 
-_ENTRY = frozenset({"candidate_joined", "candidate_rejoined"})  # events that land in precheck / quiz
+_QUIZ_ENTRY = frozenset({"candidate_joined", "candidate_rejoined", "precheck_result"})  # events that open the quiz
 
 
 # KEO TẠM — xoá khi: F2 (màn kiểm tra thiết bị, đồng ý ghi hình) — K3a: tự qua kiểm tra thiết bị
 def _auto_precheck(ctx: InterviewContext, event: dict) -> list[dict]:
-    """Join (or rejoin) into precheck -> pass it with consent. Fabricated: consent is ``True``.
+    """First join into precheck -> pass it with consent. Fabricated: consent is ``True``.
 
-    Only on the join itself: an explicit ``precheck_result`` (even a refusal) is never overridden.
+    Only on ``candidate_joined``: the context keeps no record of a refusal, so a rejoin could
+    not tell "never asked" from "refused" and must not fake consent. An explicit
+    ``precheck_result`` is never overridden.
     """
-    if ctx.state == S.precheck and event.get("type") in _ENTRY:
+    if ctx.state == S.precheck and event.get("type") == "candidate_joined":
         return [{"type": "precheck_result", "passed": True, "consent": True, "detail": "auto (keo K3)"}]
     return []
 
 
 # KEO TẠM — xoá khi: F3 (màn quiz ABCD) — K3b: tự nộp quiz
-def _auto_quiz(ctx: InterviewContext, event: dict) -> list[dict]:
-    """Quiz just opened -> submit it unanswered (score 0/N). Never on ``quiz_answered``."""
-    if ctx.state == S.in_quiz and event.get("type") in _ENTRY | {"precheck_result"}:
+def _auto_quiz(ctx: InterviewContext, event: dict, *, just_opened: bool = False) -> list[dict]:
+    """Quiz just opened -> submit it unanswered (score 0/N). Never on ``quiz_answered``.
+
+    ``just_opened``: K3a's own precheck_result opens it (``ctx`` still shows precheck). Never
+    submits a quiz the candidate has started answering.
+    """
+    if ctx.quiz_draft:
+        return []
+    if just_opened or (ctx.state == S.in_quiz and event.get("type") in _QUIZ_ENTRY):
         return [{"type": "part_submitted"}]
     return []
 
@@ -169,13 +177,11 @@ def _auto_quiz(ctx: InterviewContext, event: dict) -> list[dict]:
 def follow_up(ctx: InterviewContext, event: dict) -> list[dict]:
     """Events to send after ``event`` (ctx is the state after it): K3a, then K3b.
 
-    Join into precheck -> auto precheck_result + part_submitted; an event that opened the quiz
-    -> part_submitted. Candidate input is never overridden.
+    First join into precheck -> auto precheck_result + part_submitted; an event that opened the
+    quiz -> part_submitted. Candidate input is never overridden.
     """
     precheck = _auto_precheck(ctx, event)
-    if precheck:  # the quiz opens after the auto precheck, so its submit follows at once
-        return precheck + [{"type": "part_submitted"}]
-    return _auto_quiz(ctx, event)
+    return precheck + _auto_quiz(ctx, event, just_opened=bool(precheck))
 
 
 # KEO TẠM — xoá khi: F3 + D3 (bài cognitive thành quiz) — K4: buổi cognitive im lặng khi làm bài
