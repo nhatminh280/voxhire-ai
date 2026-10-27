@@ -81,9 +81,11 @@ ENDED = frozenset({S.completed, S.failed, S.canceled})
 QA_TRIGGERS = frozenset({"qa_start", "qa_answer", "qa_silence"})
 CODING_TRIGGERS = frozenset(
     {"problem_start", "code_run", "problem_submitted", "coding_speech", "coding_silence"})
+NUDGE_TRIGGERS = frozenset({"qa_silence", "coding_silence", "coding_speech"})  # side lines, not the pending question
 QA_OPENING_TRIGGERS = frozenset({"qa_start", "qa_answer"})  # a silent reply here means no question is left
 THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
 TIME_UP = "Hết giờ bài này rồi, mình đã lưu bài của bạn."  # #9, #18
+REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording: Claude chọn)
 
 # Fields of a live session, reset when HR reschedules (#19, #23, #27).
 LIVE_FIELDS = (
@@ -354,7 +356,30 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     # part or item starts its own clock with the candidate present (§3.3).
     if c.deadline is not None and c.deadline <= e.ts:
         effects += _on_deadline(c, e.ts, r)
-    return effects + _advance(c, e.ts, r)
+    effects += _advance(c, e.ts, r)
+    if c.state in (S.in_qa, S.in_coding):
+        effects[1:1] = [Say(text=REJOIN)] + _resume_line(c, e, r, effects[1:])  # I32
+    return effects
+
+
+def _resume_line(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
+                 fresh: list[Effect]) -> list[Effect]:
+    """I32: with nothing new to say, re-ask the line left hanging and restart the silence clock."""
+    if any(x.type in ("say", "request_agent_turn") for x in fresh):
+        return []
+    coding = c.state == S.in_coding
+    phase, nudges = phase_of(c), {q.turn_index for q in c.question_log if q.trigger in NUDGE_TRIGGERS}
+    for i in reversed(range(len(c.transcript.turns))):
+        t = c.transcript.turns[i]
+        if t.role == "agent" and t.phase == phase and i not in nudges and not (
+                coding and t.ts < c.problem_started_at):
+            if not coding and not c.qa_time_up:
+                c.silence_due = e.ts + r.qa_silence_s
+            elif coding and not c.post_problem_open:
+                c.silence_due = e.ts + r.coding_silence_s
+            return [Say(text=t.content)]
+    # The part opened as the candidate left and its opening turn was dropped as stale (Claude chọn).
+    return [RequestAgentTurn(trigger="problem_start" if coding else "qa_start")]
 
 
 def _to_awaiting_hr(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
