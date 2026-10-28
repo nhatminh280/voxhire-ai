@@ -704,6 +704,59 @@ async def test_left_after_a_rejoin_is_sent_again_on_close():
         "candidate_left", "candidate_rejoined", "candidate_left"]
 
 
+async def test_window_expired_does_not_speak_to_an_empty_room():
+    rig = Rig({"tick": [view("in_qa", [{"say": "Bạn còn đó không?"}, {"switch_mode": "code"}])]})
+    await rig.driver.on_dropped()
+    await rig.driver.on_window_expired()
+    assert rig.said == [] and rig.calls == []
+
+
+async def test_window_expired_terminal_reply_ends_without_speaking():
+    rig = Rig({"tick": [view("completed", [{"say": THANKS}, {"end": True}])]})
+    await rig.driver.on_dropped()
+    await rig.driver.on_window_expired()
+    assert rig.said == [] and rig.calls == [("end",)]
+
+
+async def test_close_during_a_terminal_say_still_ends_once_without_left():
+    rig = Rig({"tick": [view("completed", [{"say": THANKS}, {"end": True}])]})
+    rig.reminding.set()  # holds the closing say, so the cancel lands inside it
+    tick = asyncio.create_task(rig.driver.tick_once())
+    while not rig.client.events:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+    tick.cancel()  # the wiring cancels a slow tick when the session closes
+    await asyncio.gather(tick, return_exceptions=True)
+    assert rig.calls == []  # the trailing end never ran
+    await rig.driver.on_session_closed()
+    assert rig.calls == [("end",)]
+    assert [e["type"] for e in rig.client.events] == ["tick"]  # no candidate_left
+    await rig.driver.on_session_closed()
+    assert rig.calls == [("end",)]
+
+
+async def test_cancel_during_end_interview_still_ends_exactly_once():
+    rig = Rig({"tick": [view("completed", [{"end": True}])]})
+    finished = []
+
+    async def slow_end(interview_id: str) -> bool:
+        rig.calls.append(("end",))
+        await asyncio.sleep(0.1)
+        finished.append(1)
+        return True
+
+    rig.backend.end_interview = slow_end
+    tick = asyncio.create_task(rig.driver.tick_once())
+    while not rig.calls:
+        await asyncio.sleep(0.01)
+    tick.cancel()
+    await asyncio.gather(tick, return_exceptions=True)
+    await rig.driver.on_session_closed()
+    await asyncio.sleep(0.2)
+    assert finished == [1] and rig.calls == [("end",)]  # the shielded end completed, once
+    assert [e["type"] for e in rig.client.events] == ["tick"]
+
+
 async def test_waiting_for_bootstrap_is_capped(monkeypatch):
     monkeypatch.setattr(op, "_READY_MAX_S", 0.1)
     rig = Rig(ready=False)  # bootstrap never called

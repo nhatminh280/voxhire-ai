@@ -14,6 +14,7 @@ from livekit.agents import (
     TurnHandlingOptions,
     WorkerOptions,
     cli,
+    room_io,
 )
 from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASONS
 from livekit.plugins import silero
@@ -352,7 +353,13 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     closed_wait: asyncio.Task | None = None
     try:
         await ctx.connect()
-        await session.start(agent=OrchestratorVoiceAgent(on_turn), room=ctx.room)
+        # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
+        # which would be HR if they join first (then a clean leave closes nothing).
+        await session.start(
+            agent=OrchestratorVoiceAgent(on_turn),
+            room=ctx.room,
+            room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
+        )
         # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
         await driver.bootstrap(view)
 

@@ -66,10 +66,21 @@ class _Session(_Registry):
         super().__init__()
         self.log = log
         self.user_state = "listening"
+        self.said: list[str] = []
 
-    async def start(self, *, agent, room) -> None:
+    async def start(self, *, agent, room, room_options=None) -> None:
         self.log.append("session.start")
         self.agent = agent
+        self.room_options = room_options
+
+    def say(self, text: str, allow_interruptions: bool = True):
+        self.said.append(text)
+
+        class Handle:
+            async def wait_for_playout(self_inner) -> None:
+                await asyncio.sleep(30)  # a closing line the candidate never hears to the end
+
+        return Handle()
 
 
 class _Ctx:
@@ -155,7 +166,8 @@ class _Driver:
 
 
 class _Rig:
-    def __init__(self, monkeypatch, *, start_exc=None, view=None, window: float = 5.0) -> None:
+    def __init__(self, monkeypatch, *, start_exc=None, view=None, window: float = 5.0,
+                 client=None) -> None:
         self.log: list = []
         self.ctx = _Ctx(self.log)
         self.backend = _Backend()
@@ -172,8 +184,11 @@ class _Rig:
             rig.built_sessions += 1
             return rig.session
 
-        monkeypatch.setattr(agent_mod, "OrchestratorDriver", make_driver)
-        monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: object())
+        if client is None:
+            monkeypatch.setattr(agent_mod, "OrchestratorDriver", make_driver)
+            monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: object())
+        else:  # the real driver on top of a scripted client
+            monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: client)
         monkeypatch.setattr(agent_mod, "_build_orchestrator_session", build_session)
         monkeypatch.setattr(agent_mod, "_ORCH_TICK_S", 0.01)
         monkeypatch.setattr(agent_mod, "_REJOIN_GRACE_S", 0.0)
@@ -272,6 +287,15 @@ async def test_bootstrap_is_called_even_when_the_view_is_precheck(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:precheck")  # the driver gates candidate turns on it
     assert rig.log.index("connect") < rig.log.index("session.start") < rig.log.index("bootstrap:precheck")
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_session_links_the_candidate_identity(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert rig.session.room_options.participant_identity == "candidate-iv-1"
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -579,3 +603,36 @@ async def test_entrypoint_vi_unavailable_without_fallback_ends_the_interview(mon
     await agent_mod.entrypoint(ctx)
     assert calls == {"prepare": 0, "run": 1}
     assert _EntryBackend.instances[0].ended == ["iv-1"]
+
+
+# ---------- the server-driven end survives a close mid-goodbye (R21) ----------
+
+class _ScriptedClient:
+    """create_session / send for the REAL driver: a terminal reply with a closing line on tick."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    async def create_session(self, body: dict) -> dict:
+        return {"state": "scheduled", "actions": []}
+
+    async def send(self, interview_id: str, event: dict) -> dict:
+        self.events.append(event["type"])
+        if event["type"] == "tick":
+            return {"state": "completed", "actions": [{"say": "Cảm ơn bạn"}, {"end": True}]}
+        return {"state": "in_qa", "actions": []}
+
+
+async def test_close_mid_goodbye_ends_the_interview_once_without_left(monkeypatch):
+    client = _ScriptedClient()
+    rig = _Rig(monkeypatch, client=client)
+    task = rig.run()
+
+    async def said() -> None:
+        while not rig.session.said:
+            await asyncio.sleep(0.005)
+    await asyncio.wait_for(said(), WAIT)  # the tick's closing line is playing
+    rig.session.emit("close", None)  # the candidate closes the tab during it
+    assert await rig.finish(task) is True
+    assert rig.backend.ended == ["iv-1"]  # ended exactly once, by VoxHire
+    assert "candidate_left" not in client.events

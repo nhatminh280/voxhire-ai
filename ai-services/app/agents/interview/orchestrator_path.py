@@ -87,6 +87,7 @@ class OrchestratorDriver:
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
         self._left_sent = False  # candidate_left reached the server and no rejoin since
         self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
+        self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
         self._tick_down_since: float | None = None  # R6: start of the current tick outage
@@ -127,22 +128,24 @@ class OrchestratorDriver:
                     await asyncio.sleep(START_RETRY_S)
         raise OrchestratorUnavailable(str(last)) from last
 
-    async def _handle(self, resp: dict) -> None:
+    async def _handle(self, resp: dict, *, speak: bool = True) -> None:
         """Run a response's actions; R21: an end state always ends the call, once."""
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
-        await self.run(resp.get("actions") or [])
+        if resp.get("state") in END_STATES:
+            self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
+        await self.run(resp.get("actions") or [], speak=speak)
         if resp.get("state") in END_STATES and not self._end_sent:
             await self.run([{"end": True}])
 
-    async def _send_and_handle(self, event: dict) -> bool:
+    async def _send_and_handle(self, event: dict, *, speak: bool = True) -> bool:
         """Send, then run the response. False if the send failed (nothing ran)."""
         try:
             resp = await self._send(event)
         except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
             logger.warning("orchestrator %s failed: %s", event["type"], exc)
             return False
-        await self._handle(resp)
+        await self._handle(resp, speak=speak)
         return True
 
     @_never_raise
@@ -221,7 +224,7 @@ class OrchestratorDriver:
         (ticks are paused while away). A terminal reply ends the call as any server-driven end."""
         if self.ended:
             return
-        await self._send_and_handle({"type": "tick"})
+        await self._send_and_handle({"type": "tick"}, speak=False)  # the room is empty: no speech
 
     @_never_raise
     async def on_candidate_turn(self, text: str) -> None:
@@ -265,6 +268,11 @@ class OrchestratorDriver:
         self._ready.set()
         if was_ended:
             return
+        if self._terminal_seen and not self._end_sent:
+            # the server already ended the session but a cancel cut the run short: end it now
+            self._end_sent = True
+            await asyncio.shield(self._backend.end_interview(self._id))
+            return
         try:
             async with self._send_lock:
                 if self._left_sent:  # after a drop the server already has candidate_left
@@ -281,16 +289,18 @@ class OrchestratorDriver:
 
     # ----- actions -----
 
-    async def run(self, actions: list[dict]) -> None:
+    async def run(self, actions: list[dict], *, speak: bool = True) -> None:
+        """Run actions in order. ``speak=False`` drops say/switch_mode (nobody in the room)."""
         async with self._run_lock:
             skip = False  # after a failed say the rest is dropped, but an end still goes through
             for action in actions:
                 if action.get("end"):
                     if not self._end_sent:
                         self._end_sent = self.ended = True
-                        await self._backend.end_interview(self._id)
+                        # shielded: a cancelled run must not leave the interview un-ended
+                        await asyncio.shield(self._backend.end_interview(self._id))
                     continue
-                if skip or self.ended:
+                if skip or self.ended or not speak:
                     continue
                 if "say" in action:
                     skip = not await self._say(action["say"])
