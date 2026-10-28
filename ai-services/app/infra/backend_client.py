@@ -35,6 +35,19 @@ class BackendClient:
             logger.warning("end interview failed: %s", exc)
             return False
 
+    async def switch_mode(self, interview_id: str, mode: str) -> bool:
+        """Switch the candidate's screen (e.g. ``code``). Best-effort."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                r = await client.post(
+                    f"{self._base}/{interview_id}/switch-mode", params={"mode": mode}
+                )
+                r.raise_for_status()
+            return True
+        except Exception as exc:  # noqa: BLE001 - the interview goes on
+            logger.warning("switch mode %r failed: %s", mode, exc)
+            return False
+
     async def append_transcript_turn(
         self,
         interview_id: str,
