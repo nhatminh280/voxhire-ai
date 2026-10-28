@@ -28,7 +28,7 @@ from app.contracts import (
     QuizAnswered,
     Variant,
 )
-from app.orchestrator.actions import actions_from_trace
+from app.orchestrator.actions import FAILED_LINE, actions_from_trace
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.fsm import REJOIN, THANKS
 from app.orchestrator.graph import Session
@@ -128,7 +128,7 @@ class FakeClock:
 
 class Rig:
     def __init__(self, script=None, *, default_state="in_qa", max_failures=3, unreachable_s=60.0,
-                 busy=False) -> None:
+                 busy=False, ready=True) -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
@@ -141,6 +141,8 @@ class Rig:
             unreachable_s=unreachable_s, reminding=self.reminding,
             user_busy=lambda: self.busy, clock=self.clock)
         self.driver.session = self.session
+        if ready:  # as if bootstrap had finished (turns wait for it otherwise)
+            self.driver._ready.set()
 
     @property
     def said(self) -> list[str]:
@@ -262,6 +264,7 @@ async def test_worker_restart_after_session_expired_ends():
     rig = Rig({"candidate_left": [view("completed", [{"say": THANKS}, {"end": True}])],
                "candidate_rejoined": [view("completed", [], ["'completed' does not accept this event"])]})
     await rig.driver.bootstrap(view("in_qa"))
+    assert rig.client.events == [{"type": "candidate_left"}]  # session over: no rejoin
     assert rig.said == [THANKS]
     assert rig.calls == [("end",)]  # R21: exactly once
     assert rig.driver.ended
@@ -300,6 +303,51 @@ async def test_end_state_without_end_action_still_ends():
     await rig.driver.tick_once()
     assert rig.said == ["Tạm biệt"]
     assert rig.calls == [("end",)]
+
+
+# ---------- bootstrap failures and ordering ----------
+
+BOOM = httpx.ConnectError("down")
+
+
+async def test_bootstrap_send_is_retried_once(monkeypatch):
+    monkeypatch.setattr(op, "BOOTSTRAP_RETRY_S", 0)
+    rig = Rig({"candidate_joined": [BOOM, view("in_qa", [{"say": "Chào bạn"}])]}, ready=False)
+    await rig.driver.bootstrap(view("scheduled"))
+    assert len(rig.client.events) == 2
+    assert rig.said == ["Chào bạn"] and rig.calls == []
+
+
+@pytest.mark.parametrize("state,script", [
+    ("scheduled", {"candidate_joined": [BOOM, BOOM]}),
+    ("disconnected", {"candidate_rejoined": [BOOM, BOOM]}),
+    ("in_qa", {"candidate_left": [BOOM, BOOM]}),
+    ("in_coding", {"candidate_left": [view("disconnected")],
+                   "candidate_rejoined": [BOOM, BOOM]}),
+])
+async def test_bootstrap_failing_twice_says_failed_line_and_ends(monkeypatch, state, script):
+    monkeypatch.setattr(op, "BOOTSTRAP_RETRY_S", 0)
+    rig = Rig(script, ready=False)
+    await rig.driver.bootstrap(view(state))
+    assert rig.said == [FAILED_LINE]
+    assert rig.calls == [("end",)]
+
+
+async def test_bootstrap_holds_the_line_between_left_and_rejoined():
+    rig = Rig(ready=False)
+    rig.client.delay = 0.01
+    await asyncio.gather(
+        rig.driver.on_candidate_turn("x"),  # arrives first, must wait for the pair
+        rig.driver.bootstrap(view("in_qa")),
+    )
+    assert [e["type"] for e in rig.client.events] == ["candidate_left", "candidate_rejoined",
+                                                      "candidate_spoke"]
+
+
+async def test_no_tick_before_bootstrap_finishes():
+    rig = Rig(ready=False)
+    await rig.driver.tick_once()
+    assert rig.client.events == []
 
 
 # ---------- running actions ----------
@@ -425,6 +473,16 @@ async def test_tick_success_resets_outage_mark():
     assert rig.calls == []
 
 
+async def test_any_successful_send_resets_the_tick_outage_mark():
+    rig = Rig({"tick": [BOOM, BOOM]}, unreachable_s=60)
+    await rig.driver.tick_once()  # outage starts at t=0
+    rig.clock.t = 50
+    await rig.driver.on_candidate_turn(ANSWER)  # the server answered: reachable again
+    rig.clock.t = 100
+    await rig.driver.tick_once()  # a new outage starts here, 100 s after the first
+    assert rig.calls == []
+
+
 # ---------- end / leave ----------
 
 async def test_external_end_stops_forwarding():
@@ -456,6 +514,51 @@ async def test_left_not_sent_after_own_end():
     await rig.driver.on_candidate_turn(ANSWER)
     await rig.driver.on_session_closed()
     assert rig.client.events == [{"type": "candidate_spoke", "text": ANSWER}]
+
+
+async def test_terminal_response_in_flight_still_ends_after_session_closed():
+    rig = Rig({"candidate_spoke": [view("completed", [{"say": THANKS}, {"end": True}])]})
+    rig.reminding.set()  # holds the say so the close lands in the middle of the run
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    while not rig.client.events:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)  # the turn response is in, the say is waiting
+    await rig.driver.on_session_closed()
+    rig.reminding.clear()
+    await asyncio.wait_for(turn, 2)
+    assert rig.said == []  # the room is gone: no speech
+    assert rig.calls == [("end",)]  # but the interview is still ended, once
+
+
+async def test_end_after_session_closed_goes_through_once():
+    rig = Rig({"candidate_left": [view("awaiting_hr")]})
+    await rig.driver.on_session_closed()
+    assert rig.calls == []  # response of the left event is not acted on
+    await rig.driver.run([{"end": True}])
+    await rig.driver.run([{"end": True}])
+    assert rig.calls == [("end",)]
+
+
+async def test_reminding_wait_is_capped(monkeypatch):
+    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    rig.reminding.set()  # never cleared
+    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 2)
+    assert rig.said == ["Câu hỏi"]
+
+
+async def test_entry_points_never_raise_on_unexpected_responses():
+    rig = Rig(ready=False, default_state="in_qa")
+    rig.client.script = {k: ["oops"] * 2 for k in
+                         ("candidate_joined", "candidate_rejoined", "candidate_left",
+                          "candidate_spoke", "tick")}
+    await rig.driver.bootstrap(view("scheduled"))  # a str is not a view
+    assert rig.driver._ready.is_set()
+    await rig.driver.on_candidate_turn(ANSWER)
+    await rig.driver.tick_once()
+    await rig.driver.on_reconnected()
+    await rig.driver.on_session_closed()  # left response is not even read
+    assert rig.driver.ended
 
 
 async def test_events_are_sent_in_order():
