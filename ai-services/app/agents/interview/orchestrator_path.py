@@ -85,6 +85,7 @@ class OrchestratorDriver:
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
+        self._left_sent = False  # candidate_left reached the server and no rejoin since
         self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
@@ -195,6 +196,7 @@ class OrchestratorDriver:
         """Network dropped but the page did not reload (R13)."""
         await self._wait_ready()
         self.away = False  # before the send: ticks may resume as soon as the server knows
+        self._left_sent = False  # a later close must tell the server again
         if not self.ended:
             await self._send_and_handle({"type": "candidate_rejoined"})
 
@@ -204,7 +206,22 @@ class OrchestratorDriver:
         if self.ended:
             return
         self.away = True  # at once: ticks pause while candidate_left is in flight
-        await self._send_and_handle({"type": "candidate_left"})  # R21: a terminal reply still ends
+        try:
+            async with self._send_lock:
+                resp = await self._post({"type": "candidate_left"})
+                self._left_sent = True  # inside the lock: a close in flight must not send it twice
+        except Exception as exc:  # noqa: BLE001 - on_session_closed sends it again
+            logger.warning("orchestrator candidate_left failed: %s", exc)
+            return
+        await self._handle(resp)  # R21: a terminal reply still ends
+
+    @_never_raise
+    async def on_window_expired(self) -> None:
+        """The rejoin window ran out while away: one tick so the server FSM fires its deadline
+        (ticks are paused while away). A terminal reply ends the call as any server-driven end."""
+        if self.ended:
+            return
+        await self._send_and_handle({"type": "tick"})
 
     @_never_raise
     async def on_candidate_turn(self, text: str) -> None:
@@ -244,13 +261,15 @@ class OrchestratorDriver:
     async def on_session_closed(self) -> None:
         """The candidate left the room: tell the server unless the call already ended."""
         was_ended = self.ended
-        was_away = self.away
         self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
         self._ready.set()
-        if was_ended or was_away:  # after a drop the server already has candidate_left
+        if was_ended:
             return
         try:
-            await self._send({"type": "candidate_left"})
+            async with self._send_lock:
+                if self._left_sent:  # after a drop the server already has candidate_left
+                    return
+                await self._post({"type": "candidate_left"})
         except Exception as exc:  # noqa: BLE001 - leaving anyway
             logger.warning("orchestrator candidate_left failed: %s", exc)
 

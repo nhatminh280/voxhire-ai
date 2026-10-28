@@ -49,9 +49,16 @@ class _Registry:
 
 
 class _Room(_Registry):
-    def __init__(self) -> None:
+    def __init__(self, log: list | None = None) -> None:
         super().__init__()
         self.local_participant = SimpleNamespace()
+        self.log = log if log is not None else []
+        self.disconnect_exc: Exception | None = None
+
+    async def disconnect(self) -> None:
+        self.log.append("room.disconnect")
+        if self.disconnect_exc:
+            raise self.disconnect_exc
 
 
 class _Session(_Registry):
@@ -67,7 +74,7 @@ class _Session(_Registry):
 
 class _Ctx:
     def __init__(self, log: list) -> None:
-        self.room = _Room()
+        self.room = _Room(log)
         self.log = log
 
     async def connect(self) -> None:
@@ -103,6 +110,8 @@ class _Driver:
         self.session = None
         self.ended = False
         self.ticks = 0
+        self.tick_delay = 0.0
+        self.tick_cancelled = False
         self.turns: list[str] = []
 
     async def start(self, body: dict) -> dict:
@@ -120,6 +129,15 @@ class _Driver:
 
     async def tick_once(self) -> None:
         self.ticks += 1
+        if self.tick_delay:
+            try:
+                await asyncio.sleep(self.tick_delay)
+            except asyncio.CancelledError:
+                self.tick_cancelled = True
+                raise
+
+    async def on_window_expired(self) -> None:
+        self.log.append("expired")
 
     async def on_dropped(self) -> None:
         self.log.append("dropped")
@@ -158,6 +176,7 @@ class _Rig:
         monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: object())
         monkeypatch.setattr(agent_mod, "_build_orchestrator_session", build_session)
         monkeypatch.setattr(agent_mod, "_ORCH_TICK_S", 0.01)
+        monkeypatch.setattr(agent_mod, "_REJOIN_GRACE_S", 0.0)
         monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: window)
         self.metadata = {"interview_id": "iv-1", "config": {"language": "vi"}}
 
@@ -175,8 +194,11 @@ class _Rig:
         return await asyncio.wait_for(task, WAIT)
 
 
-def _participant(identity: str):
-    return SimpleNamespace(identity=identity)
+CLIENT_INITIATED = 1  # rtc.DisconnectReason.CLIENT_INITIATED: a clean leave / reload
+
+
+def _participant(identity: str, reason=None):
+    return SimpleNamespace(identity=identity, disconnect_reason=reason)
 
 
 def _data(payload: dict):
@@ -262,7 +284,59 @@ async def test_close_leaves_room_then_sends_left(monkeypatch):
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)  # reload / leave
     assert await rig.finish(task) is True
-    assert rig.log.index("shutdown") < rig.log.index("closed")  # R13a: leave first, then left
+    # R13a: leave the room, then left, then the job ends
+    assert rig.log.index("room.disconnect") < rig.log.index("closed") < rig.log.index("shutdown")
+
+
+async def test_clean_leave_is_left_by_the_close_path_only(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    # LiveKit fires participant_disconnected BEFORE the session closes on a clean leave
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1", CLIENT_INITIATED))
+    rig.session.emit("close", None)
+    assert await rig.finish(task) is True
+    assert "dropped" not in rig.log and rig.log.count("closed") == 1
+    assert rig.log.index("room.disconnect") < rig.log.index("closed") < rig.log.index("shutdown")
+
+
+async def test_only_the_candidate_counts(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.ctx.room.emit("participant_disconnected", _participant("hr-iv-1"))
+    rig.ctx.room.emit("participant_connected", _participant("hr-iv-1"))
+    await asyncio.sleep(0.05)
+    assert "dropped" not in rig.log and "reconnected" not in rig.log
+    # a real drop, then HR connecting must not count as the rejoin
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
+    await rig.until("dropped")
+    rig.ctx.room.emit("participant_connected", _participant("hr-iv-1"))
+    await asyncio.sleep(0.05)
+    assert "reconnected" not in rig.log
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_leave_survives_a_failing_room_disconnect(monkeypatch):
+    rig = _Rig(monkeypatch)
+    rig.ctx.room.disconnect_exc = RuntimeError("boom")
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.session.emit("close", None)
+    assert await rig.finish(task) is True
+    assert "closed" in rig.log and "shutdown" in rig.log
+
+
+async def test_slow_tick_does_not_delay_leaving(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.driver.tick_delay = 30.0  # the next tick hangs
+    await asyncio.sleep(0.1)
+    rig.session.emit("close", None)
+    assert await rig.finish(task) is True  # bounded by WAIT, not by the tick
+    assert rig.driver.tick_cancelled
 
 
 async def test_network_drop_keeps_job_and_rejoins(monkeypatch):
@@ -287,7 +361,8 @@ async def test_network_drop_window_expires_leaves(monkeypatch):
     await rig.until("bootstrap:scheduled")
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
     assert await rig.finish(task) is True  # R13: the window ran out, no reconnect
-    assert rig.log.index("dropped") < rig.log.index("shutdown") < rig.log.index("closed")
+    order = ["dropped", "expired", "room.disconnect", "closed", "shutdown"]
+    assert [rig.log.index(e) for e in order] == sorted(rig.log.index(e) for e in order)
 
 
 async def test_reconnect_in_window_cancels_the_timer(monkeypatch):
@@ -441,3 +516,66 @@ def test_settings_defaults():
     assert s.orchestrator_max_failures == 3
     assert s.orchestrator_unreachable_s == 60
     assert s.orchestrator_fallback_legacy is True
+
+
+# ---------- entrypoint branches ----------
+
+class _Stop(Exception):
+    """Raised by the fake prepare_session so the legacy path stops right there."""
+
+
+class _EntryBackend(_Backend):
+    instances: list = []
+
+    def __init__(self, url) -> None:
+        super().__init__()
+        _EntryBackend.instances.append(self)
+
+
+def _entry(monkeypatch, language, *, handled=None, fallback=True):
+    calls = {"prepare": 0, "run": 0}
+
+    async def prepare(metadata, fetch):
+        calls["prepare"] += 1
+        raise _Stop
+
+    async def run(ctx, metadata, backend):
+        calls["run"] += 1
+        return handled
+
+    _EntryBackend.instances = []
+    monkeypatch.setattr(agent_mod, "BackendClient", _EntryBackend)
+    monkeypatch.setattr(agent_mod, "prepare_session", prepare)
+    monkeypatch.setattr(agent_mod, "_run_orchestrator_session", run)
+    monkeypatch.setattr(agent_mod.settings, "orchestrator_fallback_legacy", fallback)
+    config = {"language": language} if language else {}
+    ctx = SimpleNamespace(job=SimpleNamespace(
+        metadata=json.dumps({"interview_id": "iv-1", "config": config})))
+    return ctx, calls
+
+
+async def test_entrypoint_english_uses_the_legacy_path(monkeypatch):
+    ctx, calls = _entry(monkeypatch, "en", handled=True)
+    with pytest.raises(_Stop):
+        await agent_mod.entrypoint(ctx)
+    assert calls == {"prepare": 1, "run": 0}
+
+
+async def test_entrypoint_vi_handled_returns_without_legacy(monkeypatch):
+    ctx, calls = _entry(monkeypatch, "vi", handled=True)
+    await agent_mod.entrypoint(ctx)
+    assert calls == {"prepare": 0, "run": 1}
+
+
+async def test_entrypoint_vi_unavailable_falls_back_to_legacy(monkeypatch):
+    ctx, calls = _entry(monkeypatch, "vi", handled=False)
+    with pytest.raises(_Stop):
+        await agent_mod.entrypoint(ctx)
+    assert calls == {"prepare": 1, "run": 1}
+
+
+async def test_entrypoint_vi_unavailable_without_fallback_ends_the_interview(monkeypatch):
+    ctx, calls = _entry(monkeypatch, "vi", handled=False, fallback=False)
+    await agent_mod.entrypoint(ctx)
+    assert calls == {"prepare": 0, "run": 1}
+    assert _EntryBackend.instances[0].ended == ["iv-1"]

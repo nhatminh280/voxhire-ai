@@ -15,6 +15,7 @@ from livekit.agents import (
     WorkerOptions,
     cli,
 )
+from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASONS
 from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
@@ -41,6 +42,9 @@ logger = logging.getLogger("interview-agent")
 _ORCH_TICK_S = 1.0  # Orchestrator path: pause between two ticks
 _ORCH_USER_QUIET_S = 3.0  # R7: the candidate counts as busy this long after they stop speaking
 _ORCH_CLOSE_TIMEOUT_S = 10.0  # R13: how long to wait for candidate_left after leaving the room
+_ORCH_DISCONNECT_TIMEOUT_S = 5.0  # bound for ctx.room.disconnect() when leaving
+_ORCH_BACKGROUND_WAIT_S = 5.0  # bound for in-flight drop/rejoin calls at cleanup
+_REJOIN_GRACE_S = 2.0  # the window timer fires this long after rejoin_window_s (server clock)
 
 
 async def entrypoint(ctx: JobContext) -> None:
@@ -211,8 +215,29 @@ def _rejoin_window_s() -> float:
     return float(TimingRules().rejoin_window_s)
 
 
-def _is_agent(participant) -> bool:  # noqa: ANN001 (livekit Participant)
-    return str(getattr(participant, "identity", "") or "").startswith("agent-")
+def _is_candidate(participant) -> bool:  # noqa: ANN001 (livekit Participant)
+    """Only the candidate counts (join-token identity ``candidate-<interview_id>``), not HR/agents."""
+    return str(getattr(participant, "identity", "") or "").startswith("candidate-")
+
+
+async def _leave_orchestrator_room(ctx: JobContext, driver: OrchestratorDriver) -> None:
+    """Leave sequence (R13): disconnect the room (ctx.shutdown() alone does not, in livekit-agents
+    1.6.9, so join-token could still see this agent on a reload), then tell the server the
+    candidate left, then let the job end."""
+    try:
+        await asyncio.wait_for(ctx.room.disconnect(), _ORCH_DISCONNECT_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - leaving anyway
+        logger.warning("room disconnect failed or timed out: %r", exc)
+    try:
+        await asyncio.wait_for(driver.on_session_closed(), _ORCH_CLOSE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("orchestrator candidate_left did not finish in %.0f s", _ORCH_CLOSE_TIMEOUT_S)
+    ctx.shutdown()
+
+
+async def _cancel(task: asyncio.Task) -> None:
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: BackendClient) -> bool:
@@ -271,12 +296,15 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         closed.set()  # reload / leave: R13a, handled after the loop
 
     # R13b (controller ruling, corrected): a network drop while the AgentSession is still open.
+    # A clean leave/reload (client-initiated) also fires participant_disconnected, just BEFORE
+    # RoomIO closes the session: that one belongs to the close path, so it is ignored here.
     # The frontend SDK reconnects with its old token without calling join-token, so no new agent
     # is dispatched: keep this job. driver.on_dropped sends candidate_left WITHOUT ending (ticks
     # pause), and a rejoin_window_s timer starts. participant_connected inside the window
     # cancels it and the driver sends candidate_rejoined (the server FSM repeats the open line);
-    # when the window runs out we leave like a close.
+    # when the window runs out the server gets one tick (its deadline fires) and we leave.
     away = False
+    expiring = False  # the timer fired: too late for a rejoin, we are leaving
     rejoin_timer: asyncio.Task | None = None
     background: set[asyncio.Task] = set()
     presence_lock = asyncio.Lock()  # left / rejoined reach the driver in the order they happened
@@ -292,15 +320,20 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             await call()
 
     async def _rejoin_expired() -> None:
-        await asyncio.sleep(_rejoin_window_s())
+        nonlocal expiring
+        await asyncio.sleep(_rejoin_window_s() + _REJOIN_GRACE_S)
+        expiring = True
         logger.info("interview %s: candidate did not come back in time — leaving", interview_id)
+        await driver.on_window_expired()
         closed.set()
 
     @ctx.room.on("participant_disconnected")
     def _on_participant_left(participant) -> None:  # noqa: ANN001 (livekit Participant)
         nonlocal away, rejoin_timer
-        if _is_agent(participant) or closed.is_set() or driver.ended or away:
+        if not _is_candidate(participant) or closed.is_set() or driver.ended or away:
             return
+        if getattr(participant, "disconnect_reason", None) in DEFAULT_CLOSE_ON_DISCONNECT_REASONS:
+            return  # clean leave: the session close that follows handles it
         away = True
         _spawn(_presence(driver.on_dropped))
         rejoin_timer = asyncio.create_task(_rejoin_expired())
@@ -308,7 +341,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     @ctx.room.on("participant_connected")
     def _on_participant_back(participant) -> None:  # noqa: ANN001 (livekit Participant)
         nonlocal away, rejoin_timer
-        if _is_agent(participant) or closed.is_set() or not away:
+        if not _is_candidate(participant) or closed.is_set() or not away or expiring:
             return
         away = False
         if rejoin_timer is not None:
@@ -316,28 +349,36 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             rejoin_timer = None
         _spawn(_presence(driver.on_reconnected))
 
+    closed_wait: asyncio.Task | None = None
     try:
         await ctx.connect()
         await session.start(agent=OrchestratorVoiceAgent(on_turn), room=ctx.room)
         # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
         await driver.bootstrap(view)
 
+        closed_wait = asyncio.create_task(closed.wait())
         while not closed.is_set() and not driver.ended:
-            await driver.tick_once()
-            try:  # wait one tick, but wake at once on close
-                await asyncio.wait_for(closed.wait(), timeout=_ORCH_TICK_S)
+            tick = asyncio.create_task(driver.tick_once())
+            # a slow tick must not delay leaving: race it against close
+            await asyncio.wait({tick, closed_wait}, return_when=asyncio.FIRST_COMPLETED)
+            if not tick.done():
+                await _cancel(tick)
+            if closed.is_set() or driver.ended:
+                break
+            try:  # wait one tick interval, but wake at once on close
+                await asyncio.wait_for(asyncio.shield(closed_wait), timeout=_ORCH_TICK_S)
             except asyncio.TimeoutError:
                 pass
     finally:
         if rejoin_timer is not None:
             rejoin_timer.cancel()
+        if closed_wait is not None:
+            closed_wait.cancel()
 
-    # R13a: leave the room FIRST (plain function), then tell the server the candidate left.
-    ctx.shutdown()
-    try:
-        await asyncio.wait_for(driver.on_session_closed(), _ORCH_CLOSE_TIMEOUT_S)
-    except asyncio.TimeoutError:
-        logger.warning("orchestrator candidate_left did not finish in %.0f s", _ORCH_CLOSE_TIMEOUT_S)
+    # R13a: leave the room, tell the server, then end the job.
+    await _leave_orchestrator_room(ctx, driver)
+    if background:  # let an in-flight drop/rejoin finish before cancelling what is left
+        await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)
     for task in list(background):
         task.cancel()
     return True
@@ -407,12 +448,15 @@ def _wire_transcript(
     it shares the flush lock with the session events [Rv9].
     """
     flush_lock = asyncio.Lock()
+    flush_tasks: set[asyncio.Task] = set()  # keep references so tasks are not GC'd
 
     def record(role: str, content: str) -> None:
         transcript.append(role, content, ts=time.time())
-        asyncio.create_task(
+        task = asyncio.create_task(
             _flush(backend, interview_id, transcript, flush_lock)
         )
+        flush_tasks.add(task)
+        task.add_done_callback(flush_tasks.discard)
 
     @session.on("conversation_item_added")
     def _on_item(ev) -> None:  # noqa: ANN001 (livekit event type)

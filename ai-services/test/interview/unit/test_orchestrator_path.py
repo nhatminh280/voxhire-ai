@@ -659,6 +659,51 @@ async def test_drop_never_raises():
     assert rig.driver.away and not rig.driver.ended
 
 
+async def test_window_expired_sends_one_tick_while_away_and_ends_on_terminal_reply():
+    rig = Rig({"tick": [view("awaiting_hr")]})
+    await rig.driver.on_dropped()
+    await rig.driver.tick_once()  # away: nothing
+    assert [e["type"] for e in rig.client.events] == ["candidate_left"]
+    await rig.driver.on_window_expired()
+    assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick"]
+    assert rig.calls == [("end",)]  # server-driven end (R21), once
+    await rig.driver.on_session_closed()
+    assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick"]
+    assert rig.calls == [("end",)]
+
+
+async def test_window_expired_with_non_terminal_reply_does_not_end():
+    rig = Rig()
+    await rig.driver.on_dropped()
+    await rig.driver.on_window_expired()
+    assert rig.client.events[-1] == {"type": "tick"} and rig.calls == []
+
+
+async def test_window_expired_after_end_sends_nothing_and_never_raises():
+    rig = Rig({"tick": ["oops"]})
+    await rig.driver.on_window_expired()  # bad reply: logged, not raised
+    rig.driver.mark_ended()
+    rig.client.events.clear()
+    await rig.driver.on_window_expired()
+    assert rig.client.events == []
+
+
+async def test_session_closed_resends_left_when_the_drop_left_was_not_delivered():
+    rig = Rig({"candidate_left": [httpx.ConnectError("down")]})
+    await rig.driver.on_dropped()
+    await rig.driver.on_session_closed()
+    assert [e["type"] for e in rig.client.events] == ["candidate_left", "candidate_left"]
+
+
+async def test_left_after_a_rejoin_is_sent_again_on_close():
+    rig = Rig()
+    await rig.driver.on_dropped()
+    await rig.driver.on_reconnected()
+    await rig.driver.on_session_closed()
+    assert [e["type"] for e in rig.client.events] == [
+        "candidate_left", "candidate_rejoined", "candidate_left"]
+
+
 async def test_waiting_for_bootstrap_is_capped(monkeypatch):
     monkeypatch.setattr(op, "_READY_MAX_S", 0.1)
     rig = Rig(ready=False)  # bootstrap never called
