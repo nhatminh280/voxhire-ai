@@ -22,6 +22,8 @@ START_RETRY_S = 1.0  # R12: pause between the two create_session attempts
 BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
 _REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
 _REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
+# Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
+_READY_MAX_S = 200.0
 
 
 class OrchestratorUnavailable(Exception):
@@ -174,15 +176,23 @@ class OrchestratorDriver:
                         break  # the session is over: no point in rejoining
         except Exception as exc:  # noqa: BLE001
             logger.warning("orchestrator bootstrap failed: %s", exc)
+            if self.ended:  # the candidate already left: nobody to tell
+                return
             await self.run([{"say": FAILED_LINE}, {"end": True}])
             return
         for resp in responses:
             await self._handle(resp)
 
+    async def _wait_ready(self) -> None:
+        try:
+            await asyncio.wait_for(self._ready.wait(), _READY_MAX_S)
+        except asyncio.TimeoutError:
+            logger.error("bootstrap did not finish in %.0f s; going on without it", _READY_MAX_S)
+
     @_never_raise
     async def on_reconnected(self) -> None:
         """Network dropped but the page did not reload (R13)."""
-        await self._ready.wait()
+        await self._wait_ready()
         if not self.ended:
             await self._send_and_handle({"type": "candidate_rejoined"})
 
@@ -190,11 +200,13 @@ class OrchestratorDriver:
     async def on_candidate_turn(self, text: str) -> None:
         if self.ended or not text.strip():
             return
-        await self._ready.wait()  # never drop the utterance: wait for bootstrap
+        await self._wait_ready()  # never drop the utterance: wait for bootstrap
         if self.ended:
             return
         if await self._send_and_handle({"type": "candidate_spoke", "text": text}):
             self._turn_failures = 0
+            return
+        if self.ended:  # candidate left meanwhile: no apology, no worker-decided end
             return
         self._turn_failures += 1  # R6: failures 1..max say sorry, the next one ends
         if self._turn_failures <= self._max_failures:
@@ -204,9 +216,13 @@ class OrchestratorDriver:
 
     @_never_raise
     async def tick_once(self) -> None:
-        if self.ended or not self._ready.is_set() or self._user_busy():  # R7: never talk over the candidate
+        if self.ended or not self._ready.is_set():
+            return
+        if self._user_busy():  # R7: never talk over the candidate
             return
         if await self._send_and_handle({"type": "tick"}):
+            return
+        if self.ended:  # the candidate left meanwhile: no worker-decided end
             return
         now = self._clock()
         if self._tick_down_since is None:
@@ -217,15 +233,15 @@ class OrchestratorDriver:
     @_never_raise
     async def on_session_closed(self) -> None:
         """The candidate left the room: tell the server unless the call already ended."""
+        was_ended = self.ended
+        self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
+        self._ready.set()
+        if was_ended:
+            return
         try:
-            if not self.ended:
-                try:
-                    await self._send({"type": "candidate_left"})
-                except Exception as exc:  # noqa: BLE001 - leaving anyway
-                    logger.warning("orchestrator candidate_left failed: %s", exc)
-        finally:
-            self.ended = True  # stop forwarding; a terminal response in flight still ends
-            self._ready.set()
+            await self._send({"type": "candidate_left"})
+        except Exception as exc:  # noqa: BLE001 - leaving anyway
+            logger.warning("orchestrator candidate_left failed: %s", exc)
 
     def mark_ended(self) -> None:
         """VoxHire ended the session itself (R14): stop forwarding, call nothing."""

@@ -547,18 +547,75 @@ async def test_reminding_wait_is_capped(monkeypatch):
     assert rig.said == ["Câu hỏi"]
 
 
-async def test_entry_points_never_raise_on_unexpected_responses():
-    rig = Rig(ready=False, default_state="in_qa")
-    rig.client.script = {k: ["oops"] * 2 for k in
-                         ("candidate_joined", "candidate_rejoined", "candidate_left",
-                          "candidate_spoke", "tick")}
-    await rig.driver.bootstrap(view("scheduled"))  # a str is not a view
+@pytest.mark.parametrize("call,bad_event", [
+    (lambda d: d.bootstrap(view("scheduled")), "candidate_joined"),
+    (lambda d: d.on_candidate_turn(ANSWER), "candidate_spoke"),
+    (lambda d: d.tick_once(), "tick"),
+    (lambda d: d.on_reconnected(), "candidate_rejoined"),
+])
+async def test_entry_points_never_raise_on_unexpected_responses(call, bad_event):
+    rig = Rig({bad_event: ["oops"]}, ready=True)  # a str is not a view: _handle blows up
+    await call(rig.driver)
+    assert rig.client.events[-1]["type"] == bad_event  # it did reach the response handling
     assert rig.driver._ready.is_set()
-    await rig.driver.on_candidate_turn(ANSWER)
-    await rig.driver.tick_once()
-    await rig.driver.on_reconnected()
-    await rig.driver.on_session_closed()  # left response is not even read
+
+
+async def test_session_closed_never_raises():
+    rig = Rig({"candidate_left": ["oops"]}, ready=True)
+    await rig.driver.on_session_closed()
     assert rig.driver.ended
+
+
+async def test_no_worker_decided_end_after_the_candidate_left():
+    boom = httpx.ReadTimeout("slow")
+    rig = Rig({"candidate_spoke": [boom] * 5, "tick": [boom] * 2}, max_failures=3, unreachable_s=0)
+    for _ in range(3):
+        await rig.driver.on_candidate_turn(ANSWER)
+    rig.session.said.clear()
+    await rig.driver.on_session_closed()
+    await rig.driver.on_candidate_turn(ANSWER)  # ignored: ended
+    assert rig.calls == [] and rig.said == []
+
+
+async def test_failed_turn_in_flight_when_candidate_leaves_does_not_end():
+    class Slow(FakeClient):
+        async def send(self, interview_id, event):
+            if event["type"] == "candidate_spoke":
+                await asyncio.sleep(0.1)
+                raise httpx.ReadTimeout("slow")
+            return await super().send(interview_id, event)
+
+    rig = Rig(max_failures=0)  # the very first failure would be the worker-decided end
+    rig.client = rig.driver._client = Slow()
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.02)
+    await rig.driver.on_session_closed()  # waits for the send lock, then marks ended
+    await asyncio.wait_for(turn, 2)
+    assert rig.calls == [] and rig.said == []
+
+
+async def test_tick_outage_in_flight_when_candidate_leaves_does_not_end():
+    class Slow(FakeClient):
+        async def send(self, interview_id, event):
+            if event["type"] == "tick":
+                await asyncio.sleep(0.1)
+                raise httpx.ReadTimeout("slow")
+            return await super().send(interview_id, event)
+
+    rig = Rig(unreachable_s=0)  # the first failed tick would end the call
+    rig.client = rig.driver._client = Slow()
+    tick = asyncio.create_task(rig.driver.tick_once())
+    await asyncio.sleep(0.02)
+    await rig.driver.on_session_closed()
+    await asyncio.wait_for(tick, 2)
+    assert rig.calls == []
+
+
+async def test_waiting_for_bootstrap_is_capped(monkeypatch):
+    monkeypatch.setattr(op, "_READY_MAX_S", 0.1)
+    rig = Rig(ready=False)  # bootstrap never called
+    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 2)
+    assert rig.client.events == [{"type": "candidate_spoke", "text": ANSWER}]
 
 
 async def test_events_are_sent_in_order():
