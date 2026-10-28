@@ -49,7 +49,8 @@ Chạy từ `ai-services/`, dùng `.venv` (Python 3.12, `uv pip install -r requi
 
 ## Trạng thái hiện tại
 
-- Chưa nối với backend và chưa nối với worker LiveKit; không có route REST nào mới. Lát 1-3 sẽ nối.
+- Worker LiveKit đã nối với Orchestrator ở buổi `vi` (lát 1, xem mục "Chạy lát 1" bên dưới); chưa nối với backend, backend/frontend
+  không sửa. Lát 2-3 sẽ nối tiếp.
 - Ranh giới import: `app/orchestrator/` không import `interview_core`, trừ `adapters/live/` và
   `adapters/mock/interview.py` (dùng lại câu thoại scripted). Test:
   `test_orchestrator_never_imports_interview_core`.
@@ -57,3 +58,101 @@ Chạy từ `ai-services/`, dùng `.venv` (Python 3.12, `uv pip install -r requi
   nên CLI kịch bản và công cụ corpus chỉ chạy từ bản checkout.
 - GitNexus: `npx gitnexus` chưa cài (không tải về), nên chưa chạy `analyze` / `detect_changes`.
   Thay đổi chỉ thêm file mới và sửa file cấu hình, không sửa symbol nào của VoxHire.
+
+## Chạy lát 1
+
+Lát 1 gắn Orchestrator vào buổi phỏng vấn **tiếng Việt**; BE/FE không sửa. Luồng đổi: `docs/orchestrator/lat-1-thay-doi-luong.md`;
+hợp đồng API: `docs/orchestrator/hop-dong-api.md`; requirement cho infra: `docs/orchestrator/yeu-cau-infra.md`.
+
+### Ba lớp
+
+| Lớp | Là gì | Nằm ở |
+|---|---|---|
+| **Lõi** | FSM, graph, runner, Interview core + guard. Không biết VoxHire hay LiveKit. | `app/orchestrator/` (trừ `adapters/voxhire.py`), `app/agents/interview_core/` |
+| **Tay chân** | Server HTTP của Orchestrator, và phía worker: client, driver, nhánh `vi` trong `agent.py`. | `app/orchestrator/serve.py`, `app/agents/interview/{agent,orchestrator_path}.py` |
+| **Keo** | Bù cho phần VoxHire chưa có (K1-K4). Xoá được mà không động tới lõi; chỉ `serve.py` import. | `app/orchestrator/adapters/voxhire.py` |
+
+### Chạy cục bộ
+
+Cách 1, không Docker (từ `ai-services/`, cần Postgres nếu muốn lưu bền; bỏ `ORCHESTRATOR_DSN` thì dùng bộ nhớ, mất khi tắt):
+
+```bash
+cd ai-services
+ORCHESTRATOR_VOXHIRE_GLUE=1 \
+ORCHESTRATOR_DSN='postgresql://USER:PASS@localhost:5433/DB' \
+OPENROUTER_API_KEY=... \
+.venv/bin/python -m app.orchestrator.serve        # cổng 8002; kiểm: curl localhost:8002/health
+```
+
+Cách 2, Docker với file override cục bộ (`docker-compose.override.yml` ở gốc repo, **không commit**, nằm trong `.git/info/exclude`;
+nội dung là khối trong `yeu-cau-infra.md`). Docker tự nạp nó cùng `docker-compose.yml`:
+
+```bash
+docker compose up -d --build orchestrator interview-agent   # cần .env có POSTGRES_*, OPENROUTER_API_KEY
+```
+
+Stack CPU: tên service (`postgres`, `interview-agent`) và network (`voxhire`) giống hệt nên override dùng được; vì có `-f` thì phải
+liệt kê cả hai file:
+
+```bash
+docker compose -f docker-compose.cpu.yml -f docker-compose.override.yml up -d --build
+```
+
+Điều chỉnh: override không có `deploy.resources.limits`, nên `orchestrator` chạy không giới hạn CPU/RAM trong stack CPU (muốn
+đặt thì thêm `cpus: "0.5"`, `memory: 512m`, như `yeu-cau-infra.md` mục 3). Stack CPU đòi `OPENAI_BASE_URL` trong `.env`. Chạy **một**
+trong hai stack, không chạy cùng lúc (trùng container name, cổng). Stack GPU (`deploy/`) chưa có service này.
+
+### Biến môi trường
+
+| Biến | Phía | Ý nghĩa |
+|---|---|---|
+| `ORCHESTRATOR_PORT` | server | Cổng nghe, mặc định `8002` |
+| `ORCHESTRATOR_HOST` | server | Địa chỉ nghe, mặc định `0.0.0.0` |
+| `ORCHESTRATOR_DSN` | server | URL `postgresql://` (psycopg) tới Postgres của VoxHire; schema `orchestrator` tự tạo. Rỗng: `MemorySaver`, mất buổi khi restart. Mật khẩu có `@ : /` phải URL-encode |
+| `ORCHESTRATOR_VOXHIRE_GLUE` | server | `1` bật keo K1-K4 và nhận `voxhire_detail`; khác `1` thì tắt |
+| `OPENROUTER_API_KEY` | server | Khoá LLM (theo `configs/llm.toml`); chỉ trong `.env`, không commit |
+| `ORCHESTRATOR_URL` | worker | Địa chỉ Orchestrator; mặc định `http://localhost:8002` (compose đặt `http://orchestrator:8002`) |
+
+Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè bằng biến cùng tên viết hoa): `orchestrator_languages`,
+`orchestrator_default_level`, `orchestrator_max_failures`, `orchestrator_unreachable_s`, `orchestrator_fallback_legacy`.
+
+### Công tắc ngôn ngữ và luồng cũ (R12)
+
+- `orchestrator_languages` (mặc định `["vi"]`) là danh sách **tiền tố** ngôn ngữ đi qua Orchestrator. Buổi có `language` bắt đầu bằng
+  tiền tố đó thì chạy luồng mới; các ngôn ngữ khác (mặc định: `en`) chạy luồng cũ như trước.
+- Orchestrator không gọi được lúc bắt đầu buổi: nếu `orchestrator_fallback_legacy: true` (mặc định) thì buổi `vi` đó tự chạy **luồng cũ**; đặt
+  `false` thì kết thúc buổi thay vì chạy luồng cũ. Đây là lý do `interview-agent` không `depends_on` Orchestrator.
+- Chỉ xét **lúc bắt đầu buổi**. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`
+  (trả lời xin lỗi cho các lượt lỗi, rồi kết thúc buổi).
+- Muốn tắt hẳn Orchestrator ở phía worker: đặt `orchestrator_languages: []` (mọi ngôn ngữ chạy luồng cũ).
+
+### Keo K1-K4
+
+Chi tiết, dữ liệu do keo tạo và giới hạn: `docs/orchestrator/hop-dong-api.md` §9.
+
+| Keo | Làm gì | Xoá khi |
+|---|---|---|
+| K1 | Ghép JD/CV từ `position`, tóm tắt kế hoạch, `cv_fields`; cấp từ `level` hoặc `default_level` | B1 + B8 |
+| K2 | Dùng đề code của VoxHire; số phút mặc định theo cấp | B3 |
+| K3a | Tự gửi `precheck_result` (đạt, đồng ý ghi hình) khi ứng viên vào phòng lần đầu | F2 |
+| K3b | Quiz vừa mở thì tự nộp, vào thẳng hỏi đáp | F3 |
+| K4 | Buổi không có đề code VoxHire (cognitive): agent im lặng ở phần làm bài | F3 + D3 |
+
+Mỗi buổi tạo qua keo ghi một dòng log cảnh báo `glue_notes interview_id=...`.
+
+### Giới hạn lát 1
+
+Đã biết và chấp nhận ở lát 1; mã R là mã trong rà soát lát 1.
+
+- **Im lặng đo từ lúc sinh câu hỏi (R7):** đồng hồ nhắc im lặng tính từ lúc Orchestrator sinh câu hỏi, không phải lúc agent đọc xong,
+  nên câu hỏi dài hoặc TTS chậm làm ứng viên có ít thời gian hơn danh nghĩa.
+- **Ứng viên không quay lại (R8, đã thay bằng `on_window_expired`):** phía server buổi chỉ ở `disconnected` cho tới nhịp kiểm tra của
+  cửa sổ chờ ở worker; không có bộ đếm 5' độc lập trên server.
+- **Câu chưa ai nghe (R15):** nếu một lời gọi HTTP quá thời gian, FSM có thể đã ghi nhận một câu hỏi mà ứng viên chưa hề nghe.
+- **Proctoring ngắt lời agent (R19):** cảnh báo proctoring có thể cắt ngang câu agent đang nói.
+- **Worker sập (R20):** thời gian worker không chạy vẫn trôi theo đồng hồ FSM (tính là đã qua).
+- **Dữ liệu do keo tạo, không phải dữ liệu thật:** đồng ý ghi hình tự động (K3a), điểm quiz 0/N (K3b), JD/CV ghép từ bản tóm tắt (K1).
+- **Buổi cognitive (K4):** agent im ~34' ở phần làm bài vì ứng viên không thấy đề nào.
+- **Hẹn lại sau khi Orchestrator restart:** buổi mới dùng đề giả (mock), không còn đề VoxHire (đề chỉ gắn lúc tạo buổi).
+- **Đường Postgres chưa thử trên DB thật:** `postgres_checkpointer` chưa chạy với Postgres thật (test chỉ dùng bộ nhớ/giả lập); lần chạy đầu cần theo dõi log khởi động.
+- **§2.5(b) còn mở (D2):** số bài code và cách kết thúc phần làm bài chưa chốt với team.

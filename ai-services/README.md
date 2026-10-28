@@ -232,3 +232,11 @@ ai-services/
   safe development environment.
 - Qwen3 served by vLLM must run with thinking disabled server-side (custom chat template),
   because the agents never send `chat_template_kwargs` — see `deploy/README.md`.
+
+## Orchestrator (Vietnamese interviews)
+
+`app/orchestrator/` is the interview state machine that drives Vietnamese (`vi`) sessions; the LiveKit worker talks to it over
+HTTP (port 8002) and falls back to the legacy single-LLM path when it is unreachable at session start. Run it with
+`python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K4) and the slice-1 limits:
+[`__document__/orchestrator.md`](__document__/orchestrator.md). Compose requirement for the infra owner:
+[`../docs/orchestrator/yeu-cau-infra.md`](../docs/orchestrator/yeu-cau-infra.md).
