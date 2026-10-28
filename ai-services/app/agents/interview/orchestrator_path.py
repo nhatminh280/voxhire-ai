@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 APOLOGY = "Xin lỗi, mình gặp chút trục trặc. Bạn nói lại giúp mình nhé?"  # (Claude chọn)
 START_RETRY_S = 1.0  # R12: pause between the two create_session attempts
+END_RETRY_S = 1.0  # a backend end that returned False is retried once after this pause
 BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
 _REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
 _REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
@@ -87,6 +88,7 @@ class OrchestratorDriver:
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
         self._left_sent = False  # candidate_left reached the server and no rejoin since
         self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
+        self._end_task: asyncio.Task | None = None  # the (shielded) backend end, kept to be awaited
         self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
@@ -267,11 +269,12 @@ class OrchestratorDriver:
         self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
         self._ready.set()
         if was_ended:
+            await self._await_end()  # the /end POST may still be in flight: do not leave before it
             return
         if self._terminal_seen and not self._end_sent:
             # the server already ended the session but a cancel cut the run short: end it now
             self._end_sent = True
-            await asyncio.shield(self._backend.end_interview(self._id))
+            await self._backend_end()
             return
         try:
             async with self._send_lock:
@@ -297,8 +300,7 @@ class OrchestratorDriver:
                 if action.get("end"):
                     if not self._end_sent:
                         self._end_sent = self.ended = True
-                        # shielded: a cancelled run must not leave the interview un-ended
-                        await asyncio.shield(self._backend.end_interview(self._id))
+                        await self._backend_end()
                     continue
                 if skip or self.ended or not speak:
                     continue
@@ -308,6 +310,29 @@ class OrchestratorDriver:
                     await self._backend.switch_mode(self._id, action["switch_mode"])
                 else:
                     logger.warning("unknown orchestrator action: %s", action)
+
+    async def _end_with_retry(self) -> None:
+        """The one logical end: a False answer is retried once, then logged."""
+        for attempt in range(2):
+            try:
+                if await self._backend.end_interview(self._id) is not False:
+                    return
+            except Exception:  # noqa: BLE001 - treated like a failed attempt
+                logger.exception("backend end_interview raised (interview %s)", self._id)
+            if attempt == 0:
+                await asyncio.sleep(END_RETRY_S)
+        logger.error("backend end_interview failed twice: interview %s stays un-ended", self._id)
+
+    async def _backend_end(self) -> None:
+        """Start the end as its own task and wait for it, shielded: a cancelled caller (the
+        tick on close) must not leave the interview IN_PROGRESS with no report."""
+        self._end_task = asyncio.ensure_future(self._end_with_retry())
+        await asyncio.shield(self._end_task)
+
+    async def _await_end(self) -> None:
+        task = self._end_task
+        if task is not None and not task.done():
+            await asyncio.shield(task)
 
     async def _say(self, text: str) -> bool:
         """Speak and wait until played out. False when the session is gone [Rv21]."""

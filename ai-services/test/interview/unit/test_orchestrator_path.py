@@ -757,6 +757,57 @@ async def test_cancel_during_end_interview_still_ends_exactly_once():
     assert [e["type"] for e in rig.client.events] == ["tick"]
 
 
+async def test_session_closed_waits_for_the_end_still_in_flight():
+    rig = Rig({"tick": [view("completed", [{"end": True}])]})
+    finished = []
+
+    async def slow_end(interview_id: str) -> bool:
+        rig.calls.append(("end",))
+        await asyncio.sleep(0.1)
+        finished.append(1)
+        return True
+
+    rig.backend.end_interview = slow_end
+    tick = asyncio.create_task(rig.driver.tick_once())
+    while not rig.calls:
+        await asyncio.sleep(0.01)
+    tick.cancel()
+    await asyncio.gather(tick, return_exceptions=True)
+    assert finished == []  # still in flight
+    await rig.driver.on_session_closed()
+    assert finished == [1] and rig.calls == [("end",)]  # done before on_session_closed returned
+
+
+async def test_end_is_retried_once_when_the_backend_returns_false(monkeypatch):
+    monkeypatch.setattr(op, "END_RETRY_S", 0.01)
+    rig = Rig({"candidate_spoke": [view("completed", [{"end": True}])]})
+    answers = [False, True]
+
+    async def flaky_end(interview_id: str) -> bool:
+        rig.calls.append(("end",))
+        return answers.pop(0)
+
+    rig.backend.end_interview = flaky_end
+    await rig.driver.on_candidate_turn(ANSWER)
+    await rig.driver.run([{"end": True}])  # still one logical end
+    assert rig.calls == [("end",), ("end",)]
+
+
+async def test_end_failing_twice_logs_an_error(monkeypatch, caplog):
+    monkeypatch.setattr(op, "END_RETRY_S", 0.01)
+    rig = Rig({"candidate_spoke": [view("completed", [{"end": True}])]})
+
+    async def failing_end(interview_id: str) -> bool:
+        rig.calls.append(("end",))
+        return False
+
+    rig.backend.end_interview = failing_end
+    with caplog.at_level("ERROR"):
+        await rig.driver.on_candidate_turn(ANSWER)
+    assert rig.calls == [("end",), ("end",)]
+    assert any("iv-1" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
+
+
 async def test_waiting_for_bootstrap_is_capped(monkeypatch):
     monkeypatch.setattr(op, "_READY_MAX_S", 0.1)
     rig = Rig(ready=False)  # bootstrap never called
