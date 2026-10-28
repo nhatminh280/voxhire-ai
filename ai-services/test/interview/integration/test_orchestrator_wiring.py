@@ -1,0 +1,443 @@
+"""Wiring of the Orchestrator path into the LiveKit worker (language switch, no real room).
+
+Fakes stand in for the room, the AgentSession, the backend and the driver; events are driven by
+hand. Every wait is bounded so a bug in the wiring cannot hang the suite.
+"""
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from app.agents.interview import agent as agent_mod
+from app.agents.interview.agent import (
+    OrchestratorVoiceAgent,
+    _build_orchestrator_session,
+    _run_orchestrator_session,
+    _UserBusy,
+    _wire_end_control,
+    _wire_proctoring,
+    _wire_transcript,
+    uses_orchestrator,
+)
+from app.agents.interview.domain.session_config import SessionConfig
+from app.agents.interview.domain.transcript_log import TranscriptLog
+from app.agents.interview.orchestrator_path import OrchestratorUnavailable
+from app.config import Settings
+
+WAIT = 2.0  # bound for every wait in this file
+
+
+# ---------- fakes ----------
+
+class _Registry:
+    """``.on(event)`` decorator with several handlers per event, like the real emitters."""
+
+    def __init__(self) -> None:
+        self.handlers: dict[str, list] = {}
+
+    def on(self, event: str):
+        def _decorator(fn):
+            self.handlers.setdefault(event, []).append(fn)
+            return fn
+        return _decorator
+
+    def emit(self, event: str, *args) -> None:
+        for fn in list(self.handlers.get(event, [])):
+            fn(*args)
+
+
+class _Room(_Registry):
+    def __init__(self) -> None:
+        super().__init__()
+        self.local_participant = SimpleNamespace()
+
+
+class _Session(_Registry):
+    def __init__(self, log: list) -> None:
+        super().__init__()
+        self.log = log
+        self.user_state = "listening"
+
+    async def start(self, *, agent, room) -> None:
+        self.log.append("session.start")
+        self.agent = agent
+
+
+class _Ctx:
+    def __init__(self, log: list) -> None:
+        self.room = _Room()
+        self.log = log
+
+    async def connect(self) -> None:
+        self.log.append("connect")
+
+    def shutdown(self, reason: str = "") -> None:  # plain function, like JobContext.shutdown
+        self.log.append("shutdown")
+
+
+class _Backend:
+    def __init__(self) -> None:
+        self.turns: list[tuple] = []
+        self.ended: list[str] = []
+
+    async def fetch_interview_context(self, interview_id: str) -> dict:
+        return {"id": interview_id, "candidate": "x"}
+
+    async def append_transcript_turn(self, interview_id, role, content, ts) -> bool:
+        self.turns.append((role, content))
+        return True
+
+    async def end_interview(self, interview_id: str) -> bool:
+        self.ended.append(interview_id)
+        return True
+
+
+class _Driver:
+    def __init__(self, log: list, kwargs: dict, *, start_exc=None, view=None) -> None:
+        self.log = log
+        self.kwargs = kwargs
+        self.start_exc = start_exc
+        self.view = view or {"state": "scheduled"}
+        self.session = None
+        self.ended = False
+        self.ticks = 0
+        self.turns: list[str] = []
+
+    async def start(self, body: dict) -> dict:
+        self.log.append("start")
+        self.body = body
+        if self.start_exc:
+            raise self.start_exc
+        return self.view
+
+    async def bootstrap(self, view: dict) -> None:
+        self.log.append(f"bootstrap:{view['state']}")
+
+    async def on_candidate_turn(self, text: str) -> None:
+        self.turns.append(text)
+
+    async def tick_once(self) -> None:
+        self.ticks += 1
+
+    async def on_dropped(self) -> None:
+        self.log.append("dropped")
+
+    async def on_reconnected(self) -> None:
+        self.log.append("reconnected")
+
+    async def on_session_closed(self) -> None:
+        self.log.append("closed")
+        self.ended = True
+
+    def mark_ended(self) -> None:
+        self.log.append("mark_ended")
+        self.ended = True
+
+
+class _Rig:
+    def __init__(self, monkeypatch, *, start_exc=None, view=None, window: float = 5.0) -> None:
+        self.log: list = []
+        self.ctx = _Ctx(self.log)
+        self.backend = _Backend()
+        self.session = _Session(self.log)
+        self.driver: _Driver | None = None
+        self.built_sessions = 0
+        rig = self
+
+        def make_driver(client, backend, interview_id, **kwargs):
+            rig.driver = _Driver(rig.log, kwargs, start_exc=start_exc, view=view)
+            return rig.driver
+
+        def build_session(config):
+            rig.built_sessions += 1
+            return rig.session
+
+        monkeypatch.setattr(agent_mod, "OrchestratorDriver", make_driver)
+        monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: object())
+        monkeypatch.setattr(agent_mod, "_build_orchestrator_session", build_session)
+        monkeypatch.setattr(agent_mod, "_ORCH_TICK_S", 0.01)
+        monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: window)
+        self.metadata = {"interview_id": "iv-1", "config": {"language": "vi"}}
+
+    def run(self) -> asyncio.Task:
+        return asyncio.create_task(
+            _run_orchestrator_session(self.ctx, self.metadata, self.backend))
+
+    async def until(self, entry: str) -> None:
+        async def poll() -> None:
+            while entry not in self.log:
+                await asyncio.sleep(0.005)
+        await asyncio.wait_for(poll(), WAIT)
+
+    async def finish(self, task: asyncio.Task) -> bool:
+        return await asyncio.wait_for(task, WAIT)
+
+
+def _participant(identity: str):
+    return SimpleNamespace(identity=identity)
+
+
+def _data(payload: dict):
+    return SimpleNamespace(data=json.dumps(payload).encode())
+
+
+# ---------- switch + pieces ----------
+
+def test_switch_by_language():
+    assert uses_orchestrator("vi", ["vi"]) and uses_orchestrator("VI-vn", ["vi"])
+    assert not uses_orchestrator("en", ["vi"]) and not uses_orchestrator(None, ["vi"])
+    assert not uses_orchestrator("vi", [])
+
+
+async def test_voice_agent_forwards_final_turn():
+    got: list[str] = []
+
+    async def on_turn(text: str) -> None:
+        got.append(text)
+
+    voice = OrchestratorVoiceAgent(on_turn)
+    await voice.on_user_turn_completed(None, SimpleNamespace(text_content="em chào anh"))
+    await voice.on_user_turn_completed(None, SimpleNamespace(text_content=None))
+    await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), WAIT)
+    assert got == ["em chào anh", ""]
+
+
+def test_orchestrator_session_has_no_llm(monkeypatch):
+    seen = {}
+
+    class Fake:
+        def __init__(self, **kw) -> None:
+            seen.update(kw)
+
+    monkeypatch.setattr(agent_mod, "AgentSession", Fake)
+    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: "stt")
+    monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
+    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda: "vad"))
+    _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
+    assert seen["stt"] == "stt" and seen["tts"] == "tts" and seen["vad"] == "vad"
+    assert "turn_handling" in seen
+    assert "llm" not in seen and "mcp_servers" not in seen
+
+
+async def test_orchestrator_path_never_builds_pacing_clock(monkeypatch):
+    rig = _Rig(monkeypatch)
+
+    def boom(*a, **kw):
+        raise AssertionError("the pacing clock belongs to the legacy path")
+
+    monkeypatch.setattr(agent_mod, "PacingClock", boom)
+    monkeypatch.setattr(agent_mod, "_build_clock", boom)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.session.emit("close", None)
+    assert await rig.finish(task) is True
+
+
+async def test_bootstrap_failure_falls_back_to_legacy(monkeypatch):
+    rig = _Rig(monkeypatch, start_exc=OrchestratorUnavailable("down"))
+    assert await rig.finish(rig.run()) is False  # R12
+    assert rig.built_sessions == 0  # no AgentSession built
+    assert rig.log == ["start"]  # no connect, no shutdown
+    assert rig.driver.body["interview_id"] == "iv-1"
+    assert rig.driver.body["voxhire_detail"] == {"id": "iv-1", "candidate": "x"}
+    assert "default_level" in rig.driver.body
+
+
+async def test_bootstrap_is_called_even_when_the_view_is_precheck(monkeypatch):
+    rig = _Rig(monkeypatch, view={"state": "precheck"})
+    task = rig.run()
+    await rig.until("bootstrap:precheck")  # the driver gates candidate turns on it
+    assert rig.log.index("connect") < rig.log.index("session.start") < rig.log.index("bootstrap:precheck")
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+# ---------- disconnects ----------
+
+async def test_close_leaves_room_then_sends_left(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.session.emit("close", None)  # reload / leave
+    assert await rig.finish(task) is True
+    assert rig.log.index("shutdown") < rig.log.index("closed")  # R13a: leave first, then left
+
+
+async def test_network_drop_keeps_job_and_rejoins(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.ctx.room.emit("participant_disconnected", _participant("agent-other"))  # not the candidate
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
+    await rig.until("dropped")
+    await asyncio.sleep(0.05)  # (pausing ticks while away is the driver's job: see its unit tests)
+    rig.ctx.room.emit("participant_connected", _participant("candidate-iv-1"))
+    await rig.until("reconnected")
+    assert "shutdown" not in rig.log and "closed" not in rig.log and not task.done()
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    assert rig.log.count("dropped") == 1 and rig.log.count("reconnected") == 1
+
+
+async def test_network_drop_window_expires_leaves(monkeypatch):
+    rig = _Rig(monkeypatch, window=0.1)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
+    assert await rig.finish(task) is True  # R13: the window ran out, no reconnect
+    assert rig.log.index("dropped") < rig.log.index("shutdown") < rig.log.index("closed")
+
+
+async def test_reconnect_in_window_cancels_the_timer(monkeypatch):
+    rig = _Rig(monkeypatch, window=0.2)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
+    rig.ctx.room.emit("participant_connected", _participant("candidate-iv-1"))
+    await asyncio.sleep(0.4)  # well past the window
+    assert not task.done() and "shutdown" not in rig.log
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_disconnect_after_close_is_ignored(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.session.emit("close", None)
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
+    await rig.finish(task)
+    assert "dropped" not in rig.log
+
+
+# ---------- end control (R14) ----------
+
+async def test_control_end_marks_driver_ended(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.ctx.room.emit("data_received", _data({"type": "control:end"}))
+    assert await rig.finish(task) is True
+    assert "mark_ended" in rig.log
+    assert rig.log.index("mark_ended") < rig.log.index("shutdown")
+
+
+def test_end_control_calls_on_end():
+    room, closed, calls = _Room(), asyncio.Event(), []
+    _wire_end_control(SimpleNamespace(room=room), closed, on_end=lambda: calls.append("end"))
+    room.emit("data_received", _data({"type": "control:end"}))
+    assert closed.is_set() and calls == ["end"]
+
+
+def test_end_control_default_keeps_legacy_behaviour():
+    room, closed = _Room(), asyncio.Event()
+    _wire_end_control(SimpleNamespace(room=room), closed)
+    room.emit("data_received", _data({"type": "control:end"}))
+    assert closed.is_set()
+
+
+async def test_proctoring_end_calls_on_end(monkeypatch):
+    class Handle:
+        async def wait_for_playout(self) -> None:
+            return None
+
+    class Sess:
+        def clear_user_turn(self) -> None: ...
+        async def interrupt(self, *, force: bool = False) -> None: ...
+        def say(self, line, *, allow_interruptions): return Handle()
+
+    class Participant:
+        async def publish_data(self, *a, **kw) -> None: ...
+
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 1)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.01)
+    room = _Room()
+    room.local_participant = Participant()
+    closed, backend, ended = asyncio.Event(), _Backend(), []
+    _wire_proctoring(Sess(), SimpleNamespace(room=room), closed, asyncio.Event(), backend, "iv-1",
+                     "vi", on_end=lambda: ended.append(1))
+    room.emit("data_received", _data({"type": "proctor:violation", "kind": "tab_switch",
+                                      "severity": "high"}))
+    await asyncio.wait_for(closed.wait(), WAIT)
+    assert ended == [1] and backend.ended == ["iv-1"]
+
+
+# ---------- R7: user_busy ----------
+
+def test_user_busy_while_speaking_and_shortly_after():
+    now = [100.0]
+    session = _Session([])
+    busy = _UserBusy(clock=lambda: now[0])
+    assert busy() is False  # no session yet
+    busy.attach(session)
+    assert busy() is False
+    session.user_state = "speaking"
+    assert busy() is True
+    session.user_state = "listening"
+    session.emit("user_state_changed", SimpleNamespace(old_state="speaking", new_state="listening"))
+    assert busy() is True  # stopped just now
+    now[0] += 2.9
+    assert busy() is True
+    now[0] += 0.2
+    assert busy() is False  # over 3 s ago
+
+
+async def test_driver_gets_a_user_busy_bound_to_the_session(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    busy = rig.driver.kwargs["user_busy"]
+    rig.session.user_state = "speaking"
+    assert busy() is True
+    assert rig.driver.session is rig.session
+    assert isinstance(rig.driver.kwargs["reminding"], asyncio.Event)
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+# ---------- transcript ----------
+
+async def test_transcript_record_posts_each_turn_once():
+    session, backend = _Session([]), _Backend()
+    record = _wire_transcript(session, backend, "iv-1", TranscriptLog(), None, record_candidate=False)
+    record("candidate", "em chào anh")
+    # the session's own events: the agent line is recorded, the candidate one is not (no duplicate)
+    session.emit("conversation_item_added", SimpleNamespace(
+        item=SimpleNamespace(role="user", text_content="em chào anh")))
+    session.emit("conversation_item_added", SimpleNamespace(
+        item=SimpleNamespace(role="assistant", text_content="chào bạn")))
+
+    async def poll() -> None:
+        while len(backend.turns) < 2:
+            await asyncio.sleep(0.005)
+    await asyncio.wait_for(poll(), WAIT)
+    await asyncio.sleep(0.05)
+    assert sorted(backend.turns) == [("agent", "chào bạn"), ("candidate", "em chào anh")]
+
+
+async def test_legacy_transcript_still_records_candidate_and_notes_activity():
+    session, backend, noted = _Session([]), _Backend(), []
+    clock = SimpleNamespace(note_activity=lambda: noted.append(1))
+    _wire_transcript(session, backend, "iv-1", TranscriptLog(), clock)
+    session.emit("conversation_item_added", SimpleNamespace(
+        item=SimpleNamespace(role="user", text_content="hi")))
+
+    async def poll() -> None:
+        while not backend.turns:
+            await asyncio.sleep(0.005)
+    await asyncio.wait_for(poll(), WAIT)
+    assert backend.turns == [("candidate", "hi")] and noted == [1]
+
+
+# ---------- settings ----------
+
+def test_settings_defaults():
+    s = Settings()
+    assert s.orchestrator_url == "http://localhost:8002"
+    assert s.orchestrator_languages == ["vi"]
+    assert s.orchestrator_default_level == "junior"
+    assert s.orchestrator_max_failures == 3
+    assert s.orchestrator_unreachable_s == 60
+    assert s.orchestrator_fallback_legacy is True

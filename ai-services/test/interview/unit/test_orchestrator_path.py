@@ -611,6 +611,54 @@ async def test_tick_outage_in_flight_when_candidate_leaves_does_not_end():
     assert rig.calls == []
 
 
+async def test_network_drop_sends_left_without_ending_and_pauses_ticks():
+    rig = Rig()
+    await rig.driver.on_dropped()
+    assert rig.client.events == [{"type": "candidate_left"}]
+    assert rig.driver.away and not rig.driver.ended
+    await rig.driver.tick_once()  # away: no tick goes out
+    assert rig.client.events == [{"type": "candidate_left"}]
+
+
+async def test_reconnect_after_drop_sends_rejoined_and_clears_away():
+    rig = Rig()
+    await rig.driver.on_dropped()
+    await rig.driver.on_reconnected()
+    assert [e["type"] for e in rig.client.events] == ["candidate_left", "candidate_rejoined"]
+    assert not rig.driver.away
+    await rig.driver.tick_once()
+    assert rig.client.events[-1] == {"type": "tick"}
+
+
+async def test_session_closed_after_drop_does_not_resend_left():
+    rig = Rig()
+    await rig.driver.on_dropped()
+    await rig.driver.on_session_closed()
+    assert [e["type"] for e in rig.client.events] == ["candidate_left"]
+    assert rig.driver.ended
+
+
+async def test_drop_with_terminal_response_ends_once():
+    rig = Rig({"candidate_left": [view("awaiting_hr")]})
+    await rig.driver.on_dropped()
+    assert rig.calls == [("end",)]  # R21: an end state always ends the call
+    await rig.driver.on_session_closed()
+    assert rig.calls == [("end",)]
+
+
+async def test_drop_after_end_sends_nothing():
+    rig = Rig()
+    rig.driver.mark_ended()
+    await rig.driver.on_dropped()
+    assert rig.client.events == [] and not rig.driver.away
+
+
+async def test_drop_never_raises():
+    rig = Rig({"candidate_left": [httpx.ConnectError("down")]})
+    await rig.driver.on_dropped()
+    assert rig.driver.away and not rig.driver.ended
+
+
 async def test_waiting_for_bootstrap_is_capped(monkeypatch):
     monkeypatch.setattr(op, "_READY_MAX_S", 0.1)
     rig = Rig(ready=False)  # bootstrap never called

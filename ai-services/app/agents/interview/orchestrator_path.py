@@ -84,6 +84,7 @@ class OrchestratorDriver:
         self._clock = clock
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
+        self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
         self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
@@ -193,8 +194,17 @@ class OrchestratorDriver:
     async def on_reconnected(self) -> None:
         """Network dropped but the page did not reload (R13)."""
         await self._wait_ready()
+        self.away = False  # before the send: ticks may resume as soon as the server knows
         if not self.ended:
             await self._send_and_handle({"type": "candidate_rejoined"})
+
+    @_never_raise
+    async def on_dropped(self) -> None:
+        """Network dropped, the room is still open (R13): tell the server, but do not end."""
+        if self.ended:
+            return
+        self.away = True  # at once: ticks pause while candidate_left is in flight
+        await self._send_and_handle({"type": "candidate_left"})  # R21: a terminal reply still ends
 
     @_never_raise
     async def on_candidate_turn(self, text: str) -> None:
@@ -216,7 +226,7 @@ class OrchestratorDriver:
 
     @_never_raise
     async def tick_once(self) -> None:
-        if self.ended or not self._ready.is_set():
+        if self.ended or self.away or not self._ready.is_set():
             return
         if self._user_busy():  # R7: never talk over the candidate
             return
@@ -234,9 +244,10 @@ class OrchestratorDriver:
     async def on_session_closed(self) -> None:
         """The candidate left the room: tell the server unless the call already ended."""
         was_ended = self.ended
+        was_away = self.away
         self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
         self._ready.set()
-        if was_ended:
+        if was_ended or was_away:  # after a drop the server already has candidate_left
             return
         try:
             await self._send({"type": "candidate_left"})

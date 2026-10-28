@@ -4,9 +4,11 @@ import logging
 import os
 import random
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from livekit.agents import (
+    Agent,
     AgentSession,
     JobContext,
     TurnHandlingOptions,
@@ -22,13 +24,23 @@ from app.config import settings
 from app.agents.interview.domain.pacing import PacingClock, is_terminal, signal_instruction
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
+from app.agents.interview.orchestrator_path import (
+    OrchestratorClient,
+    OrchestratorDriver,
+    OrchestratorUnavailable,
+)
 from app.infra.backend_client import BackendClient
 from app.infra.llm import build_llm
 from app.infra.mcp_client import build_mcp_server
 from app.infra.stt import build_stt
 from app.infra.tts import build_tts
+from app.orchestrator.config import TimingRules
 
 logger = logging.getLogger("interview-agent")
+
+_ORCH_TICK_S = 1.0  # Orchestrator path: pause between two ticks
+_ORCH_USER_QUIET_S = 3.0  # R7: the candidate counts as busy this long after they stop speaking
+_ORCH_CLOSE_TIMEOUT_S = 10.0  # R13: how long to wait for candidate_left after leaving the room
 
 
 async def entrypoint(ctx: JobContext) -> None:
@@ -36,6 +48,24 @@ async def entrypoint(ctx: JobContext) -> None:
     backend = BackendClient(settings.backend_url)
 
     if metadata.get("interview_id"):
+        # Language switch [Rv23]: before prepare_session, so a session the Orchestrator
+        # runs never touches the legacy plan.
+        language = (metadata.get("config") or {}).get("language")
+        if uses_orchestrator(language, settings.orchestrator_languages):
+            handled = await _run_orchestrator_session(ctx, metadata, backend)
+            if handled:
+                return
+            if not settings.orchestrator_fallback_legacy:  # R12
+                logger.warning(
+                    "orchestrator unavailable for interview %s; fallback disabled — ending",
+                    metadata["interview_id"],
+                )
+                await backend.end_interview(metadata["interview_id"])
+                return
+            logger.warning(
+                "orchestrator unavailable for interview %s; falling back to the legacy path",
+                metadata["interview_id"],
+            )
         plan, config = await prepare_session(
             metadata, backend.fetch_interview_context
         )
@@ -120,6 +150,199 @@ async def entrypoint(ctx: JobContext) -> None:
     await _run_pacing(session, clock, closed, reminding)
 
 
+def uses_orchestrator(language: str | None, languages: list[str]) -> bool:
+    """True when ``language`` starts with one of ``languages`` (case-insensitive); None → False."""
+    lang = str(language or "").lower()
+    return bool(lang) and any(lang.startswith(p.lower()) for p in languages if p)
+
+
+class OrchestratorVoiceAgent(Agent):
+    """Voice shell for the Orchestrator path: no LLM, it only forwards each final turn."""
+
+    def __init__(self, on_turn: Callable[[str], Awaitable[None]]) -> None:
+        super().__init__(instructions="")
+        self._on_turn = on_turn
+        self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
+
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:  # noqa: ANN001
+        task = asyncio.create_task(self._on_turn(new_message.text_content or ""))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+
+def _build_orchestrator_session(config: SessionConfig) -> AgentSession:
+    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP."""
+    return AgentSession(
+        stt=build_stt(settings, config.language),
+        tts=build_tts(settings, config.language),
+        vad=silero.VAD.load(),
+        turn_handling=_build_turn_handling(config),
+    )
+
+
+class _UserBusy:
+    """R7: busy while the candidate speaks, and for a short while after they stop."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._session = None
+        self._stopped_at: float | None = None
+
+    def attach(self, session: AgentSession) -> None:
+        self._session = session
+
+        @session.on("user_state_changed")
+        def _on_state(ev) -> None:  # noqa: ANN001 (livekit event type)
+            if ev.old_state == "speaking" and ev.new_state != "speaking":
+                self._stopped_at = self._clock()
+
+    def __call__(self) -> bool:
+        if self._session is None:
+            return False
+        if self._session.user_state == "speaking":
+            return True
+        return (
+            self._stopped_at is not None
+            and self._clock() - self._stopped_at < _ORCH_USER_QUIET_S
+        )
+
+
+def _rejoin_window_s() -> float:
+    return float(TimingRules().rejoin_window_s)
+
+
+def _is_agent(participant) -> bool:  # noqa: ANN001 (livekit Participant)
+    return str(getattr(participant, "identity", "") or "").startswith("agent-")
+
+
+async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: BackendClient) -> bool:
+    """Run one interview through the Orchestrator. False = it was unreachable at start (R12):
+    nothing of LiveKit was built, the caller decides (legacy fallback or end)."""
+    config = SessionConfig.from_metadata(metadata)
+    interview_id = config.interview_id
+    detail = await backend.fetch_interview_context(interview_id)
+    # KEO TẠM — xoá khi: B8 (BE tạo buổi theo hợp đồng; worker chỉ gửi {"interview_id"} và nhận buổi đã có)
+    body = {
+        "interview_id": interview_id,
+        "voxhire_detail": detail,
+        "default_level": settings.orchestrator_default_level,
+    }
+
+    reminding = asyncio.Event()  # set while a proctoring reminder holds the line (R19)
+    user_busy = _UserBusy()
+    driver = OrchestratorDriver(
+        OrchestratorClient(settings.orchestrator_url),
+        backend,
+        interview_id,
+        max_failures=settings.orchestrator_max_failures,
+        unreachable_s=settings.orchestrator_unreachable_s,
+        reminding=reminding,
+        user_busy=user_busy,
+    )
+    try:
+        view = await driver.start(body)
+    except OrchestratorUnavailable as exc:
+        logger.warning("orchestrator unavailable for interview %s: %s", interview_id, exc)
+        return False
+
+    session = _build_orchestrator_session(config)
+    driver.session = session
+    user_busy.attach(session)
+    # The pacing clock is legacy-only: the Orchestrator owns timing. The session does not add
+    # the candidate's turn to its chat context (no LLM), so on_turn records it itself.
+    record = _wire_transcript(
+        session, backend, interview_id, TranscriptLog(), None, record_candidate=False
+    )
+
+    async def on_turn(text: str) -> None:
+        if text.strip():
+            record("candidate", text)
+        await driver.on_candidate_turn(text)
+
+    closed = asyncio.Event()
+    _wire_proctoring(
+        session, ctx, closed, reminding, backend, interview_id, config.language,
+        on_end=driver.mark_ended,  # R14
+    )
+    _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
+
+    @session.on("close")
+    def _on_close(_ev) -> None:  # noqa: ANN001 (livekit event type)
+        closed.set()  # reload / leave: R13a, handled after the loop
+
+    # R13b (controller ruling, corrected): a network drop while the AgentSession is still open.
+    # The frontend SDK reconnects with its old token without calling join-token, so no new agent
+    # is dispatched: keep this job. driver.on_dropped sends candidate_left WITHOUT ending (ticks
+    # pause), and a rejoin_window_s timer starts. participant_connected inside the window
+    # cancels it and the driver sends candidate_rejoined (the server FSM repeats the open line);
+    # when the window runs out we leave like a close.
+    away = False
+    rejoin_timer: asyncio.Task | None = None
+    background: set[asyncio.Task] = set()
+    presence_lock = asyncio.Lock()  # left / rejoined reach the driver in the order they happened
+
+    def _spawn(coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        background.add(task)
+        task.add_done_callback(background.discard)
+        return task
+
+    async def _presence(call) -> None:
+        async with presence_lock:
+            await call()
+
+    async def _rejoin_expired() -> None:
+        await asyncio.sleep(_rejoin_window_s())
+        logger.info("interview %s: candidate did not come back in time — leaving", interview_id)
+        closed.set()
+
+    @ctx.room.on("participant_disconnected")
+    def _on_participant_left(participant) -> None:  # noqa: ANN001 (livekit Participant)
+        nonlocal away, rejoin_timer
+        if _is_agent(participant) or closed.is_set() or driver.ended or away:
+            return
+        away = True
+        _spawn(_presence(driver.on_dropped))
+        rejoin_timer = asyncio.create_task(_rejoin_expired())
+
+    @ctx.room.on("participant_connected")
+    def _on_participant_back(participant) -> None:  # noqa: ANN001 (livekit Participant)
+        nonlocal away, rejoin_timer
+        if _is_agent(participant) or closed.is_set() or not away:
+            return
+        away = False
+        if rejoin_timer is not None:
+            rejoin_timer.cancel()
+            rejoin_timer = None
+        _spawn(_presence(driver.on_reconnected))
+
+    try:
+        await ctx.connect()
+        await session.start(agent=OrchestratorVoiceAgent(on_turn), room=ctx.room)
+        # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
+        await driver.bootstrap(view)
+
+        while not closed.is_set() and not driver.ended:
+            await driver.tick_once()
+            try:  # wait one tick, but wake at once on close
+                await asyncio.wait_for(closed.wait(), timeout=_ORCH_TICK_S)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        if rejoin_timer is not None:
+            rejoin_timer.cancel()
+
+    # R13a: leave the room FIRST (plain function), then tell the server the candidate left.
+    ctx.shutdown()
+    try:
+        await asyncio.wait_for(driver.on_session_closed(), _ORCH_CLOSE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("orchestrator candidate_left did not finish in %.0f s", _ORCH_CLOSE_TIMEOUT_S)
+    for task in list(background):
+        task.cancel()
+    return True
+
+
 def _build_turn_handling(config: SessionConfig) -> TurnHandlingOptions:
     """Build turn-taking knobs from per-session config.
 
@@ -173,10 +396,23 @@ def _wire_transcript(
     backend: BackendClient,
     interview_id: str,
     transcript: TranscriptLog,
-    clock: PacingClock,
-) -> None:
-    """Record each finalized turn and flush it incrementally to the backend."""
+    clock: PacingClock | None,
+    *,
+    record_candidate: bool = True,
+) -> Callable[[str, str], None]:
+    """Record each finalized turn and flush it incrementally to the backend.
+
+    Returns ``record(role, text)`` for turns the session does not report itself (the
+    Orchestrator path records candidate turns by hand with ``record_candidate=False``);
+    it shares the flush lock with the session events [Rv9].
+    """
     flush_lock = asyncio.Lock()
+
+    def record(role: str, content: str) -> None:
+        transcript.append(role, content, ts=time.time())
+        asyncio.create_task(
+            _flush(backend, interview_id, transcript, flush_lock)
+        )
 
     @session.on("conversation_item_added")
     def _on_item(ev) -> None:  # noqa: ANN001 (livekit event type)
@@ -188,11 +424,13 @@ def _wire_transcript(
         role = "candidate" if item_role == "user" else "agent"
         content = getattr(ev.item, "text_content", None) or ""
         if role == "candidate":
-            clock.note_activity()
-        transcript.append(role, content, ts=time.time())
-        asyncio.create_task(
-            _flush(backend, interview_id, transcript, flush_lock)
-        )
+            if not record_candidate:
+                return
+            if clock is not None:
+                clock.note_activity()
+        record(role, content)
+
+    return record
 
 
 # Pre-written reminder lines live in data/sample-reminder.json so they can be
@@ -251,7 +489,11 @@ def _proctor_line(kind: str, count: int, language: str) -> tuple[str | None, boo
     return line, False
 
 
-def _wire_end_control(ctx: JobContext, closed: asyncio.Event) -> None:
+def _wire_end_control(
+    ctx: JobContext,
+    closed: asyncio.Event,
+    on_end: Callable[[], None] | None = None,
+) -> None:
     """Leave the meeting when the backend broadcasts ``control:end``.
 
     The agent ends the interview by calling the ``end_interview`` MCP tool, which
@@ -268,6 +510,8 @@ def _wire_end_control(ctx: JobContext, closed: asyncio.Event) -> None:
             return
         if msg.get("type") == "control:end":
             logger.info("control:end received — leaving the meeting")
+            if on_end is not None:  # R14: VoxHire ended it; the Orchestrator path stops sending
+                on_end()
             closed.set()
 
 
@@ -279,6 +523,7 @@ def _wire_proctoring(
     backend: BackendClient,
     interview_id: str,
     language: str,
+    on_end: Callable[[], None] | None = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
 
@@ -420,6 +665,8 @@ def _wire_proctoring(
                     "ending interview %s after %d proctoring violations (%s)",
                     interview_id, count, kind,
                 )
+                if on_end is not None:  # R14
+                    on_end()
                 try:
                     await backend.end_interview(interview_id)
                 except Exception:  # noqa: BLE001 - leave regardless
