@@ -17,7 +17,9 @@ from app.agents.interview_core.detect import detect
 from app.agents.interview_core.lines import (
     CHECKPOINT,
     CODING_HINT_FALLBACK,
+    HINT_REFUSAL_NEXT,
     HINT_REFUSAL_QA,
+    TRICK_REFUSAL_NEXT,
     V1_NUDGE,
     V1_REFER_HR,
     V1_THINK_ALOUD,
@@ -80,6 +82,16 @@ def _last_candidate_text(ctx: InterviewContext) -> str:
 
 # --- Q&A -------------------------------------------------------------------
 
+def _next_main_refusing(ctx: InterviewContext, trigger: str) -> AgentReply:
+    """Next main question; a hint request or trick in the last answer is refused first (B1)."""
+    reply = next_main_reply(ctx)
+    if reply.text is None or trigger != "qa_answer":  # Q&A ends / silence: nothing new was said
+        return reply
+    found = detect(_last_candidate_text(ctx))
+    prefix = HINT_REFUSAL_NEXT if "hint_request" in found else TRICK_REFUSAL_NEXT if "trick" in found else ""
+    return reply.model_copy(update={"text": prefix + reply.text})  # log unchanged: still the new main question
+
+
 def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     p = qa_progress(ctx)
     if ctx.qa_last_asked and trigger == "qa_silence":  # silent on the announced last question
@@ -89,7 +101,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
         return Generate(phase="qa", moves=("nudge",))
     if len(p.since_main) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
-        return Scripted(reply=next_main_reply(ctx))
+        return Scripted(reply=_next_main_refusing(ctx, trigger))
     used = {q.move for q in p.since_main}
     main = p.current_main.text if p.current_main else ""
     if not switches_for(ctx.variant).followups:  # V1: fixed protocol
