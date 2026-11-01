@@ -66,6 +66,7 @@ class _Session(_Registry):
         super().__init__()
         self.log = log
         self.user_state = "listening"
+        self.agent_state = "listening"
         self.said: list[str] = []
 
     async def start(self, *, agent, room, room_options=None) -> None:
@@ -492,6 +493,21 @@ async def test_driver_gets_a_user_busy_bound_to_the_session(monkeypatch):
     assert busy() is True
     assert rig.driver.session is rig.session
     assert isinstance(rig.driver.kwargs["reminding"], asyncio.Event)
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_agent_busy_reads_speaking_state(monkeypatch):
+    # I1: ticks pause while the agent itself is speaking
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    busy = rig.driver.kwargs["agent_busy"]
+    assert busy() is False
+    rig.session.agent_state = "speaking"
+    assert busy() is True
+    rig.session.agent_state = "thinking"
+    assert busy() is False
     rig.session.emit("close", None)
     await rig.finish(task)
 

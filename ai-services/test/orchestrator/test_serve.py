@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import SeniorityLevel
+from app.orchestrator.config import TimingRules
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.serve import _server_config, build_app, postgres_checkpointer
 from app.orchestrator.sessions import SessionStore
@@ -138,14 +139,29 @@ def test_postgres_round_trip():
 
 
 def test_server_config_defaults_and_blanks():
-    assert _server_config({}) == ("0.0.0.0", 8002, "", False)
+    assert _server_config({}) == ("0.0.0.0", 8002, "", False, TimingRules(qa_silence_s=40))
     blank = {"ORCHESTRATOR_HOST": " ", "ORCHESTRATOR_PORT": "", "ORCHESTRATOR_DSN": "  ",
-             "ORCHESTRATOR_VOXHIRE_GLUE": ""}
-    assert _server_config(blank) == ("0.0.0.0", 8002, "", False)
+             "ORCHESTRATOR_VOXHIRE_GLUE": "", "ORCHESTRATOR_QA_SILENCE_S": " "}
+    assert _server_config(blank) == ("0.0.0.0", 8002, "", False, TimingRules(qa_silence_s=40))
 
 
 def test_server_config_values():
     env = {"ORCHESTRATOR_HOST": "127.0.0.1", "ORCHESTRATOR_PORT": " 8012 ",
            "ORCHESTRATOR_DSN": " postgresql://x/y ", "ORCHESTRATOR_VOXHIRE_GLUE": "1"}
-    assert _server_config(env) == ("127.0.0.1", 8012, "postgresql://x/y", True)
+    assert _server_config(env) == ("127.0.0.1", 8012, "postgresql://x/y", True,
+                                   TimingRules(qa_silence_s=40))
     assert _server_config({"ORCHESTRATOR_VOXHIRE_GLUE": "0"})[3] is False
+
+
+def test_server_qa_silence_default_40():
+    # I1: the voice server waits longer than the thesis default (20 s) before nudging
+    assert _server_config({})[4].qa_silence_s == 40
+    assert TimingRules().qa_silence_s == 20  # the thesis default stays untouched
+    assert _server_config({"ORCHESTRATOR_QA_SILENCE_S": " 25 "})[4].qa_silence_s == 25
+    assert _server_config({})[4].coding_silence_s == 60
+
+
+@pytest.mark.parametrize("bad", ["abc", "0", "-5", "2.5"])
+def test_server_qa_silence_rejects_bad_values(bad):
+    with pytest.raises(ValueError, match="ORCHESTRATOR_QA_SILENCE_S"):
+        _server_config({"ORCHESTRATOR_QA_SILENCE_S": bad})

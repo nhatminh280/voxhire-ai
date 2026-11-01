@@ -128,7 +128,7 @@ class FakeClock:
 
 class Rig:
     def __init__(self, script=None, *, default_state="in_qa", max_failures=3, unreachable_s=60.0,
-                 busy=False, ready=True) -> None:
+                 busy=False, agent_busy=False, ready=True) -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
@@ -136,10 +136,12 @@ class Rig:
         self.reminding = asyncio.Event()
         self.clock = FakeClock()
         self.busy = busy
+        self.agent_is_busy = agent_busy
         self.driver = OrchestratorDriver(
             self.client, self.backend, "iv-1", max_failures=max_failures,
             unreachable_s=unreachable_s, reminding=self.reminding,
-            user_busy=lambda: self.busy, clock=self.clock)
+            user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
+            clock=self.clock)
         self.driver.session = self.session
         if ready:  # as if bootstrap had finished (turns wait for it otherwise)
             self.driver._ready.set()
@@ -431,6 +433,26 @@ async def test_no_tick_while_candidate_speaking():
     assert rig.client.events == []
     rig.busy = False
     await rig.driver.tick_once()
+    assert rig.client.events == [{"type": "tick"}]
+
+
+async def test_no_tick_while_agent_speaking():
+    # I1: the silence clock must not run while the agent talks (generation + playout eat it)
+    rig = Rig(agent_busy=True)
+    await rig.driver.tick_once()
+    assert rig.client.events == []
+    rig.agent_is_busy = False
+    await rig.driver.tick_once()
+    assert rig.client.events == [{"type": "tick"}]
+
+
+async def test_agent_busy_defaults_to_never_busy():
+    rig = Rig()
+    driver = OrchestratorDriver(
+        rig.client, rig.backend, "iv-2", max_failures=3, unreachable_s=60.0,
+        reminding=rig.reminding, user_busy=lambda: False)
+    driver._ready.set()
+    await driver.tick_once()
     assert rig.client.events == [{"type": "tick"}]
 
 

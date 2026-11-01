@@ -19,6 +19,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel
 
 from app.contracts import InterviewRequest
+from app.orchestrator.config import TimingRules
 from app.orchestrator.sessions import SessionStore, SessionView
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
@@ -127,13 +128,28 @@ def postgres_checkpointer(dsn: str) -> tuple["PostgresSaver", "ConnectionPool"]:
     return saver, pool
 
 
-def _server_config(env: Mapping[str, str]) -> tuple[str, int, str, bool]:
-    """(host, port, dsn, glue) from env; empty or blank values fall back to the defaults."""
+VOICE_QA_SILENCE_S = 40  # I1 (Claude chọn): thesis 20 s + ~4 s generation + ~10-15 s playout of a question
+
+
+def _server_config(env: Mapping[str, str]) -> tuple[str, int, str, bool, TimingRules]:
+    """(host, port, dsn, glue, rules) from env; empty or blank values fall back to the defaults.
+
+    ``rules`` is this server's timing: the thesis ``TimingRules`` with only ``qa_silence_s`` raised for voice."""
     def get(name: str, default: str = "") -> str:
         return env.get(name, "").strip() or default
 
+    raw_silence = get("ORCHESTRATOR_QA_SILENCE_S", str(VOICE_QA_SILENCE_S))
+    try:
+        qa_silence_s = int(raw_silence)
+        if qa_silence_s <= 0:
+            raise ValueError
+    except ValueError:
+        raise ValueError(
+            f"ORCHESTRATOR_QA_SILENCE_S must be a positive whole number of seconds, got {raw_silence!r}"
+        ) from None
     return (get("ORCHESTRATOR_HOST", "0.0.0.0"), int(get("ORCHESTRATOR_PORT", "8002")),
-            get("ORCHESTRATOR_DSN"), get("ORCHESTRATOR_VOXHIRE_GLUE") == "1")
+            get("ORCHESTRATOR_DSN"), get("ORCHESTRATOR_VOXHIRE_GLUE") == "1",
+            TimingRules(qa_silence_s=qa_silence_s))
 
 
 def main() -> None:
@@ -145,7 +161,7 @@ def main() -> None:
 
     load_dotenv()  # DSN or LLM key may live in .env (git-ignored)
     logging.basicConfig(level=logging.INFO)
-    host, port, dsn, glue = _server_config(os.environ)
+    host, port, dsn, glue, rules = _server_config(os.environ)
     on_shutdown: Callable[[], None] | None = None
     saver: BaseCheckpointSaver
     if dsn:
@@ -155,7 +171,8 @@ def main() -> None:
         from langgraph.checkpoint.memory import MemorySaver
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
-    app = build_app(SessionStore(live_session_ports, saver), glue=glue, on_shutdown=on_shutdown)
+    store = SessionStore(live_session_ports, saver, rules=rules)
+    app = build_app(store, glue=glue, on_shutdown=on_shutdown)
     uvicorn.run(app, host=host, port=port)
 
 

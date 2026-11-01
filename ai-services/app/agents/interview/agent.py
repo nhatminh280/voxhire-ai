@@ -212,6 +212,19 @@ class _UserBusy:
         )
 
 
+class _AgentBusy:
+    """I1: busy while the agent speaks, so no tick (and no silence nudge) lands during a question."""
+
+    def __init__(self) -> None:
+        self._session = None
+
+    def attach(self, session: AgentSession) -> None:
+        self._session = session
+
+    def __call__(self) -> bool:
+        return self._session is not None and self._session.agent_state == "speaking"
+
+
 def _rejoin_window_s() -> float:
     return float(TimingRules().rejoin_window_s)
 
@@ -256,6 +269,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     reminding = asyncio.Event()  # set while a proctoring reminder holds the line (R19)
     user_busy = _UserBusy()
+    agent_busy = _AgentBusy()
     driver = OrchestratorDriver(
         OrchestratorClient(settings.orchestrator_url),
         backend,
@@ -264,6 +278,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         unreachable_s=settings.orchestrator_unreachable_s,
         reminding=reminding,
         user_busy=user_busy,
+        agent_busy=agent_busy,
     )
     try:
         view = await driver.start(body)
@@ -274,6 +289,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     session = _build_orchestrator_session(config)
     driver.session = session
     user_busy.attach(session)
+    agent_busy.attach(session)
     # The pacing clock is legacy-only: the Orchestrator owns timing. The session does not add
     # the candidate's turn to its chat context (no LLM), so on_turn records it itself.
     record = _wire_transcript(

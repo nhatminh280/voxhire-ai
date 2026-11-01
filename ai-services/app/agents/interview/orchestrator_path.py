@@ -74,6 +74,7 @@ class OrchestratorDriver:
 
     def __init__(self, client, backend, interview_id: str, *, max_failures: int,
                  unreachable_s: float, reminding: asyncio.Event, user_busy: Callable[[], bool],
+                 agent_busy: Callable[[], bool] = lambda: False,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._client = client
         self._backend = backend
@@ -82,6 +83,7 @@ class OrchestratorDriver:
         self._unreachable_s = unreachable_s
         self._reminding = reminding
         self._user_busy = user_busy
+        self._agent_busy = agent_busy
         self._clock = clock
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
@@ -251,6 +253,8 @@ class OrchestratorDriver:
         if self.ended or self.away or not self._ready.is_set():
             return
         if self._user_busy():  # R7: never talk over the candidate
+            return
+        if self._agent_busy():  # I1: the silence clock must not run while the agent talks
             return
         if await self._send_and_handle({"type": "tick"}):
             return
