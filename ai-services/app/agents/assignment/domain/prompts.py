@@ -213,6 +213,7 @@ POSITION: {req.position or "Unspecified"}
 TRACK (if forced): {req.track or "decide yourself"}
 CODING_MODE (if forced): {req.coding_mode or "decide yourself"}
 LEVEL (if known): {req.level or "infer from CV"}
+DIFFICULTY (if forced): {req.difficulty or "decide yourself"}
 
 === ASSIGNMENT BRIEF (from Planning Agent — HONOR its ASSIGNMENT DIRECTIVE) ===
 {req.assignment_brief or "Not provided — decide the assignment yourself."}

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 
@@ -5,8 +6,12 @@ from agent_framework import Agent
 
 from app.agents.assignment.domain.prompts import build_instructions, build_user_prompt
 from app.agents.assignment.domain.tools import search_problem_bank
+from app.contracts import CodingMode as ContractMode, SeniorityLevel
 from app.infra.llm import get_chat_client, get_chat_options
-from app.schemas.assignment import Assignment, AssignmentRequest
+from app.orchestrator.config import LEVEL_DEFAULTS, coding_plan
+from app.schemas.assignment import (
+    Assignment, AssignmentRequest, AssignmentType, CodingMode,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +45,8 @@ def _parse_assignment(text: str) -> Assignment:
     return Assignment.model_validate_json(text)
 
 
-async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
-    """Run the Assignment Agent and return a validated Assignment.
+async def _generate_one(req: AssignmentRequest) -> Assignment:
+    """One LLM call: build the Assignment Agent's prompt for ``req`` and return a validated Assignment.
 
     Single path: ask for ONE JSON object matching the schema and parse it. We do
     NOT use the gateway's ``response_format`` — Gemma truncates long structured
@@ -74,4 +79,47 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
 
     raise ValueError(
         f"Assignment Agent did not return valid JSON. text_head={last_text[:200]!r}"
+    )
+
+
+def _valid_level(level: str | None) -> SeniorityLevel | None:
+    """The level if it has defaults (intern..senior), else None (old single-call behaviour)."""
+    try:
+        lv = SeniorityLevel((level or "").strip().lower())
+    except ValueError:
+        return None
+    return lv if lv in LEVEL_DEFAULTS else None
+
+
+async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
+    """D2: with a valid ``level`` on the tech track, build the rule's items (one call each, in
+    parallel) into ``problems[]``; otherwise one call as before, ``problems`` = [coding] or [].
+
+    Any failed item fails the whole call (Claude chọn): a half set of problems is worse than a retry."""
+    level = _valid_level(req.level)
+    if level is None or req.track == "nontech":
+        one = await _generate_one(req)
+        one.problems = [one.coding] if one.coding else []
+        return one
+
+    hr_mode = ContractMode(req.coding_mode) if req.coding_mode in ("dsa", "project") else None
+    plan = coding_plan(level, req.position or "", hr_mode)
+    mode = CodingMode(plan.mode.value)  # contracts enum -> schema enum, by value
+    results = await asyncio.gather(*(
+        _generate_one(req.model_copy(update={
+            "coding_mode": mode.value, "difficulty": spec.difficulty.value,
+        }))
+        for spec in plan.problems
+    ))
+    problems = []
+    for spec, one in zip(plan.problems, results):
+        if one.type != AssignmentType.coding or one.coding is None:
+            raise ValueError("Assignment Agent returned no coding item for a forced coding call")
+        # the rule is authoritative: overwrite whatever the model chose (Claude chọn)
+        one.coding.mode = mode
+        one.coding.difficulty = spec.difficulty.value
+        one.coding.ai_assistant_enabled = mode == CodingMode.project
+        problems.append(one.coding)
+    return Assignment(
+        type=AssignmentType.coding, summary=results[0].summary, coding=problems[0], problems=problems,
     )

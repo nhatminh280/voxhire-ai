@@ -67,6 +67,9 @@ class Assignment(BaseModel):
     type: AssignmentType
     summary: str
     coding: CodingChallenge | None = None
+    # D2: one entry per item the level's rule asks for; coding == problems[0] when present.
+    # Empty for a cognitive test.
+    problems: list[CodingChallenge] = Field(default_factory=list)
     cognitive: CognitiveTest | None = None
     source: str = Field(
         default="assignment-agent",
@@ -92,6 +95,11 @@ class AssignmentRequest(BaseModel):
     coding_mode: str | None = Field(
         default=None,
         description="'dsa' or 'project' for tech track. Agent decides if omitted.",
+    )
+    difficulty: str | None = Field(
+        default=None,
+        description="'easy' / 'medium' / 'hard': forces the coding item's difficulty "
+        "(set per item when /generate builds problems[]).",
     )
     assignment_brief: str = Field(
         default="",
