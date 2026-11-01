@@ -494,7 +494,7 @@ Service `orchestrator` (hai file): `build` như `ai-services`; `command: python 
 - [ ] **Step 3: `__document__/orchestrator.md`**: 3 tầng (lõi / tay chân / keo), cách chạy, biến env, bảng K1–K4, giới hạn lát 1 (R7, R8, R15, R19, R20 thời gian worker chết, K3 dữ liệu do keo tạo, K4 im lặng ~34', buổi `scheduled` cũ có thể bị huỷ vì vắng mặt nếu job đầu chết trước khi ứng viên vào [R3#21], §2.5b). README 3–5 dòng trỏ tới.
 - [ ] **Step 4: Commit** `chore(compose): service orchestrator + tài liệu chạy`.
 
-### Task 10: [ĐỂ TRỐNG — chờ team chốt §2.5(b)] Số bài và cách kết thúc phần làm bài
+### Task 10: [D2 đã chốt 01/11 — phần AI làm theo plan riêng] Số bài và cách kết thúc phần làm bài
 
 Không làm gì. Khi chốt (D2): nối nút **Nộp** (`/submit-assignment`) → `part_submitted` (BE gửi theo hợp đồng, không qua keo), bỏ K2 nếu B3 xong.
 

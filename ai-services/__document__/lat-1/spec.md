@@ -116,7 +116,8 @@ Worker đọc `assignment` từ `GET /interviews/{id}` của VoxHire và gửi k
 thay danh sách bài của Assignment giả bằng (các) đề này — giữ quiz và câu hỏi đáp của Assignment giả. Không có đề
 (VoxHire chưa tạo) → dùng đề giả và ghi log cảnh báo. Cơ chế nhận **danh sách** đề, không giả định 1 bài.
 
-**(b) Số bài và cách kết thúc phần làm bài — CÒN MỞ** (người dùng: đợi team chốt flow). Plan lát 1 làm trước mọi phần
+**(b) Số bài và cách kết thúc phần làm bài — ĐÃ CHỐT 01/11/2026** (team giao người dùng tự thiết kế; chi tiết và
+requirement BE/FE ở `docs/orchestrator/yeu-cau-phan-lam-bai.md`). Đoạn dưới là cách lát 1 chạy trong lúc chờ team build. Plan lát 1 làm trước mọi phần
 không phụ thuộc (b). Trong lúc chờ, phần làm bài kết thúc theo đồng hồ có sẵn của FSM (không viết code mới cho việc
 này); nối nút **Nộp** của VoxHire (`/submit-assignment`) vào FSM là một task để trống trong plan, viết khi (b) chốt.
 
@@ -155,7 +156,7 @@ lỗi; cách lấy DSN Postgres từ biến môi trường sẵn có; tên biế
 2. Câu hỏi chính lát 1: Planning giả của đồ án (Planning thật của VoxHire ở lát 3).
 3. Kiểm thiết bị + quiz: tạm tự cho qua ở lát 1.
 4. Ngôn ngữ: công tắc, tiếng Việt → Orchestrator, tiếng Anh → luồng cũ.
-5. Sau hỏi đáp: nối vào luồng sẵn có của VoxHire (`switch-mode`, `/end`, báo cáo của VoxHire). Phần làm bài: (a) lời agent đã chốt, (b) số bài / cách kết thúc còn mở (§2.5).
+5. Sau hỏi đáp: nối vào luồng sẵn có của VoxHire (`switch-mode`, `/end`, báo cáo của VoxHire). Phần làm bài: (a) lời agent đã chốt, (b) số bài / cách kết thúc đã chốt 01/11 (§2.5).
 8. Rớt mạng / tải lại trang ở lát 1: tiếp tục chỗ dở trong 5' (chốt lại 2026-10-27; lựa chọn cũ "kết thúc như VoxHire" dựa trên mô tả sai).
 6. Lưu trạng thái: Postgres sẵn có, schema riêng, ngay từ lát 1.
 7. Prompt: v7.
