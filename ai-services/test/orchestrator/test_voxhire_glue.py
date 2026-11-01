@@ -8,10 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.contracts import Difficulty, InterviewState as S, ProblemSpec, SeniorityLevel
+from app.contracts import CodingMode, Difficulty, InterviewState as S, ProblemSpec, SeniorityLevel
 from app.orchestrator.adapters import voxhire
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.planning import MockPlanning
+from app.orchestrator.config import directive_for
 from app.orchestrator.fsm import THANKS
 from app.orchestrator.serve import build_app
 from app.orchestrator.sessions import SessionStore
@@ -111,6 +112,64 @@ def test_k1_unknown_difficulty_is_medium_and_extra_problems_get_minutes():
 
 
 # ----- K2 ---------------------------------------------------------------------------------
+
+def _items(*specs):
+    """Problem dicts from ``(mode, difficulty)`` pairs; ``mode`` None leaves the key out."""
+    return [{"title": f"P{i}", "difficulty": d, "statement": "s", **({"mode": m} if m is not None else {})}
+            for i, (m, d) in enumerate(specs)]
+
+
+def test_voxhire_project_problem_sets_project_mode():
+    detail = {**DETAIL, "position": "Backend", "assignment": {"problems": _items(("project", "medium"))}}
+    req = voxhire.request_from_detail(detail, SeniorityLevel.mid)  # position alone would say DSA
+    assert req.overrides.coding_mode == CodingMode.project
+    d = directive_for(req.level, req.overrides, req.position)
+    assert d.coding_mode == CodingMode.project and d.ai_assistant_enabled
+    assert [p.minutes for p in req.overrides.problems] == [30]
+
+
+def test_voxhire_single_coding_item_mode_is_read():
+    coding = {**DETAIL["assignment"]["coding"], "mode": "project"}
+    req = voxhire.request_from_detail({**DETAIL, "assignment": {"type": "coding", "coding": coding}},
+                                      SeniorityLevel.senior)
+    assert req.overrides.coding_mode == CodingMode.project
+
+
+def test_voxhire_dsa_overrides_frontend_position():
+    detail = {**DETAIL, "position": "Frontend Developer", "assignment": {"problems": _items(("dsa", "hard"))}}
+    req = voxhire.request_from_detail(detail, SeniorityLevel.senior)  # rule says project; the screen shows DSA
+    assert req.overrides.coding_mode == CodingMode.dsa
+    assert not directive_for(req.level, req.overrides, req.position).ai_assistant_enabled
+
+
+def test_voxhire_dsa_two_problems_minutes_from_plan():
+    detail = {**DETAIL, "assignment": {"problems": _items(("dsa", "easy"), ("dsa", "medium"))}}
+    req = voxhire.request_from_detail(detail, JUNIOR)
+    assert req.overrides.coding_mode == CodingMode.dsa
+    assert [(p.difficulty.value, p.minutes) for p in req.overrides.problems] == [("easy", 15), ("medium", 15)]
+
+
+@pytest.mark.parametrize("raw", [None, "", "quiz", 7])
+def test_unknown_mode_does_not_override(raw):
+    detail = {**DETAIL, "position": "Frontend Developer", "assignment": {"problems": _items((raw, "medium"))}}
+    req = voxhire.request_from_detail(detail, SeniorityLevel.mid)
+    assert req.overrides.coding_mode is None  # the level/position rule decides
+    assert directive_for(req.level, req.overrides, req.position).coding_mode == CodingMode.project
+
+
+def test_mode_label_tolerates_case_and_spaces():
+    detail = {**DETAIL, "assignment": {"problems": _items((" PROJECT ", "medium"))}}
+    assert voxhire.request_from_detail(detail, SeniorityLevel.mid).overrides.coding_mode == CodingMode.project
+
+
+def test_first_item_decides_the_mode():
+    detail = {**DETAIL, "assignment": {"problems": _items(("project", "easy"), ("dsa", "easy"))}}
+    assert voxhire.request_from_detail(detail, SeniorityLevel.mid).overrides.coding_mode == CodingMode.project
+
+
+def test_no_problems_means_no_overrides():
+    assert voxhire.request_from_detail(COGNITIVE, JUNIOR).overrides is None
+
 
 async def test_k2_session_uses_voxhire_problem(store):
     view = await voxhire.create_from_detail(store, "v1", DETAIL, "junior")

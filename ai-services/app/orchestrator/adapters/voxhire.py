@@ -13,6 +13,7 @@ from typing import Any
 from app.contracts import (
     AssignmentContract,
     AssignmentDirective,
+    CodingMode,
     CodingProblem,
     Difficulty,
     HrOverrides,
@@ -24,7 +25,7 @@ from app.contracts import (
     SeniorityLevel,
     TestCase,
 )
-from app.orchestrator.config import LEVEL_DEFAULTS
+from app.orchestrator.config import LEVEL_DEFAULTS, coding_plan
 from app.orchestrator.ports import AssignmentPort
 from app.orchestrator.sessions import SessionStore, SessionView
 
@@ -74,10 +75,11 @@ def request_from_detail(detail: dict, default_level: SeniorityLevel) -> Intervie
     problems = problems_from_detail(detail)
     overrides = None
     if problems:
-        defaults = LEVEL_DEFAULTS[level].problems
-        overrides = HrOverrides(problems=[
-            ProblemSpec(difficulty=p.difficulty, minutes=defaults[min(i, len(defaults) - 1)].minutes)
-            for i, p in enumerate(problems)])  # minutes: the level's slot at the same place, else the last
+        mode = mode_from_detail(detail)  # the type VoxHire's screen shows beats the level/position rule
+        slots = coding_plan(level, position, mode).problems
+        overrides = HrOverrides(coding_mode=mode, problems=[
+            ProblemSpec(difficulty=p.difficulty, minutes=slots[min(i, len(slots) - 1)].minutes)
+            for i, p in enumerate(problems)])  # minutes: the plan's slot at the same place, else the last
     return InterviewRequest(candidate_name=_flatten(detail.get("candidate_name")) or DEFAULT_NAME,
                             position=position, jd=jd, cv=cv, level=level, scheduled_at=0, overrides=overrides)
 
@@ -99,13 +101,31 @@ def _problem(raw: dict) -> CodingProblem:
                          statement=_flatten(raw.get("statement")), test_cases=cases, **extra)
 
 
-def problems_from_detail(detail: dict) -> list[CodingProblem]:
-    """Coding items of the interview: ``assignment.problems`` (B3) or the single ``assignment.coding``."""
+def _items(detail: dict) -> list[dict]:
+    """Raw coding items: ``assignment.problems`` (B3) or the single ``assignment.coding``; cognitive -> none."""
     assignment = detail.get("assignment") or {}
     if str(assignment.get("type") or "coding").lower() == "cognitive":
         return []
     items = assignment.get("problems") or ([assignment["coding"]] if assignment.get("coding") else [])
-    return [_problem(p) for p in items if isinstance(p, dict)]
+    return [p for p in items if isinstance(p, dict)]
+
+
+def problems_from_detail(detail: dict) -> list[CodingProblem]:
+    """Coding items of the interview: ``assignment.problems`` (B3) or the single ``assignment.coding``."""
+    return [_problem(p) for p in _items(detail)]
+
+
+def mode_from_detail(detail: dict) -> CodingMode | None:
+    """Type of the first item (``mode``: "dsa" / "project"); missing or unknown -> ``None`` (no override).
+
+    Read from the raw item: ``CodingProblem`` does not carry ``mode``. The first item stands for the
+    whole interview (one directive, one type).
+    """
+    items = _items(detail)
+    try:
+        return CodingMode(str(items[0].get("mode") or "").strip().lower()) if items else None
+    except ValueError:
+        return None
 
 
 class VoxHireAssignment:
