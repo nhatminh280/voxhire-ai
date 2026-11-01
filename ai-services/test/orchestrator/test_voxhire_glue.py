@@ -261,6 +261,33 @@ async def test_k4_keeps_says_with_voxhire_problem(store, clock):
     assert view.state == "in_coding" and _says(view)  # problem intro is spoken
 
 
+def _ui_types(view):
+    return [a["ui"]["type"] for a in view.actions if "ui" in a]
+
+
+async def test_k4_drops_ui_problem_without_voxhire_problem(store, clock):
+    view = await _to_coding(store, clock, COGNITIVE)  # no VoxHire item: the screen must not show "Bài 1/N"
+    assert view.state == "in_coding" and "ui:problem" not in _ui_types(view)
+    assert {"switch_mode": "code"} in view.actions  # everything else is kept
+    await _glue_send(store, SUBMIT)
+    clock.advance(121)  # review window over: item 2 starts
+    view = await _glue_send(store, TICK)
+    assert view.state == "in_coding" and "ui:problem" not in _ui_types(view)
+
+
+async def test_k4_keeps_ui_timer_warning_without_voxhire_problem(store, clock):
+    await _to_coding(store, clock, COGNITIVE)
+    deadline = (await store._open("v1")).ctx.deadline
+    clock.advance(deadline - clock() - 119)  # 2 minutes before the item's deadline
+    view = await _glue_send(store, TICK)
+    assert _ui_types(view) == ["ui:timer_warning"]
+
+
+async def test_k4_keeps_ui_problem_with_voxhire_problem(store, clock):
+    view = await _to_coding(store, clock, DETAIL)
+    assert view.state == "in_coding" and _ui_types(view) == ["ui:problem"]
+
+
 async def test_k4_leaves_contract_sessions_alone(store, clock):
     from test.orchestrator.factories import make_request
     await store.create("v1", make_request(SeniorityLevel.junior))

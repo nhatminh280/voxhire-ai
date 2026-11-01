@@ -186,11 +186,13 @@ def follow_up(ctx: InterviewContext, event: dict) -> list[dict]:
 
 # KEO TẠM — xoá khi: F3 + D3 (bài cognitive thành quiz) — K4: buổi cognitive im lặng khi làm bài
 def action_filter(ctx: InterviewContext, actions: list[dict]) -> list[dict]:
-    """No spoken line while a session without a VoxHire coding problem sits in the coding part.
+    """No spoken line and no ``ui:problem`` while a session without a VoxHire coding problem sits in
+    the coding part.
 
-    The screen shows no mock item then, so the agent must not talk about one. Limit: such a
-    session is silent for ~34 minutes of the work part.
+    The screen shows no mock item then, so the agent must not talk about one and the room must not
+    show "Bài 1/N". Other ui actions (``ui:timer_warning``) pass. Limit: such a session is silent
+    for ~34 minutes of the work part.
     """
     if ctx.assignment is not None and ctx.assignment.source == _SRC_NO_PROBLEM and ctx.state == S.in_coding:
-        return [a for a in actions if "say" not in a]
+        return [a for a in actions if "say" not in a and a.get("ui", {}).get("type") != "ui:problem"]
     return actions
