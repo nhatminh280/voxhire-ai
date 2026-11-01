@@ -29,14 +29,6 @@ so the prefix must live at decoration time as it did pre-split. This module is
 a bare container that mounts them all as ONE router.
 """
 
-# tests/integration/conftest.py patches the string "app.api.interviews.datetime".
-# Post-split the route modules bind their own datetime, so that patch no longer
-# freezes time inside routes (no integration test depends on the frozen value —
-# they exercise freshly created rows either way) — but the package attribute
-# must still exist, or the patch raises AttributeError at fixture setup and
-# every integration test errors before running.
-from datetime import datetime  # noqa: F401
-
 from fastapi import APIRouter
 
 from app.api.interviews import (
