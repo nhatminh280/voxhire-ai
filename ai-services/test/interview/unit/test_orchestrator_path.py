@@ -821,11 +821,24 @@ async def test_self_heal_rearms_after_the_session_recovers():
     assert [e["type"] for e in rig.client.events].count("candidate_rejoined") == 2
 
 
+async def test_failed_heal_send_is_retried_on_the_next_disconnected_reply():
+    rig = Rig({"candidate_spoke": [view("disconnected"), view("disconnected")],
+               "candidate_rejoined": [RuntimeError("down")]})  # the first heal send fails
+    await rig.driver.on_candidate_turn(ANSWER)
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in rig.client.events] == [
+        "candidate_spoke", "candidate_rejoined", "candidate_spoke", "candidate_rejoined"]
+
+
 async def test_no_self_heal_while_away():
-    rig = Rig({"candidate_left": [view("disconnected")], "tick": [view("disconnected")]})
+    rig = Rig({"candidate_left": [view("disconnected")], "tick": [view("disconnected")],
+               "candidate_spoke": [view("disconnected")]})
     await rig.driver.on_dropped()  # away: disconnected is the expected state
-    await rig.driver.on_window_expired()  # still away: a tick reply must not rejoin either
-    assert "candidate_rejoined" not in [e["type"] for e in rig.client.events]
+    await rig.driver.on_candidate_turn(ANSWER)  # a turn reply landing after the drop: no heal either
+    await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)  # still away: a tick reply must not rejoin either
+    types = [e["type"] for e in rig.client.events]
+    assert "tick" in types  # the expiry tick was really sent
+    assert "candidate_rejoined" not in types
 
 
 async def test_no_self_heal_after_end():

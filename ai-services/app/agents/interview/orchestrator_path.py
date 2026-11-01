@@ -158,7 +158,8 @@ class OrchestratorDriver:
         elif heal and not self._healed and not self.away and not self.ended:
             self._healed = True  # before the send: its own reply must not loop
             logger.warning("orchestrator is disconnected while the candidate is present: rejoining")
-            await self._send_and_handle({"type": "candidate_rejoined"})
+            if not await self._send_and_handle({"type": "candidate_rejoined"}):
+                self._healed = False  # the send failed: the next disconnected reply may heal again
 
     async def _send_and_handle(self, event: dict, *, speak: bool = True) -> bool:
         """Send, then run the response. False if the send failed (nothing ran)."""

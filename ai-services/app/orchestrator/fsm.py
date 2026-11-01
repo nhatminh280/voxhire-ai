@@ -393,17 +393,20 @@ REFUSAL_MOVES = frozenset({"hint_request", "refer_hr", "redirect", "redirect_tri
 
 
 def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bool) -> str | None:
-    """B2: turn ``i`` is a refusal/redirect: repeat the question it re-asked (Q&A: the main one; coding: the nearest asked line)."""
+    """B2: turn ``i`` is a Q&A refusal/redirect: repeat the main question it re-asked, else None.
+    Coding refusals come from ``coding_speech``, a nudge trigger ``_resume`` already skips."""
+    if coding:
+        return None
     if next((q.move for q in c.question_log if q.turn_index == i), "") not in REFUSAL_MOVES:
         return None
     nudges = {q.turn_index for q in c.question_log if q.trigger in NUDGE_TRIGGERS}
     for q in reversed(c.question_log):
         if q.turn_index is None or q.turn_index >= i or q.turn_index in nudges or q.move in REFUSAL_MOVES:
             continue
-        if not coding and q.main_index is None:  # the refusal re-asks the current main question
+        if q.main_index is None:  # the refusal re-asks the current main question
             continue
         t = c.transcript.turns[q.turn_index]
-        if t.phase == phase and not (coding and t.ts < c.problem_started_at):
+        if t.phase == phase:
             return t.content
     return None
 
