@@ -785,7 +785,7 @@ async def test_self_heal_rearms_after_the_session_recovers():
 
 
 async def test_no_self_heal_while_away():
-    rig = Rig({"candidate_left": [view("disconnected")]})
+    rig = Rig({"candidate_left": [view("disconnected")], "tick": [view("disconnected")]})
     await rig.driver.on_dropped()  # away: disconnected is the expected state
     await rig.driver.on_window_expired()  # still away: a tick reply must not rejoin either
     assert "candidate_rejoined" not in [e["type"] for e in rig.client.events]
