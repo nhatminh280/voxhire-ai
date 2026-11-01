@@ -131,9 +131,9 @@ async def test_k2_cognitive_falls_back_to_mock_problems(store, caplog):
 
 
 async def test_k2_problem_count_must_fit_the_directive(store):
-    detail = {**DETAIL, "assignment": {"problems": [
+    detail = {**DETAIL, "position": "Frontend Developer", "assignment": {"problems": [
         {"title": f"P{i}", "difficulty": "easy", "statement": "s"} for i in range(3)]}}
-    with pytest.raises(ValueError):  # mid is project mode: at most 2 items
+    with pytest.raises(ValueError):  # mid + frontend is project mode: at most 2 items
         await voxhire.create_from_detail(store, "v1", detail, "mid")
     with pytest.raises(ValueError):
         await voxhire.create_from_detail(store, "v2", DETAIL, "boss")
@@ -309,7 +309,8 @@ def test_serve_default_level_is_validated_and_glue_off_is_unchanged(store):
     with _glue_client(store) as client:
         assert client.post("/sessions", json=bad).status_code == 422
         too_many = {"problems": [{"title": f"P{i}", "difficulty": "easy", "statement": "s"} for i in range(3)]}
-        body = {"interview_id": "v2", "voxhire_detail": {**DETAIL, "assignment": too_many},
+        body = {"interview_id": "v2",  # a project position: DSA would allow 3 items
+                "voxhire_detail": {**DETAIL, "position": "React Developer", "assignment": too_many},
                 "default_level": "mid"}
         assert client.post("/sessions", json=body).status_code == 422  # does not fit the directive
         assert client.get("/sessions/v1").status_code == 404 and client.get("/sessions/v2").status_code == 404

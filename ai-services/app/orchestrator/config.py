@@ -40,7 +40,6 @@ def switches_for(variant: Variant) -> Switches:
 
 
 class LevelDefaults(BaseModel):
-    coding_mode: CodingMode
     quiz_count: int
     quiz_minutes: int
     qa_minutes: int
@@ -55,22 +54,22 @@ _E, _M, _H = Difficulty.easy, Difficulty.medium, Difficulty.hard
 
 # I31 (user, 2026-10-27): ~1 hour excluding the device precheck. Intern/junior:
 # 2 problems x 15'; mid/senior: one 30' project. Intern vs junior differ by the
-# second problem's difficulty. Intern/junior code DSA, mid/senior a project (I7, I9).
+# second problem's difficulty. The coding type (DSA or project) is not here: coding_plan decides it.
 LEVEL_DEFAULTS: dict[SeniorityLevel, LevelDefaults] = {
     SeniorityLevel.intern: LevelDefaults(
-        coding_mode=CodingMode.dsa, quiz_count=8, quiz_minutes=8, qa_minutes=10,
+        quiz_count=8, quiz_minutes=8, qa_minutes=10,
         problems=[_p(_E, 15), _p(_E, 15)],
     ),
     SeniorityLevel.junior: LevelDefaults(
-        coding_mode=CodingMode.dsa, quiz_count=10, quiz_minutes=10, qa_minutes=12,
+        quiz_count=10, quiz_minutes=10, qa_minutes=12,
         problems=[_p(_E, 15), _p(_M, 15)],
     ),
     SeniorityLevel.mid: LevelDefaults(
-        coding_mode=CodingMode.project, quiz_count=10, quiz_minutes=10, qa_minutes=15,
+        quiz_count=10, quiz_minutes=10, qa_minutes=15,
         problems=[_p(_M, 30)],
     ),
     SeniorityLevel.senior: LevelDefaults(
-        coding_mode=CodingMode.project, quiz_count=8, quiz_minutes=8, qa_minutes=18,
+        quiz_count=8, quiz_minutes=8, qa_minutes=18,
         problems=[_p(_H, 30)],
     ),
 }
@@ -112,16 +111,43 @@ class InterviewRules(BaseModel):
     guard_agent: str = "guard"
 
 
-def directive_for(level: SeniorityLevel, overrides: HrOverrides | None = None) -> AssignmentDirective:
-    """Per-level defaults with HR's per-session overrides on top (I10)."""
+# Mid/senior positions whose name contains one of these get a project, not DSA (case-insensitive).
+# Substring match, so "Reactive systems" counts too: accepted (Claude chọn).
+PROJECT_KEYWORDS: tuple[str, ...] = ("frontend", "front-end", "full-stack", "fullstack", "react")
+
+
+class CodingPlan(BaseModel):
+    """What the candidate codes: the type and the item list."""
+
+    mode: CodingMode
+    problems: list[ProblemSpec]
+
+
+def coding_plan(level: SeniorityLevel, position: str = "", mode: CodingMode | None = None) -> CodingPlan:
+    """The one rule for coding type and items: intern/junior DSA; mid/senior project when the
+    position matches PROJECT_KEYWORDS, else DSA; HR's ``mode`` beats the rule. Items follow the level."""
+    if level not in LEVEL_DEFAULTS:
+        raise ValueError(f"no defaults for level {level.value!r} (I4: intern → senior)")
+    if mode is None:
+        senior_side = level in (SeniorityLevel.mid, SeniorityLevel.senior)
+        is_project = senior_side and any(k in position.lower() for k in PROJECT_KEYWORDS)
+        mode = CodingMode.project if is_project else CodingMode.dsa
+    # copies: defaults stay untouched; an HR-forced project keeps the level's items (validator allows <= 2)
+    return CodingPlan(mode=mode, problems=[p.model_copy() for p in LEVEL_DEFAULTS[level].problems])
+
+
+def directive_for(level: SeniorityLevel, overrides: HrOverrides | None = None,
+                  position: str = "") -> AssignmentDirective:
+    """Per-level defaults with HR's per-session overrides on top (I10); ``position`` picks DSA vs project."""
     if level not in LEVEL_DEFAULTS:
         raise ValueError(f"no defaults for level {level.value!r} (I4: intern → senior)")
     d, o = LEVEL_DEFAULTS[level], overrides or HrOverrides()
+    plan = coding_plan(level, position, o.coding_mode)
     return AssignmentDirective(
-        coding_mode=d.coding_mode,
-        ai_assistant_enabled=d.coding_mode == CodingMode.project,
+        coding_mode=plan.mode,
+        ai_assistant_enabled=plan.mode == CodingMode.project,
         quiz_count=o.quiz_count or d.quiz_count,
         quiz_minutes=o.quiz_minutes or d.quiz_minutes,
         qa_minutes=o.qa_minutes or d.qa_minutes,
-        problems=[p.model_copy() for p in o.problems or d.problems],  # copies: defaults stay untouched
+        problems=[p.model_copy() for p in o.problems or plan.problems],
     )

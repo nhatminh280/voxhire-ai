@@ -293,6 +293,7 @@ class HrOverrides(BaseModel):
     quiz_minutes: int | None = Field(None, ge=1, le=30)
     qa_minutes: int | None = Field(None, ge=1, le=30)
     problems: list[ProblemSpec] | None = Field(None, min_length=1, max_length=5)
+    coding_mode: CodingMode | None = None  # HR forces DSA or project; None = the level/position rule
 
 
 # ---------------------------------------------------------------------------

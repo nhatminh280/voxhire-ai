@@ -122,7 +122,7 @@ def new_context(interview_id: str, request: InterviewRequest,
         interview_id=interview_id,
         variant=variant,
         request=request,
-        directive=directive_for(request.level, request.overrides),
+        directive=directive_for(request.level, request.overrides, request.position),
         transcript=TranscriptContract(interview_id=interview_id),
     )
 

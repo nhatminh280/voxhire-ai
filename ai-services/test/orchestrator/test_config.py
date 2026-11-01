@@ -3,7 +3,9 @@
 import pytest
 
 from app.contracts import CodingMode, Difficulty, HrOverrides, ProblemSpec, SeniorityLevel, Variant
-from app.orchestrator.config import TimingRules, directive_for, switches_for
+from app.orchestrator.config import TimingRules, coding_plan, directive_for, switches_for
+
+L = SeniorityLevel
 
 
 def test_variant_presets():
@@ -21,12 +23,12 @@ def test_intern_gets_two_item_coding_interview_without_ai():
 
 
 def test_level_defaults_match_decision_i31():
-    # ~1 hour excluding the precheck: intern/junior 2 x 15', mid/senior one 30' project
+    # ~1 hour excluding the precheck: intern/junior 2 x 15', mid/senior one 30' item
     want = {
         SeniorityLevel.intern: (CodingMode.dsa, 8, 8, 10, [("easy", 15), ("easy", 15)]),
         SeniorityLevel.junior: (CodingMode.dsa, 10, 10, 12, [("easy", 15), ("medium", 15)]),
-        SeniorityLevel.mid: (CodingMode.project, 10, 10, 15, [("medium", 30)]),
-        SeniorityLevel.senior: (CodingMode.project, 8, 8, 18, [("hard", 30)]),
+        SeniorityLevel.mid: (CodingMode.dsa, 10, 10, 15, [("medium", 30)]),      # no position: DSA
+        SeniorityLevel.senior: (CodingMode.dsa, 8, 8, 18, [("hard", 30)]),
     }
     for level, (mode, quiz_count, quiz_minutes, qa_minutes, problems) in want.items():
         d = directive_for(level)
@@ -35,8 +37,49 @@ def test_level_defaults_match_decision_i31():
 
 
 def test_mid_gets_one_project_with_ai():
-    d = directive_for(SeniorityLevel.mid)
+    d = directive_for(SeniorityLevel.mid, None, "React Developer")
     assert d.coding_mode == CodingMode.project and d.ai_assistant_enabled and len(d.problems) == 1
+
+
+@pytest.mark.parametrize("level,position,mode,diffs,minutes", [
+    (L.intern, "Backend Intern", CodingMode.dsa, ["easy", "easy"], [15, 15]),
+    (L.junior, "Frontend Developer", CodingMode.dsa, ["easy", "medium"], [15, 15]),  # intern/junior luôn DSA
+    (L.mid, "Backend Engineer", CodingMode.dsa, ["medium"], [30]),
+    (L.mid, "Senior React Developer", CodingMode.project, ["medium"], [30]),
+    (L.senior, "Full-Stack Engineer", CodingMode.project, ["hard"], [30]),
+    (L.senior, "Data Engineer", CodingMode.dsa, ["hard"], [30]),
+])
+def test_coding_plan_by_level_and_position(level, position, mode, diffs, minutes):
+    plan = coding_plan(level, position)
+    assert plan.mode == mode
+    assert [p.difficulty.value for p in plan.problems] == diffs
+    assert [p.minutes for p in plan.problems] == minutes
+
+
+def test_coding_plan_edge_positions():
+    assert coding_plan(L.mid, "").mode == CodingMode.dsa
+    assert coding_plan(L.mid, "FRONT-END lead").mode == CodingMode.project
+    assert coding_plan(L.mid, "Reactive systems").mode == CodingMode.project  # chứa "react": chấp nhận (Claude chọn)
+
+
+def test_hr_mode_override_wins():
+    assert coding_plan(L.mid, "Frontend", CodingMode.dsa).mode == CodingMode.dsa
+    assert coding_plan(L.mid, "Backend", CodingMode.project).mode == CodingMode.project
+
+
+def test_project_override_keeps_directive_valid():
+    d = directive_for(L.intern, HrOverrides(coding_mode=CodingMode.project), "Backend Intern")
+    assert d.coding_mode == CodingMode.project and d.ai_assistant_enabled
+    assert len(d.problems) <= 2
+
+
+def test_directive_assistant_only_in_project():
+    assert not directive_for(L.senior, None, "Backend").ai_assistant_enabled
+    assert directive_for(L.senior, None, "Frontend").ai_assistant_enabled
+
+
+def test_directive_for_default_position_keeps_old_signature():
+    assert directive_for(L.junior).problems == coding_plan(L.junior).problems
 
 
 def test_hr_override_replaces_problem_mix():
@@ -49,7 +92,7 @@ def test_hr_override_replaces_problem_mix():
 def test_hr_cannot_give_three_projects():
     three = [ProblemSpec(difficulty=Difficulty.medium, minutes=20)] * 3
     with pytest.raises(ValueError):
-        directive_for(SeniorityLevel.mid, HrOverrides(problems=three))
+        directive_for(SeniorityLevel.mid, HrOverrides(problems=three), "React Developer")  # project: max 2
 
 
 def test_manager_has_no_defaults():

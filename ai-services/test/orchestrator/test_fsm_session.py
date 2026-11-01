@@ -36,6 +36,7 @@ from app.contracts import (
     Tick,
     Variant,
 )
+from app.orchestrator.config import directive_for
 from app.orchestrator.fsm import planned_qa, transition
 from test.orchestrator.factories import RULES, T0, apply, at_state, make_assignment
 
@@ -260,6 +261,7 @@ def test_signal_is_forwarded_with_phase_and_policy():
     assert fwd.type == "forward_signal" and fwd.context.phase == SessionPhase.quiz
     assert not fwd.context.ai_assistant_enabled
     mid = at_state(S.in_coding, level=SeniorityLevel.mid)
+    mid = mid.model_copy(update={"directive": directive_for(SeniorityLevel.mid, None, "React Developer")})  # project
     fwd = transition(mid, _signal(T0 + 200), RULES).effects[0]
     assert fwd.context.phase == SessionPhase.project and fwd.context.ai_assistant_enabled
 
