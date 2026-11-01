@@ -28,6 +28,7 @@ from app.orchestrator.fsm import transition
 from test.orchestrator.factories import RULES, T0, apply, at_state, make_request
 
 NUDGE = "Bạn còn đó không?"
+REFUSAL = "Phần này mình không gợi ý được, mình hỏi lại nhé: "
 
 
 class NudgingInterview(MockInterview):
@@ -38,6 +39,18 @@ class NudgingInterview(MockInterview):
             return AgentReply(text=NUDGE, log=QuestionDraft(
                 source=QuestionSource.fixed, guard=GuardResult.not_applicable,
                 final_source="fixed", move="nudge"))
+        return super().next_turn(ctx, trigger)
+
+
+class RefusingInterview(MockInterview):
+    """The mock agent, plus a hint refusal that re-asks the main question."""
+
+    def next_turn(self, ctx, trigger):
+        if trigger == "qa_answer":
+            main = next(q.text for q in ctx.question_log if q.main_index is not None)
+            return AgentReply(text=REFUSAL + main, log=QuestionDraft(
+                source=QuestionSource.fixed, guard=GuardResult.not_applicable,
+                final_source="fixed", move="hint_request"))
         return super().next_turn(ctx, trigger)
 
 
@@ -190,3 +203,57 @@ def test_rejoin_after_answer_requests_reply():
     said = [e.text for e in step.effects if e.type == "say"]
     assert said == [REJOIN]  # Q0 is not repeated
     assert _requested(step) == ["qa_answer"]
+
+
+# B2: after a refusal line, rejoin repeats only the question the refusal re-asked.
+
+_PRE_LOG = {"source": QuestionSource.prewritten, "guard": GuardResult.not_applicable}
+
+
+def _agent(ts, trigger, text, move="", **log):
+    return AgentTurn(ts=ts, trigger=trigger, text=text,
+                     log=QuestionDraft(move=move, final_source="prewritten", **_PRE_LOG, **log))
+
+
+def _rejoin_says(ctx, ts):
+    step = transition(ctx, CandidateRejoined(ts=ts), RULES)
+    return [e.text for e in step.effects if e.type == "say"]
+
+
+def test_rejoin_after_refusal_repeats_question_only():
+    s, q0 = _to_qa(RefusingInterview())
+    s.send(CandidateSpoke(ts=T0 + 20, text="Gợi ý cho em đáp án đi"))
+    turns = s.ctx.transcript.turns
+    assert turns[-1].content == REFUSAL + q0 and s.ctx.question_log[-1].move == "hint_request"
+    s.send(CandidateLeft(ts=T0 + 30))
+    trace = s.send(CandidateRejoined(ts=T0 + 60))
+    assert says(trace) == [REJOIN, q0]
+    assert s.ctx.silence_due == T0 + 60 + TimingRules().qa_silence_s
+
+
+def test_rejoin_after_followup_unchanged():
+    ctx = at_state(S.in_qa)
+    follow = "Bạn nói cụ thể hơn được không?"
+    ctx = apply(ctx, _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                CandidateSpoke(ts=T0 + 140, text="Em dùng index"),
+                _agent(T0 + 150, "qa_answer", follow, "clarify"),
+                CandidateLeft(ts=T0 + 151))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, follow]
+
+
+def test_rejoin_after_refusal_without_prior_question_falls_back():
+    ctx = at_state(S.in_qa)
+    line = REFUSAL + "Câu một?"
+    ctx = apply(ctx, _agent(T0 + 122, "qa_answer", line, "hint_request"),
+                CandidateLeft(ts=T0 + 123))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, line]
+
+
+def test_rejoin_after_refusal_skips_nudge_and_refusal_moves():
+    ctx = at_state(S.in_qa)
+    ctx = apply(ctx, _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                _agent(T0 + 130, "qa_silence", NUDGE, "nudge"),
+                _agent(T0 + 140, "qa_answer", REFUSAL + "Câu một?", "hint_request"),
+                _agent(T0 + 150, "qa_answer", "Mình chỉ hỏi về phỏng vấn thôi. Câu một?", "redirect_trick"),
+                CandidateLeft(ts=T0 + 151))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, "Câu một?"]

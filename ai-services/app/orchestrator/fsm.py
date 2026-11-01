@@ -382,11 +382,28 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
             c.silence_due = e.ts + r.qa_silence_s
         elif coding and not c.post_problem_open:
             c.silence_due = e.ts + r.coding_silence_s
-        return [Say(text=t.content)]
+        return [Say(text=_reasked(c, i, phase, coding) or t.content)]
     # The opening or review turn was dropped as stale while the candidate was leaving.
     if coding and c.post_problem_open:
         return [RequestAgentTurn(trigger="problem_submitted")]
     return [RequestAgentTurn(trigger="problem_start" if coding else "qa_start")]
+
+
+REFUSAL_MOVES = frozenset({"hint_request", "refer_hr", "redirect", "redirect_trick"})  # lines that only turn the candidate back
+
+
+def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bool) -> str | None:
+    """B2: turn ``i`` is a refusal/redirect: the question it re-asked is the nearest earlier asked line."""
+    if next((q.move for q in c.question_log if q.turn_index == i), "") not in REFUSAL_MOVES:
+        return None
+    nudges = {q.turn_index for q in c.question_log if q.trigger in NUDGE_TRIGGERS}
+    for q in reversed(c.question_log):
+        if q.turn_index is None or q.turn_index >= i or q.turn_index in nudges or q.move in REFUSAL_MOVES:
+            continue
+        t = c.transcript.turns[q.turn_index]
+        if t.phase == phase and not (coding and t.ts < c.problem_started_at):
+            return t.content
+    return None
 
 
 def _to_awaiting_hr(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
