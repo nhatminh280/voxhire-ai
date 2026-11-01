@@ -15,8 +15,6 @@ import os
 REPO_ROOT = Path(os.environ.get("VOXHIRE_REPO_ROOT", Path(__file__).resolve().parents[2]))
 CONFIG_FILE = REPO_ROOT / "configs" / "backend-services.yml"
 
-_deploy_env = os.environ.get("DEPLOY_ENV", "dev")
-
 
 def _load_yaml_config() -> dict[str, Any]:
     if not CONFIG_FILE.exists():
@@ -43,11 +41,11 @@ class YamlConfigSource(PydanticBaseSettingsSource):
 
 
 class Settings(BaseSettings):
-    # Non-secret defaults from yaml; secrets from .env.{deploy_env}.
-    # Precedence: env > .env.{deploy_env} > yaml.
+    # Non-secret defaults from yaml; secrets from the repo-root .env.
+    # Precedence: env > .env > yaml.
 
     model_config = SettingsConfigDict(
-        env_file=str(REPO_ROOT / f".env.{_deploy_env}"),
+        env_file=str(REPO_ROOT / ".env"),
         env_file_encoding="utf-8",
         env_prefix="",
         case_sensitive=False,
@@ -61,9 +59,6 @@ class Settings(BaseSettings):
     host: str
     port: int
     cors_origins: str
-
-    # --- Deploy environment ---
-    deploy_env: str = "dev"
 
     # --- Database ---
     database_url: str = ""
