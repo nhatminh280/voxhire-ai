@@ -31,22 +31,21 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
     ``{"end": True}``.
 
     ``problem`` = ``{"index", "total", "deadline"}`` of the item now open (None outside coding):
-    each ``problem_start`` turn is preceded by a ``ui:problem`` so the screen shows the item
-    before the agent reads it out (also on a rejoin mid-item).
+    each ``problem_start`` request puts a ``ui:problem`` first in its step (right after the screen
+    switch), before any line of that step, so the item is on screen before the intro or the agent
+    reads it out (also on a rejoin mid-item).
     """
     out: list[dict] = []
     ended = False
-    start_pending = False  # a problem_start turn was requested and its line has not come yet
     for step in trace:
         event, frm, to = step["event"], step["from"], step["to"]
-        if event.get("type") == "agent_turn":
-            if start_pending:  # this turn answers the request: the screen goes first
-                out.append(_ui("ui:problem", problem))
-                start_pending = False
-            if event.get("text"):
-                out.append({"say": event["text"]})
+        if event.get("type") == "agent_turn" and event.get("text"):
+            out.append({"say": event["text"]})
         if to == "in_coding" and frm != "in_coding":  # also on rejoin: screen follows the part
             out.append({"switch_mode": "code"})
+        if problem is not None and any(fx.get("type") == "request_agent_turn" and
+                                       fx.get("trigger") == "problem_start" for fx in step["effects"]):
+            out.append(_ui("ui:problem", problem))  # the screen first: the intro says it is shown
         for fx in step["effects"]:
             if fx.get("type") == "say":
                 out.append({"say": fx["text"]})
@@ -54,16 +53,12 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
                 line = intro_line(fx["phase"], fx["items"], fx["minutes"])
                 if line is not None:
                     out.append({"say": line})
-            elif fx.get("type") == "request_agent_turn":
-                start_pending = start_pending or (fx.get("trigger") == "problem_start" and problem is not None)
             elif fx.get("type") == "timer_warning":
                 out.append(_ui("ui:timer_warning", {"phase": fx.get("phase")}))
         if to == "failed" and frm != "failed":
             out.append({"say": FAILED_LINE})
         if to in END_STATES and frm not in END_STATES:
             ended = True
-    if start_pending:  # the turn never came (dropped or still to come): the screen must not wait for it
-        out.append(_ui("ui:problem", problem))
     if ended:
         out.append({"end": True})  # at most one, always last
     return out

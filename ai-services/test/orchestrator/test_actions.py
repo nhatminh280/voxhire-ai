@@ -158,14 +158,14 @@ def test_problem_start_emits_ui_problem_before_say():
     assert len(acts) == 2
 
 
-def test_ui_problem_follows_screen_switch_and_intro():
+def test_ui_problem_follows_screen_switch_and_precedes_intro():
     trace = [
         _e("in_qa", "in_coding", {"type": "part_submitted"},
            [_intro("coding", 1, 15), {"type": "request_agent_turn", "trigger": "problem_start"}]),
         _turn("in_coding", "in_coding", "Bài 1: ..."),
     ]
     assert actions_from_trace(trace, problem=PROBLEM) == [
-        {"switch_mode": "code"}, {"say": CODING_INTRO}, UI_PROBLEM, {"say": "Bài 1: ..."}]
+        {"switch_mode": "code"}, UI_PROBLEM, {"say": CODING_INTRO}, {"say": "Bài 1: ..."}]
 
 
 def test_ui_problem_comes_after_last_qa_line_in_the_same_step():
@@ -176,17 +176,33 @@ def test_ui_problem_comes_after_last_qa_line_in_the_same_step():
         _turn("in_coding", "in_coding", "Bài 1: ..."),
     ]
     acts = actions_from_trace(trace, problem=PROBLEM)
-    assert acts == [{"say": "Hết phần hỏi đáp"}, {"switch_mode": "code"}, {"say": CODING_INTRO},
-                    UI_PROBLEM, {"say": "Bài 1: ..."}]
+    assert acts == [{"say": "Hết phần hỏi đáp"}, {"switch_mode": "code"}, UI_PROBLEM,
+                    {"say": CODING_INTRO}, {"say": "Bài 1: ..."}]
+
+
+def test_second_item_has_ui_problem_then_item_line_without_intro():
+    problem = {"index": 1, "total": 2, "deadline": 2000.0}
+    trace = [
+        _e("in_coding", "in_coding", {"type": "agent_turn", "trigger": "problem_submitted", "text": None},
+           [{"type": "request_agent_turn", "trigger": "problem_start"}]),
+        _turn("in_coding", "in_coding", "Bài 2: ..."),
+    ]
+    assert actions_from_trace(trace, problem=problem) == [
+        {"ui": {"type": "ui:problem", "payload": problem}}, {"say": "Bài 2: ..."}]
+
+
+def test_rejoin_mid_item_puts_ui_problem_before_rejoin_line():
+    trace = [
+        _e("disconnected", "in_coding", {"type": "candidate_rejoined"},
+           [{"type": "notify_hr"}, _say(REJOIN), {"type": "request_agent_turn", "trigger": "problem_start"}]),
+        _turn("in_coding", "in_coding", "Bài 1: ..."),
+    ]
+    assert actions_from_trace(trace, problem=PROBLEM) == [
+        {"switch_mode": "code"}, UI_PROBLEM, {"say": REJOIN}, {"say": "Bài 1: ..."}]
 
 
 def test_silent_problem_start_turn_still_emits_ui_problem():
     assert actions_from_trace(_problem_start_trace(None), problem=PROBLEM) == [UI_PROBLEM]
-
-
-def test_unanswered_problem_start_request_emits_ui_problem_at_the_end():
-    trace = _problem_start_trace("x")[:1]
-    assert actions_from_trace(trace, problem=PROBLEM) == [UI_PROBLEM]
 
 
 def test_other_triggers_do_not_emit_ui_problem():

@@ -615,7 +615,8 @@ async def test_first_problem_ui_reaches_worker_with_screen_switch(store, clock):
     v = await store.send("i1", TICK)  # Q&A ran out: coding starts at the worker's tick
     ctx = await store._ctx(await store._open("i1"))
     assert _ui_of(v, "ui:problem") == [{"index": 0, "total": 2, "deadline": ctx.deadline}]
-    assert {"switch_mode": "code"} in v.actions
+    kinds = [next(iter(a)) if "ui" not in a else a["ui"]["type"] for a in v.actions]
+    assert kinds[:4] == ["switch_mode", "ui:problem", "say", "say"]  # screen, screen, intro, item line
 
 
 async def test_timer_warning_ui_reaches_worker(store, clock):
