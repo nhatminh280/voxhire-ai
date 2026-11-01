@@ -257,3 +257,14 @@ def test_rejoin_after_refusal_skips_nudge_and_refusal_moves():
                 _agent(T0 + 150, "qa_answer", "Mình chỉ hỏi về phỏng vấn thôi. Câu một?", "redirect_trick"),
                 CandidateLeft(ts=T0 + 151))
     assert _rejoin_says(ctx, T0 + 200) == [REJOIN, "Câu một?"]
+
+
+def test_rejoin_after_followup_then_refusal_repeats_main_question():
+    ctx = at_state(S.in_qa)
+    ctx = apply(ctx, _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                CandidateSpoke(ts=T0 + 140, text="Em dùng index"),
+                _agent(T0 + 150, "qa_answer", "Bạn nói cụ thể hơn được không?", "dig"),
+                CandidateSpoke(ts=T0 + 160, text="Gợi ý cho em đáp án đi"),
+                _agent(T0 + 170, "qa_answer", REFUSAL + "Câu một?", "hint_request"),
+                CandidateLeft(ts=T0 + 171))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, "Câu một?"]
