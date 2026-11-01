@@ -726,6 +726,84 @@ async def test_left_after_a_rejoin_is_sent_again_on_close():
         "candidate_left", "candidate_rejoined", "candidate_left"]
 
 
+class GatedClient(FakeClient):
+    """``candidate_spoke`` blocks until ``gate`` is set: a slow LLM turn holding the send lock."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = asyncio.Event()
+
+    async def send(self, interview_id: str, event: dict) -> dict:
+        if event["type"] == "candidate_spoke":
+            self.events.append(event)
+            await self.gate.wait()
+            return view(self.default_state)
+        return await super().send(interview_id, event)
+
+
+async def test_close_does_not_wait_on_busy_send(monkeypatch):
+    monkeypatch.setattr(op, "CLOSE_LOCK_WAIT_S", 0.01)  # the real 0.5 s is not worth waiting for
+    rig = Rig()
+    rig.client = GatedClient()
+    rig.driver._client = rig.client
+    turn = asyncio.ensure_future(rig.driver.on_candidate_turn(ANSWER))
+    while not rig.client.events:  # the slow turn now holds the send lock
+        await asyncio.sleep(0)
+    await asyncio.wait_for(rig.driver.on_session_closed(), 1)  # I2: returns, does not queue
+    assert [e["type"] for e in rig.client.events] == ["candidate_spoke"]  # no candidate_left
+    assert rig.driver.ended
+    rig.client.gate.set()
+    await turn
+    assert [e["type"] for e in rig.client.events] == ["candidate_spoke"]
+
+
+async def test_close_sends_left_when_idle():
+    rig = Rig()
+    await rig.driver.on_session_closed()
+    assert rig.client.events == [{"type": "candidate_left"}]
+    assert not rig.driver._send_lock.locked()  # the lock taken with a timeout is released
+
+
+async def test_disconnected_reply_while_present_self_heals():
+    rig = Rig({"candidate_spoke": [view("disconnected", rejected=["not accepted"])]})
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in rig.client.events] == ["candidate_spoke", "candidate_rejoined"]
+
+
+async def test_self_heal_not_repeated():
+    rig = Rig(default_state="disconnected")  # the server keeps answering disconnected
+    await rig.driver.on_candidate_turn(ANSWER)
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in rig.client.events].count("candidate_rejoined") == 1
+
+
+async def test_self_heal_rearms_after_the_session_recovers():
+    rig = Rig({"candidate_spoke": [view("disconnected"), view("in_qa"), view("disconnected")]})
+    for _ in range(3):
+        await rig.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in rig.client.events].count("candidate_rejoined") == 2
+
+
+async def test_no_self_heal_while_away():
+    rig = Rig({"candidate_left": [view("disconnected")]})
+    await rig.driver.on_dropped()  # away: disconnected is the expected state
+    await rig.driver.on_window_expired()  # still away: a tick reply must not rejoin either
+    assert "candidate_rejoined" not in [e["type"] for e in rig.client.events]
+
+
+async def test_no_self_heal_after_end():
+    rig = Rig({"candidate_spoke": [view("disconnected")]})
+    rig.driver.mark_ended()
+    await rig.driver._handle(view("disconnected"))
+    assert rig.client.events == []
+
+
+async def test_bootstrap_left_reply_does_not_trigger_self_heal():
+    rig = Rig({"candidate_left": [view("disconnected")]})
+    await rig.driver.bootstrap(view("in_qa"))  # R20: left then rejoined, the left reply is disconnected
+    assert [e["type"] for e in rig.client.events] == ["candidate_left", "candidate_rejoined"]
+
+
 async def test_window_expired_does_not_speak_to_an_empty_room():
     rig = Rig({"tick": [view("in_qa", [{"say": "Bạn còn đó không?"}, {"switch_mode": "code"}])]})
     await rig.driver.on_dropped()

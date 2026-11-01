@@ -25,6 +25,9 @@ _REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring remind
 _REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
 # Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
 _READY_MAX_S = 200.0
+# I2: a close does not queue behind a send in flight (a slow turn would let the old candidate_left
+# land after the new worker's candidate_rejoined); R20 of the new worker covers the missing left.
+CLOSE_LOCK_WAIT_S = 0.5  # (Claude chọn)
 
 
 class OrchestratorUnavailable(Exception):
@@ -91,6 +94,7 @@ class OrchestratorDriver:
         self._left_sent = False  # candidate_left reached the server and no rejoin since
         self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
         self._end_task: asyncio.Task | None = None  # the (shielded) backend end, kept to be awaited
+        self._healed = False  # I2: one self-heal rejoin per fall into disconnected
         self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
@@ -132,8 +136,12 @@ class OrchestratorDriver:
                     await asyncio.sleep(START_RETRY_S)
         raise OrchestratorUnavailable(str(last)) from last
 
-    async def _handle(self, resp: dict, *, speak: bool = True) -> None:
-        """Run a response's actions; R21: an end state always ends the call, once."""
+    async def _handle(self, resp: dict, *, speak: bool = True, heal: bool = True) -> None:
+        """Run a response's actions; R21: an end state always ends the call, once.
+
+        I2: ``disconnected`` while the candidate is present (a stale candidate_left landed after
+        the rejoin) is healed with one candidate_rejoined. ``heal=False`` for replies where
+        ``disconnected`` is expected (the left of a drop or of a bootstrap)."""
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
@@ -141,6 +149,12 @@ class OrchestratorDriver:
         await self.run(resp.get("actions") or [], speak=speak)
         if resp.get("state") in END_STATES and not self._end_sent:
             await self.run([{"end": True}])
+        if resp.get("state") != "disconnected":
+            self._healed = False  # recovered: a later fall may be healed again
+        elif heal and not self._healed and not self.away and not self.ended:
+            self._healed = True  # before the send: its own reply must not loop
+            logger.warning("orchestrator is disconnected while the candidate is present: rejoining")
+            await self._send_and_handle({"type": "candidate_rejoined"})
 
     async def _send_and_handle(self, event: dict, *, speak: bool = True) -> bool:
         """Send, then run the response. False if the send failed (nothing ran)."""
@@ -190,7 +204,7 @@ class OrchestratorDriver:
             await self.run([{"say": FAILED_LINE}, {"end": True}])
             return
         for resp in responses:
-            await self._handle(resp)
+            await self._handle(resp, heal=resp is responses[-1])  # the left reply is disconnected
 
     async def _wait_ready(self) -> None:
         try:
@@ -220,7 +234,7 @@ class OrchestratorDriver:
         except Exception as exc:  # noqa: BLE001 - on_session_closed sends it again
             logger.warning("orchestrator candidate_left failed: %s", exc)
             return
-        await self._handle(resp)  # R21: a terminal reply still ends
+        await self._handle(resp, heal=False)  # R21: a terminal reply still ends
 
     @_never_raise
     async def on_window_expired(self) -> None:
@@ -281,12 +295,18 @@ class OrchestratorDriver:
             await self._backend_end()
             return
         try:
-            async with self._send_lock:
-                if self._left_sent:  # after a drop the server already has candidate_left
-                    return
-                await self._post({"type": "candidate_left"})
+            await asyncio.wait_for(self._send_lock.acquire(), CLOSE_LOCK_WAIT_S)
+        except asyncio.TimeoutError:
+            logger.info("send in flight at close: candidate_left skipped (the next worker rejoins)")
+            return
+        try:
+            if self._left_sent:  # after a drop the server already has candidate_left
+                return
+            await self._post({"type": "candidate_left"})
         except Exception as exc:  # noqa: BLE001 - leaving anyway
             logger.warning("orchestrator candidate_left failed: %s", exc)
+        finally:
+            self._send_lock.release()
 
     def mark_ended(self) -> None:
         """VoxHire ended the session itself (R14): stop forwarding, call nothing."""
