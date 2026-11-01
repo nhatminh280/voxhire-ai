@@ -1,8 +1,10 @@
+import asyncio
 import io
+from datetime import datetime, timedelta, timezone
 
 import pytest
-
-from app.services import livekit_service
+from app.services import inspector_agent, livekit_service
+from app.services.inspector_agent import _to_backward_compatible
 
 CV_BYTES = (
     b"Nguyen Van A\n"
@@ -11,6 +13,41 @@ CV_BYTES = (
     b"Skills\nPython, FastAPI, PostgreSQL\n\n"
     b"Experience\nBackend Engineer at FooCorp\n"
 )
+
+MOCK_REPORT = {
+    "candidate_name": "Test Candidate",
+    "position": "Backend Engineer",
+    "track": "tech",
+    "overall_score": 4.0,
+    "recommendation": "hire",
+    "summary": "Solid answers with concrete examples.",
+    "competencies": [
+        {
+            "name": "Technical depth",
+            "score": 4.2,
+            "weight": 0.6,
+            "rationale": "Explained trade-offs concretely.",
+        },
+        {
+            "name": "Communication",
+            "score": 3.8,
+            "weight": 0.4,
+            "rationale": "Clear, structured answers.",
+        },
+    ],
+    "strengths": ["Concrete examples from real work."],
+    "concerns": [],
+    "red_flags": [],
+    "coding_eval": None,
+    "integrity": {
+        "total_violations": 0,
+        "high_severity_count": 0,
+        "counts_by_kind": {},
+        "risk": "clean",
+        "note": "No anomalies detected during the session.",
+    },
+    "is_mock": True,
+}
 
 
 def _cv_file():
@@ -23,6 +60,24 @@ def _form():
         "position": "Backend Engineer",
         "special_requirements": "Focus on system design.",
     }
+
+
+async def _create(client):
+    resp = await client.post(
+        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["interview_id"]
+
+
+async def _wait_status(client, interview_id, status, tries: int = 50):
+    """Poll the detail endpoint until the background task lands (or fail)."""
+    for _ in range(tries):
+        detail = await client.get(f"/api/v1/interviews/{interview_id}")
+        if detail.json().get("status") == status:
+            return detail.json()
+        await asyncio.sleep(0.1)
+    pytest.fail(f"interview never reached status {status!r}")
 
 
 async def test_health(app_client):
@@ -97,8 +152,27 @@ async def test_join_token_marks_in_progress(app_client, monkeypatch):
         livekit_service, "dispatch_interview_agent", fake_dispatch
     )
 
+    # Simulate the room state: after the first dispatch the agent IS in the
+    # room, so a second join-token call must not dispatch it again. (The
+    # route checks the real LiveKit server; unpatched it would depend on a
+    # live server reporting an empty room.)
+    room_checks = []
+
+    async def fake_agent_in_room(room_name):
+        room_checks.append(room_name)
+        return len(room_checks) > 1
+
+    monkeypatch.setattr(livekit_service, "agent_in_room", fake_agent_in_room)
+
+    # A slot that is already open for joining: the join gate opens at
+    # scheduled_at − slot_open_buffer_minutes (10), so a slot 5 minutes out
+    # is joinable now. Without this the auto-picked future slot 403s with
+    # session_not_open.
+    slot = datetime.now(timezone.utc) + timedelta(minutes=5)
     create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
+        "/api/v1/interviews/generate-link",
+        data={**_form(), "scheduled_at": slot.isoformat()},
+        files=_cv_file(),
     )
     iid = create.json()["interview_id"]
 
@@ -158,39 +232,64 @@ async def test_transcript_append_persists_and_broadcasts_agent_turn(
     ]
 
 
-async def test_end_generates_report_then_fetch(app_client):
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
+async def test_end_evaluates_then_report_tolerates_missing_pdf(
+    app_client, monkeypatch
+):
+    """The P4 mock-report read path: /end → background scoring → COMPLETED
+    with a report that carries NO PDF — /report still serves it, /report.pdf
+    404s instead of crashing, and the is_mock marker survives storage."""
+    iid = await _create(app_client)
+
+    async def fake_generate_report(interview, proctor_events=None):
+        # The real service applies the compat transform before returning;
+        # mirror that so the stored report has the frontend keys.
+        return _to_backward_compatible(dict(MOCK_REPORT)), None
+
+    monkeypatch.setattr(
+        inspector_agent, "generate_report", fake_generate_report
     )
-    iid = create.json()["interview_id"]
 
     end = await app_client.post(f"/api/v1/interviews/{iid}/end")
-    assert end.status_code == 200
-    report = end.json()["report"]
-    assert report["is_mock"] is True
-    assert end.json()["status"] == "completed"
+    assert end.status_code == 200, end.text
+    # /end returns immediately — scoring runs in the background
+    assert end.json()["status"] == "evaluating"
+    assert end.json()["report"] is None
+
+    detail = await _wait_status(app_client, iid, "completed")
+    assert detail["report"]["is_mock"] is True  # marker preserved, not forced off
+    # backward-compat keys the frontend ReportBlock reads are present
+    assert detail["report"]["competency_scores"][0]["competency"] == "Technical depth"
+    assert detail["report"]["interview_summary"] == "Solid answers with concrete examples."
 
     fetched = await app_client.get(f"/api/v1/interviews/{iid}/report")
     assert fetched.status_code == 200
-    assert fetched.json()["report"]["interview_id"] == iid
+    body = fetched.json()
+    assert body["report"]["is_mock"] is True
+    assert body["report_path"] is None
+
+    # the PDF-less read path: no stored object → 404, not 500
+    pdf = await app_client.get(f"/api/v1/interviews/{iid}/report.pdf")
+    assert pdf.status_code == 404
 
 
 async def test_report_before_end_is_404(app_client):
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
-    )
-    iid = create.json()["interview_id"]
+    iid = await _create(app_client)
 
     resp = await app_client.get(f"/api/v1/interviews/{iid}/report")
     assert resp.status_code == 404
 
 
-async def test_join_token_conflict_after_completed(app_client):
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
+async def test_join_token_conflict_after_completed(app_client, monkeypatch):
+    async def fake_generate_report(interview, proctor_events=None):
+        return _to_backward_compatible(dict(MOCK_REPORT)), None
+
+    monkeypatch.setattr(
+        inspector_agent, "generate_report", fake_generate_report
     )
-    iid = create.json()["interview_id"]
+
+    iid = await _create(app_client)
     await app_client.post(f"/api/v1/interviews/{iid}/end")
+    await _wait_status(app_client, iid, "completed")
 
     resp = await app_client.get(f"/api/v1/interviews/{iid}/join-token")
     assert resp.status_code == 409

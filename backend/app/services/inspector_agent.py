@@ -35,7 +35,10 @@ def _to_backward_compatible(report: dict) -> dict:
         for c in comps
     ]
     report["interview_summary"] = report.get("summary", "")
-    report["is_mock"] = False
+    # Preserve the upstream marker instead of forcing it off: the real
+    # inspector always sends False, while the mock provider (P4) sends True —
+    # demo reports must stay identifiable in the UI and the stored data.
+    report["is_mock"] = bool(report.get("is_mock", False))
     return report
 
 

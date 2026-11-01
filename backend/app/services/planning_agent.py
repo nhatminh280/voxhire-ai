@@ -95,7 +95,11 @@ async def generate_plan(req: PlanRequest, cv: CVFields) -> InterviewPlan:
             )
             resp.raise_for_status()
             plan = InterviewPlan.model_validate(resp.json())
-            plan.source = "planning-agent"
+            # Normalize provenance, but keep the mock marker: plans served by
+            # the mock provider (LLM_PROVIDER=mock, P4) stay identifiable as
+            # demo data in storage and the UI.
+            if plan.source != "mock":
+                plan.source = "planning-agent"
             return plan
     except Exception as exc:  # noqa: BLE001 - any failure -> mock fallback
         logger.warning(
