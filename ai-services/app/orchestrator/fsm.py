@@ -68,6 +68,7 @@ from app.contracts import (
     TranscriptTurn,
     Variant,
     WarnCandidate,
+    flatten_files,
 )
 from app.orchestrator.config import TimingRules, directive_for
 from app.orchestrator.evidence import evidence_flags
@@ -575,7 +576,8 @@ def _snapshot(c: InterviewContext, e: CodeSnapshot, r: TimingRules) -> list[Effe
     _expect(c, S.in_coding)
     if c.post_problem_open:
         raise Rejected("this item is already submitted")
-    c.latest_code, c.latest_code_at = e.code, e.ts  # what gets submitted if time runs out (#18)
+    code = e.code if e.code is not None else flatten_files(e.files)  # PROJECT files -> one text
+    c.latest_code, c.latest_code_at = code, e.ts  # what gets submitted if time runs out (#18)
     return []
 
 

@@ -7,6 +7,7 @@ from app.contracts import (
     EVENT_ADAPTER,
     AssignmentDirective,
     CodeRun,
+    CodeSnapshot,
     CodingMode,
     Competency,
     CompetencyScore,
@@ -20,6 +21,7 @@ from app.contracts import (
     ScoreColumn,
     SeniorityLevel,
     Track,
+    flatten_files,
 )
 
 
@@ -159,3 +161,21 @@ def test_final_report_agent_notes_default_empty():
     risk = RiskScore(score=0.0, level=RiskLevel.clean)
     r = FinalReport(interview_id="i", scorecard=card, risk=risk, validity=SessionValidity.valid)
     assert r.agent_notes == []
+
+
+def test_code_snapshot_needs_exactly_one_of_code_or_files():
+    CodeSnapshot(ts=0, code="")  # xoá hết code vẫn hợp lệ
+    CodeSnapshot(ts=0, files={"/App.js": "x"})
+    with pytest.raises(ValidationError):
+        CodeSnapshot(ts=0)
+    with pytest.raises(ValidationError):
+        CodeSnapshot(ts=0, code="a", files={"/A.js": "b"})
+
+
+def test_code_snapshot_with_only_code_parses_as_before():
+    e = EVENT_ADAPTER.validate_python({"type": "code_snapshot", "ts": 1, "code": "x"})
+    assert (e.code, e.files) == ("x", None)
+
+
+def test_flatten_files_is_sorted_and_labelled():
+    assert flatten_files({"/b.js": "B", "/a.js": "A"}) == "// file: /a.js\nA\n\n// file: /b.js\nB"

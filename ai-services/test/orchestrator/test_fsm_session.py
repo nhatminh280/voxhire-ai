@@ -35,6 +35,7 @@ from app.contracts import (
     TestFailure,
     Tick,
     Variant,
+    flatten_files,
 )
 from app.orchestrator.config import directive_for
 from app.orchestrator.fsm import planned_qa, transition
@@ -139,6 +140,15 @@ def test_timeout_submits_the_latest_saved_code():
     res = step.ctx.problem_results[0]
     assert res.auto_submitted and not res.early and res.code == "draft"
     assert _types(step) == ["say", "request_agent_turn"]
+
+
+def test_project_snapshot_is_what_gets_submitted():
+    ctx = at_state(S.in_coding, SeniorityLevel.mid, position="React Developer")
+    files = {"/src/App.js": "export default () => null", "/index.js": "import './src/App'"}
+    ctx = apply(ctx, CodeSnapshot(ts=T0 + 200, files=files))
+    step = transition(ctx, Tick(ts=T0 + 121 + 30 * 60), RULES)  # 30' PROJECT item runs out
+    res = step.ctx.problem_results[0]
+    assert res.auto_submitted and res.code == flatten_files(files)
 
 
 def test_no_review_question_starts_the_next_item_now():

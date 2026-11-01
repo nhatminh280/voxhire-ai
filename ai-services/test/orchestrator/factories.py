@@ -67,8 +67,9 @@ def make_assignment(directive) -> AssignmentContract:
     return AssignmentContract(quiz=quiz, qa_questions=qa, problems=problems)
 
 
-def make_request(level: SeniorityLevel = SeniorityLevel.intern, **kw) -> InterviewRequest:
-    return InterviewRequest(position="Backend Intern", jd="Python, SQL, Docker",
+def make_request(level: SeniorityLevel = SeniorityLevel.intern, position: str = "Backend Intern",
+                 **kw) -> InterviewRequest:
+    return InterviewRequest(position=position, jd="Python, SQL, Docker",
                             level=level, scheduled_at=T0, **kw)
 
 
@@ -84,14 +85,15 @@ def apply(ctx, *events):
 _ORDER = [S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz, S.in_qa, S.in_coding]
 
 
-def at_state(state, level: SeniorityLevel = SeniorityLevel.intern, variant: Variant = Variant.V3):
+def at_state(state, level: SeniorityLevel = SeniorityLevel.intern, variant: Variant = Variant.V3,
+             position: str = "Backend Intern"):
     """Context moved into ``state`` by real transitions.
 
     Times: join at T0, device check passes at T0+60 (quiz starts), quiz
     submitted at T0+120 (Q&A starts), agent has no Q&A question at T0+121
     (coding starts).
     """
-    ctx = apply(new_context("t-1", make_request(level), variant), Start(ts=0))
+    ctx = apply(new_context("t-1", make_request(level, position), variant), Start(ts=0))
     steps = [
         lambda c: PlanReady(ts=1, plan=make_plan(level)),
         lambda c: AssignmentReady(ts=2, assignment=make_assignment(c.directive)),

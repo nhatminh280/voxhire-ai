@@ -837,9 +837,22 @@ class AgentTurn(_Event):
     end_qa: bool = False  # no main questions left: end the Q&A part
 
 
+def flatten_files(files: dict[str, str]) -> str:
+    """PROJECT files -> one string (sorted by path, each under a "// file:" label),
+    so everything downstream keeps reading ``latest_code`` as text."""
+    return "\n\n".join(f"// file: {path}\n{files[path]}" for path in sorted(files))
+
+
 class CodeSnapshot(_Event):
     type: Literal["code_snapshot"] = "code_snapshot"
-    code: str
+    code: str | None = None                 # DSA: one source text ("" = cleared everything)
+    files: dict[str, str] | None = None     # PROJECT: {path: content}
+
+    @model_validator(mode="after")
+    def _one_of(self) -> "CodeSnapshot":
+        if (self.code is None) == (self.files is None):
+            raise ValueError("code_snapshot needs exactly one of code or files")
+        return self
 
 
 class CodeRun(_Event):
