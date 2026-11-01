@@ -41,6 +41,11 @@ ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding})
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
+# Events the backend sends (the worker never does): the backend cannot speak, so what they make the
+# FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
+# the glue adds inside a worker's call stays worker-delivered.
+BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
+                            "code_run", "signal_received", "hr_decision", "review_submitted"})
 
 
 class SessionView(BaseModel):
@@ -51,6 +56,7 @@ class SessionView(BaseModel):
     created: bool = False
     actions: list[dict] = Field(default_factory=list)
     rejected: list[str] = Field(default_factory=list)
+    queued: int = 0  # actions just put in the outbox; non-zero only for a backend event
 
 
 def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
@@ -88,6 +94,10 @@ class SessionStore:
         # Locks are made inside coroutines, never here, so they bind to the running loop.
         # One small lock per id ever seen (Claude chọn: no eviction, the server checks ids first).
         self._locks: dict[str, asyncio.Lock] = {}
+        # Actions caused by backend events, per interview, read and written under that interview's
+        # lock. In memory: lost on restart (Claude chọn). An entry goes only when a worker call drains it,
+        # so an ended session keeps its queued ``end`` for the worker still attached.
+        self._outbox: dict[str, list[dict]] = {}
 
     # ----- public API ------------------------------------------------------------------
 
@@ -114,6 +124,9 @@ class SessionStore:
                    action_filter: ActionFilter | None = None) -> SessionView:
         """Apply one external event (stamped with the server clock) and return the actions.
 
+        A backend event (``BACKEND_EVENTS``) returns ``actions == []`` and ``queued``: its actions go
+        to the outbox. Any other call returns the outbox first, then its own actions, and empties it.
+
         ``KeyError`` (no such session) and ``ValueError`` (bad id or event) come from the checks
         before the event is applied. Anything that fails after that is a ``RuntimeError``: the
         event is already in the checkpoint, so it is a server fault, not a bad request.
@@ -129,7 +142,8 @@ class SessionStore:
             if ev.type == "tick" and self._skip_idle_ticks:
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
-                    return await self._view(session)  # same result as the FSM, minus a checkpoint
+                    # same result as the FSM, minus a checkpoint; the outbox is still handed over
+                    return self._deliver(interview_id, await self._view(session), backend=False)
             try:
                 trace = await asyncio.to_thread(session.send, ev)
                 if follow_up is not None:
@@ -140,7 +154,8 @@ class SessionStore:
                     for extra in extras:
                         extra = extra.model_copy(update={"ts": self._clock()})
                         trace += await asyncio.to_thread(session.send, extra)
-                return await self._view(session, trace=trace, action_filter=action_filter)
+                view = await self._view(session, trace=trace, action_filter=action_filter)
+                return self._deliver(interview_id, view, backend=ev.type in BACKEND_EVENTS)
             except Exception as exc:
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
@@ -174,6 +189,15 @@ class SessionStore:
         if ev.type not in EXTERNAL_EVENTS:
             raise ValueError(f"{ev.type!r} is produced by the runner, not sent from outside")
         return ev
+
+    def _deliver(self, interview_id: str, view: SessionView, *, backend: bool) -> SessionView:
+        """Outbox step of ``send``, under the interview's lock: queue (backend) or drain (worker)."""
+        if backend:
+            if view.actions:
+                self._outbox.setdefault(interview_id, []).extend(view.actions)  # no empty entries
+            return view.model_copy(update={"actions": [], "queued": len(view.actions)})
+        queued = self._outbox.pop(interview_id, [])
+        return view.model_copy(update={"actions": queued + view.actions}) if queued else view
 
     def _is_idle(self, ctx: InterviewContext, now: float) -> bool:
         due = next_due(ctx, self._rules)

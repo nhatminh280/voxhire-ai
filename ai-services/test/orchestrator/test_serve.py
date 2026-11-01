@@ -165,3 +165,11 @@ def test_server_qa_silence_default_40():
 def test_server_qa_silence_rejects_bad_values(bad):
     with pytest.raises(ValueError, match="ORCHESTRATOR_QA_SILENCE_S"):
         _server_config({"ORCHESTRATOR_QA_SILENCE_S": bad})
+
+
+def test_serve_backend_event_returns_queued(client):
+    client.post("/sessions", json=BODY)
+    r = client.post("/sessions/int-1/events", json={"type": "code_run", "passed": 1, "total": 2})
+    assert r.status_code == 200
+    assert r.json()["actions"] == [] and r.json()["queued"] >= 0
+    assert client.post("/sessions/int-1/events", json=JOINED).json()["queued"] == 0  # worker event

@@ -110,11 +110,16 @@ def store_slow(slow, saver, clock, tmp_path):
 
 
 async def _join(store, iid="i1"):
-    """Create the session and walk it to the first Q&A question; return that last view."""
+    """Create the session and walk it to the first Q&A question; return the view that hands it over.
+
+    PRECHECK and SUBMIT come from the backend, so their actions wait in the outbox: the tick
+    that follows is the worker's call that receives the question.
+    """
     await store.create(iid, REQ)
     await store.send(iid, JOINED)
     await store.send(iid, PRECHECK)
-    return await store.send(iid, SUBMIT)
+    await store.send(iid, SUBMIT)
+    return await store.send(iid, TICK)
 
 
 def _says(view):
@@ -256,6 +261,7 @@ async def test_review_window_ticks_are_skipped(store, saver, clock):
     assert (await store.send("i1", TICK)).state == "in_coding"
     await store.send("i1", SUBMIT)  # post_problem_open: one 120 s window, no silence nudge
     assert store._sessions["i1"].ctx.post_problem_open
+    assert _says(await store.send("i1", TICK))  # the question about the solution leaves the outbox
     before = _checkpoints(saver, "i1")
     for _ in range(119):
         clock.advance(1)
@@ -485,3 +491,98 @@ def test_next_due_rules():
 def test_session_view_defaults():
     view = SessionView(interview_id="x", state="scheduled")
     assert view.created is False and view.actions == [] and view.rejected == []
+
+
+# ----- outbox: actions caused by backend events wait for the worker's next call -----
+
+async def _in_coding(store, clock, iid="i1"):
+    """Join, let the Q&A run out; the session is in coding with no outbox yet."""
+    await _join(store, iid)
+    clock.advance(841)
+    assert (await store.send(iid, TICK)).state == "in_coding"
+
+
+async def test_backend_event_actions_go_to_outbox(store, clock):
+    await _in_coding(store, clock)
+    v = await store.send("i1", SUBMIT)
+    assert v.actions == [] and v.queued >= 1
+    w = await store.send("i1", TICK)
+    assert any("say" in a for a in w.actions) and w.queued == 0  # the follow-up question reaches the worker
+
+
+async def test_outbox_drains_once(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    first = await store.send("i1", TICK)
+    second = await store.send("i1", TICK)
+    assert _says(first) and not (set(_says(first)) & set(_says(second)))
+    assert store._outbox == {}
+
+
+async def test_idle_tick_still_drains_outbox(store, saver, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)  # post_problem_open: ticks are idle for the review window
+    before = _checkpoints(saver, "i1")
+    clock.advance(1)
+    v = await store.send("i1", TICK)
+    assert _says(v) and _checkpoints(saver, "i1") == before  # skipped by the FSM, outbox still handed over
+    assert (await store.send("i1", TICK)).actions == []
+
+
+async def test_outbox_order_is_queued_then_new(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    queued = list(store._outbox["i1"])
+    assert queued
+    clock.advance(1800)  # coding deadline: the worker's tick makes its own actions
+    v = await store.send("i1", TICK)
+    assert len(v.actions) > len(queued) and v.actions[:len(queued)] == queued  # outbox first, then new
+    assert v.state == "completed" and v.actions[-1] == {"end": True} and "i1" not in store._outbox
+
+
+async def test_get_does_not_drain_outbox(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    assert (await store.get("i1")).actions == []
+    assert _says(await store.send("i1", TICK))
+
+
+async def test_create_existing_does_not_drain_outbox(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    assert (await store.create("i1", REQ)).actions == []
+    assert _says(await store.send("i1", TICK))
+
+
+CANCEL = {"type": "hr_decision", "choice": "cancel", "actor": "hr-1"}
+
+
+async def test_backend_caused_end_reaches_worker(store):
+    await store.create("i1", REQ)
+    v = await store.send("i1", CANCEL)  # HR cancels before the candidate joins: the FSM ends the session
+    assert v.state == "canceled" and v.actions == [] and v.queued == 1
+    assert "i1" not in store._sessions  # evicted, the outbox is not
+    w = await store.send("i1", TICK)
+    assert w.actions == [{"end": True}]
+    again = await store.send("i1", TICK)
+    assert again.actions == []  # exactly once
+
+
+async def test_outbox_removed_after_worker_drains_ended_session(store):
+    await store.create("i1", REQ)
+    await store.send("i1", CANCEL)
+    assert store._outbox == {"i1": [{"end": True}]}
+    await store.send("i1", TICK)
+    assert "i1" not in store._outbox
+
+
+async def test_backend_event_with_no_actions_leaves_no_entry(store):
+    await store.create("i1", REQ)
+    v = await store.send("i1", {"type": "code_run", "passed": 1, "total": 2})
+    assert v.actions == [] and v.queued == 0 and store._outbox == {}
+
+
+async def test_worker_events_are_not_queued(store):
+    await store.create("i1", REQ)
+    v = await store.send("i1", JOINED)
+    assert v.queued == 0 and store._outbox == {}  # candidate_joined comes from the worker
