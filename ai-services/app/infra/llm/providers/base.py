@@ -8,7 +8,7 @@ LLM_MODEL default, then fail-fast for non-mock providers.
 
 import os
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from agent_framework.openai import OpenAIChatCompletionClient
@@ -118,6 +118,20 @@ class ProviderSpec(ABC):
 
     def postprocess_response(self, purpose: str, response: Any) -> Any:
         return response  # identity in P2; glm-api (P3) overrides (e.g. strip reasoning)
+
+    # ── canned agent runners (concrete in base; mock overrides in P4) ──────
+    def agent_runner(
+        self, agent: str
+    ) -> Callable[[Any], Awaitable[Any]] | None:
+        """Canned agent-output substitute; ``None`` = run the real agent.
+
+        Only the mock provider serves runners: its REST routers ask the
+        ACTIVE provider spec for a runner first and fall through to the real
+        agent when the answer is ``None``. That keeps one dispatch mechanism
+        through the same registry as every LLM client (no per-router mock
+        branches); real providers answer ``None`` for every agent.
+        """
+        return None
 
     # ── client factories (abstract; per provider) ──────────────────────────
     @abstractmethod

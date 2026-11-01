@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 
 from app.agents.planning.agent import run_planning_agent
+from app.infra.llm import get_agent_runner
 from app.schemas.plan import InterviewPlan, PlanRequest
 
 logger = logging.getLogger(__name__)
@@ -16,8 +17,13 @@ async def create_plan(req: PlanRequest) -> InterviewPlan:
 
     Called by the backend when HR submits a new interview request.
     The Planning Agent (MAF) analyzes the inputs and returns an InterviewPlan.
+    Under LLM_PROVIDER=mock the active provider serves a canned fixture
+    runner instead (P4) — same seam, no LLM reachability.
     """
     try:
+        runner = get_agent_runner("planning")
+        if runner is not None:
+            return await runner(req)
         return await run_planning_agent(req)
     except Exception as exc:
         logger.error("Planning agent failed: %s", exc)

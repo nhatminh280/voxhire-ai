@@ -91,7 +91,8 @@ class Settings(BaseSettings):
     openai_base_url: str = ""
     # LLM provider seam (P2): which provider the single factory builds clients
     # from. vllm = pass-through of today's args; glm-api (P3) injects the GLM
-    # gateway quirks; mock lands in P4.
+    # gateway quirks; mock (P4) serves canned agent runners from
+    # ai-services/mock/ and builds no LLM clients at all.
     llm_provider: str = "vllm"
     # Extra per-request kwargs handed to the active provider (e.g. glm-api
     # extra_body). The vllm provider ignores them (no extras); the glm-api

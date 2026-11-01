@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from app.config import Settings
 from app.infra.llm import (
     LLMProviderError,
+    get_agent_runner,
     get_chat_client,
     get_chat_options,
     get_model_id,
@@ -35,6 +36,7 @@ from app.infra.llm.providers.glm_api import (
     GLMApiProviderSpec,
     _glm_reasoning_fallback,
 )
+from app.infra.llm.providers.mock import MockProviderSpec
 from app.infra.llm.providers.vllm import VLLMProviderSpec
 
 
@@ -77,8 +79,8 @@ def test_default_provider_is_vllm():
     provider = get_provider(_settings())
     assert isinstance(provider, VLLMProviderSpec)
     assert provider.provider_id == "vllm"
-    # mock lands in P4 — the registry now holds vllm + glm-api (P3)
-    assert set(PROVIDER_REGISTRY) == {"vllm", "glm-api"}
+    # P4 landed mock — every id the Settings validator accepts is registered.
+    assert set(PROVIDER_REGISTRY) == {"vllm", "glm-api", "mock"}
 
 
 def test_unknown_provider_id_rejected_by_settings():
@@ -91,13 +93,22 @@ def test_known_provider_ids_pass_the_validator(pid):
     assert Settings(_env_file=None, llm_provider=pid).llm_provider == pid
 
 
-@pytest.mark.parametrize("pid", ["mock"])
-def test_unimplemented_known_ids_fail_fast(pid):
-    # The validator accepts them, but the registry holds vllm + glm-api —
-    # it stays the second fail-fast layer until P4 lands mock.
-    s = Settings(_env_file=None, llm_provider=pid)
-    with pytest.raises(LLMProviderError, match="not implemented yet"):
-        get_provider(s)
+def test_mock_provider_serves_runners_not_clients():
+    # P4: mock is implemented — the spec builds canned agent runners for the
+    # three REST agents and raises on every client factory (voice sessions,
+    # coding-assistant chat, and MCP code review are out of mock scope).
+    s = Settings(_env_file=None, llm_provider="mock")
+    provider = get_provider(s)
+    assert isinstance(provider, MockProviderSpec)
+    for agent in ("planning", "assignment", "inspector"):
+        assert callable(get_agent_runner(agent, s))
+    assert get_agent_runner("coding_assistant", s) is None
+    with pytest.raises(LLMProviderError, match="no LLM clients"):
+        provider.chat_client("planning")
+    with pytest.raises(LLMProviderError, match="no LLM clients"):
+        provider.raw_async_client("code_review")
+    with pytest.raises(LLMProviderError, match="no LLM clients"):
+        provider.livekit_llm()
 
 
 def test_unknown_purpose_rejected():

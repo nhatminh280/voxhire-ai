@@ -54,10 +54,12 @@ def test_build_llm_model_and_base_url():
 
 def test_build_llm_delegates_to_active_provider():
     # build_llm is a real delegation to the provider registry, not a copy of
-    # the old body: an unimplemented provider id fails fast here (mock until
-    # P4 — glm-api went live in P3).
+    # the old body: the delegation reaches the ACTIVE spec's livekit row —
+    # under mock (P4) that row intentionally refuses (mock serves canned
+    # runners, never voice LLM clients), proving the call went through the
+    # registry and not some local default.
     s = Settings(_env_file=None, llm_provider="mock")
-    with pytest.raises(LLMProviderError):
+    with pytest.raises(LLMProviderError, match="no LLM clients"):
         build_llm(s)
 
 
