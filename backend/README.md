@@ -31,7 +31,7 @@ and send data messages into rooms.
 | Area | Technology |
 | --- | --- |
 | API | Python 3.12, FastAPI, Uvicorn |
-| Config | pydantic-settings, YAML config, `.env.{DEPLOY_ENV}` |
+| Config | pydantic-settings, YAML config, repo-root `.env` |
 | Database | PostgreSQL, SQLAlchemy 2 async, asyncpg |
 | Auth | JWT via `python-jose`, bcrypt password hashing |
 | Realtime | LiveKit API: access tokens, room data, agent dispatch |
@@ -106,7 +106,7 @@ Swagger UI: <http://localhost:8000/docs>
 Precedence:
 
 ```text
-environment variables > .env.{DEPLOY_ENV} > configs/backend-services.yml
+environment variables > .env > configs/backend-services.yml
 ```
 
 `configs/backend-services.yml` only holds non-secret values. Secrets such as the database
@@ -117,7 +117,6 @@ Key variables:
 
 | Variable | Role |
 | --- | --- |
-| `DEPLOY_ENV` | Picks `.env.dev` or `.env.prod` for the backend |
 | `DATABASE_URL` | Async PostgreSQL DSN |
 | `JWT_SECRET` | Signs HR access tokens |
 | `INTERNAL_SERVICE_KEY` | Lets ai-services call service-only endpoints |
@@ -131,7 +130,7 @@ Key variables:
 Start the infrastructure from the repo root:
 
 ```bash
-docker compose up -d postgres livekit rustfs clickhouse ai-services
+docker compose --profile dev up -d postgres livekit rustfs clickhouse ai-services
 ```
 
 Run the backend natively:
