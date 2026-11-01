@@ -101,6 +101,11 @@ class AssignmentRequest(BaseModel):
         description="'easy' / 'medium' / 'hard': forces the coding item's difficulty "
         "(set per item when /generate builds problems[]).",
     )
+    exclude_titles: list[str] = Field(
+        default_factory=list,
+        description="Titles of problems already chosen for this interview; the agent must "
+        "design a different one (set for items 2..N when /generate builds problems[]).",
+    )
     assignment_brief: str = Field(
         default="",
         description="The Planning Agent's assignment_brief. Its first line is an "

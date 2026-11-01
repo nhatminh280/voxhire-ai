@@ -205,6 +205,12 @@ def build_instructions() -> str:
 
 def build_user_prompt(req: AssignmentRequest) -> str:
     """Build the user message that triggers assignment generation."""
+    # only when non-empty, so the single-call prompt is unchanged
+    exclude = (
+        "\nALREADY USED IN THIS INTERVIEW (do NOT reuse, design a different problem): "
+        + "; ".join(req.exclude_titles)
+        if req.exclude_titles else ""
+    )
     return f"""
 Design an assignment for the following candidate and role.
 
@@ -213,7 +219,7 @@ POSITION: {req.position or "Unspecified"}
 TRACK (if forced): {req.track or "decide yourself"}
 CODING_MODE (if forced): {req.coding_mode or "decide yourself"}
 LEVEL (if known): {req.level or "infer from CV"}
-DIFFICULTY (if forced): {req.difficulty or "decide yourself"}
+DIFFICULTY (if forced): {req.difficulty or "decide yourself"}{exclude}
 
 === ASSIGNMENT BRIEF (from Planning Agent — HONOR its ASSIGNMENT DIRECTIVE) ===
 {req.assignment_brief or "Not provided — decide the assignment yourself."}

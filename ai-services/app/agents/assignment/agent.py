@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 
@@ -10,7 +9,7 @@ from app.contracts import CodingMode as ContractMode, SeniorityLevel
 from app.infra.llm import get_chat_client, get_chat_options
 from app.orchestrator.config import LEVEL_DEFAULTS, coding_plan
 from app.schemas.assignment import (
-    Assignment, AssignmentRequest, AssignmentType, CodingMode,
+    Assignment, AssignmentRequest, AssignmentType, CodingChallenge, CodingMode,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,11 +90,18 @@ def _valid_level(level: str | None) -> SeniorityLevel | None:
     return lv if lv in LEVEL_DEFAULTS else None
 
 
-async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
-    """D2: with a valid ``level`` on the tech track, build the rule's items (one call each, in
-    parallel) into ``problems[]``; otherwise one call as before, ``problems`` = [coding] or [].
+def _norm(title: str) -> str:
+    return title.strip().lower()
 
-    Any failed item fails the whole call (Claude chọn): a half set of problems is worse than a retry."""
+
+async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
+    """D2: with a valid ``level`` on the tech track, build the rule's items into ``problems[]``;
+    otherwise one call as before, ``problems`` = [coding] or [].
+
+    Items are generated one after another (Claude chọn): the problem bank has one problem per
+    (domain, level), so parallel calls would return the same problem twice. Items 2..N get the
+    earlier titles as ``exclude_titles``; a repeated title is retried once, then fails.
+    Any failed item fails the whole call: a half set of problems is worse than a retry."""
     level = _valid_level(req.level)
     if level is None or req.track == "nontech":
         one = await _generate_one(req)
@@ -105,21 +111,35 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
     hr_mode = ContractMode(req.coding_mode) if req.coding_mode in ("dsa", "project") else None
     plan = coding_plan(level, req.position or "", hr_mode)
     mode = CodingMode(plan.mode.value)  # contracts enum -> schema enum, by value
-    results = await asyncio.gather(*(
-        _generate_one(req.model_copy(update={
-            "coding_mode": mode.value, "difficulty": spec.difficulty.value,
-        }))
-        for spec in plan.problems
-    ))
-    problems = []
-    for spec, one in zip(plan.problems, results):
-        if one.type != AssignmentType.coding or one.coding is None:
-            raise ValueError("Assignment Agent returned no coding item for a forced coding call")
+    problems: list[CodingChallenge] = []
+    first: Assignment | None = None
+    for i, spec in enumerate(plan.problems):
+        # item 1 keeps the request's own track (None = the agent decides); later items are tech
+        update = {"coding_mode": mode.value, "difficulty": spec.difficulty.value,
+                  "exclude_titles": [p.title for p in problems]}
+        if i:
+            update["track"] = "tech"
+        item_req = req.model_copy(update=update)
+        used = {_norm(p.title) for p in problems}
+        for attempt in (1, 2):
+            one = await _generate_one(item_req)
+            if one.type != AssignmentType.coding or one.coding is None:
+                if i == 0 and req.track != "tech":
+                    # the agent judged the role non-tech: pass its assignment through (Claude chọn)
+                    one.problems = []
+                    return one
+                raise ValueError("Assignment Agent returned no coding item for a coding item call")
+            if _norm(one.coding.title) not in used:
+                break
+            logger.warning("assignment item %d repeated title %r (attempt %d)", i + 1, one.coding.title, attempt)
+        else:
+            raise ValueError(f"Assignment Agent repeated problem {one.coding.title!r} for item {i + 1}")
         # the rule is authoritative: overwrite whatever the model chose (Claude chọn)
         one.coding.mode = mode
         one.coding.difficulty = spec.difficulty.value
         one.coding.ai_assistant_enabled = mode == CodingMode.project
         problems.append(one.coding)
+        first = first or one
     return Assignment(
-        type=AssignmentType.coding, summary=results[0].summary, coding=problems[0], problems=problems,
+        type=AssignmentType.coding, summary=first.summary, coding=problems[0], problems=problems,
     )

@@ -3,6 +3,7 @@ import pytest
 
 from app.agents.assignment import agent as agent_mod
 from app.agents.assignment.agent import run_assignment_agent
+from app.agents.assignment.domain.prompts import build_user_prompt
 from app.schemas.assignment import (
     Assignment, AssignmentRequest, AssignmentType, CodingChallenge, CodingMode,
 )
@@ -122,3 +123,70 @@ async def test_item_mode_mismatch_is_corrected(monkeypatch):
     assert [p.difficulty for p in a.problems] == ["easy", "medium"]
     assert all(p.mode.value == "dsa" and p.ai_assistant_enabled is False for p in a.problems)
     assert a.coding == a.problems[0]
+
+
+def coding_one(title: str) -> Assignment:
+    c = CodingChallenge(mode=CodingMode.dsa, title=title, statement="s", ai_assistant_enabled=False)
+    return Assignment(type=AssignmentType.coding, summary=f"sum-{title}", coding=c)
+
+
+def scripted(monkeypatch, outputs: list[Assignment]) -> list[AssignmentRequest]:
+    """Fake _generate_one returning ``outputs`` in call order; returns the recorded requests."""
+    calls: list[AssignmentRequest] = []
+
+    async def fake(r: AssignmentRequest) -> Assignment:
+        calls.append(r)
+        return outputs[len(calls) - 1].model_copy(deep=True)
+
+    monkeypatch.setattr(agent_mod, "_generate_one", fake)
+    return calls
+
+
+async def test_items_are_generated_in_order_with_exclusions(fake_one):
+    a = await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech"))
+    assert [c.exclude_titles for c in fake_one.calls] == [[], [a.problems[0].title]]
+
+
+async def test_duplicate_title_retried_then_fails(monkeypatch):
+    calls = scripted(monkeypatch, [coding_one("Two Sum"), coding_one("two sum "), coding_one("Two Sum")])
+    with pytest.raises(ValueError):
+        await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech"))
+    assert len(calls) == 3  # item 1, item 2, one retry of item 2
+
+
+async def test_duplicate_title_retry_with_new_title_succeeds(monkeypatch):
+    calls = scripted(monkeypatch, [coding_one("Two Sum"), coding_one("Two Sum"), coding_one("Valid Parens")])
+    a = await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech"))
+    assert [p.title for p in a.problems] == ["Two Sum", "Valid Parens"]
+    assert len(calls) == 3
+    assert calls[2].exclude_titles == ["Two Sum"]  # the retry keeps the exclusion
+
+
+async def test_track_none_nontech_returns_cognitive_unchanged(monkeypatch):
+    cog = Assignment(type=AssignmentType.cognitive, summary="quiz")
+    calls = scripted(monkeypatch, [cog])
+    a = await run_assignment_agent(req(level="junior", position="Sales"))
+    assert len(calls) == 1
+    assert calls[0].track is None  # item 1 keeps the request's own track
+    assert a.type == AssignmentType.cognitive and a.summary == "quiz" and a.problems == []
+
+
+async def test_track_tech_noncoding_fails(monkeypatch):
+    scripted(monkeypatch, [Assignment(type=AssignmentType.cognitive, summary="quiz")])
+    with pytest.raises(ValueError):
+        await run_assignment_agent(req(level="junior", position="Sales", track="tech"))
+
+
+async def test_later_items_forced_tech(monkeypatch):
+    calls = scripted(monkeypatch, [coding_one("A"), coding_one("B")])
+    await run_assignment_agent(req(level="junior", position="Backend Dev"))  # track None
+    assert [c.track for c in calls] == [None, "tech"]
+
+
+def test_exclude_line_rendered_only_when_non_empty():
+    line = "ALREADY USED IN THIS INTERVIEW (do NOT reuse, design a different problem)"
+    assert line not in build_user_prompt(req(level="junior"))
+    p = build_user_prompt(req(level="junior", exclude_titles=["Two Sum", "Valid Parens"]))
+    lines = p.splitlines()
+    i = next(n for n, l in enumerate(lines) if l.startswith("DIFFICULTY (if forced)"))
+    assert lines[i + 1] == f"{line}: Two Sum; Valid Parens"
