@@ -41,10 +41,10 @@ def _say(text):
     return {"type": "say", "text": text}
 
 
-def test_quiz_intro_and_timer_warning_are_silent():
+def test_quiz_intro_is_silent_and_timer_warning_is_a_ui_action():
     trace = [_e("in_precheck", "in_quiz", {"type": "precheck_result"},
-                [_intro("quiz", 8, 10), {"type": "timer_warning"}])]
-    assert actions_from_trace(trace) == []
+                [_intro("quiz", 8, 10), {"type": "timer_warning", "phase": "quiz"}])]
+    assert actions_from_trace(trace) == [{"ui": {"type": "ui:timer_warning", "payload": {"phase": "quiz"}}}]
 
 
 def test_agent_turn_text_is_said_and_empty_turn_is_not():
@@ -134,3 +134,86 @@ def test_real_trace_from_mock_session():
     assert says, acts
     assert not any("Câu hỏi trắc nghiệm" in t for t in says)
     assert {"end": True} not in acts
+
+
+# ---------- ui:problem / ui:timer_warning ----------
+
+PROBLEM = {"index": 0, "total": 2, "deadline": 1000.0}
+UI_PROBLEM = {"ui": {"type": "ui:problem", "payload": PROBLEM}}
+
+
+def _problem_start_trace(agent_text, frm="in_coding"):
+    """The request step, then the step that carries the agent's line (as Runner.process builds it)."""
+    return [
+        _e(frm, "in_coding", {"type": "candidate_rejoined"},
+           [{"type": "request_agent_turn", "trigger": "problem_start"}]),
+        _turn("in_coding", "in_coding", agent_text),
+    ]
+
+
+def test_problem_start_emits_ui_problem_before_say():
+    acts = actions_from_trace(_problem_start_trace("Bài 1: ..."), problem=PROBLEM)
+    assert acts[0] == UI_PROBLEM
+    assert acts[1] == {"say": "Bài 1: ..."}
+    assert len(acts) == 2
+
+
+def test_ui_problem_follows_screen_switch_and_intro():
+    trace = [
+        _e("in_qa", "in_coding", {"type": "part_submitted"},
+           [_intro("coding", 1, 15), {"type": "request_agent_turn", "trigger": "problem_start"}]),
+        _turn("in_coding", "in_coding", "Bài 1: ..."),
+    ]
+    assert actions_from_trace(trace, problem=PROBLEM) == [
+        {"switch_mode": "code"}, {"say": CODING_INTRO}, UI_PROBLEM, {"say": "Bài 1: ..."}]
+
+
+def test_ui_problem_comes_after_last_qa_line_in_the_same_step():
+    # the closing Q&A turn and the start of coding land in one step: its text is said first
+    trace = [
+        _e("in_qa", "in_coding", {"type": "agent_turn", "trigger": "qa_answer", "text": "Hết phần hỏi đáp"},
+           [_intro("coding", 1, 15), {"type": "request_agent_turn", "trigger": "problem_start"}]),
+        _turn("in_coding", "in_coding", "Bài 1: ..."),
+    ]
+    acts = actions_from_trace(trace, problem=PROBLEM)
+    assert acts == [{"say": "Hết phần hỏi đáp"}, {"switch_mode": "code"}, {"say": CODING_INTRO},
+                    UI_PROBLEM, {"say": "Bài 1: ..."}]
+
+
+def test_silent_problem_start_turn_still_emits_ui_problem():
+    assert actions_from_trace(_problem_start_trace(None), problem=PROBLEM) == [UI_PROBLEM]
+
+
+def test_unanswered_problem_start_request_emits_ui_problem_at_the_end():
+    trace = _problem_start_trace("x")[:1]
+    assert actions_from_trace(trace, problem=PROBLEM) == [UI_PROBLEM]
+
+
+def test_other_triggers_do_not_emit_ui_problem():
+    trace = [_e("in_coding", "in_coding", {"type": "candidate_spoke"},
+                [{"type": "request_agent_turn", "trigger": "coding_speech"}]),
+             _turn("in_coding", "in_coding", "Ok")]
+    assert actions_from_trace(trace, problem=PROBLEM) == [{"say": "Ok"}]
+
+
+def test_no_problem_info_no_ui_problem():
+    assert actions_from_trace(_problem_start_trace("Bài 1: ...")) == [{"say": "Bài 1: ..."}]
+    assert actions_from_trace(_problem_start_trace("Bài 1: ..."), problem=None) == [{"say": "Bài 1: ..."}]
+
+
+def test_ui_problem_once_per_request_and_before_end():
+    trace = _problem_start_trace("Bài 1") + [_e("in_coding", "evaluating", {"type": "part_submitted"})]
+    acts = actions_from_trace(trace, problem=PROBLEM)
+    assert acts == [UI_PROBLEM, {"say": "Bài 1"}, {"end": True}]
+
+
+def test_timer_warning_emits_ui_timer_warning():
+    trace = [_e("in_coding", "in_coding", {"type": "tick"},
+                [{"type": "timer_warning", "phase": "coding", "remaining_s": 120.0}])]
+    assert actions_from_trace(trace, problem=PROBLEM) == [
+        {"ui": {"type": "ui:timer_warning", "payload": {"phase": "coding"}}}]
+
+
+def test_timer_warning_without_problem_info_still_emitted():
+    trace = [_e("in_qa", "in_qa", {"type": "tick"}, [{"type": "timer_warning", "phase": "qa"}])]
+    assert actions_from_trace(trace) == [{"ui": {"type": "ui:timer_warning", "payload": {"phase": "qa"}}}]

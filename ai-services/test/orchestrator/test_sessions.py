@@ -586,3 +586,41 @@ async def test_worker_events_are_not_queued(store):
     await store.create("i1", REQ)
     v = await store.send("i1", JOINED)
     assert v.queued == 0 and store._outbox == {}  # candidate_joined comes from the worker
+
+
+# ----- ui actions: the item on screen and the clock warning -----
+
+def _ui_of(view, type_):
+    return [a["ui"]["payload"] for a in view.actions if "ui" in a and a["ui"]["type"] == type_]
+
+
+async def test_view_passes_current_problem(store, clock):
+    await _in_coding(store, clock)  # junior: 2 items; the item started at the Q&A -> coding tick
+    first = await store.send("i1", SUBMIT)  # backend event: actions queue
+    assert first.actions == []
+    second = await store.send("i1", TICK)  # review question of item 1 reaches the worker
+    assert _ui_of(second, "ui:problem") == []  # no item starts here
+    clock.advance(200)  # past the review window: item 2 starts
+    v = await store.send("i1", TICK)
+    ctx = await store._ctx(await store._open("i1"))
+    assert ctx.problem_index == 1
+    assert _ui_of(v, "ui:problem") == [{"index": 1, "total": 2, "deadline": ctx.deadline}]
+    at = next(i for i, a in enumerate(v.actions) if "ui" in a and a["ui"]["type"] == "ui:problem")
+    assert "say" in v.actions[at + 1]  # the screen goes first, the item's line follows
+
+
+async def test_first_problem_ui_reaches_worker_with_screen_switch(store, clock):
+    await _join(store)
+    clock.advance(841)
+    v = await store.send("i1", TICK)  # Q&A ran out: coding starts at the worker's tick
+    ctx = await store._ctx(await store._open("i1"))
+    assert _ui_of(v, "ui:problem") == [{"index": 0, "total": 2, "deadline": ctx.deadline}]
+    assert {"switch_mode": "code"} in v.actions
+
+
+async def test_timer_warning_ui_reaches_worker(store, clock):
+    await _in_coding(store, clock)
+    clock.advance(15 * 60 - 119)  # 2 minutes before the item's deadline
+    v = await store.send("i1", TICK)
+    assert [a for a in v.actions if "ui" in a and a["ui"]["type"] == "ui:timer_warning"] == [
+        {"ui": {"type": "ui:timer_warning", "payload": {"phase": "coding"}}}]

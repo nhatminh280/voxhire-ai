@@ -5,6 +5,7 @@ from a real mock ``Session`` (FSM rule I32), so the tests do not restate what th
 """
 
 import asyncio
+import json
 import logging
 
 import httpx
@@ -107,11 +108,17 @@ class FakeBackend:
     def __init__(self, log: list[str]) -> None:
         self.log = log
         self.calls: list[tuple] = []
+        self.ui_result = True  # what ui_command answers: True / None (404) / False
 
     async def switch_mode(self, interview_id: str, mode: str) -> bool:
         self.calls.append(("switch_mode", mode))
         self.log.append(f"switch:{mode}")
         return True
+
+    async def ui_command(self, interview_id: str, type: str, payload: dict):
+        self.calls.append(("ui_command", interview_id, type, payload))
+        self.log.append(f"ui:{type}")
+        return self.ui_result
 
     async def end_interview(self, interview_id: str) -> bool:
         self.calls.append(("end",))
@@ -391,6 +398,81 @@ async def test_switch_mode_runs_in_order_with_says():
                                                       {"say": "Đề trên màn hình"}])]})
     await rig.driver.on_candidate_turn(ANSWER)
     assert rig.log == ["say:Sang phần code", "playout", "switch:code", "say:Đề trên màn hình", "playout"]
+
+
+# ---------- ui actions ----------
+
+UI_PROBLEM = {"ui": {"type": "ui:problem", "payload": {"index": 0, "total": 2, "deadline": 1000.0}}}
+UI_WARN = {"ui": {"type": "ui:timer_warning", "payload": {"phase": "coding"}}}
+
+
+async def test_worker_runs_ui_action():
+    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, {"say": "Bài 1"}, UI_WARN])]})
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert rig.calls == [
+        ("ui_command", "iv-1", "ui:problem", {"index": 0, "total": 2, "deadline": 1000.0}),
+        ("ui_command", "iv-1", "ui:timer_warning", {"phase": "coding"})]
+    assert rig.log == ["ui:ui:problem", "say:Bài 1", "playout", "ui:ui:timer_warning"]  # in order
+
+
+async def test_ui_command_404_disables_ui_for_session(caplog):
+    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM]), view("in_coding", [UI_WARN, UI_WARN])]})
+    rig.backend.ui_result = None  # the backend has no ui-command endpoint yet
+    with caplog.at_level(logging.WARNING):
+        await rig.driver.on_candidate_turn(ANSWER)
+        await rig.driver.on_candidate_turn(ANSWER)
+    assert len(rig.calls) == 1  # one try, then the session stops calling
+    assert sum("ui-command" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records) == 1
+
+
+async def test_ui_command_failure_does_not_disable_ui():
+    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, UI_WARN])]})
+    rig.backend.ui_result = False  # a transient error: the next ui action still tries
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert len(rig.calls) == 2
+
+
+async def test_ui_action_dropped_when_not_speaking():
+    rig = Rig()
+    await rig.driver.run([UI_PROBLEM, {"say": "x"}], speak=False)
+    assert rig.calls == [] and rig.said == []
+
+
+async def test_ui_action_does_not_block_end():
+    rig = Rig()
+    rig.backend.ui_result = None
+    await rig.driver.run([UI_PROBLEM, {"end": True}])
+    assert rig.calls == [("ui_command", "iv-1", "ui:problem", {"index": 0, "total": 2, "deadline": 1000.0}),
+                         ("end",)]
+
+
+# ---------- BackendClient.ui_command ----------
+
+async def test_backend_ui_command_posts_type_and_payload(monkeypatch):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={})
+
+    ok = await _backend_with(monkeypatch, handler).ui_command("iv-1", "ui:problem", {"index": 0})
+    assert ok is True
+    assert seen == [("POST", "/api/v1/interviews/iv-1/ui-command",
+                     {"type": "ui:problem", "payload": {"index": 0}})]
+
+
+async def test_backend_ui_command_404_returns_none(monkeypatch):
+    backend = _backend_with(monkeypatch, lambda r: httpx.Response(404))
+    assert await backend.ui_command("iv-1", "ui:problem", {}) is None
+
+
+async def test_backend_ui_command_other_errors_return_false(monkeypatch):
+    assert await _backend_with(monkeypatch, lambda r: httpx.Response(500)).ui_command("iv-1", "t", {}) is False
+
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    assert await _backend_with(monkeypatch, boom).ui_command("iv-1", "t", {}) is False
 
 
 # ---------- candidate turns (R6) ----------

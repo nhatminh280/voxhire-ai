@@ -1,8 +1,8 @@
 """Voice worker side of the AI Orchestrator: send events, run the actions that come back.
 
 The worker knows no FSM rule (what to say, when a part ends, how a rejoin goes): it forwards what
-the candidate does as events and carries out ``say`` / ``switch_mode`` / ``end`` in the order the
-server returns them.
+the candidate does as events and carries out ``say`` / ``switch_mode`` / ``ui`` / ``end`` in the order
+the server returns them.
 """
 
 import asyncio
@@ -100,6 +100,7 @@ class OrchestratorDriver:
         self._end_task: asyncio.Task | None = None  # the (shielded) backend end, kept to be awaited
         self._healed = False  # I2: one self-heal rejoin per fall into disconnected
         self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
+        self._ui_off = False  # the backend has no ui-command endpoint (404): stop asking this session
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
         self._tick_down_since: float | None = None  # R6: start of the current tick outage
@@ -339,7 +340,7 @@ class OrchestratorDriver:
     # ----- actions -----
 
     async def run(self, actions: list[dict], *, speak: bool = True) -> None:
-        """Run actions in order. ``speak=False`` drops say/switch_mode (nobody in the room)."""
+        """Run actions in order. ``speak=False`` drops say/switch_mode/ui (nobody in the room)."""
         async with self._run_lock:
             skip = False  # after a failed say the rest is dropped, but an end still goes through
             for action in actions:
@@ -354,8 +355,19 @@ class OrchestratorDriver:
                     skip = not await self._say(action["say"])
                 elif "switch_mode" in action:
                     await self._backend.switch_mode(self._id, action["switch_mode"])
+                elif "ui" in action:
+                    await self._ui(action["ui"])
                 else:
                     logger.warning("unknown orchestrator action: %s", action)
+
+    async def _ui(self, command: dict) -> None:
+        """Screen command through the backend. A 404 (None) switches ui off for the session, once."""
+        if self._ui_off:
+            return
+        if await self._backend.ui_command(self._id, command["type"], command["payload"]) is None:
+            self._ui_off = True
+            logger.warning("backend has no ui-command endpoint (404): ui commands off for interview %s",
+                           self._id)
 
     async def _end_with_retry(self) -> None:
         """The one logical end: a False answer is retried once, then logged."""
