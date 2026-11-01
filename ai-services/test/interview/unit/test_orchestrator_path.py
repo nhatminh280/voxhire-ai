@@ -5,6 +5,7 @@ from a real mock ``Session`` (FSM rule I32), so the tests do not restate what th
 """
 
 import asyncio
+import logging
 
 import httpx
 import pytest
@@ -691,6 +692,42 @@ async def test_window_expired_sends_one_tick_while_away_and_ends_on_terminal_rep
     assert rig.calls == [("end",)]  # server-driven end (R21), once
     await rig.driver.on_session_closed()
     assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick"]
+    assert rig.calls == [("end",)]
+
+
+async def test_window_expiry_retries_until_not_disconnected():
+    rig = Rig({"tick": [view("disconnected"), view("disconnected"), view("awaiting_hr")]})
+    await rig.driver.on_dropped()
+    await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
+    assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick", "tick", "tick"]
+    assert rig.calls == [("end",)]  # the terminal reply ends once, as any server-driven end
+    assert "candidate_rejoined" not in [e["type"] for e in rig.client.events]  # away: no heal
+
+
+async def test_window_expiry_gives_up_after_cap(caplog):
+    rig = Rig(default_state="disconnected")
+    await rig.driver.on_dropped()
+    with caplog.at_level(logging.WARNING):
+        await rig.driver.on_window_expired(retry_s=0.01, cap_s=0.05)
+    ticks = [e for e in rig.client.events if e["type"] == "tick"]
+    assert 2 <= len(ticks) <= 6  # bounded: it stopped by itself
+    assert rig.calls == []
+    assert any("iv-1" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
+
+
+async def test_window_expiry_single_tick_when_server_moves():
+    rig = Rig({"tick": [view("awaiting_hr")]})
+    await rig.driver.on_dropped()
+    await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
+    assert [e["type"] for e in rig.client.events].count("tick") == 1
+    assert rig.calls == [("end",)]
+
+
+async def test_window_expiry_retries_after_a_failed_tick():
+    rig = Rig({"tick": [httpx.ConnectError("down"), view("awaiting_hr")]})
+    await rig.driver.on_dropped()
+    await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
+    assert [e["type"] for e in rig.client.events].count("tick") == 2
     assert rig.calls == [("end",)]
 
 

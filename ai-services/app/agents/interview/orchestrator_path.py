@@ -28,6 +28,10 @@ _READY_MAX_S = 200.0
 # I2: a close does not queue behind a send in flight (a slow turn would let the old candidate_left
 # land after the new worker's candidate_rejoined); R20 of the new worker covers the missing left.
 CLOSE_LOCK_WAIT_S = 0.5  # (Claude chọn)
+# I3: the window-expiry tick may land before the server's own deadline (it stamps candidate_left
+# later than the worker saw the drop): tick again every few seconds, for a bounded time.
+EXPIRY_RETRY_S = 5.0  # (Claude chọn)
+EXPIRY_CAP_S = 60.0  # (Claude chọn)
 
 
 class OrchestratorUnavailable(Exception):
@@ -237,12 +241,29 @@ class OrchestratorDriver:
         await self._handle(resp, heal=False)  # R21: a terminal reply still ends
 
     @_never_raise
-    async def on_window_expired(self) -> None:
-        """The rejoin window ran out while away: one tick so the server FSM fires its deadline
-        (ticks are paused while away). A terminal reply ends the call as any server-driven end."""
-        if self.ended:
-            return
-        await self._send_and_handle({"type": "tick"}, speak=False)  # the room is empty: no speech
+    async def on_window_expired(self, *, retry_s: float = EXPIRY_RETRY_S,
+                                cap_s: float = EXPIRY_CAP_S) -> None:
+        """The rejoin window ran out while away: tick so the server FSM fires its deadline (ticks
+        are paused while away). I3: a reply still ``disconnected`` means the server's deadline is
+        not due yet, so tick again every ``retry_s`` up to ``cap_s``. A terminal reply ends the
+        call as any server-driven end. Not through ``tick_once``: the room is empty."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + cap_s
+        while not self.ended:
+            try:
+                resp = await self._send({"type": "tick"})
+            except Exception as exc:  # noqa: BLE001 - unreachable: try again until the cap
+                logger.warning("orchestrator tick failed: %s", exc)
+            else:
+                await self._handle(resp, speak=False, heal=False)  # no speech, no rejoin: away
+                if resp.get("state") != "disconnected":
+                    return
+            if loop.time() + retry_s > deadline:
+                break
+            await asyncio.sleep(retry_s)
+        if not self.ended:
+            logger.warning("interview %s: still disconnected %.0f s after the rejoin window; "
+                           "giving up", self._id, cap_s)
 
     @_never_raise
     async def on_candidate_turn(self, text: str) -> None:

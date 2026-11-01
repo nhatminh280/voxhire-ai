@@ -124,6 +124,7 @@ class _Driver:
         self.ticks = 0
         self.tick_delay = 0.0
         self.tick_cancelled = False
+        self.expire_delay = 0.0
         self.turns: list[str] = []
 
     async def start(self, body: dict) -> dict:
@@ -150,6 +151,9 @@ class _Driver:
 
     async def on_window_expired(self) -> None:
         self.log.append("expired")
+        if self.expire_delay:  # I3: the driver keeps ticking for a while
+            await asyncio.sleep(self.expire_delay)
+        self.log.append("expired.done")
 
     async def on_dropped(self) -> None:
         self.log.append("dropped")
@@ -387,6 +391,17 @@ async def test_network_drop_window_expires_leaves(monkeypatch):
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
     assert await rig.finish(task) is True  # R13: the window ran out, no reconnect
     order = ["dropped", "expired", "room.disconnect", "closed", "shutdown"]
+    assert [rig.log.index(e) for e in order] == sorted(rig.log.index(e) for e in order)
+
+
+async def test_worker_waits_for_window_expiry_to_finish_before_leaving(monkeypatch):
+    rig = _Rig(monkeypatch, window=0.05)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    rig.driver.expire_delay = 0.2  # I3: still ticking (server still disconnected)
+    rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
+    assert await rig.finish(task) is True
+    order = ["dropped", "expired", "expired.done", "room.disconnect", "closed", "shutdown"]
     assert [rig.log.index(e) for e in order] == sorted(rig.log.index(e) for e in order)
 
 
