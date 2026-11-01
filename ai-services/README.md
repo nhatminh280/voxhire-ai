@@ -170,10 +170,11 @@ source .venv/bin/activate
 python -m app.agents.interview.agent console
 ```
 
-The real worker is usually run with Docker Compose because it needs LiveKit:
+The real worker is usually run with Docker Compose because it needs LiveKit
+(self-hosted under the `[dev]` profile):
 
 ```bash
-docker compose up -d --build ai-services interview-agent
+docker compose --profile dev up -d --build ai-services interview-agent
 ```
 
 ## Tests
