@@ -356,7 +356,7 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
         return []
     c.state, c.deadline = c.resume_to, c.saved_deadline
     if c.state == S.in_qa and c.deadline is not None and c.disconnected_at is not None:
-        c.deadline += e.ts - c.disconnected_at  # the Q&A clock pauses while away, grace included (R5, Claude chọn)
+        c.deadline += max(0.0, e.ts - c.disconnected_at)  # the Q&A clock pauses while away, grace included (R5, Claude chọn)
     c.resume_to = c.saved_deadline = c.disconnected_at = None
     effects: list[Effect] = [NotifyHr(kind="rejoined", message="Ứng viên đã vào lại")]
     # A part that ran out while away is handled now, at rejoin time, so the next
@@ -383,7 +383,8 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
             continue
         if coding and c.post_problem_open and t.ts < c.problem_results[-1].submitted_at:
             break  # the review question of the item just submitted was never asked
-        if not coding and any(u.role == "candidate" and u.phase == phase for u in turns[i + 1:]):
+        if not coding and any(u.role == "candidate" and u.phase == phase and not is_unclear(u.content)
+                              for u in turns[i + 1:]):  # filler is no answer: re-ask (R5, Claude chọn)
             return [RequestAgentTurn(trigger="qa_answer")]  # answered, but the reply was dropped as stale
         if not coding and not c.qa_time_up:
             c.silence_due = e.ts + r.qa_silence_s

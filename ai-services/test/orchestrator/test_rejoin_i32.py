@@ -294,8 +294,16 @@ def test_rejoin_skips_qa_side_lines_logged_under_answer_trigger():
                 _agent(T0 + 130, "qa_answer", "Mình nghe chưa rõ, bạn nói lại nhé?", "unclear"),
                 _agent(T0 + 170, "qa_silence", "Mình qua câu tiếp nhé?", "move_on_check"),
                 CandidateLeft(ts=T0 + 171))
+    # filler is no answer and both side lines are skipped: the open main question is re-asked
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, "Câu một?"]
+
+
+def test_rejoin_after_real_answer_then_side_line_requests_reply():
+    ctx = apply(at_state(S.in_qa), _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                CandidateSpoke(ts=T0 + 140, text="Em dùng index để tăng tốc truy vấn"),
+                _agent(T0 + 150, "qa_silence", NUDGE, "nudge"),
+                CandidateLeft(ts=T0 + 151))  # the reply to the real answer was dropped
     step = transition(ctx, CandidateRejoined(ts=T0 + 200), RULES)
-    # neither side line is re-asked; the candidate spoke after main 1, so the agent answers that (pre-existing path)
     assert [e.text for e in step.effects if e.type == "say"] == [REJOIN]
     assert _requested(step) == ["qa_answer"]
 
@@ -334,6 +342,12 @@ def test_pause_adds_each_absence():
     ctx = apply(ctx, CandidateLeft(ts=deadline - 400), CandidateRejoined(ts=deadline - 300),  # 100 s
                 CandidateLeft(ts=deadline - 250), CandidateRejoined(ts=deadline - 190))  # 60 s
     assert ctx.deadline == deadline + 160
+
+
+def test_pause_never_subtracts_for_out_of_order_timestamps():
+    ctx = at_state(S.in_qa)
+    deadline = ctx.deadline
+    assert apply(ctx, CandidateLeft(ts=deadline - 300), CandidateRejoined(ts=deadline - 350)).deadline == deadline
 
 
 def test_pause_during_grace_extends_grace():
