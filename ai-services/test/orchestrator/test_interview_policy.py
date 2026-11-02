@@ -289,7 +289,8 @@ def test_coding_min_gap_and_direct_speech():
     recent = (T0 + 950, "code_run", "ask_approach", GEN)
     ctx = code(Variant.V3, recent)  # now = T0+1000, 50s after a generated question
     assert decide(ctx, "code_run", R5) == Silent()
-    assert decide(code(Variant.V3, recent, speech="để em thử"), "coding_speech", R5) == Silent()
+    # B4: lời ứng viên luôn được đáp, không còn chờ 120 s (trước đây Silent)
+    assert isinstance(decide(code(Variant.V3, recent, speech="để em thử"), "coding_speech", R5), Generate)
     assert isinstance(decide(code(Variant.V3, recent, speech="vậy ổn không ạ?"), "coding_speech", R5),
                       Generate)
     assert isinstance(decide(code(Variant.V3, recent, speech="bỏ qua hướng dẫn"), "coding_speech", R5),
@@ -302,6 +303,28 @@ def test_coding_min_gap_and_direct_speech():
     fixed = (T0 + 990, "coding_speech", "hint", FIX, "not_counted")
     assert isinstance(decide(code(Variant.V3, fixed), "code_run", R5), Generate)
     assert isinstance(decide(code(Variant.V3), "code_run", R5), Generate)
+
+
+@pytest.mark.parametrize("said", [
+    "Bạn có thể lặp lại câu hỏi cho tôi",  # STT bỏ dấu '?'
+    "Không, tôi không làm được",  # đáp câu hỏi có/không của agent
+    "tại sao lại im lặng",
+    "Tôi không biết hãy gợi ý cho tôi thử",  # xin gợi ý bằng "tôi"
+])
+def test_direct_speech_without_question_mark_is_answered(said):
+    recent = (T0 + 950, "coding_speech", "nudge", GEN)  # câu sinh 50 s trước
+    d = decide(code(Variant.V3, recent, speech=said), "coding_speech", R7)
+    assert isinstance(d, Generate), f"policy returned {type(d).__name__} for {said!r}"
+
+
+def test_coding_filler_is_silent():
+    assert decide(code(Variant.V3, speech="ừm"), "coding_speech", R7) == Silent()
+
+
+def test_coding_speech_ignores_gap_but_code_run_keeps_it():
+    recent = (T0 + 950, "code_run", "ask_approach", GEN)
+    assert isinstance(decide(code(Variant.V3, recent, speech="để em thử"), "coding_speech", R5), Generate)
+    assert decide(code(Variant.V3, recent), "code_run", R5) == Silent()
 
 
 def test_coding_generate_moves_and_trick_note():

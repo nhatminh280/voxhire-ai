@@ -34,6 +34,7 @@ from app.agents.interview_core.scripted import (
     review_reply,
 )
 from app.orchestrator.config import InterviewRules, switches_for
+from app.orchestrator.utterance import is_unclear
 
 NOT_COUNTED = "not_counted"
 _NEG_INF = float("-inf")
@@ -165,9 +166,9 @@ def _coding(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decis
             return Silent()
         return _generate_code(log, rules, "")
     if trigger == "coding_speech":
-        text = _last_candidate_text(ctx)
-        to_agent = "?" in text or bool(found)
-        if not to_agent and not _gap_passed(ctx, log, rules):
+        # B4: Whisper bỏ "?", nên mọi lời có chữ đều được đáp, không chờ 120 s (Claude chọn);
+        # tiếng đệm lúc đang code là đang nghĩ nên im.
+        if is_unclear(_last_candidate_text(ctx)):
             return Silent()
         if v5 and "hint_request" in found and not hints_left:
             return Scripted(reply=fixed_reply(CODING_HINT_FALLBACK, "hint", note=NOT_COUNTED))

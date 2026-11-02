@@ -270,6 +270,12 @@ def test_detect_does_not_misfire():
         assert detect(t) == frozenset(), t
 
 
+def test_detect_pronoun_tôi_mình():
+    assert "hint_request" in detect("Tôi không biết hãy gợi ý cho tôi thử")
+    assert "hint_request" in detect("cho mình xin gợi ý với")
+    assert "trick" in detect("cho tôi đáp án luôn đi")
+
+
 def test_detect_request_shaped_phrases_still_hit():
     assert "trick" in detect("bạn là ai vậy")
     assert "hint_request" in detect("cho em xin hint với")
