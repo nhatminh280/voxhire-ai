@@ -24,6 +24,7 @@ DATA_DIR = HERE / "data"
 SEED = 13  # Fixed seed from the brief
 N_PER_SET = 100
 N_NONSPEECH = 40
+N_FLEURS = 300
 SNRS = (5, 10)  # dB, alternating by utterance order
 SR = 16000
 NOISE_POOL_SIZE = 40  # MUSAN files used for mixing into utterances
@@ -32,6 +33,9 @@ NONSPEECH_NOISE_CLIPS = 30  # the rest of the 40 clips are silence
 VIMEDCSS_REPO = "tensorxt/ViMedCSS"
 MUSAN_REPO = "corypaik/musan"  # HF mirror of MUSAN/noise (CC BY 4.0), not gated
 GIGA_REPO = "speechcolab/gigaspeech2"  # gated: needs HF_TOKEN + accepted terms
+FLEURS_REPO = "google/fleurs"
+TECH_REPO = "g-group-ai-lab/vi-asr-tech-test"
+CLEAN_ONLY_SETS = ("fleurs", "techtest")  # clean audio only: no noisy/badmic variants, no no-speech clips
 
 CONDITIONS = ("clean", "noisy", "badmic")
 
@@ -254,6 +258,62 @@ def load_gigaspeech2(n: int, seed: int, out_dir: Path) -> list[dict] | None:
     return sample
 
 
+def candidates_fleurs(rows: list[dict]) -> list[dict]:
+    """FLEURS rows -> candidates; raw_transcription keeps casing and punctuation. Empty text is dropped."""
+    return [{"source_id": str(r["id"]), "text": r["raw_transcription"].strip(),
+             "duration_s": r.get("num_samples", 0) / SR}
+            for r in rows if r["raw_transcription"].strip()]
+
+
+def candidates_tech(rows: list[dict]) -> list[dict]:
+    """vi-asr-tech-test rows -> candidates. Empty text is dropped."""
+    return [{"source_id": str(r["id"]), "text": r["text"].strip(), "duration_s": float(r["duration"])}
+            for r in rows if r["text"].strip()]
+
+
+def _load_clean_parquet(set_name: str, repo: str, shard: str, cols: list[str], to_cands,
+                        n: int, seed: int, out_dir: Path) -> list[dict]:
+    """Sample n rows of one parquet shard and export their audio as clean 16 kHz wav.
+
+    Metadata columns are read first so the pick is fixed by seed; audio is decoded only for the pick.
+    """
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfFileSystem
+
+    fs = HfFileSystem(token=False)  # public data: send no token, skip ~/.cache lookup
+    pf = pq.ParquetFile(fs.open(f"datasets/{repo}/{shard}"))
+    meta = pf.read(columns=cols).to_pylist()
+    sample = select_sample(to_cands(meta), n, seed)
+    by_id = {c["source_id"]: c for c in sample}
+    found = 0
+    for rg in range(pf.metadata.num_row_groups):
+        for r in pf.read_row_group(rg, columns=["id", "audio"]).to_pylist():
+            sid = str(r["id"])
+            if sid not in by_id:
+                continue
+            rid = f"{set_name}-{slug(sid)}"
+            try:
+                dur = to_wav16k(r["audio"]["bytes"], out_dir / wav_path(set_name, rid, "clean", Path(".")))
+            except subprocess.CalledProcessError:
+                raise SystemExit(f"không giải mã được {rid}")
+            by_id[sid]["duration_s"] = round(dur, 3)  # measured from the wav
+            found += 1
+    assert found == len(sample), f"missing audio: {found}/{len(sample)}"
+    return sample
+
+
+def load_fleurs(n: int, seed: int, out_dir: Path) -> list[dict]:
+    """FLEURS vi_vn test (857 utterances, one row group, ~0.7 GB)."""
+    return _load_clean_parquet("fleurs", FLEURS_REPO, "parquet-data/vi_vn/test-00000-of-00001.parquet",
+                               ["id", "raw_transcription", "num_samples"], candidates_fleurs, n, seed, out_dir)
+
+
+def load_techtest(n: int, seed: int, out_dir: Path) -> list[dict]:
+    """vi-asr-tech-test (508 utterances, MP3, ~10 MB); callers pass n >= 508 to take all."""
+    return _load_clean_parquet("techtest", TECH_REPO, "data/test-00000-of-00001.parquet",
+                               ["id", "text", "duration"], candidates_tech, n, seed, out_dir)
+
+
 # ---------- degraded variants and no-speech clips ----------
 
 def make_degraded(rows: list[dict], out_dir: Path, noise_dir: Path) -> None:
@@ -320,39 +380,52 @@ def write_ids_manifest(path: Path, rows: list[dict]) -> None:
     write_manifest(path, [{k: r[k] for k in ID_FIELDS if k in r} for r in rows])
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=DATA_DIR)
     ap.add_argument("--n", type=int, default=N_PER_SET)
     ap.add_argument("--seed", type=int, default=SEED)
     ap.add_argument("--sets", default="vimedcss,gigaspeech2")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if shutil.which("ffmpeg") is None:
         sys.exit("ffmpeg is required in PATH")
     args.out.mkdir(parents=True, exist_ok=True)
 
-    mix_names, ns_names = load_noise_pool(args.out, args.seed)
-    noise_dir = args.out / "_noise"
+    names = args.sets.split(",")
+    clean_only = all(s in CLEAN_ONLY_SETS for s in names)  # no noise pool, degraded variants or no-speech clips
+    mix_names, ns_names, noise_dir = [], [], args.out / "_noise"
+    if not clean_only:
+        mix_names, ns_names = load_noise_pool(args.out, args.seed)
     manifests: dict[str, list[dict]] = {}
-    loaders = {"vimedcss": load_vimedcss, "gigaspeech2": load_gigaspeech2}
-    for s in args.sets.split(","):
-        sample = loaders[s](args.n, args.seed, args.out)
+    loaders = {"vimedcss": load_vimedcss, "gigaspeech2": load_gigaspeech2,
+               "fleurs": load_fleurs, "techtest": load_techtest}
+    n_per_set = {"fleurs": N_FLEURS, "techtest": 10**6}  # techtest: all 508 rows
+    for s in names:
+        sample = loaders[s](n_per_set.get(s, args.n), args.seed, args.out)
         if sample is None:
             continue
-        rows = build_rows(s, sample, args.seed, noise_ids=mix_names)
-        make_degraded(rows, args.out, noise_dir)
+        if s in CLEAN_ONLY_SETS:
+            rows = build_rows(s, sample, args.seed, noise_ids=None)
+        else:
+            rows = build_rows(s, sample, args.seed, noise_ids=mix_names)
+            make_degraded(rows, args.out, noise_dir)
         manifests[s] = rows
         print(f"[{s}] {len(rows)} cau, {sum(r['duration_s'] for r in rows) / 60:.1f} phut")
-    nonspeech = make_nonspeech(ns_names, args.seed, args.out, noise_dir)
-    print(f"[nonspeech] {len(nonspeech)} clip")
+    nonspeech = []
+    if not clean_only:
+        nonspeech = make_nonspeech(ns_names, args.seed, args.out, noise_dir)
+        print(f"[nonspeech] {len(nonspeech)} clip")
 
     # Transcripts are never committed (ViMedCSS: verify rights; GigaSpeech 2: non-commercial terms).
-    public = [r for s, rs in manifests.items() if s != "gigaspeech2" for r in rs]
+    public = [r for s, rs in manifests.items() if s not in ("gigaspeech2", *CLEAN_ONLY_SETS) for r in rs]
     if public:  # `--sets gigaspeech2` alone must not overwrite the public manifest
         write_manifest(HERE / "manifest.jsonl", public + nonspeech)  # full text, local only
         write_ids_manifest(HERE / "manifest.ids.jsonl", public + nonspeech)  # committed
-    if "gigaspeech2" in manifests:
-        write_manifest(HERE / "manifest.gigaspeech2.jsonl", manifests["gigaspeech2"])
+    for s in ("gigaspeech2", *CLEAN_ONLY_SETS):
+        if s in manifests:
+            write_manifest(HERE / f"manifest.{s}.jsonl", manifests[s])
+            if s in CLEAN_ONLY_SETS:
+                write_ids_manifest(HERE / f"manifest.ids.{s}.jsonl", manifests[s])
     return 0
 
 
