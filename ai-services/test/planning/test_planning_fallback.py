@@ -11,7 +11,7 @@ keyword base directly (no real gateway) → deterministic, environment-independe
 import pytest
 
 from app.agents.planning import agent as planning_agent
-from app.schemas.plan import PlanRequest
+from app.schemas.plan import PlanPhase, PlanQuestion, PlanRequest
 
 _REQ = PlanRequest(
     jd_text="Senior Backend Engineer. 5+ years Python, PostgreSQL, Kubernetes.",
@@ -30,6 +30,9 @@ def _no_network_grounding(monkeypatch):
     both are branch-specific (main's yml carries the defaults; glm-api
     empties the yml to env-required and the factory fails fast on a blank
     endpoint). The env vars satisfy both branches.
+
+    The v2 phases call is stubbed the same way as the briefs (a real call
+    would hit the network); each test overrides it to shape the outcome.
     """
     monkeypatch.setenv("OPENAI_BASE_URL", "http://test:8100/v1")
     monkeypatch.setenv("LLM_MODEL", "test-model")
@@ -38,6 +41,20 @@ def _no_network_grounding(monkeypatch):
         return base
 
     monkeypatch.setattr(planning_agent, "_ground_semantic", passthrough)
+
+    async def fake_phases(client, context, facts):
+        return [
+            PlanPhase(
+                id="phase-1",
+                kind="qa",
+                title="Core competency Q&A",
+                questions=[
+                    PlanQuestion(id="qa-1", text="LLM phases question?"),
+                ],
+            )
+        ]
+
+    monkeypatch.setattr(planning_agent, "_gen_phases", fake_phases)
 
 
 async def test_one_failed_brief_falls_back_others_use_llm(monkeypatch):
@@ -83,6 +100,51 @@ async def test_happy_path_source_is_clean(monkeypatch):
     plan = await planning_agent.run_planning_agent(_REQ)
 
     assert plan.source == "planning-agent"
+
+
+async def test_happy_path_carries_llm_phases(monkeypatch):
+    # The stubbed _gen_phases result rides through untouched: the plan carries
+    # a non-empty v2 question set on the happy path.
+    async def ok(client, system_prompt, context, label):
+        return f"LLM {label}"
+
+    monkeypatch.setattr(planning_agent, "_gen_brief", ok)
+
+    plan = await planning_agent.run_planning_agent(_REQ)
+
+    assert plan.phases is not None
+    assert plan.phases[0].kind == "qa"
+    assert plan.phases[0].questions[0].text == "LLM phases question?"
+    assert plan.source == "planning-agent"
+
+
+async def test_failed_phases_fall_back_to_competency_questions(monkeypatch):
+    # Phases LLM call fails → deterministic fallback: ONE qa phase, one
+    # question per grounding competency, and the degraded marker rides the
+    # plan's source exactly like a failed brief.
+    async def ok(client, system_prompt, context, label):
+        return f"LLM {label}"
+
+    async def boom(client, context, facts):
+        raise RuntimeError("phases call stuck")
+
+    monkeypatch.setattr(planning_agent, "_gen_brief", ok)
+    monkeypatch.setattr(planning_agent, "_gen_phases", boom)
+
+    plan = await planning_agent.run_planning_agent(_REQ)
+
+    assert plan.phases is not None
+    assert len(plan.phases) == 1
+    fallback = plan.phases[0]
+    assert fallback.id == "phase-1"
+    assert fallback.kind == "qa"
+    # The keyword grounding for this JD produces >= 1 competency; every
+    # question is tagged with one, ids are positional.
+    assert fallback.questions
+    for i, question in enumerate(fallback.questions, 1):
+        assert question.id == f"qa-{i}"
+        assert question.competency
+    assert plan.source == "planning-agent+fallback"
 
 
 def test_verify_briefs_flags_drifted_brief():

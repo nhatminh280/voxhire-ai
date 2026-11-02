@@ -18,11 +18,17 @@ Stable design:
      several links were created at once in production. Running them in series
      trades a little nominal wall-clock for STABILITY: no starvation, no gateway
      overload, no cascading timeouts.
+  4. The v2 question set (``phases``) is a 4th SEQUENTIAL call returning SMALL
+     FLAT JSON — the proven analyst shape (short JSON never truncates; it was
+     the LONG markdown-in-JSON wrapper that used to break), then validated and
+     repaired in code. Any failure → a deterministic fallback phase set; an LLM
+     failure never fails link generation.
 
 Each brief is injected straight into the prompt of a downstream agent:
   - interview_brief  → Interview Agent (drives the conversation)
   - evaluation_brief → Inspector Agent (scoring)
   - assignment_brief → Code Assignment Agent (CODING or COGNITIVE test)
+  - phases           → Interview Agent's ordered question set (schema v2, P7)
 
 assignment_brief is a GENERIC brief: it does not produce the concrete task. It
 opens with a one-line, machine-readable ASSIGNMENT DIRECTIVE (in English) telling
@@ -41,7 +47,7 @@ from agent_framework.openai import OpenAIChatCompletionClient
 
 from app.config import settings
 from app.infra.llm import get_chat_client, get_chat_options
-from app.schemas.plan import InterviewPlan, PlanRequest
+from app.schemas.plan import InterviewPlan, PlanPhase, PlanQuestion, PlanRequest
 from app.skills.jd_analysis.scripts.jd_tools import extract_requirements
 from app.skills.interview_planning.scripts.planning_tools import (
     match_skills,
@@ -142,6 +148,39 @@ the final problem statement or questions — that is the Assignment Agent's job 
 time.
 Length: up to ~250 words.
 {_COMMON_RULES}""".strip()
+
+
+# The 4th call (v2 question set): SMALL FLAT JSON like the analyst grounding —
+# deliberately NOT a long JSON wrapper (see the module docstring). The prompt
+# tells the model to omit ids and every field the repair step can derive, so
+# the only failure modes left are junk kinds and empty questions — both fixed
+# in code, never by a second round-trip.
+_PHASES_SYS = """You are an expert technical interview planner. Build the structured QUESTION
+SET the live interview will ask, as ordered phases. You already did the heavy CV+JD
+reading — the grounding facts and competencies are given in the context.
+
+Return ONLY a flat JSON array of phases — no markdown, no code fences, no prose:
+
+[{"kind": "intro", "title": "Opening", "questions": [{"text": "...", "competency": "...", "probe": "..."}]},
+ {"kind": "qa", "title": "Core Q&A", "questions": [...]}]
+
+Rules:
+- 2-4 phases in interview order. Allowed kinds:
+  "intro" — 1-2 light opening questions anchored on the candidate's REAL
+    strongest project (never generic "tell me about yourself");
+  "qa" — the core: 2-4 questions, EACH tied to one competency — use the EXACT
+    competency names from the COMPETENCIES list in the context, front-load the
+    high weights, cover as many as you can;
+  "coding" — ONLY if the assignment_hint type is coding: 1-2 SPOKEN questions
+    about the candidate's approach to the assignment (the concrete problem is
+    built later by another agent — do NOT invent it here);
+  "quiz" — ONLY if the assignment_hint type is cognitive: the quiz questions;
+  "wrapup" — 1-2 closing questions (candidate's questions, next steps).
+- Every question must be answerable OUT LOUD in a sentence or two.
+- "competency" (optional): the EXACT competency name the question assesses.
+  "probe" (optional): a short note on what depth to dig.
+- Do NOT write ids — they are assigned by code. Do NOT add any other keys.
+- At most 12 questions in total."""
 
 
 _LEVELS = {"junior", "mid", "senior", "manager"}
@@ -555,6 +594,118 @@ def _fallback_brief(label: str, req: PlanRequest, facts: dict) -> str:
     )
 
 
+# ── v2 question set: repair + deterministic fallback (never a 2nd LLM call) ──
+
+_PHASE_KINDS = ("intro", "quiz", "qa", "coding", "wrapup")
+_MAX_PHASES = 4  # clamp: the first 4 valid phases survive
+_MAX_QUESTIONS_PER_PHASE = 6  # prompt asks 1-4; hard ceiling for runaway output
+
+
+def _clean_phase_questions(item: dict) -> list[PlanQuestion]:
+    """Keep only question dicts with non-empty text; blanks → None fields.
+    Ids are placeholders — assigned positionally by _repair_phases."""
+    questions: list[PlanQuestion] = []
+    for q in item.get("questions") or ():
+        if not isinstance(q, dict):
+            continue
+        text = q.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        competency = q.get("competency")
+        probe = q.get("probe")
+        questions.append(
+            PlanQuestion(
+                id="?",  # assigned positionally below
+                text=text.strip(),
+                competency=(
+                    competency.strip() or None
+                    if isinstance(competency, str)
+                    else None
+                ),
+                probe=probe.strip() or None if isinstance(probe, str) else None,
+            )
+        )
+    return questions
+
+
+def _repair_phases(raw: object, facts: dict) -> list[PlanPhase] | None:
+    """Validate/repair the LLM's phase array IN CODE (zero round-trips).
+
+    Keep only dict phases with a known kind and >= 1 question with text, enforce
+    the assignment-type gates (``coding`` phase iff the assignment type is
+    coding, ``quiz`` iff cognitive — decided by grounding, never the LLM), clamp
+    to the first ``_MAX_PHASES`` phases, and ASSIGN ids deterministically
+    (``phase-{n}`` / ``{kind}-{n}`` within the phase — the prompt says omit ids,
+    and anything the model sends is ignored, so dup/missing ids cannot happen).
+    Returns ``None`` when nothing survives (the caller falls back)."""
+    a_type = facts["assignment"]["type"]
+    phases: list[PlanPhase] = []
+    for item in raw if isinstance(raw, list) else ():
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        if kind not in _PHASE_KINDS:
+            continue
+        if kind == "coding" and a_type != "coding":
+            continue
+        if kind == "quiz" and a_type != "cognitive":
+            continue
+        title = item.get("title")
+        title = (
+            title.strip()
+            if isinstance(title, str) and title.strip()
+            else kind.title()
+        )
+        questions = _clean_phase_questions(item)[:_MAX_QUESTIONS_PER_PHASE]
+        if not questions:
+            continue  # >= 1 question per phase, or the phase is dropped
+        phases.append(PlanPhase(id="?", kind=kind, title=title, questions=questions))
+        if len(phases) == _MAX_PHASES:
+            break
+    if not phases:
+        return None
+    for n, phase in enumerate(phases, 1):
+        phase.id = f"phase-{n}"
+        for m, question in enumerate(phase.questions, 1):
+            question.id = f"{phase.kind}-{m}"
+    return phases
+
+
+def _fallback_phases(facts: dict) -> list[PlanPhase]:
+    """Deterministic question set from the grounding facts when the phases LLM
+    call fails: ONE qa phase with one question per competency (the exact agreed
+    names/weights the Inspector scores against), so the plan ALWAYS carries a
+    usable v2 question set — an LLM failure never fails link generation."""
+    competencies = facts.get("competencies") or []
+    questions = [
+        PlanQuestion(
+            id=f"qa-{i}",
+            text=(
+                f"Walk me through concrete work of yours that shows your "
+                f"{c['name']}."
+            ),
+            competency=c["name"],
+        )
+        for i, c in enumerate(competencies, 1)
+    ] or [
+        PlanQuestion(
+            id="qa-1",
+            text=(
+                "Tell me about your most relevant recent project and your part "
+                "in it."
+            ),
+        )
+    ]
+    return [
+        PlanPhase(
+            id="phase-1",
+            kind="qa",
+            title="Core competency Q&A",
+            questions=questions,
+        )
+    ]
+
+
 async def _gen_brief(
     client: OpenAIChatCompletionClient, system_prompt: str, context: str, label: str
 ) -> str:
@@ -628,6 +779,82 @@ async def _gen_brief(
     raise ValueError(f"Planning Agent could not generate {label} after retries.")
 
 
+def _parse_phases_text(text: str, facts: dict) -> list[PlanPhase] | None:
+    """Tolerant parse of the phases call output: strip a ```json fence around
+    the array, locate the outer ``[...]``, ``json.loads``, repair. Any failure
+    (no array, broken JSON, nothing surviving repair) → None."""
+    if text.startswith("```"):
+        body = text.split("```")
+        text = body[1] if len(body) > 1 else text
+        if text.lstrip().startswith("json"):
+            text = text.split("\n", 1)[1] if "\n" in text else text
+        text = text.strip().rstrip("`").strip()
+    i, j = text.find("["), text.rfind("]")
+    if i == -1 or j == -1:
+        return None
+    try:
+        return _repair_phases(json.loads(text[i : j + 1]), facts)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _gen_phases(
+    client: OpenAIChatCompletionClient, context: str, facts: dict
+) -> list[PlanPhase]:
+    """Produce the v2 question set = ONE small flat-JSON LLM call (the proven
+    analyst shape: short JSON is what never truncated — it was LONG
+    markdown-in-JSON wrappers that broke), then validate/repair IN CODE.
+
+    Same bounding as a brief: ``_LLM_CONCURRENCY`` slot +
+    ``planning_request_timeout`` via ``asyncio.wait_for``, at most 2 attempts
+    (retried only on error/empty/unrepairable output; a timeout is NOT retried
+    — same policy as ``_gen_brief``). Raises ValueError when nothing usable
+    came back — the caller falls back to the deterministic phase set, so an
+    LLM failure never fails link generation."""
+    agent = Agent(client, _PHASES_SYS, name="PlanningAgent::phases")
+    for attempt in (1, 2):
+        t0 = time.perf_counter()
+        try:
+            async with _LLM_CONCURRENCY:
+                result = await asyncio.wait_for(
+                    agent.run(context, options=get_chat_options("planning")),
+                    timeout=settings.planning_request_timeout,
+                )
+            elapsed = time.perf_counter() - t0
+            text = (result.text or "").strip()
+            if text:
+                phases = _parse_phases_text(text, facts)
+                if phases:
+                    logger.info(
+                        "phases: DONE in %.1fs — %d phases, %d questions "
+                        "(attempt %d)",
+                        elapsed, len(phases),
+                        sum(len(p.questions) for p in phases), attempt,
+                    )
+                    return phases
+                logger.warning(
+                    "phases: unrepairable output in %.1fs (attempt %d)",
+                    elapsed, attempt,
+                )
+        except asyncio.TimeoutError:
+            # Same rationale as _gen_brief: a timeout means the gateway is
+            # stuck; a fresh attempt would just pay the full cost again.
+            logger.warning(
+                "phases: LLM call TIMED OUT after %.1fs (limit %.0fs) — giving "
+                "up, no retry", time.perf_counter() - t0,
+                settings.planning_request_timeout,
+            )
+            break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "phases: gen FAILED in %.1fs (attempt %d): %s",
+                time.perf_counter() - t0, attempt, str(exc)[:160],
+            )
+        if attempt < 2:
+            await asyncio.sleep(0.5 * attempt)  # short backoff before retrying
+    raise ValueError("Planning Agent could not generate the question set.")
+
+
 def _verify_briefs(briefs: dict[str, str], facts: dict) -> list[str]:
     """CONSISTENCY check in CODE (zero round-trips): do interview_brief and
     evaluation_brief actually mention the agreed competency set? This is an
@@ -651,7 +878,8 @@ def _verify_briefs(briefs: dict[str, str], facts: dict) -> list[str]:
 
 
 async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
-    """Build the InterviewPlan: direct grounding + 3 markdown briefs in SEQUENCE."""
+    """Build the InterviewPlan: direct grounding + 3 markdown briefs + the v2
+    question set, all in SEQUENCE."""
     client = get_chat_client("planning")
     # The analyst (grounding) may route to a STRONGER model; empty → planning_model.
     analyst_client = get_chat_client("analyst")
@@ -663,7 +891,7 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
     facts = await _ground_semantic(analyst_client, req, base)
     context = _context(req, facts)
     logger.info(
-        "planning: grounding done in %.1fs (%s) — shared context %d chars (sent x3)",
+        "planning: grounding done in %.1fs (%s) — shared context %d chars (sent x4)",
         time.perf_counter() - t_ground,
         "keyword-only" if facts is base else "semantic",
         len(context),
@@ -706,10 +934,25 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
     # Consistency observability net (log only, no round-trip, no content change).
     _verify_briefs(briefs, facts)
 
+    # v2 question set: 4th SEQUENTIAL call (same semaphore + budget — never a
+    # 5th concurrent gateway request). Any failure → the deterministic fallback
+    # below, so the plan ALWAYS carries phases (P7 done-criterion) and an LLM
+    # failure never fails link generation. Tracked in `degraded` like a brief.
+    try:
+        phases = await _gen_phases(client, context, facts)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "planning: phases failed (%s) — using deterministic fallback",
+            str(exc)[:160],
+        )
+        phases = _fallback_phases(facts)
+        degraded.append("phases")
+
     return InterviewPlan(
         interview_brief=briefs["interview_brief"],
         evaluation_brief=briefs["evaluation_brief"],
         assignment_brief=briefs["assignment_brief"],
+        phases=phases,
         duration_minutes=_duration_minutes(facts["seniority_level"]),
         source="planning-agent" if not degraded else "planning-agent+fallback",
     )
