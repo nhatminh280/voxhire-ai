@@ -82,11 +82,16 @@ class FakeClient:
 
 
 class FakeSession:
-    def __init__(self, log: list[str]) -> None:
+    def __init__(self, log: list[str], reminding: asyncio.Event | None = None) -> None:
         self.log = log
         self.said: list[str] = []
         self.interruptions: list[bool] = []
         self.closed = False
+        self.cut: list[bool] = []  # per say, in order: was it cut off (Handle.interrupted)? default no
+        self.cut_by_reminder = False  # a cut also raises the proctoring reminder flag
+        self.reminder_s = 0.1  # how long that reminder holds the line
+        self.on_cut = None  # called when a say is cut, e.g. to end the call meanwhile
+        self.reminding = reminding
 
     def say(self, text: str, allow_interruptions: bool = True):
         if self.closed:
@@ -95,11 +100,22 @@ class FakeSession:
         self.interruptions.append(allow_interruptions)
         self.log.append(f"say:{text}")
         log = self.log
+        session = self
+        cut = self.cut.pop(0) if self.cut else False
 
         class Handle:
+            interrupted = cut
+
             async def wait_for_playout(self_inner) -> None:
                 await asyncio.sleep(0)
                 log.append("playout")
+                if not cut:
+                    return
+                if session.cut_by_reminder and session.reminding is not None:
+                    session.reminding.set()  # the reminder raises its flag, then interrupts
+                    asyncio.get_running_loop().call_later(session.reminder_s, session.reminding.clear)
+                if session.on_cut:
+                    session.on_cut()
 
         return Handle()
 
@@ -137,12 +153,12 @@ class FakeClock:
 
 class Rig:
     def __init__(self, script=None, *, default_state="in_qa", max_failures=3, unreachable_s=60.0,
-                 busy=False, agent_busy=False, ready=True) -> None:
+                 busy=False, agent_busy=False, ready=True, report_playout=False) -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
-        self.session = FakeSession(self.log)
         self.reminding = asyncio.Event()
+        self.session = FakeSession(self.log, self.reminding)
         self.clock = FakeClock()
         self.busy = busy
         self.agent_is_busy = agent_busy
@@ -150,7 +166,7 @@ class Rig:
             self.client, self.backend, "iv-1", max_failures=max_failures,
             unreachable_s=unreachable_s, reminding=self.reminding,
             user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
-            clock=self.clock)
+            clock=self.clock, report_playout=report_playout)
         self.driver.session = self.session
         if ready:  # as if bootstrap had finished (turns wait for it otherwise)
             self.driver._ready.set()
@@ -1144,3 +1160,105 @@ async def test_backend_switch_mode_posts_mode_as_query(monkeypatch):
 async def test_backend_switch_mode_failure_returns_false(monkeypatch):
     backend = _backend_with(monkeypatch, lambda r: httpx.Response(500))
     assert await backend.switch_mode("iv-1", "code") is False
+
+
+# ---------- R6: the silence clock counts from the end of playout ----------
+
+async def test_playout_reported_after_says():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu 1"}, {"say": "Câu 2"}])]}, report_playout=True)
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in rig.client.events] == ["candidate_spoke", "agent_spoke"]
+
+
+async def test_no_playout_event_without_say_or_when_off():
+    quiet = Rig({"candidate_spoke": [view("in_qa", [{"switch_mode": "code"}])]}, report_playout=True)
+    await quiet.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in quiet.client.events] == ["candidate_spoke"]  # nothing was said
+    off = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu 1"}])]})
+    await off.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in off.client.events] == ["candidate_spoke"]  # flag off: as before
+    ended = Rig({"candidate_spoke": [view("completed", [{"say": "Cảm ơn"}, {"end": True}])]},
+                report_playout=True)
+    await ended.driver.on_candidate_turn(ANSWER)
+    assert [e["type"] for e in ended.client.events] == ["candidate_spoke"]  # the call ended
+
+
+async def test_reminder_end_reports_playout():
+    rig = Rig(report_playout=True)
+    rig.reminding.set()
+    await rig.driver.tick_once()
+    assert rig.client.events == []  # a reminder is speaking: no tick, not even a plain one
+    rig.reminding.clear()
+    await rig.driver.tick_once()
+    assert rig.client.events == [{"type": "agent_spoke"}]  # in place of that tick
+    await rig.driver.tick_once()
+    assert rig.client.events[1:] == [{"type": "tick"}]  # back to normal ticks
+    off = Rig()
+    off.reminding.set()
+    await off.driver.tick_once()
+    off.reminding.clear()
+    await off.driver.tick_once()
+    assert off.client.events == [{"type": "tick"}, {"type": "tick"}]  # flag off: ticks as before
+
+
+async def test_reminder_report_waits_for_the_candidate_to_stop():
+    rig = Rig(report_playout=True)
+    rig.reminding.set()
+    await rig.driver.tick_once()
+    rig.reminding.clear()
+    rig.busy = True
+    await rig.driver.tick_once()
+    assert rig.client.events == []  # still held back: the candidate is talking
+    rig.busy = False
+    await rig.driver.tick_once()
+    assert rig.client.events == [{"type": "agent_spoke"}]
+
+
+# ---------- R8: a line cut by a proctoring reminder is replayed once ----------
+
+PROBLEM = "Bài 1: Hãy dùng vòng lặp để tính tổng"
+
+
+async def test_say_cut_by_reminder_is_replayed(caplog):
+    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]})
+    rig.session.cut, rig.session.cut_by_reminder = [True], True
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
+    assert rig.said == [PROBLEM, PROBLEM]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and PROBLEM not in warnings[0].getMessage()  # no candidate/agent text
+
+
+async def test_replay_waits_for_the_reminder_to_finish():
+    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]})
+    rig.session.cut, rig.session.cut_by_reminder, rig.session.reminder_s = [True], True, 0.3
+    task = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.15)
+    assert rig.said == [PROBLEM] and not task.done()  # the reminder still holds the line
+    await asyncio.wait_for(task, 3)
+    assert rig.said == [PROBLEM, PROBLEM]
+
+
+async def test_cut_say_replayed_at_most_once():
+    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}, {"say": "Dòng sau"}])]})
+    rig.session.cut, rig.session.cut_by_reminder = [True, True], True  # the replay is cut as well
+    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
+    assert rig.said == [PROBLEM, PROBLEM, "Dòng sau"]  # two plays of the line, then the run goes on
+
+
+async def test_say_cut_by_candidate_is_logged_not_replayed(caplog):
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    rig.session.cut = [True]  # the candidate talked over it: the reminder flag is not set
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn(ANSWER)
+    assert rig.said == ["Câu hỏi"]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any(r.levelno == logging.INFO and "candidate" in r.getMessage() for r in caplog.records)
+
+
+async def test_no_replay_after_end():
+    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]})
+    rig.session.cut, rig.session.cut_by_reminder = [True], True
+    rig.session.on_cut = lambda: setattr(rig.driver, "ended", True)  # the call ends during the reminder
+    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
+    assert rig.said == [PROBLEM]

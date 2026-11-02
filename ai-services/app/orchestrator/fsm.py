@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from app.contracts import (
     AgentFailed,
+    AgentSpoke,
     AgentTurn,
     AssignmentReady,
     Attempt,
@@ -498,6 +499,16 @@ def _qa_time_up(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     return _enter_coding(c, at, r)
 
 
+def _agent_spoke(c: InterviewContext, e: AgentSpoke, r: TimingRules) -> list[Effect]:
+    """R6: playout ended, so the silence window counts from now (only while a clock is running)."""
+    if c.silence_due is not None:
+        if c.state == S.in_qa:
+            c.silence_due = e.ts + r.qa_silence_s
+        elif c.state == S.in_coding:
+            c.silence_due = e.ts + r.coding_silence_s
+    return []
+
+
 def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_qa, S.in_coding)
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
@@ -750,6 +761,7 @@ _HANDLERS: dict[str, Handler] = {
     "part_submitted": _submitted,
     "candidate_spoke": _spoke,
     "agent_turn": _agent_turn,
+    "agent_spoke": _agent_spoke,
     "code_snapshot": _snapshot,
     "code_run": _code_run,
     "signal_received": _signal,

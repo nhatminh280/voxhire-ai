@@ -298,6 +298,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         reminding=reminding,
         user_busy=user_busy,
         agent_busy=agent_busy,
+        report_playout=True,  # R6: the server counts the silence window from the end of playout
     )
     try:
         view = await driver.start(body)

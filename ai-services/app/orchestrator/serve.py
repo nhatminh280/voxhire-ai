@@ -128,7 +128,7 @@ def postgres_checkpointer(dsn: str) -> tuple["PostgresSaver", "ConnectionPool"]:
     return saver, pool
 
 
-VOICE_QA_SILENCE_S = 40  # I1 (Claude chọn): thesis 20 s + ~4 s generation + ~10-15 s playout of a question
+VOICE_QA_SILENCE_S = 30  # R6 (Claude chọn): thesis 20 s + slack, counted from the end of playout (agent_spoke)
 
 
 def _server_config(env: Mapping[str, str]) -> tuple[str, int, str, bool, TimingRules]:

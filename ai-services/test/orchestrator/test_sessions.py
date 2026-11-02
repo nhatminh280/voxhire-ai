@@ -857,3 +857,10 @@ async def test_code_run_race_is_answered_at_once(saver, clock, tmp_path):
     assert store._held == {} and v.actions[:len(comment)] == comment  # the comment first, then the answer
     assert _says(v)[-1].startswith("Đề có ghi")
     assert (await _candidate_lines(store))[-1] == "input có thể rỗng không?"
+
+
+async def test_agent_spoke_is_a_worker_event(store):
+    await store.create("i1", REQ)
+    v = await store.send("i1", {"type": "agent_spoke"})  # accepted: no ValueError
+    assert v.queued == 0 and store._outbox == {}  # worker event: never queued
+    assert v.rejected == []  # outside the session it is ignored, not rejected

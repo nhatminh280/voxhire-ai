@@ -912,12 +912,19 @@ class Tick(_Event):
     type: Literal["tick"] = "tick"
 
 
+class AgentSpoke(_Event):
+    """The worker finished playing the agent's lines (or a proctor reminder): the silence clock
+    restarts from now. Optional: without it the clock counts from the agent turn request (R6)."""
+
+    type: Literal["agent_spoke"] = "agent_spoke"
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
-        ReviewSubmitted, EvaluationDone, AgentFailed, Tick,
+        ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke,
     ],
     Field(discriminator="type"),
 ]
@@ -928,7 +935,7 @@ EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)
 EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
-    "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick",
+    "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
 })
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).

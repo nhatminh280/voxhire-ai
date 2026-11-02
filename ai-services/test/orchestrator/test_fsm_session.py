@@ -7,6 +7,7 @@ coding starts T0+121 (first item deadline T0+1021).
 
 from app.contracts import (
     AgentFailed,
+    AgentSpoke,
     AgentTurn,
     AssignmentReady,
     CandidateLeft,
@@ -477,3 +478,37 @@ def test_speech_past_a_deadline_keeps_problem_intro():
     ctx = apply(at_state(S.in_coding), PartSubmitted(ts=T0 + 300))
     step = transition(ctx, CandidateSpoke(ts=T0 + 430, text="À vâng"), RULES)
     assert step.ctx.problem_index == 1 and _rat(step) == ["problem_start"]
+
+
+# --- agent_spoke: the silence clock counts from the end of playout (R6) -----------------------
+
+def test_agent_spoke_restarts_qa_silence_from_playout_end():
+    draft = QuestionDraft(source=QuestionSource.prewritten, guard=GuardResult.not_applicable)
+    ctx = apply(at_state(S.in_qa), AgentTurn(ts=T0 + 130, trigger="qa_start", text="Câu 1?", log=draft),
+                AgentSpoke(ts=T0 + 142))
+    assert ctx.silence_due == T0 + 142 + RULES.qa_silence_s
+    assert _types(transition(ctx, Tick(ts=T0 + 142 + RULES.qa_silence_s - 1), RULES)) == []
+    due = transition(ctx, Tick(ts=T0 + 143 + RULES.qa_silence_s), RULES)
+    assert [e.trigger for e in due.effects] == ["qa_silence"]
+
+
+def test_agent_spoke_restarts_coding_silence():
+    ctx = apply(at_state(S.in_coding), AgentSpoke(ts=T0 + 150))
+    assert ctx.silence_due == T0 + 150 + RULES.coding_silence_s
+    assert _types(transition(ctx, Tick(ts=T0 + 150 + RULES.coding_silence_s - 1), RULES)) == []
+    step = transition(ctx, Tick(ts=T0 + 151 + RULES.coding_silence_s), RULES)
+    assert [e.trigger for e in step.effects] == ["coding_silence"]
+
+
+def test_agent_spoke_after_candidate_answer_keeps_clock_off():
+    ctx = apply(at_state(S.in_qa), CandidateSpoke(ts=T0 + 160, text="Em sẽ thêm index"))
+    assert ctx.silence_due is None
+    step = transition(ctx, AgentSpoke(ts=T0 + 170), RULES)
+    assert step.ctx.silence_due is None and step.effects == [] and step.rejected is None
+
+
+def test_agent_spoke_outside_session_is_a_noop():
+    ctx = at_state(S.scheduled)
+    step = transition(ctx, AgentSpoke(ts=T0 + 5), RULES)
+    assert step.effects == [] and step.rejected is None
+    assert step.ctx.silence_due == ctx.silence_due and step.ctx.state == ctx.state

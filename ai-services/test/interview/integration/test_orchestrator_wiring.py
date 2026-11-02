@@ -602,6 +602,16 @@ async def test_agent_busy_reads_speaking_state(monkeypatch):
     await rig.finish(task)
 
 
+async def test_orchestrator_path_reports_playout(monkeypatch):
+    # R6: the real worker asks the driver to send agent_spoke after the agent finishes speaking
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert rig.driver.kwargs["report_playout"] is True
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
 # ---------- transcript ----------
 
 async def test_transcript_record_posts_each_turn_once():

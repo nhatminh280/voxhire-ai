@@ -85,7 +85,7 @@ class OrchestratorDriver:
     def __init__(self, client, backend, interview_id: str, *, max_failures: int,
                  unreachable_s: float, reminding: asyncio.Event, user_busy: Callable[[], bool],
                  agent_busy: Callable[[], bool] = lambda: False,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, report_playout: bool = False) -> None:
         self._client = client
         self._backend = backend
         self._id = interview_id
@@ -95,6 +95,10 @@ class OrchestratorDriver:
         self._user_busy = user_busy
         self._agent_busy = agent_busy
         self._clock = clock
+        # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
+        # window from then. Off by default (Claude chọn): the real worker turns it on.
+        self._report_playout = report_playout
+        self._reminded = False  # a proctor reminder spoke since the last event: report it on the next tick
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
@@ -154,7 +158,9 @@ class OrchestratorDriver:
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
-        await self.run(resp.get("actions") or [], speak=speak)
+        spoke = await self.run(resp.get("actions") or [], speak=speak)
+        if spoke and self._report_playout and not self.ended:
+            await self._send_and_handle({"type": "agent_spoke"})  # R6: failure is harmless, it is optional
         if resp.get("state") in END_STATES and not self._end_sent:
             await self.run([{"end": True}])
         if resp.get("state") != "disconnected":
@@ -292,11 +298,18 @@ class OrchestratorDriver:
     async def tick_once(self) -> None:
         if self.ended or self.away or not self._ready.is_set():
             return
+        if self._report_playout and self._reminding.is_set():
+            self._reminded = True  # R6: a proctor reminder is speaking; the window restarts after it
+            return
         if self._user_busy():  # R7: never talk over the candidate
             return
         if self._agent_busy():  # I1: the silence clock must not run while the agent talks
             return
-        if await self._send_and_handle({"type": "tick"}):
+        # R6: the first tick after a reminder reports the playout instead (Claude chọn: the window
+        # counts again from the end of the reminder, wider than freezing it)
+        event = {"type": "agent_spoke"} if self._reminded else {"type": "tick"}
+        if await self._send_and_handle(event):
+            self._reminded = False
             return
         if self.ended:  # the candidate left meanwhile: no worker-decided end
             return
@@ -342,8 +355,10 @@ class OrchestratorDriver:
 
     # ----- actions -----
 
-    async def run(self, actions: list[dict], *, speak: bool = True) -> None:
-        """Run actions in order. ``speak=False`` drops say/switch_mode/ui (nobody in the room)."""
+    async def run(self, actions: list[dict], *, speak: bool = True) -> bool:
+        """Run actions in order. ``speak=False`` drops say/switch_mode/ui (nobody in the room).
+        True when at least one ``say`` was played."""
+        spoke = False
         async with self._run_lock:
             skip = False  # after a failed say the rest is dropped, but an end still goes through
             for action in actions:
@@ -355,13 +370,16 @@ class OrchestratorDriver:
                 if skip or self.ended or not speak:
                     continue
                 if "say" in action:
-                    skip = not await self._say(action["say"])
+                    played = await self._say(action["say"])
+                    spoke = spoke or played
+                    skip = not played
                 elif "switch_mode" in action:
                     await self._backend.switch_mode(self._id, action["switch_mode"])
                 elif "ui" in action:
                     await self._ui(action["ui"])
                 else:
                     logger.warning("unknown orchestrator action: %s", action)
+        return spoke
 
     async def _ui(self, command: dict) -> None:
         """Screen command through the backend. A 404 (None) switches ui off for the session, once;
@@ -404,23 +422,40 @@ class OrchestratorDriver:
         if task is not None and not task.done():
             await asyncio.shield(task)
 
-    async def _say(self, text: str) -> bool:
-        """Speak and wait until played out. False when the session is gone [Rv21]."""
+    async def _hold_for_reminder(self) -> None:
+        """R19: a proctoring reminder holds the line, for at most ``_REMINDING_MAX_S``."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _REMINDING_MAX_S
-        while self._reminding.is_set():  # R19: a proctoring reminder holds the line
+        while self._reminding.is_set():
             if loop.time() >= deadline:
                 logger.warning("proctoring reminder held the line over %.0f s; speaking anyway",
                                _REMINDING_MAX_S)
-                break
+                return
             await asyncio.sleep(_REMINDING_POLL_S)
-        if self.ended:  # the call ended while we waited
-            return False
-        try:
-            if self.session is None:
-                raise RuntimeError("no session")
-            await self.session.say(text, allow_interruptions=True).wait_for_playout()  # R7
-        except RuntimeError as exc:
-            logger.warning("say skipped (session closed): %s", exc)
-            return False
-        return True
+
+    async def _say(self, text: str) -> bool:
+        """Speak and wait until played out. False when the session is gone [Rv21].
+
+        R8: a line a proctoring reminder cut off is played again once, after the reminder."""
+        for attempt in range(2):
+            await self._hold_for_reminder()
+            if self.ended:  # the call ended while we waited
+                return False
+            try:
+                if self.session is None:
+                    raise RuntimeError("no session")
+                handle = self.session.say(text, allow_interruptions=True)  # R7
+                await handle.wait_for_playout()
+            except RuntimeError as exc:
+                logger.warning("say skipped (session closed): %s", exc)
+                return False
+            if not handle.interrupted:
+                return True
+            if not self._reminding.is_set():  # the candidate talked over it: their turn is next
+                logger.info("say cut off by the candidate speaking: not replayed")
+                return True
+            if attempt == 1:
+                logger.warning("say cut off by a proctoring reminder again: not replayed twice")
+                return True
+            logger.warning("say cut off by a proctoring reminder: replaying once after it")
+        return True  # unreachable: the loop returns on its last attempt
