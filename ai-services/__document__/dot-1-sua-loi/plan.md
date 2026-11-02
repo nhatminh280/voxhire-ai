@@ -115,7 +115,7 @@ async def test_voice_agent_drops_blocklisted_turn():
 
 **Interfaces:**
 - Produces:
-  - `CODING_SAFE_LINE = "Mình vẫn đang nghe đây, bạn cứ tiếp tục với bài nhé."` *(Claude chọn)*
+  - `CODING_SAFE_LINE = "Mình vẫn đang nghe, bạn nói rõ hơn giúp mình nhé."` *(chữ người dùng đã thấy khi chọn quyết định 2)*
   - `_safe(ctx, trigger, phase, fields, guard) -> AgentReply` (chữ ký giữ nguyên). Phần làm bài: `trigger == "coding_speech"` (và không phải xin gợi ý) → `fixed_reply(CODING_SAFE_LINE, "safe_line", ...)` với `source=fixed`, `guard` = giá trị truyền vào, `final_source="fixed_fallback"`, giữ `draft_text`, `guard_reasons`, `llm_error`, `llm_call_ids`. `code_run` / `coding_silence` vẫn `text=None` (`silent_fallback`). Hỏi đáp không đổi.
   - Mỗi lần `_safe` chạy: đúng một `logger.warning` gồm `interview_id`, `trigger`, `final_source`, `guard_reasons`, `llm_error` (không kèm lời ứng viên, không kèm bản nháp).
 
@@ -467,7 +467,7 @@ Người chạy: người dùng. Chuẩn bị: `docker compose up -d --build ai-
 - [ ] **R5, vào lại:** im lặng tới khi agent sang câu chính thứ 2, rồi tải lại trang hai lần. **Đạt khi:** mỗi lần vào lại agent hỏi lại câu thứ 2 (không phải câu 1); trả lời xong, báo cáo đặt câu trả lời dưới câu thứ 2.
 - [ ] **Quyết định 3:** rời phòng 2 phút ở giữa hỏi đáp rồi vào lại. **Đạt khi:** cảnh báo "còn 2 phút" và "câu cuối" tới muộn hơn đúng khoảng thời gian vắng.
 - [ ] **R3:** ở phần làm bài nói, không lên giọng hỏi, "Bạn có thể lặp lại câu hỏi cho tôi" và "Không, tôi không làm được". **Đạt khi:** agent đáp cả hai (nội dung đáp chưa chắc đúng: việc của v8). Nói "gợi ý cho tôi" → agent đi đường gợi ý.
-- [ ] **R2:** hỏi "Tại sao bạn lại im lặng?" ba lần liên tiếp ở phần làm bài. **Đạt khi:** lần nào agent cũng nói một câu; nếu có câu "Mình vẫn đang nghe đây…" thì log orchestrator có đúng một WARNING `fixed_fallback` cho lần đó.
+- [ ] **R2:** hỏi "Tại sao bạn lại im lặng?" ba lần liên tiếp ở phần làm bài. **Đạt khi:** lần nào agent cũng nói một câu; nếu có câu "Mình vẫn đang nghe, bạn nói rõ hơn…" thì log orchestrator có đúng một WARNING `fixed_fallback` cho lần đó.
 - [ ] **R8:** chuyển tab đúng lúc agent đang đọc đề. **Đạt khi:** sau lời nhắc giám sát, agent đọc lại đề từ đầu; worker log WARNING câu bị cắt.
 - [ ] **R7:** xem đề trên màn hình và lời agent đọc. **Đạt khi:** tiêu đề và đề bằng tiếng Việt; tên hàm, code mẫu và test giữ nguyên.
 - [ ] **Ghi kết quả** vào `ket-qua-chay-thu.md`: ngày, `interview_id`, bảng từng dòng trên, cảnh báo (một buổi, một người, một micro; không so với buổi 02/11 ngoài các dòng có số đo cùng cách đo). Commit `ai-services/__document__/dot-1-sua-loi/ket-qua-chay-thu.md` — `docs(dot-1): ket qua chay thu that dot 1`.
