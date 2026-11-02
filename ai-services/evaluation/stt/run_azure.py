@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+import prepare
 import run_groq
 
 STT_DIR = Path(__file__).resolve().parent
@@ -69,6 +70,14 @@ def read_azure_env() -> tuple[str, str]:
               "export AZURE_SPEECH_REGION=... Chưa gửi request nào.", file=sys.stderr)
         raise SystemExit(2)
     return key, region
+
+
+def missing_audio(manifest: Path, data_dir: Path) -> list[Path]:
+    """Expected wav files (every set x condition from the manifest) that are not on disk."""
+    rows = [json.loads(l) for l in manifest.read_text().splitlines() if l.strip()]
+    paths = [prepare.wav_path(r["set"], r["id"], c, data_dir)
+             for r in rows for c in (prepare.CONDITIONS if r["set"] == "vimedcss" else ("clean",))]
+    return [p for p in paths if not p.exists()]
 
 
 # ---------- recognition ----------
@@ -134,6 +143,16 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run:
         key, region = read_azure_env()  # before any manifest read or network call
 
+    if not args.manifest.exists() or missing_audio(args.manifest, args.data):
+        print("Thiếu manifest hoặc file âm thanh trong data/. Chạy `python prepare.py` trước (xem README.md).", file=sys.stderr)
+        return 2
+    if not args.dry_run:
+        try:
+            import azure.cognitiveservices.speech  # noqa: F401  fail early with a clear message
+        except ImportError:
+            print("Chưa cài Azure Speech SDK. Chạy: .venv/bin/pip install -r requirements.txt", file=sys.stderr)
+            return 2
+
     rows = [json.loads(l) for l in args.manifest.read_text().splitlines() if l.strip()]
     items = run_groq.build_items(rows, args.data, args.mode, args.limit)
     durs = [it["duration_s"] for it in items]
@@ -153,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     done = {}  # resume: keep successful rows from an interrupted run
     if out_path.exists():
         for l in out_path.read_text().splitlines():
+            if not l.strip():
+                continue
             r = json.loads(l)
             if "error" not in r:
                 done[r["id"]] = r

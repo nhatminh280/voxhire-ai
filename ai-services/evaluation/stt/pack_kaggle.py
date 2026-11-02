@@ -18,6 +18,9 @@ AUDIO_SETS = ("vimedcss", "nonspeech")  # data/_noise (the MUSAN mixing pool) is
 
 def build_bundle(stt_dir: Path, out: Path, prompts_fn=run_groq.build_prompts) -> list[str]:
     """Write the zip; returns the names stored. `prompts_fn` is injectable so tests need no tokenizer download."""
+    missing = [n for n in ("manifest.jsonl", "data") if not (stt_dir / n).exists()]
+    if missing:
+        raise SystemExit(f"Thiếu {', '.join(missing)} trong {stt_dir}. Chạy `python prepare.py` trước (xem README.md), rồi chạy lại pack_kaggle.py.")
     rows = [json.loads(l) for l in (stt_dir / "manifest.jsonl").read_text().splitlines() if l.strip()]
     prompts = prompts_fn(rows)
     names = []

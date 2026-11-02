@@ -63,8 +63,19 @@ def _build(runs_dir, tmp_path):
     return sc, *report.build(sc, "2026-11-03")
 
 
-def _wer_rows(md):
-    return {l.split("|")[1].strip(): l for l in md.splitlines() if l.startswith("| `") and "WER" not in l[:3]}
+def _rows_by_section(md):
+    """{(section heading, first cell): [rows]} for every table row: nothing overwrites anything."""
+    out, head = {}, ""
+    for l in md.splitlines():
+        if l.startswith("#"):
+            head = l.lstrip("# ").strip()
+        elif l.startswith("| ") and not l.startswith("|---"):
+            out.setdefault((head, l.split("|")[1].strip()), []).append(l)
+    return out
+
+
+def _groq_rows(md):
+    return {k: v for k, v in _rows_by_section(md).items() if k[1].startswith("`groq-")}
 
 
 def test_score_all_picks_up_every_run_file(runs_dir, tmp_path):
@@ -94,12 +105,106 @@ def test_extra_runs_appear_in_every_table(runs_dir, tmp_path):
 
 def test_groq_rows_unchanged_when_extras_are_added(runs_dir, tmp_path):
     _, base_md, _ = _build(runs_dir, tmp_path)
-    _write(runs_dir / "fw-whisper-v3-plain.jsonl", _run("fw-whisper-v3", "plain"))
+    base = _groq_rows(base_md)
+    assert len({k[0] for k in base}) >= 6  # WER, deltas, term accuracy, hallucination, false drop, latency, cost
+    for cfg, mode in (("fw-whisper-v3", "plain"), ("fw-whisper-v3", "vocab"), ("azure-vi", "plain")):
+        _write(runs_dir / f"{cfg}-{mode}.jsonl", _run(cfg, mode, conf=cfg != "azure-vi"))
     _, more_md, _ = _build(runs_dir, tmp_path)
-    base_rows, more_rows = _wer_rows(base_md), _wer_rows(more_md)
-    for k, line in base_rows.items():
-        if k.startswith("`groq"):
-            assert more_rows[k] == line
+    more = _groq_rows(more_md)
+    for key, rows in base.items():
+        if key[0].startswith("Chi phí"):  # cost table gained a host column only; same cells otherwise
+            assert [r.replace("| Groq |", "|") for r in more[key]] == [r.replace("| Groq |", "|") for r in rows], key
+        else:
+            assert more[key] == rows, key
+
+
+# Pinned numbers for the fixed fake Groq-only runs of the `runs_dir` fixture (hermetic: no runs/ needed).
+PINNED_FAKE = {
+    ("Kết quả ViMedCSS: WER và CER", "`groq-turbo` / plain"):
+        "| `groq-turbo` / plain | 44,4% [0,0%-100,0%] | 44,4% | 39,8% | 44,4% [0,0%-100,0%] | 44,4% | 39,8% | 44,4% [0,0%-100,0%] | 44,4% | 39,8% |",
+    ("Kết quả ViMedCSS: WER và CER", "`groq-v3` / vocab"):
+        "| `groq-v3` / vocab | 0,0% [0,0%-0,0%] | 0,0% | 0,0% | 0,0% [0,0%-0,0%] | 0,0% | 0,0% | 0,0% [0,0%-0,0%] | 0,0% | 0,0% |",
+    ("Chi phí", "`groq-turbo` / plain"): "| `groq-turbo` / plain | Groq | 14 | 0 | 58 | 140 | $0,0016 | $0,097 | 0 |",
+    ("Chi phí", "`groq-v3` / vocab"): "| `groq-v3` / vocab | Groq | 14 | 0 | 58 | 140 | $0,0043 | $0,268 | 0 |",
+}
+
+
+def test_groq_only_report_numbers_are_pinned(runs_dir, tmp_path):
+    _, md, _ = _build(runs_dir, tmp_path)
+    rows = _rows_by_section(md)
+    for key, line in PINNED_FAKE.items():
+        assert rows[key][0] == line
+
+
+# Pinned numbers of the real 2026-11-02 Groq runs (same as the committed report). Only checked when runs/scores.json exists.
+PINNED_REAL = {
+    "Kết quả ViMedCSS: WER và CER": [
+        "| `groq-turbo` / plain | 24,1% [19,1%-29,8%] | 24,1% | 17,7% | 29,2% [23,8%-35,3%] | 29,2% | 21,8% | 26,0% [21,3%-31,4%] | 26,1% | 18,9% |",
+        "| `groq-turbo` / vocab | 24,1% [19,6%-29,5%] | 24,1% | 17,6% | 29,0% [24,2%-34,3%] | 29,0% | 21,1% | 24,9% [20,6%-29,9%] | 25,0% | 17,9% |",
+        "| `groq-v3` / plain | 22,4% [18,8%-26,5%] | 22,4% | 16,2% | 25,5% [21,4%-30,3%] | 25,3% | 18,0% | 22,4% [18,9%-26,5%] | 22,4% | 16,2% |",
+        "| `groq-v3` / vocab | 26,4% [21,7%-32,0%] | 26,4% | 19,7% | 29,8% [24,6%-35,9%] | 29,8% | 22,4% | 32,3% [26,3%-39,0%] | 32,3% | 24,5% |",
+    ],
+    "Bịa trên clip không lời": [
+        "| `groq-turbo` / plain | 100,0% (40/40) | 0,0% (0/40) | musan_noise: 30→0/30; silence_digital: 5→0/5; silence_hiss: 5→0/5 | blocklist 39, compression 1 | 0,00 / -0,35 |",
+        "| `groq-turbo` / vocab | 97,5% (39/40) | 17,5% (7/40) | musan_noise: 29→6/30; silence_digital: 5→0/5; silence_hiss: 5→1/5 | blocklist 32 | 0,00 / -2,68 |",
+        "| `groq-v3` / plain | 100,0% (40/40) | 10,0% (4/40) | musan_noise: 30→3/30; silence_digital: 5→0/5; silence_hiss: 5→1/5 | blocklist 36 | 1,00 / -1,10 |",
+        "| `groq-v3` / vocab | 100,0% (40/40) | 35,0% (14/40) | musan_noise: 30→10/30; silence_digital: 5→0/5; silence_hiss: 5→4/5 | blocklist 18, no_speech 8 | 1,00 / -1,16 |",
+    ],
+    "Chi phí": [
+        "| `groq-turbo` / plain | Groq | 340 | 0 | 2781 | 3660 | $0,0407 | $0,053 | 85 |",
+        "| `groq-turbo` / vocab | Groq | 340 | 0 | 2781 | 3660 | $0,0407 | $0,053 | 171 |",
+        "| `groq-v3` / plain | Groq | 340 | 0 | 2781 | 3660 | $0,1128 | $0,146 | 25 |",
+        "| `groq-v3` / vocab | Groq | 340 | 0 | 2781 | 3660 | $0,1128 | $0,146 | 51 |",
+    ],
+}
+
+
+def test_real_groq_runs_numbers_unchanged():
+    from pathlib import Path
+    p = Path(__file__).resolve().parents[1] / "runs" / "scores.json"
+    if not p.exists():
+        pytest.skip("no runs/scores.json (hermetic checkout)")
+    sc = json.loads(p.read_text())
+    groq4 = {f"{c}-{m}" for c in ("groq-turbo", "groq-v3") for m in ("plain", "vocab")}
+    if not groq4 <= set(sc["runs"]):
+        pytest.skip("real Groq runs not all present")
+    sc["runs"] = {k: v for k, v in sc["runs"].items() if k in groq4}  # the Groq-only case
+    md, _ = report.build(sc, "2026-11-02")
+    rows = _rows_by_section(md)
+    got = {h: [r[0] for (hh, c), r in rows.items() if hh == h and c.startswith("`groq-")] for h in PINNED_REAL}
+    assert got == PINNED_REAL
+
+
+def test_disclosures_for_phowhisper_and_thresholds(runs_dir, tmp_path):
+    _write(runs_dir / "fw-phowhisper-large-plain.jsonl", _run("fw-phowhisper-large", "plain"))
+    _write(runs_dir / "fw-phowhisper-large-vocab.jsonl", _run("fw-phowhisper-large", "vocab"))
+    _, md, _ = _build(runs_dir, tmp_path)
+    for name in ("no_speech_threshold", "log_prob_threshold", "compression_ratio_threshold"):
+        assert name in md  # faster-whisper internal filters are off, said explicitly
+    warn = md.split("## Cảnh báo")[1]
+    assert "bản tinh chỉnh" in warn and "initial_prompt" in warn and "chưa được kiểm chứng" in warn
+    # a Groq-only report carries neither
+    for f in runs_dir.glob("fw-*"):
+        f.unlink()
+    _, md2, _ = _build(runs_dir, tmp_path)
+    assert "no_speech_threshold" not in md2 and "PhoWhisper-large là bản tinh chỉnh" not in md2
+
+
+def test_azure_phrase_list_parity_is_stated(runs_dir, tmp_path):
+    _, md0, _ = _build(runs_dir, tmp_path)
+    assert "Phrase List" not in md0
+    _write(runs_dir / "azure-vi-vocab.jsonl", _run("azure-vi", "vocab", conf=False))
+    _, md, _ = _build(runs_dir, tmp_path)
+    assert "Phrase List giữ parity với prompt Groq" in md
+    assert "1/3 thuật ngữ oracle" in md  # the fixture prompt has 1 of 3 terms: count comes from prompts.json
+    assert "224 token" in md
+
+
+def test_unknown_host_is_not_costed_as_free(runs_dir, tmp_path):
+    _write(runs_dir / "mystery-x-plain.jsonl", _run("mystery-x", "plain"))
+    sc = score.score_all(runs_dir, _manifest(tmp_path))
+    with pytest.raises(ValueError, match="mystery"):
+        report.build(sc, "2026-11-03")
 
 
 def test_latency_is_grouped_by_host(runs_dir, tmp_path):

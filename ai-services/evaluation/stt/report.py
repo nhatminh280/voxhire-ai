@@ -100,7 +100,9 @@ def run_cost(run: str, r: dict) -> float:
         return r["billed_s"] / 3600 * PRICE[cfg_of(run)]
     if host == "Azure":
         return r["audio_s"] / 3600 * run_azure.AZURE_USD_PER_HOUR
-    return 0.0
+    if host == "Kaggle T4":
+        return 0.0  # GPU time on the free tier, no API cost
+    raise ValueError(f"Chưa biết cách tính chi phí cho nơi chạy '{host}' (lượt {run}): thêm vào HOSTS và run_cost trong report.py.")
 
 
 def build(scores: dict, d: str) -> tuple[str, list[str]]:
@@ -221,13 +223,15 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
 
     def billed(r):  # seconds billed: Groq has a minimum per request, Azure bills the audio seconds, Kaggle is not billed
         h = host_of(r)
-        return fmt(runs[r]["billed_s"], 0) if h == "Groq" else fmt(runs[r]["audio_s"], 0) if h == "Azure" else "không tính phí"
+        return fmt(runs[r]["billed_s"], 0) if h == "Groq" else fmt(runs[r]["audio_s"], 0) if h == "Azure" else "không tính phí" if h == "Kaggle T4" else "?"
 
     def usd_hour(r):
         h = host_of(r)
         if h == "Groq":
             return f"${fmt(PRICE[cfg_of(r)] * runs[r]['billed_s'] / runs[r]['audio_s'], 3)}"
-        return f"${fmt(run_azure.AZURE_USD_PER_HOUR, 3)}" if h == "Azure" else "$0,000 (thời gian GPU gói miễn phí)"
+        if h == "Azure":
+            return f"${fmt(run_azure.AZURE_USD_PER_HOUR, 3)}"
+        return "$0,000 (thời gian GPU gói miễn phí)" if h == "Kaggle T4" else "?"
 
     rows = [[label(r), host_of(r), str(runs[r]["requests"]), str(runs[r]["errors"]), fmt(runs[r]["audio_s"], 0), billed(r),
              f"${fmt(cost(r), 4)}", usd_hour(r), str(runs[r]["retries_429"]) if host_of(r) == "Groq" else "n/a"] for r in order]
@@ -329,7 +333,10 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
     azure_txt = ""
     if "Azure" in hosts:
         azure_txt = (f"- Azure: Speech SDK, `{run_azure.LANGUAGE}`, nhận dạng liên tục (clip có thể dài hơn 15 s); `vocab` = Phrase List với cùng thuật ngữ oracle "
-                     f"như prompt Groq (và cùng danh sách IT cố định cho clip không lời). Giá {fmt(run_azure.AZURE_USD_PER_HOUR, 2)} USD/giờ âm thanh "
+                     f"như prompt Groq (và cùng danh sách IT cố định cho clip không lời). "
+                     f"Phrase List giữ parity với prompt Groq: đúng {len(P['oracle_terms_in_prompt'])}/{P['oracle_unique_terms']} thuật ngữ oracle nằm trong prompt "
+                     f"(phủ {P['oracle_occurrences_covered']}/{P['oracle_term_occurrences']} lần xuất hiện), không thêm thuật ngữ nào dù Phrase List không chịu giới hạn "
+                     f"{run_groq.PROMPT_TOKEN_LIMIT} token của prompt Whisper; làm vậy là chủ ý để hai bên so công bằng, nhưng Azure có thể khá hơn nếu được đưa đủ danh sách. Giá {fmt(run_azure.AZURE_USD_PER_HOUR, 2)} USD/giờ âm thanh "
                      "(Speech to Text real-time Standard, vùng southeastasia), tính theo giây, không tối thiểu mỗi request; nguồn Azure Retail Prices API "
                      "(prices.azure.com, meter `S1 Speech To Text`) ngày truy vấn 2026-11-02, chưa trừ 5 giờ miễn phí mỗi tháng. Phrase List không thấy tính phí riêng (chưa kiểm chứng thêm). "
                      "Azure trả chữ hiển thị (có dấu câu, số bằng chữ số) và không trả `no_speech_prob`, `avg_logprob`, `compression_ratio`: "

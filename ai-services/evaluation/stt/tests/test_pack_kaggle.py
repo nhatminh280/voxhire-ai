@@ -30,3 +30,10 @@ def test_bundle_zip_is_gitignored():
     from pathlib import Path
     ignore = (Path(pack_kaggle.__file__).parent / ".gitignore").read_text().splitlines()
     assert pack_kaggle.BUNDLE_NAME in ignore
+
+
+def test_missing_manifest_or_data_gives_friendly_message(tmp_path):
+    import pytest
+    with pytest.raises(SystemExit) as e:  # empty dir: nothing prepared yet
+        pack_kaggle.build_bundle(tmp_path, tmp_path / "b.zip", prompts_fn=lambda rows: {})
+    assert "prepare.py" in str(e.value) and "manifest.jsonl" in str(e.value)

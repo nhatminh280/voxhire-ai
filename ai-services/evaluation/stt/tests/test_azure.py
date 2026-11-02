@@ -89,25 +89,72 @@ def test_cost_is_per_second_without_minimum():
     assert run_azure.azure_cost_usd([]) == 0.0
 
 
+def _manifest_with_audio(tmp_path, rid="nonspeech-001"):
+    """Manifest with one non-speech row and its (empty) wav, so the pre-flight audio check passes."""
+    (tmp_path / "m.jsonl").write_text(json.dumps({"id": rid, "set": "nonspeech", "kind": "silence_digital"}) + "\n")
+    wav = tmp_path / "data" / "nonspeech" / "clean" / f"{rid}.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    wav.write_bytes(b"")
+    return ["--manifest", str(tmp_path / "m.jsonl"), "--data", str(tmp_path / "data")]
+
+
 def test_cap_blocks_run(monkeypatch, tmp_path, capsys):
-    rows = [{"id": "nonspeech-001", "set": "nonspeech", "kind": "silence_digital"}]
-    (tmp_path / "m.jsonl").write_text(json.dumps(rows[0]) + "\n")
+    extra = _manifest_with_audio(tmp_path)
     items = [{"id": "nonspeech-001", "ref_id": "nonspeech-001", "set": "nonspeech", "cond": "clean",
               "path": tmp_path / "x.wav", "duration_s": 3600.0, "prompt_kind": None}]
     monkeypatch.setattr(run_groq, "build_items", lambda *a, **k: items)
     monkeypatch.setattr(run_azure, "AZURE_USD_PER_HOUR", 10.0)  # 1 h of audio = 10 USD > cap
-    rc = run_azure.main(["--mode", "plain", "--dry-run", "--manifest", str(tmp_path / "m.jsonl")])
+    rc = run_azure.main(["--mode", "plain", "--dry-run"] + extra)
     assert rc == 1
     assert "trần" in capsys.readouterr().out
 
 
 def test_dry_run_prints_estimate_and_needs_no_key(monkeypatch, tmp_path, capsys):
-    (tmp_path / "m.jsonl").write_text(json.dumps({"id": "n", "set": "nonspeech"}) + "\n")
+    extra = _manifest_with_audio(tmp_path, "n")
     items = [{"id": "n", "ref_id": "n", "set": "nonspeech", "cond": "clean", "path": tmp_path / "x.wav",
               "duration_s": 1800.0, "prompt_kind": None}]
     monkeypatch.setattr(run_groq, "build_items", lambda *a, **k: items)
     monkeypatch.delenv("AZURE_SPEECH_KEY", raising=False)
     monkeypatch.delenv("AZURE_SPEECH_REGION", raising=False)
-    assert run_azure.main(["--mode", "vocab", "--dry-run", "--manifest", str(tmp_path / "m.jsonl")]) == 0
+    assert run_azure.main(["--mode", "vocab", "--dry-run"] + extra) == 0
     out = capsys.readouterr().out
     assert "ước tính" in out and "0.5000" in out  # 0.5 h x 1.00 USD/h
+
+
+def test_missing_audio_gives_friendly_message(monkeypatch, tmp_path, capsys):
+    (tmp_path / "m.jsonl").write_text(json.dumps({"id": "nonspeech-001", "set": "nonspeech"}) + "\n")
+    rc = run_azure.main(["--mode", "plain", "--dry-run", "--manifest", str(tmp_path / "m.jsonl"), "--data", str(tmp_path / "none")])
+    assert rc == 2
+    assert "prepare.py" in capsys.readouterr().err
+
+
+def test_missing_manifest_gives_friendly_message(tmp_path, capsys):
+    assert run_azure.main(["--mode", "plain", "--dry-run", "--manifest", str(tmp_path / "nope.jsonl")]) == 2
+    assert "prepare.py" in capsys.readouterr().err
+
+
+def test_missing_sdk_gives_friendly_message(monkeypatch, tmp_path, capsys):
+    extra = _manifest_with_audio(tmp_path)
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "k" * 32)
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "southeastasia")
+    monkeypatch.setitem(sys.modules, "azure.cognitiveservices.speech", None)  # makes the import raise ImportError
+    assert run_azure.main(["--mode", "plain"] + extra) == 2
+    err = capsys.readouterr().err
+    assert "Azure Speech SDK" in err and "Traceback" not in err
+
+
+def test_resume_ignores_blank_lines(monkeypatch, tmp_path):
+    extra = _manifest_with_audio(tmp_path)
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "k" * 32)
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "southeastasia")
+    mk = lambda i: {"id": i, "ref_id": i, "set": "nonspeech", "cond": "clean", "path": tmp_path / f"{i}.wav",  # noqa: E731
+                    "duration_s": 5.0, "prompt_kind": None}
+    monkeypatch.setattr(run_groq, "build_items", lambda *a, **k: [mk("a"), mk("b")])
+    monkeypatch.setattr(run_azure, "recognize", lambda *a, **k: ([], 0.1))  # no network
+    out = tmp_path / "out"
+    out.mkdir()
+    done = run_azure.make_azure_record(mk("a"), "plain", [], 0.2)
+    (out / "azure-vi-plain.jsonl").write_text(json.dumps(done) + "\n\n   \n")  # blank lines must not crash json.loads
+    assert run_azure.main(["--mode", "plain", "--out", str(out)] + extra) == 0
+    rows = [json.loads(l) for l in (out / "azure-vi-plain.jsonl").read_text().splitlines()]
+    assert [r["id"] for r in rows] == ["a", "b"] and all("error" not in r for r in rows)
