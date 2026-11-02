@@ -7,3 +7,5 @@ __pycache__/
 # Full manifests carry transcripts: local only, rebuilt by prepare.py
 manifest.jsonl
 manifest.gigaspeech2.jsonl
+# Bundle for the Kaggle Dataset (holds transcripts-derived prompts): local only
+kaggle_bundle.zip

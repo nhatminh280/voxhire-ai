@@ -5,6 +5,7 @@ Digits are kept and decimals are split (`0,98` -> `0 98`), so spelled-out numera
 """
 import argparse
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from normalize import normalize
 from run_groq import MIN_BILLED_S
 
 STT_DIR = Path(__file__).resolve().parent
+RUN_NAME = re.compile(r".+-(plain|vocab)$")  # run file stem: <config>-<mode>
 
 # ---------- hallucination filter (starting thresholds, Claude chọn) ----------
 
@@ -293,11 +295,16 @@ def score_all(runs_dir: Path, manifest: Path) -> dict:
         "nonspeech_clips": len(ns), "nonspeech_minutes": sum(r["duration_s"] for r in ns) / 60,
         "min_clip_s": min(r["duration_s"] for r in sp + ns),
     }
-    for p in sorted(runs_dir.glob("groq-*.jsonl")):
+    for p in sorted(runs_dir.glob("*.jsonl")):
+        if not RUN_NAME.match(p.stem):  # only <config>-<mode>.jsonl are runs; anything else is ignored
+            continue
         recs = load_jsonl(p)
         for r in recs:
             r.setdefault("ref_id", r["id"].split("__", 1)[0])
         out["runs"][p.stem] = score_run(recs, refs, covered)
+    meta = runs_dir / "fw-meta.json"  # written by the Kaggle notebook: versions, GPU, HF revisions
+    if meta.exists():
+        out["meta"] = {"fw": json.loads(meta.read_text())}
     return out
 
 

@@ -66,3 +66,11 @@ Caveats:
 ```
 
 `runs/` (raw outputs and prompts built from dataset terms) is gitignored. The key is read from the repo-root `.env` and never printed.
+
+## Run Kaggle (faster-whisper) and Azure
+
+- Kaggle: `.venv/bin/python pack_kaggle.py` builds `kaggle_bundle.zip` (gitignored; holds transcripts, keep the Kaggle Dataset **private**),
+  then run `kaggle_faster_whisper.ipynb` on a T4. Step by step in Vietnamese: `KAGGLE.md`.
+- Azure: `export AZURE_SPEECH_KEY=... AZURE_SPEECH_REGION=...`, then `run_azure.py --mode plain --dry-run` and without `--dry-run`
+  (price 1.00 USD per audio hour, see the comment in `run_azure.py`; without both variables it exits with code 2 before any network call).
+- `score.py` and `report.py` merge every `runs/<config>-<mode>.jsonl`, so new configs show up in all tables on their own.

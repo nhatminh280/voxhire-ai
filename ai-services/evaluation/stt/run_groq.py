@@ -61,13 +61,15 @@ def build_vocab_prompt(terms: list[str], budget: int, count_tokens) -> tuple[str
     return ORACLE_PREFIX + ", ".join(used) + ".", used
 
 
-def make_record(item: dict, config: str, mode: str, resp: dict, latency_s: float, retries_429: int) -> dict:
-    """One JSONL row: only whitelisted fields, so nothing from the request (headers/key) can leak."""
+def make_record(item: dict, config: str, mode: str, resp: dict, latency_s: float, retries_429: int,
+                model: str | None = None) -> dict:
+    """One JSONL row: only whitelisted fields, so nothing from the request (headers/key) can leak.
+    `model` overrides the Groq model id (used by the Azure runner, which shares this record format)."""
     segs = [{k: s.get(k) for k in SEGMENT_KEYS} for s in resp.get("segments") or []]
     return {
         "id": item["id"], "ref_id": item.get("ref_id", item["id"].split("__", 1)[0]),
         "set": item["set"], "cond": item["cond"], "config": config, "mode": mode,
-        "model": CONFIGS[config][0], "prompt_kind": item.get("prompt_kind"),
+        "model": model or CONFIGS[config][0], "prompt_kind": item.get("prompt_kind"),
         "duration_s": item["duration_s"], "text": resp.get("text", ""), "segments": segs,
         "latency_s": round(latency_s, 3), "retries_429": retries_429,
     }
