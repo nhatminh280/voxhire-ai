@@ -136,43 +136,86 @@ def test_groq_only_report_numbers_are_pinned(runs_dir, tmp_path):
         assert rows[key][0] == line
 
 
-# Pinned numbers of the real 2026-11-02 Groq runs (same as the committed report). Only checked when runs/scores.json exists.
+# Pinned numbers of the real 2026-11-02 Groq plain/vocab runs (same values as the first committed report; the hallucination table
+# gained the confidence-only column and the no_speech_prob > 0 share, the term table the FP columns, the false-drop table the split).
+# Only checked when runs/scores.json exists.
 PINNED_REAL = {
-    "Kết quả ViMedCSS: WER và CER": [
-        "| `groq-turbo` / plain | 24,1% [19,1%-29,8%] | 24,1% | 17,7% | 29,2% [23,8%-35,3%] | 29,2% | 21,8% | 26,0% [21,3%-31,4%] | 26,1% | 18,9% |",
-        "| `groq-turbo` / vocab | 24,1% [19,6%-29,5%] | 24,1% | 17,6% | 29,0% [24,2%-34,3%] | 29,0% | 21,1% | 24,9% [20,6%-29,9%] | 25,0% | 17,9% |",
-        "| `groq-v3` / plain | 22,4% [18,8%-26,5%] | 22,4% | 16,2% | 25,5% [21,4%-30,3%] | 25,3% | 18,0% | 22,4% [18,9%-26,5%] | 22,4% | 16,2% |",
-        "| `groq-v3` / vocab | 26,4% [21,7%-32,0%] | 26,4% | 19,7% | 29,8% [24,6%-35,9%] | 29,8% | 22,4% | 32,3% [26,3%-39,0%] | 32,3% | 24,5% |",
+    'Kết quả ViMedCSS: WER và CER': [
+        '| `groq-turbo` / plain | 24,1% [19,1%-29,8%] | 24,1% | 17,7% | 29,2% [23,8%-35,3%] | 29,2% | 21,8% | 26,0% [21,3%-31,4%] | 26,1% | 18,9% |',
+        '| `groq-turbo` / vocab | 24,1% [19,6%-29,5%] | 24,1% | 17,6% | 29,0% [24,2%-34,3%] | 29,0% | 21,1% | 24,9% [20,6%-29,9%] | 25,0% | 17,9% |',
+        '| `groq-v3` / plain | 22,4% [18,8%-26,5%] | 22,4% | 16,2% | 25,5% [21,4%-30,3%] | 25,3% | 18,0% | 22,4% [18,9%-26,5%] | 22,4% | 16,2% |',
+        '| `groq-v3` / vocab | 26,4% [21,7%-32,0%] | 26,4% | 19,7% | 29,8% [24,6%-35,9%] | 29,8% | 22,4% | 32,3% [26,3%-39,0%] | 32,3% | 24,5% |',
     ],
-    "Bịa trên clip không lời": [
-        "| `groq-turbo` / plain | 100,0% (40/40) | 0,0% (0/40) | musan_noise: 30→0/30; silence_digital: 5→0/5; silence_hiss: 5→0/5 | blocklist 39, compression 1 | 0,00 / -0,35 |",
-        "| `groq-turbo` / vocab | 97,5% (39/40) | 17,5% (7/40) | musan_noise: 29→6/30; silence_digital: 5→0/5; silence_hiss: 5→1/5 | blocklist 32 | 0,00 / -2,68 |",
-        "| `groq-v3` / plain | 100,0% (40/40) | 10,0% (4/40) | musan_noise: 30→3/30; silence_digital: 5→0/5; silence_hiss: 5→1/5 | blocklist 36 | 1,00 / -1,10 |",
-        "| `groq-v3` / vocab | 100,0% (40/40) | 35,0% (14/40) | musan_noise: 30→10/30; silence_digital: 5→0/5; silence_hiss: 5→4/5 | blocklist 18, no_speech 8 | 1,00 / -1,16 |",
+    'Kết quả ViMedCSS: thuật ngữ code-switch (chưa lọc)': [
+        '| `groq-turbo` / plain | clean | 58,7% | 34,9% | 109 | 35,1% (n=77) | 34,4% (n=32) | 1 | 3 | 94,1% |',
+        '| `groq-turbo` / plain | noisy | 62,0% | 32,1% | 109 | 31,2% (n=77) | 34,4% (n=32) | 0 | 2 | 95,9% |',
+        '| `groq-turbo` / plain | badmic | 63,0% | 31,2% | 109 | 28,6% (n=77) | 37,5% (n=32) | 0 | 2 | 95,7% |',
+        '| `groq-turbo` / vocab | clean | 43,5% | 51,4% | 109 | 57,1% (n=77) | 37,5% (n=32) | 12 | 14 | 82,1% |',
+        '| `groq-turbo` / vocab | noisy | 48,9% | 45,0% | 109 | 48,1% (n=77) | 37,5% (n=32) | 7 | 9 | 87,0% |',
+        '| `groq-turbo` / vocab | badmic | 46,7% | 46,8% | 109 | 51,9% (n=77) | 34,4% (n=32) | 7 | 9 | 87,0% |',
+        '| `groq-v3` / plain | clean | 64,1% | 33,0% | 109 | 33,8% (n=77) | 31,2% (n=32) | 2 | 4 | 91,8% |',
+        '| `groq-v3` / plain | noisy | 67,4% | 28,4% | 109 | 28,6% (n=77) | 28,1% (n=32) | 1 | 3 | 93,0% |',
+        '| `groq-v3` / plain | badmic | 63,0% | 32,1% | 109 | 31,2% (n=77) | 34,4% (n=32) | 1 | 3 | 93,8% |',
+        '| `groq-v3` / vocab | clean | 48,9% | 46,8% | 109 | 51,9% (n=77) | 34,4% (n=32) | 6 | 8 | 87,7% |',
+        '| `groq-v3` / vocab | noisy | 45,7% | 49,5% | 109 | 57,1% (n=77) | 31,2% (n=32) | 5 | 7 | 89,7% |',
+        '| `groq-v3` / vocab | badmic | 48,9% | 46,8% | 109 | 50,6% (n=77) | 37,5% (n=32) | 7 | 9 | 86,4% |',
     ],
-    "Chi phí": [
-        "| `groq-turbo` / plain | Groq | 340 | 0 | 2781 | 3660 | $0,0407 | $0,053 | 85 |",
-        "| `groq-turbo` / vocab | Groq | 340 | 0 | 2781 | 3660 | $0,0407 | $0,053 | 171 |",
-        "| `groq-v3` / plain | Groq | 340 | 0 | 2781 | 3660 | $0,1128 | $0,146 | 25 |",
-        "| `groq-v3` / vocab | Groq | 340 | 0 | 2781 | 3660 | $0,1128 | $0,146 | 51 |",
+    'Bịa trên clip không lời': [
+        '| `groq-turbo` / plain | 100,0% (40/40) | 0,0% (0/40) | 97,5% (39/40) | musan_noise: 30→0/30; silence_digital: 5→0/5; silence_hiss: 5→0/5 | blocklist 39, compression 1 | 0,00 / -0,35 | 0,0% (0/571) |',
+        '| `groq-turbo` / vocab | 97,5% (39/40) | 17,5% (7/40) | 97,5% (39/40) | musan_noise: 29→6/30; silence_digital: 5→0/5; silence_hiss: 5→1/5 | blocklist 32 | 0,00 / -2,68 | 0,0% (0/369) |',
+        '| `groq-v3` / plain | 100,0% (40/40) | 10,0% (4/40) | 100,0% (40/40) | musan_noise: 30→3/30; silence_digital: 5→0/5; silence_hiss: 5→1/5 | blocklist 36 | 1,00 / -1,10 | 100,0% (639/639) |',
+        '| `groq-v3` / vocab | 100,0% (40/40) | 35,0% (14/40) | 80,0% (32/40) | musan_noise: 30→10/30; silence_digital: 5→0/5; silence_hiss: 5→4/5 | blocklist 18, no_speech 8 | 1,00 / -1,16 | 100,0% (381/381) |',
+    ],
+    'Bộ lọc: cắt nhầm trên câu có lời': [
+        '| `groq-turbo` / plain | 3,0% (3: ảo giác 3, cắt nhầm thật 0) / 3,0% / 0,0% | 6,0% (6: ảo giác 6, cắt nhầm thật 0) / 6,0% / 0,0% | 6,0% (6: ảo giác 6, cắt nhầm thật 0) / 6,0% / 0,0% |',
+        '| `groq-turbo` / plain | 9 | 0 | 9 |',
+        '| `groq-turbo` / vocab | 2,0% (2: ảo giác 2, cắt nhầm thật 0) / 2,0% / 0,0% | 4,0% (4: ảo giác 4, cắt nhầm thật 0) / 4,0% / 0,0% | 3,0% (3: ảo giác 3, cắt nhầm thật 0) / 3,0% / 0,0% |',
+        '| `groq-turbo` / vocab | 6 | 0 | 6 |',
+        '| `groq-v3` / plain | 1,0% (1: ảo giác 1, cắt nhầm thật 0) / 1,0% / 0,0% | 3,0% (3: ảo giác 3, cắt nhầm thật 0) / 3,0% / 0,0% | 2,0% (2: ảo giác 2, cắt nhầm thật 0) / 2,0% / 0,0% |',
+        '| `groq-v3` / plain | 3 | 0 | 3 |',
+        '| `groq-v3` / vocab | 0,0% (0: ảo giác 0, cắt nhầm thật 0) / 0,0% / 0,0% | 1,0% (1: ảo giác 1, cắt nhầm thật 0) / 1,0% / 0,0% | 0,0% (0: ảo giác 0, cắt nhầm thật 0) / 0,0% / 0,0% |',
+        '| `groq-v3` / vocab | 1 | 0 | 1 |',
+    ],
+    'Chi phí': [
+        '| `groq-turbo` / plain | Groq | 340 | 0 | 2781 | 3660 | $0,0407 | $0,053 | 85 |',
+        '| `groq-turbo` / vocab | Groq | 340 | 0 | 2781 | 3660 | $0,0407 | $0,053 | 171 |',
+        '| `groq-v3` / plain | Groq | 340 | 0 | 2781 | 3660 | $0,1128 | $0,146 | 25 |',
+        '| `groq-v3` / vocab | Groq | 340 | 0 | 2781 | 3660 | $0,1128 | $0,146 | 51 |',
     ],
 }
+GROQ4 = {f"{c}-{m}" for c in ("groq-turbo", "groq-v3") for m in ("plain", "vocab")}
 
 
-def test_real_groq_runs_numbers_unchanged():
+def _real_scores():
     from pathlib import Path
     p = Path(__file__).resolve().parents[1] / "runs" / "scores.json"
     if not p.exists():
         pytest.skip("no runs/scores.json (hermetic checkout)")
     sc = json.loads(p.read_text())
-    groq4 = {f"{c}-{m}" for c in ("groq-turbo", "groq-v3") for m in ("plain", "vocab")}
-    if not groq4 <= set(sc["runs"]):
+    if not GROQ4 <= set(sc["runs"]):
         pytest.skip("real Groq runs not all present")
-    sc["runs"] = {k: v for k, v in sc["runs"].items() if k in groq4}  # the Groq-only case
-    md, _ = report.build(sc, "2026-11-02")
+    return sc
+
+
+def _pinned_rows(md, skip_mode=None):
     rows = _rows_by_section(md)
-    got = {h: [r[0] for (hh, c), r in rows.items() if hh == h and c.startswith("`groq-")] for h in PINNED_REAL}
-    assert got == PINNED_REAL
+    return {h: [l for (hh, c), r in rows.items() if hh == h and c.startswith("`groq-") and not (skip_mode and f"/ {skip_mode} " in c + " ")
+                for l in r] for h in PINNED_REAL}
+
+
+def test_real_groq_runs_numbers_unchanged():
+    sc = _real_scores()
+    sc["runs"] = {k: v for k, v in sc["runs"].items() if k in GROQ4}  # the Groq-only case
+    md, _ = report.build(sc, "2026-11-02")
+    assert _pinned_rows(md) == PINNED_REAL
+
+
+def test_real_plain_and_vocab_rows_unchanged_when_vocabnat_is_added():
+    sc = _real_scores()
+    if not {"groq-turbo-vocabnat", "groq-v3-vocabnat"} <= set(sc["runs"]):
+        pytest.skip("real vocabnat runs not present")
+    md, _ = report.build(sc, "2026-11-02")
+    assert _pinned_rows(md, skip_mode="vocabnat") == PINNED_REAL
 
 
 def test_disclosures_for_phowhisper_and_thresholds(runs_dir, tmp_path):

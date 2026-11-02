@@ -1,8 +1,9 @@
 """Run Azure Speech (vi-VN, continuous recognition) over the prepared audio and save raw results.
 
-Usage: python run_azure.py --mode plain|vocab [--dry-run] [--limit N]
+Usage: python run_azure.py --mode plain|vocab|vocabnat [--dry-run] [--limit N]
 Key and region come from the environment only (AZURE_SPEECH_KEY, AZURE_SPEECH_REGION); never printed, never saved.
---dry-run prints the cost estimate and needs no key. vocab = Phrase List (oracle terms / fixed IT terms).
+--dry-run prints the cost estimate and needs no key. vocab = Phrase List (oracle terms / fixed IT terms);
+vocabnat = Phrase List with exactly the terms used in the natural passage (Azure has no prompt, so a list is all it can take).
 Records use the same format as run_groq.make_record; Whisper-only segment fields are null.
 """
 import argparse
@@ -54,10 +55,12 @@ def make_azure_record(item: dict, mode: str, segments: list[dict], latency_s: fl
 
 
 def phrases_for(item: dict, mode: str, prompts: dict) -> list[str]:
-    """Phrase List for one clip: same oracle terms as the Groq prompt, fixed IT terms for non-ViMedCSS audio."""
+    """Phrase List for one clip: same terms as the Groq prompt of that mode, fixed IT terms for non-ViMedCSS audio."""
     if mode == "plain":
         return []
-    return list(prompts["oracle_terms_in_prompt"]) if item["set"] == "vimedcss" else list(IT_TERMS)
+    if item["set"] != "vimedcss":
+        return list(IT_TERMS)
+    return list(prompts["vocabnat_terms" if mode == "vocabnat" else "oracle_terms_in_prompt"])
 
 
 def read_azure_env() -> tuple[str, str]:
@@ -131,7 +134,7 @@ def recognize(key: str, region: str, path: Path, phrases: list[str], duration_s:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--mode", required=True, choices=("plain", "vocab"))
+    ap.add_argument("--mode", required=True, choices=run_groq.MODES)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--manifest", type=Path, default=STT_DIR / "manifest.jsonl")
@@ -167,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     args.out.mkdir(exist_ok=True)
-    prompts = run_groq.build_prompts(rows) if args.mode == "vocab" else {}
+    prompts = run_groq.build_prompts(rows) if args.mode != "plain" else {}
     out_path = args.out / f"{CONFIG}-{args.mode}.jsonl"
     done = {}  # resume: keep successful rows from an interrupted run
     if out_path.exists():

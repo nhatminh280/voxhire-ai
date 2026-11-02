@@ -4,6 +4,7 @@ Every system goes through `normalize.normalize` first (NFC, lowercase, no punctu
 Digits are kept and decimals are split (`0,98` -> `0 98`), so spelled-out numerals count as errors.
 """
 import argparse
+import datetime
 import json
 import re
 from collections import defaultdict
@@ -16,7 +17,7 @@ from normalize import normalize
 from run_groq import MIN_BILLED_S
 
 STT_DIR = Path(__file__).resolve().parent
-RUN_NAME = re.compile(r".+-(plain|vocab)$")  # run file stem: <config>-<mode>
+RUN_NAME = re.compile(r".+-(plain|vocab|vocabnat)$")  # run file stem: <config>-<mode>
 
 # ---------- hallucination filter (starting thresholds, Claude chọn) ----------
 
@@ -24,6 +25,8 @@ NO_SPEECH_PROB_MAX = 0.6
 AVG_LOGPROB_MIN = -1.0
 COMPRESSION_RATIO_MAX = 2.4
 SHORT_AUDIO_S = 0.6
+FALSE_DROP_HALLUC_WER = 0.5  # (Claude chọn) a wiped speech utterance whose raw WER is above this was already a hallucination
+CONF_RULES = ("no_speech", "compression")  # the confidence-only subset of the filter (no blocklist, no short-audio rule)
 # Phrases Whisper tends to invent on silence/noise (stored normalised).
 BLOCKLIST = [normalize(p) for p in (
     "hãy subscribe cho kênh",
@@ -45,15 +48,16 @@ def drop_reason(seg: dict) -> str | None:
     return "blocklist" if any(b in norm for b in BLOCKLIST) else None
 
 
-def segment_dropped(seg: dict) -> bool:
-    """True when one segment looks like a hallucination."""
-    return drop_reason(seg) is not None
+def segment_dropped(seg: dict, conf_only: bool = False) -> bool:
+    """True when one segment looks like a hallucination. conf_only = only the no_speech/logprob/compression rules."""
+    why = drop_reason(seg)
+    return why in CONF_RULES if conf_only else why is not None
 
 
-def apply_filter(segments: list[dict], duration_s: float) -> str:
-    """Join the kept segments; a single-syllable result on audio < 0.6 s is dropped."""
-    text = " ".join(s["text"].strip() for s in segments if not segment_dropped(s)).strip()
-    if duration_s < SHORT_AUDIO_S and len(normalize(text).split()) == 1:
+def apply_filter(segments: list[dict], duration_s: float, conf_only: bool = False) -> str:
+    """Join the kept segments; a single-syllable result on audio < 0.6 s is dropped (full filter only)."""
+    text = " ".join(s["text"].strip() for s in segments if not segment_dropped(s, conf_only)).strip()
+    if not conf_only and duration_s < SHORT_AUDIO_S and len(normalize(text).split()) == 1:
         return ""
     return text
 
@@ -64,11 +68,11 @@ def raw_text(rec: dict) -> str:
     return " ".join(s["text"].strip() for s in segs).strip() if segs else (rec.get("text") or "").strip()
 
 
-def filtered_text(rec: dict) -> str:
+def filtered_text(rec: dict, conf_only: bool = False) -> str:
     segs = rec.get("segments") or []
     if not segs:  # no confidence info: only the text-level rules can apply
         segs = [{"text": rec.get("text") or ""}]
-    return apply_filter(segs, rec.get("duration_s", 99.0))
+    return apply_filter(segs, rec.get("duration_s", 99.0), conf_only)
 
 
 # ---------- WER / CER ----------
@@ -107,7 +111,8 @@ def cs_stats(ref: str, hyp: str, spans: list[str]) -> dict:
     for c in chunks:
         if c.type in ("substitute", "delete"):
             bad.update(range(c.ref_start_idx, c.ref_end_idx))
-    res = {"terms": 0, "terms_hit": 0, "cs_tokens": 0, "cs_errors": 0, "per_term": []}
+    res = {"terms": 0, "terms_hit": 0, "cs_tokens": 0, "cs_errors": 0, "per_term": [],
+           "terms_unanchored": 0, "terms_unanchored_hit": 0}
     cursor = 0
     for span in spans:
         toks = normalize(span).split()
@@ -124,8 +129,46 @@ def cs_stats(ref: str, hyp: str, spans: list[str]) -> dict:
             cursor = pos + len(toks)
             res["cs_tokens"] += len(toks)
             res["cs_errors"] += sum(1 for i in range(pos, pos + len(toks)) if i in bad)
+        else:  # span not found in the normalised reference (annotator spelling differs): a hit then copies the oracle spelling
+            res["terms_unanchored"] += 1
+            res["terms_unanchored_hit"] += hit
     return res
 
+
+def count_unanchored(rows: list[dict]) -> dict:
+    """How many en_spans of the ViMedCSS manifest rows cannot be found in their own normalised reference."""
+    total = bad = 0
+    for r in rows:
+        ref_t = normalize(r["text"]).split()
+        for span in r.get("en_spans", []):
+            toks = normalize(span).split()
+            if toks:
+                total += 1
+                bad += _find(ref_t, toks) < 0
+    return {"en_spans": total, "unanchored": bad}
+
+
+def _count(seq: list[str], sub: tuple[str, ...]) -> int:
+    """Non-overlapping occurrences of a token run."""
+    n, i, k = 0, 0, len(sub)
+    while i <= len(seq) - k:
+        if tuple(seq[i:i + k]) == sub:
+            n, i = n + 1, i + k
+        else:
+            i += 1
+    return n
+
+
+def term_fp_stats(ref: str, hyp: str, terms) -> dict:
+    """Term precision parts on normalised strings: for each vocabulary term (token tuple), true positives are
+    min(hyp count, ref count) and false positives the occurrences in the hypothesis beyond the reference count."""
+    ref_t, hyp_t = ref.split(), hyp.split()
+    tp = fp = 0
+    for t in terms:
+        h, r = _count(hyp_t, t), _count(ref_t, t)
+        tp += min(h, r)
+        fp += max(0, h - r)
+    return {"tp": tp, "fp": fp}
 
 # ---------- stats helpers ----------
 
@@ -178,8 +221,16 @@ def count_drop_reasons(recs: list[dict]) -> dict[str, int]:
     return dict(reasons)
 
 
-def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str]) -> dict:
+TERM_SETS = ("list", "nat", "all")  # vocabulary sets for term precision: list prompt, natural passage, every oracle term
+
+
+def _prec(tp: int, fp: int):
+    return tp / (tp + fp) if tp + fp else None
+
+
+def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str], term_sets: dict | None = None) -> dict:
     """Metrics for one (set, cond) group of ViMedCSS records; raw and filtered variants."""
+    ts = {k: (term_sets or {}).get(k, set()) for k in TERM_SETS}
     out = {"n": len(recs)}
     for name, fn in (("raw", raw_text), ("filt", filtered_text)):
         rows = []
@@ -194,6 +245,12 @@ def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str]) ->
         terms = sum(c["terms"] for *_, c in rows)
         cov = [(s, h) for *_, c in rows for s, h in c["per_term"] if s.lower() in covered]
         unc = [(s, h) for *_, c in rows for s, h in c["per_term"] if s.lower() not in covered]
+        nat = [(s, h) for *_, c in rows for s, h in c["per_term"] if tuple(normalize(s).split()) in ts["nat"]]
+        fp = {}
+        for k in TERM_SETS:  # false positives: vocabulary terms in the output beyond what the reference says
+            tot = [term_fp_stats(ref, hyp, ts[k]) for ref, hyp, *_ in rows]
+            tp_, fp_ = sum(t["tp"] for t in tot), sum(t["fp"] for t in tot)
+            fp[k] = {"tp": tp_, "fp": fp_, "prec": _prec(tp_, fp_)}
         lo, hi = bootstrap_ci(err, n)
         out[name] = {
             "wer": float(err.sum() / n.sum()), "wer_ci": [lo, hi],
@@ -205,23 +262,27 @@ def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str]) ->
             "terms_covered": len(cov),
             "term_acc_uncovered": (sum(h for _, h in unc) / len(unc)) if unc else None,
             "terms_uncovered": len(unc),
+            "term_acc_nat": (sum(h for _, h in nat) / len(nat)) if nat else None,
+            "terms_nat": len(nat),
+            "term_fp": fp,
+            "terms_unanchored": sum(c["terms_unanchored"] for *_, c in rows),
+            "terms_unanchored_hit": sum(c["terms_unanchored_hit"] for *_, c in rows),
             "empty": sum(1 for _, h, *_ in rows if not h) / len(rows),
             "err": err.tolist(), "n_words": n.tolist(), "ids": [r["id"] for r in recs],
         }
     # false drop: speech utterances with non-empty raw output wiped to empty by the filter
-    wiped = sum(1 for r in recs if normalize(raw_text(r)) and not normalize(filtered_text(r)))
     changed = sum(1 for r in recs if normalize(raw_text(r)) != normalize(filtered_text(r)))
     out["drop_reasons"] = count_drop_reasons(recs)
-    # of the wiped outputs, how many were mostly right before the filter (utterance WER <= 50%)
-    good = 0
-    wiped_ids = []
+    # split the wiped ones by raw utterance WER: above the threshold the output was already a hallucination
+    halluc_ids, good_ids = [], []
     for r in recs:
         if normalize(raw_text(r)) and not normalize(filtered_text(r)):
-            wiped_ids.append(r["ref_id"])
             e = word_errors(normalize(refs[r["ref_id"]]["text"]), normalize(raw_text(r)))
-            good += (e["S"] + e["D"] + e["I"]) / max(1, e["N"]) <= 0.5
-    out["false_drop_good"] = good
-    out["false_drop_ref_ids"] = wiped_ids
+            bad = (e["S"] + e["D"] + e["I"]) / max(1, e["N"]) > FALSE_DROP_HALLUC_WER
+            (halluc_ids if bad else good_ids).append(r["ref_id"])
+    out["false_drop_halluc"], out["false_drop_good"] = len(halluc_ids), len(good_ids)
+    out["false_drop_halluc_ref_ids"], out["false_drop_good_ref_ids"] = halluc_ids, good_ids
+    out["false_drop_ref_ids"] = halluc_ids + good_ids
     # error type totals (raw output) and prompt leakage: output holds the prompt's words but the reference does not
     tot = {"S": 0, "D": 0, "I": 0, "N": 0}
     leak = 0
@@ -233,7 +294,7 @@ def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str]) ->
         leak += LEAK_PHRASE in hyp and LEAK_PHRASE not in ref
     out["raw_errors"] = tot
     out["prompt_leak"] = leak
-    out["false_drop"] = wiped / len(recs)
+    out["false_drop"] = (len(halluc_ids) + len(good_ids)) / len(recs)
     out["filter_changed"] = changed / len(recs)
     lat = [r["latency_s"] for r in recs if "latency_s" in r]
     out["latency_p50"], out["latency_p95"] = percentile(lat, 50), percentile(lat, 95)
@@ -241,15 +302,16 @@ def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str]) ->
 
 
 def _nonspeech_stats(recs: list[dict], refs: dict[str, dict]) -> dict:
-    """Hallucination rate on clips without speech, before and after the filter."""
-    by_kind = defaultdict(lambda: [0, 0, 0])
+    """Hallucination rate on clips without speech: raw, after the confidence-only rules, after the full filter."""
+    by_kind = defaultdict(lambda: [0, 0, 0, 0])
     examples = []
     for r in recs:
         kind = refs[r["ref_id"]].get("kind", "?")
-        raw, filt = normalize(raw_text(r)), normalize(filtered_text(r))
+        raw, filt, conf = normalize(raw_text(r)), normalize(filtered_text(r)), normalize(filtered_text(r, conf_only=True))
         by_kind[kind][0] += 1
         by_kind[kind][1] += bool(raw)
         by_kind[kind][2] += bool(filt)
+        by_kind[kind][3] += bool(conf)
         if filt and len(examples) < 3:
             examples.append(filtered_text(r)[:80])
     n = len(recs)
@@ -258,7 +320,8 @@ def _nonspeech_stats(recs: list[dict], refs: dict[str, dict]) -> dict:
         "n": n,
         "halluc_raw": sum(v[1] for v in by_kind.values()) / n,
         "halluc_filt": sum(v[2] for v in by_kind.values()) / n,
-        "by_kind": {k: {"n": v[0], "raw": v[1], "filt": v[2]} for k, v in by_kind.items()},
+        "halluc_conf": sum(v[3] for v in by_kind.values()) / n,
+        "by_kind": {k: {"n": v[0], "raw": v[1], "filt": v[2], "conf": v[3]} for k, v in by_kind.items()},
         "examples_after_filter": examples, "drop_reasons": count_drop_reasons(recs),
         "max_no_speech_prob": max((sg.get("no_speech_prob") or 0.0 for r in recs for sg in r.get("segments") or []), default=0.0),
         "min_avg_logprob": min((sg.get("avg_logprob") or 0.0 for r in recs for sg in r.get("segments") or []), default=0.0),
@@ -266,16 +329,21 @@ def _nonspeech_stats(recs: list[dict], refs: dict[str, dict]) -> dict:
     }
 
 
-def score_run(recs: list[dict], refs: dict[str, dict], covered: set[str]) -> dict:
-    """Score one runs/<config>-<mode>.jsonl; errored records are counted and excluded."""
+def score_run(recs: list[dict], refs: dict[str, dict], covered: set[str], term_sets: dict | None = None) -> dict:
+    """Score one runs/<config>-<mode>.jsonl; errored records are counted and excluded.
+    `term_sets` = {"list"|"nat"|"all": set of token tuples} for term precision."""
     ok = [r for r in recs if "error" not in r]
     res = {"errors": len(recs) - len(ok), "requests": len(recs)}
     groups = defaultdict(list)
     for r in ok:
         groups[(r["set"], r["cond"])].append(r)
     for (set_name, cond), g in sorted(groups.items()):
-        res[f"{set_name}/{cond}"] = _nonspeech_stats(g, refs) if set_name == "nonspeech" else _speech_stats(g, refs, covered)
+        res[f"{set_name}/{cond}"] = _nonspeech_stats(g, refs) if set_name == "nonspeech" else _speech_stats(g, refs, covered, term_sets)
     res["retries_429"] = sum(r.get("retries_429", 0) for r in recs)
+    # how many segments carry a usable no_speech_prob (turbo returns 0 everywhere = no signal; Azure returns none)
+    nsp = [sg.get("no_speech_prob") for r in ok for sg in r.get("segments") or []]
+    res["seg_total"], res["seg_nsp_known"] = len(nsp), sum(v is not None for v in nsp)
+    res["seg_nsp_pos"] = sum(1 for v in nsp if (v or 0.0) > 0)
     # billing: Groq charges at least MIN_BILLED_S per request
     durs = [r["duration_s"] for r in ok]
     res["audio_s"] = float(sum(durs))
@@ -283,17 +351,34 @@ def score_run(recs: list[dict], refs: dict[str, dict], covered: set[str]) -> dic
     return res
 
 
+def _tokens(terms) -> set[tuple[str, ...]]:
+    return {t for t in (tuple(normalize(x).split()) for x in terms) if t}
+
+
+def run_dates(recs: list[dict], path: Path) -> dict:
+    """Run date(s) stored in the records; old runs have none, so fall back to the file's modification date."""
+    dates = sorted({r["run_date"] for r in recs if r.get("run_date")})
+    if dates:
+        return {"dates": dates, "source": "record"}
+    return {"dates": [datetime.date.fromtimestamp(path.stat().st_mtime).isoformat()], "source": "mtime"}
+
+
 def score_all(runs_dir: Path, manifest: Path) -> dict:
     refs = load_refs(manifest)
     prompts = json.loads((runs_dir / "prompts.json").read_text()) if (runs_dir / "prompts.json").exists() else {}
     covered = {t.lower() for t in prompts.get("oracle_terms_in_prompt", [])}
-    out = {"runs": {}, "prompts": {k: v for k, v in prompts.items() if k != "oracle_prompt"}}
+    nat_covered = {t.lower() for t in prompts.get("vocabnat_terms", [])}
+    out = {"runs": {}, "prompts": {k: v for k, v in prompts.items() if k not in ("oracle_prompt", "vocabnat_prompt")}}
     sp = [r for r in refs.values() if r["set"] == "vimedcss"]
     ns = [r for r in refs.values() if r["set"] == "nonspeech"]
+    term_sets = {"list": _tokens(prompts.get("oracle_terms_in_prompt", [])), "nat": _tokens(prompts.get("vocabnat_terms", [])),
+                 "all": _tokens(t for r in sp for t in r.get("en_spans", []))}
+    un = count_unanchored(sp)
     out["facts"] = {  # dataset facts for the report, read from the manifest
         "speech_utts": len(sp), "speech_minutes": sum(r["duration_s"] for r in sp) / 60,
         "nonspeech_clips": len(ns), "nonspeech_minutes": sum(r["duration_s"] for r in ns) / 60,
         "min_clip_s": min(r["duration_s"] for r in sp + ns),
+        "en_spans_total": un["en_spans"], "en_spans_unanchored": un["unanchored"],
     }
     for p in sorted(runs_dir.glob("*.jsonl")):
         if not RUN_NAME.match(p.stem):  # only <config>-<mode>.jsonl are runs; anything else is ignored
@@ -301,7 +386,9 @@ def score_all(runs_dir: Path, manifest: Path) -> dict:
         recs = load_jsonl(p)
         for r in recs:
             r.setdefault("ref_id", r["id"].split("__", 1)[0])
-        out["runs"][p.stem] = score_run(recs, refs, covered)
+        mode = p.stem.rsplit("-", 1)[1]
+        out["runs"][p.stem] = score_run(recs, refs, nat_covered if mode == "vocabnat" else covered, term_sets)
+        out["runs"][p.stem]["run_date"] = run_dates(recs, p)
     meta = runs_dir / "fw-meta.json"  # written by the Kaggle notebook: versions, GPU, HF revisions
     if meta.exists():
         out["meta"] = {"fw": json.loads(meta.read_text())}
@@ -320,8 +407,8 @@ def main() -> int:
             if isinstance(v, dict) and "raw" in v:
                 print(f"{name:22s} {k:18s} WER raw {v['raw']['wer']:.3f} filt {v['filt']['wer']:.3f} "
                       f"termacc {v['raw']['term_acc']:.3f} falsedrop {v['false_drop']:.3f}")
-            elif isinstance(v, dict):
-                print(f"{name:22s} {k:18s} halluc raw {v['halluc_raw']:.3f} filt {v['halluc_filt']:.3f}")
+            elif isinstance(v, dict) and "halluc_raw" in v:
+                print(f"{name:22s} {k:18s} halluc raw {v['halluc_raw']:.3f} conf-only {v['halluc_conf']:.3f} filt {v['halluc_filt']:.3f}")
     return 0
 
 

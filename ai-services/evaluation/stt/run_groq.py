@@ -1,10 +1,13 @@
 """Run Groq Whisper (OpenAI-compatible endpoint) over the prepared audio and save raw results.
 
-Usage: python run_groq.py --config groq-turbo|groq-v3 --mode plain|vocab [--dry-run] [--limit N]
+Usage: python run_groq.py --config groq-turbo|groq-v3 --mode plain|vocab|vocabnat [--dry-run] [--limit N]
+Modes: plain = no prompt; vocab = prompt is a comma LIST of terms; vocabnat = prompt is a natural Vietnamese passage with the
+most frequent terms (non-speech clips use the fixed IT prompt in both vocab modes).
 Key and base URL come from the repo-root .env (STT_VI_API_KEY / STT_VI_BASE_URL); never printed.
 --limit N = first N items per (set, condition) group (smoke test).
 """
 import argparse
+import datetime
 import json
 import math
 import mimetypes
@@ -27,6 +30,8 @@ CONFIGS = {
     "groq-turbo": ("whisper-large-v3-turbo", 0.04),
     "groq-v3": ("whisper-large-v3", 0.111),
 }
+GROQ_PRICE_CHECKED = "2026-11-02"  # date the prices above were read (not the run date; runs record their own date)
+MODES = ("plain", "vocab", "vocabnat")
 MIN_BILLED_S = 10.0  # Groq bills at least 10 s per request
 COST_CAP_USD = 3.0
 PROMPT_TOKEN_LIMIT = 224  # Groq limit on prompt tokens (Whisper tokens)
@@ -34,6 +39,15 @@ PROMPT_TOKEN_BUDGET = 200  # headroom below the limit (Claude chọn)
 # Fixed IT vocabulary prompt for non-speech clips (tests whether a prompt induces hallucination on silence).
 IT_PROMPT = "Phỏng vấn lập trình viên backend: FastAPI, PostgreSQL, Docker, REST API, index, JOIN. Bạn đã dùng FastAPI chưa?"
 ORACLE_PREFIX = "Bài giảng y khoa có các thuật ngữ: "
+# vocabnat: a generic lecture-style frame with one slot per term, filled with the most frequent in-prompt terms (Claude chọn:
+# a data-driven frame keeps dataset terms out of the committed code; the frame does not try to fit each term's meaning).
+NATURAL_TERM_COUNT = 24
+NATURAL_TEMPLATE = (
+    "Trong buổi giảng hôm nay, thầy nhắc đến {0}, {1} và {2}. Sau đó thầy so sánh {3} với {4}, "
+    "rồi giải thích vì sao {5} và {6} hay bị nhầm lẫn. Phần thực hành xoay quanh {7}, {8}, {9} và {10}. "
+    "Học viên hỏi thêm về {11}, {12}, {13}, {14} cùng {15}. Cuối buổi, thầy tóm tắt {16}, {17}, {18}, {19} và {20}, "
+    "còn {21}, {22} thì để bài sau. Bạn đã nắm {23} chưa?"
+)
 MIN_INTERVAL_S = 3.2  # (Claude chọn) free tier limits requests per minute: pace request starts instead of spamming 429s
 MAX_429_ATTEMPTS = 14  # (Claude chọn)
 MAX_OTHER_ATTEMPTS = 5  # (Claude chọn)
@@ -61,10 +75,23 @@ def build_vocab_prompt(terms: list[str], budget: int, count_tokens) -> tuple[str
     return ORACLE_PREFIX + ", ".join(used) + ".", used
 
 
+def build_vocabnat_prompt(oracle_terms: list[str], count_tokens) -> tuple[str, list[str]]:
+    """Natural passage with the first NATURAL_TERM_COUNT terms (`oracle_terms` is in frequency order, as in prompts.json).
+    Returns (prompt, terms used). Raises ValueError when terms are missing or the passage exceeds the token budget."""
+    if len(oracle_terms) < NATURAL_TERM_COUNT:
+        raise ValueError(f"need {NATURAL_TERM_COUNT} in-prompt terms, got {len(oracle_terms)}")
+    used = list(oracle_terms[:NATURAL_TERM_COUNT])
+    prompt = NATURAL_TEMPLATE.format(*used)
+    if count_tokens(prompt) > PROMPT_TOKEN_BUDGET:
+        raise ValueError(f"vocabnat prompt is {count_tokens(prompt)} tokens, over the budget of {PROMPT_TOKEN_BUDGET}")
+    return prompt, used
+
+
 def make_record(item: dict, config: str, mode: str, resp: dict, latency_s: float, retries_429: int,
-                model: str | None = None) -> dict:
+                model: str | None = None, run_date: str | None = None) -> dict:
     """One JSONL row: only whitelisted fields, so nothing from the request (headers/key) can leak.
-    `model` overrides the Groq model id (used by the Azure runner, which shares this record format)."""
+    `model` overrides the Groq model id (used by the Azure runner, which shares this record format);
+    `run_date` (default: today) is stored so the report can print when each host was run."""
     segs = [{k: s.get(k) for k in SEGMENT_KEYS} for s in resp.get("segments") or []]
     return {
         "id": item["id"], "ref_id": item.get("ref_id", item["id"].split("__", 1)[0]),
@@ -72,6 +99,7 @@ def make_record(item: dict, config: str, mode: str, resp: dict, latency_s: float
         "model": model or CONFIGS[config][0], "prompt_kind": item.get("prompt_kind"),
         "duration_s": item["duration_s"], "text": resp.get("text", ""), "segments": segs,
         "latency_s": round(latency_s, 3), "retries_429": retries_429,
+        "run_date": run_date or datetime.date.today().isoformat(),
     }
 
 
@@ -99,7 +127,7 @@ def _whisper_token_counter():
 
 
 def build_prompts(manifest_rows: list[dict]) -> dict:
-    """Oracle vocab for ViMedCSS (terms ranked by frequency, then alphabetical) + fixed IT prompt."""
+    """Oracle vocab for ViMedCSS (terms ranked by frequency, then alphabetical), the natural passage + fixed IT prompt."""
     freq: dict[str, list] = {}
     for r in manifest_rows:
         if r["set"] != "vimedcss":
@@ -111,13 +139,25 @@ def build_prompts(manifest_rows: list[dict]) -> dict:
     prompt, used = build_vocab_prompt(ranked, PROMPT_TOKEN_BUDGET, count)
     covered_occ = sum(freq[t.lower()][1] for t in used)
     total_occ = sum(v[1] for v in freq.values())
+    nat_prompt, nat_terms = build_vocabnat_prompt(used, count)
     return {
         "oracle_prompt": prompt, "oracle_terms_in_prompt": used,
         "oracle_unique_terms": len(freq), "oracle_term_occurrences": total_occ,
         "oracle_occurrences_covered": covered_occ, "oracle_prompt_tokens": count(prompt),
+        "vocabnat_prompt": nat_prompt, "vocabnat_terms": nat_terms, "vocabnat_prompt_tokens": count(nat_prompt),
+        "vocabnat_occurrences_covered": sum(freq[t.lower()][1] for t in nat_terms),
         "it_prompt": IT_PROMPT, "it_prompt_tokens": count(IT_PROMPT),
         "token_budget": PROMPT_TOKEN_BUDGET,
     }
+
+
+def prompt_kind(mode: str, set_name: str) -> str | None:
+    """Which prompt an item gets: oracle list (vocab) or oracle passage (vocabnat) for ViMedCSS, the fixed IT prompt otherwise."""
+    if mode == "plain":
+        return None
+    if set_name != "vimedcss":
+        return "it-fixed"
+    return "oracle-nat" if mode == "vocabnat" else "oracle"
 
 
 def build_items(manifest_rows: list[dict], data_dir: Path, mode: str, limit: int | None) -> list[dict]:
@@ -130,7 +170,7 @@ def build_items(manifest_rows: list[dict], data_dir: Path, mode: str, limit: int
             items.append({
                 "id": prepare.degraded_id(r["id"], cond), "ref_id": r["id"], "set": r["set"], "cond": cond,
                 "path": path, "duration_s": round(sf.info(path).duration, 3),
-                "prompt_kind": None if mode == "plain" else ("oracle" if r["set"] == "vimedcss" else "it-fixed"),
+                "prompt_kind": prompt_kind(mode, r["set"]),
             })
     if limit:
         seen: dict = {}
@@ -208,7 +248,7 @@ def transcribe(base_url: str, key: str, model: str, path: Path, prompt: str | No
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", required=True, choices=sorted(CONFIGS))
-    ap.add_argument("--mode", required=True, choices=("plain", "vocab"))
+    ap.add_argument("--mode", required=True, choices=MODES)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--manifest", type=Path, default=STT_DIR / "manifest.jsonl")
@@ -251,8 +291,9 @@ def main() -> int:
             time.sleep(max(0.0, last_start + MIN_INTERVAL_S - time.monotonic()))
             last_start = time.monotonic()
             prompt = None
-            if args.mode == "vocab":
-                prompt = prompts["oracle_prompt"] if it["set"] == "vimedcss" else prompts["it_prompt"]
+            if args.mode != "plain":
+                pkey = {"oracle": "oracle_prompt", "oracle-nat": "vocabnat_prompt", "it-fixed": "it_prompt"}[it["prompt_kind"]]
+                prompt = prompts[pkey]
             try:
                 resp, lat, n429 = transcribe(env["STT_VI_BASE_URL"], env["STT_VI_API_KEY"], model, it["path"], prompt)
                 rec = make_record(it, args.config, args.mode, resp, lat, n429)

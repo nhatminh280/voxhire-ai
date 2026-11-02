@@ -21,8 +21,9 @@ import score
 STT_DIR = Path(__file__).resolve().parent
 DOC_DIR = STT_DIR.parents[1] / "__document__" / "stt-benchmark"
 CONFIG_ORDER = ["groq-turbo", "groq-v3", "fw-phowhisper-large", "fw-whisper-v3", "azure-vi"]  # unknown configs go last
-MODES = ("plain", "vocab")
+MODES = run_groq.MODES  # plain, vocab (comma list), vocabnat (natural passage)
 CONDS = ["clean", "noisy", "badmic"]
+WHOLE_UTT_WER = 0.8  # (Claude chọn) an utterance with raw WER above this was replaced by (almost) entirely wrong text
 PRICE = {cfg: price for cfg, (_, price) in run_groq.CONFIGS.items()}  # Groq USD per audio hour
 HOSTS = {"groq": "Groq", "fw": "Kaggle T4", "azure": "Azure"}  # by config prefix; latency is only comparable within one host
 HOST_NOTE = {
@@ -42,6 +43,14 @@ HAND_NOTES = [
     "Độ đúng thuật ngữ và CS-WER là cận dưới của khả năng nhận đúng thuật ngữ, vì chính tả của người chú thích có thể khác "
     "chính tả của model (ví dụ `methionin` và `methionine`).",
     "Vocab cần đo riêng cho từng model: cùng một prompt có thể giúp một model và làm hại model kia.",
+    "Phần lớn câu có lời bị bộ lọc xoá thực chất là ảo giác trên cả câu (WER câu rất cao trước khi lọc), không phải lời nói thật bị cắt; "
+    "tác động tập trung vào một vài clip tham chiếu lặp lại qua các điều kiện, nên không suy ra tỉ lệ cho dữ liệu khác.",
+    "Blocklist xuất phát từ log production của model turbo, nên chỉ số sau lọc đầy đủ thiên về các kiểu bịa của turbo; "
+    "cột sau lọc chỉ luật độ tin cậy là cách đo không phụ thuộc blocklist, và turbo gần như không cung cấp tín hiệu độ tin cậy dùng được.",
+    "Độ đúng thuật ngữ chỉ đo recall: đọc cùng số thuật ngữ thừa (FP) và precision, vì prompt có thể khiến model chèn thuật ngữ không được nói.",
+    "Một prompt tự nhiên kiểu bài giảng có thể khiến một model sinh câu kết video thay cho lời nói thật (đã thấy ở một model); "
+    "cần đọc số câu bị thay gần như cả câu trước khi chọn prompt tự nhiên.",
+    "Vocabnat dùng một khung câu chung cho mọi thuật ngữ, không khớp ngữ nghĩa từng thuật ngữ; đó là một cách viết prompt, không đại diện cho mọi cách.",
 ]
 
 
@@ -117,14 +126,26 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
             warnings.append(f"Bỏ lượt `{k}`: thiếu dữ liệu cho nhóm {', '.join(gaps)} (lượt chưa chạy xong?).")
         else:
             runs[k] = v
+    exp_n = {**{f"vimedcss/{c}": F["speech_utts"] for c in CONDS}, "nonspeech/clean": F["nonspeech_clips"]}
+    partial = {}  # run -> [(group, n, expected)]: a group whose n differs from the manifest (--limit, errors, duplicates)
+    for k, v in runs.items():
+        bad = [(g, v[g]["n"], exp_n[g]) for g in need if v[g]["n"] != exp_n[g]]
+        if bad:
+            partial[k] = bad
+            warnings.append(f"Lượt `{k}` CHƯA ĐỦ: " + ", ".join(f"{g} có {n}/{e} câu" for g, n, e in bad) + f" ({v['errors']} bản ghi lỗi). "
+                            "Vẫn hiện trong bảng (gắn nhãn CHƯA ĐỦ) nhưng bị loại khỏi \"WER thấp nhất\", khỏi tóm tắt và khỏi so sánh ghép cặp.")
     order = run_order(runs)
+    full = [r for r in order if r not in partial]
     if not order:
         return f"# Kết quả benchmark STT tiếng Việt ({d})\n\nChưa có lượt chạy hợp lệ nào trong `runs/`.\n", warnings
-    cfgs = [c for c in CONFIG_ORDER + sorted({cfg_of(r) for r in order} - set(CONFIG_ORDER)) if f"{c}-plain" in runs or f"{c}-vocab" in runs]
+    cfgs = [c for c in CONFIG_ORDER + sorted({cfg_of(r) for r in order} - set(CONFIG_ORDER)) if any(f"{c}-{m}" in runs for m in MODES)]
+    fcfgs = [c for c in cfgs if any(f"{c}-{m}" in full for m in MODES)]  # configs with at least one complete run
+    lab = lambda r: label(r) + (" (CHƯA ĐỦ)" if r in partial else "")  # noqa: E731
+    has_nat = any(r.endswith("-vocabnat") for r in order) and bool(P.get("vocabnat_terms"))
     hosts = list(dict.fromkeys(host_of(r) for r in order))
     V = lambda r, c: runs[r][f"vimedcss/{c}"]  # noqa: E731
     NS = lambda r: runs[r]["nonspeech/clean"]  # noqa: E731
-    n_speech, n_ns = V(order[0], "clean")["n"], NS(order[0])["n"]
+    n_speech, n_ns = F["speech_utts"], F["nonspeech_clips"]
 
     # ----- paired deltas (also feed the summary) -----
     def arrs(run, c):
@@ -134,24 +155,40 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
     deltas = []  # (key, description, cond, point, lo, hi)
 
     def add_delta(key, desc, run_a, run_b, c):
+        """WER(b) - WER(a), paired by utterance id (not by position); only the ids present in both runs are used."""
         ea, n, ida = arrs(run_a, c)
         eb, _, idb = arrs(run_b, c)
-        if ida != idb:
-            warnings.append(f"Bỏ so sánh `{desc}` ({c}): danh sách id của hai lượt chạy khác nhau, không ghép cặp được.")
+        da, db = dict(zip(ida, zip(ea, n))), dict(zip(idb, eb))
+        common = [i for i in da if i in db]  # order of run A, so equal id lists give the same numbers as before
+        if not common:
+            warnings.append(f"Bỏ so sánh `{desc}` ({c}): hai lượt chạy không có id chung, không ghép cặp được.")
             return
-        pt, lo, hi = score.paired_delta_ci(ea, eb, n)
+        if len(common) < len(ida) or len(common) < len(idb):
+            warnings.append(f"So sánh `{desc}` ({c}) chỉ ghép cặp trên giao của hai lượt: {len(common)} id chung "
+                            f"(lượt A có {len(ida)} id, lượt B có {len(idb)} id).")
+        pt, lo, hi = score.paired_delta_ci(np.array([da[i][0] for i in common]), np.array([db[i] for i in common]),
+                                           np.array([da[i][1] for i in common]))
         deltas.append((key, desc, c, pt, lo, hi))
 
-    vocab_cfgs = [cfg for cfg in cfgs if f"{cfg}-plain" in runs and f"{cfg}-vocab" in runs]
+    fr = set(full)  # paired comparisons only between complete runs
+    vocab_cfgs = [cfg for cfg in cfgs if f"{cfg}-plain" in fr and f"{cfg}-vocab" in fr]
     for cfg in vocab_cfgs:
         for c in CONDS:
             add_delta(("vocab", cfg), f"`{cfg}`: vocab trừ plain", f"{cfg}-plain", f"{cfg}-vocab", c)
+    nat_plain_cfgs = [cfg for cfg in cfgs if f"{cfg}-plain" in fr and f"{cfg}-vocabnat" in fr]
+    nat_list_cfgs = [cfg for cfg in cfgs if f"{cfg}-vocab" in fr and f"{cfg}-vocabnat" in fr]
+    for cfg in nat_plain_cfgs:
+        for c in CONDS:
+            add_delta(("vocabnat", cfg), f"`{cfg}`: vocabnat trừ plain", f"{cfg}-plain", f"{cfg}-vocabnat", c)
+    for cfg in nat_list_cfgs:
+        for c in CONDS:
+            add_delta(("vocabnat_list", cfg), f"`{cfg}`: vocabnat trừ vocab", f"{cfg}-vocab", f"{cfg}-vocabnat", c)
     for mode in MODES:
-        if f"groq-turbo-{mode}" in runs and f"groq-v3-{mode}" in runs:
+        if f"groq-turbo-{mode}" in fr and f"groq-v3-{mode}" in fr:
             for c in CONDS:
                 add_delta(("model", mode), f"{mode}: v3 trừ turbo", f"groq-turbo-{mode}", f"groq-v3-{mode}", c)
     for mode in MODES:  # same model (Whisper large-v3), different host
-        if f"fw-whisper-v3-{mode}" in runs and f"groq-v3-{mode}" in runs:
+        if f"fw-whisper-v3-{mode}" in fr and f"groq-v3-{mode}" in fr:
             for c in CONDS:
                 add_delta(("host", mode), f"{mode}: `fw-whisper-v3` trừ `groq-v3` (cùng model, khác nơi chạy)",
                           f"groq-v3-{mode}", f"fw-whisper-v3-{mode}", c)
@@ -172,47 +209,68 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
     # ----- tables -----
     rows = []
     for r in order:
-        row = [label(r)]
+        row = [lab(r)]
         for c in CONDS:
             raw, flt = V(r, c)["raw"], V(r, c)["filt"]
             row += [f"{pct(raw['wer'])} [{pct(raw['wer_ci'][0])}-{pct(raw['wer_ci'][1])}]", pct(flt["wer"]), pct(raw["cer"])]
         rows.append(row)
     t_wer = table(["Cấu hình / chế độ"] + [h for c in CONDS for h in (f"{c} WER (CI 95%)", f"{c} WER sau lọc", f"{c} CER")], rows)
 
+    fp = lambda r, c, k: V(r, c)["raw"]["term_fp"][k]  # noqa: E731
     rows = []
     for r in order:
         for c in CONDS:
             s = V(r, c)["raw"]
-            rows.append([label(r), c, pct(s["cs_wer"]), pct(s["term_acc"]), str(s["terms"]),
+            rows.append([lab(r), c, pct(s["cs_wer"]), pct(s["term_acc"]), str(s["terms"]),
                          f"{pct(s['term_acc_covered'])} (n={s['terms_covered']})",
-                         f"{pct(s['term_acc_uncovered'])} (n={s['terms_uncovered']})"])
-    t_cs = table(["Cấu hình / chế độ", "Điều kiện", "CS-WER", "Độ đúng thuật ngữ", "Số thuật ngữ",
-                  "Đúng: thuật ngữ nằm trong prompt vocab", "Đúng: thuật ngữ ngoài prompt"], rows)
+                         f"{pct(s['term_acc_uncovered'])} (n={s['terms_uncovered']})",
+                         str(fp(r, c, "list")["fp"]), str(fp(r, c, "all")["fp"]), pct(fp(r, c, "all")["prec"])])
+    t_cs = table(["Cấu hình / chế độ", "Điều kiện", "CS-WER", "Độ đúng thuật ngữ (recall)", "Số thuật ngữ",
+                  "Đúng: thuật ngữ trong prompt của lượt (plain, vocab: danh sách; vocabnat: đoạn văn)", "Đúng: thuật ngữ ngoài prompt",
+                  "FP thuật ngữ: trong danh sách prompt vocab", "FP thuật ngữ: mọi thuật ngữ oracle", "Precision thuật ngữ (mọi thuật ngữ oracle)"], rows)
+    t_nat = ""
+    if has_nat:  # same term set (the natural passage's terms) for every mode, so plain / vocab / vocabnat compare like for like
+        rows = [[lab(r), c, f"{pct(V(r, c)['raw']['term_acc_nat'])} (n={V(r, c)['raw']['terms_nat']})", str(fp(r, c, "nat")["fp"]),
+                 pct(fp(r, c, "nat")["prec"])] for r in order for c in CONDS]
+        t_nat = table(["Cấu hình / chế độ", "Điều kiện", "Độ đúng thuật ngữ (recall) trên tập thuật ngữ của đoạn văn",
+                       "FP thuật ngữ trong đoạn văn", "Precision thuật ngữ trong đoạn văn"], rows)
 
     rows = []
     for r in order:
         s = NS(r)
         det = "; ".join(f"{k}: {v['raw']}→{v['filt']}/{v['n']}" for k, v in sorted(s["by_kind"].items()))
         why = ", ".join(f"{k} {v}" for k, v in sorted(s["drop_reasons"].items())) or "không có"
-        rows.append([label(r), f"{pct(s['halluc_raw'])} ({round(s['halluc_raw'] * s['n'])}/{s['n']})",
-                     f"{pct(s['halluc_filt'])} ({round(s['halluc_filt'] * s['n'])}/{s['n']})", det, why,
-                     "n/a (không có)" if host_of(r) == "Azure" else f"{fmt(s['max_no_speech_prob'], 2)} / {fmt(s['min_avg_logprob'], 2)}"])
-    t_hal = table(["Cấu hình / chế độ", "Bịa trước lọc", "Bịa sau lọc", "Theo loại clip (trước→sau lọc / số clip)",
-                   "Segment bị bỏ theo luật (số segment)", "no_speech_prob lớn nhất / avg_logprob nhỏ nhất"], rows)
+        nsp = ("n/a (không có)" if runs[r]["seg_nsp_known"] == 0 else
+               f"{pct(runs[r]['seg_nsp_pos'] / runs[r]['seg_total'])} ({runs[r]['seg_nsp_pos']}/{runs[r]['seg_total']})")
+        rows.append([lab(r), f"{pct(s['halluc_raw'])} ({round(s['halluc_raw'] * s['n'])}/{s['n']})",
+                     f"{pct(s['halluc_filt'])} ({round(s['halluc_filt'] * s['n'])}/{s['n']})",
+                     f"{pct(s['halluc_conf'])} ({round(s['halluc_conf'] * s['n'])}/{s['n']})", det, why,
+                     "n/a (không có)" if host_of(r) == "Azure" else f"{fmt(s['max_no_speech_prob'], 2)} / {fmt(s['min_avg_logprob'], 2)}", nsp])
+    t_hal = table(["Cấu hình / chế độ", "Bịa trước lọc", "Bịa sau lọc (bộ lọc đầy đủ)", "Bịa sau lọc (chỉ luật độ tin cậy)",
+                   "Theo loại clip (trước→sau lọc / số clip)", "Segment bị bỏ theo luật (số segment)",
+                   "no_speech_prob lớn nhất / avg_logprob nhỏ nhất", "Segment có no_speech_prob > 0 (mọi clip)"], rows)
 
     rows = []
     for r in order:
-        row = [label(r)]
+        row = [lab(r)]
         for c in CONDS:
             s = V(r, c)
-            row.append(f"{pct(s['false_drop'])} ({round(s['false_drop'] * s['n'])}, trong đó {s['false_drop_good']} đúng phần lớn) / "
+            row.append(f"{pct(s['false_drop'])} ({round(s['false_drop'] * s['n'])}: ảo giác {s['false_drop_halluc']}, cắt nhầm thật {s['false_drop_good']}) / "
                        f"{pct(s['filter_changed'])} / {pct(s['raw']['empty'])}")
         rows.append(row)
-    t_fd = table(["Cấu hình / chế độ"] + [f"{c}: cắt nhầm / lọc có đổi chữ / rỗng sẵn" for c in CONDS], rows)
+    t_fd = table(["Cấu hình / chế độ"] + [f"{c}: bị xoá thành rỗng (ảo giác trên câu có lời bị lọc bắt; cắt nhầm thật) / lọc có đổi chữ / rỗng sẵn" for c in CONDS], rows)
+
+    def distinct(r, key):  # distinct reference clips over the three conditions
+        return len({i for c in CONDS for i in V(r, c)[key]})
+
+    t_fd2 = table(["Cấu hình / chế độ", "Ảo giác trên câu có lời bị lọc bắt (số clip tham chiếu khác nhau)", "Cắt nhầm thật (số clip tham chiếu khác nhau)",
+                   "Tổng clip tham chiếu khác nhau bị xoá"],
+                  [[lab(r), str(distinct(r, "false_drop_halluc_ref_ids")), str(distinct(r, "false_drop_good_ref_ids")),
+                    str(distinct(r, "false_drop_ref_ids"))] for r in order])
 
     t_lat = []  # latency is only comparable within one host: one table and one heading per host
     for h in hosts:
-        rows = [[label(r)] + [f"{fmt(V(r, c)['latency_p50'], 2)} / {fmt(V(r, c)['latency_p95'], 2)}" for c in CONDS]
+        rows = [[lab(r)] + [f"{fmt(V(r, c)['latency_p50'], 2)} / {fmt(V(r, c)['latency_p95'], 2)}" for c in CONDS]
                 + [f"{fmt(NS(r)['latency_p50'], 2)} / {fmt(NS(r)['latency_p95'], 2)}"] for r in order if host_of(r) == h]
         t_lat.append(f"**{h}** ({HOST_NOTE.get(h, 'cách đo chưa mô tả')})\n\n" + table(
             ["Cấu hình / chế độ"] + [f"ViMedCSS {c} (s)" for c in CONDS] + ["Không lời (s)"], rows))
@@ -233,7 +291,7 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
             return f"${fmt(run_azure.AZURE_USD_PER_HOUR, 3)}"
         return "$0,000 (thời gian GPU gói miễn phí)" if h == "Kaggle T4" else "?"
 
-    rows = [[label(r), host_of(r), str(runs[r]["requests"]), str(runs[r]["errors"]), fmt(runs[r]["audio_s"], 0), billed(r),
+    rows = [[lab(r), host_of(r), str(runs[r]["requests"]), str(runs[r]["errors"]), fmt(runs[r]["audio_s"], 0), billed(r),
              f"${fmt(cost(r), 4)}", usd_hour(r), str(runs[r]["retries_429"]) if host_of(r) == "Groq" else "n/a"] for r in order]
     paid = [r for r in order if host_of(r) != "Kaggle T4"]  # runs that call a paid API
     total = sum(cost(r) for r in order)
@@ -243,79 +301,142 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
     groq_runs = [r for r in order if host_of(r) == "Groq"]
     avg_req_s = sum(runs[r]["audio_s"] for r in groq_runs) / sum(runs[r]["requests"] for r in groq_runs) if groq_runs else None
 
-    # ----- generated summary: every number comes from the data above -----
-    plain_runs = [r for r in order if r.endswith("plain")]
-    vocab_runs = [r for r in order if r.endswith("vocab")]
+    # ----- generated summary: every number comes from the data above; only complete runs enter it -----
+    plain_runs = [r for r in full if r.endswith("-plain")]
+    vocab_runs = [r for r in full if r.endswith("-vocab")]
+    nat_runs = [r for r in full if r.endswith("-vocabnat")]
+    fhosts = list(dict.fromkeys(host_of(r) for r in full))
+    mode_runs = [("plain", plain_runs), ("vocab", vocab_runs)] + ([("vocabnat", nat_runs)] if nat_runs else [])
     S = []
-    best = {c: min(order, key=lambda r: V(r, c)["raw"]["wer"]) for c in CONDS}
-    groq_cmp = ("**Model (plain, Groq)**: " + "; ".join(
-        f"{c}: turbo {pct(V('groq-turbo-plain', c)['raw']['wer'])}, v3 {pct(V('groq-v3-plain', c)['raw']['wer'])}, "
-        f"v3 trừ turbo {dtxt(x)}" for c, x in zip(CONDS, dsel(("model", "plain")))) + ". ") if dsel(("model", "plain")) else "**Model**: "
-    S.append(groq_cmp + "WER thấp nhất mỗi điều kiện (mọi cấu hình): "
-             + "; ".join(f"{c}: {label(best[c])} ({pct(V(best[c], c)['raw']['wer'])})" for c in CONDS) + ".")
-    if vocab_cfgs:
-        S.append("**Vocab (oracle, chỉ phủ " + f"{P['oracle_occurrences_covered']}/{P['oracle_term_occurrences']} lần xuất hiện)**: "
-             + " ".join(
-        f"`{cfg}`: độ đúng thuật ngữ plain→vocab " + ", ".join(
-            f"{c} {pct(V(cfg + '-plain', c)['raw']['term_acc'])}→{pct(V(cfg + '-vocab', c)['raw']['term_acc'])}" for c in CONDS)
-        + "; chênh lệch WER vocab trừ plain " + ", ".join(f"{x[2]} {dtxt(x)}" for x in dsel(("vocab", cfg)))
-        + "; số từ bị xoá (D) plain→vocab " + ", ".join(
-            f"{c} {V(cfg + '-plain', c)['raw_errors']['D']}→{V(cfg + '-vocab', c)['raw_errors']['D']}" for c in CONDS)
-        + "; số câu để lọt cụm \"thuật ngữ\" của prompt vào kết quả (vocab, tổng ba điều kiện) "
-        + str(sum(V(cfg + "-vocab", c)["prompt_leak"] for c in CONDS)) + " (plain: "
-        + str(sum(V(cfg + "-plain", c)["prompt_leak"] for c in CONDS)) + ")." for cfg in vocab_cfgs))
-    S.append(f"**Thuật ngữ code-switch (chưa lọc, mọi cấu hình và điều kiện)**: độ đúng thuật ngữ plain "
-             f"{rng([V(r, c)['raw']['term_acc'] for r in plain_runs for c in CONDS])}, vocab "
-             f"{rng([V(r, c)['raw']['term_acc'] for r in vocab_runs for c in CONDS])}; CS-WER plain "
-             f"{rng([V(r, c)['raw']['cs_wer'] for r in plain_runs for c in CONDS])}, vocab "
-             f"{rng([V(r, c)['raw']['cs_wer'] for r in vocab_runs for c in CONDS])}. "
-             f"Mẫu số là {V(order[0], 'clean')['raw']['terms']} thuật ngữ, nên một tỉ lệ có khoảng tin cậy 95% rộng khoảng "
-             f"±{fmt(100 * 1.96 * 0.5 / V(order[0], 'clean')['raw']['terms'] ** 0.5, 0)} điểm (xấp xỉ nhị thức ở 50%; "
-             f"chưa tính CI cho từng chênh lệch).")
-    ex = sorted({e for r in vocab_runs for e in NS(r)["examples_after_filter"]})[:3]
-    S.append("**Bịa trên clip không lời**: trước lọc " + f"plain {rng([NS(r)['halluc_raw'] for r in plain_runs])}, "
-             f"vocab {rng([NS(r)['halluc_raw'] for r in vocab_runs])}; sau lọc plain "
-             f"{rng([NS(r)['halluc_filt'] for r in plain_runs])}, vocab {rng([NS(r)['halluc_filt'] for r in vocab_runs])}. "
-             "Segment bị bỏ theo luật (tổng các lượt plain): "
-             + ", ".join(f"{k} {sum(NS(r)['drop_reasons'].get(k, 0) for r in plain_runs)}" for k in ("blocklist", "no_speech", "compression"))
-             + "; (tổng các lượt vocab): "
-             + ", ".join(f"{k} {sum(NS(r)['drop_reasons'].get(k, 0) for r in vocab_runs)}" for k in ("blocklist", "no_speech", "compression"))
-             + ". `no_speech_prob` lớn nhất: " + ", ".join(f"{label(r)} {fmt(NS(r)['max_no_speech_prob'], 2)}" for r in order if host_of(r) != "Azure")
-             + (". Ví dụ còn lại sau lọc ở các lượt vocab: " + ", ".join(f'"{e}"' for e in ex) if ex else "") + ".")
-    all_fd = [V(r, c)["false_drop"] for r in order for c in CONDS]
-    distinct = {r: len({i for c in CONDS for i in V(r, c)["false_drop_ref_ids"]}) for r in order}
-    wer_gap = max(abs(V(r, c)["raw"]["wer"] - V(r, c)["filt"]["wer"]) for r in order for c in CONDS)
-    S.append(f"**Cắt nhầm**: {rng(all_fd)} số câu có lời bị xoá thành rỗng; số câu khác nhau bị xoá ở từng lượt: "
-             + ", ".join(f"{label(r)} {distinct[r]}" for r in order) + f"; tổng số lần xoá mà kết quả trước lọc vẫn đúng phần lớn "
-             f"(WER câu tối đa 50%): {sum(V(r, c)['false_drop_good'] for r in order for c in CONDS)}. "
-             f"Chênh lệch WER trước và sau lọc lớn nhất: {fmt(100 * wer_gap, 1)} điểm.")
-    lat = lambda cfg, k: [x[k] for r in order if cfg_of(r) == cfg for x in [V(r, c) for c in CONDS] + [NS(r)]]  # noqa: E731
-    for h in hosts:  # one sentence per host: latencies of different hosts are never put side by side
-        hc = [c for c in cfgs if host_of(c + "-plain") == h]
-        where = {"Groq": "Groq, từ Việt Nam", "Kaggle T4": "Kaggle T4, GPU gói miễn phí"}.get(h, h + ", từ máy chạy script")
-        S.append(f"**Độ trễ** ({where}): p50 " + "; ".join(
-            f"`{cfg}` {rng(lat(cfg, 'latency_p50'), lambda v: fmt(v, 2) + ' s')}" for cfg in hc)
-            + "; p95 lớn nhất " + "; ".join(f"`{cfg}` {fmt(max(lat(cfg, 'latency_p95')), 2)} s" for cfg in hc) + ".")
-    cost_parts = []
-    for cfg in cfgs:
-        r0 = next(r for r in order if cfg_of(r) == cfg)
-        h = host_of(r0)
-        if h == "Groq":
-            cost_parts.append(f"`{cfg}` ${fmt(PRICE[cfg] * runs[r0]['billed_s'] / runs[r0]['audio_s'], 3)} mỗi giờ âm thanh")
-        elif h == "Azure":
-            cost_parts.append(f"`{cfg}` ${fmt(run_azure.AZURE_USD_PER_HOUR, 3)} mỗi giờ âm thanh (giá niêm yết, tính theo giây)")
-        else:
-            cost_parts.append(f"`{cfg}` $0 chi phí API (thời gian GPU gói miễn phí Kaggle)")
-    S.append(f"**Chi phí**: tổng ước tính ${fmt(total, 2)} cho {sum(runs[r]['requests'] for r in paid)} request gọi API trả phí, "
-             + "; ".join(cost_parts) + (f" (Groq đã tính luật tối thiểu {fmt(run_groq.MIN_BILLED_S, 0)} s/request)." if groq_runs else "."))
-    if dsel(("host", "plain")) or dsel(("host", "vocab")):
-        S.append("**Cùng model Whisper large-v3, khác nơi chạy (`fw-whisper-v3` trừ `groq-v3`)**: " + "; ".join(
-            f"{m} " + ", ".join(f"{x[2]} {dtxt(x)}" for x in dsel(("host", m))) for m in MODES if dsel(("host", m)))
-            + ". Chênh lệch phản ánh khác biệt về bản model/lượng tử hoá/tham số giải mã của nhà cung cấp, không phải khác biệt về model.")
+    if not full:
+        S.append("Không có lượt nào chạy đủ số câu của manifest, nên không có tóm tắt (xem cảnh báo).")
+    else:
+        best = {c: min(full, key=lambda r: V(r, c)["raw"]["wer"]) for c in CONDS}
+        dm = dsel(("model", "plain"))
+        groq_cmp = ("**Model (plain, Groq)**: " + "; ".join(  # each delta carries its own condition: a dropped comparison leaves no gap
+            f"{x[2]}: turbo {pct(V('groq-turbo-plain', x[2])['raw']['wer'])}, v3 {pct(V('groq-v3-plain', x[2])['raw']['wer'])}, "
+            f"v3 trừ turbo {dtxt(x)}" for x in dm) + ". ") if dm else "**Model**: "
+        S.append(groq_cmp + "WER thấp nhất mỗi điều kiện (mọi cấu hình chạy đủ): "
+                 + "; ".join(f"{c}: {label(best[c])} ({pct(V(best[c], c)['raw']['wer'])})" for c in CONDS) + ".")
+        if vocab_cfgs:
+            S.append("**Vocab (danh sách oracle, chỉ phủ " + f"{P['oracle_occurrences_covered']}/{P['oracle_term_occurrences']} lần xuất hiện)**: "
+                     + " ".join(
+                f"`{cfg}`: độ đúng thuật ngữ plain→vocab " + ", ".join(
+                    f"{c} {pct(V(cfg + '-plain', c)['raw']['term_acc'])}→{pct(V(cfg + '-vocab', c)['raw']['term_acc'])}" for c in CONDS)
+                + "; chênh lệch WER vocab trừ plain " + ", ".join(f"{x[2]} {dtxt(x)}" for x in dsel(("vocab", cfg)))
+                + "; FP thuật ngữ (mọi thuật ngữ oracle) plain→vocab " + ", ".join(
+                    f"{c} {fp(cfg + '-plain', c, 'all')['fp']}→{fp(cfg + '-vocab', c, 'all')['fp']}" for c in CONDS)
+                + ", trong đó thuật ngữ nằm trong danh sách prompt " + ", ".join(
+                    f"{c} {fp(cfg + '-plain', c, 'list')['fp']}→{fp(cfg + '-vocab', c, 'list')['fp']}" for c in CONDS)
+                + "; precision thuật ngữ (mọi oracle) plain→vocab " + ", ".join(
+                    f"{c} {pct(fp(cfg + '-plain', c, 'all')['prec'])}→{pct(fp(cfg + '-vocab', c, 'all')['prec'])}" for c in CONDS)
+                + "; số từ bị xoá (D) plain→vocab " + ", ".join(
+                    f"{c} {V(cfg + '-plain', c)['raw_errors']['D']}→{V(cfg + '-vocab', c)['raw_errors']['D']}" for c in CONDS)
+                + "; số câu để lọt cụm \"thuật ngữ\" của prompt vào kết quả (vocab, tổng ba điều kiện) "
+                + str(sum(V(cfg + "-vocab", c)["prompt_leak"] for c in CONDS)) + " (plain: "
+                + str(sum(V(cfg + "-plain", c)["prompt_leak"] for c in CONDS)) + ")." for cfg in vocab_cfgs))
+        if has_nat and (nat_plain_cfgs or nat_list_cfgs):
+            def tri(cfg, get):  # value per available mode, in MODES order: "plain/vocab/vocabnat"
+                ms = [m for m in MODES if f"{cfg}-{m}" in fr]
+                return "/".join(ms) + " " + "/".join(get(f"{cfg}-{m}") for m in ms)
+
+            parts = []
+            for cfg in dict.fromkeys(nat_plain_cfgs + nat_list_cfgs):
+                t = [f"`{cfg}`:"]
+                if cfg in nat_plain_cfgs:
+                    t.append("WER vocabnat trừ plain " + ", ".join(f"{x[2]} {dtxt(x)}" for x in dsel(("vocabnat", cfg))) + ";")
+                if cfg in nat_list_cfgs:
+                    t.append("WER vocabnat trừ vocab (danh sách) " + ", ".join(f"{x[2]} {dtxt(x)}" for x in dsel(("vocabnat_list", cfg))) + ";")
+                t.append("độ đúng thuật ngữ (recall, tập thuật ngữ của đoạn văn) " + ", ".join(
+                    f"{c} {tri(cfg, lambda r: pct(V(r, c)['raw']['term_acc_nat']))}" for c in CONDS) + ";")
+                t.append("FP thuật ngữ (tập của đoạn văn) " + ", ".join(
+                    f"{c} {tri(cfg, lambda r: str(fp(r, c, 'nat')['fp']))}" for c in CONDS) + ";")
+                t.append("FP thuật ngữ (mọi thuật ngữ oracle) " + ", ".join(
+                    f"{c} {tri(cfg, lambda r: str(fp(r, c, 'all')['fp']))}" for c in CONDS) + ";")
+                t.append(f"số câu có WER câu chưa lọc trên {fmt(100 * WHOLE_UTT_WER, 0)}% (bị thay gần như cả câu; tổng ba điều kiện) "
+                         + tri(cfg, lambda r: str(sum(1 for c in CONDS for e, n in zip(V(r, c)["raw"]["err"], V(r, c)["raw"]["n_words"])
+                                                      if e / n > WHOLE_UTT_WER))) + ";")
+                t.append("bịa sau lọc chỉ luật độ tin cậy " + tri(cfg, lambda r: pct(NS(r)["halluc_conf"])) + ", bộ lọc đầy đủ "
+                         + tri(cfg, lambda r: pct(NS(r)["halluc_filt"])) + ".")
+                parts.append(" ".join(t))
+            S.append(f"**Vocabnat (đoạn văn tự nhiên: {len(P['vocabnat_terms'])} thuật ngữ tần suất cao nhất, phủ "
+                     f"{P['vocabnat_occurrences_covered']}/{P['oracle_term_occurrences']} lần xuất hiện, {P['vocabnat_prompt_tokens']} token)**: "
+                     + " ".join(parts) + " Clip không lời dùng cùng prompt IT cố định ở vocab và vocabnat, nên chênh lệch bịa giữa hai chế độ "
+                     "này chỉ là biến động giữa các lượt chạy, không phải tác dụng của đoạn văn.")
+        ref_terms = V(full[0], "clean")["raw"]["terms"]
+        S.append("**Thuật ngữ code-switch (chưa lọc, mọi cấu hình chạy đủ và mọi điều kiện)**: độ đúng thuật ngữ (recall) "
+                 + ", ".join(f"{m} {rng([V(r, c)['raw']['term_acc'] for r in rs for c in CONDS])}" for m, rs in mode_runs)
+                 + "; CS-WER " + ", ".join(f"{m} {rng([V(r, c)['raw']['cs_wer'] for r in rs for c in CONDS])}" for m, rs in mode_runs)
+                 + "; precision thuật ngữ (mọi thuật ngữ oracle) "
+                 + ", ".join(f"{m} {rng([fp(r, c, 'all')['prec'] for r in rs for c in CONDS])}" for m, rs in mode_runs)
+                 + f". Mẫu số là {ref_terms} thuật ngữ, nên một tỉ lệ có khoảng tin cậy 95% rộng khoảng "
+                 f"±{fmt(100 * 1.96 * 0.5 / ref_terms ** 0.5, 0)} điểm (xấp xỉ nhị thức ở 50%; chưa tính CI cho từng chênh lệch). "
+                 "Độ đúng thuật ngữ chỉ đo recall; FP và precision đếm thuật ngữ xuất hiện trong kết quả nhiều hơn trong bản chuẩn.")
+        ex = sorted({e for r in vocab_runs + nat_runs for e in NS(r)["examples_after_filter"]})[:3]
+        drops = lambda rs: ", ".join(f"{k} {sum(NS(r)['drop_reasons'].get(k, 0) for r in rs)}" for k in ("blocklist", "no_speech", "compression"))  # noqa: E731,E501
+        shares = [r for r in full if runs[r]["seg_nsp_known"] > 0]
+        zero = [r for r in shares if runs[r]["seg_nsp_pos"] == 0]
+        S.append("**Bịa trên clip không lời**: trước lọc " + ", ".join(f"{m} {rng([NS(r)['halluc_raw'] for r in rs])}" for m, rs in mode_runs)
+                 + "; sau lọc đầy đủ " + ", ".join(f"{m} {rng([NS(r)['halluc_filt'] for r in rs])}" for m, rs in mode_runs)
+                 + "; sau lọc chỉ luật độ tin cậy (no_speech/logprob/compression, không blocklist) "
+                 + ", ".join(f"{m} {rng([NS(r)['halluc_conf'] for r in rs])}" for m, rs in mode_runs)
+                 + ". Segment bị bỏ theo luật (tổng các lượt plain): " + drops(plain_runs)
+                 + "; (tổng các lượt vocab): " + drops(vocab_runs) + (f"; (tổng các lượt vocabnat): {drops(nat_runs)}" if nat_runs else "")
+                 + ". `no_speech_prob` lớn nhất: " + ", ".join(f"{label(r)} {fmt(NS(r)['max_no_speech_prob'], 2)}" for r in full if host_of(r) != "Azure")
+                 + ". Tỉ lệ segment có no_speech_prob > 0 (mọi clip): " + ", ".join(
+                     f"{label(r)} {pct(runs[r]['seg_nsp_pos'] / runs[r]['seg_total'])}" for r in shares)
+                 + (f". Các lượt {', '.join(label(r) for r in zero)} không có segment nào có no_speech_prob > 0, tức không có tín hiệu độ tin cậy dùng được: "
+                    "luật độ tin cậy không thể bắt gì ở đó" if zero else "")
+                 + ". Blocklist xuất phát từ log production của model turbo, nên chỉ số sau lọc đầy đủ thiên về các kiểu bịa của turbo; "
+                 "chỉ số chỉ luật độ tin cậy không phụ thuộc blocklist"
+                 + (". Ví dụ còn lại sau lọc ở các lượt vocab: " + ", ".join(f'"{e}"' for e in ex) if ex else "") + ".")
+        all_fd = [V(r, c)["false_drop"] for r in full for c in CONDS]
+        wer_gap = max(abs(V(r, c)["raw"]["wer"] - V(r, c)["filt"]["wer"]) for r in full for c in CONDS)
+        thr = f"{fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}%"
+        tot_h = sum(V(r, c)["false_drop_halluc"] for r in full for c in CONDS)
+        tot_g = sum(V(r, c)["false_drop_good"] for r in full for c in CONDS)
+        S.append(f"**Câu có lời bị bộ lọc xoá thành rỗng**: {rng(all_fd)} số câu (mọi lượt chạy đủ và điều kiện). Tách theo WER của câu trước khi lọc: "
+                 f"ảo giác trên câu có lời bị lọc bắt (WER câu chưa lọc trên {thr}, tức model đã bịa cả câu) {tot_h} lần; "
+                 f"cắt nhầm thật (WER câu chưa lọc tối đa {thr}, lời nói thật bị cắt) {tot_g} lần. Số clip tham chiếu khác nhau bị xoá ở từng lượt "
+                 "(ảo giác / cắt nhầm thật): "
+                 + ", ".join(f"{label(r)} {distinct(r, 'false_drop_halluc_ref_ids')} / {distinct(r, 'false_drop_good_ref_ids')}" for r in full)
+                 + f". Chênh lệch WER trước và sau lọc lớn nhất: {fmt(100 * wer_gap, 1)} điểm.")
+        lat = lambda cfg, k: [x[k] for r in full if cfg_of(r) == cfg for x in [V(r, c) for c in CONDS] + [NS(r)]]  # noqa: E731
+        for h in fhosts:  # one sentence per host: latencies of different hosts are never put side by side
+            hc = [c for c in fcfgs if host_of(c + "-plain") == h]
+            where = {"Groq": "Groq, từ Việt Nam", "Kaggle T4": "Kaggle T4, GPU gói miễn phí"}.get(h, h + ", từ máy chạy script")
+            S.append(f"**Độ trễ** ({where}): p50 " + "; ".join(
+                f"`{cfg}` {rng(lat(cfg, 'latency_p50'), lambda v: fmt(v, 2) + ' s')}" for cfg in hc)
+                + "; p95 lớn nhất " + "; ".join(f"`{cfg}` {fmt(max(lat(cfg, 'latency_p95')), 2)} s" for cfg in hc) + ".")
+        cost_parts = []
+        for cfg in fcfgs:
+            r0 = next(r for r in full if cfg_of(r) == cfg)
+            h = host_of(r0)
+            if h == "Groq":
+                cost_parts.append(f"`{cfg}` ${fmt(PRICE[cfg] * runs[r0]['billed_s'] / runs[r0]['audio_s'], 3)} mỗi giờ âm thanh")
+            elif h == "Azure":
+                cost_parts.append(f"`{cfg}` ${fmt(run_azure.AZURE_USD_PER_HOUR, 3)} mỗi giờ âm thanh (giá niêm yết, tính theo giây)")
+            else:
+                cost_parts.append(f"`{cfg}` $0 chi phí API (thời gian GPU gói miễn phí Kaggle)")
+        S.append(f"**Chi phí**: tổng ước tính ${fmt(total, 2)} cho {sum(runs[r]['requests'] for r in paid)} request gọi API trả phí, "
+                 + "; ".join(cost_parts) + (f" (Groq đã tính luật tối thiểu {fmt(run_groq.MIN_BILLED_S, 0)} s/request)." if groq_runs else "."))
+        if dsel(("host", "plain")) or dsel(("host", "vocab")) or dsel(("host", "vocabnat")):
+            S.append("**Cùng model Whisper large-v3, khác nơi chạy (`fw-whisper-v3` trừ `groq-v3`)**: " + "; ".join(
+                f"{m} " + ", ".join(f"{x[2]} {dtxt(x)}" for x in dsel(("host", m))) for m in MODES if dsel(("host", m)))
+                + ". Chênh lệch phản ánh khác biệt về bản model/lượng tử hoá/tham số giải mã của nhà cung cấp, không phải khác biệt về model.")
     summary = "\n".join(f"{i}. {s}" for i, s in enumerate(S, 1))
     notes = "\n".join(f"- {n}" for n in HAND_NOTES)
 
     kinds = NS(order[0])["by_kind"]
+    host_dates = {}  # per host: run dates stored in the records (old runs: file date), plus the Kaggle notebook's own date
+    for h in hosts:
+        infos = [runs[r]["run_date"] for r in order if host_of(r) == h and "run_date" in runs[r]]
+        ds = sorted({x for i in infos for x in i["dates"]} | ({scores["meta"]["fw"]["date"]} if h == "Kaggle T4" and scores.get("meta") else set()))
+        host_dates[h] = (ds, any(i["source"] == "mtime" for i in infos))
+    dates_txt = "; ".join(
+        f"ngày chạy {h}: {', '.join(ds) or 'không rõ'}" + (" (chưa ghi trong file kết quả, lấy theo ngày sửa file lần cuối; có thể lệch nếu lượt được chạy tiếp vào ngày khác)" if mt else "")
+        for h, (ds, mt) in host_dates.items())
+    groq_dates = ", ".join(host_dates.get("Groq", ([], False))[0]) or "không rõ"
     k = lambda name: kinds.get(name, {}).get("n", 0)  # noqa: E731
     widths = [100 * (V(r, c)["raw"]["wer_ci"][1] - V(r, c)["raw"]["wer_ci"][0]) for r in order for c in CONDS]
     warn_md = ("\n".join(f"> CẢNH BÁO: {w}" for w in warnings) + "\n\n") if warnings else ""
@@ -333,7 +454,7 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
     azure_txt = ""
     if "Azure" in hosts:
         azure_txt = (f"- Azure: Speech SDK, `{run_azure.LANGUAGE}`, nhận dạng liên tục (clip có thể dài hơn 15 s); `vocab` = Phrase List với cùng thuật ngữ oracle "
-                     f"như prompt Groq (và cùng danh sách IT cố định cho clip không lời). "
+                     f"như prompt Groq (và cùng danh sách IT cố định cho clip không lời); `vocabnat` = Phrase List với đúng các thuật ngữ dùng trong đoạn văn. "
                      f"Phrase List giữ parity với prompt Groq: đúng {len(P['oracle_terms_in_prompt'])}/{P['oracle_unique_terms']} thuật ngữ oracle nằm trong prompt "
                      f"(phủ {P['oracle_occurrences_covered']}/{P['oracle_term_occurrences']} lần xuất hiện), không thêm thuật ngữ nào dù Phrase List không chịu giới hạn "
                      f"{run_groq.PROMPT_TOKEN_LIMIT} token của prompt Whisper; làm vậy là chủ ý để hai bên so công bằng, nhưng Azure có thể khá hơn nếu được đưa đủ danh sách. Giá {fmt(run_azure.AZURE_USD_PER_HOUR, 2)} USD/giờ âm thanh "
@@ -345,37 +466,54 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
     if "Kaggle T4" in hosts:
         kaggle_txt = ("- Kaggle (faster-whisper): `beam_size=5`, `temperature=0`, `language=vi`, `vad_filter=False`; ba ngưỡng tự lọc của faster-whisper "
                       "(`no_speech_threshold`, `log_prob_threshold`, `compression_ratio_threshold`) được tắt để kết quả thô, vì bộ lọc được đo riêng (Claude chọn). "
-                      "`vocab` dùng `initial_prompt` với đúng prompt Groq (đóng gói trong dataset, byte giống nhau). Chi phí API là 0 USD: chỉ tốn thời gian GPU của gói miễn phí.\n")
+                      "`vocab` và `vocabnat` dùng `initial_prompt` với đúng prompt Groq (đóng gói trong dataset, byte giống nhau); model được tải đúng revision đã ghi. Chi phí API là 0 USD: chỉ tốn thời gian GPU của gói miễn phí.\n")
+    vocabnat_txt = ""
+    if has_nat:
+        vocabnat_txt = (f"- Chế độ `vocabnat` = **đoạn văn tự nhiên** (Claude chọn): một khung câu kiểu bài giảng, kết thúc bằng câu hỏi, chứa {len(P['vocabnat_terms'])} thuật ngữ tần suất cao nhất "
+                        f"trong danh sách ({P['vocabnat_occurrences_covered']}/{P['oracle_term_occurrences']} lần xuất hiện), {P['vocabnat_prompt_tokens']} token trong ngân sách {P['token_budget']}. "
+                        "Khung câu chung cho mọi thuật ngữ, không khớp ngữ nghĩa từng thuật ngữ. Clip không lời dùng cùng prompt IT cố định như `vocab`. "
+                        "Các số \"tập thuật ngữ của đoạn văn\" cho plain, vocab và vocabnat dùng cùng một tập thuật ngữ nên so ngang được.\n")
     title_hosts = " / ".join(hosts)
+    nat_sec = (f"\n### Tập thuật ngữ của đoạn văn vocabnat (cùng tập cho mọi chế độ)\n\n{t_nat}\n") if has_nat else ""
     kaggle_cost_txt = "Kaggle không tốn chi phí API (thời gian GPU của gói miễn phí)." if "Kaggle T4" in hosts else ""
     groq_min_txt = (f" Cột USD/giờ của Groq cao hơn giá niêm yết vì luật tối thiểu {fmt(run_groq.MIN_BILLED_S, 0)} s mỗi request: độ dài trung bình một request là {fmt(avg_req_s, 1)} s."
                     if groq_runs else "")
     groq_cost_txt = ""
     if groq_runs:
-        groq_cost_txt = (f"- Chi phí Groq: giá công bố tại console.groq.com/docs/speech-to-text ngày {d}: " + ", ".join(
+        groq_cost_txt = (f"- Chi phí Groq: giá công bố tại console.groq.com/docs/speech-to-text ngày {run_groq.GROQ_PRICE_CHECKED} (ngày đọc giá, không phải ngày chạy): " + ", ".join(
             f"`{cfg}` {fmt(PRICE[cfg], 3)} USD/giờ" for cfg in cfgs if cfg in PRICE)
             + f", tối thiểu {fmt(run_groq.MIN_BILLED_S, 0)} s mỗi request. Độ trễ Groq đo từ mạng tại Việt Nam, tuần tự (một request tại một thời điểm), "
             "chỉ tính lần gọi thành công cuối (không gồm thời gian chờ sau 429).\n")
 
+    hits = lambda rs: rng([V(r, c)["raw"]["terms_unanchored_hit"] for r in rs for c in CONDS], str)  # noqa: E731
+    unanch_txt = (f"**Nhãn không gắn được**: {F['en_spans_unanchored']}/{F['en_spans_total']} nhãn `en_spans` không tìm thấy trong bản chuẩn đã chuẩn hoá "
+                  "(chính tả của nhãn khác chính tả của câu), nên không gắn được vào vị trí câu và không vào CS-WER. Số lần trúng ở các nhãn này, mỗi điều kiện và mỗi lượt: "
+                  + ", ".join(f"{m} {hits(rs)}" for m, rs in mode_runs)
+                  + ". Một lần trúng nghĩa là model chép đúng chính tả của nhãn dù bản chuẩn viết khác, nên độ đúng thuật ngữ của các chế độ có prompt có thể "
+                  "được cộng thêm từ chính prompt.")
     W = [  # numbered automatically; host-specific items appear only when that host has runs
         f"**Cỡ mẫu**: {n_speech} câu và {n_ns} clip không lời. CI 95% của WER rộng {rng(widths, lambda v: fmt(v, 1))} điểm phần trăm; chênh lệch nhỏ hơn CI không có ý nghĩa. Tỉ lệ bịa trên {n_ns} clip\n"
         f"   có độ phân giải {fmt(100 / n_ns, 1)} điểm mỗi clip.",
         "**Miền y khoa là đại diện cho thuật ngữ IT**: câu ViMedCSS là bài nói y khoa pha tiếng Anh, không phải phỏng vấn IT. Không suy ra trực tiếp\n"
         "   độ đúng với FastAPI, PostgreSQL, JOIN.",
-        f"**Oracle vocab**: kết quả `vocab` trên ViMedCSS là cận trên, vì prompt được xây từ chính đáp án của bộ test (đã phủ\n"
+        f"**Oracle vocab**: kết quả `vocab` và `vocabnat` trên ViMedCSS là cận trên, vì prompt được xây từ chính đáp án của bộ test (danh sách phủ\n"
         f"   {fmt(100 * P['oracle_occurrences_covered'] / P['oracle_term_occurrences'], 0)}% lần xuất hiện). Trong thực tế, danh sách từ JD sẽ không phủ hết và sẽ có từ gây nhiễu.",
-        "**GigaSpeech 2 vắng mặt** (xem trên): chưa có số trên tiếng Việt hội thoại tổng quát và chưa có kiểm tra tác hại của prompt IT trên lời nói không liên quan.",
+        unanch_txt,
+        "**GigaSpeech 2 chưa hỗ trợ** (xem trên): chưa có số trên tiếng Việt hội thoại tổng quát và chưa có kiểm tra tác hại của prompt IT trên lời nói không liên quan.",
         "**Rủi ro rò rỉ dữ liệu huấn luyện**: ViMedCSS có nguồn là video YouTube; không loại trừ được việc các model đã thấy âm thanh tương tự.",
         "**Nhiễu MUSAN chưa nghe từng file**: một clip \"không lời\" có thể chứa tiếng người và làm tăng tỉ lệ bịa. Không có clip tiếng gõ phím (MUSAN không có nhãn theo file).",
         "**Ngưỡng bộ lọc là điểm khởi đầu**, chưa tinh chỉnh; Groq và faster-whisper trả `no_speech_prob`/`avg_logprob` theo segment (một số kết quả chỉ có một segment bao cả câu), Azure không trả các trường này.",
     ]
+    if has_nat:
+        W.append("**Vocabnat chỉ là một cách viết prompt**: khung câu chung, các thuật ngữ nằm trong câu nhưng khung không nói gì về ngữ nghĩa từng thuật ngữ; "
+                 "kết quả không đại diện cho mọi cách viết prompt tự nhiên (một prompt viết tay theo từng thuật ngữ có thể cho kết quả khác).")
     if groq_runs:
         W.append(f"**Độ trễ Groq** chỉ so được giữa hai model Groq trong cùng lượt này, từ mạng tại Việt Nam, tuần tự. Các request sau này có giãn cách {fmt(run_groq.MIN_INTERVAL_S, 1)} s\n"
                  "   (giới hạn số request mỗi phút của gói miễn phí)"
                  + ("; **phần đầu của lượt `groq-turbo` / plain chạy trước khi thêm giãn cách** (bị 429 nhiều hơn), rồi được chạy tiếp\n"
                     "   từ phần đã xong. Độ trễ chỉ tính lần gọi thành công nên ảnh hưởng không đáng kể, nhưng đây là khác biệt về cách chạy" if "groq-turbo-plain" in runs else "")
                  + ". Không dùng để so với Kaggle hoặc Azure.")
-        W.append(f"Số liệu Groq gắn với phiên bản model Groq phục vụ ngày {d} (`whisper-large-v3-turbo`, `whisper-large-v3`); Groq có thể đổi checkpoint phía sau tên model mà không báo.")
+        W.append(f"Số liệu Groq gắn với phiên bản model Groq phục vụ vào ngày chạy ({groq_dates}) (`whisper-large-v3-turbo`, `whisper-large-v3`); Groq có thể đổi checkpoint phía sau tên model mà không báo.")
     if "Kaggle T4" in hosts:
         W.append("**Độ trễ Kaggle** đo trên GPU T4 dùng chung của gói miễn phí, tuần tự, model float16: chỉ so giữa các cấu hình Kaggle với nhau, không so với Groq hay Azure.")
     if any(cfg_of(r) == "fw-phowhisper-large" for r in order):
@@ -394,7 +532,8 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
 
     md = f"""# Kết quả benchmark STT tiếng Việt: {title_hosts} ({d})
 
-Các số trong báo cáo này chỉ so sánh với nhau khi cùng điều kiện; lượt chạy của các nơi chạy khác nhau có thể cách nhau vài giờ. Mã nguồn: `ai-services/evaluation/stt/`
+Các số trong báo cáo này chỉ so sánh với nhau khi cùng điều kiện; lượt chạy của các nơi chạy khác nhau có thể cách nhau vài giờ. Ngày trong tiêu đề là ngày lập báo cáo,
+không phải ngày chạy; {dates_txt}. Mã nguồn: `ai-services/evaluation/stt/`
 (`prepare.py`, `run_groq.py`, `run_azure.py`, `kaggle_faster_whisper.ipynb`, `score.py`, `report.py`). {scope}
 
 {warn_md}## Tóm tắt (sinh tự động từ số liệu)
@@ -413,13 +552,13 @@ Mọi con số dưới đây do `score.py` và `report.py` tính từ `runs/` v�
 |---|---|---|---|
 | ViMedCSS (test) | HF `tensorxt/ViMedCSS` (arXiv 2602.12911) | CC-BY-4.0 theo dataset card; card yêu cầu tự kiểm tra quyền sử dụng, âm thanh gốc từ YouTube, dùng cho nghiên cứu | {F['speech_utts']} câu × {len(CONDS)} điều kiện (clean, noisy, badmic), {fmt(F['speech_minutes'], 2)} phút mỗi điều kiện |
 | Clip không lời | Tự tạo: {k('silence_digital')} im lặng số, {k('silence_hiss')} nhiễu trắng -60 dBFS, {k('musan_noise')} clip nhiễu MUSAN | MUSAN: CC BY 4.0 (bản mirror HF `corypaik/musan`) | {F['nonspeech_clips']} clip, {fmt(F['nonspeech_minutes'], 1)} phút |
-| GigaSpeech 2 (vi, test) | HF `speechcolab/gigaspeech2` | Gated (form + HF_TOKEN); điều khoản chỉ cho nghiên cứu/giáo dục phi thương mại, áp dụng cả cho nhân viên của công ty vì lợi nhuận | **Không có**: chưa có quyền truy cập |
+| GigaSpeech 2 (vi, test) | HF `speechcolab/gigaspeech2` | Gated (form + HF_TOKEN); điều khoản chỉ cho nghiên cứu/giáo dục phi thương mại, áp dụng cả cho nhân viên của công ty vì lợi nhuận | **Không có**: chưa hỗ trợ (xem dưới) |
 
-**GigaSpeech 2 không nằm trong báo cáo này.** Bộ này bị gated, môi trường chạy không có HF_TOKEN và chưa kiểm tra điều khoản
-phi thương mại so với tư cách công ty của the company. Hệ quả: toàn bộ số WER/CS-WER đến từ một bộ duy nhất, **miền y khoa**
-(không phải IT, không phải hội thoại tự nhiên), và chưa có phép thử "prompt IT cố định có làm hại câu không liên quan không"
-trên lời nói thật. Khi có quyền truy cập: chạy `prepare.py --sets gigaspeech2`, bổ sung một nhánh cho tập mới trong `score_run`
-(hiện `score.py` chỉ chấm hai tập `vimedcss` và `nonspeech`), rồi chạy lại các lượt.
+**GigaSpeech 2 chưa hỗ trợ trong bộ công cụ này, nên không nằm trong báo cáo.** Có ba điểm kỹ thuật chưa làm: `run_groq.build_items` chỉ chạy điều kiện `clean` cho mọi tập
+ngoài ViMedCSS (không có `noisy`, `badmic`); `build_prompts` chỉ đọc các hàng ViMedCSS và `run_groq.py` ghi đè `prompts.json` mỗi lượt từ manifest đang đọc; mỗi lượt chạy chỉ đọc một manifest
+(GigaSpeech 2 có file riêng `manifest.gigaspeech2.jsonl`). Ngoài ra bộ này bị gated (cần HF_TOKEN) và điều khoản chỉ cho nghiên cứu phi thương mại, chưa đối chiếu với tư cách công ty của the company;
+đường tải của `prepare.py` chưa từng chạy thật. Hệ quả: toàn bộ số WER/CS-WER đến từ một bộ duy nhất, **miền y khoa** (không phải IT, không phải hội thoại tự nhiên), và chưa có phép thử
+"prompt IT cố định có làm hại câu không liên quan không" trên lời nói thật. Cần làm thêm trước khi dùng: sửa ba điểm trên, kiểm tra điều khoản, rồi chạy lại các lượt.
 
 ## Cách đo
 
@@ -432,19 +571,29 @@ trên lời nói thật. Khi có quyền truy cập: chạy `prepare.py --sets g
   *Độ đúng thuật ngữ* = tỉ lệ thuật ngữ xuất hiện đủ và liền nhau (sau chuẩn hoá) trong kết quả. *CS-WER* = lỗi thay thế/xoá trên các âm tiết
   thuộc thuật ngữ, chia cho số âm tiết thuật ngữ (lỗi chèn không quy được về thuật ngữ nên không tính).
   *Câu để lọt cụm "thuật ngữ"* = kết quả chứa cụm "thuật ngữ" (từ phần mở đầu của prompt oracle) mà câu chuẩn không chứa.
-- Bịa (hallucination) = tỉ lệ clip không lời có kết quả khác rỗng sau chuẩn hoá. Cắt nhầm = tỉ lệ câu có lời mà kết quả chưa lọc khác rỗng
-  nhưng bị bộ lọc xoá thành rỗng.
+- Bịa (hallucination) = tỉ lệ clip không lời có kết quả khác rỗng sau chuẩn hoá, đo ba lần: trước lọc, sau bộ lọc đầy đủ, và sau **chỉ luật độ tin cậy** (`no_speech_prob`/`avg_logprob`/`compression_ratio`, không blocklist, không luật 1 âm tiết).
+  Bộ lọc đầy đủ thực chất chủ yếu là chỉ số blocklist, và blocklist xuất phát từ log production của model turbo nên thiên về kiểu bịa của turbo; cột chỉ luật độ tin cậy không phụ thuộc blocklist.
+  Cắt nhầm = câu có lời mà kết quả chưa lọc khác rỗng nhưng bị bộ lọc xoá thành rỗng; tách làm hai theo WER của câu trước khi lọc (Claude chọn ngưỡng {fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}%):
+  **ảo giác trên câu có lời bị lọc bắt** (WER câu chưa lọc trên ngưỡng: model đã bịa cả câu, lọc xoá đúng) và **cắt nhầm thật** (WER câu chưa lọc tối đa ngưỡng: lời nói thật bị xoá).
 - Bộ lọc (ngưỡng khởi điểm, Claude chọn, chưa tinh chỉnh): bỏ segment khi `no_speech_prob > {fmt(score.NO_SPEECH_PROB_MAX, 1)}` **và** `avg_logprob < {fmt(score.AVG_LOGPROB_MIN, 1)}`, hoặc
-  `compression_ratio > {fmt(score.COMPRESSION_RATIO_MAX, 1)}`; bỏ segment chứa cụm trong blocklist đã chuẩn hoá ({len(score.BLOCKLIST)} cụm định sẵn từ trước khi chạy, không chỉnh theo kết quả này:
+  `compression_ratio > {fmt(score.COMPRESSION_RATIO_MAX, 1)}`; bỏ segment chứa cụm trong blocklist đã chuẩn hoá ({len(score.BLOCKLIST)} cụm định sẵn từ trước khi chạy, không chỉnh theo kết quả này nhưng lấy từ log production của model turbo:
   "hãy subscribe cho kênh", "cảm ơn các bạn đã theo dõi", "đăng ký kênh", "hẹn gặp lại các bạn trong video", "cảm ơn các bạn đã xem video"); bỏ kết quả chỉ có 1 âm tiết khi âm thanh < {fmt(score.SHORT_AUDIO_S, 1)} s
   (clip ngắn nhất trong bộ này dài {fmt(F['min_clip_s'], 1)} s, nên luật cuối chưa được thử).
-- Điều kiện: `noisy` = trộn nhiễu MUSAN ở SNR {" và ".join(str(x) for x in prepare.SNRS)} dB xen kẽ; `badmic` = băng thông 300-3400 Hz rồi mp3 32 kbps.
-- Chế độ `vocab` trên ViMedCSS = **oracle vocab**: danh sách thuật ngữ lấy từ chính các nhãn `en_spans` của bộ test, nên là cận trên không thực tế.
-  {P['oracle_unique_terms']} thuật ngữ khác nhau ({P['oracle_term_occurrences']} lần xuất hiện) không vừa giới hạn {run_groq.PROMPT_TOKEN_LIMIT} token của Groq, nên prompt
-  (câu tiếng Việt tự nhiên + danh sách) được điền theo thứ tự tần suất giảm dần đến {P['oracle_prompt_tokens']} token (đếm bằng tokenizer Whisper, ngân sách {P['token_budget']}):
+- Điều kiện: `noisy` = trộn nhiễu MUSAN ở SNR {" và ".join(str(x) for x in prepare.SNRS)} dB xen kẽ; `badmic` = **mô phỏng codec** (băng thông 300-3400 Hz bằng band-pass ffmpeg rồi mp3 32 kbps),
+  không phải micro thật và không phải WebRTC/Opus (mất gói, AGC, khử nhiễu của trình duyệt không được mô phỏng).
+- Ngày chạy theo nơi chạy: {dates_txt}.
+- Lượt **CHƯA ĐỦ** (Claude chọn quy tắc này): số câu của một nhóm (điều kiện) khác số câu trong manifest, hoặc có bản ghi lỗi. Lượt đó vẫn hiện trong bảng, gắn nhãn CHƯA ĐỦ và có dòng cảnh báo,
+  nhưng bị loại khỏi "WER thấp nhất", khỏi phần tóm tắt và khỏi mọi so sánh ghép cặp.
+- So sánh ghép cặp ghép theo id câu (không theo vị trí); nếu hai lượt chỉ chung một phần id thì ghép trên phần giao và có cảnh báo.
+- Chế độ `vocab` trên ViMedCSS = **oracle vocab dạng danh sách**: prompt là một câu mở đầu ngắn rồi danh sách thuật ngữ cách nhau bằng dấu phẩy (không phải đoạn văn tự nhiên),
+  lấy từ chính các nhãn `en_spans` của bộ test, nên là cận trên không thực tế.
+  {P['oracle_unique_terms']} thuật ngữ khác nhau ({P['oracle_term_occurrences']} lần xuất hiện) không vừa giới hạn {run_groq.PROMPT_TOKEN_LIMIT} token của Groq, nên danh sách
+  được điền theo thứ tự tần suất giảm dần đến {P['oracle_prompt_tokens']} token (đếm bằng tokenizer Whisper, ngân sách {P['token_budget']}):
   chứa {len(P['oracle_terms_in_prompt'])}/{P['oracle_unique_terms']} thuật ngữ, phủ {P['oracle_occurrences_covered']}/{P['oracle_term_occurrences']} lần xuất hiện.
   Vì vậy bảng code-switch tách độ đúng theo thuật ngữ trong/ngoài prompt. Prompt là một danh sách chung cho mọi câu (không theo từng câu).
-- Trên clip không lời, chế độ `vocab` dùng prompt IT cố định ({P['it_prompt_tokens']} token): `{P['it_prompt']}`
+{vocabnat_txt}- Số thuật ngữ thừa (FP) = số lần một thuật ngữ trong tập từ vựng xuất hiện trong kết quả nhiều hơn trong bản chuẩn của chính câu đó (tính theo chuỗi âm tiết đã chuẩn hoá, không chồng lặp); precision = đúng / (đúng + thừa),
+  với đúng = số lần xuất hiện khớp (tối đa bằng số lần trong bản chuẩn). Ba tập từ vựng: danh sách prompt vocab, đoạn văn vocabnat, mọi thuật ngữ oracle.
+- Trên clip không lời, chế độ `vocab` (và `vocabnat`) dùng prompt IT cố định ({P['it_prompt_tokens']} token): `{P['it_prompt']}`
 {groq_cost_txt}{meta_txt}{kaggle_txt}{azure_txt}
 ## Kết quả ViMedCSS: WER và CER
 
@@ -459,16 +608,21 @@ Ngoặc vuông là CI 95% của WER chưa lọc. {n_speech} câu mỗi điều k
 ## Kết quả ViMedCSS: thuật ngữ code-switch (chưa lọc)
 
 {t_cs}
-
+{nat_sec}
 ## Bịa trên clip không lời
 
 {t_hal}
 
 ## Bộ lọc: cắt nhầm trên câu có lời
 
-Mỗi ô: tỉ lệ câu bị xoá thành rỗng (số câu) / tỉ lệ câu bị đổi chữ / tỉ lệ câu rỗng sẵn từ model.
+Mỗi ô: tỉ lệ câu bị xoá thành rỗng (số câu: ảo giác trên câu có lời bị lọc bắt, cắt nhầm thật) / tỉ lệ câu bị đổi chữ / tỉ lệ câu rỗng sẵn từ model.
+Ảo giác trên câu có lời bị lọc bắt = câu bị xoá mà WER câu trước khi lọc trên {fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}%; cắt nhầm thật = tối đa ngưỡng đó.
 
 {t_fd}
+
+Số clip tham chiếu khác nhau (gộp ba điều kiện), vì cùng một clip có thể bị xoá ở nhiều điều kiện:
+
+{t_fd2}
 
 ## Độ trễ (p50 / p95, giây)
 

@@ -1,6 +1,6 @@
 # Chạy faster-whisper trên Kaggle và Azure (hướng dẫn từng bước)
 
-Mục tiêu: chạy thêm 4 lượt `fw-phowhisper-large` và `fw-whisper-v3` (mỗi cái 2 chế độ `plain` và `vocab`) trên GPU T4 miễn phí của Kaggle,
+Mục tiêu: chạy thêm 6 lượt `fw-phowhisper-large` và `fw-whisper-v3` (mỗi cái 3 chế độ: `plain`, `vocab` = prompt là danh sách thuật ngữ, `vocabnat` = prompt là đoạn văn tự nhiên) trên GPU T4 miễn phí của Kaggle,
 và (nếu có khoá) lượt `azure-vi`. Sau đó gộp vào báo cáo.
 
 Mọi lệnh dưới đây chạy trong thư mục `ai-services/evaluation/stt` của repo, dùng venv của thư mục này (`.venv/bin/python`).
@@ -13,7 +13,7 @@ Mọi lệnh dưới đây chạy trong thư mục `ai-services/evaluation/stt` 
 .venv/bin/python pack_kaggle.py
 ```
 
-Lệnh này tạo file `kaggle_bundle.zip` (khoảng 75 MB) gồm âm thanh, `manifest.jsonl` và `prompts.json` (prompt vocab giống hệt lượt Groq).
+Lệnh này tạo file `kaggle_bundle.zip` (khoảng 75 MB) gồm âm thanh, `manifest.jsonl` và `prompts.json` (prompt vocab và vocabnat giống hệt lượt Groq). Chạy lại `pack_kaggle.py` sau khi đổi prompt, để zip luôn có `vocabnat_prompt`.
 File này chứa lời thoại gốc của dữ liệu, nên **không commit** (đã nằm trong `.gitignore`).
 
 ### Bước 2. Tạo Dataset riêng tư trên Kaggle
@@ -34,31 +34,32 @@ File này chứa lời thoại gốc của dữ liệu, nên **không commit** (
 5. Bấm **Run All**.
 
 Thời gian chạy (ước lượng thô, chưa đo trên Kaggle): tải hai model khoảng 5 đến 10 phút, rồi mỗi lượt 340 clip khoảng 5 đến 15 phút,
-tổng cộng thường khoảng 30 đến 70 phút. Đây là con số ước lượng, không phải số đo.
+tổng cộng sáu lượt thường khoảng 45 đến 100 phút. Đây là con số ước lượng, không phải số đo.
 
 Ô đầu tiên báo lỗi hoặc ô "Tìm dữ liệu" thấy GPU = 0 thì kiểm tra lại Accelerator và Internet ở bước 4.
 
 Nếu Kaggle bị ngắt giữa chừng: chỉ cần **Run All** lại trong cùng phiên, notebook bỏ qua các clip đã ghi và chạy tiếp. Nếu phiên bị xoá hẳn thì file đã ghi cũng mất,
 lúc đó chạy lại từ đầu.
 
-Ô kiểm tra ở đầu sẽ in id model và mã revision trên Hugging Face. Hai model dùng là:
+Ô kiểm tra ở đầu sẽ in id model và mã revision trên Hugging Face; ô chạy tải model đúng revision đó (`revision=`), nên số liệu gắn với một bản model cụ thể. Hai model dùng là:
 `kiendt/PhoWhisper-large-ct2` (PhoWhisper-large do bên thứ ba chuyển sang CT2) và `Systran/faster-whisper-large-v3`.
 
 ### Bước 4. Tải kết quả về
 
 1. Chạy xong, vào tab **Output** của notebook (hoặc panel bên phải), mở thư mục `/kaggle/working/runs/`.
-2. Tải về 4 file: `fw-phowhisper-large-plain.jsonl`, `fw-phowhisper-large-vocab.jsonl`, `fw-whisper-v3-plain.jsonl`, `fw-whisper-v3-vocab.jsonl`,
+2. Tải về 6 file: `fw-phowhisper-large-{plain,vocab,vocabnat}.jsonl`, `fw-whisper-v3-{plain,vocab,vocabnat}.jsonl`,
    và file `fw-meta.json` (phiên bản thư viện, GPU, revision model; báo cáo sẽ trích dẫn).
-3. Chép 5 file này vào `ai-services/evaluation/stt/runs/` (đừng xoá các file Groq đang có).
+3. Chép 7 file này vào `ai-services/evaluation/stt/runs/` (đừng xoá các file Groq đang có).
 
 ### Bước 5. Chấm điểm và tạo báo cáo
 
 ```bash
 .venv/bin/python score.py
-.venv/bin/python report.py --date 2026-11-02   # đổi ngày thành ngày chạy; file nằm ở ../__document__/stt-benchmark/
+.venv/bin/python report.py --date 2026-11-02   # --date chỉ là ngày lập báo cáo (tên file); file nằm ở ../__document__/stt-benchmark/
 ```
 
-`report.py` tự gộp mọi file trong `runs/`, cấu hình mới tự xuất hiện trong mọi bảng.
+`--date` **không** phải ngày chạy: mỗi dòng kết quả đã ghi `run_date`, và `fw-meta.json` ghi ngày chạy Kaggle; báo cáo in ngày chạy riêng cho từng nơi chạy (Groq, Kaggle, Azure).
+`report.py` tự gộp mọi file trong `runs/`, cấu hình mới tự xuất hiện trong mọi bảng. Lượt nào có số câu khác manifest (ví dụ chạy thử `--limit`) bị gắn CHƯA ĐỦ và loại khỏi phần tóm tắt.
 
 ### Nếu GPU báo thiếu thư viện cuDNN
 
@@ -89,6 +90,7 @@ Thiếu một trong hai biến, script thoát với mã 2 và báo bằng tiến
 ```bash
 .venv/bin/python run_azure.py --mode plain --dry-run
 .venv/bin/python run_azure.py --mode vocab --dry-run
+.venv/bin/python run_azure.py --mode vocabnat --dry-run
 ```
 
 Giá dùng trong script: 1,00 USD cho mỗi giờ âm thanh (Speech to Text real-time Standard, tính theo giây). Nguồn và ngày tra cứu nằm trong comment
@@ -99,7 +101,8 @@ Giá dùng trong script: 1,00 USD cho mỗi giờ âm thanh (Speech to Text real
 ```bash
 .venv/bin/python run_azure.py --mode plain
 .venv/bin/python run_azure.py --mode vocab    # Phrase List với cùng thuật ngữ oracle như prompt Groq
+.venv/bin/python run_azure.py --mode vocabnat # Phrase List với đúng các thuật ngữ dùng trong đoạn văn vocabnat
 ```
 
-Kết quả: `runs/azure-vi-plain.jsonl`, `runs/azure-vi-vocab.jsonl`. Bị ngắt thì chạy lại cùng lệnh, script chạy tiếp từ clip chưa xong.
+Kết quả: `runs/azure-vi-plain.jsonl`, `runs/azure-vi-vocab.jsonl`, `runs/azure-vi-vocabnat.jsonl`. Bị ngắt thì chạy lại cùng lệnh, script chạy tiếp từ clip chưa xong.
 Sau đó chạy `score.py` và `report.py` như Phần 1, Bước 5.

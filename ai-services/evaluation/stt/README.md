@@ -20,7 +20,7 @@ Needs `ffmpeg` in PATH. Output: `data/<set>/{clean,noisy,badmic}/*.wav` (16 kHz 
 | Set | Source | Access | Licence | Notes |
 |---|---|---|---|---|
 | ViMedCSS (test) | `tensorxt/ViMedCSS` on Hugging Face (arXiv 2602.12911) | Open, not gated, no token | CC-BY-4.0 per the dataset card (card tells users to verify usage rights before redistribution or commercial use; audio comes from YouTube, "research purposes only") | Test = 1,614 utterances, 3.39 h. Every utterance has a code-switch term list (`cs_terms_list`); no per-span timestamps |
-| GigaSpeech 2 (vi, test) | `speechcolab/gigaspeech2`, files `data/vi/test.tar.gz` (1.47 GB) + `data/vi/test.tsv` | **Gated (auto)**: HF account, form (name, email, organisation, address), two checkboxes, plus `HF_TOKEN` | Repo tag says `apache-2.0`, but the access terms say **non-commercial research and education only**; SpeechColab does not own the audio copyright; an employee of a for-profit company binds the employer too | **Not downloaded** (no token). See "What the user must do" |
+| GigaSpeech 2 (vi, test) | `speechcolab/gigaspeech2`, files `data/vi/test.tar.gz` (1.47 GB) + `data/vi/test.tsv` | **Gated (auto)**: HF account, form (name, email, organisation, address), two checkboxes, plus `HF_TOKEN` | Repo tag says `apache-2.0`, but the access terms say **non-commercial research and education only**; SpeechColab does not own the audio copyright; an employee of a for-profit company binds the employer too | **Not downloaded and not supported yet (chưa hỗ trợ)**: see "GigaSpeech 2: not supported yet" |
 | MUSAN noise | OpenSLR 17 (`openslr.org/resources/17/musan.tar.gz`, 11 GB, open). Used the HF mirror `corypaik/musan`, config `noise` (930 files, ~700 MB, not gated) | Open | CC BY 4.0 (mirror card; MUSAN itself is CC BY 4.0; noise comes from Freesound and SoundBible, per-file licences are under `licenses/noise/` in the mirror) | The official tar.gz lists `music/` first, so the noise part cannot be fetched alone; the mirror avoids an 11 GB download |
 
 Caveats:
@@ -33,15 +33,19 @@ Caveats:
 - Transcripts are not committed: the ViMedCSS card says to verify usage rights before redistribution and the company is for-profit;
   GigaSpeech 2 terms are non-commercial. Only `manifest.ids.jsonl` is in git.
 
-## What the user must do to enable GigaSpeech 2
+## GigaSpeech 2: not supported yet (chưa hỗ trợ)
 
-1. Log in to Hugging Face, open https://huggingface.co/datasets/speechcolab/gigaspeech2, fill the form,
-   tick both boxes, submit (auto-approved). Read the terms: non-commercial only; the company is a for-profit
-   company, so confirm that an internal benchmark is acceptable.
-2. Create a read token (Settings > Access Tokens) and `export HF_TOKEN=...` (the script reads only this env var; the public ViMedCSS and MUSAN calls pass `token=False`, so no token and no
-   `~/.cache/huggingface/token` is used there; never write the token to the repo).
-3. `.venv/bin/python prepare.py --sets gigaspeech2` (downloads 1.47 GB). **The GigaSpeech 2 path has never been run**:
-   it assumes `test.tsv` is `<id>\t<text>` and the tar holds `<id>.wav`; adjust `load_gigaspeech2` if not.
+The data loader exists in `prepare.py` but the rest of the toolkit cannot run GigaSpeech 2 yet, so the report has no GigaSpeech numbers:
+
+- `run_groq.build_items` runs only the `clean` condition for every set other than ViMedCSS (no `noisy`, no `badmic`).
+- `run_groq.build_prompts` reads only ViMedCSS rows, and `run_groq.py` overwrites `runs/prompts.json` on every run from the manifest it was given.
+- Each run reads a single manifest (`manifest.jsonl`); GigaSpeech 2 writes its own `manifest.gigaspeech2.jsonl`.
+- The licence is **non-commercial research and education only** and the company is a for-profit company: confirm that an internal benchmark is allowed before downloading.
+- The download path has never been run: it assumes `test.tsv` is `<id>\t<text>` and the tar holds `<id>.wav`.
+
+To access the data (once the points above are fixed): accept the terms at https://huggingface.co/datasets/speechcolab/gigaspeech2, create a read token,
+`export HF_TOKEN=...` (the script reads only this env var; the public ViMedCSS and MUSAN calls pass `token=False`; never write the token to the repo), then
+`.venv/bin/python prepare.py --sets gigaspeech2` (downloads 1.47 GB).
 
 ## Sampling and degraded variants
 
@@ -51,6 +55,7 @@ Caveats:
 - `noisy`: MUSAN noise mixed at SNR 5 or 10 dB, alternating by utterance order (5, 10, 5, ...); SNR is over
   whole-utterance power. Noise file and cut position are fixed by seed; short noise is looped.
 - `badmic`: from `clean`; band-pass 300-3400 Hz (ffmpeg highpass/lowpass), mp3 32 kbps (libmp3lame), decoded to 16 kHz wav.
+  This is a **codec simulation**, not a real microphone and not WebRTC/Opus (no packet loss, AGC or browser noise suppression).
 - `nonspeech`: 40 clips of 5-20 s, clean only: 5 digital silence, 5 hiss at -60 dBFS, 30 MUSAN noise.
 - Degraded ids are `<id>__noisy` and `<id>__badmic`; `prepare.reference_id()` maps back to the reference id.
 - Scoring normalisation: `normalize.normalize()` (NFC, lowercase, strip punctuation, keep tone marks, whitespace split).
@@ -58,19 +63,23 @@ Caveats:
 
 ## Run Groq, score, report
 
+Modes: `plain` (no prompt), `vocab` (prompt = comma **list** of terms), `vocabnat` (prompt = natural Vietnamese passage with the 24 most frequent terms, ending with a question; non-speech clips use the fixed IT prompt in both vocab modes).
+
 ```bash
 .venv/bin/python run_groq.py --config groq-turbo --mode plain --dry-run   # cost estimate (10 s minimum per request)
-.venv/bin/python run_groq.py --config groq-turbo --mode plain             # also groq-v3, vocab; resumes if interrupted
+.venv/bin/python run_groq.py --config groq-turbo --mode plain             # also groq-v3, and --mode vocab / vocabnat; resumes if interrupted
 .venv/bin/python score.py                                                 # runs/scores.json
-.venv/bin/python report.py --date 2026-11-02 --notes notes.md             # ../__document__/stt-benchmark/ket-qua-<date>.md
+.venv/bin/python report.py --date 2026-11-02                              # ../__document__/stt-benchmark/ket-qua-<date>.md
 ```
 
+`--date` only names the report (it is the report date). Each record stores its own `run_date`, and the report prints the run date per host (old records without one fall back to the file date, and the report says so).
 `runs/` (raw outputs and prompts built from dataset terms) is gitignored. The key is read from the repo-root `.env` and never printed.
+A run whose group sizes differ from the manifest (`--limit`, errors) is shown as CHƯA ĐỦ (incomplete) and is left out of "best", the headline summary and paired comparisons.
 
 ## Run Kaggle (faster-whisper) and Azure
 
 - Kaggle: `.venv/bin/python pack_kaggle.py` builds `kaggle_bundle.zip` (gitignored; holds transcripts, keep the Kaggle Dataset **private**),
-  then run `kaggle_faster_whisper.ipynb` on a T4. Step by step in Vietnamese: `KAGGLE.md`.
-- Azure: `export AZURE_SPEECH_KEY=... AZURE_SPEECH_REGION=...`, then `run_azure.py --mode plain --dry-run` and without `--dry-run`
+  then run `kaggle_faster_whisper.ipynb` on a T4 (three modes: plain, vocab, vocabnat; model loaded at the recorded revision). Step by step in Vietnamese: `KAGGLE.md`.
+- Azure: `export AZURE_SPEECH_KEY=... AZURE_SPEECH_REGION=...`, then `run_azure.py --mode plain --dry-run` (also `--mode vocab`, `--mode vocabnat`) and without `--dry-run`
   (price 1.00 USD per audio hour, see the comment in `run_azure.py`; without both variables it exits with code 2 before any network call).
 - `score.py` and `report.py` merge every `runs/<config>-<mode>.jsonl`, so new configs show up in all tables on their own.

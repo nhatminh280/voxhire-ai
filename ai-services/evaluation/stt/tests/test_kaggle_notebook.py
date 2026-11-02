@@ -125,7 +125,7 @@ def test_items_match_run_groq_build_items(nb, tmp_path):
     for r in rows:
         for cond in (prepare.CONDITIONS if r["set"] == "vimedcss" else ("clean",)):
             _wav(prepare.wav_path(r["set"], r["id"], cond, tmp_path), 1.5)
-    for mode in ("plain", "vocab"):
+    for mode in ("plain", "vocab", "vocabnat"):
         mine = nb.build_items(rows, tmp_path, mode)
         ref = run_groq.build_items(rows, tmp_path, mode, None)
         assert [(i["id"], i["ref_id"], i["set"], i["cond"], i["prompt_kind"], i["duration_s"]) for i in mine] == \
@@ -138,6 +138,9 @@ def test_prompt_for_follows_groq_logic(nb):
     assert nb.prompt_for(_item(), "plain", prompts) is None
     assert nb.prompt_for(_item(), "vocab", prompts) == "ORACLE"
     assert nb.prompt_for(_item(set="nonspeech"), "vocab", prompts) == "IT"
+    prompts["vocabnat_prompt"] = "NAT"
+    assert nb.prompt_for(_item(), "vocabnat", prompts) == "NAT"  # the passage, not the list
+    assert nb.prompt_for(_item(set="nonspeech"), "vocabnat", prompts) == "IT"
 
 
 def test_resume_skips_written_ids_but_redoes_errors(nb, tmp_path):
