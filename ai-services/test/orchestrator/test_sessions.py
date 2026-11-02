@@ -766,3 +766,12 @@ async def test_failed_worker_call_keeps_outbox(store, clock):
     assert store._outbox["i1"] == queued  # not drained: the next call still hands it over
     v = await store.send("i1", TICK)
     assert v.actions[:len(queued)] == queued
+
+
+async def test_backend_events_may_carry_problem_index(store, clock):
+    """Contract §5: BE may forward ``problem_index``; the Orchestrator ignores it for now."""
+    await _in_coding(store, clock)
+    for ev in ({"type": "code_snapshot", "code": "x = 1", "problem_index": 0},
+               {"type": "code_run", "passed": 1, "total": 2, "problem_index": 0},
+               {"type": "part_submitted", "problem_index": 0}):
+        assert (await store.send("i1", ev)).rejected == []
