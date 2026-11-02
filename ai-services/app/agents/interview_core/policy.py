@@ -125,7 +125,8 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         return Scripted(reply=next_main_reply(ctx))
     v5 = rules.prompt_version == "v5"
     found = detect(_last_candidate_text(ctx))
-    if v5 and "hint_request" in found:  # I28
+    # I28; v7 too (smoke d: the model redirected instead of refusing). Tricks stay with the model.
+    if rules.prompt_version in ("v5", "v7") and "hint_request" in found:
         return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
     once = {"nudge", "redirect", "redirect_trick"}
     moves = tuple(m for m in moves_for(rules.prompt_version, "qa") if m not in once & used)
