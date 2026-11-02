@@ -90,6 +90,18 @@ async def test_mock_planning_router_serves_fixture(
     assert plan.evaluation_brief
     assert plan.assignment_brief
     assert plan.duration_minutes == 15
+    # v2: the served fixture carries the question set through the response
+    # model (a lagging mirror would strip it silently — extra="ignore").
+    assert plan.phases
+    assert all(phase.questions for phase in plan.phases)
+    directive = plan.assignment_brief.split("\n", 1)[0]
+    kinds = [phase.kind for phase in plan.phases]
+    if "type: cognitive" in directive:
+        assert "quiz" in kinds
+        assert "coding" not in kinds
+    else:
+        assert "coding" in kinds
+        assert "quiz" not in kinds
 
 
 # ── assignment ──────────────────────────────────────────────────────────────
