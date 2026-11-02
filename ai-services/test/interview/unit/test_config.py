@@ -12,8 +12,11 @@ def test_non_secret_defaults():
 
     assert s.agent_name == "interview-agent"
     assert s.mcp_sse_url == "http://localhost:8001/mcp/sse"
-    assert s.openai_base_url == "http://localhost:8100/v1"
-    assert s.openai_model == "Qwen/Qwen3-8B-AWQ"
+    # The LLM endpoint and voice model id are branch-specific (main carries
+    # the self-hosted Qwen defaults, glm-api empties them to env-required),
+    # so they track the yml config rather than a literal.
+    assert s.openai_base_url == yaml_defaults["openai_base_url"]
+    assert s.openai_model == yaml_defaults["openai_model"]
     assert s.interview_max_tokens == 1000
     assert s.language == "en"
 
@@ -58,5 +61,8 @@ def test_dotenv_only_loads_keys_and_secrets(tmp_path):
     yaml_defaults = _load_yaml_config()
 
     assert s.openai_api_key == "secret"
-    assert s.openai_model == "Qwen/Qwen3-8B-AWQ"
+    # The stale model in the file must NOT leak: the dotenv source only
+    # feeds the secret fields, and the model id stays at its yml value
+    # (branch-specific literal — see test_non_secret_defaults).
+    assert s.openai_model == yaml_defaults["openai_model"]
     assert s.stt_base_url == yaml_defaults["stt_base_url"]
