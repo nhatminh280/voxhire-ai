@@ -8,6 +8,12 @@ REVIEW_PROJECT = "Nếu có thêm thời gian, bạn sẽ cải thiện gì?"
 HINT_REFUSAL_QA = "Phần này mình không gợi ý được, mình hỏi lại nhé: "
 CODING_HINT_FALLBACK = "Bạn cứ thử tiếp theo hướng của bạn nhé."
 CODING_SAFE_LINE = "Mình vẫn đang nghe, bạn nói rõ hơn giúp mình nhé."  # guard blocked both drafts while coding (R2)
+# Q&A side lines (R1, R6, quyết định 1); MOVE_ON_CHECK là chữ của người dùng, còn lại Claude chọn
+UNCLEAR = "Mình nghe chưa rõ, bạn nói lại giúp mình nhé?"
+MOVE_ON_CHECK = "Bạn cần thêm thời gian, hay mình chuyển câu nhé?"
+WAIT = "Được, bạn cứ suy nghĩ thêm nhé, sẵn sàng thì trả lời mình."
+AUDIO_CHECK = "Mình chưa nghe thấy tiếng của bạn. Bạn kiểm tra giúp mình micro rồi nói thử một câu nhé?"
+AUDIO_OK = "Mình nghe thấy bạn rồi. Mình nhắc lại câu hỏi nhé: "
 V1_NUDGE = "Bạn cứ suy nghĩ thành tiếng nhé, nghĩ tới đâu nói tới đó."
 V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
 V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "

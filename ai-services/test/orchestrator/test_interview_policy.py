@@ -17,12 +17,17 @@ from app.agents.interview_core.lines import (
     CODING_HINT_FALLBACK,
     HINT_REFUSAL_NEXT,
     HINT_REFUSAL_QA,
+    AUDIO_CHECK,
+    AUDIO_OK,
     LAST,
+    MOVE_ON_CHECK,
+    UNCLEAR,
     V1_NUDGE,
     V1_REFER_HR,
     V1_THINK_ALOUD,
     TRICK_REFUSAL_NEXT,
     V1_TRICK,
+    WAIT,
 )
 from app.agents.interview_core.moves import moves_for
 from app.agents.interview_core.policy import Generate, Scripted, Silent, decide
@@ -59,6 +64,20 @@ def qa(variant, *moves, answer="em dùng index", last=False, asked=False):
     ctx = ctx.model_copy(update={"question_log": log, "qa_last_question": last or asked,
                                  "qa_last_asked": asked})
     return _said(ctx, answer)
+
+
+def silent_qa(*moves, spoke_before=True):
+    """Q&A where nobody spoke since main question 0 (T0+130); ``moves`` are qa_silence lines after it.
+    ``spoke_before``: the candidate spoke once at T0+100, before the question (Claude chọn)."""
+    ctx = at_state(S.in_qa, variant=Variant.V3)
+    log = [_entry(SessionPhase.qa, T0 + 130, "qa_start", source=PRE, main_index=0)]
+    for i, m in enumerate(moves):
+        src = GEN if m == "nudge" else FIX
+        log.append(_entry(SessionPhase.qa, T0 + 170 + 40 * i, "qa_silence", move=m, source=src))
+    turns = [TranscriptTurn(role="candidate", content="em chào anh", ts=T0 + 100)] if spoke_before else []
+    return ctx.model_copy(update={
+        "question_log": log, "qa_last_question": False, "qa_last_asked": False,
+        "transcript": TranscriptContract(interview_id="t-1", turns=turns)})
 
 
 def code(variant, *entries, now=T0 + 1000, started=T0 + 300, last_candidate=None, code_at=None,
@@ -105,6 +124,67 @@ def test_last_question_flag_blocks_followups():
 def test_last_question_flag_blocks_followups_v1_silence():
     d = decide(qa(Variant.V1, last=True), "qa_silence", R5)
     assert _text(d) == LAST + Q1
+
+
+# R1 / quyết định 1 / R6: nghe chưa rõ, hỏi rồi mới chuyển câu, kiểm tra micro
+
+def test_qa_filler_answer_gets_unclear_line():
+    d = decide(qa(Variant.V3, answer="ừm"), "qa_answer", R7)
+    assert _text(d) == UNCLEAR and d.reply.log.move == "unclear" and d.reply.log.main_index is None
+
+
+@pytest.mark.parametrize("variant", [Variant.V1, Variant.V3])
+def test_qa_filler_answer_unclear_in_every_variant(variant):
+    assert _text(decide(qa(variant, answer="ờ..."), "qa_answer", R5)) == UNCLEAR
+
+
+def test_unclear_line_does_not_use_a_followup_slot():
+    assert isinstance(decide(qa(Variant.V3, "dig", ("unclear", FIX)), "qa_answer", R7), Generate)
+
+
+def test_silent_main_gets_move_on_check_before_next_main():  # quyết định 1, port pin1 (đã sửa helper)
+    d = decide(silent_qa("nudge"), "qa_silence", R7)
+    assert _text(d) == MOVE_ON_CHECK and d.reply.log.main_index is None
+
+
+def test_still_silent_after_check_moves_on():
+    d = decide(silent_qa("nudge", "move_on_check"), "qa_silence", R7)
+    assert _text(d) == Q1 and d.reply.log.main_index == 1
+
+
+def test_dead_input_gets_audio_check_not_next_main():  # port b2 pin2
+    d = decide(silent_qa("nudge", spoke_before=False), "qa_silence", R7)
+    assert _text(d) == AUDIO_CHECK
+
+
+def test_still_silent_after_audio_check_moves_on():
+    d = decide(silent_qa("nudge", "audio_check", spoke_before=False), "qa_silence", R7)
+    assert _text(d) == Q1 and d.reply.log.main_index == 1
+
+
+def test_first_silence_still_nudges():
+    assert isinstance(decide(silent_qa(), "qa_silence", R7), Generate)
+
+
+def test_v1_silence_keeps_old_protocol():
+    ctx = silent_qa("nudge").model_copy(update={"variant": Variant.V1})
+    assert _text(decide(ctx, "qa_silence", R7)) == Q1
+
+
+def test_reply_after_audio_check_reasks_main():
+    d = decide(qa(Variant.V3, ("nudge", GEN), ("audio_check", FIX), answer="alo nghe không"), "qa_answer", R7)
+    assert _text(d) == AUDIO_OK + Q0 and d.reply.log.move == "reask" and d.reply.log.main_index is None
+
+
+@pytest.mark.parametrize("said,want", [("chuyển câu đi", Q1), ("cho mình thêm thời gian", WAIT)])
+def test_reply_to_move_on_check(said, want):
+    assert _text(decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer=said), "qa_answer", R7)) == want
+
+
+def test_ambiguous_reply_to_check_is_an_answer():
+    for said in ("vâng", "dạ", "ừ được"):
+        d = decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer=said), "qa_answer", R7)
+        assert isinstance(d, Generate), said
 
 
 # B1: hint / trick are refused even when the next main question is said without the model

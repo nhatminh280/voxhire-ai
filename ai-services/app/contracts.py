@@ -931,6 +931,9 @@ EXTERNAL_EVENTS = frozenset({
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick",
 })
 
+# Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
+QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait"})
+
 
 # ---------------------------------------------------------------------------
 # Effects  (out of the FSM: what the runner must do)

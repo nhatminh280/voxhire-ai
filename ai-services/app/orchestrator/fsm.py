@@ -73,6 +73,7 @@ from app.contracts import (
 from app.orchestrator.config import TimingRules, directive_for
 from app.orchestrator.evidence import evidence_flags
 from app.orchestrator.report import build_report
+from app.orchestrator.utterance import is_unclear
 
 S = InterviewState
 IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding})
@@ -476,8 +477,8 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
     c.last_candidate_at = e.ts
     if c.state == S.in_qa:
         c.silence_due = None  # the candidate answered; the silence clock restarts with the agent's next line
-        if c.qa_time_up or c.qa_last_asked:
-            return _enter_coding(c, e.ts, r)  # answered the last question, or time ran out mid-answer
+        if c.qa_time_up or (c.qa_last_asked and not is_unclear(e.text)):
+            return _enter_coding(c, e.ts, r)  # answered the last question (filler is not an answer), or time ran out
         return [RequestAgentTurn(trigger="qa_answer")]
     c.silence_due = e.ts + r.coding_silence_s
     if answers_review:

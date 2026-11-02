@@ -109,6 +109,20 @@ def test_time_up_while_answering_waits_for_the_answer():
     assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 750
 
 
+def test_filler_on_last_question_does_not_end_qa():
+    ctx = at_state(S.in_qa)
+    ctx.qa_last_asked = True
+    step = transition(ctx, CandidateSpoke(ts=T0 + 160, text="ừm"), RULES)
+    assert step.ctx.state == S.in_qa and [e.trigger for e in step.effects] == ["qa_answer"]
+
+
+def test_real_answer_on_last_question_still_ends_qa():
+    ctx = at_state(S.in_qa)
+    ctx.qa_last_asked = True
+    step = transition(ctx, CandidateSpoke(ts=T0 + 160, text="Dạ em không biết"), RULES)
+    assert step.ctx.state == S.in_coding
+
+
 def test_silent_candidate_cannot_stall_qa():
     ctx = apply(at_state(S.in_qa), AgentTurn(ts=T0 + 700, trigger="qa_answer", text="?"),
                 Tick(ts=T0 + 720 + 120))

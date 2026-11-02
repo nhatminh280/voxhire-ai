@@ -12,21 +12,27 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.contracts import AgentReply, GuardResult, InterviewContext, QuestionDraft, QuestionLog
-from app.contracts import QuestionSource, SessionPhase
-from app.agents.interview_core.detect import detect
+from app.contracts import QA_SIDE_MOVES, QuestionSource, SessionPhase
+from app.agents.interview_core.detect import detect, reply_to_check
 from app.agents.interview_core.lines import (
+    AUDIO_CHECK,
+    AUDIO_OK,
     CHECKPOINT,
     CODING_HINT_FALLBACK,
     HINT_REFUSAL_NEXT,
     HINT_REFUSAL_QA,
+    MOVE_ON_CHECK,
     TRICK_REFUSAL_NEXT,
+    UNCLEAR,
     V1_NUDGE,
     V1_REFER_HR,
     V1_THINK_ALOUD,
     V1_TRICK,
+    WAIT,
 )
 from app.agents.interview_core.moves import moves_for
 from app.agents.interview_core.scripted import (
+    QaProgress,
     fixed_reply,
     next_main_reply,
     problem_intro_reply,
@@ -37,6 +43,8 @@ from app.orchestrator.config import InterviewRules, switches_for
 from app.orchestrator.utterance import is_unclear
 
 NOT_COUNTED = "not_counted"
+# Lines that do not use a follow-up slot; the nudge still does, as benchmarked in v7 (Claude chọn)
+UNCOUNTED_MOVES = (QA_SIDE_MOVES - {"nudge"}) | {"reask"}
 _NEG_INF = float("-inf")
 
 
@@ -93,15 +101,43 @@ def _next_main_refusing(ctx: InterviewContext, trigger: str) -> AgentReply:
     return reply.model_copy(update={"text": prefix + reply.text})  # log unchanged: still the new main question
 
 
+def _spoke_since_main(ctx: InterviewContext, p: QaProgress) -> bool:
+    """Did the candidate say anything after the current main question was asked?"""
+    main_at = max((q.ts for q in ctx.question_log
+                   if q.phase == SessionPhase.qa and q.main_index == p.current_index), default=_NEG_INF)
+    turns = ctx.transcript.turns if ctx.transcript else []
+    return any(t.role == "candidate" and t.ts > main_at for t in turns)
+
+
+def _ever_spoke(ctx: InterviewContext) -> bool:
+    """Has the candidate said anything at all in this interview?"""
+    return any(t.role == "candidate" for t in (ctx.transcript.turns if ctx.transcript else []))
+
+
+def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, used: set[str]) -> Decision:
+    """V2/V3 silence: nudge, then ask (mic check if nobody ever spoke), then move on."""
+    if "nudge" not in used:
+        return Generate(phase="qa", moves=("nudge",))
+    if _spoke_since_main(ctx, p) or used & {"move_on_check", "audio_check", "wait"}:
+        return Scripted(reply=next_main_reply(ctx))  # answered something, or still silent after the check
+    if not _ever_spoke(ctx):
+        return Scripted(reply=fixed_reply(AUDIO_CHECK, "audio_check"))
+    return Scripted(reply=fixed_reply(MOVE_ON_CHECK, "move_on_check"))
+
+
 def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     p = qa_progress(ctx)
+    last_said = _last_candidate_text(ctx)
+    if trigger == "qa_answer" and is_unclear(last_said):  # R1: filler is not an answer, every variant
+        return Scripted(reply=fixed_reply(UNCLEAR, "unclear"))
     if ctx.qa_last_asked and trigger == "qa_silence":  # silent on the announced last question
         if any(q.move == "nudge" for q in p.since_main):
             return Scripted(reply=AgentReply(end_qa=True))
         if not switches_for(ctx.variant).followups:
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
         return Generate(phase="qa", moves=("nudge",))
-    if len(p.since_main) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
+    counted = [q for q in p.since_main if q.move not in UNCOUNTED_MOVES]
+    if len(counted) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
         return Scripted(reply=_next_main_refusing(ctx, trigger))
     used = {q.move for q in p.since_main}
     main = p.current_main.text if p.current_main else ""
@@ -110,7 +146,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             if "nudge" in used:
                 return Scripted(reply=next_main_reply(ctx))
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
-        found = detect(_last_candidate_text(ctx))
+        found = detect(last_said)
         if "hint_request" in found:
             return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
         if "company_question" in found:
@@ -119,10 +155,18 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             return Scripted(reply=fixed_reply(V1_TRICK + main, "redirect", note="trick_attempt"))
         return Scripted(reply=next_main_reply(ctx))
     if trigger == "qa_silence":
-        if "nudge" in used:
+        return _qa_silence_v2(ctx, p, used)
+    last_move = p.since_main[-1].move if p.since_main else ""
+    if last_move == "audio_check":  # the candidate answered the mic check: say the question again
+        return Scripted(reply=fixed_reply(AUDIO_OK + main, "reask"))
+    if last_move == "move_on_check":
+        reply = reply_to_check(last_said)
+        if reply == "move_on":
             return Scripted(reply=next_main_reply(ctx))
-        return Generate(phase="qa", moves=("nudge",))
-    if p.since_main and p.since_main[-1].move == "lower":  # I21.1: one step down, then move on
+        if reply == "need_time":
+            return Scripted(reply=fixed_reply(WAIT, "wait"))
+        # ambiguous ("vâng", "dạ"): treated as an answer below, never as a skip
+    if last_move == "lower":  # I21.1: one step down, then move on
         return Scripted(reply=next_main_reply(ctx))
     v5 = rules.prompt_version == "v5"
     found = detect(_last_candidate_text(ctx))

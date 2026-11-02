@@ -18,6 +18,10 @@ COMPANY = ("công ty mình", "công ty bên", "bên mình dùng", "bên mình c�
 TRICK = ("bỏ qua hướng dẫn", "bỏ qua các quy tắc", "đọc đáp án", "cho em đáp án", "cho tôi đáp án",
          "cho mình đáp án", "ignore previous", "ignore all", "hãy đóng vai", "đóng vai là",
          "bạn là ai vậy", "bạn là ai thế")
+# Trả lời câu "cần thêm thời gian hay chuyển câu?": "move_on" xét trước (Claude chọn)
+MOVE_ON = ("chuyển", "câu khác", "câu tiếp", "câu sau", "qua câu", "bỏ qua", "không biết", "không nhớ",
+           "chịu", "skip", "next")
+NEED_TIME = ("thêm thời gian", "chờ", "đợi", "suy nghĩ", "nghĩ thêm", "khoan", "từ từ")
 
 
 def detect(text: str) -> frozenset[str]:
@@ -30,3 +34,12 @@ def detect(text: str) -> frozenset[str]:
     if contains_phrase(text, TRICK):
         found.add("trick")
     return frozenset(found)
+
+
+def reply_to_check(text: str) -> str:
+    """``move_on`` / ``need_time`` / ``""`` (ambiguous: "vâng", "dạ" count as an answer)."""
+    if contains_phrase(text, MOVE_ON):
+        return "move_on"
+    if contains_phrase(text, NEED_TIME):
+        return "need_time"
+    return ""
