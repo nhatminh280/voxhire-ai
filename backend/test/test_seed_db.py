@@ -126,6 +126,9 @@ async def test_seeded_rows_shape(seeded):
         assert completed.status == InterviewStatus.COMPLETED
         assert completed.created_by == seed_db.HR_USER_ID
         assert completed.plan["source"] == "mock"
+        # v2: the seeded plan row carries the question set straight from the
+        # upgraded mock fixture (raw file read — no mirror strips it).
+        assert completed.plan["phases"]
         assert completed.assignment["source"] == "mock"
         assert completed.assignment_finished
         assert completed.conversation_history

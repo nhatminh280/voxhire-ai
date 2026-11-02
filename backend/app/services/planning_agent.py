@@ -4,7 +4,7 @@ import httpx
 
 from app.config import settings
 from app.schemas.cv import CVFields
-from app.schemas.plan import InterviewPlan, PlanRequest
+from app.schemas.plan import InterviewPlan, PlanPhase, PlanQuestion, PlanRequest
 
 logger = logging.getLogger(__name__)
 
@@ -12,8 +12,9 @@ logger = logging.getLogger(__name__)
 def _mock_plan(req: PlanRequest, cv: CVFields) -> InterviewPlan:
     """Local fallback when the Planning Agent (ai-services) is unreachable.
 
-    Produces the same 3-brief shape as the real agent so downstream agents and
-    the frontend behave identically — just with generic, non-tailored content.
+    Produces the same shape as the real agent (3 briefs + the v2 question set)
+    so downstream agents and the frontend behave identically — just with
+    generic, non-tailored content.
     """
     role = req.position or "the target role"
     top_skills = cv.skills[:5] or ["problem solving", "communication"]
@@ -73,10 +74,71 @@ without repeating characters.
 Watch for off-by-one on the window and correct handling of empty input.
 """
 
+    # v2 question set — mirrors the briefs' own competency list so the mock
+    # plan stays internally consistent. The directive says coding, so the
+    # coding phase is legal here (repair rules: coding iff type coding).
+    competencies = ("Technical depth", "Problem solving",
+                    "Communication & collaboration")
+    phases = [
+        PlanPhase(
+            id="phase-1",
+            kind="intro",
+            title="Opening",
+            questions=[
+                PlanQuestion(
+                    id="intro-1",
+                    text=(
+                        f"Walk me through your most relevant recent project "
+                        f"as a {role}."
+                    ),
+                ),
+            ],
+        ),
+        PlanPhase(
+            id="phase-2",
+            kind="qa",
+            title="Core competency Q&A",
+            questions=[
+                PlanQuestion(
+                    id=f"qa-{i}",
+                    text=f"Talk me through real work that shows your {name}.",
+                    competency=name,
+                )
+                for i, name in enumerate(competencies, 1)
+            ],
+        ),
+        PlanPhase(
+            id="phase-3",
+            kind="coding",
+            title="Assignment walkthrough",
+            questions=[
+                PlanQuestion(
+                    id="coding-1",
+                    text=(
+                        "Restate the assignment in your own words, then talk "
+                        "through your approach before you start coding."
+                    ),
+                ),
+            ],
+        ),
+        PlanPhase(
+            id="phase-4",
+            kind="wrapup",
+            title="Closing",
+            questions=[
+                PlanQuestion(
+                    id="wrapup-1",
+                    text="What questions do you have about the role or the team?",
+                ),
+            ],
+        ),
+    ]
+
     return InterviewPlan(
         interview_brief=interview_brief,
         evaluation_brief=evaluation_brief,
         assignment_brief=assignment_brief,
+        phases=phases,
         duration_minutes=45,
         source="mock",
     )
