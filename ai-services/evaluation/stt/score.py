@@ -12,6 +12,7 @@ import jiwer
 import numpy as np
 
 from normalize import normalize
+from run_groq import MIN_BILLED_S
 
 STT_DIR = Path(__file__).resolve().parent
 
@@ -33,9 +34,10 @@ BLOCKLIST = [normalize(p) for p in (
 
 def drop_reason(seg: dict) -> str | None:
     """Why one segment looks like a hallucination: 'no_speech', 'compression', 'blocklist' or None (kept)."""
-    if seg.get("no_speech_prob", 0.0) > NO_SPEECH_PROB_MAX and seg.get("avg_logprob", 0.0) < AVG_LOGPROB_MIN:
+    # `or 0.0`: Groq can return null for these fields
+    if (seg.get("no_speech_prob") or 0.0) > NO_SPEECH_PROB_MAX and (seg.get("avg_logprob") or 0.0) < AVG_LOGPROB_MIN:
         return "no_speech"
-    if seg.get("compression_ratio", 0.0) > COMPRESSION_RATIO_MAX:
+    if (seg.get("compression_ratio") or 0.0) > COMPRESSION_RATIO_MAX:
         return "compression"
     norm = normalize(seg.get("text", ""))
     return "blocklist" if any(b in norm for b in BLOCKLIST) else None
@@ -129,7 +131,13 @@ def percentile(values: list[float], q: float) -> float:
     return float(np.percentile(values, q)) if values else float("nan")
 
 
-def bootstrap_ci(err: np.ndarray, n: np.ndarray, iters: int = 2000, seed: int = 0) -> tuple[float, float]:
+BOOTSTRAP_ITERS = 2000  # (Claude chọn)
+BOOTSTRAP_SEED = 0  # (Claude chọn)
+# Words of the oracle prompt prefix that a reference sentence is unlikely to contain; used to spot prompt leakage.
+LEAK_PHRASE = normalize("thuật ngữ")
+
+
+def bootstrap_ci(err: np.ndarray, n: np.ndarray, iters: int = BOOTSTRAP_ITERS, seed: int = BOOTSTRAP_SEED) -> tuple[float, float]:
     """95% CI of corpus WER (sum errors / sum words) by resampling utterances."""
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, len(err), size=(iters, len(err)))
@@ -137,7 +145,8 @@ def bootstrap_ci(err: np.ndarray, n: np.ndarray, iters: int = 2000, seed: int = 
     return float(np.percentile(w, 2.5)), float(np.percentile(w, 97.5))
 
 
-def paired_delta_ci(err_a: np.ndarray, err_b: np.ndarray, n: np.ndarray, iters: int = 2000, seed: int = 0):
+def paired_delta_ci(err_a: np.ndarray, err_b: np.ndarray, n: np.ndarray,
+                    iters: int = BOOTSTRAP_ITERS, seed: int = BOOTSTRAP_SEED):
     """WER(b) - WER(a) with a paired bootstrap 95% CI (same utterances, same resamples)."""
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, len(n), size=(iters, len(n)))
@@ -154,6 +163,17 @@ def load_jsonl(path: Path) -> list[dict]:
 
 def load_refs(manifest: Path) -> dict[str, dict]:
     return {r["id"]: r for r in load_jsonl(manifest)}
+
+
+def count_drop_reasons(recs: list[dict]) -> dict[str, int]:
+    """Number of segments dropped by each filter rule (first matching rule per segment)."""
+    reasons: dict[str, int] = defaultdict(int)
+    for r in recs:
+        for sg in r.get("segments") or []:
+            why = drop_reason(sg)
+            if why:
+                reasons[why] += 1
+    return dict(reasons)
 
 
 def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str]) -> dict:
@@ -189,19 +209,28 @@ def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str]) ->
     # false drop: speech utterances with non-empty raw output wiped to empty by the filter
     wiped = sum(1 for r in recs if normalize(raw_text(r)) and not normalize(filtered_text(r)))
     changed = sum(1 for r in recs if normalize(raw_text(r)) != normalize(filtered_text(r)))
-    reasons: dict[str, int] = defaultdict(int)
-    for r in recs:
-        for sg in r.get("segments") or []:
-            if drop_reason(sg):
-                reasons[drop_reason(sg)] += 1
-    out["drop_reasons"] = dict(reasons)
+    out["drop_reasons"] = count_drop_reasons(recs)
     # of the wiped outputs, how many were mostly right before the filter (utterance WER <= 50%)
     good = 0
+    wiped_ids = []
     for r in recs:
         if normalize(raw_text(r)) and not normalize(filtered_text(r)):
+            wiped_ids.append(r["ref_id"])
             e = word_errors(normalize(refs[r["ref_id"]]["text"]), normalize(raw_text(r)))
             good += (e["S"] + e["D"] + e["I"]) / max(1, e["N"]) <= 0.5
     out["false_drop_good"] = good
+    out["false_drop_ref_ids"] = wiped_ids
+    # error type totals (raw output) and prompt leakage: output holds the prompt's words but the reference does not
+    tot = {"S": 0, "D": 0, "I": 0, "N": 0}
+    leak = 0
+    for r in recs:
+        ref, hyp = normalize(refs[r["ref_id"]]["text"]), normalize(raw_text(r))
+        e = word_errors(ref, hyp)
+        for k in tot:
+            tot[k] += e[k]
+        leak += LEAK_PHRASE in hyp and LEAK_PHRASE not in ref
+    out["raw_errors"] = tot
+    out["prompt_leak"] = leak
     out["false_drop"] = wiped / len(recs)
     out["filter_changed"] = changed / len(recs)
     lat = [r["latency_s"] for r in recs if "latency_s" in r]
@@ -213,11 +242,7 @@ def _nonspeech_stats(recs: list[dict], refs: dict[str, dict]) -> dict:
     """Hallucination rate on clips without speech, before and after the filter."""
     by_kind = defaultdict(lambda: [0, 0, 0])
     examples = []
-    reasons: dict[str, int] = defaultdict(int)  # first matching rule per dropped segment, clips with output
     for r in recs:
-        for sg in r.get("segments") or []:
-            if drop_reason(sg):
-                reasons[drop_reason(sg)] += 1
         kind = refs[r["ref_id"]].get("kind", "?")
         raw, filt = normalize(raw_text(r)), normalize(filtered_text(r))
         by_kind[kind][0] += 1
@@ -232,7 +257,7 @@ def _nonspeech_stats(recs: list[dict], refs: dict[str, dict]) -> dict:
         "halluc_raw": sum(v[1] for v in by_kind.values()) / n,
         "halluc_filt": sum(v[2] for v in by_kind.values()) / n,
         "by_kind": {k: {"n": v[0], "raw": v[1], "filt": v[2]} for k, v in by_kind.items()},
-        "examples_after_filter": examples, "drop_reasons": dict(reasons),
+        "examples_after_filter": examples, "drop_reasons": count_drop_reasons(recs),
         "max_no_speech_prob": max((sg.get("no_speech_prob") or 0.0 for r in recs for sg in r.get("segments") or []), default=0.0),
         "min_avg_logprob": min((sg.get("avg_logprob") or 0.0 for r in recs for sg in r.get("segments") or []), default=0.0),
         "latency_p50": percentile(lat, 50), "latency_p95": percentile(lat, 95),
@@ -249,10 +274,10 @@ def score_run(recs: list[dict], refs: dict[str, dict], covered: set[str]) -> dic
     for (set_name, cond), g in sorted(groups.items()):
         res[f"{set_name}/{cond}"] = _nonspeech_stats(g, refs) if set_name == "nonspeech" else _speech_stats(g, refs, covered)
     res["retries_429"] = sum(r.get("retries_429", 0) for r in recs)
-    # billing: Groq charges at least 10 s per request
+    # billing: Groq charges at least MIN_BILLED_S per request
     durs = [r["duration_s"] for r in ok]
     res["audio_s"] = float(sum(durs))
-    res["billed_s"] = float(sum(max(10.0, d) for d in durs))
+    res["billed_s"] = float(sum(max(MIN_BILLED_S, d) for d in durs))
     return res
 
 
@@ -261,6 +286,13 @@ def score_all(runs_dir: Path, manifest: Path) -> dict:
     prompts = json.loads((runs_dir / "prompts.json").read_text()) if (runs_dir / "prompts.json").exists() else {}
     covered = {t.lower() for t in prompts.get("oracle_terms_in_prompt", [])}
     out = {"runs": {}, "prompts": {k: v for k, v in prompts.items() if k != "oracle_prompt"}}
+    sp = [r for r in refs.values() if r["set"] == "vimedcss"]
+    ns = [r for r in refs.values() if r["set"] == "nonspeech"]
+    out["facts"] = {  # dataset facts for the report, read from the manifest
+        "speech_utts": len(sp), "speech_minutes": sum(r["duration_s"] for r in sp) / 60,
+        "nonspeech_clips": len(ns), "nonspeech_minutes": sum(r["duration_s"] for r in ns) / 60,
+        "min_clip_s": min(r["duration_s"] for r in sp + ns),
+    }
     for p in sorted(runs_dir.glob("groq-*.jsonl")):
         recs = load_jsonl(p)
         for r in recs:

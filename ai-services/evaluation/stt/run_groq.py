@@ -29,13 +29,14 @@ CONFIGS = {
 }
 MIN_BILLED_S = 10.0  # Groq bills at least 10 s per request
 COST_CAP_USD = 3.0
-PROMPT_TOKEN_BUDGET = 200  # Groq limit is 224 Whisper tokens; headroom (Claude chọn)
+PROMPT_TOKEN_LIMIT = 224  # Groq limit on prompt tokens (Whisper tokens)
+PROMPT_TOKEN_BUDGET = 200  # headroom below the limit (Claude chọn)
 # Fixed IT vocabulary prompt for non-speech clips (tests whether a prompt induces hallucination on silence).
 IT_PROMPT = "Phỏng vấn lập trình viên backend: FastAPI, PostgreSQL, Docker, REST API, index, JOIN. Bạn đã dùng FastAPI chưa?"
 ORACLE_PREFIX = "Bài giảng y khoa có các thuật ngữ: "
-MIN_INTERVAL_S = 3.2  # free tier allows 20 requests/min: pace request starts instead of spamming 429s
-MAX_429_ATTEMPTS = 14
-MAX_OTHER_ATTEMPTS = 5
+MIN_INTERVAL_S = 3.2  # (Claude chọn) free tier limits requests per minute: pace request starts instead of spamming 429s
+MAX_429_ATTEMPTS = 14  # (Claude chọn)
+MAX_OTHER_ATTEMPTS = 5  # (Claude chọn)
 SEGMENT_KEYS = ("start", "end", "text", "no_speech_prob", "avg_logprob", "compression_ratio")
 
 

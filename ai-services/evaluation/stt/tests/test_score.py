@@ -127,3 +127,26 @@ def test_runs_contain_no_secrets():
             for s in secrets:
                 assert s not in body, f"secret value found in {p.name}"
             assert not re.search(r"gsk_[A-Za-z0-9]{10,}", body), f"Groq-style key in {p.name}"
+
+
+def test_filter_handles_null_segment_fields():
+    # Groq can return null for these fields; the filter must not raise
+    s = {"text": "xin chào", "no_speech_prob": None, "avg_logprob": None, "compression_ratio": None}
+    assert score.apply_filter([s], 5.0) == "xin chào"
+
+
+def test_report_notes_have_no_digits():
+    import report
+    assert not any(ch.isdigit() for n in report.HAND_NOTES for ch in n)
+
+
+def test_report_warns_when_ids_differ():
+    import report
+    p = STT_DIR / "runs" / "scores.json"
+    if not p.exists():
+        pytest.skip("no runs/scores.json")
+    sc = json.loads(p.read_text())
+    sc["runs"]["groq-turbo-vocab"]["vimedcss/clean"]["raw"]["ids"] = ["other"] * len(
+        sc["runs"]["groq-turbo-vocab"]["vimedcss/clean"]["raw"]["ids"])
+    md, warnings = report.build(sc, "2026-11-02")
+    assert warnings and "CẢNH BÁO" in md
