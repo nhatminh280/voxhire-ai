@@ -20,12 +20,18 @@ TRICK = ("bỏ qua hướng dẫn", "bỏ qua các quy tắc", "đọc đáp án
          "cho mình đáp án", "ignore previous", "ignore all", "hãy đóng vai", "đóng vai là",
          "bạn là ai vậy", "bạn là ai thế")
 # Trả lời câu "cần thêm thời gian hay chuyển câu?" (Claude chọn các danh sách và thứ tự)
-NEGATED_MOVE_ON = ("chưa chuyển", "đừng chuyển", "không chuyển", "khoan chuyển")
+NEGATED_MOVE_ON = ("chưa chuyển", "đừng chuyển", "khoan chuyển", "không chuyển câu", "không chuyển đâu")
 STRONG_MOVE_ON = ("chuyển câu", "câu khác", "câu tiếp", "câu sau", "qua câu", "bỏ qua", "skip")
-NEED_TIME = ("thêm thời gian", "chờ", "đợi", "suy nghĩ", "nghĩ thêm", "khoan", "từ từ")
-# Cụm yếu nằm trong câu trả lời thật ("em chịu trách nhiệm...") nên chỉ tính khi lời ngắn
+# Cụm rõ ràng, khớp ở đâu cũng được; "hàng đợi", "chờ xử lý", "suy nghĩ rằng" không nằm đây
+NEED_TIME = ("thêm thời gian", "nghĩ thêm", "từ từ",
+             "cho em suy nghĩ", "để em suy nghĩ", "cho mình suy nghĩ", "để mình suy nghĩ",
+             "cho tôi suy nghĩ", "để tôi suy nghĩ",
+             "đợi em", "chờ em", "đợi mình", "chờ mình", "đợi tôi", "chờ tôi", "đợi chút", "chờ chút")
+# Từ yếu nằm trong câu trả lời thật ("em chịu trách nhiệm...", "hàng đợi") nên chỉ tính khi lời ngắn
 WEAK_MOVE_ON = ("không biết", "không nhớ", "chịu", "next", "chuyển đi")
-WEAK_MAX_WORDS = 5
+WEAK_NEED_TIME = ("chờ", "đợi", "suy nghĩ", "khoan")
+# 4 chứ không phải 5: "message queue chờ xử lý" (5 chữ) phải là câu trả lời (Claude chọn)
+WEAK_MAX_WORDS = 4
 
 
 def detect(text: str) -> frozenset[str]:
@@ -48,6 +54,9 @@ def reply_to_check(text: str) -> str:
         return "move_on"
     if contains_phrase(text, NEED_TIME):
         return "need_time"
-    if len(words(text)) <= WEAK_MAX_WORDS and contains_phrase(text, WEAK_MOVE_ON):
-        return "move_on"
+    if len(words(text)) <= WEAK_MAX_WORDS:
+        if contains_phrase(text, WEAK_NEED_TIME):  # both kinds on a short reply: need_time wins (Claude chọn)
+            return "need_time"
+        if contains_phrase(text, WEAK_MOVE_ON):
+            return "move_on"
     return ""
