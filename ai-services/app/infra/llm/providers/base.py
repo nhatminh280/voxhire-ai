@@ -106,14 +106,21 @@ class ProviderSpec(ABC):
         )
 
     def resolve_endpoint(self) -> str:
-        """The OpenAI-compatible endpoint: the settings field (process env >
-        configs/ai-services.yml) > fail-fast (mock exempt).
+        """The OpenAI-compatible endpoint: the settings field, then a live
+        OPENAI_BASE_URL env read, > fail-fast (mock exempt).
+
+        The live env read mirrors resolve_model_id's seam semantics (D1):
+        env pins must work at call time, even against a settings object
+        constructed earlier — e.g. a test monkeypatching env after import,
+        against the module-level singleton.
 
         Without this guard a misconfigured non-mock provider falls through
         to the SDK's default https://api.openai.com/v1 — an opaque 401 that
         also ships the gateway key and the CV/JD payload to the wrong host.
         """
         url = (self.settings.openai_base_url or "").strip()
+        if not url:
+            url = os.environ.get("OPENAI_BASE_URL", "").strip()
         if url:
             return url
         if self.provider_id == "mock":
@@ -126,11 +133,14 @@ class ProviderSpec(ABC):
 
     def resolve_voice_model_id(self) -> str:
         """The voice worker's model id — the livekit path bypasses the
-        purpose chain, so it gets its own resolution: the settings field
-        (env OPENAI_MODEL > yml) > LLM_MODEL env > fail-fast (mock exempt),
-        mirroring resolve_model_id's tail (v0's compose pinned
-        OPENAI_MODEL from LLM_MODEL, hence the fallback)."""
+        purpose chain, so it gets its own resolution: the settings field,
+        then live OPENAI_MODEL env > LLM_MODEL env > fail-fast (mock
+        exempt), mirroring resolve_model_id's tail (v0's compose pinned
+        OPENAI_MODEL from LLM_MODEL, hence that fallback; the live env
+        reads match the D1 seam semantics)."""
         model = (self.settings.openai_model or "").strip()
+        if not model:
+            model = os.environ.get("OPENAI_MODEL", "").strip()
         if model:
             return model
         default = os.environ.get("LLM_MODEL", "")

@@ -248,6 +248,19 @@ def test_fail_fast_missing_voice_model_id(monkeypatch):
     assert get_provider(s).resolve_voice_model_id() == "global-m"
 
 
+def test_endpoint_and_voice_model_env_reads_are_live(monkeypatch):
+    # D1 seam semantics: the env is read at call time, so a pin works even
+    # against a settings object constructed earlier — the planning tests
+    # monkeypatch env after import, against the module-level singleton.
+    _clear_llm_env(monkeypatch)
+    s = _settings(openai_base_url="", openai_model="")
+    spec = get_provider(s)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://live:8100/v1")
+    monkeypatch.setenv("OPENAI_MODEL", "live-voice")
+    assert spec.resolve_endpoint() == "http://live:8100/v1"
+    assert spec.resolve_voice_model_id() == "live-voice"
+
+
 # ── chat-client args ─────────────────────────────────────────────────────────
 
 def test_chat_client_args(monkeypatch):
