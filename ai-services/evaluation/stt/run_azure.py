@@ -171,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args.out.mkdir(exist_ok=True)
     prompts = run_groq.build_prompts(rows) if args.mode != "plain" else {}
+    run_groq.require_vocabnat(prompts, args.mode)
     out_path = args.out / f"{CONFIG}-{args.mode}.jsonl"
     done = {}  # resume: keep successful rows from an interrupted run
     if out_path.exists():

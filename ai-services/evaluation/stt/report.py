@@ -43,13 +43,16 @@ HAND_NOTES = [
     "Độ đúng thuật ngữ và CS-WER là cận dưới của khả năng nhận đúng thuật ngữ, vì chính tả của người chú thích có thể khác "
     "chính tả của model (ví dụ `methionin` và `methionine`).",
     "Vocab cần đo riêng cho từng model: cùng một prompt có thể giúp một model và làm hại model kia.",
-    "Phần lớn câu có lời bị bộ lọc xoá thực chất là ảo giác trên cả câu (WER câu rất cao trước khi lọc), không phải lời nói thật bị cắt; "
+    "Phần lớn câu có lời bị bộ lọc xoá có WER câu rất cao trước khi lọc, nhưng WER cao chỉ là tiêu chí mức sai, không chứng minh model bịa cả câu: "
+    "có câu vẫn đúng ít nhất một nửa số từ trước khi bị xoá (xem số câu đó ở phần tóm tắt), tức lời nói thật bị cắt; "
     "tác động tập trung vào một vài clip tham chiếu lặp lại qua các điều kiện, nên không suy ra tỉ lệ cho dữ liệu khác.",
     "Blocklist xuất phát từ log production của model turbo, nên chỉ số sau lọc đầy đủ thiên về các kiểu bịa của turbo; "
-    "cột sau lọc chỉ luật độ tin cậy là cách đo không phụ thuộc blocklist, và turbo gần như không cung cấp tín hiệu độ tin cậy dùng được.",
+    "cột sau lọc chỉ luật độ tin cậy là cách đo không phụ thuộc blocklist, và turbo gần như không cung cấp no_speech_prob dùng được, nên luật no_speech không hoạt động ở đó (luật compression vẫn có thể bắt).",
     "Độ đúng thuật ngữ chỉ đo recall: đọc cùng số thuật ngữ thừa (FP) và precision, vì prompt có thể khiến model chèn thuật ngữ không được nói.",
     "Một prompt tự nhiên kiểu bài giảng có thể khiến một model sinh câu kết video thay cho lời nói thật (đã thấy ở một model); "
     "cần đọc số câu bị thay gần như cả câu trước khi chọn prompt tự nhiên.",
+    "Model cũng có thể chép lại chính đoạn văn prompt thay cho lời nói, chủ yếu ở phần cuối đoạn văn (đã thấy ở cả hai model Groq, nhiều hơn ở một model); "
+    "số câu sao chép prompt chỉ bắt được việc chép nguyên một cụm bốn âm tiết liên tiếp trở lên, nên là cận dưới.",
     "Vocabnat dùng một khung câu chung cho mọi thuật ngữ, không khớp ngữ nghĩa từng thuật ngữ; đó là một cách viết prompt, không đại diện cho mọi cách.",
 ]
 
@@ -353,9 +356,14 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
                     f"{c} {tri(cfg, lambda r: str(fp(r, c, 'nat')['fp']))}" for c in CONDS) + ";")
                 t.append("FP thuật ngữ (mọi thuật ngữ oracle) " + ", ".join(
                     f"{c} {tri(cfg, lambda r: str(fp(r, c, 'all')['fp']))}" for c in CONDS) + ";")
-                t.append(f"số câu có WER câu chưa lọc trên {fmt(100 * WHOLE_UTT_WER, 0)}% (bị thay gần như cả câu; tổng ba điều kiện) "
+                t.append(f"số câu có WER câu chưa lọc trên {fmt(100 * WHOLE_UTT_WER, 0)}% (Claude chọn), tức bị thay gần như cả câu (tổng ba điều kiện) "
                          + tri(cfg, lambda r: str(sum(1 for c in CONDS for e, n in zip(V(r, c)["raw"]["err"], V(r, c)["raw"]["n_words"])
                                                       if e / n > WHOLE_UTT_WER))) + ";")
+                if f"{cfg}-vocabnat" in fr and V(f"{cfg}-vocabnat", "clean").get("prompt_copy") is not None:
+                    nr = f"{cfg}-vocabnat"
+                    t.append(f"số câu để lọt cụm \"thuật ngữ\" của prompt oracle (tổng ba điều kiện) vocabnat {sum(V(nr, c)['prompt_leak'] for c in CONDS)}; "
+                             f"số câu sao chép prompt (kết quả chưa lọc có cụm {score.PROMPT_COPY_NGRAM} âm tiết liên tiếp của đoạn văn mà bản chuẩn không có) vocabnat "
+                             f"{sum(V(nr, c)['prompt_copy'] for c in CONDS)} (" + ", ".join(f"{c} {V(nr, c)['prompt_copy']}" for c in CONDS) + ");")
                 t.append("bịa sau lọc chỉ luật độ tin cậy " + tri(cfg, lambda r: pct(NS(r)["halluc_conf"])) + ", bộ lọc đầy đủ "
                          + tri(cfg, lambda r: pct(NS(r)["halluc_filt"])) + ".")
                 parts.append(" ".join(t))
@@ -385,20 +393,27 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
                  + ". `no_speech_prob` lớn nhất: " + ", ".join(f"{label(r)} {fmt(NS(r)['max_no_speech_prob'], 2)}" for r in full if host_of(r) != "Azure")
                  + ". Tỉ lệ segment có no_speech_prob > 0 (mọi clip): " + ", ".join(
                      f"{label(r)} {pct(runs[r]['seg_nsp_pos'] / runs[r]['seg_total'])}" for r in shares)
-                 + (f". Các lượt {', '.join(label(r) for r in zero)} không có segment nào có no_speech_prob > 0, tức không có tín hiệu độ tin cậy dùng được: "
-                    "luật độ tin cậy không thể bắt gì ở đó" if zero else "")
+                 + (f". Các lượt {', '.join(label(r) for r in zero)} không có segment nào có no_speech_prob > 0, nên luật no_speech∧avg_logprob không thể kích hoạt ở đó; "
+                    "luật compression_ratio không phụ thuộc no_speech_prob và vẫn kích hoạt được (số segment đã bỏ theo luật này trên clip không lời: "
+                    + ", ".join(f"{label(r)} {NS(r)['drop_reasons'].get('compression', 0)}" for r in zero) + ")" if zero else "")
                  + ". Blocklist xuất phát từ log production của model turbo, nên chỉ số sau lọc đầy đủ thiên về các kiểu bịa của turbo; "
                  "chỉ số chỉ luật độ tin cậy không phụ thuộc blocklist"
-                 + (". Ví dụ còn lại sau lọc ở các lượt vocab: " + ", ".join(f'"{e}"' for e in ex) if ex else "") + ".")
+                 + (". Ví dụ còn lại sau lọc ở các lượt vocab" + (" và vocabnat" if nat_runs else "") + ": " + ", ".join(f'"{e}"' for e in ex) if ex else "") + ".")
         all_fd = [V(r, c)["false_drop"] for r in full for c in CONDS]
         wer_gap = max(abs(V(r, c)["raw"]["wer"] - V(r, c)["filt"]["wer"]) for r in full for c in CONDS)
         thr = f"{fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}%"
         tot_h = sum(V(r, c)["false_drop_halluc"] for r in full for c in CONDS)
         tot_g = sum(V(r, c)["false_drop_good"] for r in full for c in CONDS)
+        half = f"{fmt(100 * score.FALSE_DROP_HALF_RIGHT, 0)}%"
+        tot_half = sum(V(r, c)["false_drop_half_right"] for r in full for c in CONDS)
+        tot_half_h = sum(V(r, c)["false_drop_half_right_halluc"] for r in full for c in CONDS)
         S.append(f"**Câu có lời bị bộ lọc xoá thành rỗng**: {rng(all_fd)} số câu (mọi lượt chạy đủ và điều kiện). Tách theo WER của câu trước khi lọc: "
-                 f"ảo giác trên câu có lời bị lọc bắt (WER câu chưa lọc trên {thr}, tức model đã bịa cả câu) {tot_h} lần; "
-                 f"cắt nhầm thật (WER câu chưa lọc tối đa {thr}, lời nói thật bị cắt) {tot_g} lần. Số clip tham chiếu khác nhau bị xoá ở từng lượt "
-                 "(ảo giác / cắt nhầm thật): "
+                 f"ảo giác trên câu có lời bị lọc bắt (WER câu chưa lọc trên {thr}, tức số lỗi lớn hơn một nửa số từ chuẩn; đây chỉ là tiêu chí về mức sai, "
+                 f"không chứng minh model bịa cả câu) {tot_h} lần; cắt nhầm thật (WER câu chưa lọc tối đa {thr}) {tot_g} lần. "
+                 f"Trong mọi câu bị xoá (cả hai nhóm), số câu mà ít nhất {half} số từ chuẩn đã nghe đúng trước khi lọc (số từ khớp chia số từ chuẩn): "
+                 f"{tot_half} lần, trong đó {tot_half_h} nằm ở nhóm ảo giác theo ngưỡng WER; theo lượt: "
+                 + ", ".join(f"{label(r)} {sum(V(r, c)['false_drop_half_right'] for c in CONDS)}" for r in full)
+                 + ". Số clip tham chiếu khác nhau bị xoá ở từng lượt (ảo giác / cắt nhầm thật): "
                  + ", ".join(f"{label(r)} {distinct(r, 'false_drop_halluc_ref_ids')} / {distinct(r, 'false_drop_good_ref_ids')}" for r in full)
                  + f". Chênh lệch WER trước và sau lọc lớn nhất: {fmt(100 * wer_gap, 1)} điểm.")
         lat = lambda cfg, k: [x[k] for r in full if cfg_of(r) == cfg for x in [V(r, c) for c in CONDS] + [NS(r)]]  # noqa: E731
@@ -434,7 +449,7 @@ def build(scores: dict, d: str) -> tuple[str, list[str]]:
         ds = sorted({x for i in infos for x in i["dates"]} | ({scores["meta"]["fw"]["date"]} if h == "Kaggle T4" and scores.get("meta") else set()))
         host_dates[h] = (ds, any(i["source"] == "mtime" for i in infos))
     dates_txt = "; ".join(
-        f"ngày chạy {h}: {', '.join(ds) or 'không rõ'}" + (" (chưa ghi trong file kết quả, lấy theo ngày sửa file lần cuối; có thể lệch nếu lượt được chạy tiếp vào ngày khác)" if mt else "")
+        f"ngày chạy {h}: {', '.join(ds) or 'không rõ'}" + (" (một số lượt chưa ghi trong file kết quả, lấy theo ngày sửa file lần cuối; có thể lệch nếu lượt được chạy tiếp vào ngày khác)" if mt else "")
         for h, (ds, mt) in host_dates.items())
     groq_dates = ", ".join(host_dates.get("Groq", ([], False))[0]) or "không rõ"
     k = lambda name: kinds.get(name, {}).get("n", 0)  # noqa: E731
@@ -574,7 +589,11 @@ ngoài ViMedCSS (không có `noisy`, `badmic`); `build_prompts` chỉ đọc cá
 - Bịa (hallucination) = tỉ lệ clip không lời có kết quả khác rỗng sau chuẩn hoá, đo ba lần: trước lọc, sau bộ lọc đầy đủ, và sau **chỉ luật độ tin cậy** (`no_speech_prob`/`avg_logprob`/`compression_ratio`, không blocklist, không luật 1 âm tiết).
   Bộ lọc đầy đủ thực chất chủ yếu là chỉ số blocklist, và blocklist xuất phát từ log production của model turbo nên thiên về kiểu bịa của turbo; cột chỉ luật độ tin cậy không phụ thuộc blocklist.
   Cắt nhầm = câu có lời mà kết quả chưa lọc khác rỗng nhưng bị bộ lọc xoá thành rỗng; tách làm hai theo WER của câu trước khi lọc (Claude chọn ngưỡng {fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}%):
-  **ảo giác trên câu có lời bị lọc bắt** (WER câu chưa lọc trên ngưỡng: model đã bịa cả câu, lọc xoá đúng) và **cắt nhầm thật** (WER câu chưa lọc tối đa ngưỡng: lời nói thật bị xoá).
+  **ảo giác trên câu có lời bị lọc bắt** (WER câu chưa lọc trên ngưỡng, tức số lỗi lớn hơn một nửa số từ chuẩn; chỉ là tiêu chí mức sai, câu vẫn có thể đúng một phần) và **cắt nhầm thật** (WER câu chưa lọc tối đa ngưỡng).
+  Vì WER cao không đồng nghĩa với bịa cả câu, báo cáo đếm thêm số câu bị xoá mà ít nhất {fmt(100 * score.FALSE_DROP_HALF_RIGHT, 0)}% số từ chuẩn đã nghe đúng trước khi lọc (số từ khớp chia số từ chuẩn, mọi từ tính theo căn chỉnh WER).
+- Các ngưỡng WER câu do Claude chọn và **chưa tinh chỉnh** (chưa thử ngưỡng khác, nên số câu mỗi nhóm đổi theo ngưỡng): {fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}% (phân loại câu bị xoá) và {fmt(100 * score.FALSE_DROP_HALF_RIGHT, 0)}% (nửa số từ chuẩn đã nghe đúng), cùng với {fmt(100 * WHOLE_UTT_WER, 0)}% (đếm câu bị thay gần như cả câu ở phần tóm tắt vocabnat).
+- **Sao chép prompt (vocabnat)** = số câu có kết quả chưa lọc chứa một cụm {score.PROMPT_COPY_NGRAM} âm tiết liên tiếp (sau chuẩn hoá) của đoạn văn prompt mà bản chuẩn của câu đó không chứa cụm ấy
+  ({score.PROMPT_COPY_NGRAM} do Claude chọn). Chỉ bắt được việc chép nguyên cụm; chép ngắn hơn không được đếm, và một cụm trùng ngẫu nhiên cũng được đếm.
 - Bộ lọc (ngưỡng khởi điểm, Claude chọn, chưa tinh chỉnh): bỏ segment khi `no_speech_prob > {fmt(score.NO_SPEECH_PROB_MAX, 1)}` **và** `avg_logprob < {fmt(score.AVG_LOGPROB_MIN, 1)}`, hoặc
   `compression_ratio > {fmt(score.COMPRESSION_RATIO_MAX, 1)}`; bỏ segment chứa cụm trong blocklist đã chuẩn hoá ({len(score.BLOCKLIST)} cụm định sẵn từ trước khi chạy, không chỉnh theo kết quả này nhưng lấy từ log production của model turbo:
   "hãy subscribe cho kênh", "cảm ơn các bạn đã theo dõi", "đăng ký kênh", "hẹn gặp lại các bạn trong video", "cảm ơn các bạn đã xem video"); bỏ kết quả chỉ có 1 âm tiết khi âm thanh < {fmt(score.SHORT_AUDIO_S, 1)} s
@@ -582,7 +601,7 @@ ngoài ViMedCSS (không có `noisy`, `badmic`); `build_prompts` chỉ đọc cá
 - Điều kiện: `noisy` = trộn nhiễu MUSAN ở SNR {" và ".join(str(x) for x in prepare.SNRS)} dB xen kẽ; `badmic` = **mô phỏng codec** (băng thông 300-3400 Hz bằng band-pass ffmpeg rồi mp3 32 kbps),
   không phải micro thật và không phải WebRTC/Opus (mất gói, AGC, khử nhiễu của trình duyệt không được mô phỏng).
 - Ngày chạy theo nơi chạy: {dates_txt}.
-- Lượt **CHƯA ĐỦ** (Claude chọn quy tắc này): số câu của một nhóm (điều kiện) khác số câu trong manifest, hoặc có bản ghi lỗi. Lượt đó vẫn hiện trong bảng, gắn nhãn CHƯA ĐỦ và có dòng cảnh báo,
+- Lượt **CHƯA ĐỦ** (Claude chọn quy tắc này): số câu (n) của một nhóm (điều kiện) khác số câu trong manifest; bản ghi lỗi không được tính vào n nên làm n thiếu đi, và chỉ so n, không xét riêng số bản ghi lỗi. Lượt đó vẫn hiện trong bảng, gắn nhãn CHƯA ĐỦ và có dòng cảnh báo,
   nhưng bị loại khỏi "WER thấp nhất", khỏi phần tóm tắt và khỏi mọi so sánh ghép cặp.
 - So sánh ghép cặp ghép theo id câu (không theo vị trí); nếu hai lượt chỉ chung một phần id thì ghép trên phần giao và có cảnh báo.
 - Chế độ `vocab` trên ViMedCSS = **oracle vocab dạng danh sách**: prompt là một câu mở đầu ngắn rồi danh sách thuật ngữ cách nhau bằng dấu phẩy (không phải đoạn văn tự nhiên),
@@ -616,7 +635,8 @@ Ngoặc vuông là CI 95% của WER chưa lọc. {n_speech} câu mỗi điều k
 ## Bộ lọc: cắt nhầm trên câu có lời
 
 Mỗi ô: tỉ lệ câu bị xoá thành rỗng (số câu: ảo giác trên câu có lời bị lọc bắt, cắt nhầm thật) / tỉ lệ câu bị đổi chữ / tỉ lệ câu rỗng sẵn từ model.
-Ảo giác trên câu có lời bị lọc bắt = câu bị xoá mà WER câu trước khi lọc trên {fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}%; cắt nhầm thật = tối đa ngưỡng đó.
+Ảo giác trên câu có lời bị lọc bắt = câu bị xoá mà WER câu trước khi lọc trên {fmt(100 * score.FALSE_DROP_HALLUC_WER, 0)}% (ngưỡng Claude chọn, chưa tinh chỉnh; không có nghĩa là cả câu bịa); cắt nhầm thật = tối đa ngưỡng đó.
+Số câu bị xoá mà ít nhất nửa số từ chuẩn đã nghe đúng trước khi lọc được đếm riêng ở phần tóm tắt.
 
 {t_fd}
 

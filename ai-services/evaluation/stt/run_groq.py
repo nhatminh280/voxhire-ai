@@ -126,8 +126,10 @@ def _whisper_token_counter():
     return lambda s: len(tk.encode(s).ids)
 
 
-def build_prompts(manifest_rows: list[dict]) -> dict:
-    """Oracle vocab for ViMedCSS (terms ranked by frequency, then alphabetical), the natural passage + fixed IT prompt."""
+def build_prompts(manifest_rows: list[dict], count_tokens=None) -> dict:
+    """Oracle vocab for ViMedCSS (terms ranked by frequency, then alphabetical), the natural passage + fixed IT prompt.
+    When the passage cannot be built, the vocabnat_* keys are left out and `vocabnat_unavailable` holds the reason.
+    `count_tokens` is injectable so tests need no tokenizer download."""
     freq: dict[str, list] = {}
     for r in manifest_rows:
         if r["set"] != "vimedcss":
@@ -135,20 +137,31 @@ def build_prompts(manifest_rows: list[dict]) -> dict:
         for t in r.get("en_spans", []):
             freq.setdefault(t.lower(), [t, 0])[1] += 1
     ranked = [v[0] for v in sorted(freq.values(), key=lambda v: (-v[1], v[0].lower()))]
-    count = _whisper_token_counter()
+    count = count_tokens or _whisper_token_counter()
     prompt, used = build_vocab_prompt(ranked, PROMPT_TOKEN_BUDGET, count)
     covered_occ = sum(freq[t.lower()][1] for t in used)
     total_occ = sum(v[1] for v in freq.values())
-    nat_prompt, nat_terms = build_vocabnat_prompt(used, count)
-    return {
+    out = {
         "oracle_prompt": prompt, "oracle_terms_in_prompt": used,
         "oracle_unique_terms": len(freq), "oracle_term_occurrences": total_occ,
         "oracle_occurrences_covered": covered_occ, "oracle_prompt_tokens": count(prompt),
-        "vocabnat_prompt": nat_prompt, "vocabnat_terms": nat_terms, "vocabnat_prompt_tokens": count(nat_prompt),
-        "vocabnat_occurrences_covered": sum(freq[t.lower()][1] for t in nat_terms),
         "it_prompt": IT_PROMPT, "it_prompt_tokens": count(IT_PROMPT),
         "token_budget": PROMPT_TOKEN_BUDGET,
     }
+    try:
+        nat_prompt, nat_terms = build_vocabnat_prompt(used, count)
+    except ValueError as e:  # only vocabnat runs need it: plain and vocab must not be blocked
+        out["vocabnat_unavailable"] = str(e)
+        return out
+    out.update({"vocabnat_prompt": nat_prompt, "vocabnat_terms": nat_terms, "vocabnat_prompt_tokens": count(nat_prompt),
+                "vocabnat_occurrences_covered": sum(freq[t.lower()][1] for t in nat_terms)})
+    return out
+
+
+def require_vocabnat(prompts: dict, mode: str) -> None:
+    """Exit with the reason when `--mode vocabnat` is asked for but the passage could not be built."""
+    if mode == "vocabnat" and "vocabnat_unavailable" in prompts:
+        raise SystemExit(f"Không dựng được prompt vocabnat: {prompts['vocabnat_unavailable']}")
 
 
 def prompt_kind(mode: str, set_name: str) -> str | None:
@@ -271,6 +284,7 @@ def main() -> int:
 
     args.out.mkdir(exist_ok=True)
     prompts = build_prompts(rows)
+    require_vocabnat(prompts, args.mode)  # before writing: a failed vocabnat run must not clobber prompts.json
     (args.out / "prompts.json").write_text(json.dumps(prompts, ensure_ascii=False, indent=1))
     env = read_env(("STT_VI_BASE_URL", "STT_VI_API_KEY"))
     out_path = args.out / f"{args.config}-{args.mode}.jsonl"

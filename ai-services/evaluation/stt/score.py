@@ -26,6 +26,7 @@ AVG_LOGPROB_MIN = -1.0
 COMPRESSION_RATIO_MAX = 2.4
 SHORT_AUDIO_S = 0.6
 FALSE_DROP_HALLUC_WER = 0.5  # (Claude chọn) a wiped speech utterance whose raw WER is above this was already a hallucination
+FALSE_DROP_HALF_RIGHT = 0.5  # (Claude chọn) a wiped utterance with at least this share of reference words heard right (hits / N)
 CONF_RULES = ("no_speech", "compression")  # the confidence-only subset of the filter (no blocklist, no short-audio rule)
 # Phrases Whisper tends to invent on silence/noise (stored normalised).
 BLOCKLIST = [normalize(p) for p in (
@@ -180,6 +181,17 @@ BOOTSTRAP_ITERS = 2000  # (Claude chọn)
 BOOTSTRAP_SEED = 0  # (Claude chọn)
 # Words of the oracle prompt prefix that a reference sentence is unlikely to contain; used to spot prompt leakage.
 LEAK_PHRASE = normalize("thuật ngữ")
+PROMPT_COPY_NGRAM = 4  # (Claude chọn) words in a run shared with the passage prompt that counts as copying it
+
+
+def _ngrams(text: str, n: int = PROMPT_COPY_NGRAM) -> set[tuple[str, ...]]:
+    toks = normalize(text).split()
+    return {tuple(toks[i:i + n]) for i in range(len(toks) - n + 1)}
+
+
+def prompt_copy(ref: str, hyp: str, prompt: str) -> bool:
+    """True when the hypothesis holds an n-gram of the passage prompt that the reference does not hold."""
+    return bool((_ngrams(hyp) & _ngrams(prompt)) - _ngrams(ref))
 
 
 def bootstrap_ci(err: np.ndarray, n: np.ndarray, iters: int = BOOTSTRAP_ITERS, seed: int = BOOTSTRAP_SEED) -> tuple[float, float]:
@@ -228,8 +240,10 @@ def _prec(tp: int, fp: int):
     return tp / (tp + fp) if tp + fp else None
 
 
-def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str], term_sets: dict | None = None) -> dict:
-    """Metrics for one (set, cond) group of ViMedCSS records; raw and filtered variants."""
+def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str], term_sets: dict | None = None,
+                  copy_prompt: str | None = None) -> dict:
+    """Metrics for one (set, cond) group of ViMedCSS records; raw and filtered variants.
+    `copy_prompt` = the vocabnat passage, to count utterances that copy it (None for other modes)."""
     ts = {k: (term_sets or {}).get(k, set()) for k in TERM_SETS}
     out = {"n": len(recs)}
     for name, fn in (("raw", raw_text), ("filt", filtered_text)):
@@ -274,15 +288,20 @@ def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str], te
     changed = sum(1 for r in recs if normalize(raw_text(r)) != normalize(filtered_text(r)))
     out["drop_reasons"] = count_drop_reasons(recs)
     # split the wiped ones by raw utterance WER: above the threshold the output was already a hallucination
-    halluc_ids, good_ids = [], []
+    halluc_ids, good_ids, half_ids, half_halluc = [], [], [], 0
     for r in recs:
         if normalize(raw_text(r)) and not normalize(filtered_text(r)):
             e = word_errors(normalize(refs[r["ref_id"]]["text"]), normalize(raw_text(r)))
             bad = (e["S"] + e["D"] + e["I"]) / max(1, e["N"]) > FALSE_DROP_HALLUC_WER
             (halluc_ids if bad else good_ids).append(r["ref_id"])
+            if e["H"] / max(1, e["N"]) >= FALSE_DROP_HALF_RIGHT:  # heard right before the filter wiped it
+                half_ids.append(r["ref_id"])
+                half_halluc += bad
     out["false_drop_halluc"], out["false_drop_good"] = len(halluc_ids), len(good_ids)
     out["false_drop_halluc_ref_ids"], out["false_drop_good_ref_ids"] = halluc_ids, good_ids
     out["false_drop_ref_ids"] = halluc_ids + good_ids
+    out["false_drop_half_right"], out["false_drop_half_right_halluc"] = len(half_ids), half_halluc
+    out["false_drop_half_right_ref_ids"] = half_ids
     # error type totals (raw output) and prompt leakage: output holds the prompt's words but the reference does not
     tot = {"S": 0, "D": 0, "I": 0, "N": 0}
     leak = 0
@@ -294,6 +313,8 @@ def _speech_stats(recs: list[dict], refs: dict[str, dict], covered: set[str], te
         leak += LEAK_PHRASE in hyp and LEAK_PHRASE not in ref
     out["raw_errors"] = tot
     out["prompt_leak"] = leak
+    out["prompt_copy"] = (sum(prompt_copy(refs[r["ref_id"]]["text"], raw_text(r), copy_prompt) for r in recs)
+                          if copy_prompt else None)
     out["false_drop"] = (len(halluc_ids) + len(good_ids)) / len(recs)
     out["filter_changed"] = changed / len(recs)
     lat = [r["latency_s"] for r in recs if "latency_s" in r]
@@ -329,16 +350,17 @@ def _nonspeech_stats(recs: list[dict], refs: dict[str, dict]) -> dict:
     }
 
 
-def score_run(recs: list[dict], refs: dict[str, dict], covered: set[str], term_sets: dict | None = None) -> dict:
+def score_run(recs: list[dict], refs: dict[str, dict], covered: set[str], term_sets: dict | None = None,
+              copy_prompt: str | None = None) -> dict:
     """Score one runs/<config>-<mode>.jsonl; errored records are counted and excluded.
-    `term_sets` = {"list"|"nat"|"all": set of token tuples} for term precision."""
+    `term_sets` = {"list"|"nat"|"all": set of token tuples} for term precision; `copy_prompt` = vocabnat passage."""
     ok = [r for r in recs if "error" not in r]
     res = {"errors": len(recs) - len(ok), "requests": len(recs)}
     groups = defaultdict(list)
     for r in ok:
         groups[(r["set"], r["cond"])].append(r)
     for (set_name, cond), g in sorted(groups.items()):
-        res[f"{set_name}/{cond}"] = _nonspeech_stats(g, refs) if set_name == "nonspeech" else _speech_stats(g, refs, covered, term_sets)
+        res[f"{set_name}/{cond}"] = _nonspeech_stats(g, refs) if set_name == "nonspeech" else _speech_stats(g, refs, covered, term_sets, copy_prompt)
     res["retries_429"] = sum(r.get("retries_429", 0) for r in recs)
     # how many segments carry a usable no_speech_prob (turbo returns 0 everywhere = no signal; Azure returns none)
     nsp = [sg.get("no_speech_prob") for r in ok for sg in r.get("segments") or []]
@@ -387,7 +409,9 @@ def score_all(runs_dir: Path, manifest: Path) -> dict:
         for r in recs:
             r.setdefault("ref_id", r["id"].split("__", 1)[0])
         mode = p.stem.rsplit("-", 1)[1]
-        out["runs"][p.stem] = score_run(recs, refs, nat_covered if mode == "vocabnat" else covered, term_sets)
+        nat = mode == "vocabnat"
+        out["runs"][p.stem] = score_run(recs, refs, nat_covered if nat else covered, term_sets,
+                                        prompts.get("vocabnat_prompt") if nat else None)
         out["runs"][p.stem]["run_date"] = run_dates(recs, p)
     meta = runs_dir / "fw-meta.json"  # written by the Kaggle notebook: versions, GPU, HF revisions
     if meta.exists():
