@@ -19,10 +19,15 @@ from app.infra.tts import (
 
 
 def _settings() -> Settings:
+    # The endpoint is pinned (init kwargs beat the yml): it is branch-
+    # specific (main's yml defaults it, glm-api empties it to env-only and
+    # the factory fails fast on a blank one) — these tests only care about
+    # the plugin wiring, never the endpoint seam.
     return Settings(
         _env_file=None,
         openai_api_key="k",
         openai_model="my-llm",
+        openai_base_url="http://test:8100/v1",
         stt_model="my-stt",
         tts_voice="af_sky",
     )

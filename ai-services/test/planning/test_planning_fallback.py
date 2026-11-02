@@ -25,11 +25,13 @@ _REQ = PlanRequest(
 def _no_network_grounding(monkeypatch):
     """Skip the semantic layer (network) — keep the deterministic keyword base.
 
-    Also pin a model id via env: the planning agent builds its chat client
-    through the factory before the mocked briefs run, and model resolution is
-    branch-specific (main's yml carries Qwen defaults; glm-api empties the yml
-    to env-required and would fail-fast). The env var satisfies both.
+    Also pin the endpoint and a model id via env: the planning agent builds
+    its chat client through the factory before the mocked briefs run, and
+    both are branch-specific (main's yml carries the defaults; glm-api
+    empties the yml to env-required and the factory fails fast on a blank
+    endpoint). The env vars satisfy both branches.
     """
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://test:8100/v1")
     monkeypatch.setenv("LLM_MODEL", "test-model")
 
     async def passthrough(client, req, base):
