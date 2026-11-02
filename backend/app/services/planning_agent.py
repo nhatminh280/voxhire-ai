@@ -89,7 +89,12 @@ async def generate_plan(req: PlanRequest, cv: CVFields) -> InterviewPlan:
     plan so the rest of the pipeline (link generation, interview) keeps working.
     """
     try:
-        async with httpx.AsyncClient(timeout=settings.ai_request_timeout) as client:
+        # Planning's own budget, not the 120s global one: on glm-api a full
+        # brief legitimately runs ~250s, and the global budget would silently
+        # degrade every such run to the mock plan below.
+        async with httpx.AsyncClient(
+            timeout=settings.planning_request_timeout
+        ) as client:
             resp = await client.post(
                 settings.planning_url, json=req.model_dump()
             )

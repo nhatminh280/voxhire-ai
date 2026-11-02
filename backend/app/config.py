@@ -75,6 +75,12 @@ class Settings(BaseSettings):
     # the whole history) — a healthy run legitimately takes minutes, so it gets
     # its own budget wider than the global one.
     inspector_request_timeout: float = 360.0
+    # Planning gets its own budget too: on the glm-api branch a full planning
+    # brief legitimately runs ~250 s (slow forced-thinking LLM) — past the
+    # 120 s global budget, which would silently degrade every slow-but-healthy
+    # run to the mock plan. Wider than the ai-services-side bound so the
+    # budget actually covers what it is sized for.
+    planning_request_timeout: float = 360.0
 
     # --- LiveKit ---
     livekit_url: str = ""
