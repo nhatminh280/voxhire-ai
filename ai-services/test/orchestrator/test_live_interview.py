@@ -1,6 +1,7 @@
 """LiveInterview: policy + generation + guard + safe lines (fake HTTP, no network)."""
 
 import json
+import logging
 
 import httpx
 import pytest
@@ -15,7 +16,12 @@ from app.contracts import (
     Variant,
 )
 from app.agents.interview_core.agent import InterviewUnavailable, LiveInterview
-from app.agents.interview_core.lines import CODING_HINT_FALLBACK, HINT_REFUSAL_QA, REGEN_REASONS
+from app.agents.interview_core.lines import (
+    CODING_HINT_FALLBACK,
+    CODING_SAFE_LINE,
+    HINT_REFUSAL_QA,
+    REGEN_REASONS,
+)
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
 from app.llm.settings import AgentLlmSettings, LlmSettings, Price
@@ -163,13 +169,42 @@ def test_safe_line_ends_qa_when_no_main_left():
     assert reply.end_qa is True and reply.text is None and reply.log.final_source == "safe_fallback"
 
 
-def test_v3_block_twice_is_silent_while_coding():
-    fake = Fake([BAD, BAD2])
-    reply = make_live(fake).next_turn(code(), "coding_speech")
+def test_v3_block_twice_in_coding_speech_says_safe_line(caplog):
+    reply = make_live(Fake([BAD, BAD2])).next_turn(code(), "coding_speech")
     log = reply.log
-    assert reply.text is None
-    assert (log.guard, log.final_source) == (GuardResult.fallback, "silent_fallback")
-    assert log.source == QuestionSource.generated and log.move  # quotas advance, 2' gap starts
+    assert reply.text == CODING_SAFE_LINE
+    assert (log.guard, log.final_source, log.move, log.source) == (
+        GuardResult.fallback, "fixed_fallback", "safe_line", QuestionSource.fixed)
+    assert log.draft_text == BAD and log.guard_reasons == ["imperative", "imperative"]
+    warns = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 1 and "t-1" in warns[0].getMessage() and "fixed_fallback" in warns[0].getMessage()
+    assert BAD not in warns[0].getMessage() and "dict" not in warns[0].getMessage()  # no draft, no speech
+
+
+def test_block_twice_on_coding_silence_stays_silent_but_warns(caplog):
+    reply = make_live(Fake([BAD, BAD2])).next_turn(code(speech="mình chạy thử"), "coding_silence")
+    assert reply.text is None and reply.log.final_source == "silent_fallback"
+    warns = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 1 and "silent_fallback" in warns[0].getMessage()
+
+
+def test_llm_down_coding_speech_says_safe_line():
+    reply = make_live(Fake([None])).next_turn(code(), "coding_speech")
+    assert reply.text == CODING_SAFE_LINE
+    assert reply.log.final_source == "fixed_fallback" and reply.log.llm_error
+    assert reply.log.guard == GuardResult.passed  # generation failed before the guard ran
+
+
+def test_safe_line_uses_no_quota():
+    reply = make_live(Fake([BAD, BAD2])).next_turn(code(), "coding_speech")
+    assert reply.log.move not in ("hint", "nudge", "think_aloud")
+
+
+def test_qa_safe_fallback_warns_once(caplog):
+    reply = make_live(Fake([BAD, BAD2])).next_turn(qa(), "qa_answer")
+    assert reply.text == Q1 and reply.log.final_source == "safe_fallback"
+    warns = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 1 and "safe_fallback" in warns[0].getMessage()
 
 
 def test_coding_hint_request_falls_back_to_fixed_line():

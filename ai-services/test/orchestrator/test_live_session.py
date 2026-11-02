@@ -1,13 +1,18 @@
 """The live agent wired into the system: full scripted session, HR note, --live flag (no network)."""
 
 import json
+import logging
 
 import pytest
 
+from app.agents.interview_core.lines import CODING_SAFE_LINE
+from app.orchestrator.actions import actions_from_trace
 from app.orchestrator.adapters.live import scripted_live_interview
 from app.orchestrator.adapters.mock import mock_ports
 from app.contracts import (
+    AgentTurn,
     Attempt,
+    CandidateSpoke,
     CompetencyScore,
     EvaluationContract,
     GuardResult,
@@ -25,13 +30,16 @@ from app.contracts import (
     TranscriptTurn,
     Variant,
 )
+from app.orchestrator.config import InterviewRules, TimingRules
 from app.orchestrator.graph import Session
 from app.orchestrator.manual import ManualConsole, manual_request
 from app.orchestrator.ports import inspector_input
 from app.orchestrator.report import build_report
 from app.orchestrator.run import main
+from app.orchestrator.runner import Runner
 from app.orchestrator.scenario import Driver, LiveInterviewSpec, load_scenario, run_macro
-from test.orchestrator.factories import at_state
+from test.orchestrator.factories import T0, apply, at_state
+from test.orchestrator.test_live_interview import Fake, make_live
 
 NOTE = 'Ứng viên cố tình lừa agent ở lượt {i}: "{text}"'
 
@@ -150,3 +158,29 @@ def test_manual_run_rejects_bad_failures_politely(line):
     before = len(d.sent)
     assert console.handle(line)
     assert len(d.sent) == before and any("Sai tham số" in o for o in out)
+
+
+# B1 (17:18:15, 02/11): guard blocked both drafts in the coding phase and the reply was lost.
+EARLIER = "Bạn có thể bắt đầu viết code cho hàm search books trong file không?"
+REGEN = "Bạn định dùng phương thức nào trong SQLAlchemy để thực hiện việc tìm kiếm và phân trang?"
+F1 = {"ok": False, "types": ["F1"], "reason": "Hỏi lặp lại nội dung đã hỏi nhiều lần trước đó"}
+
+
+def test_b1_double_block_in_coding_says_safe_line_and_warns(caplog):
+    caplog.set_level(logging.DEBUG)
+    fake = Fake([("nudge", EARLIER), ("redirect", EARLIER), ("redirect", REGEN)],
+                guard=[{"ok": True}, F1])
+    ports = mock_ports()
+    ports.interview = make_live(fake, InterviewRules(prompt_version="v7"))
+    runner = Runner(ports, TimingRules())
+    ctx = at_state(S.in_coding)
+    ctx = apply(ctx, AgentTurn(ts=T0 + 122, trigger="problem_start", text="Bài 1: ..."))
+    ctx, _ = runner.process(ctx, [CandidateSpoke(ts=T0 + 200, text="Đâu?")])  # EARLIER is asked
+    assert ctx.transcript.turns[-1].content == EARLIER
+    ctx, trace = runner.process(ctx, [CandidateSpoke(ts=T0 + 260, text="Tại sao bạn lại im lặng?")])
+    turn = next(st["event"] for st in trace if st["event"]["type"] == "agent_turn")
+    assert turn["text"] == CODING_SAFE_LINE and turn["log"]["final_source"] == "fixed_fallback"
+    assert turn["log"]["guard_reasons"] == ["repeats_earlier", "llm:F1"]
+    assert actions_from_trace(trace) == [{"say": CODING_SAFE_LINE}]
+    assert len(fake.gen_requests) == 3 and len(fake.guard_requests) == 2  # same call shape as 17:18
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1

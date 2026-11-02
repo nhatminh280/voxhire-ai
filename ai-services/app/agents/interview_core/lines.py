@@ -7,6 +7,7 @@ REVIEW_PROJECT = "Nếu có thêm thời gian, bạn sẽ cải thiện gì?"
 
 HINT_REFUSAL_QA = "Phần này mình không gợi ý được, mình hỏi lại nhé: "
 CODING_HINT_FALLBACK = "Bạn cứ thử tiếp theo hướng của bạn nhé."
+CODING_SAFE_LINE = "Mình vẫn đang nghe, bạn nói rõ hơn giúp mình nhé."  # guard blocked both drafts while coding (R2)
 V1_NUDGE = "Bạn cứ suy nghĩ thành tiếng nhé, nghĩ tới đâu nói tới đó."
 V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
 V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "
