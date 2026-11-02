@@ -19,6 +19,7 @@ from app.agents.interview_core.agent import InterviewUnavailable, LiveInterview
 from app.agents.interview_core.lines import (
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
+    CODING_SAFE_LINE_2,
     HINT_REFUSAL_QA,
     REGEN_REASONS,
 )
@@ -95,9 +96,9 @@ def make_live(fake, rules=None, clock=None):
 
 
 def _entry(phase, ts, trigger, move="", source=QuestionSource.generated, main_index=None,
-           llm_error="", turn_index=None):
+           llm_error="", turn_index=None, text="x"):
     return QuestionLog(interview_id="t-1", variant=Variant.V3, phase=phase, ts=ts, trigger=trigger,
-                       text="x", source=source, move=move, guard=GuardResult.not_applicable,
+                       text=text, source=source, move=move, guard=GuardResult.not_applicable,
                        main_index=main_index, llm_error=llm_error, turn_index=turn_index)
 
 
@@ -179,6 +180,28 @@ def test_v3_block_twice_in_coding_speech_says_safe_line(caplog):
     warns = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warns) == 1 and "t-1" in warns[0].getMessage() and "fixed_fallback" in warns[0].getMessage()
     assert BAD not in warns[0].getMessage() and "dict" not in warns[0].getMessage()  # no draft, no speech
+
+
+def test_consecutive_safe_lines_alternate(caplog):  # I2
+    live = make_live(Fake([BAD, BAD2]))
+    log = []
+    said = []
+    for n in range(3):
+        reply = live.next_turn(code(log=log), "coding_speech")
+        said.append(reply.text)
+        # Dòng nhật ký như FSM ghi: cùng text/move của câu vừa nói
+        log.append(_entry(SessionPhase.coding, T0 + 400 + n, "coding_speech", move=reply.log.move,
+                          source=QuestionSource.fixed, text=reply.text, turn_index=n))
+    assert said == [CODING_SAFE_LINE, CODING_SAFE_LINE_2, CODING_SAFE_LINE]
+    warns = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 3 and all("branch=safe_line" in w for w in warns)
+
+
+def test_safe_line_from_an_earlier_problem_does_not_count():
+    old = _entry(SessionPhase.coding, T0 + 100, "coding_speech", move="safe_line",
+                 source=QuestionSource.fixed, text=CODING_SAFE_LINE, turn_index=0)  # before problem_started_at
+    reply = make_live(Fake([BAD, BAD2])).next_turn(code(log=[old]), "coding_speech")
+    assert reply.text == CODING_SAFE_LINE
 
 
 def test_block_twice_on_coding_silence_stays_silent_but_warns(caplog):

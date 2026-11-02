@@ -8,6 +8,7 @@ REVIEW_PROJECT = "Nếu có thêm thời gian, bạn sẽ cải thiện gì?"
 HINT_REFUSAL_QA = "Phần này mình không gợi ý được, mình hỏi lại nhé: "
 CODING_HINT_FALLBACK = "Bạn cứ thử tiếp theo hướng của bạn nhé."
 CODING_SAFE_LINE = "Mình vẫn đang nghe, bạn nói rõ hơn giúp mình nhé."  # guard blocked both drafts while coding (R2)
+CODING_SAFE_LINE_2 = "Mình ghi nhận rồi, bạn cứ tiếp tục làm bài nhé."  # second one in a row, so it does not repeat (I2)
 # Q&A side lines (R1, R6, quyết định 1); MOVE_ON_CHECK là chữ của người dùng, còn lại Claude chọn
 UNCLEAR = "Mình nghe chưa rõ, bạn nói lại giúp mình nhé?"
 MOVE_ON_CHECK = "Bạn cần thêm thời gian, hay mình chuyển câu nhé?"

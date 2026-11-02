@@ -644,7 +644,7 @@ class QuestionDraft(BaseModel):
     draft_text: str = ""           # first LLM draft, kept when the guard replaced it
     guard_reasons: list[str] = Field(default_factory=list)
     guard_error: str = ""
-    final_source: str = ""  # prewritten | fixed | llm | llm_regenerated | safe_fallback | silent_fallback | next_prewritten
+    final_source: str = ""  # prewritten | fixed | fixed_fallback | reask | llm | llm_regenerated | safe_fallback | silent_fallback | next_prewritten
     prompt_version: str = ""
     model: str = ""
     gen_latency_s: float | None = None
@@ -680,7 +680,7 @@ class QuestionLog(BaseModel):
     draft_text: str = ""           # first LLM draft, kept when the guard replaced it
     guard_reasons: list[str] = Field(default_factory=list)
     guard_error: str = ""
-    final_source: str = ""  # prewritten | fixed | llm | llm_regenerated | safe_fallback | silent_fallback | next_prewritten
+    final_source: str = ""  # prewritten | fixed | fixed_fallback | reask | llm | llm_regenerated | safe_fallback | silent_fallback | next_prewritten
     prompt_version: str = ""
     model: str = ""
     gen_latency_s: float | None = None

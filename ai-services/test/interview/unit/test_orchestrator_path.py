@@ -535,6 +535,15 @@ async def test_turn_sends_text():
     assert rig.client.events == [{"type": "candidate_spoke", "text": "xin chào"}]
 
 
+async def test_turn_send_is_logged_without_the_text(caplog):  # I3
+    rig = Rig()
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("xin chào các bạn")
+    msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert "candidate turn sent (16 chars)" in msgs
+    assert not any("xin chào" in m for m in msgs)
+
+
 async def test_turn_failures():
     boom = httpx.ReadTimeout("slow")
     rig = Rig({"candidate_spoke": [boom] * 4}, max_failures=3)
@@ -1279,6 +1288,19 @@ async def test_stale_replay_is_skipped_when_a_newer_response_is_pending(caplog):
     assert any("newer response pending" in r.getMessage() and r.levelno == logging.INFO
                for r in caplog.records)
     assert not any("Câu" in r.getMessage() for r in caplog.records)
+
+
+async def test_ui_only_response_does_not_block_the_replay():
+    # M6: a response without a say (only ui:timer_warning) is not a newer line: the cut line still replays
+    rig = Rig({"tick": [view("in_qa", [{"say": "Câu 3?"}])],
+               "candidate_spoke": [view("in_qa", [UI_WARN])]}, report_playout=True)
+    rig.session.cut, rig.session.cut_by_reminder, rig.session.reminder_s = [True], True, 0.3
+    tick = asyncio.create_task(rig.driver.tick_once())
+    await asyncio.sleep(0.1)  # the line is cut, the reminder holds the line
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.wait_for(asyncio.gather(tick, turn), 3)
+    assert rig.said == ["Câu 3?", "Câu 3?"]
+    assert ("ui_command", "iv-1", "ui:timer_warning", {"phase": "coding"}) in rig.calls
 
 
 async def test_tick_is_skipped_during_a_multi_say_run_only_when_reporting():

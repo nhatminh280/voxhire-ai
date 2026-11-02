@@ -29,6 +29,7 @@ from app.agents.interview_core.guard import GuardOutcome, run_guard
 from app.agents.interview_core.lines import (
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
+    CODING_SAFE_LINE_2,
     HINT_REFUSAL_QA,
     REGEN_REASONS,
 )
@@ -214,7 +215,7 @@ class LiveInterview:
                                     **{**no_move, "note": "not_counted", "final_source": "fixed"})
             elif trigger == "coding_speech":  # (Claude chọn) own move, source fixed: no quota, no 2' gap
                 branch = "safe_line"
-                reply = fixed_reply(CODING_SAFE_LINE, "safe_line",
+                reply = fixed_reply(_safe_line_text(ctx), "safe_line",
                                     **{**no_move, "source": QuestionSource.fixed,
                                        "final_source": "fixed_fallback"})
             else:
@@ -227,6 +228,14 @@ class LiveInterview:
                        "llm_error_types=%s", ctx.interview_id, trigger, branch,
                        log.final_source if log else "", fields.get("guard_reasons") or [], errors)
         return reply
+
+
+def _safe_line_text(ctx: InterviewContext) -> str:
+    """The coding safe line, or its second form when the last line of this problem was the safe line."""
+    since = ctx.problem_started_at if ctx.problem_started_at is not None else float("-inf")
+    said = [q for q in ctx.question_log if q.phase == SessionPhase.coding and q.ts >= since and q.text]
+    again = bool(said) and said[-1].move == "safe_line" and said[-1].text == CODING_SAFE_LINE
+    return CODING_SAFE_LINE_2 if again else CODING_SAFE_LINE
 
 
 def _spoken(text: str, fields: dict[str, Any], guard: GuardResult, final_source: str) -> AgentReply:

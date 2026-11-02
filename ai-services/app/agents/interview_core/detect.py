@@ -32,6 +32,7 @@ WEAK_MOVE_ON = ("không biết", "không nhớ", "chịu", "next", "chuyển đi
 WEAK_NEED_TIME = ("chờ", "đợi", "suy nghĩ", "khoan")
 # 4 chứ không phải 5: "message queue chờ xử lý" (5 chữ) phải là câu trả lời (Claude chọn)
 WEAK_MAX_WORDS = 4
+POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # (Claude chọn) not counted toward WEAK_MAX_WORDS
 
 
 def detect(text: str) -> frozenset[str]:
@@ -54,7 +55,7 @@ def reply_to_check(text: str) -> str:
         return "move_on"
     if contains_phrase(text, NEED_TIME):
         return "need_time"
-    if len(words(text)) <= WEAK_MAX_WORDS:
+    if sum(1 for w in words(text) if w not in POLITE_PARTICLES) <= WEAK_MAX_WORDS:
         if contains_phrase(text, WEAK_NEED_TIME):  # both kinds on a short reply: need_time wins (Claude chọn)
             return "need_time"
         if contains_phrase(text, WEAK_MOVE_ON):

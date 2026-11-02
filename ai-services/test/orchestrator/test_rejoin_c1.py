@@ -4,6 +4,7 @@ Ported from the debug repro of sessions 87601e34 / a07417a6. Real FSM + Session 
 only the LLM endpoint is faked. Helpers come from test_qa_silence_flow.
 """
 
+from app.agents.interview_core.lines import AUDIO_OK
 from app.agents.interview_core.scripted import qa_progress
 from app.contracts import CandidateLeft, CandidateRejoined, CandidateSpoke, Tick
 from app.orchestrator.fsm import REJOIN
@@ -79,3 +80,24 @@ def test_followup_then_silence_pushed_main_is_reasked():
     assert s.ctx.question_log[-1].main_index == 1  # the open line is main 2, pushed by silence
     s.send(CandidateLeft(ts=t + 5))
     assert says(s.send(CandidateRejoined(ts=t + 60))) == [REJOIN, k2]
+
+
+def test_silence_after_rejoin_starts_over_with_a_nudge():  # M5: a pre-leave check is not carried over
+    s = _session()
+    t = _silence_rounds(s, 2)  # nudge, then the mic check
+    s.send(CandidateLeft(ts=t + 5))
+    s.send(CandidateRejoined(ts=t + 60))
+    s.send(Tick(ts=t + 60 + RULES.qa_silence_s + 1))
+    assert [(q.move or "-", q.main_index) for q in s.ctx.question_log][-2:] == [("reask", None), ("nudge", None)]
+    assert qa_progress(s.ctx).asked_main == 1  # still main 1: silence did not jump to the next main
+
+
+def test_rejoin_after_audio_ok_reasks_the_bare_main_question():  # M5
+    s = _session()
+    t = _silence_rounds(s, 2)  # nudge, mic check
+    s.send(CandidateSpoke(ts=t + 5, text="alo, bạn nghe mình rõ không"))  # AUDIO_OK + main is said
+    k = _last_main_text(s.ctx)
+    assert s.ctx.transcript.turns[-1].content == AUDIO_OK + k
+    s.send(CandidateLeft(ts=t + 10))
+    assert says(s.send(CandidateRejoined(ts=t + 60))) == [REJOIN, k]
+    assert s.ctx.transcript.turns[-1].content == k  # the logged reask is bare too

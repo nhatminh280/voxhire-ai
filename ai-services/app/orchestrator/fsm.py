@@ -393,12 +393,23 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
             c.silence_due = e.ts + r.coding_silence_s
         text = _reasked(c, i, phase, coding) or t.content
         if not coding:  # the re-ask is a real turn: answers must follow it, not an older line (R5)
+            text = _bare_main(c, i) or text  # M5: not the mic-check wording
             _log_reask(c, text, e.ts)
         return [Say(text=text)]
     # The opening or review turn was dropped as stale while the candidate was leaving.
     if coding and c.post_problem_open:
         return [RequestAgentTurn(trigger="problem_submitted")]
     return [RequestAgentTurn(trigger="problem_start" if coding else "qa_start")]
+
+
+def _bare_main(c: InterviewContext, i: int) -> str | None:
+    """M5: turn ``i`` is the answer to a mic check ("nghe thấy bạn rồi" + question, a ``reask`` said
+    outside a rejoin): the bare current main question, else None."""
+    if not any(q.turn_index == i and q.move == "reask" and q.trigger != "rejoin" for q in c.question_log):
+        return None
+    mains = [q.main_index for q in c.question_log if q.phase == SessionPhase.qa and q.main_index is not None]
+    planned = planned_qa(c)
+    return planned[mains[-1]].text if mains and mains[-1] < len(planned) else None
 
 
 def _side_turns(c: InterviewContext) -> set[int]:

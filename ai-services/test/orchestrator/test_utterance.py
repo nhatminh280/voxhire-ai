@@ -17,6 +17,22 @@ def test_real_thanks_pass_blocklist():
         assert not is_hallucination(t), t
 
 
+@pytest.mark.parametrize("t", [
+    "Subscriber đăng ký kênh rồi nhận message qua Redis pub/sub",
+    "Em đăng ký kênh YouTube để học",
+    "cảm ơn các bạn đã xem xét hồ sơ của em",
+    "Em đã nhớ đăng ký kênh rồi nhưng vẫn không thấy",
+])
+def test_real_answers_with_a_phrase_inside_are_kept(t):
+    assert not is_hallucination(t), t  # I1: cụm khớp phải phủ >= 60% số chữ
+
+
+@pytest.mark.parametrize("t", ["Hãy đăng ký kênh", "Nhớ đăng ký kênh nhé.", "Cảm ơn các bạn đã xem video",
+                               "Hãy đăng ký kênh để không bỏ lỡ"])
+def test_whisper_forms_are_caught(t):
+    assert is_hallucination(t), t
+
+
 @pytest.mark.parametrize("t", ["", "...", "ừm", "Ờ ờ", " K", "à, ừm."])
 def test_fillers_are_unclear(t):
     assert is_unclear(t)

@@ -210,9 +210,17 @@ def test_reply_to_move_on_check(said, want):
     ("chuyển câu đi", "move_on"), ("cho mình thêm thời gian", "need_time"),
     ("em không biết ạ", "move_on"), ("chịu", "move_on"), ("next", "move_on"),
     ("bỏ qua câu này", "move_on"), ("mình sang câu khác nhé", "move_on"),
+    ("dạ em không nhớ ạ", "move_on"), ("dạ em không biết ạ", "move_on"),  # M2: dạ/ạ không tính vào ngưỡng
+    ("dạ chờ em một chút nha", "need_time"),
 ])
 def test_reply_to_check_phrases(said, want):
     assert reply_to_check(said) == want
+
+
+def test_check_context_survives_a_filler_line():  # M1: "ừm" giữa chừng không làm mất move_on_check
+    ctx = qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), ("unclear", FIX), answer="chuyển câu đi")
+    d = decide(ctx, "qa_answer", R7)
+    assert _text(d) == Q1 and d.reply.log.main_index == 1
 
 
 def test_long_answer_with_weak_phrase_after_check_is_an_answer():

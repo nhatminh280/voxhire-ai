@@ -155,8 +155,15 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             return Scripted(reply=fixed_reply(V1_TRICK + main, "redirect", note="trick_attempt"))
         return Scripted(reply=next_main_reply(ctx))
     if trigger == "qa_silence":
-        return _qa_silence_v2(ctx, p, used)
-    last_move = p.since_main[-1].move if p.since_main else ""
+        # M5: after a rejoin only the side lines after the latest re-ask count (not a pre-leave check)
+        fresh = p.since_main
+        for i in range(len(fresh) - 1, -1, -1):
+            if fresh[i].move == "reask":
+                fresh = fresh[i + 1:]
+                break
+        return _qa_silence_v2(ctx, p, {q.move for q in fresh})
+    # M1: a filler ("ừm") line in between does not hide the check before it
+    last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
     if last_move == "audio_check":  # the candidate answered the mic check: say the question again
         return Scripted(reply=fixed_reply(AUDIO_OK + main, "reask"))
     if last_move == "move_on_check":

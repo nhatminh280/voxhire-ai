@@ -99,8 +99,8 @@ class OrchestratorDriver:
         # window from then. Off by default (Claude chọn): the real worker turns it on.
         self._report_playout = report_playout
         self._reminded = False  # a proctor reminder spoke since the last event: report it on the next tick
-        # M1 (Claude chọn): bumped for every response that carries actions; a cut line is not replayed
-        # when a newer response arrived meanwhile (its lines are the current ones).
+        # M1 (Claude chọn): bumped for every response that carries a say (M6: not for ui-only ones); a cut
+        # line is not replayed when a newer response arrived meanwhile (its lines are the current ones).
         self._responses = 0
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
@@ -161,7 +161,7 @@ class OrchestratorDriver:
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
-        if resp.get("actions"):
+        if any("say" in a for a in resp.get("actions") or []):
             self._responses += 1
         spoke = await self.run(resp.get("actions") or [], speak=speak, gen=self._responses)
         if spoke and self._report_playout and not self.ended:
@@ -290,6 +290,7 @@ class OrchestratorDriver:
         await self._wait_ready()  # never drop the utterance: wait for bootstrap
         if self.ended:
             return
+        logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
         if await self._send_and_handle({"type": "candidate_spoke", "text": text}):
             self._turn_failures = 0
             return
