@@ -1,8 +1,9 @@
 """Run Groq Whisper (OpenAI-compatible endpoint) over the prepared audio and save raw results.
 
-Usage: python run_groq.py --config groq-turbo|groq-v3 --mode plain|vocab|vocabnat [--dry-run] [--limit N]
+Usage: python run_groq.py --config groq-turbo|groq-v3 --mode plain|vocab|vocabnat|it [--dry-run] [--limit N]
 Modes: plain = no prompt; vocab = prompt is a comma LIST of terms; vocabnat = prompt is a natural Vietnamese passage with the
-most frequent terms (non-speech clips use the fixed IT prompt in both vocab modes).
+most frequent terms (non-speech clips use the fixed IT prompt in both vocab modes); it = the fixed IT prompt on every clip
+(for manifests without ViMedCSS rows: no prompts.json is written).
 Key and base URL come from the repo-root .env (STT_VI_API_KEY / STT_VI_BASE_URL); never printed.
 --limit N = first N items per (set, condition) group (smoke test).
 """
@@ -166,6 +167,8 @@ def require_vocabnat(prompts: dict, mode: str) -> None:
 
 def prompt_kind(mode: str, set_name: str) -> str | None:
     """Which prompt an item gets: oracle list (vocab) or oracle passage (vocabnat) for ViMedCSS, the fixed IT prompt otherwise."""
+    if mode == "it":  # new benchmark sets: the fixed IT prompt for every set
+        return "it-fixed"
     if mode == "plain":
         return None
     if set_name != "vimedcss":
@@ -261,7 +264,7 @@ def transcribe(base_url: str, key: str, model: str, path: Path, prompt: str | No
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", required=True, choices=sorted(CONFIGS))
-    ap.add_argument("--mode", required=True, choices=MODES)
+    ap.add_argument("--mode", required=True, choices=MODES + ("it",))  # it = fixed IT prompt on every clip (new sets)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--manifest", type=Path, default=STT_DIR / "manifest.jsonl")
@@ -282,10 +285,13 @@ def main() -> int:
     if args.dry_run:
         return 0
 
-    args.out.mkdir(exist_ok=True)
-    prompts = build_prompts(rows)
-    require_vocabnat(prompts, args.mode)  # before writing: a failed vocabnat run must not clobber prompts.json
-    (args.out / "prompts.json").write_text(json.dumps(prompts, ensure_ascii=False, indent=1))
+    args.out.mkdir(parents=True, exist_ok=True)
+    if any(r["set"] == "vimedcss" for r in rows):
+        prompts = build_prompts(rows)
+        require_vocabnat(prompts, args.mode)  # before writing: a failed vocabnat run must not clobber prompts.json
+        (args.out / "prompts.json").write_text(json.dumps(prompts, ensure_ascii=False, indent=1))
+    else:  # new sets have no ViMedCSS terms: only the fixed IT prompt, and no prompts.json to write
+        prompts = {"it_prompt": IT_PROMPT}
     env = read_env(("STT_VI_BASE_URL", "STT_VI_API_KEY"))
     out_path = args.out / f"{args.config}-{args.mode}.jsonl"
     # Resume: keep successful rows from an earlier interrupted run, redo the rest.
