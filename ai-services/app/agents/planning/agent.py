@@ -607,9 +607,11 @@ async def _gen_brief(
                 "%s: empty brief in %.1fs (attempt %d)", label, elapsed, attempt
             )
         except asyncio.TimeoutError:
-            # Don't retry from zero on timeout: at 75s the gateway is stuck, and
-            # a fresh attempt just pays the full cost again. Give up this brief
-            # (the backend degrades to a mock plan if a brief is missing).
+            # Don't retry from zero on timeout: hitting the request-timeout
+            # limit means the gateway is stuck, and a fresh attempt just pays
+            # the full cost again. Give up this brief (the backend degrades to
+            # a mock plan if a brief is missing). The limit itself is
+            # branch-configured (configs/ai-services.yml), so no number here.
             logger.warning(
                 "%s: LLM call TIMED OUT after %.1fs (limit %.0fs) — giving up, "
                 "no retry", label, time.perf_counter() - t0,

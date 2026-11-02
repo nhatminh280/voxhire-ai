@@ -246,10 +246,10 @@ Nothing is hardcoded.
 | Setting | Source | Default | Meaning |
 | --- | --- | --- | --- |
 | `openai_api_key` | `.env` / process env | `""` | Key for the LLM gateway. |
-| `openai_base_url` | YAML / process env | `http://localhost:8100/v1` (local vLLM) | OpenAI-compatible endpoint. |
-| `planning_model` | YAML / process env | `Qwen/Qwen3-8B-AWQ` | Model name as the provider exposes it. |
+| `openai_base_url` | YAML / process env | main: `http://localhost:8100/v1` (local vLLM); glm-api: env-only (`OPENAI_BASE_URL`) — empty fails fast | OpenAI-compatible endpoint. |
+| `planning_model` | YAML / process env | main: `Qwen/Qwen3-8B-AWQ`; glm-api: env-only (`LLM_MODEL` / `LLM_PLANNING_MODEL`) | Model name as the provider exposes it. |
 | `planning_temperature` | YAML / process env | `0.4` | Low → stable, fact-anchored plans. |
-| `planning_max_tokens` | YAML / process env | `8192` | Output ceiling — must fit a full plan or JSON truncates (see #7 in known-issues). |
+| `planning_max_tokens` | YAML / process env | `1536` | Output ceiling — must fit a full plan or JSON truncates (see #7 in known-issues). |
 | `mcp_host` / `mcp_port` | YAML / process env | `0.0.0.0` / `8001` | Bind for the uvicorn server. |
 | `backend_url` | YAML / process env | `http://localhost:8000` | Used by the MCP interview tools. |
 | `otel_*` | YAML / process env | (see [observability](observability.md)) | Tracing switches. |
