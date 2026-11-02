@@ -200,6 +200,30 @@ def test_safe_line_uses_no_quota():
     assert reply.log.move not in ("hint", "nudge", "think_aloud")
 
 
+SENTINEL = "SECRET_DRAFT_XYZ"
+
+
+@pytest.mark.parametrize("kind", ["garbled", "provider_500"])
+def test_safe_warning_logs_error_types_not_model_text(kind, caplog):
+    def endpoint(request):
+        if kind == "garbled":  # not JSON: the error text quotes the first 200 chars of it
+            return sse_response(sse_chunks([f"{{not json {SENTINEL} Mình dùng dict"], USAGE))
+        return httpx.Response(500, json={"error": f"{SENTINEL} Mình dùng dict"})
+
+    reply = make_live(endpoint).next_turn(code(), "coding_speech")
+    assert reply.text == CODING_SAFE_LINE and SENTINEL in reply.log.llm_error  # full text stays in the log row
+    warns = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 1 and "branch=safe_line" in warns[0]
+    assert SENTINEL not in warns[0] and "dict" not in warns[0]
+    assert ("LlmOutputError" if kind == "garbled" else "LlmTransportError") in warns[0]
+
+
+def test_hint_branch_warning_is_labelled(caplog):
+    make_live(Fake([BAD, BAD2])).next_turn(code(speech="Cho mình xin gợi ý được không?"), "coding_speech")
+    warns = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 1 and "branch=hint" in warns[0]
+
+
 def test_qa_safe_fallback_warns_once(caplog):
     reply = make_live(Fake([BAD, BAD2])).next_turn(qa(), "qa_answer")
     assert reply.text == Q1 and reply.log.final_source == "safe_fallback"

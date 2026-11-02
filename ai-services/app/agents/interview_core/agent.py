@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -39,6 +40,7 @@ from app.llm.client import LlmClient
 from app.orchestrator.config import InterviewRules, switches_for
 
 logger = logging.getLogger(__name__)
+_ERROR_TYPE = re.compile(r"(?:^|; )(Llm\w{1,30}):")  # "Type: text; Type: text" -> type names only
 
 TAIL = "\n\nHãy chọn nước đi và câu nói tiếp theo của bạn."
 _GENERATED = QuestionSource.generated
@@ -197,27 +199,33 @@ class LiveInterview:
         ctx: InterviewContext, trigger: str, phase: str, fields: dict[str, Any], guard: GuardResult) -> AgentReply:
         """The safe line: next main question (Q&A), a fixed line (coding speech) or silence.
 
-        Every call logs one warning (ids and reasons only, never speech or drafts).
+        Every call logs one warning (ids, branch, codes and error types; never speech or drafts).
         """
         fields = {**fields, "guard": guard, "final_source": "safe_fallback"}
         if phase == "qa":
+            branch = "qa"
             reply = next_main_reply(ctx, **fields)
         else:
             no_move = {k: v for k, v in fields.items() if k != "move"}
             found = detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()
             if "hint_request" in found:
+                branch = "hint"
                 reply = fixed_reply(CODING_HINT_FALLBACK, "hint",
                                     **{**no_move, "note": "not_counted", "final_source": "fixed"})
             elif trigger == "coding_speech":  # (Claude chọn) own move, source fixed: no quota, no 2' gap
+                branch = "safe_line"
                 reply = fixed_reply(CODING_SAFE_LINE, "safe_line",
                                     **{**no_move, "source": QuestionSource.fixed,
                                        "final_source": "fixed_fallback"})
             else:
+                branch = "silent"
                 reply = AgentReply(text=None, log=QuestionDraft(**{**fields, "final_source": "silent_fallback"}))
         log = reply.log
-        logger.warning("interview %s: safe path, trigger=%s final_source=%s guard_reasons=%s llm_error=%r",
-                       ctx.interview_id, trigger, log.final_source if log else "",
-                       fields.get("guard_reasons") or [], fields.get("llm_error", ""))
+        # Error type names only: the full text can hold model output (draft, candidate words).
+        errors = _ERROR_TYPE.findall(str(fields.get("llm_error", "")))
+        logger.warning("interview %s: safe path, trigger=%s branch=%s final_source=%s guard_reasons=%s "
+                       "llm_error_types=%s", ctx.interview_id, trigger, branch,
+                       log.final_source if log else "", fields.get("guard_reasons") or [], errors)
         return reply
 
 
