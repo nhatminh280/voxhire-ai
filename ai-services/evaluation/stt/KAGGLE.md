@@ -71,6 +71,23 @@ Triệu chứng: lỗi kiểu `Could not load library libcudnn...` khi tải mod
 
 Ô "Tìm dữ liệu" của notebook tự nạp trước các thư viện này nếu có. Phần này chưa được thử trên Kaggle thật.
 
+## Phần 1b. Kaggle cho hai bộ mới (FLEURS vi và vi-asr-tech-test)
+
+Hai bộ mới (`fleurs`, `techtest`) chỉ có âm thanh sạch và có notebook riêng, `kaggle_faster_whisper_bo_moi.ipynb`. Mỗi model chạy ba lượt:
+`fleurs` chế độ `plain`, `techtest` chế độ `plain`, `techtest` chế độ `it` (prompt IT cố định, giống lượt Groq `--mode it`). Notebook cũ ở Phần 1 không đổi.
+
+1. Đóng gói (cần đã chạy `prepare.py` cho hai bộ này; thiếu thì lệnh báo tên file thiếu):
+
+   ```bash
+   .venv/bin/python pack_kaggle.py --sets fleurs,techtest --out kaggle_bundle_bo_moi.zip
+   ```
+
+   Zip gồm `manifest.fleurs.jsonl`, `manifest.techtest.jsonl`, `prompts.json` (chỉ có `it_prompt`) và `data/<bộ>/clean/*.wav`. Không commit (đã nằm trong `.gitignore`).
+2. Tạo Dataset **Private** từ zip này (như Phần 1, Bước 2). `vi-asr-tech-test` là **CC BY-NC 4.0** (phi thương mại, phải ghi nguồn): không để Dataset hay zip công khai.
+3. Tạo notebook, nhập `kaggle_faster_whisper_bo_moi.ipynb`, thêm Dataset ở trên, bật **GPU T4** và **Internet On**, rồi **Run All** (như Phần 1, Bước 3). Bị ngắt thì Run All lại trong cùng phiên, notebook bỏ qua id đã ghi.
+4. Tải về từ `/kaggle/working/runs/`: `fleurs/fw-{phowhisper-large,whisper-v3}-plain.jsonl`, `techtest/fw-{phowhisper-large,whisper-v3}-{plain,it}.jsonl` và `fw-meta.json`
+   (6 file kết quả cộng một file meta; tên thư mục con giữ nguyên). Chép vào `ai-services/evaluation/stt/runs/bo-moi/` (`fleurs/`, `techtest/` và `fw-meta.json`).
+
 ## Phần 2. Azure
 
 Cần một tài nguyên Azure Speech (portal.azure.com, loại **Speech**). Lấy **Key** và **Region** (ví dụ `southeastasia`) ở mục Keys and Endpoint.
