@@ -1,0 +1,9 @@
+# Audio data, raw results and the venv are not committed
+.venv/
+data/
+runs/
+__pycache__/
+.pytest_cache/
+# Full manifests carry transcripts: local only, rebuilt by prepare.py
+manifest.jsonl
+manifest.gigaspeech2.jsonl
