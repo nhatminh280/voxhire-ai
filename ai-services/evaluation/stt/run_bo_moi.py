@@ -2,9 +2,9 @@
 
 Usage: python run_bo_moi.py [--dry-run] [--config groq-turbo|groq-v3]
 Jobs = (config, set, mode): fleurs plain, techtest plain, techtest it (fixed IT prompt), for both Groq models.
-The table and TOTAL are printed before anything runs; the run aborts (exit 1) when the selected jobs exceed
-run_groq.COST_CAP_USD. --config runs one model only (turbo and v3 can run in two parallel processes);
-the full 6-job total is still printed. Each job is a run_groq.py subprocess writing runs/bo-moi/<set>/<config>-<mode>.jsonl.
+The table and TOTAL are printed before anything runs; the run aborts (exit 1) when the total of ALL 6 jobs exceeds
+run_groq.COST_CAP_USD, even with --config: the cap is the budget of the whole plan, and parallel --config processes
+share no spend counter. --config runs one model only (turbo and v3 can run in two parallel processes). Each job is a run_groq.py subprocess writing runs/bo-moi/<set>/<config>-<mode>.jsonl.
 """
 import argparse
 import json
@@ -52,10 +52,10 @@ def main(argv: list[str] | None = None) -> int:
     rows = [r for r, j in zip(all_rows, JOBS) if j in jobs]
     _print_table(rows)
     total = total_usd(rows)
-    print(f"TOTAL (selected) ${total:.4f} (cap ${run_groq.COST_CAP_USD})")
-    if len(jobs) != len(JOBS):
-        print(f"TOTAL (all {len(JOBS)} jobs) ${total_usd(all_rows):.4f}")
-    if total > run_groq.COST_CAP_USD:
+    full_total = total_usd(all_rows)
+    print(f"TOTAL (selected) ${total:.4f}")
+    print(f"TOTAL (all {len(JOBS)} jobs) ${full_total:.4f} (cap ${run_groq.COST_CAP_USD})")
+    if full_total > run_groq.COST_CAP_USD:  # cap = whole-plan budget, not per process
         print("estimate above the cap, aborting")
         return 1
     if args.dry_run:

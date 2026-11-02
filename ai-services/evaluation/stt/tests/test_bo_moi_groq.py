@@ -107,6 +107,21 @@ def test_config_narrows_jobs_but_prints_full_total(tmp_path, monkeypatch, capsys
     assert "TOTAL (selected)" in out and "TOTAL (all 6 jobs)" in out
 
 
+def test_cap_applies_to_the_full_plan_even_when_config_narrows(tmp_path, monkeypatch, capsys):
+    stt = _stt_dir(tmp_path, {"fleurs": [2, 4, 12], "techtest": [5]})
+    monkeypatch.setattr(run_bo_moi, "STT_DIR", stt)
+    rows = run_bo_moi.estimate_jobs(run_bo_moi.JOBS, stt)
+    turbo = run_bo_moi.total_usd([r for r, j in zip(rows, run_bo_moi.JOBS) if j[0] == "groq-turbo"])
+    full = run_bo_moi.total_usd(rows)
+    assert turbo < full
+    monkeypatch.setattr(run_groq, "COST_CAP_USD", (turbo + full) / 2)  # narrowed total passes, full total does not
+    calls = []
+    monkeypatch.setattr(run_bo_moi.subprocess, "run", lambda *a, **k: calls.append(a))
+    assert run_bo_moi.main(["--config", "groq-turbo"]) == 1
+    assert calls == []
+    assert "TOTAL (all 6 jobs)" in capsys.readouterr().out
+
+
 def test_stops_at_first_failing_job(tmp_path, monkeypatch):
     stt = _stt_dir(tmp_path, {"fleurs": [2], "techtest": [5]})
     monkeypatch.setattr(run_bo_moi, "STT_DIR", stt)
