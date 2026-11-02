@@ -29,6 +29,7 @@ from app.agents.interview_core.lines import (
     V1_TRICK,
     WAIT,
 )
+from app.agents.interview_core.detect import reply_to_check
 from app.agents.interview_core.moves import moves_for
 from app.agents.interview_core.policy import Generate, Scripted, Silent, decide
 from app.orchestrator.config import InterviewRules
@@ -162,6 +163,21 @@ def test_still_silent_after_audio_check_moves_on():
     assert _text(d) == Q1 and d.reply.log.main_index == 1
 
 
+def _with_turn(ctx, text, ts):
+    turns = list(ctx.transcript.turns) + [TranscriptTurn(role="candidate", content=text, ts=ts)]
+    return ctx.model_copy(update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+
+
+def test_filler_after_main_is_not_an_answer_so_move_on_check():  # quyết định 1: "ừm" không phải trả lời
+    ctx = _with_turn(silent_qa("nudge"), "ừm", T0 + 150)
+    assert _text(decide(ctx, "qa_silence", R7)) == MOVE_ON_CHECK
+
+
+def test_only_filler_ever_spoken_gets_move_on_check_not_audio_check():  # _ever_spoke đếm cả tiếng đệm: mic sống
+    ctx = _with_turn(silent_qa("nudge", spoke_before=False), "ừm", T0 + 150)
+    assert _text(decide(ctx, "qa_silence", R7)) == MOVE_ON_CHECK
+
+
 def test_first_silence_still_nudges():
     assert isinstance(decide(silent_qa(), "qa_silence", R7), Generate)
 
@@ -179,6 +195,25 @@ def test_reply_after_audio_check_reasks_main():
 @pytest.mark.parametrize("said,want", [("chuyển câu đi", Q1), ("cho mình thêm thời gian", WAIT)])
 def test_reply_to_move_on_check(said, want):
     assert _text(decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer=said), "qa_answer", R7)) == want
+
+
+@pytest.mark.parametrize("said,want", [
+    ("em không biết nhiều về Redis nhưng em từng dùng cache để giảm tải DB", ""),
+    ("dạ em chịu trách nhiệm phần backend", ""),
+    ("em dùng Next.js với chuyển đổi dữ liệu", ""),
+    ("dạ cho em suy nghĩ thêm, chưa chuyển đâu", "need_time"),
+    ("chuyển câu đi", "move_on"), ("cho mình thêm thời gian", "need_time"),
+    ("em không biết ạ", "move_on"), ("chịu", "move_on"), ("next", "move_on"),
+    ("bỏ qua câu này", "move_on"), ("mình sang câu khác nhé", "move_on"),
+])
+def test_reply_to_check_phrases(said, want):
+    assert reply_to_check(said) == want
+
+
+def test_long_answer_with_weak_phrase_after_check_is_an_answer():
+    said = "em không biết nhiều về Redis nhưng em từng dùng cache để giảm tải DB"
+    d = decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer=said), "qa_answer", R7)
+    assert isinstance(d, Generate)
 
 
 def test_ambiguous_reply_to_check_is_an_answer():

@@ -6,9 +6,9 @@ Helpers are shared with test_qa_rejoin* (Task 5).
 
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.agents.interview_core.lines import AUDIO_CHECK
+from app.agents.interview_core.lines import AUDIO_CHECK, MOVE_ON_CHECK
 from app.contracts import (
-    CandidateJoined, Competency, JdSkill, PartSubmitted, PlanContract, PrecheckResult,
+    CandidateJoined, CandidateSpoke, Competency, JdSkill, PartSubmitted, PlanContract, PrecheckResult,
     ScoreColumn, SeniorityLevel, SkillKind, Tick, Variant,
 )
 from app.orchestrator.adapters.mock import mock_ports
@@ -73,3 +73,15 @@ def test_mic_check_line_is_said_once_per_main():
     s = _session()
     _silence_rounds(s, 2)
     assert [t.content for t in s.ctx.transcript.turns if t.role == "agent"][-1] == AUDIO_CHECK
+
+
+def test_filler_then_silence_gets_move_on_check_not_next_main():
+    s = _session()
+    s.send(CandidateSpoke(ts=T0 + 10, text="ừm"))  # unclear line; the silence clock restarts
+    t = T0 + 10
+    for _ in range(2):
+        t += RULES.qa_silence_s + 1
+        s.send(Tick(ts=t))
+    log = [(q.move or "-", q.main_index) for q in s.ctx.question_log]
+    assert log == [("-", 0), ("unclear", None), ("nudge", None), ("move_on_check", None)]
+    assert [x.content for x in s.ctx.transcript.turns if x.role == "agent"][-1] == MOVE_ON_CHECK

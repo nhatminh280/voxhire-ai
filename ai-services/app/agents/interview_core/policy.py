@@ -102,15 +102,15 @@ def _next_main_refusing(ctx: InterviewContext, trigger: str) -> AgentReply:
 
 
 def _spoke_since_main(ctx: InterviewContext, p: QaProgress) -> bool:
-    """Did the candidate say anything after the current main question was asked?"""
+    """Did the candidate answer after the current main question? Filler is not an answer."""
     main_at = max((q.ts for q in ctx.question_log
                    if q.phase == SessionPhase.qa and q.main_index == p.current_index), default=_NEG_INF)
     turns = ctx.transcript.turns if ctx.transcript else []
-    return any(t.role == "candidate" and t.ts > main_at for t in turns)
+    return any(t.role == "candidate" and t.ts > main_at and not is_unclear(t.content) for t in turns)
 
 
 def _ever_spoke(ctx: InterviewContext) -> bool:
-    """Has the candidate said anything at all in this interview?"""
+    """Any sound at all proves the mic works, so filler counts here."""
     return any(t.role == "candidate" for t in (ctx.transcript.turns if ctx.transcript else []))
 
 

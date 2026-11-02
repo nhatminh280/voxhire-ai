@@ -32,7 +32,11 @@ def is_hallucination(text: str) -> bool:
     return contains_phrase(text, HALLUCINATIONS)
 
 
+def words(text: str) -> list[str]:
+    """Lower-case words of ``text``, punctuation dropped."""
+    return _PUNCT.sub(" ", unicodedata.normalize("NFC", text).lower()).split()
+
+
 def is_unclear(text: str) -> bool:
     """True when ``text`` has no word left, or only filler words."""
-    words = _PUNCT.sub(" ", unicodedata.normalize("NFC", text).lower()).split()
-    return all(w in FILLERS for w in words)
+    return all(w in FILLERS for w in words(text))
