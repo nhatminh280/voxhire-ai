@@ -151,7 +151,7 @@ def load_noise_pool(out_dir: Path, seed: int) -> tuple[list[str], list[str]]:
     import pyarrow.parquet as pq
     from huggingface_hub import HfFileSystem
 
-    fs = HfFileSystem()
+    fs = HfFileSystem(token=False)  # public data: send no token, skip ~/.cache lookup
     files = sorted(fs.ls(f"datasets/{MUSAN_REPO}/noise", detail=False))
     pool_dir = out_dir / "_noise"
     pool_dir.mkdir(parents=True, exist_ok=True)
@@ -185,7 +185,7 @@ def load_vimedcss(n: int, seed: int, out_dir: Path) -> list[dict]:
     import pyarrow.parquet as pq
     from huggingface_hub import HfFileSystem, hf_hub_download
 
-    meta = hf_hub_download(VIMEDCSS_REPO, "ViMedCSS-Metadata/test_set.csv", repo_type="dataset")
+    meta = hf_hub_download(VIMEDCSS_REPO, "ViMedCSS-Metadata/test_set.csv", repo_type="dataset", token=False)
     cands = []
     with open(meta, encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
@@ -194,7 +194,7 @@ def load_vimedcss(n: int, seed: int, out_dir: Path) -> list[dict]:
                           "duration_s": float(r["duration_seconds"]), "en_spans": terms})
     sample = select_sample(cands, n, seed)
     want = {c["source_id"] for c in sample}
-    fs = HfFileSystem()
+    fs = HfFileSystem(token=False)  # public data: send no token, skip ~/.cache lookup
     shards = sorted(fs.glob(f"datasets/{VIMEDCSS_REPO}/data/test-*.parquet"))
     found = 0
     for shard in shards:

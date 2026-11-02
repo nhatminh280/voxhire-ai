@@ -24,8 +24,8 @@ Needs `ffmpeg` in PATH. Output: `data/<set>/{clean,noisy,badmic}/*.wav` (16 kHz 
 | MUSAN noise | OpenSLR 17 (`openslr.org/resources/17/musan.tar.gz`, 11 GB, open). Used the HF mirror `corypaik/musan`, config `noise` (930 files, ~700 MB, not gated) | Open | CC BY 4.0 (mirror card; MUSAN itself is CC BY 4.0; noise comes from Freesound and SoundBible, per-file licences are under `licenses/noise/` in the mirror) | The official tar.gz lists `music/` first, so the noise part cannot be fetched alone; the mirror avoids an 11 GB download |
 
 Caveats:
-- ViMedCSS `en_spans` are annotator-marked "code-switch terms", many of them loanwords or transliterations
-  (e.g. `gen`, `lipid`, `methionin`) or proper names (`Warburg`), not strictly English. The domain is medical, not IT.
+- ViMedCSS `en_spans` are annotator-marked "code-switch terms", many of them loanwords, transliterations
+  or proper names (e.g. `Warburg`), not strictly English. The domain is medical, not IT.
 - ViMedCSS clips are cut at whole seconds (1-17 s in this sample).
 - MUSAN noise has no per-file labels, so **keyboard typing cannot be picked out**; no-speech clips are
   silence plus random MUSAN noise. Some MUSAN noise files may contain voices; not listened to.
@@ -38,7 +38,8 @@ Caveats:
 1. Log in to Hugging Face, open https://huggingface.co/datasets/speechcolab/gigaspeech2, fill the form,
    tick both boxes, submit (auto-approved). Read the terms: non-commercial only; the company is a for-profit
    company, so confirm that an internal benchmark is acceptable.
-2. Create a read token (Settings > Access Tokens) and `export HF_TOKEN=...` (the script reads only this env var, never a token file; never write it to the repo).
+2. Create a read token (Settings > Access Tokens) and `export HF_TOKEN=...` (the script reads only this env var; the public ViMedCSS and MUSAN calls pass `token=False`, so no token and no
+   `~/.cache/huggingface/token` is used there; never write the token to the repo).
 3. `.venv/bin/python prepare.py --sets gigaspeech2` (downloads 1.47 GB). **The GigaSpeech 2 path has never been run**:
    it assumes `test.tsv` is `<id>\t<text>` and the tar holds `<id>.wav`; adjust `load_gigaspeech2` if not.
 
