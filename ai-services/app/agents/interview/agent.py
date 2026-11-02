@@ -4,7 +4,7 @@ import logging
 import os
 import random
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 from livekit.agents import (
@@ -15,6 +15,7 @@ from livekit.agents import (
     WorkerOptions,
     cli,
     room_io,
+    stt,
 )
 from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASONS
 from livekit.plugins import silero
@@ -37,6 +38,7 @@ from app.infra.mcp_client import build_mcp_server
 from app.infra.stt import build_stt
 from app.infra.tts import build_tts
 from app.orchestrator.config import TimingRules
+from app.orchestrator.utterance import is_hallucination
 
 logger = logging.getLogger("interview-agent")
 
@@ -169,8 +171,25 @@ class OrchestratorVoiceAgent(Agent):
         self._on_turn = on_turn
         self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
 
+    async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
+        """R1: drop a FINAL transcript that is a known STT hallucination; other events pass."""
+        async for ev in Agent.default.stt_node(self, audio, model_settings):
+            text = ev if isinstance(ev, str) else (
+                ev.alternatives[0].text
+                if ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives
+                else ""
+            )
+            if text and is_hallucination(text):
+                logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
+                continue
+            yield ev
+
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:  # noqa: ANN001
-        task = asyncio.create_task(self._on_turn(new_message.text_content or ""))
+        text = new_message.text_content or ""
+        if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
+            logger.info("dropped a hallucinated turn (%d chars)", len(text))
+            return
+        task = asyncio.create_task(self._on_turn(text))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -180,7 +199,7 @@ def _build_orchestrator_session(config: SessionConfig) -> AgentSession:
     return AgentSession(
         stt=build_stt(settings, config.language),
         tts=build_tts(settings, config.language),
-        vad=silero.VAD.load(),
+        vad=silero.VAD.load(min_speech_duration=settings.orchestrator_vad_min_speech_s),
         turn_handling=_build_turn_handling(config),
     )
 

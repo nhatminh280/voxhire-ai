@@ -1,0 +1,27 @@
+"""R1: the pure input gate (blocklist of STT hallucinations, filler-only detection)."""
+
+import pytest
+
+from app.orchestrator.utterance import is_hallucination, is_unclear
+
+
+@pytest.mark.parametrize("t", [" Hãy subscribe cho kênh Ghiền Mì Gõ Để không bỏ lỡ những video hấp dẫn",
+                               " Cảm ơn các bạn đã theo dõi.", "Hãy like và subscribe nhé",
+                               "cam on cac ban da theo doi"])
+def test_known_hallucinations_are_caught(t):
+    assert is_hallucination(t)
+
+
+def test_real_thanks_pass_blocklist():
+    for t in ("Em cảm ơn anh", "cảm ơn bạn đã hỏi", "Cảm ơn", "Bạn có thể lặp lại câu hỏi cho tôi", ""):
+        assert not is_hallucination(t), t
+
+
+@pytest.mark.parametrize("t", ["", "...", "ừm", "Ờ ờ", " K", "à, ừm."])
+def test_fillers_are_unclear(t):
+    assert is_unclear(t)
+
+
+def test_short_real_answers_are_not_unclear():
+    for t in ("Có", "Dạ", "Không", "Python", "Đâu", "Khám.", "Dạ không ạ"):
+        assert not is_unclear(t), t

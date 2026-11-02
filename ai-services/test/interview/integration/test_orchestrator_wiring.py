@@ -9,6 +9,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from livekit.agents import Agent, stt
 
 from app.agents.interview import agent as agent_mod
 from app.agents.interview.agent import (
@@ -256,11 +257,61 @@ def test_orchestrator_session_has_no_llm(monkeypatch):
     monkeypatch.setattr(agent_mod, "AgentSession", Fake)
     monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: "stt")
     monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
-    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda: "vad"))
+    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
     assert seen["stt"] == "stt" and seen["tts"] == "tts" and seen["vad"] == "vad"
     assert "turn_handling" in seen
     assert "llm" not in seen and "mcp_servers" not in seen
+
+
+def test_orchestrator_session_vad_drops_short_blips(monkeypatch):
+    vad_kwargs: dict = {}
+
+    def fake_load(**kw):
+        vad_kwargs.update(kw)
+        return "vad"
+
+    monkeypatch.setattr(agent_mod, "AgentSession", lambda **kw: None)
+    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: "stt")
+    monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
+    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(fake_load))
+    _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
+    assert vad_kwargs == {"min_speech_duration": 0.4}  # R1: tiếng động 0,22-0,32 s không tới STT
+
+
+async def test_stt_node_drops_only_the_hallucinated_final(monkeypatch):
+    texts = [" K", " Hãy subscribe cho kênh Ghiền Mì Gõ", " Bạn có thể lặp lại câu hỏi cho tôi"]
+
+    async def fake_stt_node(agent, audio, model_settings):
+        yield SimpleNamespace(type=stt.SpeechEventType.START_OF_SPEECH, alternatives=[])
+        for t in texts:
+            yield stt.SpeechEvent(
+                type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+                alternatives=[stt.SpeechData(language="vi", text=t)],
+            )
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+
+    async def on_turn(text: str) -> None:
+        pass
+
+    out = [e async for e in OrchestratorVoiceAgent(on_turn).stt_node(None, None)]
+    finals = [e.alternatives[0].text for e in out if e.type == stt.SpeechEventType.FINAL_TRANSCRIPT]
+    assert finals == [" K", " Bạn có thể lặp lại câu hỏi cho tôi"]
+    assert out[0].type == stt.SpeechEventType.START_OF_SPEECH  # non-final events pass through
+
+
+async def test_voice_agent_drops_blocklisted_turn():
+    got: list[str] = []
+
+    async def on_turn(text: str) -> None:
+        got.append(text)
+
+    voice = OrchestratorVoiceAgent(on_turn)
+    await voice.on_user_turn_completed(None, SimpleNamespace(text_content=" Cảm ơn các bạn đã theo dõi."))
+    await voice.on_user_turn_completed(None, SimpleNamespace(text_content="em chào anh"))
+    await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), WAIT)
+    assert got == ["em chào anh"]
 
 
 async def test_orchestrator_path_never_builds_pacing_clock(monkeypatch):
