@@ -98,6 +98,11 @@ class SessionStore:
         # lock. In memory: lost on restart (Claude chọn). An entry goes only when a worker call drains it,
         # so an ended session keeps its queued ``end`` for the worker still attached.
         self._outbox: dict[str, list[dict]] = {}
+        # I1: candidate lines that reached the server while a queued agent line (a ``say`` in the
+        # outbox) was not yet delivered, per interview, under the same lock. Applying such a line
+        # would answer a question the candidate has not heard (e.g. the review question after a
+        # backend submit), so it waits and is applied as the start of the candidate's next line.
+        self._held: dict[str, list[str]] = {}
 
     # ----- public API ------------------------------------------------------------------
 
@@ -126,6 +131,9 @@ class SessionStore:
 
         A backend event (``BACKEND_EVENTS``) returns ``actions == []`` and ``queued``: its actions go
         to the outbox. Any other call returns the outbox first, then its own actions, and empties it.
+        I1: a ``candidate_spoke`` that arrives while the outbox holds a ``say`` only gets the outbox;
+        its text is held and becomes the start of the next ``candidate_spoke`` (or is applied alone
+        by a tick once the current deadline is due), so it never answers a line not yet heard.
 
         ``KeyError`` (no such session) and ``ValueError`` (bad id or event) come from the checks
         before the event is applied. Anything that fails after that is a ``RuntimeError``: the
@@ -139,13 +147,30 @@ class SessionStore:
             now = self._clock()
             ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
-            if ev.type == "tick" and self._skip_idle_ticks:
+            backend = ev.type in BACKEND_EVENTS
+            if ev.type == "candidate_spoke" and self._say_queued(interview_id):
+                # I1: hand over the queued line first; this utterance waits (not applied, not lost).
+                self._held.setdefault(interview_id, []).append(ev.text)
+                return self._deliver(interview_id, await self._view(session), backend=False)
+            first: Event | None = None  # held lines applied before this event (deadline tick only)
+            if ev.type == "candidate_spoke" and interview_id in self._held:
+                ev = ev.model_copy(update={"text": self._take_held(interview_id, ev.text)})
+                event = {**event, "text": ev.text}
+            elif ev.type == "tick" and interview_id in self._held and not self._say_queued(interview_id):
+                ctx = await self._ctx(session)
+                if ctx.deadline is not None and now >= ctx.deadline:
+                    # The window closes without another line: keep the held words in the transcript
+                    # (their answer, if any, is what the deadline would decide anyway).
+                    first = self._parse({"type": "candidate_spoke", "ts": now,
+                                         "text": self._take_held(interview_id)})
+            if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
                     # same result as the FSM, minus a checkpoint; the outbox is still handed over
                     return self._deliver(interview_id, await self._view(session), backend=False)
             try:
-                trace = await asyncio.to_thread(session.send, ev)
+                trace = await asyncio.to_thread(session.send, first) if first is not None else []
+                trace += await asyncio.to_thread(session.send, ev)
                 if follow_up is not None:
                     # Called once with the ctx after the event; its events do not call it again [R3#10].
                     # All are validated before the first is sent, so a bad one applies none.
@@ -155,7 +180,7 @@ class SessionStore:
                         extra = extra.model_copy(update={"ts": self._clock()})
                         trace += await asyncio.to_thread(session.send, extra)
                 view = await self._view(session, trace=trace, action_filter=action_filter)
-                return self._deliver(interview_id, view, backend=ev.type in BACKEND_EVENTS)
+                return self._deliver(interview_id, view, backend=backend)
             except Exception as exc:
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
@@ -198,6 +223,13 @@ class SessionStore:
             return view.model_copy(update={"actions": [], "queued": len(view.actions)})
         queued = self._outbox.pop(interview_id, [])
         return view.model_copy(update={"actions": queued + view.actions}) if queued else view
+
+    def _say_queued(self, interview_id: str) -> bool:
+        return any("say" in a for a in self._outbox.get(interview_id, []))
+
+    def _take_held(self, interview_id: str, text: str | None = None) -> str:
+        """Held lines (arrival order) plus ``text``, as one utterance; the held entry is removed."""
+        return " ".join(self._held.pop(interview_id) + ([text] if text is not None else []))
 
     def _is_idle(self, ctx: InterviewContext, now: float) -> bool:
         due = next_due(ctx, self._rules)

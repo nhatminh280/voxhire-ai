@@ -625,3 +625,103 @@ async def test_timer_warning_ui_reaches_worker(store, clock):
     v = await store.send("i1", TICK)
     assert [a for a in v.actions if "ui" in a and a["ui"]["type"] == "ui:timer_warning"] == [
         {"ui": {"type": "ui:timer_warning", "payload": {"phase": "coding"}}}]
+
+
+# ----- I1: a candidate line that reaches the server while a queued agent line waits is held -----
+
+EARLY = {"type": "candidate_spoke", "text": "em nộp bài nhé"}
+ANSWER = {"type": "candidate_spoke", "text": "dạ độ phức tạp O(n) ạ"}
+
+
+async def _state(store, iid="i1"):
+    return await store._ctx(await store._open(iid))
+
+
+async def _candidate_lines(store, iid="i1"):
+    return [t.content for t in (await _state(store, iid)).transcript.turns if t.role == "candidate"]
+
+
+async def _review_reaches_worker_first(store, clock):
+    """Backend submit, then the candidate speaks before the worker's next tick (the reviewer's probe)."""
+    await store.send("i1", SUBMIT)  # backend: the review question waits in the outbox
+    review = list(store._outbox["i1"])
+    v = await store.send("i1", EARLY)
+    assert v.actions == review  # the queued question goes out; the early line is not applied
+    ctx = await _state(store)
+    assert ctx.post_problem_open and ctx.transcript.turns[-1].role == "agent"  # still waiting for the answer
+    assert store._held == {"i1": ["em nộp bài nhé"]}
+    return v
+
+
+async def test_early_speech_does_not_skip_review_of_item_1(store, clock):
+    await _in_coding(store, clock)
+    v = await _review_reaches_worker_first(store, clock)
+    assert _ui_of(v, "ui:problem") == [] and (await _state(store)).problem_index == 0
+    clock.advance(1)
+    t = await store.send("i1", TICK)  # the worker ticks while the question plays: nothing moves on
+    assert t.actions == [] and (await _state(store)).problem_index == 0
+    w = await store.send("i1", ANSWER)  # the answer the candidate gives after hearing the question
+    assert [p["index"] for p in _ui_of(w, "ui:problem")] == [1] and _says(w)  # it answers the review
+    assert (await _state(store)).problem_index == 1
+    lines = await _candidate_lines(store)
+    assert lines.count("em nộp bài nhé dạ độ phức tạp O(n) ạ") == 1  # held line kept, once, in order
+    assert not any(x == "em nộp bài nhé" for x in lines) and store._held == {}
+
+
+async def test_early_speech_does_not_skip_review_of_last_item(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", TICK)  # review question of item 1
+    await store.send("i1", ANSWER)  # item 2 starts
+    assert (await _state(store)).problem_index == 1
+    v = await _review_reaches_worker_first(store, clock)
+    assert v.state == "in_coding" and {"end": True} not in v.actions
+    w = await store.send("i1", ANSWER)
+    assert w.state == "completed" and w.actions[-1] == {"end": True}
+    assert (await _candidate_lines(store)).count("em nộp bài nhé dạ độ phức tạp O(n) ạ") == 1
+
+
+async def test_held_lines_apply_once_in_arrival_order(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", EARLY)  # held, the question goes out
+    await store.send("i1", SUBMIT)  # rejected by the FSM (already submitted): nothing new queued
+    await store.send("i1", ANSWER)
+    lines = await _candidate_lines(store)
+    assert lines.count("em nộp bài nhé dạ độ phức tạp O(n) ạ") == 1 and store._held == {}
+
+
+async def test_two_early_lines_both_held(store, clock):
+    await _in_coding(store, clock)
+    await _review_reaches_worker_first(store, clock)
+    store._outbox["i1"] = [{"say": "một câu khác đang chờ"}]  # another queued line (e.g. a code_run comment)
+    v = await store.send("i1", {"type": "candidate_spoke", "text": "à"})
+    assert v.actions == [{"say": "một câu khác đang chờ"}] and store._held == {"i1": ["em nộp bài nhé", "à"]}
+    await store.send("i1", ANSWER)
+    assert (await _state(store)).problem_index == 1
+    assert (await _candidate_lines(store)).count("em nộp bài nhé à dạ độ phức tạp O(n) ạ") == 1
+
+
+async def test_held_line_kept_when_review_window_runs_out(store, clock):
+    await _in_coding(store, clock)
+    await _review_reaches_worker_first(store, clock)
+    clock.advance(200)  # the candidate stays silent past the review window
+    v = await store.send("i1", TICK)
+    assert (await _state(store)).problem_index == 1 and _ui_of(v, "ui:problem")
+    assert (await _candidate_lines(store)).count("em nộp bài nhé") == 1 and store._held == {}
+
+
+async def test_no_hold_without_a_queued_say(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", TICK)  # the question reaches the worker: the outbox is empty
+    v = await store.send("i1", ANSWER)
+    assert store._held == {} and (await _state(store)).problem_index == 1 and _ui_of(v, "ui:problem")
+    assert (await _candidate_lines(store))[-1] == "dạ độ phức tạp O(n) ạ"
+
+
+async def test_no_hold_when_outbox_has_only_non_say(store):
+    await store.create("i1", REQ)
+    await store.send("i1", CANCEL)  # outbox: [end]
+    v = await store.send("i1", {"type": "candidate_spoke", "text": "alo"})
+    assert v.actions == [{"end": True}] and store._held == {}  # applied (the FSM rejects it), not held
