@@ -113,6 +113,11 @@ class AssignmentRequest(BaseModel):
         "honor when choosing the assignment type and AI-assistant setting.",
     )
     special_requirements: str | None = None
+    language: str | None = Field(
+        default=None,
+        description="Session language 'vi' / 'en' (e.g. 'vi-VN' is accepted). "
+        "Inferred from the JD when missing.",
+    )
 
 
 class AssignmentRecord(BaseModel):
