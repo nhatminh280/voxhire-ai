@@ -28,7 +28,8 @@ PURPOSES = (
 
 
 class LLMProviderError(ValueError):
-    """Unknown provider/purpose, or a non-mock provider with no model id."""
+    """Unknown provider/purpose, or a non-mock provider with no model id
+    or endpoint."""
 
 
 # purpose -> TODAY's model expression, verbatim (legacy chain preserved)
@@ -102,6 +103,45 @@ class ProviderSpec(ABC):
             f"llm_provider {self.provider_id!r} has no model id for purpose "
             f"{purpose!r}: set LLM_{purpose.upper()}_MODEL, LLM_MODEL, or the "
             f"purpose's settings field (configs/ai-services.yml)"
+        )
+
+    def resolve_endpoint(self) -> str:
+        """The OpenAI-compatible endpoint: the settings field (process env >
+        configs/ai-services.yml) > fail-fast (mock exempt).
+
+        Without this guard a misconfigured non-mock provider falls through
+        to the SDK's default https://api.openai.com/v1 — an opaque 401 that
+        also ships the gateway key and the CV/JD payload to the wrong host.
+        """
+        url = (self.settings.openai_base_url or "").strip()
+        if url:
+            return url
+        if self.provider_id == "mock":
+            return ""
+        raise LLMProviderError(
+            f"llm_provider {self.provider_id!r} has no endpoint: set "
+            f"OPENAI_BASE_URL in the environment or openai_base_url in "
+            f"configs/ai-services.yml"
+        )
+
+    def resolve_voice_model_id(self) -> str:
+        """The voice worker's model id — the livekit path bypasses the
+        purpose chain, so it gets its own resolution: the settings field
+        (env OPENAI_MODEL > yml) > LLM_MODEL env > fail-fast (mock exempt),
+        mirroring resolve_model_id's tail (v0's compose pinned
+        OPENAI_MODEL from LLM_MODEL, hence the fallback)."""
+        model = (self.settings.openai_model or "").strip()
+        if model:
+            return model
+        default = os.environ.get("LLM_MODEL", "")
+        if default:
+            return default
+        if self.provider_id == "mock":
+            return ""
+        raise LLMProviderError(
+            f"llm_provider {self.provider_id!r} has no model id for the "
+            f"voice worker: set OPENAI_MODEL (or LLM_MODEL) in the "
+            f"environment or openai_model in configs/ai-services.yml"
         )
 
     # ── per-purpose run options (concrete in base; providers may override) ─

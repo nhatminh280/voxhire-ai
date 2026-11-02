@@ -110,7 +110,7 @@ class GLMApiProviderSpec(ProviderSpec):
         return OpenAIChatCompletionClient(
             model=self.resolve_model_id(purpose),
             api_key=self.settings.openai_api_key or None,
-            base_url=self.settings.openai_base_url or None,
+            base_url=self.resolve_endpoint(),
             response_parser=_glm_reasoning_fallback,
         )
 
@@ -119,11 +119,14 @@ class GLMApiProviderSpec(ProviderSpec):
         # **get_chat_options splat, which now carries extra_body.
         return AsyncOpenAI(
             api_key=self.settings.openai_api_key,
-            base_url=self.settings.openai_base_url or None,
+            base_url=self.resolve_endpoint(),
         )
 
     def livekit_llm(self) -> openai.LLM:
-        # vllm's shape plus extras. api_key goes through the NOT_GIVEN
+        # vllm's shape plus extras. Model id and endpoint go through the
+        # base resolvers (fail-fast, mock exempt) — the voice path used to
+        # pass them raw, so an unset OPENAI_MODEL built a worker that only
+        # failed per dispatched job. api_key goes through the NOT_GIVEN
         # sentinel rather than raw "": the plugin raises on an explicitly
         # given falsy key, so the sentinel hands an empty key to the SDK's
         # env fallback instead. max_tokens rides in extra_body because the
@@ -138,9 +141,9 @@ class GLMApiProviderSpec(ProviderSpec):
         # instead of the fail-fast the other two paths give. See the module
         # docstring and the spike's streaming probe.
         return openai.LLM(
-            model=self.settings.openai_model,
+            model=self.resolve_voice_model_id(),
             api_key=self.settings.openai_api_key or NOT_GIVEN,
-            base_url=self.settings.openai_base_url or NOT_GIVEN,
+            base_url=self.resolve_endpoint(),
             temperature=self.settings.interview_temperature,
             max_completion_tokens=self.settings.interview_max_tokens,
             extra_body={

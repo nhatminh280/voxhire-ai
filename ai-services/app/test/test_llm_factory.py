@@ -5,6 +5,10 @@ Resolution precedence (the P2 env seam):
   pre-factory sites, i.e. configs/ai-services.yml) > LLM_MODEL env >
   fail-fast for non-mock providers.
 
+The endpoint and the voice worker's model id get the same tail: settings
+field > (voice only) LLM_MODEL env > fail-fast (mock exempt) — a blank
+endpoint must never fall through to the SDK's api.openai.com default.
+
 All construction is offline — no network happens in these tests.
 """
 
@@ -205,6 +209,43 @@ def test_mock_provider_exempt(monkeypatch):
 
     s = _settings(planning_model="", openai_model="", assignment_model="")
     assert _MockSpec(s).resolve_model_id("planning") == ""
+    # the endpoint and voice-model resolvers honor the same exemption
+    s2 = _settings(openai_base_url="", openai_model="")
+    assert _MockSpec(s2).resolve_endpoint() == ""
+    assert _MockSpec(s2).resolve_voice_model_id() == ""
+
+
+# ── endpoint + voice-model fail-fast (review: no silent api.openai.com) ──────
+
+@pytest.mark.parametrize("provider", ["vllm", "glm-api"])
+def test_fail_fast_missing_endpoint(provider, monkeypatch):
+    # A blank endpoint must raise BEFORE any client exists — the old
+    # ``or None``/``or NOT_GIVEN`` pass-through let the SDK silently target
+    # its api.openai.com default (an opaque 401 that also ships the gateway
+    # key and the CV/JD payload to the wrong host).
+    _clear_llm_env(monkeypatch)
+    s = _settings(llm_provider=provider, openai_base_url="")
+    spec = get_provider(s)
+    with pytest.raises(LLMProviderError, match="OPENAI_BASE_URL"):
+        spec.chat_client("planning")
+    with pytest.raises(LLMProviderError, match="OPENAI_BASE_URL"):
+        spec.raw_async_client("code_review")
+    with pytest.raises(LLMProviderError, match="OPENAI_BASE_URL"):
+        spec.livekit_llm()
+
+
+def test_fail_fast_missing_voice_model_id(monkeypatch):
+    # The voice path bypasses the purpose chain, so it needs its own guard:
+    # an unset OPENAI_MODEL used to build a worker that only failed per
+    # dispatched job (v0's compose derived it from LLM_MODEL — so that env
+    # var stays a valid fallback).
+    _clear_llm_env(monkeypatch)
+    s = _settings(openai_model="")
+    with pytest.raises(LLMProviderError, match="OPENAI_MODEL"):
+        get_provider(s).livekit_llm()
+
+    monkeypatch.setenv("LLM_MODEL", "global-m")
+    assert get_provider(s).resolve_voice_model_id() == "global-m"
 
 
 # ── chat-client args ─────────────────────────────────────────────────────────
@@ -256,8 +297,10 @@ def test_api_key_none_fallback(monkeypatch):
 
 def test_livekit_llm_args_parity_row(monkeypatch):
     # The voice row of the parity contract, pinned argument-by-argument like
-    # the chat/raw rows above: api_key RAW (empty stays "", never None) and
-    # base_url `or NOT_GIVEN` (empty -> the sentinel, never None).
+    # the chat/raw rows above: api_key RAW (empty stays "", never None).
+    # base_url now goes through resolve_endpoint (fail-fast on empty — see
+    # test_fail_fast_missing_endpoint), so only the truthy pass-through is
+    # pinnable here.
     _clear_llm_env(monkeypatch)
     captured: dict = {}
 
@@ -269,7 +312,6 @@ def test_livekit_llm_args_parity_row(monkeypatch):
 
     s = _settings(
         openai_api_key="",
-        openai_base_url="",
         interview_temperature=0.5,
         interview_max_tokens=222,
     )
@@ -277,7 +319,7 @@ def test_livekit_llm_args_parity_row(monkeypatch):
 
     assert captured["model"] == "voice-model"
     assert captured["api_key"] == ""  # raw — no `or None` on the voice row
-    assert captured["base_url"] is NOT_GIVEN
+    assert captured["base_url"] == "http://test:8100/v1"
     assert captured["temperature"] == 0.5
     assert captured["max_completion_tokens"] == 222
 
@@ -494,7 +536,9 @@ def test_glm_postprocess_raises_when_both_empty():
 def test_glm_livekit_llm_args(monkeypatch):
     # The voice row for glm-api: vllm's argument shape plus extras, with the
     # api_key going through the NOT_GIVEN sentinel (the plugin raises on an
-    # explicitly given falsy key, unlike the chat path's `or None`).
+    # explicitly given falsy key, unlike the chat path's `or None`). The
+    # model id and endpoint go through the fail-fast resolvers, so only the
+    # satisfied-config shapes are pinnable here.
     _clear_llm_env(monkeypatch)
     captured: dict = {}
 
@@ -506,7 +550,6 @@ def test_glm_livekit_llm_args(monkeypatch):
 
     s = _glm_settings(
         openai_api_key="",
-        openai_base_url="",
         interview_temperature=0.5,
         interview_max_tokens=222,
     )
@@ -514,7 +557,7 @@ def test_glm_livekit_llm_args(monkeypatch):
 
     assert captured["model"] == "voice-model"
     assert captured["api_key"] is NOT_GIVEN  # empty -> sentinel, not a raise
-    assert captured["base_url"] is NOT_GIVEN
+    assert captured["base_url"] == "http://test:8100/v1"
     assert captured["temperature"] == 0.5
     assert captured["max_completion_tokens"] == 222
     # re-ridden: the plugin only ever sends max_completion_tokens
