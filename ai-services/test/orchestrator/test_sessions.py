@@ -861,6 +861,9 @@ async def test_code_run_race_is_answered_at_once(saver, clock, tmp_path):
 
 async def test_agent_spoke_is_a_worker_event(store):
     await store.create("i1", REQ)
+    queued = await store.send("i1", CANCEL)  # a backend event queues {"end": true} in the outbox
+    assert queued.queued == 1 and queued.actions == []
     v = await store.send("i1", {"type": "agent_spoke"})  # accepted: no ValueError
-    assert v.queued == 0 and store._outbox == {}  # worker event: never queued
-    assert v.rejected == []  # outside the session it is ignored, not rejected
+    assert v.actions == [{"end": True}]  # a worker event drains the outbox, as a tick does
+    assert v.queued == 0 and store._outbox == {}
+    assert v.rejected == []  # ended session: ignored, not rejected

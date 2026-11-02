@@ -99,6 +99,9 @@ class OrchestratorDriver:
         # window from then. Off by default (Claude chọn): the real worker turns it on.
         self._report_playout = report_playout
         self._reminded = False  # a proctor reminder spoke since the last event: report it on the next tick
+        # M1 (Claude chọn): bumped for every response that carries actions; a cut line is not replayed
+        # when a newer response arrived meanwhile (its lines are the current ones).
+        self._responses = 0
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
@@ -158,9 +161,13 @@ class OrchestratorDriver:
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
-        spoke = await self.run(resp.get("actions") or [], speak=speak)
+        if resp.get("actions"):
+            self._responses += 1
+        spoke = await self.run(resp.get("actions") or [], speak=speak, gen=self._responses)
         if spoke and self._report_playout and not self.ended:
-            await self._send_and_handle({"type": "agent_spoke"})  # R6: failure is harmless, it is optional
+            # R6: failure is harmless, it is optional; M5: this report also covers a past reminder
+            if await self._send_and_handle({"type": "agent_spoke"}):
+                self._reminded = False
         if resp.get("state") in END_STATES and not self._end_sent:
             await self.run([{"end": True}])
         if resp.get("state") != "disconnected":
@@ -301,6 +308,8 @@ class OrchestratorDriver:
         if self._report_playout and self._reminding.is_set():
             self._reminded = True  # R6: a proctor reminder is speaking; the window restarts after it
             return
+        if self._report_playout and self._run_lock.locked():
+            return  # M2: a run is speaking (or between its lines): agent_spoke follows it
         if self._user_busy():  # R7: never talk over the candidate
             return
         if self._agent_busy():  # I1: the silence clock must not run while the agent talks
@@ -355,10 +364,11 @@ class OrchestratorDriver:
 
     # ----- actions -----
 
-    async def run(self, actions: list[dict], *, speak: bool = True) -> bool:
+    async def run(self, actions: list[dict], *, speak: bool = True, gen: int | None = None) -> bool:
         """Run actions in order. ``speak=False`` drops say/switch_mode/ui (nobody in the room).
         True when at least one ``say`` was played."""
         spoke = False
+        gen = self._responses if gen is None else gen  # taken before waiting for the lock
         async with self._run_lock:
             skip = False  # after a failed say the rest is dropped, but an end still goes through
             for action in actions:
@@ -370,7 +380,7 @@ class OrchestratorDriver:
                 if skip or self.ended or not speak:
                     continue
                 if "say" in action:
-                    played = await self._say(action["say"])
+                    played = await self._say(action["say"], gen)
                     spoke = spoke or played
                     skip = not played
                 elif "switch_mode" in action:
@@ -433,7 +443,7 @@ class OrchestratorDriver:
                 return
             await asyncio.sleep(_REMINDING_POLL_S)
 
-    async def _say(self, text: str) -> bool:
+    async def _say(self, text: str, gen: int | None = None) -> bool:
         """Speak and wait until played out. False when the session is gone [Rv21].
 
         R8: a line a proctoring reminder cut off is played again once, after the reminder."""
@@ -441,6 +451,9 @@ class OrchestratorDriver:
             await self._hold_for_reminder()
             if self.ended:  # the call ended while we waited
                 return False
+            if attempt == 1 and gen is not None and self._responses != gen:
+                logger.info("cut line not replayed: newer response pending")  # M1
+                return True
             try:
                 if self.session is None:
                     raise RuntimeError("no session")

@@ -17,7 +17,7 @@ from app.orchestrator.graph import Session
 from test.orchestrator.factories import T0, make_request
 from test.orchestrator.test_live_interview import Fake, make_live
 
-RULES = TimingRules(qa_silence_s=40)  # the live server value (serve.py VOICE_QA_SILENCE_S)
+RULES = TimingRules(qa_silence_s=40)  # this flow's own window (the live default is 30 s, serve.py)
 NUDGES = ["Bạn có thể chia sẻ về một dự án cụ thể mà bạn từng làm không?",
           "Bạn có thể bắt đầu từ một lỗi nhỏ mà bạn nhớ nhất không?",
           "Bạn cứ thoải mái suy nghĩ rồi chia sẻ với mình nhé?"]

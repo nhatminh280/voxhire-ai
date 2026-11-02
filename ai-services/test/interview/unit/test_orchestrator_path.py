@@ -92,6 +92,7 @@ class FakeSession:
         self.reminder_s = 0.1  # how long that reminder holds the line
         self.on_cut = None  # called when a say is cut, e.g. to end the call meanwhile
         self.reminding = reminding
+        self.playout_s = 0.0  # how long each say takes to play out
 
     def say(self, text: str, allow_interruptions: bool = True):
         if self.closed:
@@ -107,7 +108,7 @@ class FakeSession:
             interrupted = cut
 
             async def wait_for_playout(self_inner) -> None:
-                await asyncio.sleep(0)
+                await asyncio.sleep(session.playout_s)
                 log.append("playout")
                 if not cut:
                     return
@@ -1262,3 +1263,52 @@ async def test_no_replay_after_end():
     rig.session.on_cut = lambda: setattr(rig.driver, "ended", True)  # the call ends during the reminder
     await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
     assert rig.said == [PROBLEM]
+
+
+async def test_stale_replay_is_skipped_when_a_newer_response_is_pending(caplog):
+    # M1: a tick's line is cut by a reminder; a candidate_spoke reply lands during the reminder
+    rig = Rig({"tick": [view("in_qa", [{"say": "Câu 3?"}])],
+               "candidate_spoke": [view("in_qa", [{"say": "Câu 4?"}])]}, report_playout=True)
+    rig.session.cut, rig.session.cut_by_reminder, rig.session.reminder_s = [True], True, 0.3
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        tick = asyncio.create_task(rig.driver.tick_once())
+        await asyncio.sleep(0.1)  # the line is cut, the reminder holds the line
+        turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+        await asyncio.wait_for(asyncio.gather(tick, turn), 3)
+    assert rig.said == ["Câu 3?", "Câu 4?"]
+    assert any("newer response pending" in r.getMessage() and r.levelno == logging.INFO
+               for r in caplog.records)
+    assert not any("Câu" in r.getMessage() for r in caplog.records)
+
+
+async def test_tick_is_skipped_during_a_multi_say_run_only_when_reporting():
+    # M2: a tick between two lines of a run must not start the silence clock too early
+    async def ticks_during_run(report: bool) -> list[dict]:
+        rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "A"}, {"say": "B"}])]}, report_playout=report)
+        rig.session.playout_s = 0.1
+        turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+        await asyncio.sleep(0.05)  # inside the first line
+        await rig.driver.tick_once()
+        await asyncio.sleep(0.1)  # in the gap or inside the second line
+        await rig.driver.tick_once()
+        await asyncio.wait_for(turn, 3)
+        return rig.client.events
+
+    on = await ticks_during_run(True)
+    assert [e["type"] for e in on] == ["candidate_spoke", "agent_spoke"]  # no tick in the run
+    off = await ticks_during_run(False)
+    assert [e["type"] for e in off] == ["candidate_spoke", "tick", "tick"]  # flag off: as before
+
+
+async def test_one_agent_spoke_follows_a_replayed_line():
+    # M5: the reminder seen by tick_once and the replay's own report must not send two agent_spoke
+    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]}, report_playout=True)
+    rig.session.cut, rig.session.cut_by_reminder = [True], True
+    rig.reminding.set()
+    await rig.driver.tick_once()  # the reminder is seen: the next tick would report it
+    rig.reminding.clear()
+    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
+    assert rig.said == [PROBLEM, PROBLEM]
+    assert [e["type"] for e in rig.client.events] == ["candidate_spoke", "agent_spoke"]
+    await rig.driver.tick_once()
+    assert [e["type"] for e in rig.client.events][-1] == "tick"  # not a second agent_spoke

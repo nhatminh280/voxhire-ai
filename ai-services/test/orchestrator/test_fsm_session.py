@@ -512,3 +512,13 @@ def test_agent_spoke_outside_session_is_a_noop():
     step = transition(ctx, AgentSpoke(ts=T0 + 5), RULES)
     assert step.effects == [] and step.rejected is None
     assert step.ctx.silence_due == ctx.silence_due and step.ctx.state == ctx.state
+
+
+def test_agent_spoke_fires_the_qa_deadline_like_a_tick():
+    # _advance runs on every event: agent_spoke after the Q&A deadline (T0+720) starts the time-up
+    ctx = apply(at_state(S.in_qa), AgentTurn(ts=T0 + 700, trigger="qa_answer", text="Câu cuối nhé: ..."))
+    by_tick = transition(ctx, Tick(ts=T0 + 725), RULES)
+    by_spoke = transition(ctx, AgentSpoke(ts=T0 + 725), RULES)
+    assert by_spoke.rejected is None
+    assert by_spoke.ctx.qa_time_up and by_spoke.ctx.deadline == by_tick.ctx.deadline
+    assert _types(by_spoke) == _types(by_tick)
