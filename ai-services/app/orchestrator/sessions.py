@@ -41,6 +41,8 @@ ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding})
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
+_HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
+_HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it (Claude chọn)
 # Events the backend sends (the worker never does): the backend cannot speak, so what they make the
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
 # the glue adds inside a worker's call stays worker-delivered.
@@ -98,11 +100,14 @@ class SessionStore:
         # lock. In memory: lost on restart (Claude chọn). An entry goes only when a worker call drains it,
         # so an ended session keeps its queued ``end`` for the worker still attached.
         self._outbox: dict[str, list[dict]] = {}
-        # I1: candidate lines that reached the server while a queued agent line (a ``say`` in the
-        # outbox) was not yet delivered, per interview, under the same lock. Applying such a line
-        # would answer a question the candidate has not heard (e.g. the review question after a
-        # backend submit), so it waits and is applied as the start of the candidate's next line.
+        # I1: candidate lines that reached the server while a queued agent question (a ``say`` in the
+        # outbox, in Q&A or the review window) was not yet delivered, per interview, under the same
+        # lock. Applying such a line would answer a question the candidate has not heard (e.g. the
+        # review question after a backend submit), so it waits and becomes the start of the next line.
+        # Never lost: it is applied on its own just before the current deadline fires, or before a
+        # candidate_left. ``_held_at``: arrival time of the newest held line.
         self._held: dict[str, list[str]] = {}
+        self._held_at: dict[str, float] = {}
 
     # ----- public API ------------------------------------------------------------------
 
@@ -131,9 +136,11 @@ class SessionStore:
 
         A backend event (``BACKEND_EVENTS``) returns ``actions == []`` and ``queued``: its actions go
         to the outbox. Any other call returns the outbox first, then its own actions, and empties it.
-        I1: a ``candidate_spoke`` that arrives while the outbox holds a ``say`` only gets the outbox;
-        its text is held and becomes the start of the next ``candidate_spoke`` (or is applied alone
-        by a tick once the current deadline is due), so it never answers a line not yet heard.
+        I1: in Q&A or the review window, a ``candidate_spoke`` that arrives while the outbox holds a
+        ``say`` only gets the outbox; its text is held and becomes the start of the next
+        ``candidate_spoke``, so it never answers a question not yet heard. A held line is applied on
+        its own before any event that finds the deadline due (stamped just before the deadline) and
+        before a ``candidate_left``. With an item open, the line is applied at once, after the outbox.
 
         ``KeyError`` (no such session) and ``ValueError`` (bad id or event) come from the checks
         before the event is applied. Anything that fails after that is a ``RuntimeError``: the
@@ -148,21 +155,25 @@ class SessionStore:
             ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
             backend = ev.type in BACKEND_EVENTS
-            if ev.type == "candidate_spoke" and self._say_queued(interview_id):
-                # I1: hand over the queued line first; this utterance waits (not applied, not lost).
-                self._held.setdefault(interview_id, []).append(ev.text)
-                return self._deliver(interview_id, await self._view(session), backend=False)
-            first: Event | None = None  # held lines applied before this event (deadline tick only)
-            if ev.type == "candidate_spoke" and interview_id in self._held:
-                ev = ev.model_copy(update={"text": self._take_held(interview_id, ev.text)})
-                event = {**event, "text": ev.text}
-            elif ev.type == "tick" and interview_id in self._held and not self._say_queued(interview_id):
+            first: Event | None = None  # held lines applied on their own before this event
+            if interview_id in self._held or ev.type == "candidate_spoke":
                 ctx = await self._ctx(session)
-                if ctx.deadline is not None and now >= ctx.deadline:
-                    # The window closes without another line: keep the held words in the transcript
-                    # (their answer, if any, is what the deadline would decide anyway).
-                    first = self._parse({"type": "candidate_spoke", "ts": now,
-                                         "text": self._take_held(interview_id)})
+                due = ctx.deadline is not None and now >= ctx.deadline
+                if interview_id in self._held and (due or ev.type == "candidate_left"):
+                    # before the deadline fires (it may end the session) or the candidate leaves
+                    at = min(now, ctx.deadline - _HELD_EPS_S) if due else now
+                    first = self._parse({"type": "candidate_spoke", "text": self._take_held(interview_id),
+                                         "ts": max(at, self._held_at.pop(interview_id, at))})
+                elif ev.type == "candidate_spoke" and not due and self._say_queued(interview_id) \
+                        and (ctx.state == S.in_qa or (ctx.state == S.in_coding and ctx.post_problem_open)):
+                    # I1: hand over the queued question first; this line waits (not applied, not lost)
+                    self._held.setdefault(interview_id, []).append(ev.text)
+                    self._held_at[interview_id] = now
+                    return self._deliver(interview_id, await self._view(session), backend=False)
+                elif ev.type == "candidate_spoke" and interview_id in self._held:
+                    self._held_at.pop(interview_id, None)
+                    ev = ev.model_copy(update={"text": self._take_held(interview_id, ev.text)})
+                    event = {**event, "text": ev.text}
             if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
@@ -217,6 +228,9 @@ class SessionStore:
 
     def _deliver(self, interview_id: str, view: SessionView, *, backend: bool) -> SessionView:
         """Outbox step of ``send``, under the interview's lock: queue (backend) or drain (worker)."""
+        if view.state not in _HOLD_STATES:  # N3: nothing to apply a held line to any more
+            self._held.pop(interview_id, None)
+            self._held_at.pop(interview_id, None)
         if backend:
             if view.actions:
                 self._outbox.setdefault(interview_id, []).extend(view.actions)  # no empty entries

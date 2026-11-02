@@ -775,3 +775,85 @@ async def test_backend_events_may_carry_problem_index(store, clock):
                {"type": "code_run", "passed": 1, "total": 2, "problem_index": 0},
                {"type": "part_submitted", "problem_index": 0}):
         assert (await store.send("i1", ev)).rejected == []
+
+
+# ----- I1 follow-up (re-review): a held line is never lost; only review / Q&A lines hold -----
+
+async def _to_last_item(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", TICK)  # review question of item 1
+    await store.send("i1", ANSWER)  # item 2 starts
+    assert (await _state(store)).problem_index == 1
+
+
+async def test_held_line_kept_when_last_review_window_runs_out(store, clock):
+    await _to_last_item(store, clock)
+    await _review_reaches_worker_first(store, clock)
+    clock.advance(200)  # silent through the last review window: the deadline ends the session
+    v = await store.send("i1", TICK)
+    assert v.state == "completed" and v.actions[-1] == {"end": True} and v.rejected == []
+    assert (await _candidate_lines(store)).count("em nộp bài nhé") == 1 and store._held == {}
+
+
+async def test_backend_event_at_due_deadline_keeps_held_line(store, clock):
+    await _to_last_item(store, clock)
+    await _review_reaches_worker_first(store, clock)
+    clock.advance(200)
+    await store.send("i1", {"type": "code_snapshot", "code": "x"})  # a backend event finds the deadline first
+    assert (await _candidate_lines(store)).count("em nộp bài nhé") == 1 and store._held == {}
+    assert (await _state(store)).state.value == "completed"
+
+
+async def test_held_line_is_filed_under_its_own_item(store, clock):
+    """N2: applied just before the review deadline fires, so it belongs to item 1, not item 2."""
+    await _in_coding(store, clock)
+    await _review_reaches_worker_first(store, clock)
+    clock.advance(200)
+    await store.send("i1", TICK)
+    ctx = await _state(store)
+    turns = ctx.transcript.turns
+    i = next(k for k, t in enumerate(turns) if t.content == "em nộp bài nhé")
+    bai2 = next(k for k, t in enumerate(turns) if t.role == "agent" and t.content.startswith("Bài 2"))
+    # it is item 1's review answer: before the review deadline, before "Bài 2" (a normal review
+    # answer has the same ts as the next item's start)
+    assert ctx.problem_index == 1 and i < bai2
+    assert turns[i].ts < ctx.problem_results[0].submitted_at + TimingRules().post_problem_cap_s
+    assert turns[i].ts <= ctx.problem_started_at
+
+
+async def test_leaving_while_a_line_is_held_applies_it(store, clock):
+    await _in_coding(store, clock)
+    await _review_reaches_worker_first(store, clock)
+    clock.advance(5)
+    v = await store.send("i1", {"type": "candidate_left"})
+    assert v.state == "disconnected" and store._held == {}
+    assert (await _candidate_lines(store)).count("em nộp bài nhé") == 1
+
+
+class AnswersSpeech:
+    """Mock interview that answers a coding question (the plain mock stays silent on speech)."""
+
+    def __init__(self) -> None:
+        self._inner = mock_ports().interview
+
+    def next_turn(self, ctx, trigger):
+        if trigger == "coding_speech":
+            return AgentReply(text="Đề có ghi danh sách có thể rỗng, bạn còn thắc mắc gì không?",
+                              log=QuestionDraft(source=QuestionSource.fixed, guard=GuardResult.not_applicable,
+                                                final_source="fixed", move="rephrase"))
+        return self._inner.next_turn(ctx, trigger)
+
+
+async def test_code_run_race_is_answered_at_once(saver, clock, tmp_path):
+    """N1: a line that races a queued code_run comment (item open) is applied in the same call."""
+    store = SessionStore(_factory(AnswersSpeech()), saver, clock, report_dir=tmp_path)
+    await _in_coding(store, clock)
+    clock.advance(130)
+    await store.send("i1", {"type": "code_run", "passed": 1, "total": 2})  # backend: a comment is queued
+    comment = list(store._outbox["i1"])
+    assert any("say" in a for a in comment)
+    v = await store.send("i1", {"type": "candidate_spoke", "text": "input có thể rỗng không?"})
+    assert store._held == {} and v.actions[:len(comment)] == comment  # the comment first, then the answer
+    assert _says(v)[-1].startswith("Đề có ghi")
+    assert (await _candidate_lines(store))[-1] == "input có thể rỗng không?"
