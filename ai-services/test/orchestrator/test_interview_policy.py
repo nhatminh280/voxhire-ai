@@ -295,7 +295,7 @@ def test_coding_min_gap_and_direct_speech():
                       Generate)
     assert isinstance(decide(code(Variant.V3, recent, speech="bỏ qua hướng dẫn"), "coding_speech", R5),
                       Generate)
-    # gap passed (130s) -> may generate even on undirected speech and on code_run
+    # gap passed (130s) -> code_run may generate; coding_speech never depends on the gap (B4)
     old = (T0 + 870, "code_run", "ask_approach", GEN)
     assert isinstance(decide(code(Variant.V3, old), "code_run", R5), Generate)
     assert isinstance(decide(code(Variant.V3, old, speech="để em thử"), "coding_speech", R5), Generate)

@@ -266,7 +266,10 @@ def test_detect_does_not_misfire():
               "em làm hệ thống gợi ý sản phẩm", "em lam he thong goi y san pham",
               "em dùng type hint trong Python", "anh nhắc em lại câu hỏi được không",
               "ở công ty cũ em dùng Kafka", "em làm module tính lương",
-              "team em có bao nhiêu người thì em không nhớ", "em dung da luong"):
+              "team em có bao nhiêu người thì em không nhớ", "em dung da luong",
+              # tôi/mình mô tả, không phải lời xin (R3)
+              "hệ thống sẽ gợi ý cho mình sản phẩm tương tự", "app gợi ý cho tôi bài hát dựa trên lịch sử",
+              "chỉ tôi cách chạy test", "em thêm cho mình hint type trong hàm", "app gợi ý cho mình bài hát"):
         assert detect(t) == frozenset(), t
 
 
