@@ -43,6 +43,18 @@ def test_mock_plan_validates_and_renders(path):
     assert "## Topics" in plan.interview_brief
     prompt = render_plan_to_prompt(plan)
     assert prompt.startswith(plan.interview_brief.strip())
+    # Pin the prompt's full shape, not just the prefix: the question set is
+    # the ONLY content after the brief — it starts immediately, appears
+    # exactly once, and the prompt ends on the last question (the fixtures'
+    # final questions carry no probe). The evaluation and assignment briefs
+    # still never reach the interviewer.
+    rest = prompt[len(plan.interview_brief.strip()):]
+    assert rest.startswith("\n\n## Question set (ask in order)\n### ")
+    assert prompt.count("## Question set (ask in order)") == 1
+    assert "# Evaluation Brief" not in prompt
+    assert "ASSIGNMENT DIRECTIVE" not in prompt
+    last = plan.phases[-1].questions[-1]
+    assert prompt.endswith(f"- [{last.id}] {last.text}")
 
     # v2 question set: non-empty, ordered phases with code-assigned ids.
     assert plan.phases, f"{path.stem} carries no phases"

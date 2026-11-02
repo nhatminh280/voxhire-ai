@@ -9,7 +9,9 @@ The same fixtures back scripts/seed_db.py (single source of demo data), so
 these tests also pin the fixture contract the seed depends on.
 """
 
+import json
 import socket
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -165,6 +167,32 @@ async def test_mock_assignment_router_selects_variant(
         assert assignment.coding.mode == expect_mode
         if expect_title:
             assert assignment.coding.title == expect_title
+
+
+async def test_mock_assignment_router_honors_real_fixture_directives(client):
+    """Every mock plan's directive must parse in the real agent's format.
+
+    The data-scientist cognitive directive once lacked ``mode:`` — the
+    provider regex requires it, so the plan (quiz phases, no coding) was
+    silently paired with the DSA coding assignment (P7 review)."""
+    mock_dir = Path(__file__).resolve().parents[2] / "mock"
+    for path in sorted(mock_dir.glob("plan_*.json")):
+        payload = json.loads(path.read_text())
+        directive = payload["assignment_brief"].split("\n", 1)[0]
+        resp = await client.post(
+            "/api/v1/assignment/generate",
+            json={
+                "interview_id": "44444444-4444-4444-4444-444444444444",
+                "position": "Data Scientist",
+                "assignment_brief": directive,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assignment = Assignment.model_validate(resp.json())
+        if "type: cognitive" in directive:
+            assert assignment.type == "cognitive", path.stem
+        else:
+            assert assignment.type == "coding", path.stem
 
 
 # ── inspector ───────────────────────────────────────────────────────────────
