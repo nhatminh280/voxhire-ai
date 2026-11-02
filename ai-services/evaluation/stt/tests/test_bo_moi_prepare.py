@@ -10,20 +10,22 @@ def test_candidates_fleurs_uses_raw_transcription():
     rows = [{"id": 7, "raw_transcription": "Đối với Springboks, trận này.",
              "transcription": "đối với springboks trận này", "num_samples": 32000}]
     out = pp.candidates_fleurs(rows)
-    assert out == [{"source_id": "7", "text": "Đối với Springboks, trận này.", "duration_s": 2.0}]
+    # FLEURS ids repeat across rows, so the row position makes the source_id unique
+    assert out == [{"source_id": "7-0", "text": "Đối với Springboks, trận này.", "duration_s": 2.0, "row": 0}]
 
 
 def test_candidates_tech_keeps_text_and_duration():
     rows = [{"id": "a-1", "text": "xin chào", "duration": 3.5}]
-    assert pp.candidates_tech(rows) == [{"source_id": "a-1", "text": "xin chào", "duration_s": 3.5}]
+    assert pp.candidates_tech(rows) == [{"source_id": "a-1", "text": "xin chào", "duration_s": 3.5, "row": 0}]
 
 
 def test_candidates_drop_empty_text():
     fleurs = [{"id": 1, "raw_transcription": "  ", "transcription": "x"},
               {"id": 2, "raw_transcription": "có chữ", "transcription": "x"}]
     tech = [{"id": "a", "text": "", "duration": 1.0}, {"id": "b", "text": "ok", "duration": 1.0}]
-    assert [c["source_id"] for c in pp.candidates_fleurs(fleurs)] == ["2"]
+    assert [c["source_id"] for c in pp.candidates_fleurs(fleurs)] == ["2-1"]  # position counts dropped rows
     assert [c["source_id"] for c in pp.candidates_tech(tech)] == ["b"]
+    assert [c["row"] for c in pp.candidates_tech(tech)] == [1]
 
 
 def test_select_sample_fixed_seed_300_of_857():
@@ -64,16 +66,12 @@ def test_main_clean_only_sets_do_not_touch_vimedcss_files(tmp_path, monkeypatch)
         assert f'"id": "{s}-s1"' in ids and "xin chào" not in ids
 
 
-def test_undecodable_mp3_stops_with_the_id(tmp_path, monkeypatch):
-    import pyarrow as pa
+def _fake_hub(tmp_path, monkeypatch, table, row_group_size=None):
+    """Serve `table` as the parquet shard through a fake HfFileSystem (no network)."""
     import pyarrow.parquet as pq
 
-    table = pa.table({
-        "id": ["bad-clip"], "text": ["xin chào"], "duration": [1.0],
-        "audio": [{"bytes": b"not-an-mp3", "path": "x.mp3"}],
-    })
     pq_path = tmp_path / "t.parquet"
-    pq.write_table(table, pq_path)
+    pq.write_table(table, pq_path, row_group_size=row_group_size)
 
     class FakeFS:
         def __init__(self, *a, **k):
@@ -85,6 +83,16 @@ def test_undecodable_mp3_stops_with_the_id(tmp_path, monkeypatch):
     import huggingface_hub
     monkeypatch.setattr(huggingface_hub, "HfFileSystem", FakeFS)
 
+
+def test_undecodable_mp3_stops_with_the_id(tmp_path, monkeypatch):
+    import pyarrow as pa
+
+    table = pa.table({
+        "id": ["bad-clip"], "text": ["xin chào"], "duration": [1.0],
+        "audio": [{"bytes": b"not-an-mp3", "path": "x.mp3"}],
+    })
+    _fake_hub(tmp_path, monkeypatch, table)
+
     def bad_decode(raw, dst):
         raise subprocess.CalledProcessError(1, "ffmpeg")
 
@@ -92,3 +100,78 @@ def test_undecodable_mp3_stops_with_the_id(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         pp.load_techtest(10, pp.SEED, tmp_path / "data")
     assert "techtest-bad-clip" in str(e.value)
+
+
+def test_fleurs_repeated_ids_stay_unique_and_audio_matches_its_row(tmp_path, monkeypatch):
+    import pyarrow as pa
+
+    # 6 rows, 3 distinct ids (as in the real file), distinct text and audio per row, 2 row groups
+    table = pa.table({
+        "id": [1, 1, 2, 2, 3, 3],
+        "raw_transcription": [f"câu {i}" for i in range(6)],
+        "num_samples": [16000] * 6,
+        "audio": [{"bytes": f"audio-{i}".encode(), "path": "x.wav"} for i in range(6)],
+    })
+    _fake_hub(tmp_path, monkeypatch, table, row_group_size=4)
+
+    def fake_decode(raw, dst):
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(raw)  # the wav holds the row's own audio bytes
+        return 1.0
+
+    monkeypatch.setattr(pp, "to_wav16k", fake_decode)
+    out_dir = tmp_path / "data"
+    sample = pp.load_fleurs(4, pp.SEED, out_dir)
+
+    assert len(sample) == 4
+    assert len({c["source_id"] for c in sample}) == 4
+    for c in sample:
+        i = c["text"].split()[1]  # "câu <row>"
+        wav = out_dir / "fleurs" / "clean" / f"fleurs-{pp.slug(c['source_id'])}.wav"
+        assert wav.read_bytes() == f"audio-{i}".encode()
+    assert len(list((out_dir / "fleurs" / "clean").glob("*.wav"))) == 4
+
+
+def test_zero_duration_decode_stops_with_the_id(tmp_path, monkeypatch):
+    import pyarrow as pa
+
+    table = pa.table({
+        "id": ["empty-clip"], "text": ["xin chào"], "duration": [1.0],
+        "audio": [{"bytes": b"x", "path": "x.mp3"}],
+    })
+    _fake_hub(tmp_path, monkeypatch, table)
+    monkeypatch.setattr(pp, "to_wav16k", lambda raw, dst: 0.0)
+    with pytest.raises(SystemExit) as e:
+        pp.load_techtest(10, pp.SEED, tmp_path / "data")
+    assert "techtest-empty-clip" in str(e.value)
+
+
+def test_unreadable_wav_info_stops_with_the_id(tmp_path, monkeypatch):
+    import pyarrow as pa
+
+    table = pa.table({
+        "id": ["odd-clip"], "text": ["xin chào"], "duration": [1.0],
+        "audio": [{"bytes": b"x", "path": "x.mp3"}],
+    })
+    _fake_hub(tmp_path, monkeypatch, table)
+
+    def bad_info(raw, dst):
+        raise RuntimeError("Error opening wav")  # soundfile.LibsndfileError is a RuntimeError
+
+    monkeypatch.setattr(pp, "to_wav16k", bad_info)
+    with pytest.raises(SystemExit) as e:
+        pp.load_techtest(10, pp.SEED, tmp_path / "data")
+    assert "techtest-odd-clip" in str(e.value)
+
+
+def test_duplicate_source_ids_fail_with_the_duplicate(tmp_path, monkeypatch):
+    import pyarrow as pa
+
+    table = pa.table({
+        "id": ["dup", "dup"], "text": ["a", "b"], "duration": [1.0, 1.0],
+        "audio": [{"bytes": b"x", "path": "x.mp3"}] * 2,
+    })
+    _fake_hub(tmp_path, monkeypatch, table)
+    monkeypatch.setattr(pp, "to_wav16k", lambda raw, dst: 1.0)
+    with pytest.raises(AssertionError, match="dup"):
+        pp.load_techtest(10, pp.SEED, tmp_path / "data")

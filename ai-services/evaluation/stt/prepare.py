@@ -259,16 +259,31 @@ def load_gigaspeech2(n: int, seed: int, out_dir: Path) -> list[dict] | None:
 
 
 def candidates_fleurs(rows: list[dict]) -> list[dict]:
-    """FLEURS rows -> candidates; raw_transcription keeps casing and punctuation. Empty text is dropped."""
-    return [{"source_id": str(r["id"]), "text": r["raw_transcription"].strip(),
-             "duration_s": r.get("num_samples", 0) / SR}
-            for r in rows if r["raw_transcription"].strip()]
+    """FLEURS rows -> candidates; raw_transcription keeps casing and punctuation. Empty text is dropped.
+
+    `id` repeats across rows in the real file (347 ids for 857 rows), so source_id is
+    "<id>-<row position>" and `row` records the position for the audio pass.
+    """
+    return [{"source_id": f"{r['id']}-{i}", "text": r["raw_transcription"].strip(),
+             "duration_s": r.get("num_samples", 0) / SR, "row": i}
+            for i, r in enumerate(rows) if r["raw_transcription"].strip()]
 
 
 def candidates_tech(rows: list[dict]) -> list[dict]:
     """vi-asr-tech-test rows -> candidates. Empty text is dropped."""
-    return [{"source_id": str(r["id"]), "text": r["text"].strip(), "duration_s": float(r["duration"])}
-            for r in rows if r["text"].strip()]
+    return [{"source_id": str(r["id"]), "text": r["text"].strip(), "duration_s": float(r["duration"]), "row": i}
+            for i, r in enumerate(rows) if r["text"].strip()]
+
+
+def _decode_clean(raw: bytes, dst: Path, rid: str) -> float:
+    """to_wav16k, but any decode problem (ffmpeg error, unreadable wav, no audio) stops naming the clip."""
+    try:
+        dur = to_wav16k(raw, dst)
+    except (subprocess.CalledProcessError, RuntimeError):  # sf.LibsndfileError is a RuntimeError
+        raise SystemExit(f"không giải mã được {rid}")
+    if dur <= 0:
+        raise SystemExit(f"không giải mã được {rid}: độ dài {dur} s")
+    return dur
 
 
 def _load_clean_parquet(set_name: str, repo: str, shard: str, cols: list[str], to_cands,
@@ -276,28 +291,33 @@ def _load_clean_parquet(set_name: str, repo: str, shard: str, cols: list[str], t
     """Sample n rows of one parquet shard and export their audio as clean 16 kHz wav.
 
     Metadata columns are read first so the pick is fixed by seed; audio is decoded only for the pick.
+    Rows are matched by position in the file (candidate["row"]), never by id.
     """
     import pyarrow.parquet as pq
     from huggingface_hub import HfFileSystem
 
     fs = HfFileSystem(token=False)  # public data: send no token, skip ~/.cache lookup
     pf = pq.ParquetFile(fs.open(f"datasets/{repo}/{shard}"))
-    meta = pf.read(columns=cols).to_pylist()
-    sample = select_sample(to_cands(meta), n, seed)
-    by_id = {c["source_id"]: c for c in sample}
+    cands = to_cands(pf.read(columns=cols).to_pylist())
+    seen: set[str] = set()
+    for c in cands:
+        assert c["source_id"] not in seen, f"duplicate source_id in {set_name}: {c['source_id']}"
+        seen.add(c["source_id"])
+    sample = select_sample(cands, n, seed)
+    by_row = {c["row"]: c for c in sample}
     found = 0
+    pos = 0  # position of the first row of the current row group
     for rg in range(pf.metadata.num_row_groups):
-        for r in pf.read_row_group(rg, columns=["id", "audio"]).to_pylist():
-            sid = str(r["id"])
-            if sid not in by_id:
+        audio = pf.read_row_group(rg, columns=["audio"]).column("audio").to_pylist()
+        for i, a in enumerate(audio):
+            c = by_row.get(pos + i)
+            if c is None:
                 continue
-            rid = f"{set_name}-{slug(sid)}"
-            try:
-                dur = to_wav16k(r["audio"]["bytes"], out_dir / wav_path(set_name, rid, "clean", Path(".")))
-            except subprocess.CalledProcessError:
-                raise SystemExit(f"không giải mã được {rid}")
-            by_id[sid]["duration_s"] = round(dur, 3)  # measured from the wav
+            rid = f"{set_name}-{slug(c['source_id'])}"
+            dur = _decode_clean(a["bytes"], out_dir / wav_path(set_name, rid, "clean", Path(".")), rid)
+            c["duration_s"] = round(dur, 3)  # measured from the wav
             found += 1
+        pos += len(audio)
     assert found == len(sample), f"missing audio: {found}/{len(sample)}"
     return sample
 
