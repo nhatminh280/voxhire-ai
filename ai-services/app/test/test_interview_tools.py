@@ -209,6 +209,15 @@ def _stub_code_review(monkeypatch, content: str) -> _FakeAsyncOpenAI:
     monkeypatch.setattr(
         interview_tools, "get_raw_async_client", lambda purpose, settings=None: fake
     )
+    # Model resolution is stubbed too: the real one reads host env (LLM_*_MODEL)
+    # and the yml defaults, which are branch-specific (main carries Qwen
+    # defaults, glm-api empties the yml to env-required — the real resolution
+    # would fail-fast there). These tests are hermetic and never need a real
+    # id; test_analyze_candidate_code_dsa_mode re-stubs it with a capturing
+    # version to pin the purpose passthrough.
+    monkeypatch.setattr(
+        interview_tools, "get_model_id", lambda purpose, settings=None: "test-model"
+    )
     return fake
 
 

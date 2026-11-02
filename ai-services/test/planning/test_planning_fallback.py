@@ -23,7 +23,15 @@ _REQ = PlanRequest(
 
 @pytest.fixture(autouse=True)
 def _no_network_grounding(monkeypatch):
-    """Skip the semantic layer (network) — keep the deterministic keyword base."""
+    """Skip the semantic layer (network) — keep the deterministic keyword base.
+
+    Also pin a model id via env: the planning agent builds its chat client
+    through the factory before the mocked briefs run, and model resolution is
+    branch-specific (main's yml carries Qwen defaults; glm-api empties the yml
+    to env-required and would fail-fast). The env var satisfies both.
+    """
+    monkeypatch.setenv("LLM_MODEL", "test-model")
+
     async def passthrough(client, req, base):
         return base
 
