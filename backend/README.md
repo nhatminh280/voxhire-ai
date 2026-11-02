@@ -140,9 +140,12 @@ cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cd ..
-uvicorn backend.app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
+
+(`app.main:app` from inside `backend/` — the same import root the container
+uses; `backend.app.main:app` from the repo root cannot resolve, `backend/` has
+no `__init__.py`.)
 
 Or with Docker Compose:
 
