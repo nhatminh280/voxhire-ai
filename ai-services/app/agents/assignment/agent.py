@@ -100,7 +100,8 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
 
     Items are generated one after another (Claude chọn): the problem bank has one problem per
     (domain, level), so parallel calls would return the same problem twice. Items 2..N get the
-    earlier titles as ``exclude_titles``; a repeated title is retried once, then fails.
+    earlier titles as ``exclude_titles``; a repeated title or a wrong ``mode`` is retried once,
+    then fails.
     Any failed item fails the whole call: a half set of problems is worse than a retry."""
     level = _valid_level(req.level)
     if level is None or req.track == "nontech":
@@ -108,7 +109,8 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
         one.problems = [one.coding] if one.coding else []
         return one
 
-    hr_mode = ContractMode(req.coding_mode) if req.coding_mode in ("dsa", "project") else None
+    hr_raw = (req.coding_mode or "").strip().lower()  # HR may type "Project" / "DSA" (M4)
+    hr_mode = ContractMode(hr_raw) if hr_raw in ("dsa", "project") else None
     plan = coding_plan(level, req.position or "", hr_mode)
     mode = CodingMode(plan.mode.value)  # contracts enum -> schema enum, by value
     problems: list[CodingChallenge] = []
@@ -129,13 +131,16 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
                     one.problems = []
                     return one
                 raise ValueError("Assignment Agent returned no coding item for a coding item call")
-            if _norm(one.coding.title) not in used:
+            # I3: a wrong mode means a wrong shape (starter_files vs test_cases): never relabel it
+            issue = (f"mode {one.coding.mode.value!r} instead of {mode.value!r}" if one.coding.mode != mode
+                     else f"repeated problem {one.coding.title!r}" if _norm(one.coding.title) in used
+                     else None)
+            if issue is None:
                 break
-            logger.warning("assignment item %d repeated title %r (attempt %d)", i + 1, one.coding.title, attempt)
+            logger.warning("assignment item %d: %s (attempt %d)", i + 1, issue, attempt)
         else:
-            raise ValueError(f"Assignment Agent repeated problem {one.coding.title!r} for item {i + 1}")
-        # the rule is authoritative: overwrite whatever the model chose (Claude chọn)
-        one.coding.mode = mode
+            raise ValueError(f"Assignment Agent returned {issue} for item {i + 1}")
+        # the rule is authoritative for the labels: overwrite what the model chose (Claude chọn)
         one.coding.difficulty = spec.difficulty.value
         one.coding.ai_assistant_enabled = mode == CodingMode.project
         problems.append(one.coding)

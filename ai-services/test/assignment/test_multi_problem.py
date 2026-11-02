@@ -117,16 +117,47 @@ async def test_item_without_coding_fails_generate(monkeypatch):
         await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech"))
 
 
-async def test_item_mode_mismatch_is_corrected(monkeypatch):
-    monkeypatch.setattr(agent_mod, "_generate_one", FakeOne(wrong=True))
+async def test_item_mode_mismatch_always_fails(monkeypatch):
+    """I3: a PROJECT-shaped item when the rule says DSA is not relabelled: retried once, then fails."""
+    fake = FakeOne(wrong=True)
+    monkeypatch.setattr(agent_mod, "_generate_one", fake)
+    with pytest.raises(ValueError, match="mode"):
+        await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech"))
+    assert len(fake.calls) == 2  # item 1 and its one retry
+
+
+async def test_item_mode_mismatch_retry_succeeds(monkeypatch):
+    calls = scripted(monkeypatch, [coding_one("P", CodingMode.project), coding_one("A"), coding_one("B")])
+    a = await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech"))
+    assert len(calls) == 3 and [p.title for p in a.problems] == ["A", "B"]  # the PROJECT item is dropped
+    assert all(p.mode == CodingMode.dsa for p in a.problems)
+
+
+async def test_difficulty_and_assistant_still_follow_the_rule(monkeypatch):
+    wrong = coding_one("A")
+    wrong.coding.difficulty, wrong.coding.ai_assistant_enabled = "hard", True
+    scripted(monkeypatch, [wrong, coding_one("B")])
     a = await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech"))
     assert [p.difficulty for p in a.problems] == ["easy", "medium"]
-    assert all(p.mode.value == "dsa" and p.ai_assistant_enabled is False for p in a.problems)
-    assert a.coding == a.problems[0]
+    assert all(p.ai_assistant_enabled is False for p in a.problems)
 
 
-def coding_one(title: str) -> Assignment:
-    c = CodingChallenge(mode=CodingMode.dsa, title=title, statement="s", ai_assistant_enabled=False)
+@pytest.mark.parametrize("raw", ["Project", " PROJECT ", "project"])
+async def test_hr_coding_mode_is_case_insensitive(fake_one, raw):
+    a = await run_assignment_agent(req(level="junior", position="Backend Dev", track="tech", coding_mode=raw))
+    assert [p.mode.value for p in a.problems] == ["project", "project"]
+    assert [c.coding_mode for c in fake_one.calls] == ["project", "project"]
+
+
+def test_forced_values_override_directive_line():
+    line = ("FORCED VALUES WIN: the forced CODING_MODE / DIFFICULTY above override any mode or "
+            "difficulty in the ASSIGNMENT DIRECTIVE below.")
+    assert line in build_user_prompt(req(level="junior", coding_mode="dsa", difficulty="easy"))
+    assert line not in build_user_prompt(req(level="junior"))  # nothing forced: prompt unchanged
+
+
+def coding_one(title: str, mode: CodingMode = CodingMode.dsa) -> Assignment:
+    c = CodingChallenge(mode=mode, title=title, statement="s", ai_assistant_enabled=False)
     return Assignment(type=AssignmentType.coding, summary=f"sum-{title}", coding=c)
 
 
