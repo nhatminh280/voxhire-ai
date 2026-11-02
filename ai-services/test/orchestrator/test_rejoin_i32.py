@@ -268,3 +268,88 @@ def test_rejoin_after_followup_then_refusal_repeats_main_question():
                 _agent(T0 + 170, "qa_answer", REFUSAL + "Câu một?", "hint_request"),
                 CandidateLeft(ts=T0 + 171))
     assert _rejoin_says(ctx, T0 + 200) == [REJOIN, "Câu một?"]
+
+
+# R5 (C1): side lines are told apart by move, never by trigger; the Q&A clock pauses while away.
+
+
+def test_rejoin_skips_side_lines_by_move_not_trigger():
+    ctx = apply(at_state(S.in_qa), _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                _agent(T0 + 130, "qa_silence", NUDGE, "nudge"),
+                _agent(T0 + 140, "qa_silence", "Câu hai?", main_index=1),  # main pushed by silence
+                CandidateLeft(ts=T0 + 141))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, "Câu hai?"]
+
+
+def test_safe_fallback_main_logged_as_nudge_is_reasked():
+    ctx = apply(at_state(S.in_qa), _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                _agent(T0 + 140, "qa_silence", "Câu hai?", "nudge", main_index=1),  # _safe main, move "nudge"
+                CandidateLeft(ts=T0 + 141))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, "Câu hai?"]
+
+
+def test_rejoin_skips_qa_side_lines_logged_under_answer_trigger():
+    ctx = apply(at_state(S.in_qa), _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                CandidateSpoke(ts=T0 + 125, text="ừm"),
+                _agent(T0 + 130, "qa_answer", "Mình nghe chưa rõ, bạn nói lại nhé?", "unclear"),
+                _agent(T0 + 170, "qa_silence", "Mình qua câu tiếp nhé?", "move_on_check"),
+                CandidateLeft(ts=T0 + 171))
+    step = transition(ctx, CandidateRejoined(ts=T0 + 200), RULES)
+    # neither side line is re-asked; the candidate spoke after main 1, so the agent answers that (pre-existing path)
+    assert [e.text for e in step.effects if e.type == "say"] == [REJOIN]
+    assert _requested(step) == ["qa_answer"]
+
+
+def test_rejoin_reask_enters_transcript_and_question_log():
+    ctx = apply(at_state(S.in_qa), _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                CandidateLeft(ts=T0 + 141))
+    step = transition(ctx, CandidateRejoined(ts=T0 + 200), RULES)
+    turns, q = step.ctx.transcript.turns, step.ctx.question_log[-1]
+    assert (turns[-1].role, turns[-1].content, turns[-1].ts) == ("agent", "Câu một?", T0 + 200)
+    assert (q.trigger, q.move, q.main_index, q.turn_index, q.final_source) == (
+        "rejoin", "reask", None, len(turns) - 1, "reask")
+    assert q.source == QuestionSource.fixed and q.guard == GuardResult.not_applicable
+
+
+def test_rejoin_in_coding_reads_problem_without_touching_log():
+    s, _ = _to_coding()
+    n_turns, n_log, d = len(s.ctx.transcript.turns), len(s.ctx.question_log), s.ctx.deadline
+    s.send(CandidateLeft(ts=d - 100))
+    trace = s.send(CandidateRejoined(ts=d - 50))
+    assert len(says(trace)) == 2 and says(trace)[0] == REJOIN
+    assert (len(s.ctx.transcript.turns), len(s.ctx.question_log)) == (n_turns, n_log)
+
+
+def test_qa_clock_pauses_while_disconnected():
+    ctx = at_state(S.in_qa)
+    deadline = ctx.deadline
+    left = deadline - 350  # the 2' warning would have fired 4 minutes into the absence
+    back = apply(ctx, CandidateLeft(ts=left), CandidateRejoined(ts=left + 250))
+    assert back.deadline == deadline + 250 and back.qa_last_question is False
+
+
+def test_pause_adds_each_absence():
+    ctx = at_state(S.in_qa)
+    deadline = ctx.deadline
+    ctx = apply(ctx, CandidateLeft(ts=deadline - 400), CandidateRejoined(ts=deadline - 300),  # 100 s
+                CandidateLeft(ts=deadline - 250), CandidateRejoined(ts=deadline - 190))  # 60 s
+    assert ctx.deadline == deadline + 160
+
+
+def test_pause_during_grace_extends_grace():
+    s, _ = _to_qa()
+    qd = s.ctx.deadline
+    s.send(Tick(ts=qd + 1))
+    assert s.ctx.qa_time_up
+    grace = s.ctx.deadline
+    s.send(CandidateLeft(ts=qd + 10))
+    s.send(CandidateRejoined(ts=qd + 50))  # 40 s away
+    assert s.ctx.qa_time_up and s.ctx.deadline == grace + 40
+
+
+def test_coding_clock_keeps_running_while_disconnected():
+    s, _ = _to_coding()
+    d = s.ctx.deadline
+    s.send(CandidateLeft(ts=d - 100))
+    s.send(CandidateRejoined(ts=d - 50))
+    assert s.ctx.state == S.in_coding and s.ctx.deadline == d

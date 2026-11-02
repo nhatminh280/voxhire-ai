@@ -36,6 +36,7 @@ from app.contracts import (
     EvaluationDone,
     Event,
     ForwardSignal,
+    GuardResult,
     HrChoice,
     HrDecision,
     InterviewContext,
@@ -50,8 +51,10 @@ from app.contracts import (
     ProblemResult,
     ProctorContext,
     ProctorEpisode,
+    QA_SIDE_MOVES,
     QaQuestion,
     QuestionLog,
+    QuestionSource,
     QuizAnswered,
     QuizResult,
     RequestAgentTurn,
@@ -83,7 +86,7 @@ ENDED = frozenset({S.completed, S.failed, S.canceled})
 QA_TRIGGERS = frozenset({"qa_start", "qa_answer", "qa_silence"})
 CODING_TRIGGERS = frozenset(
     {"problem_start", "code_run", "problem_submitted", "coding_speech", "coding_silence"})
-NUDGE_TRIGGERS = frozenset({"qa_silence", "coding_silence", "coding_speech"})  # side lines, not the pending question
+CODING_SIDE_TRIGGERS = frozenset({"coding_silence", "coding_speech"})  # coding side lines, not the pending question
 QA_OPENING_TRIGGERS = frozenset({"qa_start", "qa_answer"})  # a silent reply here means no question is left
 THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
 TIME_UP = "Hết giờ bài này rồi, mình đã lưu bài của bạn."  # #9, #18
@@ -352,6 +355,8 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     if c.state == S.precheck:
         return []
     c.state, c.deadline = c.resume_to, c.saved_deadline
+    if c.state == S.in_qa and c.deadline is not None and c.disconnected_at is not None:
+        c.deadline += e.ts - c.disconnected_at  # the Q&A clock pauses while away, grace included (R5, Claude chọn)
     c.resume_to = c.saved_deadline = c.disconnected_at = None
     effects: list[Effect] = [NotifyHr(kind="rejoined", message="Ứng viên đã vào lại")]
     # A part that ran out while away is handled now, at rejoin time, so the next
@@ -371,7 +376,7 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
         return []
     coding = c.state == S.in_coding
     turns, phase = c.transcript.turns, phase_of(c)
-    nudges = {q.turn_index for q in c.question_log if q.trigger in NUDGE_TRIGGERS}
+    nudges = _side_turns(c)
     for i in reversed(range(len(turns))):
         t = turns[i]
         if t.role != "agent" or t.phase != phase or i in nudges or (coding and t.ts < c.problem_started_at):
@@ -384,11 +389,33 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
             c.silence_due = e.ts + r.qa_silence_s
         elif coding and not c.post_problem_open:
             c.silence_due = e.ts + r.coding_silence_s
-        return [Say(text=_reasked(c, i, phase, coding) or t.content)]
+        text = _reasked(c, i, phase, coding) or t.content
+        if not coding:  # the re-ask is a real turn: answers must follow it, not an older line (R5)
+            _log_reask(c, text, e.ts)
+        return [Say(text=text)]
     # The opening or review turn was dropped as stale while the candidate was leaving.
     if coding and c.post_problem_open:
         return [RequestAgentTurn(trigger="problem_submitted")]
     return [RequestAgentTurn(trigger="problem_start" if coding else "qa_start")]
+
+
+def _side_turns(c: InterviewContext) -> set[int]:
+    """Transcript turns of side lines (nudge, mic check...), never the pending question (R5).
+    Told apart by move, not trigger: silence also pushes main questions. A line with ``main_index`` is never one."""
+    return {
+        q.turn_index for q in c.question_log
+        if q.turn_index is not None and q.main_index is None
+        and ((q.phase == SessionPhase.qa and q.move in QA_SIDE_MOVES) or q.trigger in CODING_SIDE_TRIGGERS)
+    }
+
+
+def _log_reask(c: InterviewContext, text: str, ts: float) -> None:
+    """Enter the re-asked line in the transcript and the question log (not a main question)."""
+    idx = _append_turn(c, "agent", text, ts)
+    c.question_log.append(QuestionLog(
+        interview_id=c.interview_id, variant=c.variant, phase=phase_of(c), turn_index=idx, ts=ts,
+        trigger="rejoin", text=text, source=QuestionSource.fixed, move="reask",
+        guard=GuardResult.not_applicable, final_source="reask", main_index=None))
 
 
 REFUSAL_MOVES = frozenset({"hint_request", "refer_hr", "redirect", "redirect_trick"})  # lines that only turn the candidate back
@@ -401,7 +428,7 @@ def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bo
         return None
     if next((q.move for q in c.question_log if q.turn_index == i), "") not in REFUSAL_MOVES:
         return None
-    nudges = {q.turn_index for q in c.question_log if q.trigger in NUDGE_TRIGGERS}
+    nudges = _side_turns(c)
     for q in reversed(c.question_log):
         if q.turn_index is None or q.turn_index >= i or q.turn_index in nudges or q.move in REFUSAL_MOVES:
             continue
