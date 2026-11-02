@@ -725,3 +725,44 @@ async def test_no_hold_when_outbox_has_only_non_say(store):
     await store.send("i1", CANCEL)  # outbox: [end]
     v = await store.send("i1", {"type": "candidate_spoke", "text": "alo"})
     assert v.actions == [{"end": True}] and store._held == {}  # applied (the FSM rejects it), not held
+
+
+async def test_rejoin_mid_item_shows_the_item_again(store, clock):
+    """M2 probe: the item was read out before the drop, the rejoin re-asks it; the screen follows."""
+    await _in_coding(store, clock)
+    await store.send("i1", {"type": "candidate_left"})
+    clock.advance(30)
+    v = await store.send("i1", {"type": "candidate_rejoined"})
+    ctx = await _state(store)
+    kinds = [next(iter(a)) if "ui" not in a else a["ui"]["type"] for a in v.actions]
+    assert kinds[:3] == ["switch_mode", "ui:problem", "say"] and v.actions[2] == {"say": REJOIN}
+    assert _ui_of(v, "ui:problem") == [{"index": 0, "total": 2, "deadline": ctx.deadline}]
+
+
+async def test_rejoin_in_review_window_sends_no_ui_problem(store, clock):
+    """The item is submitted: no item is open, the next ui:problem comes when the next item starts."""
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", TICK)
+    await store.send("i1", {"type": "candidate_left"})
+    clock.advance(10)
+    v = await store.send("i1", {"type": "candidate_rejoined"})
+    assert v.actions[0] == {"switch_mode": "code"} and _ui_of(v, "ui:problem") == []
+
+
+# ----- guard across tasks: a failed worker call keeps the outbox (K4 x outbox: test_voxhire_glue) -----
+
+async def test_failed_worker_call_keeps_outbox(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    queued = list(store._outbox["i1"])
+
+    def boom(ctx, event):
+        raise RuntimeError("glue failed")
+
+    clock.advance(1800)  # a tick that runs the FSM (not the idle short-cut), then the hook fails
+    with pytest.raises(RuntimeError):
+        await store.send("i1", TICK, follow_up=boom)
+    assert store._outbox["i1"] == queued  # not drained: the next call still hands it over
+    v = await store.send("i1", TICK)
+    assert v.actions[:len(queued)] == queued

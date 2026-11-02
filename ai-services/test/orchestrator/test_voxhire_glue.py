@@ -334,6 +334,20 @@ async def test_k4_drops_ui_problem_without_voxhire_problem(store, clock):
     assert view.state == "in_coding" and "ui:problem" not in _ui_types(view)
 
 
+async def test_k4_filter_runs_before_outbox_queueing(store, clock):
+    """Backend events in a session with no VoxHire problem queue no say and no ui:problem."""
+    await _to_coding(store, clock, COGNITIVE)
+    queued = []
+    v = await _glue_send(store, SUBMIT)  # backend: the review question would be queued
+    assert v.actions == []
+    queued += store._outbox.get("v1", [])
+    clock.advance(121)
+    await _glue_send(store, TICK)  # worker: item 2 starts (drains the outbox)
+    v = await _glue_send(store, {"type": "code_run", "passed": 1, "total": 2})  # backend: a comment
+    queued += store._outbox.get("v1", [])
+    assert not any("say" in a or a.get("ui", {}).get("type") == "ui:problem" for a in queued)
+
+
 async def test_k4_keeps_ui_timer_warning_without_voxhire_problem(store, clock):
     await _to_coding(store, clock, COGNITIVE)
     deadline = (await store._open("v1")).ctx.deadline

@@ -109,6 +109,7 @@ class FakeBackend:
         self.log = log
         self.calls: list[tuple] = []
         self.ui_result = True  # what ui_command answers: True / None (404) / False
+        self.ui_results: list = []  # when non-empty, answers in order (then ui_result)
 
     async def switch_mode(self, interview_id: str, mode: str) -> bool:
         self.calls.append(("switch_mode", mode))
@@ -118,7 +119,7 @@ class FakeBackend:
     async def ui_command(self, interview_id: str, type: str, payload: dict):
         self.calls.append(("ui_command", interview_id, type, payload))
         self.log.append(f"ui:{type}")
-        return self.ui_result
+        return self.ui_results.pop(0) if self.ui_results else self.ui_result
 
     async def end_interview(self, interview_id: str) -> bool:
         self.calls.append(("end",))
@@ -425,11 +426,39 @@ async def test_ui_command_404_disables_ui_for_session(caplog):
     assert sum("ui-command" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records) == 1
 
 
-async def test_ui_command_failure_does_not_disable_ui():
+async def test_ui_command_failure_does_not_disable_ui(monkeypatch):
+    monkeypatch.setattr(op, "UI_RETRY_S", 0)
     rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, UI_WARN])]})
     rig.backend.ui_result = False  # a transient error: the next ui action still tries
     await rig.driver.on_candidate_turn(ANSWER)
-    assert len(rig.calls) == 2
+    assert len(rig.calls) == 4  # each action: one try plus one retry
+
+
+async def test_ui_command_false_is_retried_once(monkeypatch):
+    monkeypatch.setattr(op, "UI_RETRY_S", 0)
+    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, {"say": "Bài 2"}])]})
+    rig.backend.ui_results = [False, True]  # 5xx / timeout once, then sent
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert [c[2] for c in rig.calls] == ["ui:problem", "ui:problem"]
+    assert rig.log == ["ui:ui:problem", "ui:ui:problem", "say:Bài 2", "playout"]  # retried before the line
+
+
+async def test_ui_command_failing_twice_is_logged_and_skipped(monkeypatch, caplog):
+    monkeypatch.setattr(op, "UI_RETRY_S", 0)
+    rig = Rig({"candidate_spoke": [view("in_coding", [UI_PROBLEM, {"say": "Bài 2"}])]})
+    rig.backend.ui_result = False
+    with caplog.at_level(logging.ERROR):
+        await rig.driver.on_candidate_turn(ANSWER)
+    assert len(rig.calls) == 2 and rig.said == ["Bài 2"]  # no third try; the interview goes on
+    assert any("ui:problem" in r.getMessage() and r.levelno == logging.ERROR for r in caplog.records)
+
+
+async def test_ui_command_404_is_not_retried(monkeypatch):
+    monkeypatch.setattr(op, "UI_RETRY_S", 0)
+    rig = Rig()
+    rig.backend.ui_result = None
+    await rig.driver.run([UI_PROBLEM])
+    assert len(rig.calls) == 1
 
 
 async def test_ui_action_dropped_when_not_speaking():

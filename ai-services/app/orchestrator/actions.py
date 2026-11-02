@@ -30,10 +30,10 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
     """Ordered worker actions: ``{"say": str}``, ``{"switch_mode": "code"}``, ``{"ui": {...}}``,
     ``{"end": True}``.
 
-    ``problem`` = ``{"index", "total", "deadline"}`` of the item now open (None outside coding):
-    each ``problem_start`` request puts a ``ui:problem`` first in its step (right after the screen
-    switch), before any line of that step, so the item is on screen before the intro or the agent
-    reads it out (also on a rejoin mid-item).
+    ``problem`` = ``{"index", "total", "deadline"}`` of the item now open (None outside coding or
+    while no item is open): a step with a ``problem_start`` request, or a step that enters coding
+    (a rejoin mid-item re-asks with a ``say``, M2), puts one ``ui:problem`` right after the screen
+    switch, before any line of that step, so the item is on screen before the agent talks about it.
     """
     out: list[dict] = []
     ended = False
@@ -41,10 +41,12 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
         event, frm, to = step["event"], step["from"], step["to"]
         if event.get("type") == "agent_turn" and event.get("text"):
             out.append({"say": event["text"]})
-        if to == "in_coding" and frm != "in_coding":  # also on rejoin: screen follows the part
+        entered = to == "in_coding" and frm != "in_coding"
+        if entered:  # also on rejoin: screen follows the part
             out.append({"switch_mode": "code"})
-        if problem is not None and any(fx.get("type") == "request_agent_turn" and
-                                       fx.get("trigger") == "problem_start" for fx in step["effects"]):
+        starts = any(fx.get("type") == "request_agent_turn" and fx.get("trigger") == "problem_start"
+                     for fx in step["effects"])
+        if problem is not None and (starts or entered):
             out.append(_ui("ui:problem", problem))  # the screen first: the intro says it is shown
         for fx in step["effects"]:
             if fx.get("type") == "say":

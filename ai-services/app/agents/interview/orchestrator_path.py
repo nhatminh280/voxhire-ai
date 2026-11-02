@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 APOLOGY = "Xin lỗi, mình gặp chút trục trặc. Bạn nói lại giúp mình nhé?"  # (Claude chọn)
 START_RETRY_S = 1.0  # R12: pause between the two create_session attempts
 END_RETRY_S = 1.0  # a backend end that returned False is retried once after this pause
+# I2: ui:problem is the backend's only sync point for current_problem_index, so a ui command that
+# failed (False: 5xx, timeout) is retried once after this pause; a 404 (None) is not.
+UI_RETRY_S = 0.5  # (Claude chọn)
 BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
 _REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
 _REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
@@ -361,13 +364,22 @@ class OrchestratorDriver:
                     logger.warning("unknown orchestrator action: %s", action)
 
     async def _ui(self, command: dict) -> None:
-        """Screen command through the backend. A 404 (None) switches ui off for the session, once."""
+        """Screen command through the backend. A 404 (None) switches ui off for the session, once;
+        a failure (False) is retried once (I2), then logged and skipped."""
         if self._ui_off:
             return
-        if await self._backend.ui_command(self._id, command["type"], command["payload"]) is None:
-            self._ui_off = True
-            logger.warning("backend has no ui-command endpoint (404): ui commands off for interview %s",
-                           self._id)
+        for attempt in range(2):
+            ok = await self._backend.ui_command(self._id, command["type"], command["payload"])
+            if ok is None:
+                self._ui_off = True
+                logger.warning("backend has no ui-command endpoint (404): ui commands off for interview %s",
+                               self._id)
+                return
+            if ok is not False:
+                return
+            if attempt == 0:
+                await asyncio.sleep(UI_RETRY_S)
+        logger.error("backend ui command %s failed twice (interview %s)", command["type"], self._id)
 
     async def _end_with_retry(self) -> None:
         """The one logical end: a False answer is retried once, then logged."""

@@ -278,8 +278,8 @@ class SessionStore:
         """Build the view from the final ctx, then write the report / drop an ended session."""
         ctx = await self._ctx(session)
         trace = trace or []
-        problem = None  # the item on screen, for ui:problem (only while coding)
-        if ctx.state == S.in_coding:
+        problem = None  # the item on screen, for ui:problem (only while an item is open)
+        if ctx.state == S.in_coding and not ctx.post_problem_open:
             problem = {"index": ctx.problem_index, "total": len(ctx.directive.problems),
                        "deadline": ctx.deadline}
         actions = actions_from_trace(trace, problem)

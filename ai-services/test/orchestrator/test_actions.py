@@ -233,3 +233,21 @@ def test_timer_warning_emits_ui_timer_warning():
 def test_timer_warning_without_problem_info_still_emitted():
     trace = [_e("in_qa", "in_qa", {"type": "tick"}, [{"type": "timer_warning", "phase": "qa"}])]
     assert actions_from_trace(trace) == [{"ui": {"type": "ui:timer_warning", "payload": {"phase": "qa"}}}]
+
+
+def test_rejoin_reasking_open_item_emits_ui_problem_after_switch():
+    """M2: the item was already read out, so the rejoin re-asks with a Say: the screen still follows."""
+    trace = [
+        _e("disconnected", "in_coding", {"type": "candidate_rejoined"},
+           [{"type": "notify_hr"}, _say(REJOIN), _say("Bài 1: ...")]),
+    ]
+    assert actions_from_trace(trace, problem=PROBLEM) == [
+        {"switch_mode": "code"}, UI_PROBLEM, {"say": REJOIN}, {"say": "Bài 1: ..."}]
+
+
+def test_entering_coding_with_problem_start_emits_one_ui_problem():
+    trace = [_e("in_qa", "in_coding", {"type": "part_submitted"},
+                [_intro("coding", 1, 15), {"type": "request_agent_turn", "trigger": "problem_start"}]),
+             _turn("in_coding", "in_coding", "Bài 1: ...")]
+    acts = actions_from_trace(trace, problem=PROBLEM)
+    assert acts.count(UI_PROBLEM) == 1 and acts[:2] == [{"switch_mode": "code"}, UI_PROBLEM]
