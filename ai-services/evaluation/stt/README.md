@@ -55,3 +55,14 @@ Caveats:
 - Degraded ids are `<id>__noisy` and `<id>__badmic`; `prepare.reference_id()` maps back to the reference id.
 - Scoring normalisation: `normalize.normalize()` (NFC, lowercase, strip punctuation, keep tone marks, whitespace split).
   Apostrophes are dropped (`API's` becomes `apis`); `3.5` becomes `3 5`.
+
+## Run Groq, score, report
+
+```bash
+.venv/bin/python run_groq.py --config groq-turbo --mode plain --dry-run   # cost estimate (10 s minimum per request)
+.venv/bin/python run_groq.py --config groq-turbo --mode plain             # also groq-v3, vocab; resumes if interrupted
+.venv/bin/python score.py                                                 # runs/scores.json
+.venv/bin/python report.py --date 2026-11-02 --notes notes.md             # ../__document__/stt-benchmark/ket-qua-<date>.md
+```
+
+`runs/` (raw outputs and prompts built from dataset terms) is gitignored. The key is read from the repo-root `.env` and never printed.
