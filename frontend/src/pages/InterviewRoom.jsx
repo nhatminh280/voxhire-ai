@@ -421,7 +421,10 @@ export default function InterviewRoom({ interviewId }) {
 
   // ── Derived values ────────────────────────────────────────────────────────────
 
-  const problem = agentProblem ?? interview?.plan?.coding_assignment ?? null
+  // The assignment problem comes from the live agent flow only — the plan
+  // schema (3 briefs + phases question set) never carried a coding_assignment
+  // block; that legacy fallback read was dead and is gone (P7 cleanup).
+  const problem = agentProblem ?? null
   const assignment = agentAssignment ?? interview?.assignment ?? null
   const waitingForAgent = phase === 'connecting' && roomPhase === 'connecting'
   const isLive = livekit.status === 'connected'
