@@ -301,6 +301,30 @@ async def test_stt_node_drops_only_the_hallucinated_final(monkeypatch):
     assert out[0].type == stt.SpeechEventType.START_OF_SPEECH  # non-final events pass through
 
 
+async def test_stt_node_drops_a_hallucinated_str_item(monkeypatch):
+    async def fake_stt_node(agent, audio, model_settings):
+        yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
+        yield " Bạn có thể lặp lại câu hỏi cho tôi"
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+    out = [e async for e in OrchestratorVoiceAgent(None).stt_node(None, None)]
+    assert out == [" Bạn có thể lặp lại câu hỏi cho tôi"]
+
+
+async def test_stt_node_passes_non_final_events_even_with_hallucinated_text(monkeypatch):
+    interim = stt.SpeechEvent(
+        type=stt.SpeechEventType.INTERIM_TRANSCRIPT,
+        alternatives=[stt.SpeechData(language="vi", text=" Hãy subscribe cho kênh")],
+    )
+
+    async def fake_stt_node(agent, audio, model_settings):
+        yield interim
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+    out = [e async for e in OrchestratorVoiceAgent(None).stt_node(None, None)]
+    assert out == [interim]  # chỉ FINAL bị lọc ở đây; lớp C ở on_user_turn_completed chặn turn cuối
+
+
 async def test_voice_agent_drops_blocklisted_turn():
     got: list[str] = []
 

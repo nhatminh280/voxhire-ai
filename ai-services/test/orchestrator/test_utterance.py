@@ -25,3 +25,11 @@ def test_fillers_are_unclear(t):
 def test_short_real_answers_are_not_unclear():
     for t in ("Có", "Dạ", "Không", "Python", "Đâu", "Khám.", "Dạ không ạ"):
         assert not is_unclear(t), t
+
+
+def test_interview_core_text_is_a_shim_of_text_vi():
+    from app import text_vi
+    from app.agents.interview_core import text
+
+    assert text.contains_phrase is text_vi.contains_phrase
+    assert text.fold is text_vi.fold and text.has_vietnamese_marks is text_vi.has_vietnamese_marks
