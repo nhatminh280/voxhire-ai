@@ -85,7 +85,8 @@ async def seeded():
 
 EXPECTED_COUNTS = {
     "users": 1,
-    "interviews": 4,
+    "interviews": 5,
+    "draft": 1,
     "completed": 1,
     "scheduled": 1,
     "evaluating": 1,
@@ -160,3 +161,13 @@ async def test_seeded_rows_shape(seeded):
             Interview, seed_db.INTERVIEW_CANCELED_ID
         )
         assert canceled.status == InterviewStatus.CANCELED
+
+        # review-before-link: plan + assignment landed (review-ready) but no
+        # room/URL — the link is only minted at approval
+        draft = await session.get(Interview, seed_db.INTERVIEW_DRAFT_ID)
+        assert draft.status == InterviewStatus.DRAFT
+        assert draft.plan["phases"]
+        assert draft.assignment["source"] == "mock"
+        assert draft.room_name is None
+        assert draft.meeting_url is None
+        assert draft.scheduled_at > datetime.now(timezone.utc)
