@@ -602,7 +602,7 @@ async def proctor_event(
 
 @router.get(
     "/{interview_id}/events",
-    summary="SSE stream — fires 'report_ready' when the evaluation report is ready",
+    summary="SSE stream — 'plan_ready' when a draft's background planning lands, 'report_ready' when the evaluation report is ready",
 )
 async def interview_events(
     interview_id: UUID, session: AsyncSession = Depends(get_session)

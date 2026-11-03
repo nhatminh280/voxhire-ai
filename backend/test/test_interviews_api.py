@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -80,6 +81,17 @@ async def _wait_status(client, interview_id, status, tries: int = 50):
     pytest.fail(f"interview never reached status {status!r}")
 
 
+async def _wait_plan(client, interview_id, tries: int = 50):
+    """Poll the detail endpoint until background planning lands the plan."""
+    for _ in range(tries):
+        detail = await client.get(f"/api/v1/interviews/{interview_id}")
+        body = detail.json()
+        if body.get("plan"):
+            return body
+        await asyncio.sleep(0.1)
+    pytest.fail("background planning never landed the plan")
+
+
 async def test_health(app_client):
     resp = await app_client.get("/api/v1/health")
     assert resp.status_code == 200
@@ -111,6 +123,67 @@ async def test_generate_link_rejects_empty_cv(app_client):
         "/api/v1/interviews/generate-link", data=_form(), files=files
     )
     assert resp.status_code == 400
+
+
+async def test_draft_full_flow(app_client):
+    """Review-before-link: the 201 returns with a DRAFT row (no link, no
+    email), then the background task lands plan + assignment while the row
+    stays DRAFT — the link is only minted at approval."""
+    resp = await app_client.post(
+        "/api/v1/interviews/draft", data=_form(), files=_cv_file()
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+
+    assert body["status"] == "draft"
+    assert "meeting_url" not in body  # DraftResponse never carries a link
+    assert body["scheduled_at"]
+    assert body["cv_fields"]["email"] == "a.nguyen@example.com"
+
+    detail = await _wait_plan(app_client, body["interview_id"])
+    assert detail["status"] == "draft"  # planning does NOT advance the status
+    assert detail["plan"]["interview_brief"]
+    assert detail["assignment"]["type"] == "coding"
+    assert detail["coding_assistant_enabled"] is False
+    assert detail["meeting_url"] is None
+    assert detail["room_name"] is None
+
+
+async def test_draft_sends_no_invite_email(app_client, monkeypatch):
+    """No invite at draft time — the email moves to approval."""
+    from app.services import mail_service
+
+    invites = []
+
+    async def fake_invite(interview):
+        invites.append(interview.id)
+        return None
+
+    monkeypatch.setattr(mail_service, "send_interview_invite", fake_invite)
+
+    resp = await app_client.post(
+        "/api/v1/interviews/draft", data=_form(), files=_cv_file()
+    )
+    assert resp.status_code == 201, resp.text
+    await _wait_plan(app_client, resp.json()["interview_id"])
+    assert invites == []  # not at draft, not when planning lands
+
+
+async def test_draft_rejects_empty_cv(app_client):
+    files = {"cv_file": ("empty.txt", io.BytesIO(b""), "text/plain")}
+    resp = await app_client.post(
+        "/api/v1/interviews/draft", data=_form(), files=files
+    )
+    assert resp.status_code == 400
+
+
+async def test_draft_rejects_bad_scheduled_at(app_client):
+    resp = await app_client.post(
+        "/api/v1/interviews/draft",
+        data={**_form(), "scheduled_at": "not-a-date"},
+        files=_cv_file(),
+    )
+    assert resp.status_code == 422
 
 
 async def test_get_interview_and_list(app_client):
@@ -293,3 +366,44 @@ async def test_join_token_conflict_after_completed(app_client, monkeypatch):
 
     resp = await app_client.get(f"/api/v1/interviews/{iid}/join-token")
     assert resp.status_code == 409
+
+
+async def test_events_stream_relays_plan_ready_then_closes_on_report_ready(
+    app_client,
+):
+    """The /events SSE channel carries a draft's plan_ready without ending
+    the stream and still closes on report_ready (the only break condition).
+
+    Deterministic seam test: a feeder task fires the events straight into
+    the module registry (the same function _plan_background calls), waiting
+    first for the route to register its subscriber queue — so nothing
+    depends on background-task timing. The response completes exactly when
+    the server-side loop breaks on report_ready. (httpx's ASGITransport
+    buffers the body, so reactive client.stream consumption would deadlock
+    against the infinite keepalive loop — hence the feeder.)
+    """
+    from app.api.interviews._shared import _notify_event, _sse_queues
+
+    iid = await _create(app_client)
+    key = str(iid)
+
+    async def _feeder() -> None:
+        # Wait until the route has registered its subscriber queue.
+        for _ in range(250):  # ~5s ceiling
+            if _sse_queues.get(key):
+                break
+            await asyncio.sleep(0.02)
+        await _notify_event(key, "plan_ready")
+        await _notify_event(key, "report_ready")
+
+    feeder = asyncio.create_task(_feeder())
+    resp = await app_client.get(f"/api/v1/interviews/{iid}/events")
+    await feeder
+
+    assert resp.status_code == 200
+    events = [
+        json.loads(line[len("data: "):])["event"]
+        for line in resp.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert events == ["connected", "plan_ready", "report_ready"]

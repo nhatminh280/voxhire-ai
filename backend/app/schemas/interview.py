@@ -28,6 +28,25 @@ class GenerateLinkResponse(BaseModel):
     cv_fields: CVFields
 
 
+class DraftResponse(BaseModel):
+    """Returned when HR creates a draft (review-before-link).
+
+    The plan and assignment are NOT in this response — the agents run in a
+    background task right after the 201. The UI subscribes to
+    ``/interviews/{id}/events`` (``plan_ready``) or polls ``GET
+    /interviews/{id}``. No meeting link exists until the draft is approved,
+    and no invite email is sent at draft time.
+    """
+
+    interview_id: UUID
+    candidate_name: str | None = None
+    position: str | None = None
+    language: str = "en"
+    status: InterviewStatus
+    scheduled_at: datetime
+    cv_fields: CVFields
+
+
 class ResendInviteResponse(BaseModel):
     """Outcome of a manual invite resend (POST /{id}/resend-invite)."""
 

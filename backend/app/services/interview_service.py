@@ -127,3 +127,62 @@ async def create_interview(
     await session.commit()
     await session.refresh(interview)
     return interview, cv_fields
+
+
+async def create_draft(
+    session: AsyncSession,
+    *,
+    cv_filename: str,
+    cv_bytes: bytes,
+    jd_text: str,
+    position: str | None,
+    special_requirements: str | None,
+    candidate_name: str | None,
+    candidate_email: str | None,
+    language: str = "en",
+    scheduled_at: datetime | None = None,
+    created_by: UUID | None = None,
+) -> tuple[Interview, CVFields]:
+    """Persist a DRAFT interview row (review-before-link) — no plan, no link.
+
+    Mirrors create_interview's input handling (CV upload + field extraction +
+    slot auto-pick) but skips every LLM call and the room mint: the Planning
+    and Assignment agents run in a background task right after this returns,
+    and the meeting link is only minted at approval (later phase). The row
+    stays DRAFT until then, so the SCHEDULED-only expiry sweep never touches
+    it and the slot can be re-validated at approve time.
+    """
+    interview_id = uuid4()
+
+    cv_path = await asyncio.to_thread(_save_cv, interview_id, cv_filename, cv_bytes)
+    cv_fields = cv_extractor.extract_cv(cv_filename, cv_bytes)
+
+    if scheduled_at is None:
+        # Same auto-pick as create_interview: hold the slot now so two drafts
+        # never converge on the same one. Re-validated at approve time.
+        scheduled_at = await slot_service.find_next_available_slot(
+            session,
+            min_offset_minutes=settings.schedule_offset_minutes,
+        )
+
+    interview = Interview(
+        id=interview_id,
+        candidate_name=candidate_name or cv_fields.name,
+        candidate_email=candidate_email or cv_fields.email,
+        position=position,
+        jd_text=jd_text,
+        special_requirements=special_requirements,
+        language=language,
+        cv_filename=cv_filename,
+        cv_path=cv_path,
+        cv_text=cv_fields.raw_text,
+        cv_fields=cv_fields.model_dump(exclude={"raw_text"}),
+        status=InterviewStatus.DRAFT,
+        scheduled_at=scheduled_at,
+        created_by=created_by,
+    )
+
+    session.add(interview)
+    await session.commit()
+    await session.refresh(interview)
+    return interview, cv_fields
