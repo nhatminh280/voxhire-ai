@@ -9,8 +9,9 @@ pre-split module. ``app.main`` keeps ``from app.api import ... interviews`` and
 Layout:
 - ``_shared``    — 404 lookup, ClickHouse best-effort loggers, the SSE
                    subscriber registry (ONE module-level singleton), and the
-                   background Inspector evaluation task.
-- ``generation`` — slots, create interview link, resend invite.
+                   background Inspector evaluation + Planning/Assignment tasks.
+- ``generation`` — slots, the deprecated create-link alias, draft (review-
+                   before-link), plan refine, approve, resend invite.
 - ``hr``         — HR-facing reads (list, detail); HR endpoints land here.
 - ``session``    — join token, chat, transcript, sync, recordings, room
                    control, proctoring, end, SSE events.

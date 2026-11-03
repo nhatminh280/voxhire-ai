@@ -4,7 +4,13 @@ import httpx
 
 from app.config import settings
 from app.schemas.cv import CVFields
-from app.schemas.plan import InterviewPlan, PlanPhase, PlanQuestion, PlanRequest
+from app.schemas.plan import (
+    InterviewPlan,
+    PlanPhase,
+    PlanQuestion,
+    PlanRefineRequest,
+    PlanRequest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -173,3 +179,18 @@ async def generate_plan(req: PlanRequest, cv: CVFields) -> InterviewPlan:
             "Planning agent unavailable (%s); using mock plan.", exc
         )
         return _mock_plan(req, cv)
+
+
+async def refine_plan(req: PlanRefineRequest) -> InterviewPlan:
+    """Call the planning agent's refine endpoint. NO mock fallback: a failed
+    refine RAISES so the caller (the route) keeps the previous plan and
+    surfaces a visible error — a refine must never persist garbage."""
+
+    async with httpx.AsyncClient(
+        timeout=settings.planning_request_timeout
+    ) as client:
+        resp = await client.post(
+            settings.planning_refine_url, json=req.model_dump()
+        )
+        resp.raise_for_status()
+        return InterviewPlan.model_validate(resp.json())

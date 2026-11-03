@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     # --- AI agents ---
     ai_service_url: str
     planning_endpoint: str
+    planning_refine_endpoint: str = "/api/v1/planning/refine"
     assignment_endpoint: str
     coding_assistant_endpoint: str
     inspector_endpoint: str = "/api/v1/inspector/evaluate"
@@ -174,6 +175,10 @@ class Settings(BaseSettings):
     @property
     def planning_url(self) -> str:
         return f"{self.ai_service_url.rstrip('/')}{self.planning_endpoint}"
+
+    @property
+    def planning_refine_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.planning_refine_endpoint}"
 
     @property
     def assignment_url(self) -> str:

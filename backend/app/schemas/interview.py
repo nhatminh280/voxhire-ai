@@ -58,6 +58,37 @@ class ResendInviteResponse(BaseModel):
     )
 
 
+class RefineChatRequest(BaseModel):
+    """HR's refinement message for a draft plan (POST /{id}/plan/refine)."""
+
+    message: str = Field(
+        min_length=1,
+        description="What HR wants changed in the draft's question set",
+    )
+
+
+class PlanRefineResponse(BaseModel):
+    """Outcome of a refine call (review-before-link).
+
+    Success: the updated plan (already persisted). Failure: the PREVIOUS
+    plan plus a human-readable error — a draft is never left planless by a
+    refine. ``restarted`` is True when there was no plan to refine and
+    background planning was kicked again instead (recovery for a lost
+    background task)."""
+
+    interview_id: UUID
+    plan: InterviewPlan | None = None
+    error: str | None = None
+    restarted: bool = False
+
+
+class ApproveRequest(BaseModel):
+    """Optional approve body: an explicit slot (ISO-8601 UTC). Without one,
+    the draft's held slot is re-validated and auto re-picked when taken."""
+
+    scheduled_at: str | None = None
+
+
 class JoinTokenResponse(BaseModel):
     """Everything a client needs to join the LiveKit room."""
 

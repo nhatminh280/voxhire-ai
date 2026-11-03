@@ -49,6 +49,10 @@ from app.services import (
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 
+# Guard detail for live-session endpoints hit by a DRAFT (review-before-link:
+# no room or session exists until the draft is approved).
+_DRAFT_NO_SESSION_DETAIL = "Draft interview has no live session"
+
 
 @router.get(
     "/{interview_id}/join-token",
@@ -68,6 +72,19 @@ async def join_token(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Interview already completed",
+        )
+    if interview.status == InterviewStatus.DRAFT:
+        # Review-before-link: no room/link exists yet — approve the draft first.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "draft_not_approved",
+                "scheduled_at": (
+                    interview.scheduled_at.isoformat()
+                    if interview.scheduled_at
+                    else None
+                ),
+            },
         )
 
     # Time gate for interviews not yet in progress. A scheduled interview enforces
@@ -244,6 +261,11 @@ async def end_interview(
     session: AsyncSession = Depends(get_session),
 ) -> EndInterviewResponse:
     interview = await _get_or_404(session, interview_id)
+    if interview.status == InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft interview has no live session to end",
+        )
 
     proctor_logs = await activity_log_service.get_by_type(
         session, interview.id, "proctor_violation"
@@ -325,6 +347,11 @@ async def append_transcript_turn(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
+    if interview.status == InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_DRAFT_NO_SESSION_DETAIL,
+        )
     history: list = list(interview.conversation_history or [])
 
     if not req.content.strip():
@@ -487,6 +514,11 @@ async def switch_mode(
     if mode not in ("interview", "code"):
         return {"ok": False, "error": "mode must be 'interview' or 'code'"}
     interview = await _get_or_404(session, interview_id)
+    if interview.status == InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_DRAFT_NO_SESSION_DETAIL,
+        )
     if not interview.room_name:
         return {"ok": False, "error": "No LiveKit room for this interview"}
 
@@ -529,6 +561,11 @@ async def send_agent_message(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
+    if interview.status == InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_DRAFT_NO_SESSION_DETAIL,
+        )
     if not interview.room_name:
         return {"ok": False, "error": "No LiveKit room for this interview"}
 

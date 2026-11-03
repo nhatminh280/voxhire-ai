@@ -68,3 +68,19 @@ class PlanRequest(BaseModel):
     cv_markdown: str
     position: str | None = None
     special_requirements: str | None = None
+
+
+class PlanRefineRequest(BaseModel):
+    """Refine payload — must match the ai-services `PlanRefineRequest` 1:1.
+
+    The current plan + the HR message + the original context; the agent
+    refines ONLY the question set (the briefs are carried over unchanged,
+    and so is `source` — a mock plan stays mock).
+    """
+
+    message: str = Field(min_length=1)
+    plan: InterviewPlan
+    position: str | None = None
+    jd_text: str
+    special_requirements: str | None = None
+    cv_markdown: str

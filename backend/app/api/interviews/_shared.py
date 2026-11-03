@@ -72,11 +72,12 @@ async def _plan_background(interview_id: UUID) -> None:
     from ``POST /interviews/draft`` (review-before-link).
 
     The row is already persisted as DRAFT with the extracted CV; this task
-    fills in ``plan`` + ``assignment`` (same LLM calls as create_interview,
-    run concurrently), then notifies SSE subscribers with ``plan_ready``.
-    On failure the row simply stays DRAFT with no plan — HR retries via
-    refine/regenerate or the deprecated ``/generate-link`` alias. Lost on a
-    restart (in-flight task gone) — acceptable, same tradeoff as evaluation.
+    fills in ``plan`` + ``assignment`` (the same LLM calls the deprecated
+    /generate-link alias awaits inline, run concurrently), then notifies SSE
+    subscribers with ``plan_ready``. On failure the row simply stays DRAFT
+    with no plan — HR retries via refine/regenerate or the deprecated
+    ``/generate-link`` alias. Lost on a restart (in-flight task gone) —
+    acceptable, same tradeoff as evaluation.
     """
     try:
         async with SessionLocal() as session:

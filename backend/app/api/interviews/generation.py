@@ -1,8 +1,9 @@
-"""Link-generation routes: available slots, create interview link, draft
-interview (review-before-link), resend invite. (Refine + approve land here
-in a later phase; /generate-link stays as the deprecated alias until then.)"""
+"""Link-generation routes: available slots, the deprecated /generate-link
+alias, draft interview (review-before-link), plan refine, approve, and the
+invite resend."""
 
-from datetime import datetime
+import logging
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import (
@@ -22,26 +23,73 @@ from app.api.interviews._shared import (
     _ch_system_event,
     _get_or_404,
     _kick_plan_background,
+    _plan_background,
 )
+from app.common.enums import InterviewStatus
 from app.config import settings
 from app.databases.session import get_session
 from app.models.user import User
+from app.schemas.cv import CVFields
 from app.schemas.interview import (
+    ApproveRequest,
     DraftResponse,
     GenerateLinkResponse,
+    PlanRefineResponse,
+    RefineChatRequest,
     ResendInviteResponse,
     SlotInfo,
     SlotsResponse,
 )
-from app.schemas.plan import InterviewPlan
+from app.schemas.plan import InterviewPlan, PlanRefineRequest
 from app.services import (
     activity_log_service,
     interview_service,
+    livekit_service,
     mail_service,
+    planning_agent,
     slot_service,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/interviews", tags=["interviews"])
+
+
+async def _read_cv(cv_file: UploadFile | None) -> tuple[bytes, str]:
+    """Shared input validation: reject an empty CV (400)."""
+    if cv_file is None:
+        return b"", "none.txt"
+    cv_bytes = await cv_file.read()
+    if not cv_bytes.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="CV file is empty",
+        )
+    return cv_bytes, cv_file.filename or "cv.txt"
+
+
+async def _parse_scheduled_at(
+    session: AsyncSession, scheduled_at: str | None
+) -> datetime | None:
+    """Shared input validation: ISO-8601 parse (naive → UTC) + slot capacity
+    check. Raises 422 on a bad format, 409 when the requested slot is full."""
+    if not scheduled_at:
+        return None
+    try:
+        parsed = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid scheduled_at format. Use ISO-8601 (e.g. 2026-06-14T10:00:00Z).",
+        )
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    if not await slot_service.is_slot_available(session, parsed):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Requested slot is full. Please choose a different time.",
+        )
+    return parsed
 
 
 @router.get(
@@ -77,6 +125,7 @@ async def get_slots(
     response_model=GenerateLinkResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Generate an interview link from a CV file + JD text",
+    deprecated=True,
 )
 async def generate_link(
     request: Request,
@@ -91,36 +140,14 @@ async def generate_link(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> GenerateLinkResponse:
-    cv_bytes = b""
-    cv_filename = "none.txt"
-    if cv_file:
-        cv_bytes = await cv_file.read()
-        if not cv_bytes.strip():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="CV file is empty",
-            )
-        cv_filename = cv_file.filename or "cv.txt"
+    """DEPRECATED alias for the review-before-link flow, kept so existing
+    clients keep working: draft → wait for the background planning → approve,
+    back to back. New callers should POST /draft, review/refine the plan,
+    then POST /{id}/approve (the invite email is sent at approval)."""
+    cv_bytes, cv_filename = await _read_cv(cv_file)
+    parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
-    parsed_scheduled_at: datetime | None = None
-    if scheduled_at:
-        try:
-            parsed_scheduled_at = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
-            if parsed_scheduled_at.tzinfo is None:
-                from datetime import timezone as tz
-                parsed_scheduled_at = parsed_scheduled_at.replace(tzinfo=tz.utc)
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Invalid scheduled_at format. Use ISO-8601 (e.g. 2026-06-14T10:00:00Z).",
-            )
-        if not await slot_service.is_slot_available(session, parsed_scheduled_at):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Requested slot is full. Please choose a different time.",
-            )
-
-    interview, cv_fields = await interview_service.create_interview(
+    interview, cv_fields = await interview_service.create_draft(
         session,
         cv_filename=cv_filename,
         cv_bytes=cv_bytes,
@@ -133,6 +160,20 @@ async def generate_link(
         scheduled_at=parsed_scheduled_at,
         created_by=current_user.id,
     )
+
+    # The review-before-link pipeline run inline: the same background task
+    # /draft kicks (own DB session), awaited here, then the approve mint.
+    await _plan_background(interview.id)
+    # _plan_background commits through its own session — re-read the row so
+    # this session sees the landed plan (expire_on_commit=False would
+    # otherwise keep the pre-plan snapshot forever).
+    await session.refresh(interview)
+    if not interview.plan:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Planning did not produce a plan — create a draft and retry",
+        )
+    interview = await interview_service.approve_draft(session, interview)
 
     await activity_log_service.log(
         session,
@@ -188,38 +229,10 @@ async def create_draft(
     201 returns as soon as the DRAFT row is persisted — the Planning and
     Assignment agents run in a background task and the UI is notified via
     SSE ``plan_ready`` (or polls GET /interviews/{id}). No meeting link, no
-    invite email: those move to approval. The input validation below is
-    deliberately a copy of generate_link's so that route stays untouched
-    until it becomes the deprecated alias.
+    invite email: those move to POST /{id}/approve.
     """
-    cv_bytes = b""
-    cv_filename = "none.txt"
-    if cv_file:
-        cv_bytes = await cv_file.read()
-        if not cv_bytes.strip():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="CV file is empty",
-            )
-        cv_filename = cv_file.filename or "cv.txt"
-
-    parsed_scheduled_at: datetime | None = None
-    if scheduled_at:
-        try:
-            parsed_scheduled_at = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
-            if parsed_scheduled_at.tzinfo is None:
-                from datetime import timezone as tz
-                parsed_scheduled_at = parsed_scheduled_at.replace(tzinfo=tz.utc)
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Invalid scheduled_at format. Use ISO-8601 (e.g. 2026-06-14T10:00:00Z).",
-            )
-        if not await slot_service.is_slot_available(session, parsed_scheduled_at):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Requested slot is full. Please choose a different time.",
-            )
+    cv_bytes, cv_filename = await _read_cv(cv_file)
+    parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
         session,
@@ -269,6 +282,163 @@ async def create_draft(
 
 
 @router.post(
+    "/{interview_id}/plan/refine",
+    response_model=PlanRefineResponse,
+    summary="Refine a draft's question set from an HR message (one bounded LLM call)",
+)
+async def refine_plan(
+    interview_id: UUID,
+    req: RefineChatRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(get_current_user),
+) -> PlanRefineResponse:
+    """HR feedback loop on a DRAFT's question set: ONE bounded call to the
+    planning agent (current plan + message + the original context), re-run
+    through the same validate/repair chain. The briefs are not touched, and a
+    failure NEVER persists garbage — the response carries the previous plan
+    plus a visible error. A draft with no plan yet (lost background task)
+    gets its planning kicked again instead."""
+    interview = await _get_or_404(session, interview_id)
+    if interview.status != InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft interviews can be refined",
+        )
+    if not interview.plan:
+        # Nothing to refine yet (background planning failed or was lost to a
+        # restart) — kick it again rather than refining nothing.
+        _kick_plan_background(interview.id)
+        _ch_system_event(
+            event_type="plan_refine_restarted",
+            message="Refine on a plan-less draft — background planning restarted",
+            interview_id=interview.id,
+            event_data={"position": interview.position},
+        )
+        return PlanRefineResponse(interview_id=interview.id, restarted=True)
+
+    plan = InterviewPlan.model_validate(interview.plan)
+    try:
+        refined = await planning_agent.refine_plan(
+            PlanRefineRequest(
+                message=req.message,
+                plan=plan,
+                position=interview.position,
+                jd_text=interview.jd_text,
+                special_requirements=interview.special_requirements,
+                cv_markdown=interview.cv_text,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - refine failure must not 500
+        logger.warning(
+            "plan refine failed for interview %s (%s) — keeping previous plan",
+            interview_id, str(exc)[:160],
+        )
+        _ch_system_event(
+            event_type="plan_refine_failed",
+            message="Draft plan refine failed — previous plan kept",
+            interview_id=interview.id,
+            event_data={"error": str(exc)[:200]},
+        )
+        return PlanRefineResponse(
+            interview_id=interview.id,
+            plan=plan,  # the previous plan, unchanged
+            error=f"refine_failed: {str(exc)[:200]}",
+        )
+
+    interview.plan = refined.model_dump()
+    await session.commit()
+    _ch_system_event(
+        event_type="plan_refined",
+        message="Draft plan question set refined",
+        interview_id=interview.id,
+        event_data={"message_length": len(req.message)},
+    )
+    return PlanRefineResponse(interview_id=interview.id, plan=refined)
+
+
+@router.post(
+    "/{interview_id}/approve",
+    response_model=GenerateLinkResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Approve a draft: re-validate the slot, mint the meeting link, send the invite",
+)
+async def approve_draft(
+    request: Request,
+    interview_id: UUID,
+    req: ApproveRequest | None = None,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(get_current_user),
+) -> GenerateLinkResponse:
+    """The review gate: mint the LiveKit room + meeting link, flip the row to
+    SCHEDULED and send the invite email (best-effort, never fatal). Only a
+    DRAFT with a landed plan can be approved. An explicit ``scheduled_at``
+    body is validated here (409 when full); without one, the slot held at
+    draft time is re-validated (DRAFT rows hold no capacity) and auto
+    re-picked when taken meanwhile."""
+    interview = await _get_or_404(session, interview_id)
+    if interview.status != InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft interviews can be approved",
+        )
+    if not interview.plan:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft has no plan yet — wait for plan_ready or refine first",
+        )
+
+    parsed_scheduled_at = await _parse_scheduled_at(
+        session, req.scheduled_at if req else None
+    )
+
+    interview = await interview_service.approve_draft(
+        session, interview, scheduled_at=parsed_scheduled_at
+    )
+
+    await activity_log_service.log(
+        session,
+        "interview_approved",
+        interview_id=interview.id,
+        actor_type="hr",
+        event_data={
+            "position": interview.position,
+            "scheduled_at": interview.scheduled_at.isoformat(),
+        },
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    await session.commit()
+
+    _ch_system_event(
+        event_type="interview_approved",
+        message="Draft approved — meeting link minted, invite email sent",
+        interview_id=interview.id,
+        event_data={"position": interview.position},
+    )
+
+    # Best-effort invite email — the ONLY place a draft's invite is sent.
+    invite = await mail_service.send_interview_invite(interview)
+
+    cv_fields = CVFields(
+        **{**(interview.cv_fields or {}), "raw_text": interview.cv_text}
+    )
+    return GenerateLinkResponse(
+        interview_id=interview.id,
+        candidate_name=interview.candidate_name,
+        position=interview.position,
+        language=interview.language,
+        status=interview.status,
+        meeting_url=interview.meeting_url,
+        room_name=interview.room_name,
+        scheduled_at=interview.scheduled_at,
+        invite_email_sent=invite.sent,
+        plan=InterviewPlan.model_validate(interview.plan),
+        assignment=interview.assignment,
+        cv_fields=cv_fields,
+    )
+
+
+@router.post(
     "/{interview_id}/resend-invite",
     response_model=ResendInviteResponse,
     summary="Resend the interview invite email (link + date/time) to the candidate",
@@ -279,7 +449,16 @@ async def resend_invite(
     _current_user: User = Depends(get_current_user),
 ) -> ResendInviteResponse:
     """Manual retry for HR — e.g. after the first send failed or SMTP was
-    configured later. Same best-effort semantics as the automatic invite."""
+    configured later. Re-mints the meeting link first, so a stale URL (e.g.
+    a rotated tunnel) never gets re-sent. Only SCHEDULED interviews have a
+    live link worth resending."""
     interview = await _get_or_404(session, interview_id)
+    if interview.status != InterviewStatus.SCHEDULED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only scheduled interviews can resend the invite",
+        )
+    interview.meeting_url = livekit_service.meeting_url_for(interview.id)
+    await session.commit()
     result = await mail_service.send_interview_invite(interview)
     return ResendInviteResponse(sent=result.sent, reason=result.reason)

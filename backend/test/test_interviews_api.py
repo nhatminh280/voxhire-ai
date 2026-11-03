@@ -92,6 +92,19 @@ async def _wait_plan(client, interview_id, tries: int = 50):
     pytest.fail("background planning never landed the plan")
 
 
+async def _draft(client, **form_extra):
+    """Create a draft and wait for the background plan (review-ready)."""
+    resp = await client.post(
+        "/api/v1/interviews/draft",
+        data={**_form(), **form_extra},
+        files=_cv_file(),
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    await _wait_plan(client, body["interview_id"])
+    return body["interview_id"]
+
+
 async def test_health(app_client):
     resp = await app_client.get("/api/v1/health")
     assert resp.status_code == 200
@@ -184,6 +197,351 @@ async def test_draft_rejects_bad_scheduled_at(app_client):
         files=_cv_file(),
     )
     assert resp.status_code == 422
+
+
+# ── P8(b): refine + approve + guards + resend ───────────────────────────────
+
+
+async def test_approve_schedules_and_sends_the_invite_exactly_once(
+    app_client, monkeypatch
+):
+    """The review gate: approve mints the room + meeting link, flips the row
+    to SCHEDULED and sends the ONE invite email (the only place it is sent —
+    draft time sends nothing)."""
+    from app.services import mail_service
+    from app.services.mail_service import InviteMailResult
+
+    invites = []
+
+    async def fake_invite(interview):
+        invites.append(str(interview.id))
+        return InviteMailResult(sent=True)
+
+    monkeypatch.setattr(mail_service, "send_interview_invite", fake_invite)
+
+    iid = await _draft(app_client)
+    assert invites == []  # nothing before approval
+
+    resp = await app_client.post(f"/api/v1/interviews/{iid}/approve")
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["status"] == "scheduled"
+    assert body["meeting_url"].endswith(f"/interview/{iid}")
+    assert body["room_name"] == f"interview-{iid}"
+    assert body["scheduled_at"]
+    assert body["invite_email_sent"] is True
+    assert body["plan"]["interview_brief"]  # the reviewed plan rides along
+
+    assert invites == [iid]  # sent once, at approval
+
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert detail.json()["status"] == "scheduled"
+    assert detail.json()["meeting_url"].endswith(f"/interview/{iid}")
+
+
+async def test_approve_rejects_non_draft(app_client):
+    iid = await _create(app_client)  # the alias lands SCHEDULED directly
+    resp = await app_client.post(f"/api/v1/interviews/{iid}/approve")
+    assert resp.status_code == 409
+
+
+async def test_approve_rejects_explicit_full_slot(app_client, monkeypatch):
+    """DRAFT rows hold no slot capacity, so an explicit slot is re-checked at
+    approve time: taken meanwhile → 409, the draft stays DRAFT."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_concurrent_sessions", 1)
+    slot = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+
+    resp = await app_client.post(
+        "/api/v1/interviews/draft",
+        data={**_form(), "scheduled_at": slot},
+        files=_cv_file(),
+    )
+    assert resp.status_code == 201, resp.text
+    iid = resp.json()["interview_id"]
+
+    # The alias fills that slot (draft rows do not count toward capacity).
+    fill = await app_client.post(
+        "/api/v1/interviews/generate-link",
+        data={**_form(), "scheduled_at": slot},
+        files=_cv_file(),
+    )
+    assert fill.status_code == 201, fill.text
+
+    await _wait_plan(app_client, iid)
+    approve = await app_client.post(
+        f"/api/v1/interviews/{iid}/approve", json={"scheduled_at": slot}
+    )
+    assert approve.status_code == 409
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert detail.json()["status"] == "draft"  # unchanged by the rejection
+
+
+async def test_approve_auto_repicks_a_taken_held_slot(app_client, monkeypatch):
+    """Without an explicit slot, the held slot is re-validated: taken
+    meanwhile → the next available slot is auto-picked, not a 409."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_concurrent_sessions", 1)
+    slot = datetime.now(timezone.utc) + timedelta(hours=2)
+
+    resp = await app_client.post(
+        "/api/v1/interviews/draft",
+        data={**_form(), "scheduled_at": slot.isoformat()},
+        files=_cv_file(),
+    )
+    assert resp.status_code == 201, resp.text
+    iid = resp.json()["interview_id"]
+
+    fill = await app_client.post(
+        "/api/v1/interviews/generate-link",
+        data={**_form(), "scheduled_at": slot.isoformat()},
+        files=_cv_file(),
+    )
+    assert fill.status_code == 201, fill.text
+
+    await _wait_plan(app_client, iid)
+    approve = await app_client.post(f"/api/v1/interviews/{iid}/approve")
+    assert approve.status_code == 201, approve.text
+    assert approve.json()["status"] == "scheduled"
+    # re-picked: not the taken held slot, still a valid future slot
+    assert approve.json()["scheduled_at"] != slot.isoformat()
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert detail.json()["scheduled_at"] != slot.isoformat()
+    assert detail.json()["meeting_url"].endswith(f"/interview/{iid}")
+
+
+async def test_draft_join_token_is_forbidden(app_client):
+    """No room or link exists for a draft — the candidate cannot join."""
+    iid = await _draft(app_client)
+    resp = await app_client.get(f"/api/v1/interviews/{iid}/join-token")
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "draft_not_approved"
+
+
+async def test_draft_live_session_endpoints_are_rejected(app_client):
+    """/end, transcript append, switch-mode and send-agent-message all reject
+    a DRAFT — there is no live session before approval."""
+    iid = await _draft(app_client)
+
+    end = await app_client.post(f"/api/v1/interviews/{iid}/end")
+    assert end.status_code == 409
+
+    append = await app_client.post(
+        f"/api/v1/interviews/{iid}/transcript/append",
+        json={"role": "agent", "content": "hello", "ts": 1.0},
+    )
+    assert append.status_code == 409
+
+    switch = await app_client.post(
+        f"/api/v1/interviews/{iid}/switch-mode?mode=interview"
+    )
+    assert switch.status_code == 409
+
+    send = await app_client.post(
+        f"/api/v1/interviews/{iid}/send-agent-message",
+        json={"message": "hello"},
+    )
+    assert send.status_code == 409
+
+
+async def test_refine_persists_the_updated_question_set(
+    app_client, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from app.schemas.plan import InterviewPlan, PlanPhase, PlanQuestion
+    from app.services import planning_agent
+
+    iid = await _draft(app_client)
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    current = InterviewPlan.model_validate(detail.json()["plan"])
+    assert current.phases is None  # the stub plan is v1-shaped
+
+    refined = current.model_copy(
+        update={
+            "phases": [
+                PlanPhase(
+                    id="phase-1",
+                    kind="qa",
+                    title="Core Q&A",
+                    questions=[
+                        PlanQuestion(
+                            id="qa-1",
+                            text="Deep-dive: design a rate limiter.",
+                        )
+                    ],
+                )
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        planning_agent, "refine_plan", AsyncMock(return_value=refined)
+    )
+
+    resp = await app_client.post(
+        f"/api/v1/interviews/{iid}/plan/refine",
+        json={"message": "Probe system design harder."},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["restarted"] is False
+    assert body["error"] is None
+    assert body["plan"]["phases"][0]["questions"][0]["text"] == (
+        "Deep-dive: design a rate limiter."
+    )
+    # briefs carried over untouched
+    assert body["plan"]["interview_brief"] == current.interview_brief
+
+    # the refined set is PERSISTED, not just echoed
+    after = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert after.json()["status"] == "draft"  # refine does not approve
+    assert after.json()["plan"]["phases"][0]["questions"][0]["text"] == (
+        "Deep-dive: design a rate limiter."
+    )
+
+
+async def test_refine_failure_keeps_the_previous_plan(app_client, monkeypatch):
+    """A failed refine NEVER persists garbage: HTTP 200 with the previous
+    plan + a visible error, the stored row unchanged."""
+    from unittest.mock import AsyncMock
+
+    from app.services import planning_agent
+
+    iid = await _draft(app_client)
+    before = await app_client.get(f"/api/v1/interviews/{iid}")
+    previous_plan = before.json()["plan"]
+
+    monkeypatch.setattr(
+        planning_agent,
+        "refine_plan",
+        AsyncMock(side_effect=RuntimeError("planning service down")),
+    )
+
+    resp = await app_client.post(
+        f"/api/v1/interviews/{iid}/plan/refine",
+        json={"message": "Make it harder."},
+    )
+    assert resp.status_code == 200, resp.text  # not a 500 — reviewable state
+    body = resp.json()
+    assert body["error"].startswith("refine_failed")
+    assert body["plan"] == previous_plan  # the previous plan rides along
+
+    after = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert after.json()["plan"] == previous_plan  # stored row unchanged
+
+
+async def test_refine_rejects_non_draft(app_client):
+    iid = await _create(app_client)
+    resp = await app_client.post(
+        f"/api/v1/interviews/{iid}/plan/refine",
+        json={"message": "Change the questions."},
+    )
+    assert resp.status_code == 409
+
+
+async def test_refine_rejects_empty_message(app_client):
+    iid = await _draft(app_client)
+    resp = await app_client.post(
+        f"/api/v1/interviews/{iid}/plan/refine",
+        json={"message": ""},
+    )
+    assert resp.status_code == 422
+
+
+async def test_refine_restarts_planning_on_a_planless_draft(
+    app_client, monkeypatch
+):
+    """Recovery for a lost background task: a draft with no plan (planning
+    failed) gets its planning kicked again instead of refining nothing."""
+    from unittest.mock import AsyncMock
+
+    from app.services import assignment_agent, planning_agent
+
+    monkeypatch.setattr(
+        planning_agent,
+        "generate_plan",
+        AsyncMock(side_effect=RuntimeError("planning down")),
+    )
+    monkeypatch.setattr(
+        assignment_agent,
+        "generate_assignment",
+        AsyncMock(side_effect=RuntimeError("assignment down")),
+    )
+
+    resp = await app_client.post(
+        "/api/v1/interviews/draft", data=_form(), files=_cv_file()
+    )
+    assert resp.status_code == 201, resp.text
+    iid = resp.json()["interview_id"]
+    await asyncio.sleep(0.5)  # let the background task fail
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert detail.json()["plan"] is None  # stayed DRAFT with no plan
+
+    refine = await app_client.post(
+        f"/api/v1/interviews/{iid}/plan/refine",
+        json={"message": "Retry the plan."},
+    )
+    assert refine.status_code == 200, refine.text
+    body = refine.json()
+    assert body["restarted"] is True
+    assert body["plan"] is None
+    assert body["error"] is None
+
+    # DETERMINISM (suite-breaking without this): the refine route kicked a
+    # SECOND fire-and-forget planning task; if this test ends while it is
+    # mid-flight, the per-test event loop (asyncio_default_fixture_loop_scope
+    # = function) abandons the task with its DB transaction OPEN — the next
+    # test's drop_all then blocks forever on that connection's ACCESS SHARE
+    # lock. Wait for the task (it fails fast: both agents are patched to
+    # raise) before letting the test finish.
+    from app.api.interviews._shared import _plan_tasks
+
+    for _ in range(50):  # ~5s ceiling
+        if not _plan_tasks:
+            break
+        await asyncio.sleep(0.1)
+    assert not _plan_tasks, "restarted planning task never settled"
+
+
+async def test_resend_invite_rejects_non_scheduled(app_client):
+    """A draft has no link to resend; only SCHEDULED interviews do."""
+    iid = await _draft(app_client)
+    resp = await app_client.post(f"/api/v1/interviews/{iid}/resend-invite")
+    assert resp.status_code == 409
+
+
+async def test_resend_invite_remints_the_meeting_url(app_client, monkeypatch):
+    """Stale-tunnel fix: the resend re-mints the link from the CURRENT public
+    URL config before sending, and persists it."""
+    from app.services import livekit_service, mail_service
+    from app.services.mail_service import InviteMailResult
+
+    iid = await _create(app_client)
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    old_url = detail.json()["meeting_url"]
+
+    fresh_url = f"https://fresh-tunnel.example.com/interview/{iid}"
+    monkeypatch.setattr(
+        livekit_service, "meeting_url_for", lambda _id: fresh_url
+    )
+
+    sent_urls = []
+
+    async def fake_invite(interview):
+        sent_urls.append(interview.meeting_url)
+        return InviteMailResult(sent=True)
+
+    monkeypatch.setattr(mail_service, "send_interview_invite", fake_invite)
+
+    resp = await app_client.post(f"/api/v1/interviews/{iid}/resend-invite")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["sent"] is True
+
+    assert sent_urls == [fresh_url]  # the email carries the re-minted link
+    after = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert after.json()["meeting_url"] == fresh_url != old_url
 
 
 async def test_get_interview_and_list(app_client):

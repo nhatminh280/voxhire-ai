@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -190,6 +191,21 @@ async def app_client(_db_ready, tmp_path_factory):
 
     app.dependency_overrides.clear()
     await engine.dispose()
+
+    # No test may end with a fire-and-forget background planning task still
+    # in flight: each test gets its OWN event loop
+    # (asyncio_default_fixture_loop_scope=function), so an abandoned task
+    # strands its DB connection mid-transaction and the NEXT test's drop_all
+    # deadlocks forever on the held ACCESS SHARE lock. Drain before the app
+    # engine is disposed (a drained task has returned its connection to the
+    # pool, which dispose() then closes).
+    from app.api.interviews._shared import _plan_tasks
+
+    for _ in range(100):  # ~10s ceiling
+        if not _plan_tasks:
+            break
+        await asyncio.sleep(0.1)
+
     # The app's module-level engine is used directly by background tasks
     # (_evaluate_background bypasses the get_session override). Its pooled
     # connections are bound to THIS test's event loop, and pytest-asyncio
