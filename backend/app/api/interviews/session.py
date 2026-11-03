@@ -360,6 +360,14 @@ async def append_transcript_turn(
     turn: dict = {"role": req.role, "content": req.content}
     if req.ts is not None:
         turn["ts"] = req.ts
+    # Question-engine tags (P10b): stored additively, omitted when unset so
+    # legacy turns round-trip byte-identically.
+    if req.phase_id is not None:
+        turn["phase_id"] = req.phase_id
+    if req.question_id is not None:
+        turn["question_id"] = req.question_id
+    if req.kind is not None:
+        turn["kind"] = req.kind
     history.append(turn)
     interview.conversation_history = history
     await session.commit()

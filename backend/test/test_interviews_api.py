@@ -663,6 +663,63 @@ async def test_transcript_append_persists_and_broadcasts_agent_turn(
     ]
 
 
+async def test_transcript_append_persists_engine_tags(app_client):
+    """P10b: the question-engine tags (phase_id / question_id / kind) persist
+    additively and round-trip through the GET transcript endpoint."""
+    create = await app_client.post(
+        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
+    )
+    iid = create.json()["interview_id"]
+
+    turns = [
+        {
+            "role": "agent",
+            "content": "In one sentence: what is data leakage?",
+            "ts": 1.5,
+            "phase_id": "phase-2",
+            "question_id": "quiz-1",
+            "kind": "ask",
+        },
+        {
+            "role": "candidate",
+            "content": "Target data sneaking into features.",
+            "ts": 2.5,
+            "phase_id": "phase-2",
+            "question_id": "quiz-1",
+            "kind": "answer",
+        },
+        # An untagged turn in between stays byte-identical to the legacy
+        # format (no empty tag keys).
+        {"role": "agent", "content": "Good.", "ts": 3.0},
+    ]
+    for turn in turns:
+        resp = await app_client.post(
+            f"/api/v1/interviews/{iid}/transcript/append", json=turn
+        )
+        assert resp.status_code == 200, resp.text
+
+    transcript = await app_client.get(f"/api/v1/interviews/{iid}/transcript")
+    assert transcript.status_code == 200
+    assert transcript.json()["conversation_history"] == turns
+
+
+async def test_transcript_append_rejects_unknown_kind(app_client):
+    create = await app_client.post(
+        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
+    )
+    iid = create.json()["interview_id"]
+
+    resp = await app_client.post(
+        f"/api/v1/interviews/{iid}/transcript/append",
+        json={
+            "role": "agent",
+            "content": "q",
+            "kind": "nonsense",
+        },
+    )
+    assert resp.status_code == 422
+
+
 async def test_end_evaluates_then_report_tolerates_missing_pdf(
     app_client, monkeypatch
 ):

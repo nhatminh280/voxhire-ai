@@ -209,6 +209,11 @@ class TranscriptAppendRequest(BaseModel):
     role: Literal["agent", "candidate"]
     content: str
     ts: float | None = None
+    # Question-engine tags (P10b, additive): which side of a paced question
+    # this turn belongs to. Absent → legacy untagged turn.
+    phase_id: str | None = None
+    question_id: str | None = None
+    kind: Literal["ask", "reprompt", "skip", "answer", "followup"] | None = None
 
 
 class RunCodeRequest(BaseModel):
