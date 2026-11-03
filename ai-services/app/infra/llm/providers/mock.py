@@ -37,7 +37,13 @@ from app.schemas.evaluation import (
     ScoreCard,
     Track,
 )
-from app.schemas.plan import InterviewPlan, PlanRequest
+from app.schemas.plan import (
+    InterviewPlan,
+    PlanPhase,
+    PlanQuestion,
+    PlanRefineRequest,
+    PlanRequest,
+)
 
 # Same layout rule as app/agents/interview/lifecycle.py: the fixtures sit in
 # <repo>/ai-services/mock (in the image: /app/mock, app package at /app/app).
@@ -45,7 +51,7 @@ _MOCK_DIR = Path(__file__).resolve().parents[4] / "mock"
 
 # Agents the mock provider can answer for. Anything else → None → the router
 # falls through to the real agent (which then fails fast at client building).
-MOCK_AGENTS = ("planning", "assignment", "inspector")
+MOCK_AGENTS = ("planning", "planning_refine", "assignment", "inspector")
 
 _NO_CLIENTS_MSG = (
     "the mock provider serves canned agent runners (planning/assignment/"
@@ -88,6 +94,32 @@ async def _planning_runner(req: PlanRequest) -> InterviewPlan:
         _load_fixture(_plan_fixture_for(req.position))
     )
     plan.source = "mock"
+    return plan
+
+
+async def _planning_refine_runner(req: PlanRefineRequest) -> InterviewPlan:
+    """Deterministic refine answer: every brief + phase carried over AS-IS,
+    with ONE appended qa question carrying the HR message verbatim —
+    assertable, no randomness. Ids are re-assigned positionally exactly like
+    the real agent's repair step."""
+    plan = req.plan.model_copy(deep=True)
+    phases = list(plan.phases or [])
+    question = PlanQuestion(id="?", text=f"HR refinement: {req.message.strip()}")
+    target = next(
+        (p for p in phases if p.kind == "qa"), phases[-1] if phases else None
+    )
+    if target is None:
+        # plan without a question set (v1 row): refine materializes one qa phase
+        target = PlanPhase(id="?", kind="qa", title="Core Q&A", questions=[])
+        phases = [target]
+    if len(target.questions) >= 6:  # keep the repair-step ceiling (≤6/phase)
+        target.questions = target.questions[:5]
+    target.questions.append(question)
+    for n, phase in enumerate(phases, 1):
+        phase.id = f"phase-{n}"
+        for m, q in enumerate(phase.questions, 1):
+            q.id = f"{phase.kind}-{m}"
+    plan.phases = phases
     return plan
 
 
@@ -193,6 +225,7 @@ class MockProviderSpec(ProviderSpec):
             return None
         return {
             "planning": _planning_runner,
+            "planning_refine": _planning_refine_runner,
             "assignment": _assignment_runner,
             "inspector": _inspector_runner,
         }[agent]

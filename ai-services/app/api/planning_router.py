@@ -2,9 +2,9 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 
-from app.agents.planning.agent import run_planning_agent
+from app.agents.planning.agent import run_planning_agent, run_refine_agent
 from app.infra.llm import get_agent_runner
-from app.schemas.plan import InterviewPlan, PlanRequest
+from app.schemas.plan import InterviewPlan, PlanRefineRequest, PlanRequest
 
 logger = logging.getLogger(__name__)
 
@@ -28,3 +28,26 @@ async def create_plan(req: PlanRequest) -> InterviewPlan:
     except Exception as exc:
         logger.error("Planning agent failed: %s", exc)
         raise HTTPException(status_code=500, detail=f"Planning agent error: {exc}")
+
+
+@router.post("/refine", response_model=InterviewPlan)
+async def refine_plan(req: PlanRefineRequest) -> InterviewPlan:
+    """Refine a draft plan's question set from an HR message (P8b).
+
+    ONE bounded LLM call: the current plan + the HR message + the original
+    context, re-run through the same validate/repair chain. The briefs are
+    NOT regenerated. On failure this 500s — the backend keeps the previous
+    plan and surfaces a visible error instead of persisting garbage.
+    Under LLM_PROVIDER=mock the provider serves a deterministic refine
+    runner through the same seam (no LLM reachability).
+    """
+    try:
+        runner = get_agent_runner("planning_refine")
+        if runner is not None:
+            return await runner(req)
+        return await run_refine_agent(req)
+    except Exception as exc:
+        logger.error("Planning refine failed: %s", exc)
+        raise HTTPException(
+            status_code=500, detail=f"Planning refine error: {exc}"
+        )

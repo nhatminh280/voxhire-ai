@@ -121,3 +121,23 @@ class PlanRequest(BaseModel):
     special_requirements: str | None = Field(
         default=None, description="Special requirements from HR (focus areas)"
     )
+
+
+class PlanRefineRequest(BaseModel):
+    """Payload the backend sends to the planning agent's refine endpoint (P8b).
+
+    ONE bounded call: the CURRENT plan, the HR message and the original
+    jd/cv/special-requirements context. The agent refines ONLY the question
+    set (``phases``) and re-runs it through the same validate/repair chain;
+    the 3 briefs and the duration are carried over unchanged, and so is
+    ``source`` (a mock plan stays mock).
+    """
+
+    message: str = Field(min_length=1, description="HR's refinement request")
+    plan: InterviewPlan
+    position: str | None = Field(default=None, description="Job title")
+    jd_text: str = Field(description="Job description as markdown")
+    special_requirements: str | None = Field(
+        default=None, description="Special requirements from HR (focus areas)"
+    )
+    cv_markdown: str = Field(description="CV converted to markdown/text")

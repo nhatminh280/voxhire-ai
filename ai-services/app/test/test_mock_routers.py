@@ -106,6 +106,63 @@ async def test_mock_planning_router_serves_fixture(
         assert "quiz" not in kinds
 
 
+# ── planning refine (P8b) ───────────────────────────────────────────────────
+
+
+async def test_mock_planning_refine_router_appends_hr_question(client):
+    """The deterministic refine runner through the REST seam: briefs,
+    duration and source carried over AS-IS, one appended question carrying
+    the HR message verbatim, ids re-assigned positionally like the repair
+    step, and every original question survives untouched."""
+    plan = InterviewPlan.model_validate(
+        mock_provider_module._load_fixture("plan_backend_engineer.json")
+    )
+    resp = await client.post(
+        "/api/v1/planning/refine",
+        json={
+            "message": "Add a system-design deep dive.",
+            "plan": plan.model_dump(),
+            "jd_text": "We are hiring. Build LLM features end to end.",
+            "cv_markdown": "Python engineer, 5 years, RAG in production.",
+            "position": "Backend Engineer",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    refined = InterviewPlan.model_validate(resp.json())
+
+    assert refined.source == plan.source  # carried over, mock stays mock
+    assert refined.interview_brief == plan.interview_brief
+    assert refined.evaluation_brief == plan.evaluation_brief
+    assert refined.assignment_brief == plan.assignment_brief
+    assert refined.duration_minutes == plan.duration_minutes
+
+    old_texts = [q.text for p in plan.phases for q in p.questions]
+    new_texts = [q.text for p in refined.phases for q in p.questions]
+    assert "HR refinement: Add a system-design deep dive." in new_texts
+    assert all(t in new_texts for t in old_texts)  # nothing dropped
+
+    for n, phase in enumerate(refined.phases, 1):  # ids stay code-assigned
+        assert phase.id == f"phase-{n}"
+        for m, question in enumerate(phase.questions, 1):
+            assert question.id == f"{phase.kind}-{m}"
+
+
+async def test_mock_planning_refine_router_rejects_empty_message(client):
+    plan = InterviewPlan.model_validate(
+        mock_provider_module._load_fixture("plan_ai_engineer.json")
+    )
+    resp = await client.post(
+        "/api/v1/planning/refine",
+        json={
+            "message": "",
+            "plan": plan.model_dump(),
+            "jd_text": "We are hiring.",
+            "cv_markdown": "Python engineer.",
+        },
+    )
+    assert resp.status_code == 422  # message: min_length=1
+
+
 # ── assignment ──────────────────────────────────────────────────────────────
 
 
