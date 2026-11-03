@@ -1,0 +1,619 @@
+import { useEffect, useRef, useState } from 'react'
+import { Icon, Spinner } from '../components/icons.jsx'
+import { ReasoningStream } from '../components/ReasoningStream.jsx'
+import LinkBox from '../components/LinkBox.jsx'
+import Markdown from '../components/Markdown.jsx'
+import { ASSIGNMENT_NOTE, PLAN_POLL_MS } from '../constants/interview.js'
+import { STATUS_MAP } from '../constants/result.js'
+import { getToken } from '../utils/auth.js'
+import {
+  approveInterview,
+  fetchInterview,
+  fmtScheduled,
+  refinePlan,
+  regenerateAssignment,
+  subscribeToEvents,
+} from '../utils/interviews.js'
+
+// Phase-kind chip colors (plan schema v2 kinds).
+const KIND_META = {
+  intro: { label: 'Intro', color: '#9ca3af' },
+  quiz: { label: 'Quiz', color: '#fbbf24' },
+  qa: { label: 'Q&A', color: '#25e35d' },
+  coding: { label: 'Coding', color: '#3da5ff' },
+  wrapup: { label: 'Wrap-up', color: '#9ca3af' },
+}
+
+function StatusBadge({ status }) {
+  const label = STATUS_MAP[status] ?? status
+  const cls = label.toLowerCase().replace(' ', '-')
+  return (
+    <span className={`badge badge--${cls}`}>
+      <span className="dot" />
+      {label}
+    </span>
+  )
+}
+
+function KindBadge({ kind }) {
+  const meta = KIND_META[kind] || { label: kind, color: '#9ca3af' }
+  return (
+    <span
+      className="phase-kind"
+      style={{ color: meta.color, borderColor: meta.color }}
+    >
+      {meta.label}
+    </span>
+  )
+}
+
+// One collapsible phase of the question set. Open by default — the questions
+// are exactly what HR is reviewing here.
+function PhaseBlock({ phase }) {
+  const [open, setOpen] = useState(true)
+  const questions = phase.questions || []
+  return (
+    <div className="phase">
+      <button
+        type="button"
+        className="phase__head"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <KindBadge kind={phase.kind} />
+        <span className="phase__title">{phase.title}</span>
+        <span className="phase__count">{questions.length} questions</span>
+        <Icon name={open ? 'chevron' : 'arrow'} size={13} />
+      </button>
+      {open && (
+        <div className="phase__body">
+          {questions.map((q, i) => (
+            <div className="phase-q" key={q.id || i}>
+              <div className="phase-q__text">
+                {i + 1}. {q.text}
+              </div>
+              {(q.competency || q.probe) && (
+                <div className="phase-q__meta">
+                  {q.competency && (
+                    <span className="phase-q__chip">{q.competency}</span>
+                  )}
+                  {q.probe && (
+                    <span className="phase-q__probe">Probe: {q.probe}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          {!questions.length && (
+            <div className="phase-q__meta">
+              No scripted questions — this phase is conversational.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// One of the three "golden brief" markdown docs. Collapsed by default (the
+// question set is the primary review target); opened by default when the plan
+// has no question set yet (v1 rows — the briefs are all there is to review).
+function BriefSection({ title, markdown, defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="brief">
+      <button
+        type="button"
+        className="brief__head"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon name="doc" size={14} />
+        <span className="phase__title">{title}</span>
+        <Icon name={open ? 'chevron' : 'arrow'} size={13} />
+      </button>
+      {open && (
+        <div className="brief__body">
+          <Markdown>{markdown}</Markdown>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ChatMessage({ msg }) {
+  const cls = `chat-msg chat-msg--${msg.role}${msg.error ? ' chat-msg--error' : ''}`
+  return <div className={cls}>{msg.content}</div>
+}
+
+// The concrete task the candidate will get (from the Assignment Agent).
+function AssignmentSummary({ assignment }) {
+  if (!assignment) {
+    return (
+      <p className="hint">
+        No assignment yet — it lands together with the plan.
+      </p>
+    )
+  }
+  const meta =
+    assignment.type === 'coding' && assignment.coding
+      ? `Coding · ${assignment.coding.mode === 'dsa' ? 'DSA' : 'Project'} · ${assignment.coding.difficulty || 'medium'}`
+      : assignment.type === 'cognitive' && assignment.cognitive
+        ? `Cognitive quiz · ${assignment.cognitive.topic} · ${(assignment.cognitive.questions || []).length} questions`
+        : assignment.type
+  return (
+    <>
+      <div className="assign-meta">{meta}</div>
+      {assignment.coding?.title && (
+        <div className="assign-title">{assignment.coding.title}</div>
+      )}
+      <p className="assign-summary">{assignment.summary}</p>
+    </>
+  )
+}
+
+// HR plan review (route /plan/:id) — the review-before-link flow (P9).
+// Refresh-safe: every view derives from GET /interviews/{id} plus the
+// post-approve link response. DRAFT + no plan → wait (poll + SSE plan_ready);
+// DRAFT + plan → question set, briefs, assignment, refine-by-chat, approve.
+// Approve (or arriving at an already-scheduled row) → the shared LinkBox.
+export default function PlanReview({ interviewId }) {
+  const [data, setData] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const [chat, setChat] = useState([])
+  const [message, setMessage] = useState('')
+  const [refining, setRefining] = useState(false)
+  const [approving, setApproving] = useState(false)
+  const [approveError, setApproveError] = useState(null)
+  const [regenerating, setRegenerating] = useState(false)
+  // The approve response — present only in the session that approved.
+  const [link, setLink] = useState(null)
+  const chatRef = useRef(null)
+
+  // Load the interview on mount (public GET — no auth needed to review).
+  useEffect(() => {
+    let cancelled = false
+    fetchInterview(interviewId)
+      .then((d) => {
+        if (!cancelled) setData(d)
+      })
+      .catch((e) => {
+        if (!cancelled) setLoadError(e.message || 'Failed to load interview')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [interviewId])
+
+  const status = data ? data.status : null
+  const draft = status === 'draft'
+  const waiting = draft && !data?.plan
+  const approved = Boolean(link) || (status === 'scheduled' && Boolean(data?.meeting_url))
+
+  // While the draft's background planning runs, watch for it to land: the SSE
+  // plan_ready event triggers an immediate refetch; the interval is the
+  // fallback for a dropped stream. Re-arms after a refine that restarted
+  // planning (plan cleared → waiting flips back true).
+  useEffect(() => {
+    if (!waiting) return
+    let cancelled = false
+    const refetch = () => {
+      fetchInterview(interviewId)
+        .then((d) => {
+          if (!cancelled) setData(d)
+        })
+        .catch(() => {
+          /* transient — the next interval retries */
+        })
+    }
+    const stopEvents = subscribeToEvents(interviewId, (msg) => {
+      if (msg.event === 'plan_ready') refetch()
+    })
+    const timer = setInterval(refetch, PLAN_POLL_MS)
+    return () => {
+      cancelled = true
+      stopEvents()
+      clearInterval(timer)
+    }
+  }, [interviewId, waiting])
+
+  // Keep the chat pinned to the latest message.
+  useEffect(() => {
+    const el = chatRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [chat.length, refining])
+
+  function pushChat(entry) {
+    setChat((c) => [...c, entry])
+  }
+
+  async function handleRefine(e) {
+    e.preventDefault()
+    const text = message.trim()
+    if (!text || refining || approving) return
+    pushChat({ role: 'hr', content: text })
+    setMessage('')
+    setRefining(true)
+    try {
+      const res = await refinePlan(interviewId, text)
+      if (res.restarted) {
+        // The draft had lost its background planning and it was re-kicked —
+        // clear the tree and go back to waiting for the plan.
+        pushChat({
+          role: 'agent',
+          content:
+            'Background planning was restarted — the plan will appear here again in a moment.',
+        })
+        setData((d) => (d ? { ...d, plan: null } : d))
+      } else if (res.error) {
+        // Failure keeps the PREVIOUS plan — the tree below stays valid.
+        pushChat({
+          role: 'agent',
+          content: `Refine failed — the plan is unchanged. ${res.error}`,
+          error: true,
+        })
+      } else if (res.plan) {
+        setData((d) => ({ ...d, plan: res.plan }))
+        pushChat({
+          role: 'agent',
+          content: 'Plan updated — the question set below reflects your request.',
+        })
+      } else {
+        pushChat({
+          role: 'agent',
+          content: 'Refine returned no plan — the previous plan is unchanged.',
+          error: true,
+        })
+      }
+    } catch (err) {
+      pushChat({ role: 'agent', content: err.message, error: true })
+    } finally {
+      setRefining(false)
+    }
+  }
+
+  async function handleApprove() {
+    if (approving || regenerating) return
+    setApproving(true)
+    setApproveError(null)
+    try {
+      const res = await approveInterview(interviewId)
+      setLink(res)
+      // Keep the header in sync (status badge) without a refetch.
+      setData((d) =>
+        d
+          ? {
+              ...d,
+              status: 'scheduled',
+              scheduled_at: res.scheduled_at,
+              meeting_url: res.meeting_url,
+            }
+          : d,
+      )
+    } catch (err) {
+      setApproveError(err.message)
+    } finally {
+      setApproving(false)
+    }
+  }
+
+  async function handleRegenerate() {
+    if (regenerating || approving) return
+    setRegenerating(true)
+    try {
+      await regenerateAssignment(interviewId)
+      const d = await fetchInterview(interviewId)
+      setData(d)
+      pushChat({
+        role: 'agent',
+        content: 'Assignment regenerated — the summary card shows the new task.',
+      })
+    } catch (err) {
+      pushChat({ role: 'agent', content: err.message, error: true })
+    } finally {
+      setRegenerating(false)
+    }
+  }
+
+  if (loadError) {
+    return (
+      <div className="page container">
+        <div className="section-head">
+          <span className="eyebrow">
+            <Icon name="route" size={14} /> Plan review
+          </span>
+        </div>
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: 'rgba(255,80,80,0.08)',
+            border: '1px solid rgba(255,80,80,0.3)',
+            color: '#ff6b6b',
+            fontSize: 13,
+          }}
+        >
+          {loadError}
+        </div>
+        <div className="review-actions" style={{ marginTop: 14 }}>
+          <a className="btn btn--ghost" href="/?tab=result">
+            Back to interviews
+          </a>
+        </div>
+      </div>
+    )
+  }
+
+  if (!data) {
+    return (
+      <div className="page container">
+        <div
+          className="card aside-card"
+          style={{ display: 'flex', alignItems: 'center', gap: 10, maxWidth: 420 }}
+        >
+          <Spinner size={18} /> Loading interview…
+        </div>
+      </div>
+    )
+  }
+
+  const plan = data.plan
+  const phases = plan?.phases || []
+  const loggedIn = Boolean(getToken())
+
+  const approvedRecord = link
+    ? {
+        candidateName: link.candidate_name,
+        meetingLink: link.meeting_url,
+        scheduledAt: link.scheduled_at,
+        scheduledLabel: link.scheduled_at ? fmtScheduled(link.scheduled_at) : '—',
+        role: link.position,
+        seniority: '',
+      }
+    : approved
+      ? {
+          candidateName: data.candidate_name || 'Unknown',
+          meetingLink: data.meeting_url,
+          scheduledAt: data.scheduled_at,
+          scheduledLabel: data.scheduled_at ? fmtScheduled(data.scheduled_at) : '—',
+          role: data.position || '—',
+          seniority: '',
+        }
+      : null
+
+  return (
+    <div className="page container">
+      <div className="section-head">
+        <span className="eyebrow">
+          <Icon name="route" size={14} /> Plan review
+        </span>
+        <h1>{data.candidate_name || 'Unknown candidate'}</h1>
+        <p>
+          {data.position || '—'}
+          {data.scheduled_at
+            ? ` · slot ${fmtScheduled(data.scheduled_at)}${draft ? ' (re-validated at approval)' : ''}`
+            : ' · no slot yet'}
+        </p>
+      </div>
+
+      {waiting ? (
+        <div className="card aside-card plan-waiting">
+          <ReasoningStream
+            role={data.position}
+            seniority=""
+            candidateName={data.candidate_name}
+          />
+          <p className="hint" style={{ marginTop: 14 }}>
+            The Planning and Assignment agents are building this interview in
+            the background — usually a couple of minutes. The plan appears here
+            the moment it lands, and this page survives a refresh.
+          </p>
+        </div>
+      ) : approvedRecord ? (
+        <>
+          <div style={{ maxWidth: 560 }}>
+            <LinkBox record={approvedRecord} />
+          </div>
+          {link && link.invite_email_sent === false && (
+            <p className="hint" style={{ marginTop: 12 }}>
+              The invite email was not sent — no candidate email on file or SMTP
+              is not configured. Copy the link and share it manually.
+            </p>
+          )}
+          <div className="review-actions" style={{ marginTop: 16 }}>
+            <a className="btn btn--ghost" href={`/?tab=result`}>
+              Back to interviews
+            </a>
+          </div>
+        </>
+      ) : !draft ? (
+        <div className="card aside-card" style={{ maxWidth: 560 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              marginBottom: 10,
+            }}
+          >
+            <StatusBadge status={data.status} />
+            <span className="hint">
+              This interview is past the review stage.
+            </span>
+          </div>
+          <p className="hint">
+            The review flow only applies to drafts. Open the dossier for the
+            full history, transcript and evaluation report.
+          </p>
+          <div className="review-actions" style={{ marginTop: 14 }}>
+            <a className="btn btn--ghost" href={`/candidate/${data.id}`}>
+              Open dossier
+            </a>
+            <a className="btn btn--ghost" href="/?tab=result">
+              Back to interviews
+            </a>
+          </div>
+        </div>
+      ) : (
+        <>
+          {!loggedIn && (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: 'rgba(251,191,36,0.08)',
+                border: '1px solid rgba(251,191,36,0.35)',
+                color: '#fbbf24',
+                fontSize: 13,
+                marginBottom: 16,
+              }}
+            >
+              You are not logged in — the plan below is read-only. Log in from
+              the app to refine or approve this draft.
+            </div>
+          )}
+
+          <div className="card plan-card">
+            <div className="plan-card__head">
+              <h3>
+                <Icon name="spark" size={15} /> Question set
+              </h3>
+              <span className="hint">
+                {phases.length} phases · ~{plan?.duration_minutes ?? 45} min ·{' '}
+                {plan?.source === 'mock' ? 'mock plan' : 'planning agent'}
+              </span>
+            </div>
+            {phases.length ? (
+              <div className="phases">
+                {phases.map((p) => (
+                  <PhaseBlock key={p.id} phase={p} />
+                ))}
+              </div>
+            ) : (
+              <p className="hint">
+                This plan predates the structured question set — review the
+                briefs below instead.
+              </p>
+            )}
+            <div className="briefs">
+              <BriefSection
+                title="Interview brief"
+                markdown={plan.interview_brief}
+                defaultOpen={!phases.length}
+              />
+              <BriefSection
+                title="Evaluation brief"
+                markdown={plan.evaluation_brief}
+              />
+              <BriefSection
+                title="Assignment brief"
+                markdown={plan.assignment_brief}
+                defaultOpen={!phases.length}
+              />
+            </div>
+          </div>
+
+          <div className="card plan-card">
+            <div className="plan-card__head">
+              <h3>
+                <Icon name="code" size={15} /> Assignment
+              </h3>
+            </div>
+            <AssignmentSummary assignment={data.assignment} />
+            <p className="assign-note">{ASSIGNMENT_NOTE}</p>
+          </div>
+
+          <div className="card plan-card">
+            <div className="plan-card__head">
+              <h3>
+                <Icon name="chat" size={15} /> Refine by chat
+              </h3>
+              <span className="hint">
+                Each request rewrites the question set — flat chat, no
+                streaming.
+              </span>
+            </div>
+            <div className="review-chat" ref={chatRef}>
+              {chat.length === 0 && !refining && (
+                <div className="chat-empty">
+                  Ask for changes — e.g. “focus more on system design”, “drop
+                  the trick questions”, “add a short Vietnamese warm-up”. The
+                  chat history is not kept across refreshes; the plan itself
+                  always is.
+                </div>
+              )}
+              {chat.map((m, i) => (
+                <ChatMessage key={i} msg={m} />
+              ))}
+              {refining && (
+                <div className="chat-msg chat-msg--agent chat-msg--busy">
+                  <Spinner size={14} /> Refining the plan…
+                </div>
+              )}
+            </div>
+            <form className="review-chat__form" onSubmit={handleRefine}>
+              <input
+                className="input"
+                placeholder="Tell the Planning Agent what to change…"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                disabled={refining || approving}
+              />
+              <button
+                className="btn btn--primary btn--sm"
+                type="submit"
+                disabled={!message.trim() || refining || approving}
+              >
+                {refining ? <Spinner size={15} /> : <Icon name="chat" size={15} />}
+                Refine
+              </button>
+            </form>
+          </div>
+
+          {approveError && (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: 'rgba(255,80,80,0.08)',
+                border: '1px solid rgba(255,80,80,0.3)',
+                color: '#ff6b6b',
+                fontSize: 13,
+                marginBottom: 14,
+              }}
+            >
+              {approveError}
+            </div>
+          )}
+
+          <div className="review-actions review-actions--bar">
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={handleRegenerate}
+              disabled={regenerating || approving}
+            >
+              {regenerating ? (
+                <Spinner size={16} />
+              ) : (
+                <Icon name="refresh" size={16} />
+              )}
+              Regenerate assignment
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={handleApprove}
+              disabled={approving || regenerating}
+            >
+              {approving ? (
+                <Spinner size={16} />
+              ) : (
+                <Icon name="check" size={16} />
+              )}
+              Approve &amp; send invite
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

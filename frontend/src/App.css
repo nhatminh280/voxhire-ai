@@ -1818,3 +1818,287 @@
   font-size: 10px;
   opacity: 0.7;
 }
+
+/* ===================== PLAN REVIEW (P9) ===================== */
+
+/* Draft + evaluating badges — labels landed in P8a, styles land here. */
+.badge--draft {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+
+.badge--draft .dot {
+  background: #fbbf24;
+}
+
+.badge--evaluating {
+  color: #3da5ff;
+  background: rgba(61, 165, 255, 0.12);
+  border: 1px solid rgba(61, 165, 255, 0.32);
+}
+
+.badge--evaluating .dot {
+  background: #3da5ff;
+}
+
+.plan-waiting {
+  max-width: 720px;
+}
+
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.plan-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.plan-card__head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+}
+
+/* Question set: collapsible phase blocks (kind badge + title + questions). */
+.phase {
+  border: 1px solid var(--tint-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.phase + .phase {
+  margin-top: 10px;
+}
+
+.phase__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.phase__title {
+  flex: 1;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.phase__count {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.phase-kind {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid;
+}
+
+.phase__body {
+  padding: 2px 14px 12px;
+  border-top: 1px solid var(--tint-border);
+}
+
+.phase-q {
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--tint-border);
+}
+
+.phase-q:last-child {
+  border-bottom: none;
+}
+
+.phase-q__text {
+  font-size: 13.5px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.phase-q__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.phase-q__chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--on-tint);
+}
+
+.phase-q__probe {
+  font-style: italic;
+}
+
+/* The three "golden brief" markdown docs, collapsed by default. */
+.briefs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.brief {
+  border: 1px solid var(--tint-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.brief__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.brief__body {
+  padding: 4px 16px 12px;
+  border-top: 1px solid var(--tint-border);
+  font-size: 13px;
+}
+
+/* Assignment summary card. */
+.assign-meta {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.assign-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-top: 4px;
+}
+
+.assign-summary {
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.55;
+  margin: 8px 0 0;
+}
+
+.assign-note {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(251, 191, 36, 0.07);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  color: #fbbf24;
+  font-size: 12.5px;
+}
+
+/* Flat refine chat: append-only history, agent/hr bubbles, no streaming. */
+.review-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.chat-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 10px 12px;
+  border: 1px dashed var(--tint-border);
+  border-radius: 10px;
+  line-height: 1.55;
+}
+
+.chat-msg {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.chat-msg--hr {
+  align-self: flex-end;
+  background: var(--tint);
+  color: var(--on-tint);
+  border-bottom-right-radius: 4px;
+}
+
+.chat-msg--agent {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--tint-border);
+  color: var(--ink);
+  border-bottom-left-radius: 4px;
+}
+
+.chat-msg--error {
+  background: rgba(255, 80, 80, 0.08);
+  border-color: rgba(255, 80, 80, 0.3);
+  color: #ff6b6b;
+}
+
+.chat-msg--busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.review-chat__form {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.review-chat__form .input {
+  flex: 1;
+}
+
+/* Action bar: [Regenerate assignment] [Approve & send invite]. */
+.review-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.review-actions--bar {
+  justify-content: flex-end;
+  padding: 4px 0 24px;
+}

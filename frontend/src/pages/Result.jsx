@@ -279,7 +279,8 @@ export default function Result({ interviews, loadError, loading, onNew, onRefres
                   <td>
                     <a
                       className="cand"
-                      href={`/candidate/${r.id}`}
+                      href={r.rawStatus === 'draft' ? `/plan/${r.id}` : `/candidate/${r.id}`}
+                      title={r.rawStatus === 'draft' ? 'Open plan review' : 'Open candidate dossier'}
                       style={{ textDecoration: 'none', color: 'inherit', cursor: 'pointer' }}
                     >
                       <div className="avatar">{initials(r.candidateName)}</div>
@@ -294,15 +295,21 @@ export default function Result({ interviews, loadError, loading, onNew, onRefres
                   </td>
                   <td>{r.scheduledLabel}</td>
                   <td>
-                    <a
-                      className="link-pill"
-                      href={r.meetingLink}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <Icon name="link" size={13} />
-                      <span>{r.meetingLink.replace(/^https?:\/\//, '')}</span>
-                    </a>
+                    {r.rawStatus === 'draft' ? (
+                      // Drafts have no link yet — approval on the review page
+                      // mints it (and sends the invite email).
+                      <span className="report-muted">Pending approval</span>
+                    ) : (
+                      <a
+                        className="link-pill"
+                        href={r.meetingLink}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Icon name="link" size={13} />
+                        <span>{r.meetingLink.replace(/^https?:\/\//, '')}</span>
+                      </a>
+                    )}
                   </td>
                   <td>
                     {(() => {

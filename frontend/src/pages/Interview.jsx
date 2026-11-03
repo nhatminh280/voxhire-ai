@@ -2,31 +2,13 @@ import { useRef, useState } from 'react'
 import { Icon, Spinner } from '../components/icons.jsx'
 import { ReasoningStream } from '../components/ReasoningStream.jsx'
 import SchedulerModal from '../components/SchedulerModal.jsx'
+import LinkBox from '../components/LinkBox.jsx'
 import { EMPTY } from '../constants/interview.js'
-
-function fmtScheduled(isoStr) {
-  const d = new Date(isoStr)
-  return d.toLocaleString('en-US', {
-    month: 'short',
-    day: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).replace(',', ' ·')
-}
-
-function isNowSlot(isoStr) {
-  const diff = new Date(isoStr) - Date.now()
-  // Live only after the scheduled time has arrived (plus 18 min window).
-  // A 2-min lead gives the browser time to render before the clock ticks over.
-  return diff >= -18 * 60 * 1000 && diff <= 2 * 60 * 1000
-}
+import { createDraft } from '../utils/interviews.js'
 
 export default function Interview({ onCreate }) {
   const [form, setForm] = useState(EMPTY)
   const [created, setCreated] = useState(null)
-  const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [showScheduler, setShowScheduler] = useState(false)
@@ -43,7 +25,6 @@ export default function Interview({ onCreate }) {
 
   function reveal(record) {
     setCreated(record)
-    setCopied(false)
     setForm(EMPTY)
     if (fileRef.current) fileRef.current.value = ''
     setLoading(false)
@@ -62,12 +43,22 @@ export default function Interview({ onCreate }) {
     recordRef.current = null
     reasoningDoneRef.current = false
     setLoading(true)
-    const resolvedAt = scheduledAt === 'instant' ? new Date().toISOString() : scheduledAt
     try {
-      const record = await onCreate({ ...form, scheduledAt: resolvedAt })
-      // Park the result; reveal only after the reasoning flow finishes too.
-      recordRef.current = record
-      if (reasoningDoneRef.current) reveal(record)
+      if (scheduledAt === 'instant') {
+        // Instant path: the deprecated /generate-link alias runs the whole
+        // pipeline (draft → plan → auto-approve) in one request, so the link
+        // it returns is already approved — reveal it here as before.
+        const resolvedAt = new Date().toISOString()
+        const record = await onCreate({ ...form, scheduledAt: resolvedAt })
+        // Park the result; reveal only after the reasoning flow finishes too.
+        recordRef.current = record
+        if (reasoningDoneRef.current) reveal(record)
+      } else {
+        // Scheduled path (P9): create a DRAFT and hand off to the review
+        // page — the link + invite email exist only after HR approves there.
+        const draft = await createDraft({ ...form, scheduledAt })
+        window.location.assign(`/plan/${draft.interview_id}`)
+      }
     } catch (err) {
       // On failure there's nothing to narrate toward — stop immediately.
       setError(err.message)
@@ -80,14 +71,6 @@ export default function Interview({ onCreate }) {
     if (!valid || loading) return
     setShowScheduler(true)
   }
-
-  function copyLink() {
-    if (!created) return
-    navigator.clipboard?.writeText(created.meetingLink)
-    setCopied(true)
-  }
-
-  const linkIsLive = created && isNowSlot(created.scheduledAt || created.scheduledLabel)
 
   return (
     <div className="page container">
@@ -278,62 +261,7 @@ export default function Interview({ onCreate }) {
               No interview created yet. Fill in the form and generate a link.
             </div>
           ) : (
-            <div className="link-box">
-              <div className="link-box__top">
-                <Icon name="check" size={16} /> Interview ready for{' '}
-                {created.candidateName}
-              </div>
-
-              <div className="link-row">
-                <input className="input" readOnly value={created.meetingLink} />
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={copyLink}
-                >
-                  <Icon name={copied ? 'check' : 'copy'} size={15} />
-                  {copied ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-
-              {/* Slot status */}
-              {created.scheduledAt ? (
-                <div style={{ marginTop: 12 }}>
-                  {linkIsLive ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--on-tint)', fontWeight: 600, fontSize: 13 }}>
-                      <span className="dot" />
-                      Link is live — candidate can join now
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-                      <Icon name="clock" size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      Link opens{' '}
-                      <b style={{ color: 'var(--ink)' }}>
-                        {fmtScheduled(created.scheduledAt)}
-                      </b>
-                      <div style={{ marginTop: 4, fontSize: 12, color: 'var(--muted)' }}>
-                        Expires 15 min after start. Share with the candidate — it unlocks at the scheduled time.
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="meta-row">
-                  <span>
-                    <Icon name="clock" size={13} /> Scheduled
-                  </span>
-                  <b>{created.scheduledLabel}</b>
-                </div>
-              )}
-
-              <div className="meta-row" style={{ marginTop: 8 }}>
-                <span>Role</span>
-                <b>
-                  {created.role}
-                  {created.seniority ? ` · ${created.seniority}` : ''}
-                </b>
-              </div>
-            </div>
+            <LinkBox record={created} />
           )}
         </aside>
       </div>

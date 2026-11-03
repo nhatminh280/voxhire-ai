@@ -14,6 +14,11 @@ function formatSchedule(date) {
   return label.replace(',', ' ·')
 }
 
+// Format an ISO timestamp (or Date) for display ("Nov 03 · 2026 14:30").
+export function fmtScheduled(value) {
+  return formatSchedule(new Date(value))
+}
+
 function normalize(r) {
   const scheduledAt = r.scheduled_at ? new Date(r.scheduled_at) : null
   const score = r.report?.overall_score ?? null
@@ -24,8 +29,13 @@ function normalize(r) {
     seniority: '',
     scheduledAt,
     scheduledLabel: scheduledAt ? formatSchedule(scheduledAt) : '—',
-    meetingLink: r.meeting_url || `${window.location.origin}/interview/${r.id}`,
+    // Drafts have no link yet (and must not show one) — the fabricated
+    // fallback would hit the DRAFT join guard with a 403.
+    meetingLink: r.status === 'draft' ? null : r.meeting_url || `${window.location.origin}/interview/${r.id}`,
     status: STATUS_MAP[r.status] ?? r.status,
+    // Raw backend status — the display label alone can't drive row behavior
+    // (e.g. "send DRAFT rows to the review page, hide the link pill").
+    rawStatus: r.status,
     score: score,
     maxScore: r.report?.max_score ?? 5,
     reportUrl: r.status === 'completed' ? `${API}/interviews/${r.id}/report` : null,
@@ -48,7 +58,9 @@ export async function loadInterviews() {
   return list.map(normalize)
 }
 
-export async function submitInterview(form) {
+// Build the multipart interview form shared by the instant alias and the
+// draft flow (candidate, position, JD, requirements, language, CV, slot).
+function interviewFormData(form) {
   const fd = new FormData()
   fd.append('candidate_name', form.candidateName.trim())
   if (form.email) fd.append('candidate_email', form.email.trim())
@@ -58,11 +70,14 @@ export async function submitInterview(form) {
   fd.append('interview_language', form.language || 'en')
   if (form.cvFile) fd.append('cv_file', form.cvFile)
   if (form.scheduledAt) fd.append('scheduled_at', form.scheduledAt)
+  return fd
+}
 
+export async function submitInterview(form) {
   const res = await fetch(`${API}/interviews/generate-link`, {
     method: 'POST',
     headers: authHeaders(),
-    body: fd,
+    body: interviewFormData(form),
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
@@ -85,6 +100,80 @@ export async function submitInterview(form) {
     reportUrl: null,
     rawReport: null,
   }
+}
+
+// Create a DRAFT interview (review-before-link). Planning + assignment run in
+// a background task after the 201 — the review page polls fetchInterview()
+// (and listens for the SSE plan_ready event), then refine → approve mints the
+// link. Returns the raw DraftResponse { interview_id, status: 'draft', … }.
+export async function createDraft(form) {
+  const res = await fetch(`${API}/interviews/draft`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: interviewFormData(form),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to create draft interview')
+  }
+  return res.json()
+}
+
+// Refine a draft's question set by chat. One bounded request; the response is
+// { plan, error, restarted }: `plan` = the updated plan on success, the
+// PREVIOUS plan plus a visible `error` on failure (never garbage, never 500),
+// or `restarted` = true when the draft had lost its background planning and
+// it was re-kicked (go back to waiting for the plan).
+export async function refinePlan(interviewId, message) {
+  const res = await fetch(`${API}/interviews/${interviewId}/plan/refine`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ message }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Refine request failed')
+  }
+  return res.json()
+}
+
+// Approve a draft: re-validates (and if needed re-picks) the slot, mints the
+// room + meeting link, flips the row to SCHEDULED and sends the invite email.
+// Optional `scheduledAt` (ISO string) overrides the slot held at draft time;
+// omitted entirely, no body is sent (an empty JSON body would 422).
+export async function approveInterview(interviewId, scheduledAt = null) {
+  const res = await fetch(`${API}/interviews/${interviewId}/approve`, {
+    method: 'POST',
+    headers: { ...(scheduledAt ? { 'Content-Type': 'application/json' } : {}), ...authHeaders() },
+    ...(scheduledAt ? { body: JSON.stringify({ scheduled_at: scheduledAt }) } : {}),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to approve interview')
+  }
+  return res.json()
+}
+
+// Regenerate the coding/cognitive assignment for an interview (D4: refine
+// edits the plan only — this is the separate redesign action). The endpoint
+// needs no auth. Optional `hints` = { track, codingMode, level } map to the
+// backend's { track, coding_mode, level }; send no hints for a fresh roll.
+export async function regenerateAssignment(interviewId, hints = {}) {
+  const body = {}
+  if (hints.track) body.track = hints.track
+  if (hints.codingMode) body.coding_mode = hints.codingMode
+  if (hints.level) body.level = hints.level
+  const res = await fetch(`${API}/interviews/${interviewId}/generate-assignment`, {
+    method: 'POST',
+    ...(Object.keys(body).length
+      ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : {}),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to regenerate assignment')
+  }
+  return res.json()
 }
 
 export async function sendChat(interviewId, message) {
