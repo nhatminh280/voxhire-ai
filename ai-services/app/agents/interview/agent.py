@@ -109,11 +109,18 @@ async def entrypoint(ctx: JobContext) -> None:
     # carries no paced questions (v1) → the legacy LLM-led flow, unchanged.
     driver = _build_driver(session, plan, config, closed, reminding)
 
-    _wire_transcript(
-        session, backend, config.interview_id, transcript, clock, driver
-    )
-
     await ctx.connect()
+    # Wired after connect (no event can fire before session.start): the
+    # transcript wiring publishes ui:transcript to the connected room.
+    _wire_transcript(
+        session,
+        backend,
+        config.interview_id,
+        transcript,
+        clock,
+        driver,
+        ctx.room,
+    )
     await session.start(agent=agent, room=ctx.room)
 
     _wire_proctoring(
@@ -207,6 +214,20 @@ def _build_clock(config: SessionConfig) -> PacingClock:
     )
 
 
+# Minimum seconds between two interim ui:transcript publishes (P11): the STT
+# stream re-reports the growing hypothesis many times per second; the UI only
+# needs a live-caption feel, not every token.
+_UI_INTERIM_MIN_INTERVAL = 0.5
+
+
+async def _ui_room_publish(room: Any, payload: str) -> None:
+    """Best-effort room data publish for UI hints (never fails the loop)."""
+    try:
+        await room.local_participant.publish_data(payload, reliable=True)
+    except Exception as exc:  # noqa: BLE001 - UI hint only
+        logger.info("ui publish skipped: %s", str(exc)[:120])
+
+
 def _wire_transcript(
     session: AgentSession,
     backend: BackendClient,
@@ -214,13 +235,31 @@ def _wire_transcript(
     transcript: TranscriptLog,
     clock: PacingClock,
     driver: "QuestionEngineDriver | None" = None,
+    room: Any = None,
 ) -> None:
-    """Record each finalized turn and flush it incrementally to the backend.
+    """Record each finalized turn, flush it to the backend, and hint the UI.
+
+    Every finalized turn is persisted via the backend flush (unchanged) and
+    published to the room as ``ui:transcript`` (``final: true``, tagged with
+    phase/question ids when the engine is active). Interim STT hypotheses are
+    published throttled (≥``_UI_INTERIM_MIN_INTERVAL``) as ``ui:transcript``
+    with ``final: false`` from ``user_input_transcribed``.
 
     With a question-engine driver attached, turns are also tagged additively
     (phase_id / question_id / kind) and candidate turns feed the engine.
     """
     flush_lock = asyncio.Lock()
+    # Strong refs for fire-and-forget tasks (same reason as the driver's
+    # _bg set: create_task results must not be GC'd mid-flight).
+    bg: set[asyncio.Task] = set()
+    last_interim_at = 0.0
+
+    def _publish_ui(payload: dict) -> None:
+        if room is None:
+            return
+        task = asyncio.create_task(_ui_room_publish(room, json.dumps(payload)))
+        bg.add(task)
+        task.add_done_callback(bg.discard)
 
     @session.on("conversation_item_added")
     def _on_item(ev) -> None:  # noqa: ANN001 (livekit event type)
@@ -239,16 +278,55 @@ def _wire_transcript(
                 tags = driver.note_agent_turn(content)
         if role == "candidate":
             clock.note_activity()
+        ts = time.time()
         transcript.append(
             role,
             content,
-            ts=time.time(),
+            ts=ts,
             phase_id=tags.phase_id if tags else None,
             question_id=tags.question_id if tags else None,
             kind=tags.kind if tags else None,
         )
-        asyncio.create_task(
+        payload = {
+            "type": "ui:transcript",
+            "role": role,
+            "text": content,
+            "ts": ts,
+            "final": True,
+        }
+        if tags is not None and tags.phase_id is not None:
+            payload["phase_id"] = tags.phase_id
+        if tags is not None and tags.question_id is not None:
+            payload["question_id"] = tags.question_id
+        _publish_ui(payload)
+        task = asyncio.create_task(
             _flush(backend, interview_id, transcript, flush_lock)
+        )
+        bg.add(task)
+        task.add_done_callback(bg.discard)
+
+    @session.on("user_input_transcribed")
+    def _on_interim(ev) -> None:  # noqa: ANN001 (livekit event type)
+        # Finals arrive via conversation_item_added (tagged, persisted); this
+        # path only streams the growing candidate hypothesis to the UI.
+        if getattr(ev, "is_final", False):
+            return
+        text = (getattr(ev, "transcript", "") or "").strip()
+        if not text:
+            return
+        nonlocal last_interim_at
+        now = time.monotonic()
+        if now - last_interim_at < _UI_INTERIM_MIN_INTERVAL:
+            return
+        last_interim_at = now
+        _publish_ui(
+            {
+                "type": "ui:transcript",
+                "role": "candidate",
+                "text": text,
+                "ts": time.time(),
+                "final": False,
+            }
         )
 
 
@@ -595,10 +673,7 @@ class QuestionEngineDriver:
         task.add_done_callback(self._bg.discard)
 
     async def _publish(self, payload: str) -> None:
-        try:
-            await self._room.local_participant.publish_data(payload, reliable=True)
-        except Exception as exc:  # noqa: BLE001 - UI hint only
-            logger.info("phase broadcast skipped: %s", str(exc)[:120])
+        await _ui_room_publish(self._room, payload)
 
 
 def _build_driver(

@@ -6,6 +6,7 @@ without a live room or audio.
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 
 from app.agents.interview.workflow import build_interviewer_agent
@@ -107,8 +108,14 @@ class _FakeLocalParticipant:
         destination_identities: list[str] | None = None,
     ) -> None:
         msg = json.loads(payload)
+        self._room.published.append(msg)
         if msg.get("type") == "ui:phase_changed":
             self._calls.append(f"phase:{msg['event']}:{msg.get('question_id')}")
+            return
+        if msg.get("type") == "ui:transcript":
+            self._calls.append(
+                f"ui:transcript:{msg['role']}:{msg['final']}:{msg['text']}"
+            )
             return
         self._calls.append(
             f"publish:{msg['action']}:{reliable}:"
@@ -131,6 +138,8 @@ class _FakeLocalParticipant:
 class _FakeRoom:
     def __init__(self, calls: list[str], *, ack_mute: bool = True) -> None:
         self.handlers: dict[str, list] = {}
+        # Every publish_data payload, decoded (assert payload details directly).
+        self.published: list[dict] = []
         self.local_participant = _FakeLocalParticipant(self, calls, ack_mute)
 
     def on(self, event: str):
@@ -696,6 +705,124 @@ async def test_engine_turns_tagged_through_transcript_wiring(monkeypatch):
     assert [b["question_id"] for b in backend.appended] == [
         "quiz-1", "quiz-1", "quiz-1", "quiz-2",
     ]
+
+
+async def test_finalized_turns_publish_ui_transcript(monkeypatch):
+    """P11: every finalized turn reaches the room as ui:transcript, final and
+    tagged when the engine drives the turn (works with the flag off too)."""
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, _closed, _reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    clock = _StubClock(PacingSignal.ON_TRACK)
+    _wire_transcript(session, backend, "iv-1", transcript, clock, driver, room)
+
+    driver.start()
+    await _wait_for_call(session.calls, "say:True:")
+    session.emit("conversation_item_added", _ItemEvent("assistant", QUIZ_1))
+    session.emit(
+        "conversation_item_added",
+        _ItemEvent("user", "Leakage means target data in the features."),
+    )
+    await asyncio.sleep(0.05)  # drain the publish + flush tasks
+
+    transcripts = [m for m in room.published if m["type"] == "ui:transcript"]
+    assert len(transcripts) == 2
+    assert transcripts[0]["role"] == "agent"
+    assert transcripts[0]["text"] == QUIZ_1
+    assert transcripts[0]["final"] is True
+    assert transcripts[0]["question_id"] == "quiz-1"
+    assert transcripts[0]["phase_id"] == "ph-quiz"
+    assert transcripts[1]["role"] == "candidate"
+    assert transcripts[1]["final"] is True
+    assert transcripts[1]["question_id"] == "quiz-1"
+    # The publish and the backend flush carry the same ts (dedupe key).
+    assert transcripts[1]["ts"] == backend.appended[1]["ts"]
+
+
+async def test_flag_off_turns_still_publish_ui_transcript():
+    """ui:transcript is not gated on the engine flag: legacy sessions stream
+    the transcript too (untagged)."""
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    backend = _FakeBackend()
+    _wire_transcript(
+        session, backend, "iv-1", TranscriptLog(), _StubClock(PacingSignal.ON_TRACK),
+        None, room,
+    )
+
+    session.emit("conversation_item_added", _ItemEvent("assistant", "Welcome."))
+    session.emit("conversation_item_added", _ItemEvent("user", "Hi, ready."))
+    await asyncio.sleep(0.05)
+
+    transcripts = [m for m in room.published if m["type"] == "ui:transcript"]
+    assert [(m["role"], m["text"], m["final"]) for m in transcripts] == [
+        ("agent", "Welcome.", True),
+        ("candidate", "Hi, ready.", True),
+    ]
+    assert all("question_id" not in m and "phase_id" not in m for m in transcripts)
+
+
+class _FakeModuleTime:
+    """Pins the agent module's ``time.monotonic`` (the throttle window) while
+    every other attribute — ``time.time()`` for the ts field — delegates to
+    the real module. Starts above the window so the first interim clears the
+    ``0.0`` sentinel."""
+
+    def __init__(self) -> None:
+        self.monotonic_now = 100.0
+
+    def monotonic(self) -> float:
+        return self.monotonic_now
+
+    def __getattr__(self, name: str):  # noqa: ANN202
+        return getattr(time, name)
+
+
+async def test_interim_transcribed_publishes_throttled(monkeypatch):
+    """P11: interim STT hypotheses stream to the room as final:false, at most
+    one per ``_UI_INTERIM_MIN_INTERVAL`` — and the throttle RELEASES once the
+    window elapses. Finals never take this path."""
+    import app.agents.interview.agent as agent_module
+
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    backend = _FakeBackend()
+    _wire_transcript(
+        session, backend, "iv-1", TranscriptLog(),
+        _StubClock(PacingSignal.ON_TRACK), None, room,
+    )
+
+    fake_time = _FakeModuleTime()
+    monkeypatch.setattr(agent_module, "time", fake_time)
+
+    def _interim(text: str, *, final: bool = False) -> None:
+        session.emit(
+            "user_input_transcribed",
+            SimpleNamespace(transcript=text, is_final=final),
+        )
+
+    _interim("Leakage means")  # t=100.0 → first publish clears the sentinel
+    fake_time.monotonic_now = 100.2
+    _interim("Leakage means target data")  # 0.2s later → throttled away
+    fake_time.monotonic_now = 100.7
+    # 0.7s since the last publish → the window elapsed, the throttle releases
+    _interim("Leakage means target data in features.")
+    _interim("Final text.", final=True)
+    await asyncio.sleep(0.05)
+
+    transcripts = [m for m in room.published if m["type"] == "ui:transcript"]
+    assert [(m["role"], m["text"], m["final"]) for m in transcripts] == [
+        ("candidate", "Leakage means", False),
+        ("candidate", "Leakage means target data in features.", False),
+    ]
+    # The final never arrives via this path (conversation_item_added owns it)
+    # and nothing was persisted for the interim.
+    assert not any(m["final"] for m in transcripts)
+    assert backend.appended == []
 
 
 async def test_flag_off_transcript_stays_untagged():

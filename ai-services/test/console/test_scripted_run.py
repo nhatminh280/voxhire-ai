@@ -94,7 +94,8 @@ class _FakeSession:
 
 
 class _FakeLocalParticipant:
-    def __init__(self, calls: list[str]) -> None:
+    def __init__(self, room: "_FakeRoom", calls: list[str]) -> None:
+        self._room = room
         self._calls = calls
 
     async def publish_data(
@@ -105,6 +106,7 @@ class _FakeLocalParticipant:
         destination_identities: list[str] | None = None,
     ) -> None:
         msg = json.loads(payload)
+        self._room.published.append(msg)
         if msg.get("type") == "ui:phase_changed":
             self._calls.append(f"phase:{msg['event']}:{msg.get('question_id')}")
 
@@ -112,7 +114,9 @@ class _FakeLocalParticipant:
 class _FakeRoom:
     def __init__(self, calls: list[str]) -> None:
         self.handlers: dict[str, list] = {}
-        self.local_participant = _FakeLocalParticipant(calls)
+        # Every publish_data payload, decoded (assert ui:transcript details).
+        self.published: list[dict] = []
+        self.local_participant = _FakeLocalParticipant(self, calls)
 
     def on(self, event: str):
         def _decorator(fn):
@@ -227,7 +231,9 @@ async def test_console_scripted_run_full_engine_flow(monkeypatch):
         session, plan, config, closed, reminding, now=now
     )
     assert driver is not None  # mock plan v2 carries 5 paced questions
-    _wire_transcript(session, backend, "dev-console", transcript, clock, driver)
+    # Entrypoint order (P11): the room is wired into the transcript publisher —
+    # every finalized turn also streams to the room as ui:transcript.
+    _wire_transcript(session, backend, "dev-console", transcript, clock, driver, room)
     driver.wire_room(room)
 
     # --- entrypoint order: intro verbatim first, then the engine asks Q1 ---
@@ -348,3 +354,18 @@ async def test_console_scripted_run_full_engine_flow(monkeypatch):
         t.question_id for t in transcript.turns()
     ]
     assert all(b["interview_id"] == "dev-console" for b in backend.appended)
+
+    # ui:transcript (P11): every finalized turn streams to the room — same
+    # order, same roles, tags mirrored, and the SAME ts the backend flush
+    # persisted (the join/reconnect backfill dedupe key).
+    streams = [m for m in room.published if m.get("type") == "ui:transcript"]
+    assert [(m["role"], m["text"]) for m in streams] == [
+        (t.role, t.content) for t in transcript.turns()
+    ]
+    assert all(m["final"] is True for m in streams)
+    assert [m.get("question_id") for m in streams] == [
+        t.question_id for t in transcript.turns()
+    ]
+    assert [m["ts"] for m in streams] == [b["ts"] for b in backend.appended]
+    # No interim publishes in a scripted run (no user_input_transcribed events).
+    assert not any(m.get("final") is False for m in room.published)
