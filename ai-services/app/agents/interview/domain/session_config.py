@@ -24,6 +24,18 @@ class SessionConfig(BaseModel):
     max_silence_end_min: int = settings.max_silence_end_min
     dead_air_prompt_sec: int = settings.dead_air_prompt_sec
     wrap_soon_minutes: int = settings.wrap_soon_minutes
+    # Question engine (design doc F4) — overridable per dispatch via
+    # metadata["config"] like every field above.
+    question_engine_enabled: bool = settings.question_engine_enabled
+    per_question_silence_sec: int = Field(
+        default=settings.per_question_silence_sec, ge=1
+    )
+    question_reprompt_max: int = Field(
+        default=settings.question_reprompt_max, ge=0
+    )
+    question_babble_min_words: int = Field(
+        default=settings.question_babble_min_words, ge=1
+    )
 
     @classmethod
     def from_metadata(

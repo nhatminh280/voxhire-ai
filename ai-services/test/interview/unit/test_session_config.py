@@ -28,6 +28,11 @@ def test_defaults_match_design_doc():
     assert cfg.grace_minutes == 3
     assert cfg.max_silence_end_min == 3
     assert cfg.dead_air_prompt_sec == 20
+    # Question engine (design doc F4) — off unless dispatched or flipped.
+    assert cfg.question_engine_enabled is False
+    assert cfg.per_question_silence_sec == 7
+    assert cfg.question_reprompt_max == 1
+    assert cfg.question_babble_min_words == 2
 
 
 def test_from_metadata_overrides_and_takes_duration_from_plan():
@@ -53,3 +58,21 @@ def test_metadata_duration_wins_over_plan():
     cfg = SessionConfig.from_metadata(metadata, plan=plan)
 
     assert cfg.duration_minutes == 10
+
+
+def test_question_engine_dispatch_override():
+    """Dispatch metadata flips the engine on and retunes it per session."""
+    metadata = {
+        "interview_id": "iv-engine",
+        "config": {
+            "question_engine_enabled": True,
+            "per_question_silence_sec": 5,
+        },
+    }
+
+    cfg = SessionConfig.from_metadata(metadata)
+
+    assert cfg.question_engine_enabled is True
+    assert cfg.per_question_silence_sec == 5   # overridden by dispatch
+    assert cfg.question_reprompt_max == 1      # untouched -> settings default
+    assert cfg.question_babble_min_words == 2  # untouched -> settings default

@@ -36,6 +36,24 @@ def test_non_secret_defaults():
     assert s.tts_vi_voice == yaml_defaults["tts_vi_voice"]
     assert s.barge_in is False
     assert s.proctoring_allow_interruptions is False
+    # Question engine (design doc F4) — kill switch off by default everywhere.
+    assert s.question_engine_enabled is False
+    assert s.per_question_silence_sec == 7
+    assert s.question_reprompt_max == 1
+    assert s.question_babble_min_words == 2
+
+
+def test_question_engine_env_overrides(monkeypatch):
+    """Env outranks the yml for the engine knobs (the kill-switch flip)."""
+    monkeypatch.setenv("QUESTION_ENGINE_ENABLED", "true")
+    monkeypatch.setenv("PER_QUESTION_SILENCE_SEC", "9")
+
+    s = Settings(_env_file=None)
+
+    assert s.question_engine_enabled is True
+    assert s.per_question_silence_sec == 9
+    assert s.question_reprompt_max == 1      # untouched -> yml default
+    assert s.question_babble_min_words == 2  # untouched -> yml default
 
 
 def test_env_overrides(monkeypatch):

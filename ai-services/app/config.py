@@ -173,6 +173,15 @@ class Settings(BaseSettings):
     dead_air_prompt_sec: int = 20
     wrap_soon_minutes: int = 3
 
+    # ========== QUESTION ENGINE ==========
+    # Strict per-question pacing (design doc F4). Kill switch first: the
+    # engine stays off until a verified real session on the GPU server.
+    # silence range 5-10s, reprompt once, babble = <2 alphanumeric words.
+    question_engine_enabled: bool = False
+    per_question_silence_sec: int = 7
+    question_reprompt_max: int = 1
+    question_babble_min_words: int = 2
+
     # ========== VOICE/DETECTION ==========
     # Voice activity detection and turn-taking (defaults in configs/ai-services.yml).
     silence_threshold_ms: int = 1500
