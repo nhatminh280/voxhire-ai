@@ -4,7 +4,9 @@ import logging
 import os
 import random
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, NamedTuple
 
 from livekit.agents import (
     AgentSession,
@@ -19,7 +21,21 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.config import settings
-from app.agents.interview.domain.pacing import PacingClock, is_terminal, signal_instruction
+from app.agents.interview.domain.pacing import (
+    PacingClock,
+    PacingSignal,
+    is_terminal,
+    signal_instruction,
+)
+from app.agents.interview.domain.question_engine import (
+    REPROMPT_LINES,
+    SKIP_LINES,
+    WRAP_UP_INSTRUCTIONS,
+    CurrentQuestion,
+    EngineAction,
+    EngineActionKind,
+    QuestionEngine,
+)
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.infra.backend_client import BackendClient
@@ -83,41 +99,64 @@ async def entrypoint(ctx: JobContext) -> None:
     def _on_close(_ev) -> None:  # noqa: ANN001 (livekit event type)
         closed.set()
 
-    _wire_transcript(session, backend, config.interview_id, transcript, clock)
+    # Shared flag: set while a proctoring reminder (say + resume reply) is
+    # in progress so the pacing loop skips its own generate_reply and the two
+    # producers never race on the session's speech pipeline. Built before the
+    # driver so proctoring and the engine see the same event.
+    reminding = asyncio.Event()
+
+    # Question-engine driver (P10b): None when the flag is off or the plan
+    # carries no paced questions (v1) → the legacy LLM-led flow, unchanged.
+    driver = _build_driver(session, plan, config, closed, reminding)
+
+    _wire_transcript(
+        session, backend, config.interview_id, transcript, clock, driver
+    )
 
     await ctx.connect()
     await session.start(agent=agent, room=ctx.room)
 
-    # Shared flag: set while a proctoring reminder (say + resume reply) is
-    # in progress so the pacing loop skips its own generate_reply and the two
-    # producers never race on the session's speech pipeline.
-    reminding = asyncio.Event()
-
     _wire_proctoring(
-        session, ctx, closed, reminding, backend, config.interview_id, config.language
+        session,
+        ctx,
+        closed,
+        reminding,
+        backend,
+        config.interview_id,
+        config.language,
+        driver,
     )
     _wire_end_control(ctx, closed)
+    if driver is not None:
+        # Room wiring for the engine: ui:phase_changed broadcasts + mode
+        # tracking (the backend's ui:switch_mode goes to all participants).
+        driver.wire_room(ctx.room)
 
     # Intro spoken verbatim (no LLM, no token cap). Language matches the
     # session: "vi" → Vietnamese variants, anything else → English variants.
     _intro_lang = "vi" if str(config.language or "").lower().startswith("vi") else "en"
     await session.say(random.choice(_INTRO_DATA[_intro_lang]))
-    # After the intro the LLM knows the candidate's name and role from
-    # interview_brief in the system prompt; it addresses them directly and
-    # asks the first question. tool_choice="none" avoids the MCP-loop delay.
-    await session.generate_reply(
-        instructions="You just introduced yourself. "
-        "If the candidate has already said something (e.g. 'Hi', 'Hello', 'Ready'), "
-        "acknowledge it warmly with one short phrase before continuing. "
-        "Then address the candidate by name from your context, briefly acknowledge "
-        "the role they are applying for, and ask your very first interview question "
-        "— one concise question — then stop and wait for their answer. "
-        "Do NOT repeat the introduction.",
-        tool_choice="none",
-    )
+    if driver is not None:
+        # Engine-driven session: the driver asks the first planned question
+        # verbatim (the LLM only ever reacts — see the engine prompt variant).
+        driver.start()
+    else:
+        # After the intro the LLM knows the candidate's name and role from
+        # interview_brief in the system prompt; it addresses them directly and
+        # asks the first question. tool_choice="none" avoids the MCP-loop delay.
+        await session.generate_reply(
+            instructions="You just introduced yourself. "
+            "If the candidate has already said something (e.g. 'Hi', 'Hello', 'Ready'), "
+            "acknowledge it warmly with one short phrase before continuing. "
+            "Then address the candidate by name from your context, briefly acknowledge "
+            "the role they are applying for, and ask your very first interview question "
+            "— one concise question — then stop and wait for their answer. "
+            "Do NOT repeat the introduction.",
+            tool_choice="none",
+        )
 
     clock.start()
-    await _run_pacing(session, clock, closed, reminding)
+    await _run_pacing(session, clock, closed, reminding, driver)
 
 
 def _build_turn_handling(config: SessionConfig) -> TurnHandlingOptions:
@@ -174,8 +213,13 @@ def _wire_transcript(
     interview_id: str,
     transcript: TranscriptLog,
     clock: PacingClock,
+    driver: "QuestionEngineDriver | None" = None,
 ) -> None:
-    """Record each finalized turn and flush it incrementally to the backend."""
+    """Record each finalized turn and flush it incrementally to the backend.
+
+    With a question-engine driver attached, turns are also tagged additively
+    (phase_id / question_id / kind) and candidate turns feed the engine.
+    """
     flush_lock = asyncio.Lock()
 
     @session.on("conversation_item_added")
@@ -187,9 +231,22 @@ def _wire_transcript(
             return
         role = "candidate" if item_role == "user" else "agent"
         content = getattr(ev.item, "text_content", None) or ""
+        tags: _TurnTags | None = None
+        if driver is not None:
+            if role == "candidate":
+                tags = driver.note_candidate_turn(content)
+            else:
+                tags = driver.note_agent_turn(content)
         if role == "candidate":
             clock.note_activity()
-        transcript.append(role, content, ts=time.time())
+        transcript.append(
+            role,
+            content,
+            ts=time.time(),
+            phase_id=tags.phase_id if tags else None,
+            question_id=tags.question_id if tags else None,
+            kind=tags.kind if tags else None,
+        )
         asyncio.create_task(
             _flush(backend, interview_id, transcript, flush_lock)
         )
@@ -212,6 +269,16 @@ _INTRO_DATA_PATH = (
 with _INTRO_DATA_PATH.open(encoding="utf-8") as _fh:
     _INTRO_DATA = json.load(_fh)
 
+# Spoken engine lines (P10b): re-prompt and skip lines per language, edited
+# like the intro/reminder data without touching code. The question text itself
+# comes from the plan; these only cover the engine's own interjections. The
+# engine's built-in constants act as fallback when a language is missing.
+_REPROMPT_DATA_PATH = (
+    Path(__file__).resolve().parent / "data" / "sample-reprompt.json"
+)
+with _REPROMPT_DATA_PATH.open(encoding="utf-8") as _fh:
+    _REPROMPT_DATA = json.load(_fh)
+
 # Minimum seconds between two spoken proctoring reminders, so the agent does
 # not talk over itself. Short enough that while a violation PERSISTS (the browser
 # re-reports it every ~15-20s) the agent keeps nudging until it stops.
@@ -222,6 +289,346 @@ _PROCTOR_END_AFTER = int(settings.proctoring_max_violations)
 # Whether to allow candidate to interrupt the proctoring reminder.
 _PROCTOR_ALLOW_INTERRUPTIONS = settings.proctoring_allow_interruptions
 _PROCTOR_MIC_ACK_TIMEOUT = 0.4
+
+
+class _TurnTags(NamedTuple):
+    """Additive transcript tags for one engine-driven turn."""
+
+    phase_id: str | None
+    question_id: str | None
+    kind: str  # ask | reprompt | skip | answer | followup
+
+
+def _engine_line(bucket: dict, lang: str, fallback: dict) -> str:
+    """Pick a spoken engine line: file bucket first, engine constants behind."""
+    lines = bucket.get(lang) or [fallback[lang]]
+    return random.choice(lines)
+
+
+class QuestionEngineDriver:
+    """Drives the question engine against the live session (design doc F4).
+
+    Speaks each planned question verbatim via ``session.say`` (single-flight,
+    playout-serialized like the proctoring reminders so speech calls never
+    stack), tags engine turns in the transcript, broadcasts ``ui:phase_changed``
+    to the room, and freezes the engine during proctoring reminders and the
+    coding phase. The LLM only reacts inside a question: the next question is
+    asked only after that reaction has finished playing (assistant items fire
+    post-playout, so the speech pipeline is idle when the next ask starts).
+    """
+
+    def __init__(
+        self,
+        session: AgentSession,
+        engine: QuestionEngine,
+        closed: asyncio.Event,
+        reminding: asyncio.Event,
+        language: str = "en",
+        *,
+        reaction_timeout: float = 10.0,
+        now: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._session = session
+        self._engine = engine
+        self._closed = closed
+        self._reminding = reminding
+        self._lang = (
+            "vi" if str(language or "").lower().startswith("vi") else "en"
+        )
+        self._reaction_timeout = reaction_timeout
+        self._now = now
+        self._room: Any = None  # set by wire_room()
+        self._mode = "interview"  # tracks ui:switch_mode broadcasts
+        self._proctor_pauses = 0
+        self._pending: EngineAction | None = None
+        self._pending_since = 0.0
+        # Single-flight guard (proctoring idiom): never run two engine
+        # speeches at once, and keep a strong ref so the task isn't GC'd.
+        self._task: asyncio.Task | None = None
+        # Strong refs for short fire-and-forget broadcast tasks (same reason).
+        self._bg: set[asyncio.Task] = set()
+        # Spoken engine line → its transcript tags. Keyed by exact content so
+        # tagging survives any emission/ordering timing in the speech pipeline.
+        self._line_tags: dict[str, _TurnTags] = {}
+        self._last_context: CurrentQuestion | None = None
+
+    # ------------------------------------------------------------------ wiring
+
+    def wire_room(self, room: Any) -> None:
+        """Attach the room: broadcast channel + ui:switch_mode tracking.
+
+        The backend's switch-mode route broadcasts to ALL participants, so the
+        worker sees mode changes on the room's data channel and can freeze the
+        engine while the candidate is in the coding assignment.
+        """
+        self._room = room
+
+        @room.on("data_received")
+        def _on_mode(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
+            try:
+                msg = json.loads(bytes(packet.data).decode())
+            except Exception:  # noqa: BLE001 - ignore non-JSON packets
+                return
+            if msg.get("type") != "ui:switch_mode":
+                return
+            mode = "code" if msg.get("mode") == "code" else "interview"
+            if mode == self._mode:
+                return
+            self._mode = mode
+            self._apply_pause()
+            logger.info("question engine mode: %s", mode)
+
+    def start(self) -> None:
+        """Ask the first planned question (called after the intro line)."""
+        self._perform(self._engine.begin())
+
+    # ------------------------------------------------------------ turn intake
+
+    def note_candidate_turn(self, content: str) -> _TurnTags | None:
+        """A finalized candidate turn: feed the engine, return its tags.
+
+        Returns answer-tags when a real answer advanced the engine, None for
+        babble / paused / continuation turns (they stay untagged). The next
+        question is NOT spoken here — it waits for the LLM's reaction to land
+        (see :meth:`note_agent_turn`).
+        """
+        if self._proctor_pauses or self._pending is not None:
+            return None
+        if not self.owns_wait():
+            return None
+        ctx = self._engine.current()
+        action = self._engine.note_answer(content)
+        if ctx is None or action.kind is EngineActionKind.NONE:
+            return None
+        self._last_context = ctx
+        self._broadcast("answered", ctx)
+        self._pending = action
+        self._pending_since = self._now()
+        return _TurnTags(ctx.phase_id, ctx.question.id, "answer")
+
+    def note_agent_turn(self, content: str) -> _TurnTags | None:
+        """A finalized agent turn: tag engine lines; land pending asks.
+
+        Engine-spoken lines match by exact content (timing-immune). Any other
+        agent line while the engine runs is an LLM reaction/follow-up inside
+        the current question — and the signal that a pending next-question ask
+        (or wrap-up) may now be spoken.
+        """
+        if self._proctor_pauses or self._reminding.is_set():
+            return None  # a proctoring reminder is playing, not a reaction
+        tags = self._line_tags.get(content)
+        if tags is not None:
+            return tags
+        if self._pending is not None:
+            self._fire_pending()
+        if not self.owns_wait():
+            return None
+        ctx = self._last_context
+        if ctx is None:
+            return None
+        return _TurnTags(ctx.phase_id, ctx.question.id, "followup")
+
+    # ------------------------------------------------------------- pacing loop
+
+    def tick(self) -> None:
+        """1s-loop probe: stale-recover a pending ask, then check silence."""
+        if self._proctor_pauses:
+            return
+        if (
+            self._pending is not None
+            and self._now() - self._pending_since >= self._reaction_timeout
+        ):
+            # The LLM reaction never landed (generation failed / no reply) —
+            # ask anyway so the engine never stalls on a lost reaction.
+            self._fire_pending()
+        if self._mode != "interview":
+            return
+        action = self._engine.check()
+        if action.kind is not EngineActionKind.NONE:
+            self._perform(action)
+
+    def owns_wait(self) -> bool:
+        """True while the engine owns the current candidate wait.
+
+        Used by the pacing loop to suppress the session-level DEAD_AIR nudge —
+        the engine's own per-question cadence (re-prompt → skip) handles that
+        silence. ABANDON / WRAP_SOON / FORCE_END stay untouched.
+        """
+        return self._mode == "interview" and not self._engine.is_exhausted()
+
+    # ------------------------------------------------------ pause arbitration
+
+    def pause(self) -> None:
+        """Freeze the engine while a proctoring reminder / mic lock plays."""
+        self._proctor_pauses += 1
+        self._apply_pause()
+
+    def resume(self) -> None:
+        if self._proctor_pauses > 0:
+            self._proctor_pauses -= 1
+        self._apply_pause()
+
+    def _apply_pause(self) -> None:
+        """One arbitration point — the engine has a single pause flag, so the
+        driver owns the bookkeeping for the two pause sources (proctoring and
+        code mode) and only touches the engine when the aggregate state flips."""
+        if self._proctor_pauses or self._mode != "interview":
+            self._engine.pause()
+        else:
+            self._engine.resume()
+
+    # ----------------------------------------------------------------- speech
+
+    def _perform(self, action: EngineAction) -> None:
+        """Speak one engine action. Single-flight; strong ref (GC safety)."""
+        if action.kind is EngineActionKind.NONE:
+            return
+        if self._task is not None and not self._task.done():
+            return
+        self._task = asyncio.create_task(self._speak(action))
+
+    async def _speak(self, action: EngineAction) -> None:
+        try:
+            if self._closed.is_set():
+                return
+            if action.kind is EngineActionKind.ASK:
+                await self._ask_question(action.current)
+            elif action.kind is EngineActionKind.REPROMPT:
+                await self._say_line(
+                    _engine_line(
+                        _REPROMPT_DATA["reprompt"], self._lang, REPROMPT_LINES
+                    ),
+                    "reprompt",
+                    action.current,
+                    event="reprompted",
+                )
+                self._engine.playout_done()
+            elif action.kind is EngineActionKind.ADVANCE:
+                # A skipped question: acknowledge the skip, then ask the next.
+                await self._say_line(
+                    _engine_line(_REPROMPT_DATA["skip"], self._lang, SKIP_LINES),
+                    "skip",
+                    self._last_context,
+                    event="skipped",
+                )
+                await self._ask_question(action.current)
+            elif action.kind is EngineActionKind.EXHAUSTED:
+                if action.speak:
+                    await self._say_line(
+                        _engine_line(
+                            _REPROMPT_DATA["skip"], self._lang, SKIP_LINES
+                        ),
+                        "skip",
+                        self._last_context,
+                        event="skipped",
+                    )
+                self._broadcast("exhausted", self._last_context)
+                await self._wrap_up(action.instruction)
+        except Exception as exc:  # noqa: BLE001 - the interview must survive
+            logger.warning(
+                "engine action failed (%s): %s", action.kind, str(exc)[:120]
+            )
+
+    async def _ask_question(self, ctx: CurrentQuestion | None) -> None:
+        if ctx is None:
+            return
+        line = ctx.question.text
+        handle = self._session.say(line, allow_interruptions=True)
+        self._line_tags[line] = _TurnTags(ctx.phase_id, ctx.question.id, "ask")
+        self._last_context = ctx
+        self._broadcast("ask", ctx)
+        await handle.wait_for_playout()
+        # The silence clock starts at playout end, not at say() time.
+        self._engine.playout_done()
+
+    async def _say_line(
+        self,
+        line: str,
+        kind: str,
+        ctx: CurrentQuestion | None,
+        *,
+        event: str,
+    ) -> None:
+        handle = self._session.say(line, allow_interruptions=True)
+        self._line_tags[line] = _TurnTags(
+            ctx.phase_id if ctx else None,
+            ctx.question.id if ctx else None,
+            kind,
+        )
+        self._broadcast(event, ctx)
+        await handle.wait_for_playout()
+
+    async def _wrap_up(self, instruction: str | None) -> None:
+        """Hand the close-out to the LLM with the engine's wrap-up instruction."""
+        try:
+            await self._session.generate_reply(
+                instructions=instruction or WRAP_UP_INSTRUCTIONS["en"],
+                tool_choice="none",
+            )
+        except RuntimeError:
+            logger.info("session no longer running; engine wrap-up skipped")
+
+    def _fire_pending(self) -> None:
+        action = self._pending
+        self._pending = None
+        if action is not None:
+            self._perform(action)
+
+    # -------------------------------------------------------------- broadcast
+
+    def _broadcast(self, event: str, ctx: CurrentQuestion | None) -> None:
+        """Hint the UI about a question transition (consumed from P11 on)."""
+        if self._room is None:
+            return
+        payload = {
+            "type": "ui:phase_changed",
+            "event": event,
+            "phase_id": ctx.phase_id if ctx else None,
+            "phase_kind": ctx.phase_kind if ctx else None,
+            "phase_title": ctx.phase_title if ctx else None,
+            "question_id": ctx.question.id if ctx else None,
+            "question_index": ctx.index if ctx else None,
+            "question_total": ctx.total if ctx else None,
+        }
+        task = asyncio.create_task(self._publish(json.dumps(payload)))
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+
+    async def _publish(self, payload: str) -> None:
+        try:
+            await self._room.local_participant.publish_data(payload, reliable=True)
+        except Exception as exc:  # noqa: BLE001 - UI hint only
+            logger.info("phase broadcast skipped: %s", str(exc)[:120])
+
+
+def _build_driver(
+    session: AgentSession,
+    plan: Any,
+    config: SessionConfig,
+    closed: asyncio.Event,
+    reminding: asyncio.Event,
+    now: Callable[[], float] = time.monotonic,
+) -> "QuestionEngineDriver | None":
+    """Build the question-engine driver, or None when disabled / v1 plan.
+
+    Flag off, or a plan without paced questions (v1 carries no ``phases``) →
+    None → the session runs the legacy LLM-led flow byte-identically.
+    """
+    if not config.question_engine_enabled:
+        return None
+    engine = QuestionEngine(
+        getattr(plan, "phases", None),
+        per_question_silence_sec=config.per_question_silence_sec,
+        question_reprompt_max=config.question_reprompt_max,
+        question_babble_min_words=config.question_babble_min_words,
+        language=config.language,
+        now=now,
+    )
+    if engine.question_count() == 0:
+        return None
+    return QuestionEngineDriver(
+        session, engine, closed, reminding, config.language, now=now
+    )
 
 
 def _proctor_line(kind: str, count: int, language: str) -> tuple[str | None, bool]:
@@ -279,6 +686,7 @@ def _wire_proctoring(
     backend: BackendClient,
     interview_id: str,
     language: str,
+    driver: "QuestionEngineDriver | None" = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
 
@@ -296,6 +704,10 @@ def _wire_proctoring(
     turn, waits for any current agent audio to finish interrupting, and only
     then plays the warning. It does not schedule a follow-up ``generate_reply``;
     the candidate's next answer drives the normal reply flow.
+
+    When a question-engine driver is attached, its per-question silence clock
+    is frozen for the duration of the reminder (the engine must not re-prompt
+    or skip over a proctoring interjection).
     """
     last_reminder = 0.0
     total_violations: int = 0  # Count ALL violations together, regardless of type
@@ -388,6 +800,8 @@ def _wire_proctoring(
             # the candidate's next answer should drive the next normal reply.
             lock_id = f"proctor-{time.time_ns()}"
             reminding.set()
+            if driver is not None:
+                driver.pause()  # freeze the engine's per-question clock
             try:
                 await _mute_candidate(lock_id)
                 _clear_user_audio_turn()
@@ -410,6 +824,8 @@ def _wire_proctoring(
                 logger.info("proctoring reminder skipped: %s", str(exc)[:120])
             finally:
                 await _restore_candidate_mic(lock_id)
+                if driver is not None:
+                    driver.resume()
                 reminding.clear()
 
             if ending:
@@ -440,7 +856,13 @@ async def _flush(
         flushed = 0
         for turn in pending:
             ok = await backend.append_transcript_turn(
-                interview_id, turn.role, turn.content, turn.ts
+                interview_id,
+                turn.role,
+                turn.content,
+                turn.ts,
+                phase_id=turn.phase_id,
+                question_id=turn.question_id,
+                kind=turn.kind,
             )
             if not ok:
                 break
@@ -453,12 +875,18 @@ async def _run_pacing(
     clock: PacingClock,
     closed: asyncio.Event,
     reminding: asyncio.Event,
+    driver: "QuestionEngineDriver | None" = None,
 ) -> None:
     """Tick the clock; pump pacing instructions; end on a terminal signal.
 
     Stops promptly when the session closes (participant disconnect) so we never
     call generate_reply on a dead session.  Skips pacing nudges while a
     proctoring reminder is in progress to avoid racing on the speech pipeline.
+
+    With the question engine attached, each tick first probes the engine
+    (silence → re-prompt → skip), and the session-level DEAD_AIR nudge stays
+    suppressed while the engine owns the wait — the engine's own cadence
+    handles that silence. ABANDON / WRAP_SOON / FORCE_END are never suppressed.
     """
     last = None
     while not closed.is_set():
@@ -468,10 +896,19 @@ async def _run_pacing(
             break
         except asyncio.TimeoutError:
             pass
+        if driver is not None:
+            driver.tick()
         signal = clock.signal()
         if signal == last:
             continue
         last = signal
+        if signal is PacingSignal.DEAD_AIR and driver is not None and (
+            driver.owns_wait()
+        ):
+            # `last` is not updated here, so the moment the engine stops
+            # owning the wait (exhausted / code mode) the dead-air nudge can
+            # still fire exactly once.
+            continue
         instruction = signal_instruction(signal)
         if instruction:
             # Skip this nudge if a proctoring reminder + resume is in flight;

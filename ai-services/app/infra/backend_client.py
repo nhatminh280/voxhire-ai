@@ -41,11 +41,25 @@ class BackendClient:
         role: str,
         content: str,
         ts: float | None = None,
+        *,
+        phase_id: str | None = None,
+        question_id: str | None = None,
+        kind: str | None = None,
     ) -> bool:
-        """Flush a single transcript turn. Returns False (degraded) on 404."""
+        """Flush a single transcript turn. Returns False (degraded) on 404.
+
+        Question-engine tags (P10b) are additive: keys are only sent when set,
+        so untagged turns keep the exact legacy wire format.
+        """
         body: dict = {"role": role, "content": content}
         if ts is not None:
             body["ts"] = ts
+        if phase_id is not None:
+            body["phase_id"] = phase_id
+        if question_id is not None:
+            body["question_id"] = question_id
+        if kind is not None:
+            body["kind"] = kind
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 r = await client.post(
