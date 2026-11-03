@@ -13,6 +13,10 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
   const [speaking, setSpeaking] = useState(false)
   const [audioBlocked, setAudioBlocked] = useState(false)
   const [agentJoined, setAgentJoined] = useState(false)
+  // Increments on every LiveKit RECONNECT (not the initial connect) — the
+  // transcript backfill re-runs on each value change to catch turns missed
+  // while the connection was down.
+  const [reconnects, setReconnects] = useState(0)
   const [forcedMicLocked, setForcedMicLocked] = useState(false)
   const forcedMicLockedRef = useRef(false)
   const forcedMicWasEnabledRef = useRef(true)
@@ -155,7 +159,9 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
           if (!cancelled) setStatus('connecting')
         })
         room.on(RoomEvent.Reconnected, () => {
-          if (!cancelled) setStatus('connected')
+          if (cancelled) return
+          setStatus('connected')
+          setReconnects((n) => n + 1)
         })
         room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
           const local = room.localParticipant
@@ -234,6 +240,7 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
       setAudioBlocked(false)
       setAgentJoined(false)
       setForcedMicLocked(false)
+      setReconnects(0)
       forcedMicLockedRef.current = false
       forcedMicWasEnabledRef.current = true
     }
@@ -255,5 +262,5 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
     setAudioBlocked(!room.canPlaybackAudio)
   }, [status])
 
-  return { status, errorDetail, errorStatus, muted, speaking, audioBlocked, agentJoined, forcedMicLocked, toggleMute, enableAudio }
+  return { status, errorDetail, errorStatus, muted, speaking, audioBlocked, agentJoined, forcedMicLocked, reconnects, toggleMute, enableAudio }
 }

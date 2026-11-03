@@ -220,6 +220,14 @@ export async function fetchInterview(interviewId) {
   return res.json()
 }
 
+// Full persisted transcript (LiveTranscript backfill on join/reconnect).
+// Returns { conversation_history: [{role, content, ts?, ...tags}] }.
+export async function fetchTranscript(interviewId) {
+  const res = await fetch(`${API}/interviews/${interviewId}/transcript`)
+  if (!res.ok) throw new Error('Transcript not available')
+  return res.json()
+}
+
 // Upload one in-progress recording chunk. Fire-and-forget backup: if this fails,
 // the final uploadRecording() call still captures everything still in memory.
 export async function uploadChunk(interviewId, blob) {

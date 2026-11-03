@@ -2102,3 +2102,295 @@
   justify-content: flex-end;
   padding: 4px 0 24px;
 }
+
+/* ── Interview room rail (P11): plan sidebar + live transcript ───────────── */
+
+.rail {
+  position: fixed;
+  top: 52px; /* below the room header */
+  right: 0;
+  bottom: 0;
+  z-index: 40; /* under the self-view camera dock (50/51) */
+  display: flex;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.rail__toggle {
+  pointer-events: auto;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-left: -22px;
+  width: 22px;
+  height: 84px;
+  padding: 0;
+  justify-content: center;
+  border: 1px solid var(--tint-border);
+  border-right: none;
+  border-radius: 8px 0 0 8px;
+  background: rgba(15, 18, 34, 0.85);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.rail__toggle:hover {
+  color: var(--ink);
+}
+
+.rail__toggle-label {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  writing-mode: vertical-rl;
+}
+
+.rail__body {
+  pointer-events: auto;
+  width: 300px;
+  max-width: calc(100vw - 40px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 12px;
+  background: rgba(15, 18, 34, 0.92);
+  backdrop-filter: blur(8px);
+  border-left: 1px solid var(--tint-border);
+}
+
+/* Phase sidebar (ps). */
+.ps {
+  border: 1px solid var(--tint-border);
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.ps__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ps__meta {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ps__body {
+  padding: 4px 12px 10px;
+  border-top: 1px solid var(--tint-border);
+}
+
+.ps-phase {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--tint-border);
+}
+
+.ps-phase:last-child {
+  border-bottom: none;
+}
+
+.ps-phase--active {
+  background: rgba(0, 255, 127, 0.05);
+  border-radius: 8px;
+  margin: 0 -6px;
+  padding: 8px 6px;
+}
+
+.ps-phase__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ps-kind {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid;
+}
+
+.ps-phase__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ps-phase__note {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 0;
+}
+
+.ps-phase__qs {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ps-q {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.ps-q__num {
+  flex-shrink: 0;
+  width: 14px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ps-q__text {
+  flex: 1;
+}
+
+.ps-q--current {
+  background: rgba(0, 255, 127, 0.08);
+  color: var(--ink);
+}
+
+.ps-q--done .ps-q__text,
+.ps-q--skipped .ps-q__text {
+  color: var(--muted);
+}
+
+.ps-q--skipped .ps-q__text {
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 107, 107, 0.5);
+}
+
+.ps-q__mark {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+}
+
+.ps-q__mark--answered {
+  color: var(--green-500);
+}
+
+.ps-q__mark--skipped {
+  color: #ff6b6b;
+}
+
+.ps-q__mark--asked {
+  color: #ffd166;
+}
+
+/* Live transcript (lt). */
+.lt {
+  border: 1px solid var(--tint-border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 160px;
+}
+
+.lt__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--tint-border);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.lt__dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #555;
+}
+
+.lt__dot--live {
+  background: #25e35d;
+  animation: lt-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes lt-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.lt__list {
+  flex: 1;
+  overflow-y: auto;
+  /* Clear the fixed self-view camera dock (bottom-right, ~170px incl. its
+     toggle) so auto-scrolled newest entries land above it, not behind it. */
+  padding: 10px 12px 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* Browser scroll anchoring fires the scroll handler when the oldest row
+     is evicted at the cap, which can unpin the auto-follow. */
+  overflow-anchor: none;
+}
+
+.lt__empty {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 0;
+}
+
+.lt-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lt-msg__role {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lt-msg--agent .lt-msg__role {
+  color: var(--green-500);
+}
+
+.lt-msg__text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.lt-msg--interim .lt-msg__text {
+  color: var(--muted);
+  font-style: italic;
+}

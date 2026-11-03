@@ -2,10 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
 import RULES from '@/data/interviewRules.json'
 import AssignmentPanel from '@/components/AssignmentPanel.jsx'
+import PhaseSidebar from '@/components/PhaseSidebar.jsx'
+import LiveTranscript from '@/components/LiveTranscript.jsx'
 import { useLiveKit } from '@/hooks/useLiveKit.js'
 import { useCameraRecorder } from '@/hooks/useCameraRecorder.js'
 import { useProctoring } from '@/hooks/useProctoring.js'
-import { fetchInterview, uploadRecording, uploadChunk } from '@/utils/interviews.js'
+import {
+  appendTranscriptTurn,
+  applyPhaseEvent,
+  initialPhaseProgress,
+  mergeBackfill,
+} from '@/utils/roomMessages.js'
+import { fetchInterview, fetchTranscript, uploadRecording, uploadChunk } from '@/utils/interviews.js'
 import '@/App.css'
 
 const INTRO_SECS = 15
@@ -138,6 +146,42 @@ function MicButton({ isLive, micMuted, micLocked, introSecsLeft, speaking, roomP
   )
 }
 
+// ── Plan + transcript rail (P11) — fixed right rail, collapsible ────────────
+
+// Controlled open/onToggle: the collapse state lives in InterviewRoom so it
+// survives the interview↔code tree swap (the rail sits at the same child
+// index in both trees), and switch_mode('code') can collapse it — an open
+// 300px rail covers the assignment editor.
+function RoomSideRail({ interview, phaseProgress, mode, transcript, interimText, live, open, onToggle }) {
+  return (
+    <div className="rail">
+      <button
+        type="button"
+        className="rail__toggle"
+        onClick={onToggle}
+        title={open ? 'Hide plan & transcript' : 'Show plan & transcript'}
+      >
+        <Icon
+          name="arrow"
+          size={12}
+          style={open ? undefined : { transform: 'scaleX(-1)' }}
+        />
+        {!open && <span className="rail__toggle-label">Plan</span>}
+      </button>
+      {open && (
+        <div className="rail__body">
+          <PhaseSidebar
+            phases={interview?.plan?.phases}
+            progress={phaseProgress}
+            mode={mode}
+          />
+          <LiveTranscript entries={transcript} interim={interimText} live={live} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function InterviewRoom({ interviewId }) {
@@ -145,9 +189,22 @@ export default function InterviewRoom({ interviewId }) {
   const [interview, setInterview] = useState(null)
   const [errMsg, setErrMsg] = useState('')
   const [agentReady, setAgentReady] = useState(false)
-  const [qNum] = useState(0)
-  const [qTotal] = useState(0)
+  // Question-engine progress from ui:phase_changed (P11): drives the Q n/total
+  // indicator (previously a dead useState(0)) and the phase sidebar. Stays at
+  // its initial value with the engine flag off — inert by design.
+  const [phaseProgress, setPhaseProgress] = useState(initialPhaseProgress)
+  // Live transcript (P11): finalized turns (ui:transcript + backfill) and the
+  // current interim STT hypothesis as a transient caption slot.
+  const [transcript, setTranscript] = useState([])
+  const [interimText, setInterimText] = useState(null)
   const [mode, setMode] = useState('interview')
+  // Rail collapse state (P11): lifted here so it survives the interview↔code
+  // tree swap, and so entering code mode can collapse it — an open 300px
+  // rail covers the assignment editor. Collapsed by default on narrow
+  // screens (phone-width layout — P11 risk).
+  const [railOpen, setRailOpen] = useState(
+    typeof window !== 'undefined' ? window.innerWidth >= 900 : true,
+  )
   const [agentProblem, setAgentProblem] = useState(null)
   const [agentAssignment, setAgentAssignment] = useState(null)
   const [assistantEnabled, setAssistantEnabled] = useState(true)
@@ -202,6 +259,8 @@ export default function InterviewRoom({ interviewId }) {
   const handleDataMessage = useCallback((msg) => {
     if (msg.type === 'ui:switch_mode') {
       setMode(msg.mode)
+      // Code mode needs the full width — the rail overlays the editor.
+      if (msg.mode === 'code') setRailOpen(false)
       if (msg.problem) setAgentProblem(msg.problem)
       if (msg.assignment) setAgentAssignment(msg.assignment)
       if (typeof msg.finished === 'boolean') setAssignmentFinished(msg.finished)
@@ -218,6 +277,16 @@ export default function InterviewRoom({ interviewId }) {
       setAgentReady(true)
     } else if (msg.type === 'ui:assistant_toggle') {
       setAssistantEnabled(!!msg.enabled)
+    } else if (msg.type === 'ui:phase_changed') {
+      setPhaseProgress((p) => applyPhaseEvent(p, msg))
+    } else if (msg.type === 'ui:transcript') {
+      if (msg.final === false) {
+        setInterimText(typeof msg.text === 'string' && msg.text ? msg.text : null)
+      } else {
+        setTranscript((t) => appendTranscriptTurn(t, msg))
+        // The final supersedes the interim caption it concludes.
+        if (msg.role === 'candidate') setInterimText(null)
+      }
     } else if (msg.type === 'control:end') {
       setPhase('saving')
       finalizeRecording().finally(() => setPhase('ended'))
@@ -304,6 +373,26 @@ export default function InterviewRoom({ interviewId }) {
       })
       .catch((e) => { setErrMsg(e.message); setPhase('error') })
   }, [interviewId])
+
+  // Transcript backfill (P11): on join and on every LiveKit reconnect, fetch
+  // the persisted transcript and merge it with the live list (same-ts dedupe —
+  // the worker publishes ui:transcript and flushes the backend turn with one
+  // timestamp). Best-effort: a failed fetch keeps the live list as-is.
+  useEffect(() => {
+    if (livekit.status !== 'connected') return
+    let cancelled = false
+    fetchTranscript(interviewId)
+      .then((data) => {
+        if (cancelled) return
+        setTranscript((prev) => mergeBackfill(prev, data.conversation_history))
+        // A drop can eat the live final that superseded the interim caption;
+        // the backfill just delivered that final — drop the stale caption (a
+        // fresh interim repaints within the 0.5s throttle window).
+        setInterimText(null)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [interviewId, livekit.status, livekit.reconnects])
 
   async function startInterview() {
     setErrMsg('')
@@ -430,6 +519,23 @@ export default function InterviewRoom({ interviewId }) {
   const isLive = livekit.status === 'connected'
   const micMuted = livekit.muted
   const micLocked = (introSecsLeft !== null && introSecsLeft > 0) || livekit.forcedMicLocked
+  const { qNum, qTotal } = phaseProgress
+  // The rail only exists while the room is live (connecting → chatting); the
+  // welcome/end screens keep the full viewport. Covers both voice and code
+  // mode (code mode keeps roomPhase 'chatting').
+  const railVisible = roomPhase === 'connecting' || roomPhase === 'chatting'
+  const sideRail = railVisible ? (
+    <RoomSideRail
+      interview={interview}
+      phaseProgress={phaseProgress}
+      mode={mode}
+      transcript={transcript}
+      interimText={interimText}
+      live={isLive}
+      open={railOpen}
+      onToggle={() => setRailOpen((o) => !o)}
+    />
+  ) : null
 
   // ── Code / assignment mode — mic moves to nav pane ───────────────────────────
 
@@ -462,6 +568,7 @@ export default function InterviewRoom({ interviewId }) {
           finished={assignmentFinished}
           onDone={handleAssignmentDone}
         />
+        {sideRail}
       </Shell>
     )
   }
@@ -534,6 +641,12 @@ export default function InterviewRoom({ interviewId }) {
           </>
         )}
       </div>
+
+      {/* The rail must sit at the SAME child index in both trees (here and
+          in the code-mode return): React reconciles by index, so a different
+          position would remount it on every ui:switch_mode toggle and reset
+          the transcript scroll. */}
+      {sideRail}
 
       {phase === 'ready' && !rulesAccepted && (
         <RulesModal

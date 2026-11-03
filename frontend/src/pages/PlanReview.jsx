@@ -3,6 +3,7 @@ import { Icon, Spinner } from '../components/icons.jsx'
 import { ReasoningStream } from '../components/ReasoningStream.jsx'
 import LinkBox from '../components/LinkBox.jsx'
 import Markdown from '../components/Markdown.jsx'
+import { KIND_META } from '../constants/phases.js'
 import { ASSIGNMENT_NOTE, PLAN_POLL_MS } from '../constants/interview.js'
 import { STATUS_MAP } from '../constants/result.js'
 import { getToken } from '../utils/auth.js'
@@ -15,14 +16,8 @@ import {
   subscribeToEvents,
 } from '../utils/interviews.js'
 
-// Phase-kind chip colors (plan schema v2 kinds).
-const KIND_META = {
-  intro: { label: 'Intro', color: '#9ca3af' },
-  quiz: { label: 'Quiz', color: '#fbbf24' },
-  qa: { label: 'Q&A', color: '#25e35d' },
-  coding: { label: 'Coding', color: '#3da5ff' },
-  wrapup: { label: 'Wrap-up', color: '#9ca3af' },
-}
+// Phase-kind chip colors live in constants/phases.js (shared with the
+// candidate room's PhaseSidebar).
 
 function StatusBadge({ status }) {
   const label = STATUS_MAP[status] ?? status
