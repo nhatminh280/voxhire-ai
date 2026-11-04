@@ -21,6 +21,7 @@ from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASO
 from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
+from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.config import settings
@@ -172,17 +173,36 @@ class OrchestratorVoiceAgent(Agent):
         self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
 
     async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
-        """R1: drop a FINAL transcript that is a known STT hallucination; other events pass."""
-        async for ev in Agent.default.stt_node(self, audio, model_settings):
-            text = ev if isinstance(ev, str) else (
-                ev.alternatives[0].text
-                if ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives
-                else ""
-            )
-            if text and is_hallucination(text):
-                logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
-                continue
-            yield ev
+        """R1: drop a FINAL transcript that is a known STT hallucination; other events pass.
+
+        S3: log VAD segment length and STT latency / empty answers (lengths only, no text).
+        """
+        meter = SpeechMeter()
+
+        def _log(line: str | None) -> None:
+            if line is not None:
+                logger.info(line)
+
+        try:
+            async for ev in Agent.default.stt_node(self, audio, model_settings):
+                if not isinstance(ev, str):
+                    if ev.type == stt.SpeechEventType.START_OF_SPEECH:
+                        _log(meter.start())
+                    elif ev.type == stt.SpeechEventType.END_OF_SPEECH:
+                        _log(meter.end())
+                text = ev if isinstance(ev, str) else (
+                    ev.alternatives[0].text
+                    if ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives
+                    else ""
+                )
+                if text:
+                    _log(meter.final(len(text)))
+                if text and is_hallucination(text):
+                    logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
+                    continue
+                yield ev
+        finally:
+            _log(meter.close())
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:  # noqa: ANN001
         text = new_message.text_content or ""

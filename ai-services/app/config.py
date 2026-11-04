@@ -192,8 +192,8 @@ class Settings(BaseSettings):
     orchestrator_max_failures: int = 3
     orchestrator_unreachable_s: int = 60
     orchestrator_fallback_legacy: bool = True
-    # (Claude chọn) A1: 0,4 s bỏ tiếng động 0,22-0,32 s; lượt thật ngắn nhất đo được 0,64 s
-    orchestrator_vad_min_speech_s: float = 0.4
+    # (Claude chọn) S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
+    orchestrator_vad_min_speech_s: float = 0.25
 
     # Monitoring — OpenTelemetry export to Arize Phoenix UI (local)
     otel_enabled: bool = False                            # turn tracing on/off

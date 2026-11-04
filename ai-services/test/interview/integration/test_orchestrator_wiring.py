@@ -6,6 +6,7 @@ hand. Every wait is bounded so a bug in the wiring cannot hang the suite.
 
 import asyncio
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -276,7 +277,7 @@ def test_orchestrator_session_vad_drops_short_blips(monkeypatch):
     monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
     monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(fake_load))
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
-    assert vad_kwargs == {"min_speech_duration": 0.4}  # R1: tiếng động 0,22-0,32 s không tới STT
+    assert vad_kwargs == {"min_speech_duration": 0.25}  # S3: 0,25 s giữ "Có" (~0,3 s)
 
 
 async def test_stt_node_drops_only_the_hallucinated_final(monkeypatch):
@@ -299,6 +300,27 @@ async def test_stt_node_drops_only_the_hallucinated_final(monkeypatch):
     finals = [e.alternatives[0].text for e in out if e.type == stt.SpeechEventType.FINAL_TRANSCRIPT]
     assert finals == [" K", " Bạn có thể lặp lại câu hỏi cho tôi"]
     assert out[0].type == stt.SpeechEventType.START_OF_SPEECH  # non-final events pass through
+
+
+async def test_stt_node_logs_lengths_not_text(monkeypatch, caplog):
+    async def fake_stt_node(agent, audio, model_settings):
+        yield SimpleNamespace(type=stt.SpeechEventType.START_OF_SPEECH, alternatives=[])
+        yield SimpleNamespace(type=stt.SpeechEventType.END_OF_SPEECH, alternatives=[])
+        yield stt.SpeechEvent(
+            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+            alternatives=[stt.SpeechData(language="vi", text=" Có")],
+        )
+        yield SimpleNamespace(type=stt.SpeechEventType.START_OF_SPEECH, alternatives=[])
+        yield SimpleNamespace(type=stt.SpeechEventType.END_OF_SPEECH, alternatives=[])
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    out = [e async for e in OrchestratorVoiceAgent(None).stt_node(None, None)]
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("stt final: 3 chars") for m in msgs)
+    assert any(m.startswith("stt empty: no transcript for a") for m in msgs)
+    assert sum(m.startswith("vad segment: ") for m in msgs) == 2
+    assert not any("Có" in m for m in msgs) and len(out) == 5
 
 
 async def test_stt_node_drops_a_hallucinated_str_item(monkeypatch):
