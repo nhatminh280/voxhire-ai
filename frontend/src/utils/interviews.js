@@ -214,6 +214,38 @@ export async function endInterview(interviewId) {
   return res.json()
 }
 
+// HR observer control (P12 tier 1): skip_question / mute_candidate /
+// unmute_candidate / end. All control goes through this authenticated route —
+// the observer's room token is subscribe-only and can publish nothing.
+export async function hrControl(interviewId, action) {
+  const res = await fetch(`${API}/interviews/${interviewId}/hr/control`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ action }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Control request failed')
+  }
+  return res.json()
+}
+
+// Speak as the interviewer (P12 tier 1.5): the backend relays the text into
+// the room and the live worker speaks it in the agent's voice — the turn
+// lands in the transcript through the normal voice pipeline.
+export async function speakAsInterviewer(interviewId, message) {
+  const res = await fetch(`${API}/interviews/${interviewId}/send-agent-message`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ message }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to speak as interviewer')
+  }
+  return res.json()
+}
+
 export async function fetchInterview(interviewId) {
   const res = await fetch(`${API}/interviews/${interviewId}`)
   if (!res.ok) throw new Error('Interview not found')

@@ -13,6 +13,7 @@ all import from here, never the other way around.
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -24,7 +25,14 @@ from app.models.interview import Interview
 from app.schemas.assignment import AssignmentType
 from app.schemas.cv import CVFields
 from app.schemas.plan import PlanRequest
-from app.services import assignment_agent, inspector_agent, planning_agent
+from app.services import (
+    activity_log_service,
+    assignment_agent,
+    clickhouse_log_service,
+    inspector_agent,
+    livekit_service,
+    planning_agent,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +151,11 @@ def _kick_plan_background(interview_id: UUID) -> None:
     task.add_done_callback(_plan_tasks.discard)
 
 
+# Strong references to in-flight background evaluation tasks (same GC reason
+# as _plan_tasks; _end_session schedules them).
+_evaluate_tasks: set[asyncio.Task] = set()
+
+
 async def _evaluate_background(
     interview_id: UUID, proctor_events: list[dict]
 ) -> None:
@@ -174,6 +187,74 @@ async def _evaluate_background(
             "_evaluate_background failed for interview %s — staying EVALUATING "
             "(pending, no mock)", interview_id
         )
+
+
+async def _end_session(
+    session: AsyncSession,
+    interview: Interview,
+    *,
+    actor_type: str,
+    actor_id: str | None = None,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+) -> None:
+    """Shared end flow (P12): candidate ``/end`` and HR ``hr/control end``.
+
+    Marks the interview EVALUATING, logs the end (with the acting side),
+    kicks off the background Inspector run, and broadcasts ``control:end`` so
+    the worker leaves and the candidate browser finalizes its recording.
+    """
+    proctor_logs = await activity_log_service.get_by_type(
+        session, interview.id, "proctor_violation"
+    )
+    proctor_events = [log.event_data for log in proctor_logs if log.event_data]
+
+    interview.status = InterviewStatus.EVALUATING
+
+    await activity_log_service.log(
+        session,
+        "interview_ended",
+        interview_id=interview.id,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+    await session.commit()
+
+    # Fire Inspector Agent in background — the caller returns immediately.
+    # Frontend subscribes to /{interview_id}/events for the report_ready signal.
+    # Strong ref (same reason as _plan_tasks): the loop only holds weak refs,
+    # so an unreferenced task can be garbage-collected mid-flight.
+    task = asyncio.create_task(_evaluate_background(interview.id, proctor_events))
+    _evaluate_tasks.add(task)
+    task.add_done_callback(_evaluate_tasks.discard)
+
+    # Tell the room the interview is over. Best-effort.
+    if interview.room_name:
+        try:
+            await livekit_service.send_room_data(
+                interview.room_name, {"type": "control:end"}
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    duration_ms = 0
+    if interview.created_at:
+        duration_ms = int(
+            (datetime.now(timezone.utc) - interview.created_at).total_seconds() * 1000
+        )
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(
+        None,
+        lambda: clickhouse_log_service.log_system_event(
+            "interview_ended",
+            "Interview ended, evaluation started in background",
+            interview_id=interview.id,
+            duration_ms=duration_ms,
+            event_data={"status": str(interview.status), "actor_type": actor_type},
+        ),
+    )
 
 
 async def _get_or_404(session: AsyncSession, interview_id: UUID) -> Interview:

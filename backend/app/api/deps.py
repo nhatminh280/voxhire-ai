@@ -37,6 +37,36 @@ async def get_current_user(
     return user
 
 
+async def get_current_user_optional(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
+    session: AsyncSession = Depends(get_session),
+) -> Optional[User]:
+    """The HR user when a valid Bearer token is present, else None.
+
+    Routes that only sometimes require auth (e.g. join-token role=hr) enforce
+    the token's PRESENCE themselves — so a missing token is not an error here,
+    while an invalid or expired one still is.
+    """
+    if creds is None:
+        return None
+    try:
+        user_id = decode_token(creds.credentials)
+    except JWTError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    user = await session.get(User, uuid.UUID(user_id))
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
 async def require_hr_or_service(
     x_service_key: Optional[str] = Header(None, alias="X-Service-Key"),
     creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),

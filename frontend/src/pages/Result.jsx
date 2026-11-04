@@ -300,15 +300,33 @@ export default function Result({ interviews, loadError, loading, onNew, onRefres
                       // mints it (and sends the invite email).
                       <span className="report-muted">Pending approval</span>
                     ) : (
-                      <a
-                        className="link-pill"
-                        href={r.meetingLink}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <Icon name="link" size={13} />
-                        <span>{r.meetingLink.replace(/^https?:\/\//, '')}</span>
-                      </a>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <a
+                          className="link-pill"
+                          href={r.meetingLink}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <Icon name="link" size={13} />
+                          <span>{r.meetingLink.replace(/^https?:\/\//, '')}</span>
+                        </a>
+                        {/* HR observer entry (P12): only while the session is
+                            live — Scheduled rows flip to In Progress once the
+                            slot time arrives (displayStatus). */}
+                        {displayStatus(r) === 'In Progress' && (
+                          <a
+                            className="link-pill"
+                            href={`/observe/${r.id}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Watch the live session and control it (skip / mute / end)"
+                            style={{ color: 'var(--color-accent)' }}
+                          >
+                            <Icon name="video" size={13} />
+                            <span>Observe live</span>
+                          </a>
+                        )}
+                      </div>
                     )}
                   </td>
                   <td>

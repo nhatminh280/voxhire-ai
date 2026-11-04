@@ -135,6 +135,10 @@ class InterviewDetail(BaseModel):
     cognitive_answers: list | None = None
     assignment_finished: bool = False
     coding_assistant_enabled: bool = False
+    # Runtime flag (P12): whether the question engine drives this interview.
+    # Not a DB column — the API injects it from backend settings so the HR
+    # observer UI knows whether Skip is offered.
+    question_engine_enabled: bool = False
     room_name: str | None
     meeting_url: str | None
     scheduled_at: datetime | None
@@ -214,6 +218,18 @@ class TranscriptAppendRequest(BaseModel):
     phase_id: str | None = None
     question_id: str | None = None
     kind: Literal["ask", "reprompt", "skip", "answer", "followup"] | None = None
+    # Who skipped a question (P12, additive): "engine" (silence auto-skip)
+    # or "hr" (HR observer pressed Skip). Absent → the turn isn't a skip or
+    # the side wasn't recorded (pre-P12 turns).
+    by: Literal["engine", "hr"] | None = None
+
+
+class HRControlRequest(BaseModel):
+    """An HR observer control action (POST /{id}/hr/control, P12 tier 1)."""
+
+    action: Literal["skip_question", "mute_candidate", "unmute_candidate", "end"] = (
+        Field(description="Which control the HR observer pressed")
+    )
 
 
 class RunCodeRequest(BaseModel):

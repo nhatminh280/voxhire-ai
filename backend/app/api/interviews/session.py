@@ -19,14 +19,17 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_current_user_optional, require_hr_or_service
 from app.api.interviews._shared import (
-    _evaluate_background,
+    _ch_system_event,
+    _end_session,
     _get_or_404,
     _sse_queues,
 )
 from app.common.enums import InterviewStatus
 from app.config import settings
 from app.databases.session import get_session
+from app.models.user import User
 from app.schemas.interview import (
     ChatRequest,
     ChatResponse,
@@ -41,7 +44,6 @@ from app.schemas.interview import (
 from app.schemas.plan import InterviewPlan
 from app.services import (
     activity_log_service,
-    clickhouse_log_service,
     interview_agent,
     livekit_service,
     recording_service,
@@ -54,20 +56,175 @@ router = APIRouter(prefix="/interviews", tags=["interviews"])
 _DRAFT_NO_SESSION_DETAIL = "Draft interview has no live session"
 
 
-@router.get(
-    "/{interview_id}/join-token",
-    response_model=JoinTokenResponse,
-    summary="Get a LiveKit token to join the interview room",
-)
-async def join_token(
+# Join roles a token can be minted for (P12). Anything else is rejected: a
+# caller-supplied role used to flow straight into the token identity, so
+# role="agent" would mint an "agent-…" identity the worker's sender checks
+# trust. The role list and the server-chosen identities below are the two
+# halves of the P12 spoofing fix — the worker keys trust off identity
+# prefixes, so no caller-supplied string may reach a token identity.
+_JOIN_ROLES = ("candidate", "hr")
+_OBSERVER_NAME = "HR observer"
+
+
+def _require_hr_observer(
+    interview,
+    caller: User | None,
+) -> None:
+    """P12 tier-1 gate for the HR observer join: JWT + owning HR + live status.
+
+    Raises 401 (no/invalid JWT), 403 (not the owning HR), or 409 (no live
+    session to observe — completed, evaluating, or canceled).
+    """
+    if caller is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="HR observer join requires authentication",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if interview.created_by is not None and interview.created_by != caller.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the HR user who created this interview may observe it",
+        )
+    if interview.status not in (
+        InterviewStatus.SCHEDULED,
+        InterviewStatus.IN_PROGRESS,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Interview has no live session to observe",
+        )
+
+
+async def _enforce_session_window(
+    interview,
+    session: AsyncSession,
+    role: str,
+) -> None:
+    """Time gate for SCHEDULED interviews (candidate join window, P12).
+
+    A scheduled interview enforces a slot window around scheduled_at. An
+    instant link (no scheduled_at) is joinable immediately but still expires
+    session_window_minutes after it was created — otherwise it would live
+    forever. A link with no creation timestamp at all is treated as already
+    expired rather than immortal. The candidate may only join inside the
+    window; the HR observer may join early (an empty room is harmless —
+    subscribe-only token) but shares the expiry flip.
+    """
+    now = datetime.now(timezone.utc)
+    window = timedelta(minutes=settings.session_window_minutes)
+    open_at: datetime | None = None
+    if interview.scheduled_at:
+        open_at = interview.scheduled_at - timedelta(
+            minutes=settings.slot_open_buffer_minutes
+        )
+        expire_at = interview.scheduled_at + window
+    elif interview.created_at:
+        expire_at = interview.created_at + window
+    else:
+        expire_at = now - timedelta(seconds=1)
+    if role == "candidate" and open_at and now < open_at:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "session_not_open",
+                "opens_at": open_at.isoformat(),
+                "scheduled_at": interview.scheduled_at.isoformat(),
+            },
+        )
+    if now > expire_at:
+        interview.status = InterviewStatus.CANCELED
+        await session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail={
+                "code": "session_expired",
+                "expired_at": expire_at.isoformat(),
+                "scheduled_at": (
+                    interview.scheduled_at.isoformat()
+                    if interview.scheduled_at
+                    else None
+                ),
+            },
+        )
+
+
+async def _dispatch_candidate_agent(interview) -> dict | None:
+    """Ensure the interview worker is in the room (candidate join only, P12).
+
+    502s when dispatch is attempted and fails; None when the agent is already
+    present. The HR observer join never dispatches — the worker belongs to
+    the candidate's session.
+    """
+    agent_present = await livekit_service.agent_in_room(interview.room_name)
+    if agent_present:
+        return None
+    try:
+        return await livekit_service.dispatch_interview_agent(
+            interview.room_name,
+            interview.id,
+            interview.language,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to dispatch interview agent: {exc}",
+        ) from exc
+
+
+async def _mint_observer_join(
+    interview,
+    session: AsyncSession,
     request: Request,
+    caller: User | None,
     interview_id: UUID,
-    identity: str | None = None,
-    role: str = "candidate",
-    session: AsyncSession = Depends(get_session),
 ) -> JoinTokenResponse:
-    role = (role or "candidate").lower()
-    interview = await _get_or_404(session, interview_id)
+    """Mint + log the HR observer join (P12 tier 1; subscribe-only token).
+
+    The observer identity is ALWAYS server-chosen (never the client's
+    ``identity`` param): the worker's sender checks key off the "hr-" prefix,
+    so a caller-picked identity must not reach the room. Never dispatches the
+    worker and never flips the SCHEDULED→IN_PROGRESS status.
+    """
+    token_identity = f"hr-{interview_id}"
+    token = livekit_service.create_observer_token(
+        room=interview.room_name,
+        identity=token_identity,
+        name=(caller.email or _OBSERVER_NAME) if caller else _OBSERVER_NAME,
+    )
+    await activity_log_service.log(
+        session,
+        "interview_joined",
+        interview_id=interview.id,
+        actor_type="hr",
+        actor_id=token_identity,
+        event_data={"observer": True},
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    await session.commit()
+    _ch_system_event(
+        "hr_observer_joined",
+        "HR observer joined the interview room",
+        interview_id=str(interview.id),
+        event_data={"identity": token_identity},
+    )
+    return JoinTokenResponse(
+        interview_id=interview.id,
+        room_name=interview.room_name,
+        livekit_url=settings.livekit_public_url,
+        token=token,
+        identity=token_identity,
+        expires_in=settings.livekit_token_ttl,
+    )
+
+
+def _guard_joinable_status(interview) -> None:
+    """Shared join guards: COMPLETED → 409, DRAFT → 403 (review-before-link).
+
+    The HR observer path re-checks status in _require_hr_observer, but these
+    two guards also cover the candidate join unchanged.
+    """
     if interview.status == InterviewStatus.COMPLETED:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -87,48 +244,48 @@ async def join_token(
             },
         )
 
-    # Time gate for interviews not yet in progress. A scheduled interview enforces
-    # a slot window around scheduled_at. An instant link (no scheduled_at) is
-    # joinable immediately but still expires session_window_minutes after it was
-    # created — otherwise it would live forever. A link with no creation timestamp
-    # at all is treated as already expired rather than immortal.
-    if interview.status == InterviewStatus.SCHEDULED:
-        now = datetime.now(timezone.utc)
-        window = timedelta(minutes=settings.session_window_minutes)
-        open_at: datetime | None = None
-        if interview.scheduled_at:
-            open_at = interview.scheduled_at - timedelta(minutes=settings.slot_open_buffer_minutes)
-            expire_at = interview.scheduled_at + window
-        elif interview.created_at:
-            expire_at = interview.created_at + window
-        else:
-            expire_at = now - timedelta(seconds=1)
-        if open_at and now < open_at:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "code": "session_not_open",
-                    "opens_at": open_at.isoformat(),
-                    "scheduled_at": interview.scheduled_at.isoformat(),
-                },
-            )
-        if now > expire_at:
-            interview.status = InterviewStatus.CANCELED
-            await session.commit()
-            raise HTTPException(
-                status_code=status.HTTP_410_GONE,
-                detail={
-                    "code": "session_expired",
-                    "expired_at": expire_at.isoformat(),
-                    "scheduled_at": (
-                        interview.scheduled_at.isoformat()
-                        if interview.scheduled_at
-                        else None
-                    ),
-                },
-            )
 
-    token_identity = identity or f"{role}-{interview_id}"
+@router.get(
+    "/{interview_id}/join-token",
+    response_model=JoinTokenResponse,
+    summary="Get a LiveKit token to join the interview room",
+)
+async def join_token(
+    request: Request,
+    interview_id: UUID,
+    role: str = "candidate",
+    session: AsyncSession = Depends(get_session),
+    caller: User | None = Depends(get_current_user_optional),
+) -> JoinTokenResponse:
+    role = (role or "candidate").lower()
+    if role not in _JOIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"role must be one of {list(_JOIN_ROLES)}",
+        )
+    interview = await _get_or_404(session, interview_id)
+    if role == "hr":
+        # HR observer (P12 tier 1): JWT + owning HR + a live session. Runs
+        # before the shared status gates below so an unauthenticated caller
+        # never learns the interview's state.
+        _require_hr_observer(interview, caller)
+    _guard_joinable_status(interview)
+
+    # Time gate for interviews not yet in progress (see _enforce_session_window).
+    if interview.status == InterviewStatus.SCHEDULED:
+        await _enforce_session_window(interview, session, role)
+
+    if role == "hr":
+        return await _mint_observer_join(
+            interview, session, request, caller, interview_id
+        )
+
+    # Server-chosen identity ALWAYS (P12): the worker's sender-trust checks
+    # key off the "hr-"/"agent-"/"candidate-" prefixes, and this token is
+    # publish-capable — a caller-supplied identity (e.g. "?identity=hr-x")
+    # used to mint a trusted identity for the asking. No caller string may
+    # reach the room as an identity.
+    token_identity = f"{role}-{interview_id}"
     token = livekit_service.create_access_token(
         room=interview.room_name,
         identity=token_identity,
@@ -138,21 +295,11 @@ async def join_token(
     dispatch_result = None
     is_active = interview.status in (InterviewStatus.SCHEDULED, InterviewStatus.IN_PROGRESS)
     if role == "candidate" and is_active:
-        agent_present = await livekit_service.agent_in_room(interview.room_name)
-        if not agent_present:
-            try:
-                dispatch_result = await livekit_service.dispatch_interview_agent(
-                    interview.room_name,
-                    interview.id,
-                    interview.language,
-                )
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Failed to dispatch interview agent: {exc}",
-                ) from exc
+        dispatch_result = await _dispatch_candidate_agent(interview)
 
-    if interview.status == InterviewStatus.SCHEDULED:
+    # The SCHEDULED→IN_PROGRESS flip marks the CANDIDATE having joined — an
+    # HR observer join must never flip it (P12: explicitly candidate-only).
+    if role == "candidate" and interview.status == InterviewStatus.SCHEDULED:
         interview.status = InterviewStatus.IN_PROGRESS
 
     await activity_log_service.log(
@@ -267,50 +414,13 @@ async def end_interview(
             detail="Draft interview has no live session to end",
         )
 
-    proctor_logs = await activity_log_service.get_by_type(
-        session, interview.id, "proctor_violation"
-    )
-    proctor_events = [log.event_data for log in proctor_logs if log.event_data]
-
-    interview.status = InterviewStatus.EVALUATING
-
-    await activity_log_service.log(
+    # Shared end flow (P12): the HR hr/control `end` action runs the same
+    # body with actor_type="hr".
+    await _end_session(
         session,
-        "interview_ended",
-        interview_id=interview.id,
+        interview,
         actor_type="candidate",
         ip_address=request.client.host if request.client else None,
-    )
-    await session.commit()
-
-    # Fire Inspector Agent in background — /end returns immediately.
-    # Frontend subscribes to /{interview_id}/events for the report_ready signal.
-    asyncio.create_task(_evaluate_background(interview.id, proctor_events))
-
-    # Tell the room the interview is over. Best-effort.
-    if interview.room_name:
-        try:
-            await livekit_service.send_room_data(
-                interview.room_name, {"type": "control:end"}
-            )
-        except Exception:  # noqa: BLE001
-            pass
-
-    duration_ms = 0
-    if interview.created_at:
-        duration_ms = int(
-            (datetime.now(timezone.utc) - interview.created_at).total_seconds() * 1000
-        )
-    loop = asyncio.get_event_loop()
-    await loop.run_in_executor(
-        None,
-        lambda: clickhouse_log_service.log_system_event(
-            "interview_ended",
-            "Interview ended, evaluation started in background",
-            interview_id=interview.id,
-            duration_ms=duration_ms,
-            event_data={"status": str(interview.status)},
-        ),
     )
 
     return EndInterviewResponse(
@@ -368,6 +478,10 @@ async def append_transcript_turn(
         turn["question_id"] = req.question_id
     if req.kind is not None:
         turn["kind"] = req.kind
+    # Who issued a skip (P12, additive): "engine" (silence auto-skip) or
+    # "hr" (observer pressed Skip). Omitted when unset.
+    if req.by is not None:
+        turn["by"] = req.by
     history.append(turn)
     interview.conversation_history = history
     await session.commit()
@@ -561,14 +675,35 @@ async def switch_mode(
 
 @router.post(
     "/{interview_id}/send-agent-message",
-    summary="Agent sends a message to the candidate's interview room via LiveKit",
+    summary="Speak a message as the interviewer (HR tier 1.5, P12; agent MCP tool)",
 )
 async def send_agent_message(
     interview_id: UUID,
     req: ChatRequest,
     session: AsyncSession = Depends(get_session),
+    caller: User | None = Depends(require_hr_or_service),
 ) -> dict:
+    """Relay an interviewer-voiced message into the room as ``hr:say``.
+
+    The worker speaks it (session.say) so the candidate hears it and the turn
+    flows through the normal transcript pipeline (persisted, tagged, and
+    published as ui:transcript to every room). The route no longer stores the
+    message itself — the worker's speech pipeline persists exactly one turn,
+    so a manual store here would double-write it.
+
+    JWT callers must own the interview (the same rule as hr/control) — the
+    spoken line lands in the transcript the Inspector scores, so it may not
+    be injectable into someone else's session. Service-key callers (the
+    agent's MCP tool) pass with no user.
+    """
     interview = await _get_or_404(session, interview_id)
+    if caller is not None and (
+        interview.created_by is not None and interview.created_by != caller.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the HR user who created this interview may speak as the interviewer",
+        )
     if interview.status == InterviewStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -577,16 +712,14 @@ async def send_agent_message(
     if not interview.room_name:
         return {"ok": False, "error": "No LiveKit room for this interview"}
 
-    # Save to conversation history so it shows in transcript.
-    history: list = list(interview.conversation_history or [])
-    history.append({"role": "agent", "content": req.message})
-    interview.conversation_history = history
-    await session.commit()
+    message = (req.message or "").strip()
+    if not message:
+        return {"ok": False, "error": "Message must not be empty"}
 
     try:
         await livekit_service.send_room_data(
             interview.room_name,
-            {"type": "ui:agent_message", "message": req.message},
+            {"type": "hr:say", "message": message},
         )
     except Exception as exc:
         return {"ok": False, "error": str(exc)}

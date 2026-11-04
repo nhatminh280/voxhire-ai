@@ -87,7 +87,7 @@ async def app_client(_db_ready, tmp_path_factory):
     from app.models.user import User
     from app.schemas.assignment import Assignment
     from app.schemas.plan import InterviewPlan
-    from app.services.auth_service import hash_password
+    from app.services.auth_service import create_access_token, hash_password
 
     settings.storage_dir = str(tmp_path_factory.mktemp("storage"))
 
@@ -187,6 +187,12 @@ async def app_client(_db_ready, tmp_path_factory):
         async with AsyncClient(
             transport=transport, base_url="http://test"
         ) as client:
+            # P12: a REAL JWT for the stub owner, minted with the same secret
+            # the app decodes with. Routes whose auth is NOT dependency-
+            # overridden (get_current_user_optional on the hr join-token path)
+            # run the real decode — tests send this as a Bearer header to act
+            # as the owning HR user.
+            client.hr_token = create_access_token(str(stub_user.id))
             yield client
 
     app.dependency_overrides.clear()

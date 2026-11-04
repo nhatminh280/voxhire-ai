@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Room, RoomEvent, Track } from 'livekit-client'
+import { authHeaders } from '@/utils/auth.js'
 
-export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
+// role 'candidate': publish mic + receive everything (the interview room).
+// role 'hr' (P12): subscribe-only observer — joins mic-off, sends its JWT on
+// the join-token call, and never publishes tracks or data (all HR control
+// goes through the authenticated backend routes instead).
+export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio, role = 'candidate') {
   const roomRef = useRef(null)
   const onMessageRef = useRef(onMessage)
   const onRemoteAudioRef = useRef(onRemoteAudio)
@@ -129,7 +134,8 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
         setStatus('connecting')
         setAudioBlocked(false)
         const res = await fetch(
-          `/api/v1/interviews/${interviewId}/join-token?role=candidate`,
+          `/api/v1/interviews/${interviewId}/join-token?role=${role}`,
+          role === 'hr' ? { headers: authHeaders() } : undefined,
         )
         if (!res.ok || cancelled) {
           if (!cancelled) {
@@ -209,9 +215,15 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
 
         attachExistingAudioTracks()
         await room.startAudio().catch(() => setAudioBlocked(true))
-        await room.localParticipant.setMicrophoneEnabled(true)
+        // Only the candidate ever holds a live mic — the HR observer joins
+        // muted and stays that way (its token cannot publish anyway).
+        if (role === 'candidate') {
+          await room.localParticipant.setMicrophoneEnabled(true)
+          setMuted(false)
+        } else {
+          setMuted(true)
+        }
         setStatus('connected')
-        setMuted(false)
       } catch (err) {
         console.error('[useLiveKit] connection error:', err)
         if (!cancelled) setStatus('failed')
@@ -244,15 +256,16 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio) {
       forcedMicLockedRef.current = false
       forcedMicWasEnabledRef.current = true
     }
-  }, [interviewId, enabled])
+  }, [interviewId, enabled, role])
 
   const toggleMute = useCallback(async () => {
     const room = roomRef.current
+    if (role !== 'candidate') return
     if (!room || status !== 'connected' || forcedMicLockedRef.current) return
     const isEnabled = room.localParticipant.isMicrophoneEnabled
     await room.localParticipant.setMicrophoneEnabled(!isEnabled)
     setMuted(isEnabled)
-  }, [status])
+  }, [status, role])
 
   const enableAudio = useCallback(async () => {
     const room = roomRef.current

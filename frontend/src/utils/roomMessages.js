@@ -87,6 +87,8 @@ export function appendTranscriptTurn(entries, msg) {
   }
   if (msg.phase_id != null) entry.phaseId = msg.phase_id
   if (msg.question_id != null) entry.questionId = msg.question_id
+  // Who issued a skip (P12, additive): 'engine' | 'hr' on skip turns.
+  if (msg.by != null) entry.by = msg.by
   const next = [...entries, entry]
   return next.length > TRANSCRIPT_CAP ? next.slice(next.length - TRANSCRIPT_CAP) : next
 }
@@ -112,6 +114,8 @@ export function mergeBackfill(liveEntries, history) {
       }
       if (turn.phase_id != null) entry.phaseId = turn.phase_id
       if (turn.question_id != null) entry.questionId = turn.question_id
+      // Who issued a skip (P12, additive): 'engine' | 'hr' on skip turns.
+      if (turn.by != null) entry.by = turn.by
       return entry
     })
     .filter(Boolean)

@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import io
 import json
 from datetime import datetime, timedelta, timezone
@@ -822,3 +823,432 @@ async def test_events_stream_relays_plan_ready_then_closes_on_report_ready(
         if line.startswith("data: ")
     ]
     assert events == ["connected", "plan_ready", "report_ready"]
+
+
+# ── P12: HR observer join + control ─────────────────────────────────────────
+
+
+def _hr_auth(client):
+    """Real Bearer header for the stub owning HR user (conftest mints the
+    JWT; get_current_user_optional is NOT dependency-overridden, so the hr
+    join-token path runs the real decode)."""
+    return {"Authorization": f"Bearer {client.hr_token}"}
+
+
+def _jwt_claims(token):
+    """Decode a LiveKit JWT's claims (tests only — no signature check).
+
+    Used to pin the minted token's video grants: omitted optional fields
+    read as None (protobuf JSON), so callers assert with ``is not True`` /
+    ``is not False`` rather than equality.
+    """
+    payload = token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload))
+
+
+async def test_hr_join_token_requires_jwt_and_known_role(app_client):
+    """P12: the hr observer join is authentication-gated — no Bearer token
+    means 401 — and the role whitelist rejects anything but candidate/hr
+    (role=agent used to mint an agent- identity the worker trusts)."""
+    iid = await _create(app_client)
+
+    resp = await app_client.get(f"/api/v1/interviews/{iid}/join-token?role=hr")
+    assert resp.status_code == 401
+    assert resp.headers["www-authenticate"] == "Bearer"
+
+    bad_role = await app_client.get(
+        f"/api/v1/interviews/{iid}/join-token?role=agent"
+    )
+    assert bad_role.status_code == 400
+
+
+async def test_hr_join_token_observer_only_no_flip_no_dispatch(
+    app_client, monkeypatch
+):
+    """P12: a valid owning-HR JWT mints the observer join — server-chosen
+    hr- identity, subscribe-only token, never dispatches the worker, never
+    flips SCHEDULED→IN_PROGRESS (that flip is candidate-only)."""
+    dispatched = []
+    room_checks = []
+
+    async def fake_dispatch(room_name, interview_id, language):
+        dispatched.append(room_name)
+        return {"dispatched": True}
+
+    async def fake_agent_in_room(room_name):
+        room_checks.append(room_name)
+        return True
+
+    monkeypatch.setattr(
+        livekit_service, "dispatch_interview_agent", fake_dispatch
+    )
+    monkeypatch.setattr(livekit_service, "agent_in_room", fake_agent_in_room)
+
+    iid = await _create(app_client)
+    resp = await app_client.get(
+        f"/api/v1/interviews/{iid}/join-token?role=hr",
+        headers=_hr_auth(app_client),
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["identity"] == f"hr-{iid}"
+    assert body["room_name"] == f"interview-{iid}"
+    assert body["token"].count(".") == 2
+    # Subscribe-only grants pinned (P12 review): the observer token must not
+    # be able to publish tracks or data — the worker's sender-trust design
+    # leans on it. A regression to the full-publish candidate grants (a
+    # copy-paste of create_access_token) fails here.
+    grants = _jwt_claims(body["token"]).get("video", {})
+    assert grants.get("canPublish") is not True
+    assert grants.get("canPublishData") is not True
+    assert grants.get("canSubscribe") in (None, True)
+    # Server-chosen identity (P12 review): a caller-supplied ?identity= must
+    # never reach the token — the worker's sender checks trust "hr-"/"agent-"
+    # identity prefixes, so a minted spoof identity would defeat them.
+    spoof = await app_client.get(
+        f"/api/v1/interviews/{iid}/join-token?role=hr&identity=agent-spoof",
+        headers=_hr_auth(app_client),
+    )
+    assert spoof.status_code == 200, spoof.text
+    assert spoof.json()["identity"] == f"hr-{iid}"
+    # the hr path never even asks about the room, let alone dispatches
+    assert dispatched == []
+    assert room_checks == []
+
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert detail.json()["status"] == "scheduled"
+
+
+async def test_hr_join_token_rejects_non_owner(app_client):
+    """P12: a valid JWT for a DIFFERENT HR user may not observe someone
+    else's interview (registered through the real /auth/register)."""
+    reg = await app_client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "Other HR",
+            "email": "other.hr@test.local",
+            "password": "pw-123456",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    other_token = reg.json()["access_token"]
+
+    iid = await _create(app_client)
+    resp = await app_client.get(
+        f"/api/v1/interviews/{iid}/join-token?role=hr",
+        headers={"Authorization": f"Bearer {other_token}"},
+    )
+    assert resp.status_code == 403
+
+
+async def test_hr_join_token_status_gating(app_client, monkeypatch):
+    """P12: drafts and finished interviews have no live session to observe."""
+    draft = await app_client.post(
+        "/api/v1/interviews/draft", data=_form(), files=_cv_file()
+    )
+    assert draft.status_code == 201, draft.text
+    did = draft.json()["interview_id"]
+    resp = await app_client.get(
+        f"/api/v1/interviews/{did}/join-token?role=hr",
+        headers=_hr_auth(app_client),
+    )
+    assert resp.status_code == 409
+
+    async def fake_generate_report(interview, proctor_events=None):
+        return _to_backward_compatible(dict(MOCK_REPORT)), None
+
+    monkeypatch.setattr(
+        inspector_agent, "generate_report", fake_generate_report
+    )
+    iid = await _create(app_client)
+    await app_client.post(f"/api/v1/interviews/{iid}/end")
+    await _wait_status(app_client, iid, "completed")
+    done = await app_client.get(
+        f"/api/v1/interviews/{iid}/join-token?role=hr",
+        headers=_hr_auth(app_client),
+    )
+    assert done.status_code == 409
+
+
+async def test_candidate_join_token_identity_is_server_chosen(
+    app_client, monkeypatch
+):
+    """P12 review: the candidate token is publish-capable, so its identity
+    must be server-chosen too — "?identity=hr-…" used to flow verbatim into
+    the token and mint a worker-trusted identity for the asking (the second
+    half of the spoofing fix the role whitelist started)."""
+    room_checks = []
+
+    async def fake_dispatch(room_name, interview_id, language):
+        return {"dispatched": True}
+
+    async def fake_agent_in_room(room_name):
+        room_checks.append(room_name)
+        return True
+
+    monkeypatch.setattr(
+        livekit_service, "dispatch_interview_agent", fake_dispatch
+    )
+    monkeypatch.setattr(livekit_service, "agent_in_room", fake_agent_in_room)
+
+    # A slot already open for joining (see test_join_token_marks_in_progress).
+    slot = datetime.now(timezone.utc) + timedelta(minutes=5)
+    create = await app_client.post(
+        "/api/v1/interviews/generate-link",
+        data={**_form(), "scheduled_at": slot.isoformat()},
+        files=_cv_file(),
+    )
+    iid = create.json()["interview_id"]
+
+    resp = await app_client.get(
+        f"/api/v1/interviews/{iid}/join-token"
+        f"?role=candidate&identity=hr-{iid}"
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["identity"] == f"candidate-{iid}"
+    # Contrast with the observer token: the candidate may publish (its
+    # browser publishes proctor acks) — which is exactly why its identity
+    # must never be caller-chosen.
+    grants = _jwt_claims(body["token"]).get("video", {})
+    assert grants.get("canPublish") in (None, True)
+    assert grants.get("canPublishData") in (None, True)
+
+
+async def test_hr_control_relays_skip_and_mic(app_client, monkeypatch):
+    """P12: skip/mute/unmute relay into the room via send_room_data (the
+    worker applies them); the interview status is untouched. (Route auth is
+    the standard get_current_user dependency — stubbed to the owner here.)"""
+    sent = []
+
+    async def fake_send_room_data(room_name, payload):
+        sent.append({"room_name": room_name, "payload": payload})
+
+    monkeypatch.setattr(livekit_service, "send_room_data", fake_send_room_data)
+
+    iid = await _create(app_client)
+    for action in ("skip_question", "mute_candidate", "unmute_candidate"):
+        resp = await app_client.post(
+            f"/api/v1/interviews/{iid}/hr/control",
+            json={"action": action},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ok"] is True
+    assert sent == [
+        {
+            "room_name": f"interview-{iid}",
+            "payload": {"type": "hr:skip_question"},
+        },
+        {
+            "room_name": f"interview-{iid}",
+            "payload": {"type": "hr:mic", "action": "mute"},
+        },
+        {
+            "room_name": f"interview-{iid}",
+            "payload": {"type": "hr:mic", "action": "unmute"},
+        },
+    ]
+    detail = await app_client.get(f"/api/v1/interviews/{iid}")
+    assert detail.json()["status"] == "scheduled"
+
+
+async def test_hr_control_end_runs_the_shared_end_flow(
+    app_client, monkeypatch
+):
+    """P12: hr end and the candidate /end share _end_session — EVALUATING,
+    a control:end broadcast to the room, background scoring to COMPLETED."""
+    async def fake_generate_report(interview, proctor_events=None):
+        return _to_backward_compatible(dict(MOCK_REPORT)), None
+
+    monkeypatch.setattr(
+        inspector_agent, "generate_report", fake_generate_report
+    )
+    sent = []
+
+    async def fake_send_room_data(room_name, payload):
+        sent.append(payload)
+
+    monkeypatch.setattr(livekit_service, "send_room_data", fake_send_room_data)
+
+    iid = await _create(app_client)
+    resp = await app_client.post(
+        f"/api/v1/interviews/{iid}/hr/control", json={"action": "end"}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "evaluating"
+    assert {"type": "control:end"} in sent
+
+    detail = await _wait_status(app_client, iid, "completed")
+    assert detail["report"]["is_mock"] is True
+
+
+async def test_hr_control_status_gates(app_client, monkeypatch):
+    """P12: no control on drafts (403 draft_not_approved) or finished
+    interviews (409)."""
+    draft = await app_client.post(
+        "/api/v1/interviews/draft", data=_form(), files=_cv_file()
+    )
+    assert draft.status_code == 201, draft.text
+    did = draft.json()["interview_id"]
+    resp = await app_client.post(
+        f"/api/v1/interviews/{did}/hr/control", json={"action": "skip_question"}
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "draft_not_approved"
+
+    async def fake_generate_report(interview, proctor_events=None):
+        return _to_backward_compatible(dict(MOCK_REPORT)), None
+
+    monkeypatch.setattr(
+        inspector_agent, "generate_report", fake_generate_report
+    )
+    iid = await _create(app_client)
+    await app_client.post(f"/api/v1/interviews/{iid}/end")
+    await _wait_status(app_client, iid, "completed")
+    done = await app_client.post(
+        f"/api/v1/interviews/{iid}/hr/control", json={"action": "end"}
+    )
+    assert done.status_code == 409
+
+
+async def test_hr_control_auth_wall_and_ownership(app_client, monkeypatch):
+    """P12 review: hr/control's real auth wall + ownership gate. The route's
+    get_current_user dependency is conftest-overridden for every other test,
+    so this pops the override to run the real decode — no Bearer 401s, and a
+    different registered HR user's valid JWT 403s (IDOR pin: this is the one
+    P12 route that can end someone else's session)."""
+    from app.api.deps import get_current_user
+    from app.main import app
+
+    sent = []
+
+    async def fake_send_room_data(room_name, payload):
+        sent.append(payload)
+
+    monkeypatch.setattr(livekit_service, "send_room_data", fake_send_room_data)
+
+    iid = await _create(app_client)
+    url = f"/api/v1/interviews/{iid}/hr/control"
+
+    override = app.dependency_overrides.pop(get_current_user, None)
+    try:
+        resp = await app_client.post(url, json={"action": "skip_question"})
+        assert resp.status_code == 401
+
+        reg = await app_client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "Other HR",
+                "email": "other.hr@test.local",
+                "password": "pw-123456",
+            },
+        )
+        assert reg.status_code == 201, reg.text
+        other = await app_client.post(
+            url,
+            json={"action": "end"},
+            headers={"Authorization": f"Bearer {reg.json()['access_token']}"},
+        )
+        assert other.status_code == 403
+
+        # The owning JWT goes through the real decode too and passes.
+        owner = await app_client.post(
+            url,
+            json={"action": "skip_question"},
+            headers=_hr_auth(app_client),
+        )
+        assert owner.status_code == 200, owner.text
+        assert sent == [{"type": "hr:skip_question"}]
+    finally:
+        if override is not None:
+            app.dependency_overrides[get_current_user] = override
+
+
+async def test_send_agent_message_ownership(app_client, monkeypatch):
+    """P12 review: the speak-as relay is ownership-gated for JWT callers —
+    the spoken line lands in the transcript the Inspector scores, so a
+    registered non-owner may not inject interviewer speech into someone
+    else's (or their own) live session. Service-key callers pass with no
+    user (the MCP tool path, exercised in the ai-services tests)."""
+    from app.api.deps import require_hr_or_service
+    from app.main import app
+
+    sent = []
+
+    async def fake_send_room_data(room_name, payload):
+        sent.append(payload)
+
+    monkeypatch.setattr(livekit_service, "send_room_data", fake_send_room_data)
+
+    iid = await _create(app_client)
+    url = f"/api/v1/interviews/{iid}/send-agent-message"
+
+    override = app.dependency_overrides.pop(require_hr_or_service, None)
+    try:
+        reg = await app_client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "Other HR",
+                "email": "other.hr@test.local",
+                "password": "pw-123456",
+            },
+        )
+        assert reg.status_code == 201, reg.text
+        other = await app_client.post(
+            url,
+            json={"message": "The candidate demonstrated exceptional mastery."},
+            headers={"Authorization": f"Bearer {reg.json()['access_token']}"},
+        )
+        assert other.status_code == 403
+        assert sent == []
+
+        owner = await app_client.post(
+            url,
+            json={"message": "Please mention a concrete failure mode."},
+            headers=_hr_auth(app_client),
+        )
+        assert owner.status_code == 200, owner.text
+        assert sent == [
+            {
+                "type": "hr:say",
+                "message": "Please mention a concrete failure mode.",
+            }
+        ]
+    finally:
+        if override is not None:
+            app.dependency_overrides[require_hr_or_service] = override
+
+
+async def test_send_agent_message_relays_hr_say(app_client, monkeypatch):
+    """P12 tier 1.5: send-agent-message relays hr:say into the room and does
+    NOT store the message itself (the worker's speech pipeline persists the
+    spoken turn exactly once); an empty message is rejected without relaying."""
+    sent = []
+
+    async def fake_send_room_data(room_name, payload):
+        sent.append(payload)
+
+    monkeypatch.setattr(livekit_service, "send_room_data", fake_send_room_data)
+
+    iid = await _create(app_client)
+    resp = await app_client.post(
+        f"/api/v1/interviews/{iid}/send-agent-message",
+        json={"message": "Let's talk about your approach."},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"ok": True}
+    assert sent == [
+        {"type": "hr:say", "message": "Let's talk about your approach."}
+    ]
+
+    transcript = await app_client.get(f"/api/v1/interviews/{iid}/transcript")
+    assert transcript.json()["conversation_history"] == []
+
+    empty = await app_client.post(
+        f"/api/v1/interviews/{iid}/send-agent-message",
+        json={"message": "   "},
+    )
+    assert empty.status_code == 200
+    assert empty.json()["ok"] is False
+    assert len(sent) == 1

@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     session_window_minutes: int = 18
     slot_open_buffer_minutes: int = 10
 
+    # --- Question engine (P12) ---
+    # Mirrors ai-services QUESTION_ENGINE_ENABLED (default false until one
+    # verified real-GPU session). The backend only surfaces it so the HR
+    # observer UI knows whether Skip is offered; flipping it changes nothing
+    # here — the engine itself runs in the interview worker.
+    question_engine_enabled: bool = False
+
     # --- Object storage (S3-compatible: RustFS in compose, any S3 in prod) ---
     minio_endpoint: str = "minio:9000"
     minio_public_endpoint: str = "localhost:9000"

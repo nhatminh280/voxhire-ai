@@ -123,6 +123,16 @@ describe('appendTranscriptTurn', () => {
     assert.equal('questionId' in plain, false)
   })
 
+  it("carries the skip attribution 'by' only when present (P12)", () => {
+    const skipped = appendTranscriptTurn(
+      [], finalMsg({ role: 'agent', text: 'Moving on.', by: 'hr' }),
+    )[0]
+    assert.equal(skipped.by, 'hr')
+    // Non-skip / pre-P12 turns stay byte-identical — no by key at all.
+    const plain = appendTranscriptTurn([], finalMsg())[0]
+    assert.equal('by' in plain, false)
+  })
+
   it('trims padded text and skips blank finals (backend parity)', () => {
     assert.deepEqual(
       appendTranscriptTurn([], finalMsg({ text: '  Hi.  ' })),
@@ -163,6 +173,18 @@ describe('mergeBackfill', () => {
       { role: 'agent', text: 'Welcome.', ts: 1 },
       { role: 'candidate', text: 'Hi.', ts: 2, phaseId: 'ph-qa', questionId: 'qa-1' },
     ])
+  })
+
+  it("maps the skip attribution 'by' from persisted turns (P12)", () => {
+    const merged = mergeBackfill([], [
+      turn('agent', 'Moving on.', 3, { kind: 'skip', by: 'engine' }),
+    ])
+    assert.deepEqual(merged, [
+      { role: 'agent', text: 'Moving on.', ts: 3, by: 'engine' },
+    ])
+    // Pre-P12 turns have no by — the key must stay absent, not null.
+    const legacy = mergeBackfill([], [turn('agent', 'Welcome.', 1)])[0]
+    assert.equal('by' in legacy, false)
   })
 
   it('dedupes live turns already persisted (same role|ts|text)', () => {

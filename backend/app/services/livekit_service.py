@@ -112,3 +112,32 @@ def create_access_token(
         .with_ttl(timedelta(seconds=ttl or settings.livekit_token_ttl))
     )
     return token.to_jwt()
+
+
+def create_observer_token(
+    room: str,
+    identity: str,
+    name: str | None = None,
+    ttl: int | None = None,
+) -> str:
+    """Mint a subscribe-only LiveKit JWT (HR observer, P12 tier 1).
+
+    The observer hears and sees the session but can publish nothing — no
+    tracks, no data messages. All HR control goes through the authenticated
+    backend routes, never the room's data channel.
+    """
+    grants = api.VideoGrants(
+        room_join=True,
+        room=room,
+        can_publish=False,
+        can_subscribe=True,
+        can_publish_data=False,
+    )
+    token = (
+        api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
+        .with_identity(identity)
+        .with_name(name or identity)
+        .with_grants(grants)
+        .with_ttl(timedelta(seconds=ttl or settings.livekit_token_ttl))
+    )
+    return token.to_jwt()
