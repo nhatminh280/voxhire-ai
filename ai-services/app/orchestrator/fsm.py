@@ -393,7 +393,7 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
             c.silence_due = e.ts + r.coding_silence_s
         text = _reasked(c, i, phase, coding) or t.content
         if not coding:  # the re-ask is a real turn: answers must follow it, not an older line (R5)
-            text = _bare_main(c, i) or text  # M5: not the mic-check wording
+            text = _bare_main(c, i) or _bare_line(c, i) or text  # M5: not the mic-check wording; S6: no bridge
             _log_reask(c, text, e.ts)
         return [Say(text=text)]
     # The opening or review turn was dropped as stale while the candidate was leaving.
@@ -405,11 +405,22 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
 def _bare_main(c: InterviewContext, i: int) -> str | None:
     """M5: turn ``i`` is the answer to a mic check ("nghe thấy bạn rồi" + question, a ``reask`` said
     outside a rejoin): the bare current main question, else None."""
-    if not any(q.turn_index == i and q.move == "reask" and q.trigger != "rejoin" for q in c.question_log):
+    if not any(q.turn_index == i and q.move == "reask" and q.trigger == "qa_answer" for q in c.question_log):
         return None
     mains = [q.main_index for q in c.question_log if q.phase == SessionPhase.qa and q.main_index is not None]
     planned = planned_qa(c)
     return planned[mains[-1]].text if mains and mains[-1] < len(planned) else None
+
+
+def _bare_line(c: InterviewContext, i: int) -> str | None:
+    """S6: turn ``i`` is a main question said with a prefix (bridge, "last question", refusal): the bare
+    plan text it ends with, else None."""
+    planned = planned_qa(c)
+    for q in c.question_log:
+        if q.turn_index == i and q.main_index is not None and q.main_index < len(planned):
+            bare = planned[q.main_index].text
+            return bare if c.transcript.turns[i].content.endswith(bare) else None
+    return None
 
 
 def _side_turns(c: InterviewContext) -> set[int]:
@@ -449,7 +460,7 @@ def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bo
             continue
         t = c.transcript.turns[q.turn_index]
         if t.phase == phase:
-            return t.content
+            return _bare_line(c, q.turn_index) or t.content  # S6: not the bridge
     return None
 
 

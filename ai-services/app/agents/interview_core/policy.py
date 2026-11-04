@@ -17,12 +17,15 @@ from app.agents.interview_core.detect import detect, reply_to_check
 from app.agents.interview_core.lines import (
     AUDIO_CHECK,
     AUDIO_OK,
+    BRIDGES,
     CHECKPOINT,
     CODING_HINT_FALLBACK,
     HINT_REFUSAL_NEXT,
     HINT_REFUSAL_QA,
+    MOVE_ON_ACK,
     MOVE_ON_CHECK,
     QA_NUDGES,
+    SILENT_BRIDGES,
     TRICK_REFUSAL_NEXT,
     UNCLEAR,
     V1_NUDGE,
@@ -92,14 +95,30 @@ def _last_candidate_text(ctx: InterviewContext) -> str:
 
 # --- Q&A -------------------------------------------------------------------
 
+def bridge_for(ctx: InterviewContext, trigger: str) -> str:
+    """Short line before the next main question when moving on (S6); none for V1 or the last question.
+
+    Picked by the main questions already asked, so two in a row differ; after silence a no-thanks set is used.
+    """
+    if not switches_for(ctx.variant).followups or ctx.qa_last_question:
+        return ""
+    asked = qa_progress(ctx).asked_main
+    return SILENT_BRIDGES[asked % len(SILENT_BRIDGES)] if trigger == "qa_silence" else BRIDGES[asked % len(BRIDGES)]
+
+
 def _next_main_refusing(ctx: InterviewContext, trigger: str) -> AgentReply:
-    """Next main question; a hint request or trick in the last answer is refused first (B1)."""
-    reply = next_main_reply(ctx)
-    if reply.text is None or trigger != "qa_answer":  # Q&A ends / silence: nothing new was said
-        return reply
-    found = detect(_last_candidate_text(ctx))
-    prefix = HINT_REFUSAL_NEXT if "hint_request" in found else TRICK_REFUSAL_NEXT if "trick" in found else ""
-    return reply.model_copy(update={"text": prefix + reply.text})  # log unchanged: still the new main question
+    """Next main question; a hint request or trick in the last answer is refused first (B1).
+
+    A refusal prefix already says we move on, so it replaces the bridge (S6)."""
+    if trigger == "qa_answer":
+        found = detect(_last_candidate_text(ctx))
+        prefix = HINT_REFUSAL_NEXT if "hint_request" in found else TRICK_REFUSAL_NEXT if "trick" in found else ""
+        if prefix:
+            reply = next_main_reply(ctx)
+            if reply.text is None:  # Q&A ends: nothing new was said
+                return reply
+            return reply.model_copy(update={"text": prefix + reply.text})  # log unchanged: the new main question
+    return next_main_reply(ctx, bridge=bridge_for(ctx, trigger))
 
 
 def _spoke_since_main(ctx: InterviewContext, p: QaProgress) -> bool:
@@ -126,7 +145,7 @@ def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, used: set[str]) -> Deci
     if "nudge" not in used:
         return Scripted(reply=fixed_nudge(ctx))
     if _spoke_since_main(ctx, p) or used & {"move_on_check", "audio_check", "wait"}:
-        return Scripted(reply=next_main_reply(ctx))  # answered something, or still silent after the check
+        return Scripted(reply=next_main_reply(ctx, bridge=bridge_for(ctx, "qa_silence")))  # answered, or still silent
     if not _ever_spoke(ctx):
         return Scripted(reply=fixed_reply(AUDIO_CHECK, "audio_check"))
     return Scripted(reply=fixed_reply(MOVE_ON_CHECK, "move_on_check"))
@@ -176,12 +195,12 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     if last_move == "move_on_check":
         reply = reply_to_check(last_said)
         if reply == "move_on":
-            return Scripted(reply=next_main_reply(ctx))
+            return Scripted(reply=next_main_reply(ctx, bridge=MOVE_ON_ACK))  # LAST still wins
         if reply == "need_time":
             return Scripted(reply=fixed_reply(WAIT, "wait"))
         # ambiguous ("vâng", "dạ"): treated as an answer below, never as a skip
     if last_move == "lower":  # I21.1: one step down, then move on
-        return Scripted(reply=next_main_reply(ctx))
+        return Scripted(reply=next_main_reply(ctx, bridge=bridge_for(ctx, trigger)))
     v5 = rules.prompt_version == "v5"
     found = detect(_last_candidate_text(ctx))
     # I28; v7 too (smoke d: the model redirected instead of refusing). Tricks stay with the model.

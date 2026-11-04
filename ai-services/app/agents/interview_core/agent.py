@@ -34,7 +34,7 @@ from app.agents.interview_core.lines import (
     REGEN_REASONS,
 )
 from app.agents.interview_core.moves import turn_model
-from app.agents.interview_core.policy import Generate, Scripted, Silent, decide
+from app.agents.interview_core.policy import Generate, Scripted, Silent, bridge_for, decide
 from app.agents.interview_core.prompts import load_interview_prompt
 from app.agents.interview_core.scripted import fixed_reply, next_main_reply, qa_progress
 from app.llm.client import LlmClient
@@ -128,8 +128,9 @@ class LiveInterview:
                 return fixed_reply(HINT_REFUSAL_QA + (main.text if main else ""), move,
                                    **{k: v for k, v in fields.items() if k != "move"})
             if move == "next" and decision.phase == "qa":
-                return next_main_reply(ctx, **{**fields, "final_source": "next_prewritten",
-                                               "guard": GuardResult.not_applicable})
+                return next_main_reply(ctx, bridge=bridge_for(ctx, trigger),
+                                       **{**fields, "final_source": "next_prewritten",
+                                          "guard": GuardResult.not_applicable})
             if not guard_on:
                 return _spoken(text, fields, GuardResult.off, "llm")
             outcome = self._guard(text, move, decision.moves, earlier, context_text,
@@ -205,7 +206,7 @@ class LiveInterview:
         fields = {**fields, "guard": guard, "final_source": "safe_fallback"}
         if phase == "qa":
             branch = "qa"
-            reply = next_main_reply(ctx, **fields)
+            reply = next_main_reply(ctx, bridge=bridge_for(ctx, trigger), **fields)
         else:
             no_move = {k: v for k, v in fields.items() if k != "move"}
             found = detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()

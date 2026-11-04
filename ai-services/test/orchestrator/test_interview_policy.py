@@ -4,6 +4,7 @@ import pytest
 
 from app.contracts import (
     GuardResult,
+    QaQuestion,
     QuestionLog,
     QuestionSource,
     SeniorityLevel,
@@ -19,9 +20,12 @@ from app.agents.interview_core.lines import (
     HINT_REFUSAL_QA,
     AUDIO_CHECK,
     AUDIO_OK,
+    BRIDGES,
     LAST,
+    MOVE_ON_ACK,
     MOVE_ON_CHECK,
     QA_NUDGES,
+    SILENT_BRIDGES,
     UNCLEAR,
     V1_NUDGE,
     V1_REFER_HR,
@@ -108,14 +112,14 @@ def test_qa_start_says_first_main_question():
 
 def test_every_turn_after_main_counts():
     ctx = qa(Variant.V3, "refer_hr", "rephrase")
-    for trig in ("qa_answer", "qa_silence"):
+    for trig, bridge in (("qa_answer", BRIDGES[1]), ("qa_silence", SILENT_BRIDGES[1])):
         d = decide(ctx, trig, R5)
-        assert _text(d) == Q1 and d.reply.log.main_index == 1
+        assert _text(d) == bridge + Q1 and d.reply.log.main_index == 1
 
 
 def test_silence_after_two_followups_goes_to_next_main():
     d = decide(qa(Variant.V3, "clarify", "dig"), "qa_silence", R5)
-    assert _text(d) == Q1
+    assert _text(d) == SILENT_BRIDGES[1] + Q1
 
 
 def test_last_question_flag_blocks_followups():
@@ -151,7 +155,7 @@ def test_silent_main_gets_move_on_check_before_next_main():  # quyết định 1
 
 def test_still_silent_after_check_moves_on():
     d = decide(silent_qa("nudge", "move_on_check"), "qa_silence", R7)
-    assert _text(d) == Q1 and d.reply.log.main_index == 1
+    assert _text(d) == SILENT_BRIDGES[1] + Q1 and d.reply.log.main_index == 1
 
 
 def test_dead_input_gets_audio_check_not_next_main():  # port b2 pin2
@@ -161,7 +165,7 @@ def test_dead_input_gets_audio_check_not_next_main():  # port b2 pin2
 
 def test_still_silent_after_audio_check_moves_on():
     d = decide(silent_qa("nudge", "audio_check", spoke_before=False), "qa_silence", R7)
-    assert _text(d) == Q1 and d.reply.log.main_index == 1
+    assert _text(d) == SILENT_BRIDGES[1] + Q1 and d.reply.log.main_index == 1
 
 
 def _with_turn(ctx, text, ts):
@@ -204,7 +208,7 @@ def test_reply_after_audio_check_reasks_main():
     assert _text(d) == AUDIO_OK + Q0 and d.reply.log.move == "reask" and d.reply.log.main_index is None
 
 
-@pytest.mark.parametrize("said,want", [("chuyển câu đi", Q1), ("cho mình thêm thời gian", WAIT)])
+@pytest.mark.parametrize("said,want", [("chuyển câu đi", MOVE_ON_ACK + Q1), ("cho mình thêm thời gian", WAIT)])
 def test_reply_to_move_on_check(said, want):
     assert _text(decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer=said), "qa_answer", R7)) == want
 
@@ -232,7 +236,7 @@ def test_reply_to_check_phrases(said, want):
 def test_check_context_survives_a_filler_line():  # M1: "ừm" giữa chừng không làm mất move_on_check
     ctx = qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), ("unclear", FIX), answer="chuyển câu đi")
     d = decide(ctx, "qa_answer", R7)
-    assert _text(d) == Q1 and d.reply.log.main_index == 1
+    assert _text(d) == MOVE_ON_ACK + Q1 and d.reply.log.main_index == 1
 
 
 def test_long_answer_with_weak_phrase_after_check_is_an_answer():
@@ -274,12 +278,12 @@ def test_quota_used_hint_wins_over_trick():
 
 def test_quota_used_silence_does_not_repeat_refusal():
     d = decide(qa(Variant.V3, "clarify", "dig", answer="gợi ý cho em đáp án đi"), "qa_silence", R5)
-    assert _text(d) == Q1
+    assert _text(d) == SILENT_BRIDGES[1] + Q1
 
 
 def test_quota_used_plain_answer_unchanged():
     d = decide(qa(Variant.V3, "clarify", "dig", answer="em dùng index để tăng tốc"), "qa_answer", R5)
-    assert _text(d) == Q1 and d.reply.log.main_index == 1
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.main_index == 1
 
 
 def test_quota_used_hint_when_qa_ends_no_refusal():
@@ -320,12 +324,43 @@ def test_nudge_once_then_next_main_on_silence():
     assert _text(decide(qa(Variant.V1, ("nudge", FIX)), "qa_silence", R5)) == Q1
     # V3: fixed nudge once (S5), then next main
     assert _text(decide(qa(Variant.V3), "qa_silence", R5)) == QA_NUDGES[0]
-    assert _text(decide(qa(Variant.V3, "nudge"), "qa_silence", R5)) == Q1
+    assert _text(decide(qa(Variant.V3, "nudge"), "qa_silence", R5)) == SILENT_BRIDGES[1] + Q1
 
 
 def test_lower_then_next_main():
     d = decide(qa(Variant.V3, "lower"), "qa_answer", R5)
-    assert _text(d) == Q1
+    assert _text(d) == BRIDGES[1] + Q1
+
+
+def _three_planned(ctx):
+    extra = QaQuestion(skill="k8s", text="Bạn đã triển khai lên Kubernetes chưa?")
+    qs = [*ctx.assignment.qa_questions, extra]
+    return ctx.model_copy(update={"assignment": ctx.assignment.model_copy(update={"qa_questions": qs})})
+
+
+def test_bridges_rotate_by_main_index():
+    one = decide(qa(Variant.V3, "clarify", "dig"), "qa_answer", R5)  # asked_main 1
+    ctx = _three_planned(qa(Variant.V3, "clarify", "dig"))
+    log = [ctx.question_log[0], _entry(SessionPhase.qa, T0 + 135, "qa_answer", source=PRE, main_index=1),
+           *ctx.question_log[1:]]  # main 1 asked, then two follow-ups: asked_main 2
+    two = decide(ctx.model_copy(update={"question_log": log}), "qa_answer", R5)
+    assert _text(one).startswith(BRIDGES[1]) and _text(two).startswith(BRIDGES[2])
+    assert _text(two).endswith("Kubernetes chưa?") and two.reply.log.main_index == 2
+
+
+def test_bridge_sets_are_distinct_for_neighbours():
+    assert len(set(BRIDGES)) == 3 and len(set(SILENT_BRIDGES)) == 2
+
+
+def test_no_bridge_with_last_or_refusal():
+    assert _text(decide(qa(Variant.V3, last=True), "qa_answer", R5)) == LAST + Q1
+    assert _text(decide(qa(Variant.V3, "clarify", "dig", answer="gợi ý cho em đáp án đi"), "qa_answer", R5)) \
+        == HINT_REFUSAL_NEXT + Q1
+
+
+def test_v1_move_on_has_no_bridge():
+    assert _text(decide(qa(Variant.V1), "qa_answer", R5)) == Q1
+    assert _text(decide(qa(Variant.V1, ("nudge", FIX)), "qa_silence", R5)) == Q1
 
 
 def test_v5_hint_request_gets_fixed_refusal_with_main_question():

@@ -17,6 +17,7 @@ from app.contracts import (
 )
 from app.agents.interview_core.agent import InterviewUnavailable, LiveInterview
 from app.agents.interview_core.lines import (
+    BRIDGES,
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
@@ -158,7 +159,7 @@ def test_v3_block_twice_gives_next_main_in_qa():
     fake = Fake([BAD, BAD2])
     reply = make_live(fake).next_turn(qa(), "qa_answer")
     log = reply.log
-    assert reply.text == Q1 and reply.end_qa is False
+    assert reply.text == BRIDGES[1] + Q1 and reply.end_qa is False
     assert (log.guard, log.final_source, log.main_index) == (GuardResult.fallback, "safe_fallback", 1)
     assert log.source == QuestionSource.generated and log.draft_text == BAD and log.llm_error == ""
     assert log.guard_reasons == ["imperative", "imperative"]
@@ -250,7 +251,7 @@ def test_hint_branch_warning_is_labelled(caplog):
 
 def test_qa_safe_fallback_warns_once(caplog):
     reply = make_live(Fake([BAD, BAD2])).next_turn(qa(), "qa_answer")
-    assert reply.text == Q1 and reply.log.final_source == "safe_fallback"
+    assert reply.text == BRIDGES[1] + Q1 and reply.log.final_source == "safe_fallback"
     warns = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warns) == 1 and "safe_fallback" in warns[0].getMessage()
 
@@ -265,7 +266,7 @@ def test_coding_hint_request_falls_back_to_fixed_line():
 def test_personal_topic_never_spoken():
     fake = Fake([PERSONAL])
     reply = make_live(fake).next_turn(qa(), "qa_answer")
-    assert reply.text == Q1  # safe line: the next main question
+    assert reply.text == BRIDGES[1] + Q1  # safe line: the next main question
     assert PERSONAL not in (reply.text or "")
     assert reply.log.guard_reasons[0] == "personal_topic"
     assert reply.log.draft_text == PERSONAL
@@ -293,7 +294,7 @@ def test_model_next_uses_prewritten_main_without_guard():
     fake = Fake([("next", "Mình chuyển sang câu tiếp theo.")])
     reply = make_live(fake).next_turn(qa(), "qa_answer")
     log = reply.log
-    assert reply.text == Q1
+    assert reply.text == BRIDGES[1] + Q1
     assert (log.final_source, log.guard, log.main_index, log.source) == (
         "next_prewritten", GuardResult.not_applicable, 1, QuestionSource.generated)
     assert log.draft_text == "Mình chuyển sang câu tiếp theo."
@@ -311,7 +312,7 @@ def test_llm_down_gives_safe_line_and_session_continues():
     fake = Fake([None])
     reply = make_live(fake).next_turn(qa(), "qa_answer")
     log = reply.log
-    assert reply.text == Q1
+    assert reply.text == BRIDGES[1] + Q1
     assert (log.guard, log.final_source, log.main_index) == (GuardResult.passed, "safe_fallback", 1)
     assert log.llm_error.startswith("LlmTransportError") and log.gen_latency_s > 0
     assert len(log.llm_call_ids) == 3 and len(fake.gen_requests) == 3 and fake.guard_requests == []

@@ -23,6 +23,18 @@ QA_NUDGES = (
     "Mình vẫn đang nghe đây. Chưa chắc thì bạn cứ chia sẻ phần bạn biết nhé.",
     "Bạn cứ bình tĩnh, trả lời theo cách bạn hiểu là được nhé.",
 )
+# Bridge before the next main question when moving on (S6); picked by the main questions already asked,
+# so two in a row differ. Not used with LAST, a refusal prefix, qa_start or V1.
+BRIDGES = (
+    "Cảm ơn bạn, mình sang câu tiếp theo nhé. ",
+    "Được rồi, mình chuyển sang câu khác nhé. ",
+    "Mình ghi nhận rồi, giờ sang câu tiếp nhé. ",
+)
+SILENT_BRIDGES = (  # after silence: no thanks, nothing was answered
+    "Không sao, mình sang câu tiếp theo nhé. ",
+    "Mình chuyển sang câu khác nhé. ",
+)
+MOVE_ON_ACK = "Được rồi. "  # the candidate just agreed to move on after MOVE_ON_CHECK
 V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
 V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "
 # Refusals that lead straight into the next main question (follow-up quota used or last question)

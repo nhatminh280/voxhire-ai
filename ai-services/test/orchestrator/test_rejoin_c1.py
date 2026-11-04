@@ -7,14 +7,14 @@ only the LLM endpoint is faked. Helpers come from test_qa_silence_flow.
 from app.agents.interview_core.lines import AUDIO_OK
 from app.agents.interview_core.scripted import qa_progress
 from app.contracts import CandidateLeft, CandidateRejoined, CandidateSpoke, Tick
-from app.orchestrator.fsm import REJOIN
+from app.orchestrator.fsm import REJOIN, planned_qa
 from test.orchestrator.test_qa_silence_flow import RULES, T0, _session, _silence_rounds, says
 
 
 def _last_main_text(ctx) -> str:
-    """Text of the newest logged main question."""
+    """Bare plan text of the newest logged main question (what a rejoin re-asks, S6)."""
     q = [q for q in ctx.question_log if q.main_index is not None][-1]
-    return ctx.transcript.turns[q.turn_index].content
+    return planned_qa(ctx)[q.main_index].text
 
 
 def _agent_count(s) -> int:

@@ -51,9 +51,10 @@ def _draft(**fields: Any) -> QuestionDraft:
     return QuestionDraft(**fields)
 
 
-def next_main_reply(ctx: InterviewContext, **draft: Any) -> AgentReply:
+def next_main_reply(ctx: InterviewContext, *, bridge: str = "", **draft: Any) -> AgentReply:
     """Say the next pre-written main question, or end the Q&A when none is left.
 
+    ``bridge`` is the short line said before it when moving on (S6); the "last question" prefix replaces it.
     ``draft`` overrides log fields (e.g. ``source=generated, final_source="safe_fallback"``).
     """
     p = qa_progress(ctx)
@@ -62,7 +63,7 @@ def next_main_reply(ctx: InterviewContext, **draft: Any) -> AgentReply:
             fields = {"source": QuestionSource.prewritten, "guard": GuardResult.not_applicable, **draft}
             return AgentReply(end_qa=True, log=_draft(**fields))
         return AgentReply(end_qa=True)
-    text = LAST + p.next_main.text if ctx.qa_last_question else p.next_main.text
+    text = (LAST if ctx.qa_last_question else bridge) + p.next_main.text
     fields = {"source": QuestionSource.prewritten, "guard": GuardResult.not_applicable,
               "final_source": "prewritten", "main_index": p.asked_main, **draft}
     return AgentReply(text=text, log=_draft(**fields))

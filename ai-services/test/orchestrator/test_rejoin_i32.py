@@ -18,10 +18,11 @@ from app.contracts import (
     Tick,
     Variant,
 )
+from app.agents.interview_core.lines import HINT_REFUSAL_NEXT, SILENT_BRIDGES
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.interview import MockInterview
 from app.orchestrator.config import TimingRules
-from app.orchestrator.fsm import REJOIN, TIME_UP
+from app.orchestrator.fsm import REJOIN, TIME_UP, planned_qa
 from app.orchestrator.graph import Session
 from app.contracts import AgentTurn
 from app.orchestrator.fsm import transition
@@ -367,3 +368,23 @@ def test_coding_clock_keeps_running_while_disconnected():
     s.send(CandidateLeft(ts=d - 100))
     s.send(CandidateRejoined(ts=d - 50))
     assert s.ctx.state == S.in_coding and s.ctx.deadline == d
+
+
+# S6: a main question said with a prefix (bridge, refusal) is re-asked bare on rejoin.
+
+def test_rejoin_reasks_bare_main_without_bridge():
+    ctx = at_state(S.in_qa)
+    main1 = planned_qa(ctx)[1].text
+    ctx = apply(ctx, _agent(T0 + 122, "qa_start", planned_qa(ctx)[0].text, main_index=0),
+                _agent(T0 + 140, "qa_silence", SILENT_BRIDGES[1] + main1, main_index=1),
+                CandidateLeft(ts=T0 + 141))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, main1]
+
+
+def test_rejoin_after_refusal_reasks_bare_main():  # main 1 said as HINT_REFUSAL_NEXT + main1
+    ctx = at_state(S.in_qa)
+    main1 = planned_qa(ctx)[1].text
+    ctx = apply(ctx, _agent(T0 + 122, "qa_start", planned_qa(ctx)[0].text, main_index=0),
+                _agent(T0 + 140, "qa_answer", HINT_REFUSAL_NEXT + main1, main_index=1),
+                CandidateLeft(ts=T0 + 141))
+    assert _rejoin_says(ctx, T0 + 200) == [REJOIN, main1]
