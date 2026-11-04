@@ -33,6 +33,25 @@ def test_whisper_forms_are_caught(t):
     assert is_hallucination(t), t
 
 
+@pytest.mark.parametrize("t", ["Nhấn đăng ký kênh của mình nhé", "Đăng ký kênh để ủng hộ kênh của mình nhé",
+                               "Hãy đăng ký kênh để ủng hộ kênh của mình nhé", "Hãy like và subscribe kênh nhé",
+                               "Các bạn nhớ like và subscribe nhé", "nhan dang ky kenh cua minh nhe"])
+def test_dang_ky_kenh_family_is_caught(t):
+    assert is_hallucination(t), t  # S8
+
+
+@pytest.mark.parametrize("t", ["Em đăng ký kênh để học", "Mình đăng ký kênh Kafka để nhận message",
+                               "Người dùng đăng ký kênh của mình trên hệ thống thông báo",
+                               "Em có đăng ký khoá học online", "Em bật chuông thông báo cho ứng dụng"])
+def test_real_answers_with_dang_ky_are_kept(t):
+    assert not is_hallucination(t), t  # S8
+
+
+def test_particles_alone_are_not_a_hallucination():
+    for t in ("nhé", "Các bạn nhé", "ạ"):
+        assert not is_hallucination(t), t
+
+
 @pytest.mark.parametrize("t", ["", "...", "ừm", "Ờ ờ", " K", "à, ừm."])
 def test_fillers_are_unclear(t):
     assert is_unclear(t)

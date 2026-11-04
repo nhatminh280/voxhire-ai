@@ -12,7 +12,13 @@ HALLUCINATIONS: tuple[str, ...] = (
     "hãy subscribe cho kênh",
     "hãy đăng ký kênh",
     "nhớ đăng ký kênh",
-    "đăng ký kênh để",
+    "nhấn đăng ký kênh",
+    "đăng ký kênh của mình",
+    "đăng ký kênh để ủng hộ",
+    "đăng ký kênh để không bỏ lỡ",
+    "ủng hộ kênh của mình",
+    "like và đăng ký kênh",
+    "bật chuông thông báo",
     "like và subscribe",
     "ghiền mì gõ",
     "để không bỏ lỡ những video",
@@ -20,6 +26,10 @@ HALLUCINATIONS: tuple[str, ...] = (
     "cảm ơn các bạn đã xem video",
     "hẹn gặp lại các bạn trong video",
 )
+
+# (Claude chọn) S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)
+PARTICLES: frozenset[str] = frozenset({"nhé", "nha", "nhá", "ạ"})
+_PARTICLE_PAIRS: tuple[tuple[str, str], ...] = (("các", "bạn"),)
 
 # (Claude chọn) tiếng đệm; "có/dạ/không/đâu" là câu trả lời thật nên không nằm đây
 FILLERS: frozenset[str] = frozenset(
@@ -39,7 +49,7 @@ def words(text: str) -> list[str]:
 
 
 def is_hallucination(text: str) -> bool:
-    """True when known STT-invented phrases match and cover >= MIN_COVERAGE of the words."""
+    """True when known STT-invented phrases match and cover >= MIN_COVERAGE of the non-particle words."""
     # Có dấu tiếng Việt thì khớp có dấu; không thì khớp bỏ dấu (như text_vi.contains_phrase)
     prep = (lambda t: t) if has_vietnamese_marks(text) else fold
     tokens = words(prep(text))
@@ -49,7 +59,18 @@ def is_hallucination(text: str) -> bool:
         for i in range(len(tokens) - len(ptoks) + 1):
             if tokens[i:i + len(ptoks)] == ptoks:
                 covered.update(range(i, i + len(ptoks)))  # hợp các vị trí, cụm chồng nhau không đếm đôi
-    return bool(covered) and len(covered) >= MIN_COVERAGE * len(tokens)
+    # Tiểu từ so sau cùng phép bỏ dấu với câu; vị trí của chúng không vào tử số lẫn mẫu số
+    particles = {prep(w) for w in PARTICLES}
+    pairs = {tuple(prep(w) for w in pair) for pair in _PARTICLE_PAIRS}
+    skip = {i for i, t in enumerate(tokens) if t in particles}
+    for i in range(len(tokens) - 1):
+        if (tokens[i], tokens[i + 1]) in pairs:
+            skip.update((i, i + 1))
+    kept = len(tokens) - len(skip)
+    hits = len(covered - skip)
+    if kept == 0:
+        return bool(covered)
+    return hits > 0 and hits >= MIN_COVERAGE * kept
 
 
 def is_unclear(text: str) -> bool:
