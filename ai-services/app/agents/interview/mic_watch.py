@@ -41,6 +41,10 @@ class MicWatch:
             return False
         return None
 
+    def is_proctor_event(self, is_muted: bool) -> bool:
+        """True when `muted(is_muted)` would swallow this event as the worker's own mute or restore. Read-only."""
+        return self._locked if is_muted else self._forced
+
     def reset(self) -> None:
         """Forget the mute state (the candidate dropped; it is read again when they are back)."""
         self._forced = False

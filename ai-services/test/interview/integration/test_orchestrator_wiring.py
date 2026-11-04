@@ -1000,6 +1000,33 @@ async def test_proctor_mute_is_not_reported_to_driver(monkeypatch):
     await rig.finish(task)
 
 
+async def test_mic_changes_and_ignored_events_are_logged(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    rig = _Rig(monkeypatch)
+    seen: dict = {}
+    monkeypatch.setattr(agent_mod, "_wire_proctoring", lambda *a, **kw: seen.update(kw))
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    room, cand = rig.ctx.room, _cand()
+    seen["on_mic_lock"](True)
+    room.emit("track_muted", cand, _pub())  # the worker's own mute
+    room.emit("track_unmuted", cand, _pub())  # its restore
+    seen["on_mic_lock"](False)
+    await _until_mics(rig, [])
+    room.emit("track_muted", cand, _pub())
+    await _until_mics(rig, [True])
+    room.emit("track_unmuted", cand, _pub())
+    await _until_mics(rig, [True, False])
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    msgs = [r.getMessage() for r in caplog.records if r.name == "interview-agent"]
+    assert msgs.count("candidate mic event ignored (proctoring lock)") == 2  # the mute and its restore
+    assert msgs.count("candidate mic muted reported") == 1
+    assert msgs.count("candidate mic unmuted reported") == 1
+    order = [m for m in msgs if m.startswith("candidate mic")]
+    assert order[-2:] == ["candidate mic muted reported", "candidate mic unmuted reported"]
+
+
 async def test_muted_mic_at_join_is_reported(monkeypatch):
     rig = _Rig(monkeypatch)
     rig.ctx.room.remote_participants = {

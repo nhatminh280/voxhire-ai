@@ -52,3 +52,16 @@ def test_reset_forgets_state():
     assert w.muted(True) is True
     w.reset()
     assert w.muted(True) is True
+
+
+def test_is_proctor_event_matches_what_muted_swallows():
+    w = MicWatch()
+    assert (w.is_proctor_event(True), w.is_proctor_event(False)) == (False, False)  # nothing locked
+    w.lock_changed(True)
+    assert w.is_proctor_event(True) is True  # the worker's mute
+    w.muted(True)
+    w.lock_changed(False)
+    assert w.is_proctor_event(False) is True  # its restore, after the lock
+    assert w.is_proctor_event(True) is False  # a real own mute is not one
+    w.muted(False)
+    assert w.is_proctor_event(False) is False  # restore consumed; a duplicate unmute is plain

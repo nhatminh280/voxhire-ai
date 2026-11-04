@@ -386,9 +386,13 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     def _mic_changed(is_muted: bool) -> None:
         """S2: a mic state was seen; only a change of the candidate's OWN mute goes to the driver."""
+        proctor_own = mic.is_proctor_event(is_muted)  # read before muted() consumes the flag
         state = mic.muted(is_muted)
         if state is not None:
+            logger.info("candidate mic %s reported", "muted" if state else "unmuted")
             _spawn(driver.on_mic(state))
+        elif proctor_own:
+            logger.info("candidate mic event ignored (proctoring lock)")
 
     def _report_mic() -> None:
         """S2: read the candidate's mic as it is now (at join, after a rejoin)."""
