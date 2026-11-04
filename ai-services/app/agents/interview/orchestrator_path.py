@@ -37,6 +37,24 @@ EXPIRY_RETRY_S = 5.0  # (Claude chọn)
 EXPIRY_CAP_S = 60.0  # (Claude chọn)
 
 
+def supersede(prev: dict, nxt: dict) -> dict:
+    """S4: the response ``nxt`` to a merged turn replaces the answer inside ``prev``.
+
+    Drops the last ``nxt["retracted"]`` ``say`` actions of ``prev`` (the answer is always the last say;
+    lines before it, like a mailbox question, and every non-say action stay), then adds ``nxt``'s
+    actions. State comes from ``nxt``, ``rejected`` is both lists. ``retracted`` 0 loses nothing."""
+    actions = list(prev.get("actions") or [])
+    drop = nxt.get("retracted", 0) or 0
+    for i in range(len(actions) - 1, -1, -1):
+        if drop <= 0:
+            break
+        if "say" in actions[i]:
+            del actions[i]
+            drop -= 1
+    return {**nxt, "actions": actions + list(nxt.get("actions") or []),
+            "rejected": list(prev.get("rejected") or []) + list(nxt.get("rejected") or [])}
+
+
 class OrchestratorUnavailable(Exception):
     """The Orchestrator could not be reached to create the session (the caller falls back)."""
 
@@ -115,6 +133,10 @@ class OrchestratorDriver:
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
         self._tick_down_since: float | None = None  # R6: start of the current tick outage
         self._send_lock = asyncio.Lock()  # one event at a time to the server [Rv22]
+        # S4: a candidate turn is "open" from its send (or the wait for bootstrap) until its response is
+        # in hand; fragments that arrive meanwhile wait in the buffer and go out as one merged turn.
+        self._turn_open = False
+        self._merge_buf: list[str] = []
         self._run_lock = asyncio.Lock()  # one action list at a time on the line
 
     # ----- events -----
@@ -283,20 +305,76 @@ class OrchestratorDriver:
             logger.warning("interview %s: still disconnected %.0f s after the rejoin window; "
                            "giving up", self._id, cap_s)
 
+    def _drop_held(self) -> None:
+        """Forget the fragments waiting to be merged (their turn failed or the call ended)."""
+        if self._merge_buf:
+            logger.info("held candidate text dropped (%d chars)", sum(len(t) for t in self._merge_buf))
+        self._merge_buf.clear()
+
     @_never_raise
     async def on_candidate_turn(self, text: str) -> None:
         if self.ended or not text.strip():
             return
-        await self._wait_ready()  # never drop the utterance: wait for bootstrap
-        if self.ended:
+        if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
+            self._merge_buf.append(text)
+            logger.info("candidate turn held for merging (%d chars)", len(text))  # length only
             return
-        logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
-        if await self._send_and_handle({"type": "candidate_spoke", "text": text}):
-            self._turn_failures = 0
-            return
+        self._turn_open = True  # before the wait: a fragment arriving during bootstrap merges too
+        try:
+            await self._wait_ready()  # never drop the utterance: wait for bootstrap
+            if self.ended:
+                return
+            logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
+            resp = await self._send_turn(text)
+        finally:
+            if self._turn_open:  # every normal path closed it already; this covers an exception / cancel
+                self._turn_open = False
+                self._drop_held()
+        if resp is None:
+            return await self._turn_failed()
+        resp, merge_failed = resp
+        await self._handle(resp)
+        if merge_failed:
+            return await self._turn_failed()
+        self._turn_failures = 0
+
+    async def _send_turn(self, text: str) -> tuple[dict, bool] | None:
+        """Send the turn, then each merged continuation, under one hold of the send lock.
+
+        Returns ``(response, False)``, ``(held response, True)`` when a merge send failed, or None when
+        the first send failed. The window closes in the same synchronous step that finds the buffer
+        empty, so a fragment is either in the buffer being merged or starts its own turn."""
+        started = self._clock()
+        fragments = 1
+        async with self._send_lock:
+            try:
+                resp = await self._post({"type": "candidate_spoke", "text": text})
+            except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
+                logger.warning("orchestrator candidate_spoke failed: %s", exc)
+                self._turn_open = False
+                self._drop_held()
+                return None
+            while self._merge_buf:
+                held, self._merge_buf = self._merge_buf, []
+                fragments += len(held)
+                try:
+                    nxt = await self._post({"type": "candidate_spoke", "text": " ".join(held), "merge": True})
+                except Exception as exc:  # noqa: BLE001 - the held response is still the answer so far
+                    logger.warning("orchestrator candidate_spoke (merge) failed: %s", exc)
+                    self._turn_open = False
+                    self._drop_held()
+                    return resp, True
+                resp = supersede(resp, nxt)
+            self._turn_open = False  # no await since the empty check above
+        merged = f" (merged {fragments} fragments)" if fragments > 1 else ""
+        logger.info("candidate turn answered in %.1f s%s", self._clock() - started, merged)  # no text
+        return resp, False
+
+    async def _turn_failed(self) -> None:
+        """R6: failures 1..max say sorry, the next one ends; nothing when the candidate already left."""
         if self.ended:  # candidate left meanwhile: no apology, no worker-decided end
             return
-        self._turn_failures += 1  # R6: failures 1..max say sorry, the next one ends
+        self._turn_failures += 1
         if self._turn_failures <= self._max_failures:
             await self.run([{"say": APOLOGY}])
         else:

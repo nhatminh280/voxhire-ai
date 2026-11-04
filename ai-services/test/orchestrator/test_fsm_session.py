@@ -522,3 +522,80 @@ def test_agent_spoke_fires_the_qa_deadline_like_a_tick():
     assert by_spoke.rejected is None
     assert by_spoke.ctx.qa_time_up and by_spoke.ctx.deadline == by_tick.ctx.deadline
     assert _types(by_spoke) == _types(by_tick)
+
+
+# --- S4: merge the fragments of one utterance -------------------------------------
+
+def _reply(ts, text, trigger="qa_answer", main_index=None):
+    draft = QuestionDraft(source=QuestionSource.generated, guard=GuardResult.passed, main_index=main_index)
+    return AgentTurn(ts=ts, trigger=trigger, text=text, log=draft)
+
+
+def test_merge_retracts_the_unsaid_reply():
+    ctx = apply(_asked(), CandidateSpoke(ts=T0 + 140, text="Alo"), _reply(T0 + 141, "Bạn nghe rõ chứ?"))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 144, text="bạn nghe mình rõ không", merge=True), RULES)
+    said = [t.content for t in step.ctx.transcript.turns]
+    assert said[-1] == "Alo bạn nghe mình rõ không" and "Bạn nghe rõ chứ?" not in said
+    assert all(q.text != "Bạn nghe rõ chứ?" for q in step.ctx.question_log)
+    assert [e.type for e in step.effects] == ["reply_retracted", "request_agent_turn"] and step.effects[0].lines == 1
+    assert step.ctx.transcript.turns[-1].ts == T0 + 144 and step.ctx.last_candidate_at == T0 + 144
+
+
+def test_merge_retracted_main_question_resets_last_asked():
+    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 600))  # 2' warning: the next main question is the last one
+    ctx = apply(ctx, _reply(T0 + 610, "Rõ hơn được không?", trigger="qa_start"),  # a side line, not a main one
+                CandidateSpoke(ts=T0 + 620, text="Alo"),
+                _reply(T0 + 621, "Câu cuối nhé: ...?", main_index=1))
+    assert ctx.qa_last_asked
+    step = transition(ctx, CandidateSpoke(ts=T0 + 624, text="bạn nghe rõ không", merge=True), RULES)
+    assert not step.ctx.qa_last_asked and step.ctx.state == S.in_qa
+    assert [e.type for e in step.effects] == ["reply_retracted", "request_agent_turn"]
+
+
+def test_merge_after_qa_ended_is_a_new_turn():
+    ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 600))
+    ctx = apply(ctx, _reply(T0 + 610, "Câu cuối nhé: ...?", main_index=1),
+                CandidateSpoke(ts=T0 + 620, text="Em sẽ dùng cache"))
+    assert ctx.state == S.in_coding  # the answer to the last question moved on
+    step = transition(ctx, CandidateSpoke(ts=T0 + 623, text="và thêm index", merge=True), RULES)
+    assert "reply_retracted" not in _types(step)
+    assert [t.content for t in step.ctx.transcript.turns][-2:] == ["Em sẽ dùng cache", "và thêm index"]
+
+
+def test_merge_with_no_reply_line_joins_text():
+    ctx = apply(at_state(S.in_coding), CandidateSpoke(ts=T0 + 200, text="ừm"),
+                AgentTurn(ts=T0 + 201, trigger="coding_speech", text=None))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 203, text="để em thử", merge=True), RULES)
+    assert [t.content for t in step.ctx.transcript.turns] == ["ừm để em thử"]
+    assert "reply_retracted" not in _types(step) and _rat(step) == ["coding_speech"]
+
+
+def test_merge_in_coding_retracts_coding_speech_reply():
+    ctx = apply(at_state(S.in_coding), CandidateSpoke(ts=T0 + 200, text="Em định"),
+                _reply(T0 + 201, "Bạn cứ nói tiếp nhé", trigger="coding_speech"))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 203, text="dùng dict", merge=True), RULES)
+    assert step.effects[0].type == "reply_retracted" and step.effects[0].lines == 1
+    assert [t.content for t in step.ctx.transcript.turns] == ["Em định dùng dict"]
+    assert step.ctx.question_log == []
+
+
+def test_merge_is_never_applied_in_the_review_window():
+    ctx = apply(at_state(S.in_coding), CandidateSpoke(ts=T0 + 200, text="Em định"),
+                _reply(T0 + 201, "Bạn cứ nói tiếp nhé", trigger="coding_speech"), PartSubmitted(ts=T0 + 210))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 212, text="dùng dict", merge=True), RULES)
+    assert "reply_retracted" not in _types(step)
+    assert [t.content for t in step.ctx.transcript.turns][-1] == "dùng dict"
+    assert "Bạn cứ nói tiếp nhé" in [t.content for t in step.ctx.transcript.turns]
+
+
+def test_merge_keeps_a_reply_that_is_not_to_the_last_candidate_turn():
+    ctx = apply(_asked(), Tick(ts=T0 + 150))  # qa_silence request; agent line comes from a silence trigger
+    ctx = apply(ctx, _reply(T0 + 151, "Bạn còn đó không?", trigger="qa_silence"))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 153, text="dạ có", merge=True), RULES)
+    assert "reply_retracted" not in _types(step)  # no candidate turn yet: a normal turn
+    assert [t.role for t in step.ctx.transcript.turns] == ["agent", "agent", "candidate"]
+
+
+def test_merge_flag_is_ignored_on_the_first_turn():
+    step = transition(_asked(), CandidateSpoke(ts=T0 + 140, text="Alo", merge=True), RULES)
+    assert _types(step) == ["request_agent_turn"] and step.ctx.transcript.turns[-1].content == "Alo"

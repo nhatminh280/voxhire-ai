@@ -825,6 +825,8 @@ class PartSubmitted(_Event):
 class CandidateSpoke(_Event):
     type: Literal["candidate_spoke"] = "candidate_spoke"
     text: str
+    # S4: this turn continues the previous candidate turn; the reply to that one was never played
+    merge: bool = False
 
 
 class AgentTurn(_Event):
@@ -996,6 +998,13 @@ class Say(BaseModel):
     text: str
 
 
+class ReplyRetracted(BaseModel):
+    """S4: a merged turn took back the agent line(s) that answered the turn before it (not yet played)."""
+
+    type: Literal["reply_retracted"] = "reply_retracted"
+    lines: int = Field(..., ge=1)
+
+
 class RequestAgentTurn(BaseModel):
     type: Literal["request_agent_turn"] = "request_agent_turn"
     trigger: str
@@ -1014,7 +1023,7 @@ class RunEvaluation(BaseModel):
 Effect = Annotated[
     Union[
         CallPlanning, CallAssignment, CreateLink, NotifyHr, WarnCandidate, PartIntro,
-        TimerWarning, Say, RequestAgentTurn, ForwardSignal, RunEvaluation,
+        TimerWarning, Say, ReplyRetracted, RequestAgentTurn, ForwardSignal, RunEvaluation,
     ],
     Field(discriminator="type"),
 ]

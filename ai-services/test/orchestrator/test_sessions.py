@@ -867,3 +867,10 @@ async def test_agent_spoke_is_a_worker_event(store):
     assert v.actions == [{"end": True}]  # a worker event drains the outbox, as a tick does
     assert v.queued == 0 and store._outbox == {}
     assert v.rejected == []  # ended session: ignored, not rejected
+
+
+async def test_merge_reports_retracted_lines(store):
+    await _join(store)
+    first = await store.send("i1", {"type": "candidate_spoke", "text": "Alo"})
+    merged = await store.send("i1", {"type": "candidate_spoke", "text": "bạn nghe mình rõ không", "merge": True})
+    assert first.retracted == 0 and merged.retracted == 1 and len(_says(merged)) == 1

@@ -58,6 +58,7 @@ from app.contracts import (
     QuestionSource,
     QuizAnswered,
     QuizResult,
+    ReplyRetracted,
     RequestAgentTurn,
     ReviewSubmitted,
     RunEvaluation,
@@ -87,6 +88,8 @@ ENDED = frozenset({S.completed, S.failed, S.canceled})
 QA_TRIGGERS = frozenset({"qa_start", "qa_answer", "qa_silence"})
 CODING_TRIGGERS = frozenset(
     {"problem_start", "code_run", "problem_submitted", "coding_speech", "coding_silence"})
+# S4: the trigger of the agent line that answers a candidate turn, per state (a merge may retract it)
+REPLY_TRIGGERS = {S.in_qa: frozenset({"qa_answer"}), S.in_coding: frozenset({"coding_speech"})}
 CODING_SIDE_TRIGGERS = frozenset({"coding_silence", "coding_speech"})  # coding side lines, not the pending question
 QA_OPENING_TRIGGERS = frozenset({"qa_start", "qa_answer"})  # a silent reply here means no question is left
 THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
@@ -531,14 +534,52 @@ def _agent_spoke(c: InterviewContext, e: AgentSpoke, r: TimingRules) -> list[Eff
     return []
 
 
+def _merge_into_last(c: InterviewContext, e: CandidateSpoke) -> int | None:
+    """S4: fold ``e`` into the last candidate turn when only the (unplayed) reply to it follows.
+
+    Mergeable: Q&A or coding with no review window open; the last candidate turn belongs to this part;
+    every turn after it is an agent line whose log trigger is a reply trigger of the state. Those lines
+    leave the transcript (they are at its end, no index moves) and the question log; a retracted main
+    question clears ``qa_last_asked``. The text is appended and the turn restamped. Returns the number of
+    agent lines retracted, or None when the turn cannot be merged (``c`` is then untouched)."""
+    triggers = REPLY_TRIGGERS.get(c.state)
+    turns = c.transcript.turns
+    last = next((i for i in reversed(range(len(turns))) if turns[i].role == "candidate"), None)
+    if triggers is None or c.post_problem_open or last is None or turns[last].phase != phase_of(c):
+        return None
+    for i in range(last + 1, len(turns)):
+        logs = [q for q in c.question_log if q.turn_index == i]
+        if turns[i].role != "agent" or not logs or any(q.trigger not in triggers for q in logs):
+            return None
+    retracted = [q for q in c.question_log if q.turn_index is not None and q.turn_index > last]
+    c.question_log[:] = [q for q in c.question_log if q.turn_index is None or q.turn_index <= last]
+    if any(q.main_index is not None for q in retracted):
+        c.qa_last_asked = False
+    n = len(turns) - last - 1
+    del turns[last + 1:]
+    turns[last].content += " " + e.text
+    turns[last].ts = e.ts
+    return n
+
+
 def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_qa, S.in_coding)
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
-    _append_turn(c, "candidate", e.text, e.ts)
+    retracted = _merge_into_last(c, e) if e.merge else None
+    if retracted is None:
+        _append_turn(c, "candidate", e.text, e.ts)
+    effects = _react_to_speech(c, e, r, answers_review, c.transcript.turns[-1].content)
+    return [ReplyRetracted(lines=retracted), *effects] if retracted else effects
+
+
+def _react_to_speech(c: InterviewContext, e: CandidateSpoke, r: TimingRules, answers_review: bool,
+                     text: str) -> list[Effect]:
+    """What the FSM does with a candidate turn already in the transcript; ``text`` is the whole
+    (possibly merged) turn."""
     c.last_candidate_at = e.ts
     if c.state == S.in_qa:
         c.silence_due = None  # the candidate answered; the silence clock restarts with the agent's next line
-        if c.qa_time_up or (c.qa_last_asked and not is_unclear(e.text)):
+        if c.qa_time_up or (c.qa_last_asked and not is_unclear(text)):
             return _enter_coding(c, e.ts, r)  # answered the last question (filler is not an answer), or time ran out
         return [RequestAgentTurn(trigger="qa_answer")]
     c.silence_due = e.ts + r.coding_silence_s

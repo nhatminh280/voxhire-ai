@@ -59,6 +59,7 @@ class SessionView(BaseModel):
     actions: list[dict] = Field(default_factory=list)
     rejected: list[str] = Field(default_factory=list)
     queued: int = 0  # actions just put in the outbox; non-zero only for a backend event
+    retracted: int = 0  # S4: agent lines a merged candidate turn took back (the worker drops that many)
 
 
 def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
@@ -305,7 +306,9 @@ class SessionStore:
         if state in END_STATES:
             self._sessions.pop(session.interview_id, None)  # next call attaches again
         return SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
-                           rejected=[t["rejected"] for t in trace if t["rejected"] is not None])
+                           rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
+                           retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
+                                         if fx.get("type") == "reply_retracted"))
 
     def _write_report(self, ctx: InterviewContext) -> None:
         """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""

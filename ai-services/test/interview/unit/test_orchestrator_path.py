@@ -17,6 +17,7 @@ from app.agents.interview.orchestrator_path import (
     OrchestratorClient,
     OrchestratorDriver,
     OrchestratorUnavailable,
+    supersede,
 )
 from app.contracts import (
     CandidateJoined,
@@ -1110,7 +1111,10 @@ async def test_events_are_sent_in_order():
         rig.driver.tick_once(),
         rig.driver.on_candidate_turn("hai"),
     )
-    assert [e["type"] for e in rig.client.events] == ["candidate_spoke", "tick", "candidate_spoke"]
+    # S4: "hai" arrives while "một" is in flight, so it is merged into it (sent under the same hold of
+    # the lock, before the tick that queued behind); still one send at a time, in arrival order
+    assert [(e["type"], e.get("merge", False)) for e in rig.client.events] == [
+        ("candidate_spoke", False), ("candidate_spoke", True), ("tick", False)]
     assert rig.client.max_in_flight == 1
 
 
@@ -1334,3 +1338,201 @@ async def test_one_agent_spoke_follows_a_replayed_line():
     assert [e["type"] for e in rig.client.events] == ["candidate_spoke", "agent_spoke"]
     await rig.driver.tick_once()
     assert [e["type"] for e in rig.client.events][-1] == "tick"  # not a second agent_spoke
+
+
+# ---------- S4: fragments of one utterance become one turn ----------
+
+async def test_turn_during_flight_is_merged_into_one_reply():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("bạn nghe mình rõ không")
+    await first
+    sent = [e for e in rig.client.events if e["type"] == "candidate_spoke"]
+    assert [(e["text"], e.get("merge", False)) for e in sent] == [("Alo", False), ("bạn nghe mình rõ không", True)]
+    assert rig.said == ["Đáp AB"]
+
+
+async def test_fragments_held_in_flight_are_joined_in_order():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp ABC"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("bạn nghe")
+    await rig.driver.on_candidate_turn("mình rõ không")
+    await first
+    sent = [e for e in rig.client.events if e["type"] == "candidate_spoke"]
+    assert [e["text"] for e in sent] == ["Alo", "bạn nghe mình rõ không"] and sent[1]["merge"] is True
+    assert rig.said == ["Đáp ABC"]
+
+
+async def test_fragment_during_the_merge_send_is_merged_again():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1},
+                                   {**view("in_qa", [{"say": "Đáp ABC"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B")
+    await asyncio.sleep(0.07)  # the merge send of "B" is in flight now
+    await rig.driver.on_candidate_turn("C")
+    await first
+    sent = [(e["text"], e.get("merge", False)) for e in rig.client.events if e["type"] == "candidate_spoke"]
+    assert sent == [("A", False), ("B", True), ("C", True)]
+    assert rig.said == ["Đáp ABC"]
+
+
+async def test_turn_after_the_reply_arrived_is_a_new_turn():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]), view("in_qa", [{"say": "Đáp B"}])]})
+    await rig.driver.on_candidate_turn("A")
+    await rig.driver.on_candidate_turn("B")
+    sent = [e for e in rig.client.events if e["type"] == "candidate_spoke"]
+    assert [(e["text"], e.get("merge", False)) for e in sent] == [("A", False), ("B", False)]
+    assert rig.said == ["Đáp A", "Đáp B"]
+
+
+async def test_turn_waiting_for_bootstrap_is_merged():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1}]}, ready=False)
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B")  # still waiting for bootstrap: held, not a second turn
+    rig.driver._ready.set()
+    await first
+    sent = [(e["text"], e.get("merge", False)) for e in rig.client.events if e["type"] == "candidate_spoke"]
+    assert sent == [("A", False), ("B", True)] and rig.said == ["Đáp AB"]
+
+
+async def test_held_turn_is_dropped_when_the_call_ended_while_waiting():
+    rig = Rig(ready=False)
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B")
+    rig.driver.mark_ended()
+    await first
+    assert rig.client.events == [] and not rig.driver._turn_open and rig.driver._merge_buf == []
+
+
+async def test_failed_first_send_drops_the_held_text():
+    rig = Rig({"candidate_spoke": [httpx.ReadTimeout("slow")]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B")
+    await first
+    assert [e.get("merge", False) for e in rig.client.events] == [False]
+    assert rig.said == [APOLOGY] and not rig.driver._turn_open and rig.driver._merge_buf == []
+
+
+async def test_failed_merge_send_plays_the_held_reply():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]), httpx.ReadTimeout("slow")]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B")
+    await first
+    assert rig.said == ["Đáp A", APOLOGY] and not rig.driver._turn_open and rig.driver._merge_buf == []
+
+
+async def test_a_failure_leaves_the_merge_window_closed():
+    rig = Rig({"candidate_spoke": ["oops"]})  # _handle blows up on a non-view
+    await rig.driver.on_candidate_turn("A")
+    assert not rig.driver._turn_open
+    await rig.driver.on_candidate_turn("B")  # a fresh turn, not held forever
+    assert [e["text"] for e in rig.client.events] == ["A", "B"]
+
+
+async def test_held_text_is_logged_without_the_words(caplog):
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    with caplog.at_level(logging.INFO):
+        first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+        await asyncio.sleep(0.01)
+        await rig.driver.on_candidate_turn("bí mật")
+        await first
+    held = [r.getMessage() for r in caplog.records if "held for merging" in r.getMessage()]
+    assert held == ["candidate turn held for merging (6 chars)"]
+    assert not any("bí mật" in r.getMessage() or "Alo" in r.getMessage() for r in caplog.records)
+
+
+async def test_merged_response_counts_as_one_for_the_replay_gate():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B")
+    await first
+    assert rig.driver._responses == 1  # the dropped reply never ran
+
+
+def test_supersede_drops_only_the_retracted_reply_lines():
+    prev = view("in_qa", [{"say": "Câu hộp thư"}, {"ui": {"type": "ui:x", "payload": {}}}, {"say": "Đáp A"}])
+    out = supersede(prev, {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1})
+    assert out["actions"] == [{"say": "Câu hộp thư"}, {"ui": {"type": "ui:x", "payload": {}}}, {"say": "Đáp AB"}]
+
+
+def test_supersede_keeps_lines_before_the_reply():
+    prev = view("in_qa", [{"say": "Câu hộp thư"}, {"say": "Đáp A"}])
+    out = supersede(prev, view("in_qa", [{"say": "Đáp AB"}]))  # retracted 0: nothing is lost
+    assert out["actions"] == [{"say": "Câu hộp thư"}, {"say": "Đáp A"}, {"say": "Đáp AB"}]
+
+
+def test_supersede_takes_state_of_the_new_response_and_joins_rejected():
+    prev = {**view("in_qa", [{"say": "Đáp A"}]), "rejected": ["a"]}
+    out = supersede(prev, {**view("in_coding", [{"say": "Đáp AB"}]), "rejected": ["b"], "retracted": 1})
+    assert out["state"] == "in_coding" and out["rejected"] == ["a", "b"]
+
+
+# ---------- S3: round-trip time of a candidate turn ----------
+
+class _TimedClient(FakeClient):
+    """Moves the rig's clock while a send is in flight (a slow reply)."""
+
+    def __init__(self, clock, step_s, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._clock, self._step_s = clock, step_s
+
+    async def send(self, interview_id, event):
+        result = await super().send(interview_id, event)
+        self._clock.t += self._step_s
+        return result
+
+
+def _timed_rig(script, step_s):
+    rig = Rig(script)
+    rig.client = rig.driver._client = _TimedClient(rig.clock, step_s, script)
+    return rig
+
+
+async def test_turn_answer_time_is_logged_without_text(caplog):
+    rig = _timed_rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}])]}, 2.4)
+    with caplog.at_level(logging.INFO):
+        await rig.driver.on_candidate_turn("lời bí mật")
+    lines = [r.getMessage() for r in caplog.records if "answered in" in r.getMessage()]
+    assert lines == ["candidate turn answered in 2.4 s"]
+    assert not any("bí mật" in r.getMessage() or "Đáp A" in r.getMessage() for r in caplog.records)
+
+
+async def test_merged_turn_answer_time_counts_from_the_first_fragment(caplog):
+    rig = _timed_rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                          {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1}]}, 1.5)
+    rig.client.delay = 0.05
+    with caplog.at_level(logging.INFO):
+        first = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+        await asyncio.sleep(0.01)
+        await rig.driver.on_candidate_turn("B")
+        await first
+    lines = [r.getMessage() for r in caplog.records if "answered in" in r.getMessage()]
+    assert lines == ["candidate turn answered in 3.0 s (merged 2 fragments)"]
+
+
+async def test_failed_turn_logs_no_answer_time(caplog):
+    rig = Rig({"candidate_spoke": [httpx.ReadTimeout("slow")]})
+    with caplog.at_level(logging.INFO):
+        await rig.driver.on_candidate_turn("A")
+    assert not any("answered in" in r.getMessage() for r in caplog.records)
