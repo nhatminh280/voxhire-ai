@@ -30,6 +30,7 @@ from app.contracts import (
 )
 from app.orchestrator.actions import END_STATES, actions_from_trace
 from app.orchestrator.config import TimingRules
+from app.orchestrator.fsm import mic_line_due
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
 
@@ -65,16 +66,21 @@ class SessionView(BaseModel):
 def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """Earliest moment a tick can change anything; ``None`` when no tick can (R16).
 
-    Mirrors the three things a tick does in the FSM: fire the deadline, send a silence nudge
-    (``silence_due``) and show the 2' warning. The last two stop in a review window
-    (``post_problem_open``) and after the Q&A ran out (``qa_time_up``).
+    Mirrors what a tick does in the FSM: fire the deadline, send a silence nudge (``silence_due``),
+    show the 2' warning and say the "mic is off" line (S2). The warning and the nudge stop in a review
+    window (``post_problem_open``) and after the Q&A ran out (``qa_time_up``); the nudge also while the
+    candidate's mic is muted.
     """
     due: list[float] = []
     if ctx.deadline is not None:
         due.append(ctx.deadline)
     quiet = ctx.post_problem_open or ctx.qa_time_up
-    if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding) and not quiet:
+    frozen = ctx.mic_muted_at is not None  # S2: no silence nudge while the candidate's mic is muted
+    if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding) and not quiet and not frozen:
         due.append(ctx.silence_due)
+    mic_line = mic_line_due(ctx, rules)
+    if mic_line is not None:
+        due.append(mic_line)
     if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
         due.append(ctx.deadline - rules.warn_before_s)
     return min(due) if due else None

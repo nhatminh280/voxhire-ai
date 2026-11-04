@@ -90,6 +90,7 @@ class TimingRules(BaseModel):
     agent_retries: int = 2         # port calls retried before AgentFailed
     qa_silence_s: int = 20         # I21.4 silence in Q&A before the agent nudges
     coding_silence_s: int = 60     # silence in coding before a nudge (Claude chọn, tune after pilot)
+    mic_muted_s: int = 5           # S2: own mic muted this long while an answer is awaited -> one fixed line
 
 
 class InterviewRules(BaseModel):

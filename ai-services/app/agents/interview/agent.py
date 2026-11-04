@@ -7,6 +7,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
+from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
@@ -21,6 +22,7 @@ from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASO
 from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
+from app.agents.interview.mic_watch import MicWatch
 from app.agents.interview.proctor_policy import STILL_AWAY, ProctorEpisodes
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.workflow import build_interviewer_agent
@@ -343,12 +345,14 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         await driver.on_candidate_turn(text)
 
     closed = asyncio.Event()
+    mic = MicWatch()  # S2: the candidate's own mic, apart from the proctoring mute and its restore
     _wire_proctoring(
         session, ctx, closed, reminding, backend, interview_id, config.language,
         on_end=driver.mark_ended,  # R14
         episodes=ProctorEpisodes(  # S1: count away episodes, not reminders
             end_after=_PROCTOR_END_AFTER, cooldown_s=_PROCTOR_REMINDER_COOLDOWN
         ),
+        on_mic_lock=mic.lock_changed,
     )
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
@@ -380,6 +384,26 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         async with presence_lock:
             await call()
 
+    def _mic_changed(is_muted: bool) -> None:
+        """S2: a mic state was seen; only a change of the candidate's OWN mute goes to the driver."""
+        state = mic.muted(is_muted)
+        if state is not None:
+            _spawn(driver.on_mic(state))
+
+    def _report_mic() -> None:
+        """S2: read the candidate's mic as it is now (at join, after a rejoin)."""
+        for participant in ctx.room.remote_participants.values():
+            if not _is_candidate(participant):
+                continue
+            for publication in participant.track_publications.values():
+                if publication.source == rtc.TrackSource.SOURCE_MICROPHONE:
+                    _mic_changed(bool(publication.muted))
+                    return
+
+    async def _reconnected() -> None:
+        await driver.on_reconnected()
+        _report_mic()  # the server cleared the mic state when the candidate left
+
     async def _rejoin_expired() -> None:
         nonlocal expiring
         await asyncio.sleep(_rejoin_window_s() + _REJOIN_GRACE_S)
@@ -396,6 +420,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         if getattr(participant, "disconnect_reason", None) in DEFAULT_CLOSE_ON_DISCONNECT_REASONS:
             return  # clean leave: the session close that follows handles it
         away = True
+        mic.reset()  # S2: the server clears the mic state on candidate_left; it is read again on return
         _spawn(_presence(driver.on_dropped))
         rejoin_timer = asyncio.create_task(_rejoin_expired())
 
@@ -408,7 +433,26 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         if rejoin_timer is not None:
             rejoin_timer.cancel()
             rejoin_timer = None
-        _spawn(_presence(driver.on_reconnected))
+        _spawn(_presence(_reconnected))
+
+    def _mic_event(participant, publication, is_muted: bool) -> None:  # noqa: ANN001 (livekit types)
+        if _is_candidate(participant) and publication.source == rtc.TrackSource.SOURCE_MICROPHONE:
+            _mic_changed(is_muted)
+
+    @ctx.room.on("track_muted")
+    def _on_track_muted(participant, publication) -> None:  # noqa: ANN001 (livekit types)
+        _mic_event(participant, publication, True)
+
+    @ctx.room.on("track_unmuted")
+    def _on_track_unmuted(participant, publication) -> None:  # noqa: ANN001 (livekit types)
+        _mic_event(participant, publication, False)
+
+    @ctx.room.on("track_published")
+    def _on_track_published(publication, participant) -> None:  # noqa: ANN001 (livekit types)
+        # NB: this event passes (publication, participant), the reverse of track_muted / track_unmuted.
+        # A mic published already muted never fires track_muted.
+        if publication.muted:
+            _mic_event(participant, publication, True)
 
     closed_wait: asyncio.Task | None = None
     try:
@@ -422,6 +466,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         )
         # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
         await driver.bootstrap(view)
+        _report_mic()  # S2: a mic that was already muted when the candidate joined
 
         closed_wait = asyncio.create_task(closed.wait())
         while not closed.is_set() and not driver.ended:
@@ -636,6 +681,7 @@ def _wire_proctoring(
     language: str,
     on_end: Callable[[], None] | None = None,
     episodes: ProctorEpisodes | None = None,
+    on_mic_lock: Callable[[bool], None] | None = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
 
@@ -657,6 +703,9 @@ def _wire_proctoring(
     With ``episodes`` (Orchestrator path, S1) the count is per EPISODE of absence, not per
     reminder: the policy decides when to speak and when the session ends, and is told when
     each reminder finished playing. Without it the legacy per-reminder counting runs as before.
+
+    ``on_mic_lock`` (S2) is told when the worker's own mic mute starts (True, just before the mute
+    request) and ends (False, just after the restore), so the mute is not mistaken for the candidate's.
     """
     last_reminder = 0.0
     total_violations: int = 0  # Count ALL violations together, regardless of type
@@ -714,6 +763,8 @@ def _wire_proctoring(
         lock_id = f"proctor-{time.time_ns()}"
         reminding.set()
         try:
+            if on_mic_lock is not None:
+                on_mic_lock(True)  # S2: the mute that follows is ours
             await _mute_candidate(lock_id)
             _clear_user_audio_turn()
             try:
@@ -735,6 +786,8 @@ def _wire_proctoring(
             logger.info("proctoring reminder skipped: %s", str(exc)[:120])
         finally:
             await _restore_candidate_mic(lock_id)
+            if on_mic_lock is not None:
+                on_mic_lock(False)  # S2: the restore is done (its unmute event may still arrive)
             reminding.clear()
             if episodes is not None:  # S1: the cooldown runs from the end of playout
                 episodes.reminder_done(time.monotonic())

@@ -10,6 +10,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import (
     AgentReply,
+    AgentTurn,
     Difficulty,
     GuardResult,
     HrOverrides,
@@ -22,7 +23,7 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import REJOIN
 from app.orchestrator.sessions import SessionStore, SessionView, next_due
-from test.orchestrator.factories import FakeClock, at_state, make_request
+from test.orchestrator.factories import T0, FakeClock, apply, at_state, make_request
 
 REQ = make_request(SeniorityLevel.junior)
 JOINED = {"type": "candidate_joined"}
@@ -486,6 +487,17 @@ def test_next_due_rules():
     assert next_due(idle, rules) is None
     scheduled = ctx.model_copy(update={"state": "scheduled", "silence_due": 10.0})
     assert next_due(scheduled, rules) == 1000.0  # silence and warning only count in session
+
+
+def test_next_due_includes_mic_line_and_skips_frozen_silence():
+    rules = TimingRules()
+    ctx = apply(
+        at_state("in_qa"),
+        AgentTurn(ts=T0 + 130, trigger="qa_start", text="Câu 1?"),  # the agent's turn is the last one
+    ).model_copy(update={"deadline": 1000.0, "silence_due": 900.0, "mic_muted_at": 800.0, "warned": True})
+    assert next_due(ctx, rules) == 805.0
+    assert next_due(ctx.model_copy(update={"mic_line_said": True}), rules) == 1000.0
+    assert next_due(ctx.model_copy(update={"mic_muted_at": None}), rules) == 900.0
 
 
 def test_session_view_defaults():

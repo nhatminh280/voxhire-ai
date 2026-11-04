@@ -10,6 +10,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from livekit import rtc
 from livekit.agents import Agent, stt
 
 from app.agents.interview import agent as agent_mod
@@ -55,6 +56,7 @@ class _Room(_Registry):
     def __init__(self, log: list | None = None) -> None:
         super().__init__()
         self.local_participant = SimpleNamespace()
+        self.remote_participants: dict = {}
         self.log = log if log is not None else []
         self.disconnect_exc: Exception | None = None
 
@@ -129,6 +131,7 @@ class _Driver:
         self.tick_cancelled = False
         self.expire_delay = 0.0
         self.turns: list[str] = []
+        self.mics: list[bool] = []
 
     async def start(self, body: dict) -> dict:
         self.log.append("start")
@@ -142,6 +145,9 @@ class _Driver:
 
     async def on_candidate_turn(self, text: str) -> None:
         self.turns.append(text)
+
+    async def on_mic(self, muted: bool) -> None:
+        self.mics.append(muted)
 
     async def tick_once(self) -> None:
         self.ticks += 1
@@ -720,6 +726,7 @@ async def test_orchestrator_session_wires_episodes(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     assert isinstance(seen["episodes"], ProctorEpisodes)
+    assert callable(seen["on_mic_lock"])
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -922,3 +929,155 @@ async def test_close_mid_goodbye_ends_the_interview_once_without_left(monkeypatc
     assert await rig.finish(task) is True
     assert rig.backend.ended == ["iv-1"]  # ended exactly once, by VoxHire
     assert "candidate_left" not in client.events
+
+
+# ---------- S2: the candidate's own mic ----------
+
+def _pub(source=rtc.TrackSource.SOURCE_MICROPHONE, muted=False):
+    return SimpleNamespace(source=source, muted=muted)
+
+
+def _cand(*pubs):
+    return SimpleNamespace(identity="candidate-iv-1", disconnect_reason=None,
+                           track_publications={f"TR_{i}": p for i, p in enumerate(pubs)})
+
+
+async def _until_mics(rig: _Rig, expected: list[bool]) -> None:
+    async def poll() -> None:
+        while rig.driver.mics != expected:
+            await asyncio.sleep(0.005)
+    await asyncio.wait_for(poll(), WAIT)
+    await asyncio.sleep(0.03)  # let a (wrong) extra report show up
+    assert rig.driver.mics == expected
+
+
+async def test_candidate_mic_mute_reaches_driver(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    room, cand = rig.ctx.room, _cand()
+    room.emit("track_muted", cand, _pub())
+    await _until_mics(rig, [True])
+    room.emit("track_muted", _participant("hr-1"), _pub())  # HR is not the candidate
+    room.emit("track_muted", cand, _pub(rtc.TrackSource.SOURCE_CAMERA))  # a camera is not the mic
+    room.emit("track_unmuted", cand, _pub(rtc.TrackSource.SOURCE_CAMERA))
+    await _until_mics(rig, [True])
+    room.emit("track_unmuted", cand, _pub())
+    await _until_mics(rig, [True, False])
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_published_muted_mic_is_reported_but_unmuted_is_not(monkeypatch):
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    room, cand = rig.ctx.room, _cand()
+    room.emit("track_published", _pub(muted=False), cand)  # NB: (publication, participant)
+    room.emit("track_published", _pub(rtc.TrackSource.SOURCE_CAMERA, muted=True), cand)
+    await _until_mics(rig, [])
+    room.emit("track_published", _pub(muted=True), cand)
+    await _until_mics(rig, [True])
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_proctor_mute_is_not_reported_to_driver(monkeypatch):
+    rig = _Rig(monkeypatch)
+    seen: dict = {}
+    monkeypatch.setattr(agent_mod, "_wire_proctoring", lambda *a, **kw: seen.update(kw))
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    room, cand = rig.ctx.room, _cand()
+    seen["on_mic_lock"](True)
+    room.emit("track_muted", cand, _pub())  # the worker's own mute
+    room.emit("track_unmuted", cand, _pub())  # its restore
+    seen["on_mic_lock"](False)
+    await _until_mics(rig, [])
+    room.emit("track_muted", cand, _pub())  # now a real one
+    await _until_mics(rig, [True])
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_muted_mic_at_join_is_reported(monkeypatch):
+    rig = _Rig(monkeypatch)
+    rig.ctx.room.remote_participants = {
+        "hr-1": SimpleNamespace(identity="hr-1", track_publications={"a": _pub(muted=True)}),
+        "candidate-iv-1": _cand(_pub(rtc.TrackSource.SOURCE_CAMERA, muted=True), _pub(muted=True)),
+    }
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    await _until_mics(rig, [True])
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_unmuted_mic_at_join_reports_nothing(monkeypatch):
+    rig = _Rig(monkeypatch)
+    rig.ctx.room.remote_participants = {"candidate-iv-1": _cand(_pub(muted=False))}
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    await _until_mics(rig, [])
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_mic_is_read_again_after_a_network_drop(monkeypatch):
+    rig = _Rig(monkeypatch)
+    cand = _cand(_pub(muted=True))
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    room = rig.ctx.room
+    room.emit("track_muted", cand, _pub())
+    await _until_mics(rig, [True])
+    room.emit("participant_disconnected", cand)  # network drop: MicWatch forgets, the server cleared it too
+    await rig.until("dropped")
+    room.remote_participants = {"candidate-iv-1": cand}
+    room.emit("participant_connected", cand)
+    await rig.until("reconnected")
+    await _until_mics(rig, [True, True])  # the muted mic is reported again after the rejoin
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+def _proctor_rig(monkeypatch, mic_lock):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    kwargs = {} if mic_lock is None else {"on_mic_lock": mic_lock}
+    _wire_proctoring(sess, SimpleNamespace(room=room), asyncio.Event(), reminding, _Backend(),
+                     "iv-1", "vi", **kwargs)
+    return room, reminding, sess
+
+
+async def test_proctoring_calls_mic_lock_around_the_reminder(monkeypatch):
+    calls: list = []
+    room, reminding, sess = _proctor_rig(monkeypatch, lambda locked: calls.append((locked, len(sess.said))))
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    assert calls == [(True, 0), (False, 1)]  # locked before the line, released after it
+
+
+async def test_proctoring_mic_lock_on_the_episodes_path_too(monkeypatch):
+    calls: list[bool] = []
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    _wire_proctoring(sess, SimpleNamespace(room=room), asyncio.Event(), reminding, _Backend(),
+                     "iv-1", "vi", episodes=ProctorEpisodes(end_after=5, cooldown_s=15.0),
+                     on_mic_lock=calls.append)
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    assert calls == [True, False]
+
+
+async def test_proctoring_without_mic_lock_still_works(monkeypatch):
+    room, reminding, sess = _proctor_rig(monkeypatch, None)  # legacy: no callback
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    assert len(sess.said) == 1

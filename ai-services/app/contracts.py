@@ -921,12 +921,20 @@ class AgentSpoke(_Event):
     type: Literal["agent_spoke"] = "agent_spoke"
 
 
+class CandidateMic(_Event):
+    """S2: the candidate muted / unmuted their OWN microphone (the proctoring mute never counts).
+    Raw state from the worker; every timing rule lives in the FSM."""
+
+    type: Literal["candidate_mic"] = "candidate_mic"
+    muted: bool
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
-        ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke,
+        ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
     ],
     Field(discriminator="type"),
 ]
@@ -938,6 +946,7 @@ EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
+    "candidate_mic",
 })
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
@@ -1064,6 +1073,8 @@ class InterviewContext(BaseModel):
     last_candidate_at: float | None = None  # last time the candidate spoke
     latest_code_at: float | None = None     # last time the code snapshot changed
     turn_requested_at: float | None = None  # when the pending agent turn was requested
+    mic_muted_at: float | None = None       # S2: when the candidate muted their own mic (None: not muted)
+    mic_line_said: bool = False             # S2: the "mic is off" line was said for this mute
     resume_to: InterviewState | None = None
     disconnected_at: float | None = None
     awaiting_hr_since: float | None = None

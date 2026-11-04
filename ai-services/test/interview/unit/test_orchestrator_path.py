@@ -1536,3 +1536,43 @@ async def test_failed_turn_logs_no_answer_time(caplog):
     with caplog.at_level(logging.INFO):
         await rig.driver.on_candidate_turn("A")
     assert not any("answered in" in r.getMessage() for r in caplog.records)
+
+
+# ---------- S2: the candidate's own mic ----------
+
+async def test_mic_change_is_sent_as_candidate_mic():
+    rig = Rig()
+    await rig.driver.on_mic(True)
+    await rig.driver.on_mic(False)
+    assert rig.client.events == [{"type": "candidate_mic", "muted": True},
+                                 {"type": "candidate_mic", "muted": False}]
+
+
+async def test_mic_change_runs_the_returned_actions():
+    rig = Rig({"candidate_mic": [view("in_qa", [{"say": "Micro bật lại rồi"}])]})
+    await rig.driver.on_mic(False)
+    assert rig.said == ["Micro bật lại rồi"]
+
+
+async def test_mic_change_not_sent_while_away_or_ended():
+    rig = Rig()
+    rig.driver.away = True
+    await rig.driver.on_mic(True)
+    rig.driver.away, rig.driver.ended = False, True
+    await rig.driver.on_mic(True)
+    assert rig.client.events == []
+
+
+async def test_mic_change_waits_for_bootstrap():
+    rig = Rig(ready=False)
+    task = asyncio.create_task(rig.driver.on_mic(True))
+    await asyncio.sleep(0.01)
+    assert rig.client.events == []
+    rig.driver._ready.set()
+    await asyncio.wait_for(task, 2.0)
+    assert rig.client.events == [{"type": "candidate_mic", "muted": True}]
+
+
+async def test_mic_send_failure_is_swallowed():
+    rig = Rig({"candidate_mic": [httpx.ConnectError("down")]})
+    await rig.driver.on_mic(True)  # logged, not raised

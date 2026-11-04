@@ -25,6 +25,7 @@ from app.contracts import (
     CallPlanning,
     CandidateJoined,
     CandidateLeft,
+    CandidateMic,
     CandidateRejoined,
     CandidateSpoke,
     CodeRun,
@@ -95,6 +96,8 @@ QA_OPENING_TRIGGERS = frozenset({"qa_start", "qa_answer"})  # a silent reply her
 THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
 TIME_UP = "Hết giờ bài này rồi, mình đã lưu bài của bạn."  # #9, #18
 REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording: Claude chọn)
+MIC_OFF = "Hình như micro của bạn đang tắt, bạn bật lên giúp mình nhé."  # S2 (user's wording)
+MIC_BACK = "Micro của bạn bật lại rồi, mình nhắc lại câu hỏi nhé."  # S2 (user's wording)
 
 # Fields of a live session, reset when HR reschedules (#19, #23, #27).
 LIVE_FIELDS = (
@@ -104,7 +107,7 @@ LIVE_FIELDS = (
     "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
     "disconnected_at", "awaiting_hr_since", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
-    "turn_requested_at",
+    "turn_requested_at", "mic_muted_at", "mic_line_said",
 )
 
 
@@ -143,6 +146,7 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     effects = _advance(new, event.ts, rules)
     if event.type == "tick":
         effects += _silence_nudge(new, event.ts, effects, start)
+        effects += _mic_nudge(new, event.ts, rules, effects, start)
         _stamp_request(new, effects, event.ts)
         return Step(ctx=new, effects=effects)
     _stamp_request(new, effects, event.ts)
@@ -182,8 +186,41 @@ def _silence_nudge(c: InterviewContext, now: float, so_far: list[Effect],
         return []
     if c.post_problem_open or c.qa_time_up or c.silence_due is None or now < c.silence_due:
         return []
+    if c.mic_muted_at is not None:
+        return []  # S2: the candidate muted their mic, the silence clock is frozen
     c.silence_due = None  # one nudge per silence; the agent's next line starts a new one
     return [RequestAgentTurn(trigger="qa_silence" if c.state == S.in_qa else "coding_silence")]
+
+
+def _waiting(c: InterviewContext) -> bool:
+    """S2: the agent is waiting for an answer: Q&A not out of time and the last turn is the agent's, or
+    the review question of the item just submitted was asked and is open."""
+    if c.state == S.in_qa:
+        turns = c.transcript.turns
+        return (not c.qa_time_up and bool(turns) and turns[-1].role == "agent"
+                and turns[-1].phase == SessionPhase.qa)
+    return c.state == S.in_coding and c.post_problem_open and _review_asked(c)
+
+
+def mic_line_due(c: InterviewContext, r: TimingRules) -> float | None:
+    """S2: when the "mic is off" line is due, or None (not muted, already said, or no answer awaited)."""
+    if c.mic_muted_at is None or c.mic_line_said or c.state not in (S.in_qa, S.in_coding) or not _waiting(c):
+        return None
+    return c.mic_muted_at + r.mic_muted_s
+
+
+def _mic_nudge(c: InterviewContext, now: float, r: TimingRules, so_far: list[Effect],
+               start: tuple[InterviewState, int]) -> list[Effect]:
+    """S2: a tick found the mic muted long enough while an answer is awaited: say the fixed line once.
+
+    Same guards as ``_silence_nudge``: not in a step that already asked for a turn or changed part."""
+    if any(e.type == "request_agent_turn" for e in so_far) or (c.state, c.problem_index) != start:
+        return []
+    due = mic_line_due(c, r)
+    if due is None or now < due:
+        return []
+    c.mic_line_said = True  # not in the transcript, like REJOIN
+    return [Say(text=MIC_OFF)]
 
 
 def phase_of(c: InterviewContext) -> SessionPhase | None:
@@ -344,6 +381,7 @@ def _append_turn(c: InterviewContext, role: str, text: str, ts: float) -> int:
 
 def _left(c: InterviewContext, e: CandidateLeft, r: TimingRules) -> list[Effect]:
     _expect(c, S.precheck, *IN_SESSION)
+    c.mic_muted_at, c.mic_line_said = None, False  # S2: the worker reports the mic again after the rejoin
     if c.state == S.precheck:
         return []  # left during the device check: the 15' limit keeps running (#23)
     c.resume_to, c.saved_deadline = c.state, c.deadline
@@ -373,9 +411,10 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     return effects
 
 
-def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
-            fresh: list[Effect]) -> list[Effect]:
-    """I32: with nothing new to say, re-ask the line still unanswered; may restart ``silence_due``."""
+def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingRules,
+            fresh: list[Effect], trigger: str = "rejoin") -> list[Effect]:
+    """I32: with nothing new to say, re-ask the line still unanswered; may restart ``silence_due``.
+    ``e`` only gives the time; ``trigger`` labels the logged re-ask (``mic_back``: the mic is back, S2)."""
     if any(x.type in ("say", "request_agent_turn") for x in fresh):
         return []
     coding = c.state == S.in_coding
@@ -397,7 +436,7 @@ def _resume(c: InterviewContext, e: CandidateRejoined, r: TimingRules,
         text = _reasked(c, i, phase, coding) or t.content
         if not coding:  # the re-ask is a real turn: answers must follow it, not an older line (R5)
             text = _bare_main(c, i) or _bare_line(c, i) or text  # M5: not the mic-check wording; S6: no bridge
-            _log_reask(c, text, e.ts)
+            _log_reask(c, text, e.ts, trigger)
         return [Say(text=text)]
     # The opening or review turn was dropped as stale while the candidate was leaving.
     if coding and c.post_problem_open:
@@ -436,12 +475,12 @@ def _side_turns(c: InterviewContext) -> set[int]:
     }
 
 
-def _log_reask(c: InterviewContext, text: str, ts: float) -> None:
+def _log_reask(c: InterviewContext, text: str, ts: float, trigger: str) -> None:
     """Enter the re-asked line in the transcript and the question log (not a main question)."""
     idx = _append_turn(c, "agent", text, ts)
     c.question_log.append(QuestionLog(
         interview_id=c.interview_id, variant=c.variant, phase=phase_of(c), turn_index=idx, ts=ts,
-        trigger="rejoin", text=text, source=QuestionSource.fixed, move="reask",
+        trigger=trigger, text=text, source=QuestionSource.fixed, move="reask",
         guard=GuardResult.not_applicable, final_source="reask", main_index=None))
 
 
@@ -522,6 +561,27 @@ def _qa_time_up(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
         c.qa_time_up, c.deadline = True, at + r.qa_answer_grace_s
         return []
     return _enter_coding(c, at, r)
+
+
+def _mic(c: InterviewContext, e: CandidateMic, r: TimingRules) -> list[Effect]:
+    """S2: the candidate's own mic changed. Never refused; outside the device check and the session it
+    is dropped. Muted: remember when (the tick says the line after ``mic_muted_s``). Unmuted: after the
+    line, say MIC_BACK and re-ask the open line as a rejoin does; else only restart the silence window."""
+    if c.state != S.precheck and c.state not in IN_SESSION:
+        return []
+    if e.muted:
+        if c.mic_muted_at is None:
+            c.mic_muted_at, c.mic_line_said = e.ts, False
+        return []
+    if c.mic_muted_at is None:
+        return []
+    said = c.mic_line_said
+    c.mic_muted_at, c.mic_line_said = None, False
+    if said and c.state in (S.in_qa, S.in_coding) and _waiting(c):
+        return [Say(text=MIC_BACK)] + _resume(c, e, r, [], trigger="mic_back")
+    if c.silence_due is not None:  # Claude chọn: the window counts again from the unmute
+        c.silence_due = e.ts + (r.qa_silence_s if c.state == S.in_qa else r.coding_silence_s)
+    return []
 
 
 def _agent_spoke(c: InterviewContext, e: AgentSpoke, r: TimingRules) -> list[Effect]:
@@ -825,6 +885,7 @@ _HANDLERS: dict[str, Handler] = {
     "candidate_spoke": _spoke,
     "agent_turn": _agent_turn,
     "agent_spoke": _agent_spoke,
+    "candidate_mic": _mic,
     "code_snapshot": _snapshot,
     "code_run": _code_run,
     "signal_received": _signal,

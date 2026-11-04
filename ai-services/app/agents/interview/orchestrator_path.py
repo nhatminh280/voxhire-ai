@@ -266,6 +266,17 @@ class OrchestratorDriver:
             await self._send_and_handle({"type": "candidate_rejoined"})
 
     @_never_raise
+    async def on_mic(self, muted: bool) -> None:
+        """S2: the candidate muted / unmuted their own mic: raw state to the server (it owns the rules).
+        Dropped while away or after the end; the worker reports the mic again after a rejoin."""
+        if self.ended or self.away:
+            return
+        await self._wait_ready()
+        if self.ended or self.away:
+            return
+        await self._send_and_handle({"type": "candidate_mic", "muted": muted})
+
+    @_never_raise
     async def on_dropped(self) -> None:
         """Network dropped, the room is still open (R13): tell the server, but do not end."""
         if self.ended:
