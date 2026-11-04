@@ -164,6 +164,23 @@ function ReportModal({ report, onClose }) {
             {report.interview_summary}
           </p>
         )}
+
+        {/* Question coverage (P13): compact one-liner; the dossier page
+            (CandidateProfile) carries the full skip markers. */}
+        {report.coverage && (
+          <p
+            style={{
+              marginTop: 10,
+              fontSize: 11.5,
+              color: 'var(--color-muted)',
+            }}
+          >
+            Question coverage: {report.coverage.asked}/{report.coverage.planned} asked
+            {' · '}
+            {report.coverage.skipped_silence + report.coverage.skipped_hr} skipped
+            {report.coverage.skipped_hr > 0 ? ` (${report.coverage.skipped_hr} by HR)` : ''}
+          </p>
+        )}
       </div>
     </div>
   )

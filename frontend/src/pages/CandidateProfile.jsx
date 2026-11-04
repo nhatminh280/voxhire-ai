@@ -70,6 +70,46 @@ function ReportBlock({ report }) {
           {report.interview_summary}
         </p>
       )}
+      {/* Question coverage (P13): planned vs delivered — deterministic from the
+          plan's phases + the transcript's ask/skip tags; present only when the
+          plan carried a question set. */}
+      {report.coverage && (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--color-muted)', marginBottom: 6 }}>
+            Question coverage
+          </div>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5 }}>
+            <span style={{ color: 'var(--color-muted)' }}>Planned {report.coverage.planned}</span>
+            <span style={{ color: 'var(--color-muted)' }}>Asked {report.coverage.asked}</span>
+            <span style={{ color: 'var(--color-amber, #f59e0b)' }}>
+              Skipped {report.coverage.skipped_silence + report.coverage.skipped_hr}
+            </span>
+          </div>
+          {(report.coverage.skipped_questions?.length ?? 0) > 0 && (
+            <ul style={{ margin: '10px 0 0', padding: 0, listStyle: 'none', display: 'grid', gap: 6 }}>
+              {report.coverage.skipped_questions.map((s) => (
+                <li
+                  key={s.question_id}
+                  style={{
+                    display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 12.5,
+                    color: 'var(--color-muted)',
+                    padding: '6px 10px',
+                    background: 'rgba(245,158,11,0.06)',
+                    border: '1px solid rgba(245,158,11,0.2)',
+                    borderRadius: 8,
+                  }}
+                >
+                  <span style={{ color: 'rgba(245,158,11,0.9)', fontSize: 11 }}>⏭</span>
+                  <span style={{ color: 'var(--color-text)' }}>{s.text || s.question_id}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 11, whiteSpace: 'nowrap' }}>
+                    skipped by {s.by === 'hr' ? 'HR' : 'silence'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </>
   )
 }

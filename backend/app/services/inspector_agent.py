@@ -58,6 +58,10 @@ async def generate_report(
         "track": None,  # ai-services infers it from assignment.type
         "evaluation_brief": plan.get("evaluation_brief", ""),
         "interview_brief": plan.get("interview_brief", ""),
+        # Planned question set (plan schema v2, P13): the inspector rolls it up
+        # with the transcript's ask/skip tags into the deterministic coverage
+        # summary. Absent on v1 plans — the report then omits the section.
+        "phases": plan.get("phases"),
         "transcript": interview.conversation_history or [],
         "assignment": interview.assignment,
         "assignment_result": interview.assignment_result,
