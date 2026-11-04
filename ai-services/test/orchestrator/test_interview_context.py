@@ -2,6 +2,8 @@
 
 from app.contracts import (
     AgentTurn,
+    CandidateLeft,
+    CandidateRejoined,
     CandidateSpoke,
     CodeRun,
     CodeSnapshot,
@@ -16,6 +18,7 @@ from app.contracts import (
     TestFailure,
 )
 from app.agents.interview_core.context import build_context
+from app.agents.interview_core.lines import UNCLEAR
 from app.orchestrator.config import InterviewRules
 from test.orchestrator.factories import S, T0, apply, at_state
 
@@ -104,6 +107,29 @@ def test_followup_labels_and_counter():
     assert "4. **ƯV:** dạ... em thêm index ạ.\n5. **Agent (hỏi tiếp 1):** Em chọn cột nào để thêm index?\n" in out
     assert "- **Trạng thái:** hỏi tiếp K2: 1/2 · còn 2'20\"." in out
     assert "nhắc im lặng" not in out
+
+
+def test_reask_after_rejoin_is_not_a_followup():
+    q = "Trong Python, tìm một phần tử trong list và trong dict khác nhau thế nào?"
+    ctx = apply(_qa_base(), _main(QA0, q, 0, "qa_start"), CandidateLeft(ts=QA0 + 5),
+                CandidateRejoined(ts=QA0 + 30), CandidateSpoke(ts=QA0 + 40, text="Dừng lại đi"))
+    out = build_context(_at(ctx, QA0 + 41, 400), "qa_answer", RULES)
+    assert f"1. **Agent:** {q}\n2. **Agent (nhắc lại):** {q}\n3. **ƯV:** Dừng lại đi\n" in out
+    assert "- **Trạng thái:** hỏi tiếp K1: 0/2" in out and "hỏi tiếp 1" not in out
+
+
+def test_side_lines_are_not_numbered():
+    ctx = apply(
+        _q02(),
+        AgentTurn(ts=QA0 + 60, trigger="qa_answer", text=UNCLEAR,
+                  log=QuestionDraft(source=QuestionSource.fixed, guard=GuardResult.not_applicable,
+                                    move="unclear", final_source="fixed")),
+        CandidateSpoke(ts=QA0 + 70, text="cột tên ạ."),
+        _gen(QA0 + 80, "Em chọn cột nào?"),
+    )
+    out = build_context(_at(ctx, QA0 + 81, 140), "qa_answer", RULES)
+    assert "**Agent:** Mình nghe chưa rõ" in out and "**Agent (hỏi tiếp 1):** Em chọn cột nào?" in out
+    assert "hỏi tiếp K2: 1/2" in out
 
 
 def test_silence_shows_nudge_counter():

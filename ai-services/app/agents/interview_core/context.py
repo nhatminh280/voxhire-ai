@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewState, QuestionLog, SessionPhase, TranscriptTurn
 from app.agents.interview_core.detect import detect
+from app.agents.interview_core.policy import UNCOUNTED_MOVES
 from app.agents.interview_core.scripted import qa_progress
 from app.orchestrator.config import InterviewRules
 
@@ -90,10 +91,11 @@ def _cv(ctx: InterviewContext, skill: str | None) -> str:
 
 def _status(ctx: InterviewContext, trigger: str, rules: InterviewRules, p) -> str:
     since = p.since_main
+    counted = [q for q in since if q.move not in UNCOUNTED_MOVES]  # same rule as policy.decide (one source)
     nudges = sum(1 for q in since if q.move == "nudge" or q.trigger == "qa_silence")
     redirects = sum(1 for q in since if q.move == "redirect")
     index = p.current_index if p.current_index is not None else p.asked_main
-    parts = [f"hỏi tiếp K{index + 1}: {len(since)}/{rules.followups_per_main}"]
+    parts = [f"hỏi tiếp K{index + 1}: {len(counted)}/{rules.followups_per_main}"]
     if trigger == "qa_silence" or nudges > 0:
         parts.append(f"nhắc im lặng đã dùng: {nudges}/1")
     if redirects > 0:
@@ -112,7 +114,9 @@ def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bo
     entries = [q for q in ctx.question_log if q.phase == SessionPhase.qa]
     mains = [q for q in entries if q.main_index is not None]
     main_idx = mains[-1].turn_index if mains else None
-    follow_pos = {q.turn_index: n for n, q in enumerate(p.since_main, 1) if q.turn_index is not None}
+    counted = [q for q in p.since_main if q.move not in UNCOUNTED_MOVES]
+    follow_pos = {q.turn_index: n for n, q in enumerate(counted, 1) if q.turn_index is not None}
+    reask_at = {q.turn_index for q in p.since_main if q.move == "reask" and q.turn_index is not None}
     main_ids = {q.turn_index for q in mains}
 
     if main_idx is not None:
@@ -127,6 +131,8 @@ def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bo
             label = "**ƯV:**"
         elif i in follow_pos and i not in main_ids:
             label = f"**Agent (hỏi tiếp {follow_pos[i]}):**"
+        elif i in reask_at and i not in main_ids:
+            label = "**Agent (nhắc lại):**"
         else:
             label = "**Agent:**"
         out.append((f"{label} {t.content}", i, main_idx is not None and i >= main_idx))
