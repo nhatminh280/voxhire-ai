@@ -18,6 +18,8 @@ from app.contracts import (
 from app.agents.interview_core.agent import InterviewUnavailable, LiveInterview
 from app.agents.interview_core.lines import (
     BRIDGES,
+    LAST,
+    SILENT_BRIDGES,
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
@@ -412,3 +414,25 @@ def test_nudge_blocked_only_by_f1_is_spoken_without_regeneration():
     reply = make_live(fake, R6).next_turn(qa(), "qa_answer")
     assert reply.text == GOOD and reply.log.move == "nudge"
     assert reply.log.guard == GuardResult.passed and len(fake.gen_requests) == 1
+
+
+# S6: the main question is said with a prefix, but the guard compares against the bare plan text.
+
+def _prefixed_main(prefix):
+    ctx = qa()
+    turns = list(ctx.transcript.turns)
+    turns[0] = turns[0].model_copy(update={"content": prefix + Q0})
+    return _turns(ctx, *turns)
+
+
+@pytest.mark.parametrize("prefix", [BRIDGES[0], BRIDGES[1], BRIDGES[2], LAST])
+def test_bare_main_repeat_is_blocked_after_a_prefixed_main(prefix):
+    fake = Fake([Q0, GOOD2])  # the model repeats the main question word for word
+    reply = make_live(fake).next_turn(_prefixed_main(prefix), "qa_answer")
+    assert reply.text == GOOD2 and reply.log.guard_reasons == ["repeats_earlier"]
+    assert len(fake.gen_requests) == 2 and len(fake.guard_requests) == 1  # never reached the LLM guard
+
+
+def test_safe_fallback_on_silence_uses_a_silent_bridge():
+    reply = LiveInterview._safe(qa(), "qa_silence", "qa", {}, GuardResult.fallback)
+    assert reply.text == SILENT_BRIDGES[1] + Q1

@@ -39,6 +39,7 @@ from app.agents.interview_core.prompts import load_interview_prompt
 from app.agents.interview_core.scripted import fixed_reply, next_main_reply, qa_progress
 from app.llm.client import LlmClient
 from app.orchestrator.config import InterviewRules, switches_for
+from app.orchestrator.fsm import _bare_line
 
 logger = logging.getLogger(__name__)
 _ERROR_TYPE = re.compile(r"(?:^|; )(Llm\w{1,30}):")  # "Type: text; Type: text" -> type names only
@@ -269,6 +270,7 @@ def _earlier_questions(ctx: InterviewContext, phase: str) -> list[str]:
         mains = [q.turn_index for q in ctx.question_log
                  if q.phase == SessionPhase.qa and q.main_index is not None and q.turn_index is not None]
         start = mains[-1] if mains else 0
-        return [t.content for t in turns[start:] if t.role == "agent"]
+        # S6: a main line carries a bridge/"last"/refusal prefix; the guard compares the bare plan text
+        return [_bare_line(ctx, i) or t.content for i, t in enumerate(turns) if i >= start and t.role == "agent"]
     since = ctx.problem_started_at if ctx.problem_started_at is not None else float("-inf")
     return [t.content for t in turns if t.role == "agent" and t.ts is not None and t.ts >= since]
