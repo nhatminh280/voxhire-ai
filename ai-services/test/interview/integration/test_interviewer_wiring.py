@@ -176,3 +176,36 @@ async def test_proctoring_warning_continues_when_mic_ack_times_out(monkeypatch):
 
     assert any(call.startswith("say:False:") for call in session.calls)
     assert session.calls[-1] == "publish:restore:True:candidate-iv-1"
+
+
+async def test_legacy_proctoring_still_counts_each_reminder(monkeypatch):
+    # Pins the legacy path: with no ``episodes`` every spoken reminder is one violation.
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_PROCTOR_REMINDER_COOLDOWN", 0.0)
+    monkeypatch.setattr(agent_module, "_PROCTOR_END_AFTER", 2)
+    monkeypatch.setattr(agent_module, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+
+    class _CountingBackend:
+        def __init__(self) -> None:
+            self.ended: list[str] = []
+
+        async def end_interview(self, interview_id: str) -> None:
+            self.ended.append(interview_id)
+
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    closed, backend = asyncio.Event(), _CountingBackend()
+    _wire_proctoring(
+        session, _FakeContext(room), closed, asyncio.Event(), backend, "iv-1", "vi"
+    )
+    packet = _Packet({"type": "proctor:violation", "kind": "phone_detected", "severity": "high"})
+
+    room.handlers["data_received"](packet)
+    await _wait_for_call(session.calls, "publish:restore")
+    await asyncio.sleep(0.02)  # the first reminder task finishes
+    assert not closed.is_set()
+    room.handlers["data_received"](packet)
+    await asyncio.wait_for(closed.wait(), timeout=1.0)
+
+    assert backend.ended == ["iv-1"]

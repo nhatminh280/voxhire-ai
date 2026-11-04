@@ -21,6 +21,7 @@ from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASO
 from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
+from app.agents.interview.proctor_policy import STILL_AWAY, ProctorEpisodes
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
@@ -345,6 +346,9 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     _wire_proctoring(
         session, ctx, closed, reminding, backend, interview_id, config.language,
         on_end=driver.mark_ended,  # R14
+        episodes=ProctorEpisodes(  # S1: count away episodes, not reminders
+            end_after=_PROCTOR_END_AFTER, cooldown_s=_PROCTOR_REMINDER_COOLDOWN
+        ),
     )
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
@@ -631,6 +635,7 @@ def _wire_proctoring(
     interview_id: str,
     language: str,
     on_end: Callable[[], None] | None = None,
+    episodes: ProctorEpisodes | None = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
 
@@ -648,6 +653,10 @@ def _wire_proctoring(
     turn, waits for any current agent audio to finish interrupting, and only
     then plays the warning. It does not schedule a follow-up ``generate_reply``;
     the candidate's next answer drives the normal reply flow.
+
+    With ``episodes`` (Orchestrator path, S1) the count is per EPISODE of absence, not per
+    reminder: the policy decides when to speak and when the session ends, and is told when
+    each reminder finished playing. Without it the legacy per-reminder counting runs as before.
     """
     last_reminder = 0.0
     total_violations: int = 0  # Count ALL violations together, regardless of type
@@ -698,6 +707,83 @@ def _wire_proctoring(
         except Exception as exc:  # noqa: BLE001 - no in-flight turn is fine
             logger.info("proctoring clear user turn skipped: %s", str(exc)[:120])
 
+    async def _act(line: str, ending: bool, count: int, kind: str) -> None:
+        # Block pacing while the warning itself is queued so it does not
+        # race the speech pipeline. Do not generate a resume turn here;
+        # the candidate's next answer should drive the next normal reply.
+        lock_id = f"proctor-{time.time_ns()}"
+        reminding.set()
+        try:
+            await _mute_candidate(lock_id)
+            _clear_user_audio_turn()
+            try:
+                await session.interrupt(force=True)
+            except Exception:  # noqa: BLE001 - nothing to interrupt is fine
+                pass
+            logger.info(
+                "proctoring reminder speaking: %s allow_interruptions=%s",
+                lock_id,
+                _PROCTOR_ALLOW_INTERRUPTIONS,
+            )
+            handle = session.say(
+                line, allow_interruptions=_PROCTOR_ALLOW_INTERRUPTIONS
+            )
+            await handle.wait_for_playout()
+            _clear_user_audio_turn()
+
+        except Exception as exc:  # noqa: BLE001 - best-effort
+            logger.info("proctoring reminder skipped: %s", str(exc)[:120])
+        finally:
+            await _restore_candidate_mic(lock_id)
+            reminding.clear()
+            if episodes is not None:  # S1: the cooldown runs from the end of playout
+                episodes.reminder_done(time.monotonic())
+
+        if ending:
+            # Mark the interview ended, then close the session so the agent
+            # actually leaves the meeting (closed → pacing loop exits →
+            # entrypoint returns → worker disconnects).
+            logger.warning(
+                "ending interview %s after %d proctoring violations (%s)",
+                interview_id, count, kind,
+            )
+            if on_end is not None:  # R14
+                on_end()
+            try:
+                await backend.end_interview(interview_id)
+            except Exception:  # noqa: BLE001 - leave regardless
+                logger.exception("backend end_interview failed")
+            closed.set()
+
+    def _on_episode_signal(kind: str) -> None:
+        """Episodes path (S1): the policy groups signals and decides when to speak."""
+        nonlocal reminder_task
+        assert episodes is not None
+        if closed.is_set():
+            return
+        lang = "vi" if str(language or "").lower().startswith("vi") else "en"
+        if kind not in _REMINDER_DATA["reminders"][lang]:
+            return  # unknown kind — nothing to say
+        before = episodes.count
+        cue = episodes.on_signal(kind, time.monotonic())
+        if cue is None:
+            if episodes.count > before:
+                logger.info("proctoring episode %d opened during cooldown", episodes.count)
+            return
+        if cue.step == "still":
+            line, ending = STILL_AWAY[lang], False
+            logger.info(
+                "proctoring episode %d still open: one more reminder", cue.count
+            )
+        else:
+            line, _ = _proctor_line(cue.kind, cue.count, language)
+            ending = cue.ending  # the policy owns the end decision
+            logger.info("proctoring episode %d opened (%s)", cue.count, cue.kind)
+            if not line:  # no line for this kind: release the line, nothing to speak
+                episodes.reminder_done(time.monotonic())
+                return
+        reminder_task = asyncio.create_task(_act(line, ending, cue.count, cue.kind))
+
     @ctx.room.on("data_received")
     def _on_data(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
         nonlocal last_reminder, reminder_task, total_violations
@@ -719,6 +805,10 @@ def _wire_proctoring(
         if msg.get("severity") != "high":
             return
 
+        if episodes is not None:
+            _on_episode_signal(kind)
+            return
+
         now = time.monotonic()
         if closed.is_set() or now - last_reminder < _PROCTOR_REMINDER_COOLDOWN:
             return
@@ -734,53 +824,7 @@ def _wire_proctoring(
             return  # unknown kind — nothing to say
         last_reminder = now
 
-        async def _act() -> None:
-            # Block pacing while the warning itself is queued so it does not
-            # race the speech pipeline. Do not generate a resume turn here;
-            # the candidate's next answer should drive the next normal reply.
-            lock_id = f"proctor-{time.time_ns()}"
-            reminding.set()
-            try:
-                await _mute_candidate(lock_id)
-                _clear_user_audio_turn()
-                try:
-                    await session.interrupt(force=True)
-                except Exception:  # noqa: BLE001 - nothing to interrupt is fine
-                    pass
-                logger.info(
-                    "proctoring reminder speaking: %s allow_interruptions=%s",
-                    lock_id,
-                    _PROCTOR_ALLOW_INTERRUPTIONS,
-                )
-                handle = session.say(
-                    line, allow_interruptions=_PROCTOR_ALLOW_INTERRUPTIONS
-                )
-                await handle.wait_for_playout()
-                _clear_user_audio_turn()
-
-            except Exception as exc:  # noqa: BLE001 - best-effort
-                logger.info("proctoring reminder skipped: %s", str(exc)[:120])
-            finally:
-                await _restore_candidate_mic(lock_id)
-                reminding.clear()
-
-            if ending:
-                # Mark the interview ended, then close the session so the agent
-                # actually leaves the meeting (closed → pacing loop exits →
-                # entrypoint returns → worker disconnects).
-                logger.warning(
-                    "ending interview %s after %d proctoring violations (%s)",
-                    interview_id, count, kind,
-                )
-                if on_end is not None:  # R14
-                    on_end()
-                try:
-                    await backend.end_interview(interview_id)
-                except Exception:  # noqa: BLE001 - leave regardless
-                    logger.exception("backend end_interview failed")
-                closed.set()
-
-        reminder_task = asyncio.create_task(_act())
+        reminder_task = asyncio.create_task(_act(line, ending, count, kind))
 
 
 async def _flush(

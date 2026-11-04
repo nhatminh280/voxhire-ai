@@ -26,6 +26,7 @@ from app.agents.interview.agent import (
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorUnavailable
+from app.agents.interview.proctor_policy import STILL_AWAY, ProctorCue, ProctorEpisodes
 from app.config import Settings
 
 WAIT = 2.0  # bound for every wait in this file
@@ -574,6 +575,153 @@ async def test_proctoring_end_calls_on_end(monkeypatch):
                                       "severity": "high"}))
     await asyncio.wait_for(closed.wait(), WAIT)
     assert ended == [1] and backend.ended == ["iv-1"]
+
+
+class _EpSess:
+    """Session fake for the episodes path: ``say`` records the line and the ``reminding`` flag."""
+
+    def __init__(self, reminding: asyncio.Event, log: list | None = None) -> None:
+        self.reminding = reminding
+        self.log = log if log is not None else []
+        self.said: list[str] = []
+        self.reminding_seen: list[bool] = []
+
+    def clear_user_turn(self) -> None: ...
+
+    async def interrupt(self, *, force: bool = False) -> None: ...
+
+    def say(self, line, *, allow_interruptions):
+        self.said.append(line)
+        self.reminding_seen.append(self.reminding.is_set())
+        self.log.append("say")
+
+        class Handle:
+            async def wait_for_playout(self_inner) -> None:
+                return None
+
+        return Handle()
+
+
+class _EpParticipant:
+    async def publish_data(self, *a, **kw) -> None: ...
+
+
+async def _settle(reminding: asyncio.Event, sess: _EpSess, expected: int) -> None:
+    """Wait until ``expected`` lines were said and the reminder released the line."""
+    async def poll() -> None:
+        while len(sess.said) < expected or reminding.is_set():
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.02)  # let a (wrong) extra reminder show up
+    await asyncio.wait_for(poll(), WAIT)
+
+
+def _violation(kind: str) -> SimpleNamespace:
+    return _data({"type": "proctor:violation", "kind": kind, "severity": "high"})
+
+
+async def test_episodes_path_speaks_once_for_repeated_signals(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    _wire_proctoring(sess, SimpleNamespace(room=room), asyncio.Event(), reminding, _Backend(),
+                     "iv-1", "vi", episodes=ProctorEpisodes(end_after=5, cooldown_s=15.0))
+    for kind in ("tab_switch", "gaze_away", "tab_switch"):
+        room.emit("data_received", _violation(kind))
+    await _settle(reminding, sess, 1)
+    assert len(sess.said) == 1 and sess.reminding_seen == [True] and not reminding.is_set()
+
+
+async def test_episodes_path_reports_playout_end(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+
+    class Eps:
+        def __init__(self) -> None:
+            self.count = 0
+            self.done: list[float] = []
+
+        def on_signal(self, kind, now):
+            return ProctorCue(kind, 1, "start", False)
+
+        def reminder_done(self, now) -> None:
+            self.done.append(now)
+
+    log: list = []
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding, log)
+    eps = Eps()
+    _wire_proctoring(sess, SimpleNamespace(room=room), asyncio.Event(), reminding, _Backend(),
+                     "iv-1", "vi", episodes=eps)
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    assert len(eps.done) == 1 and log == ["say"] and not reminding.is_set()
+
+
+async def test_episodes_path_still_cue_speaks_the_fixed_line(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+
+    class Eps:
+        count = 1
+
+        def on_signal(self, kind, now):
+            return ProctorCue(kind, 1, "still", False)
+
+        def reminder_done(self, now) -> None: ...
+
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    _wire_proctoring(sess, SimpleNamespace(room=room), asyncio.Event(), reminding, _Backend(),
+                     "iv-1", "vi", episodes=Eps())
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    assert sess.said == [STILL_AWAY["vi"]]
+
+
+async def test_episodes_path_ignores_unknown_kind_and_low_severity(monkeypatch):
+    class Eps:
+        count = 0
+
+        def on_signal(self, kind, now):
+            raise AssertionError("must not be consulted")
+
+    room = _Room()
+    reminding = asyncio.Event()
+    _wire_proctoring(_EpSess(reminding), SimpleNamespace(room=room), asyncio.Event(), reminding,
+                     _Backend(), "iv-1", "vi", episodes=Eps())
+    room.emit("data_received", _violation("unheard_of"))
+    room.emit("data_received", _data({"type": "proctor:violation", "kind": "tab_switch",
+                                      "severity": "low"}))
+
+
+async def test_episodes_path_ending_cue_ends_the_session(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 1)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding, closed, backend, ended = asyncio.Event(), asyncio.Event(), _Backend(), []
+    sess = _EpSess(reminding)
+    _wire_proctoring(sess, SimpleNamespace(room=room), closed, reminding, backend, "iv-1", "vi",
+                     on_end=lambda: ended.append(1),
+                     episodes=ProctorEpisodes(end_after=1, cooldown_s=15.0))
+    room.emit("data_received", _violation("tab_switch"))
+    await asyncio.wait_for(closed.wait(), WAIT)
+    assert ended == [1] and backend.ended == ["iv-1"] and len(sess.said) == 1
+
+
+async def test_orchestrator_session_wires_episodes(monkeypatch):
+    rig = _Rig(monkeypatch)
+    seen: dict = {}
+    monkeypatch.setattr(agent_mod, "_wire_proctoring", lambda *a, **kw: seen.update(kw))
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert isinstance(seen["episodes"], ProctorEpisodes)
+    rig.session.emit("close", None)
+    await rig.finish(task)
 
 
 # ---------- R7: user_busy ----------
