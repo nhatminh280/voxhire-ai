@@ -6,7 +6,7 @@ import time
 import httpx
 import pytest
 
-from app.agents.interview_core.guard import GuardOutcome, GuardVerdict, run_guard
+from app.agents.interview_core.guard import F1_WAIVED_MOVES, GuardOutcome, GuardVerdict, run_guard
 from app.agents.interview_core.prompts import load_guard_prompt
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
@@ -174,3 +174,32 @@ def test_prompt_keeps_cv_and_jd_clarifications():
     prompt = load_guard_prompt("v1")
     assert "CV của bạn có ghi" in prompt
     assert "JD có ghi" in prompt
+
+
+@pytest.mark.parametrize("move", sorted(F1_WAIVED_MOVES))
+def test_f1_alone_is_waived_for_restating_moves(move):
+    client = make_client(reply('{"ok": false, "types": ["F1"], "reason": "Hỏi lặp."}'))
+    out = run_guard(GOOD, move, (move,), [], "Ngữ cảnh", client, InterviewRules(), "iv1")
+    assert out.ok is True and out.reasons == [] and out.called_llm is True
+    assert "F1" in out.llm_reason and move in out.llm_reason and out.call_id
+
+
+def test_f1_still_blocks_other_moves():
+    client = make_client(reply('{"ok": false, "types": ["F1"], "reason": "Hỏi lặp."}'))
+    out = run_guard(GOOD, "dig", ("dig",), [], "Ngữ cảnh", client, InterviewRules(), "iv1")
+    assert out.ok is False and out.reasons == ["llm:F1"]
+
+
+def test_f1_with_another_type_still_blocks():
+    client = make_client(reply('{"ok": false, "types": ["F1", "F5"], "reason": "Lặp và lộ đáp án."}'))
+    out = run_guard(GOOD, "nudge", ("nudge",), [], "Ngữ cảnh", client, InterviewRules(), "iv1")
+    assert out.ok is False and out.reasons == ["llm:F1", "llm:F5"]
+
+
+def test_f1_waiver_is_logged_without_text(caplog):
+    client = make_client(reply('{"ok": false, "types": ["F1"], "reason": "Hỏi lặp."}'))
+    with caplog.at_level("INFO"):
+        run_guard(GOOD, "nudge", ("nudge",), [], "Ngữ cảnh", client, InterviewRules(), "iv1")
+    msgs = [r.getMessage() for r in caplog.records]
+    assert "interview iv1: guard F1 waived for move nudge" in msgs
+    assert not any(GOOD in m for m in msgs)

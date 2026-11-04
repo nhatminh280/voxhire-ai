@@ -21,6 +21,7 @@ from app.agents.interview_core.lines import (
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
     HINT_REFUSAL_QA,
+    QA_NUDGES,
     REGEN_REASONS,
 )
 from app.llm.budget import Budget
@@ -166,7 +167,7 @@ def test_v3_block_twice_gives_next_main_in_qa():
 def test_safe_line_ends_qa_when_no_main_left():
     ctx = qa(log_extra=[_entry(SessionPhase.qa, T0 + 140, "qa_answer", source=QuestionSource.prewritten,
                                main_index=1)])
-    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_silence")
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")  # S5: qa_silence nudge is fixed now, so use an LLM trigger
     assert reply.end_qa is True and reply.text is None and reply.log.final_source == "safe_fallback"
 
 
@@ -395,3 +396,18 @@ def test_scripted_turns_carry_prompt_version_and_make_no_call():
     reply = live.next_turn(at_state(S.in_qa), "qa_start")
     assert reply.text == Q0 and reply.log.prompt_version == "v5"
     assert fake.gen_requests == []
+
+
+def test_qa_silence_nudge_never_calls_the_llm():  # S5: câu nhắc cố định, không gen, không guard
+    fake = Fake([])
+    silent = _turns(qa(), TranscriptTurn(role="agent", content=Q0, ts=T0 + 130, phase=SessionPhase.qa))
+    reply = make_live(fake, InterviewRules(prompt_version="v7")).next_turn(silent, "qa_silence")
+    assert reply.text == QA_NUDGES[0] and reply.log.move == "nudge"
+    assert fake.gen_requests == [] and fake.guard_requests == []
+
+
+def test_nudge_blocked_only_by_f1_is_spoken_without_regeneration():
+    fake = Fake([("nudge", GOOD)], guard=[{"ok": False, "types": ["F1"], "reason": "lặp"}])
+    reply = make_live(fake, R6).next_turn(qa(), "qa_answer")
+    assert reply.text == GOOD and reply.log.move == "nudge"
+    assert reply.log.guard == GuardResult.passed and len(fake.gen_requests) == 1

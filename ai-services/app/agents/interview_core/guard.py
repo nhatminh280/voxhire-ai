@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from pydantic import BaseModel
@@ -16,6 +17,11 @@ from app.llm.errors import (
     LlmTransportError,
 )
 from app.orchestrator.config import InterviewRules
+
+logger = logging.getLogger(__name__)
+
+# Moves that restate an unanswered question, so F1 (repeats) is always true of them (S5)
+F1_WAIVED_MOVES = frozenset({"nudge", "rephrase", "redirect", "redirect_trick"})
 
 FType = Literal["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"]
 
@@ -75,6 +81,17 @@ def run_guard(
         )
     except (LlmTimeout, LlmTransportError, LlmOutputError) as exc:
         return _failed(exc)
+    if (not verdict.ok and verdict.types and move in F1_WAIVED_MOVES
+            and all(t == "F1" for t in verdict.types)):  # F1 is the only complaint: waive it
+        logger.info("interview %s: guard F1 waived for move %s", interview_id, move)
+        return GuardOutcome(
+            ok=True,
+            reasons=[],
+            llm_reason=f"F1 bỏ qua (nước đi {move}): {verdict.reason}",
+            latency_s=record.total_s,
+            call_id=record.call_id,
+            called_llm=True,
+        )
     live = [f"llm:{t}" for t in verdict.types]
     if not verdict.ok and not live:
         live = ["llm"]

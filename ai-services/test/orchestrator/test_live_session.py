@@ -168,7 +168,8 @@ F1 = {"ok": False, "types": ["F1"], "reason": "Hỏi lặp lại nội dung đã
 
 def test_b1_double_block_in_coding_says_safe_line_and_warns(caplog):
     caplog.set_level(logging.DEBUG)
-    fake = Fake([("nudge", EARLIER), ("redirect", EARLIER), ("redirect", REGEN)],
+    # S5: F1 alone is waived for redirect/nudge/rephrase, so the blocked regeneration uses ask_code
+    fake = Fake([("nudge", EARLIER), ("redirect", EARLIER), ("ask_code", REGEN)],
                 guard=[{"ok": True}, F1])
     ports = mock_ports()
     ports.interview = make_live(fake, InterviewRules(prompt_version="v7"))

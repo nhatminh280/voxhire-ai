@@ -22,6 +22,7 @@ from app.agents.interview_core.lines import (
     HINT_REFUSAL_NEXT,
     HINT_REFUSAL_QA,
     MOVE_ON_CHECK,
+    QA_NUDGES,
     TRICK_REFUSAL_NEXT,
     UNCLEAR,
     V1_NUDGE,
@@ -114,10 +115,16 @@ def _ever_spoke(ctx: InterviewContext) -> bool:
     return any(t.role == "candidate" for t in (ctx.transcript.turns if ctx.transcript else []))
 
 
+def fixed_nudge(ctx: InterviewContext) -> AgentReply:
+    """Fixed silence nudge (S5): the variant is picked by the nudges already said in Q&A, so none repeats."""
+    said = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "nudge")
+    return fixed_reply(QA_NUDGES[said % len(QA_NUDGES)], "nudge")
+
+
 def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, used: set[str]) -> Decision:
     """V2/V3 silence: nudge, then ask (mic check if nobody ever spoke), then move on."""
     if "nudge" not in used:
-        return Generate(phase="qa", moves=("nudge",))
+        return Scripted(reply=fixed_nudge(ctx))
     if _spoke_since_main(ctx, p) or used & {"move_on_check", "audio_check", "wait"}:
         return Scripted(reply=next_main_reply(ctx))  # answered something, or still silent after the check
     if not _ever_spoke(ctx):
@@ -135,7 +142,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             return Scripted(reply=AgentReply(end_qa=True))
         if not switches_for(ctx.variant).followups:
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
-        return Generate(phase="qa", moves=("nudge",))
+        return Scripted(reply=fixed_nudge(ctx))
     counted = [q for q in p.since_main if q.move not in UNCOUNTED_MOVES]
     if len(counted) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
         return Scripted(reply=_next_main_refusing(ctx, trigger))

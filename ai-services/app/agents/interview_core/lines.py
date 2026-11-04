@@ -16,6 +16,13 @@ WAIT = "Được, bạn cứ suy nghĩ thêm nhé, sẵn sàng thì trả lời 
 AUDIO_CHECK = "Mình chưa nghe thấy tiếng của bạn. Bạn kiểm tra giúp mình micro rồi nói thử một câu nhé?"
 AUDIO_OK = "Mình nghe thấy bạn rồi. Mình nhắc lại câu hỏi nhé: "
 V1_NUDGE = "Bạn cứ suy nghĩ thành tiếng nhé, nghĩ tới đâu nói tới đó."
+# V2/V3 silence nudge in Q&A, no LLM (S5); picked by the number of nudges already said, so two in a row differ
+QA_NUDGES = (
+    "Bạn cứ thong thả suy nghĩ nhé, nghĩ tới đâu nói tới đó cũng được.",
+    "Không sao đâu, bạn cứ từ từ. Bạn có thể nói hướng nghĩ của mình trước nhé.",
+    "Mình vẫn đang nghe đây. Chưa chắc thì bạn cứ chia sẻ phần bạn biết nhé.",
+    "Bạn cứ bình tĩnh, trả lời theo cách bạn hiểu là được nhé.",
+)
 V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
 V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "
 # Refusals that lead straight into the next main question (follow-up quota used or last question)

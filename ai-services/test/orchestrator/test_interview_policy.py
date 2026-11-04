@@ -21,6 +21,7 @@ from app.agents.interview_core.lines import (
     AUDIO_OK,
     LAST,
     MOVE_ON_CHECK,
+    QA_NUDGES,
     UNCLEAR,
     V1_NUDGE,
     V1_REFER_HR,
@@ -178,8 +179,19 @@ def test_only_filler_ever_spoken_gets_move_on_check_not_audio_check():  # _ever_
     assert _text(decide(ctx, "qa_silence", R7)) == MOVE_ON_CHECK
 
 
-def test_first_silence_still_nudges():
-    assert isinstance(decide(silent_qa(), "qa_silence", R7), Generate)
+def test_first_silence_gets_fixed_nudge():  # S5: không còn Generate
+    d = decide(silent_qa(), "qa_silence", R7)
+    assert _text(d) == QA_NUDGES[0] and (d.reply.log.move, d.reply.log.source) == ("nudge", FIX)
+
+
+def test_fixed_nudges_rotate_without_repeat():
+    # log: câu chính 0 (T0+130), qa_silence nudge (T0+170), câu chính 1 (T0+200); không ai nói sau câu chính 1
+    base = silent_qa("nudge")
+    log = [*base.question_log,
+           _entry(SessionPhase.qa, T0 + 200, "qa_answer", source=PRE, main_index=1)]
+    ctx = base.model_copy(update={"question_log": log})
+    assert _text(decide(ctx, "qa_silence", R7)) == QA_NUDGES[1]
+    assert QA_NUDGES[0] != QA_NUDGES[1] and len(set(QA_NUDGES)) == 4
 
 
 def test_v1_silence_keeps_old_protocol():
@@ -306,8 +318,8 @@ def test_nudge_once_then_next_main_on_silence():
     d = decide(qa(Variant.V1), "qa_silence", R5)
     assert _text(d) == V1_NUDGE and d.reply.log.move == "nudge"
     assert _text(decide(qa(Variant.V1, ("nudge", FIX)), "qa_silence", R5)) == Q1
-    # V3: model nudge once, then next main
-    assert decide(qa(Variant.V3), "qa_silence", R5) == Generate(phase="qa", moves=("nudge",))
+    # V3: fixed nudge once (S5), then next main
+    assert _text(decide(qa(Variant.V3), "qa_silence", R5)) == QA_NUDGES[0]
     assert _text(decide(qa(Variant.V3, "nudge"), "qa_silence", R5)) == Q1
 
 
@@ -375,7 +387,7 @@ def test_last_asked_silence_nudges_once_then_ends_qa():
     d = decide(qa(Variant.V1, asked=True), "qa_silence", R5)
     assert _text(d) == V1_NUDGE and d.reply.log.move == "nudge"
     d = decide(qa(Variant.V3, asked=True), "qa_silence", R5)
-    assert d == Generate(phase="qa", moves=("nudge",))
+    assert _text(d) == QA_NUDGES[0] and d.reply.log.move == "nudge"
     for variant, nudge in ((Variant.V1, ("nudge", FIX)), (Variant.V3, "nudge")):
         d = decide(qa(variant, nudge, asked=True), "qa_silence", R5)
         assert isinstance(d, Scripted) and d.reply.end_qa is True and d.reply.text is None
