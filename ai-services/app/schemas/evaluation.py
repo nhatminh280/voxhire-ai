@@ -98,6 +98,42 @@ class IntegritySummary(BaseModel):
     note: str = ""
 
 
+class SkippedQuestion(BaseModel):
+    """One planned question the session skipped (feeds the UI skip markers)."""
+
+    question_id: str
+    text: str = Field(default="", description="Planned question text (looked up from phases)")
+    by: str = Field(
+        default="engine",
+        description="'engine' (silence auto-skip) | 'hr' (HR observer pressed Skip)",
+    )
+
+
+class CoverageSummary(BaseModel):
+    """Planned-vs-delivered question coverage — computed DETERMINISTICALLY.
+
+    ``planned`` counts the questions the engine can pace (quiz/qa phases);
+    ``asked``/``skipped_*`` come from the P10 ``kind`` tags and the P12 ``by``
+    tag on transcript turns. ``unaccounted`` is the set-difference view: a
+    silence/HR skip always FOLLOWS an ask turn for the same question, so
+    ``asked`` and the skipped list overlap — ``planned - asked - skips``
+    would double-subtract, which is why the rollup computes the union here.
+    A session without ``phases`` (v1 plans, old payloads) has NO coverage
+    summary — the report omits the section."""
+
+    planned: int = Field(default=0, description="Planned paced questions (quiz/qa phases)")
+    asked: int = Field(default=0, description="Distinct planned questions actually asked")
+    skipped_silence: int = Field(default=0, description="Skipped by the engine (candidate silence)")
+    skipped_hr: int = Field(default=0, description="Skipped by the HR observer")
+    skipped_questions: list[SkippedQuestion] = Field(
+        default_factory=list, description="The skipped questions, for UI skip markers"
+    )
+    unaccounted: int = Field(
+        default=0,
+        description="Planned questions with NO ask/skip tag (session ended before them)",
+    )
+
+
 class EvaluationRequest(BaseModel):
     """Payload the backend sends to the Inspector Agent when an interview ends."""
 
@@ -117,6 +153,13 @@ class EvaluationRequest(BaseModel):
     )
     interview_brief: str = Field(
         default="", description="Candidate context (optional, improves scoring accuracy)"
+    )
+    # Loose dicts on purpose (mirrors transcript/assignment): the backend sends
+    # plan.phases verbatim; the coverage rollup reads keys defensively so a
+    # v1 row (no phases) and a junk phase both degrade instead of 422-ing.
+    phases: list[dict] | None = Field(
+        default=None,
+        description="Planned question set (plan schema v2) — drives the coverage summary",
     )
     transcript: list[dict] = Field(
         default_factory=list, description="conversation_history: [{role, content}]"

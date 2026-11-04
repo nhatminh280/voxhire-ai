@@ -164,17 +164,17 @@ def _evaluation_track(req: EvaluationRequest) -> str:
 
 async def _inspector_runner(req: EvaluationRequest) -> EvaluationResponse:
     # Lazy import: the runner is the only mock path that needs the agent
-    # module (for the deterministic integrity rollup), and providers stay
-    # importable without pulling the agent framework.
-    from app.agents.inspector.agent import _summarize_integrity
+    # module (for the deterministic integrity/coverage rollups), and
+    # providers stay importable without pulling the agent framework.
+    from app.agents.inspector.agent import _summarize_coverage, _summarize_integrity
 
     track = _evaluation_track(req)
     # Built from the real schema: the fixture is validated THROUGH ScoreCard
     # (a malformed fixture fails loudly), identity stamped from the request
     # like the real path's _backfill, and the report dict gets the exact
     # shape the real agent emits (scorecard + integrity + is_mock) —
-    # integrity computed by the real deterministic code from the request's
-    # proctor events.
+    # integrity and coverage computed by the real deterministic code from
+    # the request's proctor events and plan phases + transcript tags.
     scorecard = ScoreCard.model_validate(
         _load_fixture(
             "evaluation_tech.json"
@@ -190,6 +190,9 @@ async def _inspector_runner(req: EvaluationRequest) -> EvaluationResponse:
     report["integrity"] = _summarize_integrity(req.proctor_events).model_dump(
         mode="json"
     )
+    coverage = _summarize_coverage(req)
+    if coverage is not None:
+        report["coverage"] = coverage.model_dump(mode="json")
     report["is_mock"] = True
 
     return EvaluationResponse(

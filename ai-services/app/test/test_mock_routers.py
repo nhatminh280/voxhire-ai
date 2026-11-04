@@ -321,3 +321,71 @@ async def test_mock_inspector_router_nontech_track_rolls_up_proctor_events(
     }
     assert integrity["risk"] == "medium"  # 3 events, none high-severity
     assert out.report["is_mock"] is True
+
+
+async def test_mock_inspector_router_with_phases_attaches_coverage(client):
+    """P13: a request carrying plan.phases + tagged transcript gets the
+    deterministic coverage summary in the report — the mock runner mirrors
+    the real agent's report shape (same rollup code, lazy-imported)."""
+    assignment = mock_provider_module._load_fixture("assignment_dsa.json")
+    resp = await client.post(
+        "/api/v1/inspector/evaluate",
+        json={
+            "interview_id": "44444444-4444-4444-4444-444444444444",
+            "candidate_name": "Pham Van Test",
+            "position": "AI Engineer",
+            "assignment": assignment,
+            "phases": [
+                {"id": "phase-1", "kind": "qa", "title": "Q&A",
+                 "questions": [
+                     {"id": "qa-1", "text": "How do you find duplicates?"},
+                     {"id": "qa-2", "text": "Explain CAP theorem."},
+                     {"id": "qa-3", "text": "Design a rate limiter."},
+                 ]},
+            ],
+            "transcript": [
+                {"role": "agent", "content": "How do you find duplicates?",
+                 "kind": "ask", "question_id": "qa-1"},
+                {"role": "candidate", "content": "A hash map.",
+                 "kind": "answer", "question_id": "qa-1"},
+                {"role": "agent", "content": "Let's move on.",
+                 "kind": "skip", "question_id": "qa-2", "by": "engine"},
+                {"role": "agent", "content": "Per HR.",
+                 "kind": "skip", "question_id": "qa-3", "by": "hr"},
+            ],
+            "proctor_events": [],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    out = EvaluationResponse.model_validate(resp.json())
+    assert out.report["coverage"] == {
+        "planned": 3,
+        "asked": 1,
+        "skipped_silence": 1,
+        "skipped_hr": 1,
+        "skipped_questions": [
+            {"question_id": "qa-2", "text": "Explain CAP theorem.", "by": "engine"},
+            {"question_id": "qa-3", "text": "Design a rate limiter.", "by": "hr"},
+        ],
+        "unaccounted": 0,  # union: every planned id is tagged ask-or-skip
+    }
+
+
+async def test_mock_inspector_router_without_phases_has_no_coverage(client):
+    """The old payload shape (no phases — the two tests above) keeps the
+    exact old report keys: no coverage anywhere."""
+    assignment = mock_provider_module._load_fixture("assignment_cognitive.json")
+    resp = await client.post(
+        "/api/v1/inspector/evaluate",
+        json={
+            "interview_id": "55555555-5555-5555-5555-555555555555",
+            "candidate_name": "Old Payload",
+            "position": "Data Analyst",
+            "assignment": assignment,
+            "transcript": [{"role": "agent", "content": "Tell me about yourself."}],
+            "proctor_events": [],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    out = EvaluationResponse.model_validate(resp.json())
+    assert "coverage" not in out.report

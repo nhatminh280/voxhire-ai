@@ -1,4 +1,4 @@
-"""Tools cho Inspector (Judge) Agent — 7 tools, stateful via closure.
+"""Tools cho Inspector (Judge) Agent — 9 tools, stateful via closure.
 
 Order in which the agent calls the tools:
   1. get_evaluation_brief()     ← scoring criteria from the Planning Agent
@@ -6,11 +6,14 @@ Order in which the agent calls the tools:
   3. search_transcript(query)   ← find evidence for each competency
   4. get_coding_context()       ← problem + code + test results (tech track)
   5. get_integrity_report()     ← integrity summary (deterministic)
-  6. score_competency(...)  × N ← record each competency score (accumulated)
-  7. finalize_scorecard(...)    ← lock in the ScoreCard (ends the agent run)
+  6. get_coverage_report()      ← planned-vs-delivered questions (deterministic)
+  7. score_competency(...)  × N ← record each competency score (accumulated)
+  8. finalize_scorecard(...)    ← lock in the ScoreCard (ends the agent run)
+  9. generate_report()          ← build the PDF + markdown (LAST tool call)
 
-Factory ``make_inspector_tools(req, integrity)`` returns (tool_list, result_container).
-result_container["scorecard"] is populated when the agent calls finalize_scorecard().
+Factory ``make_inspector_tools(req, integrity, coverage)`` returns
+(tool_list, result_container). result_container["scorecard"] is populated when
+the agent calls finalize_scorecard().
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from pydantic import Field
 
 from app.schemas.evaluation import (
     CompetencyScore,
+    CoverageSummary,
     EvaluationRequest,
     IntegritySummary,
     Recommendation,
@@ -70,8 +74,12 @@ def _clip_code(code: str) -> str:
 def make_inspector_tools(
     req: EvaluationRequest,
     integrity: IntegritySummary,
+    coverage: CoverageSummary | None = None,
 ) -> tuple[list, dict]:
     """Build the tool set for one inspector run.
+
+    ``coverage`` is the deterministic planned-vs-delivered rollup (None on
+    requests without phases — get_coverage_report then says so).
 
     Returns (tool_list, result) — result["scorecard"] is set by finalize_scorecard().
     """
@@ -238,7 +246,43 @@ def make_inspector_tools(
             lines.append(f"Note: {integrity.note}")
         return "\n".join(lines)
 
-    # ── 6. score_competency ──────────────────────────────────────────────────
+    # ── 6. get_coverage_report ───────────────────────────────────────────────
+
+    @tool(approval_mode="never_require")
+    def get_coverage_report() -> str:
+        """Read how much of the planned question set was actually delivered.
+
+        Deterministic (computed without LLM) from the plan's phases and the
+        transcript's ask/skip tags. Use it when scoring: a competency whose
+        questions were all skipped has NO evidence — score it 0 and say so,
+        do not invent an assessment."""
+        if coverage is None:
+            return (
+                "(no planned question set on this request — coverage is not"
+                " tracked; score from the transcript as usual)"
+            )
+        lines = [
+            f"Planned questions (quiz/qa): {coverage.planned}",
+            f"Asked: {coverage.asked}",
+            f"Skipped by silence (engine): {coverage.skipped_silence}",
+            f"Skipped by HR: {coverage.skipped_hr}",
+        ]
+        if coverage.skipped_questions:
+            skipped = "; ".join(
+                f"{s.question_id} ({'HR' if s.by == 'hr' else 'silence'})"
+                for s in coverage.skipped_questions
+            )
+            lines.append(f"Skipped questions: {skipped}")
+        unaccounted = coverage.unaccounted  # union view (ask ∪ skip overlap)
+        if unaccounted > 0:
+            lines.append(
+                f"Note: {unaccounted} planned question(s) have no ask/skip tag"
+                " in the transcript — treat unprobed competencies as"
+                " 'no evidence observed'."
+            )
+        return "\n".join(lines)
+
+    # ── 7. score_competency ──────────────────────────────────────────────────
 
     @tool(approval_mode="never_require")
     def score_competency(
@@ -279,7 +323,7 @@ def make_inspector_tools(
         logger.debug("inspector scored: %s = %.1f/5 (w=%.2f)", name, score, weight)
         return f"Recorded: '{name}' = {score}/5  weight={weight:.0%}  [{len(_competencies)} total]"
 
-    # ── 7. finalize_scorecard ────────────────────────────────────────────────
+    # ── 8. finalize_scorecard ────────────────────────────────────────────────
 
     @tool(approval_mode="never_require")
     def finalize_scorecard(
@@ -363,7 +407,7 @@ def make_inspector_tools(
             f"rec={recommendation}  competencies={len(_competencies)}"
         )
 
-    # ── 8. generate_report ───────────────────────────────────────────────────
+    # ── 9. generate_report ───────────────────────────────────────────────────
 
     @tool(approval_mode="never_require")
     def generate_report() -> str:
@@ -378,8 +422,12 @@ def make_inspector_tools(
             return "ERROR: no ScoreCard found — call finalize_scorecard() first"
 
         try:
-            pdf_bytes = report_builder.build_pdf(sc, integrity, req.language)
-            markdown = report_builder.build_markdown(sc, integrity, req.language)
+            pdf_bytes = report_builder.build_pdf(
+                sc, integrity, req.language, coverage=coverage
+            )
+            markdown = report_builder.build_markdown(
+                sc, integrity, req.language, coverage=coverage
+            )
             result["pdf_bytes"] = pdf_bytes
             result["markdown"] = markdown
             logger.info(
@@ -403,6 +451,7 @@ def make_inspector_tools(
         search_transcript,
         get_coding_context,
         get_integrity_report,
+        get_coverage_report,
         score_competency,
         finalize_scorecard,
         generate_report,

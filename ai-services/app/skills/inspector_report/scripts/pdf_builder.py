@@ -9,7 +9,8 @@ Design contract
 - Two locked templates (section order never changes):
     Tech:     header → badge → kpi → score gauge → summary → competency profile
               → coding assessment → strengths & concerns → competency table
-              → integrity → next steps
+              → integrity → question coverage (when the plan carried phases)
+              → next steps
     Non-tech: same without the "coding assessment" section.
 - Language: the whole report renders in ONE language — `build_pdf`/`build_markdown`
   take a ``language`` arg ('en' | 'vi', the value HR picked in the UI). Static
@@ -27,7 +28,12 @@ from pathlib import Path
 from fpdf import FPDF
 from PIL import Image
 
-from app.schemas.evaluation import IntegritySummary, ScoreCard, Track
+from app.schemas.evaluation import (
+    CoverageSummary,
+    IntegritySummary,
+    ScoreCard,
+    Track,
+)
 from app.skills.inspector_report.scripts import charts
 
 # ── Palette (RGB, mirrors charts.py) ─────────────────────────────────────────
@@ -111,6 +117,17 @@ _L: dict[str, dict[str, str]] = {
         "high_sev":      "High-severity:",
         "breakdown":     "Breakdown",
         "tests_passed":  "Tests passed",
+        "sec_coverage":  "Question Coverage",
+        "cov_planned":   "Planned questions",
+        "cov_asked":     "Asked",
+        "cov_skipped_silence": "Skipped — silence",
+        "cov_skipped_hr":      "Skipped — HR",
+        "cov_skipped_list":    "Skipped questions",
+        "cov_by_silence":      "skipped by silence",
+        "cov_by_hr":           "skipped by HR",
+        "cov_untagged": (
+            "{n} planned question(s) have no ask/skip tag in the transcript."
+        ),
         "dim_correctness": "Correctness",
         "dim_quality":     "Code Quality",
         "dim_problem":     "Problem-Solving",
@@ -172,6 +189,17 @@ _L: dict[str, dict[str, str]] = {
         "high_sev":      "Mức nghiêm trọng:",
         "breakdown":     "Phân loại",
         "tests_passed":  "Số test đạt",
+        "sec_coverage":  "Độ phủ câu hỏi",
+        "cov_planned":   "Câu hỏi theo kế hoạch",
+        "cov_asked":     "Đã hỏi",
+        "cov_skipped_silence": "Bỏ qua — im lặng",
+        "cov_skipped_hr":      "Bỏ qua — HR",
+        "cov_skipped_list":    "Câu hỏi bị bỏ qua",
+        "cov_by_silence":      "bỏ qua do im lặng",
+        "cov_by_hr":           "HR bỏ qua",
+        "cov_untagged": (
+            "{n} câu hỏi trong kế hoạch chưa có nhãn hỏi/bỏ qua trong transcript."
+        ),
         "dim_correctness": "Đúng đắn",
         "dim_quality":     "Chất lượng code",
         "dim_problem":     "Giải quyết VĐ",
@@ -553,6 +581,53 @@ def _integrity_section(doc: _Doc, integ: IntegritySummary, lang: str) -> None:
     doc.set_text_color(*INK)
 
 
+def _coverage_section(doc: _Doc, cov: CoverageSummary, lang: str) -> None:
+    """Planned-vs-delivered question coverage (P13) — deterministic numbers,
+    small by design: one counts line + the skipped list with markers."""
+    t = _L[lang]
+    _section_title(doc, t["sec_coverage"].upper())
+
+    doc.set_font(_FONT, "", 10.5)
+    doc.set_text_color(*INK)
+    doc.cell(
+        0, 6,
+        f"{t['cov_planned']}  {cov.planned}   ·   {t['cov_asked']}  {cov.asked}",
+        ln=1,
+    )
+    doc.set_font(_FONT, "", 10.5)
+    skip_col = AMBER if (cov.skipped_silence or cov.skipped_hr) else INK
+    doc.set_text_color(*skip_col)
+    doc.cell(
+        0, 6,
+        f"{t['cov_skipped_silence']}  {cov.skipped_silence}   ·   "
+        f"{t['cov_skipped_hr']}  {cov.skipped_hr}",
+        ln=1,
+    )
+
+    if cov.skipped_questions:
+        doc.set_font(_FONT, "", 9.5)
+        doc.set_text_color(*MUTED)
+        doc.set_x(_MARGIN)
+        by = {
+            "hr": t["cov_by_hr"],
+        }
+        skipped = ";  ".join(
+            f"{s.question_id} ({by.get(s.by, t['cov_by_silence'])})"
+            for s in cov.skipped_questions
+        )
+        doc.multi_cell(_CW, 5.0, f"{t['cov_skipped_list']} — {skipped}")
+
+    untagged = cov.unaccounted  # union view (ask ∪ skip overlap — P13 review)
+    if untagged > 0:
+        doc.set_font(_FONT, "I", 9.5)
+        doc.set_text_color(*MUTED)
+        doc.set_x(_MARGIN)
+        doc.multi_cell(_CW, 5.0, t["cov_untagged"].format(n=untagged))
+
+    doc.ln(1)
+    doc.set_text_color(*INK)
+
+
 # ── Chart rendering (inlined from charts_bridge to keep skill self-contained) ─
 def _render_charts(sc: ScoreCard, lang: str) -> dict[str, bytes]:
     """Deterministic chart selection + render by track. Returns name→PNG bytes."""
@@ -587,13 +662,19 @@ def _render_charts(sc: ScoreCard, lang: str) -> dict[str, bytes]:
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
-def build_pdf(sc: ScoreCard, integ: IntegritySummary, language: str = "en") -> bytes:
+def build_pdf(
+    sc: ScoreCard,
+    integ: IntegritySummary,
+    language: str = "en",
+    coverage: CoverageSummary | None = None,
+) -> bytes:
     """Render a professional single-language PDF from ScoreCard + IntegritySummary.
 
     ``language`` ('en' | 'vi') is the value HR picked in the UI; it drives every
-    static label. Tech template — 8 sections incl. Coding Assessment; Non-tech —
+    static label. Tech template — 9 sections incl. Coding Assessment; Non-tech —
     same minus Coding Assessment. Section order is fixed; no section is ever empty
-    (charts always captioned).
+    (charts always captioned). ``coverage`` (P13, optional) inserts the Question
+    Coverage section after Integrity — absent on requests without phases.
     """
     lang = _norm_lang(language)
     t    = _L[lang]
@@ -679,7 +760,11 @@ def build_pdf(sc: ScoreCard, integ: IntegritySummary, language: str = "en") -> b
     # ── 7. Interview Integrity ────────────────────────────────────────────────
     _integrity_section(doc, integ, lang)
 
-    # ── 8. Next Steps ─────────────────────────────────────────────────────────
+    # ── 8. Question Coverage (only when the plan carried phases) ──────────────
+    if coverage is not None:
+        _coverage_section(doc, coverage, lang)
+
+    # ── 9. Next Steps ─────────────────────────────────────────────────────────
     if sc.next_steps:
         _section_title(doc, t["sec_next"].upper())
         _paragraph(doc, sc.next_steps)
@@ -687,12 +772,38 @@ def build_pdf(sc: ScoreCard, integ: IntegritySummary, language: str = "en") -> b
     return bytes(doc.output())
 
 
+def _coverage_md_lines(cov: CoverageSummary, t: dict[str, str]) -> list[str]:
+    """Markdown lines for the Question Coverage section (P13)."""
+    lines = [
+        "",
+        f"## {t['sec_coverage']}",
+        "",
+        f"- **{t['cov_planned']}:** {cov.planned}  ·  "
+        f"**{t['cov_asked']}:** {cov.asked}",
+        f"- **{t['cov_skipped_silence']}:** {cov.skipped_silence}  ·  "
+        f"**{t['cov_skipped_hr']}:** {cov.skipped_hr}",
+    ]
+    for s in cov.skipped_questions:
+        who = t["cov_by_hr"] if s.by == "hr" else t["cov_by_silence"]
+        text = f" — {s.text}" if s.text else ""
+        lines.append(f"- `{s.question_id}`{text} ({who})")
+    untagged = cov.unaccounted  # union view (ask ∪ skip overlap — P13 review)
+    if untagged > 0:
+        lines.append(f"- _{t['cov_untagged'].format(n=untagged)}_")
+    return lines
+
+
 def build_markdown(
-    sc: ScoreCard, integ: IntegritySummary, language: str = "en"
+    sc: ScoreCard,
+    integ: IntegritySummary,
+    language: str = "en",
+    coverage: CoverageSummary | None = None,
 ) -> str:
     """Markdown report for DB storage, preview, and full-text search.
 
     Single-language: ``language`` ('en' | 'vi') drives every heading and label.
+    ``coverage`` (P13, optional) appends the Question Coverage section after
+    Integrity — absent on requests without phases.
     """
     lang = _norm_lang(language)
     t    = _L[lang]
@@ -772,6 +883,9 @@ def build_markdown(
         lines.append(f"- {t['breakdown']} — {kinds}")
     if integ.note:
         lines.append(f"- _{integ.note}_")
+
+    if coverage is not None:
+        lines += _coverage_md_lines(coverage, t)
 
     if sc.next_steps:
         lines += ["", f"## {t['sec_next']}", "", sc.next_steps]
