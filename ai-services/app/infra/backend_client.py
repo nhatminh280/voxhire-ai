@@ -45,11 +45,13 @@ class BackendClient:
         phase_id: str | None = None,
         question_id: str | None = None,
         kind: str | None = None,
+        by: str | None = None,
     ) -> bool:
         """Flush a single transcript turn. Returns False (degraded) on 404.
 
         Question-engine tags (P10b) are additive: keys are only sent when set,
-        so untagged turns keep the exact legacy wire format.
+        so untagged turns keep the exact legacy wire format. ``by`` (P12)
+        records who issued a skip — "engine" or "hr" — the same way.
         """
         body: dict = {"role": role, "content": content}
         if ts is not None:
@@ -60,6 +62,8 @@ class BackendClient:
             body["question_id"] = question_id
         if kind is not None:
             body["kind"] = kind
+        if by is not None:
+            body["by"] = by
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 r = await client.post(

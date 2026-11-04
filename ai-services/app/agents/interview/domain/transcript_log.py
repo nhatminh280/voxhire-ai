@@ -11,6 +11,8 @@ _VALID_ROLES = {"agent", "candidate"}
 # Turn kinds tagged by the question engine (P10b): which side of a paced
 # question a turn belongs to. None = untagged legacy / non-engine turn.
 _VALID_KINDS = {"ask", "reprompt", "skip", "answer", "followup"}
+# Who issued a skip (P12): the engine's silence auto-skip or the HR observer.
+_VALID_BY = {"engine", "hr"}
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,7 @@ class Turn:
     phase_id: str | None = None
     question_id: str | None = None
     kind: str | None = None
+    by: str | None = None
 
 
 class TranscriptLog:
@@ -37,6 +40,7 @@ class TranscriptLog:
         phase_id: str | None = None,
         question_id: str | None = None,
         kind: str | None = None,
+        by: str | None = None,
     ) -> Turn:
         if role not in _VALID_ROLES:
             raise ValueError(
@@ -46,6 +50,10 @@ class TranscriptLog:
             raise ValueError(
                 f"kind must be one of {sorted(_VALID_KINDS)} or None, got {kind!r}"
             )
+        if by is not None and by not in _VALID_BY:
+            raise ValueError(
+                f"by must be one of {sorted(_VALID_BY)} or None, got {by!r}"
+            )
         turn = Turn(
             role=role,
             content=content,
@@ -53,6 +61,7 @@ class TranscriptLog:
             phase_id=phase_id,
             question_id=question_id,
             kind=kind,
+            by=by,
         )
         self._turns.append(turn)
         return turn

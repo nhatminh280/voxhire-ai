@@ -15,6 +15,8 @@ from app.agents.interview.agent import (
     _build_driver,
     _build_turn_handling,
     _run_pacing,
+    _wire_end_control,
+    _wire_hr_control,
     _wire_proctoring,
     _wire_transcript,
 )
@@ -34,8 +36,21 @@ from app.agents.interview.domain.transcript_log import TranscriptLog
 
 
 class _Packet:
-    def __init__(self, payload: dict) -> None:
+    """A data_received packet fake.
+
+    ``identity`` (P12): the publishing participant's identity — None (the
+    default) reads as a server-SDK relay (rtc.DataPacket.participant is None
+    when the backend publishes via the server API), a string reads as a room
+    participant (e.g. "candidate-iv" or "hr-iv"). The sender-trust checks in
+    the agent read it via ``getattr`` chains, so absent attributes also read
+    as a server sender — which keeps every pre-P12 packet construction valid.
+    """
+
+    def __init__(self, payload: dict, identity: str | None = None) -> None:
         self.data = json.dumps(payload).encode()
+        self.participant = (
+            SimpleNamespace(identity=identity) if identity is not None else None
+        )
 
 
 class _ItemEvent:
@@ -176,6 +191,7 @@ class _FakeBackend:
         phase_id: str | None = None,
         question_id: str | None = None,
         kind: str | None = None,
+        by: str | None = None,
     ) -> bool:
         self.appended.append(
             {
@@ -186,6 +202,7 @@ class _FakeBackend:
                 "phase_id": phase_id,
                 "question_id": question_id,
                 "kind": kind,
+                "by": by,
             }
         )
         return True
@@ -452,13 +469,15 @@ async def test_candidate_answer_advances_after_llm_reaction():
     tags = driver.note_candidate_turn(
         "Leakage means target data sneaking into the features."
     )
-    assert tuple(tags) == ("ph-quiz", "quiz-1", "answer")
+    # P12: _TurnTags carries a 4th field (by — who issued a skip); it is None
+    # on answer/followup turns (only skip lines carry an attribution).
+    assert tuple(tags) == ("ph-quiz", "quiz-1", "answer", None)
     assert len([c for c in session.calls if c.startswith("say:")]) == 1
 
     # The LLM reaction lands (an agent turn) → tagged followup, and only then
     # the next planned question is asked verbatim.
     rtags = driver.note_agent_turn("Nice, that is the right idea.")
-    assert tuple(rtags) == ("ph-quiz", "quiz-1", "followup")
+    assert tuple(rtags) == ("ph-quiz", "quiz-1", "followup", None)
     await _wait_for_call(session.calls, f"say:True:{QUIZ_2}")
 
 
@@ -889,3 +908,631 @@ async def test_run_pacing_dead_air_nudges_once_engine_released():
         c.startswith("generate_reply:none:The candidate has gone quiet")
         for c in session.calls
     )
+
+
+# --------------------------------------------------------------------------
+# HR observer controls (P12)
+# --------------------------------------------------------------------------
+
+
+async def _wait_engine_idle(driver: QuestionEngineDriver) -> None:
+    """Wait for the driver's single-flight speech task to finish.
+
+    hr_skip() parks while ``_task`` is still playing, so the tests must know
+    the task settled before asserting an immediate skip (or a park). Reads
+    the private task on purpose — the alternative (fixed sleeps) is racy.
+    """
+
+    async def _poll() -> None:
+        while driver._task is not None and not driver._task.done():
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(_poll(), timeout=1.0)
+
+
+async def test_hr_skip_sender_trust_and_immediate_attribution(monkeypatch):
+    """hr:skip_question honored from the backend relay and an hr- identity,
+    dropped from anyone else — and an immediate skip is attributed to hr."""
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, closed, reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room)
+    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv")
+
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+    await _wait_engine_idle(driver)
+
+    # Server relay (participant=None): the backend's POST /hr/control path.
+    room.emit("data_received", _Packet({"type": "hr:skip_question"}))
+    await _wait_for_call(session.calls, "say:True:SKIP-LINE")
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_2}")
+    await _wait_engine_idle(driver)
+
+    # An hr- identity (defense in depth — the observer token is subscribe-only
+    # and cannot publish data at all, so this only fires on a compromised one).
+    room.emit(
+        "data_received",
+        _Packet({"type": "hr:skip_question"}, identity="hr-iv"),
+    )
+    await _wait_for_call(session.calls, f"say:True:{QA_1}")
+    await _wait_engine_idle(driver)
+
+    # A candidate identity is a spoof — dropped, nothing spoken or broadcast.
+    room.emit(
+        "data_received",
+        _Packet({"type": "hr:skip_question"}, identity="candidate-iv"),
+    )
+    await asyncio.sleep(0.05)
+    assert session.calls.count("say:True:SKIP-LINE") == 2
+    assert "phase:skipped:qa-1" not in session.calls
+
+    skipped = [
+        m
+        for m in room.published
+        if m.get("type") == "ui:phase_changed" and m.get("event") == "skipped"
+    ]
+    assert [m.get("question_id") for m in skipped] == ["quiz-1", "quiz-2"]
+    assert [m.get("by") for m in skipped] == ["hr", "hr"]
+
+
+async def test_hr_skip_parks_while_reply_plays_then_fires_at_boundary(
+    monkeypatch,
+):
+    """An HR skip never cuts a playing reply: it parks and fires when the LLM
+    reaction lands — threaded through as by=hr on the skip line + broadcast."""
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, closed, reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room)
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    _wire_transcript(
+        session, backend, "iv-1", transcript,
+        _StubClock(PacingSignal.ON_TRACK), driver, room,
+    )
+    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+
+    gate = asyncio.Event()
+    session.playout_gate = gate  # the ask's playout holds the task open
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+    assert driver._task is not None
+    assert not driver._task.done()
+
+    # Skip while the ask plays → parked, nothing spoken yet.
+    room.emit("data_received", _Packet({"type": "hr:skip_question"}))
+    await asyncio.sleep(0.05)
+    assert not any("SKIP-LINE" in c for c in session.calls)
+    assert driver._pending_by == "hr"
+
+    # The ask lands; its own conversation item must NOT fire the parked skip.
+    gate.set()
+    await _wait_engine_idle(driver)
+    session.emit("conversation_item_added", _ItemEvent("assistant", QUIZ_1))
+    await asyncio.sleep(0.05)
+    assert not any("SKIP-LINE" in c for c in session.calls)
+
+    # The candidate answers while parked: untagged — the HR skip owns the
+    # pending slot, so the answer cannot advance the engine.
+    session.emit(
+        "conversation_item_added",
+        _ItemEvent("user", "Leakage means target data in the features."),
+    )
+    await asyncio.sleep(0.05)
+    assert all(t.kind != "answer" for t in transcript.turns())
+
+    # The LLM reaction lands → the safe boundary → the skip fires as hr.
+    session.emit("conversation_item_added", _ItemEvent("assistant", "Good."))
+    await _wait_for_call(session.calls, "say:True:SKIP-LINE")
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_2}")
+    session.emit("conversation_item_added", _ItemEvent("assistant", "SKIP-LINE"))
+    session.emit("conversation_item_added", _ItemEvent("assistant", QUIZ_2))
+    await asyncio.sleep(0.05)  # drain the flush tasks
+
+    assert driver._pending is None
+    assert driver._pending_by is None
+    # The skip line's turn is tagged kind=skip by=hr, and so is its flush body.
+    assert [(t.role, t.kind, t.by) for t in transcript.turns()] == [
+        ("agent", "ask", None),
+        ("candidate", None, None),
+        ("agent", "followup", None),
+        ("agent", "skip", "hr"),
+        ("agent", "ask", None),
+    ]
+    assert [b["by"] for b in backend.appended] == [None, None, None, "hr", None]
+    skipped = [
+        m
+        for m in room.published
+        if m.get("type") == "ui:phase_changed" and m.get("event") == "skipped"
+    ]
+    assert [m.get("by") for m in skipped] == ["hr"]
+
+
+async def test_hr_skip_ignored_without_engine_or_in_code_mode(monkeypatch):
+    import app.agents.interview.agent as agent_module
+
+    # No driver (flag off): the relay is dropped with a log, never a crash.
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    _wire_hr_control(
+        session, _FakeContext(room), asyncio.Event(), asyncio.Event(), None, "iv-1"
+    )
+    room.emit("data_received", _Packet({"type": "hr:skip_question"}))
+    await asyncio.sleep(0.05)
+    assert not any(c.startswith("say:") for c in session.calls)
+
+    # Code mode: the engine is frozen for the coding assignment — ignored.
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session2, driver2, closed2, reminding2, _now2 = _make_driver()
+    room2 = _FakeRoom(session2.calls)
+    driver2.wire_room(room2)
+    _wire_hr_control(
+        session2, _FakeContext(room2), closed2, reminding2, driver2, "iv-1"
+    )
+    driver2.start()
+    await _wait_for_call(session2.calls, "say:True:")
+    await _wait_engine_idle(driver2)
+    room2.emit("data_received", _Packet({"type": "ui:switch_mode", "mode": "code"}))
+    room2.emit("data_received", _Packet({"type": "hr:skip_question"}))
+    await asyncio.sleep(0.05)
+    assert not any("SKIP-LINE" in c for c in session2.calls)
+
+
+async def test_silence_skip_attributed_to_engine(monkeypatch):
+    """The silence auto-skip shares the skip line + broadcast, attributed to
+    the engine (by=engine) — the one other value the UI accepts."""
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, _closed, _reminding, now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room)
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    _wire_transcript(
+        session, backend, "iv-1", transcript,
+        _StubClock(PacingSignal.ON_TRACK), driver, room,
+    )
+
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+    await _wait_engine_idle(driver)
+
+    now.advance(2.0)  # silence → the one re-prompt
+    driver.tick()
+    await _wait_for_call(session.calls, "say:True:REPROMPT-LINE")
+    await _wait_engine_idle(driver)
+    session.emit("conversation_item_added", _ItemEvent("assistant", "REPROMPT-LINE"))
+
+    now.advance(2.0)  # silence continues → skip (attributed to the engine)
+    driver.tick()
+    await _wait_for_call(session.calls, "say:True:SKIP-LINE")
+    await _wait_engine_idle(driver)
+    session.emit("conversation_item_added", _ItemEvent("assistant", "SKIP-LINE"))
+    await asyncio.sleep(0.05)  # drain the flush tasks
+
+    skipped = [
+        m
+        for m in room.published
+        if m.get("type") == "ui:phase_changed" and m.get("event") == "skipped"
+    ]
+    assert [m.get("by") for m in skipped] == ["engine"]
+    assert [(t.kind, t.by) for t in transcript.turns() if t.kind == "skip"] == [
+        ("skip", "engine")
+    ]
+    assert [b["by"] for b in backend.appended if b["kind"] == "skip"] == ["engine"]
+
+
+async def test_hr_mic_relay_targeted_and_sender_checked():
+    """hr:mic re-publishes a targeted control:mic (the stock client only
+    honors the worker's targeted publishes) — and only from trusted senders."""
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    _wire_hr_control(
+        session, _FakeContext(room), asyncio.Event(), asyncio.Event(), None, "iv-1"
+    )
+
+    room.emit("data_received", _Packet({"type": "hr:mic", "action": "mute"}))
+    await _wait_for_call(session.calls, "publish:mute:True:candidate-iv-1")
+    room.emit("data_received", _Packet({"type": "hr:mic", "action": "unmute"}))
+    await _wait_for_call(session.calls, "publish:restore:True:candidate-iv-1")
+
+    mic = [m for m in room.published if m.get("type") == "control:mic"]
+    assert [(m["action"], m["reason"]) for m in mic] == [
+        ("mute", "hr_control"),
+        ("restore", "hr_control"),
+    ]
+    assert all(m["lock_id"].startswith("hr-") for m in mic)
+
+    # A candidate-published hr:mic is a spoof — dropped, nothing relayed.
+    room.emit(
+        "data_received",
+        _Packet(
+            {"type": "hr:mic", "action": "mute"}, identity="candidate-iv-1"
+        ),
+    )
+    await asyncio.sleep(0.05)
+    assert len([m for m in room.published if m.get("type") == "control:mic"]) == 2
+
+
+async def test_hr_say_guards_and_single_flight():
+    """hr:say (tier 1.5): empty text, a playing proctoring reminder, a busy
+    speak-as line, or an untrusted sender — all dropped before any speech."""
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    reminding = asyncio.Event()
+    _wire_hr_control(
+        session, _FakeContext(room), asyncio.Event(), reminding, None, "iv-1"
+    )
+
+    # Empty text: dropped.
+    room.emit("data_received", _Packet({"type": "hr:say", "message": "   "}))
+    # A proctoring reminder is playing: dropped.
+    reminding.set()
+    room.emit("data_received", _Packet({"type": "hr:say", "message": "Hold on."}))
+    reminding.clear()
+    # Untrusted sender: dropped.
+    room.emit(
+        "data_received",
+        _Packet({"type": "hr:say", "message": "Spoofed."}, identity="candidate-iv-1"),
+    )
+    await asyncio.sleep(0.05)
+    assert not any(c.startswith("say:") for c in session.calls)
+
+    # First line speaks; a second while it plays is dropped (single flight).
+    gate = asyncio.Event()
+    session.playout_gate = gate
+    room.emit("data_received", _Packet({"type": "hr:say", "message": "First line."}))
+    await _wait_for_call(session.calls, "say:True:First line.")
+    room.emit("data_received", _Packet({"type": "hr:say", "message": "Second line."}))
+    await asyncio.sleep(0.05)
+    assert session.calls.count("say:True:First line.") == 1
+    assert not any("Second line." in c for c in session.calls)
+
+    # The line finishes; an hr- identity may then speak the next one.
+    gate.set()
+    await asyncio.sleep(0.05)
+    room.emit(
+        "data_received",
+        _Packet({"type": "hr:say", "message": "Next line."}, identity="hr-iv-1"),
+    )
+    await _wait_for_call(session.calls, "say:True:Next line.")
+
+
+async def test_untrusted_control_mic_reasserted_during_reminder():
+    """A candidate-published control:mic is dropped, and while a proctoring
+    reminder holds the mic lock the worker re-asserts the mute within RTT."""
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    closed = asyncio.Event()
+    reminding = asyncio.Event()
+    gate = asyncio.Event()
+    session.playout_gate = gate  # hold the reminder mid-speech
+
+    _wire_proctoring(
+        session, _FakeContext(room), closed, reminding, _FakeBackend(), "iv-1", "vi"
+    )
+
+    room.emit(
+        "data_received",
+        _Packet(
+            {"type": "proctor:violation", "kind": "phone_detected", "severity": "high"}
+        ),
+    )
+    await _wait_for_call(session.calls, "say:False:")
+    assert reminding.is_set()
+
+    # Spoofed restore from the candidate's own browser session: dropped, and
+    # the mute re-asserted (a fresh lock, same proctoring reason).
+    room.emit(
+        "data_received",
+        _Packet(
+            {"type": "control:mic", "action": "restore", "lock_id": "spoof-1"},
+            identity="candidate-iv-1",
+        ),
+    )
+    await asyncio.sleep(0.05)
+    mutes = [
+        m for m in room.published
+        if m.get("type") == "control:mic" and m["action"] == "mute"
+    ]
+    assert len(mutes) == 2
+    assert mutes[1]["lock_id"].startswith("reassert-")
+    assert mutes[1]["reason"] == "proctoring_warning"
+    # The spoofed restore itself never reached the wire.
+    assert not any(
+        m.get("type") == "control:mic" and m["action"] == "restore"
+        for m in room.published
+    )
+
+    # Trusted senders (the worker itself / an HR relay / the backend): nothing
+    # to apply, nothing re-asserted.
+    for sender in ("agent-iv-1", "hr-iv-1", None):
+        room.emit(
+            "data_received",
+            _Packet(
+                {"type": "control:mic", "action": "restore", "lock_id": "x"},
+                identity=sender,
+            ),
+        )
+    await asyncio.sleep(0.05)
+    assert len([m for m in room.published if m.get("type") == "control:mic"]) == 2
+
+    # The reminder itself still restores once it finishes.
+    gate.set()
+    await _wait_for_call(session.calls, "publish:restore:True:candidate-iv-1")
+
+
+async def test_proctor_violation_from_participant_sender_dropped():
+    """proctor:violation only ever arrives via the backend relay — a
+    participant publishing one is spoofing agent warnings: dropped."""
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    _wire_proctoring(
+        session, _FakeContext(room), asyncio.Event(), asyncio.Event(),
+        _FakeBackend(), "iv-1", "vi",
+    )
+
+    room.emit(
+        "data_received",
+        _Packet(
+            {"type": "proctor:violation", "kind": "phone_detected", "severity": "high"},
+            identity="candidate-iv-1",
+        ),
+    )
+    room.emit(
+        "data_received",
+        _Packet(
+            {"type": "proctor:violation", "kind": "phone_detected", "severity": "high"},
+            identity="hr-iv-1",
+        ),
+    )
+    await asyncio.sleep(0.05)
+
+    assert session.calls == []
+    assert room.published == []
+
+
+async def test_switch_mode_participant_sender_dropped():
+    """ui:switch_mode is backend-relayed only — a participant publishing one
+    (even an hr identity) must not freeze or resume the engine."""
+    session, driver, _closed, _reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room)
+
+    driver.start()
+    await _wait_for_call(session.calls, "say:True:")
+
+    room.emit(
+        "data_received",
+        _Packet({"type": "ui:switch_mode", "mode": "code"}, identity="candidate-iv-1"),
+    )
+    room.emit(
+        "data_received",
+        _Packet({"type": "ui:switch_mode", "mode": "code"}, identity="hr-iv-1"),
+    )
+    assert driver.owns_wait() is True
+
+    # Only the backend's own relay flips the mode.
+    room.emit("data_received", _Packet({"type": "ui:switch_mode", "mode": "code"}))
+    assert driver.owns_wait() is False
+
+
+async def test_hr_say_lands_as_followup_in_transcript(monkeypatch):
+    """The tier-1.5 spoken line flows through the normal pipeline: a
+    finalized agent turn, tagged followup inside the current question."""
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, closed, reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room)
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    _wire_transcript(
+        session, backend, "iv-1", transcript,
+        _StubClock(PacingSignal.ON_TRACK), driver, room,
+    )
+    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+    await _wait_engine_idle(driver)
+
+    spoken = "Please mention a concrete failure mode."
+    room.emit("data_received", _Packet({"type": "hr:say", "message": spoken}))
+    await _wait_for_call(session.calls, f"say:True:{spoken}")
+    session.emit("conversation_item_added", _ItemEvent("assistant", spoken))
+    await asyncio.sleep(0.05)  # drain the publish + flush tasks
+
+    assert [(t.role, t.kind, t.question_id, t.by) for t in transcript.turns()] == [
+        ("agent", "followup", "quiz-1", None)
+    ]
+    assert [b["kind"] for b in backend.appended] == ["followup"]
+    published = [
+        m for m in room.published
+        if m.get("type") == "ui:transcript" and m["text"] == spoken
+    ]
+    assert len(published) == 1
+    assert published[0]["final"] is True
+
+
+async def test_hr_skip_in_answer_window_replaces_parked_ask_and_drops_double_press(
+    monkeypatch,
+):
+    """An HR skip in the answer→reaction window (the next ask is parked
+    pending the LLM reaction) replaces the parked ask — its question is the
+    one force_skip skips — and the skip line is attributed to that question,
+    not the one just answered (P12 review). A second press while the skip is
+    parked is dropped: one skip must not silently swallow two questions."""
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, closed, reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room)
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    _wire_transcript(
+        session, backend, "iv-1", transcript,
+        _StubClock(PacingSignal.ON_TRACK), driver, room,
+    )
+    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+    await _wait_engine_idle(driver)
+
+    # The candidate answers quiz-1 → the quiz-2 ask parks pending the LLM
+    # reaction (the answer→reaction window).
+    session.emit(
+        "conversation_item_added",
+        _ItemEvent("user", "Leakage means target data sneaking into the features."),
+    )
+    await asyncio.sleep(0.05)
+    assert driver._pending is not None
+    assert driver._pending_by is None
+
+    # Skip mid-window: quiz-2 — the parked ask's question — is the one
+    # skipped, and the parked ask is REPLACED by the skip action (never
+    # re-asked after the boundary fires).
+    room.emit("data_received", _Packet({"type": "hr:skip_question"}))
+    await asyncio.sleep(0.05)
+    assert driver._pending_by == "hr"
+    assert not any(QUIZ_2 in c for c in session.calls)
+    assert not any("SKIP-LINE" in c for c in session.calls)
+
+    # A second press while one is parked: dropped. Undropped it would
+    # force-skip qa-1 too (the last paced question) and exhaust the set.
+    room.emit("data_received", _Packet({"type": "hr:skip_question"}))
+    await asyncio.sleep(0.05)
+
+    # An hr:say in the same window is dropped too — an action is parked
+    # (hr_say_busy), so the line would stack on the in-flight exchange.
+    room.emit("data_received", _Packet({"type": "hr:say", "message": "Hold on."}))
+    await asyncio.sleep(0.05)
+    assert not any("Hold on." in c for c in session.calls)
+
+    # The reaction lands → the safe boundary → the skip fires as hr, and only
+    # then the question AFTER the skipped one is asked.
+    session.emit("conversation_item_added", _ItemEvent("assistant", "Good."))
+    await _wait_for_call(session.calls, "say:True:SKIP-LINE")
+    await _wait_for_call(session.calls, f"say:True:{QA_1}")
+    session.emit("conversation_item_added", _ItemEvent("assistant", "SKIP-LINE"))
+    session.emit("conversation_item_added", _ItemEvent("assistant", QA_1))
+    await asyncio.sleep(0.05)  # drain the flush tasks
+
+    assert session.calls.count("say:True:SKIP-LINE") == 1
+    assert not any(QUIZ_2 in c for c in session.calls)  # never asked, ever
+    assert driver._pending is None
+    assert driver._pending_by is None
+    # The skip is attributed to the SKIPPED question (quiz-2), not the one
+    # the candidate just answered (quiz-1) — the old misattribution.
+    assert [
+        (t.kind, t.question_id, t.by)
+        for t in transcript.turns()
+        if t.kind == "skip"
+    ] == [("skip", "quiz-2", "hr")]
+    assert [
+        b["question_id"] for b in backend.appended if b["kind"] == "skip"
+    ] == ["quiz-2"]
+    skipped = [
+        m
+        for m in room.published
+        if m.get("type") == "ui:phase_changed" and m.get("event") == "skipped"
+    ]
+    assert [(m.get("question_id"), m.get("by")) for m in skipped] == [
+        ("quiz-2", "hr")
+    ]
+    # The double press never exhausted the paced set either.
+    assert not any(
+        m.get("event") == "exhausted"
+        for m in room.published
+        if m.get("type") == "ui:phase_changed"
+    )
+
+
+async def test_hr_say_engine_busy_drop_and_pacing_frozen_while_line_plays(
+    monkeypatch,
+):
+    """hr:say is dropped while the engine has speech in flight (it would stack
+    a second live handle on the in-flight ask), and while the line does play
+    the engine's pacing loop is frozen — no reprompt/skip may fire underneath
+    it. The silence that elapses DURING the line is frozen with the engine
+    (an HR line must not burn the candidate's thinking budget); fresh silence
+    after it re-prompts as usual (P12 review)."""
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, closed, reminding, now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room)
+    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+
+    # Engine speech in flight (the quiz-1 ask is still playing) → dropped.
+    gate = asyncio.Event()
+    session.playout_gate = gate
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+    room.emit("data_received", _Packet({"type": "hr:say", "message": "Hold on."}))
+    await asyncio.sleep(0.05)
+    assert not any("Hold on." in c for c in session.calls)
+
+    # The ask lands → the engine is idle → the line speaks, and while it
+    # plays the pacing loop is frozen (say_pause).
+    gate.set()
+    await _wait_engine_idle(driver)
+    gate2 = asyncio.Event()
+    session.playout_gate = gate2
+    spoken = "Please restate your answer."
+    room.emit("data_received", _Packet({"type": "hr:say", "message": spoken}))
+    await _wait_for_call(session.calls, f"say:True:{spoken}")
+    assert driver._say_pauses == 1
+
+    # Silence past the threshold + the 1s probe → frozen: nothing fires
+    # underneath the HR line.
+    now.advance(2.0)
+    driver.tick()
+    await asyncio.sleep(0.05)
+    assert not any("REPROMPT-LINE" in c for c in session.calls)
+    assert not any("SKIP-LINE" in c for c in session.calls)
+
+    # The line ends → the loop thaws, but the 2s that elapsed during it were
+    # paused with the engine (not counted against the candidate) — a fresh
+    # 2s of silence now fires the re-prompt.
+    gate2.set()
+    await asyncio.sleep(0.05)
+    assert driver._say_pauses == 0
+    now.advance(2.0)
+    driver.tick()
+    await _wait_for_call(session.calls, "say:True:REPROMPT-LINE")
+
+
+async def test_control_end_participant_sender_dropped():
+    """control:end is honored only from the backend's server-SDK relay — a
+    room participant publishing one (any identity, even an hr- one) would
+    unilaterally kill the session: dropped (P12 review)."""
+    closed = asyncio.Event()
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    _wire_end_control(_FakeContext(room), closed)
+
+    room.emit(
+        "data_received",
+        _Packet({"type": "control:end"}, identity="candidate-iv-1"),
+    )
+    room.emit(
+        "data_received",
+        _Packet({"type": "control:end"}, identity="hr-iv-1"),
+    )
+    await asyncio.sleep(0.05)
+    assert not closed.is_set()
+
+    # Only the backend's own relay (participant=None) ends the session.
+    room.emit("data_received", _Packet({"type": "control:end"}))
+    assert closed.is_set()

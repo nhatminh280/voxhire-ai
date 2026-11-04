@@ -134,6 +134,10 @@ async def entrypoint(ctx: JobContext) -> None:
         driver,
     )
     _wire_end_control(ctx, closed)
+    # HR observer controls (P12): skip / mic / speak-as, relayed by the
+    # backend. Wired for every session — the relays simply never arrive when
+    # nobody observes.
+    _wire_hr_control(session, ctx, closed, reminding, driver, config.interview_id)
     if driver is not None:
         # Room wiring for the engine: ui:phase_changed broadcasts + mode
         # tracking (the backend's ui:switch_mode goes to all participants).
@@ -228,6 +232,61 @@ async def _ui_room_publish(room: Any, payload: str) -> None:
         logger.info("ui publish skipped: %s", str(exc)[:120])
 
 
+# ---------------------------------------------------------------------------
+# Sender trust (P12): every data-message handler must verify WHO published a
+# packet before acting on it. LiveKit data packets carry ``participant=None``
+# when sent by a server SDK (the backend's send_room_data relays) and a
+# RemoteParticipant when published by a room participant — that distinction
+# is the whole basis of the checks below. The stock clients honor messages
+# from any sender, so the worker is the only place a spoof can be stopped.
+# ---------------------------------------------------------------------------
+
+
+def _packet_sender_identity(packet: Any) -> str | None:
+    """The publishing participant's identity; None for a server SDK send."""
+    participant = getattr(packet, "participant", None)
+    return getattr(participant, "identity", None)
+
+
+def _sender_is_server(packet: Any) -> bool:
+    """True only when the backend relayed the packet (server SDK send)."""
+    return _packet_sender_identity(packet) is None
+
+
+def _sender_trusted(packet: Any, prefixes: tuple[str, ...]) -> bool:
+    """True when the sender is the backend relay or matches a trusted prefix."""
+    identity = _packet_sender_identity(packet)
+    return identity is None or identity.startswith(prefixes)
+
+
+async def _publish_mic_control(
+    room: Any,
+    interview_id: str,
+    action: str,
+    lock_id: str,
+    reason: str,
+) -> None:
+    """Target the candidate's browser with one mic control (best-effort).
+
+    ``action`` is ``mute`` or ``restore``; ``reason`` names who asked
+    (``proctoring_warning`` / ``hr_control``). Shared by the proctoring
+    reminders and the HR observer controls (P12).
+    """
+    payload = json.dumps(
+        {
+            "type": "control:mic",
+            "action": action,
+            "reason": reason,
+            "lock_id": lock_id,
+        }
+    )
+    await room.local_participant.publish_data(
+        payload,
+        reliable=True,
+        destination_identities=[f"candidate-{interview_id}"],
+    )
+
+
 def _wire_transcript(
     session: AgentSession,
     backend: BackendClient,
@@ -286,6 +345,7 @@ def _wire_transcript(
             phase_id=tags.phase_id if tags else None,
             question_id=tags.question_id if tags else None,
             kind=tags.kind if tags else None,
+            by=tags.by if tags else None,
         )
         payload = {
             "type": "ui:transcript",
@@ -298,6 +358,8 @@ def _wire_transcript(
             payload["phase_id"] = tags.phase_id
         if tags is not None and tags.question_id is not None:
             payload["question_id"] = tags.question_id
+        if tags is not None and tags.by is not None:
+            payload["by"] = tags.by
         _publish_ui(payload)
         task = asyncio.create_task(
             _flush(backend, interview_id, transcript, flush_lock)
@@ -375,6 +437,9 @@ class _TurnTags(NamedTuple):
     phase_id: str | None
     question_id: str | None
     kind: str  # ask | reprompt | skip | answer | followup
+    # Who issued a skip (P12): "engine" (silence auto-skip) or "hr" (the
+    # observer pressed Skip). None for every other kind of turn.
+    by: str | None = None
 
 
 def _engine_line(bucket: dict, lang: str, fallback: dict) -> str:
@@ -418,8 +483,16 @@ class QuestionEngineDriver:
         self._room: Any = None  # set by wire_room()
         self._mode = "interview"  # tracks ui:switch_mode broadcasts
         self._proctor_pauses = 0
+        # hr:say pauses (P12 review): a spoken HR line freezes the pacing
+        # loop (silence clock + stale-recovery) so no engine action fires
+        # underneath it — but unlike proctoring it must NOT block turn
+        # intake, or the spoken line itself could never land as a turn.
+        self._say_pauses = 0
         self._pending: EngineAction | None = None
         self._pending_since = 0.0
+        # Who parked the pending action (P12): None (an answer advanced the
+        # engine) or "hr" (the observer's skip waits for the safe boundary).
+        self._pending_by: str | None = None
         # Single-flight guard (proctoring idiom): never run two engine
         # speeches at once, and keep a strong ref so the task isn't GC'd.
         self._task: asyncio.Task | None = None
@@ -437,12 +510,17 @@ class QuestionEngineDriver:
 
         The backend's switch-mode route broadcasts to ALL participants, so the
         worker sees mode changes on the room's data channel and can freeze the
-        engine while the candidate is in the coding assignment.
+        engine while the candidate is in the coding assignment. Only the
+        backend's own relay is honored (P12): a participant publishing
+        ui:switch_mode would freeze/resume the engine without any real mode
+        change — dropped as a spoof.
         """
         self._room = room
 
         @room.on("data_received")
         def _on_mode(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
+            if not _sender_is_server(packet):
+                return
             try:
                 msg = json.loads(bytes(packet.data).decode())
             except Exception:  # noqa: BLE001 - ignore non-JSON packets
@@ -481,6 +559,7 @@ class QuestionEngineDriver:
         self._last_context = ctx
         self._broadcast("answered", ctx)
         self._pending = action
+        self._pending_by = None  # an answer parked it, not an HR skip
         self._pending_since = self._now()
         return _TurnTags(ctx.phase_id, ctx.question.id, "answer")
 
@@ -510,7 +589,7 @@ class QuestionEngineDriver:
 
     def tick(self) -> None:
         """1s-loop probe: stale-recover a pending ask, then check silence."""
-        if self._proctor_pauses:
+        if self._proctor_pauses or self._say_pauses:
             return
         if (
             self._pending is not None
@@ -523,7 +602,8 @@ class QuestionEngineDriver:
             return
         action = self._engine.check()
         if action.kind is not EngineActionKind.NONE:
-            self._perform(action)
+            # Silence-driven skip/reprompt: attributed to the engine (P12).
+            self._perform(action, by="engine")
 
     def owns_wait(self) -> bool:
         """True while the engine owns the current candidate wait.
@@ -548,24 +628,99 @@ class QuestionEngineDriver:
 
     def _apply_pause(self) -> None:
         """One arbitration point — the engine has a single pause flag, so the
-        driver owns the bookkeeping for the two pause sources (proctoring and
-        code mode) and only touches the engine when the aggregate state flips."""
-        if self._proctor_pauses or self._mode != "interview":
+        driver owns the bookkeeping for the pause sources (proctoring,
+        hr:say, and code mode) and only touches the engine when the
+        aggregate state flips."""
+        if (
+            self._proctor_pauses
+            or self._say_pauses
+            or self._mode != "interview"
+        ):
             self._engine.pause()
         else:
             self._engine.resume()
 
+    def say_pause(self) -> None:
+        """Freeze the pacing loop while an HR speak-as line plays (P12).
+
+        A lighter pause than proctoring: turn intake stays open (the spoken
+        line itself must land as a follow-up turn, and a candidate answer
+        may still advance the engine — the next ask parks as usual), but the
+        silence clock and stale-recovery stop so no reprompt/skip fires
+        underneath the HR line.
+        """
+        self._say_pauses += 1
+        self._apply_pause()
+
+    def say_resume(self) -> None:
+        if self._say_pauses > 0:
+            self._say_pauses -= 1
+        self._apply_pause()
+
+    def hr_say_busy(self) -> bool:
+        """True while an engine line is playing or an action is parked.
+
+        An hr:say issued now would stack a second live speech handle on the
+        in-flight exchange (an ask mid-playout, or the answer→reaction window
+        whose reaction is imminent) — the caller drops it instead.
+        """
+        return self._pending is not None or (
+            self._task is not None and not self._task.done()
+        )
+
     # ----------------------------------------------------------------- speech
 
-    def _perform(self, action: EngineAction) -> None:
+    def hr_skip(self) -> None:
+        """HR observer pressed Skip: advance at the next safe boundary (P12).
+
+        Same engine path as the silence auto-skip (``force_skip``), but
+        attributed to ``hr``. The skip waits for the current exchange to
+        finish — while engine speech is still playing OR the next question's
+        ask is parked (the answer→reaction window) it parks as the pending
+        action and fires when the reaction lands (or the stale-recovery
+        timeout) — it never cuts a playing reply mid-sentence and never
+        stacks on a pending ask. A second press while one is parked is
+        dropped: one skip must not silently swallow two questions.
+        """
+        if self._proctor_pauses or self._mode != "interview":
+            logger.info("hr skip ignored: engine paused (code mode / proctoring)")
+            return
+        if self._pending is not None and self._pending_by == "hr":
+            logger.info("hr skip ignored: a skip is already pending")
+            return
+        # Attribute the skip to the question force_skip actually skips. In
+        # the answer→reaction window _last_context still names the
+        # just-answered question, while the engine's cursor (the parked
+        # ask's question) is the one being skipped — tag the skip line and
+        # its broadcast with that one.
+        skip_ctx = self._engine.current()
+        action = self._engine.force_skip()
+        if action.kind is EngineActionKind.NONE:
+            return
+        if skip_ctx is not None:
+            self._last_context = skip_ctx
+        if self._pending is not None or (
+            self._task is not None and not self._task.done()
+        ):
+            # Engine speech is still playing, or the next question's ask is
+            # parked in the answer→reaction window — its question is exactly
+            # the one force_skip just skipped, so the parked ask is replaced
+            # (never re-asked) and the skip lands at the next safe boundary.
+            self._pending = action
+            self._pending_by = "hr"
+            self._pending_since = self._now()
+            return
+        self._perform(action, by="hr")
+
+    def _perform(self, action: EngineAction, *, by: str | None = None) -> None:
         """Speak one engine action. Single-flight; strong ref (GC safety)."""
         if action.kind is EngineActionKind.NONE:
             return
         if self._task is not None and not self._task.done():
             return
-        self._task = asyncio.create_task(self._speak(action))
+        self._task = asyncio.create_task(self._speak(action, by=by))
 
-    async def _speak(self, action: EngineAction) -> None:
+    async def _speak(self, action: EngineAction, *, by: str | None = None) -> None:
         try:
             if self._closed.is_set():
                 return
@@ -588,6 +743,7 @@ class QuestionEngineDriver:
                     "skip",
                     self._last_context,
                     event="skipped",
+                    by=by,
                 )
                 await self._ask_question(action.current)
             elif action.kind is EngineActionKind.EXHAUSTED:
@@ -599,6 +755,7 @@ class QuestionEngineDriver:
                         "skip",
                         self._last_context,
                         event="skipped",
+                        by=by,
                     )
                 self._broadcast("exhausted", self._last_context)
                 await self._wrap_up(action.instruction)
@@ -626,14 +783,16 @@ class QuestionEngineDriver:
         ctx: CurrentQuestion | None,
         *,
         event: str,
+        by: str | None = None,
     ) -> None:
         handle = self._session.say(line, allow_interruptions=True)
         self._line_tags[line] = _TurnTags(
             ctx.phase_id if ctx else None,
             ctx.question.id if ctx else None,
             kind,
+            by=by,
         )
-        self._broadcast(event, ctx)
+        self._broadcast(event, ctx, by=by)
         await handle.wait_for_playout()
 
     async def _wrap_up(self, instruction: str | None) -> None:
@@ -647,15 +806,36 @@ class QuestionEngineDriver:
             logger.info("session no longer running; engine wrap-up skipped")
 
     def _fire_pending(self) -> None:
+        """Speak the parked action once the speech pipeline is free.
+
+        If a late reaction is still playing (stale-recovery raced it), the
+        action stays parked instead of being consumed by the single-flight
+        guard's silent drop — the next boundary retries.
+        """
         action = self._pending
+        by = self._pending_by
+        if action is None:
+            return
+        if self._task is not None and not self._task.done():
+            return
         self._pending = None
-        if action is not None:
-            self._perform(action)
+        self._pending_by = None
+        self._perform(action, by=by)
 
     # -------------------------------------------------------------- broadcast
 
-    def _broadcast(self, event: str, ctx: CurrentQuestion | None) -> None:
-        """Hint the UI about a question transition (consumed from P11 on)."""
+    def _broadcast(
+        self,
+        event: str,
+        ctx: CurrentQuestion | None,
+        *,
+        by: str | None = None,
+    ) -> None:
+        """Hint the UI about a question transition (consumed from P11 on).
+
+        ``by`` (P12) is set only on skipped events — "engine" for the silence
+        auto-skip, "hr" when the observer pressed Skip.
+        """
         if self._room is None:
             return
         payload = {
@@ -668,6 +848,8 @@ class QuestionEngineDriver:
             "question_index": ctx.index if ctx else None,
             "question_total": ctx.total if ctx else None,
         }
+        if by is not None:
+            payload["by"] = by
         task = asyncio.create_task(self._publish(json.dumps(payload)))
         self._bg.add(task)
         task.add_done_callback(self._bg.discard)
@@ -740,6 +922,10 @@ def _wire_end_control(ctx: JobContext, closed: asyncio.Event) -> None:
     hits the backend ``/end`` endpoint; the backend then broadcasts ``control:end``
     to the room. Setting ``closed`` stops the pacing loop, the entrypoint returns,
     and the worker disconnects — i.e. the agent leaves the meeting.
+
+    Only the backend's server-SDK relay is honored (P12): a room participant
+    publishing a ``control:end`` (a candidate token can publish data) would
+    otherwise unilaterally kill the session — dropped as a spoof.
     """
 
     @ctx.room.on("data_received")
@@ -749,8 +935,138 @@ def _wire_end_control(ctx: JobContext, closed: asyncio.Event) -> None:
         except Exception:  # noqa: BLE001 - ignore non-JSON / unrelated packets
             return
         if msg.get("type") == "control:end":
+            if not _sender_is_server(packet):
+                logger.info(
+                    "control:end from %s dropped (untrusted sender)",
+                    _packet_sender_identity(packet) or "?",
+                )
+                return
             logger.info("control:end received — leaving the meeting")
             closed.set()
+
+
+def _wire_hr_control(
+    session: AgentSession,
+    ctx: JobContext,
+    closed: asyncio.Event,
+    reminding: asyncio.Event,
+    driver: "QuestionEngineDriver | None",
+    interview_id: str,
+) -> None:
+    """Apply HR observer controls relayed by the backend (P12 tier 1 + 1.5).
+
+    The backend's ``POST /{id}/hr/control`` (and send-agent-message for
+    tier-1.5 speak) relays each action into the room via server SDK sends,
+    which arrive here with ``participant=None``. Every handler first verifies
+    the sender — a server relay or an ``hr-`` identity, never a candidate.
+    The observer's own token is subscribe-only (it cannot publish data at
+    all), so the ``hr-`` prefix allowance is pure defense in depth.
+
+    - ``hr:skip_question``: the driver advances at the next safe boundary
+      (skips never cut a playing reply mid-sentence and never stack on a
+      parked ask; a second press while one is parked is dropped).
+    - ``hr:mic``: the worker re-publishes a targeted ``control:mic`` at the
+      candidate's browser — the stock client only honors the worker's
+      targeted publishes, so the relay must be re-issued here.
+    - ``hr:say`` (tier 1.5): speak the text as the interviewer. The spoken
+      turn flows through the normal pipeline: tagged as a follow-up, flushed
+      to the backend, and published to every room as ``ui:transcript``.
+      Dropped (logged) while a reminder plays, while another speak-as line
+      plays, or while the engine has speech in flight / an action parked —
+      and while it plays, the engine's pacing loop is frozen so no
+      reprompt/skip fires underneath it (stacking speech can hang the
+      session).
+    """
+    # Strong refs for fire-and-forget tasks (same GC reason as elsewhere).
+    bg: set[asyncio.Task] = set()
+    # Single-flight for hr:say (proctoring idiom): stacking speech calls can
+    # hang the session — a second request while one plays is dropped+logged.
+    say_task: asyncio.Task | None = None
+
+    def _relay_mic(action: str) -> None:
+        lock_id = f"hr-{time.time_ns()}"
+
+        async def _run() -> None:
+            try:
+                await _publish_mic_control(
+                    ctx.room, interview_id, action, lock_id, "hr_control"
+                )
+            except Exception as exc:  # noqa: BLE001 - best-effort
+                logger.info("hr mic control skipped: %s", str(exc)[:120])
+
+        task = asyncio.create_task(_run())
+        bg.add(task)
+        task.add_done_callback(bg.discard)
+
+    @ctx.room.on("data_received")
+    def _on_hr(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
+        nonlocal say_task
+        mtype = None
+        try:
+            msg = json.loads(bytes(packet.data).decode())
+            mtype = msg.get("type") if isinstance(msg, dict) else None
+        except Exception:  # noqa: BLE001 - ignore non-JSON packets
+            return
+        if not (isinstance(mtype, str) and mtype.startswith("hr:")):
+            return
+        if not _sender_trusted(packet, ("hr-",)):
+            logger.info(
+                "%s from %s dropped (untrusted sender)",
+                mtype,
+                _packet_sender_identity(packet) or "?",
+            )
+            return
+
+        if closed.is_set():
+            return
+
+        if mtype == "hr:skip_question":
+            if driver is None:
+                logger.info("hr:skip_question ignored: no question engine")
+                return
+            driver.hr_skip()
+            return
+
+        if mtype == "hr:mic":
+            _relay_mic("mute" if msg.get("action") == "mute" else "restore")
+            return
+
+        if mtype == "hr:say":
+            text = str(msg.get("message") or "").strip()
+            if not text:
+                return
+            if reminding.is_set():
+                logger.info("hr:say dropped: a proctoring reminder is playing")
+                return
+            if say_task is not None and not say_task.done():
+                logger.info("hr:say dropped: a speak-as line is still playing")
+                return
+            if driver is not None and driver.hr_say_busy():
+                # Engine speech in flight or an action parked (the reaction
+                # window) — speaking now would stack a second live handle on
+                # the in-flight exchange (P12 review).
+                logger.info("hr:say dropped: engine speech in flight / pending")
+                return
+
+            async def _speak_as() -> None:
+                try:
+                    if driver is not None:
+                        # Freeze the pacing loop (silence clock + stale
+                        # recovery) for the duration — no reprompt/skip may
+                        # fire underneath the HR line. Turn intake stays
+                        # open so this very line can land as a turn.
+                        driver.say_pause()
+                    handle = session.say(text, allow_interruptions=True)
+                    await handle.wait_for_playout()
+                except Exception as exc:  # noqa: BLE001 - best-effort
+                    logger.info("hr:say skipped: %s", str(exc)[:120])
+                finally:
+                    if driver is not None:
+                        driver.say_resume()
+
+            say_task = asyncio.create_task(_speak_as())
+            bg.add(say_task)
+            say_task.add_done_callback(bg.discard)
 
 
 def _wire_proctoring(
@@ -790,27 +1106,16 @@ def _wire_proctoring(
     # Single-flight guard: never run two reminders at once, and keep a strong ref
     # so the task isn't GC'd. Stacking speech calls can hang the session.
     reminder_task: asyncio.Task | None = None
-
-    async def _publish_mic_control(action: str, lock_id: str) -> None:
-        payload = json.dumps(
-            {
-                "type": "control:mic",
-                "action": action,
-                "reason": "proctoring_warning",
-                "lock_id": lock_id,
-            }
-        )
-        await ctx.room.local_participant.publish_data(
-            payload,
-            reliable=True,
-            destination_identities=[f"candidate-{interview_id}"],
-        )
+    # Strong refs for fire-and-forget re-assert publishes (GC safety).
+    bg: set[asyncio.Task] = set()
 
     async def _mute_candidate(lock_id: str) -> None:
         fut = asyncio.get_running_loop().create_future()
         mic_ack_waiters[lock_id] = fut
         try:
-            await _publish_mic_control("mute", lock_id)
+            await _publish_mic_control(
+                ctx.room, interview_id, "mute", lock_id, "proctoring_warning"
+            )
             try:
                 await asyncio.wait_for(fut, timeout=_PROCTOR_MIC_ACK_TIMEOUT)
                 logger.info("proctoring mic muted: %s", lock_id)
@@ -823,7 +1128,9 @@ def _wire_proctoring(
 
     async def _restore_candidate_mic(lock_id: str) -> None:
         try:
-            await _publish_mic_control("restore", lock_id)
+            await _publish_mic_control(
+                ctx.room, interview_id, "restore", lock_id, "proctoring_warning"
+            )
         except Exception as exc:  # noqa: BLE001 - best-effort
             logger.info("proctoring mic restore skipped: %s", str(exc)[:120])
 
@@ -832,6 +1139,19 @@ def _wire_proctoring(
             session.clear_user_turn()
         except Exception as exc:  # noqa: BLE001 - no in-flight turn is fine
             logger.info("proctoring clear user turn skipped: %s", str(exc)[:120])
+
+    async def _reassert_mute() -> None:
+        """Re-lock the mic after a spoofed unmute (worker-side, P12)."""
+        try:
+            await _publish_mic_control(
+                ctx.room,
+                interview_id,
+                "mute",
+                f"reassert-{time.time_ns()}",
+                "proctoring_warning",
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort
+            logger.info("mic re-assert skipped: %s", str(exc)[:120])
 
     @ctx.room.on("data_received")
     def _on_data(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
@@ -846,7 +1166,34 @@ def _wire_proctoring(
             if fut is not None and not fut.done():
                 fut.set_result(bool(msg.get("ok", False)))
             return
+        if msg.get("type") == "control:mic":
+            # Worker-side sender check (P12): mic controls are only ever
+            # published by this worker (targeted at the candidate's browser)
+            # or relayed by the backend. The stock client honors ANY sender,
+            # so a second candidate session could otherwise publish a forged
+            # "restore" and unmute itself during a proctoring lock. Drop it,
+            # and while a lock is active re-assert the mute within RTT.
+            if _sender_trusted(packet, ("agent-", "hr-")):
+                return  # our own / an HR-relayed control — nothing to apply
+            logger.info(
+                "untrusted control:mic from %s dropped",
+                _packet_sender_identity(packet) or "?",
+            )
+            if reminding.is_set():
+                task = asyncio.create_task(_reassert_mute())
+                bg.add(task)
+                task.add_done_callback(bg.discard)
+            return
         if msg.get("type") != "proctor:violation":
+            return
+        # Server-relayed only (P12): proctor events arrive via the backend.
+        # A participant publishing one is spoofing agent warnings (which
+        # could force the interview to end) — dropped.
+        if not _sender_is_server(packet):
+            logger.info(
+                "proctor:violation from %s dropped (non-server sender)",
+                _packet_sender_identity(packet) or "?",
+            )
             return
 
         kind = msg.get("kind")
@@ -938,6 +1285,7 @@ async def _flush(
                 phase_id=turn.phase_id,
                 question_id=turn.question_id,
                 kind=turn.kind,
+                by=turn.by,
             )
             if not ok:
                 break
