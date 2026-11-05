@@ -9,12 +9,18 @@ import json
 import time
 from types import SimpleNamespace
 
+from livekit import rtc
+from livekit.agents.stt import SpeechEventType
+from livekit.agents.voice.room_io import RoomOptions
+
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.agent import (
+    HRVoiceSidecar,
     QuestionEngineDriver,
     _build_driver,
     _build_turn_handling,
     _run_pacing,
+    _start_options,
     _wire_end_control,
     _wire_hr_control,
     _wire_proctoring,
@@ -156,6 +162,9 @@ class _FakeRoom:
         # Every publish_data payload, decoded (assert payload details directly).
         self.published: list[dict] = []
         self.local_participant = _FakeLocalParticipant(self, calls, ack_mute)
+        # Participants already in the room at wiring time (the P14 sidecar
+        # scan reads this, mirroring RoomIO's own init scan).
+        self.remote_participants: dict = {}
 
     def on(self, event: str):
         def _decorator(fn):
@@ -164,9 +173,9 @@ class _FakeRoom:
 
         return _decorator
 
-    def emit(self, event: str, packet) -> None:
+    def emit(self, event: str, *args) -> None:
         for fn in self.handlers.get(event, []):
-            fn(packet)
+            fn(*args)
 
 
 class _FakeContext:
@@ -232,6 +241,120 @@ class _StubClock:
 
     def note_activity(self) -> None:
         pass
+
+
+class _CountingClock(_StubClock):
+    """PacingClock stub that counts note_activity calls — the P14
+    attribution check: candidate turns must count, hr sidecar turns must not."""
+
+    def __init__(self, signal: PacingSignal) -> None:
+        super().__init__(signal)
+        self.activity = 0
+
+    def note_activity(self) -> None:
+        self.activity += 1
+
+
+class _SpyDriver:
+    """Driver spy: records engine-feeding calls. The hr sidecar must never
+    reach it (P14); candidate turns reach note_candidate_turn only."""
+
+    def __init__(self) -> None:
+        self.candidate_turns: list[str] = []
+        self.agent_turns: list[str] = []
+
+    def note_candidate_turn(self, content: str) -> None:
+        self.candidate_turns.append(content)
+        return None
+
+    def note_agent_turn(self, content: str) -> None:
+        self.agent_turns.append(content)
+        return None
+
+
+class _FakeRecognizeStream:
+    """Sidecar STT stream fake with the real StreamAdapter's timing: an
+    interim hypothesis flows while frames arrive, finals are emitted ONLY by
+    end_input() (the VAD tail commit after the pump drains the track), and a
+    blank final is included so the consumer's skip branch is exercised.
+    ``final_texts=None`` yields a closed stream (no events) so guard tests
+    never leave a consumer blocked mid-iteration."""
+
+    def __init__(self, final_texts: list[str] | None) -> None:
+        self._final_texts = final_texts
+        self._events: asyncio.Queue = asyncio.Queue()
+        self.frames = 0
+        self.ended = False
+        if final_texts is None:
+            self._events.put_nowait(None)
+
+    def push_frame(self, _frame) -> None:
+        self.frames += 1
+        if self.frames == 1:
+            # Growing hypothesis mid-utterance — interim, must be skipped.
+            self._events.put_nowait(
+                SimpleNamespace(
+                    type=SpeechEventType.INTERIM_TRANSCRIPT,
+                    alternatives=[SimpleNamespace(text="interim")],
+                )
+            )
+
+    def end_input(self) -> None:
+        self.ended = True
+        # The tail commit: finals arrive only after the pump finished the
+        # track — a final emitted here must still land (the P14 review
+        # tail-commit claim). The blank one must be dropped.
+        for text in self._final_texts or []:
+            self._events.put_nowait(
+                SimpleNamespace(
+                    type=SpeechEventType.FINAL_TRANSCRIPT,
+                    alternatives=[SimpleNamespace(text=text)],
+                )
+            )
+        self._events.put_nowait(None)  # stream closed
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        ev = await self._events.get()
+        if ev is None:
+            raise StopAsyncIteration
+        return ev
+
+
+class _FakeSidecarSTT:
+    """Sidecar STT fake: every stream() call hands out one recognize stream —
+    the wiring must open exactly one per accepted mic publication."""
+
+    def __init__(self, final_texts: list[str] | None) -> None:
+        self._final_texts = final_texts
+        self.streams: list[_FakeRecognizeStream] = []
+
+    def stream(self) -> _FakeRecognizeStream:
+        stream = _FakeRecognizeStream(self._final_texts)
+        self.streams.append(stream)
+        return stream
+
+
+class _FakeAudioStream:
+    """rtc.AudioStream fake: from_track yields three frame events then ends —
+    enough to prove the pump forwards every frame and commits the tail."""
+
+    def __init__(self, frames: list) -> None:
+        self._frames = frames
+
+    @classmethod
+    def from_track(cls, **_kwargs) -> "_FakeAudioStream":
+        return cls([object(), object(), object()])
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._frames:
+            return SimpleNamespace(frame=self._frames.pop(0))
+        raise StopAsyncIteration
 
 
 async def _wait_for_call(calls: list[str], prefix: str) -> None:
@@ -1536,3 +1659,239 @@ async def test_control_end_participant_sender_dropped():
     # Only the backend's own relay (participant=None) ends the session.
     room.emit("data_received", _Packet({"type": "control:end"}))
     assert closed.is_set()
+
+
+# --------------------------------------------------------------------------
+# HR voice sidecar (P14 tier 2)
+# --------------------------------------------------------------------------
+
+_HR_UTTERANCE = "Let's pause a moment."
+_CANDIDATE_ANSWER = "Leakage is target data in the features."
+# Seeded finals: a blank one (must be skipped) then the real utterance with
+# edge whitespace (must land stripped) — both emitted only at end_input.
+_HR_FINALS = ["   ", f"  {_HR_UTTERANCE} "]
+
+
+def _hr_mic_fakes(sid: str = "hr-tr-1"):
+    """A subscribed hr-identity MICROPHONE publication triple (track,
+    publication, participant) in the shapes _on_hr_track reads — the
+    publication carries ``subscribed`` (the pinned rtc SDK's property, NOT
+    ``is_subscribed``)."""
+    track = SimpleNamespace(sid=sid)
+    publication = SimpleNamespace(
+        source=rtc.TrackSource.SOURCE_MICROPHONE,
+        subscribed=True,
+        track=track,
+    )
+    participant = SimpleNamespace(
+        identity="hr-iv-1", track_publications={"pub-1": publication}
+    )
+    return track, publication, participant
+
+
+async def test_hr_sidecar_final_lands_as_hr_turn_without_feeding_engine(
+    monkeypatch,
+):
+    """P14 attribution (the tier-2 core guarantee): the sidecar transcribes
+    the observer's mic into a role "hr" turn — recorded, published to the
+    room, flushed to the backend — while never feeding the engine or the
+    pacing clock. A candidate turn right after it counts exactly once for
+    both; the hr turn counts for neither. The fake emits finals ONLY at
+    end_input (the VAD tail commit), including one blank final — so this
+    also proves the tail-commit lands and the blank is skipped."""
+    monkeypatch.setattr(
+        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+    )
+    stt = _FakeSidecarSTT(_HR_FINALS)
+    calls: list[str] = []
+    room = _FakeRoom(calls)
+    session = _FakeSession()
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    clock = _CountingClock(PacingSignal.ON_TRACK)
+    driver = _SpyDriver()
+    _wire_transcript(
+        session, backend, "iv-1", transcript, clock, driver, room,
+        hr_voice=HRVoiceSidecar(stt=stt, identity="hr-iv-1"),
+    )
+
+    # The observer publishes their mic after the worker connected.
+    track, publication, participant = _hr_mic_fakes()
+    room.emit("track_subscribed", track, publication, participant)
+    await asyncio.sleep(0.05)  # let the pump/consume tasks land the hr turn
+    # Then the candidate answers through the normal pipeline path.
+    session.emit(
+        "conversation_item_added", _ItemEvent("user", _CANDIDATE_ANSWER)
+    )
+    await asyncio.sleep(0.05)  # drain the publish + flush tasks
+
+    # The hr utterance landed as an untagged role "hr" turn — exactly one
+    # turn: the interim was skipped, the blank final was skipped, and the
+    # real final (emitted only at end_input) landed stripped.
+    assert [(t.role, t.content, t.kind) for t in transcript.turns()] == [
+        ("hr", _HR_UTTERANCE, None),
+        ("candidate", _CANDIDATE_ANSWER, None),
+    ]
+    # …published to the room final:true, untagged…
+    hr_pub = [m for m in room.published if m.get("role") == "hr"]
+    assert len(hr_pub) == 1
+    assert hr_pub[0]["type"] == "ui:transcript"
+    assert hr_pub[0]["final"] is True
+    assert hr_pub[0]["text"] == _HR_UTTERANCE
+    assert "question_id" not in hr_pub[0]
+    assert "phase_id" not in hr_pub[0]
+    assert f"ui:transcript:hr:True:{_HR_UTTERANCE}" in calls
+    # …and flushed to the backend as role "hr" (same ts as the publish).
+    assert [b["role"] for b in backend.appended] == ["hr", "candidate"]
+    assert backend.appended[0]["content"] == _HR_UTTERANCE
+    assert backend.appended[0]["ts"] == hr_pub[0]["ts"]
+
+    # Attribution: only the candidate turn fed the clock and the engine.
+    assert clock.activity == 1
+    assert driver.candidate_turns == [_CANDIDATE_ANSWER]
+    assert driver.agent_turns == []
+
+    # The pump forwarded every frame and committed the tail.
+    (stream,) = stt.streams
+    assert stream.frames == 3
+    assert stream.ended is True
+
+
+async def test_hr_sidecar_wires_already_published_hr_mic(monkeypatch):
+    """The observer may have joined (and published) before the worker
+    connected: the wiring scan picks up their already-subscribed mic
+    publication, mirroring RoomIO's own init scan."""
+    monkeypatch.setattr(
+        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+    )
+    stt = _FakeSidecarSTT(_HR_FINALS)
+    calls: list[str] = []
+    room = _FakeRoom(calls)
+    _track, publication, participant = _hr_mic_fakes()
+    room.remote_participants = {"hr-iv-1": participant}
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    clock = _CountingClock(PacingSignal.ON_TRACK)
+    _wire_transcript(
+        _FakeSession(), backend, "iv-1", transcript, clock, None, room,
+        hr_voice=HRVoiceSidecar(stt=stt, identity="hr-iv-1"),
+    )
+    await asyncio.sleep(0.05)  # the scan's pump/consume tasks land the turn
+
+    assert len(stt.streams) == 1
+    assert [(t.role, t.content) for t in transcript.turns()] == [
+        ("hr", _HR_UTTERANCE)
+    ]
+    assert [b["role"] for b in backend.appended] == ["hr"]
+    # No candidate spoke: nothing fed the clock.
+    assert clock.activity == 0
+
+
+async def test_hr_sidecar_drops_other_identities_sources_and_dupes(
+    monkeypatch,
+):
+    """Only the pinned observer identity's MICROPHONE publications open a
+    stream — and each track sid at most once (the room re-fires the event)."""
+    monkeypatch.setattr(
+        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+    )
+    stt = _FakeSidecarSTT(None)
+    room = _FakeRoom([])
+    _wire_transcript(
+        _FakeSession(), _FakeBackend(), "iv-1", TranscriptLog(),
+        _StubClock(PacingSignal.ON_TRACK), None, room,
+        hr_voice=HRVoiceSidecar(stt=stt, identity="hr-iv-1"),
+    )
+
+    track, publication, participant = _hr_mic_fakes()
+    # The candidate's mic: wrong identity → ignored.
+    room.emit(
+        "track_subscribed", track, publication,
+        SimpleNamespace(identity="candidate-iv-1", track_publications={}),
+    )
+    # The observer's screen-share audio: not a microphone → ignored.
+    room.emit(
+        "track_subscribed", track,
+        SimpleNamespace(
+            source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO,
+            subscribed=True, track=track,
+        ),
+        participant,
+    )
+    # The observer's mic: accepted — exactly one stream…
+    room.emit("track_subscribed", track, publication, participant)
+    # …and the re-fired event for the same sid must not double-wire it.
+    room.emit("track_subscribed", track, publication, participant)
+    await asyncio.sleep(0.05)
+
+    assert len(stt.streams) == 1
+
+
+async def test_hr_sidecar_rewires_after_resubscribe_of_same_sid(monkeypatch):
+    """A dropped subscription re-fires track_subscribed with the SAME sid
+    once it re-establishes (full reconnect / subscription revoke+restore).
+    The unsubscribe handler must forget the sid so the re-subscribe wires a
+    fresh stream — a permanent dedupe would silently kill HR transcription
+    for the rest of the session (P14 review)."""
+    monkeypatch.setattr(
+        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+    )
+    stt = _FakeSidecarSTT(_HR_FINALS)
+    room = _FakeRoom([])
+    transcript = TranscriptLog()
+    _wire_transcript(
+        _FakeSession(), _FakeBackend(), "iv-1", transcript,
+        _StubClock(PacingSignal.ON_TRACK), None, room,
+        hr_voice=HRVoiceSidecar(stt=stt, identity="hr-iv-1"),
+    )
+
+    track, publication, participant = _hr_mic_fakes()
+    room.emit("track_subscribed", track, publication, participant)
+    await asyncio.sleep(0.05)
+    (first,) = stt.streams
+    assert first.ended is True  # the first pump drained and committed
+    assert [(t.role, t.content) for t in transcript.turns()] == [
+        ("hr", _HR_UTTERANCE)
+    ]
+
+    # Subscription drops, then re-establishes with the SAME sid.
+    room.emit("track_unsubscribed", track, publication, participant)
+    room.emit("track_subscribed", track, publication, participant)
+    await asyncio.sleep(0.05)
+
+    # A fresh stream was wired and the utterance landed again.
+    assert len(stt.streams) == 2
+    assert stt.streams[1] is not first
+    assert [t.role for t in transcript.turns()] == ["hr", "hr"]
+
+
+async def test_no_sidecar_wiring_without_hr_voice():
+    """Flag off (the default): no track_subscribed handler is registered at
+    all — an observer mic, if one ever arrives, is simply not transcribed.
+    Pipeline turns keep flowing unchanged."""
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    backend = _FakeBackend()
+    transcript = TranscriptLog()
+    _wire_transcript(
+        session, backend, "iv-1", transcript,
+        _StubClock(PacingSignal.ON_TRACK), None, room,
+    )
+
+    assert "track_subscribed" not in room.handlers
+    session.emit("conversation_item_added", _ItemEvent("user", "Hi, ready."))
+    await asyncio.sleep(0.05)
+    assert [(t.role, t.content) for t in transcript.turns()] == [
+        ("candidate", "Hi, ready.")
+    ]
+    assert [b["role"] for b in backend.appended] == ["candidate"]
+
+
+def test_start_options_pins_candidate_only_on_real_dispatch():
+    """P14 pin: real dispatch pins RoomIO to candidate-{id} — an observer
+    joining first must never capture the pipeline link; console/dev mode
+    starts unpinned (testers join with arbitrary identities)."""
+    assert _start_options(True, "iv-7") == {
+        "room_options": RoomOptions(participant_identity="candidate-iv-7")
+    }
+    assert _start_options(False, "iv-7") == {}

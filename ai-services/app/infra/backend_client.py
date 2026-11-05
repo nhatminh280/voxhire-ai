@@ -13,9 +13,19 @@ logger = logging.getLogger(__name__)
 
 
 class BackendClient:
-    def __init__(self, backend_url: str, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        backend_url: str,
+        timeout: float = 10.0,
+        service_key: str = "",
+    ) -> None:
         self._base = backend_url.rstrip("/") + "/api/v1/interviews"
         self._timeout = timeout
+        # P14: hr-role transcript appends carry the internal service key —
+        # the backend accepts role "hr" only from the worker's sidecar, so
+        # the unauthenticated candidate path cannot fabricate trusted
+        # operator remarks.
+        self._service_key = service_key
 
     async def fetch_interview_context(self, interview_id: str) -> dict:
         """Return the interview detail (includes the ``plan`` key)."""
@@ -64,10 +74,19 @@ class BackendClient:
             body["kind"] = kind
         if by is not None:
             body["by"] = by
+        # Only the hr role is service-gated on the backend (P14); the legacy
+        # agent/candidate appends keep their exact pre-P14 wire format.
+        headers = (
+            {"X-Service-Key": self._service_key}
+            if role == "hr" and self._service_key
+            else None
+        )
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 r = await client.post(
-                    f"{self._base}/{interview_id}/transcript/append", json=body
+                    f"{self._base}/{interview_id}/transcript/append",
+                    json=body,
+                    headers=headers,
                 )
                 r.raise_for_status()
             return True

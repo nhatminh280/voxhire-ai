@@ -5,9 +5,12 @@ import os
 import random
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import httpx
+from livekit import rtc
 from livekit.agents import (
     AgentSession,
     JobContext,
@@ -15,6 +18,8 @@ from livekit.agents import (
     WorkerOptions,
     cli,
 )
+from livekit.agents.stt import SpeechEventType, StreamAdapter
+from livekit.agents.voice.room_io import RoomOptions
 from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
@@ -47,11 +52,34 @@ from app.infra.tts import build_tts
 logger = logging.getLogger("interview-agent")
 
 
+def _start_options(real_dispatch: bool, interview_id: str) -> dict:
+    """``session.start`` room kwargs for the dispatch mode (P14 pin).
+
+    Real dispatch pins RoomIO to the candidate identity so the voice pipeline
+    links the candidate — never an early-joining observer (unpinned, RoomIO
+    links the FIRST qualifying participant by arrival order). Console/dev
+    mode stays unpinned: testers join with arbitrary identities.
+    """
+    if not real_dispatch:
+        return {}
+    return {
+        "room_options": RoomOptions(
+            participant_identity=f"candidate-{interview_id}"
+        )
+    }
+
+
 async def entrypoint(ctx: JobContext) -> None:
     metadata = json.loads(ctx.job.metadata) if ctx.job.metadata else {}
-    backend = BackendClient(settings.backend_url)
+    backend = BackendClient(
+        settings.backend_url, service_key=settings.internal_service_key
+    )
 
-    if metadata.get("interview_id"):
+    # Real dispatch (backend-scheduled interview) vs console/dev mode — the
+    # P14 pin + HR sidecar apply only to real dispatch: console testers join
+    # with arbitrary identities, so pinning to candidate-{id} would break them.
+    real_dispatch = bool(metadata.get("interview_id"))
+    if real_dispatch:
         plan, config = await prepare_session(
             metadata, backend.fetch_interview_context
         )
@@ -109,6 +137,24 @@ async def entrypoint(ctx: JobContext) -> None:
     # carries no paced questions (v1) → the legacy LLM-led flow, unchanged.
     driver = _build_driver(session, plan, config, closed, reminding)
 
+    # HR voice sidecar (P14 tier 2, HR_VOICE_ENABLED): a second STT stream
+    # transcribes the observer's mic into the transcript as role "hr". The
+    # StreamAdapter wrap is mandatory — the plugin's raw stream() would dial
+    # a /realtime websocket our whisper-compatible endpoint does not serve
+    # (the framework wraps the session STT the same way). Kill-switched and
+    # real-dispatch-only; the agent pipeline itself never sees HR audio (the
+    # pinned input below drops every non-candidate track).
+    hr_voice: "HRVoiceSidecar | None" = None
+    if real_dispatch and settings.hr_voice_enabled:
+        hr_voice = HRVoiceSidecar(
+            stt=StreamAdapter(
+                stt=build_stt(settings, config.language),
+                vad=silero.VAD.load(),
+            ),
+            identity=f"hr-{config.interview_id}",
+        )
+        logger.info("hr voice sidecar armed for hr-%s", config.interview_id)
+
     await ctx.connect()
     # Wired after connect (no event can fire before session.start): the
     # transcript wiring publishes ui:transcript to the connected room.
@@ -120,8 +166,20 @@ async def entrypoint(ctx: JobContext) -> None:
         clock,
         driver,
         ctx.room,
+        hr_voice=hr_voice,
+        closed=closed,
     )
-    await session.start(agent=agent, room=ctx.room)
+    # Pin the voice pipeline to the candidate (P14): unpinned, RoomIO links
+    # the FIRST qualifying participant by arrival order — an HR observer
+    # joining before the candidate would capture the link (every candidate
+    # track ignored forever, and with close_on_disconnect the observer's
+    # browser closing would kill the whole session). Console/dev mode stays
+    # unpinned (testers join with arbitrary identities).
+    await session.start(
+        agent=agent,
+        room=ctx.room,
+        **_start_options(real_dispatch, config.interview_id),
+    )
 
     _wire_proctoring(
         session,
@@ -287,6 +345,19 @@ async def _publish_mic_control(
     )
 
 
+class HRVoiceSidecar(NamedTuple):
+    """HR observer voice (P14 tier 2): the sidecar STT + the observer identity.
+
+    ``stt`` is a StreamAdapter over the same STT endpoint the session uses
+    (client-side VAD segments speech; each END_OF_SPEECH becomes one HTTP
+    recognize call — finals only). ``identity`` is the server-chosen observer
+    identity whose MICROPHONE publications it transcribes.
+    """
+
+    stt: Any
+    identity: str
+
+
 def _wire_transcript(
     session: AgentSession,
     backend: BackendClient,
@@ -295,6 +366,8 @@ def _wire_transcript(
     clock: PacingClock,
     driver: "QuestionEngineDriver | None" = None,
     room: Any = None,
+    hr_voice: "HRVoiceSidecar | None" = None,
+    closed: asyncio.Event | None = None,
 ) -> None:
     """Record each finalized turn, flush it to the backend, and hint the UI.
 
@@ -306,6 +379,13 @@ def _wire_transcript(
 
     With a question-engine driver attached, turns are also tagged additively
     (phase_id / question_id / kind) and candidate turns feed the engine.
+
+    With an HR voice sidecar attached (P14, real dispatch + the flag), the
+    observer's mic is transcribed in parallel and lands as role ``"hr"``
+    turns — display + record only: they never feed the engine or the pacing
+    clock (the candidate-pinned session input keeps them out of the pipeline;
+    this side writes the transcript directly). ``closed`` (set on session
+    teardown) stops the sidecar from landing turns after the session ended.
     """
     flush_lock = asyncio.Lock()
     # Strong refs for fire-and-forget tasks (same reason as the driver's
@@ -390,6 +470,138 @@ def _wire_transcript(
                 "final": False,
             }
         )
+
+    if hr_voice is None or room is None:
+        return
+
+    # ── HR voice sidecar (P14 tier 2) ────────────────────────────────────
+    # One STT stream per HR mic publication. Finals land as role "hr" turns
+    # through the same append → ui:transcript → flush path as pipeline turns,
+    # but with NO clock.note_activity / driver note: pacing, silence timers
+    # and engine inputs stay candidate-only by construction.
+    hr_wired: set[str] = set()
+
+    def _session_over() -> bool:
+        return closed is not None and closed.is_set()
+
+    async def _hr_land(text: str) -> None:
+        if _session_over():
+            return
+        ts = time.time()
+        transcript.append("hr", text, ts=ts)
+        _publish_ui(
+            {
+                "type": "ui:transcript",
+                "role": "hr",
+                "text": text,
+                "ts": ts,
+                "final": True,
+            }
+        )
+        task = asyncio.create_task(
+            _flush(backend, interview_id, transcript, flush_lock)
+        )
+        bg.add(task)
+        task.add_done_callback(bg.discard)
+
+    async def _hr_consume(stream: Any) -> None:
+        # Fire-and-forget: an STT outage must not die silently inside this
+        # task — log it and stop consuming THIS publication's stream (a new
+        # mic publication re-arms a fresh stream).
+        try:
+            async for ev in stream:
+                if ev.type != SpeechEventType.FINAL_TRANSCRIPT:
+                    continue
+                alts = getattr(ev, "alternatives", None) or []
+                text = (
+                    str(getattr(alts[0], "text", "") or "").strip()
+                    if alts
+                    else ""
+                )
+                if text:
+                    await _hr_land(text)
+        except Exception:  # noqa: BLE001 - sidecar must never kill the job
+            logger.warning(
+                "hr sidecar stream failed; dropping it until the observer "
+                "re-publishes their mic",
+                exc_info=True,
+            )
+
+    async def _hr_pump(stream: Any, track: Any) -> None:
+        # Mirrors the session input's own stream settings (24k mono, 50ms
+        # frames) — the rate the STT path is proven against in production.
+        try:
+            # Inside the try: a track disposed between the subscribe event
+            # and this task's first run must not strand the paired consumer
+            # on a stream whose end_input never fires.
+            audio = rtc.AudioStream.from_track(
+                track=track,
+                sample_rate=24000,
+                num_channels=1,
+                frame_size_ms=50,
+            )
+            async for ev in audio:
+                stream.push_frame(ev.frame)
+        except Exception:  # noqa: BLE001 - sidecar must never kill the job
+            logger.warning(
+                "hr sidecar audio pump failed; dropping it until the "
+                "observer re-publishes their mic",
+                exc_info=True,
+            )
+        finally:
+            # Track gone (unpublish / unsubscribe / disconnect): commit the
+            # buffered tail so the final utterance is not lost. The adapter
+            # may already be closed (upstream failure) — that must not mask
+            # the original error or kill this task.
+            with suppress(Exception):
+                stream.end_input()
+
+    @room.on("track_subscribed")
+    def _on_hr_track(track: Any, publication: Any, participant: Any) -> None:
+        if _session_over():
+            return
+        if participant.identity != hr_voice.identity:
+            return
+        if getattr(publication, "source", None) != rtc.TrackSource.SOURCE_MICROPHONE:
+            return
+        if track.sid in hr_wired:
+            return
+        hr_wired.add(track.sid)
+        stream = hr_voice.stt.stream()
+        for task in (
+            asyncio.create_task(_hr_pump(stream, track)),
+            asyncio.create_task(_hr_consume(stream)),
+        ):
+            bg.add(task)
+            task.add_done_callback(bg.discard)
+
+    @room.on("track_unsubscribed")
+    def _on_hr_track_gone(
+        track: Any, publication: Any, participant: Any
+    ) -> None:
+        # A dropped subscription re-fires track_subscribed with the SAME sid
+        # once it re-establishes — forget the sid so the re-subscribe wires
+        # a fresh stream instead of being silently dropped forever (the
+        # permanent-dedupe trap; RoomIO re-creates its stream the same way).
+        if participant.identity != hr_voice.identity:
+            return
+        if getattr(publication, "source", None) != rtc.TrackSource.SOURCE_MICROPHONE:
+            return
+        hr_wired.discard(track.sid)
+
+    # The observer may have joined (and published) before the worker
+    # connected — scan existing publications, like RoomIO's own init scan.
+    for participant in room.remote_participants.values():
+        if participant.identity != hr_voice.identity:
+            continue
+        for publication in participant.track_publications.values():
+            if (
+                publication.subscribed
+                and publication.track is not None
+                and getattr(publication, "source", None)
+                == rtc.TrackSource.SOURCE_MICROPHONE
+            ):
+                _on_hr_track(publication.track, publication, participant)
 
 
 # Pre-written reminder lines live in data/sample-reminder.json so they can be
@@ -1277,16 +1489,31 @@ async def _flush(
         pending = transcript.pending()
         flushed = 0
         for turn in pending:
-            ok = await backend.append_transcript_turn(
-                interview_id,
-                turn.role,
-                turn.content,
-                turn.ts,
-                phase_id=turn.phase_id,
-                question_id=turn.question_id,
-                kind=turn.kind,
-                by=turn.by,
-            )
+            try:
+                ok = await backend.append_transcript_turn(
+                    interview_id,
+                    turn.role,
+                    turn.content,
+                    turn.ts,
+                    phase_id=turn.phase_id,
+                    question_id=turn.question_id,
+                    kind=turn.kind,
+                    by=turn.by,
+                )
+            except httpx.HTTPStatusError as exc:
+                # 401/422 = the backend deterministically rejects this turn
+                # (validation, or the P14 hr-role service handshake). Retrying
+                # can never succeed, and leaving it at the head of pending()
+                # would starve every later candidate/agent turn — drop it.
+                if exc.response.status_code in (401, 422):
+                    logger.warning(
+                        "transcript turn rejected (%s, role=%r); dropping it",
+                        exc.response.status_code,
+                        turn.role,
+                    )
+                    flushed += 1
+                    continue
+                raise
             if not ok:
                 break
             flushed += 1

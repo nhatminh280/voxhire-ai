@@ -7,7 +7,9 @@ tool) and recover idempotently from retries or crashes.
 
 from dataclasses import dataclass
 
-_VALID_ROLES = {"agent", "candidate"}
+# "hr" (P14 tier 2): the HR observer's spoken turns, transcribed by the
+# worker's sidecar STT stream — heard in the room, never fed to the engine.
+_VALID_ROLES = {"agent", "candidate", "hr"}
 # Turn kinds tagged by the question engine (P10b): which side of a paced
 # question a turn belongs to. None = untagged legacy / non-engine turn.
 _VALID_KINDS = {"ask", "reprompt", "skip", "answer", "followup"}

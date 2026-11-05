@@ -228,7 +228,11 @@ async def append_transcript_turn(
     The voice interview agent calls this after every turn so the inspector can
     score in near real time and the transcript survives a mid-session crash.
 
-    - role: 'agent' (the interviewer's spoken turn) or 'candidate' (their reply)
+    - role: 'agent' (the interviewer's spoken turn) or 'candidate' (their
+      reply). 'hr' is intentionally REJECTED here: hr turns are written only
+      by the worker's sidecar STT (service-authenticated), never by the LLM —
+      a spoken candidate instruction must not be able to fabricate a trusted
+      operator remark (P14 review).
     - content: the text of that turn
     - ts: optional epoch seconds when the turn happened
     """

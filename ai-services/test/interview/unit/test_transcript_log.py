@@ -30,6 +30,21 @@ def test_rejects_unknown_role():
         log.append("system", "nope", ts=1.0)
 
 
+def test_append_accepts_hr_role_untagged():
+    """P14 tier 2: the sidecar lands the HR observer's spoken turns as role
+    'hr' — a first-class role, always untagged (no engine question tags)."""
+    log = TranscriptLog()
+    log.append("hr", "Let's move on to the coding part.", ts=1.0)
+
+    (turn,) = log.turns()
+
+    assert turn.role == "hr"
+    assert turn.content == "Let's move on to the coding part."
+    assert turn.kind is None
+    assert turn.phase_id is None
+    assert turn.question_id is None
+
+
 def test_incremental_flush_tracks_pending():
     log = TranscriptLog()
     log.append("agent", "q1", ts=1.0)

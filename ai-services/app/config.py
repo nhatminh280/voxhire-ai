@@ -182,6 +182,14 @@ class Settings(BaseSettings):
     question_reprompt_max: int = 1
     question_babble_min_words: int = 2
 
+    # ========== HR VOICE (tier 2, P14) ==========
+    # HR observer speaks in the room: a sidecar STT stream transcribes the
+    # observer's mic into the transcript as role "hr" (never into the agent
+    # pipeline — that stays candidate-only via the pinned room input). Kill
+    # switch like QUESTION_ENGINE_ENABLED: off until a verified real
+    # two-human session flips it everywhere at once.
+    hr_voice_enabled: bool = False
+
     # ========== VOICE/DETECTION ==========
     # Voice activity detection and turn-taking (defaults in configs/ai-services.yml).
     silence_threshold_ms: int = 1500
