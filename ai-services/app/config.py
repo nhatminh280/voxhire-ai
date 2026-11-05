@@ -201,6 +201,7 @@ class Settings(BaseSettings):
     proctoring_cooldown_seconds: int = 15
     proctoring_max_violations: int = 5
     proctoring_allow_interruptions: bool = False
+    proctoring_tab_return_events: bool = False  # the browser sends tab_return (issue #9)
 
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).

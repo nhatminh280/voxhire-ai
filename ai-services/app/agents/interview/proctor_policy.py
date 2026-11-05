@@ -5,6 +5,12 @@ spoken reminder) turns one long absence into five "violations". This pure class 
 clock is passed in) groups signals into EPISODES: an episode ends when no signal arrives for
 ``gap_s``. Each new episode counts +1 at once; the cooldown (measured from the END of the last
 reminder's playout) only delays the spoken reminder. A long episode gets one extra reminder.
+
+The current browser reports ONE ``tab_switch`` per absence and, once it is back, a ``tab_return``
+info event. With ``return_events`` on, the extra reminder (and a start reminder that had to wait
+out the cooldown) is therefore timer-driven (``next_due`` / ``on_timer``) and a ``tab_return``
+(``on_return``) cancels it. With it off (old browser, or a browser that does not send the return)
+only a repeating signal can trigger the extra reminder, as before.
 """
 
 from dataclasses import dataclass
@@ -12,6 +18,9 @@ from typing import Literal
 
 EPISODE_GAP_S = 10.0  # silence of the signal stream that closes an episode (Claude chose)
 LONG_EPISODE_S = 30.0  # an episode this long gets one extra reminder (Claude chose)
+
+# Return-event kind -> the signal kind it ends (the browser reports it when the candidate is back).
+RETURN_KINDS: dict[str, str] = {"tab_return": "tab_switch"}
 
 # The one extra reminder of a long episode, fixed text (spec S1), no leading interjection.
 STILL_AWAY: dict[str, str] = {
@@ -46,11 +55,13 @@ class ProctorEpisodes:
         cooldown_s: float,
         gap_s: float = EPISODE_GAP_S,
         long_s: float = LONG_EPISODE_S,
+        return_events: bool = False,
     ) -> None:
         self._end_after = end_after
         self._cooldown_s = cooldown_s
         self._gap_s = gap_s
         self._long_s = long_s
+        self._return_events = return_events  # the browser sends a return event: timers are safe
         self.count = 0  # episodes opened so far
         self._last: float | None = None  # time of the latest signal
         self._start = 0.0  # time of the first signal of the open episode
@@ -59,6 +70,7 @@ class ProctorEpisodes:
         self._still_said = False
         self._speaking = False  # a reminder holds the line
         self._ended = False  # the ending notice was handed out
+        self._returned = False  # the open episode was ended by a return event
         self._quiet_until = 0.0  # no spoken reminder before this time
 
     def on_signal(self, kind: str, now: float) -> ProctorCue | None:
@@ -71,6 +83,7 @@ class ProctorEpisodes:
             self._kind = kind
             self._start_said = False
             self._still_said = False
+            self._returned = False
         self._last = now
         if self._speaking:
             return None
@@ -83,7 +96,12 @@ class ProctorEpisodes:
             self._start_said = True
             self._speaking = True
             return ProctorCue(self._kind, self.count, "start", False)
-        if not self._still_said and now - self._start >= self._long_s:
+        if (
+            not self._still_said
+            and self._signal_proves_absence(kind)
+            and not self._returned
+            and now - self._start >= self._long_s
+        ):
             self._still_said = True
             self._speaking = True
             return ProctorCue(self._kind, self.count, "still", False)
@@ -93,3 +111,45 @@ class ProctorEpisodes:
         """The reminder finished playing: the cooldown runs from here."""
         self._speaking = False
         self._quiet_until = now + self._cooldown_s
+
+    def _signal_proves_absence(self, kind: str) -> bool:
+        """A tab episode is only kept alive by its own kind: a ``gaze_away`` says nothing about
+        whether the candidate is back in the tab. Other episodes accept any kind (as before)."""
+        return kind == self._kind or self._kind not in RETURN_KINDS.values()
+
+    def on_return(self, kind: str, now: float) -> None:
+        """Take a return event (e.g. ``tab_return``): the candidate is back, stop reminding.
+
+        It only marks the open episode; the count and the ``gap_s`` grouping are untouched.
+        """
+        if self._last is None or RETURN_KINDS.get(kind) != self._kind:
+            return  # unknown kind, no episode, or the return of another kind of episode
+        self._returned = True
+
+    def next_due(self) -> float | None:
+        """Monotonic time from which ``on_timer`` may return a cue, or None (nothing pending)."""
+        if (
+            not self._return_events
+            or self._last is None
+            or self._ended
+            or self._returned
+            or self._kind not in RETURN_KINDS.values()
+        ):
+            return None
+        if not self._start_said:  # the episode opened during the cooldown / a playing reminder
+            return self._quiet_until
+        if not self._still_said:
+            return max(self._start + self._long_s, self._quiet_until)
+        return None
+
+    def on_timer(self, now: float) -> ProctorCue | None:
+        """Return the reminder that is due at ``now`` without a new signal, if any."""
+        due = self.next_due()
+        if due is None or self._speaking or now < due:
+            return None
+        self._speaking = True
+        if not self._start_said:
+            self._start_said = True
+            return ProctorCue(self._kind, self.count, "start", False)  # end decided at signal time
+        self._still_said = True
+        return ProctorCue(self._kind, self.count, "still", False)

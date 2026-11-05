@@ -108,3 +108,136 @@ def test_cue_carries_the_kind_that_opened_the_episode():
         assert p.on_signal("tab_switch", t) is None
     still = p.on_signal("tab_switch", 30.0)
     assert still == ProctorCue("gaze_away", 1, "still", False)
+
+
+# ---------- R6: one-shot tab_switch + tab_return, timer-driven reminders ----------
+
+def PR(**kw) -> ProctorEpisodes:
+    """Policy for a browser that sends ``tab_return`` (``return_events`` on), long_s 30."""
+    return ProctorEpisodes(end_after=5, cooldown_s=15.0, long_s=30.0, return_events=True, **kw)
+
+
+def test_other_kind_does_not_trigger_still():
+    p = P()
+    cue = p.on_signal("tab_switch", 0.0)
+    assert cue is not None and cue.step == "start"
+    p.reminder_done(3.0)
+    for t in range(5, 41, 5):  # the candidate is back, gaze_away keeps the episode alive
+        assert p.on_signal("gaze_away", float(t)) is None
+    assert p.count == 1
+
+
+def test_same_kind_repeat_still_works():
+    p = P()
+    out = run(p, [(float(t), "tab_switch") for t in range(0, 61, 6)])
+    assert [(t, step) for t, step, _, _ in out if step == "still"] == [(30.0, "still")]
+
+
+def test_returned_episode_never_still():
+    p = P()
+    assert p.on_signal("tab_switch", 0.0) is not None
+    p.reminder_done(3.0)
+    assert p.on_signal("tab_switch", 6.0) is None
+    p.on_return("tab_return", 8.0)
+    for t in range(12, 41, 6):  # repeats (gap <= 10 s) inside the same episode
+        assert p.on_signal("tab_switch", float(t)) is None
+    assert p.count == 1  # a return does not change the count
+
+
+def test_next_due_none_without_return_events():
+    p = P()  # default flag
+    assert p.next_due() is None  # no episode
+    p.on_signal("tab_switch", 0.0)
+    assert p.next_due() is None  # speaking
+    p.reminder_done(3.0)
+    assert p.next_due() is None  # open episode, flag off
+    p.on_return("tab_return", 5.0)
+    assert p.next_due() is None
+
+
+def test_timer_still_after_long_s():
+    p = PR()
+    cue = p.on_signal("tab_switch", 0.0)
+    assert cue == ProctorCue("tab_switch", 1, "start", False)
+    p.reminder_done(3.0)
+    assert p.next_due() == 30.0
+    assert p.on_timer(29.9) is None
+    assert p.on_timer(30.0) == ProctorCue("tab_switch", 1, "still", False)
+    assert p.next_due() is None
+    p.reminder_done(33.0)
+    assert p.next_due() is None and p.on_timer(99.0) is None
+
+
+def test_timer_respects_cooldown():
+    p = PR()
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(25.0)  # a slow playout: quiet until 40
+    assert p.next_due() == 40.0
+    assert p.on_timer(39.0) is None
+    assert p.on_timer(40.0) is not None
+
+
+def test_return_cancels_timer():
+    p = PR()
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)
+    p.on_return("tab_return", 20.0)
+    assert p.next_due() is None
+    assert p.on_timer(31.0) is None
+
+
+def test_deferred_start_after_cooldown():
+    p = PR()
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)  # quiet until 18
+    p.on_return("tab_return", 4.0)
+    assert p.on_signal("tab_switch", 16.0) is None  # episode 2, inside the cooldown
+    assert p.count == 2
+    assert p.next_due() == 18.0
+    assert p.on_timer(17.9) is None
+    assert p.on_timer(18.0) == ProctorCue("tab_switch", 2, "start", False)
+    p.reminder_done(21.0)
+    assert p.next_due() == 46.0  # still: 16 + 30
+
+
+def test_deferred_start_cancelled_by_return():
+    p = PR()
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)
+    p.on_return("tab_return", 4.0)
+    p.on_signal("tab_switch", 16.0)
+    p.on_return("tab_return", 17.0)
+    assert p.next_due() is None and p.on_timer(18.0) is None
+
+
+def test_on_timer_none_while_speaking():
+    p = PR()
+    p.on_signal("tab_switch", 0.0)  # the start reminder holds the line
+    assert p.on_timer(100.0) is None
+    p.reminder_done(3.0)
+    assert p.on_timer(100.0) is not None  # now the still cue is due
+
+
+def test_unknown_return_kind_noop():
+    p = PR()
+    p.on_return("tab_return", 1.0)  # no open episode
+    p.on_signal("tab_switch", 5.0)
+    p.reminder_done(8.0)
+    p.on_return("gaze_back", 9.0)  # unknown kind
+    assert p.next_due() == 35.0
+    assert p.count == 1
+
+
+def test_return_of_another_kind_does_not_end_the_episode():
+    p = PR()
+    p.on_signal("gaze_away", 0.0)  # a gaze episode is not ended by tab_return
+    p.reminder_done(3.0)
+    p.on_return("tab_return", 5.0)
+    assert p.on_signal("gaze_away", 31.0) is not None  # a signal-driven still still works
+
+
+def test_timer_only_for_tab_switch_episodes():
+    p = PR()
+    p.on_signal("gaze_away", 0.0)
+    p.reminder_done(3.0)
+    assert p.next_due() is None

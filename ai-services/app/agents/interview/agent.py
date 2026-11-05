@@ -28,7 +28,7 @@ from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.mic_watch import MicWatch
-from app.agents.interview.proctor_policy import STILL_AWAY, ProctorEpisodes
+from app.agents.interview.proctor_policy import RETURN_KINDS, STILL_AWAY, ProctorEpisodes
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
@@ -456,7 +456,9 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         session, ctx, closed, reminding, backend, interview_id, config.language,
         on_end=driver.mark_ended,  # R14
         episodes=ProctorEpisodes(  # S1: count away episodes, not reminders
-            end_after=_PROCTOR_END_AFTER, cooldown_s=_PROCTOR_REMINDER_COOLDOWN
+            end_after=_PROCTOR_END_AFTER,
+            cooldown_s=_PROCTOR_REMINDER_COOLDOWN,
+            return_events=settings.proctoring_tab_return_events,  # timers only with tab_return
         ),
         on_mic_lock=mic.lock_changed,
     )
@@ -1731,6 +1733,8 @@ def _wire_proctoring(
     reminder_task: asyncio.Task | None = None
     # Strong refs for fire-and-forget re-assert publishes (GC safety).
     bg: set[asyncio.Task] = set()
+    # R6: the one timer (single-flight) that fires a reminder no signal will trigger.
+    still_timer: asyncio.Task | None = None
 
     async def _mute_candidate(lock_id: str) -> None:
         fut = asyncio.get_running_loop().create_future()
@@ -1815,6 +1819,7 @@ def _wire_proctoring(
             reminding.clear()
             if episodes is not None:  # S1: the cooldown runs from the end of playout
                 episodes.reminder_done(time.monotonic())
+                _arm_still_timer()  # R6: a due reminder may have waited for this one
 
         if ending:
             # Mark the interview ended, then close the session so the agent
@@ -1831,22 +1836,44 @@ def _wire_proctoring(
             except Exception:  # noqa: BLE001 - leave regardless
                 logger.exception("backend end_interview failed")
             closed.set()
+            _cancel_still_timer()
 
-    def _on_episode_signal(kind: str) -> None:
-        """Episodes path (S1): the policy groups signals and decides when to speak."""
-        nonlocal reminder_task
+    def _cancel_still_timer() -> None:
+        nonlocal still_timer
+        if still_timer is not None and not still_timer.done():
+            still_timer.cancel()
+        still_timer = None
+
+    def _arm_still_timer() -> None:
+        """R6: (re)start the one timer for the reminder that is next due, if any."""
+        nonlocal still_timer
         assert episodes is not None
+        _cancel_still_timer()
         if closed.is_set():
             return
-        lang = "vi" if str(language or "").lower().startswith("vi") else "en"
-        if kind not in _REMINDER_DATA["reminders"][lang]:
-            return  # unknown kind — nothing to say
-        before = episodes.count
-        cue = episodes.on_signal(kind, time.monotonic())
-        if cue is None:
-            if episodes.count > before:
-                logger.info("proctoring episode %d opened during cooldown", episodes.count)
+        due = episodes.next_due()
+        if due is None:
             return
+
+        async def _fire() -> None:
+            try:  # wake early (and stay silent) when the session closes
+                await asyncio.wait_for(closed.wait(), max(0.0, due - time.monotonic()))
+                return
+            except asyncio.TimeoutError:
+                pass
+            cue = episodes.on_timer(time.monotonic())
+            if cue is not None:
+                _speak_cue(cue, _lang(), timer=True)
+
+        still_timer = asyncio.create_task(_fire())
+
+    def _lang() -> str:
+        return "vi" if str(language or "").lower().startswith("vi") else "en"
+
+    def _speak_cue(cue, lang: str, *, timer: bool = False) -> None:  # noqa: ANN001 (ProctorCue)
+        """Turn a policy cue into the spoken reminder (shared by signals and the timer)."""
+        nonlocal reminder_task
+        assert episodes is not None
         if cue.step == "still":
             line, ending = STILL_AWAY[lang], False
             logger.info(
@@ -1855,11 +1882,33 @@ def _wire_proctoring(
         else:
             line, _ = _proctor_line(cue.kind, cue.count, language)
             ending = cue.ending  # the policy owns the end decision
-            logger.info("proctoring episode %d opened (%s)", cue.count, cue.kind)
+            if timer:
+                logger.info(
+                    "proctoring episode %d: deferred reminder after cooldown", cue.count
+                )
+            else:
+                logger.info("proctoring episode %d opened (%s)", cue.count, cue.kind)
             if not line:  # no line for this kind: release the line, nothing to speak
                 episodes.reminder_done(time.monotonic())
                 return
         reminder_task = asyncio.create_task(_act(line, ending, cue.count, cue.kind))
+
+    def _on_episode_signal(kind: str) -> None:
+        """Episodes path (S1): the policy groups signals and decides when to speak."""
+        assert episodes is not None
+        if closed.is_set():
+            return
+        lang = _lang()
+        if kind not in _REMINDER_DATA["reminders"][lang]:
+            return  # unknown kind — nothing to say
+        before = episodes.count
+        cue = episodes.on_signal(kind, time.monotonic())
+        if cue is None:
+            if episodes.count > before:
+                logger.info("proctoring episode %d opened during cooldown", episodes.count)
+        else:
+            _speak_cue(cue, lang)
+        _arm_still_timer()  # R6: the signal may have opened an episode that needs a timer
 
     @ctx.room.on("data_received")
     def _on_data(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
@@ -1906,6 +1955,11 @@ def _wire_proctoring(
 
         kind = msg.get("kind")
         logger.info("proctoring violation: %s (%s)", kind, msg.get("severity"))
+        if episodes is not None and kind in RETURN_KINDS:  # R6: the candidate is back
+            episodes.on_return(kind, time.monotonic())
+            logger.info("proctoring return reported (%s)", kind)
+            _arm_still_timer()
+            return
         if msg.get("severity") != "high":
             return
 

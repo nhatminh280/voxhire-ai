@@ -666,6 +666,9 @@ async def test_episodes_path_reports_playout_end(monkeypatch):
         def reminder_done(self, now) -> None:
             self.done.append(now)
 
+        def next_due(self):
+            return None
+
     log: list = []
     room = _Room()
     room.local_participant = _EpParticipant()
@@ -689,6 +692,9 @@ async def test_episodes_path_still_cue_speaks_the_fixed_line(monkeypatch):
             return ProctorCue(kind, 1, "still", False)
 
         def reminder_done(self, now) -> None: ...
+
+        def next_due(self):
+            return None
 
     room = _Room()
     room.local_participant = _EpParticipant()
@@ -1122,3 +1128,127 @@ async def test_proctoring_without_mic_lock_still_works(monkeypatch):
     room.emit("data_received", _violation("tab_switch"))
     await _settle(reminding, sess, 1)
     assert len(sess.said) == 1
+
+
+# ---------- R6: tab_return routing and the timer-driven "still away" reminder ----------
+
+def _info(kind: str) -> SimpleNamespace:
+    return _data({"type": "proctor:violation", "kind": kind, "severity": "info"})
+
+
+def _return_rig(monkeypatch, episodes, closed: asyncio.Event | None = None):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    _wire_proctoring(sess, SimpleNamespace(room=room), closed or asyncio.Event(), reminding,
+                     _Backend(), "iv-1", "vi", episodes=episodes)
+    return room, reminding, sess
+
+
+async def test_tab_return_event_is_routed_not_counted(monkeypatch):
+    class Eps:
+        count = 0
+
+        def __init__(self) -> None:
+            self.returns: list[str] = []
+
+        def on_signal(self, kind, now):
+            raise AssertionError("an info return event is not a signal")
+
+        def on_return(self, kind, now) -> None:
+            self.returns.append(kind)
+
+        def next_due(self):
+            return None
+
+        def reminder_done(self, now) -> None: ...
+
+    eps = Eps()
+    room, reminding, sess = _return_rig(monkeypatch, eps)
+    room.emit("data_received", _info("tab_return"))
+    room.emit("data_received", _info("some_other_info"))  # not a return kind: ignored as before
+    await asyncio.sleep(0.02)
+    assert eps.returns == ["tab_return"] and sess.said == [] and not reminding.is_set()
+
+
+async def test_real_policy_count_unchanged_by_tab_return(monkeypatch):
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, return_events=True)
+    room, reminding, sess = _return_rig(monkeypatch, eps)
+    room.emit("data_received", _violation("tab_switch"))
+    room.emit("data_received", _info("tab_return"))
+    await _settle(reminding, sess, 1)
+    assert eps.count == 1 and len(sess.said) == 1
+
+
+async def test_timer_speaks_still_once_with_return_events(monkeypatch):
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, long_s=0.05, return_events=True)
+    room, reminding, sess = _return_rig(monkeypatch, eps)
+    room.emit("data_received", _violation("tab_switch"))  # the browser reports ONE tab_switch
+    await _settle(reminding, sess, 2)
+    await asyncio.sleep(0.1)  # no third line follows
+    assert len(sess.said) == 2 and sess.said[1] == STILL_AWAY["vi"] and eps.count == 1
+
+
+async def test_timer_stays_silent_after_a_return(monkeypatch):
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, long_s=0.05, return_events=True)
+    room, reminding, sess = _return_rig(monkeypatch, eps)
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    room.emit("data_received", _info("tab_return"))
+    await asyncio.sleep(0.15)
+    assert len(sess.said) == 1
+
+
+async def test_timer_does_not_run_without_return_events(monkeypatch):
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, long_s=0.05)  # old behaviour
+    room, reminding, sess = _return_rig(monkeypatch, eps)
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    await asyncio.sleep(0.15)
+    assert len(sess.said) == 1
+
+
+async def test_timer_speaks_deferred_start_after_cooldown(monkeypatch):
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.08, gap_s=0.01, long_s=5.0, return_events=True)
+    room, reminding, sess = _return_rig(monkeypatch, eps)
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    room.emit("data_received", _info("tab_return"))
+    await asyncio.sleep(0.02)  # past gap_s, still inside the cooldown
+    room.emit("data_received", _violation("tab_switch"))  # episode 2: counted, silent
+    assert eps.count == 2 and len(sess.said) == 1
+    await _settle(reminding, sess, 2)  # the timer speaks its start reminder when the cooldown ends
+    assert eps.count == 2 and len(sess.said) == 2 and sess.said[1] != STILL_AWAY["vi"]
+
+
+async def test_timer_cancelled_when_the_session_closes(monkeypatch):
+    closed = asyncio.Event()
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, long_s=0.1, return_events=True)
+    room, reminding, sess = _return_rig(monkeypatch, eps, closed)
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    closed.set()
+    await asyncio.sleep(0.25)
+    assert len(sess.said) == 1
+
+
+@pytest.mark.parametrize("flag", [True, False])
+async def test_orchestrator_session_passes_return_events_flag(monkeypatch, flag):
+    monkeypatch.setattr(agent_mod.settings, "proctoring_tab_return_events", flag)
+    rig = _Rig(monkeypatch)
+    seen: dict = {}
+    monkeypatch.setattr(agent_mod, "_wire_proctoring", lambda *a, **kw: seen.update(kw))
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    eps = seen["episodes"]
+    eps.on_signal("tab_switch", 0.0)
+    eps.reminder_done(1.0)
+    assert (eps.next_due() is not None) is flag  # timers only when the browser sends tab_return
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+def test_return_events_flag_is_off_by_default():
+    assert Settings.model_fields["proctoring_tab_return_events"].default is False
