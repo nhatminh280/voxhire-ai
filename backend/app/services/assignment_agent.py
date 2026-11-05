@@ -35,16 +35,68 @@ def _build_request(
         "position": interview.position,
         "jd_text": interview.jd_text or "",
         "cv_markdown": interview.cv_text or "",
-        "level": level,
+        # Explicit overrides (regenerate endpoint) win; otherwise the values
+        # HR chose at creation (B1 / F7). With a level the agent returns
+        # problems[] sized by the level rule.
+        "level": level or interview.level,
+        # Session language (B9): a vi session gets a Vietnamese statement
+        # even from an English JD. The agent always prefers this value.
+        "language": interview.language or "en",
         "track": track,
-        "coding_mode": coding_mode,
+        "coding_mode": coding_mode or interview.coding_mode,
         "assignment_brief": plan.get("assignment_brief", ""),
         "special_requirements": interview.special_requirements,
     }
 
 
-def _coding_bank() -> list[CodingChallenge]:
-    """Three ready-made coding challenges used as a fallback pool (2 DSA + 1 project)."""
+# Vietnamese title + statement per fallback challenge, keyed by function_name
+# (issue #11, B10). Same rule ai-services applies to a vi assignment: only the
+# prose is translated — code, identifiers, starter code and test cases stay
+# verbatim, so the grader and the editor are language-independent.
+_VI_TEXT: dict[str, tuple[str, str]] = {
+    "two_sum": (
+        "Tổng hai số",
+        "Cho mảng số nguyên `nums` và số nguyên `target`, trả về chỉ số của "
+        "hai số có tổng bằng `target`.\n\n"
+        "Ví dụ: nums = [2, 7, 11, 15], target = 9 -> [0, 1]",
+    ),
+    "is_valid": (
+        "Dấu ngoặc hợp lệ",
+        "Cho chuỗi `s` chỉ gồm các ký tự '()[]{}', kiểm tra chuỗi có hợp lệ "
+        "không: các dấu ngoặc phải được đóng đúng thứ tự.\n\n"
+        "Ví dụ: \"()[]{}\" -> True, \"(]\" -> False",
+    ),
+    "most_frequent_word": (
+        "Từ xuất hiện nhiều nhất",
+        "Viết hàm `most_frequent_word(text)` trả về từ xuất hiện nhiều nhất "
+        "trong `text` (không phân biệt hoa thường, tách theo khoảng trắng). "
+        "Nếu có nhiều từ bằng nhau, trả về từ xuất hiện trước.\n\n"
+        "Đây là bài dạng dự án — bạn ĐƯỢC dùng trợ lý lập trình AI.",
+    ),
+}
+
+
+def _is_vi(language: str | None) -> bool:
+    return (language or "").strip().lower().startswith("vi")
+
+
+def _coding_bank(language: str | None = "en") -> list[CodingChallenge]:
+    """Three ready-made coding challenges used as a fallback pool (2 DSA + 1 project).
+
+    ``language`` starting with "vi" returns the Vietnamese title/statement of
+    each challenge (everything else unchanged)."""
+    bank = _coding_bank_en()
+    if not _is_vi(language):
+        return bank
+    return [
+        c.model_copy(update=dict(zip(("title", "statement"), _VI_TEXT[c.function_name])))
+        if c.function_name in _VI_TEXT
+        else c
+        for c in bank
+    ]
+
+
+def _coding_bank_en() -> list[CodingChallenge]:
     return [
         CodingChallenge(
             mode=CodingMode.dsa,
@@ -165,11 +217,16 @@ def _mock_assignment(interview: Interview, track: str | None) -> Assignment:
             source="mock",
         )
 
-    bank = _coding_bank()
+    bank = _coding_bank(interview.language)
     coding = bank[hash(str(interview.id)) % len(bank)]
+    summary = (
+        "Bài code dự phòng (không gọi được Assignment Agent)."
+        if _is_vi(interview.language)
+        else "Fallback coding challenge (Assignment Agent unreachable)."
+    )
     return Assignment(
         type="coding",
-        summary="Fallback coding challenge (Assignment Agent unreachable).",
+        summary=summary,
         coding=coding,
         source="mock",
     )
@@ -194,7 +251,9 @@ async def generate_assignment(
     last_exc: Exception | None = None
     for attempt in range(_MAX_ATTEMPTS):
         try:
-            async with httpx.AsyncClient(timeout=settings.ai_request_timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=settings.assignment_request_timeout
+            ) as client:
                 resp = await client.post(settings.assignment_url, json=payload)
                 resp.raise_for_status()
                 return Assignment.model_validate(resp.json())

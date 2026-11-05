@@ -125,6 +125,12 @@ class InterviewDetail(BaseModel):
     candidate_name: str | None
     candidate_email: str | None
     position: str | None
+    # Session language ("en" / "vi") — the Orchestrator reads it here (B9).
+    language: str = "en"
+    # Seniority (intern / junior / mid / senior) and the HR coding-type
+    # override ("dsa" / "project"); None when not chosen (B1, F7).
+    level: str | None = None
+    coding_mode: str | None = None
     cv_filename: str | None
     cv_fields: dict | None
     plan: dict | None

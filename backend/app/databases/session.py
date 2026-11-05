@@ -61,5 +61,8 @@ async def init_db() -> None:
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS recording_url VARCHAR(1024)",
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id) ON DELETE SET NULL",
             "CREATE INDEX IF NOT EXISTS ix_interviews_created_by ON interviews (created_by)",
+            # B1 / F7 (issues #1, #8): seniority + HR coding-type override.
+            "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS level VARCHAR(16)",
+            "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS coding_mode VARCHAR(16)",
         ]:
             await conn.execute(sa.text(stmt))

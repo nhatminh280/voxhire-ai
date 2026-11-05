@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     # run to the mock plan. Wider than the ai-services-side bound so the
     # budget actually covers what it is sized for.
     planning_request_timeout: float = 360.0
+    # Assignment /generate builds a multi-problem set one problem at a time
+    # (one LLM turn each, retried once on bad JSON / duplicate / wrong type):
+    # measured 60.6 s for a junior pair, so ≥ 122 s (2× that) is required and
+    # a worst-case item can take 4 turns. A timeout silently falls back to the
+    # one-problem mock, so the budget is generous (issue #5, D3).
+    assignment_request_timeout: float = 180.0
 
     # --- LiveKit ---
     livekit_url: str = ""

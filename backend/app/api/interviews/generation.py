@@ -68,6 +68,26 @@ async def _read_cv(cv_file: UploadFile | None) -> tuple[bytes, str]:
     return cv_bytes, cv_file.filename or "cv.txt"
 
 
+_LEVELS = ("intern", "junior", "mid", "senior")
+_CODING_MODES = ("dsa", "project")
+
+
+def _parse_choice(value: str | None, allowed: tuple[str, ...], field: str) -> str | None:
+    """Shared input validation for an optional enum-like form field.
+
+    Blank or "auto" → None (let the AI-side rule decide); otherwise the
+    lower-cased value must be one of ``allowed`` (422 if not)."""
+    v = (value or "").strip().lower()
+    if not v or v == "auto":
+        return None
+    if v not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid {field} {value!r}. Use one of: {', '.join(allowed)} (or auto).",
+        )
+    return v
+
+
 async def _parse_scheduled_at(
     session: AsyncSession, scheduled_at: str | None
 ) -> datetime | None:
@@ -137,6 +157,8 @@ async def generate_link(
     candidate_email: str | None = Form(None),
     interview_language: str = Form("en", description="Interview language: 'en' or 'vi'"),
     scheduled_at: str | None = Form(None, description="ISO-8601 UTC datetime for the slot (optional)"),
+    level: str | None = Form(None, description="Seniority: intern / junior / mid / senior (blank or 'auto' = infer)"),
+    coding_mode: str | None = Form(None, description="Coding task type override: dsa / project (blank or 'auto' = rule by level + position)"),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> GenerateLinkResponse:
@@ -145,6 +167,8 @@ async def generate_link(
     back to back. New callers should POST /draft, review/refine the plan,
     then POST /{id}/approve (the invite email is sent at approval)."""
     cv_bytes, cv_filename = await _read_cv(cv_file)
+    parsed_level = _parse_choice(level, _LEVELS, "level")
+    parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
     parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
@@ -159,6 +183,8 @@ async def generate_link(
         language=(interview_language or "en").lower(),
         scheduled_at=parsed_scheduled_at,
         created_by=current_user.id,
+        level=parsed_level,
+        coding_mode=parsed_coding_mode,
     )
 
     # The review-before-link pipeline run inline: the same background task
@@ -222,6 +248,8 @@ async def create_draft(
     candidate_email: str | None = Form(None),
     interview_language: str = Form("en", description="Interview language: 'en' or 'vi'"),
     scheduled_at: str | None = Form(None, description="ISO-8601 UTC datetime for the slot (optional)"),
+    level: str | None = Form(None, description="Seniority: intern / junior / mid / senior (blank or 'auto' = infer)"),
+    coding_mode: str | None = Form(None, description="Coding task type override: dsa / project (blank or 'auto' = rule by level + position)"),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> DraftResponse:
@@ -232,6 +260,8 @@ async def create_draft(
     invite email: those move to POST /{id}/approve.
     """
     cv_bytes, cv_filename = await _read_cv(cv_file)
+    parsed_level = _parse_choice(level, _LEVELS, "level")
+    parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
     parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
@@ -246,6 +276,8 @@ async def create_draft(
         language=(interview_language or "en").lower(),
         scheduled_at=parsed_scheduled_at,
         created_by=current_user.id,
+        level=parsed_level,
+        coding_mode=parsed_coding_mode,
     )
 
     await activity_log_service.log(

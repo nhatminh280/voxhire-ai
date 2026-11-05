@@ -107,12 +107,19 @@ async def _plan_background(interview_id: UUID) -> None:
             )
             # Transient carrier: the Assignment Agent reads JD/CV straight
             # off the Interview model; it never touches the persisted row.
+            # language / level / coding_mode MUST be copied by hand: column
+            # defaults only apply on INSERT, so a transient row would send
+            # language=None and the agent fell back to an English, one-problem
+            # assignment for a vi junior session (issue #1, B1/B9).
             assignment_input = Interview(
                 id=interview.id,
                 position=interview.position,
                 jd_text=interview.jd_text,
                 special_requirements=interview.special_requirements,
                 cv_text=interview.cv_text,
+                language=interview.language,
+                level=interview.level,
+                coding_mode=interview.coding_mode,
             )
             plan, assignment = await asyncio.gather(
                 planning_agent.generate_plan(plan_req, cv_fields),

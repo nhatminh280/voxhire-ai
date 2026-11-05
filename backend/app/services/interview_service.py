@@ -47,6 +47,8 @@ async def create_draft(
     language: str = "en",
     scheduled_at: datetime | None = None,
     created_by: UUID | None = None,
+    level: str | None = None,
+    coding_mode: str | None = None,
 ) -> tuple[Interview, CVFields]:
     """Persist a DRAFT interview row (review-before-link) — no plan, no link.
 
@@ -80,6 +82,8 @@ async def create_draft(
         jd_text=jd_text,
         special_requirements=special_requirements,
         language=language,
+        level=level,
+        coding_mode=coding_mode,
         cv_filename=cv_filename,
         cv_path=cv_path,
         cv_text=cv_fields.raw_text,

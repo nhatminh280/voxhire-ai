@@ -30,6 +30,13 @@ class Interview(Base):
     # Language the interview is conducted in ("en", "vi"); flows to the agent
     # via dispatch metadata so STT/TTS/prompts switch per session.
     language: Mapped[str] = mapped_column(String(8), default="en", nullable=False)
+    # Candidate seniority (intern / junior / mid / senior), chosen by HR at
+    # creation (B1). Drives the Assignment Agent's problem count and
+    # difficulty; None = the agent infers it (pre-B1 rows).
+    level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # HR override of the coding task type ("dsa" / "project"); None = the
+    # AI-side rule decides from level + position (F7).
+    coding_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # CV artifacts
     cv_filename: Mapped[str | None] = mapped_column(String(512), nullable=True)
