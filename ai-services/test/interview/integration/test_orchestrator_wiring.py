@@ -1192,13 +1192,16 @@ async def test_timer_speaks_still_once_with_return_events(monkeypatch):
 
 
 async def test_timer_stays_silent_after_a_return(monkeypatch):
-    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, long_s=0.05, return_events=True)
-    room, reminding, sess = _return_rig(monkeypatch, eps)
+    closed = asyncio.Event()
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, long_s=0.4, return_events=True)
+    room, reminding, sess = _return_rig(monkeypatch, eps, closed)
     room.emit("data_received", _violation("tab_switch"))
     await _settle(reminding, sess, 1)
-    room.emit("data_received", _info("tab_return"))
-    await asyncio.sleep(0.15)
+    room.emit("data_received", _info("tab_return"))  # ~0.37 s before the still would be due
+    assert eps.next_due() is None
+    await asyncio.sleep(0.6)
     assert len(sess.said) == 1
+    closed.set()
 
 
 async def test_timer_does_not_run_without_return_events(monkeypatch):
@@ -1211,16 +1214,20 @@ async def test_timer_does_not_run_without_return_events(monkeypatch):
 
 
 async def test_timer_speaks_deferred_start_after_cooldown(monkeypatch):
-    eps = ProctorEpisodes(end_after=5, cooldown_s=0.08, gap_s=0.01, long_s=5.0, return_events=True)
-    room, reminding, sess = _return_rig(monkeypatch, eps)
+    closed = asyncio.Event()
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.4, gap_s=0.01, long_s=5.0, return_events=True)
+    room, reminding, sess = _return_rig(monkeypatch, eps, closed)
     room.emit("data_received", _violation("tab_switch"))
     await _settle(reminding, sess, 1)
     room.emit("data_received", _info("tab_return"))
-    await asyncio.sleep(0.02)  # past gap_s, still inside the cooldown
+    await asyncio.sleep(0.05)  # past gap_s, still inside the cooldown
     room.emit("data_received", _violation("tab_switch"))  # episode 2: counted, silent
-    assert eps.count == 2 and len(sess.said) == 1
+    assert eps.count == 2
+    assert eps.next_due() is not None and len(sess.said) == 1  # start reminder still waiting
     await _settle(reminding, sess, 2)  # the timer speaks its start reminder when the cooldown ends
     assert eps.count == 2 and len(sess.said) == 2 and sess.said[1] != STILL_AWAY["vi"]
+    closed.set()  # no armed timer left behind
+    await asyncio.sleep(0)
 
 
 async def test_timer_cancelled_when_the_session_closes(monkeypatch):
@@ -1252,3 +1259,78 @@ async def test_orchestrator_session_passes_return_events_flag(monkeypatch, flag)
 
 def test_return_events_flag_is_off_by_default():
     assert Settings.model_fields["proctoring_tab_return_events"].default is False
+
+
+class _GatedSess(_EpSess):
+    """A reminder keeps the line until ``gate`` opens (a long playout)."""
+
+    def __init__(self, reminding: asyncio.Event) -> None:
+        super().__init__(reminding)
+        self.gate = asyncio.Event()
+
+    def say(self, line, *, allow_interruptions):
+        super().say(line, allow_interruptions=allow_interruptions)
+        gate = self.gate
+
+        class Handle:
+            async def wait_for_playout(self_inner) -> None:
+                await gate.wait()
+
+        return Handle()
+
+
+@pytest.mark.parametrize("flag", [False, True])
+async def test_ending_that_came_due_while_speaking_is_spoken_and_ends(monkeypatch, flag):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 2)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding, closed, backend, ended = asyncio.Event(), asyncio.Event(), _Backend(), []
+    sess = _GatedSess(reminding)
+    eps = ProctorEpisodes(end_after=2, cooldown_s=0.0, gap_s=0.01, long_s=0.05, return_events=flag)
+    _wire_proctoring(sess, SimpleNamespace(room=room), closed, reminding, backend, "iv-1", "vi",
+                     on_end=lambda: ended.append(1), episodes=eps)
+    room.emit("data_received", _violation("tab_switch"))
+    while not sess.said:
+        await asyncio.sleep(0.005)
+    await asyncio.sleep(0.05)  # past gap_s while the first reminder still plays
+    room.emit("data_received", _violation("tab_switch"))  # episode 2 = end_after, line busy
+    assert eps.count == 2 and len(sess.said) == 1
+    sess.gate.set()  # the first reminder ends: the ending notice follows
+    await asyncio.wait_for(closed.wait(), WAIT)
+    assert len(sess.said) == 2 and STILL_AWAY["vi"] not in sess.said
+    assert ended == [1] and backend.ended == ["iv-1"]
+    await asyncio.sleep(0.15)  # nothing is spoken after the ending notice
+    assert len(sess.said) == 2
+
+
+async def test_timer_start_cue_without_a_line_rearms(monkeypatch):
+    class Eps:
+        count = 1
+
+        def __init__(self) -> None:
+            self.due_calls = 0
+            self.done = 0
+            self.fired = False
+
+        def on_signal(self, kind, now):
+            return None
+
+        def next_due(self):
+            self.due_calls += 1
+            return None if self.fired else 0.0
+
+        def on_timer(self, now):
+            self.fired = True
+            return ProctorCue("unheard_of", 1, "start", False)  # no line for this kind
+
+        def reminder_done(self, now):
+            self.done += 1
+
+    eps = Eps()
+    closed = asyncio.Event()
+    room, reminding, sess = _return_rig(monkeypatch, eps, closed)
+    room.emit("data_received", _violation("tab_switch"))
+    await asyncio.sleep(0.05)
+    assert eps.done == 1 and sess.said == [] and eps.due_calls >= 2  # armed again after the cue
+    closed.set()

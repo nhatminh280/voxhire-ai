@@ -1,6 +1,13 @@
 """ProctorEpisodes: signals group into episodes; one reminder per episode, one extra when long (S1)."""
 
-from app.agents.interview.proctor_policy import STILL_AWAY, ProctorCue, ProctorEpisodes
+import pytest
+
+from app.agents.interview.proctor_policy import (
+    EARLY_RETURN_S,
+    STILL_AWAY,
+    ProctorCue,
+    ProctorEpisodes,
+)
 
 
 def P(**kw) -> ProctorEpisodes:
@@ -137,11 +144,85 @@ def test_returned_episode_never_still():
     p = P()
     assert p.on_signal("tab_switch", 0.0) is not None
     p.reminder_done(3.0)
-    assert p.on_signal("tab_switch", 6.0) is None
     p.on_return("tab_return", 8.0)
-    for t in range(12, 41, 6):  # repeats (gap <= 10 s) inside the same episode
-        assert p.on_signal("tab_switch", float(t)) is None
+    for t in range(6, 41, 6):  # other kinds keep the episode alive after the return
+        assert p.on_signal("gaze_away", float(t)) is None
     assert p.count == 1  # a return does not change the count
+
+
+def test_releave_after_return_is_a_new_episode():
+    p = PR()
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)  # quiet until 18
+    p.on_return("tab_return", 5.0)
+    assert p.on_signal("tab_switch", 8.0) is None  # gap 8 <= 10, still a NEW episode (cooldown)
+    assert p.count == 2
+    assert p.next_due() == 18.0
+    assert p.on_timer(18.0) == ProctorCue("tab_switch", 2, "start", False)
+    p.reminder_done(20.0)
+    assert p.next_due() == 38.0  # still: 8 + 30
+
+
+def test_releave_after_return_counts_even_with_return_events_off():
+    p = P()
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)
+    p.on_return("tab_return", 5.0)
+    p.on_signal("tab_switch", 8.0)
+    assert p.count == 2
+
+
+def test_other_kind_after_return_keeps_the_gap_rule():
+    p = PR()
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)
+    p.on_return("tab_return", 5.0)
+    p.on_signal("gaze_away", 8.0)
+    assert p.count == 1
+
+
+def test_early_return_marks_the_next_tab_switch_returned():
+    p = PR()
+    p.on_return("tab_return", 0.0)  # the return overtook its tab_switch in the relay
+    cue = p.on_signal("tab_switch", 0.5)
+    assert cue == ProctorCue("tab_switch", 1, "start", False)
+    p.reminder_done(3.0)
+    assert p.next_due() is None  # no timer for an episode that is already over
+
+
+def test_early_return_expires_after_two_seconds():
+    p = PR()
+    p.on_return("tab_return", 0.0)
+    p.on_signal("tab_switch", EARLY_RETURN_S + 0.5)
+    p.reminder_done(5.0)
+    assert p.next_due() == EARLY_RETURN_S + 0.5 + 30.0
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_ending_swallowed_while_speaking_fires_after_done(flag):
+    p = ProctorEpisodes(end_after=2, cooldown_s=15.0, return_events=flag)
+    assert p.on_signal("tab_switch", 0.0) == ProctorCue("tab_switch", 1, "start", False)
+    assert p.on_signal("tab_switch", 12.0) is None  # episode 2 opens while the line is busy
+    assert p.count == 2
+    assert p.reminder_done(15.0) == ProctorCue("tab_switch", 2, "start", True)
+    assert p.next_due() is None and p.on_timer(99.0) is None  # nothing after the ending notice
+    assert p.on_signal("tab_switch", 30.0) is None
+    assert p.reminder_done(20.0) is None
+
+
+def test_reminder_done_without_pending_end_returns_none():
+    p = P()
+    p.on_signal("tab_switch", 0.0)
+    assert p.reminder_done(3.0) is None
+
+
+def test_on_timer_never_gives_a_plain_start_at_the_end_count():
+    p = ProctorEpisodes(end_after=2, cooldown_s=15.0, return_events=True)
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)
+    p.count = 2  # defensive: the count reached the limit without the ending being handed out
+    assert p.on_timer(30.0) == ProctorCue("tab_switch", 2, "start", True)
+    assert p.next_due() is None
 
 
 def test_next_due_none_without_return_events():
@@ -153,6 +234,17 @@ def test_next_due_none_without_return_events():
     assert p.next_due() is None  # open episode, flag off
     p.on_return("tab_return", 5.0)
     assert p.next_due() is None
+
+
+def test_next_due_none_without_return_events_in_cooldown_and_after_ending():
+    p = ProctorEpisodes(end_after=3, cooldown_s=15.0)
+    p.on_signal("tab_switch", 0.0)
+    p.reminder_done(3.0)  # quiet until 18
+    assert p.on_signal("tab_switch", 12.0) is None  # episode 2 opens inside the cooldown
+    assert p.count == 2 and p.next_due() is None  # start not said, flag off: no timer
+    cue = p.on_signal("tab_switch", 40.0)  # episode 3 reaches end_after: the ending cue
+    assert cue is not None and cue.ending
+    assert p.next_due() is None  # ended
 
 
 def test_timer_still_after_long_s():

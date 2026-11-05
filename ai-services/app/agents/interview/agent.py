@@ -1818,7 +1818,7 @@ def _wire_proctoring(
                 driver.resume()
             reminding.clear()
             if episodes is not None:  # S1: the cooldown runs from the end of playout
-                episodes.reminder_done(time.monotonic())
+                _release_line()  # may hand out an ending that waited for this reminder
                 _arm_still_timer()  # R6: a due reminder may have waited for this one
 
         if ending:
@@ -1840,7 +1840,11 @@ def _wire_proctoring(
 
     def _cancel_still_timer() -> None:
         nonlocal still_timer
-        if still_timer is not None and not still_timer.done():
+        if (
+            still_timer is not None
+            and not still_timer.done()
+            and still_timer is not asyncio.current_task()  # the timer re-arming from inside
+        ):
             still_timer.cancel()
         still_timer = None
 
@@ -1862,13 +1866,21 @@ def _wire_proctoring(
             except asyncio.TimeoutError:
                 pass
             cue = episodes.on_timer(time.monotonic())
-            if cue is not None:
+            if cue is not None:  # (no cue = line busy: the re-arm after reminder_done covers it)
                 _speak_cue(cue, _lang(), timer=True)
+                _arm_still_timer()  # a cue without a line must not lose the timer
 
         still_timer = asyncio.create_task(_fire())
 
     def _lang() -> str:
         return "vi" if str(language or "").lower().startswith("vi") else "en"
+
+    def _release_line() -> None:
+        """The reminder line is free again; speak the ending that was waiting for it, if any."""
+        assert episodes is not None
+        cue = episodes.reminder_done(time.monotonic())
+        if cue is not None:
+            _speak_cue(cue, _lang())
 
     def _speak_cue(cue, lang: str, *, timer: bool = False) -> None:  # noqa: ANN001 (ProctorCue)
         """Turn a policy cue into the spoken reminder (shared by signals and the timer)."""
@@ -1880,8 +1892,8 @@ def _wire_proctoring(
                 "proctoring episode %d still open: one more reminder", cue.count
             )
         else:
-            line, _ = _proctor_line(cue.kind, cue.count, language)
-            ending = cue.ending  # the policy owns the end decision
+            line, final = _proctor_line(cue.kind, cue.count, language)
+            ending = cue.ending or final  # a final notice is never spoken without ending
             if timer:
                 logger.info(
                     "proctoring episode %d: deferred reminder after cooldown", cue.count
@@ -1889,7 +1901,7 @@ def _wire_proctoring(
             else:
                 logger.info("proctoring episode %d opened (%s)", cue.count, cue.kind)
             if not line:  # no line for this kind: release the line, nothing to speak
-                episodes.reminder_done(time.monotonic())
+                _release_line()
                 return
         reminder_task = asyncio.create_task(_act(line, ending, cue.count, cue.kind))
 
