@@ -14,15 +14,16 @@ The same Docker image also runs the `interview-agent` worker, with its own comma
 
 | Agent | Role |
 | --- | --- |
-| Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs |
+| Planning Agent | Reads the CV + JD + HR requirements and writes the interview, evaluation and assignment briefs plus a phased question set; reworks the question set from HR feedback (refine) |
 | Assignment Agent | Builds a coding or cognitive assignment from the hiring context |
 | Coding Assistant | Answers the candidate's questions in the editor when enabled |
-| Inspector Agent | Scores the transcript, assignment result and proctoring events; renders the markdown/PDF report |
-| Interview Agent worker | Joins the LiveKit room, runs STT -> LLM -> TTS, interviews the candidate and uses the MCP tools |
+| Inspector Agent | Scores the transcript, assignment result and proctoring events against the plan; rolls up question coverage (planned / asked / skipped); renders the markdown/PDF report (en/vi) |
+| Interview Agent worker | Joins the LiveKit room, runs STT -> LLM -> TTS, interviews the candidate, publishes the live transcript and phase progress, obeys HR control relays and uses the MCP tools |
 
 ## Use cases
 
-- The backend calls `POST /api/v1/planning/plan` when HR creates an interview.
+- The backend calls `POST /api/v1/planning/plan` in the background when HR creates a
+  draft interview, and `POST /api/v1/planning/refine` when HR refines the draft plan.
 - The backend calls `POST /api/v1/assignment/generate` to prepare the assignment before
   the candidate joins.
 - The backend calls `POST /api/v1/coding-assistant/chat` when the candidate asks the AI
@@ -60,6 +61,8 @@ PlanRequest
   -> deterministic grounding: JD requirements, skill match, problem bank
   -> one "analyst" LLM call overlays meaning-aware grounding (falls back to keywords)
   -> 3 separate LLM calls, in sequence: interview, evaluation and assignment briefs
+  -> a 4th call: the question set — optional phases[] (kinds quiz / qa / coding /
+     cognitive), validated and repaired in code, deterministic fallback on failure
   -> validated InterviewPlan
   -> returned to the backend
 ```
@@ -71,9 +74,17 @@ LiveKit dispatch metadata: { interview_id, config }
   -> fetch the context from the backend
   -> create an AgentSession (STT, LLM, TTS, VAD/turn detection)
   -> speak the intro
-  -> record the transcript incrementally
+  -> record the transcript incrementally and publish it live (ui:transcript)
+  -> optional question engine: ask the plan's questions verbatim, silence pacing,
+     one re-prompt then auto-skip, phase progress broadcast (ui:phase_changed)
+  -> obey HR relays: skip a question, mute/unmute the candidate, speak a line, end
   -> react to proctoring, switch to the assignment, end the interview
 ```
+
+The session is pinned to the candidate's identity, so an HR observer in the room is
+never mistaken for the candidate. With `HR_VOICE_ENABLED`, a sidecar STT transcribes the
+observer's microphone into transcript turns with role `hr`; those turns never count as
+the candidate's answer and never drive the question pacing.
 
 ## REST API
 
@@ -81,6 +92,7 @@ LiveKit dispatch metadata: { interview_id, config }
 | --- | --- | --- |
 | `GET` | `/health` | Liveness probe |
 | `POST` | `/api/v1/planning/plan` | Build an `InterviewPlan` from the CV/JD |
+| `POST` | `/api/v1/planning/refine` | Rework the plan's question set from HR feedback (one bounded call) |
 | `POST` | `/api/v1/assignment/generate` | Build a coding/cognitive assignment |
 | `POST` | `/api/v1/coding-assistant/chat` | Coding-assistant reply |
 | `POST` | `/api/v1/inspector/evaluate` | Score the interview and build the report |
@@ -100,7 +112,7 @@ Interview tools at `/mcp/sse`:
 | `switch_mode` | Switch the UI between `interview` and `code` |
 | `end_interview` | End the interview and leave the room |
 | `send_message_to_candidate` | Send a message over the LiveKit data channel |
-| `append_transcript_turn` | Write one conversation turn to the backend |
+| `append_transcript_turn` | Write one conversation turn to the backend (roles `agent` / `candidate` only — `hr` turns come from the worker's sidecar, never the LLM) |
 | `set_coding_assistant` | Enable/disable the coding assistant in the UI |
 | `get_live_snapshot` | A combined snapshot for decision-making |
 | `get_sandbox_files` | Files from the Sandpack project (project mode) |
@@ -133,6 +145,8 @@ Main groups:
 | Coding Assistant | `coding_assistant_model`, `coding_assistant_temperature` |
 | Inspector | `inspector_model`, `inspector_temperature`, `inspector_max_tokens` |
 | Interview worker | `livekit_url`, `agent_name`, `language`, `mcp_sse_url`, `duration_minutes` |
+| Question engine | `question_engine_enabled` (kill switch, default false), `per_question_silence_sec`, `question_reprompt_max`, `question_babble_min_words` |
+| HR voice | `hr_voice_enabled` (kill switch, default false) |
 | STT/TTS | `stt_base_url`, `stt_model`, `tts_base_url`, `tts_voice`, plus the Vietnamese variants |
 | Observability | `otel_enabled`, `otel_otlp_endpoint`, `otel_console`, `otel_sensitive` |
 
@@ -182,7 +196,8 @@ docker compose --profile dev up -d --build ai-services interview-agent
 ```bash
 cd ai-services
 pip install -r requirements-dev.txt
-python -m pytest test app/test
+python -m pytest                                   # pytest.ini testpaths
+python -m pytest test/console/test_scripted_run.py # question-engine scripted run
 ```
 
 ## Layout

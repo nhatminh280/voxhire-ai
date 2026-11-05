@@ -144,7 +144,12 @@ class _FakeBackend:
         phase_id: str | None = None,
         question_id: str | None = None,
         kind: str | None = None,
+        by: str | None = None,
     ) -> bool:
+        # Mirrors BackendClient.append_transcript_turn exactly — P12 added
+        # the skip attribution ``by``; a fake without it made every flush
+        # raise TypeError (this gate lives outside pytest.ini testpaths, so
+        # only run_tests.sh / CI ever saw it).
         self.appended.append(
             {
                 "interview_id": interview_id,
@@ -154,6 +159,7 @@ class _FakeBackend:
                 "phase_id": phase_id,
                 "question_id": question_id,
                 "kind": kind,
+                "by": by,
             }
         )
         return True

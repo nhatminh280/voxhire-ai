@@ -29,13 +29,17 @@ def _no_network_grounding(monkeypatch):
     its chat client through the factory before the mocked briefs run, and
     both are branch-specific (main's yml carries the defaults; glm-api
     empties the yml to env-required and the factory fails fast on a blank
-    endpoint). The env vars satisfy both branches.
+    endpoint). The env vars satisfy both branches. The API key too: the
+    chat client passes ``settings.openai_api_key or None`` and the SDK then
+    requires OPENAI_API_KEY in the env — a machine without a .env (CI)
+    raised SettingNotFoundError before any mocked call ran.
 
     The v2 phases call is stubbed the same way as the briefs (a real call
     would hit the network); each test overrides it to shape the outcome.
     """
     monkeypatch.setenv("OPENAI_BASE_URL", "http://test:8100/v1")
     monkeypatch.setenv("LLM_MODEL", "test-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
     async def passthrough(client, req, base):
         return base
