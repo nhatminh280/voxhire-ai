@@ -1,8 +1,9 @@
+import dataclasses
 import logging
 import re
 from functools import lru_cache
 
-from livekit.agents import DEFAULT_API_CONNECT_OPTIONS
+from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, tts as _lk_tts
 from livekit.plugins import openai
 from livekit.plugins.openai import tts as _openai_tts
 
@@ -296,12 +297,25 @@ def normalize_vietnamese_tts_text(text: str, en_voice: bool = False) -> str:
     return _STRAY_TAG_RE.sub("", spelled)
 
 
+# A dead primary must hand over to the fallback within ~1.5 s: no retries on
+# the primary and a short connect timeout (a stopped container fails at once;
+# this caps an unreachable host).
+PRIMARY_CONNECT_TIMEOUT_S = 1.5
+
+
 class VietnameseNormalizingTTS(openai.TTS):
     """TTS that normalizes Vietnamese text (acronym spelling) before synthesis."""
 
-    def __init__(self, *args, en_voice: bool = False, **kwargs):
+    def __init__(
+        self,
+        *args,
+        en_voice: bool = False,
+        connect_timeout: float | None = None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self._en_voice = en_voice
+        self._connect_timeout = connect_timeout
 
     def synthesize(
         self,
@@ -309,14 +323,23 @@ class VietnameseNormalizingTTS(openai.TTS):
         *,
         conn_options=DEFAULT_API_CONNECT_OPTIONS,
     ):
+        if self._connect_timeout is not None:
+            conn_options = dataclasses.replace(
+                conn_options,
+                timeout=min(conn_options.timeout, self._connect_timeout),
+            )
         return super().synthesize(
             normalize_vietnamese_tts_text(text, en_voice=self._en_voice),
             conn_options=conn_options,
         )
 
 
-def build_tts(settings: Settings, language: str | None = None) -> openai.TTS:
-    """Build the TTS plugin for the session language (falls back to settings)."""
+def build_tts(settings: Settings, language: str | None = None) -> _lk_tts.TTS:
+    """Build the TTS plugin for the session language (falls back to settings).
+
+    Vietnamese with ``tts_vi_fallback_base_url`` set returns a FallbackAdapter:
+    VieNeu (``tts_vi_base_url``) first, gTTS (the fallback URL) when it fails.
+    """
     lang = (language or settings.language or "en").lower()
     tts_cls = openai.TTS
     extra = {}
@@ -327,6 +350,8 @@ def build_tts(settings: Settings, language: str | None = None) -> openai.TTS:
         voice = settings.tts_vi_voice
         tts_cls = VietnameseNormalizingTTS
         extra["en_voice"] = settings.tts_vi_en_voice
+        if settings.tts_vi_fallback_base_url:
+            return _build_vi_with_fallback(settings, api_key)
     else:
         base_url = settings.tts_base_url
         # The openai plugin rejects an empty key at construction; fall back to a
@@ -342,3 +367,30 @@ def build_tts(settings: Settings, language: str | None = None) -> openai.TTS:
         response_format=settings.tts_response_format,
         **extra,
     )
+
+
+def _build_vi_with_fallback(settings: Settings, api_key: str) -> _lk_tts.FallbackAdapter:
+    """VieNeu (plain text, own voice) first, gTTS (``<en>`` tags) second.
+
+    Both speak 24 kHz mono WAV, so the adapter never resamples. The WAV the
+    plugin decodes arrives incrementally (VieNeu streams), so the shared
+    ``tts_response_format`` stays.
+    """
+    primary = VietnameseNormalizingTTS(
+        model=settings.tts_vi_model,
+        voice=settings.tts_vi_voice,
+        base_url=settings.tts_vi_base_url,
+        api_key=api_key,
+        response_format=settings.tts_response_format,
+        en_voice=settings.tts_vi_primary_en_voice,
+        connect_timeout=PRIMARY_CONNECT_TIMEOUT_S,
+    )
+    fallback = VietnameseNormalizingTTS(
+        model=settings.tts_vi_fallback_model,
+        voice=settings.tts_vi_fallback_voice or settings.tts_vi_voice,
+        base_url=settings.tts_vi_fallback_base_url,
+        api_key=api_key,
+        response_format=settings.tts_response_format,
+        en_voice=settings.tts_vi_en_voice,
+    )
+    return _lk_tts.FallbackAdapter([primary, fallback], max_retry_per_tts=0)

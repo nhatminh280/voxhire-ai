@@ -158,7 +158,15 @@ class Settings(BaseSettings):
     tts_vi_api_key: str = ""
     tts_vi_model: str = ""
     tts_vi_voice: str = ""
+    # Applies to the gTTS engine: it voices <en>...</en> spans.
     tts_vi_en_voice: bool = True
+    # VieNeu is bilingual and reads plain text: same flag, for the primary engine.
+    tts_vi_primary_en_voice: bool = False
+    # When tts_vi_fallback_base_url is set, tts_vi_base_url is the primary (VieNeu)
+    # and this is the gTTS fallback; empty keeps a single engine.
+    tts_vi_fallback_base_url: str = ""
+    tts_vi_fallback_model: str = "tts-1"
+    tts_vi_fallback_voice: str = ""
 
     # Interview worker — MCP toolbox URL and session defaults
     mcp_sse_url: str = "http://localhost:8001/mcp/sse"
