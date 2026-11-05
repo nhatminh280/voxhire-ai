@@ -117,51 +117,209 @@ def test_a_dead_primary_fails_over_without_retries_or_long_connects():
     assert tts_mod.PRIMARY_CONNECT_TIMEOUT_S <= 1.5
 
 
-def test_primary_clamps_the_connect_timeout_fallback_does_not(monkeypatch):
-    seen = []
+class _Recorder:
+    """Stands in for the primary's stream class and for openai.TTS.synthesize."""
+
+    def __init__(self):
+        self.calls = []
+
+    def stream(self, **kw):
+        self.calls.append(("primary", kw))
+        return object()
+
+    def plugin(self, tts_self, text, *, conn_options):
+        self.calls.append(("plugin", {"input_text": text, "conn_options": conn_options}))
+        return object()
+
+
+@pytest.fixture
+def recorder(monkeypatch):
+    rec = _Recorder()
+    monkeypatch.setattr(tts_mod, "_ShortReadAudioStream", rec.stream)
     monkeypatch.setattr(
         openai.TTS,
         "synthesize",
-        lambda self, text, *, conn_options: seen.append(conn_options.timeout),
+        lambda self, text, *, conn_options: rec.plugin(self, text, conn_options=conn_options),
     )
+    return rec
+
+
+def test_primary_clamps_the_connect_timeout_fallback_does_not(recorder):
     vi = build_tts(_settings(tts_vi_fallback_base_url="http://tts-vi:8881/v1"), "vi")
     primary, fallback = vi._tts_instances
     slow = dataclasses.replace(DEFAULT_API_CONNECT_OPTIONS, timeout=10.0)
     primary.synthesize("Xin chào", conn_options=slow)
     fallback.synthesize("Xin chào", conn_options=slow)
-    assert seen == [tts_mod.PRIMARY_CONNECT_TIMEOUT_S, 10.0]
+    assert [(who, kw["conn_options"].timeout) for who, kw in recorder.calls] == [
+        ("primary", tts_mod.PRIMARY_CONNECT_TIMEOUT_S),
+        ("plugin", 10.0),
+    ]
 
 
-def test_a_timeout_already_shorter_is_kept(monkeypatch):
-    seen = []
-    monkeypatch.setattr(
-        openai.TTS,
-        "synthesize",
-        lambda self, text, *, conn_options: seen.append(conn_options.timeout),
-    )
+def test_a_timeout_already_shorter_is_kept(recorder):
     vi = build_tts(_settings(tts_vi_fallback_base_url="http://tts-vi:8881/v1"), "vi")
     primary = vi._tts_instances[0]
     primary.synthesize(
         "Xin chào", conn_options=dataclasses.replace(DEFAULT_API_CONNECT_OPTIONS, timeout=0.5)
     )
-    assert seen == [0.5]
+    assert recorder.calls[0][1]["conn_options"].timeout == 0.5
 
 
-def test_each_engine_normalizes_with_its_own_flag(monkeypatch):
+def test_each_engine_normalizes_with_its_own_flag(monkeypatch, recorder):
     seen = []
     monkeypatch.setattr(
         tts_mod,
         "normalize_vietnamese_tts_text",
         lambda text, en_voice=False: seen.append(en_voice) or text,
     )
-    monkeypatch.setattr(
-        openai.TTS, "synthesize", lambda self, text, *, conn_options: None
-    )
     vi = build_tts(_settings(tts_vi_fallback_base_url="http://tts-vi:8881/v1"), "vi")
     primary, fallback = vi._tts_instances
     primary.synthesize("Xin chào")
     fallback.synthesize("Xin chào")
     assert seen == [False, True]  # VieNeu: spelled acronyms; gTTS: <en> tags
+
+
+def test_primary_has_its_own_read_timeout_and_the_fallback_keeps_the_plugin_default(recorder):
+    vi = build_tts(_settings(tts_vi_fallback_base_url="http://tts-vi:8881/v1"), "vi")
+    primary, fallback = vi._tts_instances
+    assert primary._read_timeout == tts_mod.PRIMARY_READ_TIMEOUT_S == 4.0
+    assert fallback._read_timeout is None
+    primary.synthesize("Xin chào")
+    fallback.synthesize("Xin chào")
+    assert [who for who, _ in recorder.calls] == ["primary", "plugin"]
+    assert recorder.calls[0][1]["read_timeout"] == 4.0
+    # Single engine (no fallback URL): exactly the old behaviour, plugin stream.
+    single = build_tts(_settings(), "vi")
+    assert single._read_timeout is None
+
+
+def test_primary_stream_sends_the_short_read_timeout_to_the_http_client():
+    import asyncio
+
+    import httpx
+
+    vi = build_tts(_settings(tts_vi_fallback_base_url="http://tts-vi:8881/v1"), "vi")
+    primary = vi._tts_instances[0]
+    seen = {}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        raise RuntimeError("stop here")  # the request itself is not needed
+
+    primary._client.audio.speech.with_streaming_response.create = fake_create
+    options = dataclasses.replace(DEFAULT_API_CONNECT_OPTIONS, max_retry=0)
+
+    async def run():
+        stream = primary.synthesize("Xin chào", conn_options=options)
+        with pytest.raises(Exception):
+            async with stream:
+                async for _ in stream:
+                    pass
+
+    asyncio.run(run())
+    timeout = seen["timeout"]
+    assert isinstance(timeout, httpx.Timeout)
+    assert (timeout.read, timeout.connect) == (4.0, 1.5)
+    assert seen["stream_format"] == "audio" and seen["response_format"] == "wav"
+
+
+# --- failover, end to end through the real FallbackAdapter -------------------
+
+
+class _SpeakingFallback(lk_tts.TTS):
+    """A fake gTTS: emits 0.1 s of 24 kHz PCM immediately."""
+
+    def __init__(self):
+        super().__init__(
+            capabilities=lk_tts.TTSCapabilities(streaming=False),
+            sample_rate=24000,
+            num_channels=1,
+        )
+
+    def synthesize(self, text, *, conn_options=DEFAULT_API_CONNECT_OPTIONS):
+        return _SpeakingStream(tts=self, input_text=text, conn_options=conn_options)
+
+
+class _SpeakingStream(lk_tts.ChunkedStream):
+    async def _run(self, output_emitter):
+        output_emitter.initialize(
+            request_id="fallback", sample_rate=24000, num_channels=1, mime_type="audio/pcm"
+        )
+        output_emitter.push(bytes(2 * 2400))
+        output_emitter.flush()
+
+
+def _failover(primary_url, monkeypatch, read_timeout=0.3):
+    import asyncio
+    import time
+
+    monkeypatch.setattr(tts_mod, "PRIMARY_READ_TIMEOUT_S", read_timeout)
+    primary = VietnameseNormalizingTTS(
+        model="tts-1", voice="main", base_url=primary_url, api_key="local",
+        response_format="wav", en_voice=False,
+        connect_timeout=tts_mod.PRIMARY_CONNECT_TIMEOUT_S,
+        read_timeout=read_timeout,
+    )
+    adapter = lk_tts.FallbackAdapter([primary, _SpeakingFallback()], max_retry_per_tts=0)
+
+    async def run():
+        t0 = time.perf_counter()
+        first = None
+        seconds = 0.0
+        async with adapter.synthesize("Xin chào") as stream:
+            async for ev in stream:
+                first = first if first is not None else time.perf_counter() - t0
+                seconds += ev.frame.samples_per_channel / ev.frame.sample_rate
+        status = [st.available for st in adapter._status]
+        await adapter.aclose()
+        await primary.aclose()
+        return first, seconds, status
+
+    return asyncio.run(run())
+
+
+def test_a_refused_primary_falls_back_at_once(monkeypatch):
+    first, seconds, status = _failover("http://127.0.0.1:9/v1", monkeypatch)
+    assert first < 1.5
+    assert seconds == pytest.approx(0.1, abs=0.01)  # the fallback spoke
+    assert status == [False, True]
+
+
+def test_a_hung_primary_falls_back_within_the_read_timeout(monkeypatch):
+    import asyncio
+    import time
+
+    async def serve():
+        async def handler(reader, writer):  # accepts, reads, never answers
+            try:
+                await reader.read(65536)
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                writer.close()
+
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        return server, server.sockets[0].getsockname()[1]
+
+    monkeypatch.setattr(tts_mod, "PRIMARY_READ_TIMEOUT_S", 0.3)
+
+    async def main():
+        server, port = await serve()
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(
+                None, lambda: _failover(f"http://127.0.0.1:{port}/v1", monkeypatch)
+            )
+        finally:
+            server.close()
+
+    t0 = time.perf_counter()
+    first, seconds, status = asyncio.run(main())
+    assert first < 1.5  # 0.3 s read timeout, not the plugin's 30 s
+    assert time.perf_counter() - t0 < 3
+    assert seconds == pytest.approx(0.1, abs=0.01)
+    assert status == [False, True]
 
 
 def test_english_ignores_the_vietnamese_fallback():

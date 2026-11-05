@@ -3,7 +3,15 @@ import logging
 import re
 from functools import lru_cache
 
-from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, tts as _lk_tts
+import httpx
+import openai as _openai_sdk
+from livekit.agents import (
+    DEFAULT_API_CONNECT_OPTIONS,
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    tts as _lk_tts,
+)
 from livekit.plugins import openai
 from livekit.plugins.openai import tts as _openai_tts
 
@@ -297,10 +305,62 @@ def normalize_vietnamese_tts_text(text: str, en_voice: bool = False) -> str:
     return _STRAY_TAG_RE.sub("", spelled)
 
 
-# A dead primary must hand over to the fallback within ~1.5 s: no retries on
-# the primary and a short connect timeout (a stopped container fails at once;
-# this caps an unreachable host).
+# A dead primary must hand over to the fallback quickly. Refused/unreachable:
+# no retries and a short connect timeout (a stopped container fails at once, so
+# ~0.6 s to the first gTTS audio). Hung (accepts, then no bytes): the plugin
+# hardcodes a 30 s read timeout, so the primary uses its own stream class with a
+# short one. tts-vieneu sends response headers only once the first audio exists,
+# so this read timeout is a time-to-first-audio guard and also bounds a stall
+# between chunks. Keep it above the service's FIRST_AUDIO_TIMEOUT_S (3 s).
 PRIMARY_CONNECT_TIMEOUT_S = 1.5
+PRIMARY_READ_TIMEOUT_S = 4.0
+
+
+class _ShortReadAudioStream(_openai_tts.AudioChunkedStream):
+    """The plugin's raw-audio stream with a caller-chosen read timeout.
+
+    ``_run`` is a copy of ``AudioChunkedStream._run`` of livekit-plugins-openai
+    1.6.9 with ONLY the request ``timeout`` changed (read instead of 30 s). A
+    unit test pins the timeout value actually sent, so a plugin upgrade that
+    changes the method is noticed.
+    """
+
+    def __init__(self, *, read_timeout: float, **kwargs):
+        super().__init__(**kwargs)
+        self._read_timeout = read_timeout
+
+    async def _run(self, output_emitter) -> None:
+        oai_stream = self._tts._client.audio.speech.with_streaming_response.create(
+            input=self.input_text,
+            model=self._opts.model,
+            voice=self._opts.voice,
+            response_format=self._opts.response_format,  # type: ignore
+            speed=self._opts.speed,
+            instructions=self._opts.instructions or _openai_sdk.omit,
+            stream_format="audio",
+            timeout=httpx.Timeout(
+                self._read_timeout, connect=self._conn_options.timeout
+            ),
+        )
+        try:
+            async with oai_stream as stream:
+                output_emitter.initialize(
+                    request_id=stream.request_id or "",
+                    sample_rate=_openai_tts.SAMPLE_RATE,
+                    num_channels=_openai_tts.NUM_CHANNELS,
+                    mime_type=f"audio/{self._opts.response_format}",
+                )
+                async for data in stream.iter_bytes():
+                    output_emitter.push(data)
+            output_emitter.flush()
+        except _openai_sdk.APITimeoutError:
+            raise APITimeoutError() from None
+        except _openai_sdk.APIStatusError as e:
+            raise APIStatusError(
+                e.message, status_code=e.status_code, request_id=e.request_id, body=e.body
+            ) from None
+        except Exception as e:
+            raise APIConnectionError() from e
 
 
 class VietnameseNormalizingTTS(openai.TTS):
@@ -311,11 +371,13 @@ class VietnameseNormalizingTTS(openai.TTS):
         *args,
         en_voice: bool = False,
         connect_timeout: float | None = None,
+        read_timeout: float | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self._en_voice = en_voice
         self._connect_timeout = connect_timeout
+        self._read_timeout = read_timeout
 
     def synthesize(
         self,
@@ -328,9 +390,14 @@ class VietnameseNormalizingTTS(openai.TTS):
                 conn_options,
                 timeout=min(conn_options.timeout, self._connect_timeout),
             )
-        return super().synthesize(
-            normalize_vietnamese_tts_text(text, en_voice=self._en_voice),
+        normalized = normalize_vietnamese_tts_text(text, en_voice=self._en_voice)
+        if self._read_timeout is None or self._opts.model not in _openai_tts.AUDIO_STREAM_MODELS:
+            return super().synthesize(normalized, conn_options=conn_options)
+        return _ShortReadAudioStream(
+            tts=self,
+            input_text=normalized,
             conn_options=conn_options,
+            read_timeout=self._read_timeout,
         )
 
 
@@ -384,6 +451,7 @@ def _build_vi_with_fallback(settings: Settings, api_key: str) -> _lk_tts.Fallbac
         response_format=settings.tts_response_format,
         en_voice=settings.tts_vi_primary_en_voice,
         connect_timeout=PRIMARY_CONNECT_TIMEOUT_S,
+        read_timeout=PRIMARY_READ_TIMEOUT_S,
     )
     fallback = VietnameseNormalizingTTS(
         model=settings.tts_vi_fallback_model,
