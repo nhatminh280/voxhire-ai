@@ -1,0 +1,40 @@
+{"id": "s01", "text": "Em dùng FastAPI để viết API cho hệ thống đặt lịch, vì nó nhanh và tự sinh tài liệu Swagger.", "terms": ["FastAPI", "API", "Swagger"], "profile": "p01", "kind": "multi_term"}
+{"id": "s02", "text": "Dữ liệu chính của dự án em nằm trong PostgreSQL, em có tạo index cho những cột hay lọc.", "terms": ["PostgreSQL", "index"], "profile": "p01", "kind": "multi_term"}
+{"id": "s03", "text": "Em hay dùng async/await trong Python để các request không phải chờ nhau.", "terms": ["async/await", "Python", "request"], "profile": "p01", "kind": "multi_term"}
+{"id": "s04", "text": "Em thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint.", "terms": ["middleware", "JWT", "request", "endpoint"], "profile": "p01", "kind": "multi_term"}
+{"id": "s05", "text": "Em cache kết quả truy vấn nặng trong Redis, hết hạn sau mười phút.", "terms": ["cache", "Redis"], "profile": "p01", "kind": "multi_term"}
+{"id": "s06", "text": "Em chưa dùng Redis.", "terms": ["Redis"], "profile": "p01", "kind": "short"}
+{"id": "s07", "text": "Em không dùng ORM mà viết SQL thuần, vì em muốn kiểm soát từng câu truy vấn.", "terms": ["ORM", "SQL"], "profile": "p01", "kind": "negation"}
+{"id": "s08", "text": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng, chuyên bán cát và đá.", "terms": [], "profile": "p01", "kind": "trap"}
+{"id": "s09", "text": "Phần đăng nhập em làm qua OAuth, còn phân quyền theo vai trò thì em tự viết.", "terms": ["OAuth"], "profile": "p01", "kind": "term"}
+{"id": "s10", "text": "Em dùng pandas để làm sạch dữ liệu, chủ yếu là xử lý giá trị bị thiếu và loại dòng trùng.", "terms": ["pandas"], "profile": "p02", "kind": "term"}
+{"id": "s11", "text": "Phần tính toán ma trận em làm bằng NumPy, nhanh hơn vòng lặp thuần rất nhiều.", "terms": ["NumPy"], "profile": "p02", "kind": "term"}
+{"id": "s12", "text": "Em huấn luyện mô hình dự đoán khách rời bỏ bằng scikit-learn, rồi đánh giá bằng cross-validation.", "terms": ["scikit-learn", "cross-validation"], "profile": "p02", "kind": "multi_term"}
+{"id": "s13", "text": "Luồng dữ liệu của em đi từ Kafka vào Spark rồi mới ghi xuống kho dữ liệu.", "terms": ["Kafka", "Spark"], "profile": "p02", "kind": "multi_term"}
+{"id": "s14", "text": "Em viết regex để tách số điện thoại và email ra khỏi cột ghi chú.", "terms": ["regex", "email"], "profile": "p02", "kind": "multi_term"}
+{"id": "s15", "text": "Trong dự án GIS, em vẽ bản đồ nhiệt các quận ở Hà Nội, dữ liệu thì em xử lý trước bằng pandas.", "terms": ["GIS", "pandas"], "profile": "p02", "kind": "trap"}
+{"id": "s16", "text": "Dữ liệu này em không chạy bằng Spark mà dùng pandas, vì nó chỉ có vài trăm nghìn dòng.", "terms": ["Spark", "pandas"], "profile": "p02", "kind": "negation"}
+{"id": "s17", "text": "Dạ đúng rồi.", "terms": [], "profile": "p02", "kind": "short"}
+{"id": "s18", "text": "Quán cà phê nhà em là nơi em viết ứng dụng quản lý đơn hàng đầu tiên bằng Python.", "terms": ["Python"], "profile": "p02", "kind": "trap"}
+{"id": "s19", "text": "Hệ thống hỏi đáp nội bộ của em dùng RAG, tìm đoạn tài liệu liên quan rồi mới đưa cho LLM trả lời.", "terms": ["RAG", "LLM"], "profile": "p03", "kind": "multi_term"}
+{"id": "s20", "text": "Em dùng LangChain để nối các bước gọi mô hình, nhưng phần quan trọng thì em tự viết prompt.", "terms": ["LangChain", "prompt"], "profile": "p03", "kind": "multi_term"}
+{"id": "s21", "text": "Em fine-tune một mô hình nhỏ bằng PyTorch trên bộ dữ liệu phân loại ý định của khách hàng.", "terms": ["fine-tune", "PyTorch"], "profile": "p03", "kind": "multi_term"}
+{"id": "s22", "text": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine.", "terms": ["embedding", "vector database", "cosine"], "profile": "p03", "kind": "multi_term"}
+{"id": "s23", "text": "Em chưa từng triển khai mô hình lên production, mới chỉ chạy thử trên máy cá nhân.", "terms": ["production"], "profile": "p03", "kind": "negation"}
+{"id": "s24", "text": "Có, em có dùng Hugging Face.", "terms": ["Hugging Face"], "profile": "p03", "kind": "short"}
+{"id": "s25", "text": "Giao diện bên em viết bằng React và TypeScript, nhờ có kiểu dữ liệu nên ít lỗi vặt hơn.", "terms": ["React", "TypeScript"], "profile": "p04", "kind": "multi_term"}
+{"id": "s26", "text": "Em chuyển trang quản trị sang Next.js để render phía server, tốc độ tải trang nhanh hơn rõ rệt.", "terms": ["Next.js", "render", "server"], "profile": "p04", "kind": "multi_term"}
+{"id": "s27", "text": "Em dùng GraphQL để frontend chỉ lấy đúng những trường cần, đỡ phải gọi nhiều API.", "terms": ["GraphQL", "frontend", "API"], "profile": "p04", "kind": "multi_term"}
+{"id": "s28", "text": "Em quản lý state bằng Redux, còn với biểu mẫu đơn giản thì em dùng useState cho gọn.", "terms": ["state", "Redux", "useState"], "profile": "p04", "kind": "multi_term"}
+{"id": "s29", "text": "Em xóa cache của trình duyệt rồi mới kiểm tra lại, vì nhiều lần lỗi chỉ là do bản cũ.", "terms": ["cache"], "profile": "p04", "kind": "term"}
+{"id": "s30", "text": "Em không dùng thư viện giao diện có sẵn mà tự viết CSS, vì khách hàng muốn thiết kế riêng.", "terms": ["CSS"], "profile": "p04", "kind": "negation"}
+{"id": "s31", "text": "Dạ, em chưa làm việc với Next.js.", "terms": ["Next.js"], "profile": "p04", "kind": "short"}
+{"id": "s32", "text": "Em chơi đàn piano từ nhỏ nên đọc nốt nhạc rất nhanh, em thấy nó giúp em kiên nhẫn khi làm giao diện.", "terms": [], "profile": "p04", "kind": "trap"}
+{"id": "s33", "text": "Em đóng gói ứng dụng bằng Docker rồi triển khai lên Kubernetes, mỗi dịch vụ có một deployment riêng.", "terms": ["Docker", "Kubernetes", "deployment"], "profile": "p05", "kind": "multi_term"}
+{"id": "s34", "text": "Quy trình CI/CD của em chạy trên GitHub Actions, mỗi lần merge là tự động chạy test.", "terms": ["CI/CD", "GitHub Actions", "merge", "test"], "profile": "p05", "kind": "multi_term"}
+{"id": "s35", "text": "Em dùng Nginx làm reverse proxy và cấu hình SSL cho tên miền của công ty.", "terms": ["Nginx", "reverse proxy", "SSL"], "profile": "p05", "kind": "multi_term"}
+{"id": "s36", "text": "Khi pod bị khởi động lại liên tục, em xem log trước rồi mới kiểm tra giới hạn bộ nhớ.", "terms": ["pod", "log"], "profile": "p05", "kind": "multi_term"}
+{"id": "s37", "text": "Em không sửa trực tiếp trên server production, mọi thay đổi đều đi qua pull request.", "terms": ["server", "production", "pull request"], "profile": "p05", "kind": "negation"}
+{"id": "s38", "text": "Dạ, bên em dùng Terraform ạ.", "terms": ["Terraform"], "profile": "p05", "kind": "short"}
+{"id": "s39", "text": "Bố em làm đốc công ở công trường nên em quen với việc quản lý tiến độ và điều phối đội nhóm.", "terms": [], "profile": "p05", "kind": "trap"}
+{"id": "s40", "text": "Hôm nay em hơi rát họng nên nếu giọng em khàn thì anh chị thông cảm giúp em.", "terms": [], "profile": "p05", "kind": "trap"}
