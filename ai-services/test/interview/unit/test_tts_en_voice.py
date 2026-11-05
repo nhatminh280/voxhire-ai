@@ -60,10 +60,10 @@ def test_marks_camelcase_and_keeps_question_mark():
 
 
 def test_marks_several_terms_keeps_vietnamese_untouched():
-    out = _norm("Bạn đã dùng Docker, pandas hay PostgreSQL trong pipeline RAG?")
+    out = _norm("Bạn đã dùng Docker, pandas hay PostgreSQL trong pipeline NLP?")
     assert out == (
         "bạn đã dùng <en>Docker</en>, <en>pandas</en> hay "
-        "<en>PostgreSQL</en> trong <en>pipeline RAG</en>?"
+        "<en>PostgreSQL</en> trong <en>pipeline NLP</en>?"
     )
 
 
@@ -231,7 +231,7 @@ def test_marked_sentence_has_few_segments():
     sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tts-vi"))
     from audio import split_segments  # stdlib-only helper
 
-    out = _norm("Bạn đã dùng Docker, pandas hay PostgreSQL trong pipeline RAG?")
+    out = _norm("Bạn đã dùng Docker, pandas hay PostgreSQL trong pipeline NLP?")
     segments = split_segments(out)
     assert segments[1] == ("en", "Docker pandas")
     assert len(segments) <= 6
@@ -241,8 +241,8 @@ def test_marked_sentence_has_few_segments():
 
 
 def test_default_and_false_keep_acronym_spelling():
-    expected = "tôi dùng ây pi ai, a rờ ây gi, eo eo em và gi pi diu."
-    text = "Tôi dùng API, RAG, LLM và GPU."
+    expected = "tôi dùng ây pi ai, i a rờ pi, eo eo em và gi pi diu."
+    text = "Tôi dùng API, ERP, LLM và GPU."
     assert normalize_vietnamese_tts_text(text) == expected
     assert normalize_vietnamese_tts_text(text, en_voice=False) == expected
 

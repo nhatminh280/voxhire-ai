@@ -154,11 +154,11 @@ def test_build_tts_vi_uses_normalizing_subclass():
 
 
 def test_vietnamese_tts_spells_acronyms_with_english_letter_names():
-    text = normalize_vietnamese_tts_text("Tôi dùng API, RAG, LLM và GPU.")
+    text = normalize_vietnamese_tts_text("Tôi dùng API, ERP, LLM và GPU.")
 
     # Each acronym letter is voiced as its English letter name, transcribed for
     # the Vietnamese TTS voice (R -> "a rờ", A -> "ây", G -> "gi", ...).
-    assert text == "tôi dùng ây pi ai, a rờ ây gi, eo eo em và gi pi diu."
+    assert text == "tôi dùng ây pi ai, i a rờ pi, eo eo em và gi pi diu."
     assert "<en>" not in text and "</en>" not in text
 
 
@@ -177,52 +177,105 @@ def test_vietnamese_tts_keeps_pronounceable_acronyms_as_words():
         ("CI/CD", "xi ai xi đi"),
         ("Dùng CI/CD và Docker", "dùng xi ai xi đi và docker"),
         ("Dùng CI/CD.", "dùng xi ai xi đi."),
-        ("Dùng CI và CD", "dùng xi ai và xi đi"),
+        ("CI/ CD và CI / CD", "xi ai xi đi và xi ai xi đi"),
         ("I/O và A/B", "ai ô và ây bi"),
-        # Short inputs: sea_g2p leaves a lone acronym as a word, we spell it.
-        ("RAG", "a rờ ây gi"),
-        ("LLM", "eo eo em"),
-        ("API", "ây pi ai"),
-        ("REST API", "rest ây pi ai"),
-        # Roman-numeral lookalikes that are acronyms.
+        # Roman-looking tokens that are acronyms (no heading word before them).
+        ("Dùng CI và CD", "dùng xi ai và xi đi"),
+        ("Tôi dùng CI.", "tôi dùng xi ai."),
         ("LCD, DVD, MD", "eo xi đi, đi vi đi, em đi"),
+        # Letter name for R is "a rờ" (sea_g2p-tagged acronyms).
+        ("Tôi dùng ERP.", "tôi dùng i a rờ pi."),
+        ("Tôi dùng OKR.", "tôi dùng ô kây a rờ."),
+        ("Tôi dùng API, LLM và GPU.", "tôi dùng ây pi ai, eo eo em và gi pi diu."),
+        # Placeholder lookalike in the input: CI/CD is still protected.
+        ("zxqaazxq và CI/CD", "zxqaazxq và xi ai xi đi"),
     ],
 )
 def test_vietnamese_tts_norm_path_spells_acronyms(text, expected):
     assert normalize_vietnamese_tts_text(text, en_voice=False) == expected
 
 
-def test_vietnamese_tts_norm_path_real_roman_numerals_stay_numbers():
-    # A Roman numeral after a heading word is left to sea_g2p ("IV" -> "bốn").
-    assert normalize_vietnamese_tts_text("Năm 2024, mục IV") == (
-        "năm hai nghìn không trăm hai mươi bốn, mục bốn"
-    )
-    assert normalize_vietnamese_tts_text("Chương II và thế kỷ XX") == (
-        "chương hai và thế kỷ hai mươi"
-    )
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Năm 2024, mục IV", "năm hai nghìn không trăm hai mươi bốn, mục bốn"),
+        ("Chương II và thế kỷ XX", "chương hai và thế kỷ hai mươi"),
+        ("Học kỳ II", "học kỳ hai"),
+        ("Vòng II", "vòng hai"),
+        ("Bước III", "bước ba"),
+        ("Đợt II", "đợt hai"),
+        ("Hiệp II", "hiệp hai"),
+        ("Tôi ở level III", "tôi ở level ba"),
+        ("Học khóa XX", "học khóa hai mươi"),
+        ("Tập II", "tập hai"),
+        ("Lớp XI", "lớp mười một"),
+        ("Số IV", "số bốn"),
+        ("Bậc III", "bậc ba"),
+        ("Cấp III", "cấp ba"),
+        ("Phần II/III", "phần hai trên ba"),
+        ("mục IV/V", "mục bốn trên vê"),
+        # A regal numeral after a capitalised name (not sentence-initial).
+        ("Vua Henry VIII", "vua henry tám"),
+        ("Mình biết Henry VIII", "mình biết henry tám"),
+        # No previous word at all: a number, as before.
+        ("VII", "bảy"),
+        ("IV. Kết luận", "bốn. kết luận"),
+    ],
+)
+def test_vietnamese_tts_norm_path_real_roman_numerals_stay_numbers(text, expected):
+    assert normalize_vietnamese_tts_text(text) == expected
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # sea_g2p already says these well; protecting them must not change them.
-        ("C++ và C#, .NET", "xê cộng cộng và xê thăng, chấm nét"),
+        # Left to sea_g2p exactly as before: Vietnamese abbreviations it expands.
+        ("Bạn có BHXH chưa.", "bạn có bảo hiểm xã hội chưa."),
+        ("Bạn có TNHH chưa.", "bạn có trách nhiệm hữu hạn chưa."),
+        ("Bạn có UBND chưa.", "bạn có uỷ ban nhân dân chưa."),
+        ("Bạn có BHYT chưa.", "bạn có bi ếch oai ti chưa."),
+        # Brands and pronounceable acronyms: no new spelling is imposed.
+        ("Bạn có SCRUM chưa.", "bạn có ét xi a rờ diu em chưa."),
+        ("Bạn có AGILE chưa.", "bạn có ây gi ai eo i chưa."),
+        ("Bạn có COVID chưa.", "bạn có covid chưa."),
+        ("Bạn có TOEIC chưa.", "bạn có ti ô i ai xi chưa."),
+        ("Bạn có SWOT chưa.", "bạn có ét đáp-bồ-diu ô ti chưa."),
+        ("Bạn có SHOPEE chưa.", "bạn có ét ếch ô pi i i chưa."),
+        ("Bạn có LAZADA chưa.", "bạn có eo ây dét ây đi ây chưa."),
+        ("Bạn có CMND chưa.", "bạn có xi em en đi chưa."),
         ("RAM và NASA", "ram và nasa"),
-        ("Giá 15 triệu VND, 100 km/h, 5 GB", None),
+        # Standalone short inputs go to sea_g2p unchanged.
+        ("LLM", "llm"),
+        ("API", "api"),
+        ("C++ và C#, .NET", "xê cộng cộng và xê thăng, chấm nét"),
         ("Xin chào, tôi tên là Lan.", "xin chào, tôi tên là lan."),
-        ("Ở TP.HCM và VN", None),
     ],
 )
-def test_vietnamese_tts_norm_path_leaves_other_text_alone(text, expected, monkeypatch):
+def test_vietnamese_tts_norm_path_leaves_other_text_to_sea_g2p(text, expected):
+    assert normalize_vietnamese_tts_text(text) == expected
+
+
+def test_vietnamese_tts_norm_path_leaves_units_and_abbreviations_alone():
     from app.infra import tts as tts_mod
 
-    if expected is None:
-        # Compare against sea_g2p alone (no masking involved).
-        expected = tts_mod._vietnamese_normalizer().normalize(text)
+    for text in ("Giá 15 triệu VND, 100 km/h, 5 GB", "Ở TP.HCM và VN", "Dài 5 CM"):
+        raw = tts_mod._vietnamese_normalizer().normalize(text)
         expected = tts_mod._STRAY_TAG_RE.sub(
-            "", tts_mod._EN_SEGMENT_RE.sub(tts_mod._spell_en_segment, expected)
+            "", tts_mod._EN_SEGMENT_RE.sub(tts_mod._spell_en_segment, raw)
         )
-    assert normalize_vietnamese_tts_text(text) == expected
+        assert normalize_vietnamese_tts_text(text) == expected
+
+
+@pytest.mark.parametrize("en_voice", [False, True])
+def test_it_lexicon_reads_rag_as_rac(en_voice):
+    # User decision 06/11: IT-style reading "rắc" for RAG, in both paths.
+    out = normalize_vietnamese_tts_text(
+        "Hãy giải thích RAG trong pipeline RAG.", en_voice=en_voice
+    )
+    assert out.count("rắc") == 2
+    assert "RAG" not in out and "a rờ" not in out
+    # Only the whole, upper-case token is replaced.
+    assert "rag" in normalize_vietnamese_tts_text("Tôi đã dùng rag-based.")
 
 
 def test_vietnamese_tts_norm_path_falls_back_when_placeholder_is_lost(monkeypatch):
@@ -243,8 +296,8 @@ def test_vietnamese_tts_norm_path_falls_back_when_placeholder_is_lost(monkeypatc
 @pytest.mark.parametrize(
     ("en_voice", "expected"),
     [
-        (False, "hãy giải thích a rờ ây gi trong hệ thống tuyển dụng."),
-        (True, "hãy giải thích <en>RAG</en> trong hệ thống tuyển dụng."),
+        (False, "hãy giải thích rắc trong hệ thống tuyển dụng."),
+        (True, "hãy giải thích rắc trong hệ thống tuyển dụng."),
     ],
 )
 def test_vietnamese_tts_normalizes_before_synthesis(monkeypatch, en_voice, expected):

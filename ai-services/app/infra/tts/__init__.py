@@ -135,6 +135,11 @@ def _placeholder(index: int) -> str:
     return "zxq" + "".join(chr(ord("a") + int(d)) for d in str(index)) + "zxq"
 
 
+def _placeholder_index(match: "re.Match[str]") -> int:
+    """Span index encoded in a placeholder match."""
+    return int("".join(str(ord(c) - ord("a")) for c in match.group(1)))
+
+
 def _is_vi_syllable(word: str) -> bool:
     """True when ``word`` could be a Vietnamese syllable written without tones."""
     word = word.lower()
@@ -248,7 +253,7 @@ def _normalize_with_english(text: str) -> str:
     """The en_voice path; raises when anything looks wrong (caller falls back)."""
     if _PLACEHOLDER_RE.search(text):
         raise ValueError("input already contains a placeholder-like token")
-    masked, spans = _mark_english(text)
+    masked, spans = _mark_english(_apply_it_lexicon(text))
     if not spans:
         raise ValueError("no english spans")
     normalized = _vietnamese_normalizer().normalize(masked)
@@ -257,41 +262,49 @@ def _normalize_with_english(text: str) -> str:
     # sea_g2p's own acronym tags are re-spelled as before; ours come after.
     spelled = _EN_SEGMENT_RE.sub(_spell_en_segment, normalized)
     spelled = _STRAY_TAG_RE.sub("", spelled)
-    found = [int("".join(str(ord(c) - ord("a")) for c in m.group(1)))
-             for m in _PLACEHOLDER_RE.finditer(spelled)]
+    found = [_placeholder_index(m) for m in _PLACEHOLDER_RE.finditer(spelled)]
     if sorted(found) != list(range(len(spans))):
         raise ValueError("placeholder lost during normalization")
     return _PLACEHOLDER_RE.sub(
-        lambda m: "<en>%s</en>" % _spoken_form(spans[
-            int("".join(str(ord(c) - ord("a")) for c in m.group(1)))
-        ]),
+        lambda m: "<en>%s</en>" % _spoken_form(spans[_placeholder_index(m)]),
         spelled,
     )
 
 
-# --- Acronym protection for the plain (non-en_voice) path -------------------
-# sea_g2p reads some all-caps tokens as Roman numerals or numbers ("CI/CD" ->
-# "một trăm lẻ một trên bốn trăm", "LCD" -> "một nghìn năm trăm") and leaves a
-# lone acronym ("RAG", "API" as a whole short input) as a word. Before it runs
-# we spell every ASCII all-caps token of 2+ letters ourselves, with the English
-# letter names, behind the same letters-only placeholders as the en_voice path.
-_ACRONYM_RE = re.compile(r"[A-Z]{2,}")
-# Slash-joined acronyms: "CI/CD", "I/O", "A/B"; "/" is spoken as a space.
-_ACRONYM_PAIR_RE = re.compile(r"[A-Z]+(?:/[A-Z]+)+")
-# All-caps words sea_g2p already says as words (or Vietnamese-friendly forms);
-# we leave them to it ("RAM" -> "ram", "NASA" -> "nasa", "JSON" -> "giây son").
-_PRONOUNCED_ACRONYMS = frozenset(
-    {"ram", "nasa", "nato", "asean", "unesco", "fifa", "ielts", "rest", "json"}
+# --- Acronym protection and IT lexicon (both paths) -------------------------
+# IT-style readings, applied to whole upper-case tokens BEFORE sea_g2p in the
+# plain and the en_voice path. Add an entry only after a listen test (round-trip
+# or by ear); this is the place for readings the letter-by-letter rule gets wrong.
+# "RAG": spelled "a rờ ây gi" it was heard as "AI" (0/15 clips); user decision
+# 06/11: say it the way IT people do, "rắc".
+_IT_SPOKEN = {"RAG": "rắc"}
+
+# Only two things are protected from sea_g2p on the plain path; every other
+# all-caps token (BHXH, TNHH, SCRUM, COVID, brands, RAM, ...) is left to it:
+#   1. slash-joined ASCII all-caps groups ("CI/CD", "I/O", "A/B"), which it reads
+#      as a ratio of numbers ("một trăm lẻ một trên bốn trăm");
+#   2. all-caps tokens of the letters I V X L C D M only that are valid Roman
+#      numerals ("CI", "CD", "MD"), which it reads as numbers, unless the
+#      context says they really are numbers (see _is_roman_context).
+# Both are spelled with the English letter names, "/" becoming a space.
+_ACRONYM_PAIR_RE = re.compile(
+    r"(?<![\w/])[A-Z]+(?: ?/ ?[A-Z]+)+(?![\w/])"
 )
+_ROMAN_LETTERS_RE = re.compile(r"[IVXLCDM]{2,}")
 _ROMAN_NUMERAL_RE = re.compile(
     r"M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
 )
-# A valid Roman numeral right after one of these words is a number ("mục IV",
-# "thế kỷ XX") and stays with sea_g2p; anywhere else it is an acronym ("CI").
+# A Roman numeral right after one of these words is a number ("học kỳ II",
+# "thế kỷ XX", "mục IV") and stays with sea_g2p; elsewhere it is an acronym.
 _ROMAN_CONTEXT_WORDS = frozenset(
-    {"mục", "chương", "phần", "kỷ", "lần", "quý", "giai", "đoạn", "tập",
-     "điều", "khoản", "bài", "loại", "hạng", "cấp", "đệ", "thứ"}
+    {"mục", "chương", "phần", "kỷ", "kỳ", "kì", "lần", "quý", "đoạn", "tập",
+     "điều", "khoản", "bài", "loại", "hạng", "cấp", "bậc", "lớp", "đệ", "thứ",
+     "vòng", "bước", "đợt", "hiệp", "level", "part", "phase", "step", "khoá",
+     "khóa", "số", "chapter", "section", "stage"}
 )
+_SENTENCE_END_RE = re.compile(r"(?:^|[.!?:;\n])\s*$")
+_PREV_TOKEN_RE = re.compile(r"(\w+)\W*$")
+_TITLE_CASE_RE = re.compile(r"[A-ZÀ-Ỹ][a-zà-ỹ]+")
 
 
 def _spell_letters(token: str) -> str:
@@ -301,67 +314,131 @@ def _spell_letters(token: str) -> str:
     )
 
 
-def _is_protected_acronym(text: str, start: int, token: str) -> bool:
-    """True when the all-caps ``token`` at ``start`` is spelled by us."""
-    if _ACRONYM_PAIR_RE.fullmatch(token):
-        parts = token.lower().split("/")
-        if all(p in _VI_UNITS or p in _VI_ABBREVIATIONS for p in parts):
-            return False  # "KM/H", "TP/HCM"
-        return len(token) - (len(parts) - 1) >= 2  # at least two letters
-    if not _ACRONYM_RE.fullmatch(token):
+def _is_roman_context(text: str, start: int, words_only: bool = False) -> bool:
+    """True when the token at ``start`` follows a heading/ordinal word or name.
+
+    No previous word at all ("VII", "IV. Kết luận") counts as a number, and so
+    does a title-case name that is not the first word of its sentence ("Vua
+    Henry VIII"). A sentence-initial capitalised word ("Dùng CI") does not:
+    that is just a capitalised verb, and CI there is the acronym.
+    ``words_only`` (slash groups) accepts only the heading/ordinal words.
+    """
+    before = text[:start]
+    prev = _PREV_TOKEN_RE.search(before)
+    if prev is None:
+        return not words_only
+    word = prev.group(1)
+    if word.lower() in _ROMAN_CONTEXT_WORDS:
+        return True
+    if words_only:
         return False
-    low = token.lower()
-    if low in _PRONOUNCED_ACRONYMS or low in _VI_ABBREVIATIONS:
-        return False
-    if _follows_number(text, start) and _is_unit_token(token):
-        return False  # "50 VND", "5 GB"
-    if low in _VI_UNITS:
-        return False  # a bare unit such as "VND", "GB"
-    if _ROMAN_NUMERAL_RE.fullmatch(token):
-        prev = _PREV_WORD_RE.search(text[:start])
-        if prev is not None and prev.group(1).lower() in _ROMAN_CONTEXT_WORDS:
-            return False  # "mục IV" is a section number
-    return True
+    if _TITLE_CASE_RE.fullmatch(word):
+        return _SENTENCE_END_RE.search(before[:prev.start(1)]) is None
+    return False
+
+
+def _pair_spelling(group: str) -> str | None:
+    """Spelling of a slash-joined acronym group, or None to leave it alone."""
+    parts = [p.strip() for p in group.split("/")]
+    lowered = [p.lower() for p in parts]
+    if sum(len(p) for p in parts) < 2:
+        return None
+    if all(p in _VI_UNITS or p in _VI_ABBREVIATIONS for p in lowered):
+        return None  # "KM/H", "TP/HCM"
+    return " ".join(_IT_SPOKEN.get(p) or _spell_letters(p) for p in parts)
+
+
+def _protected_spans(text: str) -> list[tuple[int, int, str]]:
+    """Non-overlapping ``(start, end, replacement)`` spans hidden from sea_g2p."""
+    spans: list[tuple[int, int, str]] = []
+    # Input that already looks like a placeholder is hidden as itself, so it
+    # can neither collide with ours nor stop the protection below.
+    for m in _PLACEHOLDER_RE.finditer(text):
+        spans.append((m.start(), m.end(), m.group()))
+    for m in _ACRONYM_PAIR_RE.finditer(text):
+        group = m.group()
+        parts = [p.strip() for p in group.split("/")]
+        all_roman = all(
+            re.fullmatch(r"[IVXLCDM]+", p) and _ROMAN_NUMERAL_RE.fullmatch(p)
+            for p in parts
+        )
+        if all_roman and _is_roman_context(text, m.start(), words_only=True):
+            continue  # "mục IV/V"
+        spelled = _pair_spelling(group)
+        if spelled is not None:
+            spans.append((m.start(), m.end(), spelled))
+    for m in _TOKEN_RE.finditer(text):
+        token = _TOKEN_TAIL_RE.sub("", m.group())
+        if not (
+            _ROMAN_LETTERS_RE.fullmatch(token)
+            and _ROMAN_NUMERAL_RE.fullmatch(token)
+        ):
+            continue
+        low = token.lower()
+        if low in _VI_UNITS or low in _VI_ABBREVIATIONS:
+            continue  # "CM", "MM" as units
+        if _follows_number(text, m.start()) and _is_unit_token(token):
+            continue
+        if _is_roman_context(text, m.start()):
+            continue
+        spans.append((m.start(), m.start() + len(token), _spell_letters(token)))
+    spans.sort(key=lambda sp: (sp[0], -sp[1]))  # longest first on a tie
+    kept: list[tuple[int, int, str]] = []
+    for span in spans:
+        if not kept or span[0] >= kept[-1][1]:
+            kept.append(span)
+    return kept
 
 
 def _protect_acronyms(text: str) -> tuple[str, list[str]]:
-    """Swap protected acronyms for placeholders; return text and spellings."""
+    """Swap protected spans for placeholders; return text and replacements."""
     pieces: list[str] = []
-    spelled: list[str] = []
+    replacements: list[str] = []
     last = 0
-    for match in _TOKEN_RE.finditer(text):
-        token = _TOKEN_TAIL_RE.sub("", match.group())
-        if not token or not _is_protected_acronym(text, match.start(), token):
-            continue
-        end = match.start() + len(token)
-        pieces.append(text[last:match.start()])
-        spelled.append(_spell_letters(token))
-        pieces.append(_placeholder(len(spelled) - 1))
+    for start, end, replacement in _protected_spans(text):
+        pieces.append(text[last:start])
+        pieces.append(_placeholder(len(replacements)))
+        replacements.append(replacement)
         last = end
     pieces.append(text[last:])
-    return "".join(pieces), spelled
+    return "".join(pieces), replacements
 
 
-def _normalize_plain(text: str) -> str:
-    """sea_g2p normalization plus acronym spelling; may raise."""
-    masked, spelled = text, []
-    if not _PLACEHOLDER_RE.search(text):
-        masked, spelled = _protect_acronyms(text)
-    normalized = _vietnamese_normalizer().normalize(masked)
+def _apply_it_lexicon(text: str) -> str:
+    """Replace whole tokens listed in ``_IT_SPOKEN`` (case-sensitive)."""
+    pieces: list[str] = []
+    last = 0
+    for m in _TOKEN_RE.finditer(text):
+        token = _TOKEN_TAIL_RE.sub("", m.group())
+        spoken = _IT_SPOKEN.get(token)
+        if spoken is None:
+            continue
+        pieces.append(text[last:m.start()])
+        pieces.append(spoken)
+        last = m.start() + len(token)
+    pieces.append(text[last:])
+    return "".join(pieces)
+
+
+def _normalize_plain(text: str, mask: bool = True) -> str:
+    """sea_g2p normalization plus acronym spelling; may raise.
+
+    ``mask=False`` skips the protection step (the fallback when it fails).
+    """
+    text = _apply_it_lexicon(text)
+    replacements: list[str] = []
+    if mask:
+        text, replacements = _protect_acronyms(text)
+    normalized = _vietnamese_normalizer().normalize(text)
     if not isinstance(normalized, str):
         raise TypeError("normalizer returned a non-string")
     out = _STRAY_TAG_RE.sub("", _EN_SEGMENT_RE.sub(_spell_en_segment, normalized))
-    if not spelled:
+    if not replacements:
         return out
     found = [_placeholder_index(m) for m in _PLACEHOLDER_RE.finditer(out)]
-    if sorted(found) != list(range(len(spelled))):
+    if sorted(found) != list(range(len(replacements))):
         raise ValueError("placeholder lost during normalization")
-    return _PLACEHOLDER_RE.sub(lambda m: spelled[_placeholder_index(m)], out)
-
-
-def _placeholder_index(match: "re.Match[str]") -> int:
-    """Span index encoded in a placeholder match."""
-    return int("".join(str(ord(c) - ord("a")) for c in match.group(1)))
+    return _PLACEHOLDER_RE.sub(lambda m: replacements[_placeholder_index(m)], out)
 
 
 @lru_cache(maxsize=1)
@@ -397,15 +474,10 @@ def normalize_vietnamese_tts_text(text: str, en_voice: bool = False) -> str:
         # Masking failed (e.g. a placeholder lost): retry without it.
         logger.debug("Acronym protection skipped (%s)", type(exc).__name__)
     try:
-        normalized = _vietnamese_normalizer().normalize(text)
+        return _normalize_plain(text, mask=False)
     except Exception:
         logger.warning("failed to normalize Vietnamese TTS text", exc_info=True)
         return text
-
-    if not isinstance(normalized, str):
-        return text
-    spelled = _EN_SEGMENT_RE.sub(_spell_en_segment, normalized)
-    return _STRAY_TAG_RE.sub("", spelled)
 
 
 # A dead primary must hand over to the fallback quickly. Refused/unreachable:
