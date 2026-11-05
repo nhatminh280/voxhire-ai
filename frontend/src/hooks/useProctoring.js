@@ -179,9 +179,13 @@ export function useProctoring(
           severity: 'high',
           detail: `Left the interview window for ${(ms / 1000).toFixed(1)}s.`,
         })
-        // Background tabs throttle timers (min ~1s), but they still fire — so a
-        // candidate sitting on another tab keeps getting reminded.
-        awayTimer = setTimeout(tick, TAB_REPEAT_MS)
+        // One report per away episode (issue #9): every high-severity signal
+        // adds to the worker's total_violations (max 5 ends the session), so
+        // re-reporting every few seconds turned ONE long absence into an
+        // ended interview. The next report needs a return first (comeBack
+        // resets awaySince). A positive tab_repeat_ms in
+        // configs/frontend-services.yml restores the old repeat-while-away.
+        awayTimer = TAB_REPEAT_MS > 0 ? setTimeout(tick, TAB_REPEAT_MS) : null
       }
       awayTimer = setTimeout(tick, viaBlur ? BLUR_GRACE_MS : FLICKER_MS)
     }

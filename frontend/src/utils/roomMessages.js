@@ -149,3 +149,81 @@ export function mergeBackfill(liveEntries, history) {
   }
   return merged.length > TRANSCRIPT_CAP ? merged.slice(merged.length - TRANSCRIPT_CAP) : merged
 }
+
+// ── Multi-problem coding part (D2, issue #7: F4 / F5 / F6) ──────────────────
+//
+// The Orchestrator opens each problem with `ui:problem {index, total,
+// deadline, problem, assistant_enabled, server_now}` (relayed by the
+// backend's ui-command) — the ONLY way the candidate moves to the next
+// problem. `null` state = a legacy single-problem session (no ui:problem
+// ever): every panel behaves exactly as before.
+
+const _WARN_PHASES = new Set(['coding', 'project'])
+
+function _finite(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+// Server-minus-client clock offset (seconds) from a server timestamp the
+// message carries; 0 when absent (then the countdown trusts the local clock).
+export function clockOffset(serverNow, clientNowMs = Date.now()) {
+  const s = _finite(serverNow)
+  return s === null ? 0 : s - clientNowMs / 1000
+}
+
+export function applyProblemEvent(state, msg) {
+  if (msg?.type === 'ui:problem') {
+    const index = msg.index
+    if (!Number.isInteger(index) || index < 0) return state
+    const same = state && state.index === index
+    return {
+      index,
+      total: Number.isInteger(msg.total) && msg.total > 0 ? msg.total : (state?.total ?? index + 1),
+      deadline: _finite(msg.deadline),
+      offset: msg.server_now != null ? clockOffset(msg.server_now) : (state?.offset ?? 0),
+      problem: msg.problem ?? (same ? state.problem : null),
+      // A rejoin re-sends the same index: keep the warning + submit state.
+      warn: same ? state.warn : false,
+      submitted: state?.submitted ?? [],
+    }
+  }
+  if (msg?.type === 'ui:timer_warning') {
+    // FE only recolors the coding timer (F5) — other phases are not ours.
+    if (!state || !_WARN_PHASES.has(msg.phase)) return state
+    return state.warn ? state : { ...state, warn: true }
+  }
+  return state
+}
+
+// The candidate pressed "Nộp bài này" on `index` (B3c: only that problem locks).
+export function markProblemSubmitted(state, index) {
+  if (!state || state.submitted.includes(index)) return state
+  return { ...state, submitted: [...state.submitted, index] }
+}
+
+// Rebuild the state from GET /interviews/{id} after a reload (F6 / B5):
+// same problem, same server deadline, submitted problems read-only.
+export function restoreProblemState(detail, clientNowMs = Date.now()) {
+  const index = detail?.current_problem_index
+  if (!Number.isInteger(index) || index < 0) return null
+  const problems = detail?.assignment?.problems ?? []
+  const results = detail?.assignment_result?.problems ?? []
+  return {
+    index,
+    total: problems.length || index + 1,
+    deadline: _finite(detail.problem_deadline),
+    offset: clockOffset(detail.server_now, clientNowMs),
+    problem: problems[index] ?? null,
+    warn: false,
+    submitted: results.flatMap((r, i) => (r ? [i] : [])),
+  }
+}
+
+// Whole seconds left on the open problem, by the SERVER clock (F5: two
+// machines with different system clocks show the same time left). null =
+// no deadline; never negative.
+export function secondsLeft(state, clientNowMs = Date.now()) {
+  if (!state || state.deadline === null) return null
+  const serverNow = clientNowMs / 1000 + (state.offset ?? 0)
+  return Math.max(0, Math.round(state.deadline - serverNow))
+}

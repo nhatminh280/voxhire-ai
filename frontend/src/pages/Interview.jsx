@@ -143,12 +143,30 @@ export default function Interview({ onCreate }) {
                 <option>Junior</option>
                 <option>Mid</option>
                 <option>Senior</option>
-                <option>Lead</option>
               </select>
+              <span className="hint">
+                Intern / Junior: two coding problems. Mid / Senior: one.
+              </span>
             </div>
           </div>
 
           <div className="grid-2">
+            <div className="field">
+              <label>Coding task type</label>
+              <select
+                className="select"
+                value={form.codingMode}
+                onChange={set('codingMode')}
+              >
+                <option value="auto">Automatic (by level and role)</option>
+                <option value="dsa">Algorithms (DSA)</option>
+                <option value="project">Project (React)</option>
+              </select>
+              <span className="hint">
+                Automatic: front-end / full-stack roles at mid or senior get a
+                project, everything else algorithms.
+              </span>
+            </div>
             <div className="field">
               <label>Interview language</label>
               <select

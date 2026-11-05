@@ -4,6 +4,7 @@ recordings, room control, proctoring signals, end, and the SSE event stream."""
 import asyncio
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -762,6 +763,10 @@ async def ui_command(
         if problem is not None:
             message["problem"] = problem
         message["assistant_enabled"] = bool(interview.assistant_enabled)
+        # F5: the deadline is server epoch seconds — the frontend counts down
+        # against the SERVER clock (offset from this) so two machines with
+        # different system clocks show the same time left.
+        message["server_now"] = time.time()
 
     if not interview.room_name:
         return {"ok": False, "error": _NO_ROOM_DETAIL}

@@ -59,7 +59,8 @@ export async function loadInterviews() {
 }
 
 // Build the multipart interview form shared by the instant alias and the
-// draft flow (candidate, position, JD, requirements, language, CV, slot).
+// draft flow (candidate, position, level, coding type, JD, requirements,
+// language, CV, slot).
 function interviewFormData(form) {
   const fd = new FormData()
   fd.append('candidate_name', form.candidateName.trim())
@@ -68,6 +69,11 @@ function interviewFormData(form) {
   fd.append('jd_text', form.jd.trim())
   if (form.requests) fd.append('special_requirements', form.requests.trim())
   fd.append('interview_language', form.language || 'en')
+  // B1: seniority drives how many problems the assignment has and how hard
+  // (intern/junior: 2 DSA problems; mid/senior: 1). F7: an explicit coding
+  // type overrides the AI-side rule; "auto" lets the rule decide.
+  if (form.seniority) fd.append('level', form.seniority.toLowerCase())
+  if (form.codingMode && form.codingMode !== 'auto') fd.append('coding_mode', form.codingMode)
   if (form.cvFile) fd.append('cv_file', form.cvFile)
   if (form.scheduledAt) fd.append('scheduled_at', form.scheduledAt)
   return fd

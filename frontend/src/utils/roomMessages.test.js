@@ -14,8 +14,13 @@ import {
   TRANSCRIPT_CAP,
   appendTranscriptTurn,
   applyPhaseEvent,
+  applyProblemEvent,
+  clockOffset,
   initialPhaseProgress,
+  markProblemSubmitted,
   mergeBackfill,
+  restoreProblemState,
+  secondsLeft,
 } from './roomMessages.js'
 
 function phaseMsg(over = {}) {
@@ -287,5 +292,96 @@ describe('mergeBackfill', () => {
     const live = [{ role: 'agent', text: 'Welcome.', ts: 1 }]
     assert.equal(mergeBackfill(live, null), live)
     assert.equal(mergeBackfill(live, undefined), live)
+  })
+})
+
+describe('multi-problem coding part (issue #7)', () => {
+  const P0 = { title: 'Two Sum', mode: 'dsa' }
+  const P1 = { title: 'Parens', mode: 'dsa' }
+  const problemMsg = (over = {}) => ({
+    type: 'ui:problem', index: 0, total: 2, deadline: 1000, problem: P0, ...over,
+  })
+
+  it('ui:problem opens a problem; a new index resets the warning', () => {
+    let s = applyProblemEvent(null, problemMsg())
+    assert.equal(s.index, 0)
+    assert.equal(s.total, 2)
+    assert.equal(s.problem, P0)
+    s = applyProblemEvent(s, { type: 'ui:timer_warning', phase: 'coding' })
+    assert.equal(s.warn, true)
+    s = applyProblemEvent(s, problemMsg({ index: 1, deadline: 2000, problem: P1 }))
+    assert.equal(s.index, 1)
+    assert.equal(s.deadline, 2000)
+    assert.equal(s.warn, false)
+  })
+
+  it('a rejoin re-sends the same index: warning and submit state kept', () => {
+    let s = applyProblemEvent(null, problemMsg())
+    s = applyProblemEvent(s, { type: 'ui:timer_warning', phase: 'project' })
+    s = markProblemSubmitted(s, 0)
+    const again = applyProblemEvent(s, problemMsg({ problem: undefined }))
+    assert.equal(again.warn, true)
+    assert.deepEqual(again.submitted, [0])
+    assert.equal(again.problem, P0)
+  })
+
+  it('timer_warning only recolors the coding timer', () => {
+    const s = applyProblemEvent(null, problemMsg())
+    assert.equal(applyProblemEvent(s, { type: 'ui:timer_warning', phase: 'qa' }), s)
+    assert.equal(applyProblemEvent(s, { type: 'ui:timer_warning', phase: 'quiz' }), s)
+    // No open problem (legacy session): a warning changes nothing.
+    assert.equal(applyProblemEvent(null, { type: 'ui:timer_warning', phase: 'coding' }), null)
+  })
+
+  it('ignores malformed and unrelated messages (same reference)', () => {
+    const s = applyProblemEvent(null, problemMsg())
+    assert.equal(applyProblemEvent(s, problemMsg({ index: -1 })), s)
+    assert.equal(applyProblemEvent(s, problemMsg({ index: 1.5 })), s)
+    assert.equal(applyProblemEvent(s, { type: 'ui:transcript' }), s)
+  })
+
+  it('markProblemSubmitted locks only that problem, once', () => {
+    let s = applyProblemEvent(null, problemMsg())
+    s = markProblemSubmitted(s, 0)
+    assert.deepEqual(s.submitted, [0])
+    assert.equal(markProblemSubmitted(s, 0), s)
+    assert.equal(markProblemSubmitted(null, 0), null)
+  })
+
+  it('restoreProblemState rebuilds the open problem after a reload (F6)', () => {
+    const detail = {
+      current_problem_index: 1,
+      problem_deadline: 1900,
+      server_now: 1000,
+      assignment: { problems: [P0, P1] },
+      assignment_result: { problems: [{ code: 'x' }, null] },
+    }
+    const s = restoreProblemState(detail, 1_000_000) // client clock == server
+    assert.equal(s.index, 1)
+    assert.equal(s.total, 2)
+    assert.equal(s.problem, P1)
+    assert.deepEqual(s.submitted, [0])
+    assert.equal(secondsLeft(s, 1_000_000), 900)
+    // Legacy session: no open problem.
+    assert.equal(restoreProblemState({ current_problem_index: null }), null)
+  })
+
+  it('two machines with different clocks show the same time left (F5)', () => {
+    const msg = problemMsg({ deadline: 1900, server_now: 1000 })
+    // Machine A: clock right. Machine B: 5 minutes fast.
+    const atA = 1000 * 1000
+    const atB = atA + 300_000
+    const sA = { ...applyProblemEvent(null, msg), offset: clockOffset(1000, atA) }
+    const sB = { ...applyProblemEvent(null, msg), offset: clockOffset(1000, atB) }
+    assert.equal(secondsLeft(sA, atA + 10_000), 890)
+    assert.equal(secondsLeft(sB, atB + 10_000), 890)
+  })
+
+  it('secondsLeft: null without a deadline, never negative', () => {
+    assert.equal(secondsLeft(null), null)
+    const s = applyProblemEvent(null, problemMsg({ deadline: null }))
+    assert.equal(secondsLeft(s), null)
+    const past = { ...applyProblemEvent(null, problemMsg({ deadline: 10 })), offset: 0 }
+    assert.equal(secondsLeft(past, 20_000), 0)
   })
 })

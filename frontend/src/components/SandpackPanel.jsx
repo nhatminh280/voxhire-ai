@@ -12,7 +12,13 @@ import Markdown from '@/components/Markdown.jsx'
 import ToggleChip from '@/components/ToggleChip.jsx'
 import { DIFFICULTY_STYLE } from '@/constants/code.js'
 
-async function syncSandboxFiles(interviewId, files) {
+// Multi-problem mode (issue #7): every code API names the problem it is for;
+// the backend 409s a stale one. null = single-problem session (field omitted).
+function withProblemIndex(body, problemIndex) {
+  return problemIndex == null ? body : { ...body, problem_index: problemIndex }
+}
+
+async function syncSandboxFiles(interviewId, files, problemIndex = null) {
   try {
     const payload = {}
     for (const [path, fileObj] of Object.entries(files)) {
@@ -21,7 +27,7 @@ async function syncSandboxFiles(interviewId, files) {
     await fetch(`/api/v1/interviews/${interviewId}/sync-sandbox`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ files: payload }),
+      body: JSON.stringify(withProblemIndex({ files: payload }, problemIndex)),
     })
   } catch {
     // non-critical
@@ -64,7 +70,7 @@ function normalizeFiles(starterFiles, savedFiles) {
   return result
 }
 
-function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone }) {
+function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone, problemIndex, submitLabel, confirmSubmit }) {
   const { sandpack, dispatch } = useSandpack()
   const [showAssistant, setShowAssistant] = useState(true)
   const [showPreview, setShowPreview] = useState(true)
@@ -79,9 +85,11 @@ function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone }
 
   async function submit() {
     if (submitted || submitting) return
+    // F4: "Nộp bài này" asks first — a submitted problem is read-only.
+    if (confirmSubmit && !window.confirm(confirmSubmit)) return
     setSubmitting(true)
     if (syncTimer.current) { clearTimeout(syncTimer.current); syncTimer.current = null }
-    await syncSandboxFiles(interviewId, sandpack.files)
+    await syncSandboxFiles(interviewId, sandpack.files, problemIndex)
     try {
       const payload = {}
       for (const [path, fileObj] of Object.entries(sandpack.files)) {
@@ -90,7 +98,7 @@ function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone }
       await fetch(`/api/v1/interviews/${interviewId}/submit-assignment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'sandbox', files: payload }),
+        body: JSON.stringify(withProblemIndex({ type: 'sandbox', files: payload }, problemIndex)),
       })
     } catch { /* non-critical */ }
     setSubmitted(true)
@@ -105,20 +113,20 @@ function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone }
     if (!interviewId) return
     if (syncTimer.current) clearTimeout(syncTimer.current)
     syncTimer.current = setTimeout(() => {
-      syncSandboxFiles(interviewId, sandpack.files)
+      syncSandboxFiles(interviewId, sandpack.files, problemIndex)
     }, 5000)
     return () => {
       if (syncTimer.current) clearTimeout(syncTimer.current)
     }
-  }, [sandpack.files, interviewId])
+  }, [sandpack.files, interviewId, problemIndex])
 
   // Flush the latest files when the panel unmounts (agent toggles back to
   // interview mode) so edits since the last debounced sync survive the restore.
   useEffect(() => {
     return () => {
-      if (!submitted) syncSandboxFiles(interviewId, filesRef.current)
+      if (!submitted) syncSandboxFiles(interviewId, filesRef.current, problemIndex)
     }
-  }, [interviewId, submitted])
+  }, [interviewId, submitted, problemIndex])
 
   function getCurrentCode() {
     return sandpack.files[sandpack.activeFile]?.code ?? ''
@@ -180,7 +188,7 @@ function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone }
             }}
           >
             <Icon name="check" size={13} />
-            {submitting ? 'Submitting…' : submitted ? 'Submitted ✓' : 'Submit'}
+            {submitting ? 'Submitting…' : submitted ? 'Submitted ✓' : (submitLabel ?? 'Submit')}
           </button>
           <ToggleChip
             active={showPreview}
@@ -241,7 +249,18 @@ function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone }
   )
 }
 
-export default function SandpackPanel({ interviewId, problem, aiEnabled, assistantEnabled = true, savedFiles = null, finished = false, onDone }) {
+export default function SandpackPanel({
+  interviewId,
+  problem,
+  aiEnabled,
+  assistantEnabled = true,
+  savedFiles = null,
+  finished = false,
+  onDone,
+  problemIndex = null,
+  submitLabel = 'Submit',
+  confirmSubmit = null,
+}) {
   const ai = aiEnabled ?? problem?.ai_assistant_enabled ?? true
   const diff = problem?.difficulty ?? 'medium'
   const diffStyle = DIFFICULTY_STYLE[diff] ?? DIFFICULTY_STYLE.medium
@@ -352,6 +371,9 @@ export default function SandpackPanel({ interviewId, problem, aiEnabled, assista
             assistantEnabled={assistantEnabled}
             finished={finished}
             onDone={onDone}
+            problemIndex={problemIndex}
+            submitLabel={submitLabel}
+            confirmSubmit={confirmSubmit}
           />
         </SandpackProvider>
       </div>

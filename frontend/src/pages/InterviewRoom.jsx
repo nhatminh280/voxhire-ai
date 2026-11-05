@@ -10,8 +10,11 @@ import { useProctoring } from '@/hooks/useProctoring.js'
 import {
   appendTranscriptTurn,
   applyPhaseEvent,
+  applyProblemEvent,
   initialPhaseProgress,
+  markProblemSubmitted,
   mergeBackfill,
+  restoreProblemState,
 } from '@/utils/roomMessages.js'
 import { fetchInterview, fetchTranscript, uploadRecording, uploadChunk } from '@/utils/interviews.js'
 import '@/App.css'
@@ -221,6 +224,12 @@ export default function InterviewRoom({ interviewId }) {
   const [introSecsLeft, setIntroSecsLeft] = useState(null)
   // Cheating detection starts only after 25s
   const [proctoringActive, setProctoringActive] = useState(false)
+  // Multi-problem coding part (issue #7): the open problem from ui:problem
+  // (null = single-problem session). The ref tracks the open index so a NEW
+  // problem drops the previous one's restored draft (a rejoin re-sending the
+  // same index keeps it).
+  const [problemState, setProblemState] = useState(null)
+  const problemIndexRef = useRef(null)
   const chatStartedRef = useRef(false)
 
   const onChunk = useCallback(async (blob) => {
@@ -277,6 +286,22 @@ export default function InterviewRoom({ interviewId }) {
       setAgentReady(true)
     } else if (msg.type === 'ui:assistant_toggle') {
       setAssistantEnabled(!!msg.enabled)
+    } else if (msg.type === 'ui:problem') {
+      // F4: the Orchestrator opened a problem (relayed by ui-command) — the
+      // only way to the next one. It arrives right after switch_mode, and
+      // again on a rejoin mid-problem, which is what brings a reloaded page
+      // back to the code screen (F6).
+      if (Number.isInteger(msg.index) && msg.index !== problemIndexRef.current) {
+        problemIndexRef.current = msg.index
+        setSavedCode(null)
+        setSavedFiles(null)
+      }
+      if (typeof msg.assistant_enabled === 'boolean') setAssistantEnabled(msg.assistant_enabled)
+      setMode('code')
+      setRailOpen(false)
+      setProblemState((s) => applyProblemEvent(s, msg))
+    } else if (msg.type === 'ui:timer_warning') {
+      setProblemState((s) => applyProblemEvent(s, msg))
     } else if (msg.type === 'ui:phase_changed') {
       setPhaseProgress((p) => applyPhaseEvent(p, msg))
     } else if (msg.type === 'ui:transcript') {
@@ -366,6 +391,14 @@ export default function InterviewRoom({ interviewId }) {
         if (data.sandbox_files) setSavedFiles(data.sandbox_files)
         if (data.cognitive_answers) setSavedAnswers(data.cognitive_answers)
         if (typeof data.assignment_finished === 'boolean') setAssignmentFinished(data.assignment_finished)
+        // F6: a reload mid-problem restores the open problem, its server
+        // deadline and the submitted (read-only) ones; the worker's ui:problem
+        // on rejoin switches the screen back to code.
+        const restored = restoreProblemState(data)
+        if (restored) {
+          problemIndexRef.current = restored.index
+          setProblemState(restored)
+        }
         if (data.status === 'completed') setPhase('ended')
         else if (data.status === 'canceled') setPhase('expired')
         else if (data.status === 'scheduled' && data.scheduled_at && new Date(data.scheduled_at) > new Date()) setPhase('not_yet')
@@ -403,6 +436,13 @@ export default function InterviewRoom({ interviewId }) {
       return
     }
     setPhase('connecting')
+  }
+
+  // Multi-problem mode: "Nộp bài này" locks that problem only and keeps the
+  // code screen — the agent asks about the solution, then ui:problem opens
+  // the next problem (B3c / F4).
+  function handleProblemSubmitted(index) {
+    setProblemState((s) => markProblemSubmitted(s, index))
   }
 
   // Called by any assignment panel when the candidate finishes the task
@@ -567,6 +607,9 @@ export default function InterviewRoom({ interviewId }) {
           savedAnswers={savedAnswers}
           finished={assignmentFinished}
           onDone={handleAssignmentDone}
+          multi={problemState}
+          language={interview?.language}
+          onProblemSubmitted={handleProblemSubmitted}
         />
         {sideRail}
       </Shell>

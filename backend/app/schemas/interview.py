@@ -1,3 +1,4 @@
+import time
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -146,6 +147,9 @@ class InterviewDetail(BaseModel):
     # assignment_result.problems. None = legacy single-problem session.
     current_problem_index: int | None = None
     problem_deadline: float | None = None
+    # Server clock at response time (epoch seconds) — a reloaded page counts
+    # the problem_deadline down against the server clock, not its own (F5).
+    server_now: float = Field(default_factory=time.time)
     # Runtime flag (P12): whether the question engine drives this interview.
     # Not a DB column — the API injects it from backend settings so the HR
     # observer UI knows whether Skip is offered.

@@ -5,6 +5,8 @@ export const EMPTY = {
   email: '',
   role: '',
   seniority: 'Mid',
+  // F7: coding task type — 'auto' (rule by level + position), 'dsa', 'project'.
+  codingMode: 'auto',
   language: 'en',
   jd: '',
   requests: '',

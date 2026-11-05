@@ -37,19 +37,37 @@ function TestResultRow({ result }) {
   )
 }
 
-async function syncCode(interviewId, code) {
+// Multi-problem mode (issue #7): every code API names the problem it is for;
+// the backend 409s a stale one. null = single-problem session (field omitted).
+function withProblemIndex(body, problemIndex) {
+  return problemIndex == null ? body : { ...body, problem_index: problemIndex }
+}
+
+async function syncCode(interviewId, code, problemIndex = null) {
   try {
     await fetch(`/api/v1/interviews/${interviewId}/sync-code`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify(withProblemIndex({ code }, problemIndex)),
     })
   } catch {
     // Non-critical — agent will just see slightly stale code
   }
 }
 
-export default function CodePanel({ interviewId, problem, mode, aiEnabled, assistantEnabled = true, savedCode = null, finished = false, onDone }) {
+export default function CodePanel({
+  interviewId,
+  problem,
+  mode,
+  aiEnabled,
+  assistantEnabled = true,
+  savedCode = null,
+  finished = false,
+  onDone,
+  problemIndex = null,
+  submitLabel = 'Submit',
+  confirmSubmit = null,
+}) {
   const codingMode = mode ?? problem?.mode ?? null
   const ai = aiEnabled ?? problem?.ai_assistant_enabled ?? false
   const starter = problem?.starter_code ?? FALLBACK_STARTER
@@ -74,9 +92,9 @@ export default function CodePanel({ interviewId, problem, mode, aiEnabled, assis
   useEffect(() => {
     return () => {
       if (syncTimer.current) clearTimeout(syncTimer.current)
-      syncCode(interviewId, codeRef.current)
+      syncCode(interviewId, codeRef.current, problemIndex)
     }
-  }, [interviewId])
+  }, [interviewId, problemIndex])
 
   // Push code to backend on a 5s debounce so the agent can see it live.
   function handleCodeChange(v) {
@@ -84,7 +102,7 @@ export default function CodePanel({ interviewId, problem, mode, aiEnabled, assis
     const next = v ?? ''
     setCode(next)
     if (syncTimer.current) clearTimeout(syncTimer.current)
-    syncTimer.current = setTimeout(() => syncCode(interviewId, next), 5000)
+    syncTimer.current = setTimeout(() => syncCode(interviewId, next, problemIndex), 5000)
   }
 
   // Insert an assistant code block at the cursor (replacing any selection),
@@ -111,12 +129,12 @@ export default function CodePanel({ interviewId, problem, mode, aiEnabled, assis
       clearTimeout(syncTimer.current)
       syncTimer.current = null
     }
-    await syncCode(interviewId, code)
+    await syncCode(interviewId, code, problemIndex)
     try {
       const res = await fetch(`/api/v1/interviews/${interviewId}/run-code`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, language: 'python' }),
+        body: JSON.stringify(withProblemIndex({ code, language: 'python' }, problemIndex)),
       })
       setResult(await res.json())
     } catch (e) {
@@ -128,14 +146,16 @@ export default function CodePanel({ interviewId, problem, mode, aiEnabled, assis
 
   async function submit() {
     if (submitted || submitting) return
+    // F4: "Nộp bài này" asks first — a submitted problem is read-only.
+    if (confirmSubmit && !window.confirm(confirmSubmit)) return
     setSubmitting(true)
     if (syncTimer.current) { clearTimeout(syncTimer.current); syncTimer.current = null }
-    await syncCode(interviewId, code)
+    await syncCode(interviewId, code, problemIndex)
     try {
       await fetch(`/api/v1/interviews/${interviewId}/submit-assignment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'coding', code, mode: codingMode }),
+        body: JSON.stringify(withProblemIndex({ type: 'coding', code, mode: codingMode }, problemIndex)),
       })
     } catch { /* non-critical */ }
     setSubmitted(true)
@@ -291,7 +311,7 @@ export default function CodePanel({ interviewId, problem, mode, aiEnabled, assis
               }}
             >
               <Icon name="check" size={13} />
-              {submitting ? 'Submitting…' : submitted ? 'Submitted ✓' : 'Submit'}
+              {submitting ? 'Submitting…' : submitted ? 'Submitted ✓' : submitLabel}
             </button>
             <ToggleChip
               active={showAssistant}
