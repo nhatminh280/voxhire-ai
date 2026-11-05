@@ -164,6 +164,79 @@ def test_log_never_contains_text(caplog):
     assert "FastAPI" not in caplog.text and "Bí mật" not in caplog.text
 
 
+# --- units, times, currency stay with sea_g2p (review I1) -------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Phỏng vấn lúc 9h30 sáng nhé",
+        "Phỏng vấn lúc 14h nhé",
+        "Tốc độ là 100 km/h",
+        "Tốc độ là 5 m/s",
+        "Băng thông 3 MB/s",
+        "Mật độ 20 kg/m2",
+        "Diện tích 2 m2",
+        "Nhiệt độ 25°C",
+        "Phí là 50 VND",
+        "Phí là 2000 USD",
+        "Mức lương 15 triệu VND",
+        "Mạng 1Gbps và 100Mbps",
+        "Nặng 60kg",
+    ],
+)
+def test_numbers_units_currency_left_to_sea_g2p(text):
+    out = _norm(text)
+    assert "<en>" not in out
+    assert out == normalize_vietnamese_tts_text(text)
+
+
+def test_unit_after_number_does_not_hide_following_english():
+    out = _norm("Cần 5 GB RAM cho Docker")
+    assert "<en>Docker</en>" in out
+    assert "<en>GB" not in out
+
+
+def test_letter_led_tokens_with_digits_stay_english():
+    assert "<en>GPT-4</en>" in _norm("Bạn dùng GPT-4 chứ?")
+
+
+# --- Vietnamese abbreviations and slash/dot syllable joins ------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Gọi anh/em nhé",
+        "Gọi Anh/em nhé",
+        "Ba/me khỏe không",
+        "Gồm sách, vở, v.v. nhé",
+        "Ở TP.HCM nhé",
+        "Ở TP. HCM nhé",
+        "Ở HN và VN nhé",
+        "Học THPT hoặc CNTT hoặc KHMT",
+    ],
+)
+def test_vietnamese_joins_and_abbreviations_stay_vietnamese(text):
+    assert "<en>" not in _norm(text)
+
+
+# --- segment-count sanity (review I2) ---------------------------------------
+
+
+def test_marked_sentence_has_few_segments():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tts-vi"))
+    from audio import split_segments  # stdlib-only helper
+
+    out = _norm("Bạn đã dùng Docker, pandas hay PostgreSQL trong pipeline RAG?")
+    segments = split_segments(out)
+    assert segments[1] == ("en", "Docker pandas")
+    assert len(segments) <= 6
+
+
 # --- one-arg call and en_voice=False keep today's behaviour -----------------
 
 

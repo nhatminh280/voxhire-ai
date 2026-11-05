@@ -94,6 +94,22 @@ _VI_LOANWORDS = frozenset(
     {"mili", "micro", "nano", "kilo", "mega", "giga", "tera"}
 )
 
+# Units and currency that follow a number; sea_g2p reads them in Vietnamese
+# ("100 km/h" -> "một trăm ki lô mét trên giờ", "50 VND" -> "việt nam đồng").
+_VI_UNITS = frozenset(
+    {"km", "m", "m2", "m3", "cm", "mm", "kg", "g", "mb", "gb", "tb", "kb",
+     "ms", "s", "h", "vnd", "usd", "eur", "đ", "c", "f", "%",
+     "kbps", "mbps", "gbps"}
+)
+# Scale words a currency may follow instead of a bare number ("15 triệu VND").
+_NUMBER_SCALES = frozenset({"trăm", "chục", "nghìn", "ngàn", "triệu", "tỷ", "tỉ", "vạn"})
+_AFTER_NUMBER_RE = re.compile(r"\d[\d.,]*\s*°?\s*$")
+_PREV_WORD_RE = re.compile(r"(\w+)\W*$")
+# Common Vietnamese abbreviations written in capitals / with dots.
+_VI_ABBREVIATIONS = frozenset(
+    {"tp", "hcm", "hn", "vn", "q", "p", "thpt", "cntt", "khmt", "v.v"}
+)
+
 # Spoken forms for symbols a voice cannot say; anything else keeps its text.
 _EN_SPOKEN = {
     "ci/cd": "CI CD",
@@ -115,14 +131,41 @@ def _is_vi_syllable(word: str) -> bool:
     return word in _VI_LOANWORDS or _VI_SYLLABLE_RE.fullmatch(word) is not None
 
 
-def _is_english_token(token: str) -> bool:
-    """Heuristic: is this word English (so it gets the English voice)?"""
+def _is_vi_part(part: str) -> bool:
+    """A piece of a joined token that is Vietnamese (syllable, abbrev, number)."""
+    low = part.lower()
+    return (
+        low.isdigit()
+        or low in _VI_ABBREVIATIONS
+        or low in _VI_LOANWORDS
+        or _is_vi_syllable(low)
+    )
+
+
+def _is_unit_token(token: str) -> bool:
+    """A unit/currency token such as "km/h", "kg/m2", "VND"."""
+    return all(part in _VI_UNITS for part in token.lower().split("/"))
+
+
+def _is_english_token(token: str, after_number: bool = False) -> bool:
+    """Heuristic: is this word English (so it gets the English voice)?
+
+    ``after_number`` is True when a number (or a scale word like "triệu")
+    precedes the token, which makes units and currency Vietnamese.
+    """
     if not any("a" <= ch.lower() <= "z" for ch in token):
         return False  # numbers and symbols stay with sea_g2p
     if any(ch.isalpha() and not ch.isascii() for ch in token):
         return False  # a Vietnamese-only letter or diacritic
-    if re.fullmatch(r"\d[\d.,]*[A-Za-z%]{0,3}", token):
-        return False  # "15h", "60kg": number + unit, sea_g2p reads these
+    if token[0].isdigit():
+        return False  # "9h30", "60kg", "1Gbps": number-led, sea_g2p reads these
+    if after_number and _is_unit_token(token):
+        return False  # "100 km/h", "50 VND", "25°C"
+    if token.lower() in _VI_ABBREVIATIONS:
+        return False  # "TP", "HCM", "VN"
+    parts = re.split(r"[/.]", token)
+    if len(parts) > 1 and all(parts) and all(_is_vi_part(p) for p in parts):
+        return False  # "anh/em", "TP.HCM", "v.v" (not ".NET": empty first part)
     if any(ch.isupper() for ch in token[1:]):
         return True  # CamelCase, API, RAG, CI/CD
     if any(ch.isdigit() for ch in token) or any(ch in "+#./-" for ch in token):
@@ -142,6 +185,15 @@ def _spoken_form(span: str) -> str:
     return " ".join(words)
 
 
+def _follows_number(text: str, start: int) -> bool:
+    """True when a number or number-scale word directly precedes ``start``."""
+    before = text[:start]
+    if _AFTER_NUMBER_RE.search(before):
+        return True
+    prev = _PREV_WORD_RE.search(before)
+    return prev is not None and prev.group(1).lower() in _NUMBER_SCALES
+
+
 def _mark_english(text: str) -> tuple[str, list[str]]:
     """Replace English runs in ``text`` with placeholders; return both parts."""
     pieces: list[str] = []
@@ -159,7 +211,7 @@ def _mark_english(text: str) -> tuple[str, list[str]]:
     for match in _TOKEN_RE.finditer(text):
         token = _TOKEN_TAIL_RE.sub("", match.group())
         start, end = match.start(), match.start() + len(token)
-        if not token or not _is_english_token(token):
+        if not token or not _is_english_token(token, _follows_number(text, start)):
             flush()
             pieces.append(text[last:match.end()])
             last = match.end()
