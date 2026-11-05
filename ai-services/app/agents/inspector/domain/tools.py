@@ -193,7 +193,16 @@ def make_inspector_tools(
             if summ:
                 parts.append(f"ASSIGNMENT SUMMARY: {_clip(summ, 800)}")
             coding = asg.get("coding") or {}
-            if coding.get("statement"):
+            problems = asg.get("problems") or []
+            if len(problems) > 1:
+                # Multi-problem set (D2): every statement, in order.
+                for k, prob in enumerate(problems, 1):
+                    parts.append(
+                        f"PROBLEM {k}/{len(problems)}: {prob.get('title', '')} "
+                        f"[{prob.get('mode', '?')}, {prob.get('difficulty', '?')}]\n"
+                        f"{_clip(prob.get('statement', ''), _CLIP_PROBLEM)}"
+                    )
+            elif coding.get("statement"):
                 parts.append(
                     f"PROBLEM: {coding.get('title', '')}\n"
                     f"{_clip(coding['statement'], _CLIP_PROBLEM)}"
@@ -203,7 +212,33 @@ def make_inspector_tools(
                 parts.append(f"COGNITIVE TOPIC: {cognitive['topic']}")
 
         res = req.assignment_result or {}
-        if res.get("type") == "coding" and res.get("code"):
+        per_problem = res.get("problems") or []
+        if per_problem:
+            # Multi-problem results (D2): the candidate's work on EACH problem
+            # — the top-level code only mirrors the latest submission.
+            for k, entry in enumerate(per_problem, 1):
+                head = f"CANDIDATE WORK — PROBLEM {k}/{len(per_problem)}"
+                if not entry:
+                    parts.append(f"{head}: not submitted")
+                    continue
+                if entry.get("auto_submitted"):
+                    head += " (auto-submitted when its time ran out)"
+                if entry.get("files"):
+                    body = "\n".join(
+                        f"// file: {path}\n{content}"
+                        for path, content in sorted(entry["files"].items())
+                    )
+                else:
+                    body = str(entry.get("code") or "(empty)")
+                parts.append(f"{head}:\n{_clip_code(body)}")
+                prun = entry.get("last_run_result") or {}
+                if prun:
+                    parts.append(
+                        f"PROBLEM {k} LAST RUN: tests "
+                        f"{prun.get('tests_passed', '?')}/{prun.get('tests_total', '?')}, "
+                        f"exit={prun.get('exit_code', '?')}"
+                    )
+        elif res.get("type") == "coding" and res.get("code"):
             parts.append(f"CANDIDATE CODE:\n{_clip_code(str(res['code']))}")
         elif res.get("type") == "cognitive":
             parts.append(
