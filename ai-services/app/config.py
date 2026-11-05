@@ -158,6 +158,7 @@ class Settings(BaseSettings):
     tts_vi_api_key: str = ""
     tts_vi_model: str = ""
     tts_vi_voice: str = ""
+    tts_vi_en_voice: bool = True
 
     # Interview worker — MCP toolbox URL and session defaults
     mcp_sse_url: str = "http://localhost:8001/mcp/sse"

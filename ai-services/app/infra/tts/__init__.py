@@ -56,6 +56,157 @@ def _spell_en_segment(match: "re.Match[str]") -> str:
     return " ".join(spelled)
 
 
+# --- English-voice marking (tts_vi_en_voice) --------------------------------
+# sea_g2p only tags acronyms and lowercases the rest, so "Docker" or "pipeline"
+# reach the Vietnamese voice untagged and get Vietnamese phonology. Before
+# sea_g2p runs we find English spans in the ORIGINAL text, hide them behind a
+# placeholder it leaves alone, then put them back as <en>span</en> for tts-vi.
+
+# A word-ish token: letters/digits plus the joiners found in tech terms. A
+# leading "." is kept only at a word start (".NET"); trailing joiners are
+# stripped so "Python." keeps its full stop.
+_TOKEN_RE = re.compile(r"(?:(?<!\S)\.(?=[A-Za-z]))?\w[\w+#./\-]*")
+_TOKEN_TAIL_RE = re.compile(r"[./\-]+$")
+# Placeholders are letters only (sea_g2p spells digits out) and lowercase
+# (it lowercases everything): "zxq" + index digits as a-j + "zxq".
+_PLACEHOLDER_RE = re.compile(r"zxq([a-j]+)zxq")
+
+_ONSETS = (
+    "ngh", "ch", "gh", "gi", "kh", "ng", "nh", "ph", "qu", "th", "tr",
+    "b", "c", "d", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "x",
+)
+# Diacritic-free vowel nuclei, glides included (ai, uoi, uyen -> "uye" + n).
+_NUCLEI = (
+    "uoi", "uai", "uay", "oai", "oay", "oeo", "uya", "uye", "uyu", "ieu",
+    "yeu", "ai", "ao", "au", "ay", "eo", "eu", "ia", "ie", "iu", "oa", "oe",
+    "oi", "ua", "ue", "ui", "uo", "uy", "ya", "ye", "yu",
+    "a", "e", "i", "o", "u", "y",
+)
+_CODAS = ("ch", "ng", "nh", "c", "m", "n", "p", "t")
+_VI_SYLLABLE_RE = re.compile(
+    "(?:%s)?(?:%s)(?:%s)?"
+    % ("|".join(_ONSETS), "|".join(_NUCLEI), "|".join(_CODAS))
+)
+
+# ASCII-only words that are Vietnamese (unit prefixes sea_g2p/people read in
+# Vietnamese: "mili giây", "ki lô"), so they are not mistaken for English.
+_VI_LOANWORDS = frozenset(
+    {"mili", "micro", "nano", "kilo", "mega", "giga", "tera"}
+)
+
+# Spoken forms for symbols a voice cannot say; anything else keeps its text.
+_EN_SPOKEN = {
+    "ci/cd": "CI CD",
+    "c++": "C plus plus",
+    "c#": "C sharp",
+    "f#": "F sharp",
+    ".net": "dot net",
+}
+
+
+def _placeholder(index: int) -> str:
+    """Letters-only token for span ``index`` that sea_g2p leaves untouched."""
+    return "zxq" + "".join(chr(ord("a") + int(d)) for d in str(index)) + "zxq"
+
+
+def _is_vi_syllable(word: str) -> bool:
+    """True when ``word`` could be a Vietnamese syllable written without tones."""
+    word = word.lower()
+    return word in _VI_LOANWORDS or _VI_SYLLABLE_RE.fullmatch(word) is not None
+
+
+def _is_english_token(token: str) -> bool:
+    """Heuristic: is this word English (so it gets the English voice)?"""
+    if not any("a" <= ch.lower() <= "z" for ch in token):
+        return False  # numbers and symbols stay with sea_g2p
+    if any(ch.isalpha() and not ch.isascii() for ch in token):
+        return False  # a Vietnamese-only letter or diacritic
+    if re.fullmatch(r"\d[\d.,]*[A-Za-z%]{0,3}", token):
+        return False  # "15h", "60kg": number + unit, sea_g2p reads these
+    if any(ch.isupper() for ch in token[1:]):
+        return True  # CamelCase, API, RAG, CI/CD
+    if any(ch.isdigit() for ch in token) or any(ch in "+#./-" for ch in token):
+        return True  # C++, C#, Node.js, scikit-learn, GPT-4
+    return not _is_vi_syllable(token)
+
+
+def _spoken_form(span: str) -> str:
+    """Rewrite symbols in an English span the way they are said aloud."""
+    words = []
+    for word in span.split(" "):
+        spoken = _EN_SPOKEN.get(word.lower())
+        if spoken is None:
+            spoken = word.replace("++", " plus plus").replace("#", " sharp")
+            spoken = spoken.replace("/", " ")
+        words.append(spoken)
+    return " ".join(words)
+
+
+def _mark_english(text: str) -> tuple[str, list[str]]:
+    """Replace English runs in ``text`` with placeholders; return both parts."""
+    pieces: list[str] = []
+    spans: list[str] = []
+    last = 0  # end of the previous token in `text`
+    run_start = run_end = None  # current English run [start, end)
+
+    def flush() -> None:
+        nonlocal run_start, run_end
+        if run_start is not None:
+            spans.append(text[run_start:run_end])
+            pieces.append(_placeholder(len(spans) - 1))
+        run_start = run_end = None
+
+    for match in _TOKEN_RE.finditer(text):
+        token = _TOKEN_TAIL_RE.sub("", match.group())
+        start, end = match.start(), match.start() + len(token)
+        if not token or not _is_english_token(token):
+            flush()
+            pieces.append(text[last:match.end()])
+            last = match.end()
+            continue
+        # Runs continue only over a single space between English tokens.
+        if run_start is not None and text[run_end:start] == " ":
+            run_end = end
+        else:
+            flush()
+            pieces.append(text[last:start])
+            run_start, run_end = start, end
+        last = end
+        tail = match.end() - end
+        if tail:  # the stripped joiners ("." in "Python.") stay as text
+            flush()
+            pieces.append(text[end:match.end()])
+            last = match.end()
+    flush()
+    pieces.append(text[last:])
+    return "".join(pieces), spans
+
+
+def _normalize_with_english(text: str) -> str:
+    """The en_voice path; raises when anything looks wrong (caller falls back)."""
+    if _PLACEHOLDER_RE.search(text):
+        raise ValueError("input already contains a placeholder-like token")
+    masked, spans = _mark_english(text)
+    if not spans:
+        raise ValueError("no english spans")
+    normalized = _vietnamese_normalizer().normalize(masked)
+    if not isinstance(normalized, str):
+        raise TypeError("normalizer returned a non-string")
+    # sea_g2p's own acronym tags are re-spelled as before; ours come after.
+    spelled = _EN_SEGMENT_RE.sub(_spell_en_segment, normalized)
+    spelled = _STRAY_TAG_RE.sub("", spelled)
+    found = [int("".join(str(ord(c) - ord("a")) for c in m.group(1)))
+             for m in _PLACEHOLDER_RE.finditer(spelled)]
+    if sorted(found) != list(range(len(spans))):
+        raise ValueError("placeholder lost during normalization")
+    return _PLACEHOLDER_RE.sub(
+        lambda m: "<en>%s</en>" % _spoken_form(spans[
+            int("".join(str(ord(c) - ord("a")) for c in m.group(1)))
+        ]),
+        spelled,
+    )
+
+
 @lru_cache(maxsize=1)
 def _vietnamese_normalizer():
     from sea_g2p import Normalizer
@@ -63,14 +214,24 @@ def _vietnamese_normalizer():
     return Normalizer(lang="vi")
 
 
-def normalize_vietnamese_tts_text(text: str) -> str:
+def normalize_vietnamese_tts_text(text: str, en_voice: bool = False) -> str:
     """Normalize Vietnamese text before sending it to the TTS server.
 
     Runs sea_g2p's Vietnamese normalizer (numbers, dates, units, ...), then
     re-spells the English acronyms it tagged so the voice reads "RAG" as
     "a ây gi" instead of the raw phonemes "r a g". On any failure the original
     text is returned unchanged.
+
+    With ``en_voice`` English words are wrapped as ``<en>word</en>`` (original
+    casing) for the tts-vi English voice instead of being left untagged; any
+    failure there falls back to the plain path above.
     """
+    if en_voice:
+        try:
+            return _normalize_with_english(text)
+        except Exception as exc:
+            # Never log the text itself, only why the English path was skipped.
+            logger.debug("English-voice marking skipped (%s)", type(exc).__name__)
     try:
         normalized = _vietnamese_normalizer().normalize(text)
     except Exception:
@@ -86,6 +247,10 @@ def normalize_vietnamese_tts_text(text: str) -> str:
 class VietnameseNormalizingTTS(openai.TTS):
     """TTS that normalizes Vietnamese text (acronym spelling) before synthesis."""
 
+    def __init__(self, *args, en_voice: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._en_voice = en_voice
+
     def synthesize(
         self,
         text: str,
@@ -93,7 +258,7 @@ class VietnameseNormalizingTTS(openai.TTS):
         conn_options=DEFAULT_API_CONNECT_OPTIONS,
     ):
         return super().synthesize(
-            normalize_vietnamese_tts_text(text),
+            normalize_vietnamese_tts_text(text, en_voice=self._en_voice),
             conn_options=conn_options,
         )
 
@@ -102,12 +267,14 @@ def build_tts(settings: Settings, language: str | None = None) -> openai.TTS:
     """Build the TTS plugin for the session language (falls back to settings)."""
     lang = (language or settings.language or "en").lower()
     tts_cls = openai.TTS
+    extra = {}
     if lang == "vi":
         base_url = settings.tts_vi_base_url
         api_key = settings.tts_vi_api_key or "local"
         model = settings.tts_vi_model
         voice = settings.tts_vi_voice
         tts_cls = VietnameseNormalizingTTS
+        extra["en_voice"] = settings.tts_vi_en_voice
     else:
         base_url = settings.tts_base_url
         # The openai plugin rejects an empty key at construction; fall back to a
@@ -121,4 +288,5 @@ def build_tts(settings: Settings, language: str | None = None) -> openai.TTS:
         base_url=base_url,
         api_key=api_key,
         response_format=settings.tts_response_format,
+        **extra,
     )

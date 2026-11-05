@@ -170,7 +170,14 @@ def test_vietnamese_tts_keeps_pronounceable_acronyms_as_words():
     assert text == "ram và nasa là gì?"
 
 
-def test_vietnamese_tts_normalizes_before_synthesis(monkeypatch):
+@pytest.mark.parametrize(
+    ("en_voice", "expected"),
+    [
+        (False, "hãy giải thích a ây gi trong hệ thống tuyển dụng."),
+        (True, "hãy giải thích <en>RAG</en> trong hệ thống tuyển dụng."),
+    ],
+)
+def test_vietnamese_tts_normalizes_before_synthesis(monkeypatch, en_voice, expected):
     captured = {}
 
     def fake_synthesize(self, text, *, conn_options):
@@ -184,10 +191,11 @@ def test_vietnamese_tts_normalizes_before_synthesis(monkeypatch):
             _env_file=None,
             tts_vi_base_url="http://vi-f5:8881/v1",
             tts_vi_voice="main",
+            tts_vi_en_voice=en_voice,
         ),
         "vi",
     )
 
     vi.synthesize("Hãy giải thích RAG trong hệ thống tuyển dụng.")
 
-    assert captured["text"] == "hãy giải thích a ây gi trong hệ thống tuyển dụng."
+    assert captured["text"] == expected
