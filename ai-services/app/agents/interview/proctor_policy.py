@@ -6,13 +6,13 @@ clock is passed in) groups signals into EPISODES: an episode ends when no signal
 ``gap_s``. Each new episode counts +1 at once; the cooldown (measured from the END of the last
 reminder's playout) only delays the spoken reminder. A long episode gets one extra reminder.
 
-The team's browser reports ONE ``tab_switch`` per absence and WILL send a ``tab_return`` info
-event once the candidate is back (issue #9, not shipped yet). With ``return_events`` on, the extra reminder (and a start reminder that had to wait
-out the cooldown) is therefore timer-driven (``next_due`` / ``on_timer``) and a ``tab_return``
-(``on_return``) cancels it. With it off (old browser, or a browser that does not send the return)
-only a repeating signal can trigger the extra reminder, as before. The ending notice never waits
-for a timer or a flag: an ending that came due while a reminder was playing is handed out by
-``reminder_done``.
+The team's browser reports ONE ``tab_switch`` per absence and WILL send a ``tab_return``
+info event once the candidate is back (issue #9, not shipped yet). With ``return_events`` on,
+the extra reminder (and a start reminder that had to wait out the cooldown) is therefore
+timer-driven (``next_due`` / ``on_timer``) and a ``tab_return`` (``on_return``) cancels it.
+With it off (old browser, or a browser that does not send the return) only a repeating signal
+can trigger the extra reminder, as before. The ending notice never waits for a timer or a
+flag: an ending that came due while a reminder was playing is handed out by ``reminder_done``.
 """
 
 from dataclasses import dataclass
@@ -71,6 +71,7 @@ class ProctorEpisodes:
         self._last: float | None = None  # time of the latest signal
         self._start = 0.0  # time of the first signal of the open episode
         self._kind = ""  # kind that opened the open episode
+        self._last_own = 0.0  # time of the latest signal of that opening kind
         self._start_said = False
         self._still_said = False
         self._speaking = False  # a reminder holds the line
@@ -86,19 +87,31 @@ class ProctorEpisodes:
             return None
         # A tab_switch after a return is a NEW absence whatever the gap (a re-leave counts again).
         releft = self._returned and kind == self._kind
-        if self._last is None or now - self._last > self._gap_s or releft:
+        # One-shot tab signal: another kind that persists once the tab reminder is over and its
+        # cooldown passed (the tab signal itself stopped) is a separate behaviour.
+        drifted = (
+            self._kind in RETURN_KINDS.values()
+            and kind != self._kind
+            and self._start_said
+            and not self._speaking
+            and now >= self._quiet_until
+            and now - self._last_own > self._gap_s
+        )
+        if self._last is None or now - self._last > self._gap_s or releft or drifted:
             self.count += 1  # a new episode counts at once, even inside the cooldown
             self._start = now
             self._kind = kind
+            self._last_own = now
             self._start_said = False
             self._still_said = False
-            # its return event may have overtaken the signal in the relay
-            self._returned = (
-                kind in RETURN_KINDS.values()
-                and self._early_return is not None
-                and 0.0 <= now - self._early_return <= EARLY_RETURN_S
-            )
-            self._early_return = None
+            self._returned = False
+        if kind == self._kind:
+            self._last_own = now
+            # a return event may have overtaken this signal in the relay
+            if self._early_return is not None and kind in RETURN_KINDS.values():
+                within = 0.0 <= now - self._early_return <= EARLY_RETURN_S
+                self._returned = self._returned or within
+                self._early_return = None
         self._last = now
         if self._speaking:
             if self.count >= self._end_after:
@@ -153,8 +166,8 @@ class ProctorEpisodes:
         """
         if kind not in RETURN_KINDS:
             return
-        if self._last is None or RETURN_KINDS[kind] != self._kind:
-            self._early_return = now  # no episode to end: the signal may still be on its way
+        if self._last is None or RETURN_KINDS[kind] != self._kind or self._returned:
+            self._early_return = now  # no open episode to end: the signal may still be on its way
             return
         self._returned = True
 

@@ -1865,6 +1865,8 @@ def _wire_proctoring(
                 return
             except asyncio.TimeoutError:
                 pass
+            if closed.is_set():  # closed in the same loop turn as the wake-up
+                return
             cue = episodes.on_timer(time.monotonic())
             if cue is not None:  # (no cue = line busy: the re-arm after reminder_done covers it)
                 _speak_cue(cue, _lang(), timer=True)
@@ -1879,7 +1881,7 @@ def _wire_proctoring(
         """The reminder line is free again; speak the ending that was waiting for it, if any."""
         assert episodes is not None
         cue = episodes.reminder_done(time.monotonic())
-        if cue is not None:
+        if cue is not None and not closed.is_set():  # never speak into a closing session
             _speak_cue(cue, _lang())
 
     def _speak_cue(cue, lang: str, *, timer: bool = False) -> None:  # noqa: ANN001 (ProctorCue)

@@ -1334,3 +1334,38 @@ async def test_timer_start_cue_without_a_line_rearms(monkeypatch):
     await asyncio.sleep(0.05)
     assert eps.done == 1 and sess.said == [] and eps.due_calls >= 2  # armed again after the cue
     closed.set()
+
+
+async def test_gaze_stream_after_the_tab_reminder_speaks_the_gaze_line_once(monkeypatch):
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.05, gap_s=0.1, long_s=30.0)
+    room, reminding, sess = _return_rig(monkeypatch, eps)
+    room.emit("data_received", _violation("tab_switch"))  # the one-shot tab signal
+    for _ in range(20):  # the camera keeps reporting for 0.4 s
+        await asyncio.sleep(0.02)
+        room.emit("data_received", _violation("gaze_away"))
+    await _settle(reminding, sess, 2)
+    reminders = agent_mod._REMINDER_DATA["reminders"]["vi"]
+    assert len(sess.said) == 2 and eps.count == 2
+    assert reminders["tab_switch"][0] in sess.said[0]
+    assert reminders["gaze_away"][1] in sess.said[1]  # episode 2 -> second level
+
+
+async def test_pending_ending_is_not_spoken_into_a_closed_session(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 2)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    reminding, closed, backend = asyncio.Event(), asyncio.Event(), _Backend()
+    sess = _GatedSess(reminding)
+    eps = ProctorEpisodes(end_after=2, cooldown_s=0.0, gap_s=0.01)
+    _wire_proctoring(sess, SimpleNamespace(room=room), closed, reminding, backend, "iv-1", "vi",
+                     episodes=eps)
+    room.emit("data_received", _violation("tab_switch"))
+    while not sess.said:
+        await asyncio.sleep(0.005)
+    await asyncio.sleep(0.05)
+    room.emit("data_received", _violation("tab_switch"))  # the end came due, line busy
+    closed.set()  # HR / the end control closes the session meanwhile
+    sess.gate.set()
+    await asyncio.sleep(0.1)
+    assert len(sess.said) == 1 and backend.ended == []
