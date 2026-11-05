@@ -30,6 +30,10 @@ class CodingChallenge(BaseModel):
     statement: str
     function_name: str = Field(default="solution")
     starter_code: str = Field(default="def solution():\n    pass\n")
+    # PROJECT mode: multi-file Sandpack starter ({"App.js": "...", ...});
+    # empty for DSA. Mirrors ai-services — without it the backend silently
+    # dropped the project starter files when persisting an assignment.
+    starter_files: dict[str, str] = Field(default_factory=dict)
     test_cases: list[TestCase] = Field(default_factory=list)
     ai_assistant_enabled: bool = False
     allowed_resources: list[str] = Field(default_factory=list)
@@ -47,6 +51,10 @@ class Assignment(BaseModel):
     type: AssignmentType
     summary: str
     coding: CodingChallenge | None = None
+    # D2 multi-problem set (B3a, issue #2): one entry per problem the level
+    # rule asks for, in order; coding == problems[0] when present so every
+    # single-problem reader keeps working. Empty for cognitive / pre-B1.
+    problems: list[CodingChallenge] = Field(default_factory=list)
     cognitive: CognitiveTest | None = None
     source: str = "assignment-agent"
 
@@ -72,3 +80,6 @@ class SubmitAssignmentRequest(BaseModel):
     language: str = "python"
     # Sandbox (project) mode: the submitted files keyed by path.
     files: dict[str, str] | None = None
+    # Multi-problem mode (D2): the problem being submitted ("Nộp bài này");
+    # missing = the current one. Ignored in a single-problem session.
+    problem_index: int | None = Field(default=None, ge=0)

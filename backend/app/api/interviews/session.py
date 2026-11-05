@@ -41,12 +41,15 @@ from app.schemas.interview import (
     SyncCodeRequest,
     SyncSandboxRequest,
     TranscriptAppendRequest,
+    UiCommandRequest,
 )
 from app.schemas.plan import InterviewPlan
 from app.services import (
     activity_log_service,
     interview_agent,
     livekit_service,
+    orchestrator_client,
+    problem_service,
     recording_service,
 )
 
@@ -55,6 +58,8 @@ router = APIRouter(prefix="/interviews", tags=["interviews"])
 # Guard detail for live-session endpoints hit by a DRAFT (review-before-link:
 # no room or session exists until the draft is approved).
 _DRAFT_NO_SESSION_DETAIL = "Draft interview has no live session"
+# Shared detail for room-relay endpoints called before a room was minted.
+_NO_ROOM_DETAIL = "No LiveKit room for this interview"
 
 
 # Join roles a token can be minted for (P12). Anything else is rejected: a
@@ -524,8 +529,16 @@ async def sync_code(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
+    # Multi-problem mode: 409 for a stale / already-submitted problem (B3b).
+    index = problem_service.resolve_index(interview, req.problem_index)
     interview.current_code = req.code
     await session.commit()
+    # B2: the FSM auto-submits a problem on its deadline from the latest
+    # snapshot, so every sync is forwarded (background, never blocks).
+    orchestrator_client.forward_event(
+        interview,
+        orchestrator_client.with_index({"type": "code_snapshot", "code": req.code}, index),
+    )
     return {"ok": True}
 
 
@@ -539,8 +552,14 @@ async def sync_sandbox(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
+    index = problem_service.resolve_index(interview, req.problem_index)
     interview.sandbox_files = req.files
     await session.commit()
+    # B2: a PROJECT snapshot carries the files (exactly one of code / files).
+    orchestrator_client.forward_event(
+        interview,
+        orchestrator_client.with_index({"type": "code_snapshot", "files": req.files}, index),
+    )
     return {"ok": True}
 
 
@@ -658,7 +677,7 @@ async def switch_mode(
             detail=_DRAFT_NO_SESSION_DETAIL,
         )
     if not interview.room_name:
-        return {"ok": False, "error": "No LiveKit room for this interview"}
+        return {"ok": False, "error": _NO_ROOM_DETAIL}
 
     payload: dict = {"type": "ui:switch_mode", "mode": mode}
     if mode == "code":
@@ -687,6 +706,73 @@ async def switch_mode(
         return {"ok": False, "error": str(exc)}
 
     return {"ok": True, "mode": mode, "finished": bool(interview.assignment_finished)}
+
+
+@router.post(
+    "/{interview_id}/ui-command",
+    summary="Relay an Orchestrator screen command (ui:problem, ui:timer_warning) into the room",
+)
+async def ui_command(
+    interview_id: UUID,
+    req: UiCommandRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """B4 (issue #4): the voice worker turns an Orchestrator ``{"ui": ...}``
+    action into this call; the backend broadcasts it as LiveKit data, the
+    same way ``switch-mode`` does.
+
+    ``ui:problem {index, total, deadline}`` is the single source of truth
+    for the problem being worked on (hop-dong-api.md §5): it moves the
+    session to ``index`` BEFORE the broadcast (B3b — auto-submitting an
+    unsubmitted previous problem, B3d — assistant flag per problem), and the
+    message carries that problem so the frontend loads it at once.
+    ``ui:timer_warning {phase}`` is relayed as-is.
+
+    A LiveKit failure is a 502 (the worker retries once on 5xx; a 200 would
+    read as delivered).
+    """
+    interview = await _get_or_404(session, interview_id)
+    if interview.status == InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_DRAFT_NO_SESSION_DETAIL,
+        )
+
+    message: dict = {**req.payload, "type": req.type}
+    if req.type == "ui:problem":
+        index = req.payload.get("index")
+        deadline = req.payload.get("deadline")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="ui:problem payload needs a non-negative integer 'index'",
+            )
+        if deadline is not None and (
+            isinstance(deadline, bool) or not isinstance(deadline, (int, float))
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="ui:problem 'deadline' must be epoch seconds",
+            )
+        problem_service.apply_ui_problem(
+            interview, index, float(deadline) if deadline is not None else None
+        )
+        await session.commit()
+        problem = problem_service.current_problem(interview)
+        if problem is not None:
+            message["problem"] = problem
+        message["assistant_enabled"] = bool(interview.assistant_enabled)
+
+    if not interview.room_name:
+        return {"ok": False, "error": _NO_ROOM_DETAIL}
+    try:
+        await livekit_service.send_room_data(interview.room_name, message)
+    except Exception as exc:  # noqa: BLE001 - surfaced as 502 so the worker retries
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"LiveKit relay failed: {exc}",
+        ) from exc
+    return {"ok": True, "type": req.type}
 
 
 @router.post(
@@ -726,7 +812,7 @@ async def send_agent_message(
             detail=_DRAFT_NO_SESSION_DETAIL,
         )
     if not interview.room_name:
-        return {"ok": False, "error": "No LiveKit room for this interview"}
+        return {"ok": False, "error": _NO_ROOM_DETAIL}
 
     message = (req.message or "").strip()
     if not message:

@@ -2,6 +2,7 @@
 assistant, assignment generation, and submission."""
 
 import asyncio
+import json
 import os
 import subprocess
 import tempfile
@@ -36,6 +37,7 @@ from app.schemas.interview import (
     RunCodeRequest,
     RunCodeResponse,
     SetAssistantRequest,
+    TestResult,
 )
 from app.services import (
     activity_log_service,
@@ -44,6 +46,8 @@ from app.services import (
     coding_assistant_service,
     conversation_log_service,
     livekit_service,
+    orchestrator_client,
+    problem_service,
 )
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
@@ -68,9 +72,13 @@ async def run_code(
             detail="Only Python is supported in MVP",
         )
 
+    # Multi-problem mode: 409 for a stale / already-submitted problem (B3b).
+    index = problem_service.resolve_index(interview, req.problem_index)
+    problem = problem_service.current_problem(interview)
+
     loop = asyncio.get_event_loop()
     started = time.perf_counter()
-    result = await loop.run_in_executor(None, _execute_python, req.code)
+    result = await loop.run_in_executor(None, _execute_python, req.code, problem)
     elapsed_ms = int((time.perf_counter() - started) * 1000)
 
     # ClickHouse: total code-run runtime + per-test-case results (non-fatal).
@@ -148,21 +156,94 @@ async def run_code(
             status="passed" if r.passed else "failed",
         )
 
+    # B2: tell the Orchestrator how the run went (background, never blocks).
+    orchestrator_client.forward_event(
+        interview, orchestrator_client.code_run_event(result.model_dump(), index)
+    )
     return result
 
 
-def _execute_python(code: str) -> RunCodeResponse:
-    """Run candidate Python code as-is (MVP: subprocess, 10s timeout).
+# Marks the harness's result line in stdout (stripped before returning).
+_TEST_SENTINEL = "__VOXHIRE_TEST_RESULTS__"
 
-    Auto-grading against test cases was dropped when the plan moved to narrative
-    briefs (the coding task lives in ``assignment_brief`` markdown, with no
-    machine-readable test_cases). This just runs the code and returns
-    stdout/stderr so the candidate can iterate.
+
+def _gradable(problem: dict | None) -> bool:
+    """A DSA problem with test cases and a safe function name can be graded."""
+    if not problem or problem.get("mode") == "project":
+        return False
+    fn = problem.get("function_name") or ""
+    return bool(problem.get("test_cases")) and fn.isidentifier()
+
+
+def _harness(problem: dict) -> str:
+    """Python appended after the candidate's code: call ``function_name`` on
+    every test case and print the results as one JSON line.
+
+    ``function_name`` comes from the LLM, so it is only spliced in after
+    ``_gradable`` checked it is a bare identifier; the test data travels as a
+    JSON string literal, never as code.
     """
+    cases = json.dumps(
+        [
+            [str(tc.get("label", f"Test {n + 1}")), tc.get("inputs", []), tc.get("expected")]
+            for n, tc in enumerate(problem.get("test_cases") or [])
+        ]
+    )
+    fn = problem["function_name"]
+    return f"""
+
+import json as _vx_json
+_vx_results = []
+for _vx_label, _vx_inputs, _vx_expected in _vx_json.loads({cases!r}):
+    try:
+        _vx_got = {fn}(*_vx_inputs)
+        _vx_ok = _vx_got == _vx_expected or (
+            isinstance(_vx_got, tuple) and list(_vx_got) == _vx_expected
+        )
+        _vx_results.append([_vx_label, bool(_vx_ok), repr(_vx_expected), repr(_vx_got), repr(_vx_inputs)])
+    except Exception as _vx_e:
+        _vx_results.append([_vx_label, False, repr(_vx_expected), type(_vx_e).__name__ + ": " + str(_vx_e), repr(_vx_inputs)])
+print()
+print({_TEST_SENTINEL!r} + _vx_json.dumps(_vx_results))
+"""
+
+
+def _split_results(stdout: str) -> tuple[str, list[TestResult] | None]:
+    """Strip the harness line from stdout and parse it (None = never printed)."""
+    lines = stdout.split("\n")
+    for k in range(len(lines) - 1, -1, -1):
+        if lines[k].startswith(_TEST_SENTINEL):
+            try:
+                rows = json.loads(lines[k][len(_TEST_SENTINEL):])
+            except ValueError:
+                return stdout, None
+            kept = lines[:k]
+            if kept and kept[-1] == "":
+                kept = kept[:-1]  # the blank line the harness printed first
+            results = [
+                TestResult(label=r[0], passed=r[1], expected=r[2], got=r[3], input=r[4])
+                for r in rows
+            ]
+            return "\n".join(kept + lines[k + 1:]), results
+    return stdout, None
+
+
+def _execute_python(code: str, problem: dict | None = None) -> RunCodeResponse:
+    """Run candidate Python code (MVP: subprocess, 10s timeout).
+
+    A gradable DSA problem (``test_cases`` + ``function_name``, issue #3)
+    also runs every test case and returns ``test_results`` / ``tests_passed``
+    / ``tests_total`` — the code_run the Orchestrator and the editor's
+    "x / y passed" line read. Anything else just runs the code and returns
+    stdout/stderr, as before. If the candidate's code dies before the tests
+    run, every test counts as failed.
+    """
+    gradable = _gradable(problem)
+    source = code + (_harness(problem) if gradable else "")
     with tempfile.NamedTemporaryFile(
         suffix=".py", mode="w", delete=False, encoding="utf-8"
     ) as f:
-        f.write(code)
+        f.write(source)
         tmp_path = f.name
 
     try:
@@ -171,11 +252,22 @@ def _execute_python(code: str) -> RunCodeResponse:
             capture_output=True,
             text=True,
             timeout=10,
+            stdin=subprocess.DEVNULL,  # a stray input() must not hang the run
         )
+        stdout = proc.stdout
+        results: list[TestResult] = []
+        total = 0
+        if gradable:
+            total = len(problem.get("test_cases") or [])
+            stdout, parsed = _split_results(stdout)
+            results = parsed or []
         return RunCodeResponse(
-            stdout=proc.stdout[:10_000],
+            stdout=stdout[:10_000],
             stderr=proc.stderr[:10_000],
             exit_code=proc.returncode,
+            test_results=results,
+            tests_passed=sum(1 for r in results if r.passed),
+            tests_total=total,
         )
     except subprocess.TimeoutExpired:
         return RunCodeResponse(
@@ -183,6 +275,7 @@ def _execute_python(code: str) -> RunCodeResponse:
             stderr="Execution timed out (10s limit).",
             exit_code=1,
             timed_out=True,
+            tests_total=len(problem.get("test_cases") or []) if gradable else 0,
         )
     finally:
         os.unlink(tmp_path)
@@ -307,6 +400,9 @@ async def generate_assignment(
     interview.cognitive_answers = None
     interview.assignment_result = None
     interview.assignment_finished = False
+    # ...and no problem is open until the Orchestrator sends ui:problem.
+    interview.current_problem_index = None
+    interview.problem_deadline = None
     if assignment.type == AssignmentType.coding and assignment.coding:
         interview.coding_assistant_enabled = assignment.coding.ai_assistant_enabled
 
@@ -418,6 +514,9 @@ async def submit_assignment(
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
 
+    if req.type != "cognitive" and problem_service.is_multi(interview):
+        return await _submit_problem(request, interview, req, session)
+
     if req.type == "cognitive":
         questions = (
             ((interview.assignment or {}).get("cognitive") or {}).get("questions") or []
@@ -471,4 +570,59 @@ async def submit_assignment(
         event_data={"type": req.type, "score": result.get("score")},
     )
 
+    # B2: the candidate submitted the part they were on (quiz or code).
+    orchestrator_client.forward_event(interview, {"type": "part_submitted"})
     return {"ok": True, **result}
+
+
+async def _submit_problem(
+    request: Request,
+    interview,
+    req: SubmitAssignmentRequest,
+    session: AsyncSession,
+) -> dict:
+    """"Nộp bài này" in multi-problem mode (B3c, issue #2).
+
+    Locks only THIS problem (later problems stay editable); the whole
+    assignment locks after the last one. The next problem starts when the
+    Orchestrator sends ui:problem — not here (after a submit the agent first
+    asks one question about the solution).
+    """
+    index = problem_service.resolve_index(interview, req.problem_index)
+    if req.type == "sandbox":
+        files = req.files or interview.sandbox_files or {}
+        result = problem_service.record_submission(
+            interview, index, kind="sandbox", files=files, language=req.language
+        )
+    else:
+        code = req.code if req.code is not None else interview.current_code
+        result = problem_service.record_submission(
+            interview, index, kind="coding", code=code, language=req.language
+        )
+
+    await activity_log_service.log(
+        session,
+        "assignment_submitted",
+        interview_id=interview.id,
+        actor_type="candidate",
+        event_data={"type": req.type, "problem_index": index},
+        ip_address=request.client.host if request.client else None,
+    )
+    await session.commit()
+
+    _ch_system_event(
+        event_type="assignment_submitted",
+        message=f"Problem {index + 1} submitted ({req.type})",
+        interview_id=interview.id,
+        event_data={"type": req.type, "problem_index": index},
+    )
+
+    orchestrator_client.forward_event(
+        interview, orchestrator_client.with_index({"type": "part_submitted"}, index)
+    )
+    return {
+        "ok": True,
+        "problem_index": index,
+        "finished": bool(interview.assignment_finished),
+        **result,
+    }

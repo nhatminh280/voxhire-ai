@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -90,6 +90,11 @@ class Interview(Base):
     assistant_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False, server_default="true"
     )
+    # Multi-problem coding part (D2, issue #2): the problem being worked on —
+    # set ONLY by ui-command ui:problem (None = legacy single-problem session)
+    # — and its server deadline (epoch seconds) so a reload restores both (B5).
+    current_problem_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    problem_deadline: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Evaluation report (mocked for now)
     report: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

@@ -89,6 +89,15 @@ class Settings(BaseSettings):
     # one-problem mock, so the budget is generous (issue #5, D3).
     assignment_request_timeout: float = 180.0
 
+    # --- AI Orchestrator (B2, issue #3) ---
+    # Base URL of the Orchestrator service; empty = event forwarding OFF.
+    orchestrator_url: str = ""
+    # Language prefixes the voice worker routes to the Orchestrator — mirrors
+    # ai-services `orchestrator_languages`; only those sessions get events.
+    orchestrator_languages: list[str] = ["vi"]
+    # Background POST budget; a timeout never fails the original API.
+    orchestrator_event_timeout: float = 5.0
+
     # --- LiveKit ---
     livekit_url: str = ""
     livekit_public_url: str = ""

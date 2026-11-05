@@ -141,6 +141,11 @@ class InterviewDetail(BaseModel):
     cognitive_answers: list | None = None
     assignment_finished: bool = False
     coding_assistant_enabled: bool = False
+    # Multi-problem coding part (B5): the problem being worked on and its
+    # server deadline (epoch seconds); per-problem results live in
+    # assignment_result.problems. None = legacy single-problem session.
+    current_problem_index: int | None = None
+    problem_deadline: float | None = None
     # Runtime flag (P12): whether the question engine drives this interview.
     # Not a DB column — the API injects it from backend settings so the HR
     # observer UI knows whether Skip is offered.
@@ -207,12 +212,21 @@ class ProctorEventRequest(BaseModel):
     )
 
 
+# Multi-problem mode (D2, issue #2): the problem the frontend is editing.
+# Optional — missing = the current problem; ignored in a single-problem session.
+def _problem_index_field():
+    # A fresh FieldInfo per model (sharing one instance across models is unsafe).
+    return Field(default=None, ge=0, description="Problem being edited (0-based)")
+
+
 class SyncCodeRequest(BaseModel):
     code: str
+    problem_index: int | None = _problem_index_field()
 
 
 class SyncSandboxRequest(BaseModel):
     files: dict[str, str]
+    problem_index: int | None = _problem_index_field()
 
 
 class SyncAnswersRequest(BaseModel):
@@ -247,6 +261,7 @@ class HRControlRequest(BaseModel):
 class RunCodeRequest(BaseModel):
     code: str
     language: str = Field(default="python", description="Only 'python' supported in MVP")
+    problem_index: int | None = _problem_index_field()
 
 
 class AssistantMessage(BaseModel):
@@ -292,6 +307,8 @@ class TestResult(BaseModel):
     passed: bool
     expected: str
     got: str
+    # The call's arguments (repr) — code_run failures carry {input, expected, got}.
+    input: str = ""
 
 
 class RunCodeResponse(BaseModel):
@@ -302,3 +319,15 @@ class RunCodeResponse(BaseModel):
     test_results: list[TestResult] = Field(default_factory=list)
     tests_passed: int = 0
     tests_total: int = 0
+
+
+class UiCommandRequest(BaseModel):
+    """Screen command relayed into the room (B4, issue #4).
+
+    The voice worker turns an Orchestrator ``{"ui": {...}}`` action into this
+    call. ``ui:problem`` payload ``{index, total, deadline}`` also moves the
+    session to that problem; ``ui:timer_warning`` payload ``{phase}``.
+    """
+
+    type: Literal["ui:problem", "ui:timer_warning"]
+    payload: dict = Field(default_factory=dict)

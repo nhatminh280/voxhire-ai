@@ -64,5 +64,8 @@ async def init_db() -> None:
             # B1 / F7 (issues #1, #8): seniority + HR coding-type override.
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS level VARCHAR(16)",
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS coding_mode VARCHAR(16)",
+            # D2 multi-problem state (issue #2: B3b / B5).
+            "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS current_problem_index INTEGER",
+            "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS problem_deadline DOUBLE PRECISION",
         ]:
             await conn.execute(sa.text(stmt))
