@@ -11,12 +11,16 @@ and send data messages into rooms.
 ## Use cases
 
 - HR users register / log in with JWT.
-- HR creates an interview link from a CV, a JD, the job title, extra requirements, a
+- HR creates a draft interview from a CV, a JD, the job title, extra requirements, a
   language and a time slot.
-- The backend extracts the CV, calls the Planning Agent and the Assignment Agent, and
-  stores the plan/assignment in Postgres.
+- The backend extracts the CV and runs the Planning Agent and the Assignment Agent in a
+  background task, storing the plan/assignment in Postgres (SSE `plan_ready`).
+- HR reviews and refines the plan, then approves it: approval mints the LiveKit room and
+  the meeting link, sends the one invite email and schedules the interview.
 - The backend issues a LiveKit join token to the candidate and dispatches
   `interview-agent` when the candidate joins.
+- HR can join a live interview as an observer and control it (skip a question,
+  mute/unmute the candidate, speak through the interviewer, end the session).
 - The frontend and the agent sync the transcript, code, Sandpack files, cognitive answers
   and code-run results.
 - The backend receives proctoring events from the browser, logs them and broadcasts them
@@ -44,26 +48,34 @@ and send data messages into rooms.
 
 ![Backend interactions with external services](../assets/backend-service-interactions.svg)
 
-Creating an interview:
+Creating an interview (review before link):
 
 ```text
-POST /api/v1/interviews/generate-link
-  -> read the uploaded CV
-  -> extract CV fields/text
-  -> call the Planning Agent and the Assignment Agent in parallel
+POST /api/v1/interviews/draft
+  -> read the uploaded CV, extract CV fields/text
+  -> store a DRAFT Interview in Postgres (no room, no link yet)
+  -> background: Planning Agent + Assignment Agent in parallel -> SSE plan_ready
+POST /api/v1/interviews/{id}/plan/refine      (optional, repeatable)
+  -> rework the plan's question set from HR's message
+POST /api/v1/interviews/{id}/approve
+  -> re-validate the slot (auto re-pick if it was taken)
   -> build room_name + meeting_url
-  -> store the Interview in Postgres
-  -> return the link to HR
+  -> send the invite email
+  -> DRAFT -> SCHEDULED
 ```
+
+`POST /api/v1/interviews/generate-link` is a deprecated alias that runs the three
+steps inline in one request.
 
 A candidate joining:
 
 ```text
 GET /api/v1/interviews/{id}/join-token
+  -> 403 while the interview is still a DRAFT (not approved)
   -> check whether the slot is open / expired
   -> mint a LiveKit access token
   -> dispatch interview-agent if no agent is in the room yet
-  -> move status scheduled -> in_progress
+  -> move status scheduled -> in_progress (candidate joins only)
 ```
 
 Ending an interview:
@@ -85,14 +97,22 @@ POST /api/v1/interviews/{id}/end
 | `POST` | `/api/v1/auth/login` | HR login |
 | `GET` | `/api/v1/auth/me` | Current user |
 | `GET` | `/api/v1/interviews/slots` | Free time slots |
-| `POST` | `/api/v1/interviews/generate-link` | CV + JD → plan + assignment + meeting link |
+| `POST` | `/api/v1/interviews/draft` | CV + JD → DRAFT interview; plan + assignment generated in the background |
+| `POST` | `/api/v1/interviews/{id}/plan/refine` | Rework the draft plan's question set from HR feedback |
+| `POST` | `/api/v1/interviews/{id}/approve` | Re-validate the slot, mint room + meeting link, send the invite, → SCHEDULED |
+| `POST` | `/api/v1/interviews/{id}/resend-invite` | Re-mint the link from the current public URL and resend (SCHEDULED only) |
+| `POST` | `/api/v1/interviews/generate-link` | Deprecated alias: draft + plan + approve in one request |
 | `GET` | `/api/v1/interviews` | Interviews for the HR user or a service caller |
 | `GET` | `/api/v1/interviews/{id}` | Interview details |
-| `GET` | `/api/v1/interviews/{id}/join-token` | LiveKit token for the candidate/agent |
+| `GET` | `/api/v1/interviews/{id}/join-token` | LiveKit token: `role=candidate` (publishes, dispatches the agent) or `role=hr` (JWT + owner; subscribe-only observer, mic only when `HR_VOICE_ENABLED`) |
+| `POST` | `/api/v1/interviews/{id}/hr/control` | HR observer control: skip / mute / unmute / end (audited) |
+| `POST` | `/api/v1/interviews/{id}/send-agent-message` | HR "speak as interviewer" relay into the room |
+| `GET` | `/api/v1/interviews/{id}/transcript` | Transcript so far (UI backfill on connect/reconnect) |
+| `POST` | `/api/v1/interviews/{id}/transcript/append` | Append a turn (worker; role `hr` requires `X-Service-Key`) |
 | `POST` | `/api/v1/interviews/{id}/end` | End the interview and start the evaluation |
 | `GET` | `/api/v1/interviews/{id}/report` | Report as JSON |
 | `GET` | `/api/v1/interviews/{id}/report.pdf` | Download the report PDF |
-| `GET` | `/api/v1/interviews/{id}/events` | SSE report lifecycle |
+| `GET` | `/api/v1/interviews/{id}/events` | SSE lifecycle: `plan_ready` (draft plan landed) and `report_ready` |
 | `POST` | `/api/v1/interviews/{id}/proctor-event` | Receive a proctoring signal |
 | `POST` | `/api/v1/interviews/{id}/generate-assignment` | Regenerate the assignment |
 | `POST` | `/api/v1/interviews/{id}/submit-assignment` | Submit coding/cognitive/sandbox work |
@@ -161,7 +181,14 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-Some API tests need a Postgres test database reachable via `TEST_DATABASE_URL`.
+Some API tests need a Postgres test database reachable via `TEST_DATABASE_URL` (they
+skip without it). The repo-level integration suite needs no database:
+
+```bash
+cd backend
+pip install -r ../tests/requirements.txt
+python -m pytest ../tests/integration
+```
 
 ## Layout
 

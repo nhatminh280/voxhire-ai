@@ -10,13 +10,20 @@ and renders the coding/cognitive assignment.
 
 ## Use cases
 
-- HR registers, logs in and creates an interview from a CV, JD, job title, language and
-  time slot.
+- HR registers, logs in and creates a draft interview from a CV, JD, job title, language
+  and time slot.
+- HR reviews the generated plan on `/plan/:id` (briefs + phased question set), refines it
+  by chat, and approves it — approval mints the meeting link and sends the invite.
 - HR browses interviews with their status, score, report and candidate profile.
+- HR observes a live interview on `/observe/:id` and controls it: skip a question,
+  mute/unmute the candidate, speak through the interviewer, end the session.
 - The candidate opens `/interview/:id`, reads the rules, enables camera/mic and joins the
   LiveKit room.
 - The Interview Agent sends data messages to switch the UI between interview mode and
-  assignment mode.
+  assignment mode; others carry the live transcript (`ui:transcript`), question-set
+  progress (`ui:phase_changed`) and forced mic control (`control:mic`).
+- The candidate room shows the phase progress and a live transcript beside the call
+  (agent, candidate and — with HR voice on — `hr` turns).
 - The candidate solves a DSA task in Monaco, a project task in Sandpack, or a
   multiple-choice cognitive test.
 - The candidate can use the AI coding assistant when the agent/backend enables it.
@@ -42,7 +49,9 @@ and renders the coding/cognitive assignment.
 ```text
 src/main.jsx
   |
+  +-- /plan/:id       -> pages/PlanReview.jsx
   +-- /interview/:id  -> pages/InterviewRoom.jsx
+  +-- /observe/:id    -> pages/ObserveRoom.jsx
   +-- /candidate/:id  -> pages/CandidateProfile.jsx
   +-- anything else   -> App.jsx
 
@@ -58,7 +67,15 @@ InterviewRoom.jsx
   +-- useLiveKit           -> join the room, receive data messages
   +-- useCameraRecorder    -> record and upload chunks / the final blob
   +-- useProctoring        -> detect cheating signals
+  +-- PhaseSidebar         -> question-set progress (ui:phase_changed)
+  +-- LiveTranscript       -> live transcript + backfill on (re)connect (ui:transcript)
   +-- AssignmentPanel      -> CodePanel | SandpackPanel | CognitivePanel
+
+ObserveRoom.jsx (HR)
+  |
+  +-- useLiveKit (role=hr) -> subscribe-only observer; mic only with HR voice on
+  +-- PhaseSidebar / LiveTranscript (same as the candidate room)
+  +-- control bar          -> skip / mute / unmute / end, speak as interviewer
 ```
 
 There is no router library; `src/main.jsx` picks the screen from `window.location.pathname`.
@@ -68,7 +85,9 @@ There is no router library; `src/main.jsx` picks the screen from `window.locatio
 | Route | Screen | Purpose |
 | --- | --- | --- |
 | `/` | `App.jsx` | HR workspace with the Home, Interview and Result tabs |
+| `/plan/:id` | `PlanReview.jsx` | HR reviews, refines and approves a draft plan |
 | `/interview/:id` | `InterviewRoom.jsx` | The candidate's interview room |
+| `/observe/:id` | `ObserveRoom.jsx` | HR live observer: watch + control |
 | `/candidate/:id` | `CandidateProfile.jsx` | Candidate profile for HR |
 
 The `Interview` and `Result` tabs require an HR login. Tokens come from the backend via
@@ -79,8 +98,12 @@ The `Interview` and `Result` tabs require an HR login. Tokens come from the back
 Backend calls live mainly in:
 
 - `src/utils/auth.js`: login, register, fetch the current user, logout.
-- `src/utils/interviews.js`: create interviews, fetch slots, join room data, report
-  proctoring events, upload recordings, download PDFs, SSE events, coding assistant.
+- `src/utils/interviews.js`: draft / refine / approve interviews, regenerate the
+  assignment, fetch slots, HR control and speak-as-interviewer, transcript backfill,
+  report proctoring events, upload recordings, download PDFs, SSE events, coding
+  assistant.
+- `src/utils/roomMessages.js`: pure reducers for the room data messages (phase
+  progress, transcript append, backfill merge + dedupe) — unit-tested with `node:test`.
 
 In development, Vite proxies every `/api/*` request to the backend set in
 `configs/frontend-services.yml`.
@@ -121,6 +144,7 @@ Other scripts:
 npm run build
 npm run preview
 npm run lint
+npm run test      # node:test over src/utils/*.test.js
 ```
 
 ## Running with Docker Compose
@@ -148,6 +172,8 @@ frontend/
 │   │   ├── Home.jsx
 │   │   ├── Interview.jsx
 │   │   ├── InterviewRoom.jsx
+│   │   ├── ObserveRoom.jsx
+│   │   ├── PlanReview.jsx
 │   │   ├── Result.jsx
 │   │   ├── CandidateProfile.jsx
 │   │   ├── LoginPage.jsx
@@ -157,14 +183,19 @@ frontend/
 │   │   ├── CodePanel.jsx
 │   │   ├── SandpackPanel.jsx
 │   │   ├── CognitivePanel.jsx
-│   │   └── CodeAssistant.jsx
+│   │   ├── CodeAssistant.jsx
+│   │   ├── LinkBox.jsx
+│   │   ├── LiveTranscript.jsx
+│   │   └── PhaseSidebar.jsx
 │   ├── hooks/
 │   │   ├── useLiveKit.js
 │   │   ├── useCameraRecorder.js
 │   │   └── useProctoring.js
 │   ├── utils/
 │   │   ├── auth.js
-│   │   └── interviews.js
+│   │   ├── interviews.js
+│   │   ├── roomMessages.js
+│   │   └── roomMessages.test.js
 │   ├── constants/
 │   └── data/
 └── public/
