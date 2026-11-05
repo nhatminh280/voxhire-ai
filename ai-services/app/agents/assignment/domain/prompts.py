@@ -1,3 +1,4 @@
+from app.agents.assignment.domain.language import resolve_language
 from app.schemas.assignment import AssignmentRequest
 
 _ASSIGNMENT_INSTRUCTIONS = """
@@ -205,6 +206,25 @@ def build_instructions() -> str:
 
 def build_user_prompt(req: AssignmentRequest) -> str:
     """Build the user message that triggers assignment generation."""
+    # only when non-empty, so the single-call prompt is unchanged
+    exclude = (
+        "\nALREADY USED IN THIS INTERVIEW (do NOT reuse, design a different problem): "
+        + "; ".join(req.exclude_titles)
+        if req.exclude_titles else ""
+    )
+    # I3: the Planning brief's directive must not beat the D2 rule's forced values (only when forced)
+    forced = (
+        "\nFORCED VALUES WIN: the forced CODING_MODE / DIFFICULTY above override any mode or "
+        "difficulty in the ASSIGNMENT DIRECTIVE below."
+        if req.coding_mode or req.difficulty else ""
+    )
+    # R7: only a Vietnamese session gets the rule, so the English prompt stays byte-identical
+    language = (
+        "\nOUTPUT LANGUAGE: Vietnamese. Write the title, statement, summary and every explanation "
+        "for the candidate in Vietnamese. Keep code, identifiers, function and library names, "
+        "starter code and test_cases exactly as code (English)."
+        if resolve_language(req) == "vi" else ""
+    )
     return f"""
 Design an assignment for the following candidate and role.
 
@@ -213,6 +233,7 @@ POSITION: {req.position or "Unspecified"}
 TRACK (if forced): {req.track or "decide yourself"}
 CODING_MODE (if forced): {req.coding_mode or "decide yourself"}
 LEVEL (if known): {req.level or "infer from CV"}
+DIFFICULTY (if forced): {req.difficulty or "decide yourself"}{language}{exclude}{forced}
 
 === ASSIGNMENT BRIEF (from Planning Agent — HONOR its ASSIGNMENT DIRECTIVE) ===
 {req.assignment_brief or "Not provided — decide the assignment yourself."}

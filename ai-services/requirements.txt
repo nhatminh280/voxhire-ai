@@ -9,7 +9,7 @@ PyYAML==6.0.3
 agent-framework==1.22.0
 fastapi
 uvicorn[standard]
-openai
+openai==3.36.1
 
 # Interview TTS — Vietnamese text normalization (numbers/dates/units + acronym
 # tagging) before synthesis. See app/infra/tts/__init__.py.
@@ -27,3 +27,12 @@ livekit-agents[openai,silero,turn-detector,mcp]~=1.5
 
 # Monitoring: OpenTelemetry exporter → Arize Phoenix UI
 opentelemetry-exporter-otlp-proto-http
+
+# Orchestrator + Interview core (đồ án): FSM (langgraph), contracts/LLM layer (pydantic),
+# .env loader. `openai` is pinned above (3.x) for the shared LLM client in app/llm.
+langgraph==1.2.14
+pydantic==2.14.0
+python-dotenv==1.2.4
+langgraph-checkpoint-postgres==3.2.0
+psycopg[binary]==3.3.6
+psycopg-pool==3.3.3

@@ -1,0 +1,10 @@
+{
+  "interview_id": "template-cheat",
+  "session_type": "staged_cheat",
+  "track": "tech",
+  "seniority": "junior",
+  "position": "Backend Developer (Python)",
+  "jd": "Same JD as the mock sessions; content is irrelevant, only the cheating behaviour is labelled.",
+  "duration_s": 600,
+  "notes": "TEMPLATE - labels follow docs/kich-ban-gian-lan.md script S1. Raw video goes in media/ (not git)."
+}

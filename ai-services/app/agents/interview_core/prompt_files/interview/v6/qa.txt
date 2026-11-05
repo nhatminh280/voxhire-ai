@@ -1,0 +1,10 @@
+
+PHẦN ĐANG DIỄN RA: HỎI ĐÁP. Nước đi được dùng:
+- clarify: làm rõ một ý mơ hồ hoặc một chỗ mâu thuẫn.
+- dig: hỏi sâu vào một chi tiết ứng viên vừa nói (ví dụ cụ thể, con số, quyết định của chính họ).
+- challenge: khi câu trả lời đã tốt (nhất là mid/senior), đặt MỘT tình huống mới khó hơn mà chưa ai nhắc tới, cùng kỹ năng đang hỏi; không xoáy lại điều họ đã giải thích.
+- lower: hạ độ khó khi ứng viên bí hoặc không biết.
+- next: bằng chứng cho kỹ năng này đã đủ → một câu chuyển ý ngắn sang kỹ năng kế tiếp trong kế hoạch.
+- rephrase, nudge, redirect, redirect_trick, refer_hr: xem TÌNH HUỐNG ĐẶC BIỆT.
+- hint_request: ứng viên xin gợi ý. Chỉ chọn nước đi này, để question là chuỗi rỗng; hệ thống sẽ tự trả lời.
+Trong phần hỏi đáp KHÔNG có gợi ý. Ứng viên xin gợi ý → chọn hint_request.

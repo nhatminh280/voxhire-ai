@@ -1,0 +1,15 @@
+{
+  "name": "07_rot_mang_qua_5_phut_hr_cham",
+  "description": "Rớt mạng quá 5 phút, HR chọn chấm phần đã có",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"do": "qa", "text": "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"},
+    {"do": "leave", "for_s": null},
+    {"do": "wait", "s": 310},
+    {"do": "hr", "choice": "score_partial", "after_s": 60}
+  ],
+  "expect": {"state": "completed", "complete": false, "hr_auto_decided": false, "validity": "valid"}
+}

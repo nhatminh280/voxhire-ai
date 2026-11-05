@@ -1,0 +1,320 @@
+"""Async session registry around the Orchestrator FSM, for the HTTP server.
+
+One ``Session`` (graph + checkpoints) per interview, one ``asyncio.Lock`` per interview, so
+events of one session run one at a time and different sessions run in parallel. The FSM is
+synchronous: every call into it goes through ``asyncio.to_thread``. Time comes from the
+server clock only (the body's ``ts`` is overwritten), so a replayed or forged ``ts`` cannot
+move a deadline. After a restart a session is re-opened from its checkpoints (R17).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from pydantic import BaseModel, Field
+
+from app.contracts import (
+    EVENT_ADAPTER,
+    EXTERNAL_EVENTS,
+    Event,
+    InterviewContext,
+    InterviewRequest,
+    InterviewState as S,
+    Variant,
+)
+from app.orchestrator.actions import END_STATES, actions_from_trace
+from app.orchestrator.config import TimingRules
+from app.orchestrator.graph import Session
+from app.orchestrator.ports import Ports
+
+PortsFactory = Callable[[], Ports]
+# Glue hooks (K3, K4); both run in the event loop, so they must not block.
+EventHook = Callable[[InterviewContext, dict], list[dict]]  # ctx after the event, the event -> next events
+ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx, all actions -> kept actions
+
+_IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding})
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
+_REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
+_HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
+_HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it (Claude chọn)
+# Events the backend sends (the worker never does): the backend cannot speak, so what they make the
+# FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
+# the glue adds inside a worker's call stays worker-delivered.
+BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
+                            "code_run", "signal_received", "hr_decision", "review_submitted"})
+
+
+class SessionView(BaseModel):
+    """What the server returns after each call: state plus what the worker must do."""
+
+    interview_id: str
+    state: str
+    created: bool = False
+    actions: list[dict] = Field(default_factory=list)
+    rejected: list[str] = Field(default_factory=list)
+    queued: int = 0  # actions just put in the outbox; non-zero only for a backend event
+
+
+def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
+    """Earliest moment a tick can change anything; ``None`` when no tick can (R16).
+
+    Mirrors the three things a tick does in the FSM: fire the deadline, send a silence nudge
+    (``silence_due``) and show the 2' warning. The last two stop in a review window
+    (``post_problem_open``) and after the Q&A ran out (``qa_time_up``).
+    """
+    due: list[float] = []
+    if ctx.deadline is not None:
+        due.append(ctx.deadline)
+    quiet = ctx.post_problem_open or ctx.qa_time_up
+    if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding) and not quiet:
+        due.append(ctx.silence_due)
+    if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
+        due.append(ctx.deadline - rules.warn_before_s)
+    return min(due) if due else None
+
+
+class SessionStore:
+    """Create, drive and re-open interview sessions; safe to call from many coroutines."""
+
+    def __init__(self, ports_factory: PortsFactory, checkpointer: BaseCheckpointSaver,
+                 clock: Callable[[], float] = time.time, rules: TimingRules | None = None,
+                 report_dir: Path | None = Path("logs/orchestrator-reports"),
+                 skip_idle_ticks: bool = True) -> None:
+        self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
+        self._checkpointer = checkpointer
+        self._clock = clock
+        self._rules = rules or TimingRules()
+        self._report_dir = report_dir
+        self._skip_idle_ticks = skip_idle_ticks
+        self._sessions: dict[str, Session] = {}  # open sessions; ended ones are dropped (R17)
+        # Locks are made inside coroutines, never here, so they bind to the running loop.
+        # One small lock per id ever seen (Claude chọn: no eviction, the server checks ids first).
+        self._locks: dict[str, asyncio.Lock] = {}
+        # Actions caused by backend events, per interview, read and written under that interview's
+        # lock. In memory: lost on restart (Claude chọn). An entry goes only when a worker call drains it,
+        # so an ended session keeps its queued ``end`` for the worker still attached.
+        self._outbox: dict[str, list[dict]] = {}
+        # I1: candidate lines that reached the server while a queued agent question (a ``say`` in the
+        # outbox, in Q&A or the review window) was not yet delivered, per interview, under the same
+        # lock. Applying such a line would answer a question the candidate has not heard (e.g. the
+        # review question after a backend submit), so it waits and becomes the start of the next line.
+        # Never lost: it is applied on its own just before the current deadline fires, or before a
+        # candidate_left. ``_held_at``: arrival time of the newest held line.
+        self._held: dict[str, list[str]] = {}
+        self._held_at: dict[str, float] = {}
+
+    # ----- public API ------------------------------------------------------------------
+
+    async def create(self, interview_id: str, request: InterviewRequest,
+                     ports: Ports | None = None) -> SessionView:
+        """Start a session; one that already exists (here or in the checkpoints) is left alone."""
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            if interview_id in self._sessions or await self._has_checkpoint(interview_id):
+                session = await self._open(interview_id)
+                return await self._view(session, created=False)
+            request = request.model_copy(update={"scheduled_at": self._clock()})  # server time (#19)
+
+            def make() -> tuple[Session, list[dict[str, Any]]]:  # one thread: factory, FSM, trace read
+                session = Session.create(interview_id, request, Variant.V3, ports or self.ports_factory(),
+                                         self._rules, self._checkpointer)
+                return session, session.last_trace
+
+            session, trace = await asyncio.to_thread(make)
+            self._sessions[interview_id] = session
+            return await self._view(session, created=True, trace=trace)
+
+    async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
+                   action_filter: ActionFilter | None = None) -> SessionView:
+        """Apply one external event (stamped with the server clock) and return the actions.
+
+        A backend event (``BACKEND_EVENTS``) returns ``actions == []`` and ``queued``: its actions go
+        to the outbox. Any other call returns the outbox first, then its own actions, and empties it.
+        I1: in Q&A or the review window, a ``candidate_spoke`` that arrives while the outbox holds a
+        ``say`` only gets the outbox; its text is held and becomes the start of the next
+        ``candidate_spoke``, so it never answers a question not yet heard. A held line is applied on
+        its own before any event that finds the deadline due (stamped just before the deadline) and
+        before a ``candidate_left``. With an item open, the line is applied at once, after the outbox.
+
+        ``KeyError`` (no such session) and ``ValueError`` (bad id or event) come from the checks
+        before the event is applied. Anything that fails after that is a ``RuntimeError``: the
+        event is already in the checkpoint, so it is a server fault, not a bad request.
+        """
+        self._check_id(interview_id)
+        ev = self._parse(self._stamp(event))  # validate before waiting for the lock
+        async with self._lock(interview_id):
+            # Stamp again: events queued on the lock must not carry a time older than the
+            # follow-ups of the call ahead of them (ts must never go backwards).
+            now = self._clock()
+            ev = ev.model_copy(update={"ts": now})
+            session = await self._open(interview_id)
+            backend = ev.type in BACKEND_EVENTS
+            first: Event | None = None  # held lines applied on their own before this event
+            if interview_id in self._held or ev.type == "candidate_spoke":
+                ctx = await self._ctx(session)
+                due = ctx.deadline is not None and now >= ctx.deadline
+                if interview_id in self._held and (due or ev.type == "candidate_left"):
+                    # before the deadline fires (it may end the session) or the candidate leaves
+                    at = min(now, ctx.deadline - _HELD_EPS_S) if due else now
+                    first = self._parse({"type": "candidate_spoke", "text": self._take_held(interview_id),
+                                         "ts": max(at, self._held_at.pop(interview_id, at))})
+                elif ev.type == "candidate_spoke" and not due and self._say_queued(interview_id) \
+                        and (ctx.state == S.in_qa or (ctx.state == S.in_coding and ctx.post_problem_open)):
+                    # I1: hand over the queued question first; this line waits (not applied, not lost)
+                    self._held.setdefault(interview_id, []).append(ev.text)
+                    self._held_at[interview_id] = now
+                    return self._deliver(interview_id, await self._view(session), backend=False)
+                elif ev.type == "candidate_spoke" and interview_id in self._held:
+                    self._held_at.pop(interview_id, None)
+                    ev = ev.model_copy(update={"text": self._take_held(interview_id, ev.text)})
+                    event = {**event, "text": ev.text}
+            if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
+                ctx, pending = await asyncio.to_thread(self._snapshot, session)
+                if not pending and self._is_idle(ctx, now):
+                    # same result as the FSM, minus a checkpoint; the outbox is still handed over
+                    return self._deliver(interview_id, await self._view(session), backend=False)
+            try:
+                trace = await asyncio.to_thread(session.send, first) if first is not None else []
+                trace += await asyncio.to_thread(session.send, ev)
+                if follow_up is not None:
+                    # Called once with the ctx after the event; its events do not call it again [R3#10].
+                    # All are validated before the first is sent, so a bad one applies none.
+                    extras = [self._parse(self._stamp(x))
+                              for x in follow_up(await self._ctx(session), {**event, "ts": now})]
+                    for extra in extras:
+                        extra = extra.model_copy(update={"ts": self._clock()})
+                        trace += await asyncio.to_thread(session.send, extra)
+                view = await self._view(session, trace=trace, action_filter=action_filter)
+                return self._deliver(interview_id, view, backend=backend)
+            except Exception as exc:
+                raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
+                                   f"the call failed: {type(exc).__name__}: {exc}") from exc
+
+    async def get(self, interview_id: str) -> SessionView:
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            return await self._view(await self._open(interview_id))
+
+    # ----- internals -------------------------------------------------------------------
+
+    def _lock(self, interview_id: str) -> asyncio.Lock:
+        return self._locks.setdefault(interview_id, asyncio.Lock())
+
+    @staticmethod
+    def _check_id(interview_id: str) -> None:
+        """Ids name report files and lock entries: refuse odd ones before they reach either."""
+        if not _SAFE_ID.fullmatch(interview_id):
+            raise ValueError(f"unsafe interview id: {interview_id!r}")
+
+    def _stamp(self, event: dict) -> dict:
+        """Copy of ``event`` with ``ts`` = server clock, whatever the body said."""
+        return {**event, "ts": self._clock()}
+
+    @staticmethod
+    def _parse(event: dict) -> Event:
+        try:
+            ev = EVENT_ADAPTER.validate_python(event)
+        except ValueError as exc:  # pydantic's ValidationError is a ValueError
+            raise ValueError(f"bad event: {exc}") from exc
+        if ev.type not in EXTERNAL_EVENTS:
+            raise ValueError(f"{ev.type!r} is produced by the runner, not sent from outside")
+        return ev
+
+    def _deliver(self, interview_id: str, view: SessionView, *, backend: bool) -> SessionView:
+        """Outbox step of ``send``, under the interview's lock: queue (backend) or drain (worker)."""
+        if view.state not in _HOLD_STATES:  # N3: nothing to apply a held line to any more
+            self._held.pop(interview_id, None)
+            self._held_at.pop(interview_id, None)
+        if backend:
+            if view.actions:
+                self._outbox.setdefault(interview_id, []).extend(view.actions)  # no empty entries
+            return view.model_copy(update={"actions": [], "queued": len(view.actions)})
+        queued = self._outbox.pop(interview_id, [])
+        return view.model_copy(update={"actions": queued + view.actions}) if queued else view
+
+    def _say_queued(self, interview_id: str) -> bool:
+        return any("say" in a for a in self._outbox.get(interview_id, []))
+
+    def _take_held(self, interview_id: str, text: str | None = None) -> str:
+        """Held lines (arrival order) plus ``text``, as one utterance; the held entry is removed."""
+        return " ".join(self._held.pop(interview_id) + ([text] if text is not None else []))
+
+    def _is_idle(self, ctx: InterviewContext, now: float) -> bool:
+        due = next_due(ctx, self._rules)
+        return due is None or now < due
+
+    async def _has_checkpoint(self, interview_id: str) -> bool:
+        """The one place that asks the checkpointer whether a session exists."""
+        config = {"configurable": {"thread_id": interview_id}}
+        return await asyncio.to_thread(self._checkpointer.get_tuple, config) is not None
+
+    async def _open(self, interview_id: str) -> Session:
+        """The cached session, else re-opened from its checkpoints, else ``KeyError``."""
+        session = self._sessions.get(interview_id)
+        if session is not None:
+            return session
+        if not await self._has_checkpoint(interview_id):
+            raise KeyError(interview_id)
+
+        def attach() -> Session:  # factory and attach in one thread (a live factory builds a client)
+            ports = self.ports_factory()
+            try:
+                return Session.attach(interview_id, ports, self._checkpointer, self._rules)
+            except ValueError as exc:  # checkpoints exist but hold no session state
+                raise KeyError(interview_id) from exc
+
+        session = await asyncio.to_thread(attach)
+        self._sessions[interview_id] = session
+        return session
+
+    @staticmethod
+    async def _ctx(session: Session) -> InterviewContext:
+        return await asyncio.to_thread(lambda: session.ctx)
+
+    @staticmethod
+    def _snapshot(session: Session) -> tuple[InterviewContext, bool]:
+        """ctx plus whether a crash left a step half done (Session.send finishes it first, #30).
+
+        Reads the graph through Session's private fields: Session has no accessor and graph.py
+        is not ours to change (Claude chọn).
+        """
+        pending = session._graph.get_state(session._config).next == ("step",)
+        return session.ctx, pending
+
+    async def _view(self, session: Session, *, created: bool = False, trace: list[dict[str, Any]] | None = None,
+                    action_filter: ActionFilter | None = None) -> SessionView:
+        """Build the view from the final ctx, then write the report / drop an ended session."""
+        ctx = await self._ctx(session)
+        trace = trace or []
+        problem = None  # the item on screen, for ui:problem (only while an item is open)
+        if ctx.state == S.in_coding and not ctx.post_problem_open:
+            problem = {"index": ctx.problem_index, "total": len(ctx.directive.problems),
+                       "deadline": ctx.deadline}
+        actions = actions_from_trace(trace, problem)
+        if action_filter is not None:
+            actions = action_filter(ctx, actions)
+        state = ctx.state.value
+        if state in _REPORT_STATES:
+            await asyncio.to_thread(self._write_report, ctx)
+        if state in END_STATES:
+            self._sessions.pop(session.interview_id, None)  # next call attaches again
+        return SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
+                           rejected=[t["rejected"] for t in trace if t["rejected"] is not None])
+
+    def _write_report(self, ctx: InterviewContext) -> None:
+        """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""
+        document = ctx.report or ctx.evaluation
+        if self._report_dir is None or document is None:
+            return
+        path = self._report_dir / f"{ctx.interview_id}.json"
+        text = document.model_dump_json(indent=2)
+        if path.exists() and path.read_text(encoding="utf-8") == text:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")

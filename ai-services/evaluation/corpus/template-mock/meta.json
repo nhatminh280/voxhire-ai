@@ -1,0 +1,14 @@
+{
+  "interview_id": "template-mock",
+  "session_type": "mock",
+  "track": "tech",
+  "seniority": "junior",
+  "position": "Backend Developer (Python)",
+  "jd": "Build and maintain REST APIs in Python/FastAPI; write tests; work with PostgreSQL.",
+  "cv": "Final-year CS student. 1 internship (Django). Projects: URL shortener, chat app.",
+  "duration_s": 1800,
+  "tests_passed": 7,
+  "tests_total": 10,
+  "notes": "TEMPLATE - copy this folder, rename to mock-001, replace every field. gold/author.retest.json is only for the 8-10 re-scored sessions.",
+  "participant_id": "p01"
+}

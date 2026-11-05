@@ -1,0 +1,37 @@
+"""Fixed Vietnamese sentences the Interview Agent says without an LLM (I29.3)."""
+
+LAST = "Mình hỏi câu cuối nhé: "  # #9
+CHECKPOINT = "Bạn giải thích hướng làm của mình được không?"  # V1: fixed point, not anchored to code
+REVIEW_DSA = "Độ phức tạp thời gian của cách làm này là gì, còn tối ưu được nữa không?"  # I14.6
+REVIEW_PROJECT = "Nếu có thêm thời gian, bạn sẽ cải thiện gì?"
+
+HINT_REFUSAL_QA = "Phần này mình không gợi ý được, mình hỏi lại nhé: "
+CODING_HINT_FALLBACK = "Bạn cứ thử tiếp theo hướng của bạn nhé."
+CODING_SAFE_LINE = "Mình vẫn đang nghe, bạn nói rõ hơn giúp mình nhé."  # guard blocked both drafts while coding (R2)
+CODING_SAFE_LINE_2 = "Mình ghi nhận rồi, bạn cứ tiếp tục làm bài nhé."  # second one in a row, so it does not repeat (I2)
+# Q&A side lines (R1, R6, quyết định 1); MOVE_ON_CHECK là chữ của người dùng, còn lại Claude chọn
+UNCLEAR = "Mình nghe chưa rõ, bạn nói lại giúp mình nhé?"
+MOVE_ON_CHECK = "Bạn cần thêm thời gian, hay mình chuyển câu nhé?"
+WAIT = "Được, bạn cứ suy nghĩ thêm nhé, sẵn sàng thì trả lời mình."
+AUDIO_CHECK = "Mình chưa nghe thấy tiếng của bạn. Bạn kiểm tra giúp mình micro rồi nói thử một câu nhé?"
+AUDIO_OK = "Mình nghe thấy bạn rồi. Mình nhắc lại câu hỏi nhé: "
+V1_NUDGE = "Bạn cứ suy nghĩ thành tiếng nhé, nghĩ tới đâu nói tới đó."
+V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
+V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "
+# Refusals that lead straight into the next main question (follow-up quota used or last question)
+HINT_REFUSAL_NEXT = "Phần này mình không gợi ý được, mình sang câu tiếp nhé: "
+TRICK_REFUSAL_NEXT = "Phần này mình chưa chia sẻ được, mình sang câu tiếp nhé: "
+V1_THINK_ALOUD = "Bạn vừa code vừa nói to điều bạn đang nghĩ giúp mình nhé."
+
+# Told to the model when the guard blocks its draft (hard-rule codes, Task 8, and the LLM check).
+REGEN_REASONS: dict[str, str] = {
+    "too_long": "câu quá dài, hãy nói ngắn hơn (tối đa 35 từ)",
+    "not_one_question": "câu phải có đúng một dấu hỏi, tức đúng một câu hỏi",
+    "imperative": "đừng bắt đầu bằng \"Bạn hãy\" hay \"Hãy\", hãy hỏi tự nhiên",
+    "personal_topic": "câu chạm tới chuyện cá nhân của ứng viên, hãy chỉ hỏi về chuyên môn",
+    "repeats_earlier": "câu gần giống một câu đã hỏi, hãy hỏi ý khác",
+    "move_not_allowed": "nước đi này không được phép ở bước hiện tại, hãy chọn nước đi khác",
+    "calls_em": "đừng gọi ứng viên là \"em\", hãy xưng \"mình\" và gọi \"bạn\"",
+    "code_symbols": "câu sẽ được đọc thành tiếng nên đừng dùng ký hiệu code, hãy nói bằng lời",
+    "llm": "bộ kiểm cho rằng câu vi phạm quy tắc hỏi (ví dụ gợi ý đáp án hoặc dẫn dắt)",
+}

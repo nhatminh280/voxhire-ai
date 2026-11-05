@@ -67,6 +67,9 @@ class Assignment(BaseModel):
     type: AssignmentType
     summary: str
     coding: CodingChallenge | None = None
+    # D2: one entry per item the level's rule asks for; coding == problems[0] when present.
+    # Empty for a cognitive test.
+    problems: list[CodingChallenge] = Field(default_factory=list)
     cognitive: CognitiveTest | None = None
     source: str = Field(
         default="assignment-agent",
@@ -93,6 +96,16 @@ class AssignmentRequest(BaseModel):
         default=None,
         description="'dsa' or 'project' for tech track. Agent decides if omitted.",
     )
+    difficulty: str | None = Field(
+        default=None,
+        description="'easy' / 'medium' / 'hard': forces the coding item's difficulty "
+        "(set per item when /generate builds problems[]).",
+    )
+    exclude_titles: list[str] = Field(
+        default_factory=list,
+        description="Titles of problems already chosen for this interview; the agent must "
+        "design a different one (set for items 2..N when /generate builds problems[]).",
+    )
     assignment_brief: str = Field(
         default="",
         description="The Planning Agent's assignment_brief. Its first line is an "
@@ -100,6 +113,11 @@ class AssignmentRequest(BaseModel):
         "honor when choosing the assignment type and AI-assistant setting.",
     )
     special_requirements: str | None = None
+    language: str | None = Field(
+        default=None,
+        description="Session language 'vi' / 'en' (e.g. 'vi-VN' is accepted). "
+        "Inferred from the JD when missing.",
+    )
 
 
 class AssignmentRecord(BaseModel):

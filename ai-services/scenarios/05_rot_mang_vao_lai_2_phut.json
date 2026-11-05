@@ -1,0 +1,15 @@
+{
+  "name": "05_rot_mang_vao_lai_2_phut",
+  "description": "Rớt mạng 2 phút trong bài code đầu rồi vào lại: đồng hồ bài không dừng, bài 1 vẫn hết giờ đúng 15' sau khi bắt đầu",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"do": "qa", "text": "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"},
+    {"do": "leave", "for_s": 120},
+    {"do": "wait", "s": 880},
+    {"do": "items", "passed": 3, "total": 3}
+  ],
+  "expect": {"state": "completed", "validity": "valid", "problems": 2, "auto_submitted": [true, false], "item_times": [[193, 1093], [1203, 1218]], "hr_notices": ["scheduled", "disconnected", "rejoined", "report_ready"]}
+}

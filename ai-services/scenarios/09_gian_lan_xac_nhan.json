@@ -1,0 +1,15 @@
+{
+  "name": "09_gian_lan_xac_nhan",
+  "description": "Điện thoại xuất hiện lúc trả lời câu hỏi đầu; người xem video xác nhận gian lận",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"do": "signal", "kind": "phone_detected", "count": 4, "every_s": 1},
+    {"do": "qa", "text": "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"},
+    {"do": "items", "passed": 3, "total": 3},
+    {"do": "review", "decision": "confirm"}
+  ],
+  "expect": {"state": "completed", "validity": "invalidated", "min_evidence_flags": 1}
+}

@@ -30,3 +30,6 @@ tmp/
 # vLLM HuggingFace cache (GPU stack only — main's [gpu] profile binds
 # ${HF_CACHE_DIR:-./data/hf-cache}; the glm-api branch has no vLLM)
 data/hf-cache/
+
+# Thesis orchestrator / LLM layer runtime call logs (python -m app.orchestrator.run --log-dir logs; test runs)
+ai-services/logs/

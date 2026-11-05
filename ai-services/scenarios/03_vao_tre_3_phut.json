@@ -1,0 +1,14 @@
+{
+  "name": "03_vao_tre_3_phut",
+  "description": "Vào trễ 3 phút: có cờ vào trễ; trắc nghiệm vẫn đủ 8 phút tính từ lúc bắt đầu làm (T+4' → T+12')",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3780},
+    {"type": "precheck_result", "ts": 3840, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8, "submit": false},
+    {"do": "wait", "s": 600},
+    {"do": "qa", "text": "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"},
+    {"do": "items", "passed": 3, "total": 3}
+  ],
+  "expect": {"state": "completed", "late_join_s": 180, "complete": true, "problems": 2, "quiz_early": false, "quiz_submitted_at": 720, "hr_notices": ["scheduled", "late_join", "report_ready"]}
+}

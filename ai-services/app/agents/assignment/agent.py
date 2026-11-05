@@ -5,8 +5,12 @@ from agent_framework import Agent
 
 from app.agents.assignment.domain.prompts import build_instructions, build_user_prompt
 from app.agents.assignment.domain.tools import search_problem_bank
+from app.contracts import CodingMode as ContractMode, SeniorityLevel
 from app.infra.llm import get_chat_client, get_chat_options
-from app.schemas.assignment import Assignment, AssignmentRequest
+from app.orchestrator.config import LEVEL_DEFAULTS, coding_plan
+from app.schemas.assignment import (
+    Assignment, AssignmentRequest, AssignmentType, CodingChallenge, CodingMode,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +44,8 @@ def _parse_assignment(text: str) -> Assignment:
     return Assignment.model_validate_json(text)
 
 
-async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
-    """Run the Assignment Agent and return a validated Assignment.
+async def _generate_one(req: AssignmentRequest) -> Assignment:
+    """One LLM call: build the Assignment Agent's prompt for ``req`` and return a validated Assignment.
 
     Single path: ask for ONE JSON object matching the schema and parse it. We do
     NOT use the gateway's ``response_format`` — Gemma truncates long structured
@@ -74,4 +78,73 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
 
     raise ValueError(
         f"Assignment Agent did not return valid JSON. text_head={last_text[:200]!r}"
+    )
+
+
+def _valid_level(level: str | None) -> SeniorityLevel | None:
+    """The level if it has defaults (intern..senior), else None (old single-call behaviour)."""
+    try:
+        lv = SeniorityLevel((level or "").strip().lower())
+    except ValueError:
+        return None
+    return lv if lv in LEVEL_DEFAULTS else None
+
+
+def _norm(title: str) -> str:
+    return title.strip().lower()
+
+
+async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
+    """D2: with a valid ``level`` on the tech track, build the rule's items into ``problems[]``;
+    otherwise one call as before, ``problems`` = [coding] or [].
+
+    Items are generated one after another (Claude chọn): the problem bank has one problem per
+    (domain, level), so parallel calls would return the same problem twice. Items 2..N get the
+    earlier titles as ``exclude_titles``; a repeated title or a wrong ``mode`` is retried once,
+    then fails.
+    Any failed item fails the whole call: a half set of problems is worse than a retry."""
+    level = _valid_level(req.level)
+    if level is None or req.track == "nontech":
+        one = await _generate_one(req)
+        one.problems = [one.coding] if one.coding else []
+        return one
+
+    hr_raw = (req.coding_mode or "").strip().lower()  # HR may type "Project" / "DSA" (M4)
+    hr_mode = ContractMode(hr_raw) if hr_raw in ("dsa", "project") else None
+    plan = coding_plan(level, req.position or "", hr_mode)
+    mode = CodingMode(plan.mode.value)  # contracts enum -> schema enum, by value
+    problems: list[CodingChallenge] = []
+    first: Assignment | None = None
+    for i, spec in enumerate(plan.problems):
+        # item 1 keeps the request's own track (None = the agent decides); later items are tech
+        update = {"coding_mode": mode.value, "difficulty": spec.difficulty.value,
+                  "exclude_titles": [p.title for p in problems]}
+        if i:
+            update["track"] = "tech"
+        item_req = req.model_copy(update=update)
+        used = {_norm(p.title) for p in problems}
+        for attempt in (1, 2):
+            one = await _generate_one(item_req)
+            if one.type != AssignmentType.coding or one.coding is None:
+                if i == 0 and req.track != "tech":
+                    # the agent judged the role non-tech: pass its assignment through (Claude chọn)
+                    one.problems = []
+                    return one
+                raise ValueError("Assignment Agent returned no coding item for a coding item call")
+            # I3: a wrong mode means a wrong shape (starter_files vs test_cases): never relabel it
+            issue = (f"mode {one.coding.mode.value!r} instead of {mode.value!r}" if one.coding.mode != mode
+                     else f"repeated problem {one.coding.title!r}" if _norm(one.coding.title) in used
+                     else None)
+            if issue is None:
+                break
+            logger.warning("assignment item %d: %s (attempt %d)", i + 1, issue, attempt)
+        else:
+            raise ValueError(f"Assignment Agent returned {issue} for item {i + 1}")
+        # the rule is authoritative for the labels: overwrite what the model chose (Claude chọn)
+        one.coding.difficulty = spec.difficulty.value
+        one.coding.ai_assistant_enabled = mode == CodingMode.project
+        problems.append(one.coding)
+        first = first or one
+    return Assignment(
+        type=AssignmentType.coding, summary=first.summary, coding=problems[0], problems=problems,
     )

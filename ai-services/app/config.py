@@ -202,6 +202,17 @@ class Settings(BaseSettings):
     proctoring_max_violations: int = 5
     proctoring_allow_interruptions: bool = False
 
+    # ========== ORCHESTRATOR ==========
+    # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
+    orchestrator_url: str = "http://localhost:8002"
+    orchestrator_languages: list[str] = ["vi"]  # language prefixes routed to the Orchestrator
+    orchestrator_default_level: str = "junior"
+    orchestrator_max_failures: int = 3
+    orchestrator_unreachable_s: int = 60
+    orchestrator_fallback_legacy: bool = True
+    # (Claude chọn) A1: 0,4 s bỏ tiếng động 0,22-0,32 s; lượt thật ngắn nhất đo được 0,64 s
+    orchestrator_vad_min_speech_s: float = 0.4
+
     # Monitoring — OpenTelemetry export to Arize Phoenix UI (local)
     otel_enabled: bool = False                            # turn tracing on/off
     otel_otlp_endpoint: str = "http://localhost:6006/v1/traces"  # Phoenix OTLP HTTP

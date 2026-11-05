@@ -1,0 +1,475 @@
+"""Voice worker side of the AI Orchestrator: send events, run the actions that come back.
+
+The worker knows no FSM rule (what to say, when a part ends, how a rejoin goes): it forwards what
+the candidate does as events and carries out ``say`` / ``switch_mode`` / ``ui`` / ``end`` in the order
+the server returns them.
+"""
+
+import asyncio
+import functools
+import logging
+import time
+from collections.abc import Callable
+
+import httpx
+
+from app.orchestrator.actions import END_STATES, FAILED_LINE
+
+logger = logging.getLogger(__name__)
+
+APOLOGY = "Xin lỗi, mình gặp chút trục trặc. Bạn nói lại giúp mình nhé?"  # (Claude chọn)
+START_RETRY_S = 1.0  # R12: pause between the two create_session attempts
+END_RETRY_S = 1.0  # a backend end that returned False is retried once after this pause
+# I2: ui:problem is the backend's only sync point for current_problem_index, so a ui command that
+# failed (False: 5xx, timeout) is retried once after this pause; a 404 (None) is not.
+UI_RETRY_S = 0.5  # (Claude chọn)
+BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
+_REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
+_REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
+# Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
+_READY_MAX_S = 200.0
+# I2: a close does not queue behind a send in flight (a slow turn would let the old candidate_left
+# land after the new worker's candidate_rejoined); R20 of the new worker covers the missing left.
+CLOSE_LOCK_WAIT_S = 0.5  # (Claude chọn)
+# I3: the window-expiry tick may land before the server's own deadline (it stamps candidate_left
+# later than the worker saw the drop): tick again every few seconds, for a bounded time.
+EXPIRY_RETRY_S = 5.0  # (Claude chọn)
+EXPIRY_CAP_S = 60.0  # (Claude chọn)
+
+
+class OrchestratorUnavailable(Exception):
+    """The Orchestrator could not be reached to create the session (the caller falls back)."""
+
+
+def _never_raise(fn):
+    """Entry points run as background tasks: log anything unexpected instead of raising."""
+    @functools.wraps(fn)
+    async def wrapper(self, *args, **kwargs):
+        try:
+            return await fn(self, *args, **kwargs)
+        except Exception:  # noqa: BLE001 - a crashed task would leave the call silent
+            logger.exception("orchestrator driver %s failed", fn.__name__)
+    return wrapper
+
+
+class OrchestratorClient:
+    """HTTP client of the Orchestrator service (``POST /sessions``, ``POST /sessions/{id}/events``)."""
+
+    def __init__(self, base_url: str, timeout: float = 75.0, *,
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._base = base_url.rstrip("/")
+        # R15: one event can take up to 3 x 15 s (agent turn retries) plus the wait for the
+        # session lock when another event is running.
+        self._timeout = timeout
+        self._transport = transport  # (Claude chọn) injected by tests
+
+    async def _post(self, path: str, body: dict) -> dict:
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            r = await client.post(f"{self._base}{path}", json=body)
+            r.raise_for_status()
+            return r.json()
+
+    async def create_session(self, body: dict) -> dict:
+        return await self._post("/sessions", body)
+
+    async def send(self, interview_id: str, event: dict) -> dict:
+        return await self._post(f"/sessions/{interview_id}/events", event)
+
+
+class OrchestratorDriver:
+    """Turns candidate activity into Orchestrator events and runs the returned actions.
+
+    Call ``bootstrap`` first: until it finishes, ticks are skipped and candidate turns wait.
+    """
+
+    def __init__(self, client, backend, interview_id: str, *, max_failures: int,
+                 unreachable_s: float, reminding: asyncio.Event, user_busy: Callable[[], bool],
+                 agent_busy: Callable[[], bool] = lambda: False,
+                 clock: Callable[[], float] = time.monotonic, report_playout: bool = False) -> None:
+        self._client = client
+        self._backend = backend
+        self._id = interview_id
+        self._max_failures = max_failures
+        self._unreachable_s = unreachable_s
+        self._reminding = reminding
+        self._user_busy = user_busy
+        self._agent_busy = agent_busy
+        self._clock = clock
+        # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
+        # window from then. Off by default (Claude chọn): the real worker turns it on.
+        self._report_playout = report_playout
+        self._reminded = False  # a proctor reminder spoke since the last event: report it on the next tick
+        # M1 (Claude chọn): bumped for every response that carries a say (M6: not for ui-only ones); a cut
+        # line is not replayed when a newer response arrived meanwhile (its lines are the current ones).
+        self._responses = 0
+        self.session = None  # the LiveKit AgentSession, assigned once the room is joined
+        self.ended = False  # stop forwarding events / speaking
+        self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
+        self._left_sent = False  # candidate_left reached the server and no rejoin since
+        self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
+        self._end_task: asyncio.Task | None = None  # the (shielded) backend end, kept to be awaited
+        self._healed = False  # I2: one self-heal rejoin per fall into disconnected
+        self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
+        self._ui_off = False  # the backend has no ui-command endpoint (404): stop asking this session
+        self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
+        self._turn_failures = 0  # R6: consecutive candidate-turn failures
+        self._tick_down_since: float | None = None  # R6: start of the current tick outage
+        self._send_lock = asyncio.Lock()  # one event at a time to the server [Rv22]
+        self._run_lock = asyncio.Lock()  # one action list at a time on the line
+
+    # ----- events -----
+
+    async def _post(self, event: dict) -> dict:
+        """Send without the lock (caller holds it). Any answer proves the server is reachable."""
+        resp = await self._client.send(self._id, event)
+        self._tick_down_since = None  # R6: an outage is "failing continuously"
+        return resp
+
+    async def _send(self, event: dict) -> dict:
+        async with self._send_lock:
+            return await self._post(event)
+
+    async def _post_retry(self, event: dict) -> dict:
+        """Bootstrap send: one retry after a pause; raises if it fails twice."""
+        try:
+            return await self._post(event)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("orchestrator %s failed, retrying: %s", event["type"], exc)
+            await asyncio.sleep(BOOTSTRAP_RETRY_S)
+            return await self._post(event)
+
+    async def start(self, body: dict) -> dict:
+        """Create the session; two attempts, then ``OrchestratorUnavailable`` (R12)."""
+        last: Exception | None = None
+        for attempt in range(2):
+            try:
+                return await self._client.create_session(body)
+            except Exception as exc:  # noqa: BLE001 - any failure counts as "unreachable"
+                last = exc
+                logger.warning("orchestrator create_session attempt %d failed: %s", attempt + 1, exc)
+                if attempt == 0:
+                    await asyncio.sleep(START_RETRY_S)
+        raise OrchestratorUnavailable(str(last)) from last
+
+    async def _handle(self, resp: dict, *, speak: bool = True, heal: bool = True) -> None:
+        """Run a response's actions; R21: an end state always ends the call, once.
+
+        I2: ``disconnected`` while the candidate is present (a stale candidate_left landed after
+        the rejoin) is healed with one candidate_rejoined. ``heal=False`` for replies where
+        ``disconnected`` is expected (the left of a drop or of a bootstrap)."""
+        if resp.get("rejected"):
+            logger.info("orchestrator rejected: %s", resp["rejected"])
+        if resp.get("state") in END_STATES:
+            self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
+        if any("say" in a for a in resp.get("actions") or []):
+            self._responses += 1
+        spoke = await self.run(resp.get("actions") or [], speak=speak, gen=self._responses)
+        if spoke and self._report_playout and not self.ended:
+            # R6: failure is harmless, it is optional; M5: this report also covers a past reminder
+            if await self._send_and_handle({"type": "agent_spoke"}):
+                self._reminded = False
+        if resp.get("state") in END_STATES and not self._end_sent:
+            await self.run([{"end": True}])
+        if resp.get("state") != "disconnected":
+            self._healed = False  # recovered: a later fall may be healed again
+        elif heal and not self._healed and not self.away and not self.ended:
+            self._healed = True  # before the send: its own reply must not loop
+            logger.warning("orchestrator is disconnected while the candidate is present: rejoining")
+            if not await self._send_and_handle({"type": "candidate_rejoined"}):
+                self._healed = False  # the send failed: the next disconnected reply may heal again
+
+    async def _send_and_handle(self, event: dict, *, speak: bool = True) -> bool:
+        """Send, then run the response. False if the send failed (nothing ran)."""
+        try:
+            resp = await self._send(event)
+        except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
+            logger.warning("orchestrator %s failed: %s", event["type"], exc)
+            return False
+        await self._handle(resp, speak=speak)
+        return True
+
+    @_never_raise
+    async def bootstrap(self, view: dict) -> None:
+        """First move once the candidate is in the room, from the session's current state."""
+        try:
+            await self._bootstrap(view)
+        finally:
+            self._ready.set()
+
+    async def _bootstrap(self, view: dict) -> None:
+        state = view.get("state")
+        if state in END_STATES:
+            await self.run([{"end": True}])
+            return
+        if state == "scheduled":
+            events = ["candidate_joined"]
+        elif state == "disconnected":
+            events = ["candidate_rejoined"]
+        elif state in ("in_qa", "in_coding"):
+            # R20: the previous worker died mid-session; leave then rejoin so the server
+            # repeats the open question (and the screen) as it does for any rejoin.
+            events = ["candidate_left", "candidate_rejoined"]
+        else:
+            return  # precheck / in_quiz: wait for the front end (or the server's glue)
+        responses: list[dict] = []
+        try:
+            async with self._send_lock:  # nothing slips in between left and rejoined
+                for kind in events:
+                    resp = await self._post_retry({"type": kind})
+                    responses.append(resp)
+                    if resp.get("state") in END_STATES:
+                        break  # the session is over: no point in rejoining
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("orchestrator bootstrap failed: %s", exc)
+            if self.ended:  # the candidate already left: nobody to tell
+                return
+            await self.run([{"say": FAILED_LINE}, {"end": True}])
+            return
+        for resp in responses:
+            await self._handle(resp, heal=resp is responses[-1])  # the left reply is disconnected
+
+    async def _wait_ready(self) -> None:
+        try:
+            await asyncio.wait_for(self._ready.wait(), _READY_MAX_S)
+        except asyncio.TimeoutError:
+            logger.error("bootstrap did not finish in %.0f s; going on without it", _READY_MAX_S)
+
+    @_never_raise
+    async def on_reconnected(self) -> None:
+        """Network dropped but the page did not reload (R13)."""
+        await self._wait_ready()
+        self.away = False  # before the send: ticks may resume as soon as the server knows
+        self._left_sent = False  # a later close must tell the server again
+        if not self.ended:
+            await self._send_and_handle({"type": "candidate_rejoined"})
+
+    @_never_raise
+    async def on_dropped(self) -> None:
+        """Network dropped, the room is still open (R13): tell the server, but do not end."""
+        if self.ended:
+            return
+        self.away = True  # at once: ticks pause while candidate_left is in flight
+        try:
+            async with self._send_lock:
+                resp = await self._post({"type": "candidate_left"})
+                self._left_sent = True  # inside the lock: a close in flight must not send it twice
+        except Exception as exc:  # noqa: BLE001 - on_session_closed sends it again
+            logger.warning("orchestrator candidate_left failed: %s", exc)
+            return
+        await self._handle(resp, heal=False)  # R21: a terminal reply still ends
+
+    @_never_raise
+    async def on_window_expired(self, *, retry_s: float = EXPIRY_RETRY_S,
+                                cap_s: float = EXPIRY_CAP_S) -> None:
+        """The rejoin window ran out while away: tick so the server FSM fires its deadline (ticks
+        are paused while away). I3: a reply still ``disconnected`` means the server's deadline is
+        not due yet, so tick again every ``retry_s`` up to ``cap_s``. A terminal reply ends the
+        call as any server-driven end. Not through ``tick_once``: the room is empty."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + cap_s
+        while not self.ended:
+            try:
+                resp = await self._send({"type": "tick"})
+            except Exception as exc:  # noqa: BLE001 - unreachable: try again until the cap
+                logger.warning("orchestrator tick failed: %s", exc)
+            else:
+                await self._handle(resp, speak=False, heal=False)  # no speech, no rejoin: away
+                if resp.get("state") != "disconnected":
+                    return
+            if loop.time() + retry_s > deadline:
+                break
+            await asyncio.sleep(retry_s)
+        if not self.ended:
+            logger.warning("interview %s: still disconnected %.0f s after the rejoin window; "
+                           "giving up", self._id, cap_s)
+
+    @_never_raise
+    async def on_candidate_turn(self, text: str) -> None:
+        if self.ended or not text.strip():
+            return
+        await self._wait_ready()  # never drop the utterance: wait for bootstrap
+        if self.ended:
+            return
+        logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
+        if await self._send_and_handle({"type": "candidate_spoke", "text": text}):
+            self._turn_failures = 0
+            return
+        if self.ended:  # candidate left meanwhile: no apology, no worker-decided end
+            return
+        self._turn_failures += 1  # R6: failures 1..max say sorry, the next one ends
+        if self._turn_failures <= self._max_failures:
+            await self.run([{"say": APOLOGY}])
+        else:
+            await self.run([{"end": True}])
+
+    @_never_raise
+    async def tick_once(self) -> None:
+        if self.ended or self.away or not self._ready.is_set():
+            return
+        if self._report_playout and self._reminding.is_set():
+            self._reminded = True  # R6: a proctor reminder is speaking; the window restarts after it
+            return
+        if self._report_playout and self._run_lock.locked():
+            return  # M2: a run is speaking (or between its lines): agent_spoke follows it
+        if self._user_busy():  # R7: never talk over the candidate
+            return
+        if self._agent_busy():  # I1: the silence clock must not run while the agent talks
+            return
+        # R6: the first tick after a reminder reports the playout instead (Claude chọn: the window
+        # counts again from the end of the reminder, wider than freezing it)
+        event = {"type": "agent_spoke"} if self._reminded else {"type": "tick"}
+        if await self._send_and_handle(event):
+            self._reminded = False
+            return
+        if self.ended:  # the candidate left meanwhile: no worker-decided end
+            return
+        now = self._clock()
+        if self._tick_down_since is None:
+            self._tick_down_since = now
+        if now - self._tick_down_since >= self._unreachable_s:  # R6: silent until it lasts
+            await self.run([{"end": True}])
+
+    @_never_raise
+    async def on_session_closed(self) -> None:
+        """The candidate left the room: tell the server unless the call already ended."""
+        was_ended = self.ended
+        self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
+        self._ready.set()
+        if was_ended:
+            await self._await_end()  # the /end POST may still be in flight: do not leave before it
+            return
+        if self._terminal_seen and not self._end_sent:
+            # the server already ended the session but a cancel cut the run short: end it now
+            self._end_sent = True
+            await self._backend_end()
+            return
+        try:
+            await asyncio.wait_for(self._send_lock.acquire(), CLOSE_LOCK_WAIT_S)
+        except asyncio.TimeoutError:
+            logger.info("send in flight at close: candidate_left skipped (the next worker rejoins)")
+            return
+        try:
+            if self._left_sent:  # after a drop the server already has candidate_left
+                return
+            await self._post({"type": "candidate_left"})
+        except Exception as exc:  # noqa: BLE001 - leaving anyway
+            logger.warning("orchestrator candidate_left failed: %s", exc)
+        finally:
+            self._send_lock.release()
+
+    def mark_ended(self) -> None:
+        """VoxHire ended the session itself (R14): stop forwarding, call nothing."""
+        self.ended = True
+        self._end_sent = True
+        self._ready.set()
+
+    # ----- actions -----
+
+    async def run(self, actions: list[dict], *, speak: bool = True, gen: int | None = None) -> bool:
+        """Run actions in order. ``speak=False`` drops say/switch_mode/ui (nobody in the room).
+        True when at least one ``say`` was played."""
+        spoke = False
+        gen = self._responses if gen is None else gen  # taken before waiting for the lock
+        async with self._run_lock:
+            skip = False  # after a failed say the rest is dropped, but an end still goes through
+            for action in actions:
+                if action.get("end"):
+                    if not self._end_sent:
+                        self._end_sent = self.ended = True
+                        await self._backend_end()
+                    continue
+                if skip or self.ended or not speak:
+                    continue
+                if "say" in action:
+                    played = await self._say(action["say"], gen)
+                    spoke = spoke or played
+                    skip = not played
+                elif "switch_mode" in action:
+                    await self._backend.switch_mode(self._id, action["switch_mode"])
+                elif "ui" in action:
+                    await self._ui(action["ui"])
+                else:
+                    logger.warning("unknown orchestrator action: %s", action)
+        return spoke
+
+    async def _ui(self, command: dict) -> None:
+        """Screen command through the backend. A 404 (None) switches ui off for the session, once;
+        a failure (False) is retried once (I2), then logged and skipped."""
+        if self._ui_off:
+            return
+        for attempt in range(2):
+            ok = await self._backend.ui_command(self._id, command["type"], command["payload"])
+            if ok is None:
+                self._ui_off = True
+                logger.warning("backend has no ui-command endpoint (404): ui commands off for interview %s",
+                               self._id)
+                return
+            if ok is not False:
+                return
+            if attempt == 0:
+                await asyncio.sleep(UI_RETRY_S)
+        logger.error("backend ui command %s failed twice (interview %s)", command["type"], self._id)
+
+    async def _end_with_retry(self) -> None:
+        """The one logical end: a False answer is retried once, then logged."""
+        for attempt in range(2):
+            try:
+                if await self._backend.end_interview(self._id) is not False:
+                    return
+            except Exception:  # noqa: BLE001 - treated like a failed attempt
+                logger.exception("backend end_interview raised (interview %s)", self._id)
+            if attempt == 0:
+                await asyncio.sleep(END_RETRY_S)
+        logger.error("backend end_interview failed twice: interview %s stays un-ended", self._id)
+
+    async def _backend_end(self) -> None:
+        """Start the end as its own task and wait for it, shielded: a cancelled caller (the
+        tick on close) must not leave the interview IN_PROGRESS with no report."""
+        self._end_task = asyncio.ensure_future(self._end_with_retry())
+        await asyncio.shield(self._end_task)
+
+    async def _await_end(self) -> None:
+        task = self._end_task
+        if task is not None and not task.done():
+            await asyncio.shield(task)
+
+    async def _hold_for_reminder(self) -> None:
+        """R19: a proctoring reminder holds the line, for at most ``_REMINDING_MAX_S``."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _REMINDING_MAX_S
+        while self._reminding.is_set():
+            if loop.time() >= deadline:
+                logger.warning("proctoring reminder held the line over %.0f s; speaking anyway",
+                               _REMINDING_MAX_S)
+                return
+            await asyncio.sleep(_REMINDING_POLL_S)
+
+    async def _say(self, text: str, gen: int | None = None) -> bool:
+        """Speak and wait until played out. False when the session is gone [Rv21].
+
+        R8: a line a proctoring reminder cut off is played again once, after the reminder."""
+        for attempt in range(2):
+            await self._hold_for_reminder()
+            if self.ended:  # the call ended while we waited
+                return False
+            if attempt == 1 and gen is not None and self._responses != gen:
+                logger.info("cut line not replayed: newer response pending")  # M1
+                return True
+            try:
+                if self.session is None:
+                    raise RuntimeError("no session")
+                handle = self.session.say(text, allow_interruptions=True)  # R7
+                await handle.wait_for_playout()
+            except RuntimeError as exc:
+                logger.warning("say skipped (session closed): %s", exc)
+                return False
+            if not handle.interrupted:
+                return True
+            if not self._reminding.is_set():  # the candidate talked over it: their turn is next
+                logger.info("say cut off by the candidate speaking: not replayed")
+                return True
+            if attempt == 1:
+                logger.warning("say cut off by a proctoring reminder again: not replayed twice")
+                return True
+            logger.warning("say cut off by a proctoring reminder: replaying once after it")
+        return True  # unreachable: the loop returns on its last attempt

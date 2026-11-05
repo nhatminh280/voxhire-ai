@@ -1,0 +1,273 @@
+"""The live Interview Agent: policy, generation, guard, regeneration and safe lines.
+
+Same port as the mock (``next_turn(ctx, trigger) -> AgentReply``). Stateless:
+everything it needs is read from the context. One ``TurnBudget`` per turn is
+shared by generation, regeneration and guard calls (I29.5).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from collections.abc import Callable
+from typing import Any
+
+from app.contracts import (
+    AgentReply,
+    GuardResult,
+    InterviewContext,
+    QuestionDraft,
+    QuestionSource,
+    SessionPhase,
+)
+from app.agents.interview_core.context import build_context
+from app.agents.interview_core.detect import detect
+from app.agents.interview_core.generate import GenerationFailed, TurnBudget, generate
+from app.agents.interview_core.guard import GuardOutcome, run_guard
+from app.agents.interview_core.lines import (
+    CODING_HINT_FALLBACK,
+    CODING_SAFE_LINE,
+    CODING_SAFE_LINE_2,
+    HINT_REFUSAL_QA,
+    REGEN_REASONS,
+)
+from app.agents.interview_core.moves import turn_model
+from app.agents.interview_core.policy import Generate, Scripted, Silent, decide
+from app.agents.interview_core.prompts import load_interview_prompt
+from app.agents.interview_core.scripted import fixed_reply, next_main_reply, qa_progress
+from app.llm.client import LlmClient
+from app.orchestrator.config import InterviewRules, switches_for
+
+logger = logging.getLogger(__name__)
+_ERROR_TYPE = re.compile(r"(?:^|; )(Llm\w{1,30}):")  # "Type: text; Type: text" -> type names only
+
+TAIL = "\n\nHãy chọn nước đi và câu nói tiếp theo của bạn."
+_GENERATED = QuestionSource.generated
+
+
+class InterviewUnavailable(Exception):
+    """Too many LLM-failed turns in a row: the runner retries, then fails the session."""
+
+
+class LiveInterview:
+    """LLM-backed Interview Agent behind the Interview port."""
+
+    def __init__(
+        self,
+        client: LlmClient,
+        rules: InterviewRules | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self._client = client
+        self._rules = rules or InterviewRules()
+        self._clock = clock
+
+    def next_turn(self, ctx: InterviewContext, trigger: str) -> AgentReply:
+        """What the agent says next (or nothing) for ``trigger``."""
+        budget = TurnBudget(self._rules, self._clock)
+        decision = decide(ctx, trigger, self._rules)
+        if isinstance(decision, Silent):
+            return AgentReply()
+        if isinstance(decision, Scripted):
+            reply = decision.reply
+            if reply.log is not None:
+                reply.log.prompt_version = self._rules.prompt_version
+            return reply
+        return self._generate_turn(ctx, trigger, decision, budget)
+
+    # --- generated turn -----------------------------------------------------
+
+    def _generate_turn(
+        self, ctx: InterviewContext, trigger: str, decision: Generate, budget: TurnBudget
+    ) -> AgentReply:
+        rules = self._rules
+        context_text = build_context(ctx, trigger, rules)
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": load_interview_prompt(rules.prompt_version, decision.phase)},
+            {"role": "user", "content": context_text + TAIL},
+        ]
+        turn_type = turn_model(decision.moves)
+        only = decision.moves[0] if len(decision.moves) == 1 else ""
+        base: dict[str, Any] = {
+            "source": _GENERATED, "prompt_version": rules.prompt_version,
+            "context_text": context_text, "note": decision.note,
+        }
+        try:
+            gen = generate(self._client, rules.generation_agents, messages, turn_type,
+                           ctx.interview_id, budget)
+        except GenerationFailed as exc:
+            if self._failed_in_a_row(ctx) + 1 >= rules.consecutive_failures_to_fail:
+                raise InterviewUnavailable(str(exc)) from exc
+            fields = {**base, "move": only, "llm_error": str(exc), "llm_call_ids": exc.call_ids,
+                      "gen_latency_s": exc.latency_s}
+            return self._safe(ctx, trigger, decision.phase, fields, GuardResult.passed)
+
+        first_draft = gen.answer.question
+        guard_on = switches_for(ctx.variant).guard
+        earlier = _earlier_questions(ctx, decision.phase)
+        call_ids = list(gen.call_ids)
+        gen_latency = gen.latency_s
+        guard_latency: float | None = None
+        block_reasons: list[str] = []
+        first_reasons: list[str] = []
+        guard_errors: list[str] = []
+        regenerated = False
+
+        while True:
+            move, text = gen.answer.move, gen.answer.question
+            fields = {**base, "move": move, "draft_text": first_draft, "model": gen.record.model,
+                      "llm_call_ids": call_ids, "gen_latency_s": gen_latency,
+                      "guard_latency_s": guard_latency, "guard_error": "; ".join(guard_errors),
+                      "guard_reasons": list(first_reasons)}
+            if move == "redirect_trick":
+                fields["note"] = "trick_attempt"
+            if move == "hint_request" and decision.phase == "qa":
+                main = qa_progress(ctx).current_main
+                return fixed_reply(HINT_REFUSAL_QA + (main.text if main else ""), move,
+                                   **{k: v for k, v in fields.items() if k != "move"})
+            if move == "next" and decision.phase == "qa":
+                return next_main_reply(ctx, **{**fields, "final_source": "next_prewritten",
+                                               "guard": GuardResult.not_applicable})
+            if not guard_on:
+                return _spoken(text, fields, GuardResult.off, "llm")
+            outcome = self._guard(text, move, decision.moves, earlier, context_text,
+                                  budget, ctx.interview_id)
+            if outcome.call_id:
+                call_ids.append(outcome.call_id)
+            if outcome.latency_s is not None:
+                guard_latency = (guard_latency or 0.0) + outcome.latency_s
+            if outcome.error:
+                guard_errors.append(outcome.error)
+            fields.update(llm_call_ids=call_ids, guard_latency_s=guard_latency,
+                          guard_error="; ".join(guard_errors))
+            if outcome.ok:
+                fields["guard_reasons"] = list(first_reasons)
+                if regenerated:
+                    return _spoken(text, fields, GuardResult.regenerated, "llm_regenerated")
+                return _spoken(text, fields, GuardResult.passed, "llm")
+            block_reasons += outcome.reasons
+            if regenerated:
+                break
+            first_reasons = list(outcome.reasons)
+            messages = messages + [
+                {"role": "assistant",
+                 "content": json.dumps({"move": move, "question": text}, ensure_ascii=False)},
+                {"role": "user", "content": _regen_message(outcome)},
+            ]
+            try:
+                gen = generate(self._client, rules.generation_agents, messages, turn_type,
+                               ctx.interview_id, budget)
+            except GenerationFailed as exc:
+                call_ids += exc.call_ids
+                gen_latency += exc.latency_s
+                guard_errors.append(f"regeneration failed: {exc}")
+                break
+            call_ids += gen.call_ids
+            gen_latency += gen.latency_s
+            regenerated = True
+
+        fields = {**base, "move": move, "draft_text": first_draft, "model": gen.record.model,
+                  "llm_call_ids": call_ids, "gen_latency_s": gen_latency,
+                  "guard_latency_s": guard_latency, "guard_error": "; ".join(guard_errors),
+                  "guard_reasons": block_reasons}
+        return self._safe(ctx, trigger, decision.phase, fields, GuardResult.fallback)
+
+    # --- pieces ---------------------------------------------------------------
+
+    def _guard(
+        self, text: str, move: str, allowed: tuple[str, ...], earlier: list[str],
+        context_text: str, budget: TurnBudget, interview_id: str,
+    ) -> GuardOutcome:
+        """One guard run inside the budget; with no guard call left only hard rules run."""
+        client = self._client if budget.guard_left() > 0 and budget.time_left() > 0 else None
+        budget.spend_guard()
+        return run_guard(text, move, allowed, earlier, context_text, client, self._rules, interview_id)
+
+    @staticmethod
+    def _failed_in_a_row(ctx: InterviewContext) -> int:
+        """Trailing question-log entries whose generation failed."""
+        count = 0
+        for entry in reversed(ctx.question_log):
+            if not entry.llm_error:
+                break
+            count += 1
+        return count
+
+    @staticmethod
+    def _safe(
+        ctx: InterviewContext, trigger: str, phase: str, fields: dict[str, Any], guard: GuardResult) -> AgentReply:
+        """The safe line: next main question (Q&A), a fixed line (coding speech) or silence.
+
+        Every call logs one warning (ids, branch, codes and error types; never speech or drafts).
+        """
+        fields = {**fields, "guard": guard, "final_source": "safe_fallback"}
+        if phase == "qa":
+            branch = "qa"
+            reply = next_main_reply(ctx, **fields)
+        else:
+            no_move = {k: v for k, v in fields.items() if k != "move"}
+            found = detect(_last_candidate_text(ctx)) if trigger == "coding_speech" else frozenset()
+            if "hint_request" in found:
+                branch = "hint"
+                reply = fixed_reply(CODING_HINT_FALLBACK, "hint",
+                                    **{**no_move, "note": "not_counted", "final_source": "fixed"})
+            elif trigger == "coding_speech":  # (Claude chọn) own move, source fixed: no quota, no 2' gap
+                branch = "safe_line"
+                reply = fixed_reply(_safe_line_text(ctx), "safe_line",
+                                    **{**no_move, "source": QuestionSource.fixed,
+                                       "final_source": "fixed_fallback"})
+            else:
+                branch = "silent"
+                reply = AgentReply(text=None, log=QuestionDraft(**{**fields, "final_source": "silent_fallback"}))
+        log = reply.log
+        # Error type names only: the full text can hold model output (draft, candidate words).
+        errors = _ERROR_TYPE.findall(str(fields.get("llm_error", "")))
+        logger.warning("interview %s: safe path, trigger=%s branch=%s final_source=%s guard_reasons=%s "
+                       "llm_error_types=%s", ctx.interview_id, trigger, branch,
+                       log.final_source if log else "", fields.get("guard_reasons") or [], errors)
+        return reply
+
+
+def _safe_line_text(ctx: InterviewContext) -> str:
+    """The coding safe line, or its second form when the last line of this problem was the safe line."""
+    since = ctx.problem_started_at if ctx.problem_started_at is not None else float("-inf")
+    said = [q for q in ctx.question_log if q.phase == SessionPhase.coding and q.ts >= since and q.text]
+    again = bool(said) and said[-1].move == "safe_line" and said[-1].text == CODING_SAFE_LINE
+    return CODING_SAFE_LINE_2 if again else CODING_SAFE_LINE
+
+
+def _spoken(text: str, fields: dict[str, Any], guard: GuardResult, final_source: str) -> AgentReply:
+    """A generated question that is said as written."""
+    return AgentReply(text=text, log=QuestionDraft(**{**fields, "guard": guard, "final_source": final_source}))
+
+
+def _regen_message(outcome: GuardOutcome) -> str:
+    """Tell the model, in Vietnamese, why its draft was blocked."""
+    phrases: list[str] = []
+    for code in outcome.reasons:
+        phrase = REGEN_REASONS["llm"] if code.startswith("llm") else REGEN_REASONS.get(code, code)
+        if phrase not in phrases:
+            phrases.append(phrase)
+    if outcome.llm_reason:
+        phrases.append(outcome.llm_reason)
+    return (f"Câu vừa rồi bị chặn vì: {'; '.join(phrases)}. "
+            "Hãy chọn lại nước đi và viết câu khác tránh các lỗi đó.")
+
+
+def _last_candidate_text(ctx: InterviewContext) -> str:
+    turns = ctx.transcript.turns if ctx.transcript else []
+    return next((t.content for t in reversed(turns) if t.role == "candidate"), "")
+
+
+def _earlier_questions(ctx: InterviewContext, phase: str) -> list[str]:
+    """Agent questions under the current main question (Q&A) or current problem (coding)."""
+    turns = ctx.transcript.turns if ctx.transcript else []
+    if phase == "qa":
+        mains = [q.turn_index for q in ctx.question_log
+                 if q.phase == SessionPhase.qa and q.main_index is not None and q.turn_index is not None]
+        start = mains[-1] if mains else 0
+        return [t.content for t in turns[start:] if t.role == "agent"]
+    since = ctx.problem_started_at if ctx.problem_started_at is not None else float("-inf")
+    return [t.content for t in turns if t.role == "agent" and t.ts is not None and t.ts >= since]

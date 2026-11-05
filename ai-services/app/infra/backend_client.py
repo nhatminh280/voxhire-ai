@@ -45,6 +45,39 @@ class BackendClient:
             logger.warning("end interview failed: %s", exc)
             return False
 
+    async def switch_mode(self, interview_id: str, mode: str) -> bool:
+        """Switch the candidate's screen (e.g. ``code``). Best-effort."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                r = await client.post(
+                    f"{self._base}/{interview_id}/switch-mode", params={"mode": mode}
+                )
+                r.raise_for_status()
+            return True
+        except Exception as exc:  # noqa: BLE001 - the interview goes on
+            logger.warning("switch mode %r failed: %s", mode, exc)
+            return False
+
+    async def ui_command(self, interview_id: str, type: str, payload: dict) -> bool | None:
+        """Send a screen command (``ui:problem``, ``ui:timer_warning``...) for the room to show.
+
+        True: sent. None: the endpoint does not exist yet (404), the caller stops asking.
+        False: any other failure. Best-effort."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                r = await client.post(f"{self._base}/{interview_id}/ui-command",
+                                      json={"type": type, "payload": payload})
+                r.raise_for_status()
+            return True
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            logger.warning("ui command %r failed: %s", type, exc)
+            return False
+        except Exception as exc:  # noqa: BLE001 - the interview goes on
+            logger.warning("ui command %r failed: %s", type, exc)
+            return False
+
     async def append_transcript_turn(
         self,
         interview_id: str,

@@ -1,0 +1,13 @@
+{
+  "name": "02_senior_project",
+  "description": "Senior, bình thường, 1 project có AI trong trang",
+  "request": {"candidate_name": "Ứng viên B", "position": "Senior Frontend Engineer (React)", "jd": "Python, Docker, Kubernetes", "cv": "5 năm Python, vận hành Kubernetes", "level": "senior", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 10},
+    {"do": "qa", "text": "Em sẽ tách dịch vụ theo tải và đặt giới hạn tài nguyên cho từng pod"},
+    {"do": "items", "passed": 5, "total": 5}
+  ],
+  "expect": {"state": "completed", "validity": "valid", "problems": 1}
+}
