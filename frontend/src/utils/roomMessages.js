@@ -81,7 +81,9 @@ export function appendTranscriptTurn(entries, msg) {
   const text = String(msg.text ?? '').trim()
   if (!text) return entries
   const entry = {
-    role: msg.role === 'agent' ? 'agent' : 'candidate',
+    // 'hr' (P14 tier 2) passes through as its own role; anything else the
+    // worker might send coerces to 'candidate' (version-skew safe).
+    role: msg.role === 'agent' ? 'agent' : msg.role === 'hr' ? 'hr' : 'candidate',
     text,
     ts: _num(msg.ts),
   }
@@ -108,7 +110,9 @@ export function mergeBackfill(liveEntries, history) {
       const text = String(turn.content ?? '').trim()
       if (!text) return null
       const entry = {
-        role: turn.role === 'agent' ? 'agent' : 'candidate',
+        // Same coercion as appendTranscriptTurn: 'hr' is its own role (P14),
+        // unknown roles coerce to 'candidate' so the dedupe key stays stable.
+        role: turn.role === 'agent' ? 'agent' : turn.role === 'hr' ? 'hr' : 'candidate',
         text,
         ts: _num(turn.ts),
       }

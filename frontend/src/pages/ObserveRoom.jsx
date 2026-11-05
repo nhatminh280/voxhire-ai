@@ -92,14 +92,17 @@ export default function ObserveRoom({ interviewId }) {
     }
   }, [])
 
-  // The observer joins mic-off with a subscribe-only token; no recorder, no
-  // proctoring — those stay candidate-side.
+  // The observer joins mic-off; with HR voice enabled (P14 tier 2, injected
+  // by the HR detail route) their token can publish the mic and this page
+  // offers an unmute toggle. No recorder, no proctoring — candidate-side.
+  const hrVoiceOn = !!interview?.hr_voice_enabled
   const livekit = useLiveKit(
     interviewId,
     phase === 'observing' && !ended,
     handleDataMessage,
     undefined,
     'hr',
+    hrVoiceOn,
   )
 
   // Transcript backfill — same contract as the candidate room: on join and
@@ -331,6 +334,22 @@ export default function ObserveRoom({ interviewId }) {
                   <Icon name={candidateMuted ? 'mic' : 'mute'} size={14} />
                   {micBusy ? '…' : candidateMuted ? 'Unmute candidate' : 'Mute candidate'}
                 </button>
+                {hrVoiceOn && (
+                  // Observer's own mic (P14 tier 2, HR_VOICE_ENABLED): joins
+                  // muted; unmuting speaks ALOUD in the room — the candidate
+                  // hears it and the worker transcribes it into the transcript
+                  // as role "hr".
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={livekit.toggleMute}
+                    disabled={busyAction !== null}
+                    title={livekit.muted ? 'Speak aloud in the room (the candidate will hear you)' : 'Stop speaking in the room'}
+                    style={{ fontSize: 12, color: '#fbbf24', borderColor: 'rgba(251,191,36,0.35)' }}
+                  >
+                    <Icon name={livekit.muted ? 'mic' : 'mute'} size={14} />
+                    {livekit.muted ? 'Unmute yourself' : 'Mute yourself'}
+                  </button>
+                )}
                 {!confirmingEnd ? (
                   <button
                     className="btn btn--ghost btn--sm"
@@ -406,9 +425,9 @@ export default function ObserveRoom({ interviewId }) {
               )}
 
               <p style={{ margin: 0, fontSize: 11.5, color: 'var(--color-muted)', textAlign: 'center', maxWidth: 380, lineHeight: 1.6 }}>
-                You are observing live. The candidate cannot see or hear you —
-                your controls go through the platform, and anything you type above
-                is spoken by the AI interviewer.
+                {hrVoiceOn
+                  ? 'You are observing live. Your controls go through the platform, anything you type above is spoken by the AI interviewer, and while unmuted you speak aloud in the room — the candidate hears you and your remarks land in the transcript as HR.'
+                  : 'You are observing live. The candidate cannot see or hear you — your controls go through the platform, and anything you type above is spoken by the AI interviewer.'}
               </p>
             </>
           )}

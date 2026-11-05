@@ -7,7 +7,11 @@ import { Icon } from '@/components/icons.jsx'
 // the candidate scrolled up to read.
 
 function entryLabel(role) {
-  return role === 'agent' ? 'Interviewer' : 'You'
+  // 'hr' (P14 tier 2): the HR observer's spoken remark, transcribed by the
+  // worker's sidecar — labelled for both rooms (the candidate hears it too).
+  if (role === 'agent') return 'Interviewer'
+  if (role === 'hr') return 'HR'
+  return 'You'
 }
 
 export default function LiveTranscript({ entries, interim, live }) {

@@ -11,6 +11,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Header,
     HTTPException,
     Request,
     UploadFile,
@@ -191,6 +192,7 @@ async def _mint_observer_join(
         room=interview.room_name,
         identity=token_identity,
         name=(caller.email or _OBSERVER_NAME) if caller else _OBSERVER_NAME,
+        voice=settings.hr_voice_enabled,
     )
     await activity_log_service.log(
         session,
@@ -455,7 +457,21 @@ async def append_transcript_turn(
     interview_id: UUID,
     req: TranscriptAppendRequest,
     session: AsyncSession = Depends(get_session),
+    x_service_key: str | None = Header(None, alias="X-Service-Key"),
 ) -> dict:
+    # "hr" turns (P14 tier 2) are the worker sidecar's voice — a trusted
+    # operator remark the inspector treats as session context. The append
+    # route itself is unauthenticated (the candidate's worker path), so the
+    # hr role is service-key-gated: a candidate holding the meeting URL can
+    # fabricate agent/candidate turns (pre-existing posture) but never a
+    # trusted "hr" one.
+    if req.role == "hr":
+        key = settings.internal_service_key
+        if not key or x_service_key != key:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="hr transcript turns require the internal service key",
+            )
     interview = await _get_or_404(session, interview_id)
     if interview.status == InterviewStatus.DRAFT:
         raise HTTPException(

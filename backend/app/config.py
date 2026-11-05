@@ -108,6 +108,14 @@ class Settings(BaseSettings):
     # here — the engine itself runs in the interview worker.
     question_engine_enabled: bool = False
 
+    # --- HR voice (P14 tier 2) ---
+    # Mirrors ai-services HR_VOICE_ENABLED (default false until one verified
+    # real two-human session). When true the observer join token gains
+    # MICROPHONE publish rights (voice only — still no data/camera) and the
+    # HR observer UI offers a mic toggle; the sidecar transcription itself
+    # runs in the interview worker.
+    hr_voice_enabled: bool = False
+
     # --- Object storage (S3-compatible: RustFS in compose, any S3 in prod) ---
     minio_endpoint: str = "minio:9000"
     minio_public_endpoint: str = "localhost:9000"

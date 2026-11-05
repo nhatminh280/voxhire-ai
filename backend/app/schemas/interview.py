@@ -139,6 +139,10 @@ class InterviewDetail(BaseModel):
     # Not a DB column — the API injects it from backend settings so the HR
     # observer UI knows whether Skip is offered.
     question_engine_enabled: bool = False
+    # Runtime flag (P14 tier 2): whether the HR observer can speak in the
+    # room (mic toggle + mic-publishing join token). Not a DB column —
+    # injected from backend settings, mirroring the worker-side sidecar flag.
+    hr_voice_enabled: bool = False
     room_name: str | None
     meeting_url: str | None
     scheduled_at: datetime | None
@@ -210,7 +214,9 @@ class SyncAnswersRequest(BaseModel):
 
 
 class TranscriptAppendRequest(BaseModel):
-    role: Literal["agent", "candidate"]
+    # "hr" (P14 tier 2): the HR observer's spoken remark, transcribed by the
+    # worker's sidecar STT — same append path, never tagged with engine ids.
+    role: Literal["agent", "candidate", "hr"]
     content: str
     ts: float | None = None
     # Question-engine tags (P10b, additive): which side of a paced question

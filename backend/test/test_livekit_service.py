@@ -1,3 +1,4 @@
+import base64
 import json
 from uuid import uuid4
 
@@ -5,6 +6,14 @@ import pytest
 
 from app.config import settings
 from app.services import livekit_service
+
+
+def _jwt_claims(token: str) -> dict:
+    """Decode a JWT's payload without verifying (tests assert grants, not
+    signatures — the signature is the API secret's job)."""
+    payload = token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)  # re-pad base64url
+    return json.loads(base64.urlsafe_b64decode(payload))
 
 
 def test_room_name_is_deterministic():
@@ -32,6 +41,33 @@ def test_tokens_differ_per_identity():
     t1 = livekit_service.create_access_token("room", "id-1")
     t2 = livekit_service.create_access_token("room", "id-2")
     assert t1 != t2
+
+
+def test_observer_token_is_subscribe_only_by_default():
+    """P12: the observer token (voice off, the default) can publish nothing —
+    no tracks, no data — only subscribe."""
+    token = livekit_service.create_observer_token("room-1", "hr-iv-1")
+    grants = _jwt_claims(token)["video"]
+    assert grants["roomJoin"] is True
+    assert grants["room"] == "room-1"
+    assert grants["canSubscribe"] is True
+    assert grants["canPublish"] is False
+    assert grants["canPublishData"] is False
+    assert "canPublishSources" not in grants
+
+
+def test_observer_token_voice_grants_mic_publish_only():
+    """P14 tier 2 (HR_VOICE_ENABLED): voice=True grants the observer mic
+    publish ONLY — canPublishSources supersedes canPublish, so still no
+    camera, no screen share, no data messages."""
+    token = livekit_service.create_observer_token(
+        "room-1", "hr-iv-1", voice=True
+    )
+    grants = _jwt_claims(token)["video"]
+    assert grants["canSubscribe"] is True
+    assert grants["canPublish"] is True
+    assert grants["canPublishSources"] == ["MICROPHONE"]
+    assert grants["canPublishData"] is False
 
 
 @pytest.mark.asyncio

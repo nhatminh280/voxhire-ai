@@ -86,6 +86,9 @@ async def get_interview(
     # Runtime flag, not a DB column (P12): inject it so InterviewDetail tells
     # the HR observer UI whether Skip is offered.
     interview.question_engine_enabled = settings.question_engine_enabled
+    # Runtime flag, not a DB column (P14 tier 2): tells the observer UI
+    # whether the mic toggle is offered (the join token mirrors it).
+    interview.hr_voice_enabled = settings.hr_voice_enabled
     return interview
 
 

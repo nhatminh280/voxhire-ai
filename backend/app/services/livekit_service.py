@@ -119,17 +119,24 @@ def create_observer_token(
     identity: str,
     name: str | None = None,
     ttl: int | None = None,
+    voice: bool = False,
 ) -> str:
     """Mint a subscribe-only LiveKit JWT (HR observer, P12 tier 1).
 
     The observer hears and sees the session but can publish nothing — no
     tracks, no data messages. All HR control goes through the authenticated
     backend routes, never the room's data channel.
+
+    ``voice=True`` (P14 tier 2, HR_VOICE_ENABLED) additionally lets the
+    observer publish their MICROPHONE — ``can_publish_sources`` supersedes
+    ``can_publish``, so voice-on grants mic only: still no camera, no screen
+    share, no data messages.
     """
     grants = api.VideoGrants(
         room_join=True,
         room=room,
-        can_publish=False,
+        can_publish=voice,
+        can_publish_sources=["MICROPHONE"] if voice else None,
         can_subscribe=True,
         can_publish_data=False,
     )

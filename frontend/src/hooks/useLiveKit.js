@@ -4,9 +4,20 @@ import { authHeaders } from '@/utils/auth.js'
 
 // role 'candidate': publish mic + receive everything (the interview room).
 // role 'hr' (P12): subscribe-only observer — joins mic-off, sends its JWT on
-// the join-token call, and never publishes tracks or data (all HR control
-// goes through the authenticated backend routes instead).
-export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio, role = 'candidate') {
+// the join-token call, and never publishes data (all HR control goes through
+// the authenticated backend routes instead). P14 tier 2: with micEnabled
+// (HR_VOICE_ENABLED on the backend token) the observer MAY publish their
+// mic — they still join muted and unmute on demand, never a hot mic on join.
+// micEnabled defaults to true for 'candidate' and false for everyone else.
+export function useLiveKit(
+  interviewId,
+  enabled,
+  onMessage,
+  onRemoteAudio,
+  role = 'candidate',
+  micEnabled,
+) {
+  const canMic = micEnabled ?? role === 'candidate'
   const roomRef = useRef(null)
   const onMessageRef = useRef(onMessage)
   const onRemoteAudioRef = useRef(onRemoteAudio)
@@ -215,8 +226,10 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio, role 
 
         attachExistingAudioTracks()
         await room.startAudio().catch(() => setAudioBlocked(true))
-        // Only the candidate ever holds a live mic — the HR observer joins
-        // muted and stays that way (its token cannot publish anyway).
+        // Only the candidate auto-publishes a live mic on join. The HR
+        // observer joins mic-off even when micEnabled (P14): their token CAN
+        // publish the mic, but only an explicit unmute starts it — never a
+        // hot mic on join.
         if (role === 'candidate') {
           await room.localParticipant.setMicrophoneEnabled(true)
           setMuted(false)
@@ -256,16 +269,26 @@ export function useLiveKit(interviewId, enabled, onMessage, onRemoteAudio, role 
       forcedMicLockedRef.current = false
       forcedMicWasEnabledRef.current = true
     }
-  }, [interviewId, enabled, role])
+  }, [interviewId, enabled, role, canMic])
 
   const toggleMute = useCallback(async () => {
     const room = roomRef.current
-    if (role !== 'candidate') return
+    // Candidate always; HR observer only when micEnabled (P14 tier 2) —
+    // with the flag off their token cannot publish and the toggle is a no-op.
+    if (!canMic) return
     if (!room || status !== 'connected' || forcedMicLockedRef.current) return
     const isEnabled = room.localParticipant.isMicrophoneEnabled
-    await room.localParticipant.setMicrophoneEnabled(!isEnabled)
-    setMuted(isEnabled)
-  }, [status, role])
+    try {
+      await room.localParticipant.setMicrophoneEnabled(!isEnabled)
+      setMuted(isEnabled)
+    } catch (err) {
+      // Mic permission denied or the publish rejected: the mic state is
+      // unchanged — keep the button truthful instead of silently flipping
+      // the label (the observer sees it still reads the old state).
+      console.error('[useLiveKit] mic toggle failed:', err)
+      setMuted(room.localParticipant.isMicrophoneEnabled)
+    }
+  }, [status, canMic])
 
   const enableAudio = useCallback(async () => {
     const room = roomRef.current

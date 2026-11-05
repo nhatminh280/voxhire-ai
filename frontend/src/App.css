@@ -2384,6 +2384,12 @@
   color: var(--green-500);
 }
 
+/* HR observer voice turns (P14 tier 2) — amber, distinct from the neon
+   green interviewer label and the default candidate label. */
+.lt-msg--hr .lt-msg__role {
+  color: #fbbf24;
+}
+
 .lt-msg__text {
   font-size: 12.5px;
   line-height: 1.5;

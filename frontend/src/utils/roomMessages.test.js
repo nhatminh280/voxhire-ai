@@ -133,6 +133,20 @@ describe('appendTranscriptTurn', () => {
     assert.equal('by' in plain, false)
   })
 
+  it("passes 'hr' through; unknown roles coerce to candidate (P14)", () => {
+    // The observer's sidecar turns land as role 'hr' (P14 tier 2) — a
+    // first-class role for the HR label, never coerced away.
+    const hr = appendTranscriptTurn(
+      [], finalMsg({ role: 'hr', text: "Let's pause." }),
+    )[0]
+    assert.equal(hr.role, 'hr')
+    assert.equal(hr.text, "Let's pause.")
+    // Version skew: an older worker never sends 'hr'; a newer one may send
+    // a role this build does not know — coerce to candidate, never drop.
+    const future = appendTranscriptTurn([], finalMsg({ role: 'moderator' }))[0]
+    assert.equal(future.role, 'candidate')
+  })
+
   it('trims padded text and skips blank finals (backend parity)', () => {
     assert.deepEqual(
       appendTranscriptTurn([], finalMsg({ text: '  Hi.  ' })),
@@ -194,6 +208,37 @@ describe('mergeBackfill', () => {
     ]
     const merged = mergeBackfill(live, [turn('agent', 'Welcome.', 1)])
     assert.deepEqual(merged, live)
+  })
+
+  it("maps an hr history turn and dedupes it against the live list (P14)", () => {
+    // The sidecar-flushed observer turns come back from the backend as
+    // role 'hr' — mapped through, and deduped against the live hr entry on
+    // the same role|ts|text key.
+    const live = appendTranscriptTurn([], {
+      type: 'ui:transcript', role: 'hr', text: "Let's pause.", ts: 9, final: true,
+    })
+    const merged = mergeBackfill(live, [
+      turn('agent', 'Welcome.', 1),
+      turn('hr', "Let's pause.", 9),
+    ])
+    assert.deepEqual(merged, [
+      { role: 'agent', text: 'Welcome.', ts: 1 },
+      { role: 'hr', text: "Let's pause.", ts: 9 },
+    ])
+  })
+
+  it('coerces unknown backfill roles to candidate (version skew)', () => {
+    // Same coercion as the live path: a newer worker may persist a role
+    // this build does not know — coerce to candidate so the dedupe key
+    // stays stable, never drop the turn.
+    const merged = mergeBackfill([], [
+      turn('agent', 'Welcome.', 1),
+      turn('moderator', 'Future role.', 2),
+    ])
+    assert.deepEqual(merged, [
+      { role: 'agent', text: 'Welcome.', ts: 1 },
+      { role: 'candidate', text: 'Future role.', ts: 2 },
+    ])
   })
 
   it('keeps live-only turns after the backfill', () => {
