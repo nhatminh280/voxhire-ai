@@ -1,6 +1,6 @@
 # Hướng dẫn ghi âm bộ câu đo (cho thành viên team)
 
-Bạn sẽ đọc to **40 câu** tiếng Việt chen thuật ngữ IT, mỗi câu một file ghi âm. Tổng cộng khoảng **15 phút**. Bộ ghi âm này dùng để đo lớp sửa lỗi nhận dạng giọng nói trong đồ án VoxHire. Cần giọng của nhiều người nên **đọc bằng giọng tự nhiên của chính bạn**.
+Bạn sẽ đọc to **50 đoạn** tiếng Việt chen thuật ngữ IT, mỗi đoạn một file ghi âm: **Phần 1** gồm 40 câu ngắn (khoảng 15 phút), **Phần 2** gồm 10 câu trả lời dài (khoảng 10 phút). Tổng cộng khoảng **25 phút**. Bộ ghi âm này dùng để đo lớp sửa lỗi nhận dạng giọng nói trong đồ án VoxHire. Cần giọng của nhiều người nên **đọc bằng giọng tự nhiên của chính bạn**.
 
 ## Cam kết
 
@@ -37,18 +37,21 @@ nguoi1_s01.m4a
 nguoi1_s02.m4a
 ...
 nguoi1_s40.m4a
+nguoi1_l01.m4a
+...
+nguoi1_l10.m4a
 ```
 
-Dùng đúng định dạng điện thoại cho ra (`.m4a`, `.wav` hay `.mp3` đều nhận). **Không cần đổi đuôi, không cần cắt ghép.** Mã câu (`s01`...`s40`) ghi ở danh sách bên dưới.
+Dùng đúng định dạng điện thoại cho ra (`.m4a`, `.wav` hay `.mp3` đều nhận). **Không cần đổi đuôi, không cần cắt ghép.** Mã câu ngắn là `s01`...`s40`, mã câu dài là `l01`...`l10`, ghi ở danh sách bên dưới.
 
 ## Gửi file
 
-1. Gom 40 file vào **một thư mục** tên `ghi-am-<mã người>` (ví dụ `ghi-am-nguoi1`), không chia thư mục con.
+1. Gom 50 file (40 câu ngắn + 10 câu dài) vào **một thư mục** tên `ghi-am-<mã người>` (ví dụ `ghi-am-nguoi1`), không chia thư mục con.
 2. Thêm một file văn bản `thong-tin.txt` (không bắt buộc) ghi 3 dòng: thiết bị ghi (điện thoại gì hoặc laptop gì), giọng vùng nào (Bắc / Trung / Nam / khác), phòng yên tĩnh hay hơi ồn. Không ghi tên.
 3. Nén thư mục thành `ghi-am-<mã người>.zip` và gửi cho người nhận (người dùng chủ đồ án) qua kênh nội bộ của nhóm. Không đăng lên kênh chung, không đưa lên git.
 4. Người nhận sẽ chép file vào thư mục local `ai-services/evaluation/asr_fix/data/` (thư mục này bị git bỏ qua).
 
-## Danh sách câu (in ra 4 trang, mỗi trang 10 câu)
+## Phần 1 — 40 câu ngắn (in ra 4 trang, mỗi trang 10 câu)
 
 Cột "Vai trò" chỉ để bạn hình dung bối cảnh khi trả lời, không đọc to.
 
@@ -118,3 +121,83 @@ Cột "Vai trò" chỉ để bạn hình dung bối cảnh khi trả lời, khô
 | s38 | DevOps Engineer | Dạ, bên em dùng Terraform ạ. |
 | s39 | DevOps Engineer | Bố em làm đốc công ở công trường nên em quen với việc quản lý tiến độ và điều phối đội nhóm. |
 | s40 | DevOps Engineer | Hôm nay em hơi rát họng nên nếu giọng em khàn thì anh chị thông cảm giúp em. |
+
+<div style="page-break-after: always;"></div>
+
+## Phần 2 — 10 câu trả lời dài
+
+Mỗi đoạn dài khoảng 70 đến 85 chữ, đọc mất khoảng 30 đến 45 giây, là câu trả lời cho một câu hỏi phỏng vấn thật. Ghi 10 file riêng, tên `nguoi1_l01.m4a` ... `nguoi1_l10.m4a` (đổi `nguoi1` thành mã của bạn). Phần 1 và Phần 2 ghi cùng cách, các quy tắc ở mục "Cách ghi âm" vẫn áp dụng. Riêng Phần 2 có thêm:
+
+1. **Đọc như đang trả lời thật** cho người phỏng vấn, không cần đọc nhanh. Cứ nói với tốc độ và nhịp ngắt hơi tự nhiên của bạn.
+2. **Đọc cả "à", "ừm", "kiểu như", "thì" như đã viết.** Đây là chỗ ngập ngừng được tính vào câu chuẩn, đừng bỏ và đừng thêm chỗ mới.
+3. **Câu hỏi ở đầu mỗi đoạn chỉ để bạn hình dung bối cảnh**, không đọc to. Đọc câu hỏi thầm trong đầu, dừng một nhịp, rồi mới đọc đoạn trả lời.
+4. **Số đọc theo cách bạn vẫn nói**, ví dụ `3.12` đọc là "ba chấm mười hai", `2 triệu dòng` đọc là "hai triệu dòng". Đừng đổi số, đừng làm tròn.
+5. **Vẫn giữ nguyên các chữ "không", "chưa"** và những từ đời thường nghe giống thuật ngữ (như "cát", "bản đồ", "nốt", "rát"). Đừng nhấn mạnh hay đọc kiểu tiếng Anh.
+6. **Nếu vấp hoặc đọc sai chữ, đọc lại cả đoạn từ đầu**, không đọc nối từ chỗ vấp, rồi giữ lại bản đúng. Đoạn nào cũng ngắn nên ghi lại nhanh.
+7. Bấm ghi, chờ khoảng 1 giây, đọc cả đoạn, chờ khoảng 1 giây, bấm dừng.
+
+### Trang 1/2 (đoạn l01 đến l05)
+
+**l01** — Backend Engineer (Python)
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Anh/chị kể về một lần hệ thống bị chậm và cách anh/chị xử lý.
+
+> Ừm, có lần API đặt lịch của em chậm hẳn vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đoán mò mà mở log lên xem trước, thì thấy một câu SQL quét cả bảng trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 mili giây. Sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán, vì sai một lần là rất nguy hiểm.
+
+**l02** — Backend Engineer (Python)
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Anh/chị giới thiệu về bản thân và lý do chuyển sang làm backend.
+
+> Trước khi làm backend, em phụ gia đình bán cát xây dựng gần 4 năm, nên em quen với việc tính tồn kho và đối soát từng đơn. À, sang lập trình em dùng chính tư duy đó: em viết dịch vụ bằng Python 3.12 và FastAPI, đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật.
+
+**l03** — Data Engineer / Analyst
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Kể về một dự án phân tích dữ liệu mà anh/chị tự hào nhất.
+
+> Dự án em thích nhất là phân tích doanh số theo khu vực cho một chuỗi bán lẻ. Ừm, em xử lý khoảng 2 triệu dòng bằng pandas, rồi vẽ bản đồ nhiệt theo từng quận để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GeoPandas, vẽ biểu đồ bằng matplotlib, còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy định kỳ.
+
+**l04** — Data Engineer / Analyst
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Khi nào anh/chị chọn Spark thay vì pandas?
+
+> Cái này em cân nhắc theo kích thước dữ liệu. Dưới vài triệu dòng em không dùng Spark, vì dựng cluster tốn thời gian hơn lợi ích, pandas chạy trên một máy là đủ. À, nhưng khi dữ liệu đến liên tục từ Kafka và vượt 50 gigabyte một ngày thì em chuyển sang Spark. Còn luồng nào quan trọng, em chưa bao giờ để chạy bằng tay.
+
+**l05** — AI Engineer (LLM)
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Làm sao anh/chị đánh giá một hệ thống RAG mà mình đã xây?
+
+> Với hệ thống RAG, em chia việc đánh giá ra hai phần. Phần tìm kiếm, em đo xem đoạn tài liệu đúng có nằm trong năm kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm bằng bộ 100 câu hỏi do người thật viết. Em không tin hoàn toàn vào điểm tự động, vì có câu nghe rất trôi chảy nhưng lại bịa, kiểu như hallucination ấy. Ừm, nên mỗi tuần em vẫn đọc tay 20 câu.
+
+<div style="page-break-after: always;"></div>
+
+### Trang 2/2 (đoạn l06 đến l10)
+
+**l06** — AI Engineer (LLM)
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Anh/chị đã fine-tune mô hình như thế nào và gặp khó khăn gì?
+
+> Em fine-tune một mô hình nhỏ bằng PyTorch 2.1 với chưa tới 500 mẫu dữ liệu. Ban đầu mô hình học thuộc cả tập huấn luyện, nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRA, chỉ huấn luyện một phần nhỏ tham số, và theo dõi các lần chạy bằng MLflow. À, em chưa dùng quantization khi triển khai, vì chất lượng câu trả lời bị giảm thấy rõ.
+
+**l07** — Frontend Developer (React)
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Anh/chị giới thiệu về bản thân và cách làm việc của mình.
+
+> Em chơi guitar từ nhỏ nên quen tập từng nốt cho thật chuẩn, và em làm giao diện cũng vậy, chỉnh từng chi tiết một. Hiện em viết frontend bằng React 18 và TypeScript, đóng gói bằng Vite. Ừm, em dùng Node.js chủ yếu để chạy công cụ đóng gói, còn phần server thì em chưa tự viết bao giờ. Em thích ngồi với đội backend, kiểu như thống nhất API trước khi bắt tay vào viết.
+
+**l08** — Frontend Developer (React)
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Anh/chị đã tối ưu tốc độ tải trang như thế nào?
+
+> Trang quản trị đơn hàng của em lúc đầu tải mất gần 6 giây. Em đo trước, thì thấy bundle quá nặng. Em chuyển sang Next.js để render từ phía máy chủ, và tách các bảng lớn ra tải sau. Ừm, em không bỏ Redux, mà chỉ chia nhỏ phần quản lý trạng thái cho gọn. Sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy đúng trường cần.
+
+**l09** — DevOps Engineer
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Kể về một sự cố production mà anh/chị đã xử lý.
+
+> Có lần sau khi deploy lên production, các pod trong Kubernetes bị khởi động lại liên tục. Em không quay lại bản cũ ngay, mà mở Grafana xem trước, thì thấy bộ nhớ tăng đều rồi bị cắt. Ừm, nguyên nhân là một đoạn cấu hình giới hạn bộ nhớ quá thấp. Em sửa trong Helm, và thêm cảnh báo bằng Prometheus, kiểu như báo ngay khi pod khởi động lại quá 3 lần trong 10 phút.
+
+**l10** — DevOps Engineer
+
+*Câu hỏi của người phỏng vấn (không đọc to):* Anh/chị giới thiệu về bản thân và định hướng công việc tiếp theo.
+
+> Em làm DevOps được 4 năm, chủ yếu với Terraform và Kubernetes 1.28. Ừm, em đang tập viết công cụ CLI nội bộ bằng Rust, vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học Rust, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng đội đến rát cả họng mà vẫn chưa hiểu. À, em chưa đưa công cụ nào lên chạy thật, chỉ thử trên máy cá nhân, nhưng em sẵn sàng học thêm.
