@@ -241,7 +241,7 @@ def test_marked_sentence_has_few_segments():
 
 
 def test_default_and_false_keep_acronym_spelling():
-    expected = "tôi dùng ây pi ai, a ây gi, eo eo em và gi pi diu."
+    expected = "tôi dùng ây pi ai, a rờ ây gi, eo eo em và gi pi diu."
     text = "Tôi dùng API, RAG, LLM và GPU."
     assert normalize_vietnamese_tts_text(text) == expected
     assert normalize_vietnamese_tts_text(text, en_voice=False) == expected

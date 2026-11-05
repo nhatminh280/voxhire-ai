@@ -31,19 +31,20 @@ if hasattr(_openai_tts, "AUDIO_STREAM_MODELS"):
 # self-hosted Vietnamese TTS voice reads those bare letters as Vietnamese
 # phonemes ("rờ a gờ"), not as letter names. We re-spell each single letter
 # with an English letter name written phonetically so the voice says the
-# acronym the way people do: "a ây gi".
+# acronym the way people do: "a rờ ây gi".
 _EN_SEGMENT_RE = re.compile(r"<en>(.*?)</en>", re.DOTALL)
 # Defensive: drop any stray/unbalanced tag the segment pass didn't consume.
 _STRAY_TAG_RE = re.compile(r"</?en>")
 
 # English alphabet letter names, transcribed so a Vietnamese TTS voice sounds
-# them out like spoken English (e.g. "R" -> "a", as in "ar"). Tune these against
-# the actual hosted voice — pronunciation quality depends on the model.
+# them out like spoken English. "R" is "a rờ", not a bare "a": measured with a
+# Whisper round-trip, "RAG" spelled "a ây gi" was heard as "AI" (0/15 clips).
+# Tune these against the actual hosted voice; quality depends on the model.
 _EN_LETTER_NAMES = {
     "a": "ây", "b": "bi", "c": "xi", "d": "đi", "e": "i",
     "f": "ép", "g": "gi", "h": "ếch", "i": "ai", "j": "giây",
     "k": "kây", "l": "eo", "m": "em", "n": "en", "o": "ô",
-    "p": "pi", "q": "kiu", "r": "a", "s": "ét", "t": "ti",
+    "p": "pi", "q": "kiu", "r": "a rờ", "s": "ét", "t": "ti",
     "u": "diu", "v": "vi", "w": "đáp-bồ-diu", "x": "ích",
     "y": "oai", "z": "dét",
 }
@@ -268,6 +269,101 @@ def _normalize_with_english(text: str) -> str:
     )
 
 
+# --- Acronym protection for the plain (non-en_voice) path -------------------
+# sea_g2p reads some all-caps tokens as Roman numerals or numbers ("CI/CD" ->
+# "một trăm lẻ một trên bốn trăm", "LCD" -> "một nghìn năm trăm") and leaves a
+# lone acronym ("RAG", "API" as a whole short input) as a word. Before it runs
+# we spell every ASCII all-caps token of 2+ letters ourselves, with the English
+# letter names, behind the same letters-only placeholders as the en_voice path.
+_ACRONYM_RE = re.compile(r"[A-Z]{2,}")
+# Slash-joined acronyms: "CI/CD", "I/O", "A/B"; "/" is spoken as a space.
+_ACRONYM_PAIR_RE = re.compile(r"[A-Z]+(?:/[A-Z]+)+")
+# All-caps words sea_g2p already says as words (or Vietnamese-friendly forms);
+# we leave them to it ("RAM" -> "ram", "NASA" -> "nasa", "JSON" -> "giây son").
+_PRONOUNCED_ACRONYMS = frozenset(
+    {"ram", "nasa", "nato", "asean", "unesco", "fifa", "ielts", "rest", "json"}
+)
+_ROMAN_NUMERAL_RE = re.compile(
+    r"M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
+)
+# A valid Roman numeral right after one of these words is a number ("mục IV",
+# "thế kỷ XX") and stays with sea_g2p; anywhere else it is an acronym ("CI").
+_ROMAN_CONTEXT_WORDS = frozenset(
+    {"mục", "chương", "phần", "kỷ", "lần", "quý", "giai", "đoạn", "tập",
+     "điều", "khoản", "bài", "loại", "hạng", "cấp", "đệ", "thứ"}
+)
+
+
+def _spell_letters(token: str) -> str:
+    """English letter names for each letter of ``token``; "/" is a space."""
+    return " ".join(
+        _EN_LETTER_NAMES[ch] for ch in token.lower() if ch in _EN_LETTER_NAMES
+    )
+
+
+def _is_protected_acronym(text: str, start: int, token: str) -> bool:
+    """True when the all-caps ``token`` at ``start`` is spelled by us."""
+    if _ACRONYM_PAIR_RE.fullmatch(token):
+        parts = token.lower().split("/")
+        if all(p in _VI_UNITS or p in _VI_ABBREVIATIONS for p in parts):
+            return False  # "KM/H", "TP/HCM"
+        return len(token) - (len(parts) - 1) >= 2  # at least two letters
+    if not _ACRONYM_RE.fullmatch(token):
+        return False
+    low = token.lower()
+    if low in _PRONOUNCED_ACRONYMS or low in _VI_ABBREVIATIONS:
+        return False
+    if _follows_number(text, start) and _is_unit_token(token):
+        return False  # "50 VND", "5 GB"
+    if low in _VI_UNITS:
+        return False  # a bare unit such as "VND", "GB"
+    if _ROMAN_NUMERAL_RE.fullmatch(token):
+        prev = _PREV_WORD_RE.search(text[:start])
+        if prev is not None and prev.group(1).lower() in _ROMAN_CONTEXT_WORDS:
+            return False  # "mục IV" is a section number
+    return True
+
+
+def _protect_acronyms(text: str) -> tuple[str, list[str]]:
+    """Swap protected acronyms for placeholders; return text and spellings."""
+    pieces: list[str] = []
+    spelled: list[str] = []
+    last = 0
+    for match in _TOKEN_RE.finditer(text):
+        token = _TOKEN_TAIL_RE.sub("", match.group())
+        if not token or not _is_protected_acronym(text, match.start(), token):
+            continue
+        end = match.start() + len(token)
+        pieces.append(text[last:match.start()])
+        spelled.append(_spell_letters(token))
+        pieces.append(_placeholder(len(spelled) - 1))
+        last = end
+    pieces.append(text[last:])
+    return "".join(pieces), spelled
+
+
+def _normalize_plain(text: str) -> str:
+    """sea_g2p normalization plus acronym spelling; may raise."""
+    masked, spelled = text, []
+    if not _PLACEHOLDER_RE.search(text):
+        masked, spelled = _protect_acronyms(text)
+    normalized = _vietnamese_normalizer().normalize(masked)
+    if not isinstance(normalized, str):
+        raise TypeError("normalizer returned a non-string")
+    out = _STRAY_TAG_RE.sub("", _EN_SEGMENT_RE.sub(_spell_en_segment, normalized))
+    if not spelled:
+        return out
+    found = [_placeholder_index(m) for m in _PLACEHOLDER_RE.finditer(out)]
+    if sorted(found) != list(range(len(spelled))):
+        raise ValueError("placeholder lost during normalization")
+    return _PLACEHOLDER_RE.sub(lambda m: spelled[_placeholder_index(m)], out)
+
+
+def _placeholder_index(match: "re.Match[str]") -> int:
+    """Span index encoded in a placeholder match."""
+    return int("".join(str(ord(c) - ord("a")) for c in match.group(1)))
+
+
 @lru_cache(maxsize=1)
 def _vietnamese_normalizer():
     from sea_g2p import Normalizer
@@ -278,9 +374,11 @@ def _vietnamese_normalizer():
 def normalize_vietnamese_tts_text(text: str, en_voice: bool = False) -> str:
     """Normalize Vietnamese text before sending it to the TTS server.
 
-    Runs sea_g2p's Vietnamese normalizer (numbers, dates, units, ...), then
-    re-spells the English acronyms it tagged so the voice reads "RAG" as
-    "a ây gi" instead of the raw phonemes "r a g". On any failure the original
+    Runs sea_g2p's Vietnamese normalizer (numbers, dates, units, ...) and spells
+    English acronyms with English letter names, so the voice reads "RAG" as
+    "a rờ ây gi" and "CI/CD" as "xi ai xi đi" (never as Roman numerals). All-caps
+    ASCII tokens of 2+ letters are spelled by us before sea_g2p runs; the ones
+    sea_g2p tags itself are re-spelled afterwards. On any failure the original
     text is returned unchanged.
 
     With ``en_voice`` English words are wrapped as ``<en>word</en>`` (original
@@ -293,6 +391,11 @@ def normalize_vietnamese_tts_text(text: str, en_voice: bool = False) -> str:
         except Exception as exc:
             # Never log the text itself, only why the English path was skipped.
             logger.debug("English-voice marking skipped (%s)", type(exc).__name__)
+    try:
+        return _normalize_plain(text)
+    except Exception as exc:
+        # Masking failed (e.g. a placeholder lost): retry without it.
+        logger.debug("Acronym protection skipped (%s)", type(exc).__name__)
     try:
         normalized = _vietnamese_normalizer().normalize(text)
     except Exception:
