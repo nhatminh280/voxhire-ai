@@ -5,6 +5,7 @@ client lifetimes are therefore exactly what they were pre-factory
 (per request / per attempt / per tool call / per room — never cached).
 """
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from agent_framework.openai import OpenAIChatCompletionClient
@@ -38,6 +39,18 @@ def get_raw_async_client(
     purpose: str, settings: Settings | None = None
 ) -> AsyncOpenAI:
     return get_provider(settings).raw_async_client(purpose)
+
+
+def get_agent_runner(
+    agent: str, settings: Settings | None = None
+) -> Callable[[Any], Awaitable[Any]] | None:
+    """Canned agent runner from the ACTIVE provider, or None = real agent.
+
+    The single mock dispatch point (P4): the REST routers ask this before
+    calling the real agent, so mock mode rides the same registry as every
+    LLM client. Real providers answer None for every agent.
+    """
+    return get_provider(settings).agent_runner(agent)
 
 
 def postprocess_response(

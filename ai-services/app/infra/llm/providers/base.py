@@ -8,7 +8,7 @@ LLM_MODEL default, then fail-fast for non-mock providers.
 
 import os
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from agent_framework.openai import OpenAIChatCompletionClient
@@ -28,7 +28,8 @@ PURPOSES = (
 
 
 class LLMProviderError(ValueError):
-    """Unknown provider/purpose, or a non-mock provider with no model id."""
+    """Unknown provider/purpose, or a non-mock provider with no model id
+    or endpoint."""
 
 
 # purpose -> TODAY's model expression, verbatim (legacy chain preserved)
@@ -104,6 +105,55 @@ class ProviderSpec(ABC):
             f"purpose's settings field (configs/ai-services.yml)"
         )
 
+    def resolve_endpoint(self) -> str:
+        """The OpenAI-compatible endpoint: the settings field, then a live
+        OPENAI_BASE_URL env read, > fail-fast (mock exempt).
+
+        The live env read mirrors resolve_model_id's seam semantics (D1):
+        env pins must work at call time, even against a settings object
+        constructed earlier — e.g. a test monkeypatching env after import,
+        against the module-level singleton.
+
+        Without this guard a misconfigured non-mock provider falls through
+        to the SDK's default https://api.openai.com/v1 — an opaque 401 that
+        also ships the gateway key and the CV/JD payload to the wrong host.
+        """
+        url = (self.settings.openai_base_url or "").strip()
+        if not url:
+            url = os.environ.get("OPENAI_BASE_URL", "").strip()
+        if url:
+            return url
+        if self.provider_id == "mock":
+            return ""
+        raise LLMProviderError(
+            f"llm_provider {self.provider_id!r} has no endpoint: set "
+            f"OPENAI_BASE_URL in the environment or openai_base_url in "
+            f"configs/ai-services.yml"
+        )
+
+    def resolve_voice_model_id(self) -> str:
+        """The voice worker's model id — the livekit path bypasses the
+        purpose chain, so it gets its own resolution: the settings field,
+        then live OPENAI_MODEL env > LLM_MODEL env > fail-fast (mock
+        exempt), mirroring resolve_model_id's tail (v0's compose pinned
+        OPENAI_MODEL from LLM_MODEL, hence that fallback; the live env
+        reads match the D1 seam semantics)."""
+        model = (self.settings.openai_model or "").strip()
+        if not model:
+            model = os.environ.get("OPENAI_MODEL", "").strip()
+        if model:
+            return model
+        default = os.environ.get("LLM_MODEL", "")
+        if default:
+            return default
+        if self.provider_id == "mock":
+            return ""
+        raise LLMProviderError(
+            f"llm_provider {self.provider_id!r} has no model id for the "
+            f"voice worker: set OPENAI_MODEL (or LLM_MODEL) in the "
+            f"environment or openai_model in configs/ai-services.yml"
+        )
+
     # ── per-purpose run options (concrete in base; providers may override) ─
     def chat_options(self, purpose: str) -> dict[str, Any]:
         if purpose not in _CHAT_OPTIONS:
@@ -118,6 +168,20 @@ class ProviderSpec(ABC):
 
     def postprocess_response(self, purpose: str, response: Any) -> Any:
         return response  # identity in P2; glm-api (P3) overrides (e.g. strip reasoning)
+
+    # ── canned agent runners (concrete in base; mock overrides in P4) ──────
+    def agent_runner(
+        self, agent: str
+    ) -> Callable[[Any], Awaitable[Any]] | None:
+        """Canned agent-output substitute; ``None`` = run the real agent.
+
+        Only the mock provider serves runners: its REST routers ask the
+        ACTIVE provider spec for a runner first and fall through to the real
+        agent when the answer is ``None``. That keeps one dispatch mechanism
+        through the same registry as every LLM client (no per-router mock
+        branches); real providers answer ``None`` for every agent.
+        """
+        return None
 
     # ── client factories (abstract; per provider) ──────────────────────────
     @abstractmethod

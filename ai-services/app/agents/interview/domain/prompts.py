@@ -137,10 +137,42 @@ vấn trực tiếp bằng giọng nói. Hãy tuân theo các quy tắc sau:
 
 _BEHAVIOUR_RULES = {"en": _BEHAVIOUR_RULES_EN, "vi": _BEHAVIOUR_RULES_VI}
 
+# Appended to the behaviour rules when the question engine drives the session
+# (P10b): the system speaks every planned question verbatim, so the LLM must
+# stay inside the current question and never advance the plan itself.
+_ENGINE_RULES_EN = """\
+- QUESTION ENGINE ACTIVE: the system asks every planned question word for word
+  and moves between questions by itself. NEVER ask a planned question yourself
+  and NEVER announce moving to the next one. Your only job between questions is
+  to react to the candidate's LAST answer within the current question — one
+  short acknowledgement, a clarification, or one probing follow-up about that
+  answer — then stop and wait; the system asks the next question. When the
+  system instructs you to wrap up, close the spoken part briefly and move on to
+  the assignment per your rules.
+"""
+
+_ENGINE_RULES_VI = """\
+- QUESTION ENGINE ĐANG BẬT: hệ thống tự đọc từng câu hỏi trong kế hoạch nguyên
+  văn và tự chuyển giữa các câu hỏi. TUYỆT ĐỐI không tự hỏi câu hỏi trong kế
+  hoạch và không tự thông báo chuyển câu. Việc duy nhất của bạn giữa các câu hỏi
+  là phản ứng với câu trả lời VỪA RỒI của ứng viên trong phạm vi câu hỏi hiện
+  tại — một câu ghi nhận ngắn, một câu làm rõ, hoặc một câu khai thác sâu về
+  chính câu trả lời đó — rồi dừng lại và chờ; hệ thống sẽ hỏi câu tiếp. Khi hệ
+  thống yêu cầu kết thúc phần hỏi, hãy chốt phần nói ngắn gọn và chuyển sang bài
+  assignment theo quy tắc của bạn.
+"""
+
+_ENGINE_RULES = {"en": _ENGINE_RULES_EN, "vi": _ENGINE_RULES_VI}
+
 
 def build_system_prompt(plan: InterviewPlan, config: SessionConfig) -> str:
     """Build the interviewer's full system prompt for the session language."""
     rules = _BEHAVIOUR_RULES.get(config.language, _BEHAVIOUR_RULES_EN)
+    if config.question_engine_enabled and getattr(plan, "phases", None):
+        # Engine-driven sessions: append the "stay inside the question"
+        # directive on top of the default rules (it overrides the
+        # work-through-topics-in-order bullets above).
+        rules += _ENGINE_RULES.get(config.language, _ENGINE_RULES_EN)
     plan_block = render_plan_to_prompt(plan)
     session_block = (
         "Internal context — never read aloud or mention to the candidate. The "

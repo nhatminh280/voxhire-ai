@@ -5,6 +5,10 @@ Resolution precedence (the P2 env seam):
   pre-factory sites, i.e. configs/ai-services.yml) > LLM_MODEL env >
   fail-fast for non-mock providers.
 
+The endpoint and the voice worker's model id get the same tail: settings
+field > (voice only) LLM_MODEL env > fail-fast (mock exempt) — a blank
+endpoint must never fall through to the SDK's api.openai.com default.
+
 All construction is offline — no network happens in these tests.
 """
 
@@ -20,6 +24,7 @@ from pydantic import ValidationError
 from app.config import Settings
 from app.infra.llm import (
     LLMProviderError,
+    get_agent_runner,
     get_chat_client,
     get_chat_options,
     get_model_id,
@@ -35,6 +40,7 @@ from app.infra.llm.providers.glm_api import (
     GLMApiProviderSpec,
     _glm_reasoning_fallback,
 )
+from app.infra.llm.providers.mock import MockProviderSpec
 from app.infra.llm.providers.vllm import VLLMProviderSpec
 
 
@@ -77,8 +83,8 @@ def test_default_provider_is_vllm():
     provider = get_provider(_settings())
     assert isinstance(provider, VLLMProviderSpec)
     assert provider.provider_id == "vllm"
-    # mock lands in P4 — the registry now holds vllm + glm-api (P3)
-    assert set(PROVIDER_REGISTRY) == {"vllm", "glm-api"}
+    # P4 landed mock — every id the Settings validator accepts is registered.
+    assert set(PROVIDER_REGISTRY) == {"vllm", "glm-api", "mock"}
 
 
 def test_unknown_provider_id_rejected_by_settings():
@@ -91,13 +97,22 @@ def test_known_provider_ids_pass_the_validator(pid):
     assert Settings(_env_file=None, llm_provider=pid).llm_provider == pid
 
 
-@pytest.mark.parametrize("pid", ["mock"])
-def test_unimplemented_known_ids_fail_fast(pid):
-    # The validator accepts them, but the registry holds vllm + glm-api —
-    # it stays the second fail-fast layer until P4 lands mock.
-    s = Settings(_env_file=None, llm_provider=pid)
-    with pytest.raises(LLMProviderError, match="not implemented yet"):
-        get_provider(s)
+def test_mock_provider_serves_runners_not_clients():
+    # P4: mock is implemented — the spec builds canned agent runners for the
+    # three REST agents and raises on every client factory (voice sessions,
+    # coding-assistant chat, and MCP code review are out of mock scope).
+    s = Settings(_env_file=None, llm_provider="mock")
+    provider = get_provider(s)
+    assert isinstance(provider, MockProviderSpec)
+    for agent in ("planning", "assignment", "inspector"):
+        assert callable(get_agent_runner(agent, s))
+    assert get_agent_runner("coding_assistant", s) is None
+    with pytest.raises(LLMProviderError, match="no LLM clients"):
+        provider.chat_client("planning")
+    with pytest.raises(LLMProviderError, match="no LLM clients"):
+        provider.raw_async_client("code_review")
+    with pytest.raises(LLMProviderError, match="no LLM clients"):
+        provider.livekit_llm()
 
 
 def test_unknown_purpose_rejected():
@@ -194,6 +209,56 @@ def test_mock_provider_exempt(monkeypatch):
 
     s = _settings(planning_model="", openai_model="", assignment_model="")
     assert _MockSpec(s).resolve_model_id("planning") == ""
+    # the endpoint and voice-model resolvers honor the same exemption
+    s2 = _settings(openai_base_url="", openai_model="")
+    assert _MockSpec(s2).resolve_endpoint() == ""
+    assert _MockSpec(s2).resolve_voice_model_id() == ""
+
+
+# ── endpoint + voice-model fail-fast (review: no silent api.openai.com) ──────
+
+@pytest.mark.parametrize("provider", ["vllm", "glm-api"])
+def test_fail_fast_missing_endpoint(provider, monkeypatch):
+    # A blank endpoint must raise BEFORE any client exists — the old
+    # ``or None``/``or NOT_GIVEN`` pass-through let the SDK silently target
+    # its api.openai.com default (an opaque 401 that also ships the gateway
+    # key and the CV/JD payload to the wrong host).
+    _clear_llm_env(monkeypatch)
+    s = _settings(llm_provider=provider, openai_base_url="")
+    spec = get_provider(s)
+    with pytest.raises(LLMProviderError, match="OPENAI_BASE_URL"):
+        spec.chat_client("planning")
+    with pytest.raises(LLMProviderError, match="OPENAI_BASE_URL"):
+        spec.raw_async_client("code_review")
+    with pytest.raises(LLMProviderError, match="OPENAI_BASE_URL"):
+        spec.livekit_llm()
+
+
+def test_fail_fast_missing_voice_model_id(monkeypatch):
+    # The voice path bypasses the purpose chain, so it needs its own guard:
+    # an unset OPENAI_MODEL used to build a worker that only failed per
+    # dispatched job (v0's compose derived it from LLM_MODEL — so that env
+    # var stays a valid fallback).
+    _clear_llm_env(monkeypatch)
+    s = _settings(openai_model="")
+    with pytest.raises(LLMProviderError, match="OPENAI_MODEL"):
+        get_provider(s).livekit_llm()
+
+    monkeypatch.setenv("LLM_MODEL", "global-m")
+    assert get_provider(s).resolve_voice_model_id() == "global-m"
+
+
+def test_endpoint_and_voice_model_env_reads_are_live(monkeypatch):
+    # D1 seam semantics: the env is read at call time, so a pin works even
+    # against a settings object constructed earlier — the planning tests
+    # monkeypatch env after import, against the module-level singleton.
+    _clear_llm_env(monkeypatch)
+    s = _settings(openai_base_url="", openai_model="")
+    spec = get_provider(s)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://live:8100/v1")
+    monkeypatch.setenv("OPENAI_MODEL", "live-voice")
+    assert spec.resolve_endpoint() == "http://live:8100/v1"
+    assert spec.resolve_voice_model_id() == "live-voice"
 
 
 # ── chat-client args ─────────────────────────────────────────────────────────
@@ -245,8 +310,10 @@ def test_api_key_none_fallback(monkeypatch):
 
 def test_livekit_llm_args_parity_row(monkeypatch):
     # The voice row of the parity contract, pinned argument-by-argument like
-    # the chat/raw rows above: api_key RAW (empty stays "", never None) and
-    # base_url `or NOT_GIVEN` (empty -> the sentinel, never None).
+    # the chat/raw rows above: api_key RAW (empty stays "", never None).
+    # base_url now goes through resolve_endpoint (fail-fast on empty — see
+    # test_fail_fast_missing_endpoint), so only the truthy pass-through is
+    # pinnable here.
     _clear_llm_env(monkeypatch)
     captured: dict = {}
 
@@ -258,7 +325,6 @@ def test_livekit_llm_args_parity_row(monkeypatch):
 
     s = _settings(
         openai_api_key="",
-        openai_base_url="",
         interview_temperature=0.5,
         interview_max_tokens=222,
     )
@@ -266,7 +332,7 @@ def test_livekit_llm_args_parity_row(monkeypatch):
 
     assert captured["model"] == "voice-model"
     assert captured["api_key"] == ""  # raw — no `or None` on the voice row
-    assert captured["base_url"] is NOT_GIVEN
+    assert captured["base_url"] == "http://test:8100/v1"
     assert captured["temperature"] == 0.5
     assert captured["max_completion_tokens"] == 222
 
@@ -483,7 +549,9 @@ def test_glm_postprocess_raises_when_both_empty():
 def test_glm_livekit_llm_args(monkeypatch):
     # The voice row for glm-api: vllm's argument shape plus extras, with the
     # api_key going through the NOT_GIVEN sentinel (the plugin raises on an
-    # explicitly given falsy key, unlike the chat path's `or None`).
+    # explicitly given falsy key, unlike the chat path's `or None`). The
+    # model id and endpoint go through the fail-fast resolvers, so only the
+    # satisfied-config shapes are pinnable here.
     _clear_llm_env(monkeypatch)
     captured: dict = {}
 
@@ -495,7 +563,6 @@ def test_glm_livekit_llm_args(monkeypatch):
 
     s = _glm_settings(
         openai_api_key="",
-        openai_base_url="",
         interview_temperature=0.5,
         interview_max_tokens=222,
     )
@@ -503,7 +570,7 @@ def test_glm_livekit_llm_args(monkeypatch):
 
     assert captured["model"] == "voice-model"
     assert captured["api_key"] is NOT_GIVEN  # empty -> sentinel, not a raise
-    assert captured["base_url"] is NOT_GIVEN
+    assert captured["base_url"] == "http://test:8100/v1"
     assert captured["temperature"] == 0.5
     assert captured["max_completion_tokens"] == 222
     # re-ridden: the plugin only ever sends max_completion_tokens

@@ -3,15 +3,19 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings
+from app.config import Settings, _load_yaml_config
 
 
 def test_non_secret_defaults_from_yaml():
     s = Settings(_env_file=None)
+    yaml_defaults = _load_yaml_config()
 
     assert s.backend_url == "http://localhost:8000"
-    assert s.openai_base_url == "http://localhost:8100/v1"
-    assert s.planning_model == "Qwen/Qwen3-8B-AWQ"
+    # The LLM endpoint and model ids are branch-specific (main carries the
+    # self-hosted Qwen defaults, glm-api empties them to env-required), so
+    # assert they track the yml config rather than a literal.
+    assert s.openai_base_url == yaml_defaults["openai_base_url"]
+    assert s.planning_model == yaml_defaults["planning_model"]
     assert s.mcp_port == 8001
 
 
@@ -25,10 +29,14 @@ def test_dotenv_only_loads_openai_api_key(tmp_path):
     )
 
     s = Settings(_env_file=env_file)
+    yaml_defaults = _load_yaml_config()
 
     assert s.openai_api_key == "secret"
-    assert s.openai_base_url == "http://localhost:8100/v1"
-    assert s.planning_model == "Qwen/Qwen3-8B-AWQ"
+    # The stale endpoint/model in the file must NOT leak: the dotenv source
+    # only feeds the secret fields, and these two stay at their yml values
+    # (branch-specific literals — see test_non_secret_defaults_from_yaml).
+    assert s.openai_base_url == yaml_defaults["openai_base_url"]
+    assert s.planning_model == yaml_defaults["planning_model"]
 
 
 def test_process_env_can_override_runtime_config(monkeypatch):
@@ -46,9 +54,13 @@ def test_llm_provider_defaults(monkeypatch):
     monkeypatch.delenv("LLM_REQUEST_EXTRAS", raising=False)
 
     s = Settings(_env_file=None)
+    yaml_defaults = _load_yaml_config()
 
-    assert s.llm_provider == "vllm"
-    assert s.llm_request_extras == {}
+    # The default provider (and its request extras) are branch-specific —
+    # main defaults to the self-hosted vllm stack, glm-api to the GLM API
+    # provider with thinking extras — so they track the yml, not a literal.
+    assert s.llm_provider == yaml_defaults["llm_provider"]
+    assert s.llm_request_extras == yaml_defaults.get("llm_request_extras", {})
 
 
 def test_llm_provider_validator():

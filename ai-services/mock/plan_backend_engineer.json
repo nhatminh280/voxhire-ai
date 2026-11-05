@@ -2,6 +2,63 @@
   "interview_brief": "# Interview Brief — Senior Backend Engineer\n\n**Role snapshot:** 15-minute conversational screen for a Senior Backend Engineer. Focus on API design, data modelling, concurrency, and operational maturity.\n\n## Competencies to assess (by priority)\n- **API & system design** (0.4): designing clear, evolvable HTTP/service APIs and their data flow.\n- **Data modelling & databases** (0.3): schema design, indexing, transactions, consistency trade-offs.\n- **Concurrency & reliability** (0.2): async, locking, idempotency, failure handling.\n- **Communication** (0.1): explaining trade-offs and reasoning clearly.\n\n## Topics & questions\n### API design\n- Design the API for a job-application service. What are the core endpoints and resources?\n- How would you evolve that API without breaking existing clients?\n\n### Data modelling\n- How would you model the schema behind that service?\n- Where would you add indexes, and what consistency guarantees matter here?\n\n### Concurrency & reliability\n- Two requests try to submit the same application at once — how do you keep it correct?\n- How do you make a write endpoint safely retryable?\n",
   "evaluation_brief": "# Evaluation Brief — Senior Backend Engineer\n\nScore the candidate on these observable criteria:\n- **Design soundness** (high): soundness of API and data-model decisions.\n- **Concurrency handling** (high): handling of concurrency and idempotency.\n- **Operational awareness** (medium): operational/reliability awareness.\n- **Communication** (medium): clarity of communication.\n",
   "assignment_brief": "ASSIGNMENT DIRECTIVE → type: coding · mode: dsa · ai_assistant: disabled · difficulty: medium\n\nImplement an idempotency-key guard so a retried write endpoint applies each request exactly once.",
+  "phases": [
+    {
+      "id": "phase-1",
+      "kind": "intro",
+      "title": "Opening",
+      "questions": [
+        {
+          "id": "intro-1",
+          "text": "Walk me through a backend service you designed end to end — what it did and your part in it."
+        }
+      ]
+    },
+    {
+      "id": "phase-2",
+      "kind": "qa",
+      "title": "Core competency Q&A",
+      "questions": [
+        {
+          "id": "qa-1",
+          "text": "Design the API for a job-application service. What are the core endpoints and resources?",
+          "competency": "API & system design"
+        },
+        {
+          "id": "qa-2",
+          "text": "How would you model the schema behind that service, and where would indexes matter?",
+          "competency": "Data modelling & databases"
+        },
+        {
+          "id": "qa-3",
+          "text": "Two requests try to submit the same application at once — how do you keep it correct?",
+          "competency": "Concurrency & reliability"
+        }
+      ]
+    },
+    {
+      "id": "phase-3",
+      "kind": "coding",
+      "title": "Assignment walkthrough",
+      "questions": [
+        {
+          "id": "coding-1",
+          "text": "Restate the assignment in your own words, then walk me through your approach before you start coding."
+        }
+      ]
+    },
+    {
+      "id": "phase-4",
+      "kind": "wrapup",
+      "title": "Closing",
+      "questions": [
+        {
+          "id": "wrapup-1",
+          "text": "What questions do you have about the role or the team?"
+        }
+      ]
+    }
+  ],
   "duration_minutes": 15,
   "source": "mock"
 }

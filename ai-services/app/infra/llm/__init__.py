@@ -9,6 +9,7 @@ from livekit.plugins import openai
 
 from app.config import Settings
 from app.infra.llm.chat import (
+    get_agent_runner,
     get_chat_client,
     get_chat_options,
     get_model_id,

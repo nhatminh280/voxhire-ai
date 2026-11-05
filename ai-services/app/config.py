@@ -91,7 +91,8 @@ class Settings(BaseSettings):
     openai_base_url: str = ""
     # LLM provider seam (P2): which provider the single factory builds clients
     # from. vllm = pass-through of today's args; glm-api (P3) injects the GLM
-    # gateway quirks; mock lands in P4.
+    # gateway quirks; mock (P4) serves canned agent runners from
+    # ai-services/mock/ and builds no LLM clients at all.
     llm_provider: str = "vllm"
     # Extra per-request kwargs handed to the active provider (e.g. glm-api
     # extra_body). The vllm provider ignores them (no extras); the glm-api
@@ -171,6 +172,23 @@ class Settings(BaseSettings):
     max_silence_end_min: int = 3
     dead_air_prompt_sec: int = 20
     wrap_soon_minutes: int = 3
+
+    # ========== QUESTION ENGINE ==========
+    # Strict per-question pacing (design doc F4). Kill switch first: the
+    # engine stays off until a verified real session on the GPU server.
+    # silence range 5-10s, reprompt once, babble = <2 alphanumeric words.
+    question_engine_enabled: bool = False
+    per_question_silence_sec: int = 7
+    question_reprompt_max: int = 1
+    question_babble_min_words: int = 2
+
+    # ========== HR VOICE (tier 2, P14) ==========
+    # HR observer speaks in the room: a sidecar STT stream transcribes the
+    # observer's mic into the transcript as role "hr" (never into the agent
+    # pipeline — that stays candidate-only via the pinned room input). Kill
+    # switch like QUESTION_ENGINE_ENABLED: off until a verified real
+    # two-human session flips it everywhere at once.
+    hr_voice_enabled: bool = False
 
     # ========== VOICE/DETECTION ==========
     # Voice activity detection and turn-taking (defaults in configs/ai-services.yml).

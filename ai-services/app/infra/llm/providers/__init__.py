@@ -1,19 +1,20 @@
 """Provider specs — one class per LLM provider, selected by settings.
 
 The registry is the second fail-fast layer: the Settings validator accepts
-the known provider ids (vllm | glm-api | mock), and this registry rejects
-valid-but-unimplemented ones until their phase lands (mock in P4).
+the known provider ids (vllm | glm-api | mock) and every id is registered —
+a mismatch between the two lists is a bug, not a pending phase.
 """
 
 from app.config import Settings
 from app.infra.llm.providers.base import LLMProviderError, ProviderSpec
 from app.infra.llm.providers.glm_api import GLMApiProviderSpec
+from app.infra.llm.providers.mock import MockProviderSpec
 from app.infra.llm.providers.vllm import VLLMProviderSpec
 
 PROVIDER_REGISTRY: dict[str, type[ProviderSpec]] = {
     "vllm": VLLMProviderSpec,
     "glm-api": GLMApiProviderSpec,
-    # P4: "mock": MockProviderSpec
+    "mock": MockProviderSpec,
 }
 
 

@@ -109,7 +109,20 @@ class _Backend:
     async def fetch_interview_context(self, interview_id: str) -> dict:
         return {"id": interview_id, "candidate": "x"}
 
-    async def append_transcript_turn(self, interview_id, role, content, ts) -> bool:
+    async def append_transcript_turn(
+        self,
+        interview_id,
+        role,
+        content,
+        ts=None,
+        *,
+        phase_id=None,
+        question_id=None,
+        kind=None,
+        by=None,
+    ) -> bool:
+        # Mirrors BackendClient.append_transcript_turn on main: the question
+        # engine (P10b) and skip attribution (P12) added the keyword tags.
         self.turns.append((role, content))
         return True
 
@@ -844,7 +857,8 @@ class _Stop(Exception):
 class _EntryBackend(_Backend):
     instances: list = []
 
-    def __init__(self, url) -> None:
+    def __init__(self, url, service_key: str = "") -> None:
+        # service_key: main's BackendClient takes it for the P14 hr-turn gate.
         super().__init__()
         _EntryBackend.instances.append(self)
 
