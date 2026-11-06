@@ -151,6 +151,7 @@ class OrchestratorDriver:
         self._continuation = False
         self._cut_gap_s = 0.0
         self._cut_seen_at = 0.0
+        self._cut_candidate_at = 0.0  # when the candidate's speech that caused the cut began
         # R4 timing, once per reply: the first say of the response to a candidate turn was issued at
         # ``_reply_issued_at``; the agent really started playing at ``_reply_playing_at`` (first "speaking"
         # state after that; None -> the issue time stands in); ``_user_speaking_at`` is the latest time
@@ -372,10 +373,17 @@ class OrchestratorDriver:
             return
         merge = self._continuation  # R4: read now, a later cut belongs to the next reply
         self._continuation = False
-        if merge and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S:
-            logger.info("continuation expired: the next turn came more than %.0f s after the cut",
-                        CONTINUATION_TTL_S)
-            merge = False
+        if merge:
+            # the expiry counts to when the speech STARTED, not to when its turn arrived: a long answer
+            # that went on for many seconds is still the continuation. Speech seen since the cut (the
+            # latest "speaking", not older than the speech that caused the cut) gives the start; with none,
+            # the arrival time stands in.
+            user_at = self._user_speaking_at
+            started = user_at if user_at is not None and user_at >= self._cut_candidate_at else self._clock()
+            if started - self._cut_seen_at > CONTINUATION_TTL_S:
+                logger.info("continuation expired: the next speech began more than %.0f s after the cut",
+                            CONTINUATION_TTL_S)
+                merge = False
         self._turn_open = True  # before the wait: a fragment arriving during bootstrap merges too
         try:
             await self._wait_ready()  # never drop the utterance: wait for bootstrap
@@ -596,17 +604,18 @@ class OrchestratorDriver:
                 return
             await asyncio.sleep(_REMINDING_POLL_S)
 
-    def _cut_gap(self, reply: bool) -> float | None:
-        """Seconds from the reply's playback start to the candidate starting to speak; None when this
-        say is not part of a reply. Fallbacks: no "speaking" state seen -> the first say's issue time;
-        no candidate "speaking" since then -> now (when the cut was observed)."""
+    def _cut_window(self, reply: bool) -> tuple[float, float] | None:
+        """``(gap, candidate_start)``: seconds from the reply's playback start to the candidate starting
+        to speak, and when that was; None when this say is not part of a reply. Fallbacks: no "speaking"
+        state seen -> the first say's issue time; no candidate "speaking" since then -> now (when the cut
+        was observed). A candidate who began between the say call and the playback start is a gap of 0."""
         issued = self._reply_issued_at
         if not reply or issued is None:
             return None
         started = self._reply_playing_at if self._reply_playing_at is not None else issued
         user_at = self._user_speaking_at
         candidate = user_at if user_at is not None and user_at >= issued else self._clock()
-        return candidate - started
+        return max(0.0, candidate - started), candidate
 
     async def _say(self, text: str, gen: int | None = None, reply: bool = False) -> bool:
         """Speak and wait until played out. False when the session is gone [Rv21], or (R4) when the
@@ -635,8 +644,9 @@ class OrchestratorDriver:
             if not handle.interrupted:
                 return True
             if not self._reminding.is_set():  # the candidate talked over it: their turn is next
-                gap = self._cut_gap(reply)
-                if gap is not None and 0 <= gap <= MERGE_AFTER_REPLY_S:
+                window = self._cut_window(reply)
+                if window is not None and window[0] <= MERGE_AFTER_REPLY_S:
+                    gap, self._cut_candidate_at = window
                     self._continuation, self._cut_gap_s, self._cut_seen_at = True, gap, self._clock()
                     logger.info("reply cut off by the candidate %.1f s after playback began: "
                                 "their next turn may continue the answer", gap)

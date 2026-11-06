@@ -1790,13 +1790,61 @@ async def test_candidate_speaking_state_from_before_the_reply_is_ignored():
     assert await _two_turns(rig) == [False, True]
 
 
-async def test_expired_continuation_is_a_new_turn(caplog):
+async def test_negative_gap_counts_as_zero_and_merges(caplog):
+    rig = _cut_rig(0)
+    _timeline(rig, playing=1.0, user=0.5, observed=1.5)  # speaking fell between the say call and playback
+    with caplog.at_level(logging.INFO):
+        assert await _two_turns(rig) == [False, True]
+    assert "candidate turn merged after reply started (0.0 s)" in [r.getMessage() for r in caplog.records]
+
+
+async def test_long_continuation_that_started_soon_after_the_cut_still_merges():
+    rig = _cut_rig(0)
+    _timeline(rig, playing=0.0, user=0.8, observed=1.0)  # the cut, noticed at 1.0
+
+    s, _ = _qa_session()
+    rig.client = rig.driver._client = _RealClient(s)
+    await rig.driver.on_candidate_turn("A")
+    rig.clock.t = 2.0
+    rig.driver.note_user_speaking()  # the continuation starts 1 s after the cut ...
+    rig.clock.t = 17.0  # ... lasts 15 s: its turn arrives long after the TTL
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, True]
+
+
+async def test_long_continuation_that_caused_the_cut_still_merges():
+    rig = _cut_rig(0)
+    _timeline(rig, playing=0.0, user=2.0, observed=2.8)  # the speech that cut it began at 2.0 (VAD lag)
+    s, _ = _qa_session()
+    rig.client = rig.driver._client = _RealClient(s)
+    await rig.driver.on_candidate_turn("A")
+    rig.clock.t = 20.0  # that same speech went on for 18 s: no newer "speaking" since the cut
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, True]
+
+
+async def test_new_utterance_long_after_a_cut_with_nothing_following_is_a_new_turn(caplog):
+    rig = _cut_rig(0)
+    _timeline(rig, playing=0.0, user=1.0, observed=1.2)  # a noise cut the reply, then silence
+    s, _ = _qa_session()
+    rig.client = rig.driver._client = _RealClient(s)
+    await rig.driver.on_candidate_turn("A")
+    rig.clock.t = 13.0
+    rig.driver.note_user_speaking()  # a new utterance starts 11.8 s after the cut was observed
+    rig.clock.t = 14.0
+    with caplog.at_level(logging.INFO):
+        await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, False]
+    assert any("continuation expired" in r.getMessage() for r in caplog.records)
+
+
+async def test_expiry_falls_back_to_the_arrival_time_without_speech_events(caplog):
     rig = _cut_rig(1.2)
     s, _ = _qa_session()
     rig.client = rig.driver._client = _RealClient(s)
     await rig.driver.on_candidate_turn("A")
     assert rig.driver._continuation
-    rig.clock.t = 1.2 + op.CONTINUATION_TTL_S + 0.1  # the cut led to nothing for a long while
+    rig.clock.t = 1.2 + op.CONTINUATION_TTL_S + 0.1  # no "speaking" event ever came: arrival time counts
     with caplog.at_level(logging.INFO):
         await rig.driver.on_candidate_turn("B")
     assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, False]
