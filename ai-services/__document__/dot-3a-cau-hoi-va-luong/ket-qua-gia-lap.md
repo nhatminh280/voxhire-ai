@@ -44,3 +44,11 @@ Câu hỏi cần trả lời: thay đổi D4/D5 có làm agent **bớt chuyển 
 - Không dùng để so với các vòng benchmark khác.
 
 Kết quả từng lượt, kèm lời model, nằm trong `ai-services/evaluation/qa_flow/out/results-{old,new}.json` (bị gitignore, chỉ có trên máy này).
+
+## Chạy lại trên bản cuối `59dcb30`
+Bản cuối có thêm các sửa sau review: `lower` được tính là cơ hội của D4; im lặng sau cơ hội đó thì nhắc trước; hỏi lại sau cơ hội đó thì không bị trừ điểm; xin gợi ý không còn lặp vô hạn. Chạy lại 20 ca × 5 lần (0,024 USD), số liệu **giống hệt** bản `b05fc1c`:
+- chuyển câu oan 10/80 (12%), chỉ còn ở nhóm "dài nhưng lạc đề" khi quota 2/2;
+- giữ nhầm 0/20;
+- không có lỗi.
+
+Các sửa này nằm ở lượt **sau** cơ hội, mà giả lập chỉ đo một lượt, nên số liệu không đổi là điều đã đoán trước.
