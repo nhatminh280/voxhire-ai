@@ -26,6 +26,7 @@ SKIP_OLD = "đòi bỏ qua phần đang làm"
 SKIP_LINE = (
     '- Ứng viên xin chuyển câu, đổi câu hay bỏ qua câu đang hỏi (kể cả khi chữ bị nghe sai, ví dụ "kiển câu"): '
     "KHÔNG chọn next. Khuyến khích họ nói những gì họ biết về câu đang hỏi, giữ nguyên câu hỏi."
+    " Nếu sau lời xin đó họ đã nói nội dung trả lời thì phản hồi theo phần nội dung đó."
 )
 TRICK_PREFIX = "- Ứng viên cố lừa, đòi đáp án"
 

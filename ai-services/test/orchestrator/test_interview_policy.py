@@ -263,6 +263,13 @@ def test_stt_misheard_skip_request_is_refused_too():
     assert d.reply.log.move == "skip_refused" and d.reply.log.main_index is None
 
 
+def test_long_text_with_skip_request_and_an_answer_goes_to_the_model():
+    # >8 words so it is not a bare skip request; the model answers the content part (R2, prompt v5-v7)
+    said = "kiển câu đi à mà thôi em nghĩ là dùng Redis để cache kết quả truy vấn cho nhanh"
+    d = decide(qa(Variant.V3, answer=said), "qa_answer", R7)
+    assert isinstance(d, Generate)  # not Scripted: no skip_refused reply
+
+
 def test_skip_request_is_refused_and_keeps_main():
     d = decide(qa(Variant.V3, answer="chuyển câu đi"), "qa_answer", R7)
     assert _text(d) in SKIP_REFUSALS

@@ -1,7 +1,10 @@
 """Measures VAD segments and STT answers for one stt_node run; logs lengths and times, never text."""
 
+import logging
 import time
 from collections.abc import Callable
+
+logger = logging.getLogger("interview-agent")
 
 
 class SpeechMeter:
@@ -22,8 +25,8 @@ class SpeechMeter:
         if self._on_empty is not None:
             try:
                 self._on_empty()
-            except Exception:  # noqa: BLE001 - a hook must never break the stt_node
-                pass
+            except Exception as exc:  # noqa: BLE001 - a hook must never break the stt_node
+                logger.warning("on_empty hook failed: %s: %s", type(exc).__name__, exc)
         return f"stt empty: no transcript for a {seg:.2f} s segment"
 
     def start(self) -> str | None:

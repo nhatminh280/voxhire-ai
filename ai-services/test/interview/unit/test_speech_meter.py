@@ -74,7 +74,7 @@ def test_on_empty_not_fired_after_a_final():
     assert calls == []
 
 
-def test_a_failing_on_empty_hook_does_not_break_the_meter():
+def test_a_failing_on_empty_hook_does_not_break_the_meter(caplog):
     def boom() -> None:
         raise RuntimeError("x")
 
@@ -82,3 +82,4 @@ def test_a_failing_on_empty_hook_does_not_break_the_meter():
     m.start()
     m.end()
     assert m.start() == "stt empty: no transcript for a 0.50 s segment"
+    assert "on_empty hook failed: RuntimeError: x" in caplog.text
