@@ -26,7 +26,7 @@ mcp = FastMCP(
 
 API = BACKEND_URL.rstrip("/") + "/api/v1/interviews"
 
-# Header sent on endpoints that require HR-or-service auth.
+# Internal service key, sent on every backend call.
 _SERVICE_HEADERS = (
     {"X-Service-Key": settings.internal_service_key}
     if settings.internal_service_key
@@ -36,25 +36,25 @@ _SERVICE_HEADERS = (
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-async def _get(path: str, *, auth: bool = False) -> dict:
-    headers = _SERVICE_HEADERS if auth else {}
+# Every backend call carries the service key: the interview routes are
+# guarded (HR owner / candidate link / service key).
+async def _get(path: str) -> dict:
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.get(f"{API}/{path}", headers=headers)
+        r = await client.get(f"{API}/{path}", headers=_SERVICE_HEADERS)
         r.raise_for_status()
         return r.json()
 
 
-async def _post(path: str, body: dict, *, auth: bool = False) -> dict:
-    headers = _SERVICE_HEADERS if auth else {}
+async def _post(path: str, body: dict) -> dict:
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.post(f"{API}/{path}", json=body, headers=headers)
+        r = await client.post(f"{API}/{path}", json=body, headers=_SERVICE_HEADERS)
         r.raise_for_status()
         return r.json()
 
 
 async def _put(path: str, body: dict) -> dict:
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.put(f"{API}/{path}", json=body)
+        r = await client.put(f"{API}/{path}", json=body, headers=_SERVICE_HEADERS)
         r.raise_for_status()
         return r.json()
 
@@ -208,12 +208,8 @@ async def send_message_to_candidate(interview_id: str, message: str) -> dict:
 
     The backend relays the message into the room (hr:say) — the live
     interview worker speaks it and the turn lands in the transcript via the
-    normal voice pipeline. Needs the internal service key (auth=True)."""
-    return await _post(
-        f"{interview_id}/send-agent-message",
-        {"message": message},
-        auth=True,
-    )
+    normal voice pipeline. Needs the internal service key."""
+    return await _post(f"{interview_id}/send-agent-message", {"message": message})
 
 
 @mcp.tool()
