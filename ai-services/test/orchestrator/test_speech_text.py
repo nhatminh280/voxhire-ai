@@ -28,12 +28,15 @@ def test_spoken_brief_hash_without_space_is_body_text():
 def test_spoken_brief_joins_consecutive_lines_into_one_paragraph():
     assert spoken_brief("Viết hàm tính tổng\nhai số a và b.") == "Viết hàm tính tổng hai số a và b."
     # a blank line or a dropped line ends the paragraph: the brief never spans two
-    assert spoken_brief("Đoạn đầu chưa chấm\n\nĐoạn hai.") == "Đoạn đầu chưa chấm"
-    assert spoken_brief("Đoạn đầu chưa chấm\n- mục\nĐoạn hai.") == "Đoạn đầu chưa chấm"
+    assert spoken_brief("Đoạn đầu chưa chấm\n\nĐoạn hai.") == "Đoạn đầu chưa chấm."
+    assert spoken_brief("Đoạn đầu chưa chấm\n- mục\nĐoạn hai.") == "Đoạn đầu chưa chấm."
 
 
-def test_spoken_brief_never_appends_period():
-    assert spoken_brief("Viết hàm đếm") == "Viết hàm đếm"
+def test_spoken_brief_ends_with_sentence_punctuation():
+    assert spoken_brief("Viết hàm đếm") == "Viết hàm đếm."  # TTS needs the pause before the screen hint
+    for ending in (".", "!", "?", "…"):
+        assert spoken_brief(f"Viết hàm đếm{ending}") == f"Viết hàm đếm{ending}"
+    assert spoken_brief("Viết hàm tính tổng\nhai số a và b") == "Viết hàm tính tổng hai số a và b."
 
 
 def test_spoken_brief_strips_blockquote_marker_and_noise_lines():
@@ -115,3 +118,9 @@ def test_problem_intro_with_empty_or_noise_statement_has_no_double_space():
         ctx.assignment.problems[0] = CodingProblem(title="Đếm", difficulty=Difficulty.easy, statement=statement)
         r = problem_intro_reply(ctx)
         assert r.text == "Bài 1: Đếm. Đề chi tiết đã hiện trên màn hình. Bạn có câu hỏi gì về đề không?"
+
+
+def test_problem_intro_pauses_after_unpunctuated_brief():
+    ctx = at_state(S.in_coding)
+    ctx.assignment.problems[0] = CodingProblem(title="Đếm", difficulty=Difficulty.easy, statement="Viết hàm đếm")
+    assert "Viết hàm đếm. Đề chi tiết" in problem_intro_reply(ctx).text

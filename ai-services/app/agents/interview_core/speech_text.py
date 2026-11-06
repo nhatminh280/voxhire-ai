@@ -69,12 +69,15 @@ def _paragraphs(statement: str) -> list[str]:
 
 
 def spoken_brief(statement: str, max_words: int = 30) -> str:
-    """First sentence of the first speakable paragraph, no markdown, cut to ``max_words`` ("…" when cut)."""
+    """First sentence of the first speakable paragraph, no markdown, cut to ``max_words`` ("…" when cut).
+
+    A non-empty brief always ends with ``.``, ``!``, ``?`` or ``…``.
+    """
     paragraphs = _paragraphs(statement)
     if not paragraphs:
         return ""
     first = _SENTENCE_END.split(paragraphs[0], maxsplit=1)[0]
     words = first.split()
-    if len(words) <= max_words:
-        return first
-    return " ".join(words[:max_words]).rstrip(".,;:!?…") + "…"
+    if len(words) > max_words:
+        return " ".join(words[:max_words]).rstrip(".,;:!?…") + "…"
+    return first if first[-1] in ".!?…" else first + "."  # TTS needs the pause before what follows
