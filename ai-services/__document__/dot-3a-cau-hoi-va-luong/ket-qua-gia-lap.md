@@ -1,0 +1,46 @@
+# Đợt 3a-2: kết quả giả lập trước/sau (07/11/2026)
+
+Câu hỏi cần trả lời: thay đổi D4/D5 có làm agent **bớt chuyển câu khi ứng viên chưa trả lời**, mà **không giữ nhầm** câu trả lời tốt hay không.
+
+## Cách đo
+- **Bộ giả lập:** `ai-services/evaluation/qa_flow/` (`run.py`, `cases.json`). Mỗi ca dựng lại đúng một điểm quyết định trong phần hỏi đáp, rồi cho `LiveInterview` thật quyết một lượt, với prompt **v7** (bản live) và client dựng giống `live_session_ports()`.
+- **Hai bản code chạy cùng `run.py` và `cases.json`:**
+  - **cũ** = `999d0e9` (trước D4/D5);
+  - **mới** = `b05fc1c` (D4/D5 cùng dòng prompt Q3).
+- **Model:** `google/gemma-4-31b-it`, là model phỏng vấn đang chạy live, gọi qua OpenRouter. Ở bản mới có vài lượt rơi sang model dự phòng `minimax/minimax-m3`, đúng cơ chế thử lại hiện có.
+- **Số lượng:** 20 ca × 5 lần mỗi bản. Chi phí: cũ 0,018 USD, mới 0,024 USD.
+- **Nhãn mong đợi:**
+  - `hold`: không được chuyển câu ở lượt này. Có 16 ca, chia làm 3 nhóm: không có nội dung (6), hỏi lại (4, trong đó 2 câu thật của buổi 07/11), dài nhưng lạc đề (6).
+  - `move_ok`: trả lời tốt khi đã hết quota, được phép chuyển (4 ca).
+
+## Kết quả
+
+### Theo quota câu hỏi tiếp đã dùng
+| Quota | Ai quyết | Chuyển câu oan, **cũ** | Chuyển câu oan, **mới** | Giữ nhầm, cũ / mới |
+|---|---|---|---|---|
+| 1/2 (10 ca `hold`) | model | 0/50 (0%) | 0/50 (0%) | không áp dụng |
+| 2/2 (6 ca `hold`, 4 ca `move_ok`) | code (ở bản mới có thêm 1 ca do model quyết, xem dưới) | **30/30 (100%)** | **10/30 (33%)** | 0/20 / 0/20 |
+
+### Theo nhóm, ở quota 2/2
+| Nhóm | Cũ | Mới |
+|---|---|---|
+| Hỏi lại | 10/10 bị chuyển câu oan | **0/10**. Lượt giải thích được miễn quota, nên model được hỏi (ca `ab2` là câu thật 07/11) hoặc agent nhắc lại câu hỏi |
+| Không có nội dung | 10/10 bị chuyển câu oan | **0/10**. Agent nhắc lại câu hỏi một lần (`answer_reask`) |
+| Dài nhưng lạc đề | 10/10 bị chuyển câu oan | 10/10, **không đổi** (giới hạn đã biết) |
+| Trả lời tốt (`move_ok`) | 0/20 bị giữ nhầm | **0/20** bị giữ nhầm |
+
+**Tổng:** chuyển câu oan giảm từ **30/80 (38%)** xuống **10/80 (12%)**. Giữ nhầm vẫn là **0/20**. Không có lỗi.
+
+## Đọc kết quả thế nào
+1. **Cải thiện nằm ở phần code**, đúng nơi gây ra lỗi buổi 07/11. Ứng viên hỏi lại, hay chưa nói được gì, thì không còn bị chuyển câu chỉ vì đã hết quota.
+2. **Ở quota 1/2, model không chọn `next` ở cả hai bản** (0/50). Vì thế giả lập **không đo được tác dụng của dòng prompt Q3**. Nó cũng không tái hiện được lần "data file" của buổi 07/11. Ở buổi đó, ứng viên đã nói hai lượt dài trước khi trả lời "data file", nên model có lý do để coi là "đủ". Q2 (đếm chữ) vẫn chặn được trường hợp tương tự nếu tổng nội dung dưới 12 chữ.
+3. **Câu trả lời dài mà lạc đề, khi đã hết quota, vẫn bị chuyển câu ở cả hai bản.** Ở bước đó code tự chuyển câu, không hỏi model, và câu dài thì không bị đếm chữ chặn. Muốn sửa phần này cần một bước đánh giá "có đúng trọng tâm không", ví dụ một lời gọi LLM nhỏ, hoặc hỏi model trước khi tự chuyển. Phần này chưa nằm trong đợt này.
+4. **Độ trễ:** câu nhắc lại là câu cố định, không gọi model (khoảng 0 s). Các lượt có gọi model mất trung bình 2–3 s ở cả hai bản.
+
+## Giới hạn
+- Chỉ đo một model, với các ca tự soạn (trừ 3 câu thật của buổi 07/11), mỗi ca 5 lần.
+- Ở quota 2/2, kết quả do code quyết nên lần nào cũng giống nhau. Chạy 5 lần không thêm thông tin, chỉ để bảng có cùng mẫu số.
+- Ngữ cảnh giả lập gần giống live nhưng không trùng từng byte: thiếu `skill_evidence`, hạn giờ cố định 10 phút.
+- Không dùng để so với các vòng benchmark khác.
+
+Kết quả từng lượt, kèm lời model, nằm trong `ai-services/evaluation/qa_flow/out/results-{old,new}.json` (bị gitignore, chỉ có trên máy này).
