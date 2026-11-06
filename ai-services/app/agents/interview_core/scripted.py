@@ -18,6 +18,7 @@ from app.contracts import (
     SessionPhase,
 )
 from app.agents.interview_core.lines import LAST, REVIEW_DSA, REVIEW_PROJECT
+from app.agents.interview_core.speech_text import spoken_brief
 from app.orchestrator.fsm import planned_qa
 
 
@@ -70,10 +71,11 @@ def next_main_reply(ctx: InterviewContext, *, bridge: str = "", **draft: Any) ->
 
 
 def problem_intro_reply(ctx: InterviewContext) -> AgentReply:
-    """Read the current coding problem aloud."""
+    """Read the current coding problem aloud: title, one plain sentence, then point to the screen."""
     problem = ctx.assignment.problems[ctx.problem_index]
-    text = (f"Bài {ctx.problem_index + 1}: {problem.title}. {problem.statement} "
-            "Bạn có câu hỏi gì về đề không?")
+    brief = spoken_brief(problem.statement)
+    text = (f"Bài {ctx.problem_index + 1}: {problem.title}. {brief + ' ' if brief else ''}"
+            "Đề chi tiết đã hiện trên màn hình. Bạn có câu hỏi gì về đề không?")
     return AgentReply(text=text, log=_draft(source=QuestionSource.prewritten, guard=GuardResult.not_applicable,
                                             move="explain", final_source="prewritten"))
 
