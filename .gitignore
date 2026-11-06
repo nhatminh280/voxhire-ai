@@ -33,3 +33,6 @@ data/hf-cache/
 
 # Thesis orchestrator / LLM layer runtime call logs (python -m app.orchestrator.run --log-dir logs; test runs)
 ai-services/logs/
+
+# Q&A flow simulator output (model text + call logs)
+ai-services/evaluation/qa_flow/out/

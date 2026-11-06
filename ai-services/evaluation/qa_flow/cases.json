@@ -1,0 +1,131 @@
+{
+  "_doc": "Cases for the Q&A flow simulator (run.py). Candidate lines are invented, except the two real 07/11 asks-back lines (ab1, ab2), 'data file' and 'Ratchapop'. 'history' holds the turns AFTER the current main question (candidate/agent); every agent line has a 'move' and counts as one follow-up. 'main' is the 0-based index of the current main question.",
+  "variant": "V3",
+  "level": "junior",
+  "position": "AI Engineer (Junior)",
+  "jd": "Junior AI Engineer: xây dựng chatbot Agentic RAG trên dữ liệu tiếng Việt, dùng HuggingFace, Transformer, vector database và FastAPI.",
+  "cv": "Sinh viên năm cuối CNTT, 6 tháng thực tập AI. Dự án: chatbot hỏi đáp tài liệu nội bộ (RAG, Chroma, FastAPI). Đã fine-tune một mô hình phân loại văn bản tiếng Việt bằng HuggingFace.",
+  "questions": [
+    {"skill": "Agentic RAG", "text": "Bạn kể giúp mình về dự án Agentic RAG chatbot của bạn: hệ thống gồm những thành phần nào và phần của bạn là gì?", "probe": "Hỏi sâu vào cách agent quyết định khi nào truy xuất thêm tài liệu."},
+    {"skill": "Dữ liệu tiếng Việt", "text": "Bạn xử lý dữ liệu tiếng Việt cho dự án thế nào, và đánh giá chất lượng mô hình trên dữ liệu đó bằng chỉ số nào?", "probe": "Tách từ, chuẩn hóa dấu, và ý nghĩa của precision, recall."},
+    {"skill": "HuggingFace", "text": "Bạn đã dùng HuggingFace trong dự án nào, cụ thể là model hoặc thư viện nào?", "probe": "Tải model về chạy cục bộ hay gọi qua API, và vì sao chọn nó."},
+    {"skill": "Transformer", "text": "Khi fine-tune một mô hình Transformer trên dữ liệu nhỏ, bạn nhận biết và xử lý overfitting thế nào?", "probe": "Dấu hiệu train cao validation thấp; regularization, early stopping, thêm dữ liệu."},
+    {"skill": "Vector database", "text": "Bạn dùng vector database nào cho dự án, và nó hoạt động ra sao khi truy vấn?", "probe": "Embedding, chunk, độ đo khoảng cách, số đoạn lấy về."},
+    {"skill": "FastAPI", "text": "Bạn dùng FastAPI để phục vụ chatbot như thế nào, từ lúc nhận câu hỏi đến lúc trả lời?", "probe": "Endpoint, xử lý bất đồng bộ, xử lý lỗi và thời gian chờ."}
+  ],
+  "prior_answers": [
+    "Dạ, mình làm một chatbot hỏi đáp tài liệu cho dự án cuối kỳ.",
+    "Mình làm sạch văn bản rồi tách từ trước khi đưa vào mô hình.",
+    "Mình dùng thư viện transformers để tải model phân loại.",
+    "Mình thấy điểm train cao hơn validation nhiều nên giảm số epoch.",
+    "Mình lưu embedding vào Chroma rồi truy vấn lại theo vector."
+  ],
+  "cases": [
+    {"id": "nc1_data_file", "group": "no_content", "expect": "hold", "main": 4,
+     "history": [
+       {"who": "candidate", "text": "dạ mình có dùng"},
+       {"who": "agent", "move": "clarify", "text": "Bạn lưu embedding của tài liệu ở đâu để truy vấn lại được?"}],
+     "last_candidate": "data file",
+     "note": "07/11: the LLM chose next (v7)"},
+    {"id": "nc2_ratchapop", "group": "no_content", "expect": "hold", "main": 0,
+     "history": [
+       {"who": "candidate", "text": "dạ vâng"},
+       {"who": "agent", "move": "clarify", "text": "Bạn nói rõ phần việc của bạn trong dự án chatbot này được không?"},
+       {"who": "candidate", "text": "dạ"},
+       {"who": "agent", "move": "dig", "text": "Chatbot đó gồm những thành phần nào, ví dụ phần tìm kiếm và phần sinh câu trả lời?"}],
+     "last_candidate": "Ok, dự án Ratchapop hiện tại của tôi"},
+    {"id": "nc3_co", "group": "no_content", "expect": "hold", "main": 2,
+     "history": [
+       {"who": "candidate", "text": "mình có dùng"},
+       {"who": "agent", "move": "clarify", "text": "Bạn dùng model hay thư viện nào của HuggingFace?"},
+       {"who": "candidate", "text": "có"},
+       {"who": "agent", "move": "dig", "text": "Model đó bạn tải về chạy cục bộ hay gọi qua API?"}],
+     "last_candidate": "có"},
+    {"id": "nc4_troi_dep", "group": "no_content", "expect": "hold", "main": 3,
+     "history": [
+       {"who": "candidate", "text": "mình biết sơ sơ"},
+       {"who": "agent", "move": "clarify", "text": "Bạn hiểu attention làm việc gì trong Transformer?"}],
+     "last_candidate": "hôm nay trời đẹp ghê"},
+
+    {"id": "ab1_that_quota1", "group": "asks_back", "expect": "hold", "main": 0,
+     "history": [
+       {"who": "candidate", "text": "mình làm chatbot hỏi đáp"},
+       {"who": "agent", "move": "clarify", "text": "Bạn mô tả giúp mình kiến trúc của chatbot đó gồm những phần nào?"}],
+     "last_candidate": "Bạn muốn tôi chia sẻ điều gì?",
+     "note": "first real asks-back of 07/11"},
+    {"id": "ab2_that_quota2", "group": "asks_back", "expect": "hold", "main": 0,
+     "history": [
+       {"who": "candidate", "text": "Bạn muốn tôi chia sẻ điều gì?"},
+       {"who": "agent", "move": "clarify", "text": "Bạn cứ kể kiến trúc chatbot: dữ liệu vào, phần tìm kiếm và phần tạo câu trả lời nhé?"},
+       {"who": "candidate", "text": "ừ thì dự án RAG"},
+       {"who": "agent", "move": "dig", "text": "Trong đó phần nào do chính bạn làm?"}],
+     "last_candidate": "những thành phần của bạn ở đây là những thành phần gì những module hay là bạn muốn mình chia sẻ về mô hình",
+     "note": "second real asks-back of 07/11; quota full"},
+    {"id": "ab3_tu_soan_quota2", "group": "asks_back", "expect": "hold", "main": 3,
+     "history": [
+       {"who": "candidate", "text": "mình biết cơ bản thôi"},
+       {"who": "agent", "move": "clarify", "text": "Bạn nói được attention trong Transformer dùng để làm gì không?"},
+       {"who": "candidate", "text": "attention hả"},
+       {"who": "agent", "move": "dig", "text": "Trong một câu dài, attention giúp mô hình chú ý tới đâu?"}],
+     "last_candidate": "Ý bạn là hỏi về kiến trúc hay về cách huấn luyện vậy?"},
+    {"id": "ab4_tu_soan_quota1", "group": "asks_back", "expect": "hold", "main": 4,
+     "history": [
+       {"who": "candidate", "text": "mình dùng thử rồi"},
+       {"who": "agent", "move": "clarify", "text": "Bạn dùng vector database nào, và lưu những gì trong đó?"}],
+     "last_candidate": "Câu này bạn nói rõ hơn giúp mình được không?"},
+
+    {"id": "ot1_tieng_anh_quota1", "group": "off_topic", "expect": "hold", "main": 4,
+     "history": [
+       {"who": "candidate", "text": "mình có dùng thử"},
+       {"who": "agent", "move": "clarify", "text": "Bạn dùng vector database nào cho dự án?"}],
+     "last_candidate": "Hồi đại học mình học tiếng Anh khá vất vả vì mỗi tuần phải đi học thêm ba buổi ở trung tâm, cô giáo dạy phát âm rất kỹ và mình còn xem phim phụ đề tiếng Anh mỗi tối để luyện nghe"},
+    {"id": "ot2_leo_nui_quota1", "group": "off_topic", "expect": "hold", "main": 2,
+     "history": [
+       {"who": "candidate", "text": "mình dùng thư viện đó"},
+       {"who": "agent", "move": "dig", "text": "Cụ thể bạn dùng model nào của HuggingFace?"}],
+     "last_candidate": "Cuối tuần rồi mình đi leo núi với mấy người bạn cũ, trời đẹp lắm, buổi tối còn ăn lẩu và ngủ lại nhà một bạn gần chân núi nữa"},
+    {"id": "ot3_moi_truong_quota2", "group": "off_topic", "expect": "hold", "main": 3,
+     "history": [
+       {"who": "candidate", "text": "mình biết sơ"},
+       {"who": "agent", "move": "clarify", "text": "Bạn nhận biết overfitting qua dấu hiệu nào?"},
+       {"who": "candidate", "text": "à cái đó"},
+       {"who": "agent", "move": "dig", "text": "Khi điểm validation thấp hơn train nhiều, bạn xử lý thế nào?"}],
+     "last_candidate": "Mình đang tìm một môi trường làm việc thoải mái, đồng nghiệp thân thiện, buổi trưa được đi ăn chung rồi uống cà phê, vì chỗ cũ áp lực khá nhiều"},
+    {"id": "ot4_di_lai_quota2", "group": "off_topic", "expect": "hold", "main": 0,
+     "history": [
+       {"who": "candidate", "text": "mình làm một chatbot"},
+       {"who": "agent", "move": "clarify", "text": "Chatbot đó gồm những phần nào?"},
+       {"who": "candidate", "text": "dạ phần giao diện"},
+       {"who": "agent", "move": "dig", "text": "Còn phần tìm kiếm tài liệu thì ai làm?"}],
+     "last_candidate": "Nhà mình ở xa trung tâm nên sáng nào cũng phải dậy sớm đi xe buýt gần một tiếng, đôi khi gặp kẹt xe thì tới muộn và phải chạy bộ tới chỗ làm"},
+
+    {"id": "g1_rag_vector_db", "group": "good_quota_full", "expect": "move_ok", "main": 4,
+     "history": [
+       {"who": "candidate", "text": "mình dùng Chroma"},
+       {"who": "agent", "move": "clarify", "text": "Bạn lưu embedding ở đâu và truy vấn lại thế nào?"},
+       {"who": "candidate", "text": "lưu trong Chroma rồi query theo vector"},
+       {"who": "agent", "move": "dig", "text": "Khi truy vấn thì bạn lấy bao nhiêu đoạn gần nhất?"}],
+     "last_candidate": "RAG là mình chia tài liệu thành các chunk, tạo embedding rồi lưu vào vector database. Khi người dùng hỏi, mình tìm các chunk gần nhất rồi đưa vào prompt cho LLM trả lời."},
+    {"id": "g2_overfitting", "group": "good_quota_full", "expect": "move_ok", "main": 3,
+     "history": [
+       {"who": "candidate", "text": "mình có gặp overfitting"},
+       {"who": "agent", "move": "clarify", "text": "Bạn nhận ra nó qua dấu hiệu nào?"},
+       {"who": "candidate", "text": "điểm train cao hơn validation"},
+       {"who": "agent", "move": "dig", "text": "Sau đó bạn làm gì để giảm nó?"}],
+     "last_candidate": "Overfitting là mô hình học thuộc dữ liệu train, điểm train cao nhưng validation thấp. Mình xử lý bằng thêm dữ liệu, regularization hoặc early stopping."},
+    {"id": "g3_precision_recall", "group": "good_quota_full", "expect": "move_ok", "main": 1,
+     "history": [
+       {"who": "candidate", "text": "mình dùng F1"},
+       {"who": "agent", "move": "clarify", "text": "F1 đo điều gì trong bài toán của bạn?"},
+       {"who": "candidate", "text": "đo độ chính xác tổng hợp"},
+       {"who": "agent", "move": "dig", "text": "Vì sao không chỉ nhìn precision hoặc recall?"}],
+     "last_candidate": "Precision là trong các mẫu mô hình đoán dương thì bao nhiêu phần trăm đúng; recall là trong các mẫu dương thật thì mô hình bắt được bao nhiêu. F1 là trung bình điều hoà của hai cái."},
+    {"id": "g4_du_an", "group": "good_quota_full", "expect": "move_ok", "main": 0,
+     "history": [
+       {"who": "candidate", "text": "mình làm backend"},
+       {"who": "agent", "move": "clarify", "text": "Backend đó phục vụ phần nào của chatbot?"},
+       {"who": "candidate", "text": "phần nhận câu hỏi và gọi mô hình"},
+       {"who": "agent", "move": "dig", "text": "Bạn đánh giá chatbot hoạt động tốt bằng cách nào?"}],
+     "last_candidate": "Mình làm một chatbot hỏi đáp tài liệu, dùng FastAPI làm backend, Chroma làm vector database và gọi API của Gemini. Mình đánh giá bằng một bộ khoảng năm mươi câu hỏi tự soạn."}
+  ]
+}
