@@ -75,3 +75,12 @@ def test_llm_provider_env_override(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "mock")
 
     assert Settings(_env_file=None).llm_provider == "mock"
+
+
+def test_planning_token_budgets_leave_room_for_qwen3_thinking():
+    # Qwen3 spends reasoning tokens from the same cap; 1536/1100 cut the JSON (live run 07/11).
+    yaml_defaults = _load_yaml_config()
+    assert yaml_defaults["planning_max_tokens"] == 4096
+    assert yaml_defaults["planning_analyst_max_tokens"] == 3072
+    s = Settings(_env_file=None)
+    assert (s.planning_max_tokens, s.planning_analyst_max_tokens) == (4096, 3072)

@@ -364,6 +364,47 @@ async def test_glue_falls_back_to_templates_without_plan_questions(store, caplog
     assert lines == ["interview_id=v1: qa questions: template fallback (no plan questions)"]
 
 
+def _fallback_plan_dict():
+    from app.agents.planning import agent as planning_agent
+
+    facts = {"competencies": [{"name": "Python", "weight": 60}, {"name": "SQL", "weight": 40}]}
+    phases = [p.model_dump() for p in planning_agent._fallback_phases(facts)]
+    return {**DETAIL["plan"], "phases": phases}
+
+
+def test_is_planning_fallback_true_for_planning_fallback_plan():
+    from app.agents.planning import agent as planning_agent
+
+    assert voxhire.is_planning_fallback(_fallback_plan_dict()) is True
+    no_comp = [p.model_dump() for p in planning_agent._fallback_phases({"competencies": []})]
+    assert voxhire.is_planning_fallback({"phases": no_comp}) is True  # the "Tell me about your most..." variant
+
+
+def test_is_planning_fallback_false_when_any_question_is_real():
+    plan = _fallback_plan_dict()
+    plan["phases"][0]["questions"].append(_q("q9", "Bạn xử lý lỗi N+1 trong ORM thế nào?", "", "Python"))
+    assert voxhire.is_planning_fallback(plan) is False
+    mixed = _plan(PLAN_INTRO, [_q("w", "Walk me through concrete work of yours that shows your Python.", "", "Python")])
+    assert voxhire.is_planning_fallback(mixed) is False  # Vietnamese intro questions are real
+    assert voxhire.is_planning_fallback(_plan(PLAN_INTRO, PLAN_QA)) is False
+
+
+@pytest.mark.parametrize("plan", [None, {}, {"phases": []}, {"phases": None}, {"phases": [{"kind": "qa", "questions": []}]},
+                                  {"phases": ["x"]}, "plan", DETAIL["plan"]])
+def test_is_planning_fallback_false_without_questions(plan):
+    assert voxhire.is_planning_fallback(plan) is False
+
+
+async def test_glue_planning_fallback_plan_uses_templates(store, caplog):
+    detail = {**DETAIL, "plan": _fallback_plan_dict()}
+    with caplog.at_level(logging.INFO, logger="app.orchestrator.adapters.voxhire"):
+        await voxhire.create_from_detail(store, "v1", detail, "junior")
+    qa = (await store._open("v1")).ctx.assignment.qa_questions
+    assert qa and all(q.skill != "plan" and "Walk me through" not in q.text for q in qa)  # mock templates, not English
+    lines = [r.getMessage() for r in caplog.records if "template fallback" in r.getMessage()]
+    assert lines == ["interview_id=v1: qa questions: template fallback (planning fallback plan)"]
+
+
 async def test_plan_question_text_is_not_logged(store, caplog):
     detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA)}
     with caplog.at_level(logging.DEBUG):

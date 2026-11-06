@@ -152,3 +152,87 @@ def test_fallback_phases_with_no_competencies_still_usable():
     assert len(phases) == 1
     assert len(phases[0].questions) == 1
     assert phases[0].questions[0].competency is None
+
+
+def test_fallback_questions_are_built_from_the_shared_constant():
+    # The orchestrator glue recognises a fallback plan by these texts, so
+    # _fallback_phases must use the constant, not its own copy of the strings.
+    competency_prefix, no_competency_text = planning_agent.FALLBACK_QUESTION_TEXTS
+    with_comp = planning_agent._fallback_phases(_CODING_FACTS)[0].questions
+    assert all(q.text.startswith(competency_prefix) for q in with_comp)
+    assert with_comp[0].text == f"{competency_prefix}System design."
+    empty = planning_agent._fallback_phases({"competencies": []})[0].questions
+    assert [q.text for q in empty] == [no_competency_text]
+
+
+# --- truncation log (finish_reason == "length") -----------------------------------------
+
+import logging  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import pytest  # noqa: E402
+
+_GOOD_PHASES = (
+    '[{"kind":"qa","title":"Core","questions":[{"text":"Explain a system you designed?",'
+    '"competency":"System design"}]}]'
+)
+
+
+class _FakeAgent:
+    """Stands in for agent_framework.Agent: replays scripted (text, finish_reason) results."""
+
+    script: list = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def run(self, *args, **kwargs):
+        text, finish = type(self).script.pop(0)
+        return SimpleNamespace(text=text, finish_reason=finish)
+
+
+@pytest.fixture
+def fake_agent(monkeypatch):
+    monkeypatch.setattr(planning_agent, "Agent", _FakeAgent)
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(planning_agent.asyncio, "sleep", no_sleep)
+    return _FakeAgent
+
+
+async def test_gen_phases_logs_cut_output_and_keeps_retry_flow(fake_agent, caplog):
+    secret = "SECRET-MODEL-DRAFT"
+    fake_agent.script = [(f'[{{"kind":"qa", "x":"{secret}', "length"), (_GOOD_PHASES, "stop")]
+    with caplog.at_level(logging.INFO, logger=planning_agent.logger.name):
+        phases = await planning_agent._gen_phases(None, "ctx", _CODING_FACTS)
+    assert phases and phases[0].questions[0].text == "Explain a system you designed?"
+    cut = [r.getMessage() for r in caplog.records if "output cut at max_tokens" in r.getMessage()]
+    assert cut == ["phases: output cut at max_tokens (attempt 1)"]
+    assert secret not in caplog.text
+
+
+async def test_gen_phases_no_cut_log_on_normal_finish(fake_agent, caplog):
+    fake_agent.script = [(_GOOD_PHASES, "stop")]
+    with caplog.at_level(logging.INFO, logger=planning_agent.logger.name):
+        await planning_agent._gen_phases(None, "ctx", _CODING_FACTS)
+    assert "output cut" not in caplog.text
+
+
+async def test_gen_brief_logs_cut_output_but_still_uses_text(fake_agent, caplog):
+    fake_agent.script = [("## partial brief", "length")]
+    with caplog.at_level(logging.INFO, logger=planning_agent.logger.name):
+        text = await planning_agent._gen_brief(None, "sys", "ctx", "evaluation_brief")
+    assert text == "## partial brief"  # flow unchanged: non-empty text is still returned
+    cut = [r.getMessage() for r in caplog.records if "output cut" in r.getMessage()]
+    assert cut == ["evaluation_brief: output cut at max_tokens (attempt 1)"]
+
+
+async def test_gen_brief_logs_cut_output_on_empty_retry(fake_agent, caplog):
+    fake_agent.script = [("", "length"), ("## ok", "stop")]
+    with caplog.at_level(logging.INFO, logger=planning_agent.logger.name):
+        text = await planning_agent._gen_brief(None, "sys", "ctx", "evaluation_brief")
+    assert text == "## ok"
+    cut = [r.getMessage() for r in caplog.records if "output cut" in r.getMessage()]
+    assert cut == ["evaluation_brief: output cut at max_tokens (attempt 1)"]

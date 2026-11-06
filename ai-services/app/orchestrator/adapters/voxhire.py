@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.agents.planning.agent import FALLBACK_QUESTION_TEXTS
 from app.contracts import (
     AssignmentContract,
     AssignmentDirective,
@@ -132,6 +133,23 @@ def mode_from_detail(detail: dict) -> CodingMode | None:
 
 
 # KEO TẠM — xoá khi: Assignment Agent thật sinh câu hỏi hỏi đáp từ plan (R1)
+def is_planning_fallback(plan: dict | None) -> bool:
+    """True when the plan is the Planning Agent's deterministic fallback (its LLM phases call failed).
+
+    The fallback questions are English (``FALLBACK_QUESTION_TEXTS``) and would be asked in a Vietnamese
+    interview; the backend overwrites the plan ``source``, so the texts are the only reliable marker.
+    Needs at least one question, and EVERY question of every phase must start with a fallback text.
+    """
+    phases = plan.get("phases") if isinstance(plan, dict) else None
+    texts: list[str] = []
+    for phase in phases if isinstance(phases, list) else []:
+        questions = phase.get("questions") if isinstance(phase, dict) else None
+        for raw in questions if isinstance(questions, list) else []:
+            texts.append(" ".join(_flatten(raw.get("text")).split()) if isinstance(raw, dict) else "")
+    return bool(texts) and all(t.startswith(FALLBACK_QUESTION_TEXTS) for t in texts)
+
+
+# KEO TẠM — xoá khi: Assignment Agent thật sinh câu hỏi hỏi đáp từ plan (R1)
 def qa_from_plan(plan: dict | None) -> list[QaQuestion]:
     """Main Q&A questions of the plan: ``intro`` phases, then ``qa`` phases; empty or repeated text dropped.
 
@@ -183,7 +201,9 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
     if not problems:
         logger.warning("interview %s: no coding problem in the detail; mock items are used", interview_id)
     ports = store.ports_factory()
-    qa = qa_from_plan(detail.get("plan"))
+    plan = detail.get("plan")
+    fallback_plan = is_planning_fallback(plan)  # English fallback questions: use the Vietnamese templates
+    qa = [] if fallback_plan else qa_from_plan(plan)
     ports.assignment = VoxHireAssignment(ports.assignment, problems, qa)  # always wrapped (K4 reads the source)
     view = await store.create(interview_id, request, ports=ports)
     if view.created:  # one line per glue-created session: what the glue made up
@@ -193,7 +213,8 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
             notes.append("coding says muted, no VoxHire problem (K4)")
         logger.warning("glue_notes interview_id=%s: %s", interview_id, "; ".join(notes))
         if not qa:
-            logger.warning("interview_id=%s: qa questions: template fallback (no plan questions)", interview_id)
+            logger.warning("interview_id=%s: qa questions: template fallback (%s)", interview_id,
+                           "planning fallback plan" if fallback_plan else "no plan questions")
     return view
 
 

@@ -708,31 +708,31 @@ def _repair_phases(raw: object, facts: dict) -> list[PlanPhase] | None:
     return phases
 
 
+# The English texts ``_fallback_phases`` writes. Shared with the orchestrator
+# glue (app/orchestrator/adapters/voxhire.py), which recognises a fallback plan
+# by them and uses its own Vietnamese templates instead. Index 0 is the prefix
+# of the per-competency question, index 1 the whole no-competency question.
+FALLBACK_QUESTION_TEXTS = (
+    "Walk me through concrete work of yours that shows your ",
+    "Tell me about your most relevant recent project and your part in it.",
+)
+
+
 def _fallback_phases(facts: dict) -> list[PlanPhase]:
     """Deterministic question set from the grounding facts when the phases LLM
     call fails: ONE qa phase with one question per competency (the exact agreed
     names/weights the Inspector scores against), so the plan ALWAYS carries a
     usable v2 question set — an LLM failure never fails link generation."""
     competencies = facts.get("competencies") or []
+    prefix, generic = FALLBACK_QUESTION_TEXTS
     questions = [
         PlanQuestion(
             id=f"qa-{i}",
-            text=(
-                f"Walk me through concrete work of yours that shows your "
-                f"{c['name']}."
-            ),
+            text=f"{prefix}{c['name']}.",
             competency=c["name"],
         )
         for i, c in enumerate(competencies, 1)
-    ] or [
-        PlanQuestion(
-            id="qa-1",
-            text=(
-                "Tell me about your most relevant recent project and your part "
-                "in it."
-            ),
-        )
-    ]
+    ] or [PlanQuestion(id="qa-1", text=generic)]
     return [
         PlanPhase(
             id="phase-1",
@@ -741,6 +741,18 @@ def _fallback_phases(facts: dict) -> list[PlanPhase]:
             questions=questions,
         )
     ]
+
+
+def _log_if_cut(result: object, label: str, attempt: int) -> None:
+    """Log when the model stopped because it hit ``max_tokens``.
+
+    Thinking models (Qwen3) spend reasoning tokens from the same cap, so a cut
+    shows up as truncated JSON/markdown. ``finish_reason`` rides on the Agent
+    Framework response (AgentResponse.finish_reason, filled from the OpenAI
+    choice). Log only — the retry/fallback flow is unchanged and nothing of the
+    model output is logged."""
+    if getattr(result, "finish_reason", None) == "length":
+        logger.warning("%s: output cut at max_tokens (attempt %d)", label, attempt)
 
 
 async def _gen_brief(
@@ -776,6 +788,7 @@ async def _gen_brief(
                 )
             elapsed = time.perf_counter() - t0
             queued = t_call - t0
+            _log_if_cut(result, label, attempt)
             text = (result.text or "").strip()
             if text:
                 # Strip an outer code fence if the model wrapped the whole block.
@@ -858,6 +871,7 @@ async def _gen_phases(
                     timeout=settings.planning_request_timeout,
                 )
             elapsed = time.perf_counter() - t0
+            _log_if_cut(result, "phases", attempt)
             text = (result.text or "").strip()
             if text:
                 phases = _parse_phases_text(text, facts)
