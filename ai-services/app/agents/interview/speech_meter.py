@@ -7,8 +7,10 @@ from collections.abc import Callable
 class SpeechMeter:
     """Each call returns the log line to emit, or None. Lengths and durations only."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic,
+                 on_empty: Callable[[], None] | None = None) -> None:
         self._clock = clock
+        self._on_empty = on_empty  # fired once per segment that ended with no transcript
         self._start: float | None = None
         self._end: float | None = None
         self._segment_s: float | None = None  # last ended segment with no final yet
@@ -17,6 +19,11 @@ class SpeechMeter:
         if self._segment_s is None:
             return None
         seg, self._segment_s = self._segment_s, None
+        if self._on_empty is not None:
+            try:
+                self._on_empty()
+            except Exception:  # noqa: BLE001 - a hook must never break the stt_node
+                pass
         return f"stt empty: no transcript for a {seg:.2f} s segment"
 
     def start(self) -> str | None:

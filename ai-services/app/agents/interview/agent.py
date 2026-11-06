@@ -278,9 +278,13 @@ class OrchestratorVoiceAgent(Agent):
     """Voice shell for the Orchestrator path: no LLM, it only forwards each final turn."""
 
     def __init__(self, on_turn: Callable[[str], Awaitable[None]],
-                 on_drop: Callable[[], None] | None = None) -> None:
+                 on_drop: Callable[[], None] | None = None,
+                 on_empty: Callable[[], None] | None = None,
+                 on_text: Callable[[], None] | None = None) -> None:
         super().__init__(instructions="")
         self._on_turn = on_turn
+        self._on_empty = on_empty  # R4: a VAD segment ended with no transcript (a cough, a noise)
+        self._on_text = on_text  # R4: a kept (non-hallucinated) transcript arrived
         self._on_drop = on_drop  # R4: a transcript was dropped as a hallucination: no turn will follow
         self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
 
@@ -289,7 +293,7 @@ class OrchestratorVoiceAgent(Agent):
 
         S3: log VAD segment length and STT latency / empty answers (lengths only, no text).
         """
-        meter = SpeechMeter()
+        meter = SpeechMeter(on_empty=self._on_empty)
 
         def _log(line: str | None) -> None:
             if line is not None:
@@ -314,6 +318,11 @@ class OrchestratorVoiceAgent(Agent):
                     if self._on_drop is not None:
                         self._on_drop()
                     continue
+                if text and self._on_text is not None:
+                    try:
+                        self._on_text()
+                    except Exception:  # noqa: BLE001 - a hook must never break the stt_node
+                        logger.warning("on_text hook failed", exc_info=True)
                 yield ev
         finally:
             _log(meter.close())
@@ -592,7 +601,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
-            agent=OrchestratorVoiceAgent(on_turn, on_drop=driver.drop_continuation),
+            agent=OrchestratorVoiceAgent(on_turn, on_drop=driver.drop_continuation,
+                                   on_empty=driver.note_segment_empty, on_text=driver.note_user_text),
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
         )

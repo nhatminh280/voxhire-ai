@@ -156,6 +156,12 @@ class _Driver:
     def drop_continuation(self) -> None:
         self.noted.append("drop")
 
+    def note_segment_empty(self) -> None:
+        self.noted.append("empty")
+
+    def note_user_text(self) -> None:
+        self.noted.append("text")
+
     async def start(self, body: dict) -> dict:
         self.log.append("start")
         self.body = body
@@ -1407,3 +1413,30 @@ async def test_pending_ending_is_not_spoken_into_a_closed_session(monkeypatch):
     sess.gate.set()
     await asyncio.sleep(0.1)
     assert len(sess.said) == 1 and backend.ended == []
+
+
+async def test_stt_node_reports_an_empty_segment_once_and_kept_text(monkeypatch):
+    """START, END, START: the first segment ended with no FINAL -> on_empty once; a kept FINAL -> on_text;
+    a hallucinated FINAL -> neither; a hook that raises never breaks the stream."""
+    S, E, F = (stt.SpeechEventType.START_OF_SPEECH, stt.SpeechEventType.END_OF_SPEECH,
+               stt.SpeechEventType.FINAL_TRANSCRIPT)
+
+    async def fake_stt_node(agent, audio, model_settings):
+        yield SimpleNamespace(type=S, alternatives=[])
+        yield SimpleNamespace(type=E, alternatives=[])
+        yield SimpleNamespace(type=S, alternatives=[])
+        yield SimpleNamespace(type=E, alternatives=[])
+        yield stt.SpeechEvent(type=F, alternatives=[stt.SpeechData(language="vi", text=" Xin chào")])
+        yield stt.SpeechEvent(type=F, alternatives=[stt.SpeechData(language="vi", text=" Hãy subscribe cho kênh Ghiền Mì Gõ")])
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+    empties, texts = [], []
+
+    def on_text() -> None:
+        texts.append(1)
+        raise RuntimeError("hook failure")
+
+    voice = OrchestratorVoiceAgent(None, on_empty=lambda: empties.append(1), on_text=on_text)
+    out = [e async for e in voice.stt_node(None, None)]
+    assert empties == [1] and texts == [1]
+    assert len(out) == 5  # all but the hallucinated final still pass

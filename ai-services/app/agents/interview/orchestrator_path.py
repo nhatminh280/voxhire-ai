@@ -170,6 +170,8 @@ class OrchestratorDriver:
         # on_candidate_turn consumes it, when it is empty or dropped, and on drop / rejoin). A fragment
         # held for merging belongs to the same turn, so a hold does not reset it.
         self._turn_speech_at: float | None = None
+        # a kept (non-hallucinated) transcript arrived for the open turn: its speech start is real
+        self._turn_has_text = False
 
     # ----- R4 timing seam (called by the agent wiring on livekit state changes) -----
 
@@ -185,10 +187,30 @@ class OrchestratorDriver:
         if self._turn_speech_at is None:  # only the first one since the last turn closed
             self._turn_speech_at = now
 
+    def note_user_text(self) -> None:
+        """A kept (non-hallucinated) FINAL transcript arrived: the speech so far is a real turn."""
+        self._turn_has_text = True
+
+    def note_segment_empty(self) -> None:
+        """A VAD segment ended with no transcript (a cough, a noise): it is not the start of the turn.
+        With text already seen, or no start recorded, nothing to undo. A newer "speaking" than the
+        recorded start (the next segment, already noted) becomes the start; otherwise the start is
+        cleared and the next "speaking" sets it. ``_continuation`` is left alone: real speech soon after
+        a cough still continues the cut answer."""
+        at = self._turn_speech_at
+        if self._turn_has_text or at is None:
+            return
+        user_at = self._user_speaking_at
+        self._turn_speech_at = user_at if user_at is not None and user_at > at else None
+
+    def _close_turn_speech(self) -> None:
+        self._turn_speech_at = None
+        self._turn_has_text = False
+
     def drop_continuation(self) -> None:
         """The cut led to no turn (empty or dropped transcript, drop, rejoin): nothing to continue."""
         self._continuation = False
-        self._turn_speech_at = None
+        self._close_turn_speech()
 
     # ----- events -----
 
@@ -318,7 +340,7 @@ class OrchestratorDriver:
         self.away = False  # before the send: ticks may resume as soon as the server knows
         self._left_sent = False  # a later close must tell the server again
         self._continuation = False  # R4: whatever was cut before the drop is over
-        self._turn_speech_at = None
+        self._close_turn_speech()
         if not self.ended:
             await self._send_and_handle({"type": "candidate_rejoined"})
 
@@ -340,7 +362,7 @@ class OrchestratorDriver:
             return
         self.away = True  # at once: ticks pause while candidate_left is in flight
         self._continuation = False  # R4: the answer they were continuing is gone with the connection
-        self._turn_speech_at = None
+        self._close_turn_speech()
         try:
             async with self._send_lock:
                 resp = await self._post({"type": "candidate_left"})
@@ -385,7 +407,7 @@ class OrchestratorDriver:
     async def on_candidate_turn(self, text: str) -> None:
         if self.ended or not text.strip():
             self._continuation = False  # R4: the cut led to no turn
-            self._turn_speech_at = None  # the turn closed empty: the next speech starts a new one
+            self._close_turn_speech()  # the turn closed empty: the next speech starts a new one
             return
         if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
             self._merge_buf.append(text)
@@ -393,7 +415,8 @@ class OrchestratorDriver:
             return
         merge = self._continuation  # R4: read now, a later cut belongs to the next reply
         self._continuation = False
-        turn_at, self._turn_speech_at = self._turn_speech_at, None  # this turn closes: the next starts afresh
+        turn_at = self._turn_speech_at
+        self._close_turn_speech()  # this turn closes: the next starts afresh
         if merge:
             # the expiry counts to when the turn's speech STARTED, not to when it arrived and not to its
             # last segment: a long answer with pauses (several "speaking" events) is still the
@@ -667,6 +690,13 @@ class OrchestratorDriver:
                 window = self._cut_window(reply)
                 if window is not None and window[0] <= MERGE_AFTER_REPLY_S:
                     gap, self._cut_candidate_at = window
+                    # the turn's speech starts at the speech that cut the reply (when a real "speaking"
+                    # event gave it); anything recorded before the cut (a noise, a turn already
+                    # consumed) does not belong to this turn
+                    user_at, issued = self._user_speaking_at, self._reply_issued_at
+                    self._close_turn_speech()
+                    if user_at is not None and issued is not None and user_at >= issued:
+                        self._turn_speech_at = self._cut_candidate_at
                     self._continuation, self._cut_gap_s, self._cut_seen_at = True, gap, self._clock()
                     logger.info("reply cut off by the candidate %.1f s after playback began: "
                                 "their next turn may continue the answer", gap)
