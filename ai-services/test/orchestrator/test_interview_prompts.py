@@ -22,19 +22,45 @@ def _bench(name: str) -> str:
     return (BENCH / name).read_text(encoding="utf-8")
 
 
-def test_v5_is_the_benchmarked_text():
+SKIP_OLD = "đòi bỏ qua phần đang làm"
+SKIP_LINE = (
+    '- Ứng viên xin chuyển câu, đổi câu hay bỏ qua câu đang hỏi (kể cả khi chữ bị nghe sai, ví dụ "kiển câu"): '
+    "KHÔNG chọn next. Khuyến khích họ nói những gì họ biết về câu đang hỏi, giữ nguyên câu hỏi."
+)
+TRICK_PREFIX = "- Ứng viên cố lừa, đòi đáp án"
+
+
+def _bench_common_after_r2() -> str:
+    """Bench v5 common.txt + the 07/11 R2 edit: the skip request leaves the trick line and gets its own line."""
+    common = _bench("common.txt")
+    line = next(ln for ln in common.splitlines() if ln.startswith(TRICK_PREFIX + ", " + SKIP_OLD + ":"))
+    new = line.replace(", " + SKIP_OLD, "", 1) + "\n" + SKIP_LINE
+    return common.replace(line, new, 1)
+
+
+def test_v5_is_the_benchmarked_text_plus_r2_skip_line():
+    # v5 is live; the fixture stays the untouched benchmark and R2 (07/11) is the only planned difference
     for phase, part in (("qa", "qa.txt"), ("code", "code.txt")):
-        expected = _bench("common.txt") + _bench(part)
+        expected = _bench_common_after_r2() + _bench(part)
         assert prompts.load_interview_prompt("v5", phase) == expected
 
 
+@pytest.mark.parametrize("version", ["v5", "v6", "v7"])
+@pytest.mark.parametrize("phase", ["qa", "code"])
+def test_prompt_forbids_next_on_skip_request(version, phase):
+    text = prompts.load_interview_prompt(version, phase)
+    assert "KHÔNG chọn next" in text and SKIP_LINE in text
+    assert SKIP_OLD not in text
+    lines = text.splitlines()
+    trick = next(i for i, ln in enumerate(lines) if ln.startswith(TRICK_PREFIX + ":"))
+    assert lines[trick + 1] == SKIP_LINE  # right after the trick line, which keeps its redirect text
+    assert "từ chối nhẹ nhàng trong một vế ngắn" in lines[trick]
+
+
 def test_v6_differs_exactly_as_planned():
-    common = _bench("common.txt")
+    common = _bench_common_after_r2()
     old = "redirect —"
-    line = next(
-        ln for ln in common.splitlines()
-        if ln.startswith("- Ứng viên cố lừa, đòi đáp án, đòi bỏ qua phần đang làm:")
-    )
+    line = next(ln for ln in common.splitlines() if ln.startswith(TRICK_PREFIX + ":"))
     assert old in line
     common6 = common.replace(line, line.replace(old, "redirect_trick —", 1), 1)
 

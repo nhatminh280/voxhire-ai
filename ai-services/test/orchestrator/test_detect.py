@@ -12,6 +12,12 @@ from app.agents.interview_core.detect import admits_unknown, asks_to_skip
     ("khoan chuyển, cho em nghĩ", False),  # negated
     ("chưa chuyển đâu ạ", False),
     ("em dùng index", False),
+    # chạy thật 07/11: STT nghe "chuyển câu" thành "kiển câu"
+    ("Kiển câu đi", True),
+    ("kiển câu", True),
+    ("chiển câu đi ạ", True),
+    ("chuyễn câu đi", True),
+    ("em nghĩ kiển câu này thì phải dùng vector database để lưu embedding cho nhanh", False),  # câu dài
 ])
 def test_asks_to_skip_short_only(said, want):
     assert asks_to_skip(said) is want

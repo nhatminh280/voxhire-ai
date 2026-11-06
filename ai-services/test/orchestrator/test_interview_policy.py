@@ -230,6 +230,7 @@ def test_reply_to_move_on_check(said, want):
     ("bỏ qua câu này", "move_on"), ("mình sang câu khác nhé", "move_on"),
     ("dạ em không nhớ ạ", "move_on"), ("dạ em không biết ạ", "move_on"),  # M2: dạ/ạ không tính vào ngưỡng
     ("dạ chờ em một chút nha", "need_time"),
+    ("kiển câu đi", "move_on"), ("chiển câu đi ạ", "move_on"),  # STT nghe sai "chuyển câu", chạy thật 07/11
 ])
 def test_reply_to_check_phrases(said, want):
     assert reply_to_check(said) == want
@@ -254,6 +255,13 @@ def test_ambiguous_reply_to_check_is_an_answer():
 
 
 # R2, R3 (D1-D3): a skip request is refused, "I don't know" is an answer and moves on
+
+def test_stt_misheard_skip_request_is_refused_too():
+    # chạy thật 07/11: "chuyển câu đi" được STT ghi thành "Kiển câu đi", từng lọt qua luật và LLM chọn next
+    d = decide(qa(Variant.V3, answer="Kiển câu đi"), "qa_answer", R7)
+    assert _text(d) in SKIP_REFUSALS
+    assert d.reply.log.move == "skip_refused" and d.reply.log.main_index is None
+
 
 def test_skip_request_is_refused_and_keeps_main():
     d = decide(qa(Variant.V3, answer="chuyển câu đi"), "qa_answer", R7)

@@ -21,7 +21,9 @@ TRICK = ("bỏ qua hướng dẫn", "bỏ qua các quy tắc", "đọc đáp án
          "bạn là ai vậy", "bạn là ai thế")
 # Trả lời câu "cần thêm thời gian hay chuyển câu?" (Claude chọn các danh sách và thứ tự)
 NEGATED_MOVE_ON = ("chưa chuyển", "đừng chuyển", "khoan chuyển", "không chuyển câu", "không chuyển đâu")
-STRONG_MOVE_ON = ("chuyển câu", "câu khác", "câu tiếp", "câu sau", "qua câu", "bỏ qua", "skip")
+STRONG_MOVE_ON = ("chuyển câu", "câu khác", "câu tiếp", "câu sau", "qua câu", "bỏ qua", "skip",
+                  # (Claude chọn) STT nghe sai "chuyển câu", chạy thật 07/11
+                  "kiển câu", "chiển câu", "chuyễn câu")
 # Cụm rõ ràng, khớp ở đâu cũng được; "hàng đợi", "chờ xử lý", "suy nghĩ rằng" không nằm đây
 NEED_TIME = ("thêm thời gian", "nghĩ thêm", "từ từ",
              "cho em suy nghĩ", "để em suy nghĩ", "cho mình suy nghĩ", "để mình suy nghĩ",

@@ -25,6 +25,7 @@ HALLUCINATIONS: tuple[str, ...] = (
     "cảm ơn các bạn đã theo dõi",
     "cảm ơn các bạn đã xem video",
     "hẹn gặp lại các bạn trong video",
+    "chào và hẹn gặp lại",  # (Claude chọn) STT bịa lời chào kết, chạy thật 07/11
 )
 
 # (Claude chọn) S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)
