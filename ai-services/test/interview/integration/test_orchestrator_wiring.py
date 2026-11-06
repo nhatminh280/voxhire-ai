@@ -145,6 +145,16 @@ class _Driver:
         self.expire_delay = 0.0
         self.turns: list[str] = []
         self.mics: list[bool] = []
+        self.noted: list[str] = []  # R4: "agent" / "user" speaking, "drop" for a dropped transcript
+
+    def note_agent_speaking(self) -> None:
+        self.noted.append("agent")
+
+    def note_user_speaking(self) -> None:
+        self.noted.append("user")
+
+    def drop_continuation(self) -> None:
+        self.noted.append("drop")
 
     async def start(self, body: dict) -> dict:
         self.log.append("start")
@@ -781,6 +791,34 @@ async def test_driver_gets_a_user_busy_bound_to_the_session(monkeypatch):
     assert isinstance(rig.driver.kwargs["reminding"], asyncio.Event)
     rig.session.emit("close", None)
     await rig.finish(task)
+
+
+async def test_speaking_states_reach_the_driver_for_the_merge_window(monkeypatch):
+    # R4: only the turn to "speaking" counts, for the agent and for the candidate
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    state = lambda old, new: SimpleNamespace(old_state=old, new_state=new)  # noqa: E731
+    rig.session.emit("agent_state_changed", state("thinking", "speaking"))
+    rig.session.emit("agent_state_changed", state("speaking", "listening"))
+    rig.session.emit("user_state_changed", state("listening", "speaking"))
+    rig.session.emit("user_state_changed", state("speaking", "listening"))
+    assert rig.driver.noted == ["agent", "user"]
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_voice_agent_tells_the_driver_when_it_drops_a_hallucination(monkeypatch):
+    drops: list[int] = []
+    voice = OrchestratorVoiceAgent(None, on_drop=lambda: drops.append(1))
+    await voice.on_user_turn_completed(None, SimpleNamespace(text_content=" Cảm ơn các bạn đã theo dõi."))
+    assert drops == [1]
+
+    async def fake_stt_node(agent, audio, model_settings):
+        yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+    assert [e async for e in voice.stt_node(None, None)] == [] and drops == [1, 1]
 
 
 async def test_agent_busy_reads_speaking_state(monkeypatch):

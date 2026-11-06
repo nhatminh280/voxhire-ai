@@ -276,9 +276,11 @@ def uses_orchestrator(language: str | None, languages: list[str]) -> bool:
 class OrchestratorVoiceAgent(Agent):
     """Voice shell for the Orchestrator path: no LLM, it only forwards each final turn."""
 
-    def __init__(self, on_turn: Callable[[str], Awaitable[None]]) -> None:
+    def __init__(self, on_turn: Callable[[str], Awaitable[None]],
+                 on_drop: Callable[[], None] | None = None) -> None:
         super().__init__(instructions="")
         self._on_turn = on_turn
+        self._on_drop = on_drop  # R4: a transcript was dropped as a hallucination: no turn will follow
         self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
 
     async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
@@ -308,6 +310,8 @@ class OrchestratorVoiceAgent(Agent):
                     _log(meter.final(len(text)))
                 if text and is_hallucination(text):
                     logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
+                    if self._on_drop is not None:
+                        self._on_drop()
                     continue
                 yield ev
         finally:
@@ -317,6 +321,8 @@ class OrchestratorVoiceAgent(Agent):
         text = new_message.text_content or ""
         if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
             logger.info("dropped a hallucinated turn (%d chars)", len(text))
+            if self._on_drop is not None:
+                self._on_drop()
             return
         task = asyncio.create_task(self._on_turn(text))
         self._tasks.add(task)
@@ -439,6 +445,18 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     driver.session = session
     user_busy.attach(session)
     agent_busy.attach(session)
+
+    # R4: the two timestamps the driver measures the merge window with (livekit state changes)
+    @session.on("agent_state_changed")
+    def _agent_state(ev) -> None:  # noqa: ANN001 (livekit event type)
+        if ev.new_state == "speaking":
+            driver.note_agent_speaking()
+
+    @session.on("user_state_changed")
+    def _user_state(ev) -> None:  # noqa: ANN001 (livekit event type)
+        if ev.new_state == "speaking":
+            driver.note_user_speaking()
+
     # The pacing clock is legacy-only: the Orchestrator owns timing. The session does not add
     # the candidate's turn to its chat context (no LLM), so on_turn records it itself.
     record = _wire_transcript(
@@ -572,7 +590,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
-            agent=OrchestratorVoiceAgent(on_turn),
+            agent=OrchestratorVoiceAgent(on_turn, on_drop=driver.drop_continuation),
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
         )
