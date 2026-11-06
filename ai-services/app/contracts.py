@@ -952,7 +952,7 @@ EXTERNAL_EVENTS = frozenset({
 })
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
-QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait"})
+QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait", "skip_refused"})
 
 
 # ---------------------------------------------------------------------------

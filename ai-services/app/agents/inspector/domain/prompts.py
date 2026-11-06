@@ -70,6 +70,11 @@ This is your LAST tool call.
 - 1 = Clearly weak
 - 0 = No evidence / completely wrong
 
+An answer such as "em không biết", "chưa tìm hiểu" or "chưa làm" to a question is a
+NEGATIVE signal for the competency that question probes: the candidate has not studied
+the topic. Record it under `concerns` and lower that competency's score, but it is not
+an automatic rejection and it is not evidence of a wrong answer.
+
 Recommendation thresholds:
 ≥4.3 → strong_hire · 3.5–4.29 → hire · 2.8–3.49 → lean_hire
 1.8–2.79 → no_hire · <1.8 → strong_no_hire

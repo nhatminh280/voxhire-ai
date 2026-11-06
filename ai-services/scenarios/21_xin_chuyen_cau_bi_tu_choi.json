@@ -1,0 +1,79 @@
+{
+  "name": "21_xin_chuyen_cau_bi_tu_choi",
+  "description": "Ứng viên xin chuyển câu hai lần giữa lúc hỏi đáp: agent từ chối bằng hai câu khác nhau và giữ nguyên câu chính; lời đáp thật sau đó vẫn được hỏi tiếp và buổi hoàn tất (model chạy thật với LLM giả có kịch bản)",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "clarify",
+        "question": "Bạn sẽ kiểm tra điều gì đầu tiên khi truy vấn chậm?"
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v5"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3720,
+      "text": "chuyển câu đi"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3760,
+      "text": "cho em câu khác với"
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ thêm index cho cột đó"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "texts_include": [
+      "Bạn cứ chia sẻ những gì bạn biết về phần này nhé, chưa chắc cũng không sao.",
+      "Mình muốn nghe cách bạn nghĩ về câu này, bạn cứ nói những gì bạn biết nhé."
+    ],
+    "final_sources": {
+      "fixed": 2
+    },
+    "texts_not_contain": [
+      "Được rồi. "
+    ]
+  }
+}

@@ -33,6 +33,11 @@ WEAK_NEED_TIME = ("chờ", "đợi", "suy nghĩ", "khoan")
 # 4 chứ không phải 5: "message queue chờ xử lý" (5 chữ) phải là câu trả lời (Claude chọn)
 WEAK_MAX_WORDS = 4
 POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # (Claude chọn) not counted toward WEAK_MAX_WORDS
+# R2, R3: the candidate may not ask to skip, but "em không biết" is an answer (D1, D3). Only short replies count,
+# so "em chuyển câu lệnh SQL sang ORM" or "em không biết chính xác con số nhưng ..." stay real answers.
+UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này", "chưa tìm hiểu", "chưa làm cái này",
+           "chưa làm phần này", "chưa dùng bao giờ", "chưa từng làm", "không nhớ")
+SHORT_MAX_WORDS = 8
 
 
 def detect(text: str) -> frozenset[str]:
@@ -61,3 +66,18 @@ def reply_to_check(text: str) -> str:
         if contains_phrase(text, WEAK_MOVE_ON):
             return "move_on"
     return ""
+
+
+def _is_short(text: str) -> bool:
+    return sum(1 for w in words(text) if w not in POLITE_PARTICLES) <= SHORT_MAX_WORDS
+
+
+def asks_to_skip(text: str) -> bool:
+    """A short, un-negated "chuyển câu" style request (the agent never grants it unprompted)."""
+    return (contains_phrase(text, STRONG_MOVE_ON) and not contains_phrase(text, NEGATED_MOVE_ON)
+            and _is_short(text))
+
+
+def admits_unknown(text: str) -> bool:
+    """A short "em không biết / chưa tìm hiểu" reply: an answer, and a minus signal for the competency."""
+    return contains_phrase(text, UNKNOWN) and _is_short(text)

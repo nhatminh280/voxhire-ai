@@ -1,0 +1,63 @@
+{
+  "name": "22_em_khong_biet",
+  "description": "Ứng viên trả lời em không biết cho câu hỏi đáp đầu: agent ghi nhận nhẹ nhàng và sang thẳng câu chính kế tiếp, không hỏi thêm; buổi vẫn hoàn tất (model chạy thật với LLM giả có kịch bản)",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "clarify",
+        "question": "Bạn sẽ kiểm tra điều gì đầu tiên khi truy vấn chậm?"
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v5"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3720,
+      "text": "dạ phần này em chưa tìm hiểu ạ"
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ thêm index cho cột đó"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "texts_contain": [
+      "Không sao, mình sang câu tiếp theo nhé. "
+    ]
+  }
+}

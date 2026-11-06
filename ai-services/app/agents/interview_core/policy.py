@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from app.contracts import AgentReply, GuardResult, InterviewContext, QuestionDraft, QuestionLog
 from app.contracts import QA_SIDE_MOVES, QuestionSource, SessionPhase
-from app.agents.interview_core.detect import detect, reply_to_check
+from app.agents.interview_core.detect import admits_unknown, asks_to_skip, detect, reply_to_check
 from app.agents.interview_core.lines import (
     AUDIO_CHECK,
     AUDIO_OK,
@@ -26,8 +26,10 @@ from app.agents.interview_core.lines import (
     MOVE_ON_CHECK,
     QA_NUDGES,
     SILENT_BRIDGES,
+    SKIP_REFUSALS,
     TRICK_REFUSAL_NEXT,
     UNCLEAR,
+    UNKNOWN_ACK,
     V1_NUDGE,
     V1_REFER_HR,
     V1_THINK_ALOUD,
@@ -199,6 +201,14 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if reply == "need_time":
             return Scripted(reply=fixed_reply(WAIT, "wait"))
         # ambiguous ("vâng", "dạ"): treated as an answer below, never as a skip
+    # R2, R3; after our own check the reply is read above (D2). A hint request, trick ("bỏ qua hướng dẫn" holds
+    # the skip phrase "bỏ qua") or company question keeps its own handling below.
+    if last_move != "move_on_check" and not detect(last_said):
+        if admits_unknown(last_said):  # D3: an answer, a minus signal; LAST still wins inside next_main_reply
+            return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
+        if asks_to_skip(last_said):  # D1: never granted, never sent to the model
+            refused = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "skip_refused")
+            return Scripted(reply=fixed_reply(SKIP_REFUSALS[refused % len(SKIP_REFUSALS)], "skip_refused"))
     if last_move == "lower":  # I21.1: one step down, then move on
         return Scripted(reply=next_main_reply(ctx, bridge=bridge_for(ctx, trigger)))
     v5 = rules.prompt_version == "v5"

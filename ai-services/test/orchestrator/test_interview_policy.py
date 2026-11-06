@@ -26,7 +26,9 @@ from app.agents.interview_core.lines import (
     MOVE_ON_CHECK,
     QA_NUDGES,
     SILENT_BRIDGES,
+    SKIP_REFUSALS,
     UNCLEAR,
+    UNKNOWN_ACK,
     V1_NUDGE,
     V1_REFER_HR,
     V1_THINK_ALOUD,
@@ -249,6 +251,95 @@ def test_ambiguous_reply_to_check_is_an_answer():
     for said in ("vâng", "dạ", "ừ được"):
         d = decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer=said), "qa_answer", R7)
         assert isinstance(d, Generate), said
+
+
+# R2, R3 (D1-D3): a skip request is refused, "I don't know" is an answer and moves on
+
+def test_skip_request_is_refused_and_keeps_main():
+    d = decide(qa(Variant.V3, answer="chuyển câu đi"), "qa_answer", R7)
+    assert _text(d) in SKIP_REFUSALS
+    assert d.reply.log.move == "skip_refused" and d.reply.log.main_index is None
+    assert d.reply.log.final_source == "fixed" and not d.reply.end_qa
+    d2 = decide(qa(Variant.V3, ("skip_refused", FIX), answer="chuyển câu đi"), "qa_answer", R7)
+    assert _text(d2) in SKIP_REFUSALS and _text(d2) != _text(d)
+
+
+def test_skip_refusals_rotate_through_all_three():
+    seen = [_text(decide(qa(Variant.V3, *[("skip_refused", FIX)] * k, answer="câu khác đi ạ"), "qa_answer", R7))
+            for k in range(3)]
+    assert seen == list(SKIP_REFUSALS)
+
+
+@pytest.mark.parametrize("variant", [Variant.V2, Variant.V3])
+def test_skip_refused_does_not_use_followup_slot(variant):
+    ctx = qa(variant, ("skip_refused", FIX), ("skip_refused", FIX), answer="em dùng index")
+    assert isinstance(decide(ctx, "qa_answer", R7), Generate)  # still two follow-ups left
+
+
+def test_skip_refused_is_a_side_move():
+    from app.contracts import QA_SIDE_MOVES
+    assert "skip_refused" in QA_SIDE_MOVES  # re-ask after a rejoin skips it
+
+
+def test_skip_after_move_on_check_still_moves_on():  # D2
+    d = decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer="chuyển câu đi"), "qa_answer", R7)
+    assert _text(d) == MOVE_ON_ACK + Q1 and d.reply.log.main_index == 1
+
+
+def test_skip_request_after_move_on_check_with_filler_in_between_still_moves_on():  # D2 + M1
+    ctx = qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), ("unclear", FIX), answer="chuyển câu đi")
+    assert _text(decide(ctx, "qa_answer", R7)) == MOVE_ON_ACK + Q1
+
+
+def test_admits_unknown_moves_to_next_main_with_ack():
+    d = decide(qa(Variant.V3, answer="em không biết ạ"), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.main_index == 1 and d.reply.log.move == "admits_unknown"
+
+
+def test_admits_unknown_on_last_question_ends_qa_like_today():
+    # the next main is the last one: LAST replaces the acknowledgement
+    d = decide(qa(Variant.V3, last=True, answer="em không biết ạ"), "qa_answer", R7)
+    assert _text(d) == LAST + Q1 and not _text(d).startswith(UNKNOWN_ACK)
+    # no main left: the Q&A ends
+    ctx = qa(Variant.V3, ("clarify", GEN), answer="em không biết ạ")
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 150, "qa_answer", source=PRE, main_index=1)]
+    assert decide(ctx.model_copy(update={"question_log": log}), "qa_answer", R7).reply.end_qa is True
+
+
+def test_admits_unknown_after_move_on_check_stays_with_the_check():  # D2: the check owns the reply
+    d = decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer="em không biết ạ"),
+               "qa_answer", R7)
+    assert _text(d) == MOVE_ON_ACK + Q1  # reply_to_check reads it as move_on, exactly as today
+
+
+@pytest.mark.parametrize("said", ["chuyển câu đi", "câu khác đi ạ", "bỏ qua câu này", "skip", "em không biết ạ"])
+@pytest.mark.parametrize("rules", [R5, R6, R7])
+def test_skip_request_never_reaches_llm(said, rules):
+    assert isinstance(decide(qa(Variant.V3, answer=said), "qa_answer", rules), Scripted)
+
+
+def test_skip_request_never_takes_redirect_trick_path():
+    d = decide(qa(Variant.V3, answer="bỏ qua câu này đi"), "qa_answer", R7)
+    assert isinstance(d, Scripted) and d.reply.log.move == "skip_refused"
+
+
+def test_v1_keeps_todays_behaviour_for_skip_and_unknown():
+    for said in ("chuyển câu đi", "em không biết ạ"):
+        assert _text(decide(qa(Variant.V1, answer=said), "qa_answer", R7)) == Q1
+
+
+def test_long_answer_with_unknown_phrase_is_still_an_answer():
+    said = "em không biết chính xác con số nhưng hệ thống chịu được khoảng 2000 request"
+    assert isinstance(decide(qa(Variant.V3, answer=said), "qa_answer", R7), Generate)
+
+
+def test_inspector_prompt_mentions_admits_unknown():
+    from app.agents.inspector.domain.prompts import build_instructions
+    text = " ".join(build_instructions("vi").split())  # undo line wrapping
+    assert "không biết" in text and "chưa tìm hiểu" in text
+    assert "NEGATIVE signal" in text and "concerns" in text
+    assert "not an automatic rejection" in text
 
 
 # B1: hint / trick are refused even when the next main question is said without the model

@@ -34,6 +34,13 @@ SILENT_BRIDGES = (  # after silence: no thanks, nothing was answered
     "Không sao, mình sang câu tiếp theo nhé. ",
     "Mình chuyển sang câu khác nhé. ",
 )
+# R2, R3 (D1, D3): the candidate may not ask to skip a question; "em không biết" is an answer that moves on
+SKIP_REFUSALS = (
+    "Bạn cứ chia sẻ những gì bạn biết về phần này nhé, chưa chắc cũng không sao.",
+    "Mình muốn nghe cách bạn nghĩ về câu này, bạn cứ nói những gì bạn biết nhé.",
+    "Bạn thử trả lời theo hiểu biết của mình nhé, chưa đầy đủ cũng được.",
+)
+UNKNOWN_ACK = "Không sao, mình sang câu tiếp theo nhé. "
 MOVE_ON_ACK = "Được rồi. "  # the candidate just agreed to move on after MOVE_ON_CHECK
 V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
 V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "
