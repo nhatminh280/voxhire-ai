@@ -94,3 +94,17 @@ def admits_unknown(text: str) -> bool:
         return False
     spoken = [w for w in words(text) if w not in POLITE_PARTICLES]
     return spoken[:2] != ["không", "phải"]  # "không phải em không biết đâu": a denial
+
+
+# Q1: the candidate puts a short question back to the agent ("Bạn muốn tôi chia sẻ điều gì?"). Whisper often drops the
+# "?", so a phrase counts too. Only short turns: a long answer that holds "là gì" is still an answer (Claude chọn).
+ASK_BACK_MAX_WORDS = 25
+ASK_BACK = ("bạn muốn", "ý bạn là", "nghĩa là sao", "là sao", "là gì", "hỏi lại", "nói rõ hơn", "chia sẻ điều gì",
+            "chia sẻ gì", "nói lại")
+
+
+def asks_back(text: str) -> bool:
+    """A short turn that asks the agent something back: it is not an answer, and the agent's reply is free."""
+    if len(words(text)) > ASK_BACK_MAX_WORDS:
+        return False
+    return text.rstrip().endswith("?") or contains_phrase(text, ASK_BACK)

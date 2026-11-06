@@ -1,0 +1,80 @@
+{
+  "name": "26_tra_loi_khong_noi_dung_duoc_nhac_lai",
+  "description": "Ứng viên chỉ nói \"data file\" và model chọn next (như buổi 6bcd61df): agent không chuyển câu mà nhắc lại câu chính một lần; ứng viên vẫn chưa nói gì có nội dung thì agent sang câu kế bằng lời ghi nhận nhẹ (tín hiệu trừ điểm, D4, D5); buổi hoàn tất (model chạy thật với LLM giả có kịch bản)",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "next",
+        "question": "Mình sang kỹ năng kế tiếp nhé."
+      },
+      {
+        "move": "next",
+        "question": "Mình sang kỹ năng kế tiếp nhé."
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v7"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3720,
+      "text": "data file"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3760,
+      "text": "chỉ là file thôi ạ"
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ xem kế hoạch thực thi rồi thêm index cho cột đang được lọc nhiều nhất"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "texts_include": [
+      "Mình nhắc lại câu hỏi nhé: Bạn đã dùng python để giải quyết vấn đề gì, và vì sao chọn nó? Bạn cứ trả lời theo cách bạn hiểu là được.",
+      "Không sao, mình sang câu tiếp theo nhé. CV ghi bạn biết python: bạn kể một lỗi khó từng gặp với nó?"
+    ],
+    "final_sources": {
+      "fixed": 1
+    }
+  }
+}

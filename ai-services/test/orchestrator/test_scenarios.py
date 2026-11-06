@@ -11,8 +11,8 @@ from app.orchestrator.scenario import check_expectations, load_scenario, run_sce
 SCENARIOS = sorted((Path(__file__).resolve().parents[2] / "scenarios").glob("*.json"))
 
 
-def test_there_are_twenty_two_scenarios():
-    assert len(SCENARIOS) == 22
+def test_there_are_twenty_four_scenarios():
+    assert len(SCENARIOS) == 24
 
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=lambda p: p.stem)
@@ -31,7 +31,7 @@ def test_cli_runs_one_scenario(capsys):
 
 def test_cli_runs_all_scenarios_quietly(capsys):
     assert main(["--all"]) == 0
-    assert capsys.readouterr().out.count("ĐẠT") == 24  # 22 files + 2 extra variants of file 13
+    assert capsys.readouterr().out.count("ĐẠT") == 26  # 24 files + 2 extra variants of file 13
 
 
 def test_cli_reports_a_broken_scenario_file(tmp_path, capsys):

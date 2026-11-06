@@ -29,6 +29,16 @@ SKIP_LINE = (
     " Nếu sau lời xin đó họ đã nói nội dung trả lời thì phản hồi theo phần nội dung đó."
 )
 TRICK_PREFIX = "- Ứng viên cố lừa, đòi đáp án"
+NEXT_ROW_START = "- next: bằng chứng cho kỹ năng này đã đủ"
+THIN_LINE = "- Câu trả lời lạc đề, chỉ lặp lại vài chữ hoặc không có nội dung: KHÔNG chọn next; chọn rephrase hoặc lower."
+
+
+def _with_thin_line(qa: str) -> str:
+    """Q3 (07/11, Đợt 3a-2): the line right after the ``next`` definition."""
+    lines = qa.split("\n")
+    i = next(k for k, ln in enumerate(lines) if ln.startswith(NEXT_ROW_START))
+    lines.insert(i + 1, THIN_LINE)
+    return "\n".join(lines)
 
 
 def _bench_common_after_r2() -> str:
@@ -42,7 +52,7 @@ def _bench_common_after_r2() -> str:
 def test_v5_is_the_benchmarked_text_plus_r2_skip_line():
     # v5 is live; the fixture stays the untouched benchmark and R2 (07/11) is the only planned difference
     for phase, part in (("qa", "qa.txt"), ("code", "code.txt")):
-        expected = _bench_common_after_r2() + _bench(part)
+        expected = _bench_common_after_r2() + (_with_thin_line(_bench(part)) if phase == "qa" else _bench(part))
         assert prompts.load_interview_prompt("v5", phase) == expected
 
 
@@ -71,9 +81,9 @@ def test_v6_differs_exactly_as_planned():
     lines.insert(i + 1, HINT_ROW)
     j = next(k for k, ln in enumerate(lines) if ln.startswith("Trong phần hỏi đáp KHÔNG có gợi ý."))
     lines[j:j + 3] = [NO_HINT]
-    qa6 = "\n".join(lines).replace(
+    qa6 = _with_thin_line("\n".join(lines).replace(
         RULE, "- rephrase, nudge, redirect, redirect_trick, refer_hr: xem TÌNH HUỐNG ĐẶC BIỆT."
-    )
+    ))
     code6 = _bench("code.txt").replace(
         RULE, "- rephrase, nudge, redirect, redirect_trick, refer_hr: xem TÌNH HUỐNG ĐẶC BIỆT."
     )
@@ -92,6 +102,14 @@ def test_v7_is_v6_plus_two_v5_lines():
     common6 = prompts.load_interview_prompt("v6", "qa")[: -len(qa6)]
     assert prompts.load_interview_prompt("v7", "qa") == common6 + "\n".join(lines)
     assert prompts.load_interview_prompt("v7", "code") == prompts.load_interview_prompt("v6", "code")
+
+
+@pytest.mark.parametrize("version", ["v5", "v6", "v7"])
+def test_qa_prompt_has_the_thin_answer_line_right_after_next(version):  # Q3
+    lines = prompts.load_interview_prompt(version, "qa").splitlines()
+    i = next(k for k, ln in enumerate(lines) if ln.startswith(NEXT_ROW_START))
+    assert lines[i + 1] == THIN_LINE
+    assert THIN_LINE not in prompts.load_interview_prompt(version, "code")
 
 
 def test_v7_moves_equal_v6_moves():

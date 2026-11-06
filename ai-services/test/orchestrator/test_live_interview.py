@@ -23,9 +23,11 @@ from app.agents.interview_core.lines import (
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
+    ANSWER_REASK,
     HINT_REFUSAL_QA,
     QA_NUDGES,
     REGEN_REASONS,
+    UNKNOWN_ACK,
 )
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
@@ -100,10 +102,10 @@ def make_live(fake, rules=None, clock=None):
 
 
 def _entry(phase, ts, trigger, move="", source=QuestionSource.generated, main_index=None,
-           llm_error="", turn_index=None, text="x"):
+           llm_error="", turn_index=None, text="x", note=""):
     return QuestionLog(interview_id="t-1", variant=Variant.V3, phase=phase, ts=ts, trigger=trigger,
                        text=text, source=source, move=move, guard=GuardResult.not_applicable,
-                       main_index=main_index, llm_error=llm_error, turn_index=turn_index)
+                       main_index=main_index, llm_error=llm_error, turn_index=turn_index, note=note)
 
 
 def _turns(ctx, *turns):
@@ -294,7 +296,8 @@ def test_v6_hint_request_is_replaced_by_fixed_line():
 
 def test_model_next_uses_prewritten_main_without_guard():
     fake = Fake([("next", "Mình chuyển sang câu tiếp theo.")])
-    reply = make_live(fake).next_turn(qa(), "qa_answer")
+    reply = make_live(fake).next_turn(qa(answer="em xem kế hoạch thực thi trước rồi thêm chỉ mục cột đang lọc"),
+                                      "qa_answer")  # 13 words: enough content (Q2)
     log = reply.log
     assert reply.text == BRIDGES[1] + Q1
     assert (log.final_source, log.guard, log.main_index, log.source) == (
@@ -436,3 +439,55 @@ def test_bare_main_repeat_is_blocked_after_a_prefixed_main(prefix):
 def test_safe_fallback_on_silence_uses_a_silent_bridge():
     reply = LiveInterview._safe(qa(), "qa_silence", "qa", {}, GuardResult.fallback)
     assert reply.text == SILENT_BRIDGES[1] + Q1
+
+
+# --- Đợt 3a-2: Q1 note, Q2 on the LLM's "next" ------------------------------------------------------------
+
+NOTE = "answers_candidate_question"
+ASK = "Bạn muốn tôi chia sẻ điều gì?"
+FIFTEEN = "em sẽ xem kế hoạch thực thi trước rồi thêm chỉ mục cột đang lọc"
+
+
+def test_llm_next_with_no_content_reasks_the_main_question_instead():
+    fake = Fake([("next", "Mình sang kỹ năng kế tiếp nhé.")])
+    reply = make_live(fake).next_turn(qa(answer="data file"), "qa_answer")
+    assert reply.text == ANSWER_REASK.format(main=Q0) and reply.end_qa is False
+    log = reply.log
+    assert log.move == "answer_reask" and log.main_index is None and log.source == QuestionSource.fixed
+    assert log.prompt_version == "v5" and log.model == "gen-m" and len(log.llm_call_ids) == 1  # the call is kept
+    assert len(fake.gen_requests) == 1 and len(fake.guard_requests) == 0
+
+
+def test_llm_next_after_the_reask_still_no_content_moves_on_as_no_answer():
+    extra = [_entry(SessionPhase.qa, T0 + 140, "qa_answer", move="answer_reask", source=QuestionSource.fixed)]
+    reply = make_live(Fake([("next", "Sang câu khác.")])).next_turn(qa(answer="data file", log_extra=extra),
+                                                                      "qa_answer")
+    assert reply.text == UNKNOWN_ACK + Q1 and reply.log.move == "no_answer" and reply.log.main_index == 1
+    assert reply.log.model == "gen-m"
+
+
+def test_llm_next_with_enough_content_moves_on_as_before():
+    reply = make_live(Fake([("next", "Sang câu khác.")])).next_turn(qa(answer=FIFTEEN), "qa_answer")
+    assert reply.text == BRIDGES[1] + Q1
+    assert reply.log.final_source == "next_prewritten" and reply.log.main_index == 1 and reply.log.move == "next"
+
+
+def test_llm_next_on_the_last_question_is_not_blocked():
+    ctx = qa(answer="data file").model_copy(update={"qa_last_question": True})
+    assert make_live(Fake([("next", "Sang câu khác.")])).next_turn(ctx, "qa_answer").text == LAST + Q1
+
+
+def test_reply_to_a_question_back_carries_the_free_note():
+    reply = make_live(Fake([GOOD])).next_turn(qa(answer=ASK), "qa_answer")
+    assert reply.log.note == NOTE and reply.log.move
+
+
+def test_reply_to_a_normal_answer_has_no_note():
+    assert make_live(Fake([GOOD])).next_turn(qa(answer="mình xem log truy vấn"), "qa_answer").log.note == ""
+
+
+def test_third_reply_to_a_question_back_in_one_main_has_no_note():
+    two = [_entry(SessionPhase.qa, T0 + 140 + i, "qa_answer", move="clarify", note=NOTE) for i in range(2)]
+    assert make_live(Fake([GOOD])).next_turn(qa(answer=ASK, log_extra=two), "qa_answer").log.note == ""
+    one = two[:1]
+    assert make_live(Fake([GOOD])).next_turn(qa(answer=ASK, log_extra=one), "qa_answer").log.note == NOTE

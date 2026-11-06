@@ -34,7 +34,9 @@ from app.agents.interview_core.lines import (
     REGEN_REASONS,
 )
 from app.agents.interview_core.moves import turn_model
-from app.agents.interview_core.policy import Generate, Scripted, Silent, bridge_for, decide
+from app.agents.interview_core.policy import (
+    Generate, Scripted, Silent, answers_question_note, bridge_for, decide, thin_answer_reply,
+)
 from app.agents.interview_core.prompts import load_interview_prompt
 from app.agents.interview_core.scripted import fixed_reply, next_main_reply, qa_progress
 from app.llm.client import LlmClient
@@ -93,8 +95,8 @@ class LiveInterview:
         only = decision.moves[0] if len(decision.moves) == 1 else ""
         base: dict[str, Any] = {
             "source": _GENERATED, "prompt_version": rules.prompt_version,
-            "context_text": context_text, "note": decision.note,
-        }
+            "context_text": context_text, "note": decision.note or answers_question_note(ctx, trigger),
+        }  # Q1: a reply to a question the candidate asked back is free in the follow-up quota
         try:
             gen = generate(self._client, rules.generation_agents, messages, turn_type,
                            ctx.interview_id, budget)
@@ -129,8 +131,14 @@ class LiveInterview:
                 return fixed_reply(HINT_REFUSAL_QA + (main.text if main else ""), move,
                                    **{k: v for k, v in fields.items() if k != "move"})
             if move == "next" and decision.phase == "qa":
+                thin = thin_answer_reply(ctx, trigger)  # Q2: no content yet, so the model's "next" is not obeyed
+                if thin is not None and thin.log is not None:
+                    keep = ("prompt_version", "model", "gen_latency_s", "llm_call_ids", "context_text", "draft_text")
+                    thin.log = thin.log.model_copy(update={k: fields[k] for k in keep})  # keep the call it cost
+                    return thin
+                # not a follow-up: the note belongs to the line it was computed for
                 return next_main_reply(ctx, bridge=bridge_for(ctx, trigger),
-                                       **{**fields, "final_source": "next_prewritten",
+                                       **{**fields, "note": decision.note, "final_source": "next_prewritten",
                                           "guard": GuardResult.not_applicable})
             if not guard_on:
                 return _spoken(text, fields, GuardResult.off, "llm")

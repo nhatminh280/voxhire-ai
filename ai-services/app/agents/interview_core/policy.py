@@ -13,8 +13,9 @@ from pydantic import BaseModel
 
 from app.contracts import AgentReply, GuardResult, InterviewContext, QuestionDraft, QuestionLog
 from app.contracts import QA_SIDE_MOVES, QuestionSource, SessionPhase
-from app.agents.interview_core.detect import admits_unknown, asks_to_skip, detect, reply_to_check
+from app.agents.interview_core.detect import admits_unknown, asks_back, asks_to_skip, detect, reply_to_check
 from app.agents.interview_core.lines import (
+    ANSWER_REASK,
     AUDIO_CHECK,
     AUDIO_OK,
     BRIDGES,
@@ -46,12 +47,17 @@ from app.agents.interview_core.scripted import (
     review_reply,
 )
 from app.orchestrator.config import InterviewRules, switches_for
-from app.orchestrator.utterance import is_unclear
+from app.orchestrator.utterance import FILLERS, PARTICLES, is_unclear, words
 
 NOT_COUNTED = "not_counted"
 # Lines that do not use a follow-up slot; the nudge still does, as benchmarked in v7 (Claude chọn)
 UNCOUNTED_MOVES = (QA_SIDE_MOVES - {"nudge"}) | {"reask"}
 _NEG_INF = float("-inf")
+# Q1: the agent's reply to a question the candidate put back is free, two per main question (Claude chọn).
+ANSWERS_QUESTION_NOTE = "answers_candidate_question"
+FREE_ANSWERS_PER_MAIN = 2
+# Q2: fewer words than this since the main question is "no content yet" (Claude chọn, tune after a real run).
+THIN_ANSWER_WORDS = 12
 
 
 class Silent(BaseModel):
@@ -106,6 +112,66 @@ def bridge_for(ctx: InterviewContext, trigger: str) -> str:
         return ""
     asked = qa_progress(ctx).asked_main
     return SILENT_BRIDGES[asked % len(SILENT_BRIDGES)] if trigger == "qa_silence" else BRIDGES[asked % len(BRIDGES)]
+
+
+def counted_followups(since_main: list[QuestionLog]) -> list[QuestionLog]:
+    """The lines of this main question that use a follow-up slot (one source for the policy and the context).
+
+    The first ``FREE_ANSWERS_PER_MAIN`` replies to a question the candidate asked back are free (Q1); the
+    third onwards count, so asking back for ever cannot stall the quota."""
+    free, out = 0, []
+    for q in since_main:
+        if q.move in UNCOUNTED_MOVES:
+            continue
+        if q.note == ANSWERS_QUESTION_NOTE and free < FREE_ANSWERS_PER_MAIN:
+            free += 1
+            continue
+        out.append(q)
+    return out
+
+
+def answers_question_note(ctx: InterviewContext, trigger: str) -> str:
+    """Q1: the note for a generated line said right after the candidate asked back (V2/V3), else ``""``."""
+    if trigger != "qa_answer" or not switches_for(ctx.variant).followups or not asks_back(_last_candidate_text(ctx)):
+        return ""
+    free = sum(1 for q in qa_progress(ctx).since_main if q.note == ANSWERS_QUESTION_NOTE)
+    return ANSWERS_QUESTION_NOTE if free < FREE_ANSWERS_PER_MAIN else ""
+
+
+def answer_words_since_main(ctx: InterviewContext) -> int:
+    """Words the candidate said as an answer since the current main question (Q2).
+
+    Not counted: a question asked back, a request to skip, filler and the particles "nhé / nha / ạ"."""
+    p = qa_progress(ctx)
+    main_at = max((q.ts for q in ctx.question_log
+                   if q.phase == SessionPhase.qa and q.main_index == p.current_index), default=_NEG_INF)
+    turns = ctx.transcript.turns if ctx.transcript else []
+    total = 0
+    for t in turns:
+        if t.role != "candidate" or t.ts is None or t.ts <= main_at:
+            continue
+        if asks_back(t.content) or asks_to_skip(t.content):
+            continue
+        total += sum(1 for w in words(t.content) if w not in FILLERS and w not in PARTICLES)
+    return total
+
+
+def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
+    """Q2: instead of moving on with no content, say the main question once more, then move on (D4, D5).
+
+    ``None`` when this does not apply: V1, silence, the announced last question, a hint request / trick /
+    company question or the reply to our own check (they keep their handling), or enough words were said."""
+    p = qa_progress(ctx)
+    last_said = _last_candidate_text(ctx)
+    if (trigger != "qa_answer" or not switches_for(ctx.variant).followups or ctx.qa_last_question
+            or p.current_main is None or is_unclear(last_said) or detect(last_said)):
+        return None
+    last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
+    if last_move in ("move_on_check", "audio_check") or answer_words_since_main(ctx) >= THIN_ANSWER_WORDS:
+        return None
+    if any(q.move == "answer_reask" for q in p.since_main):  # one chance per main question; a rejoin "reask" is no chance
+        return next_main_reply(ctx, bridge=UNKNOWN_ACK, move="no_answer")  # a minus signal, like "không biết" (D5)
+    return fixed_reply(ANSWER_REASK.format(main=p.current_main.text), "answer_reask")
 
 
 def _next_main_refusing(ctx: InterviewContext, trigger: str) -> AgentReply:
@@ -179,9 +245,10 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if asks_to_skip(last_said):  # never granted, never sent to the model
             refused = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "skip_refused")
             return Scripted(reply=fixed_reply(SKIP_REFUSALS[refused % len(SKIP_REFUSALS)], "skip_refused"))
-    counted = [q for q in p.since_main if q.move not in UNCOUNTED_MOVES]
+    counted = counted_followups(p.since_main)
     if len(counted) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
-        return Scripted(reply=_next_main_refusing(ctx, trigger))
+        thin = thin_answer_reply(ctx, trigger)  # Q2: before moving on, but never without content
+        return Scripted(reply=thin or _next_main_refusing(ctx, trigger))
     used = {q.move for q in p.since_main}
     main = p.current_main.text if p.current_main else ""
     if not switches_for(ctx.variant).followups:  # V1: fixed protocol

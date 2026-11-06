@@ -5,6 +5,7 @@ PHẦN ĐANG DIỄN RA: HỎI ĐÁP. Nước đi được dùng:
 - challenge: khi câu trả lời đã tốt (nhất là mid/senior), đặt MỘT tình huống mới khó hơn mà chưa ai nhắc tới, cùng kỹ năng đang hỏi; không xoáy lại điều họ đã giải thích.
 - lower: hạ độ khó khi ứng viên bí hoặc không biết.
 - next: bằng chứng cho kỹ năng này đã đủ → một câu chuyển ý ngắn sang kỹ năng kế tiếp trong kế hoạch.
+- Câu trả lời lạc đề, chỉ lặp lại vài chữ hoặc không có nội dung: KHÔNG chọn next; chọn rephrase hoặc lower.
 - rephrase, nudge, redirect, redirect_trick, refer_hr: xem TÌNH HUỐNG ĐẶC BIỆT.
 - hint_request: ứng viên xin gợi ý. Chỉ chọn nước đi này, để question là chuỗi rỗng; hệ thống sẽ tự trả lời.
 Trong phần hỏi đáp KHÔNG có gợi ý. Ứng viên xin gợi ý → chọn hint_request.

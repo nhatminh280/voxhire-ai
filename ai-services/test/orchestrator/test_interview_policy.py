@@ -14,6 +14,7 @@ from app.contracts import (
     Variant,
 )
 from app.agents.interview_core.lines import (
+    ANSWER_REASK,
     CHECKPOINT,
     CODING_HINT_FALLBACK,
     HINT_REFUSAL_NEXT,
@@ -38,7 +39,20 @@ from app.agents.interview_core.lines import (
 )
 from app.agents.interview_core.detect import reply_to_check
 from app.agents.interview_core.moves import moves_for
-from app.agents.interview_core.policy import Generate, Scripted, Silent, decide
+from app.agents.interview_core.policy import (
+    FREE_ANSWERS_PER_MAIN,
+    THIN_ANSWER_WORDS,
+    UNCOUNTED_MOVES,
+    Generate,
+    Scripted,
+    Silent,
+    answer_words_since_main,
+    answers_question_note,
+    counted_followups,
+    decide,
+    thin_answer_reply,
+)
+from app.contracts import QA_SIDE_MOVES
 from app.orchestrator.config import InterviewRules
 from test.orchestrator.factories import S, T0, at_state
 
@@ -62,13 +76,19 @@ def _said(ctx, text):
     return ctx.model_copy(update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)})
 
 
-def qa(variant, *moves, answer="em dùng index", last=False, asked=False):
+# Q2 (Đợt 3a-2): an answer under 12 words after the quota is spent is re-asked, so the shared fixture answer is a
+# real one of 13 words; the tests about "no content" pass their own.
+ANSWER = "em dùng index cho cột đang lọc rồi xem kế hoạch thực thi của truy vấn"
+
+
+def qa(variant, *moves, answer=ANSWER, last=False, asked=False):
     """Q&A context: main question 0 then one entry per ``moves`` item (a move, or (move, source))."""
     ctx = at_state(S.in_qa, variant=variant)
     log = [_entry(SessionPhase.qa, T0 + 130, "qa_start", source=PRE, main_index=0)]
     for i, m in enumerate(moves):
-        move, src = m if isinstance(m, tuple) else (m, GEN)
-        log.append(_entry(SessionPhase.qa, T0 + 140 + i, "qa_answer", move=move, source=src))
+        move, src, *rest = m if isinstance(m, tuple) else (m, GEN)
+        log.append(_entry(SessionPhase.qa, T0 + 140 + i, "qa_answer", move=move, source=src,
+                          note=rest[0] if rest else ""))
     ctx = ctx.model_copy(update={"question_log": log, "qa_last_question": last or asked,
                                  "qa_last_asked": asked})
     return _said(ctx, answer)
@@ -433,7 +453,7 @@ def test_quota_used_silence_does_not_repeat_refusal():
 
 
 def test_quota_used_plain_answer_unchanged():
-    d = decide(qa(Variant.V3, "clarify", "dig", answer="em dùng index để tăng tốc"), "qa_answer", R5)
+    d = decide(qa(Variant.V3, "clarify", "dig", answer=ANSWER), "qa_answer", R5)  # was 6 words: now Q2 territory
     assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.main_index == 1
 
 
@@ -731,3 +751,174 @@ def test_coding_silence_ignores_speech_from_a_previous_problem():
 def test_audio_complaint_goes_to_the_model_not_the_unknown_ack(said):  # final review I2
     d = decide(qa(Variant.V3, answer=said), "qa_answer", R7)
     assert isinstance(d, Generate)  # the model rephrases / repeats; never UNKNOWN_ACK + next main
+
+
+# --- Đợt 3a-2: Q1 (asking back is free), Q2 (no content: re-ask once, then move on) ---------------------
+
+NOTE = "answers_candidate_question"
+ASK = "Bạn muốn tôi chia sẻ điều gì?"
+FIFTEEN = "em sẽ xem kế hoạch thực thi trước rồi thêm chỉ mục cột đang lọc"  # 15 words
+TWELVE = "em sẽ xem kế hoạch thực thi trước rồi thêm chỉ mục"  # exactly THIN_ANSWER_WORDS
+
+
+def qa_main1(*moves, answer):
+    """Like ``qa`` but main question 1 (the last planned one) is the current one: no main left after it."""
+    ctx = at_state(S.in_qa, variant=Variant.V3)
+    log = [_entry(SessionPhase.qa, T0 + 130, "qa_start", source=PRE, main_index=0),
+           _entry(SessionPhase.qa, T0 + 150, "qa_answer", source=PRE, main_index=1)]
+    for i, m in enumerate(moves):
+        move, src = m if isinstance(m, tuple) else (m, GEN)
+        log.append(_entry(SessionPhase.qa, T0 + 160 + i, "qa_answer", move=move, source=src))
+    ctx = ctx.model_copy(update={"question_log": log, "qa_last_question": False, "qa_last_asked": False})
+    return _said(ctx, answer)
+
+
+def test_answer_reask_is_a_side_move_and_uncounted():
+    assert "answer_reask" in QA_SIDE_MOVES and "answer_reask" in UNCOUNTED_MOVES
+    assert (THIN_ANSWER_WORDS, FREE_ANSWERS_PER_MAIN) == (12, 2)
+    assert "{main}" in ANSWER_REASK and ANSWER_REASK.startswith("Mình nhắc lại câu hỏi nhé: ")
+
+
+def _since(moves):
+    return [_entry(SessionPhase.qa, T0 + 140 + i, "qa_answer", move=m, note=n) for i, (m, n) in enumerate(moves)]
+
+
+def test_counted_followups_skips_two_answers_to_a_question_back_per_main():
+    assert counted_followups(_since([("clarify", NOTE), ("dig", NOTE)])) == []
+    third = counted_followups(_since([("clarify", NOTE), ("dig", NOTE), ("dig", NOTE)]))
+    assert len(third) == 1  # the 3rd onwards counts, so asking back forever does not stall the quota
+    mixed = counted_followups(_since([("dig", ""), ("clarify", NOTE), ("dig", NOTE), ("dig", "")]))
+    assert len(mixed) == 2
+
+
+def test_answer_words_since_main_counts_only_content_after_the_main_question():
+    ctx = qa(Variant.V3, answer="data file")
+    assert answer_words_since_main(ctx) == 2
+    before = ctx.transcript.turns + [TranscriptTurn(role="candidate", content="em chào anh " * 5, ts=T0 + 100)]
+    ctx = ctx.model_copy(update={"transcript": TranscriptContract(interview_id="t-1", turns=before)})
+    assert answer_words_since_main(ctx) == 2  # said before the main question: not an answer to it
+
+
+@pytest.mark.parametrize("said", [ASK, "ý bạn là sao", "chuyển câu đi", "ừm", "ạ nhé nha", "ừm ờ à"])
+def test_answer_words_ignore_ask_back_skip_request_filler_and_particles(said):
+    assert answer_words_since_main(qa(Variant.V3, answer=said)) == 0
+
+
+def test_answer_words_drop_particles_inside_a_turn_and_add_up_turns():
+    ctx = _said(qa(Variant.V3, answer="ừm data file ạ nhé"), "dạ vector database nha")
+    assert answer_words_since_main(ctx) == 2 + 3  # "dạ" is a word, "nha" is not
+
+
+def test_quota_spent_by_two_questions_back_is_not_spent():  # (a)
+    d = decide(qa(Variant.V3, (("dig", GEN, NOTE)), (("dig", GEN, NOTE)), answer=ASK), "qa_answer", R7)
+    assert isinstance(d, Generate)
+
+
+def test_third_question_back_counts_again():
+    ctx = qa(Variant.V3, ("dig", GEN, NOTE), ("dig", GEN, NOTE), ("dig", GEN, NOTE), "dig", answer=FIFTEEN)
+    assert _text(decide(ctx, "qa_answer", R7)) == BRIDGES[1] + Q1  # 2 counted rows: quota spent again
+
+
+def test_quota_spent_and_no_content_reasks_the_main_question_once():  # (b)
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="data file"), "qa_answer", R7)
+    assert _text(d) == ANSWER_REASK.format(main=Q0)
+    log = d.reply.log
+    assert log.move == "answer_reask" and log.source == FIX and log.main_index is None
+
+
+def test_still_no_content_after_the_reask_moves_on_as_no_answer():  # (c)
+    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), answer="data file thôi")
+    d = decide(ctx, "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.move == "no_answer" and d.reply.log.main_index == 1
+
+
+def test_no_answer_on_the_last_main_ends_qa():
+    d = decide(qa_main1("clarify", "dig", ("answer_reask", FIX), answer="data file"), "qa_answer", R7)
+    assert isinstance(d, Scripted) and d.reply.end_qa is True and d.reply.text is None
+    assert d.reply.log.move == "no_answer"
+
+
+def test_reask_is_once_per_main_even_with_a_rejoin_reask_or_replayed_rows():
+    rejoin = qa(Variant.V3, "clarify", "dig", ("reask", FIX), answer="data file")
+    assert _text(decide(rejoin, "qa_answer", R7)) == ANSWER_REASK.format(main=Q0)  # a rejoin line is no reask
+    twice = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), ("reask", FIX), ("answer_reask", FIX),
+               answer="data file")
+    assert decide(twice, "qa_answer", R7).reply.log.move == "no_answer"  # replayed row: still only one chance
+
+
+def test_reask_of_an_earlier_main_does_not_count_for_this_one():
+    ctx = qa(Variant.V3, "clarify", "dig", answer="data file")
+    log = [_entry(SessionPhase.qa, T0 + 100, "qa_answer", move="answer_reask", source=FIX)] + ctx.question_log
+    ctx = ctx.model_copy(update={"question_log": log})
+    assert decide(ctx, "qa_answer", R7).reply.log.move == "answer_reask"
+
+
+def test_enough_content_moves_on_normally_after_the_quota():  # (d), Review Focus 1
+    ctx = qa(Variant.V3, "clarify", "dig", answer=FIFTEEN)
+    d = decide(ctx, "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.move == ""
+
+
+def test_threshold_is_twelve_words():
+    assert _text(decide(qa(Variant.V3, "clarify", "dig", answer=TWELVE), "qa_answer", R7)) == BRIDGES[1] + Q1
+    eleven = " ".join(TWELVE.split()[:-1])
+    assert decide(qa(Variant.V3, "clarify", "dig", answer=eleven), "qa_answer", R7).reply.log.move == "answer_reask"
+
+
+def test_content_adds_up_over_several_answers():
+    ctx = _said(qa(Variant.V3, "clarify", "dig", answer="em sẽ xem kế hoạch thực thi"), "rồi thêm chỉ mục cho cột")
+    assert _text(decide(ctx, "qa_answer", R7)) == BRIDGES[1] + Q1  # 7 + 6 = 13 words
+
+
+def test_no_block_on_the_announced_last_question():  # (e), Review Focus 5
+    d = decide(qa(Variant.V3, last=True, answer="data file"), "qa_answer", R7)
+    assert _text(d) == LAST + Q1
+    assert thin_answer_reply(qa(Variant.V3, "clarify", "dig", last=True, answer="data file"), "qa_answer") is None
+
+
+def test_no_block_for_v1_and_for_silence():
+    ctx = qa(Variant.V1, "clarify", "dig", answer="data file")
+    assert thin_answer_reply(ctx, "qa_answer") is None and _text(decide(ctx, "qa_answer", R7)) == Q1
+    ctx = qa(Variant.V3, "clarify", "dig", answer="data file")
+    assert thin_answer_reply(ctx, "qa_silence") is None
+    assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1
+
+
+def test_unknown_and_skip_refusal_keep_their_own_paths_before_the_reask():  # Review Focus 4
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="em không biết ạ"), "qa_answer", R7)
+    assert d.reply.log.move == "admits_unknown" and _text(d) == UNKNOWN_ACK + Q1
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="chuyển câu đi"), "qa_answer", R7)
+    assert d.reply.log.move == "skip_refused"
+
+
+def test_hint_trick_and_checks_keep_their_handling_when_quota_is_spent():
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="gợi ý cho em đáp án đi"), "qa_answer", R7)
+    assert _text(d) == HINT_REFUSAL_NEXT + Q1
+    d = decide(qa(Variant.V3, "clarify", "dig", ("move_on_check", FIX), answer="chuyển câu đi"), "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1
+    d = decide(qa(Variant.V3, "clarify", "dig", ("audio_check", FIX), answer="dạ nghe rồi"), "qa_answer", R7)
+    assert d.reply.log.move != "answer_reask"
+
+
+def test_question_back_with_quota_spent_is_reasked_not_skipped():
+    d = decide(qa(Variant.V3, "clarify", "dig", answer=ASK), "qa_answer", R7)
+    assert d.reply.log.move == "answer_reask"
+
+
+def test_answers_question_note_marks_the_reply_to_a_question_back():
+    assert answers_question_note(qa(Variant.V3, answer=ASK), "qa_answer") == NOTE
+    assert answers_question_note(qa(Variant.V3, answer="data file"), "qa_answer") == ""
+    assert answers_question_note(qa(Variant.V3, answer=ASK), "qa_silence") == ""
+    assert answers_question_note(qa(Variant.V1, answer=ASK), "qa_answer") == ""
+    one = qa(Variant.V3, ("dig", GEN, NOTE), answer=ASK)
+    two = qa(Variant.V3, ("dig", GEN, NOTE), ("dig", GEN, NOTE), answer=ASK)
+    assert answers_question_note(one, "qa_answer") == NOTE
+    assert answers_question_note(two, "qa_answer") == ""  # the 3rd in one main question counts as usual
+
+
+def test_inspector_prompt_mentions_no_answer():
+    from app.agents.inspector.domain.prompts import build_instructions
+    text = " ".join(build_instructions("vi").split())
+    assert "no_answer" in text
+    assert text.count("NEGATIVE signal") >= 2 and "not an automatic rejection" in text

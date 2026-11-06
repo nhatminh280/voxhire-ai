@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.agents.interview_core.detect import admits_unknown, asks_to_skip
+from app.agents.interview_core.detect import admits_unknown, asks_back, asks_to_skip
 
 
 @pytest.mark.parametrize("said,want", [
@@ -51,3 +51,29 @@ def test_admits_unknown_short_only(said, want):
                                   "em nghe chưa rõ ạ", "em nghe không kịp ạ", "em nghe không được ạ"])
 def test_audio_complaint_is_not_an_admission(said):
     assert admits_unknown(said) is False
+
+
+# Q1: a short question put back to the agent ("ý bạn là sao") is not an answer and not a counted follow-up
+@pytest.mark.parametrize("said", [
+    "Bạn muốn tôi chia sẻ điều gì?",
+    "những thành phần của bạn ở đây là những thành phần gì những module hay là bạn muốn mình chia sẻ về mô hình",
+    "ý bạn là sao",
+    "dạ anh nói rõ hơn giúp em với",  # no "?": Whisper drops it, the phrase carries it
+    "Anh có thể nói lại câu hỏi không?",
+])
+def test_asks_back_true(said):
+    assert asks_back(said) is True
+
+
+@pytest.mark.parametrize("said", [
+    "em không biết",
+    "data file",
+    # > 25 words: a real, long answer is never a question back, even with "là gì" or a closing "?"
+    "em nghĩ agentic rag là một chatbot lấy tài liệu từ kho vector rồi để mô hình tự quyết định có cần tìm thêm "
+    "hay không, và nó gọi các công cụ khác nhau tùy câu hỏi, chứ em chưa rõ nó là gì chính xác",
+    "em nghĩ agentic rag là một chatbot lấy tài liệu từ kho vector rồi để mô hình tự quyết định có cần tìm thêm "
+    "hay không và gọi các công cụ khác nhau tùy câu hỏi, như vậy có đúng không?",
+    "em dùng index cho cột đang lọc",
+])
+def test_asks_back_false(said):
+    assert asks_back(said) is False

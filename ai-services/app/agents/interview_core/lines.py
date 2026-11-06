@@ -41,6 +41,8 @@ SKIP_REFUSALS = (
     "Bạn thử trả lời theo hiểu biết của mình nhé, chưa đầy đủ cũng được.",
 )
 UNKNOWN_ACK = "Không sao, mình sang câu tiếp theo nhé. "
+# D4, D5: no content after the quota or an LLM "next": say the question once more, then move on (Claude chọn)
+ANSWER_REASK = "Mình nhắc lại câu hỏi nhé: {main} Bạn cứ trả lời theo cách bạn hiểu là được."
 MOVE_ON_ACK = "Được rồi. "  # the candidate just agreed to move on after MOVE_ON_CHECK
 V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
 V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "
