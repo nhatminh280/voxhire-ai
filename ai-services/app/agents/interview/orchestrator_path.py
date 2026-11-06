@@ -166,6 +166,10 @@ class OrchestratorDriver:
         self._reply_issued_at: float | None = None
         self._reply_playing_at: float | None = None
         self._user_speaking_at: float | None = None
+        # R4 expiry: the FIRST "speaking" since the previous candidate turn closed (a turn closes when
+        # on_candidate_turn consumes it, when it is empty or dropped, and on drop / rejoin). A fragment
+        # held for merging belongs to the same turn, so a hold does not reset it.
+        self._turn_speech_at: float | None = None
 
     # ----- R4 timing seam (called by the agent wiring on livekit state changes) -----
 
@@ -176,11 +180,15 @@ class OrchestratorDriver:
 
     def note_user_speaking(self) -> None:
         """The candidate's state turned "speaking" (VAD start of speech)."""
-        self._user_speaking_at = self._clock()
+        now = self._clock()
+        self._user_speaking_at = now
+        if self._turn_speech_at is None:  # only the first one since the last turn closed
+            self._turn_speech_at = now
 
     def drop_continuation(self) -> None:
         """The cut led to no turn (empty or dropped transcript, drop, rejoin): nothing to continue."""
         self._continuation = False
+        self._turn_speech_at = None
 
     # ----- events -----
 
@@ -310,6 +318,7 @@ class OrchestratorDriver:
         self.away = False  # before the send: ticks may resume as soon as the server knows
         self._left_sent = False  # a later close must tell the server again
         self._continuation = False  # R4: whatever was cut before the drop is over
+        self._turn_speech_at = None
         if not self.ended:
             await self._send_and_handle({"type": "candidate_rejoined"})
 
@@ -331,6 +340,7 @@ class OrchestratorDriver:
             return
         self.away = True  # at once: ticks pause while candidate_left is in flight
         self._continuation = False  # R4: the answer they were continuing is gone with the connection
+        self._turn_speech_at = None
         try:
             async with self._send_lock:
                 resp = await self._post({"type": "candidate_left"})
@@ -375,6 +385,7 @@ class OrchestratorDriver:
     async def on_candidate_turn(self, text: str) -> None:
         if self.ended or not text.strip():
             self._continuation = False  # R4: the cut led to no turn
+            self._turn_speech_at = None  # the turn closed empty: the next speech starts a new one
             return
         if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
             self._merge_buf.append(text)
@@ -382,13 +393,13 @@ class OrchestratorDriver:
             return
         merge = self._continuation  # R4: read now, a later cut belongs to the next reply
         self._continuation = False
+        turn_at, self._turn_speech_at = self._turn_speech_at, None  # this turn closes: the next starts afresh
         if merge:
-            # the expiry counts to when the speech STARTED, not to when its turn arrived: a long answer
-            # that went on for many seconds is still the continuation. Speech seen since the cut (the
-            # latest "speaking", not older than the speech that caused the cut) gives the start; with none,
-            # the arrival time stands in.
-            user_at = self._user_speaking_at
-            started = user_at if user_at is not None and user_at >= self._cut_candidate_at else self._clock()
+            # the expiry counts to when the turn's speech STARTED, not to when it arrived and not to its
+            # last segment: a long answer with pauses (several "speaking" events) is still the
+            # continuation. The start is the first "speaking" since the previous turn closed, when it is
+            # not older than the speech that caused the cut; with none, the arrival time stands in.
+            started = turn_at if turn_at is not None and turn_at >= self._cut_candidate_at else self._clock()
             if started - self._cut_seen_at > CONTINUATION_TTL_S:
                 logger.info("continuation expired: the next speech began more than %.0f s after the cut",
                             CONTINUATION_TTL_S)
