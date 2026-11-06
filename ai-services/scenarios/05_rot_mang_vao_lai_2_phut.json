@@ -11,5 +11,5 @@
     {"do": "wait", "s": 880},
     {"do": "items", "passed": 3, "total": 3}
   ],
-  "expect": {"state": "completed", "validity": "valid", "problems": 2, "auto_submitted": [true, false], "item_times": [[193, 1093], [1203, 1218]], "hr_notices": ["scheduled", "disconnected", "rejoined", "report_ready"]}
+  "expect": {"state": "completed", "validity": "valid", "problems": 2, "auto_submitted": [true, false], "item_times": [[195, 1095], [1205, 1220]], "hr_notices": ["scheduled", "disconnected", "rejoined", "report_ready"]}
 }

@@ -1,0 +1,26 @@
+{
+  "name": "24_het_cau_hoi_con_gio",
+  "description": "Plan hết câu chính khi phần hỏi đáp còn nhiều giờ (chưa tới lời nhắc 2 phút), câu trả lời cho câu chính cuối có hai mảnh cách nhau 1,5 giây: phần làm bài chỉ mở ở lần kiểm tra sau khi ứng viên nói xong, nên cả hai mảnh nằm trong phần hỏi đáp (R5, final review C1)",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"type": "candidate_spoke", "ts": 3693, "text": "Em dùng Python để viết các script xử lý dữ liệu hằng ngày"},
+    {"type": "candidate_spoke", "ts": 3713, "text": "Em từng gặp lỗi tràn bộ nhớ khi đọc file quá lớn"},
+    {"type": "candidate_spoke", "ts": 3733, "text": "Em dùng SQL để tổng hợp báo cáo doanh thu theo tháng"},
+    {"type": "candidate_spoke", "ts": 3753, "text": "Em từng viết truy vấn bị khoá bảng khi cập nhật hàng loạt"},
+    {"type": "candidate_spoke", "ts": 3773, "text": "Em dùng Docker để đóng gói dịch vụ cho cả nhóm cùng chạy"},
+    {"type": "candidate_spoke", "ts": 3793, "text": "Em đã dùng Docker Compose cho đồ án tốt nghiệp"},
+    {"type": "candidate_spoke", "ts": 3794.5, "text": "để chạy chung cơ sở dữ liệu và ứng dụng web"},
+    {"type": "tick", "ts": 3795},
+    {"type": "tick", "ts": 3796.5},
+    {"do": "items", "passed": 3, "total": 3}
+  ],
+  "expect": {
+    "state": "completed",
+    "problems": 2,
+    "texts_not_contain": ["câu cuối nhé"],
+    "state_at": [[193, "in_qa"], [194.5, "in_qa"], [195, "in_qa"], [196.5, "in_coding"]]
+  }
+}

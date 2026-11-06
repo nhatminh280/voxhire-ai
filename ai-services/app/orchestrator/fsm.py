@@ -701,6 +701,8 @@ def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effec
         if e.log is not None:  # a turn the guard or the agent kept silent: still a labelled outcome
             _log_question(c, e, None)
         if c.state == S.in_qa:
+            if e.end_qa and e.trigger == "qa_answer":
+                return _hold_last_answer(c, c.last_candidate_at or e.ts, r)  # R5: the plan ran out mid-answer
             if e.end_qa or e.trigger in QA_OPENING_TRIGGERS:
                 return _enter_coding(c, e.ts, r)  # no Q&A question left
             return []  # silent reply to a nudge: Q&A stays open
@@ -717,6 +719,8 @@ def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effec
     if e.log is not None:
         _log_question(c, e, idx)
     if c.state == S.in_qa and e.end_qa:
+        if e.trigger == "qa_answer":  # R5: a closing line after the last answer; the answer may go on
+            return _hold_last_answer(c, c.last_candidate_at or e.ts, r)
         return _enter_coding(c, e.ts, r)
     return []
 
