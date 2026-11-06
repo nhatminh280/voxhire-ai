@@ -130,6 +130,16 @@ async def app_client(_db_ready, tmp_path_factory):
     app.dependency_overrides[
         require_hr_or_service
     ] = override_require_hr_or_service
+    # Interview route guards (candidate link / owning HR / service key): act
+    # as the owning HR user. The hr join-token path still runs the real JWT
+    # decode (get_current_user_optional is not overridden).
+    from app.api.deps import CANDIDATE_OR_STAFF, STAFF_ONLY, Principal
+
+    async def override_interview_guard():
+        return Principal("hr", stub_user)
+
+    app.dependency_overrides[CANDIDATE_OR_STAFF.dependency] = override_interview_guard
+    app.dependency_overrides[STAFF_ONLY.dependency] = override_interview_guard
 
     stub_plan = InterviewPlan(
         interview_brief=(

@@ -21,6 +21,7 @@ import {
   mergeBackfill,
   restoreProblemState,
   secondsLeft,
+  phasesFromOutline,
 } from './roomMessages.js'
 
 function phaseMsg(over = {}) {
@@ -383,5 +384,25 @@ describe('multi-problem coding part (issue #7)', () => {
     assert.equal(secondsLeft(s), null)
     const past = { ...applyProblemEvent(null, problemMsg({ deadline: 10 })), offset: 0 }
     assert.equal(secondsLeft(past, 20_000), 0)
+  })
+})
+
+describe('phasesFromOutline', () => {
+  it('labels questions by global position, never by their text', () => {
+    const phases = phasesFromOutline([
+      { id: 'p1', kind: 'qa', title: 'Backend', question_ids: ['q1', 'q2'] },
+      { id: 'p2', kind: 'qa', title: 'Behaviour', question_ids: ['q3'] },
+    ])
+    assert.deepEqual(phases[1].questions, [{ id: 'q3', text: 'Question 3' }])
+    assert.equal(phases[0].title, 'Backend')
+  })
+
+  it('uses the Vietnamese label for a vi session', () => {
+    const [phase] = phasesFromOutline([{ id: 'p', kind: 'qa', title: 'T', question_ids: ['a'] }], 'vi')
+    assert.equal(phase.questions[0].text, 'Câu 1')
+  })
+
+  it('returns no phases without an outline', () => {
+    assert.deepEqual(phasesFromOutline(undefined), [])
   })
 })

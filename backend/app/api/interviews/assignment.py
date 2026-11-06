@@ -18,6 +18,7 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import CANDIDATE_OR_STAFF, STAFF_ONLY
 from app.api.interviews._shared import (
     _ch_system_event,
     _ch_testcase,
@@ -42,6 +43,7 @@ from app.schemas.interview import (
 from app.services import (
     activity_log_service,
     assignment_agent,
+    candidate_view,
     clickhouse_log_service,
     coding_assistant_service,
     conversation_log_service,
@@ -55,6 +57,7 @@ router = APIRouter(prefix="/interviews", tags=["interviews"])
 
 @router.post(
     "/{interview_id}/run-code",
+    dependencies=[CANDIDATE_OR_STAFF],
     response_model=RunCodeResponse,
     summary="Execute candidate Python code (MVP: subprocess with 10s timeout)",
 )
@@ -283,6 +286,7 @@ def _execute_python(code: str, problem: dict | None = None) -> RunCodeResponse:
 
 @router.post(
     "/{interview_id}/code-assist",
+    dependencies=[CANDIDATE_OR_STAFF],
     response_model=CodeAssistResponse,
     summary="Ask the in-editor coding assistant (candidate-facing AI chat)",
 )
@@ -347,6 +351,7 @@ async def code_assist(
 
 @router.post(
     "/{interview_id}/set-assistant",
+    dependencies=[STAFF_ONLY],
     summary="Enable/disable the candidate's coding assistant (called by the agent)",
 )
 async def set_assistant(
@@ -373,6 +378,7 @@ async def set_assistant(
 
 @router.post(
     "/{interview_id}/generate-assignment",
+    dependencies=[STAFF_ONLY],
     response_model=Assignment,
     summary="Generate a coding/cognitive assignment (Code Assignment Agent)",
 )
@@ -448,6 +454,7 @@ async def generate_assignment(
 
 @router.get(
     "/{interview_id}/coding-assistant",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Get whether the AI coding assistant is enabled for this interview",
 )
 async def get_coding_assistant(
@@ -462,6 +469,7 @@ async def get_coding_assistant(
 
 @router.post(
     "/{interview_id}/coding-assistant",
+    dependencies=[STAFF_ONLY],
     summary="Enable/disable the in-machine AI coding assistant (MCP tool target)",
 )
 async def set_coding_assistant(
@@ -504,6 +512,7 @@ async def set_coding_assistant(
 
 @router.post(
     "/{interview_id}/submit-assignment",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Submit the candidate's assignment answers (coding code or cognitive answers)",
 )
 async def submit_assignment(
@@ -572,7 +581,12 @@ async def submit_assignment(
 
     # B2: the candidate submitted the part they were on (quiz or code).
     orchestrator_client.forward_event(interview, {"type": "part_submitted"})
-    return {"ok": True, **result}
+    response = {"ok": True, **result}
+    if req.type == "cognitive":
+        # The candidate view withholds the MCQ key until now; hand it back
+        # with the submission so the review screen can mark each answer.
+        response["answer_key"] = candidate_view.answer_key(interview.assignment)
+    return response
 
 
 async def _submit_problem(

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '@/components/icons.jsx'
 import { LETTERS } from '@/constants/cognitive.js'
+import { candidateHeaders } from '@/utils/candidateAuth.js'
 
 async function submitAnswers(interviewId, answers) {
   try {
     const res = await fetch(`/api/v1/interviews/${interviewId}/submit-assignment`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
       body: JSON.stringify({ type: 'cognitive', answers }),
     })
     if (res.ok) return res.json()
@@ -22,7 +23,7 @@ async function syncAnswers(interviewId, answers) {
   try {
     await fetch(`/api/v1/interviews/${interviewId}/sync-answers`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
       body: JSON.stringify({ answers }),
     })
   } catch {
@@ -31,7 +32,14 @@ async function syncAnswers(interviewId, answers) {
 }
 
 export default function CognitivePanel({ interviewId, test, savedAnswers = null, finished = false, onDone }) {
-  const questions = useMemo(() => test?.questions ?? [], [test])
+  // The candidate view withholds each question's answer/explanation until the
+  // test is submitted; the submit response hands them back as answer_key
+  // (after a reload of a finished test they are already in `test`).
+  const [answerKey, setAnswerKey] = useState(null)
+  const questions = useMemo(() => {
+    const base = test?.questions ?? []
+    return answerKey ? base.map((q, i) => ({ ...q, ...(answerKey[i] || {}) })) : base
+  }, [test, answerKey])
   // Seed from any persisted answers (restored on remount) so toggling back into
   // the test never wipes what the candidate already selected.
   const [answers, setAnswers] = useState(() => {
@@ -59,8 +67,8 @@ export default function CognitivePanel({ interviewId, test, savedAnswers = null,
   const answeredCount = answers.filter((a) => a !== null).length
   const allAnswered = questions.length > 0 && answeredCount === questions.length
 
-  // Local score using the embedded answer keys, so the candidate sees a result
-  // even before the backend grader endpoint exists.
+  // Score from the answer key (returned by the submit call; graded on the
+  // backend as well).
   const score = useMemo(() => {
     if (!submitted) return null
     let correct = 0
@@ -84,7 +92,8 @@ export default function CognitivePanel({ interviewId, test, savedAnswers = null,
   async function handleSubmit() {
     if (!allAnswered || submitting) return
     setSubmitting(true)
-    await submitAnswers(interviewId, answers)
+    const res = await submitAnswers(interviewId, answers)
+    if (Array.isArray(res?.answer_key)) setAnswerKey(res.answer_key)
     setSubmitted(true)
     setSubmitting(false)
   }

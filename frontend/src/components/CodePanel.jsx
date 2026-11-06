@@ -5,6 +5,7 @@ import CodeAssistant from '@/components/CodeAssistant.jsx'
 import Markdown from '@/components/Markdown.jsx'
 import ToggleChip from '@/components/ToggleChip.jsx'
 import { DIFFICULTY_STYLE, FALLBACK_STARTER } from '@/constants/code.js'
+import { candidateHeaders } from '@/utils/candidateAuth.js'
 
 function TestResultRow({ result }) {
   const ok = result.passed
@@ -47,7 +48,7 @@ async function syncCode(interviewId, code, problemIndex = null) {
   try {
     await fetch(`/api/v1/interviews/${interviewId}/sync-code`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
       body: JSON.stringify(withProblemIndex({ code }, problemIndex)),
     })
   } catch {
@@ -133,7 +134,7 @@ export default function CodePanel({
     try {
       const res = await fetch(`/api/v1/interviews/${interviewId}/run-code`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
         body: JSON.stringify(withProblemIndex({ code, language: 'python' }, problemIndex)),
       })
       setResult(await res.json())
@@ -154,7 +155,7 @@ export default function CodePanel({
     try {
       await fetch(`/api/v1/interviews/${interviewId}/submit-assignment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
         body: JSON.stringify(withProblemIndex({ type: 'coding', code, mode: codingMode }, problemIndex)),
       })
     } catch { /* non-critical */ }

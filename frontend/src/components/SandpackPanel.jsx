@@ -11,6 +11,7 @@ import CodeAssistant from '@/components/CodeAssistant.jsx'
 import Markdown from '@/components/Markdown.jsx'
 import ToggleChip from '@/components/ToggleChip.jsx'
 import { DIFFICULTY_STYLE } from '@/constants/code.js'
+import { candidateHeaders } from '@/utils/candidateAuth.js'
 
 // Multi-problem mode (issue #7): every code API names the problem it is for;
 // the backend 409s a stale one. null = single-problem session (field omitted).
@@ -26,7 +27,7 @@ async function syncSandboxFiles(interviewId, files, problemIndex = null) {
     }
     await fetch(`/api/v1/interviews/${interviewId}/sync-sandbox`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
       body: JSON.stringify(withProblemIndex({ files: payload }, problemIndex)),
     })
   } catch {
@@ -97,7 +98,7 @@ function SandpackContent({ interviewId, ai, assistantEnabled, finished, onDone, 
       }
       await fetch(`/api/v1/interviews/${interviewId}/submit-assignment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
         body: JSON.stringify(withProblemIndex({ type: 'sandbox', files: payload }, problemIndex)),
       })
     } catch { /* non-critical */ }

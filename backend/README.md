@@ -103,12 +103,13 @@ POST /api/v1/interviews/{id}/end
 | `POST` | `/api/v1/interviews/{id}/resend-invite` | Re-mint the link from the current public URL and resend (SCHEDULED only) |
 | `POST` | `/api/v1/interviews/generate-link` | Deprecated alias: draft + plan + approve in one request |
 | `GET` | `/api/v1/interviews` | Interviews for the HR user or a service caller |
-| `GET` | `/api/v1/interviews/{id}` | Interview details |
+| `GET` | `/api/v1/interviews/{id}` | Interview details (owning HR or service key only) |
+| `GET` | `/api/v1/interviews/{id}/candidate-view` | The candidate room's view: no plan text, report or CV; MCQ key only after submission |
 | `GET` | `/api/v1/interviews/{id}/join-token` | LiveKit token: `role=candidate` (publishes, dispatches the agent) or `role=hr` (JWT + owner; subscribe-only observer, mic only when `HR_VOICE_ENABLED`) |
 | `POST` | `/api/v1/interviews/{id}/hr/control` | HR observer control: skip / mute / unmute / end (audited) |
 | `POST` | `/api/v1/interviews/{id}/send-agent-message` | HR "speak as interviewer" relay into the room |
 | `GET` | `/api/v1/interviews/{id}/transcript` | Transcript so far (UI backfill on connect/reconnect) |
-| `POST` | `/api/v1/interviews/{id}/transcript/append` | Append a turn (worker; role `hr` requires `X-Service-Key`) |
+| `POST` | `/api/v1/interviews/{id}/transcript/append` | Append a turn (worker, `X-Service-Key`) |
 | `POST` | `/api/v1/interviews/{id}/end` | End the interview and start the evaluation |
 | `GET` | `/api/v1/interviews/{id}/report` | Report as JSON |
 | `GET` | `/api/v1/interviews/{id}/report.pdf` | Download the report PDF |
@@ -120,6 +121,26 @@ POST /api/v1/interviews/{id}/end
 | `GET` | `/api/v1/candidate/{candidate_id}` | Full candidate profile |
 
 Swagger UI: <http://localhost:8000/docs>
+
+### Who may call an interview route
+
+Every `/interviews/{id}/…` route accepts one of three credentials, checked by
+`interview_access` in `app/api/deps.py`:
+
+| Credential | Sent as | Grants |
+| --- | --- | --- |
+| Internal service key | `X-Service-Key` | Everything (worker, MCP tools) |
+| HR JWT of the user who created the interview | `Authorization: Bearer …` (`?access_token=` for SSE) | Everything on that interview |
+| Candidate link token | `X-Candidate-Token` (`?ct=` for SSE) | Candidate-facing routes of that ONE interview |
+
+The candidate token is the `?t=` part of the meeting link (signed with
+`JWT_SECRET`, scope `candidate`, valid until a day past the slot). It opens
+`candidate-view`, `join-token`, chat, transcript read, the code / sandbox /
+answer sync, run-code, code-assist, submit-assignment, recording upload,
+proctor events and `/end`. The HR detail, transcript append, `ui-command`,
+`switch-mode`, assistant toggles and `generate-assignment` are staff-only.
+Anyone the link is forwarded to holds the token too — it separates the
+candidate from HR, it is not an identity check.
 
 ## Configuration
 
@@ -216,8 +237,10 @@ backend/
   evaluation schemas change, update both sides.
 - Object storage and ClickHouse are optional in development: the app still starts, but the
   related features degrade.
-- Endpoints used by both HR and services should use `require_hr_or_service`, which accepts
-  either a JWT or `X-Service-Key`.
+- Interview routes declare their guard on the decorator:
+  `dependencies=[CANDIDATE_OR_STAFF]` or `dependencies=[STAFF_ONLY]` (see the table
+  above). Non-interview endpoints used by both HR and services use
+  `require_hr_or_service`.
 - `run-code` only supports Python for now and runs a subprocess with a timeout.
 - Report generation runs in the background; the frontend should follow `/events` rather
   than wait for `/end` to return a report.

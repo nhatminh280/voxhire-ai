@@ -15,9 +15,14 @@ def room_name_for(interview_id: UUID) -> str:
     return f"interview-{interview_id}"
 
 
-def meeting_url_for(interview_id: UUID) -> str:
-    """Human-facing link the candidate opens (handled by the frontend)."""
-    return f"{settings.frontend_url.rstrip('/')}/interview/{interview_id}"
+def meeting_url_for(interview_id: UUID, token: str | None = None) -> str:
+    """Human-facing link the candidate opens (handled by the frontend).
+
+    ``token`` is the candidate link token (auth_service); the candidate room
+    reads it from ``?t=`` and sends it on every candidate-facing call.
+    """
+    url = f"{settings.frontend_url.rstrip('/')}/interview/{interview_id}"
+    return f"{url}?t={token}" if token else url
 
 
 async def send_room_data(room_name: str, payload: dict) -> None:

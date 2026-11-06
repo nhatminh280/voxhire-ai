@@ -14,9 +14,12 @@ import {
   initialPhaseProgress,
   markProblemSubmitted,
   mergeBackfill,
+  phasesFromOutline,
   restoreProblemState,
 } from '@/utils/roomMessages.js'
-import { fetchInterview, fetchTranscript, uploadRecording, uploadChunk } from '@/utils/interviews.js'
+import { fetchCandidateView, fetchTranscript, uploadRecording, uploadChunk } from '@/utils/interviews.js'
+import { getToken } from '@/utils/auth.js'
+import { candidateHeaders } from '@/utils/candidateAuth.js'
 import '@/App.css'
 
 const INTRO_SECS = 15
@@ -174,7 +177,7 @@ function RoomSideRail({ interview, phaseProgress, mode, transcript, interimText,
       {open && (
         <div className="rail__body">
           <PhaseSidebar
-            phases={interview?.plan?.phases}
+            phases={phasesFromOutline(interview?.plan_outline, interview?.language)}
             progress={phaseProgress}
             mode={mode}
           />
@@ -191,6 +194,9 @@ export default function InterviewRoom({ interviewId }) {
   const [phase, setPhase] = useState('loading')
   const [interview, setInterview] = useState(null)
   const [errMsg, setErrMsg] = useState('')
+  // An HR user signed in on this browser who opened the candidate link: offer
+  // the observer room instead of silently joining as the candidate.
+  const [hrChoice, setHrChoice] = useState(() => Boolean(getToken()))
   const [agentReady, setAgentReady] = useState(false)
   // Question-engine progress from ui:phase_changed (P11): drives the Q n/total
   // indicator (previously a dead useState(0)) and the phase sidebar. Stays at
@@ -382,7 +388,7 @@ export default function InterviewRoom({ interviewId }) {
   }, [roomPhase])
 
   useEffect(() => {
-    fetchInterview(interviewId)
+    fetchCandidateView(interviewId)
       .then((data) => {
         setInterview(data)
         if (typeof data.assistant_enabled === 'boolean') setAssistantEnabled(data.assistant_enabled)
@@ -404,7 +410,14 @@ export default function InterviewRoom({ interviewId }) {
         else if (data.status === 'scheduled' && data.scheduled_at && new Date(data.scheduled_at) > new Date()) setPhase('not_yet')
         else setPhase('ready')
       })
-      .catch((e) => { setErrMsg(e.message); setPhase('error') })
+      .catch((e) => {
+        setErrMsg(
+          e.status === 401 || e.status === 403
+            ? 'This interview link is invalid or has expired. Please open the link from your invitation email, or contact your HR team.'
+            : e.message,
+        )
+        setPhase('error')
+      })
   }, [interviewId])
 
   // Transcript backfill (P11): on join and on every LiveKit reconnect, fetch
@@ -414,7 +427,7 @@ export default function InterviewRoom({ interviewId }) {
   useEffect(() => {
     if (livekit.status !== 'connected') return
     let cancelled = false
-    fetchTranscript(interviewId)
+    fetchTranscript(interviewId, candidateHeaders(interviewId))
       .then((data) => {
         if (cancelled) return
         setTranscript((prev) => mergeBackfill(prev, data.conversation_history))
@@ -510,6 +523,30 @@ export default function InterviewRoom({ interviewId }) {
           <div style={{ textAlign: 'center', maxWidth: 340 }}>
             <p style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 600, color: '#ff6b6b' }}>Unable to load interview</p>
             <p style={{ margin: 0, fontSize: 13, color: 'var(--color-muted)', lineHeight: 1.6 }}>{errMsg || 'Please notify the administrator.'}</p>
+          </div>
+        </div>
+      </Shell>
+    )
+  }
+
+  if (phase === 'ready' && hrChoice) {
+    return (
+      <Shell interview={interview}>
+        <div style={{ ...centeredStyle, flexDirection: 'column', gap: 18, padding: '0 24px' }}>
+          <div style={{ textAlign: 'center', maxWidth: 380 }}>
+            <p style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 600 }}>You are signed in as HR</p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--color-muted)', lineHeight: 1.6 }}>
+              This is the candidate&apos;s interview link. Open the observer room to watch the session,
+              or continue only if you are testing the candidate experience.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <a className="btn btn--primary" href={`/observe/${interviewId}`}>
+              <Icon name="video" size={14} /> Open observer room
+            </a>
+            <button type="button" className="btn btn--ghost" onClick={() => setHrChoice(false)}>
+              Continue as candidate
+            </button>
           </div>
         </div>
       </Shell>

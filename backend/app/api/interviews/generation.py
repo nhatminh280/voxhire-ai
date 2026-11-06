@@ -44,7 +44,6 @@ from app.schemas.plan import InterviewPlan, PlanRefineRequest
 from app.services import (
     activity_log_service,
     interview_service,
-    livekit_service,
     mail_service,
     planning_agent,
     slot_service,
@@ -490,7 +489,7 @@ async def resend_invite(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only scheduled interviews can resend the invite",
         )
-    interview.meeting_url = livekit_service.meeting_url_for(interview.id)
+    interview.meeting_url = interview_service.candidate_meeting_url(interview)
     await session.commit()
     result = await mail_service.send_interview_invite(interview)
     return ResendInviteResponse(sent=result.sent, reason=result.reason)

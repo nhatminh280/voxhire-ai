@@ -1,15 +1,18 @@
 import uuid
-from typing import Optional
+from dataclasses import dataclass
+from typing import Callable, Optional
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.databases.session import get_session
+from app.models.interview import Interview
 from app.models.user import User
-from app.services.auth_service import decode_token
+from app.services.auth_service import decode_candidate_token, decode_token
 
 _bearer = HTTPBearer()
 _bearer_optional = HTTPBearer(auto_error=False)
@@ -65,6 +68,110 @@ async def get_current_user_optional(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+@dataclass(frozen=True)
+class Principal:
+    """Who is calling an interview route: the internal services, the owning
+    HR user, or the holder of that interview's candidate link token."""
+
+    kind: str  # "service" | "hr" | "candidate"
+    user: Optional[User] = None
+
+
+async def _hr_user(token: str, session: AsyncSession) -> Optional[User]:
+    """The HR user behind a Bearer token, or None when it is not a valid one."""
+    try:
+        user_id = decode_token(token)
+        return await session.get(User, uuid.UUID(user_id))
+    except (JWTError, ValueError):
+        return None
+
+
+def interview_access(*, candidate: bool) -> Callable:
+    """Dependency factory guarding one interview's routes.
+
+    Accepts, in order: the internal service key (``X-Service-Key``), the HR
+    user who owns the interview (Bearer JWT, or ``access_token`` query for
+    EventSource, which cannot send headers), and — only when ``candidate``
+    is True — the candidate link token for THIS interview
+    (``X-Candidate-Token`` header, or ``ct`` query for EventSource).
+    Anything else is 401; a valid credential for the wrong interview or a
+    staff-only route is 403.
+    """
+
+    async def _dep(
+        interview_id: uuid.UUID,
+        x_service_key: Optional[str] = Header(None, alias="X-Service-Key"),
+        x_candidate_token: Optional[str] = Header(None, alias="X-Candidate-Token"),
+        access_token: Optional[str] = Query(None),
+        ct: Optional[str] = Query(None),
+        creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
+        session: AsyncSession = Depends(get_session),
+    ) -> Principal:
+        if x_service_key is not None:
+            return _service_principal(x_service_key)
+        bearer = creds.credentials if creds else access_token
+        user = await _hr_user(bearer, session) if bearer else None
+        if user is not None:
+            return await _owner_principal(user, interview_id, session)
+        cand = x_candidate_token or ct
+        if cand:
+            return _candidate_principal(cand, interview_id, allowed=candidate)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return _dep
+
+
+def _service_principal(key: str) -> Principal:
+    expected = settings.internal_service_key
+    if expected and key == expected:
+        return Principal("service")
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service key"
+    )
+
+
+async def _owner_principal(
+    user: User, interview_id: uuid.UUID, session: AsyncSession
+) -> Principal:
+    # A missing interview passes through: the route's own lookup 404s it.
+    owner = await session.scalar(
+        select(Interview.created_by).where(Interview.id == interview_id)
+    )
+    if owner is not None and owner != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the HR user who created this interview may access it",
+        )
+    return Principal("hr", user)
+
+
+def _candidate_principal(
+    token: str, interview_id: uuid.UUID, *, allowed: bool
+) -> Principal:
+    try:
+        granted = decode_candidate_token(token)
+    except JWTError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired interview link",
+        )
+    if not allowed or granted != str(interview_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This interview link does not grant access here",
+        )
+    return Principal("candidate")
+
+
+# Route guards (attach via ``dependencies=[...]`` or as a parameter).
+CANDIDATE_OR_STAFF = Depends(interview_access(candidate=True))
+STAFF_ONLY = Depends(interview_access(candidate=False))
 
 
 async def require_hr_or_service(

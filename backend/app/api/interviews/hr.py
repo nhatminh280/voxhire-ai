@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_hr_or_service
+from app.api.deps import STAFF_ONLY, get_current_user, require_hr_or_service
 from app.api.interviews._shared import (
     _ch_system_event,
     _end_session,
@@ -76,6 +76,7 @@ async def list_interviews(
 
 @router.get(
     "/{interview_id}",
+    dependencies=[STAFF_ONLY],
     response_model=InterviewDetail,
     summary="Get interview details",
 )

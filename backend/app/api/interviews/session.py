@@ -21,7 +21,12 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user_optional, require_hr_or_service
+from app.api.deps import (
+    CANDIDATE_OR_STAFF,
+    STAFF_ONLY,
+    get_current_user_optional,
+    require_hr_or_service,
+)
 from app.api.interviews._shared import (
     _ch_system_event,
     _end_session,
@@ -33,6 +38,7 @@ from app.config import settings
 from app.databases.session import get_session
 from app.models.user import User
 from app.schemas.interview import (
+    CandidateInterviewView,
     ChatRequest,
     ChatResponse,
     EndInterviewResponse,
@@ -47,6 +53,7 @@ from app.schemas.interview import (
 from app.schemas.plan import InterviewPlan
 from app.services import (
     activity_log_service,
+    candidate_view,
     interview_agent,
     livekit_service,
     orchestrator_client,
@@ -254,7 +261,23 @@ def _guard_joinable_status(interview) -> None:
 
 
 @router.get(
+    "/{interview_id}/candidate-view",
+    response_model=CandidateInterviewView,
+    dependencies=[CANDIDATE_OR_STAFF],
+    summary="The candidate room's view of an interview (no plan text, report or CV)",
+)
+async def get_candidate_view(
+    interview_id: UUID, session: AsyncSession = Depends(get_session)
+) -> CandidateInterviewView:
+    interview = await _get_or_404(session, interview_id)
+    return candidate_view.build(interview)
+
+
+@router.get(
     "/{interview_id}/join-token",
+    # Candidate link token / owning HR / service key; role=hr additionally
+    # needs the HR JWT itself (caller, checked by _require_hr_observer).
+    dependencies=[CANDIDATE_OR_STAFF],
     response_model=JoinTokenResponse,
     summary="Get a LiveKit token to join the interview room",
 )
@@ -334,6 +357,7 @@ async def join_token(
 
 @router.post(
     "/{interview_id}/chat",
+    dependencies=[CANDIDATE_OR_STAFF],
     response_model=ChatResponse,
     summary="Send a message to the mock interview agent",
 )
@@ -407,6 +431,7 @@ async def chat(
 
 @router.post(
     "/{interview_id}/end",
+    dependencies=[CANDIDATE_OR_STAFF],
     response_model=EndInterviewResponse,
     summary="End the interview; kicks off background report generation (status → EVALUATING)",
 )
@@ -440,6 +465,7 @@ async def end_interview(
 
 @router.get(
     "/{interview_id}/transcript",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Get the full conversation transcript (for agent MCP tools)",
 )
 async def get_transcript(
@@ -457,6 +483,7 @@ async def get_transcript(
 
 @router.post(
     "/{interview_id}/transcript/append",
+    dependencies=[STAFF_ONLY],
     summary="Append one finalized LiveKit voice transcript turn",
 )
 async def append_transcript_turn(
@@ -522,6 +549,7 @@ async def append_transcript_turn(
 
 @router.put(
     "/{interview_id}/sync-code",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Candidate editor pushes current code state (called by frontend)",
 )
 async def sync_code(
@@ -545,6 +573,7 @@ async def sync_code(
 
 @router.put(
     "/{interview_id}/sync-sandbox",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Sandpack project syncs all files to backend (called by frontend)",
 )
 async def sync_sandbox(
@@ -566,6 +595,7 @@ async def sync_sandbox(
 
 @router.put(
     "/{interview_id}/sync-answers",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Cognitive test syncs the candidate's in-progress answers (called by frontend)",
 )
 async def sync_answers(
@@ -581,6 +611,7 @@ async def sync_answers(
 
 @router.post(
     "/{interview_id}/recording/chunk",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Append an in-progress recording chunk (incremental upload during interview)",
 )
 async def upload_recording_chunk(
@@ -601,6 +632,7 @@ async def upload_recording_chunk(
 
 @router.post(
     "/{interview_id}/recording",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Upload the candidate's camera recording (streamed into MinIO)",
 )
 async def upload_recording(
@@ -662,6 +694,7 @@ async def upload_recording(
 
 @router.post(
     "/{interview_id}/switch-mode",
+    dependencies=[STAFF_ONLY],
     summary="Agent switches the interview room UI mode (interview ↔ code) via LiveKit",
 )
 async def switch_mode(
@@ -711,6 +744,7 @@ async def switch_mode(
 
 @router.post(
     "/{interview_id}/ui-command",
+    dependencies=[STAFF_ONLY],
     summary="Relay an Orchestrator screen command (ui:problem, ui:timer_warning) into the room",
 )
 async def ui_command(
@@ -836,6 +870,7 @@ async def send_agent_message(
 
 @router.post(
     "/{interview_id}/proctor-event",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="Candidate browser reports a proctoring / anti-cheat signal",
 )
 async def proctor_event(
@@ -887,6 +922,7 @@ async def proctor_event(
 
 @router.get(
     "/{interview_id}/events",
+    dependencies=[CANDIDATE_OR_STAFF],
     summary="SSE stream — 'plan_ready' when a draft's background planning lands, 'report_ready' when the evaluation report is ready",
 )
 async def interview_events(

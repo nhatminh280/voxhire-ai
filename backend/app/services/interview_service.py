@@ -10,6 +10,7 @@ from app.config import settings
 from app.models.interview import Interview
 from app.schemas.cv import CVFields
 from app.services import (
+    auth_service,
     cv_extractor,
     cv_storage,
     livekit_service,
@@ -17,6 +18,13 @@ from app.services import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def candidate_meeting_url(interview: Interview) -> str:
+    """The candidate's link: the room URL + a candidate token bound to this
+    interview and its slot (call after ``scheduled_at`` is final)."""
+    token = auth_service.create_candidate_token(interview.id, interview.scheduled_at)
+    return livekit_service.meeting_url_for(interview.id, token=token)
 
 
 def _save_cv(interview_id: UUID, filename: str, data: bytes) -> str | None:
@@ -128,7 +136,7 @@ async def approve_draft(
 
     interview.scheduled_at = scheduled_at
     interview.room_name = livekit_service.room_name_for(interview.id)
-    interview.meeting_url = livekit_service.meeting_url_for(interview.id)
+    interview.meeting_url = candidate_meeting_url(interview)
     interview.status = InterviewStatus.SCHEDULED
 
     session.add(interview)

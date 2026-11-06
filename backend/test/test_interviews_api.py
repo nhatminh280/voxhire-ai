@@ -120,7 +120,8 @@ async def test_generate_link_full_flow(app_client):
     body = resp.json()
 
     assert body["status"] == "scheduled"
-    assert body["meeting_url"].endswith(f"/interview/{body['interview_id']}")
+    # The link carries the candidate token (?t=) bound to this interview.
+    assert f"/interview/{body['interview_id']}?t=" in body["meeting_url"]
     assert body["room_name"] == f"interview-{body['interview_id']}"
     assert body["scheduled_at"]
     assert body["plan"]["interview_brief"]
@@ -525,7 +526,7 @@ async def test_resend_invite_remints_the_meeting_url(app_client, monkeypatch):
 
     fresh_url = f"https://fresh-tunnel.example.com/interview/{iid}"
     monkeypatch.setattr(
-        livekit_service, "meeting_url_for", lambda _id: fresh_url
+        livekit_service, "meeting_url_for", lambda _id, token=None: fresh_url
     )
 
     sent_urls = []

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { authHeaders } from '@/utils/auth.js'
+import { candidateHeaders } from '@/utils/candidateAuth.js'
 
 // role 'candidate': publish mic + receive everything (the interview room).
 // role 'hr' (P12): subscribe-only observer — joins mic-off, sends its JWT on
@@ -146,7 +147,7 @@ export function useLiveKit(
         setAudioBlocked(false)
         const res = await fetch(
           `/api/v1/interviews/${interviewId}/join-token?role=${role}`,
-          role === 'hr' ? { headers: authHeaders() } : undefined,
+          { headers: role === 'hr' ? authHeaders() : candidateHeaders(interviewId) },
         )
         if (!res.ok || cancelled) {
           if (!cancelled) {

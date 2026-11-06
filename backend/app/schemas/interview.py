@@ -167,6 +167,44 @@ class InterviewDetail(BaseModel):
     updated_at: datetime
 
 
+class CandidatePhaseOutline(BaseModel):
+    """One plan phase as the candidate sees it: no question text."""
+
+    id: str
+    kind: str
+    title: str
+    question_ids: list[str] = Field(default_factory=list)
+
+
+class CandidateInterviewView(BaseModel):
+    """GET /{id}/candidate-view — what the candidate room needs, nothing more.
+
+    No plan text, briefs, report, CV, special requirements or HR notes. The
+    MCQ answer key is withheld until the candidate has submitted. The plan
+    survives only as an outline (phase titles + question ids) so the room's
+    progress rail can tick questions off without revealing them.
+    """
+
+    id: UUID
+    status: InterviewStatus
+    candidate_name: str | None = None
+    position: str | None = None
+    language: str = "en"
+    scheduled_at: datetime | None = None
+    plan_outline: list[CandidatePhaseOutline] = Field(default_factory=list)
+    assignment: dict | None = None
+    assignment_result: dict | None = None
+    current_code: str | None = None
+    sandbox_files: dict | None = None
+    cognitive_answers: list | None = None
+    assignment_finished: bool = False
+    coding_assistant_enabled: bool = False
+    assistant_enabled: bool = True
+    current_problem_index: int | None = None
+    problem_deadline: float | None = None
+    server_now: float = Field(default_factory=time.time)
+
+
 class InterviewSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

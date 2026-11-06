@@ -227,3 +227,22 @@ export function secondsLeft(state, clientNowMs = Date.now()) {
   const serverNow = clientNowMs / 1000 + (state.offset ?? 0)
   return Math.max(0, Math.round(state.deadline - serverNow))
 }
+
+// Candidate progress rail (issue: questions must not be public). The
+// candidate view carries only a plan OUTLINE — phase titles + question ids —
+// so the rail labels each question by its position ("Question 3" / "Câu 3")
+// and still ticks it off from ui:phase_changed (keyed by question id).
+export function phasesFromOutline(outline, language = 'en') {
+  if (!Array.isArray(outline)) return []
+  const word = String(language || '').toLowerCase().startsWith('vi') ? 'Câu' : 'Question'
+  let n = 0
+  return outline.map((phase) => ({
+    id: phase.id,
+    kind: phase.kind,
+    title: phase.title,
+    questions: (phase.question_ids || []).map((id) => {
+      n += 1
+      return { id, text: `${word} ${n}` }
+    }),
+  }))
+}
