@@ -172,7 +172,10 @@ def _nudged_since_chance(p: QaProgress) -> bool:
 def _asks_back_after_chance(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
     """The candidate asked something back after the chance and the free replies of Q1 are not used up:
     that is not "no content", the model answers it (a minus signal would punish a fair question)."""
-    if trigger != "qa_answer" or not _chance_used(p) or not asks_back(_last_candidate_text(ctx)):
+    last_said = _last_candidate_text(ctx)
+    # a hint request / trick / company question keeps its own handling (it never carries the free note, so
+    # treating it as a question back would loop until the Q&A timer ends)
+    if trigger != "qa_answer" or not _chance_used(p) or detect(last_said) or not asks_back(last_said):
         return False
     return sum(1 for q in p.since_main if q.note == ANSWERS_QUESTION_NOTE) < FREE_ANSWERS_PER_MAIN
 
