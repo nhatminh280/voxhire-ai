@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.agents.interview_core.text import contains_phrase
+from app.agents.interview_core.text import contains_phrase, fold, has_vietnamese_marks
 from app.orchestrator.utterance import words
 
 HINT = ("gợi ý cho em", "gợi ý giúp em", "gợi ý em", "gợi ý chút", "gợi ý một chút", "xin gợi ý",
@@ -97,14 +97,28 @@ def admits_unknown(text: str) -> bool:
 
 
 # Q1: the candidate puts a short question back to the agent ("Bạn muốn tôi chia sẻ điều gì?"). Whisper often drops the
-# "?", so a phrase counts too. Only short turns: a long answer that holds "là gì" is still an answer (Claude chọn).
+# "?", so a phrase counts too. Only short turns, and only phrases that are hard to say inside a real answer:
+# "bạn muốn" needs a pronoun after it ("nếu bạn muốn nhanh thì..." is advice), and "là gì" / "là sao" count only at
+# the end of the turn ("Overfitting là gì thì nó là..." is an answer). Review fix round 1 (Claude chọn).
 ASK_BACK_MAX_WORDS = 25
-ASK_BACK = ("bạn muốn", "ý bạn là", "nghĩa là sao", "là sao", "là gì", "hỏi lại", "nói rõ hơn", "chia sẻ điều gì",
-            "chia sẻ gì", "nói lại")
+ASK_BACK = ("bạn muốn mình", "bạn muốn em", "bạn muốn tôi", "bạn muốn tớ", "ý bạn là", "nghĩa là sao", "hỏi lại",
+            "nói rõ hơn", "chia sẻ điều gì", "chia sẻ gì", "nói lại câu")
+ASK_BACK_ENDINGS = (("là", "gì"), ("là", "sao"))
+ASK_BACK_TRAILING = frozenset({"ạ", "vậy", "thế", "nhỉ", "nhé"})
+
+
+def _ends_with_question_words(text: str) -> bool:
+    """Does the turn end with "là gì" / "là sao", once punctuation and ạ/vậy/thế/nhỉ/nhé are dropped?"""
+    prep = (lambda w: w) if has_vietnamese_marks(text) else fold
+    spoken = [prep(w) for w in words(text)]
+    trailing = {prep(w) for w in ASK_BACK_TRAILING}
+    while spoken and spoken[-1] in trailing:
+        spoken.pop()
+    return any(spoken[-2:] == [prep(a), prep(b)] for a, b in ASK_BACK_ENDINGS)
 
 
 def asks_back(text: str) -> bool:
     """A short turn that asks the agent something back: it is not an answer, and the agent's reply is free."""
     if len(words(text)) > ASK_BACK_MAX_WORDS:
         return False
-    return text.rstrip().endswith("?") or contains_phrase(text, ASK_BACK)
+    return text.rstrip().endswith("?") or contains_phrase(text, ASK_BACK) or _ends_with_question_words(text)

@@ -18,7 +18,7 @@ from app.contracts import (
     Tick,
     Variant,
 )
-from app.agents.interview_core.lines import HINT_REFUSAL_NEXT, SILENT_BRIDGES
+from app.agents.interview_core.lines import HINT_REFUSAL_NEXT, SILENT_BRIDGES, UNKNOWN_ACK
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.interview import MockInterview
 from app.orchestrator.config import TimingRules
@@ -430,3 +430,17 @@ def test_rejoin_after_wait_reasks_main():
     assert says(trace) == [REJOIN, q0]
     assert [q.move for q in s.ctx.question_log].count("wait") == 1
 
+
+
+def test_rejoin_after_answer_reask_reasks_the_bare_main_and_the_reask_stays_single():
+    s, q0 = _live_to_qa()
+    for i, ts in enumerate((T0 + 20, T0 + 30, T0 + 40)):  # two follow-ups, then the quota is spent
+        s.send(CandidateSpoke(ts=ts, text="data file"))
+    assert [q.move for q in s.ctx.question_log][-1] == "answer_reask", [q.move for q in s.ctx.question_log]
+    s.send(CandidateLeft(ts=T0 + 50))
+    trace = s.send(CandidateRejoined(ts=T0 + 100))
+    assert says(trace) == [REJOIN, q0]  # the main question, not the earlier follow-up and not the reask wording
+    assert [q.move for q in s.ctx.question_log].count("answer_reask") == 1
+    s.send(CandidateSpoke(ts=T0 + 110, text="vẫn là data file thôi"))
+    assert s.ctx.question_log[-1].move == "no_answer"  # the one chance was used before the rejoin
+    assert s.ctx.transcript.turns[-1].content.startswith(UNKNOWN_ACK)

@@ -112,7 +112,11 @@ def _turns(ctx, *turns):
     return ctx.model_copy(update={"transcript": TranscriptContract(interview_id="t-1", turns=list(turns))})
 
 
-def qa(variant=Variant.V3, answer="mình xem log truy vấn", log_extra=()):
+# Q2: an answer under 12 words is "no content"; the shared fixture answer is a real one of 16 words
+ANSWER = "mình xem log truy vấn rồi kiểm tra kế hoạch thực thi của câu lệnh chậm"
+
+
+def qa(variant=Variant.V3, answer=ANSWER, log_extra=()):
     ctx = at_state(S.in_qa, variant=variant)
     log = [_entry(SessionPhase.qa, T0 + 130, "qa_start", source=QuestionSource.prewritten,
                   main_index=0, turn_index=0), *log_extra]
@@ -297,7 +301,7 @@ def test_v6_hint_request_is_replaced_by_fixed_line():
 def test_model_next_uses_prewritten_main_without_guard():
     fake = Fake([("next", "Mình chuyển sang câu tiếp theo.")])
     reply = make_live(fake).next_turn(qa(answer="em xem kế hoạch thực thi trước rồi thêm chỉ mục cột đang lọc"),
-                                      "qa_answer")  # 13 words: enough content (Q2)
+                                      "qa_answer")  # 14 words: enough content (Q2)
     log = reply.log
     assert reply.text == BRIDGES[1] + Q1
     assert (log.final_source, log.guard, log.main_index, log.source) == (
@@ -491,3 +495,57 @@ def test_third_reply_to_a_question_back_in_one_main_has_no_note():
     assert make_live(Fake([GOOD])).next_turn(qa(answer=ASK, log_extra=two), "qa_answer").log.note == ""
     one = two[:1]
     assert make_live(Fake([GOOD])).next_turn(qa(answer=ASK, log_extra=one), "qa_answer").log.note == NOTE
+
+
+# --- fix round 1: the safe fallback is a third way to move on, so it checks content too -------------------
+
+def _reasked_log():
+    return [_entry(SessionPhase.qa, T0 + 140, "qa_answer", move="answer_reask", source=QuestionSource.fixed)]
+
+
+def test_safe_fallback_with_no_content_reasks_the_main_question():
+    fake = Fake([BAD, BAD2])
+    reply = make_live(fake).next_turn(qa(answer="data file"), "qa_answer")
+    log = reply.log
+    assert reply.text == ANSWER_REASK.format(main=Q0) and log.move == "answer_reask" and log.main_index is None
+    assert (log.guard, log.final_source) == (GuardResult.fallback, "safe_fallback")
+    assert log.guard_reasons == ["imperative", "imperative"] and len(log.llm_call_ids) == 2
+    assert log.prompt_version == "v5" and log.note == ""
+
+
+def test_safe_fallback_after_the_reask_moves_on_as_no_answer():
+    reply = make_live(Fake([BAD, BAD2])).next_turn(qa(answer="data file", log_extra=_reasked_log()), "qa_answer")
+    log = reply.log
+    assert reply.text == UNKNOWN_ACK + Q1 and log.move == "no_answer" and log.main_index == 1
+    assert (log.guard, log.final_source) == (GuardResult.fallback, "safe_fallback") and len(log.llm_call_ids) == 2
+
+
+def test_safe_fallback_with_enough_content_moves_on_as_before():
+    reply = make_live(Fake([BAD, BAD2])).next_turn(qa(answer=FIFTEEN), "qa_answer")
+    assert reply.text == BRIDGES[1] + Q1 and reply.log.final_source == "safe_fallback" and reply.log.main_index == 1
+
+
+def test_generation_failed_with_no_content_reasks_and_keeps_the_error():
+    reply = make_live(Fake([None]), ROOMY).next_turn(qa(answer="data file"), "qa_answer")
+    log = reply.log
+    assert reply.text == ANSWER_REASK.format(main=Q0) and log.move == "answer_reask"
+    assert log.llm_error.startswith("LlmTransportError") and log.final_source == "safe_fallback"
+    assert len(log.llm_call_ids) == 3 and log.gen_latency_s > 0  # _failed_in_a_row still counts this row
+
+
+def test_generation_failures_still_end_the_session_after_the_reask_row():
+    fails = [_entry(SessionPhase.qa, T0 + 135, "qa_answer", llm_error="x"),
+             _entry(SessionPhase.qa, T0 + 136, "qa_answer", move="answer_reask", source=QuestionSource.fixed,
+                    llm_error="x")]
+    with pytest.raises(InterviewUnavailable):
+        make_live(Fake([None]), ROOMY).next_turn(qa(answer="data file", log_extra=fails), "qa_answer")
+
+
+def test_safe_move_on_row_never_carries_the_free_reply_note():
+    ctx = qa(answer=ASK)  # asks back after 16 words of content: not thin, so the safe line moves on
+    turns = [ctx.transcript.turns[0],
+             TranscriptTurn(role="candidate", content=ANSWER, ts=T0 + 140, phase=SessionPhase.qa),
+             ctx.transcript.turns[1]]
+    ctx = ctx.model_copy(update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
+    assert reply.text == BRIDGES[1] + Q1 and reply.log.note == ""

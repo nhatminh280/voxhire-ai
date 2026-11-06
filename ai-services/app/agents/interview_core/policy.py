@@ -159,17 +159,28 @@ def answer_words_since_main(ctx: InterviewContext) -> int:
 def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
     """Q2: instead of moving on with no content, say the main question once more, then move on (D4, D5).
 
-    ``None`` when this does not apply: V1, silence, the announced last question, a hint request / trick /
-    company question or the reply to our own check (they keep their handling), or enough words were said."""
+    ``None`` when this does not apply: V1, the announced last question, a hint request / trick / company
+    question or the reply to our own check (they keep their handling), or enough words were said.
+    On silence only the second step applies: once the question was asked again and the candidate still has
+    no content, the move-on is ``no_answer`` (D5); the nudge and the checks before it are not touched."""
+    if trigger not in ("qa_answer", "qa_silence") or not switches_for(ctx.variant).followups or ctx.qa_last_question:
+        return None
     p = qa_progress(ctx)
-    last_said = _last_candidate_text(ctx)
-    if (trigger != "qa_answer" or not switches_for(ctx.variant).followups or ctx.qa_last_question
-            or p.current_main is None or is_unclear(last_said) or detect(last_said)):
+    if p.current_main is None:
         return None
-    last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
-    if last_move in ("move_on_check", "audio_check") or answer_words_since_main(ctx) >= THIN_ANSWER_WORDS:
+    reasked = any(q.move == "answer_reask" for q in p.since_main)  # one chance per main; a rejoin "reask" is none
+    if trigger == "qa_answer":
+        last_said = _last_candidate_text(ctx)
+        if is_unclear(last_said) or detect(last_said):
+            return None
+        last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
+        if last_move in ("move_on_check", "audio_check"):
+            return None
+    elif not reasked:
         return None
-    if any(q.move == "answer_reask" for q in p.since_main):  # one chance per main question; a rejoin "reask" is no chance
+    if answer_words_since_main(ctx) >= THIN_ANSWER_WORDS:
+        return None
+    if reasked:
         return next_main_reply(ctx, bridge=UNKNOWN_ACK, move="no_answer")  # a minus signal, like "không biết" (D5)
     return fixed_reply(ANSWER_REASK.format(main=p.current_main.text), "answer_reask")
 
@@ -213,7 +224,9 @@ def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, used: set[str]) -> Deci
     if "nudge" not in used:
         return Scripted(reply=fixed_nudge(ctx))
     if _spoke_since_main(ctx, p) or used & {"move_on_check", "audio_check", "wait"}:
-        return Scripted(reply=next_main_reply(ctx, bridge=bridge_for(ctx, "qa_silence")))  # answered, or still silent
+        # answered, or still silent; but after the question was asked again with no content: no_answer (D5)
+        thin = thin_answer_reply(ctx, "qa_silence")
+        return Scripted(reply=thin or next_main_reply(ctx, bridge=bridge_for(ctx, "qa_silence")))
     if not _ever_spoke(ctx):
         return Scripted(reply=fixed_reply(AUDIO_CHECK, "audio_check"))
     return Scripted(reply=fixed_reply(MOVE_ON_CHECK, "move_on_check"))

@@ -77,7 +77,7 @@ def _said(ctx, text):
 
 
 # Q2 (Đợt 3a-2): an answer under 12 words after the quota is spent is re-asked, so the shared fixture answer is a
-# real one of 13 words; the tests about "no content" pass their own.
+# real one of 16 words; the tests about "no content" pass their own.
 ANSWER = "em dùng index cho cột đang lọc rồi xem kế hoạch thực thi của truy vấn"
 
 
@@ -922,3 +922,48 @@ def test_inspector_prompt_mentions_no_answer():
     text = " ".join(build_instructions("vi").split())
     assert "no_answer" in text
     assert text.count("NEGATIVE signal") >= 2 and "not an automatic rejection" in text
+
+
+# --- fix round 1 (Opus review) -------------------------------------------------------------------------
+
+LA_GI = "Overfitting là gì thì nó là học thuộc dữ liệu train nên model chạy kém"  # 15 words, "là gì" mid-turn
+
+
+def test_answer_with_la_gi_in_the_middle_is_content_not_a_question_back():
+    ctx = qa(Variant.V3, "clarify", "dig", answer=LA_GI)
+    assert answer_words_since_main(ctx) == 15
+    assert _text(decide(ctx, "qa_answer", R7)) == BRIDGES[1] + Q1
+    assert answers_question_note(qa(Variant.V3, answer=LA_GI), "qa_answer") == ""
+
+
+def test_silence_after_the_reask_with_no_content_moves_on_as_no_answer():  # ruling 4 (D5), quota branch
+    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), answer="data file")
+    d = decide(ctx, "qa_silence", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.move == "no_answer" and d.reply.log.main_index == 1
+
+
+def test_silence_without_a_reask_or_with_content_keeps_the_silent_bridge():
+    ctx = qa(Variant.V3, "clarify", "dig", answer="data file")
+    assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1  # no reask yet: unchanged
+    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), answer=FIFTEEN)
+    assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1
+
+
+def test_silence_on_the_last_main_after_the_reask_ends_qa():
+    d = decide(qa_main1("clarify", "dig", ("answer_reask", FIX), answer="data file"), "qa_silence", R7)
+    assert d.reply.end_qa is True and d.reply.log.move == "no_answer"
+
+
+def test_silence_nudge_still_comes_before_the_no_answer_move_on():
+    ctx = _said(silent_qa("answer_reask"), "data file")  # asked once, silent again, no nudge yet
+    d = decide(ctx, "qa_silence", R7)
+    assert d.reply.log.move == "nudge"
+    ctx = _said(silent_qa("answer_reask", "nudge"), "data file")
+    d = decide(ctx, "qa_silence", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "no_answer"
+
+
+def test_silence_after_a_nudge_with_content_moves_on_with_the_silent_bridge():
+    ctx = _said(silent_qa("answer_reask", "nudge"), FIFTEEN)
+    assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1

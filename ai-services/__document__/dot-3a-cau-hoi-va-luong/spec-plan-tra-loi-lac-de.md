@@ -17,7 +17,7 @@ Có hai lần agent chuyển câu trong khi ứng viên chưa trả lời gì:
 - **Q1. Lượt agent giải thích khi ứng viên hỏi lại thì không tính quota.**
   - Lượt ứng viên được coi là hỏi lại (`asks_back`) khi câu ngắn (≤ 25 chữ) và có một trong hai dấu hiệu:
     - kết thúc bằng "?";
-    - có cụm hỏi lại: "bạn muốn", "ý bạn là", "nghĩa là sao", "là sao", "là gì", "hỏi lại", "nói rõ hơn", "chia sẻ điều gì", "chia sẻ gì", "nói lại".
+    - có cụm hỏi lại (sửa sau review, vòng 1): ở đâu trong câu cũng được: "ý bạn là", "nghĩa là sao", "hỏi lại", "nói rõ hơn", "chia sẻ điều gì", "chia sẻ gì", "nói lại câu"; "bạn muốn" chỉ khi theo sau là mình/em/tôi/tớ; "là gì" và "là sao" chỉ khi ở cuối câu (sau khi bỏ dấu câu và các chữ ạ, vậy, thế, nhỉ, nhé).
   - Khi đó lượt LLM đáp lại được ghi `note="answers_candidate_question"` và không tính vào quota.
   - Mỗi câu chính miễn tối đa 2 lượt như vậy. Lượt thứ 3 trở đi tính bình thường.
 - **Q2. Chặn chuyển câu khi chưa có nội dung, bằng code.**
@@ -28,6 +28,7 @@ Có hai lần agent chuyển câu trong khi ứng viên chưa trả lời gì:
     - tiếng đệm;
     - tiểu từ "nhé, nha, ạ".
   - **Ngưỡng:** dưới **12 chữ** là chưa có nội dung (Claude chọn, chỉnh sau khi chạy thật).
+  - **Bổ sung sau review (vòng 1):** đường chuyển câu dự phòng khi guard chặn cả hai bản nháp hoặc LLM lỗi (`LiveInterview._safe`) cũng đi qua `thin_answer_reply`. Khi đã có `answer_reask` kể từ câu chính mà ứng viên vẫn im lặng và chưa đủ chữ, đường im lặng chuyển câu bằng `no_answer` (D5); lời nhắc im lặng trước đó vẫn giữ nguyên.
   - **Chỗ chặn:** cả hai đường chuyển câu.
     - Đường hết quota trong `_qa`.
     - Đường LLM chọn `next` trong `LiveInterview._generate_turn`.

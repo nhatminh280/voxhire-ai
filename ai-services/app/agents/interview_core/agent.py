@@ -104,7 +104,7 @@ class LiveInterview:
             if self._failed_in_a_row(ctx) + 1 >= rules.consecutive_failures_to_fail:
                 raise InterviewUnavailable(str(exc)) from exc
             fields = {**base, "move": only, "llm_error": str(exc), "llm_call_ids": exc.call_ids,
-                      "gen_latency_s": exc.latency_s}
+                      "gen_latency_s": exc.latency_s, "note": decision.note}
             return self._safe(ctx, trigger, decision.phase, fields, GuardResult.passed)
 
         first_draft = gen.answer.question
@@ -181,7 +181,7 @@ class LiveInterview:
         fields = {**base, "move": move, "draft_text": first_draft, "model": gen.record.model,
                   "llm_call_ids": call_ids, "gen_latency_s": gen_latency,
                   "guard_latency_s": guard_latency, "guard_error": "; ".join(guard_errors),
-                  "guard_reasons": block_reasons}
+                  "guard_reasons": block_reasons, "note": decision.note}  # a main-question row has no free note
         return self._safe(ctx, trigger, decision.phase, fields, GuardResult.fallback)
 
     # --- pieces ---------------------------------------------------------------
@@ -213,7 +213,14 @@ class LiveInterview:
         Every call logs one warning (ids, branch, codes and error types; never speech or drafts).
         """
         fields = {**fields, "guard": guard, "final_source": "safe_fallback"}
-        if phase == "qa":
+        thin = thin_answer_reply(ctx, trigger) if phase == "qa" and trigger == "qa_answer" else None
+        if thin is not None and thin.log is not None:  # Q2: no content yet, so the safe line does not move on
+            branch = "qa_thin"
+            keep = ("prompt_version", "model", "gen_latency_s", "guard_latency_s", "guard_error", "llm_error",
+                    "llm_call_ids", "context_text", "draft_text", "guard_reasons", "guard", "final_source", "note")
+            reply = thin.model_copy(update={"log": thin.log.model_copy(
+                update={k: fields[k] for k in keep if k in fields})})  # move/source stay the thin line's own
+        elif phase == "qa":
             branch = "qa"
             reply = next_main_reply(ctx, bridge=bridge_for(ctx, trigger), **fields)
         else:

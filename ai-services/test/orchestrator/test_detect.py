@@ -60,6 +60,10 @@ def test_audio_complaint_is_not_an_admission(said):
     "ý bạn là sao",
     "dạ anh nói rõ hơn giúp em với",  # no "?": Whisper drops it, the phrase carries it
     "Anh có thể nói lại câu hỏi không?",
+    # review (fix round 1): "là gì" / "là sao" count at the end of the turn, politeness words dropped
+    "overfitting là gì ạ",
+    "cái đó là sao vậy",
+    "Embedding là gì nhỉ.",
 ])
 def test_asks_back_true(said):
     assert asks_back(said) is True
@@ -74,6 +78,9 @@ def test_asks_back_true(said):
     "em nghĩ agentic rag là một chatbot lấy tài liệu từ kho vector rồi để mô hình tự quyết định có cần tìm thêm "
     "hay không và gọi các công cụ khác nhau tùy câu hỏi, như vậy có đúng không?",
     "em dùng index cho cột đang lọc",
+    # review (fix round 1): "là gì" in the middle, "bạn muốn" with no pronoun after it: a real answer
+    "Overfitting là gì thì nó là học thuộc dữ liệu train",
+    "nếu bạn muốn nhanh thì thêm index cho cột lọc",
 ])
 def test_asks_back_false(said):
     assert asks_back(said) is False

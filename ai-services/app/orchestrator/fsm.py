@@ -466,7 +466,8 @@ def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingR
 def _bare_main(c: InterviewContext, i: int) -> str | None:
     """M5: turn ``i`` is the answer to a mic check ("nghe thấy bạn rồi" + question, a ``reask`` said
     outside a rejoin): the bare current main question, else None."""
-    if not any(q.turn_index == i and q.move == "reask" and q.trigger == "qa_answer" for q in c.question_log):
+    if not any(q.turn_index == i and q.move in ("reask", "answer_reask") and q.trigger == "qa_answer"
+               for q in c.question_log):
         return None
     mains = [q.main_index for q in c.question_log if q.phase == SessionPhase.qa and q.main_index is not None]
     planned = planned_qa(c)
@@ -490,7 +491,9 @@ def _side_turns(c: InterviewContext) -> set[int]:
     return {
         q.turn_index for q in c.question_log
         if q.turn_index is not None and q.main_index is None
-        and ((q.phase == SessionPhase.qa and q.move in QA_SIDE_MOVES) or q.trigger in CODING_SIDE_TRIGGERS)
+        # answer_reask is a side line for counting, but it holds the pending question: a rejoin re-asks it
+        and ((q.phase == SessionPhase.qa and q.move in QA_SIDE_MOVES - {"answer_reask"})
+             or q.trigger in CODING_SIDE_TRIGGERS)
     }
 
 
