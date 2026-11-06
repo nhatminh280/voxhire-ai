@@ -22,6 +22,7 @@ from app.contracts import (
     InterviewState as S,
     PlanContract,
     ProblemSpec,
+    QaQuestion,
     SeniorityLevel,
     TestCase,
 )
@@ -34,6 +35,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_NAME = "Ứng viên"  # also the name for an empty ``candidate_name`` / ``position``
 _SRC_PROBLEM = "voxhire"
 _SRC_NO_PROBLEM = "voxhire-no-problem"
+QA_PLAN_MAX = 10  # main questions taken from the plan
+_QA_KINDS = ("intro", "qa")  # phase kinds read, in this order
 
 
 # KEO TẠM — xoá khi: B8 (JD/CV toàn văn), B1 (cấp) — K1: GET /interviews/{id} -> InterviewRequest
@@ -128,15 +131,42 @@ def mode_from_detail(detail: dict) -> CodingMode | None:
         return None
 
 
-class VoxHireAssignment:
-    """Assignment port that swaps in VoxHire's coding items; quiz and Q&A stay from ``base``."""
+# KEO TẠM — xoá khi: Assignment Agent thật sinh câu hỏi hỏi đáp từ plan (R1)
+def qa_from_plan(plan: dict | None) -> list[QaQuestion]:
+    """Main Q&A questions of the plan: ``intro`` phases, then ``qa`` phases; empty or repeated text dropped.
 
-    def __init__(self, base: AssignmentPort, problems: list[CodingProblem]) -> None:
-        self._base, self._problems = base, problems
+    Tolerant of a malformed plan (returns what it can read); at most ``QA_PLAN_MAX`` questions.
+    """
+    phases = plan.get("phases") if isinstance(plan, dict) else None
+    phases = [p for p in phases if isinstance(p, dict)] if isinstance(phases, list) else []
+    out: list[QaQuestion] = []
+    seen: set[str] = set()
+    for kind in _QA_KINDS:
+        for phase in (p for p in phases if p.get("kind") == kind):
+            questions = phase.get("questions")
+            for raw in questions if isinstance(questions, list) else []:
+                text = " ".join(_flatten(raw.get("text")).split()) if isinstance(raw, dict) else ""
+                if not text or text.casefold() in seen:
+                    continue
+                seen.add(text.casefold())
+                competency = _flatten(raw.get("competency"))
+                out.append(QaQuestion(skill=competency or "plan", text=text, competency=competency,
+                                      probe=" ".join(_flatten(raw.get("probe")).split())))
+    return out[:QA_PLAN_MAX]
+
+
+class VoxHireAssignment:
+    """Assignment port that swaps in VoxHire's coding items and the plan's Q&A questions; quiz stays from ``base``."""
+
+    def __init__(self, base: AssignmentPort, problems: list[CodingProblem],
+                 qa: list[QaQuestion] | None = None) -> None:
+        self._base, self._problems, self._qa = base, problems, qa or []
 
     def assign(self, request: InterviewRequest, plan: PlanContract, directive: AssignmentDirective,
                attempt: int) -> AssignmentContract:
         contract = self._base.assign(request, plan, directive, attempt)
+        if self._qa:  # plan questions replace the mock templates
+            contract = contract.model_copy(update={"qa_questions": self._qa})
         if not self._problems:  # cognitive or no problem: keep the base items, mark them for K4
             return contract.model_copy(update={"source": _SRC_NO_PROBLEM})
         return contract.model_copy(update={"problems": self._problems, "source": _SRC_PROBLEM})
@@ -153,7 +183,8 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
     if not problems:
         logger.warning("interview %s: no coding problem in the detail; mock items are used", interview_id)
     ports = store.ports_factory()
-    ports.assignment = VoxHireAssignment(ports.assignment, problems)  # always wrapped (K4 reads the source)
+    qa = qa_from_plan(detail.get("plan"))
+    ports.assignment = VoxHireAssignment(ports.assignment, problems, qa)  # always wrapped (K4 reads the source)
     view = await store.create(interview_id, request, ports=ports)
     if view.created:  # one line per glue-created session: what the glue made up
         notes = ["consent auto (K3a)", "quiz auto-submitted, score 0/N (K3b)",
@@ -161,6 +192,8 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
         if not problems:
             notes.append("coding says muted, no VoxHire problem (K4)")
         logger.warning("glue_notes interview_id=%s: %s", interview_id, "; ".join(notes))
+        if not qa:
+            logger.warning("qa questions: template fallback (no plan questions)")
     return view
 
 

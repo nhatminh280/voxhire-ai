@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.contracts import CodingMode, Difficulty, InterviewState as S, ProblemSpec, SeniorityLevel
+from app.contracts import CodingMode, Difficulty, InterviewState as S, ProblemSpec, QaPurpose, SeniorityLevel
 from app.orchestrator.adapters import voxhire
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.planning import MockPlanning
@@ -288,6 +288,87 @@ async def test_glue_notes_logged_once_per_created_session(store, caplog):
     assert notes[0].startswith("glue_notes interview_id=v1: ") and "K3a" in notes[0] and "K3b" in notes[0]
     assert "K1" in notes[0] and "K4" not in notes[0]
     assert "glue_notes interview_id=v2" in notes[1] and "K4" in notes[1]
+
+
+# ----- R1: Q&A questions from the plan ----------------------------------------------------
+def _q(qid, text, probe="", competency="Python"):
+    return {"id": qid, "text": text, "probe": probe, "competency": competency}
+
+
+def _plan(intro=(), qa=(), extra=()):
+    phases = [{"id": "intro", "kind": "intro", "title": "Mở đầu", "questions": list(intro)},
+              {"id": "tech", "kind": "qa", "title": "Kỹ thuật", "questions": list(qa)}, *extra]
+    return {**DETAIL["plan"], "phases": phases}
+
+
+PLAN_INTRO = [_q("i1", "Bạn giới thiệu ngắn về bản thân nhé?", "dự án nổi bật", "Giao tiếp"),
+              _q("i2", "Vì sao bạn chọn vị trí này?", "", "Động lực")]
+PLAN_QA = [_q("q1", "Dict trong Python hoạt động thế nào?", "độ phức tạp tra cứu", "Python"),
+           _q("q2", "Index trong SQL giúp gì?", "khi nào không nên đánh index", "SQL"),
+           _q("q3", "Docker khác máy ảo ở đâu?", "", "Docker")]
+
+
+def test_qa_from_plan_orders_intro_then_qa_and_keeps_probe():
+    out = voxhire.qa_from_plan(_plan(PLAN_INTRO, PLAN_QA))
+    assert [q.text for q in out] == [q["text"] for q in PLAN_INTRO + PLAN_QA]
+    assert [q.competency for q in out] == ["Giao tiếp", "Động lực", "Python", "SQL", "Docker"]
+    assert [q.probe for q in out] == ["dự án nổi bật", "", "độ phức tạp tra cứu", "khi nào không nên đánh index", ""]
+    assert [q.skill for q in out] == ["Giao tiếp", "Động lực", "Python", "SQL", "Docker"]
+    assert {q.purpose for q in out} == {QaPurpose.main}
+
+
+def test_qa_from_plan_skips_coding_wrapup_empty_and_duplicates():
+    extra = [{"id": "c", "kind": "coding", "title": "Code", "questions": [_q("c1", "Bài code của bạn?")]},
+             {"id": "w", "kind": "wrapup", "title": "Kết", "questions": [_q("w1", "Bạn có câu hỏi nào không?")]}]
+    qa = [PLAN_QA[0], _q("e", "   "), _q("d", " dict trong python hoạt động thế nào? "), PLAN_QA[1]]
+    out = voxhire.qa_from_plan(_plan(PLAN_INTRO[:1], qa, extra))
+    assert [q.text for q in out] == [PLAN_INTRO[0]["text"], PLAN_QA[0]["text"], PLAN_QA[1]["text"]]
+
+
+def test_qa_from_plan_caps_at_ten():
+    qa = [_q(f"q{i}", f"Câu số {i}?") for i in range(15)]
+    out = voxhire.qa_from_plan(_plan(PLAN_INTRO, qa))
+    assert voxhire.QA_PLAN_MAX == 10 and len(out) == 10
+    assert [q.text for q in out][:3] == [PLAN_INTRO[0]["text"], PLAN_INTRO[1]["text"], "Câu số 0?"]
+
+
+@pytest.mark.parametrize("plan", [None, {}, {"phases": None}, {"phases": "x"}, {"phases": [None, 3]},
+                                  {"phases": [{"kind": "qa"}]}, {"phases": [{"kind": "qa", "questions": None}]},
+                                  {"phases": [{"kind": "qa", "questions": [None, "x", {"id": "a"}]}]}])
+def test_qa_from_plan_tolerates_bad_plan(plan):
+    assert voxhire.qa_from_plan(plan) == []
+
+
+def test_qa_from_plan_question_without_competency_or_probe():
+    out = voxhire.qa_from_plan({"phases": [{"kind": "qa", "questions": [{"id": "a", "text": "Câu A?"},
+                                                                         {"text": "Câu B?", "competency": None, "probe": None}]}]})
+    assert [(q.text, q.skill, q.competency, q.probe) for q in out] == [("Câu A?", "plan", "", ""), ("Câu B?", "plan", "", "")]
+
+
+async def test_glue_session_uses_plan_questions(store):
+    detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA)}
+    await voxhire.create_from_detail(store, "v1", detail, "junior")
+    qa = (await store._open("v1")).ctx.assignment.qa_questions
+    assert [q.text for q in qa] == [q["text"] for q in PLAN_INTRO + PLAN_QA]
+    view = await _glue_send(store, JOINED)
+    assert view.state == "in_qa" and PLAN_INTRO[0]["text"] in _says(view)[-1]  # first main question the agent asks
+
+
+async def test_glue_falls_back_to_templates_without_plan_questions(store, caplog):
+    with caplog.at_level(logging.INFO, logger="app.orchestrator.adapters.voxhire"):
+        await voxhire.create_from_detail(store, "v1", DETAIL, "junior")  # plan has briefs but no phases
+        await voxhire.create_from_detail(store, "v1", DETAIL, "junior")  # existing session: no second line
+    qa = (await store._open("v1")).ctx.assignment.qa_questions
+    assert qa and all(q.skill != "plan" and not q.probe for q in qa)  # mock template questions
+    lines = [r.getMessage() for r in caplog.records if "template fallback" in r.getMessage()]
+    assert lines == ["qa questions: template fallback (no plan questions)"]
+
+
+async def test_plan_question_text_is_not_logged(store, caplog):
+    detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA)}
+    with caplog.at_level(logging.DEBUG):
+        await voxhire.create_from_detail(store, "v1", detail, "junior")
+    assert PLAN_QA[0]["text"] not in caplog.text and "template fallback" not in caplog.text
 
 
 # ----- K4 ---------------------------------------------------------------------------------

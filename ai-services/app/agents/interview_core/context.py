@@ -64,6 +64,8 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
         else:
             parts.append(f"○ {label}")
     head.append(f"- **Kế hoạch:** {' · '.join(parts)}.")
+    if p.current_main and p.current_main.probe:
+        head.append(f"- Hướng hỏi tiếp gợi ý: {p.current_main.probe}")
     head.append(_status(ctx, trigger, rules, p))
 
     turns = _qa_turns(ctx, trigger, p)

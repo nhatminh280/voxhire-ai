@@ -299,3 +299,22 @@ def test_coding_reply_then_later_speech_c02():
     assert ('· **Đã hỏi trong bài:** (0:50) "Bạn tách từ thế nào?" → ƯV: "dạ em split theo dấu cách ạ.".\n'
             in out)
     assert out.endswith("- **Sự kiện:** ƯV nói.\n- **Lời ƯV:** ừm em chạy thử nha. ơ sao lại sai nhỉ...\n")
+
+
+def _with_probe(probe):
+    ctx = _q02()
+    qa = list(ctx.assignment.qa_questions)
+    qa[1] = qa[1].model_copy(update={"probe": probe})
+    qa[0] = qa[0].model_copy(update={"probe": "probe của câu K1"})
+    return ctx.model_copy(update={"assignment": ctx.assignment.model_copy(update={"qa_questions": qa})})
+
+
+def test_context_shows_probe_for_current_main():
+    out = build_context(_with_probe("khi nào không nên đánh index"), "qa_answer", RULES)
+    assert "Hướng hỏi tiếp gợi ý: khi nào không nên đánh index\n" in out
+    assert out.count("Hướng hỏi tiếp gợi ý:") == 1  # only the current main, not K1 or K3
+
+
+def test_context_has_no_probe_line_when_probe_is_empty():
+    out = build_context(_with_probe(""), "qa_answer", RULES)
+    assert "Hướng hỏi tiếp gợi ý" not in out

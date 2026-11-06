@@ -322,6 +322,8 @@ class QaQuestion(BaseModel):
     skill: str
     text: str
     purpose: QaPurpose = QaPurpose.main
+    competency: str = ""  # plan questions only (R1)
+    probe: str = ""  # the plan's hint for the follow-up, shown to the LLM only
 
 
 class CodingProblem(BaseModel):
