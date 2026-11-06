@@ -34,7 +34,7 @@ WEAK_NEED_TIME = ("chờ", "đợi", "suy nghĩ", "khoan")
 WEAK_MAX_WORDS = 4
 POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # (Claude chọn) not counted toward WEAK_MAX_WORDS
 # R2, R3: the candidate may not ask to skip, but "em không biết" is an answer (D1, D3). Only short replies count,
-# so "em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn" (12 words) stays a real answer.
+# so "em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn" (13 words) stays a real answer.
 UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này", "chưa tìm hiểu", "chưa làm cái này",
            "chưa làm phần này", "chưa dùng bao giờ", "chưa từng làm", "không nhớ")
 SHORT_MAX_WORDS = 8

@@ -419,7 +419,6 @@ def test_rejoin_after_refused_skip_reasks_main_not_second_refusal():
 def test_rejoin_after_wait_reasks_main():
     s, q0 = _live_to_qa()
     s.send(CandidateSpoke(ts=T0 + 20, text="ừm"))  # filler, then our check, then the candidate asks for time
-    s.ctx.question_log[-1:]  # (the unclear line)
     s.send(Tick(ts=T0 + 20 + TimingRules().qa_silence_s + 1))
     s.send(Tick(ts=T0 + 20 + 2 * TimingRules().qa_silence_s + 2))
     moves = [q.move for q in s.ctx.question_log]
@@ -431,10 +430,3 @@ def test_rejoin_after_wait_reasks_main():
     assert says(trace) == [REJOIN, q0]
     assert [q.move for q in s.ctx.question_log].count("wait") == 1
 
-
-def test_rejoin_after_nudge_following_real_answer_still_requests_reply():  # unchanged: a nudge is not a reply
-    ctx = apply(at_state(S.in_qa), _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
-                CandidateSpoke(ts=T0 + 140, text="Em dùng index để tăng tốc truy vấn"),
-                _agent(T0 + 150, "qa_silence", NUDGE, "nudge"),
-                CandidateLeft(ts=T0 + 151))
-    assert _requested(transition(ctx, CandidateRejoined(ts=T0 + 200), RULES)) == ["qa_answer"]

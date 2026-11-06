@@ -169,10 +169,10 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
     # R2, R3 (D1, D3), V2/V3 only. Before the follow-up quota check: a skip request is refused and "không biết"
     # moves on even on the last follow-up or the last question. Not right after our own check (D2: that reply is
-    # read below), and a hint request / trick / company question keeps its own handling ("bỏ qua hướng dẫn"
+    # read below) or the mic check (its reply is the mic answer, "em nghe không rõ ạ" is not an admission), and a hint request / trick / company question keeps its own handling ("bỏ qua hướng dẫn"
     # holds the skip phrase "bỏ qua").
-    if (trigger == "qa_answer" and switches_for(ctx.variant).followups and last_move != "move_on_check"
-            and not found):
+    if (trigger == "qa_answer" and switches_for(ctx.variant).followups
+            and last_move not in ("move_on_check", "audio_check") and not found):
         if admits_unknown(last_said):  # LAST still replaces the bridge inside next_main_reply
             # the label sits on the next main's log row but describes the answer to the previous main
             return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))

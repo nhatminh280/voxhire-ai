@@ -8,7 +8,7 @@ from app.agents.interview_core.detect import admits_unknown, asks_to_skip
 @pytest.mark.parametrize("said,want", [
     ("chuyển câu đi", True),
     ("Mình chuyển câu khác nhé ạ", True),
-    ("em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn", False),  # a real answer, 12 words
+    ("em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn", False),  # a real answer, 13 words
     ("khoan chuyển, cho em nghĩ", False),  # negated
     ("chưa chuyển đâu ạ", False),
     ("em dùng index", False),

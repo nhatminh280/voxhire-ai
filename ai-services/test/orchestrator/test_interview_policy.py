@@ -345,6 +345,13 @@ def test_unknown_with_question_reference_or_content_goes_to_the_model(said):
     assert isinstance(decide(qa(Variant.V3, answer=said), "qa_answer", R7), Generate)
 
 
+@pytest.mark.parametrize("said", ["em nghe không rõ ạ", "chuyển câu đi"])
+def test_reply_to_audio_check_is_a_reask_not_unknown_or_skip(said):
+    d = decide(qa(Variant.V3, ("nudge", GEN), ("audio_check", FIX), answer=said), "qa_answer", R7)
+    assert _text(d) == AUDIO_OK + Q0
+    assert d.reply.log.move == "reask" and d.reply.log.main_index is None
+
+
 def test_admits_unknown_after_move_on_check_stays_with_the_check():  # D2: the check owns the reply
     d = decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer="em không biết ạ"),
                "qa_answer", R7)
