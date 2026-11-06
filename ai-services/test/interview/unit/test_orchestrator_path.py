@@ -1576,3 +1576,125 @@ async def test_mic_change_waits_for_bootstrap():
 async def test_mic_send_failure_is_swallowed():
     rig = Rig({"candidate_mic": [httpx.ConnectError("down")]})
     await rig.driver.on_mic(True)  # logged, not raised
+
+
+# ---------- R4: a cut-off reply right after it began makes the next turn a continuation ----------
+
+class _RealClient:
+    """Orchestrator client backed by a real mock Session: the transcript it keeps is the server's."""
+
+    def __init__(self, session) -> None:
+        self.session = session
+        self.events: list[dict] = []
+        self._ts = T0 + 140
+
+    async def send(self, interview_id: str, event: dict) -> dict:
+        self.events.append(event)
+        self._ts += 3
+        parsed = CandidateSpoke(ts=self._ts, text=event["text"], merge=event.get("merge", False))
+        return _real_view(self.session, parsed)
+
+    def candidate_turns(self) -> list[str]:
+        return [t.content for t in self.session.ctx.transcript.turns if t.role == "candidate"]
+
+
+def _cut_rig(cut_at_s: float, *, by_reminder: bool = False, script=None) -> Rig:
+    """Rig whose first say starts at t=0 and is cut by the candidate at ``cut_at_s``."""
+    rig = Rig(script)
+    rig.session.cut = [True]
+    rig.session.cut_by_reminder = by_reminder
+    rig.session.on_cut = lambda: setattr(rig.clock, "t", cut_at_s)
+    return rig
+
+
+def _real_rig(cut_at_s: float) -> tuple[Rig, _RealClient]:
+    rig = _cut_rig(cut_at_s)
+    s, _ = _qa_session()
+    rig.client = rig.driver._client = _RealClient(s)
+    return rig, rig.client
+
+
+def _spoke_events(client) -> list[dict]:
+    return [e for e in client.events if e["type"] == "candidate_spoke"]
+
+
+async def test_cut_within_window_merges_next_turn():
+    rig, client = _real_rig(1.2)
+    await rig.driver.on_candidate_turn("A")  # the reply starts at t=0 and is cut at t=1.2
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
+    assert client.candidate_turns() == ["A B"]  # the server folded the pause back into one turn
+
+
+async def test_cut_after_window_is_a_new_turn():
+    rig, client = _real_rig(3.0)
+    await rig.driver.on_candidate_turn("A")
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, False]
+    assert client.candidate_turns() == ["A", "B"]
+
+
+async def test_cut_at_the_window_edge_still_merges():
+    rig, client = _real_rig(op.MERGE_AFTER_REPLY_S)
+    await rig.driver.on_candidate_turn("A")
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
+
+
+async def test_continuation_is_used_once():
+    rig, client = _real_rig(1.2)
+    await rig.driver.on_candidate_turn("A")
+    await rig.driver.on_candidate_turn("B")  # merged; its reply plays out untouched
+    await rig.driver.on_candidate_turn("C")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True, False]
+    assert not rig.driver._continuation
+
+
+async def test_tick_nudge_cut_does_not_merge():
+    rig = _cut_rig(1.2, script={"tick": [view("in_qa", [{"say": "Bạn còn đó không?"}])]})
+    await rig.driver.tick_once()  # a silence nudge, cut by the candidate right away
+    assert rig.said == ["Bạn còn đó không?"] and not rig.driver._continuation
+    await rig.driver.on_candidate_turn("A")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False]
+
+
+async def test_proctor_cut_does_not_merge():
+    rig = _cut_rig(1.2, by_reminder=True,
+                   script={"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]), view("in_qa")]})
+    rig.session.reminder_s = 0.05
+    await rig.driver.on_candidate_turn("A")  # the reply is cut by a proctoring reminder, then replayed
+    assert rig.said == ["Đáp A", "Đáp A"] and not rig.driver._continuation
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, False]
+
+
+async def test_rest_of_response_dropped_after_continuation():
+    rig = _cut_rig(1.2, script={"candidate_spoke": [view("in_qa", [{"say": "Được"}, {"say": "Về việc dùng chỉ mục"}])]})
+    await rig.driver.on_candidate_turn("A")
+    assert rig.said == ["Được"] and rig.driver._continuation
+
+
+async def test_rest_of_response_still_plays_when_cut_too_late():
+    rig = _cut_rig(3.0, script={"candidate_spoke": [view("in_qa", [{"say": "Được"}, {"say": "Về việc dùng chỉ mục"}])]})
+    await rig.driver.on_candidate_turn("A")
+    assert rig.said == ["Được", "Về việc dùng chỉ mục"] and not rig.driver._continuation
+
+
+async def test_merge_the_server_cannot_do_is_a_new_turn():
+    # the server found no merge point (retracted 0): it answers B as a turn of its own, nothing fails
+    rig = _cut_rig(1.2, script={"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                                    view("in_qa", [{"say": "Đáp B"}])]})
+    await rig.driver.on_candidate_turn("A")
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, True]
+    assert rig.said == ["Đáp A", "Đáp B"] and rig.driver._turn_failures == 0
+
+
+async def test_log_has_no_candidate_text(caplog):
+    rig = _cut_rig(1.2, script={"candidate_spoke": [view("in_qa", [{"say": "Đáp bí mật"}]), view("in_qa")]})
+    with caplog.at_level(logging.INFO):
+        await rig.driver.on_candidate_turn("lời ứng viên một")
+        await rig.driver.on_candidate_turn("lời ứng viên hai")
+    messages = [r.getMessage() for r in caplog.records]
+    assert "candidate turn merged after reply started (1.2 s)" in messages
+    assert not any("ứng viên" in m or "bí mật" in m for m in messages)

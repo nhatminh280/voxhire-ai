@@ -35,6 +35,9 @@ CLOSE_LOCK_WAIT_S = 0.5  # (Claude chọn)
 # later than the worker saw the drop): tick again every few seconds, for a bounded time.
 EXPIRY_RETRY_S = 5.0  # (Claude chọn)
 EXPIRY_CAP_S = 60.0  # (Claude chọn)
+# R4: the candidate cut a reply off this soon after it began: they were only pausing, so what they
+# say next continues the same answer (the server merges it and takes the cut reply back).
+MERGE_AFTER_REPLY_S = 2.5  # (Claude chọn)
 
 
 def supersede(prev: dict, nxt: dict) -> dict:
@@ -138,6 +141,10 @@ class OrchestratorDriver:
         self._turn_open = False
         self._merge_buf: list[str] = []
         self._run_lock = asyncio.Lock()  # one action list at a time on the line
+        # R4: the candidate cut a reply to their turn off within MERGE_AFTER_REPLY_S of its start: the
+        # next turn continues that answer (sent with merge). ``_cut_after_s`` is only for the log.
+        self._continuation = False
+        self._cut_after_s = 0.0
 
     # ----- events -----
 
@@ -173,19 +180,21 @@ class OrchestratorDriver:
                     await asyncio.sleep(START_RETRY_S)
         raise OrchestratorUnavailable(str(last)) from last
 
-    async def _handle(self, resp: dict, *, speak: bool = True, heal: bool = True) -> None:
+    async def _handle(self, resp: dict, *, speak: bool = True, heal: bool = True,
+                      reply: bool = False) -> None:
         """Run a response's actions; R21: an end state always ends the call, once.
 
         I2: ``disconnected`` while the candidate is present (a stale candidate_left landed after
         the rejoin) is healed with one candidate_rejoined. ``heal=False`` for replies where
-        ``disconnected`` is expected (the left of a drop or of a bootstrap)."""
+        ``disconnected`` is expected (the left of a drop or of a bootstrap). ``reply=True`` marks the
+        response to a candidate turn (R4): only its lines can make the next turn a continuation."""
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
         if any("say" in a for a in resp.get("actions") or []):
             self._responses += 1
-        spoke = await self.run(resp.get("actions") or [], speak=speak, gen=self._responses)
+        spoke = await self.run(resp.get("actions") or [], speak=speak, gen=self._responses, reply=reply)
         if spoke and self._report_playout and not self.ended:
             # R6: failure is harmless, it is optional; M5: this report also covers a past reminder
             if await self._send_and_handle({"type": "agent_spoke"}):
@@ -330,13 +339,17 @@ class OrchestratorDriver:
             self._merge_buf.append(text)
             logger.info("candidate turn held for merging (%d chars)", len(text))  # length only
             return
+        merge = self._continuation  # R4: read now, a later cut belongs to the next reply
+        self._continuation = False
+        if merge:
+            logger.info("candidate turn merged after reply started (%.1f s)", self._cut_after_s)
         self._turn_open = True  # before the wait: a fragment arriving during bootstrap merges too
         try:
             await self._wait_ready()  # never drop the utterance: wait for bootstrap
             if self.ended:
                 return
             logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
-            resp = await self._send_turn(text)
+            resp = await self._send_turn(text, merge=merge)
         finally:
             if self._turn_open:  # every normal path closed it already; this covers an exception / cancel
                 self._turn_open = False
@@ -344,22 +357,24 @@ class OrchestratorDriver:
         if resp is None:
             return await self._turn_failed()
         resp, merge_failed = resp
-        await self._handle(resp)
+        await self._handle(resp, reply=True)
         if merge_failed:
             return await self._turn_failed()
         self._turn_failures = 0
 
-    async def _send_turn(self, text: str) -> tuple[dict, bool] | None:
+    async def _send_turn(self, text: str, merge: bool = False) -> tuple[dict, bool] | None:
         """Send the turn, then each merged continuation, under one hold of the send lock.
 
         Returns ``(response, False)``, ``(held response, True)`` when a merge send failed, or None when
         the first send failed. The window closes in the same synchronous step that finds the buffer
-        empty, so a fragment is either in the buffer being merged or starts its own turn."""
+        empty, so a fragment is either in the buffer being merged or starts its own turn. ``merge`` marks
+        the first send as the continuation of the previous turn (R4)."""
         started = self._clock()
         fragments = 1
         async with self._send_lock:
             try:
-                resp = await self._post({"type": "candidate_spoke", "text": text})
+                resp = await self._post({"type": "candidate_spoke", "text": text,
+                                         **({"merge": True} if merge else {})})
             except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
                 logger.warning("orchestrator candidate_spoke failed: %s", exc)
                 self._turn_open = False
@@ -454,9 +469,10 @@ class OrchestratorDriver:
 
     # ----- actions -----
 
-    async def run(self, actions: list[dict], *, speak: bool = True, gen: int | None = None) -> bool:
+    async def run(self, actions: list[dict], *, speak: bool = True, gen: int | None = None,
+                  reply: bool = False) -> bool:
         """Run actions in order. ``speak=False`` drops say/switch_mode/ui (nobody in the room).
-        True when at least one ``say`` was played."""
+        ``reply=True``: these answer a candidate turn (R4). True when at least one ``say`` was played."""
         spoke = False
         gen = self._responses if gen is None else gen  # taken before waiting for the lock
         async with self._run_lock:
@@ -470,7 +486,7 @@ class OrchestratorDriver:
                 if skip or self.ended or not speak:
                     continue
                 if "say" in action:
-                    played = await self._say(action["say"], gen)
+                    played = await self._say(action["say"], gen, reply)
                     spoke = spoke or played
                     skip = not played
                 elif "switch_mode" in action:
@@ -533,8 +549,10 @@ class OrchestratorDriver:
                 return
             await asyncio.sleep(_REMINDING_POLL_S)
 
-    async def _say(self, text: str, gen: int | None = None) -> bool:
-        """Speak and wait until played out. False when the session is gone [Rv21].
+    async def _say(self, text: str, gen: int | None = None, reply: bool = False) -> bool:
+        """Speak and wait until played out. False when the session is gone [Rv21], or (R4) when the
+        candidate cut a reply off right after it began: they were only pausing, so the rest of that
+        response is dropped (False stops ``run``) and their next turn is sent as a continuation.
 
         R8: a line a proctoring reminder cut off is played again once, after the reminder."""
         for attempt in range(2):
@@ -547,6 +565,7 @@ class OrchestratorDriver:
             try:
                 if self.session is None:
                     raise RuntimeError("no session")
+                started_at = self._clock()
                 handle = self.session.say(text, allow_interruptions=True)  # R7
                 await handle.wait_for_playout()
             except RuntimeError as exc:
@@ -555,6 +574,12 @@ class OrchestratorDriver:
             if not handle.interrupted:
                 return True
             if not self._reminding.is_set():  # the candidate talked over it: their turn is next
+                cut_after = self._clock() - started_at
+                if reply and cut_after <= MERGE_AFTER_REPLY_S:
+                    self._continuation, self._cut_after_s = True, cut_after
+                    logger.info("reply cut off by the candidate %.1f s after it began: "
+                                "their next turn continues the answer", cut_after)
+                    return False
                 logger.info("say cut off by the candidate speaking: not replayed")
                 return True
             if attempt == 1:
