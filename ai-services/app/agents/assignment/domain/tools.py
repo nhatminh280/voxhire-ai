@@ -36,6 +36,12 @@ async def set_coding_assistant(
             r = await client.post(
                 f"{_API}/{interview_id}/coding-assistant",
                 json={"enabled": enabled},
+                # Staff-only backend route: the service key is the credential.
+                headers=(
+                    {"X-Service-Key": settings.internal_service_key}
+                    if settings.internal_service_key
+                    else None
+                ),
             )
             r.raise_for_status()
             return r.json()

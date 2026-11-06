@@ -21,16 +21,20 @@ class BackendClient:
     ) -> None:
         self._base = backend_url.rstrip("/") + "/api/v1/interviews"
         self._timeout = timeout
-        # P14: hr-role transcript appends carry the internal service key —
-        # the backend accepts role "hr" only from the worker's sidecar, so
-        # the unauthenticated candidate path cannot fabricate trusted
-        # operator remarks.
+        # Every call carries the internal service key: the backend's
+        # interview routes are guarded (HR owner / candidate link / service),
+        # and the worker-only ones (transcript append, ui-command,
+        # switch-mode) accept nothing else.
         self._service_key = service_key
+
+    @property
+    def _headers(self) -> dict | None:
+        return {"X-Service-Key": self._service_key} if self._service_key else None
 
     async def fetch_interview_context(self, interview_id: str) -> dict:
         """Return the interview detail (includes the ``plan`` key)."""
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            r = await client.get(f"{self._base}/{interview_id}")
+            r = await client.get(f"{self._base}/{interview_id}", headers=self._headers)
             r.raise_for_status()
             return r.json()
 
@@ -38,7 +42,9 @@ class BackendClient:
         """End the interview (mark completed + generate the report). Best-effort."""
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
-                r = await client.post(f"{self._base}/{interview_id}/end")
+                r = await client.post(
+                    f"{self._base}/{interview_id}/end", headers=self._headers
+                )
                 r.raise_for_status()
             return True
         except Exception as exc:  # noqa: BLE001 - caller leaves regardless
@@ -50,7 +56,9 @@ class BackendClient:
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 r = await client.post(
-                    f"{self._base}/{interview_id}/switch-mode", params={"mode": mode}
+                    f"{self._base}/{interview_id}/switch-mode",
+                    params={"mode": mode},
+                    headers=self._headers,
                 )
                 r.raise_for_status()
             return True
@@ -66,7 +74,8 @@ class BackendClient:
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 r = await client.post(f"{self._base}/{interview_id}/ui-command",
-                                      json={"type": type, "payload": payload})
+                                      json={"type": type, "payload": payload},
+                                      headers=self._headers)
                 r.raise_for_status()
             return True
         except httpx.HTTPStatusError as exc:
@@ -107,13 +116,7 @@ class BackendClient:
             body["kind"] = kind
         if by is not None:
             body["by"] = by
-        # Only the hr role is service-gated on the backend (P14); the legacy
-        # agent/candidate appends keep their exact pre-P14 wire format.
-        headers = (
-            {"X-Service-Key": self._service_key}
-            if role == "hr" and self._service_key
-            else None
-        )
+        headers = self._headers
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 r = await client.post(

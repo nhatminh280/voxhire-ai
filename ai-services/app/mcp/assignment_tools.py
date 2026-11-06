@@ -16,12 +16,20 @@ mcp = FastMCP(
 )
 
 API = settings.backend_url.rstrip("/") + "/api/v1/interviews"
+# The coding-assistant toggle is a staff-only backend route (service key).
+_SERVICE_HEADERS = (
+    {"X-Service-Key": settings.internal_service_key}
+    if settings.internal_service_key
+    else {}
+)
 
 
 async def _toggle(interview_id: str, enabled: bool) -> dict:
     async with httpx.AsyncClient(timeout=10) as client:
         r = await client.post(
-            f"{API}/{interview_id}/coding-assistant", json={"enabled": enabled}
+            f"{API}/{interview_id}/coding-assistant",
+            json={"enabled": enabled},
+            headers=_SERVICE_HEADERS,
         )
         r.raise_for_status()
         return r.json()
@@ -47,6 +55,8 @@ async def disable_coding_assistant(interview_id: str) -> dict:
 async def get_coding_assistant_status(interview_id: str) -> dict:
     """Get whether the AI coding assistant is currently enabled for this interview."""
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.get(f"{API}/{interview_id}/coding-assistant")
+        r = await client.get(
+            f"{API}/{interview_id}/coding-assistant", headers=_SERVICE_HEADERS
+        )
         r.raise_for_status()
         return r.json()
