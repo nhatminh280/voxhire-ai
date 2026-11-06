@@ -1,6 +1,6 @@
 {
   "name": "16_rao_chan_chuyen_rieng",
-  "description": "Model chạy thật (LLM giả có kịch bản): model hai lần đề xuất câu chúc mừng chuyện riêng, luật cứng của rào chặn cả hai, agent nói câu an toàn; buổi vẫn hoàn tất",
+  "description": "Model chạy thật (LLM giả có kịch bản): model hai lần đề xuất câu chúc mừng chuyện riêng, luật cứng của rào chặn cả hai, agent nói câu an toàn (sang câu chính kế, hoặc nhắc lại câu chính nếu lời đáp của ứng viên chưa có nội dung); buổi vẫn hoàn tất",
   "request": {
     "candidate_name": "Ứng viên A",
     "position": "Backend Intern",

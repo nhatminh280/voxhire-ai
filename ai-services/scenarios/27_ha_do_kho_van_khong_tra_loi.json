@@ -1,0 +1,76 @@
+{
+  "name": "27_ha_do_kho_van_khong_tra_loi",
+  "description": "Ứng viên chỉ nói \"data file\", model chọn lower (hạ độ khó) và ứng viên vẫn không nói gì có nội dung: lượt lower đã là cơ hội thứ hai của câu, nên agent sang câu kế bằng lời ghi nhận nhẹ (no_answer, D4, D5), không nhắc lại thêm lần nữa; buổi hoàn tất (model chạy thật với LLM giả có kịch bản)",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "lower",
+        "question": "Nếu đơn giản hơn, bạn thường lưu dữ liệu của mình ở đâu?"
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v7"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3720,
+      "text": "data file"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3760,
+      "text": "vẫn là data file thôi ạ"
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ xem kế hoạch thực thi rồi thêm index cho cột đang được lọc nhiều nhất"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "texts_include": [
+      "Nếu đơn giản hơn, bạn thường lưu dữ liệu của mình ở đâu?",
+      "Không sao, mình sang câu tiếp theo nhé. CV ghi bạn biết python: bạn kể một lỗi khó từng gặp với nó?"
+    ],
+    "texts_not_contain": [
+      "Mình nhắc lại câu hỏi nhé"
+    ]
+  }
+}

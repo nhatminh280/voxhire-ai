@@ -920,7 +920,9 @@ def test_answers_question_note_marks_the_reply_to_a_question_back():
 def test_inspector_prompt_mentions_no_answer():
     from app.agents.inspector.domain.prompts import build_instructions
     text = " ".join(build_instructions("vi").split())
-    assert "no_answer" in text
+    # final fix: the Inspector reads the transcript, not the log, so the rule describes the transcript pattern
+    assert "no_answer" not in text
+    assert "Mình nhắc lại câu hỏi nhé" in text and "Không sao, mình sang câu tiếp theo nhé" in text
     assert text.count("NEGATIVE signal") >= 2 and "not an automatic rejection" in text
 
 
@@ -937,7 +939,7 @@ def test_answer_with_la_gi_in_the_middle_is_content_not_a_question_back():
 
 
 def test_silence_after_the_reask_with_no_content_moves_on_as_no_answer():  # ruling 4 (D5), quota branch
-    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), answer="data file")
+    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), "nudge", answer="data file")  # nudge first (final fix)
     d = decide(ctx, "qa_silence", R7)
     assert _text(d) == UNKNOWN_ACK + Q1
     assert d.reply.log.move == "no_answer" and d.reply.log.main_index == 1
@@ -951,7 +953,7 @@ def test_silence_without_a_reask_or_with_content_keeps_the_silent_bridge():
 
 
 def test_silence_on_the_last_main_after_the_reask_ends_qa():
-    d = decide(qa_main1("clarify", "dig", ("answer_reask", FIX), answer="data file"), "qa_silence", R7)
+    d = decide(qa_main1("clarify", "dig", ("answer_reask", FIX), "nudge", answer="data file"), "qa_silence", R7)
     assert d.reply.end_qa is True and d.reply.log.move == "no_answer"
 
 
@@ -967,3 +969,88 @@ def test_silence_nudge_still_comes_before_the_no_answer_move_on():
 def test_silence_after_a_nudge_with_content_moves_on_with_the_silent_bridge():
     ctx = _said(silent_qa("answer_reask", "nudge"), FIFTEEN)
     assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1
+
+
+# --- final fix (whole-branch review) ---------------------------------------------------------------------
+
+from app.agents.interview_core.lines import answer_reask_line  # noqa: E402
+
+
+def test_lower_then_no_content_moves_on_as_no_answer():  # ruling 1: `lower` is the D4 chance
+    d = decide(qa(Variant.V3, "lower", answer="data file"), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.move == "no_answer" and d.reply.log.main_index == 1
+
+
+def test_reask_then_lower_then_no_content_is_no_answer():
+    d = decide(qa(Variant.V3, ("answer_reask", FIX), "lower", answer="data file"), "qa_answer", R7)
+    assert d.reply.log.move == "no_answer" and _text(d) == UNKNOWN_ACK + Q1
+
+
+def test_quota_spent_with_lower_and_no_content_is_no_answer_not_a_second_chance():
+    d = decide(qa(Variant.V3, "clarify", "lower", answer="data file"), "qa_answer", R7)
+    assert d.reply.log.move == "no_answer" and _text(d) == UNKNOWN_ACK + Q1
+
+
+def test_lower_then_enough_content_moves_on_with_the_normal_bridge():
+    d = decide(qa(Variant.V3, "lower", answer=FIFTEEN), "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.move == ""
+
+
+def test_lower_then_no_content_on_the_last_main_ends_qa():
+    d = decide(qa_main1("lower", answer="data file"), "qa_answer", R7)
+    assert d.reply.end_qa is True and d.reply.log.move == "no_answer"
+
+
+def test_lower_then_no_content_on_the_announced_last_question_is_not_blocked():
+    d = decide(qa(Variant.V3, "lower", last=True, answer="data file"), "qa_answer", R7)
+    assert _text(d) == LAST + Q1
+
+
+def test_silence_after_the_chance_gives_the_nudge_first_then_no_answer():  # ruling 2, both chances
+    for chance in (("answer_reask", FIX), ("lower", GEN)):
+        ctx = qa(Variant.V3, "clarify", chance, answer="data file")
+        d = decide(ctx, "qa_silence", R7)
+        assert d.reply.log.move == "nudge", chance
+        ctx = qa(Variant.V3, "clarify", chance, ("nudge", GEN), answer="data file")
+        d = decide(ctx, "qa_silence", R7)
+        assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "no_answer", chance
+
+
+def test_a_nudge_before_the_chance_does_not_replace_the_one_after_it():
+    ctx = qa(Variant.V3, ("nudge", GEN), ("answer_reask", FIX), answer="data file")
+    assert decide(ctx, "qa_silence", R7).reply.log.move == "nudge"
+
+
+def test_asking_back_after_the_chance_goes_to_the_model_not_no_answer():  # ruling 3
+    for chance in (("answer_reask", FIX), ("lower", GEN)):
+        d = decide(qa(Variant.V3, "clarify", "dig", chance, answer="ý bạn là sao"), "qa_answer", R7)
+        assert isinstance(d, Generate), chance
+    assert isinstance(decide(qa(Variant.V3, "lower", answer="ý bạn là sao"), "qa_answer", R7), Generate)
+
+
+def test_asking_back_after_the_chance_with_the_free_cap_used_up_is_no_answer():
+    ctx = qa(Variant.V3, ("dig", GEN, NOTE), ("dig", GEN, NOTE), "clarify", "dig", ("answer_reask", FIX),
+             answer="ý bạn là sao")
+    d = decide(ctx, "qa_answer", R7)
+    assert isinstance(d, Scripted) and d.reply.log.move == "no_answer"
+
+
+def test_the_reply_to_a_question_back_after_the_chance_carries_the_free_note():
+    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), answer="ý bạn là sao")
+    assert answers_question_note(ctx, "qa_answer") == NOTE
+
+
+def test_answer_reask_line_ends_the_main_question_with_a_mark_for_speech():  # ruling 4
+    assert answer_reask_line("Bạn dùng index khi nào?") == ANSWER_REASK.format(main="Bạn dùng index khi nào?")
+    assert answer_reask_line("Hãy kể về lần bạn dùng Docker") == ANSWER_REASK.format(
+        main="Hãy kể về lần bạn dùng Docker?")
+    for end in (".", "!", "…", "?"):
+        assert answer_reask_line("Một câu" + end) == ANSWER_REASK.format(main="Một câu" + end)
+
+
+def test_reask_in_policy_uses_the_marked_main_question():
+    ctx = qa(Variant.V3, "clarify", "dig", answer="data file")
+    first = ctx.assignment.qa_questions[0]
+    ctx.assignment.qa_questions[0] = first.model_copy(update={"text": "Bạn kiểm tra gì trước tiên"})
+    assert _text(decide(ctx, "qa_answer", R7)) == ANSWER_REASK.format(main="Bạn kiểm tra gì trước tiên?")

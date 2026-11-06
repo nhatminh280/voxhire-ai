@@ -15,7 +15,7 @@ from app.contracts import AgentReply, GuardResult, InterviewContext, QuestionDra
 from app.contracts import QA_SIDE_MOVES, QuestionSource, SessionPhase
 from app.agents.interview_core.detect import admits_unknown, asks_back, asks_to_skip, detect, reply_to_check
 from app.agents.interview_core.lines import (
-    ANSWER_REASK,
+    answer_reask_line,
     AUDIO_CHECK,
     AUDIO_OK,
     BRIDGES,
@@ -58,6 +58,8 @@ ANSWERS_QUESTION_NOTE = "answers_candidate_question"
 FREE_ANSWERS_PER_MAIN = 2
 # Q2: fewer words than this since the main question is "no content yet" (Claude chọn, tune after a real run).
 THIN_ANSWER_WORDS = 12
+# D4: the one extra chance of a main question is the re-ask, or a `lower` the model chose (final fix, Claude chọn)
+CHANCE_MOVES = frozenset({"answer_reask", "lower"})
 
 
 class Silent(BaseModel):
@@ -156,22 +158,42 @@ def answer_words_since_main(ctx: InterviewContext) -> int:
     return total
 
 
+def _chance_used(p: QaProgress) -> bool:
+    """Was the one extra chance (D4) already given for the current main question?"""
+    return any(q.move in CHANCE_MOVES for q in p.since_main)
+
+
+def _nudged_since_chance(p: QaProgress) -> bool:
+    """Is there a silence nudge after the latest chance line of this main question?"""
+    last = max((i for i, q in enumerate(p.since_main) if q.move in CHANCE_MOVES), default=-1)
+    return any(q.move == "nudge" for q in p.since_main[last + 1:])
+
+
+def _asks_back_after_chance(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
+    """The candidate asked something back after the chance and the free replies of Q1 are not used up:
+    that is not "no content", the model answers it (a minus signal would punish a fair question)."""
+    if trigger != "qa_answer" or not _chance_used(p) or not asks_back(_last_candidate_text(ctx)):
+        return False
+    return sum(1 for q in p.since_main if q.note == ANSWERS_QUESTION_NOTE) < FREE_ANSWERS_PER_MAIN
+
+
 def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
     """Q2: instead of moving on with no content, say the main question once more, then move on (D4, D5).
 
     ``None`` when this does not apply: V1, the announced last question, a hint request / trick / company
-    question or the reply to our own check (they keep their handling), or enough words were said.
-    On silence only the second step applies: once the question was asked again and the candidate still has
-    no content, the move-on is ``no_answer`` (D5); the nudge and the checks before it are not touched."""
+    question or the reply to our own check (they keep their handling), a question asked back that is still
+    free to answer, or enough words were said. The chance is the re-ask or a ``lower`` line: once either
+    was said, the move-on is ``no_answer`` and never a second chance.
+    On silence only the second step applies, and the nudge before it is the caller's (see ``_nudge_first``)."""
     if trigger not in ("qa_answer", "qa_silence") or not switches_for(ctx.variant).followups or ctx.qa_last_question:
         return None
     p = qa_progress(ctx)
     if p.current_main is None:
         return None
-    reasked = any(q.move == "answer_reask" for q in p.since_main)  # one chance per main; a rejoin "reask" is none
+    reasked = _chance_used(p)  # a rejoin "reask" is no chance
     if trigger == "qa_answer":
         last_said = _last_candidate_text(ctx)
-        if is_unclear(last_said) or detect(last_said):
+        if is_unclear(last_said) or detect(last_said) or _asks_back_after_chance(ctx, p, trigger):
             return None
         last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
         if last_move in ("move_on_check", "audio_check"):
@@ -182,7 +204,17 @@ def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
         return None
     if reasked:
         return next_main_reply(ctx, bridge=UNKNOWN_ACK, move="no_answer")  # a minus signal, like "không biết" (D5)
-    return fixed_reply(ANSWER_REASK.format(main=p.current_main.text), "answer_reask")
+    return fixed_reply(answer_reask_line(p.current_main.text), "answer_reask")
+
+
+def _silent_move_on(ctx: InterviewContext, p: QaProgress) -> AgentReply | None:
+    """Silence after the chance with no content: the nudge first (D2 symmetry), then ``no_answer`` (D5).
+    ``None`` when this does not apply."""
+    if thin_answer_reply(ctx, "qa_silence") is None:
+        return None
+    if not _nudged_since_chance(p):
+        return fixed_nudge(ctx)
+    return thin_answer_reply(ctx, "qa_silence")
 
 
 def _next_main_refusing(ctx: InterviewContext, trigger: str) -> AgentReply:
@@ -225,7 +257,7 @@ def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, used: set[str]) -> Deci
         return Scripted(reply=fixed_nudge(ctx))
     if _spoke_since_main(ctx, p) or used & {"move_on_check", "audio_check", "wait"}:
         # answered, or still silent; but after the question was asked again with no content: no_answer (D5)
-        thin = thin_answer_reply(ctx, "qa_silence")
+        thin = _silent_move_on(ctx, p)
         return Scripted(reply=thin or next_main_reply(ctx, bridge=bridge_for(ctx, "qa_silence")))
     if not _ever_spoke(ctx):
         return Scripted(reply=fixed_reply(AUDIO_CHECK, "audio_check"))
@@ -259,8 +291,12 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             refused = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "skip_refused")
             return Scripted(reply=fixed_reply(SKIP_REFUSALS[refused % len(SKIP_REFUSALS)], "skip_refused"))
     counted = counted_followups(p.since_main)
-    if len(counted) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
-        thin = thin_answer_reply(ctx, trigger)  # Q2: before moving on, but never without content
+    # a question asked back after the chance is answered by the model (free reply), whatever the quota says
+    asked_back = (switches_for(ctx.variant).followups and not ctx.qa_last_question
+                  and _asks_back_after_chance(ctx, p, trigger))
+    if (len(counted) >= rules.followups_per_main or ctx.qa_last_question) and not asked_back:  # I20, I29.1-2
+        # Q2: before moving on, but never without content; on silence the nudge comes first
+        thin = _silent_move_on(ctx, p) if trigger == "qa_silence" else thin_answer_reply(ctx, trigger)
         return Scripted(reply=thin or _next_main_refusing(ctx, trigger))
     used = {q.move for q in p.since_main}
     main = p.current_main.text if p.current_main else ""
@@ -293,8 +329,9 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if reply == "need_time":
             return Scripted(reply=fixed_reply(WAIT, "wait"))
         # ambiguous ("vâng", "dạ"): treated as an answer below, never as a skip
-    if last_move == "lower":  # I21.1: one step down, then move on
-        return Scripted(reply=next_main_reply(ctx, bridge=bridge_for(ctx, trigger)))
+    if last_move == "lower" and not asked_back:  # I21.1: one step down, then move on (no content: no_answer)
+        thin = thin_answer_reply(ctx, trigger)
+        return Scripted(reply=thin or next_main_reply(ctx, bridge=bridge_for(ctx, trigger)))
     v5 = rules.prompt_version == "v5"
     # I28; v7 too (smoke d: the model redirected instead of refusing). Tricks stay with the model.
     if rules.prompt_version in ("v5", "v7") and "hint_request" in found:

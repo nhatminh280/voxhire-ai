@@ -75,11 +75,12 @@ NEGATIVE signal for the competency that question probes: the candidate has not s
 the topic. Record it under `concerns` and lower that competency's score, but it is not
 an automatic rejection and it is not evidence of a wrong answer.
 
-Likewise, a question the interviewer repeated once ("Mình nhắc lại câu hỏi nhé...") and then
-moved on from because the candidate still said nothing of substance (a few repeated words,
-or off topic; the interview log marks that turn `no_answer`) is a NEGATIVE signal for the
-competency that question probes. Record it under `concerns` and lower that competency's score,
-but it is not an automatic rejection and it is not evidence of a wrong answer.
+Likewise, when the transcript shows the interviewer repeating a question ("Mình nhắc lại câu hỏi nhé: ...",
+or the same question in easier words), the candidate answering with only a few words or nothing
+relevant, and the interviewer then moving on ("Không sao, mình sang câu tiếp theo nhé." or the end of
+the Q&A part), that is a NEGATIVE signal for the competency that question probes. Record it under
+`concerns` and lower that competency's score, but it is not an automatic rejection and it is not
+evidence of a wrong answer.
 
 Recommendation thresholds:
 ≥4.3 → strong_hire · 3.5–4.29 → hire · 2.8–3.49 → lean_hire

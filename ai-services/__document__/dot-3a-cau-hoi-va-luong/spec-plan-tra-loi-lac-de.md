@@ -29,14 +29,18 @@ Có hai lần agent chuyển câu trong khi ứng viên chưa trả lời gì:
     - tiểu từ "nhé, nha, ạ".
   - **Ngưỡng:** dưới **12 chữ** là chưa có nội dung (Claude chọn, chỉnh sau khi chạy thật).
   - **Bổ sung sau review (vòng 1):** đường chuyển câu dự phòng khi guard chặn cả hai bản nháp hoặc LLM lỗi (`LiveInterview._safe`) cũng đi qua `thin_answer_reply`. Khi đã có `answer_reask` kể từ câu chính mà ứng viên vẫn im lặng và chưa đủ chữ, đường im lặng chuyển câu bằng `no_answer` (D5); lời nhắc im lặng trước đó vẫn giữ nguyên.
-  - **Chỗ chặn:** cả hai đường chuyển câu.
+  - **Chỗ chặn:** mọi đường chuyển câu không có nội dung.
     - Đường hết quota trong `_qa`.
     - Đường LLM chọn `next` trong `LiveInterview._generate_turn`.
+    - Đường dự phòng trong `LiveInterview._safe` (guard chặn cả hai bản nháp, hoặc LLM lỗi).
+    - Đường im lặng sau cơ hội (lời nhắc im lặng đi trước, rồi `no_answer`).
+    - Đường `lower` trong `_qa` (xem dòng "cơ hội" bên dưới).
   - **Không chặn khi:**
     - đã quá hạn hỏi đáp (`qa_last_question`), để không kéo dài phần hỏi đáp;
     - biến thể V1.
   - **Lần chặn đầu** (chưa có `answer_reask` nào kể từ câu chính): agent nói câu cố định, nước đi `answer_reask`, không tính quota:
     `"Mình nhắc lại câu hỏi nhé: {câu chính} Bạn cứ trả lời theo cách bạn hiểu là được."`
+  - **Bổ sung sau review cuối:** (1) cơ hội D4 là `answer_reask` **hoặc** một lượt `lower` kể từ câu chính; có một trong hai mà vẫn dưới ngưỡng thì chuyển câu bằng `no_answer`, không bao giờ cho cơ hội thứ hai. (2) Im lặng sau cơ hội: lời nhắc im lặng đi trước nếu chưa có lời nhắc nào sau cơ hội, rồi mới `no_answer`. (3) Ứng viên hỏi lại (`asks_back`) sau cơ hội mà 2 lượt miễn của Q1 chưa hết thì không bị `no_answer`: model đáp lại, lượt đáp mang note miễn quota. (4) Câu chính không kết thúc bằng ".", "?", "!", "…" thì thêm "?" trước "Bạn cứ…" vì câu được đọc thành tiếng.
   - **Lần sau** (đã có `answer_reask` mà vẫn dưới ngưỡng): sang câu chính kế, cầu nối `UNKNOWN_ACK`, nước đi `no_answer`. Câu chính cuối thì kết thúc hỏi đáp như hiện tại.
 - **Q3. Prompt.** Thêm vào `qa.txt` của v5, v6, v7, ngay sau dòng định nghĩa `next`:
   `- Câu trả lời lạc đề, chỉ lặp lại vài chữ hoặc không có nội dung: KHÔNG chọn next; chọn rephrase hoặc lower.`

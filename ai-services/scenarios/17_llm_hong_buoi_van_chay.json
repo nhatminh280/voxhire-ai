@@ -1,6 +1,6 @@
 {
   "name": "17_llm_hong_buoi_van_chay",
-  "description": "Model chạy thật (LLM giả có kịch bản): một lượt hỏi đáp bị lỗi 500 cả 3 lần gọi, agent nói câu an toàn; buổi vẫn hoàn tất",
+  "description": "Model chạy thật (LLM giả có kịch bản): một lượt hỏi đáp bị lỗi 500 cả 3 lần gọi, agent nói câu an toàn (sang câu chính kế, hoặc nhắc lại câu chính nếu lời đáp của ứng viên chưa có nội dung); buổi vẫn hoàn tất",
   "request": {
     "candidate_name": "Ứng viên A",
     "position": "Backend Intern",

@@ -465,7 +465,8 @@ def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingR
 
 def _bare_main(c: InterviewContext, i: int) -> str | None:
     """M5: turn ``i`` is the answer to a mic check ("nghe thấy bạn rồi" + question, a ``reask`` said
-    outside a rejoin): the bare current main question, else None."""
+    outside a rejoin) or the D4 re-ask line ("Mình nhắc lại câu hỏi nhé: ...", ``answer_reask``): the bare
+    current main question, else None."""
     if not any(q.turn_index == i and q.move in ("reask", "answer_reask") and q.trigger == "qa_answer"
                for q in c.question_log):
         return None
