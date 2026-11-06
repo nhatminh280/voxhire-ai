@@ -61,13 +61,15 @@ class ProctorEpisodes:
         gap_s: float = EPISODE_GAP_S,
         long_s: float = LONG_EPISODE_S,
         return_events: bool = False,
+        start_count: int = 0,
     ) -> None:
         self._end_after = end_after
         self._cooldown_s = cooldown_s
         self._gap_s = gap_s
         self._long_s = long_s
         self._return_events = return_events  # the browser sends a return event: timers are safe
-        self.count = 0  # episodes opened so far
+        # episodes opened so far; a rejoining worker starts from the count saved in the room (R7)
+        self.count = max(0, start_count)
         self._last: float | None = None  # time of the latest signal
         self._start = 0.0  # time of the first signal of the open episode
         self._kind = ""  # kind that opened the open episode

@@ -393,3 +393,25 @@ def test_timer_only_for_tab_switch_episodes():
     p.on_signal("gaze_away", 0.0)
     p.reminder_done(3.0)
     assert p.next_due() is None
+
+
+# ---------- R7: the count survives a reload (start_count) ----------
+
+def test_episodes_start_from_saved_count():
+    p = P(start_count=3)
+    assert p.count == 3
+    first = p.on_signal("tab_switch", 0.0)
+    assert (first.count, first.ending) == (4, False)
+    p.reminder_done(9.0)
+    second = p.on_signal("tab_switch", 40.0)  # a new episode (gap > EPISODE_GAP_S)
+    assert (second.count, second.ending) == (5, True)
+
+
+def test_episodes_rejoin_after_enough_violations_ends_on_first_signal():
+    p = P(start_count=5)  # the room already holds the end count
+    cue = p.on_signal("gaze_away", 0.0)
+    assert cue is not None and cue.ending and cue.step == "start" and cue.count == 6
+
+
+def test_episodes_default_start_count_is_zero():
+    assert P().count == 0

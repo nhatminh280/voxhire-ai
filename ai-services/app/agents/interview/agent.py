@@ -29,6 +29,7 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.mic_watch import MicWatch
 from app.agents.interview.proctor_policy import RETURN_KINDS, STILL_AWAY, ProctorEpisodes
+from app.agents.interview.room_counter import persist_count, read_count
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
@@ -477,6 +478,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             end_after=_PROCTOR_END_AFTER,
             cooldown_s=_PROCTOR_REMINDER_COOLDOWN,
             return_events=settings.proctoring_tab_return_events,  # timers only with tab_return
+            start_count=read_count(_room_metadata(ctx)),  # R7: a reload keeps the count
         ),
         on_mic_lock=mic.lock_changed,
     )
@@ -1702,6 +1704,20 @@ def _wire_hr_control(
             say_task.add_done_callback(bg.discard)
 
 
+def _room_metadata(ctx: JobContext) -> str | None:
+    """The room metadata: the live room's once connected, else the job's snapshot (R7).
+
+    The Orchestrator path wires proctoring BEFORE ``ctx.connect()``, when the live room is still
+    empty; the job carries the room as it was when the job was assigned (after a reload: with the
+    count the previous job saved). Tolerant of partial contexts (tests build them by hand).
+    """
+    live = getattr(ctx.room, "metadata", None)
+    if live:
+        return live
+    job_room = getattr(getattr(ctx, "job", None), "room", None)
+    return getattr(job_room, "metadata", None) or None
+
+
 def _wire_proctoring(
     session: AgentSession,
     ctx: JobContext,
@@ -1744,7 +1760,9 @@ def _wire_proctoring(
     request) and ends (False, just after the restore), so the mute is not mistaken for the candidate's.
     """
     last_reminder = 0.0
-    total_violations: int = 0  # Count ALL violations together, regardless of type
+    # Count ALL violations together, regardless of type. Seeded from the room metadata so a reload
+    # (a new worker job for the same room) does not reset it (R7).
+    total_violations: int = read_count(_room_metadata(ctx))
     mic_ack_waiters: dict[str, asyncio.Future[bool]] = {}
     # Single-flight guard: never run two reminders at once, and keep a strong ref
     # so the task isn't GC'd. Stacking speech calls can hang the session.
@@ -1753,6 +1771,20 @@ def _wire_proctoring(
     bg: set[asyncio.Task] = set()
     # R6: the one timer (single-flight) that fires a reminder no signal will trigger.
     still_timer: asyncio.Task | None = None
+
+    def _save_count(count: int) -> None:
+        """R7: save the new count in the room metadata, in the background (failures only logged)."""
+        try:
+            api_client = ctx.api
+            room_name = getattr(ctx.room, "name", "") or ctx.job.room.name
+        except Exception as exc:  # noqa: BLE001 - no API / room name (console mode): memory only
+            logger.info("proctoring count not saved (%s)", type(exc).__name__)
+            return
+        task = asyncio.create_task(
+            persist_count(api_client, room_name, _room_metadata(ctx), count)
+        )
+        bg.add(task)
+        task.add_done_callback(bg.discard)
 
     async def _mute_candidate(lock_id: str) -> None:
         fut = asyncio.get_running_loop().create_future()
@@ -1935,6 +1967,8 @@ def _wire_proctoring(
             return  # unknown kind — nothing to say
         before = episodes.count
         cue = episodes.on_signal(kind, time.monotonic())
+        if episodes.count > before:
+            _save_count(episodes.count)  # R7: a new episode: a reload must keep it
         if cue is None:
             if episodes.count > before:
                 logger.info("proctoring episode %d opened during cooldown", episodes.count)
@@ -2009,6 +2043,7 @@ def _wire_proctoring(
         # Count ANY violation toward the total - don't distinguish between types
         total_violations += 1
         count = total_violations
+        _save_count(count)  # R7
         line, ending = _proctor_line(kind, count, language)
         if not line:
             return  # unknown kind — nothing to say
