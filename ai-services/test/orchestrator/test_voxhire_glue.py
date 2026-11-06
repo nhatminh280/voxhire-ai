@@ -361,7 +361,7 @@ async def test_glue_falls_back_to_templates_without_plan_questions(store, caplog
     qa = (await store._open("v1")).ctx.assignment.qa_questions
     assert qa and all(q.skill != "plan" and not q.probe for q in qa)  # mock template questions
     lines = [r.getMessage() for r in caplog.records if "template fallback" in r.getMessage()]
-    assert lines == ["qa questions: template fallback (no plan questions)"]
+    assert lines == ["interview_id=v1: qa questions: template fallback (no plan questions)"]
 
 
 async def test_plan_question_text_is_not_logged(store, caplog):

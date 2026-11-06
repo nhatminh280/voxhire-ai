@@ -193,7 +193,7 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
             notes.append("coding says muted, no VoxHire problem (K4)")
         logger.warning("glue_notes interview_id=%s: %s", interview_id, "; ".join(notes))
         if not qa:
-            logger.warning("qa questions: template fallback (no plan questions)")
+            logger.warning("interview_id=%s: qa questions: template fallback (no plan questions)", interview_id)
     return view
 
 
