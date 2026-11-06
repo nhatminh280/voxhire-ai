@@ -13,7 +13,7 @@
 | Mục | Kết quả | Bằng chứng |
 |---|---|---|
 | R1 câu hỏi từ plan | Đạt | "Phần hỏi đáp có 6 câu". Các câu đều lấy từ plan (Agentic RAG, tiếng Việt, HuggingFace, Transformer, vector DB, FastAPI) |
-| R2 xin chuyển câu | **Không đạt** | STT nghe "chuyển câu" thành "Kiển câu" nên luật không bắt được. LLM (prompt v5) chọn `next` và chuyển câu |
+| R2 xin chuyển câu | **Không đạt** | STT nghe "chuyển câu" thành "Kiển câu" nên luật không bắt được. LLM (prompt v7, bản chạy live theo I30) chọn `next` và chuyển câu |
 | R3 "không biết" | Đạt | "Em chưa tìm hiểu" thì agent đáp "Không sao, mình sang câu tiếp theo nhé." rồi hỏi câu chính kế |
 | A8d hỏi lại | Đạt | Câu hỏi lại bị STT nghe sai, agent vẫn diễn đạt lại câu hỏi, không chuyển câu |
 | R4 gộp mảnh | Đạt một phần | Lúc 18:49:35 gộp đúng (0,5 s). **Lỗi** lúc 18:54:30, chi tiết ở mục "Lỗi" |
@@ -23,7 +23,7 @@
 
 ## Lỗi
 1. **R4: hạn gộp tính đến mảnh cuối.** Lúc 18:54:12 ứng viên nói chen ngay khi agent bắt đầu phát, rồi nói liền khoảng 20 s, có một chỗ ngừng. Hạn 10 s được tính đến lúc bắt đầu đoạn nói **cuối** (`_user_speaking_at` là lần "speaking" gần nhất), nên log ghi "continuation expired" và lượt được gửi riêng. Câu đáp bị cắt không được rút lại.
-2. **R2: STT nghe sai làm trượt luật.** Thêm vào đó, prompt v5 không cấm `next` khi ứng viên xin chuyển câu.
+2. **R2: STT nghe sai làm trượt luật.** Thêm vào đó, prompt v7 (live) không cấm `next` khi ứng viên xin chuyển câu.
 3. **Planning: JSON bị cắt.** Qwen3 suy nghĩ trước khi trả lời. Phần suy nghĩ chiếm 500–1250 token trong giới hạn `planning_max_tokens=1536`, nên câu trả lời có lúc không đủ chỗ. Chạy lại bước câu hỏi 5 lần với cùng JD/CV: 1 lần bị cắt (`finish=length`), 1 lần dùng 1525/1536 token. `evaluation_brief` có lần rỗng vì cùng nguyên nhân. Bước phân tích chỉ được 1100 token nên còn dễ hỏng hơn.
 4. **R1 dùng nhầm plan dự phòng.** Plan dự phòng gồm các câu tiếng Anh "Walk me through concrete work of yours that shows your …". Backend ghi đè `source` thành `planning-agent`, nên glue không phân biệt được plan dự phòng với plan thật.
 5. **STT bịa câu "Chào và hẹn gặp lại!"** mà không bị lọc.
