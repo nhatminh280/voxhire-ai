@@ -187,8 +187,8 @@ async def hr_control(
             )
 
     _ch_system_event(
-        "hr_control",
-        "HR observer control action",
+        event_type="hr_control",
+        message="HR observer control action",
         interview_id=str(interview_id),
         event_data={"action": req.action, "actor_id": observer_id},
     )

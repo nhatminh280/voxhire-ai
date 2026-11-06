@@ -212,8 +212,8 @@ async def _mint_observer_join(
     )
     await session.commit()
     _ch_system_event(
-        "hr_observer_joined",
-        "HR observer joined the interview room",
+        event_type="hr_observer_joined",
+        message="HR observer joined the interview room",
         interview_id=str(interview.id),
         event_data={"identity": token_identity},
     )
