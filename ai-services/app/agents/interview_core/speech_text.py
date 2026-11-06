@@ -7,42 +7,73 @@ import re
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _TABLE = re.compile(r"^\s*\|")
 _LIST = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
-_LABEL = re.compile(r"^\s*(?:\*\*|__)[^*_\n]+?(?:\*\*|__)\s*:|^\s*(?:\*\*|__)[^*_\n]+?:\s*(?:\*\*|__)")
-_HEADING = re.compile(r"^\s*#{1,6}\s*")
+_LABEL = re.compile(r"^\s*\*\*.+?\*\*\s*:|^\s*\*\*[^*\n]+?:\*\*")  # **Role context**: ...
+_HEADING = re.compile(r"^\s*#{1,6}\s")  # "#include" or "#1" is body text
+_UNDERLINE = re.compile(r"^\s*(?:=+|-+)\s*$")  # setext heading underline (also catches a rule)
+_RULE = re.compile(r"^\s*(?:(?:\*\s*){3,}|(?:_\s*){3,})$")
+_QUOTE = re.compile(r"^\s*(?:>\s?)+")
+_CODE_SPAN = re.compile(r"`([^`]*)`")
 _IMAGE_OR_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_EMPHASIS = re.compile(r"(\*\*|__)(.+?)\1|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])")
+_BOLD_STAR = re.compile(r"\*\*(?!\s)(.+?)(?<!\s)\*\*")
+_BOLD_UNDER = re.compile(r"(?<!\w)__(?![\s_])([^_]*?\s[^_]*?)(?<![\s_])__(?!\w)")  # needs a space: spares __init__
+_ITALIC_STAR = re.compile(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])")
+_ITALIC_UNDER = re.compile(r"(?<![\w_])_(?![\s_])([^_]+?)(?<![\s_])_(?![\w_])")  # spares snake_case
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 
 
 def _clean_inline(line: str) -> str:
-    """Drop inline markup but keep the words."""
-    line = _IMAGE_OR_LINK.sub(r"\1", line).replace("`", "")
-    line = _EMPHASIS.sub(lambda m: m.group(2) or m.group(3), line)
-    return " ".join(line.split())
+    """Drop inline markup but keep the words (code spans are kept verbatim, minus the backticks)."""
+    parts = _CODE_SPAN.split(line)  # even items are prose, odd items are code span contents
+    for i in range(0, len(parts), 2):
+        text = _IMAGE_OR_LINK.sub(r"\1", parts[i])
+        for pattern in (_BOLD_STAR, _BOLD_UNDER, _ITALIC_STAR, _ITALIC_UNDER):
+            text = pattern.sub(r"\1", text)
+        parts[i] = text
+    return " ".join("".join(parts).split())
 
 
-def _speakable_lines(statement: str) -> list[str]:
-    """Plain lines worth reading: headings keep their words; code, tables, lists and ``**Label**:`` lines go."""
-    lines: list[str] = []
+def _paragraphs(statement: str) -> list[str]:
+    """Speakable paragraphs: consecutive plain lines joined; headings, code, tables, lists, labels,
+    rules and symbol-only lines are dropped and end the paragraph, as does a blank line."""
+    paragraphs: list[str] = []
+    current: list[str] = []
+
+    def flush() -> None:
+        if current:
+            paragraphs.append(" ".join(current))
+            current.clear()
+
     in_code = False
     for raw in statement.splitlines():
         if _FENCE.match(raw):
             in_code = not in_code
+            flush()
             continue
-        if in_code or _TABLE.match(raw) or _LIST.match(raw) or _LABEL.match(raw):
+        line = _QUOTE.sub("", raw)
+        if in_code:
             continue
-        line = _clean_inline(_HEADING.sub("", raw))
-        if line:
-            lines.append(line if line[-1] in ".!?…:" else line + ".")
-    return lines
+        if _UNDERLINE.match(line):  # setext underline: the paragraph above was a heading
+            current.clear()
+            continue
+        if (_TABLE.match(line) or _LIST.match(line) or _LABEL.match(line) or _HEADING.match(line)
+                or _RULE.match(line)):
+            flush()
+            continue
+        text = _clean_inline(line)
+        if not any(ch.isalnum() for ch in text):  # blank, or only symbols
+            flush()
+            continue
+        current.append(text)
+    flush()
+    return paragraphs
 
 
 def spoken_brief(statement: str, max_words: int = 30) -> str:
-    """First sentence of the statement without markdown, cut to ``max_words`` (adds "…" when cut)."""
-    lines = _speakable_lines(statement)
-    if not lines:
+    """First sentence of the first speakable paragraph, no markdown, cut to ``max_words`` ("…" when cut)."""
+    paragraphs = _paragraphs(statement)
+    if not paragraphs:
         return ""
-    first = _SENTENCE_END.split(lines[0], maxsplit=1)[0]
+    first = _SENTENCE_END.split(paragraphs[0], maxsplit=1)[0]
     words = first.split()
     if len(words) <= max_words:
         return first
