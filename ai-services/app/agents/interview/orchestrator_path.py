@@ -44,6 +44,13 @@ MERGE_AFTER_REPLY_S = 2.5  # (Claude chọn)
 CONTINUATION_TTL_S = 10.0  # (Claude chọn)
 
 
+def mergeable(actions: list[dict]) -> bool:
+    """R4 (final review I1): only a plain reply, says plus at most a timer warning, may be cut into a
+    continuation. A response that also changes the part or the screen (switch_mode, ui:problem, end, ...)
+    plays on after a cut, as before R4: the coding intro must not be dropped."""
+    return all("say" in a or (a.get("ui") or {}).get("type") == "ui:timer_warning" for a in actions)
+
+
 def supersede(prev: dict, nxt: dict) -> dict:
     """S4: the response ``nxt`` to a merged turn replaces the answer inside ``prev``.
 
@@ -216,14 +223,16 @@ class OrchestratorDriver:
         I2: ``disconnected`` while the candidate is present (a stale candidate_left landed after
         the rejoin) is healed with one candidate_rejoined. ``heal=False`` for replies where
         ``disconnected`` is expected (the left of a drop or of a bootstrap). ``reply=True`` marks the
-        response to a candidate turn (R4): only its lines can make the next turn a continuation."""
+        response to a candidate turn (R4): only its lines can make the next turn a continuation, and only
+        when the response is a plain reply (``mergeable``)."""
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
         if any("say" in a for a in resp.get("actions") or []):
             self._responses += 1
-        spoke = await self.run(resp.get("actions") or [], speak=speak, gen=self._responses, reply=reply)
+        actions = resp.get("actions") or []
+        spoke = await self.run(actions, speak=speak, gen=self._responses, reply=reply and mergeable(actions))
         if spoke and self._report_playout and not self.ended:
             # R6: failure is harmless, it is optional; M5: this report also covers a past reminder
             if await self._send_and_handle({"type": "agent_spoke"}):

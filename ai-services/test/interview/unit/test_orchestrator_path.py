@@ -22,6 +22,7 @@ from app.agents.interview.orchestrator_path import (
 from app.contracts import (
     CandidateJoined,
     CandidateLeft,
+    CandidateMic,
     CandidateRejoined,
     CandidateSpoke,
     CodeRun,
@@ -29,11 +30,12 @@ from app.contracts import (
     PartSubmitted,
     PrecheckResult,
     QuizAnswered,
+    Tick,
     Variant,
 )
 from app.orchestrator.actions import FAILED_LINE, actions_from_trace
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.fsm import REJOIN, THANKS
+from app.orchestrator.fsm import MIC_BACK, MIC_OFF, REJOIN, THANKS
 from app.orchestrator.graph import Session
 from test.orchestrator.factories import T0, make_request
 
@@ -1879,9 +1881,76 @@ async def test_network_drop_or_rejoin_clears_the_continuation(event):
 
 
 async def test_continuation_drops_only_the_says_not_the_other_actions():
-    timer = {"type": "timer_warning", "payload": {"seconds": 120}}
+    timer = {"type": "ui:timer_warning", "payload": {"phase": "qa"}}  # the real action (actions.py)
     rig = _cut_rig(1.2, script={"candidate_spoke": [
         view("in_qa", [{"say": "Được"}, {"say": "Về việc dùng chỉ mục"}, {"ui": timer}, {"say": "Hết"}])]})
     await rig.driver.on_candidate_turn("A")
     assert rig.said == ["Được"] and rig.driver._continuation  # no later say
-    assert ("ui_command", "iv-1", "timer_warning", {"seconds": 120}) in rig.calls  # the ui still ran
+    assert ("ui_command", "iv-1", "ui:timer_warning", {"phase": "qa"}) in rig.calls  # the ui still ran
+
+
+# ---- final review I1: only a plain reply (says, at most a timer warning) can become a continuation ----
+
+CODING_INTRO = "Bây giờ là phần làm bài, có 2 bài, tổng 30 phút."
+PROBLEM_1 = "Bài 1: Đếm ký tự. Viết hàm đếm số lần xuất hiện của mỗi ký tự trong chuỗi."
+
+
+async def test_cut_coding_intro_is_not_a_continuation():
+    problem = {"type": "ui:problem", "payload": {"index": 0, "total": 2, "deadline": 900}}
+    rig = _cut_rig(1.0, script={"candidate_spoke": [
+        view("in_coding", [{"switch_mode": "code"}, {"ui": problem}, {"say": CODING_INTRO}, {"say": PROBLEM_1}]),
+        view("in_coding")]})
+    await rig.driver.on_candidate_turn("A")  # the last answer opens coding; its intro is cut at 1 s
+    assert rig.said == [CODING_INTRO, PROBLEM_1]  # as before R4: the problem is still read
+    assert not rig.driver._continuation
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, False]
+
+
+@pytest.mark.parametrize("extra", [{"switch_mode": "code"}, {"end": True},
+                                   {"ui": {"type": "ui:problem", "payload": {}}}])
+async def test_any_non_say_action_but_a_timer_warning_makes_the_reply_unmergeable(extra):
+    rig = _cut_rig(1.0, script={"candidate_spoke": [view("in_qa", [{"say": "Được"}, {"say": "Tiếp"}, extra])]})
+    await rig.driver.on_candidate_turn("A")
+    assert rig.said == ["Được", "Tiếp"] and not rig.driver._continuation
+
+
+class _RealClientWithMic(_RealClient):
+    """``_RealClient`` that also forwards ticks and mic changes to the real Session (production order)."""
+
+    async def send(self, interview_id: str, event: dict) -> dict:
+        if event["type"] == "candidate_mic":
+            self.events.append(event)
+            self._ts += 1
+            return _real_view(self.session, CandidateMic(ts=self._ts, muted=event["muted"]))
+        if event["type"] == "tick":
+            self.events.append(event)
+            self._ts += 6  # past mic_muted_s (5 s)
+            return _real_view(self.session, Tick(ts=self._ts))
+        return await super().send(interview_id, event)
+
+
+async def test_production_refusal_after_a_line_between_loses_nothing(caplog):
+    """Task 5 minor: the reply to A is cut (continuation), then the worker's own mic events put a re-asked
+    line between A and B (MIC_OFF, then MIC_BACK + the question again, trigger ``mic_back``). The server
+    cannot fold B into A any more: it refuses the merge, B is a turn of its own and is answered."""
+    rig = _cut_rig(1.2)
+    s, _ = _qa_session()
+    client = rig.client = rig.driver._client = _RealClientWithMic(s)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.driver._continuation
+    await rig.driver.on_mic(True)
+    await rig.driver.tick_once()  # muted for > 5 s while a question is open: the mic line
+    await rig.driver.on_mic(False)  # back: MIC_BACK and the question again, both said by the worker
+    assert MIC_OFF in rig.said and MIC_BACK in rig.said
+    assert rig.driver._continuation  # nothing so far voided it: B goes out as a merge
+    agent_lines = len([t for t in s.ctx.transcript.turns if t.role == "agent"])
+    with caplog.at_level(logging.INFO):
+        await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
+    assert client.candidate_turns() == ["A", "B"]  # nothing lost, nothing folded
+    assert len([t for t in s.ctx.transcript.turns if t.role == "agent"]) == agent_lines + 1  # B was answered
+    assert rig.driver._turn_failures == 0
+    messages = [r.getMessage() for r in caplog.records]
+    assert "candidate turn merge refused by the server" in messages
+    assert not any("merged after reply started" in m for m in messages)
