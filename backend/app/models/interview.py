@@ -109,3 +109,9 @@ class Interview(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+    @property
+    def has_recording(self) -> bool:
+        """Whether a session recording was uploaded (the HR list shows a
+        "Recording" shortcut; the presigned link itself is minted per view)."""
+        return bool(self.recording_url)

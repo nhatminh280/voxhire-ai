@@ -41,6 +41,7 @@ function normalize(r) {
     maxScore: r.report?.max_score ?? 5,
     reportUrl: r.status === 'completed' ? `${API}/interviews/${r.id}/report` : null,
     rawReport: r.report || null,
+    hasRecording: Boolean(r.has_recording),
   }
 }
 

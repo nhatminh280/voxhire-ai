@@ -371,6 +371,16 @@ export default function Result({ interviews, loadError, loading, onNew, onRefres
                           Report
                           {r.score != null ? ` · ${r.score}/${r.maxScore}` : ''}
                         </button>
+                        {r.hasRecording && (
+                          <a
+                            className="report-link"
+                            href={`/candidate/${r.id}#recording`}
+                            title="Watch the session recording"
+                          >
+                            <Icon name="video" size={15} />
+                            Recording
+                          </a>
+                        )}
                       </div>
                     ) : (
                       <span className="report-muted">Pending…</span>

@@ -215,6 +215,7 @@ class InterviewSummary(BaseModel):
     scheduled_at: datetime | None
     meeting_url: str | None
     report: dict | None
+    has_recording: bool = False
     created_at: datetime
 
 

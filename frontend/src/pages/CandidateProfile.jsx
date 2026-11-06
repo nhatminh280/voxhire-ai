@@ -4,9 +4,9 @@ import { fetchCandidate, subscribeToEvents } from '@/utils/interviews.js'
 import { STATUS_LABEL } from '@/constants/candidate.js'
 import '@/App.css'
 
-function Section({ icon, title, action, children }) {
+function Section({ id, icon, title, action, children }) {
   return (
-    <div className="card" style={{ padding: 20, marginBottom: 16 }}>
+    <div id={id} className="card" style={{ padding: 20, marginBottom: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
         <Icon name={icon} size={15} />
         <h3 style={{ margin: 0, fontSize: 14 }}>{title}</h3>
@@ -134,6 +134,13 @@ export default function CandidateProfile({ candidateId }) {
       .catch((e) => setError(e.message))
   }, [candidateId])
 
+  // The HR list's "Recording" shortcut links here with #recording: jump to
+  // the player once the dossier has rendered.
+  useEffect(() => {
+    if (!data || window.location.hash !== '#recording') return
+    document.getElementById('recording')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [data])
+
   // Subscribe to SSE while the report is being generated; auto-refresh on ready.
   useEffect(() => {
     if (!data || data.status !== 'evaluating') return
@@ -233,7 +240,7 @@ export default function CandidateProfile({ candidateId }) {
             )}
           </Section>
 
-          <Section icon="video" title="Interview recording">
+          <Section id="recording" icon="video" title="Interview recording">
             {data.recording_url ? (
               <>
                 <video
