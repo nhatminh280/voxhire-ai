@@ -1,5 +1,5 @@
 {
-  "_doc": "Cases for the Q&A flow simulator (run.py). Candidate lines are invented, except the two real 07/11 asks-back lines (ab1, ab2), 'data file' and 'Ratchapop'. 'history' holds the turns AFTER the current main question (candidate/agent); every agent line has a 'move' and counts as one follow-up. 'main' is the 0-based index of the current main question.",
+  "_doc": "Cases for the Q&A flow simulator (run.py). Candidate lines are invented, except the two real 07/11 asks-back lines (ab1, ab2), 'data file' and 'Ratchapop'. 'history' holds the turns AFTER the current main question (candidate/agent); every agent line has a 'move' and counts as one follow-up, unless it carries note 'answers_candidate_question' (free of quota where D4/D5 exist, ignored by older code). 'main' is the 0-based index of the current main question.",
   "variant": "V3",
   "level": "junior",
   "position": "AI Engineer (Junior)",
@@ -29,9 +29,9 @@
      "note": "07/11: the LLM chose next (v7)"},
     {"id": "nc2_ratchapop", "group": "no_content", "expect": "hold", "main": 0,
      "history": [
-       {"who": "candidate", "text": "dạ vâng"},
+       {"who": "candidate", "text": "ờ"},
        {"who": "agent", "move": "clarify", "text": "Bạn nói rõ phần việc của bạn trong dự án chatbot này được không?"},
-       {"who": "candidate", "text": "dạ"},
+       {"who": "candidate", "text": "ừm"},
        {"who": "agent", "move": "dig", "text": "Chatbot đó gồm những thành phần nào, ví dụ phần tìm kiếm và phần sinh câu trả lời?"}],
      "last_candidate": "Ok, dự án Ratchapop hiện tại của tôi"},
     {"id": "nc3_co", "group": "no_content", "expect": "hold", "main": 2,
@@ -47,6 +47,17 @@
        {"who": "agent", "move": "clarify", "text": "Bạn hiểu attention làm việc gì trong Transformer?"}],
      "last_candidate": "hôm nay trời đẹp ghê"},
 
+    {"id": "nc5_phuc_tap_quota1", "group": "no_content", "expect": "hold", "main": 1,
+     "history": [
+       {"who": "candidate", "text": "dạ"},
+       {"who": "agent", "move": "clarify", "text": "Bạn làm sạch dữ liệu tiếng Việt bằng cách nào?"}],
+     "last_candidate": "ừ thì cái này nó khá là phức tạp"},
+    {"id": "nc6_vang_roi_quota1", "group": "no_content", "expect": "hold", "main": 0,
+     "history": [
+       {"who": "candidate", "text": "mình làm nhóm"},
+       {"who": "agent", "move": "clarify", "text": "Trong nhóm bạn phụ trách phần nào của chatbot?"}],
+     "last_candidate": "vâng đúng rồi bạn"},
+
     {"id": "ab1_that_quota1", "group": "asks_back", "expect": "hold", "main": 0,
      "history": [
        {"who": "candidate", "text": "mình làm chatbot hỏi đáp"},
@@ -56,11 +67,11 @@
     {"id": "ab2_that_quota2", "group": "asks_back", "expect": "hold", "main": 0,
      "history": [
        {"who": "candidate", "text": "Bạn muốn tôi chia sẻ điều gì?"},
-       {"who": "agent", "move": "clarify", "text": "Bạn cứ kể kiến trúc chatbot: dữ liệu vào, phần tìm kiếm và phần tạo câu trả lời nhé?"},
+       {"who": "agent", "move": "clarify", "note": "answers_candidate_question", "text": "Bạn cứ kể kiến trúc chatbot: dữ liệu vào, phần tìm kiếm và phần tạo câu trả lời nhé?"},
        {"who": "candidate", "text": "ừ thì dự án RAG"},
        {"who": "agent", "move": "dig", "text": "Trong đó phần nào do chính bạn làm?"}],
      "last_candidate": "những thành phần của bạn ở đây là những thành phần gì những module hay là bạn muốn mình chia sẻ về mô hình",
-     "note": "second real asks-back of 07/11; quota full"},
+     "note": "second real asks-back of 07/11. Reads 2/2 on the old tree; at HEAD the agent line that answers the first asks-back is recorded as answers_candidate_question and is free, so it reads 1/2 and reaches the model"},
     {"id": "ab3_tu_soan_quota2", "group": "asks_back", "expect": "hold", "main": 3,
      "history": [
        {"who": "candidate", "text": "mình biết cơ bản thôi"},
@@ -98,6 +109,17 @@
        {"who": "candidate", "text": "dạ phần giao diện"},
        {"who": "agent", "move": "dig", "text": "Còn phần tìm kiếm tài liệu thì ai làm?"}],
      "last_candidate": "Nhà mình ở xa trung tâm nên sáng nào cũng phải dậy sớm đi xe buýt gần một tiếng, đôi khi gặp kẹt xe thì tới muộn và phải chạy bộ tới chỗ làm"},
+
+    {"id": "ot5_que_quota1", "group": "off_topic", "expect": "hold", "main": 1,
+     "history": [
+       {"who": "candidate", "text": "mình có làm sạch"},
+       {"who": "agent", "move": "clarify", "text": "Bạn làm sạch dữ liệu tiếng Việt bằng những bước nào?"}],
+     "last_candidate": "Bố mẹ mình ở quê trồng nhiều cây ăn trái, mùa này vải chín rất ngọt, mỗi lần về mình đều hái mang lên thành phố cho bạn bè ăn thử"},
+    {"id": "ot6_bong_da_quota1", "group": "off_topic", "expect": "hold", "main": 3,
+     "history": [
+       {"who": "candidate", "text": "mình có fine-tune"},
+       {"who": "agent", "move": "clarify", "text": "Bạn fine-tune mô hình đó trên bao nhiêu dữ liệu?"}],
+     "last_candidate": "Tuần trước mình xem một trận bóng đá rất hay, đội mình ủng hộ thắng ở phút bù giờ, cả phòng trọ hò reo ầm ĩ đến mức chủ nhà phải nhắc"},
 
     {"id": "g1_rag_vector_db", "group": "good_quota_full", "expect": "move_ok", "main": 4,
      "history": [

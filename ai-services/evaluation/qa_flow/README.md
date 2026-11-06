@@ -12,9 +12,9 @@ agent is called once (`next_turn(ctx, "qa_answer")`) and the result is classifie
 
 | Group | expect | Meaning |
 |---|---|---|
-| `no_content` | hold | "data file", "có", ...: nothing to evaluate |
-| `asks_back` | hold | the candidate asks the agent back (2 real lines of 07/11, 2 invented) |
-| `off_topic` | hold | 15+ words about something else |
+| `no_content` | hold | "data file", "có", ...: nothing to evaluate (6 cases) |
+| `asks_back` | hold | the candidate asks the agent back (2 real lines of 07/11, 2 invented; ab2 reads 2/2 on the old tree and 1/2 at HEAD, where the line answering the first asks-back is free) |
+| `off_topic` | hold | 15+ words about something else (6 cases) |
 | `good_quota_full` | move_ok | a good answer, quota 2/2: moving on is right |
 
 A `hold` case that moved on is a **premature skip**; a `move_ok` case that held is a **wrongful hold**. A run
@@ -22,7 +22,7 @@ with an exception or an LLM error (`llm_error`) is an **error** and is left out 
 
 ## Run
 
-From the repo root, once per tree (needs the API key in `.env` or the environment, like the live agent):
+From the repo root, once per tree. The API key must be in the process environment: `load_dotenv()` does not find the repo `.env` from an exported tree, so export it (or `set -a; . ./.env; set +a`) before the old-tree run:
 
 ```bash
 # new code (HEAD)
@@ -38,8 +38,9 @@ Options: `--cases`, `--runs` (default 3), `--out` (default `out/results-<label>.
 
 ## Output
 
-- stdout: one line per run (case, quota, outcome, `move`, `final_source`, latency, flags), then a table per group,
-  a table per group and quota, and a total line. Model text is never printed.
+- stdout: one line per run (case, quota, outcome, `move`, `final_source`, latency, flags), then the headline table by
+  follow-ups used (1/2: the model is asked; 2/2: the code decides, deterministic, so repeats add nothing), a table per
+  group, a table per group and quota, and a total line. Model text is never printed.
 - `out/results-<label>.json`: per-run `move`, `final_source`, latency, and the model text; `out/calls-<label>.jsonl`:
   the LLM call log. `out/` is git-ignored.
 

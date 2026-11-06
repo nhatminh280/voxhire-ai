@@ -80,6 +80,12 @@ def followups_used(case: dict[str, Any]) -> int:
     return sum(1 for h in case["history"] if h["who"] == "agent")
 
 
+def followups_counted_at_head(case: dict[str, Any]) -> int:
+    """Same, leaving out the lines marked ``answers_candidate_question`` (free of quota where D4/D5 exist)."""
+    return sum(1 for h in case["history"]
+               if h["who"] == "agent" and h.get("note") != "answers_candidate_question")
+
+
 def first_id(spec: dict[str, Any], expect: str) -> str:
     """Id of the first case with this ``expect`` label."""
     return next(c["id"] for c in spec["cases"] if c["expect"] == expect)
@@ -127,7 +133,8 @@ def build_context(spec: dict[str, Any], case: dict[str, Any]):
         idx = say(h["who"], h["text"])
         if h["who"] == "agent":
             entry(idx, "qa_answer", h["text"], source=QuestionSource.generated, guard=GuardResult.passed,
-                  move=h["move"], final_source="llm", prompt_version=PROMPT_VERSION)
+                  move=h["move"], note=h.get("note", ""), final_source="llm",
+                  prompt_version=PROMPT_VERSION)
     say("candidate", case["last_candidate"])
 
     ctx = new_context(f"qa-sim-{case['id']}", request, variant)
@@ -212,8 +219,11 @@ def summarize(rows: list[dict[str, Any]], key: Callable[[dict[str, Any]], str] =
     out: dict[str, dict[str, Any]] = {}
     for name, rs in buckets.items():
         ok = [r for r in rs if r["outcome"] != "error"]
+        expects = {r["expect"] for r in rs}
         out[name] = {
-            "expect": rs[0]["expect"], "cases": len({r["case"] for r in rs}), "runs": len(rs), "valid": len(ok),
+            "expect": expects.pop() if len(expects) == 1 else "mixed",
+            "hold_valid": sum(r["expect"] == "hold" for r in ok),
+            "move_ok_valid": sum(r["expect"] == "move_ok" for r in ok), "cases": len({r["case"] for r in rs}), "runs": len(rs), "valid": len(ok),
             "moved_on": sum(r["outcome"] == "moved_on" for r in ok),
             "held": sum(r["outcome"] == "held" for r in ok),
             "premature_skip": sum(bool(r["premature_skip"]) for r in ok),
@@ -229,16 +239,15 @@ def _cell(count: int, valid: int) -> str:
 
 
 def format_table(summary: dict[str, dict[str, Any]], title: str = "group") -> str:
-    """Fixed-width table: premature skips count on ``hold`` groups, wrongful holds on ``move_ok`` groups."""
+    """Fixed-width table: premature skips are counted over the ``hold`` runs, wrongful holds over ``move_ok`` runs."""
     header = [title, "expect", "cases", "runs", "moved_on", "held", "premature skip", "wrongful hold",
               "errors", "mean latency s"]
     body = []
     for name in sorted(summary):
         s = summary[name]
-        hold = s["expect"] == "hold"
         body.append([name, s["expect"], str(s["cases"]), str(s["runs"]), str(s["moved_on"]), str(s["held"]),
-                     _cell(s["premature_skip"], s["valid"]) if hold else "-",
-                     "-" if hold else _cell(s["wrongful_hold"], s["valid"]),
+                     _cell(s["premature_skip"], s["hold_valid"]) if s["hold_valid"] else "-",
+                     _cell(s["wrongful_hold"], s["move_ok_valid"]) if s["move_ok_valid"] else "-",
                      str(s["errors"]), f"{s['mean_latency_s']:.2f}"])
     widths = [max(len(r[i]) for r in [header, *body]) for i in range(len(header))]
     lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in [header, *body]]
@@ -294,19 +303,26 @@ def main(argv: list[str] | None = None, agent_factory=None) -> int:
 
     rows, stopped = run_all(spec, agent, args.runs, spent, args.budget, set(args.group or ()),
                             on_row=lambda r: print(_flags(r), flush=True))
-    by_group, by_quota = summarize(rows), summarize(rows, key=lambda r: f"{r['group']} @ quota {r['quota']}/2")
+    by_quota = summarize(rows, key=lambda r: f"quota {r['quota']}/2")
+    by_group = summarize(rows)
+    by_group_quota = summarize(rows, key=lambda r: f"{r['group']} @ quota {r['quota']}/2")
     print(f"\n[{args.label}] prompt {PROMPT_VERSION}, {len(rows)} runs, spent ${spent():.4f} of ${args.budget:.2f}"
           + ("  STOPPED: budget reached" if stopped else ""))
+    print("Headline: by follow-ups used. At 2/2 the code decides on both trees (no model call, so repeats add"
+          " nothing; ab2 is the exception at HEAD); at 1/2 the model is asked, so only those runs measure the model.")
+    print(format_table(by_quota, title="follow-ups used"))
+    print()
     print(format_table(by_group))
     print()
-    print(format_table(by_quota, title="group @ quota"))
+    print(format_table(by_group_quota, title="group @ quota"))
     print("\n" + _totals(rows))
 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({
         "label": args.label, "prompt_version": PROMPT_VERSION, "runs_per_case": args.runs,
         "cap_usd": args.budget, "spent_usd": spent(), "stopped_by_budget": stopped,
-        "summary": by_group, "summary_by_quota": by_quota, "runs": rows,
+        "summary_by_quota": by_quota, "summary": by_group, "summary_by_group_quota": by_group_quota,
+        "runs": rows,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"results (with model text): {out}")
     return 0

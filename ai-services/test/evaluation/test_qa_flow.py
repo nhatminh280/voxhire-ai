@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.agents.interview_core.policy import Generate, Scripted, decide
+from app.agents.interview_core.policy import Generate, Scripted, answer_words_since_main, decide
 from app.agents.interview_core.scripted import qa_progress
 from app.contracts import AgentReply, InterviewState, QuestionDraft, QuestionSource, GuardResult
 from app.orchestrator.config import InterviewRules
@@ -59,7 +59,7 @@ class FakeAgent:
 
 def test_cases_json_is_valid(spec):
     cases = spec["cases"]
-    assert len(cases) >= 16
+    assert len(cases) == 20
     assert len({c["id"] for c in cases}) == len(cases)
     assert len({c["group"] for c in cases}) == 4
     assert {c["expect"] for c in cases} <= {"hold", "move_ok"}
@@ -111,11 +111,32 @@ def test_context_matches_the_stated_state(spec):
 
 
 def test_policy_path_follows_the_quota(spec):
-    """Quota full: the code moves on (or holds) without the model; quota 1/2: the model is asked."""
+    """Quota full: the code moves on (or holds) without the model; quota 1/2: the model is asked.
+
+    At HEAD a line answering an asks-back is free, so ab2 reads 1/2 there (2/2 on the old tree).
+    """
     for c in spec["cases"]:
         d = decide(run.build_context(spec, c), "qa_answer", R7)
-        used = run.followups_used(c)
+        used = run.followups_counted_at_head(c)
         assert isinstance(d, Scripted if used >= 2 else Generate), (c["id"], used, type(d).__name__)
+
+
+def test_quota_labels_and_model_reaching_cases(spec):
+    """Old reading counts every agent line; HEAD leaves out the free ones. Only ab2 differs."""
+    differ = [c["id"] for c in spec["cases"] if run.followups_used(c) != run.followups_counted_at_head(c)]
+    assert differ == ["ab2_that_quota2"]
+    reach = [c for c in spec["cases"] if run.followups_used(c) == 1]
+    for group in ("no_content", "off_topic"):  # quota 1/2: the model is asked on both trees
+        assert len([c for c in reach if c["group"] == group]) >= 4, group
+
+
+def test_thin_cases_stay_under_the_content_threshold(spec):
+    """No-content and asks-back cases: HEAD's content count (< 12 words) must say 'no content'."""
+    for c in spec["cases"]:
+        if c["group"] in ("no_content", "asks_back"):
+            words = answer_words_since_main(run.build_context(spec, c))
+            assert words < 12, (c["id"], words)
+    assert answer_words_since_main(run.build_context(spec, _case(spec, "nc2_ratchapop"))) <= 8
 
 
 # --- classification -------------------------------------------------------------------------
@@ -174,6 +195,9 @@ def test_summary_counts_per_group():
     s = run.summarize(rows)
     a, b = s["a"], s["b"]
     assert (a["runs"], a["premature_skip"], a["wrongful_hold"], a["errors"]) == (3, 1, 0, 1)
+    assert (a["hold_valid"], a["move_ok_valid"], a["expect"]) == (2, 0, "hold")
+    mixed = run.summarize(rows, key=lambda r: "all")["all"]  # a table keyed by quota mixes both labels
+    assert (mixed["expect"], mixed["hold_valid"], mixed["move_ok_valid"]) == ("mixed", 2, 2)
     assert a["mean_latency_s"] == pytest.approx(2.0)  # errors are left out of the mean
     assert (b["runs"], b["premature_skip"], b["wrongful_hold"], b["errors"]) == (2, 0, 1, 0)
     assert b["mean_latency_s"] == pytest.approx(3.0)
