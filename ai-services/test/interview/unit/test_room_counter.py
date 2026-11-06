@@ -222,3 +222,27 @@ async def test_orchestrator_path_falls_back_to_the_job_snapshot_before_connect(m
 async def test_orchestrator_path_without_metadata_starts_at_zero(monkeypatch):
     seen = await _orchestrator_seen(monkeypatch, lambda ctx: None)
     assert seen["episodes"].count == 0
+
+
+async def test_saves_land_in_order_even_when_the_first_is_slower(monkeypatch):
+    """Final review M5: each save waits for the one before it, so a slow first write (count 1) can
+    never land after the second (count 2) and leave the lower count in the room."""
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    stored: list[int] = []
+    delays = [0.05, 0.0]  # the first write is the slow one
+
+    async def slow_persist(api_client, room_name, metadata, count):
+        await asyncio.sleep(delays.pop(0))
+        stored.append(count)
+
+    monkeypatch.setattr(agent_mod, "persist_count", slow_persist)
+    ctx = _ctx(None, _Api())
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    eps = ProctorEpisodes(end_after=9, cooldown_s=15.0, gap_s=-1.0)  # every signal opens a new episode
+    _wire_proctoring(sess, ctx, asyncio.Event(), reminding, _Backend(), "iv-1", "vi", episodes=eps)
+    ctx.room.emit("data_received", _violation("tab_switch"))
+    ctx.room.emit("data_received", _violation("gaze_away"))
+    assert eps.count == 2
+    await _until(lambda: len(stored) == 2)
+    assert stored == [1, 2]  # the room ends with the higher count

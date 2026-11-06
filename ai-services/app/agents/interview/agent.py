@@ -1772,17 +1772,28 @@ def _wire_proctoring(
     # R6: the one timer (single-flight) that fires a reminder no signal will trigger.
     still_timer: asyncio.Task | None = None
 
+    # M5: the latest save; the next one waits for it, so writes land in count order
+    last_save: asyncio.Task | None = None
+
     def _save_count(count: int) -> None:
-        """R7: save the new count in the room metadata, in the background (failures only logged)."""
+        """R7: save the new count in the room metadata, in the background (failures only logged).
+        Saves are chained: each waits for the previous one, so a slow write never lands last."""
+        nonlocal last_save
         try:
             api_client = ctx.api
             room_name = getattr(ctx.room, "name", "") or ctx.job.room.name
         except Exception as exc:  # noqa: BLE001 - no API / room name (console mode): memory only
             logger.info("proctoring count not saved (%s)", type(exc).__name__)
             return
-        task = asyncio.create_task(
-            persist_count(api_client, room_name, _room_metadata(ctx), count)
-        )
+        previous = last_save
+
+        async def _save() -> None:
+            if previous is not None and not previous.done():
+                await asyncio.wait({previous})  # never raises; persist_count logs its own failure
+            # metadata read at write time (the freshest view of the other keys)
+            await persist_count(api_client, room_name, _room_metadata(ctx), count)
+
+        task = last_save = asyncio.create_task(_save())
         bg.add(task)
         task.add_done_callback(bg.discard)
 
