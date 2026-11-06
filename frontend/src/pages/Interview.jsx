@@ -3,6 +3,7 @@ import { Icon, Spinner } from '../components/icons.jsx'
 import { ReasoningStream } from '../components/ReasoningStream.jsx'
 import SchedulerModal from '../components/SchedulerModal.jsx'
 import LinkBox from '../components/LinkBox.jsx'
+import InterviewChecklist from '../components/InterviewChecklist.jsx'
 import { EMPTY } from '../constants/interview.js'
 import { createDraft } from '../utils/interviews.js'
 
@@ -21,7 +22,7 @@ export default function Interview({ onCreate }) {
   const reasoningDoneRef = useRef(false)
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
-  const valid = form.candidateName.trim() && form.email.trim() && form.role.trim() && form.jd.trim() && form.requests.trim() && form.cvFile
+  const valid = form.candidateName.trim() && form.email.trim() && form.role.trim() && form.jd.trim() && form.cvFile
 
   function reveal(record) {
     setCreated(record)
@@ -87,9 +88,9 @@ export default function Interview({ onCreate }) {
         </span>
         <h1>Create a virtual interview</h1>
         <p>
-          Provide the candidate details, the job description and any special
-          requests. VoxHire will plan the session and generate a meeting link with
-          a scheduled time.
+          Provide the candidate details and the job description, then customize
+          the interview if you need to. VoxHire will plan the session and
+          generate a meeting link with a scheduled time.
         </p>
       </div>
 
@@ -209,12 +210,17 @@ export default function Interview({ onCreate }) {
             />
           </div>
 
+          <InterviewChecklist
+            value={form.config}
+            onChange={(config) => setForm((f) => ({ ...f, config }))}
+          />
+
           <div className="field">
-            <label>Special requests <span className="req">*</span></label>
+            <label>Special requests</label>
             <textarea
               className="textarea"
               style={{ minHeight: 90 }}
-              placeholder="Anything VoxHire should focus on — system design depth, culture fit, specific tech…"
+              placeholder="Optional free-text notes for the planner — anything the checklist above does not cover…"
               value={form.requests}
               onChange={set('requests')}
             />

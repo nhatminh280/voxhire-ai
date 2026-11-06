@@ -2,6 +2,7 @@ import { API } from '@/constants/api.js'
 import { STATUS_MAP } from '@/constants/result.js'
 import { authHeaders, getToken } from '@/utils/auth.js'
 import { candidateHeaders } from '@/utils/candidateAuth.js'
+import { toApiConfig } from '@/utils/interviewConfig.js'
 
 function formatSchedule(date) {
   const label = date.toLocaleString('en-US', {
@@ -69,13 +70,16 @@ function interviewFormData(form) {
   if (form.email) fd.append('candidate_email', form.email.trim())
   fd.append('position', form.role.trim())
   fd.append('jd_text', form.jd.trim())
-  if (form.requests) fd.append('special_requirements', form.requests.trim())
+  if (form.requests?.trim()) fd.append('special_requirements', form.requests.trim())
   fd.append('interview_language', form.language || 'en')
   // B1: seniority drives how many problems the assignment has and how hard
   // (intern/junior: 2 DSA problems; mid/senior: 1). F7: an explicit coding
   // type overrides the AI-side rule; "auto" lets the rule decide.
   if (form.seniority) fd.append('level', form.seniority.toLowerCase())
   if (form.codingMode && form.codingMode !== 'auto') fd.append('coding_mode', form.codingMode)
+  // Issue 4A: HR's checklist, only when HR changed something.
+  const config = toApiConfig(form.config)
+  if (config) fd.append('config', JSON.stringify(config))
   if (form.cvFile) fd.append('cv_file', form.cvFile)
   if (form.scheduledAt) fd.append('scheduled_at', form.scheduledAt)
   return fd

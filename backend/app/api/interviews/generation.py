@@ -24,6 +24,7 @@ from app.api.interviews._shared import (
     _get_or_404,
     _kick_plan_background,
     _plan_background,
+    _plan_config,
 )
 from app.common.enums import InterviewStatus
 from app.config import settings
@@ -40,7 +41,7 @@ from app.schemas.interview import (
     SlotInfo,
     SlotsResponse,
 )
-from app.schemas.plan import InterviewPlan, PlanRefineRequest
+from app.schemas.plan import InterviewConfig, InterviewPlan, PlanRefineRequest
 from app.services import (
     activity_log_service,
     interview_service,
@@ -85,6 +86,24 @@ def _parse_choice(value: str | None, allowed: tuple[str, ...], field: str) -> st
             detail=f"Invalid {field} {value!r}. Use one of: {', '.join(allowed)} (or auto).",
         )
     return v
+
+
+def _parse_config(raw: str | None) -> dict | None:
+    """Shared input validation for the HR checklist form field (issue 4A).
+
+    A JSON ``InterviewConfig``; blank, or every choice on its default → None
+    (no checklist). Invalid JSON or an out-of-range value → 422 naming the
+    field, never a silent default."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        config = InterviewConfig.model_validate_json(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid config: {str(exc)[:300]}",
+        ) from exc
+    return None if config == InterviewConfig() else config.model_dump()
 
 
 async def _parse_scheduled_at(
@@ -158,6 +177,7 @@ async def generate_link(
     scheduled_at: str | None = Form(None, description="ISO-8601 UTC datetime for the slot (optional)"),
     level: str | None = Form(None, description="Seniority: intern / junior / mid / senior (blank or 'auto' = infer)"),
     coding_mode: str | None = Form(None, description="Coding task type override: dsa / project (blank or 'auto' = rule by level + position)"),
+    config: str | None = Form(None, description="HR interview checklist: a JSON InterviewConfig (blank = none)"),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> GenerateLinkResponse:
@@ -168,6 +188,7 @@ async def generate_link(
     cv_bytes, cv_filename = await _read_cv(cv_file)
     parsed_level = _parse_choice(level, _LEVELS, "level")
     parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
+    parsed_config = _parse_config(config)
     parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
@@ -184,6 +205,7 @@ async def generate_link(
         created_by=current_user.id,
         level=parsed_level,
         coding_mode=parsed_coding_mode,
+        config=parsed_config,
     )
 
     # The review-before-link pipeline run inline: the same background task
@@ -249,6 +271,7 @@ async def create_draft(
     scheduled_at: str | None = Form(None, description="ISO-8601 UTC datetime for the slot (optional)"),
     level: str | None = Form(None, description="Seniority: intern / junior / mid / senior (blank or 'auto' = infer)"),
     coding_mode: str | None = Form(None, description="Coding task type override: dsa / project (blank or 'auto' = rule by level + position)"),
+    config: str | None = Form(None, description="HR interview checklist: a JSON InterviewConfig (blank = none)"),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> DraftResponse:
@@ -261,6 +284,7 @@ async def create_draft(
     cv_bytes, cv_filename = await _read_cv(cv_file)
     parsed_level = _parse_choice(level, _LEVELS, "level")
     parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
+    parsed_config = _parse_config(config)
     parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
@@ -277,6 +301,7 @@ async def create_draft(
         created_by=current_user.id,
         level=parsed_level,
         coding_mode=parsed_coding_mode,
+        config=parsed_config,
     )
 
     await activity_log_service.log(
@@ -357,6 +382,7 @@ async def refine_plan(
                 jd_text=interview.jd_text,
                 special_requirements=interview.special_requirements,
                 cv_markdown=interview.cv_text,
+                config=_plan_config(interview),
             )
         )
     except Exception as exc:  # noqa: BLE001 - refine failure must not 500

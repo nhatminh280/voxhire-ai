@@ -11,8 +11,11 @@ and send data messages into rooms.
 ## Use cases
 
 - HR users register / log in with JWT.
-- HR creates a draft interview from a CV, a JD, the job title, extra requirements, a
-  language and a time slot.
+- HR creates a draft interview from a CV, a JD, the job title, a language, a time slot,
+  optional free-text requirements and an optional interview checklist (`config`: a JSON
+  `InterviewConfig` — sections, core Q&A count, duration, focus areas, must-ask
+  questions). The checklist is stored on the interview and sent with every plan and
+  refine request; an invalid one is a 422.
 - The backend extracts the CV and runs the Planning Agent and the Assignment Agent in a
   background task, storing the plan/assignment in Postgres (SSE `plan_ready`).
 - HR reviews and refines the plan, then approves it: approval mints the LiveKit room and

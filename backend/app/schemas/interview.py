@@ -132,6 +132,8 @@ class InterviewDetail(BaseModel):
     # override ("dsa" / "project"); None when not chosen (B1, F7).
     level: str | None = None
     coding_mode: str | None = None
+    # HR's interview checklist (issue 4A, InterviewConfig dump); None = none.
+    config: dict | None = None
     cv_filename: str | None
     cv_fields: dict | None
     plan: dict | None

@@ -67,5 +67,7 @@ async def init_db() -> None:
             # D2 multi-problem state (issue #2: B3b / B5).
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS current_problem_index INTEGER",
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS problem_deadline DOUBLE PRECISION",
+            # Issue 4A: HR's structured interview checklist.
+            "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS config JSONB",
         ]:
             await conn.execute(sa.text(stmt))

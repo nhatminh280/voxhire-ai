@@ -7,6 +7,7 @@ import { KIND_META } from '../constants/phases.js'
 import { ASSIGNMENT_NOTE, PLAN_POLL_MS } from '../constants/interview.js'
 import { STATUS_MAP } from '../constants/result.js'
 import { getToken } from '../utils/auth.js'
+import { summarizeConfig } from '../utils/interviewConfig.js'
 import {
   approveInterview,
   fetchInterview,
@@ -66,8 +67,16 @@ function PhaseBlock({ phase }) {
               <div className="phase-q__text">
                 {i + 1}. {q.text}
               </div>
-              {(q.competency || q.probe) && (
+              {(q.competency || q.probe || q.required) && (
                 <div className="phase-q__meta">
+                  {q.required && (
+                    <span
+                      className="phase-q__chip phase-q__chip--must"
+                      title="Set by HR on the create form — asked word for word"
+                    >
+                      Must-ask
+                    </span>
+                  )}
                   {q.competency && (
                     <span className="phase-q__chip">{q.competency}</span>
                   )}
@@ -352,6 +361,7 @@ export default function PlanReview({ interviewId }) {
 
   const plan = data.plan
   const phases = plan?.phases || []
+  const checklist = summarizeConfig(data.config)
   const loggedIn = Boolean(getToken())
 
   const approvedRecord = link
@@ -476,6 +486,16 @@ export default function PlanReview({ interviewId }) {
                 {plan?.source === 'mock' ? 'mock plan' : 'planning agent'}
               </span>
             </div>
+            {checklist.length > 0 && (
+              <dl className="plan-checklist" aria-label="HR checklist">
+                {checklist.map((row) => (
+                  <div key={row.label}>
+                    <dt>{row.label}</dt>
+                    <dd>{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
             {phases.length ? (
               <div className="phases">
                 {phases.map((p) => (

@@ -24,7 +24,7 @@ from app.databases.session import SessionLocal
 from app.models.interview import Interview
 from app.schemas.assignment import AssignmentType
 from app.schemas.cv import CVFields
-from app.schemas.plan import PlanRequest
+from app.schemas.plan import InterviewConfig, PlanRequest
 from app.services import (
     activity_log_service,
     assignment_agent,
@@ -75,6 +75,23 @@ async def _notify_event(interview_id: str, event: str) -> None:
         await q.put({"event": event, "interview_id": interview_id})
 
 
+def _plan_config(interview: Interview) -> InterviewConfig | None:
+    """The row's HR checklist (issue 4A) for a plan / refine request.
+
+    A stored config that no longer validates (schema drift) is dropped with a
+    warning rather than failing planning — the plan is just unconstrained."""
+    if not interview.config:
+        return None
+    try:
+        return InterviewConfig.model_validate(interview.config)
+    except ValueError:
+        logger.warning(
+            "interview %s: stored config no longer validates — ignored",
+            interview.id,
+        )
+        return None
+
+
 async def _plan_background(interview_id: UUID) -> None:
     """Planning + Assignment agents run here; called via asyncio.create_task
     from ``POST /interviews/draft`` (review-before-link).
@@ -104,6 +121,7 @@ async def _plan_background(interview_id: UUID) -> None:
                 jd_text=interview.jd_text,
                 special_requirements=interview.special_requirements,
                 cv_markdown=interview.cv_text,
+                config=_plan_config(interview),
             )
             # Transient carrier: the Assignment Agent reads JD/CV straight
             # off the Interview model; it never touches the persisted row.

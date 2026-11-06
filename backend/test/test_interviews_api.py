@@ -184,6 +184,46 @@ async def test_draft_sends_no_invite_email(app_client, monkeypatch):
     assert invites == []  # not at draft, not when planning lands
 
 
+async def test_draft_stores_the_hr_checklist_and_plans_with_it(
+    app_client, monkeypatch
+):
+    """Issue 4A: the create-form checklist is persisted on the row, returned
+    to HR on the detail, and sent to the planning agent."""
+    from app.services import planning_agent
+
+    seen = []
+    real_generate = planning_agent.generate_plan
+
+    async def spy_generate(req, cv):
+        seen.append(req)
+        return await real_generate(req, cv)
+
+    monkeypatch.setattr(planning_agent, "generate_plan", spy_generate)
+    config = {"include_wrapup": False, "must_ask": ["Why us?"]}
+
+    resp = await app_client.post(
+        "/api/v1/interviews/draft",
+        data={**_form(), "config": json.dumps(config)},
+        files=_cv_file(),
+    )
+    assert resp.status_code == 201, resp.text
+    detail = await _wait_plan(app_client, resp.json()["interview_id"])
+
+    assert detail["config"]["include_wrapup"] is False
+    assert detail["config"]["must_ask"] == ["Why us?"]
+    assert seen
+    assert seen[0].config.must_ask == ["Why us?"]
+
+
+async def test_draft_rejects_a_bad_checklist(app_client):
+    resp = await app_client.post(
+        "/api/v1/interviews/draft",
+        data={**_form(), "config": json.dumps({"qa_questions": 99})},
+        files=_cv_file(),
+    )
+    assert resp.status_code == 422
+
+
 async def test_draft_rejects_empty_cv(app_client):
     files = {"cv_file": ("empty.txt", io.BytesIO(b""), "text/plain")}
     resp = await app_client.post(

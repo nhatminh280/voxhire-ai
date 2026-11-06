@@ -1,6 +1,6 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
 class TestCase(BaseModel):
@@ -14,6 +14,9 @@ class PlanQuestion(BaseModel):
     text: str
     competency: str | None = None
     probe: str | None = None
+    # HR must-ask question (InterviewConfig.must_ask): asked verbatim, placed
+    # by the planning service, never dropped by repair or refine.
+    required: bool = False
 
 
 class PlanPhase(BaseModel):
@@ -57,6 +60,51 @@ class InterviewPlan(BaseModel):
     )
 
 
+_FocusArea = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
+_MustAsk = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+
+
+class InterviewConfig(BaseModel):
+    """HR's structured interview checklist (the create form, issue 4A).
+
+    Stored as-is in ``interviews.config`` (JSONB) and sent to the planning
+    agent with every plan / refine request. Every field defaults to "let the
+    planner decide", so an empty config behaves exactly like no config.
+    Mirror of the ai-services ``InterviewConfig`` — keep the two in sync.
+    """
+
+    include_intro: bool = True
+    include_wrapup: bool = True
+    # Core Q&A questions besides the must-ask ones; None = planner decides.
+    qa_questions: int | None = Field(default=None, ge=1, le=6)
+    # Total interview length; None = derived from seniority.
+    duration_minutes: int | None = Field(default=None, ge=15, le=120)
+    focus_areas: list[_FocusArea] = Field(default_factory=list, max_length=6)
+    must_ask: list[_MustAsk] = Field(default_factory=list, max_length=5)
+
+    @field_validator("focus_areas", "must_ask", mode="before")
+    @classmethod
+    def _drop_blanks_and_duplicates(cls, value: object) -> object:
+        """Blank entries are dropped and repeats (case-insensitive) collapsed,
+        so a half-filled form list never fails validation."""
+        if not isinstance(value, list):
+            return value
+        seen: set[str] = set()
+        out: list[object] = []
+        for item in value:
+            if isinstance(item, str):
+                item = item.strip()
+                if not item or item.lower() in seen:
+                    continue
+                seen.add(item.lower())
+            out.append(item)
+        return out
+
+
 class PlanRequest(BaseModel):
     """Payload the backend sends to the planning agent (ai-services).
 
@@ -68,6 +116,7 @@ class PlanRequest(BaseModel):
     cv_markdown: str
     position: str | None = None
     special_requirements: str | None = None
+    config: InterviewConfig | None = None
 
 
 class PlanRefineRequest(BaseModel):
@@ -84,3 +133,4 @@ class PlanRefineRequest(BaseModel):
     jd_text: str
     special_requirements: str | None = None
     cv_markdown: str
+    config: InterviewConfig | None = None

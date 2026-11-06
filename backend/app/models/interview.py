@@ -37,6 +37,11 @@ class Interview(Base):
     # HR override of the coding task type ("dsa" / "project"); None = the
     # AI-side rule decides from level + position (F7).
     coding_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # HR's structured interview checklist from the create form (issue 4A):
+    # an InterviewConfig dump (sections, Q&A count, duration, focus areas,
+    # must-ask questions). None = no checklist (pre-4A rows, or HR left
+    # every choice on its default).
+    config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     # CV artifacts
     cv_filename: Mapped[str | None] = mapped_column(String(512), nullable=True)

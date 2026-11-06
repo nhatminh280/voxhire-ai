@@ -505,6 +505,108 @@
   color: var(--muted);
 }
 
+/* HR interview checklist on the create form (issue 4A). */
+.checklist {
+  margin: 4px 0 18px;
+  padding: 18px 18px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--line-2);
+  min-width: 0;
+}
+
+.checklist legend {
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.checklist > .hint {
+  display: block;
+  margin: 0 0 12px;
+}
+
+.checklist__presets,
+.checklist__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.checklist__presets {
+  margin-bottom: 16px;
+}
+
+.checklist__label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 7px;
+}
+
+.checklist__label .hint {
+  font-weight: 400;
+}
+
+.checklist__add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.checklist__add .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.chip-toggle {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.chip-toggle:hover:not(:disabled) {
+  border-color: var(--tint-border);
+}
+
+.chip-toggle.is-on {
+  background: var(--tint);
+  border-color: var(--tint-border);
+  color: var(--on-tint);
+}
+
+.chip-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.checklist .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 14px 0 0;
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.checklist .check input {
+  accent-color: var(--green-500);
+  width: 16px;
+  height: 16px;
+}
+
 /* Aside / result of creation */
 .aside-card {
   padding: 24px;
@@ -1956,6 +2058,38 @@
 
 .phase-q__probe {
   font-style: italic;
+}
+
+/* HR must-ask question (issue 4A): set on the create form, asked verbatim. */
+.phase-q__chip--must {
+  background: rgba(250, 204, 21, 0.14);
+  color: #facc15;
+}
+
+/* The HR checklist the plan was built against (plan review). */
+.plan-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px dashed var(--tint-border);
+  border-radius: 11px;
+  font-size: 13px;
+}
+
+.plan-checklist div {
+  display: flex;
+  gap: 6px;
+}
+
+.plan-checklist dt {
+  color: var(--muted);
+}
+
+.plan-checklist dd {
+  margin: 0;
+  color: var(--ink);
 }
 
 /* The three "golden brief" markdown docs, collapsed by default. */
