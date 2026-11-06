@@ -420,6 +420,10 @@ def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingR
     coding = c.state == S.in_coding
     turns, phase = c.transcript.turns, phase_of(c)
     nudges = _side_turns(c)
+    # I3: a side line said in reply to a candidate turn (skip_refused, wait, unclear) already answered every
+    # candidate turn before it; a silence nudge is no reply, so an answer before it still needs one.
+    replied = max((q.turn_index for q in c.question_log if q.phase == SessionPhase.qa and q.trigger == "qa_answer"
+                   and q.main_index is None and q.move in QA_SIDE_MOVES and q.turn_index is not None), default=-1)
     for i in reversed(range(len(turns))):
         t = turns[i]
         if t.role != "agent" or t.phase != phase or i in nudges or (coding and t.ts < c.problem_started_at):
@@ -427,7 +431,7 @@ def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingR
         if coding and c.post_problem_open and t.ts < c.problem_results[-1].submitted_at:
             break  # the review question of the item just submitted was never asked
         if not coding and any(u.role == "candidate" and u.phase == phase and not is_unclear(u.content)
-                              for u in turns[i + 1:]):  # filler is no answer: re-ask (R5, Claude chọn)
+                              for u in turns[max(i, replied) + 1:]):  # filler is no answer: re-ask (R5, Claude chọn)
             return [RequestAgentTurn(trigger="qa_answer")]  # answered, but the reply was dropped as stale
         if not coding and not c.qa_time_up:
             c.silence_due = e.ts + r.qa_silence_s

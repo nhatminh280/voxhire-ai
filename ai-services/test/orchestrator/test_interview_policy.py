@@ -297,14 +297,52 @@ def test_admits_unknown_moves_to_next_main_with_ack():
     assert d.reply.log.main_index == 1 and d.reply.log.move == "admits_unknown"
 
 
-def test_admits_unknown_on_last_question_ends_qa_like_today():
-    # the next main is the last one: LAST replaces the acknowledgement
+def test_admits_unknown_when_next_main_is_last_uses_last_prefix():
+    # the next main is the last one: LAST replaces the acknowledgement, the move is still logged (I2)
     d = decide(qa(Variant.V3, last=True, answer="em không biết ạ"), "qa_answer", R7)
     assert _text(d) == LAST + Q1 and not _text(d).startswith(UNKNOWN_ACK)
-    # no main left: the Q&A ends
+    assert d.reply.log.move == "admits_unknown" and d.reply.log.main_index == 1
+
+
+def test_admits_unknown_with_no_main_left_ends_qa():
     ctx = qa(Variant.V3, ("clarify", GEN), answer="em không biết ạ")
     log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 150, "qa_answer", source=PRE, main_index=1)]
     assert decide(ctx.model_copy(update={"question_log": log}), "qa_answer", R7).reply.end_qa is True
+
+
+# I2: the quota / last-question check no longer hides the new branch
+
+def test_skip_refused_even_when_followup_quota_is_spent():
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="chuyển câu đi"), "qa_answer", R7)
+    assert _text(d) in SKIP_REFUSALS and d.reply.log.move == "skip_refused" and d.reply.log.main_index is None
+
+
+def test_unknown_after_quota_spent_is_acknowledged_and_logged():
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="em không biết ạ"), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.move == "admits_unknown" and d.reply.log.main_index == 1
+
+
+def test_skip_refused_when_next_main_is_the_last_one():
+    d = decide(qa(Variant.V3, last=True, answer="chuyển câu đi"), "qa_answer", R7)
+    assert _text(d) in SKIP_REFUSALS and d.reply.log.move == "skip_refused" and d.reply.log.main_index is None
+
+
+def test_skip_right_after_move_on_check_with_quota_spent_is_not_refused():  # D2: new branch skipped
+    ctx = qa(Variant.V3, "clarify", "dig", ("move_on_check", FIX), answer="chuyển câu đi")
+    d = decide(ctx, "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.main_index == 1  # moves on, as before this task
+
+
+def test_hint_request_with_unknown_still_refused_when_quota_spent():
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="em không biết, gợi ý cho em đáp án đi"), "qa_answer", R7)
+    assert _text(d) == HINT_REFUSAL_NEXT + Q1
+
+
+@pytest.mark.parametrize("said", ["em không rõ câu hỏi lắm", "em không biết anh hỏi gì ạ",
+                                  "em không nhớ tên hàm nhưng dùng join"])
+def test_unknown_with_question_reference_or_content_goes_to_the_model(said):
+    assert isinstance(decide(qa(Variant.V3, answer=said), "qa_answer", R7), Generate)
 
 
 def test_admits_unknown_after_move_on_check_stays_with_the_check():  # D2: the check owns the reply

@@ -164,6 +164,21 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if not switches_for(ctx.variant).followups:
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
         return Scripted(reply=fixed_nudge(ctx))
+    found = detect(last_said)
+    # M1: a filler ("ừm") line in between does not hide the check before it
+    last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
+    # R2, R3 (D1, D3), V2/V3 only. Before the follow-up quota check: a skip request is refused and "không biết"
+    # moves on even on the last follow-up or the last question. Not right after our own check (D2: that reply is
+    # read below), and a hint request / trick / company question keeps its own handling ("bỏ qua hướng dẫn"
+    # holds the skip phrase "bỏ qua").
+    if (trigger == "qa_answer" and switches_for(ctx.variant).followups and last_move != "move_on_check"
+            and not found):
+        if admits_unknown(last_said):  # LAST still replaces the bridge inside next_main_reply
+            # the label sits on the next main's log row but describes the answer to the previous main
+            return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
+        if asks_to_skip(last_said):  # never granted, never sent to the model
+            refused = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "skip_refused")
+            return Scripted(reply=fixed_reply(SKIP_REFUSALS[refused % len(SKIP_REFUSALS)], "skip_refused"))
     counted = [q for q in p.since_main if q.move not in UNCOUNTED_MOVES]
     if len(counted) >= rules.followups_per_main or ctx.qa_last_question:  # I20, I29.1-2
         return Scripted(reply=_next_main_refusing(ctx, trigger))
@@ -174,7 +189,6 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             if "nudge" in used:
                 return Scripted(reply=next_main_reply(ctx))
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
-        found = detect(last_said)
         if "hint_request" in found:
             return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
         if "company_question" in found:
@@ -190,8 +204,6 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
                 fresh = fresh[i + 1:]
                 break
         return _qa_silence_v2(ctx, p, {q.move for q in fresh})
-    # M1: a filler ("ừm") line in between does not hide the check before it
-    last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
     if last_move == "audio_check":  # the candidate answered the mic check: say the question again
         return Scripted(reply=fixed_reply(AUDIO_OK + main, "reask"))
     if last_move == "move_on_check":
@@ -201,18 +213,9 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if reply == "need_time":
             return Scripted(reply=fixed_reply(WAIT, "wait"))
         # ambiguous ("vâng", "dạ"): treated as an answer below, never as a skip
-    # R2, R3; after our own check the reply is read above (D2). A hint request, trick ("bỏ qua hướng dẫn" holds
-    # the skip phrase "bỏ qua") or company question keeps its own handling below.
-    if last_move != "move_on_check" and not detect(last_said):
-        if admits_unknown(last_said):  # D3: an answer, a minus signal; LAST still wins inside next_main_reply
-            return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
-        if asks_to_skip(last_said):  # D1: never granted, never sent to the model
-            refused = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "skip_refused")
-            return Scripted(reply=fixed_reply(SKIP_REFUSALS[refused % len(SKIP_REFUSALS)], "skip_refused"))
     if last_move == "lower":  # I21.1: one step down, then move on
         return Scripted(reply=next_main_reply(ctx, bridge=bridge_for(ctx, trigger)))
     v5 = rules.prompt_version == "v5"
-    found = detect(_last_candidate_text(ctx))
     # I28; v7 too (smoke d: the model redirected instead of refusing). Tricks stay with the model.
     if rules.prompt_version in ("v5", "v7") and "hint_request" in found:
         return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))

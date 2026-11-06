@@ -34,10 +34,14 @@ WEAK_NEED_TIME = ("chờ", "đợi", "suy nghĩ", "khoan")
 WEAK_MAX_WORDS = 4
 POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # (Claude chọn) not counted toward WEAK_MAX_WORDS
 # R2, R3: the candidate may not ask to skip, but "em không biết" is an answer (D1, D3). Only short replies count,
-# so "em chuyển câu lệnh SQL sang ORM" or "em không biết chính xác con số nhưng ..." stay real answers.
+# so "em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn" (12 words) stays a real answer.
 UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này", "chưa tìm hiểu", "chưa làm cái này",
            "chưa làm phần này", "chưa dùng bao giờ", "chưa từng làm", "không nhớ")
 SHORT_MAX_WORDS = 8
+# I1: "không biết" about the question itself, or hedged / carrying content, is not an admission: the model rephrases
+UNKNOWN_ABOUT_QUESTION = ("câu hỏi", "hỏi gì", "hỏi phần nào", "hỏi về", "ý anh", "ý chị", "ý bạn",
+                          "anh hỏi", "chị hỏi", "bạn hỏi")
+UNKNOWN_HEDGES = ("nhưng", "chắc", "có lẽ", "có thể", "hình như", "nghĩ là")
 
 
 def detect(text: str) -> frozenset[str]:
@@ -80,4 +84,9 @@ def asks_to_skip(text: str) -> bool:
 
 def admits_unknown(text: str) -> bool:
     """A short "em không biết / chưa tìm hiểu" reply: an answer, and a minus signal for the competency."""
-    return contains_phrase(text, UNKNOWN) and _is_short(text)
+    if not contains_phrase(text, UNKNOWN) or not _is_short(text) or text.rstrip().endswith("?"):
+        return False
+    if contains_phrase(text, UNKNOWN_ABOUT_QUESTION) or contains_phrase(text, UNKNOWN_HEDGES):
+        return False
+    spoken = [w for w in words(text) if w not in POLITE_PARTICLES]
+    return spoken[:2] != ["không", "phải"]  # "không phải em không biết đâu": a denial

@@ -388,3 +388,53 @@ def test_rejoin_after_refusal_reasks_bare_main():  # main 1 said as HINT_REFUSAL
                 _agent(T0 + 140, "qa_answer", HINT_REFUSAL_NEXT + main1, main_index=1),
                 CandidateLeft(ts=T0 + 141))
     assert _rejoin_says(ctx, T0 + 200) == [REJOIN, main1]
+
+
+# I3 (review of Task 3): a candidate turn already answered by a side line (skip_refused, wait) is not
+# an unanswered answer after a rejoin; the current main question is re-asked instead.
+
+def _live_to_qa():
+    from app.orchestrator.adapters.live import scripted_live_interview
+    from app.orchestrator.scenario import LiveInterviewSpec
+
+    spec = LiveInterviewSpec(turns=[], guards=[], prompt_version="v5")
+    return _to_qa(scripted_live_interview(spec))
+
+
+def _answered_side_line_then_rejoin(said, move):
+    s, q0 = _live_to_qa()
+    trace = s.send(CandidateSpoke(ts=T0 + 20, text=said))
+    assert [q.move for q in s.ctx.question_log][-1] == move, says(trace)
+    s.send(CandidateLeft(ts=T0 + 40))
+    return s, q0, s.send(CandidateRejoined(ts=T0 + 100))
+
+
+def test_rejoin_after_refused_skip_reasks_main_not_second_refusal():
+    s, q0, trace = _answered_side_line_then_rejoin("chuyển câu đi", "skip_refused")
+    assert says(trace) == [REJOIN, q0]
+    assert [q.move for q in s.ctx.question_log].count("skip_refused") == 1
+    assert s.ctx.question_log[-1].move == "reask"
+
+
+def test_rejoin_after_wait_reasks_main():
+    s, q0 = _live_to_qa()
+    s.send(CandidateSpoke(ts=T0 + 20, text="ừm"))  # filler, then our check, then the candidate asks for time
+    s.ctx.question_log[-1:]  # (the unclear line)
+    s.send(Tick(ts=T0 + 20 + TimingRules().qa_silence_s + 1))
+    s.send(Tick(ts=T0 + 20 + 2 * TimingRules().qa_silence_s + 2))
+    moves = [q.move for q in s.ctx.question_log]
+    assert "move_on_check" in moves, moves
+    s.send(CandidateSpoke(ts=T0 + 400, text="cho em suy nghĩ thêm"))
+    assert s.ctx.question_log[-1].move == "wait"
+    s.send(CandidateLeft(ts=T0 + 410))
+    trace = s.send(CandidateRejoined(ts=T0 + 450))
+    assert says(trace) == [REJOIN, q0]
+    assert [q.move for q in s.ctx.question_log].count("wait") == 1
+
+
+def test_rejoin_after_nudge_following_real_answer_still_requests_reply():  # unchanged: a nudge is not a reply
+    ctx = apply(at_state(S.in_qa), _agent(T0 + 122, "qa_start", "Câu một?", main_index=0),
+                CandidateSpoke(ts=T0 + 140, text="Em dùng index để tăng tốc truy vấn"),
+                _agent(T0 + 150, "qa_silence", NUDGE, "nudge"),
+                CandidateLeft(ts=T0 + 151))
+    assert _requested(transition(ctx, CandidateRejoined(ts=T0 + 200), RULES)) == ["qa_answer"]
