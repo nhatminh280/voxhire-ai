@@ -107,7 +107,9 @@ def test_time_up_while_answering_waits_for_the_answer():
                 Tick(ts=T0 + 720))
     assert ctx.state == S.in_qa and ctx.qa_time_up
     ctx = apply(ctx, CandidateSpoke(ts=T0 + 750, text="..."))
-    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 750
+    assert ctx.state == S.in_qa  # R5: coding opens on the first tick after the candidate has been quiet
+    ctx = apply(ctx, Tick(ts=T0 + 752))
+    assert ctx.state == S.in_coding and ctx.problem_started_at == T0 + 752
 
 
 def test_filler_on_last_question_does_not_end_qa():
@@ -121,7 +123,8 @@ def test_real_answer_on_last_question_still_ends_qa():
     ctx = at_state(S.in_qa)
     ctx.qa_last_asked = True
     step = transition(ctx, CandidateSpoke(ts=T0 + 160, text="Dạ em không biết"), RULES)
-    assert step.ctx.state == S.in_coding
+    assert step.ctx.state == S.in_qa and step.effects == []  # R5: heard to the end first
+    assert apply(step.ctx, Tick(ts=T0 + 162)).state == S.in_coding
 
 
 def test_silent_candidate_cannot_stall_qa():
@@ -331,6 +334,8 @@ def test_the_answer_to_the_last_question_ends_qa():
     assert ctx.qa_last_question and ctx.state == S.in_qa
     ctx = apply(ctx, AgentTurn(ts=ctx.deadline - 119, trigger="qa_answer", text="Mình hỏi câu cuối nhé: ..."))
     nxt = apply(ctx, CandidateSpoke(ts=ctx.deadline - 90, text="Em sẽ dùng cache"))
+    assert nxt.state == S.in_qa  # R5: the answer is heard to the end first
+    nxt = apply(nxt, Tick(ts=ctx.deadline - 88))
     assert nxt.state == S.in_coding and nxt.problem_index == 0  # leftover Q&A time is not carried (#22)
 
 
@@ -555,8 +560,8 @@ def test_merge_retracted_main_question_resets_last_asked():
 def test_merge_after_qa_ended_is_a_new_turn():
     ctx = apply(at_state(S.in_qa), Tick(ts=T0 + 600))
     ctx = apply(ctx, _reply(T0 + 610, "Câu cuối nhé: ...?", main_index=1),
-                CandidateSpoke(ts=T0 + 620, text="Em sẽ dùng cache"))
-    assert ctx.state == S.in_coding  # the answer to the last question moved on
+                CandidateSpoke(ts=T0 + 620, text="Em sẽ dùng cache"), Tick(ts=T0 + 622))
+    assert ctx.state == S.in_coding  # the answer to the last question moved on (R5: on the next tick)
     step = transition(ctx, CandidateSpoke(ts=T0 + 623, text="và thêm index", merge=True), RULES)
     assert "reply_retracted" not in _types(step)
     assert [t.content for t in step.ctx.transcript.turns][-2:] == ["Em sẽ dùng cache", "và thêm index"]

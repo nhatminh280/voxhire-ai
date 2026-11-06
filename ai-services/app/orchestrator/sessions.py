@@ -67,9 +67,9 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """Earliest moment a tick can change anything; ``None`` when no tick can (R16).
 
     Mirrors what a tick does in the FSM: fire the deadline, send a silence nudge (``silence_due``),
-    show the 2' warning and say the "mic is off" line (S2). The warning and the nudge stop in a review
-    window (``post_problem_open``) and after the Q&A ran out (``qa_time_up``); the nudge also while the
-    candidate's mic is muted.
+    show the 2' warning, say the "mic is off" line (S2) and open coding once the last Q&A answer is heard
+    (``qa_end_due``, R5). The warning and the nudge stop in a review window (``post_problem_open``) and after
+    the Q&A ran out (``qa_time_up``); the nudge also while the candidate's mic is muted.
     """
     due: list[float] = []
     if ctx.deadline is not None:
@@ -78,6 +78,8 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     frozen = ctx.mic_muted_at is not None  # S2: no silence nudge while the candidate's mic is muted
     if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding) and not quiet and not frozen:
         due.append(ctx.silence_due)
+    if ctx.qa_end_due is not None and ctx.state == S.in_qa:
+        due.append(ctx.qa_end_due)  # R5: the tick that opens coding once the last answer is heard
     mic_line = mic_line_due(ctx, rules)
     if mic_line is not None:
         due.append(mic_line)

@@ -145,6 +145,7 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     start = (new.state, new.problem_index)
     effects = _advance(new, event.ts, rules)
     if event.type == "tick":
+        effects += _end_last_answer_wait(new, event.ts, rules, start)
         effects += _silence_nudge(new, event.ts, effects, start)
         effects += _mic_nudge(new, event.ts, rules, effects, start)
         _stamp_request(new, effects, event.ts)
@@ -171,6 +172,18 @@ def _stamp_request(c: InterviewContext, effects: list[Effect], at: float) -> Non
     """Remember when an agent turn was last requested (the Interview port reads it)."""
     if any(e.type == "request_agent_turn" for e in effects):
         c.turn_requested_at = at
+
+
+def _end_last_answer_wait(c: InterviewContext, now: float, r: TimingRules,
+                          start: tuple[InterviewState, int]) -> list[Effect]:
+    """R5: the first tick at or after ``qa_end_due`` opens the coding part; the candidate has been quiet
+    since their last fragment (the worker sends no tick while they speak). Not in a step that already
+    changed part."""
+    if c.state != S.in_qa or (c.state, c.problem_index) != start:
+        return []
+    if c.qa_end_due is None or now < c.qa_end_due:
+        return []
+    return _enter_coding(c, now, r)
 
 
 def _silence_nudge(c: InterviewContext, now: float, so_far: list[Effect],
@@ -417,6 +430,8 @@ def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingR
     ``e`` only gives the time; ``trigger`` labels the logged re-ask (``mic_back``: the mic is back, S2)."""
     if any(x.type in ("say", "request_agent_turn") for x in fresh):
         return []
+    if c.state == S.in_qa and c.qa_end_due is not None:
+        return []  # R5: the last answer is given and being heard: nothing to re-ask, the next tick moves on
     coding = c.state == S.in_coding
     turns, phase = c.transcript.turns, phase_of(c)
     nudges = _side_turns(c)
@@ -550,6 +565,7 @@ def _enter_qa(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     """Q&A starts when the quiz ends: unused quiz time is not carried over (#22)."""
     c.state, c.deadline, c.warned = S.in_qa, at + c.directive.qa_minutes * 60, False
     c.qa_last_question = c.qa_last_asked = c.qa_time_up = False
+    c.qa_end_due = c.qa_answer_started_at = None
     c.silence_due = None
     return [
         PartIntro(phase=SessionPhase.qa, items=len(planned_qa(c)), minutes=c.directive.qa_minutes),
@@ -564,6 +580,12 @@ def _qa_time_up(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
         # The candidate is answering: let them finish, capped by a grace period (#9).
         c.qa_time_up, c.deadline = True, at + r.qa_answer_grace_s
         return []
+    if c.qa_end_due is not None and not c.qa_time_up and c.qa_answer_started_at is not None:
+        # R5: the last answer is still being heard; the grace counts from its first fragment.
+        cap = c.qa_answer_started_at + r.qa_answer_grace_s
+        if cap > at:
+            c.qa_time_up, c.deadline = True, cap
+            return []
     return _enter_coding(c, at, r)
 
 
@@ -643,8 +665,10 @@ def _react_to_speech(c: InterviewContext, e: CandidateSpoke, r: TimingRules, ans
     c.last_candidate_at = e.ts
     if c.state == S.in_qa:
         c.silence_due = None  # the candidate answered; the silence clock restarts with the agent's next line
-        if c.qa_time_up or (c.qa_last_asked and not is_unclear(text)):
-            return _enter_coding(c, e.ts, r)  # answered the last question (filler is not an answer), or time ran out
+        if c.qa_time_up or c.qa_end_due is not None or (c.qa_last_asked and not is_unclear(text)):
+            # answered the last question (filler is not an answer), or time ran out; a further fragment of
+            # that answer, filler included, only pushes the end back (R5)
+            return _hold_last_answer(c, e.ts, r)
         return [RequestAgentTurn(trigger="qa_answer")]
     c.silence_due = e.ts + r.coding_silence_s
     if answers_review:
@@ -652,6 +676,18 @@ def _react_to_speech(c: InterviewContext, e: CandidateSpoke, r: TimingRules, ans
     if c.post_problem_open:
         return []  # spoke before the review question was asked: nothing to answer yet (I17)
     return [RequestAgentTurn(trigger="coding_speech")]
+
+
+def _hold_last_answer(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    """R5: the last answer is not over yet: the candidate may still be speaking in fragments. Coding opens on
+    the first tick at or after ``qa_end_due``, pushed back by each fragment but never past the grace limit
+    counted from the first one (the time-up deadline when Q&A already ran out). The agent says nothing."""
+    if c.qa_answer_started_at is None:
+        c.qa_answer_started_at = at
+    cap = c.deadline if c.qa_time_up and c.deadline is not None else c.qa_answer_started_at + r.qa_answer_grace_s
+    c.qa_end_due = min(max(c.qa_end_due or 0.0, at + r.qa_last_answer_quiet_s), cap)
+    c.silence_due = None  # no nudge while the answer is heard
+    return []
 
 
 def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effect]:
@@ -695,6 +731,7 @@ def _log_question(c: InterviewContext, e: AgentTurn, turn_index: int | None) -> 
 def _enter_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     c.state, c.problem_index, c.post_problem_open = S.in_coding, 0, False
     c.qa_time_up = c.qa_last_question = c.qa_last_asked = False
+    c.qa_end_due = c.qa_answer_started_at = None
     specs = c.directive.problems
     intro = PartIntro(phase=phase_of(c), items=len(specs), minutes=sum(p.minutes for p in specs))
     return [intro] + _start_problem(c, at, r)

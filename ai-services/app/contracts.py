@@ -1065,6 +1065,8 @@ class InterviewContext(BaseModel):
     qa_last_question: bool = False  # the agent says "câu cuối nhé" on its next turn (#9)
     qa_last_asked: bool = False     # that last question was asked: its answer ends Q&A (#9)
     qa_time_up: bool = False        # time ran out while the candidate was answering (#9)
+    qa_end_due: float | None = None  # R5: the last answer is being heard; the first tick at/after this opens coding
+    qa_answer_started_at: float | None = None  # R5: first fragment of that answer; its grace cap counts from here
     problem_index: int = 0
     problem_started_at: float | None = None
     latest_code: str = ""

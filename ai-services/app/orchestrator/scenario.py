@@ -150,6 +150,9 @@ def run_macro(d: Driver, step: dict[str, Any]) -> None:
     elif kind == "qa":
         every = step.get("every_s", 20)
         while d.ctx.state == InterviewState.in_qa:  # ends when the agent has no question or time is up
+            if d.ctx.qa_end_due is not None:  # R5: the last answer is given; the tick after the quiet opens coding
+                d.send(Tick(ts=max(d.clock, d.ctx.qa_end_due)))
+                continue
             d.send(CandidateSpoke(ts=d.clock + every, text=step["text"]))
     elif kind == "items":
         answer, count, done = step.get("answer", DEFAULT_REVIEW_ANSWER), step.get("count"), 0
