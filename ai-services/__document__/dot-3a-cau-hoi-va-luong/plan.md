@@ -23,9 +23,10 @@
 ## Quyết định của Claude (ghi lại để người dùng kiểm)
 - **C1 (R1):** directive không có trường số câu hỏi đáp. Plan cấp tối đa `QA_PLAN_MAX = 10` câu chính. Câu `text` rỗng hoặc trùng thì bỏ, giữ thứ tự intro → qa.
 - **C2 (R3, đổi so với spec):** nhãn `admits_unknown` nằm ở question log và báo cáo của Orchestrator (nước đi của câu đáp). Không gửi nhãn qua transcript BE, vì lượt ứng viên đã được ghi trước khi Orchestrator quyết định. Inspector nhận diện bằng **luật trong prompt** đọc thẳng câu chữ của transcript.
-- **C3 (R5):** chờ câu trả lời cuối bằng mốc `qa_end_due` trong FSM, chuyển phần ở tick kế tiếp sau mốc đó. Worker không gửi tick khi ứng viên đang nói hoặc vừa ngừng chưa tới 3 s (R7 cũ, `_ORCH_USER_QUIET_S`), nên tick tự chờ ứng viên nói xong. `TimingRules.qa_last_answer_quiet_s = 2.0`.
+- **C3 (R5):** chờ câu trả lời cuối bằng mốc `qa_end_due` trong FSM, chuyển phần ở tick kế tiếp sau mốc đó. Worker không gửi tick khi ứng viên đang nói hoặc vừa ngừng chưa tới 3 s (R7 cũ, `_ORCH_USER_QUIET_S`), nên tick tự chờ ứng viên nói xong. `TimingRules.qa_last_answer_quiet_s = 2.0`. Review cuối (C1): cũng chờ như vậy khi plan hết câu chính còn giờ, tức là câu đáp `end_qa` cho lượt `qa_answer` (`_agent_turn` gọi `_hold_last_answer`). `end_qa` sau khi im lặng hoặc ở lượt mở đầu thì vẫn sang phần làm bài ngay.
 - **C4 (R7):** số đợt vi phạm lưu trong **metadata của phòng LiveKit** (khoá `proctor_episodes`), giữ nguyên các khoá backend đã đặt. Phòng tồn tại qua F5, và cả đường Orchestrator lẫn legacy đều dùng được. Cập nhật lỗi thì giữ số trong bộ nhớ như cũ, ghi log, không làm hỏng buổi.
 - **C5 (R2, R3):** "ngắn" nghĩa là ≤ 8 chữ, không đếm tiểu từ lịch sự (`POLITE_PARTICLES`). Câu dài hơn là câu trả lời có nội dung.
+  - Ghi chú (review cuối M3): câu từ chối `skip_refused` đặt lại `silence_due` như mọi câu của agent. Ý "không đặt lại đồng hồ im lặng của câu" trong spec được làm thành: `skip_refused` là nước đi bên lề (không tính vào `followups_per_main`), chuỗi nhắc khi im lặng của câu chính (nhắc, hỏi lại, chuyển câu) vẫn chạy tiếp từ chỗ đang dở.
 
 ## Review Focus
 1. "chuyển câu" nằm **trong** câu trả lời thật ("em chuyển câu lệnh SQL sang ORM cho dễ đọc") → không bị từ chối. Test ở Task 3.
@@ -191,4 +192,5 @@ def test_problem_intro_reads_title_brief_and_screen_hint():
 
 ## Sau plan
 - Chỉnh `MERGE_AFTER_REPLY_S` và `qa_last_answer_quiet_s` theo log của buổi chạy thật.
+- Chuyển số đếm vi phạm sang Orchestrator (phương án ưu tiên của spec) trước khi lên prod. Số trong metadata phòng LiveKit chỉ sống bằng phòng: ứng viên rời lâu hơn `departure_timeout` (mặc định 20 s) thì phòng đóng và số đếm về 0.
 - Nếu Inspector cần nhãn có cấu trúc thay vì luật trong prompt: thêm trường `kind` cho lượt ứng viên ở BE (yêu cầu cho team).
