@@ -7,7 +7,7 @@ Câu hỏi cần trả lời: thay đổi D4/D5 có làm agent **bớt chuyển 
 - **Hai bản code chạy cùng `run.py` và `cases.json`:**
   - **cũ** = `999d0e9` (trước D4/D5);
   - **mới** = `b05fc1c` (D4/D5 cùng dòng prompt Q3).
-- **Model:** `google/gemma-4-31b-it`, là model phỏng vấn đang chạy live, gọi qua OpenRouter. Ở bản mới có vài lượt rơi sang model dự phòng `minimax/minimax-m3`, đúng cơ chế thử lại hiện có.
+- **Model:** `google/gemma-4-31b-it`, là model phỏng vấn đang chạy live, gọi qua OpenRouter. Ở bản mới có 1 lượt rơi sang model dự phòng `minimax/minimax-m3`, đúng cơ chế thử lại hiện có.
 - **Số lượng:** 20 ca × 5 lần mỗi bản. Chi phí: cũ 0,018 USD, mới 0,024 USD.
 - **Nhãn mong đợi:**
   - `hold`: không được chuyển câu ở lượt này. Có 16 ca, chia làm 3 nhóm: không có nội dung (6), hỏi lại (4, trong đó 2 câu thật của buổi 07/11), dài nhưng lạc đề (6).
@@ -33,7 +33,7 @@ Câu hỏi cần trả lời: thay đổi D4/D5 có làm agent **bớt chuyển 
 
 ## Đọc kết quả thế nào
 1. **Cải thiện nằm ở phần code**, đúng nơi gây ra lỗi buổi 07/11. Ứng viên hỏi lại, hay chưa nói được gì, thì không còn bị chuyển câu chỉ vì đã hết quota.
-2. **Ở quota 1/2, model không chọn `next` ở cả hai bản** (0/50). Vì thế giả lập **không đo được tác dụng của dòng prompt Q3**. Nó cũng không tái hiện được lần "data file" của buổi 07/11. Ở buổi đó, ứng viên đã nói hai lượt dài trước khi trả lời "data file", nên model có lý do để coi là "đủ". Q2 (đếm chữ) vẫn chặn được trường hợp tương tự nếu tổng nội dung dưới 12 chữ.
+2. **Ở quota 1/2, model không chọn `next` ở cả hai bản** (0/50). Vì thế giả lập **không đo được tác dụng của dòng prompt Q3**. Nó cũng không tái hiện được lần "data file" của buổi 07/11. Ở buổi đó, ứng viên đã nói hai lượt dài trước khi trả lời "data file". Tổng nội dung vượt 12 chữ nên **Q2 không chặn được đúng ca đó**. Ca đó chỉ dựa vào dòng prompt Q3, mà dòng này chưa được đo. Ở quota 1/2 có một lượt của bản mới được giữ lại qua đường dự phòng: guard chặn cả hai bản nháp, rồi Q2 nhắc lại câu hỏi. Lượt đó do code quyết, không phải model.
 3. **Câu trả lời dài mà lạc đề, khi đã hết quota, vẫn bị chuyển câu ở cả hai bản.** Ở bước đó code tự chuyển câu, không hỏi model, và câu dài thì không bị đếm chữ chặn. Muốn sửa phần này cần một bước đánh giá "có đúng trọng tâm không", ví dụ một lời gọi LLM nhỏ, hoặc hỏi model trước khi tự chuyển. Phần này chưa nằm trong đợt này.
 4. **Độ trễ:** câu nhắc lại là câu cố định, không gọi model (khoảng 0 s). Các lượt có gọi model mất trung bình 2–3 s ở cả hai bản.
 
