@@ -22,6 +22,8 @@ class PlanQuestion(BaseModel):
     text: str
     competency: str | None = None
     probe: str | None = None
+    # HR must-ask (InterviewConfig.must_ask): ask verbatim, never skip.
+    required: bool = False
 
 
 class PlanPhase(BaseModel):

@@ -147,6 +147,62 @@ async def test_mock_planning_refine_router_appends_hr_question(client):
             assert question.id == f"{phase.kind}-{m}"
 
 
+async def test_mock_planning_router_enforces_the_hr_checklist(client):
+    """Issue 4A: the checklist binds whatever runner answered — here the
+    canned mock fixture (intro / qa x3 / coding / wrapup, 15 min)."""
+    resp = await client.post(
+        "/api/v1/planning/plan",
+        json={
+            **_plan_req("Backend Engineer"),
+            "config": {
+                "include_wrapup": False,
+                "qa_questions": 2,
+                "duration_minutes": 40,
+                "must_ask": ["Why are you leaving your current role?"],
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    plan = InterviewPlan.model_validate(resp.json())
+
+    assert plan.duration_minutes == 40
+    assert [p.kind for p in plan.phases] == ["intro", "qa", "coding"]
+    qa = plan.phases[1]
+    assert qa.questions[0].text == "Why are you leaving your current role?"
+    assert qa.questions[0].required
+    assert len(qa.questions) == 3  # the must-ask + 2 planner questions
+    assert "## HR checklist" in plan.interview_brief
+
+
+async def test_mock_planning_refine_router_keeps_must_ask_questions(client):
+    planned = await client.post(
+        "/api/v1/planning/plan",
+        json={
+            **_plan_req("Backend Engineer"),
+            "config": {"qa_questions": 2, "must_ask": ["Why us?"]},
+        },
+    )
+    plan = InterviewPlan.model_validate(planned.json())
+
+    resp = await client.post(
+        "/api/v1/planning/refine",
+        json={
+            "message": "Add a system-design deep dive.",
+            "plan": plan.model_dump(),
+            **_plan_req("Backend Engineer"),
+            "config": {"qa_questions": 2, "must_ask": ["Why us?"]},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    refined = InterviewPlan.model_validate(resp.json())
+
+    texts = [q.text for p in refined.phases for q in p.questions]
+    assert texts.count("Why us?") == 1
+    # Not re-trimmed to 2: the refine message is newer HR intent.
+    assert "HR refinement: Add a system-design deep dive." in texts
+    assert refined.interview_brief.count("## HR checklist") == 1
+
+
 async def test_mock_planning_refine_router_rejects_empty_message(client):
     plan = InterviewPlan.model_validate(
         mock_provider_module._load_fixture("plan_ai_engineer.json")

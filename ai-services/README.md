@@ -60,12 +60,20 @@ Planning Agent flow:
 PlanRequest
   -> deterministic grounding: JD requirements, skill match, problem bank
   -> one "analyst" LLM call overlays meaning-aware grounding (falls back to keywords)
+  -> HR focus areas (PlanRequest.config) forced into the scored competencies
   -> 3 separate LLM calls, in sequence: interview, evaluation and assignment briefs
   -> a 4th call: the question set — optional phases[] (kinds quiz / qa / coding /
      cognitive), validated and repaired in code, deterministic fallback on failure
   -> validated InterviewPlan
+  -> HR checklist enforced in code (hr_config.apply_config): sections on/off,
+     core Q&A size, must-ask questions (verbatim, flagged required), duration,
+     an "HR checklist" section appended to the interview + evaluation briefs
   -> returned to the backend
 ```
+
+The checklist (`InterviewConfig`, from the HR create form) is applied by the
+planning router after whichever runner answered, so it binds the mock provider
+too. Refine re-applies it, except the Q&A count: a refine message is newer intent.
 
 Interview Agent worker flow:
 

@@ -19,7 +19,9 @@ def _question_set_block(phases: list[PlanPhase]) -> str:
         lines.append(f"### {phase.title} ({phase.kind})")
         for q in phase.questions:
             tag = f" *({q.competency})*" if q.competency else ""
-            lines.append(f"- [{q.id}] {q.text}{tag}")
+            # HR must-ask (InterviewConfig.must_ask): never skipped or reworded.
+            must = " **[MUST ASK — verbatim, never skip]**" if q.required else ""
+            lines.append(f"- [{q.id}] {q.text}{tag}{must}")
             if q.probe:
                 lines.append(f"  - probe: {q.probe}")
         lines.append("")
