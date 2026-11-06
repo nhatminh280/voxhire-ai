@@ -38,3 +38,10 @@ def test_asks_to_skip_short_only(said, want):
 ])
 def test_admits_unknown_short_only(said, want):
     assert admits_unknown(said) is want
+
+
+# final review I2: an audio complaint is about hearing the question, not an admission
+@pytest.mark.parametrize("said", ["em nghe không rõ ạ", "em nghe không rõ lắm", "em không nghe được câu hỏi",
+                                  "em nghe chưa rõ ạ", "em nghe không kịp ạ", "em nghe không được ạ"])
+def test_audio_complaint_is_not_an_admission(said):
+    assert admits_unknown(said) is False

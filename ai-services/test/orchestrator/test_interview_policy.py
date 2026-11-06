@@ -710,3 +710,9 @@ def test_generate_drops_exhausted_quotas_and_empty_is_silent():
 def test_coding_silence_ignores_speech_from_a_previous_problem():
     ctx = code(Variant.V3, last_candidate=T0 + 100, code_at=T0 + 350, started=T0 + 300)
     assert decide(ctx, "coding_silence", R5) == Generate(phase="code", moves=("think_aloud",))
+
+
+@pytest.mark.parametrize("said", ["em nghe không rõ ạ", "em nghe không rõ lắm", "em không nghe được câu hỏi"])
+def test_audio_complaint_goes_to_the_model_not_the_unknown_ack(said):  # final review I2
+    d = decide(qa(Variant.V3, answer=said), "qa_answer", R7)
+    assert isinstance(d, Generate)  # the model rephrases / repeats; never UNKNOWN_ACK + next main

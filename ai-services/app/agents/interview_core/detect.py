@@ -40,7 +40,9 @@ UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này
 SHORT_MAX_WORDS = 8
 # I1: "không biết" about the question itself, or hedged / carrying content, is not an admission: the model rephrases
 UNKNOWN_ABOUT_QUESTION = ("câu hỏi", "hỏi gì", "hỏi phần nào", "hỏi về", "ý anh", "ý chị", "ý bạn",
-                          "anh hỏi", "chị hỏi", "bạn hỏi")
+                          "anh hỏi", "chị hỏi", "bạn hỏi",
+                          # final review I2: an audio complaint is about hearing the question
+                          "nghe không rõ", "nghe chưa rõ", "không nghe", "nghe không kịp", "nghe không được")
 UNKNOWN_HEDGES = ("nhưng", "chắc", "có lẽ", "có thể", "hình như", "nghĩ là")
 
 
