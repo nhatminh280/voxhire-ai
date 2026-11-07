@@ -462,12 +462,13 @@ def test_llm_next_with_no_content_reasks_the_main_question_instead():
     assert len(fake.gen_requests) == 1 and len(fake.guard_requests) == 0
 
 
-def test_llm_next_after_the_reask_still_no_content_moves_on_as_no_answer():
+def test_no_content_after_the_reask_moves_on_as_no_answer_without_calling_the_model():
+    # review T1: after the chance the code decides (D5); the model is not asked, whatever the quota says
     extra = [_entry(SessionPhase.qa, T0 + 140, "qa_answer", move="answer_reask", source=QuestionSource.fixed)]
-    reply = make_live(Fake([("next", "Sang câu khác.")])).next_turn(qa(answer="data file", log_extra=extra),
-                                                                      "qa_answer")
+    fake = Fake([("next", "Sang câu khác.")])
+    reply = make_live(fake).next_turn(qa(answer="data file", log_extra=extra), "qa_answer")
     assert reply.text == UNKNOWN_ACK + Q1 and reply.log.move == "no_answer" and reply.log.main_index == 1
-    assert reply.log.model == "gen-m"
+    assert len(fake.gen_requests) == 0
 
 
 def test_llm_next_with_enough_content_moves_on_as_before():
@@ -513,10 +514,11 @@ def test_safe_fallback_with_no_content_reasks_the_main_question():
     assert log.prompt_version == "v5" and log.note == ""
 
 
-def test_safe_fallback_after_the_reask_moves_on_as_no_answer():
-    reply = make_live(Fake([BAD, BAD2])).next_turn(qa(answer="data file", log_extra=_reasked_log()), "qa_answer")
+def test_safe_fallback_after_the_reask_with_content_goes_to_the_model_then_the_safe_line():
+    # review T1: no content after the reask never reaches the model any more; a real answer still can fail safe
+    reply = make_live(Fake([BAD, BAD2])).next_turn(qa(answer=FIFTEEN, log_extra=_reasked_log()), "qa_answer")
     log = reply.log
-    assert reply.text == UNKNOWN_ACK + Q1 and log.move == "no_answer" and log.main_index == 1
+    assert reply.text == BRIDGES[1] + Q1 and log.main_index == 1
     assert (log.guard, log.final_source) == (GuardResult.fallback, "safe_fallback") and len(log.llm_call_ids) == 2
 
 
@@ -538,7 +540,7 @@ def test_generation_failures_still_end_the_session_after_the_reask_row():
              _entry(SessionPhase.qa, T0 + 136, "qa_answer", move="answer_reask", source=QuestionSource.fixed,
                     llm_error="x")]
     with pytest.raises(InterviewUnavailable):
-        make_live(Fake([None]), ROOMY).next_turn(qa(answer="data file", log_extra=fails), "qa_answer")
+        make_live(Fake([None]), ROOMY).next_turn(qa(answer=FIFTEEN, log_extra=fails), "qa_answer")
 
 
 def test_safe_move_on_row_never_carries_the_free_reply_note():

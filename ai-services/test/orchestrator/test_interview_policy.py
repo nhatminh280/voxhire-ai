@@ -1136,3 +1136,35 @@ def test_free_lower_does_not_count_as_nudged_chance_on_silence():
     log[-1] = log[-1].model_copy(update={"note": NOTE})
     ctx = ctx.model_copy(update={"question_log": log})
     assert thin_answer_reply(_said(ctx, "data file"), "qa_silence") is None
+
+
+# --- review T1 (fix round 1): after the chance, no content is no_answer whatever the quota says (D5) ------
+
+def test_thin_answer_after_free_lower_and_reask_is_no_answer():  # (e), the probe
+    ctx = _after_question_back(("lower", GEN, NOTE), ("answer_reask", FIX), said="data file")
+    d = decide(ctx, "qa_answer", R7)
+    assert isinstance(d, Scripted) and d.reply.log.move == "no_answer"
+
+
+def test_thin_answer_after_a_model_lower_with_quota_one_is_no_answer():  # (f)
+    # model `lower` (no note, the chance) then a free reply to an ask-back: quota 1/2, last move is not `lower`
+    ctx = qa(Variant.V3, "lower", ("dig", GEN, NOTE), answer="data file")
+    assert len(counted_followups(ctx.question_log[1:])) == 1
+    d = decide(ctx, "qa_answer", R7)
+    assert isinstance(d, Scripted) and d.reply.log.move == "no_answer"
+
+
+def test_long_real_answer_after_the_chance_still_goes_to_the_model():  # (g)
+    ctx = _after_question_back(("lower", GEN, NOTE), ("answer_reask", FIX), said=FIFTEEN)
+    assert isinstance(decide(ctx, "qa_answer", R7), Generate)
+
+
+def test_chance_then_nudge_then_ask_back_then_free_lower_then_silence_is_no_answer():
+    # accepted reading (pin): the nudge before the ask-back counts as "nudged since the chance" only for lines
+    # after the latest chance; the free `lower` is no chance, so the nudge is still after the re-ask
+    ctx = silent_qa("answer_reask", "nudge", "lower")
+    log = list(ctx.question_log)
+    log[-1] = log[-1].model_copy(update={"note": NOTE})
+    ctx = _said(ctx.model_copy(update={"question_log": log}), "data file")
+    d = decide(ctx, "qa_silence", R7)
+    assert isinstance(d, Scripted) and d.reply.log.move == "no_answer"

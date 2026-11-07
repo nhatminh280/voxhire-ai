@@ -340,6 +340,10 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     if last_move == "lower" and not asked_back:  # I21.1: one step down, then move on (no content: no_answer)
         thin = thin_answer_reply(ctx, trigger)
         return Scripted(reply=thin or next_main_reply(ctx, bridge=bridge_for(ctx, trigger)))
+    if _chance_used(p) and not asked_back:  # D5: after the chance, no content is no_answer whatever the quota says
+        thin = thin_answer_reply(ctx, trigger)  # it already leaves hint / trick / company / checks alone
+        if thin is not None:
+            return Scripted(reply=thin)
     v5 = rules.prompt_version == "v5"
     # I28; v7 too (smoke d: the model redirected instead of refusing). Tricks stay with the model.
     if rules.prompt_version in ("v5", "v7") and "hint_request" in found:

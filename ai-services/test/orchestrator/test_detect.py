@@ -68,7 +68,7 @@ def test_audio_complaint_is_not_an_admission(said):
     "Bạn nhắc lại câu hỏi giúp mình",
     "nhắc lại giúp em với",
     "em chưa hiểu câu hỏi lắm",
-    "mình nghe không rõ, bạn đọc lại câu được không",
+    "mình nghe không rõ, bạn đọc lại câu hỏi được không",
     "bạn lặp lại câu hỏi được không",
 ])
 def test_asks_back_true(said):
@@ -102,7 +102,16 @@ def test_long_real_answer_with_a_new_phrase_is_not_a_question_back():
 def test_short_real_answer_with_a_new_phrase_still_counts_as_question_back():
     # accepted (Claude chọn): a real answer of <= 25 words holding "nhắc lại câu" is read as a question back;
     # it costs one free reply at worst, and asking back forever stops being free at the 3rd reply
-    assert asks_back("em sẽ nhắc lại câu lệnh build trong Dockerfile") is True
+    assert asks_back("em sẽ nhắc lại giúp bạn phần cache layer trong Dockerfile") is True
+
+
+@pytest.mark.parametrize("said", [
+    "Dạ em hiểu câu hỏi rồi, em dùng Redis để cache kết quả truy vấn",
+    "em sẽ đọc lại câu lệnh SQL rồi xem execution plan",
+])
+def test_affirmative_real_answers_are_not_questions_back(said):
+    # review T1: "hiểu câu hỏi" / "đọc lại câu" alone are not bound to a request, so they are not phrases
+    assert asks_back(said) is False
 
 
 def test_not_understanding_the_question_is_still_not_an_admission():
