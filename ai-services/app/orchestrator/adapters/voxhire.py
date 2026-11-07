@@ -1,7 +1,7 @@
 """Temporary glue between VoxHire's backend and the Orchestrator (lát 1).
 
 Every block is a stand-in for something the team will build (requirements in
-docs/orchestrator/hop-dong-api.md section 8, the K1–K4 table in section 9); delete the block when its requirement lands. Only ``serve.py`` imports this module
+docs/orchestrator/hop-dong-api.md section 8, the K1–K5 table in section 9); delete the block when its requirement lands. Only ``serve.py`` imports this module
 (and only with ``ORCHESTRATOR_VOXHIRE_GLUE=1``); the FSM never knows the glue exists.
 """
 
@@ -22,6 +22,7 @@ from app.contracts import (
     InterviewState as S,
     PlanContract,
     ProblemSpec,
+    QaQuestion,
     SeniorityLevel,
     TestCase,
 )
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_NAME = "Ứng viên"  # also the name for an empty ``candidate_name`` / ``position``
 _SRC_PROBLEM = "voxhire"
 _SRC_NO_PROBLEM = "voxhire-no-problem"
+_HR_SKILL = "HR"  # label of an HR must-ask question, or of an approved question with no competency
 
 
 # KEO TẠM — xoá khi: B8 (JD/CV toàn văn), B1 (cấp) — K1: GET /interviews/{id} -> InterviewRequest
@@ -128,18 +130,53 @@ def mode_from_detail(detail: dict) -> CodingMode | None:
         return None
 
 
-class VoxHireAssignment:
-    """Assignment port that swaps in VoxHire's coding items; quiz and Q&A stay from ``base``."""
+# KEO TẠM — xoá khi: B11 (Orchestrator nhận bộ câu hỏi HR đã duyệt) — K5: câu hỏi của plan VoxHire mở đầu hỏi đáp
+def _key(text: str) -> str:
+    return " ".join(text.casefold().split())
 
-    def __init__(self, base: AssignmentPort, problems: list[CodingProblem]) -> None:
-        self._base, self._problems = base, problems
+
+def qa_from_detail(detail: dict) -> list[QaQuestion]:
+    """The HR-approved spoken questions: every ``qa`` phase of ``plan.phases``, in order (must-ask first,
+    as the planning service placed them). Other phase kinds stay with the Orchestrator's own flow (its
+    intro, coding and closing parts); no question set (v1 plan) -> ``[]``."""
+    out: list[QaQuestion] = []
+    for phase in (detail.get("plan") or {}).get("phases") or []:
+        if not isinstance(phase, dict) or phase.get("kind") != "qa":
+            continue
+        for q in phase.get("questions") or []:
+            text = _flatten(q.get("text")) if isinstance(q, dict) else ""
+            if text:
+                skill = _HR_SKILL if q.get("required") else _flatten(q.get("competency")) or _HR_SKILL
+                out.append(QaQuestion(skill=skill, text=text))
+    return out
+
+
+def with_hr_questions(planned: list[QaQuestion], hr: list[QaQuestion]) -> list[QaQuestion]:
+    """``hr`` first, then the generated questions not already among them (same text, case and spacing aside):
+    HR's set is asked first, the generated ones fill the rest of the Q&A time."""
+    seen = {_key(q.text) for q in hr}
+    return hr + [q for q in planned if _key(q.text) not in seen]
+
+
+class VoxHireAssignment:
+    """Assignment port that swaps in VoxHire's coding items (K2) and puts the HR-approved Q&A questions
+    first (K5); the quiz and the rest of the Q&A stay from ``base``."""
+
+    def __init__(self, base: AssignmentPort, problems: list[CodingProblem],
+                 qa: list[QaQuestion] | None = None) -> None:
+        self._base, self._problems, self._qa = base, problems, qa or []
 
     def assign(self, request: InterviewRequest, plan: PlanContract, directive: AssignmentDirective,
                attempt: int) -> AssignmentContract:
         contract = self._base.assign(request, plan, directive, attempt)
+        update: dict[str, Any] = {}
+        if self._qa:
+            update["qa_questions"] = with_hr_questions(contract.qa_questions, self._qa)
         if not self._problems:  # cognitive or no problem: keep the base items, mark them for K4
-            return contract.model_copy(update={"source": _SRC_NO_PROBLEM})
-        return contract.model_copy(update={"problems": self._problems, "source": _SRC_PROBLEM})
+            update["source"] = _SRC_NO_PROBLEM
+        else:
+            update.update(problems=self._problems, source=_SRC_PROBLEM)
+        return contract.model_copy(update=update)
 
 
 async def create_from_detail(store: SessionStore, interview_id: str, detail: dict,
@@ -152,14 +189,17 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
     problems = problems_from_detail(detail)
     if not problems:
         logger.warning("interview %s: no coding problem in the detail; mock items are used", interview_id)
+    qa = qa_from_detail(detail)
     ports = store.ports_factory()
-    ports.assignment = VoxHireAssignment(ports.assignment, problems)  # always wrapped (K4 reads the source)
+    ports.assignment = VoxHireAssignment(ports.assignment, problems, qa)  # always wrapped (K4 reads the source)
     view = await store.create(interview_id, request, ports=ports)
     if view.created:  # one line per glue-created session: what the glue made up
         notes = ["consent auto (K3a)", "quiz auto-submitted, score 0/N (K3b)",
                  "JD/CV built from position, plan briefs and cv_fields (K1)"]
         if not problems:
             notes.append("coding says muted, no VoxHire problem (K4)")
+        if qa:
+            notes.append(f"Q&A opens with {len(qa)} HR-approved plan question(s) (K5)")
         logger.warning("glue_notes interview_id=%s: %s", interview_id, "; ".join(notes))
     return view
 

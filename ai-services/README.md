@@ -63,7 +63,9 @@ PlanRequest
   -> HR focus areas (PlanRequest.config) forced into the scored competencies
   -> 3 separate LLM calls, in sequence: interview, evaluation and assignment briefs
   -> a 4th call: the question set — optional phases[] (kinds quiz / qa / coding /
-     cognitive), validated and repaired in code, deterministic fallback on failure
+     cognitive), validated and repaired in code, deterministic fallback on failure;
+     written in the session language (PlanRequest.language "vi" → Vietnamese
+     questions; the briefs stay English)
   -> validated InterviewPlan
   -> HR checklist enforced in code (hr_config.apply_config): sections on/off,
      core Q&A size, must-ask questions (verbatim, flagged required), duration,
@@ -74,6 +76,11 @@ PlanRequest
 The checklist (`InterviewConfig`, from the HR create form) is applied by the
 planning router after whichever runner answered, so it binds the mock provider
 too. Refine re-applies it, except the Q&A count: a refine message is newer intent.
+
+Vietnamese sessions run on the Orchestrator, which still builds its own Q&A list;
+until it reads the approved question set (requirement B11), the temporary glue
+(K5 in `orchestrator/adapters/voxhire.py`) puts the plan's `qa` questions —
+must-ask first — at the head of that list.
 
 Interview Agent worker flow:
 
@@ -261,6 +268,6 @@ ai-services/
 
 `app/orchestrator/` is the interview state machine that drives Vietnamese (`vi`) sessions; the LiveKit worker talks to it over
 HTTP (port 8002) and falls back to the legacy single-LLM path when it is unreachable at session start. Run it with
-`python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K4) and the slice-1 limits:
+`python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K5) and the slice-1 limits:
 [`__document__/orchestrator.md`](__document__/orchestrator.md). Compose requirement for the infra owner:
 [`../docs/orchestrator/yeu-cau-infra.md`](../docs/orchestrator/yeu-cau-infra.md).

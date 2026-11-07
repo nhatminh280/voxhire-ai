@@ -1,4 +1,5 @@
-"""Temporary VoxHire glue (K1-K4): detail -> request, VoxHire problem, auto join, silent cognitive coding."""
+"""Temporary VoxHire glue (K1-K5): detail -> request, VoxHire problem, auto join, silent cognitive coding,
+HR-approved Q&A questions first."""
 
 import ast
 import logging
@@ -8,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.contracts import CodingMode, Difficulty, InterviewState as S, ProblemSpec, SeniorityLevel
+from app.contracts import CodingMode, Difficulty, InterviewState as S, ProblemSpec, QaQuestion, SeniorityLevel
 from app.orchestrator.adapters import voxhire
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.planning import MockPlanning
@@ -417,3 +418,59 @@ def test_serve_default_level_is_validated_and_glue_off_is_unchanged(store):
     with TestClient(build_app(store)) as off:  # glue off: no hooks, same 422 as before
         r = off.post("/sessions", json={"interview_id": "v3", "voxhire_detail": DETAIL})
         assert r.status_code == 422 and "ORCHESTRATOR_VOXHIRE_GLUE=1" in r.json()["detail"]
+
+
+# ----- K5 ---------------------------------------------------------------------------------
+
+PHASED = {**DETAIL, "plan": {**DETAIL["plan"], "phases": [
+    {"id": "phase-1", "kind": "intro", "title": "Mở đầu", "questions": [{"id": "intro-1", "text": "Chào bạn?"}]},
+    {"id": "phase-2", "kind": "qa", "title": "Hỏi đáp", "questions": [
+        {"id": "qa-1", "text": "Vì sao bạn nghỉ việc cũ?", "required": True, "competency": "Python"},
+        {"id": "qa-2", "text": "Giải thích index trong PostgreSQL.", "competency": "PostgreSQL"},
+        {"id": "qa-3", "text": "  ", "competency": "x"},
+        {"id": "qa-4", "text": "Bạn test API thế nào?"},
+    ]},
+    {"id": "phase-3", "kind": "coding", "title": "Bài code", "questions": [{"id": "coding-1", "text": "Hướng làm?"}]},
+]}}
+
+
+def test_k5_qa_from_detail_takes_the_qa_phases_in_order():
+    assert voxhire.qa_from_detail(PHASED) == [
+        QaQuestion(skill="HR", text="Vì sao bạn nghỉ việc cũ?"),  # must-ask: labelled HR, not its competency
+        QaQuestion(skill="PostgreSQL", text="Giải thích index trong PostgreSQL."),
+        QaQuestion(skill="HR", text="Bạn test API thế nào?"),  # no competency
+    ]
+    assert voxhire.qa_from_detail(DETAIL) == []  # v1 plan: no question set
+    assert voxhire.qa_from_detail({"plan": None}) == []
+    assert voxhire.qa_from_detail({"plan": {"phases": [None, {"kind": "qa", "questions": ["x"]}]}}) == []
+
+
+def test_k5_hr_questions_go_first_without_duplicates():
+    hr = [QaQuestion(skill="HR", text="Why us?")]
+    planned = [QaQuestion(skill="Python", text="why  US?"), QaQuestion(skill="SQL", text="Joins?")]
+    assert voxhire.with_hr_questions(planned, hr) == [hr[0], planned[1]]
+    assert voxhire.with_hr_questions(planned, []) == planned
+
+
+async def test_k5_session_opens_qa_with_the_approved_questions(store, caplog):
+    with caplog.at_level(logging.WARNING):
+        await voxhire.create_from_detail(store, "v1", PHASED, "junior")
+    a = (await store._open("v1")).ctx.assignment
+    texts = [q.text for q in a.qa_questions]
+    assert texts[:3] == ["Vì sao bạn nghỉ việc cũ?", "Giải thích index trong PostgreSQL.", "Bạn test API thế nào?"]
+    assert len(texts) > 3 and len(set(texts)) == len(texts)  # the generated ones follow, no repeats
+    assert a.source == "voxhire" and [p.title for p in a.problems] == ["Two Sum"]  # K2 untouched
+    assert "Q&A opens with 3 HR-approved plan question(s) (K5)" in caplog.text
+
+
+async def test_k5_first_main_question_is_the_must_ask(store):
+    await voxhire.create_from_detail(store, "v1", PHASED, "junior")
+    view = await _glue_send(store, JOINED)
+    assert view.state == "in_qa"
+    assert any("Vì sao bạn nghỉ việc cũ?" in say for say in _says(view))
+
+
+async def test_k5_without_a_question_set_keeps_the_generated_qa(store):
+    await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    a = (await store._open("v1")).ctx.assignment
+    assert a.qa_questions and "Vì sao bạn nghỉ việc cũ?" not in [q.text for q in a.qa_questions]

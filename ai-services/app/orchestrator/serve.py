@@ -56,7 +56,7 @@ def build_app(store: SessionStore, *, glue: bool = False,
     voxhire: Any = None  # the glue module, only with glue=True
     hooks: dict[str, Any] = {}
     if glue:
-        from app.orchestrator.adapters import voxhire  # temporary glue: imported only here (K1-K4)
+        from app.orchestrator.adapters import voxhire  # temporary glue: imported only here (K1-K5)
         hooks = {"follow_up": voxhire.follow_up, "action_filter": voxhire.action_filter}
 
     async def call(coro) -> SessionView:
