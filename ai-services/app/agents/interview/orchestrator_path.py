@@ -184,6 +184,7 @@ class OrchestratorDriver:
         self._cut_reply: tuple[int, list[str]] | None = None
         self._cut_task: asyncio.Task | None = None
         self._cut_replaying = False  # the replay is speaking: a soft clear must not cancel its task
+        self._cut_refusal = ""  # why the last replay attempt was refused by its guard ("" if it was not)
         self._say_cut_by_user = False  # the last say was cut by the candidate (not a reminder, not a window cut)
 
     # ----- R4 timing seam (called by the agent wiring on livekit state changes) -----
@@ -295,11 +296,12 @@ class OrchestratorDriver:
                 last = now
             if await self._replay_cut(held_s=held):
                 return
-            # a reminder that started while the replay waited for the line made the guard refuse: wait for
-            # it too (same cap), then try again
-            # (only while the wait loop above would sleep again: ended/away/text end the check, no spinning)
-            if (not self._cut_pending() or not self._reminding.is_set() or self._turn_has_text
-                    or self.ended or self.away or held >= _REMINDING_MAX_S):
+            # a reminder that started while the replay waited for the line made the guard refuse "reminding":
+            # wait for it too (same cap), then try again. Any other refusal ends the check: it would only
+            # repeat. (Only while the wait loop above would sleep again: ended/away/text end the check, so
+            # a retry never spins without an await.)
+            if (self._cut_refusal != "reminding" or not self._cut_pending() or not self._reminding.is_set()
+                    or self._turn_has_text or self.ended or self.away or held >= _REMINDING_MAX_S):
                 return
 
     async def _replay_cut(self, held_s: float = 0.0) -> bool:
@@ -312,9 +314,11 @@ class OrchestratorDriver:
             return False
         gen, texts = cut
         started = False
+        self._cut_refusal = ""
 
         def guard() -> bool:
             nonlocal started
+            self._cut_refusal = ""
             now_cut = self._cut_reply
             if (now_cut is not None and self._continuation
                     and self._clock() - self._cut_seen_at - held_s > CONTINUATION_TTL_S):
@@ -322,6 +326,7 @@ class OrchestratorDriver:
                 # continuation stays: on_candidate_turn applies the merge TTL from the speech start, and a
                 # long real answer (several segments, a late hook) must still merge
                 self._cut_reply = None
+                self._cut_refusal = "ttl"
                 logger.info("cut reply not replayed: ttl")
                 return False
             if now_cut is None:
@@ -333,17 +338,18 @@ class OrchestratorDriver:
                 reason = "closed"  # a turn already consumed the continuation
             elif self._turn_has_text:
                 reason = "text"
-            elif self._user_busy():
-                reason = "busy"
             elif self.ended:
                 reason = "ended"
             elif self.away:
                 reason = "away"
             elif self._reminding.is_set():
-                reason = "reminding"
+                reason = "reminding"  # before "busy": the candidate's busy tail may be on while it plays
+            elif self._user_busy():
+                reason = "busy"
             else:
                 reason = ""
             if reason:
+                self._cut_refusal = reason
                 logger.info("cut reply not replayed: %s", reason)
                 return False
             started = True

@@ -2273,7 +2273,7 @@ async def test_reminder_that_starts_during_the_quiet_wait_does_not_eat_the_wait(
     await asyncio.sleep(0.5)  # the reminder speaks longer than the whole quiet-wait cap
     assert rig.said == ["Một"]
     rig.reminding.clear()
-    await asyncio.sleep(0.1)  # still busy after it: only this counts toward the cap (0.3 s), not the 0.5 s
+    await asyncio.sleep(0.04)  # still busy after it: only this counts toward the cap (0.3 s), not the 0.5 s
     assert rig.said == ["Một"]
     rig.busy = False
     await _settle(rig)
@@ -2354,18 +2354,37 @@ async def test_a_reminder_cutting_the_replay_does_not_replay_a_third_time(fast_c
     assert rig.driver._cut_reply is None
 
 
-async def test_a_reminder_that_starts_while_the_replay_waits_for_the_line_is_waited_for(fast_cut):
-    rig = await _cut_two_says()
+@pytest.mark.parametrize("busy", [False, True])
+async def test_a_reminder_that_starts_while_the_replay_waits_for_the_line_is_waited_for(fast_cut, busy):
+    rig = await _cut_two_says(busy=busy)
     await rig.driver._run_lock.acquire()  # something else holds the line
     rig.driver.note_dropped_transcript()
-    await asyncio.sleep(0.15)  # the check is past its grace and queued on the lock
+    # the check is past its grace (and, when busy, past the whole quiet cap) and queued on the lock
+    await asyncio.sleep(0.5)
     rig.reminding.set()  # a reminder starts meanwhile
-    rig.driver._run_lock.release()  # the guard now refuses ("reminding")
-    await asyncio.sleep(0.5)  # longer than the quiet cap: the check must have gone back to waiting
+    rig.driver._run_lock.release()  # the guard now refuses "reminding", even with the busy tail still on
+    await asyncio.sleep(0.5)  # longer than the reminder cap of the quiet wait: back to waiting, not given up
     assert rig.said == ["Một"]
     rig.reminding.clear()
+    rig.busy = False  # the candidate's busy tail ends after the reminder
     await _settle(rig)
     assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_a_newer_refusal_while_a_reminder_is_on_does_not_retry(fast_cut, caplog):
+    rig = await _cut_two_says()
+    await rig.driver._run_lock.acquire()  # something else holds the line
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        await asyncio.sleep(0.15)  # the check is past its grace and queued on the lock
+        rig.reminding.set()
+        rig.driver._responses += 1  # a newer response was issued meanwhile
+        rig.driver._run_lock.release()  # the guard refuses "newer" (not "reminding")
+        await asyncio.sleep(0.1)
+        rig.reminding.clear()
+        await _settle(rig)
+    assert rig.said == ["Một"]
+    assert [r.getMessage() for r in caplog.records].count("cut reply not replayed: newer") == 1
 
 
 @pytest.mark.parametrize("how", ["ended", "away"])

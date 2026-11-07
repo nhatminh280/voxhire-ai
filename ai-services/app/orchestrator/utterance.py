@@ -30,7 +30,7 @@ HALLUCINATIONS: tuple[str, ...] = (
     # (Claude chọn) lời chào/kết video STT bịa, buổi 2faca128; "xin chào" trần vẫn là câu thật nên chỉ giữ cụm dài
     "xin chào tất cả các bạn",
     "hẹn gặp lại các bạn trong những video",
-    "trong những video tiếp theo",
+    "hẹn gặp lại trong những video",  # (Claude chọn) bỏ "tiếp theo" trần: "em sẽ làm trong những video tiếp theo" là câu thật
 )
 
 # (Claude chọn) câu bịa ngắn, buổi f2032b32; các câu này có thể nằm trong câu thật ("em hay nghe bài hát khi code")

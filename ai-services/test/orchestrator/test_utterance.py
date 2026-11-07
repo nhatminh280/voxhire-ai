@@ -111,7 +111,13 @@ def test_xin_chao_and_next_video_inventions_are_caught(t):
 
 @pytest.mark.parametrize("t", ["Dạ xin chào tất cả các bạn, em là Minh, em làm AI engineer",
                                "em hay xem phim này lúc rảnh", "em có làm mấy video tiếp theo về RAG cho team",
+                               "em sẽ làm trong những video tiếp theo", "trong những video tiếp theo em sẽ thêm RAG",
                                "Xin chào", "Xem phim",
                                "Dự án chấp mục RAC của tôi là dự án culture người dùng thường là để build"])
 def test_real_sentences_near_the_new_inventions_are_kept(t):
     assert not is_hallucination(t), t  # F2: câu thật chứa một phần cụm không bị chặn
+
+
+def test_a_short_greeting_alone_is_dropped_by_the_long_phrase():
+    # lời chào ngắn bị bỏ cũng không sao: giới hạn đã chấp nhận, "xin chào tất cả các bạn" đủ phủ 60%
+    assert is_hallucination("Dạ xin chào tất cả các bạn")
