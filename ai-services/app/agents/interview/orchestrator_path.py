@@ -272,17 +272,31 @@ class OrchestratorDriver:
     async def _cut_check(self, grace: float) -> None:
         loop = asyncio.get_running_loop()
         await asyncio.sleep(grace)
-        deadline = loop.time() + CUT_RECOVERY_BUSY_MAX_S
-        # user_busy outlasts the grace: wait for the quiet (and for a speaking reminder to finish), but stop
-        # at once when real speech settles it
-        while self._cut_pending() and not self._turn_has_text \
-                and (self._user_busy() or self._reminding.is_set()) and loop.time() < deadline:
+        # user_busy outlasts the grace: wait for the quiet, but stop at once when real speech settles it.
+        # F1: a speaking proctoring reminder is waited for apart (mic locked, nothing ages meanwhile): its
+        # time (``held``) is bounded by _REMINDING_MAX_S, counts neither toward the quiet cap nor the TTL
+        busy = held = 0.0
+        last = loop.time()
+        while self._cut_pending() and not self._turn_has_text:
+            reminding = self._reminding.is_set()
+            if reminding:
+                if held >= _REMINDING_MAX_S:
+                    break
+            elif not self._user_busy() or busy >= CUT_RECOVERY_BUSY_MAX_S:
+                break
             await asyncio.sleep(_CUT_POLL_S)
-        await self._replay_cut()
+            now = loop.time()
+            if reminding:
+                held += now - last
+            else:
+                busy += now - last
+            last = now
+        await self._replay_cut(held_s=held)
 
-    async def _replay_cut(self) -> bool:
+    async def _replay_cut(self, held_s: float = 0.0) -> bool:
         """Play the cut reply again, once, when nothing real followed the cut. The conditions are checked
         under the run lock (``guard``), so a response that lands while this waits for the line wins (M1).
+        ``held_s`` is the time the check spent waiting for a reminder: it does not age the cut (F1).
         Not a reply (``reply=False``): no new merge window. True when it ran."""
         cut = self._cut_reply
         if cut is None:
@@ -294,15 +308,34 @@ class OrchestratorDriver:
             nonlocal started
             now_cut = self._cut_reply
             if (now_cut is not None and self._continuation
-                    and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
+                    and self._clock() - self._cut_seen_at - held_s > CONTINUATION_TTL_S):
                 # M3: past the continuation window the replay would answer a stale moment: no replay. The
                 # continuation stays: on_candidate_turn applies the merge TTL from the speech start, and a
                 # long real answer (several segments, a late hook) must still merge
                 self._cut_reply = None
+                logger.info("cut reply not replayed: ttl")
                 return False
-            if (now_cut is None or now_cut[0] != gen or gen != self._responses or not self._continuation
-                    or self._turn_has_text or self._user_busy() or self.ended or self.away
-                    or self._reminding.is_set()):
+            if now_cut is None:
+                return False  # another path already settled it (and logged why)
+            # F1: one INFO line with a short reason code (no text) when the replay is refused
+            if now_cut[0] != gen or gen != self._responses:
+                reason = "newer"
+            elif not self._continuation:
+                reason = "closed"  # a turn already consumed the continuation
+            elif self._turn_has_text:
+                reason = "text"
+            elif self._user_busy():
+                reason = "busy"
+            elif self.ended:
+                reason = "ended"
+            elif self.away:
+                reason = "away"
+            elif self._reminding.is_set():
+                reason = "reminding"
+            else:
+                reason = ""
+            if reason:
+                logger.info("cut reply not replayed: %s", reason)
                 return False
             started = True
             self._continuation = False

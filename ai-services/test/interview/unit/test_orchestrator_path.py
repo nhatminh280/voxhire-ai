@@ -2238,12 +2238,106 @@ async def test_replay_waiting_for_the_line_is_dropped_when_a_response_lands(fast
     assert rig.said == ["Một"]
 
 
-async def test_no_replay_while_reminding(fast_cut):
+async def test_no_replay_while_reminding(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)  # F1: the check now waits for the reminder, up to this
     rig = await _cut_two_says()
     rig.reminding.set()
     rig.driver.note_dropped_transcript()
     await _settle(rig)
     assert rig.said == ["Một"]
+
+
+# ---------- F1: a proctoring reminder that outlasts the quiet-wait must not eat the replay ----------
+
+async def test_replay_after_a_reminder_longer_than_the_quiet_wait(fast_cut, caplog):
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.02)
+    rig.reminding.set()  # before the grace (0.05 s) is over
+    await asyncio.sleep(0.5)  # longer than CUT_RECOVERY_BUSY_MAX_S (0.3 s)
+    assert rig.said == ["Một"]
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.reminding.clear()
+        await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+    assert not rig.driver._continuation and rig.driver._cut_reply is None
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages.count("cut reply replayed after a dropped or empty turn (2 says)") == 1
+
+
+async def test_reminder_that_starts_during_the_quiet_wait_does_not_eat_the_wait(fast_cut):
+    rig = await _cut_two_says(busy=True)
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.15)  # past the grace, waiting for the quiet
+    rig.reminding.set()
+    await asyncio.sleep(0.5)  # the reminder speaks longer than the whole quiet-wait cap
+    assert rig.said == ["Một"]
+    rig.reminding.clear()
+    rig.busy = False
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_reminder_time_does_not_count_toward_the_replay_ttl(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CONTINUATION_TTL_S", 1.0)
+    ttl_s = op.CONTINUATION_TTL_S
+    # control: the same clock jump with no reminder is past the TTL, so the replay is refused
+    ctl = await _cut_two_says()
+    ctl.driver.note_dropped_transcript()
+    ctl.clock.t = 0.2 + ttl_s + 0.2
+    await _settle(ctl)
+    assert ctl.said == ["Một"] and ctl.driver._cut_reply is None
+    # the whole jump happens while the reminder speaks (0.5 s real held, 1.2 s on the rig clock): replay
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.02)
+    rig.reminding.set()
+    rig.clock.t = 0.2 + ttl_s + 0.2
+    await asyncio.sleep(0.5)
+    rig.reminding.clear()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_no_replay_when_the_reminder_outlasts_the_cap(fast_cut, monkeypatch, caplog):
+    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)
+    rig = await _cut_two_says()
+    rig.reminding.set()  # never cleared
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        await _settle(rig)  # the task ends, it does not hang on the reminder
+    assert rig.said == ["Một"]
+    messages = [r.getMessage() for r in caplog.records]
+    assert "cut reply not replayed: reminding" in messages
+    assert not any("Một" in m or "Hai" in m for m in messages)
+
+
+async def test_real_text_during_the_reminder_wait_cancels_the_replay(fast_cut, caplog):
+    rig = await _cut_two_says()
+    rig.reminding.set()
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        await asyncio.sleep(0.15)  # past the grace, holding for the reminder
+        rig.driver.note_user_speaking()
+        rig.driver.note_user_text()  # real words while it speaks
+        await _settle(rig)
+    assert rig.said == ["Một"]
+    assert rig.driver._continuation  # the real turn still merges
+    assert "cut reply not replayed: text" in [r.getMessage() for r in caplog.records]
+    rig.reminding.clear()
+
+
+async def test_newer_response_during_the_reminder_wait_cancels_the_replay(fast_cut, caplog):
+    rig = await _cut_two_says()
+    rig.reminding.set()
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        await asyncio.sleep(0.15)  # holding for the reminder
+        rig.driver._responses += 1  # a newer response was issued meanwhile
+        rig.reminding.clear()
+        await _settle(rig)
+    assert rig.said == ["Một"]
+    assert "cut reply not replayed: newer" in [r.getMessage() for r in caplog.records]
 
 
 async def test_no_replay_while_away(fast_cut):
