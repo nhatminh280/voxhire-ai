@@ -168,3 +168,78 @@ def test_verify_briefs_clean_when_competencies_present():
     facts = {"competencies": [{"name": "Coding", "weight": 100}]}
     briefs = {"interview_brief": "coding deep dive", "evaluation_brief": "coding rubric"}
     assert planning_agent._verify_briefs(briefs, facts) == []
+
+
+# --- Session language (issue 4C): a vi session gets a Vietnamese question set.
+
+
+async def test_vi_session_asks_for_a_vietnamese_question_set(monkeypatch):
+    seen: dict[str, str] = {}
+
+    async def ok(client, system_prompt, context, label):
+        seen[label] = context
+        return f"LLM {label}"
+
+    async def capture(client, context, facts):
+        seen["phases"] = context
+        return [
+            PlanPhase(
+                id="phase-1",
+                kind="qa",
+                title="Hỏi đáp",
+                questions=[PlanQuestion(id="qa-1", text="Câu hỏi?")],
+            )
+        ]
+
+    monkeypatch.setattr(planning_agent, "_gen_brief", ok)
+    monkeypatch.setattr(planning_agent, "_gen_phases", capture)
+
+    await planning_agent.run_planning_agent(_REQ.model_copy(update={"language": "vi"}))
+
+    assert "VIETNAMESE" in seen["phases"]
+    # The briefs stay English: the Inspector and Assignment Agent read them.
+    assert all("VIETNAMESE" not in seen[k] for k in seen if k != "phases")
+
+
+async def test_en_session_has_no_language_instruction(monkeypatch):
+    seen: list[str] = []
+
+    async def ok(client, system_prompt, context, label):
+        return f"LLM {label}"
+
+    async def capture(client, context, facts):
+        seen.append(context)
+        return [
+            PlanPhase(
+                id="phase-1",
+                kind="qa",
+                title="Q&A",
+                questions=[PlanQuestion(id="qa-1", text="Why?")],
+            )
+        ]
+
+    monkeypatch.setattr(planning_agent, "_gen_brief", ok)
+    monkeypatch.setattr(planning_agent, "_gen_phases", capture)
+
+    await planning_agent.run_planning_agent(_REQ)
+
+    assert "SESSION LANGUAGE" not in seen[0]
+
+
+async def test_vi_fallback_question_set_is_vietnamese(monkeypatch):
+    async def ok(client, system_prompt, context, label):
+        return f"LLM {label}"
+
+    async def boom(client, context, facts):
+        raise RuntimeError("phases call stuck")
+
+    monkeypatch.setattr(planning_agent, "_gen_brief", ok)
+    monkeypatch.setattr(planning_agent, "_gen_phases", boom)
+
+    plan = await planning_agent.run_planning_agent(_REQ.model_copy(update={"language": "VI"}))
+
+    fallback = plan.phases[0]
+    assert fallback.title == "Hỏi đáp năng lực chính"
+    assert all(q.text.startswith("Bạn hãy kể") for q in fallback.questions)
+    # Competency names stay exactly as grounded (the Inspector scores them).
+    assert all(q.competency and q.competency in q.text for q in fallback.questions)

@@ -198,6 +198,12 @@ class PlanRequest(BaseModel):
     config: InterviewConfig | None = Field(
         default=None, description="HR's structured interview checklist"
     )
+    language: str = Field(
+        default="en",
+        description=(
+            "Session language ('en' / 'vi'): the question set is written in it"
+        ),
+    )
 
 
 class PlanRefineRequest(BaseModel):
@@ -221,4 +227,7 @@ class PlanRefineRequest(BaseModel):
     config: InterviewConfig | None = Field(
         default=None,
         description="HR checklist — re-enforced on the refined question set",
+    )
+    language: str = Field(
+        default="en", description="Session language ('en' / 'vi')"
     )

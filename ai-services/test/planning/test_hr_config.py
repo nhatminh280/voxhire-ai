@@ -361,3 +361,18 @@ def test_no_focus_areas_keeps_competencies_as_is():
     comps = _comps()
 
     assert planning_agent._apply_focus(comps, []) is comps
+
+
+def test_refine_context_carries_the_session_language():
+    base = {
+        "message": "Harder.",
+        "plan": _plan(),
+        "jd_text": "JD",
+        "cv_markdown": "CV",
+    }
+
+    vi = planning_agent._refine_context(PlanRefineRequest(**base, language="vi"))
+    en = planning_agent._refine_context(PlanRefineRequest(**base))
+
+    assert vi.endswith(planning_agent._VI_QUESTION_SET)
+    assert "SESSION LANGUAGE" not in en

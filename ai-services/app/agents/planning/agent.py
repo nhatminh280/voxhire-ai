@@ -592,6 +592,23 @@ def _checklist_suffix(req: PlanRequest | PlanRefineRequest) -> str:
     return f"\n\n{block}" if block else ""
 
 
+_VI_QUESTION_SET = """=== SESSION LANGUAGE ===
+The live interview is held in VIETNAMESE. Write every phase "title", question
+"text" and "probe" in natural spoken Vietnamese, the way a Vietnamese interviewer
+would say it. Keep every "competency" EXACTLY as named above (never translate it)."""
+
+
+def _is_vietnamese(req: PlanRequest | PlanRefineRequest) -> bool:
+    return str(getattr(req, "language", "") or "").strip().lower().startswith("vi")
+
+
+def _language_suffix(req: PlanRequest | PlanRefineRequest) -> str:
+    """The session-language instruction for the QUESTION SET calls only (the
+    phases call and refine): the briefs stay English — the Inspector and the
+    Assignment Agent read them. Empty for English sessions."""
+    return f"\n\n{_VI_QUESTION_SET}" if _is_vietnamese(req) else ""
+
+
 def _context(req: PlanRequest, facts: dict) -> str:
     """The user message shared by all 3 briefs = raw context + grounding facts."""
     return f"{_grounding_context(req)}\n\n{_facts_block(facts)}"
@@ -760,39 +777,39 @@ def _repair_phases(raw: object, facts: dict) -> list[PlanPhase] | None:
     return phases
 
 
-def _fallback_phases(facts: dict) -> list[PlanPhase]:
+# Deterministic fallback wording per session language: (phase title,
+# per-competency question template, no-competency question).
+_FALLBACK_TEXT = {
+    "en": (
+        "Core competency Q&A",
+        "Walk me through concrete work of yours that shows your {name}.",
+        "Tell me about your most relevant recent project and your part in it.",
+    ),
+    "vi": (
+        "Hỏi đáp năng lực chính",
+        "Bạn hãy kể về một công việc cụ thể của mình thể hiện {name}.",
+        "Bạn hãy kể về dự án gần đây phù hợp nhất và vai trò của bạn trong đó.",
+    ),
+}
+
+
+def _fallback_phases(facts: dict, *, vietnamese: bool = False) -> list[PlanPhase]:
     """Deterministic question set from the grounding facts when the phases LLM
     call fails: ONE qa phase with one question per competency (the exact agreed
     names/weights the Inspector scores against), so the plan ALWAYS carries a
-    usable v2 question set — an LLM failure never fails link generation."""
+    usable v2 question set — an LLM failure never fails link generation.
+    ``vietnamese`` words it for a Vietnamese session."""
+    title, per_competency, generic = _FALLBACK_TEXT["vi" if vietnamese else "en"]
     competencies = facts.get("competencies") or []
     questions = [
         PlanQuestion(
             id=f"qa-{i}",
-            text=(
-                f"Walk me through concrete work of yours that shows your "
-                f"{c['name']}."
-            ),
+            text=per_competency.format(name=c["name"]),
             competency=c["name"],
         )
         for i, c in enumerate(competencies, 1)
-    ] or [
-        PlanQuestion(
-            id="qa-1",
-            text=(
-                "Tell me about your most relevant recent project and your part "
-                "in it."
-            ),
-        )
-    ]
-    return [
-        PlanPhase(
-            id="phase-1",
-            kind="qa",
-            title="Core competency Q&A",
-            questions=questions,
-        )
-    ]
+    ] or [PlanQuestion(id="qa-1", text=generic)]
+    return [PlanPhase(id="phase-1", kind="qa", title=title, questions=questions)]
 
 
 async def _gen_brief(
@@ -1036,13 +1053,15 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
     # below, so the plan ALWAYS carries phases (P7 done-criterion) and an LLM
     # failure never fails link generation. Tracked in `degraded` like a brief.
     try:
-        phases = await _gen_phases(client, context, facts)
+        phases = await _gen_phases(
+            client, context + _language_suffix(req), facts
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "planning: phases failed (%s) — using deterministic fallback",
             str(exc)[:160],
         )
-        phases = _fallback_phases(facts)
+        phases = _fallback_phases(facts, vietnamese=_is_vietnamese(req))
         degraded.append("phases")
 
     return InterviewPlan(
@@ -1124,7 +1143,7 @@ def _refine_context(req: PlanRefineRequest) -> str:
 Competencies already in the set (use these EXACT names): {", ".join(names) or "—"}
 
 === ORIGINAL CONTEXT ===
-{_grounding_context(req)}"""
+{_grounding_context(req)}{_language_suffix(req)}"""
 
 
 async def run_refine_agent(req: PlanRefineRequest) -> InterviewPlan:
