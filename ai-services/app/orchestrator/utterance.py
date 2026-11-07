@@ -27,6 +27,10 @@ HALLUCINATIONS: tuple[str, ...] = (
     "hẹn gặp lại các bạn trong video",
     "chào và hẹn gặp lại",  # (Claude chọn) STT bịa lời chào kết, chạy thật 07/11
     "và hẹn gặp lại",  # (Claude chọn) "Cảm ơn các bạn đã theo dõi và hẹn gặp lại", buổi f2032b32
+    # (Claude chọn) lời chào/kết video STT bịa, buổi 2faca128; "xin chào" trần vẫn là câu thật nên chỉ giữ cụm dài
+    "xin chào tất cả các bạn",
+    "hẹn gặp lại các bạn trong những video",
+    "trong những video tiếp theo",
 )
 
 # (Claude chọn) câu bịa ngắn, buổi f2032b32; các câu này có thể nằm trong câu thật ("em hay nghe bài hát khi code")
@@ -37,6 +41,7 @@ WHOLE_TURN_HALLUCINATIONS: tuple[str, ...] = (
     "và bài hát",
     "các bài học tiếp theo",
     "và các bài học tiếp theo",
+    "xem phim này",  # (Claude chọn) buổi 2faca128; "các bạn" bị bỏ trước khi so nên mục không chứa nó
 )
 
 # (Claude chọn) S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)

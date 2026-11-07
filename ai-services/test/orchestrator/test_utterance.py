@@ -100,3 +100,18 @@ def test_and_see_you_again_is_caught(t):
                                "dạ hẹn gặp lại anh", "em sẽ demo và hẹn gặp lại khách hàng"])
 def test_real_sentences_with_see_you_again_are_kept(t):
     assert not is_hallucination(t), t  # review T2: "hẹn gặp lại" trần quá rộng dưới ngưỡng 60%
+
+
+@pytest.mark.parametrize("t", ["Các bạn xem phim này.", "thì xin chào tất cả các bạn", "Xin chào tất cả các bạn",
+                               "Hẹn gặp lại các bạn trong những video tiếp theo.",
+                               "Hẹn gặp lại trong những video tiếp theo nhé"])
+def test_xin_chao_and_next_video_inventions_are_caught(t):
+    assert is_hallucination(t), t  # F2, buổi 2faca128
+
+
+@pytest.mark.parametrize("t", ["Dạ xin chào tất cả các bạn, em là Minh, em làm AI engineer",
+                               "em hay xem phim này lúc rảnh", "em có làm mấy video tiếp theo về RAG cho team",
+                               "Xin chào", "Xem phim",
+                               "Dự án chấp mục RAC của tôi là dự án culture người dùng thường là để build"])
+def test_real_sentences_near_the_new_inventions_are_kept(t):
+    assert not is_hallucination(t), t  # F2: câu thật chứa một phần cụm không bị chặn
