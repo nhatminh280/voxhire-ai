@@ -295,8 +295,9 @@ class OrchestratorDriver:
             now_cut = self._cut_reply
             if (now_cut is not None and self._continuation
                     and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
-                # M3: past the continuation window the replay would answer a stale moment: void it all
-                self._continuation = False
+                # M3: past the continuation window the replay would answer a stale moment: no replay. The
+                # continuation stays: on_candidate_turn applies the merge TTL from the speech start, and a
+                # long real answer (several segments, a late hook) must still merge
                 self._cut_reply = None
                 return False
             if (now_cut is None or now_cut[0] != gen or gen != self._responses or not self._continuation

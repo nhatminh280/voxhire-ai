@@ -2452,7 +2452,7 @@ async def test_dropped_transcript_after_the_ttl_does_not_replay(fast_cut):
     rig.driver.note_dropped_transcript()
     await _settle(rig)
     assert rig.said == ["Một"]
-    assert not rig.driver._continuation and rig.driver._cut_reply is None
+    assert rig.driver._cut_reply is None  # nothing to replay; the continuation itself is left to the merge TTL
 
 
 async def test_empty_turn_while_a_reminder_speaks_waits_then_replays(fast_cut, monkeypatch):
@@ -2465,3 +2465,33 @@ async def test_empty_turn_while_a_reminder_speaks_waits_then_replays(fast_cut, m
     rig.reminding.clear()
     await _settle(rig)
     assert rig.said == ["Một", "Một", "Hai"]
+
+
+# ---------- R4b re-review: the replay's age limit must not end a long real continuation ----------
+
+@pytest.mark.parametrize("hook", ["dropped_transcript", "segment_empty"])
+async def test_late_hook_during_a_long_real_continuation_keeps_the_merge(fast_cut, caplog, hook):
+    # cut at 0.3 s, a 20 s answer split in several segments: first FINAL at 11 s, a hook at 12 s re-arms the
+    # check past CONTINUATION_TTL_S; the check must not void the continuation of the turn still being said
+    rig = _cut_rig(0)
+    await _cut_then_turn_a(rig)
+    rig.busy = True
+    await _settle(rig)  # the cut-time check gave up: the candidate is talking
+    rig.clock.t = 11.0
+    rig.driver.note_user_text()
+    rig.clock.t = 12.0
+    (rig.driver.note_dropped_transcript if hook == "dropped_transcript" else rig.driver.note_segment_empty)()
+    await _settle(rig)
+    assert rig.driver._continuation  # no replay, and the continuation is not touched
+    merges, expired = await _turn_b(rig, 20.0, caplog)
+    assert merges == [False, True] and not expired
+
+
+async def test_no_replay_while_busy_at_check_whatever_the_hook_timing(fast_cut):
+    # also covered by test_no_replay_when_user_busy_at_check; here with hooks arriving in the middle
+    rig = await _cut_two_says(busy=True)
+    rig.driver.note_segment_empty()
+    await asyncio.sleep(0.1)
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một"]
