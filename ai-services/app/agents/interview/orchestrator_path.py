@@ -274,24 +274,33 @@ class OrchestratorDriver:
         await asyncio.sleep(grace)
         # user_busy outlasts the grace: wait for the quiet, but stop at once when real speech settles it.
         # F1: a speaking proctoring reminder is waited for apart (mic locked, nothing ages meanwhile): its
-        # time (``held``) is bounded by _REMINDING_MAX_S, counts neither toward the quiet cap nor the TTL
+        # time (``held``) is bounded by _REMINDING_MAX_S, counts neither toward the quiet cap nor the TTL.
+        # A reminder inside the grace sleep above is not counted (at most the grace: negligible vs the TTL)
         busy = held = 0.0
-        last = loop.time()
-        while self._cut_pending() and not self._turn_has_text:
-            reminding = self._reminding.is_set()
-            if reminding:
-                if held >= _REMINDING_MAX_S:
+        while True:
+            last = loop.time()
+            while self._cut_pending() and not self._turn_has_text and not self.ended and not self.away:
+                reminding = self._reminding.is_set()
+                if reminding:
+                    if held >= _REMINDING_MAX_S:
+                        break
+                elif not self._user_busy() or busy >= CUT_RECOVERY_BUSY_MAX_S:
                     break
-            elif not self._user_busy() or busy >= CUT_RECOVERY_BUSY_MAX_S:
-                break
-            await asyncio.sleep(_CUT_POLL_S)
-            now = loop.time()
-            if reminding:
-                held += now - last
-            else:
-                busy += now - last
-            last = now
-        await self._replay_cut(held_s=held)
+                await asyncio.sleep(_CUT_POLL_S)
+                now = loop.time()
+                if reminding:
+                    held += now - last
+                else:
+                    busy += now - last
+                last = now
+            if await self._replay_cut(held_s=held):
+                return
+            # a reminder that started while the replay waited for the line made the guard refuse: wait for
+            # it too (same cap), then try again
+            # (only while the wait loop above would sleep again: ended/away/text end the check, no spinning)
+            if (not self._cut_pending() or not self._reminding.is_set() or self._turn_has_text
+                    or self.ended or self.away or held >= _REMINDING_MAX_S):
+                return
 
     async def _replay_cut(self, held_s: float = 0.0) -> bool:
         """Play the cut reply again, once, when nothing real followed the cut. The conditions are checked
