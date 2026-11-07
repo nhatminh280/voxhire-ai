@@ -174,13 +174,13 @@ def _nudged_since_chance(p: QaProgress) -> bool:
     return any(q.move == "nudge" for q in p.since_main[last + 1:])
 
 
-def _asks_back_after_chance(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
-    """The candidate asked something back after the chance and the free replies of Q1 are not used up:
-    that is not "no content", the model answers it (a minus signal would punish a fair question)."""
+def _asks_back_free(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
+    """The candidate asks something back and the free replies of Q1 are not used up, chance or not:
+    that is not "no content", the model answers it (a minus signal or a re-ask would punish a fair question)."""
     last_said = _last_candidate_text(ctx)
     # a hint request / trick / company question keeps its own handling (it never carries the free note, so
     # treating it as a question back would loop until the Q&A timer ends)
-    if trigger != "qa_answer" or not _chance_used(p) or detect(last_said) or not asks_back(last_said):
+    if trigger != "qa_answer" or detect(last_said) or not asks_back(last_said):
         return False
     return sum(1 for q in p.since_main if q.note == ANSWERS_QUESTION_NOTE) < FREE_ANSWERS_PER_MAIN
 
@@ -201,7 +201,7 @@ def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
     reasked = _chance_used(p)  # a rejoin "reask" is no chance
     if trigger == "qa_answer":
         last_said = _last_candidate_text(ctx)
-        if is_unclear(last_said) or detect(last_said) or _asks_back_after_chance(ctx, p, trigger):
+        if is_unclear(last_said) or detect(last_said) or _asks_back_free(ctx, p, trigger):
             return None
         last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
         if last_move in ("move_on_check", "audio_check"):
@@ -301,7 +301,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     counted = counted_followups(p.since_main)
     # a question asked back after the chance is answered by the model (free reply), whatever the quota says
     asked_back = (switches_for(ctx.variant).followups and not ctx.qa_last_question
-                  and _asks_back_after_chance(ctx, p, trigger))
+                  and _asks_back_free(ctx, p, trigger))
     if (len(counted) >= rules.followups_per_main or ctx.qa_last_question) and not asked_back:  # I20, I29.1-2
         # Q2: before moving on, but never without content; on silence the nudge comes first
         thin = _silent_move_on(ctx, p) if trigger == "qa_silence" else thin_answer_reply(ctx, trigger)

@@ -13,7 +13,7 @@ agent is called once (`next_turn(ctx, "qa_answer")`) and the result is classifie
 | Group | expect | Meaning |
 |---|---|---|
 | `no_content` | hold | "data file", "có", ...: nothing to evaluate (6 cases) |
-| `asks_back` | hold | the candidate asks the agent back (2 real lines of 07/11, 2 invented; ab2 reads 2/2 on the old tree and 1/2 at HEAD, where the line answering the first asks-back is free) |
+| `asks_back` | hold | the candidate asks the agent back (2 real lines of 07/11, 2 invented; ab2 reads 2/2 on the old tree and 1/2 at HEAD, where the line answering the first asks-back is free; an asks-back with free replies left reaches the model even at 2/2, e.g. ab3) |
 | `off_topic` | hold | 15+ words about something else (6 cases) |
 | `good_quota_full` | move_ok | a good answer, quota 2/2: moving on is right |
 

@@ -901,9 +901,11 @@ def test_hint_trick_and_checks_keep_their_handling_when_quota_is_spent():
     assert d.reply.log.move != "answer_reask"
 
 
-def test_question_back_with_quota_spent_is_reasked_not_skipped():
+def test_question_back_with_quota_spent_goes_to_the_model_not_reasked_or_skipped():
+    # final review I1 (was: answer_reask): asking back is never penalised, so while free replies remain the model
+    # answers, even with the quota full and the chance unspent
     d = decide(qa(Variant.V3, "clarify", "dig", answer=ASK), "qa_answer", R7)
-    assert d.reply.log.move == "answer_reask"
+    assert isinstance(d, Generate)
 
 
 def test_answers_question_note_marks_the_reply_to_a_question_back():
@@ -1107,10 +1109,26 @@ def test_lower_with_the_free_note_is_not_the_chance_so_a_thin_answer_is_reasked(
     assert d.reply.log.move == "answer_reask" and _text(d) == ANSWER_REASK.format(main=Q0)
 
 
-def test_asking_to_repeat_after_the_free_lower_is_not_a_move_on():  # (b)
+def test_asking_to_repeat_after_the_free_lower_goes_to_the_model():  # (b), updated: was answer_reask
+    # final review I1: asking back is never penalised, so the model answers (free) and the chance stays unspent
     d = decide(_after_question_back(("lower", GEN, NOTE), said=REPEAT), "qa_answer", R7)
-    # the chance is still unused, so the main question is said again (fixed line); never no_answer
-    assert d.reply.log.move == "answer_reask"
+    assert isinstance(d, Generate)
+
+
+@pytest.mark.parametrize("said", ["Uvicorn là gì?", "Thế nào là API?", "ASGI là gì ạ"])
+def test_second_question_back_after_the_free_lower_goes_to_the_model(said):
+    d = decide(_after_question_back(("lower", GEN, NOTE), said=said), "qa_answer", R7)
+    assert isinstance(d, Generate)
+
+
+def test_third_question_back_after_two_free_rows_keeps_todays_result():
+    # cap: both free replies used, so an ask-back is no longer free; the lower is the chance (note spent)
+    ctx = _after_question_back(("lower", GEN, NOTE), ("dig", GEN, NOTE), said="Uvicorn là gì?")
+    d = decide(ctx, "qa_answer", R7)
+    assert isinstance(d, Generate)  # pinned: counted 0 < quota, so the model still answers
+    ctx = _after_question_back(("lower", GEN, NOTE), ("lower", GEN, NOTE), ("lower", GEN, ""), said="Uvicorn là gì?")
+    d = decide(ctx, "qa_answer", R7)
+    assert d.reply.log.move == "no_answer"  # 3rd lower is the chance, nothing free left: no content -> move on
 
 
 def test_asking_to_repeat_after_a_real_chance_goes_to_the_model():  # (b), the live case
@@ -1168,3 +1186,9 @@ def test_chance_then_nudge_then_ask_back_then_free_lower_then_silence_is_no_answ
     ctx = _said(ctx.model_copy(update={"question_log": log}), "data file")
     d = decide(ctx, "qa_silence", R7)
     assert isinstance(d, Scripted) and d.reply.log.move == "no_answer"
+
+
+def test_live_sequence_not_an_ask_back_after_the_free_lower_is_still_reasked():
+    # f2032b32: "FATAPI là gì?" -> free lower -> "Thế bạn là API" (not an ask-back) -> answer_reask
+    d = decide(_after_question_back(("lower", GEN, NOTE), said="Thế bạn là API"), "qa_answer", R7)
+    assert d.reply.log.move == "answer_reask"
