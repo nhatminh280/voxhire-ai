@@ -26,7 +26,7 @@ HALLUCINATIONS: tuple[str, ...] = (
     "cảm ơn các bạn đã xem video",
     "hẹn gặp lại các bạn trong video",
     "chào và hẹn gặp lại",  # (Claude chọn) STT bịa lời chào kết, chạy thật 07/11
-    "hẹn gặp lại",  # (Claude chọn) "Cảm ơn các bạn đã theo dõi và hẹn gặp lại", buổi f2032b32
+    "và hẹn gặp lại",  # (Claude chọn) "Cảm ơn các bạn đã theo dõi và hẹn gặp lại", buổi f2032b32
 )
 
 # (Claude chọn) câu bịa ngắn, buổi f2032b32; các câu này có thể nằm trong câu thật ("em hay nghe bài hát khi code")

@@ -88,3 +88,15 @@ def test_trailing_and_short_inventions_are_caught(t):
                                "em hay nghe bai hat khi code", "bài hát nào cũng được"])
 def test_real_sentences_with_a_short_invention_inside_are_kept(t):
     assert not is_hallucination(t), t  # danh sách cả lượt chỉ khớp khi cả lượt bằng một mục
+
+
+@pytest.mark.parametrize("t", ["Cảm ơn các bạn đã theo dõi và hẹn gặp lại.",
+                               "cam on cac ban da theo doi va hen gap lai", "Và hẹn gặp lại các bạn"])
+def test_and_see_you_again_is_caught(t):
+    assert is_hallucination(t), t  # review T2
+
+
+@pytest.mark.parametrize("t", ["Bao giờ hẹn gặp lại?", "khi nào hẹn gặp lại ạ", "hẹn gặp lại khách hàng",
+                               "dạ hẹn gặp lại anh", "em sẽ demo và hẹn gặp lại khách hàng"])
+def test_real_sentences_with_see_you_again_are_kept(t):
+    assert not is_hallucination(t), t  # review T2: "hẹn gặp lại" trần quá rộng dưới ngưỡng 60%
