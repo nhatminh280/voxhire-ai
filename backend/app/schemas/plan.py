@@ -117,6 +117,8 @@ class PlanRequest(BaseModel):
     position: str | None = None
     special_requirements: str | None = None
     config: InterviewConfig | None = None
+    # Session language ("en" / "vi"): the question set is written in it.
+    language: str = "en"
 
 
 class PlanRefineRequest(BaseModel):
@@ -134,3 +136,4 @@ class PlanRefineRequest(BaseModel):
     special_requirements: str | None = None
     cv_markdown: str
     config: InterviewConfig | None = None
+    language: str = "en"

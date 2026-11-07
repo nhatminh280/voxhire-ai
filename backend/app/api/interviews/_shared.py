@@ -122,6 +122,7 @@ async def _plan_background(interview_id: UUID) -> None:
                 special_requirements=interview.special_requirements,
                 cv_markdown=interview.cv_text,
                 config=_plan_config(interview),
+                language=interview.language or "en",
             )
             # Transient carrier: the Assignment Agent reads JD/CV straight
             # off the Interview model; it never touches the persisted row.

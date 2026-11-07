@@ -386,6 +386,7 @@ async def refine_plan(
                 special_requirements=interview.special_requirements,
                 cv_markdown=interview.cv_text,
                 config=_plan_config(interview),
+                language=interview.language or "en",
             )
         )
     except Exception as exc:  # noqa: BLE001 - refine failure must not 500
