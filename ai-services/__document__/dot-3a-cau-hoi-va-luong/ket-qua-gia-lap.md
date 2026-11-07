@@ -52,3 +52,32 @@ Bản cuối có thêm các sửa sau review: `lower` được tính là cơ h�
 - không có lỗi.
 
 Các sửa này nằm ở lượt **sau** cơ hội, mà giả lập chỉ đo một lượt, nên số liệu không đổi là điều đã đoán trước.
+
+## Đợt 3a-3: sửa sau buổi chạy thật f2032b32 (07/11)
+Plan: `spec-plan-sua-sau-chay-thu-2.md`. Code từ `ac29568` tới `c596c07`.
+
+**Cách đo:** cùng `run.py` và model (`gemma-4-31b-it`, prompt v7). 22 ca, gồm 2 ca mới lấy từ buổi f2032b32: `ab5` ("nhắc lại câu hỏi" sau cơ hội) và `ab6` ("… là gì?", model đáp bằng `lower`, rồi ứng viên trả lời mỏng). Mỗi ca chạy 5 lần. Hai bản code đem so:
+- **trước:** `e75aea3`, bản cuối của Đợt 3a-2, chạy với `cases.json` mới;
+- **sau:** `05bdb1f`.
+
+Chi phí khoảng 0,05 USD.
+
+| | Trước (`e75aea3`) | Sau (`05bdb1f`) |
+|---|---|---|
+| Chuyển câu khi ứng viên chưa trả lời | 15/90 (17%) | **10/90 (11%)** |
+| Giữ nhầm câu trả lời tốt | 0/20 | 0/20 |
+| `ab6`: "là gì?", `lower` miễn phí, rồi trả lời mỏng | 5/5 bị chuyển câu (`no_answer`) | **0/5**, agent nhắc lại câu hỏi (`answer_reask`) |
+| `ab5`: "nhắc lại câu hỏi" sau cơ hội, quota 1/2 | giữ 5/5 | giữ 5/5 |
+| Lỗi | 0 | 0 |
+
+**Đọc kết quả:**
+- `ab5` không cho thấy khác biệt. Ở quota 1/2, model tự giữ câu hỏi ở cả hai bản. Ca hỏng ở buổi thật xảy ra khi quota đã đầy, và đường đó do code quyết định nên được kiểm bằng test đơn vị và kịch bản 28, không phải bằng giả lập.
+- 10 ca còn bị chuyển câu đều là ca "dài nhưng lạc đề" ở quota 2/2, giới hạn đã biết từ Đợt 3a-2.
+- Giả lập chạy trên `05bdb1f`, tức trước hai lần sửa sau review cuối:
+  - `25d35e6`: hỏi lại trong khi còn lượt miễn phí thì luôn được model trả lời;
+  - `c596c07`: thay đổi chỉ ở worker, giả lập không chạm tới.
+
+  Sau `25d35e6`, ca `ab3` (quota 2/2, cơ hội chưa dùng, ứng viên hỏi lại) chuyển từ nhắc lại câu hỏi sang model trả lời. Cả hai cách đều được tính là "giữ câu hỏi", nên tỉ lệ không đổi.
+- Phần worker (Task 3: phát lại câu đáp bị cắt bởi câu bịa, tiếng ho, hay lượt rỗng) không đo được bằng bộ giả lập này. Cần kiểm trong buổi chạy thật.
+
+**Giới hạn:** chỉ một model; các ca đều tự soạn, trừ những câu lấy từ buổi thật. Kết quả không dùng để so với các vòng benchmark khác.
