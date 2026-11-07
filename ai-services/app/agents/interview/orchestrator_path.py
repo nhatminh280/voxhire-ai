@@ -209,8 +209,8 @@ class OrchestratorDriver:
         With text already seen, or no start recorded, nothing to undo. A newer "speaking" than the
         recorded start (the next segment, already noted) becomes the start; otherwise the start is
         cleared and the next "speaking" sets it. ``_continuation`` is left alone: real speech soon after
-        a cough still continues the cut answer. R4b: if the candidate then stays quiet, the cut reply is
-        replayed (``_schedule_cut_check``)."""
+        a cough still continues the cut answer. R4b: the replay check starts at the cut itself; this only
+        makes sure one is pending (it re-arms after a quiet-wait that gave up)."""
         self._undo_turn_start()
         self._schedule_cut_check()
 
@@ -293,6 +293,12 @@ class OrchestratorDriver:
         def guard() -> bool:
             nonlocal started
             now_cut = self._cut_reply
+            if (now_cut is not None and self._continuation
+                    and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
+                # M3: past the continuation window the replay would answer a stale moment: void it all
+                self._continuation = False
+                self._cut_reply = None
+                return False
             if (now_cut is None or now_cut[0] != gen or gen != self._responses or not self._continuation
                     or self._turn_has_text or self._user_busy() or self.ended or self.away
                     or self._reminding.is_set()):
@@ -514,13 +520,11 @@ class OrchestratorDriver:
     async def on_candidate_turn(self, text: str) -> None:
         if self.ended or not text.strip():
             if not self.ended and self._cut_pending():
-                # R4b: an empty turn is not a reason to forget the cut reply: play it again now. While the
-                # candidate is still "busy" (quiet window after they stop) the check task waits for it.
-                if await self._replay_cut():
-                    return
-                if self._cut_pending() and not self._turn_has_text and self._user_busy():
-                    self._schedule_cut_check(0.0)
-                    return
+                # R4b: an empty turn is not a reason to forget the cut reply. The check scheduled at the cut
+                # decides (it waits for the quiet and for a speaking reminder); make sure one is pending.
+                self._undo_turn_start()
+                self._schedule_cut_check(0.0)
+                return
             self._continuation = False  # R4: the cut led to no turn
             self._close_turn_speech()  # the turn closed empty: the next speech starts a new one
             self._clear_cut()
@@ -715,6 +719,9 @@ class OrchestratorDriver:
                             # R4b: keep the cut say and the says dropped after it, for a possible replay
                             self._cut_reply = (gen, [action["say"]]
                                                + [a["say"] for a in actions[i + 1:] if "say" in a])
+                            # a cut with no hook after it (a cough: livekit drops empty recognitions with no
+                            # event) must still be replayed: the check starts at the cut, not at a hook
+                            self._schedule_cut_check()
                         else:
                             skip = True
                 elif "switch_mode" in action:
