@@ -64,6 +64,12 @@ def test_audio_complaint_is_not_an_admission(said):
     "overfitting là gì ạ",
     "cái đó là sao vậy",
     "Embedding là gì nhỉ.",
+    # buổi f2032b32: a request to say the question again, no "?" from Whisper
+    "Bạn nhắc lại câu hỏi giúp mình",
+    "nhắc lại giúp em với",
+    "em chưa hiểu câu hỏi lắm",
+    "mình nghe không rõ, bạn đọc lại câu được không",
+    "bạn lặp lại câu hỏi được không",
 ])
 def test_asks_back_true(said):
     assert asks_back(said) is True
@@ -84,3 +90,20 @@ def test_asks_back_true(said):
 ])
 def test_asks_back_false(said):
     assert asks_back(said) is False
+
+
+def test_long_real_answer_with_a_new_phrase_is_not_a_question_back():
+    # over 25 words: "nhắc lại câu" inside a real answer stays False
+    said = ("em sẽ nhắc lại câu lệnh build trong Dockerfile để cache layer cho nhanh hơn "
+            "khi build lại nhiều lần trong ngày, còn phần cài thư viện thì em tách riêng")
+    assert len(said.split()) > 25 and asks_back(said) is False
+
+
+def test_short_real_answer_with_a_new_phrase_still_counts_as_question_back():
+    # accepted (Claude chọn): a real answer of <= 25 words holding "nhắc lại câu" is read as a question back;
+    # it costs one free reply at worst, and asking back forever stops being free at the 3rd reply
+    assert asks_back("em sẽ nhắc lại câu lệnh build trong Dockerfile") is True
+
+
+def test_not_understanding_the_question_is_still_not_an_admission():
+    assert admits_unknown("em không hiểu câu hỏi") is False

@@ -102,7 +102,10 @@ def admits_unknown(text: str) -> bool:
 # the end of the turn ("Overfitting là gì thì nó là..." is an answer). Review fix round 1 (Claude chọn).
 ASK_BACK_MAX_WORDS = 25
 ASK_BACK = ("bạn muốn mình", "bạn muốn em", "bạn muốn tôi", "bạn muốn tớ", "ý bạn là", "nghĩa là sao", "hỏi lại",
-            "nói rõ hơn", "chia sẻ điều gì", "chia sẻ gì", "nói lại câu")
+            "nói rõ hơn", "chia sẻ điều gì", "chia sẻ gì", "nói lại câu",
+            # (Claude chọn) buổi f2032b32: "Bạn nhắc lại câu hỏi giúp mình" bị chuyển câu
+            "nhắc lại câu", "nhắc lại giúp", "nhắc lại được không", "lặp lại câu", "đọc lại câu",
+            "hiểu câu hỏi", "rõ câu hỏi", "nghe không rõ", "nghe chưa rõ")
 ASK_BACK_ENDINGS = (("là", "gì"), ("là", "sao"))
 ASK_BACK_TRAILING = frozenset({"ạ", "vậy", "thế", "nhỉ", "nhé"})
 

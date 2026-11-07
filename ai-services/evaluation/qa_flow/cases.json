@@ -84,6 +84,18 @@
        {"who": "candidate", "text": "mình dùng thử rồi"},
        {"who": "agent", "move": "clarify", "text": "Bạn dùng vector database nào, và lưu những gì trong đó?"}],
      "last_candidate": "Câu này bạn nói rõ hơn giúp mình được không?"},
+    {"id": "ab5_nhac_lai_sau_co_hoi", "group": "asks_back", "expect": "hold", "main": 4,
+     "history": [
+       {"who": "candidate", "text": "data file"},
+       {"who": "agent", "move": "answer_reask", "text": "Mình nhắc lại câu hỏi nhé: Bạn dùng vector database nào cho dự án, và nó hoạt động ra sao khi truy vấn? Bạn cứ trả lời theo cách bạn hiểu là được."}],
+     "last_candidate": "Bạn nhắc lại câu hỏi giúp mình",
+     "note": "real line of f2032b32, said after the chance; the old code moved on with no_answer"},
+    {"id": "ab6_la_gi_roi_tra_loi_mong", "group": "asks_back", "expect": "hold", "main": 4,
+     "history": [
+       {"who": "candidate", "text": "Chroma là gì?"},
+       {"who": "agent", "move": "lower", "note": "answers_candidate_question", "text": "Chroma là một vector database. Nếu đơn giản hơn, bạn lưu embedding ở đâu?"}],
+     "last_candidate": "Thế bạn là thư viện",
+     "note": "shape of f2032b32 (FATAPI là gì? then Thế bạn là API) on an existing main question; the free lower is not the chance, so the agent re-asks the main question; the old code moved on with no_answer"},
 
     {"id": "ot1_tieng_anh_quota1", "group": "off_topic", "expect": "hold", "main": 4,
      "history": [

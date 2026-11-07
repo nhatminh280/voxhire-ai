@@ -59,7 +59,7 @@ class FakeAgent:
 
 def test_cases_json_is_valid(spec):
     cases = spec["cases"]
-    assert len(cases) == 20
+    assert len(cases) == 22  # ab5, ab6 added for f2032b32
     assert len({c["id"] for c in cases}) == len(cases)
     assert len({c["group"] for c in cases}) == 4
     assert {c["expect"] for c in cases} <= {"hold", "move_ok"}
@@ -118,13 +118,16 @@ def test_policy_path_follows_the_quota(spec):
     for c in spec["cases"]:
         d = decide(run.build_context(spec, c), "qa_answer", R7)
         used = run.followups_counted_at_head(c)
+        if c["id"] == "ab6_la_gi_roi_tra_loi_mong":  # free lower is no chance: the code re-asks the main question
+            assert isinstance(d, Scripted) and d.reply.log.move == "answer_reask"
+            continue
         assert isinstance(d, Scripted if used >= 2 else Generate), (c["id"], used, type(d).__name__)
 
 
 def test_quota_labels_and_model_reaching_cases(spec):
-    """Old reading counts every agent line; HEAD leaves out the free ones. Only ab2 differs."""
+    """Old reading counts every agent line; HEAD leaves out the free ones. Only ab2 and ab6 differ."""
     differ = [c["id"] for c in spec["cases"] if run.followups_used(c) != run.followups_counted_at_head(c)]
-    assert differ == ["ab2_that_quota2"]
+    assert differ == ["ab2_that_quota2", "ab6_la_gi_roi_tra_loi_mong"]
     reach = [c for c in spec["cases"] if run.followups_used(c) == 1]
     for group in ("no_content", "off_topic"):  # quota 1/2: the model is asked on both trees
         assert len([c for c in reach if c["group"] == group]) >= 4, group

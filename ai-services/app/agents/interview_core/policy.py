@@ -158,14 +158,19 @@ def answer_words_since_main(ctx: InterviewContext) -> int:
     return total
 
 
+def _is_chance(q: QuestionLog) -> bool:
+    """Is this line the one extra chance (D4)? A ``lower`` that only answered a question back (free note) is not."""
+    return q.move in CHANCE_MOVES and q.note != ANSWERS_QUESTION_NOTE  # (Claude chọn) buổi f2032b32
+
+
 def _chance_used(p: QaProgress) -> bool:
     """Was the one extra chance (D4) already given for the current main question?"""
-    return any(q.move in CHANCE_MOVES for q in p.since_main)
+    return any(_is_chance(q) for q in p.since_main)
 
 
 def _nudged_since_chance(p: QaProgress) -> bool:
     """Is there a silence nudge after the latest chance line of this main question?"""
-    last = max((i for i, q in enumerate(p.since_main) if q.move in CHANCE_MOVES), default=-1)
+    last = max((i for i, q in enumerate(p.since_main) if _is_chance(q)), default=-1)
     return any(q.move == "nudge" for q in p.since_main[last + 1:])
 
 

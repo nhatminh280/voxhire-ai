@@ -1088,3 +1088,51 @@ def test_company_question_after_the_chance_moves_on_with_the_bridge(chance):
 def test_hint_request_after_the_chance_is_never_a_free_reply_candidate():
     ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), answer="gợi ý cho em được không?")
     assert not isinstance(decide(ctx, "qa_answer", R7), Generate)
+
+
+# --- Đợt 3a-3 (buổi f2032b32): a `lower` that only answered a question back is not the D4 chance --------
+
+ASKED_WHAT = "FATAPI là gì?"
+THIN = "Thế bạn là API"
+REPEAT = "Bạn nhắc lại câu hỏi giúp mình"
+
+
+def _after_question_back(*moves, said):
+    """Main question 0, the candidate asked "FATAPI là gì?", then ``moves``, then the candidate says ``said``."""
+    return _said(qa(Variant.V3, *moves, answer=ASKED_WHAT), said)
+
+
+def test_lower_with_the_free_note_is_not_the_chance_so_a_thin_answer_is_reasked():  # (a)
+    d = decide(_after_question_back(("lower", GEN, NOTE), said=THIN), "qa_answer", R7)
+    assert d.reply.log.move == "answer_reask" and _text(d) == ANSWER_REASK.format(main=Q0)
+
+
+def test_asking_to_repeat_after_the_free_lower_is_not_a_move_on():  # (b)
+    d = decide(_after_question_back(("lower", GEN, NOTE), said=REPEAT), "qa_answer", R7)
+    # the chance is still unused, so the main question is said again (fixed line); never no_answer
+    assert d.reply.log.move == "answer_reask"
+
+
+def test_asking_to_repeat_after_a_real_chance_goes_to_the_model():  # (b), the live case
+    ctx = _after_question_back("clarify", "dig", ("answer_reask", FIX), said=REPEAT)
+    assert isinstance(decide(ctx, "qa_answer", R7), Generate)
+
+
+def test_third_lower_has_no_note_and_is_the_chance():  # (c), asking back forever
+    ctx = qa(Variant.V3, ("lower", GEN, NOTE), ("lower", GEN, NOTE), ("lower", GEN, ""), answer="data file")
+    d = decide(ctx, "qa_answer", R7)
+    assert d.reply.log.move == "no_answer"
+
+
+def test_lower_without_a_note_is_still_the_chance():  # (d), the old behaviour
+    d = decide(qa(Variant.V3, "lower", answer="data file"), "qa_answer", R7)
+    assert d.reply.log.move == "no_answer"
+
+
+def test_free_lower_does_not_count_as_nudged_chance_on_silence():
+    # silence after a free `lower`: no chance yet, so the silent move-on does not apply (the old silent bridge runs)
+    ctx = silent_qa("lower")
+    log = list(ctx.question_log)
+    log[-1] = log[-1].model_copy(update={"note": NOTE})
+    ctx = ctx.model_copy(update={"question_log": log})
+    assert thin_answer_reply(_said(ctx, "data file"), "qa_silence") is None
