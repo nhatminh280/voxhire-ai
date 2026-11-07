@@ -153,11 +153,11 @@ class _Driver:
     def note_user_speaking(self) -> None:
         self.noted.append("user")
 
-    def drop_continuation(self) -> None:
-        self.noted.append("drop_continuation")
-
     def note_dropped_transcript(self) -> None:
         self.noted.append("drop")
+
+    def note_dropped_turn(self) -> None:
+        self.noted.append("drop_turn")
 
     def note_segment_empty(self) -> None:
         self.noted.append("empty")
@@ -819,15 +819,34 @@ async def test_speaking_states_reach_the_driver_for_the_merge_window(monkeypatch
 
 async def test_voice_agent_tells_the_driver_when_it_drops_a_hallucination(monkeypatch):
     drops: list[int] = []
-    voice = OrchestratorVoiceAgent(None, on_drop=lambda: drops.append(1))
+    turns: list[int] = []
+    voice = OrchestratorVoiceAgent(None, on_drop=lambda: drops.append(1), on_drop_turn=lambda: turns.append(1))
     await voice.on_user_turn_completed(None, SimpleNamespace(text_content=" Cảm ơn các bạn đã theo dõi."))
-    assert drops == [1]
+    assert drops == [] and turns == [1]  # a whole turn goes to its own hook
 
     async def fake_stt_node(agent, audio, model_settings):
         yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
 
     monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
-    assert [e async for e in voice.stt_node(None, None)] == [] and drops == [1, 1]
+    assert [e async for e in voice.stt_node(None, None)] == [] and drops == [1] and turns == [1]
+
+
+async def test_a_failing_drop_hook_does_not_break_the_agent(monkeypatch, caplog):
+    def boom() -> None:
+        raise RuntimeError("hook")
+
+    voice = OrchestratorVoiceAgent(None, on_drop=boom, on_drop_turn=boom)
+    with caplog.at_level(logging.WARNING):
+        await voice.on_user_turn_completed(None, SimpleNamespace(text_content=" Cảm ơn các bạn đã theo dõi."))
+
+        async def fake_stt_node(agent, audio, model_settings):
+            yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
+            yield " Chào"
+
+        monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+        out = [e async for e in voice.stt_node(None, None)]
+    assert out == [" Chào"]  # the stream went on after the failing hook
+    assert sum("hook failed" in r.getMessage() for r in caplog.records) == 2
 
 
 async def test_hallucination_filter_is_wired_to_note_dropped_transcript(monkeypatch):
@@ -837,14 +856,14 @@ async def test_hallucination_filter_is_wired_to_note_dropped_transcript(monkeypa
     await rig.until("bootstrap:scheduled")
     voice = rig.session.agent
     assert voice._on_drop == rig.driver.note_dropped_transcript
-    assert voice._on_drop != rig.driver.drop_continuation
+    assert voice._on_drop_turn == rig.driver.note_dropped_turn
 
     async def fake_stt_node(agent, audio, model_settings):
         yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
 
     monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
     assert [e async for e in voice.stt_node(None, None)] == []
-    assert rig.driver.noted == ["drop"]  # the soft hook only, never drop_continuation
+    assert rig.driver.noted == ["drop"]  # the per-FINAL hook only
     rig.session.emit("close", None)
     await rig.finish(task)
 

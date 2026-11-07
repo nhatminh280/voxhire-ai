@@ -280,13 +280,25 @@ class OrchestratorVoiceAgent(Agent):
     def __init__(self, on_turn: Callable[[str], Awaitable[None]],
                  on_drop: Callable[[], None] | None = None,
                  on_empty: Callable[[], None] | None = None,
-                 on_text: Callable[[], None] | None = None) -> None:
+                 on_text: Callable[[], None] | None = None,
+                 on_drop_turn: Callable[[], None] | None = None) -> None:
         super().__init__(instructions="")
         self._on_turn = on_turn
         self._on_empty = on_empty  # R4: a VAD segment ended with no transcript (a cough, a noise)
         self._on_text = on_text  # R4: a kept (non-hallucinated) transcript arrived
-        self._on_drop = on_drop  # R4: a transcript was dropped as a hallucination: no turn will follow
+        self._on_drop = on_drop  # R4: one FINAL was dropped as a hallucination (the turn may go on)
+        self._on_drop_turn = on_drop_turn  # R4b: a whole turn was dropped as a hallucination
         self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
+
+    @staticmethod
+    def _call_hook(hook: Callable[[], None] | None, name: str) -> None:
+        """A hook must never break the stt_node or the turn pipeline."""
+        if hook is None:
+            return
+        try:
+            hook()
+        except Exception:  # noqa: BLE001
+            logger.warning("%s hook failed", name, exc_info=True)
 
     async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
         """R1: drop a FINAL transcript that is a known STT hallucination; other events pass.
@@ -315,8 +327,7 @@ class OrchestratorVoiceAgent(Agent):
                     _log(meter.final(len(text)))
                 if text and is_hallucination(text):
                     logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
-                    if self._on_drop is not None:
-                        self._on_drop()
+                    self._call_hook(self._on_drop, "on_drop")
                     continue
                 if text and self._on_text is not None:
                     try:
@@ -331,8 +342,7 @@ class OrchestratorVoiceAgent(Agent):
         text = new_message.text_content or ""
         if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
             logger.info("dropped a hallucinated turn (%d chars)", len(text))
-            if self._on_drop is not None:
-                self._on_drop()
+            self._call_hook(self._on_drop_turn, "on_drop_turn")
             return
         task = asyncio.create_task(self._on_turn(text))
         self._tasks.add(task)
@@ -602,7 +612,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
             agent=OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
-                                   on_empty=driver.note_segment_empty, on_text=driver.note_user_text),
+                                   on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
+                                   on_drop_turn=driver.note_dropped_turn),
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
         )
