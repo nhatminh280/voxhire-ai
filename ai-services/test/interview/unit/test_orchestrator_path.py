@@ -2363,7 +2363,7 @@ async def test_a_reminder_that_starts_while_the_replay_waits_for_the_line_is_wai
     await asyncio.sleep(0.5)
     rig.reminding.set()  # a reminder starts meanwhile
     rig.driver._run_lock.release()  # the guard now refuses "reminding", even with the busy tail still on
-    await asyncio.sleep(0.5)  # longer than the reminder cap of the quiet wait: back to waiting, not given up
+    await asyncio.sleep(0.5)  # longer than the quiet cap (0.3 s): the reminder does not use it up, the check still waits
     assert rig.said == ["Một"]
     rig.reminding.clear()
     rig.busy = False  # the candidate's busy tail ends after the reminder
