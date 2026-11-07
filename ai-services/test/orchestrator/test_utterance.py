@@ -75,3 +75,16 @@ def test_interview_core_text_is_a_shim_of_text_vi():
 
     assert text.contains_phrase is text_vi.contains_phrase
     assert text.fold is text_vi.fold and text.has_vietnamese_marks is text_vi.has_vietnamese_marks
+
+
+@pytest.mark.parametrize("t", ["Cảm ơn các bạn đã theo dõi và hẹn gặp lại.", "Amen", "amen.", "và các bài học tiếp theo",
+                               "và bài hát", "Bài hát.", "bai hat", "Amen nhé"])
+def test_trailing_and_short_inventions_are_caught(t):
+    assert is_hallucination(t), t  # buổi f2032b32
+
+
+@pytest.mark.parametrize("t", ["em hay nghe bài hát khi code", "amen là gì vậy",
+                               "các bài học tiếp theo em sẽ học về Docker", "Sao mà đi bài này nhỉ?",
+                               "em hay nghe bai hat khi code", "bài hát nào cũng được"])
+def test_real_sentences_with_a_short_invention_inside_are_kept(t):
+    assert not is_hallucination(t), t  # danh sách cả lượt chỉ khớp khi cả lượt bằng một mục

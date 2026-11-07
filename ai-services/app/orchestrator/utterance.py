@@ -26,6 +26,17 @@ HALLUCINATIONS: tuple[str, ...] = (
     "cảm ơn các bạn đã xem video",
     "hẹn gặp lại các bạn trong video",
     "chào và hẹn gặp lại",  # (Claude chọn) STT bịa lời chào kết, chạy thật 07/11
+    "hẹn gặp lại",  # (Claude chọn) "Cảm ơn các bạn đã theo dõi và hẹn gặp lại", buổi f2032b32
+)
+
+# (Claude chọn) câu bịa ngắn, buổi f2032b32; các câu này có thể nằm trong câu thật ("em hay nghe bài hát khi code")
+# nên không dùng ngưỡng 60%: chỉ khớp khi toàn bộ lượt, bỏ dấu câu và tiểu từ, bằng đúng một mục
+WHOLE_TURN_HALLUCINATIONS: tuple[str, ...] = (
+    "amen",
+    "bài hát",
+    "và bài hát",
+    "các bài học tiếp theo",
+    "và các bài học tiếp theo",
 )
 
 # (Claude chọn) S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)
@@ -67,6 +78,10 @@ def is_hallucination(text: str) -> bool:
     for i in range(len(tokens) - 1):
         if (tokens[i], tokens[i + 1]) in pairs:
             skip.update((i, i + 1))
+    # Cả lượt (bỏ tiểu từ) bằng đúng một mục của danh sách câu bịa ngắn, cùng quy tắc dấu với trên
+    rest = [t for i, t in enumerate(tokens) if i not in skip]
+    if rest and any(rest == words(prep(p)) for p in WHOLE_TURN_HALLUCINATIONS):
+        return True
     kept = len(tokens) - len(skip)
     hits = len(covered - skip)
     if kept == 0:
