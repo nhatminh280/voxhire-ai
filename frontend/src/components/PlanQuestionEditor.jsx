@@ -49,7 +49,7 @@ export default function PlanQuestionEditor({ plan, language, onSave, onCancel })
         questions from the checklist stay locked at the top. Nothing is saved
         until you press Save.
         {language === 'vi' &&
-          ' Vietnamese sessions are steered by the interview brief today, so these edits reach the live interviewer only for English sessions.'}
+          ' In Vietnamese sessions the Q&A questions are asked first, word for word; the opening, coding and closing parts follow the Vietnamese interviewer\'s own flow.'}
       </p>
       {phases.map((phase, i) => {
         const meta = KIND_META[phase.kind] || { label: phase.kind, color: '#9ca3af' }
