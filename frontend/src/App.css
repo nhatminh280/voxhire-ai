@@ -2534,3 +2534,55 @@
   color: var(--muted);
   font-style: italic;
 }
+
+/* HR hand edit of the question set on plan review (issue 4B). */
+.q-editor .phase + .phase {
+  margin-top: 10px;
+}
+
+.q-editor > .hint {
+  margin: 0 0 12px;
+}
+
+.phase__head--static {
+  cursor: default;
+}
+
+.q-editor__row {
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--tint-border);
+}
+
+.q-editor__text {
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.q-editor__tools {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.q-editor__add {
+  margin-top: 10px;
+}
+
+.q-editor__problems {
+  margin: 12px 0 0;
+  padding: 10px 14px 10px 30px;
+  border-radius: 8px;
+  background: rgba(255, 80, 80, 0.08);
+  border: 1px solid rgba(255, 80, 80, 0.3);
+  color: #ff6b6b;
+  font-size: 13px;
+}
+
+.q-editor .review-actions {
+  margin-top: 14px;
+}

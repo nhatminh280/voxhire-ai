@@ -1,6 +1,6 @@
 """Link-generation routes: available slots, the deprecated /generate-link
-alias, draft interview (review-before-link), plan refine, approve, and the
-invite resend."""
+alias, draft interview (review-before-link), plan refine, hand edit of the
+question set, approve, and the invite resend."""
 
 import logging
 from datetime import datetime, timezone
@@ -35,6 +35,8 @@ from app.schemas.interview import (
     ApproveRequest,
     DraftResponse,
     GenerateLinkResponse,
+    PlanEditRequest,
+    PlanEditResponse,
     PlanRefineResponse,
     RefineChatRequest,
     ResendInviteResponse,
@@ -49,6 +51,7 @@ from app.services import (
     planning_agent,
     slot_service,
 )
+from app.services.plan_edit import PlanEditError, apply_question_edits
 
 logger = logging.getLogger(__name__)
 
@@ -411,6 +414,54 @@ async def refine_plan(
         event_data={"message_length": len(req.message)},
     )
     return PlanRefineResponse(interview_id=interview.id, plan=refined)
+
+
+@router.put(
+    "/{interview_id}/plan/questions",
+    response_model=PlanEditResponse,
+    summary="Edit a draft's question set by hand (no LLM call)",
+)
+async def edit_plan_questions(
+    interview_id: UUID,
+    req: PlanEditRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(get_current_user),
+) -> PlanEditResponse:
+    """HR rewrites / adds / removes / reorders the questions inside the
+    draft's existing phases (issue 4B). Must-ask questions are kept from the
+    stored plan; the briefs, duration and assignment are untouched. An edit
+    that does not fit the plan is a 422 and nothing is saved."""
+    interview = await _get_or_404(session, interview_id)
+    if interview.status != InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft interviews can be edited",
+        )
+    if not interview.plan:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft has no plan yet — wait for plan_ready first",
+        )
+
+    plan = InterviewPlan.model_validate(interview.plan)
+    try:
+        edited = apply_question_edits(plan, req)
+    except PlanEditError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+    interview.plan = edited.model_dump()
+    await session.commit()
+    _ch_system_event(
+        event_type="plan_edited",
+        message="Draft question set edited by HR",
+        interview_id=interview.id,
+        event_data={
+            "questions": sum(len(p.questions) for p in edited.phases or [])
+        },
+    )
+    return PlanEditResponse(interview_id=interview.id, plan=edited)
 
 
 @router.post(

@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.common.enums import InterviewStatus
 from app.schemas.cv import CVFields
@@ -81,6 +81,51 @@ class PlanRefineResponse(BaseModel):
     plan: InterviewPlan | None = None
     error: str | None = None
     restarted: bool = False
+
+
+# Hand edits are looser than the planner's repair clamp (6 per phase) but
+# still bounded: must-ask questions come on top and do not count.
+MAX_EDITED_QUESTIONS_PER_PHASE = 10
+
+
+class QuestionEdit(BaseModel):
+    """One HR-written or HR-kept question. There is no ``required`` field:
+    must-ask questions come from the stored plan, never from the client."""
+
+    text: str = Field(min_length=1, max_length=500)
+    competency: str | None = Field(default=None, max_length=120)
+    probe: str | None = Field(default=None, max_length=300)
+
+    @field_validator("text", "competency", "probe", mode="before")
+    @classmethod
+    def _strip(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class PhaseEdit(BaseModel):
+    """The editable questions of one existing phase, in the order HR wants."""
+
+    id: str
+    questions: list[QuestionEdit] = Field(
+        default_factory=list, max_length=MAX_EDITED_QUESTIONS_PER_PHASE
+    )
+
+
+class PlanEditRequest(BaseModel):
+    """HR's hand edit of a draft's question set (PUT /{id}/plan/questions).
+
+    Every phase of the current plan, in order, each with its editable
+    questions — the must-ask ones are kept from the stored plan and must not
+    be sent. Phases themselves cannot be added, removed or reordered."""
+
+    phases: list[PhaseEdit] = Field(min_length=1, max_length=8)
+
+
+class PlanEditResponse(BaseModel):
+    """The edited plan, already persisted."""
+
+    interview_id: UUID
+    plan: InterviewPlan
 
 
 class ApproveRequest(BaseModel):

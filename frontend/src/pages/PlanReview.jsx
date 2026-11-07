@@ -3,6 +3,7 @@ import { Icon, Spinner } from '../components/icons.jsx'
 import { ReasoningStream } from '../components/ReasoningStream.jsx'
 import LinkBox from '../components/LinkBox.jsx'
 import Markdown from '../components/Markdown.jsx'
+import PlanQuestionEditor from '../components/PlanQuestionEditor.jsx'
 import { KIND_META } from '../constants/phases.js'
 import { ASSIGNMENT_NOTE, PLAN_POLL_MS } from '../constants/interview.js'
 import { STATUS_MAP } from '../constants/result.js'
@@ -10,6 +11,7 @@ import { getToken } from '../utils/auth.js'
 import { summarizeConfig } from '../utils/interviewConfig.js'
 import {
   approveInterview,
+  editPlanQuestions,
   fetchInterview,
   fmtScheduled,
   refinePlan,
@@ -168,6 +170,8 @@ export default function PlanReview({ interviewId }) {
   const [approving, setApproving] = useState(false)
   const [approveError, setApproveError] = useState(null)
   const [regenerating, setRegenerating] = useState(false)
+  // Hand edit of the question set (issue 4B) — the editor owns its state.
+  const [editing, setEditing] = useState(false)
   // The approve response — present only in the session that approved.
   const [link, setLink] = useState(null)
   const chatRef = useRef(null)
@@ -232,7 +236,7 @@ export default function PlanReview({ interviewId }) {
   async function handleRefine(e) {
     e.preventDefault()
     const text = message.trim()
-    if (!text || refining || approving) return
+    if (!text || refining || approving || editing) return
     pushChat({ role: 'hr', content: text })
     setMessage('')
     setRefining(true)
@@ -274,8 +278,18 @@ export default function PlanReview({ interviewId }) {
     }
   }
 
+  async function handleSaveQuestions(body) {
+    const res = await editPlanQuestions(interviewId, body)
+    setData((d) => ({ ...d, plan: res.plan }))
+    setEditing(false)
+    pushChat({
+      role: 'agent',
+      content: 'Your question edits are saved — the question set below is what the interviewer will use.',
+    })
+  }
+
   async function handleApprove() {
-    if (approving || regenerating) return
+    if (approving || regenerating || editing) return
     setApproving(true)
     setApproveError(null)
     try {
@@ -300,7 +314,7 @@ export default function PlanReview({ interviewId }) {
   }
 
   async function handleRegenerate() {
-    if (regenerating || approving) return
+    if (regenerating || approving || editing) return
     setRegenerating(true)
     try {
       await regenerateAssignment(interviewId)
@@ -485,6 +499,16 @@ export default function PlanReview({ interviewId }) {
                 {phases.length} phases · ~{plan?.duration_minutes ?? 45} min ·{' '}
                 {plan?.source === 'mock' ? 'mock plan' : 'planning agent'}
               </span>
+              {loggedIn && phases.length > 0 && !editing && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setEditing(true)}
+                  disabled={refining || approving || regenerating}
+                >
+                  Edit questions
+                </button>
+              )}
             </div>
             {checklist.length > 0 && (
               <dl className="plan-checklist" aria-label="HR checklist">
@@ -496,7 +520,14 @@ export default function PlanReview({ interviewId }) {
                 ))}
               </dl>
             )}
-            {phases.length ? (
+            {editing ? (
+              <PlanQuestionEditor
+                plan={plan}
+                language={data.language}
+                onSave={handleSaveQuestions}
+                onCancel={() => setEditing(false)}
+              />
+            ) : phases.length ? (
               <div className="phases">
                 {phases.map((p) => (
                   <PhaseBlock key={p.id} phase={p} />
@@ -570,12 +601,12 @@ export default function PlanReview({ interviewId }) {
                 placeholder="Tell the Planning Agent what to change…"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                disabled={refining || approving}
+                disabled={refining || approving || editing}
               />
               <button
                 className="btn btn--primary btn--sm"
                 type="submit"
-                disabled={!message.trim() || refining || approving}
+                disabled={!message.trim() || refining || approving || editing}
               >
                 {refining ? <Spinner size={15} /> : <Icon name="chat" size={15} />}
                 Refine
@@ -604,7 +635,7 @@ export default function PlanReview({ interviewId }) {
               type="button"
               className="btn btn--ghost"
               onClick={handleRegenerate}
-              disabled={regenerating || approving}
+              disabled={regenerating || approving || editing}
             >
               {regenerating ? (
                 <Spinner size={16} />
@@ -617,7 +648,8 @@ export default function PlanReview({ interviewId }) {
               type="button"
               className="btn btn--primary"
               onClick={handleApprove}
-              disabled={approving || regenerating}
+              disabled={approving || regenerating || editing}
+              title={editing ? 'Save or cancel the question edits first' : undefined}
             >
               {approving ? (
                 <Spinner size={16} />

@@ -149,6 +149,24 @@ export async function refinePlan(interviewId, message) {
   return res.json()
 }
 
+// HR's hand edit of a draft's question set (issue 4B): `body` is
+// planEdit.toApiEdit's shape. Resolves to { interview_id, plan } (saved).
+export async function editPlanQuestions(interviewId, body) {
+  const res = await fetch(`${API}/interviews/${interviewId}/plan/questions`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    const detail = Array.isArray(err.detail)
+      ? err.detail.map((d) => d.msg).join('; ')
+      : err.detail
+    throw new Error(detail || 'Failed to save the questions')
+  }
+  return res.json()
+}
+
 // Approve a draft: re-validates (and if needed re-picks) the slot, mints the
 // room + meeting link, flips the row to SCHEDULED and sends the invite email.
 // Optional `scheduledAt` (ISO string) overrides the slot held at draft time;
