@@ -601,7 +601,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
-            agent=OrchestratorVoiceAgent(on_turn, on_drop=driver.drop_continuation,
+            agent=OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text),
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),

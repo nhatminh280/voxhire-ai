@@ -2103,3 +2103,242 @@ async def test_production_refusal_after_a_line_between_loses_nothing(caplog):
     messages = [r.getMessage() for r in caplog.records]
     assert "candidate turn merge refused by the server" in messages
     assert not any("merged after reply started" in m for m in messages)
+
+
+# ---------- R4b: a reply cut by a hallucinated / empty turn is replayed once if nothing real follows ----------
+
+TWO_SAYS = view("in_qa", [{"say": "Một"}, {"say": "Hai"}])
+
+
+@pytest.fixture
+def fast_cut(monkeypatch):
+    """No real 1.5 s waits: tiny grace, quiet-wait and poll."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 0.05)
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 0.3)
+    monkeypatch.setattr(op, "_CUT_POLL_S", 0.02)
+
+
+async def _cut_two_says(**kw) -> Rig:
+    """The reply "Một", "Hai" starts at t=0 and the candidate cuts it 0.2 s in: a continuation is open."""
+    rig = _cut_rig(0.2, script={"candidate_spoke": [TWO_SAYS]})
+    for k, v in kw.items():
+        setattr(rig, k, v)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.said == ["Một"] and rig.driver._continuation
+    return rig
+
+
+async def _settle(rig: Rig) -> None:
+    """Wait for the scheduled check (if any) to finish, however it ends."""
+    task = rig.driver._cut_task
+    if task is not None:
+        await asyncio.wait([task], timeout=3)
+        assert task.done()
+
+
+async def test_cut_by_hallucination_then_quiet_replays_once(fast_cut, caplog):
+    rig = await _cut_two_says()
+    assert rig.driver._cut_reply == (1, ["Một", "Hai"])  # the cut say and the one dropped after it
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        rig.driver.note_dropped_transcript()  # a second dropped piece does not schedule a second check
+        await _settle(rig)
+        rig.driver.note_dropped_transcript()  # nothing left to replay
+        await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+    assert not rig.driver._continuation and rig.driver._cut_reply is None
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages.count("cut reply replayed after a dropped or empty turn (2 says)") == 1
+    assert not any("Một" in m or "Hai" in m for m in messages)  # lengths and counts only
+
+
+async def test_a_dropped_transcript_does_not_clear_the_continuation_at_once(fast_cut):
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    assert rig.driver._continuation and rig.driver._cut_reply is not None
+    await _settle(rig)
+
+
+async def test_cut_by_hallucination_then_real_text_merges_no_replay(fast_cut):
+    rig, client = _real_rig(0.2)
+    await rig.driver.on_candidate_turn("A")  # the reply is cut by what turns out to be "Amen"
+    said = list(rig.said)
+    assert rig.driver._continuation
+    rig.driver.note_dropped_transcript()  # "Amen" filtered
+    rig.clock.t = 0.6
+    rig.driver.note_user_speaking()  # real speech inside the grace
+    rig.driver.note_user_text()
+    await _settle(rig)
+    assert rig.said == said  # nothing replayed
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
+    assert client.candidate_turns() == ["A B"]
+
+
+async def test_dropped_transcript_is_not_the_start_of_the_turn(fast_cut):
+    """The cut by "Amen" is not where the real answer starts: the TTL counts from the real speech."""
+    rig = _cut_rig(0)
+    _timeline(rig, playing=0.0, user=0.3, observed=0.4)
+    s, _ = _qa_session()
+    rig.client = rig.driver._client = _RealClient(s)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.driver._turn_speech_at == 0.3
+    rig.driver.note_dropped_transcript()
+    assert rig.driver._turn_speech_at is None
+    await _settle(rig)  # it replays (the candidate stayed quiet), ending the continuation
+
+
+async def test_no_replay_when_user_busy_at_check(fast_cut):
+    rig = await _cut_two_says(busy=True)
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)  # busy through the grace and the whole quiet-wait
+    assert rig.said == ["Một"]
+    assert rig.driver._continuation  # a real turn after this still merges
+
+
+async def test_replay_waits_for_the_quiet_window_to_pass(fast_cut):
+    # live: user_busy stays true ~3 s after the candidate stops, longer than the grace
+    rig = await _cut_two_says(busy=True)
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.12)  # past the grace, still busy
+    assert rig.said == ["Một"]
+    rig.busy = False
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_no_replay_after_newer_response(fast_cut):
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    await rig.driver._handle(view("in_qa", [{"say": "Mới"}]))  # a newer response lands in the grace
+    await _settle(rig)
+    assert rig.said == ["Một", "Mới"] and rig.driver._cut_reply is None
+
+
+async def test_replay_waiting_for_the_line_is_dropped_when_a_response_lands(fast_cut):
+    rig = await _cut_two_says()
+    await rig.driver._run_lock.acquire()  # something else holds the line
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.15)  # the check is past its grace and queued on the lock
+    rig.driver._responses += 1  # a newer response was issued meanwhile
+    rig.driver._run_lock.release()
+    await _settle(rig)
+    assert rig.said == ["Một"]
+
+
+async def test_no_replay_while_reminding(fast_cut):
+    rig = await _cut_two_says()
+    rig.reminding.set()
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một"]
+
+
+async def test_no_replay_while_away(fast_cut):
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    rig.driver.away = True
+    await _settle(rig)
+    assert rig.said == ["Một"]
+
+
+@pytest.mark.parametrize("how", ["mark_ended", "session_closed", "dropped", "reconnected", "drop_continuation"])
+async def test_no_replay_after_end_or_drop(fast_cut, how):
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    task = rig.driver._cut_task
+    if how == "mark_ended":
+        rig.driver.mark_ended()
+    elif how == "session_closed":
+        await rig.driver.on_session_closed()
+    elif how == "dropped":
+        await rig.driver.on_dropped()
+    elif how == "reconnected":
+        await rig.driver.on_reconnected()
+    else:
+        rig.driver.drop_continuation()
+    await asyncio.wait([task], timeout=3)
+    assert task.done() and rig.said == ["Một"]
+    assert rig.driver._cut_reply is None
+
+
+async def test_ended_during_the_check_wait_cancels_the_task(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)  # would hang if the task were not cancelled
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    task = rig.driver._cut_task
+    rig.driver.mark_ended()
+    await asyncio.wait([task], timeout=3)
+    assert task.cancelled()
+
+
+async def test_empty_turn_after_cut_replays(fast_cut):
+    rig = await _cut_two_says()
+    await rig.driver.on_candidate_turn("")  # the turn that cut the reply came out empty
+    assert rig.said == ["Một", "Một", "Hai"]
+    assert not rig.driver._continuation and rig.driver._cut_reply is None
+
+
+async def test_empty_turn_while_candidate_still_busy_replays_when_quiet(fast_cut):
+    rig = await _cut_two_says(busy=True)
+    await rig.driver.on_candidate_turn("  ")
+    assert rig.said == ["Một"] and rig.driver._continuation  # not forgotten, not played over them
+    rig.busy = False
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_empty_turn_without_a_cut_reply_just_closes():
+    rig = Rig()
+    rig.driver.note_user_speaking()
+    await rig.driver.on_candidate_turn("")
+    assert rig.said == [] and rig.driver._turn_speech_at is None and rig.driver._cut_task is None
+
+
+async def test_empty_segment_then_quiet_replays(fast_cut):
+    rig = await _cut_two_says()
+    rig.clock.t = 1.0
+    rig.driver.note_segment_empty()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"] and not rig.driver._continuation
+
+
+async def test_empty_segment_then_real_speech_merges(fast_cut):
+    rig, client = _real_rig(0.2)
+    await rig.driver.on_candidate_turn("A")
+    said = list(rig.said)
+    rig.driver.note_segment_empty()  # a cough
+    rig.driver.note_user_speaking()
+    rig.driver.note_user_text()  # real words inside the grace
+    await _settle(rig)
+    assert rig.said == said
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
+
+
+async def test_the_replay_opens_no_new_merge_window_and_runs_once(fast_cut):
+    rig = await _cut_two_says()
+    rig.session.cut = [True]  # the replayed line is cut by the candidate again
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]  # a cut replay is not played a third time ...
+    assert not rig.driver._continuation and rig.driver._cut_reply is None  # ... nor does it open a merge
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_replay_does_not_run_after_the_candidate_started_a_real_turn(fast_cut):
+    rig = await _cut_two_says()
+    rig.driver.note_dropped_transcript()
+    rig.driver.note_user_text()  # real text arrived: its turn will merge
+    await _settle(rig)
+    assert rig.said == ["Một"] and rig.driver._continuation
+
+
+async def test_non_reply_cut_keeps_no_replay_state():
+    rig = _cut_rig(1.2, script={"tick": [view("in_qa", [{"say": "Bạn còn đó không?"}])]})
+    await rig.driver.tick_once()
+    assert rig.driver._cut_reply is None
+    rig.driver.note_dropped_transcript()
+    assert rig.driver._cut_task is None

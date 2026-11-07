@@ -42,6 +42,13 @@ MERGE_AFTER_REPLY_S = 2.5  # (Claude chọn)
 # R4: a cut that leads to no turn (noise, a dropped hallucination) must not turn a much later, unrelated
 # turn into a merge: the flag is void when the next turn comes later than this after the cut.
 CONTINUATION_TTL_S = 10.0  # (Claude chọn)
+# R4b: the cut came from a hallucinated or empty turn and nothing real follows: the cut reply is played
+# again once. A real turn that starts inside this grace still merges (the replay never happens).
+CUT_RECOVERY_GRACE_S = 1.5  # (Claude chọn)
+# R4b: user_busy stays true ~3 s after the candidate stops (agent.py), longer than the grace, so the check
+# waits for the quiet instead of giving up: re-checks every _CUT_POLL_S, at most this long past the grace.
+CUT_RECOVERY_BUSY_MAX_S = 4.0  # (Claude chọn)
+_CUT_POLL_S = 0.25
 
 
 def mergeable(actions: list[dict]) -> bool:
@@ -172,6 +179,11 @@ class OrchestratorDriver:
         self._turn_speech_at: float | None = None
         # a kept (non-hallucinated) transcript arrived for the open turn: its speech start is real
         self._turn_has_text = False
+        # R4b: ``(gen, [cut say, the says that were dropped after it])`` of the reply the candidate cut, kept
+        # until a dropped / empty turn leaves them with nothing to continue; one check task waits for that.
+        self._cut_reply: tuple[int, list[str]] | None = None
+        self._cut_task: asyncio.Task | None = None
+        self._cut_replaying = False  # the replay is speaking: a soft clear must not cancel its task
 
     # ----- R4 timing seam (called by the agent wiring on livekit state changes) -----
 
@@ -196,7 +208,20 @@ class OrchestratorDriver:
         With text already seen, or no start recorded, nothing to undo. A newer "speaking" than the
         recorded start (the next segment, already noted) becomes the start; otherwise the start is
         cleared and the next "speaking" sets it. ``_continuation`` is left alone: real speech soon after
-        a cough still continues the cut answer."""
+        a cough still continues the cut answer. R4b: if the candidate then stays quiet, the cut reply is
+        replayed (``_schedule_cut_check``)."""
+        self._undo_turn_start()
+        self._schedule_cut_check()
+
+    def note_dropped_transcript(self) -> None:
+        """R4b: a FINAL (or a whole turn) was filtered as an STT hallucination: it is not the start of the
+        turn, like an empty segment. It no longer wipes ``_continuation`` (this also fixes the old leftover
+        "on_drop clears the continuation when only one fragment is dropped"): real speech soon after still
+        continues the cut answer; with silence the cut reply is replayed."""
+        self._undo_turn_start()
+        self._schedule_cut_check()
+
+    def _undo_turn_start(self) -> None:
         at = self._turn_speech_at
         if self._turn_has_text or at is None:
             return
@@ -208,9 +233,80 @@ class OrchestratorDriver:
         self._turn_has_text = False
 
     def drop_continuation(self) -> None:
-        """The cut led to no turn (empty or dropped transcript, drop, rejoin): nothing to continue."""
+        """Hard stop (leaving / rejoining the room): nothing to continue and nothing to replay. A dropped
+        transcript does NOT come here, it goes to ``note_dropped_transcript``."""
         self._continuation = False
         self._close_turn_speech()
+        self._clear_cut()
+
+    # ----- R4b: replay of a reply cut by a hallucinated / empty turn -----
+
+    def _clear_cut(self, *, force: bool = False) -> None:
+        """Forget the cut reply and cancel a check still waiting. A replay already speaking is only
+        cancelled with ``force`` (the call ended)."""
+        self._cut_reply = None
+        task = self._cut_task
+        if task is not None and not task.done() and task is not asyncio.current_task() \
+                and (force or not self._cut_replaying):
+            task.cancel()
+
+    def _cut_pending(self) -> bool:
+        return self._continuation and self._cut_reply is not None
+
+    def _schedule_cut_check(self, grace: float | None = None) -> None:
+        """One check task at a time: after the grace, replay the cut reply if the candidate stayed quiet."""
+        if self.ended or not self._cut_pending():
+            return
+        if self._cut_task is not None and not self._cut_task.done():
+            return  # already waiting
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no loop (a sync caller outside the event loop): nothing to schedule on
+            return
+        wait = CUT_RECOVERY_GRACE_S if grace is None else grace
+        self._cut_task = loop.create_task(self._cut_check(wait))
+
+    @_never_raise
+    async def _cut_check(self, grace: float) -> None:
+        loop = asyncio.get_running_loop()
+        await asyncio.sleep(grace)
+        deadline = loop.time() + CUT_RECOVERY_BUSY_MAX_S
+        # user_busy outlasts the grace: wait for the quiet, but stop at once when real speech settles it
+        while self._cut_pending() and not self._turn_has_text and self._user_busy() \
+                and loop.time() < deadline:
+            await asyncio.sleep(_CUT_POLL_S)
+        await self._replay_cut()
+
+    async def _replay_cut(self) -> bool:
+        """Play the cut reply again, once, when nothing real followed the cut. The conditions are checked
+        under the run lock (``guard``), so a response that lands while this waits for the line wins (M1).
+        Not a reply (``reply=False``): no new merge window. True when it ran."""
+        cut = self._cut_reply
+        if cut is None:
+            return False
+        gen, texts = cut
+        started = False
+
+        def guard() -> bool:
+            nonlocal started
+            now_cut = self._cut_reply
+            if (now_cut is None or now_cut[0] != gen or gen != self._responses or not self._continuation
+                    or self._turn_has_text or self._user_busy() or self.ended or self.away
+                    or self._reminding.is_set()):
+                return False
+            started = True
+            self._continuation = False
+            self._close_turn_speech()
+            self._cut_reply = None  # once only
+            self._cut_replaying = True
+            logger.info("cut reply replayed after a dropped or empty turn (%d says)", len(texts))
+            return True
+
+        try:
+            await self.run([{"say": t} for t in texts], gen=gen, reply=False, guard=guard)
+        finally:
+            self._cut_replaying = False
+        return started
 
     # ----- events -----
 
@@ -261,6 +357,7 @@ class OrchestratorDriver:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
         if any("say" in a for a in resp.get("actions") or []):
             self._responses += 1
+            self._clear_cut()  # R4b: a newer response: the cut lines are stale (M1)
         actions = resp.get("actions") or []
         spoke = await self.run(actions, speak=speak, gen=self._responses, reply=reply and mergeable(actions))
         if spoke and self._report_playout and not self.ended:
@@ -341,6 +438,7 @@ class OrchestratorDriver:
         self._left_sent = False  # a later close must tell the server again
         self._continuation = False  # R4: whatever was cut before the drop is over
         self._close_turn_speech()
+        self._clear_cut()
         if not self.ended:
             await self._send_and_handle({"type": "candidate_rejoined"})
 
@@ -363,6 +461,7 @@ class OrchestratorDriver:
         self.away = True  # at once: ticks pause while candidate_left is in flight
         self._continuation = False  # R4: the answer they were continuing is gone with the connection
         self._close_turn_speech()
+        self._clear_cut()
         try:
             async with self._send_lock:
                 resp = await self._post({"type": "candidate_left"})
@@ -406,8 +505,17 @@ class OrchestratorDriver:
     @_never_raise
     async def on_candidate_turn(self, text: str) -> None:
         if self.ended or not text.strip():
+            if not self.ended and self._cut_pending():
+                # R4b: an empty turn is not a reason to forget the cut reply: play it again now. While the
+                # candidate is still "busy" (quiet window after they stop) the check task waits for it.
+                if await self._replay_cut():
+                    return
+                if self._cut_pending() and not self._turn_has_text and self._user_busy():
+                    self._schedule_cut_check(0.0)
+                    return
             self._continuation = False  # R4: the cut led to no turn
             self._close_turn_speech()  # the turn closed empty: the next speech starts a new one
+            self._clear_cut()
             return
         if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
             self._merge_buf.append(text)
@@ -528,6 +636,7 @@ class OrchestratorDriver:
         was_ended = self.ended
         self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
         self._ready.set()
+        self._clear_cut(force=True)
         if was_ended:
             await self._await_end()  # the /end POST may still be in flight: do not leave before it
             return
@@ -555,21 +664,26 @@ class OrchestratorDriver:
         self.ended = True
         self._end_sent = True
         self._ready.set()
+        self._clear_cut(force=True)
 
     # ----- actions -----
 
     async def run(self, actions: list[dict], *, speak: bool = True, gen: int | None = None,
-                  reply: bool = False) -> bool:
+                  reply: bool = False, guard: Callable[[], bool] | None = None) -> bool:
         """Run actions in order. ``speak=False`` drops say/switch_mode/ui (nobody in the room).
-        ``reply=True``: these answer a candidate turn (R4). True when at least one ``say`` was played."""
+        ``reply=True``: these answer a candidate turn (R4). ``guard`` (R4b) is asked once the line is ours;
+        False runs nothing. True when at least one ``say`` was played."""
         spoke = False
         gen = self._responses if gen is None else gen  # taken before waiting for the lock
         async with self._run_lock:
+            if guard is not None and not guard():
+                return False
             skip = False  # after a failed say the rest is dropped, but an end still goes through
             skip_say = False  # R4: after a reply the candidate cut, only the remaining says are dropped
             if reply:
                 self._reply_issued_at = self._reply_playing_at = None  # a new reply: its own window
-            for action in actions:
+                self._clear_cut()  # R4b: the reply it replaces is not replayed
+            for i, action in enumerate(actions):
                 if action.get("end"):
                     if not self._end_sent:
                         self._end_sent = self.ended = True
@@ -585,6 +699,9 @@ class OrchestratorDriver:
                     if not played:
                         if reply and self._continuation:
                             skip_say = True
+                            # R4b: keep the cut say and the says dropped after it, for a possible replay
+                            self._cut_reply = (gen, [action["say"]]
+                                               + [a["say"] for a in actions[i + 1:] if "say" in a])
                         else:
                             skip = True
                 elif "switch_mode" in action:

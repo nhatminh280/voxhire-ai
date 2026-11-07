@@ -154,6 +154,9 @@ class _Driver:
         self.noted.append("user")
 
     def drop_continuation(self) -> None:
+        self.noted.append("drop_continuation")
+
+    def note_dropped_transcript(self) -> None:
         self.noted.append("drop")
 
     def note_segment_empty(self) -> None:
@@ -825,6 +828,25 @@ async def test_voice_agent_tells_the_driver_when_it_drops_a_hallucination(monkey
 
     monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
     assert [e async for e in voice.stt_node(None, None)] == [] and drops == [1, 1]
+
+
+async def test_hallucination_filter_is_wired_to_note_dropped_transcript(monkeypatch):
+    # R4b: a filtered transcript must not wipe the continuation: the agent gets the soft hook
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    voice = rig.session.agent
+    assert voice._on_drop == rig.driver.note_dropped_transcript
+    assert voice._on_drop != rig.driver.drop_continuation
+
+    async def fake_stt_node(agent, audio, model_settings):
+        yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+    assert [e async for e in voice.stt_node(None, None)] == []
+    assert rig.driver.noted == ["drop"]  # the soft hook only, never drop_continuation
+    rig.session.emit("close", None)
+    await rig.finish(task)
 
 
 async def test_agent_busy_reads_speaking_state(monkeypatch):
