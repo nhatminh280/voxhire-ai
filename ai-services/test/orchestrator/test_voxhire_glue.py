@@ -461,8 +461,8 @@ async def test_b11_session_asks_the_approved_questions_first(store, caplog):
         await voxhire.create_from_detail(store, "v1", PHASED, "junior")
     ctx = (await store._open("v1")).ctx
     texts = [q.text for q in planned_qa(ctx)]
-    assert texts[:3] == ["Vì sao bạn nghỉ việc cũ?", "Giải thích index trong PostgreSQL.", "Bạn test API thế nào?"]
-    assert len(texts) > 3 and len(set(texts)) == len(texts)  # the generated ones follow, no repeats
+    # Only the HR-approved set: the generated questions were never reviewed by a human.
+    assert texts == ["Vì sao bạn nghỉ việc cũ?", "Giải thích index trong PostgreSQL.", "Bạn test API thế nào?"]
     a = ctx.assignment
     assert a.source == "voxhire" and [p.title for p in a.problems] == ["Two Sum"]  # K2 untouched
     assert "K5" not in caplog.text

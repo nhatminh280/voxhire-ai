@@ -207,10 +207,12 @@ def _key(text: str) -> str:
 def planned_qa(c: InterviewContext) -> list[QaQuestion]:
     """Pre-written Q&A questions of this attempt, in asking order (I2, I2b).
 
-    B11: the questions HR approved (``request.overrides.qa_questions``, must-ask first) come
-    first, then the generated ones not already among them (same text, case and spacing aside),
-    then the questions the HR observer added live, in the order added. Main questions are asked
-    by index into this list, so it only ever grows at the end during the session.
+    B11: when HR approved a question set (``request.overrides.qa_questions``, must-ask first),
+    ONLY that set is asked — the Assignment port's generated questions were never reviewed by a
+    human, so they are not used (HR decision, 2026-11-08); without an approved set the generated
+    ones stand. The questions the HR observer adds live follow, in the order added. Main questions
+    are asked by index into this list, so it only ever grows at the end during the session; when
+    it runs out, Q&A ends early and the coding part starts.
 
     The quiz does not change them: a missed skill is only recorded for the
     report, since every JD skill already has its own Q&A question (I13 dropped).
@@ -218,10 +220,9 @@ def planned_qa(c: InterviewContext) -> list[QaQuestion]:
     if c.assignment is None:
         return []
     approved = list(c.request.overrides.qa_questions or []) if c.request.overrides else []
-    seen = {_key(q.text) for q in approved}
-    generated = [q for q in c.assignment.qa_questions if _key(q.text) not in seen]
+    base = approved or list(c.assignment.qa_questions)
     live = [QaQuestion(skill=_HR_SKILL, text=h.text) for h in c.hr_questions if h.phase == SessionPhase.qa]
-    return approved + generated + live
+    return base + live
 
 
 def asked_main_count(c: InterviewContext) -> int:

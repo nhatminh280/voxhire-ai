@@ -67,13 +67,18 @@ def _added(ts: float, qid: str = "hr-1", text: str = "Bạn từng làm việc n
 
 # --- B11: approved questions first ------------------------------------------------------
 
-def test_approved_questions_come_first_and_generated_duplicates_are_dropped():
-    generated_twin = QaQuestion(skill="HR", text="  truy vấn chậm dần khi dữ liệu tăng, BẠN KIỂM TRA GÌ TRƯỚC? ")
-    ctx = _in_qa([MUST_1, generated_twin])
-    texts = [q.text for q in planned_qa(ctx)]
-    assert texts[0] == MUST_1.text and texts[1] == generated_twin.text
-    assert len(texts) == 3  # the generated sql question was the twin: only docker is added
-    assert texts[2] == "Bạn đã dùng Docker trong dự án nào chưa?"
+def test_only_the_approved_questions_are_asked_when_hr_approved_a_set():
+    # The generated questions were never reviewed by a human: not used (HR decision 2026-11-08).
+    ctx = _in_qa([MUST_1, APPROVED])
+    assert [q.text for q in planned_qa(ctx)] == [MUST_1.text, APPROVED.text]
+    assert not any(q.text in [g.text for g in ctx.assignment.qa_questions] for q in planned_qa(ctx))
+
+
+def test_qa_ends_when_the_approved_set_runs_out():
+    ctx = apply(_in_qa([APPROVED]), _main(T0 + 130, 0, APPROVED.text),
+                CandidateSpoke(ts=T0 + 160, text="Em xem execution plan trước"))
+    step = transition(ctx, AgentTurn(ts=T0 + 170, trigger="qa_answer", text=None), RULES)
+    assert step.ctx.state == S.in_coding  # nothing left to ask: on to coding
 
 
 def test_without_approved_questions_the_generated_ones_stay():
