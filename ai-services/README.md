@@ -79,8 +79,8 @@ too. Refine re-applies it, except the Q&A count: a refine message is newer inten
 
 Vietnamese sessions run on the Orchestrator. It receives the approved question
 set (the plan's `qa` questions, must-ask first) in `overrides.qa_questions`
-(B11) and asks it verbatim before its own generated questions; the clock never
-cuts a must-ask question. During the session the HR observer can queue more
+(B11) and asks ONLY that set, verbatim — its own generated questions were never
+reviewed by a human, so they are not used; the clock never cuts a must-ask question. During the session the HR observer can queue more
 questions at the end of the Q&A part (`hr_question_added`).
 
 Interview Agent worker flow:
