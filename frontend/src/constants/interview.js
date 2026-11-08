@@ -71,13 +71,15 @@ export const EMPTY = {
   email: '',
   role: '',
   seniority: 'Mid',
-  // F7: coding task type — 'auto' (rule by level + position), 'dsa', 'project'.
-  codingMode: 'auto',
   language: 'en',
   jd: '',
   requests: '',
   cvFile: null,
-  config: DEFAULT_CONFIG,
+  // Structure v2 (utils/interviewStructure.js): the five parts; filled in
+  // by Interview.jsx with defaultStructure() (kept out of this constant so
+  // the form never shares one mutable object).
+  structure: null,
+  focusAreas: [],
 }
 
 // Plan review page: how often to poll GET /interviews/{id} while background

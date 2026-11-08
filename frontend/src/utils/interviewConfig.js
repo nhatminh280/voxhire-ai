@@ -65,8 +65,45 @@ export function toggleFocus(config, area) {
 
 // Read-only summary of a stored config (the backend's snake_case dict) for
 // the plan review page: [{ label, value }] rows, [] when there is none.
+const PART_NAMES = {
+  intro: 'Warm-up',
+  technical: 'Technical',
+  assignment: 'Test',
+  behavioral: 'Behavioural',
+  candidate_questions: "Candidate's questions",
+}
+
+// Structure v2 (create form): one row per part, in run order.
+function summarizeSections(config) {
+  const rows = []
+  const sections = config.sections
+  for (const [key, name] of Object.entries(PART_NAMES)) {
+    const part = sections[key]
+    if (!part) continue
+    if (part.enabled === false) {
+      rows.push({ label: name, value: 'not in this interview' })
+      continue
+    }
+    const bits = []
+    if (part.minutes) bits.push(`${part.minutes} min`)
+    if (part.questions?.length) bits.push(`${part.questions.length} of your questions`)
+    if (typeof part.ai_questions === 'number') bits.push(`AI adds ${part.ai_questions}`)
+    if (part.facts?.length) bits.push(`${part.facts.length} facts`)
+    if (key === 'assignment') {
+      if (part.kind && part.kind !== 'auto') bits.push(part.kind === 'cognitive' ? 'quiz' : 'coding')
+      if (part.coding_mode && part.coding_mode !== 'auto') bits.push(part.coding_mode.toUpperCase())
+      if (part.count) bits.push(`${part.count} items`)
+      if (part.difficulty && part.difficulty !== 'auto') bits.push(part.difficulty)
+    }
+    rows.push({ label: name, value: bits.join(' · ') || 'on' })
+  }
+  if (config.focus_areas?.length) rows.push({ label: 'Focus areas', value: config.focus_areas.join(', ') })
+  return rows
+}
+
 export function summarizeConfig(config) {
   if (!config) return []
+  if (config.sections) return summarizeSections(config)
   const rows = []
   const off = []
   if (config.include_intro === false) off.push('opening')

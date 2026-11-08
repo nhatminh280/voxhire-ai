@@ -1,14 +1,17 @@
 import { useRef, useState } from 'react'
 import { Icon, Spinner } from '../components/icons.jsx'
 import SchedulerModal from '../components/SchedulerModal.jsx'
-import InterviewChecklist from '../components/InterviewChecklist.jsx'
+import StructureEditor from '../components/StructureEditor.jsx'
+import StructureModal from '../components/StructureModal.jsx'
 import { EMPTY } from '../constants/interview.js'
 import { createDraft } from '../utils/interviews.js'
+import { defaultStructure, structureErrors } from '../utils/interviewStructure.js'
 
 export default function Interview() {
-  const [form, setForm] = useState(EMPTY)
+  const [form, setForm] = useState(() => ({ ...EMPTY, structure: defaultStructure() }))
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [showStructure, setShowStructure] = useState(false)
   const [showScheduler, setShowScheduler] = useState(false)
   const fileRef = useRef(null)
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
@@ -31,14 +34,26 @@ export default function Interview() {
     }
   }
 
+  const problems = structureErrors(form.structure)
+
+  // Submit -> the structure modal (what the interview will be) -> the slot
+  // picker -> the draft (the AI drafts, HR reviews on /plan/:id).
   function handleSubmit(e) {
     e.preventDefault()
-    if (!valid || loading) return
-    setShowScheduler(true)
+    if (!valid || loading || problems.length) return
+    setShowStructure(true)
   }
 
   return (
     <div className="page container">
+      {showStructure && (
+        <StructureModal
+          structure={form.structure}
+          language={form.language}
+          onBack={() => setShowStructure(false)}
+          onConfirm={() => { setShowStructure(false); setShowScheduler(true) }}
+        />
+      )}
       {showScheduler && (
         <SchedulerModal
           onConfirm={submitWithSlot}
@@ -110,28 +125,12 @@ export default function Interview() {
                 <option>Senior</option>
               </select>
               <span className="hint">
-                Intern / Junior: two coding problems. Mid / Senior: one.
+                Sets the default test size and difficulty (you can override them in Test below).
               </span>
             </div>
           </div>
 
           <div className="grid-2">
-            <div className="field">
-              <label>Coding task type</label>
-              <select
-                className="select"
-                value={form.codingMode}
-                onChange={set('codingMode')}
-              >
-                <option value="auto">Automatic (by level and role)</option>
-                <option value="dsa">Algorithms (DSA)</option>
-                <option value="project">Project (React)</option>
-              </select>
-              <span className="hint">
-                Automatic: front-end / full-stack roles at mid or senior get a
-                project, everything else algorithms.
-              </span>
-            </div>
             <div className="field">
               <label>Interview language</label>
               <select
@@ -174,17 +173,25 @@ export default function Interview() {
             />
           </div>
 
-          <InterviewChecklist
-            value={form.config}
-            onChange={(config) => setForm((f) => ({ ...f, config }))}
+          <StructureEditor
+            value={form.structure}
+            onChange={(structure) => setForm((f) => ({ ...f, structure }))}
+            focusAreas={form.focusAreas}
+            onFocusChange={(focusAreas) => setForm((f) => ({ ...f, focusAreas }))}
           />
+
+          {problems.length > 0 && (
+            <ul className="st-errors">
+              {problems.map((p) => <li key={p}>{p}</li>)}
+            </ul>
+          )}
 
           <div className="field">
             <label>Special requests</label>
             <textarea
               className="textarea"
               style={{ minHeight: 90 }}
-              placeholder="Optional free-text notes for the planner — anything the checklist above does not cover…"
+              placeholder="Optional free-text notes for the planner — anything the structure above does not cover…"
               value={form.requests}
               onChange={set('requests')}
             />
@@ -209,7 +216,7 @@ export default function Interview() {
             <button
               className="btn btn--primary"
               type="submit"
-              disabled={!valid || loading}
+              disabled={!valid || loading || problems.length > 0}
             >
               {loading ? (
                 <>
@@ -217,14 +224,16 @@ export default function Interview() {
                 </>
               ) : (
                 <>
-                  <Icon name="calendar" size={18} /> Pick a slot &amp; generate
+                  <Icon name="route" size={18} /> Review the structure
                 </>
               )}
             </button>
             <span className="hint">
-              {valid
-                ? 'Choose a time slot, then VoxHire builds the plan.'
-                : 'All fields marked * are required.'}
+              {!valid
+                ? 'All fields marked * are required.'
+                : problems.length
+                  ? 'Fix the interview structure above first.'
+                  : 'See the interview structure, then pick a slot.'}
             </span>
           </div>
         </form>

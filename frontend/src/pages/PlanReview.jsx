@@ -307,7 +307,10 @@ export default function PlanReview({ interviewId }) {
   }
 
   const anyEditor = editing || editingTest || editingScript
-  const allReviewed = REVIEW_ITEMS.every(([key]) => reviewed[key])
+  // A test switched off on the create form: nothing to review or approve for it.
+  const hasTest = data?.config?.sections?.assignment?.enabled !== false
+  const reviewItems = REVIEW_ITEMS.filter(([key]) => hasTest || key !== 'assignment')
+  const allReviewed = reviewItems.every(([key]) => reviewed[key])
 
   async function handleApprove() {
     if (approving || regenerating || anyEditor || !allReviewed) return
@@ -317,7 +320,7 @@ export default function PlanReview({ interviewId }) {
       const res = await approveInterview(
         interviewId,
         instant ? new Date().toISOString() : null,
-        REVIEW_ITEMS.map(([key]) => key),
+        reviewItems.map(([key]) => key),
       )
       setLink(res)
       // Keep the header in sync (status badge) without a refetch.
@@ -623,7 +626,9 @@ export default function PlanReview({ interviewId }) {
                 </button>
               )}
             </div>
-            {editingTest ? (
+            {!hasTest ? (
+              <p className="hint">No test in this interview — it was switched off on the create form.</p>
+            ) : editingTest ? (
               <AssignmentEditor
                 assignment={data.assignment}
                 onSave={handleSaveTest}
@@ -709,7 +714,7 @@ export default function PlanReview({ interviewId }) {
                   {instant ? ' The link opens right after approval.' : ''}
                 </span>
               </div>
-              {REVIEW_ITEMS.map(([key, label]) => (
+              {reviewItems.map(([key, label]) => (
                 <label key={key} className="review-gate__item">
                   <input
                     type="checkbox"
@@ -728,7 +733,7 @@ export default function PlanReview({ interviewId }) {
               type="button"
               className="btn btn--ghost"
               onClick={handleRegenerate}
-              disabled={regenerating || approving || anyEditor}
+              disabled={regenerating || approving || anyEditor || !hasTest}
             >
               {regenerating ? (
                 <Spinner size={16} />
@@ -741,7 +746,7 @@ export default function PlanReview({ interviewId }) {
               type="button"
               className="btn btn--primary"
               onClick={handleApprove}
-              disabled={approving || regenerating || anyEditor || !allReviewed || !data.assignment}
+              disabled={approving || regenerating || anyEditor || !allReviewed || (hasTest && !data.assignment)}
               title={
                 anyEditor
                   ? 'Save or cancel your edits first'

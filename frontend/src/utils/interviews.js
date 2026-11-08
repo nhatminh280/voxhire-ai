@@ -3,6 +3,7 @@ import { STATUS_MAP } from '@/constants/result.js'
 import { authHeaders, getToken } from '@/utils/auth.js'
 import { candidateHeaders } from '@/utils/candidateAuth.js'
 import { toApiConfig } from '@/utils/interviewConfig.js'
+import { toApiSections } from '@/utils/interviewStructure.js'
 
 function formatSchedule(date) {
   const label = date.toLocaleString('en-US', {
@@ -76,10 +77,22 @@ function interviewFormData(form) {
   // (intern/junior: 2 DSA problems; mid/senior: 1). F7: an explicit coding
   // type overrides the AI-side rule; "auto" lets the rule decide.
   if (form.seniority) fd.append('level', form.seniority.toLowerCase())
-  if (form.codingMode && form.codingMode !== 'auto') fd.append('coding_mode', form.codingMode)
-  // Issue 4A: HR's checklist, only when HR changed something.
-  const config = toApiConfig(form.config)
-  if (config) fd.append('config', JSON.stringify(config))
+  // Structure v2: the five parts HR switched on, plus the focus areas.
+  if (form.structure) {
+    const sections = toApiSections(form.structure)
+    const test = sections.assignment
+    // The coding type also rides the legacy field (the vi Orchestrator reads it).
+    if (test.enabled && test.kind !== 'cognitive' && test.coding_mode !== 'auto') {
+      fd.append('coding_mode', test.coding_mode)
+    }
+    const config = { sections }
+    if (form.focusAreas?.length) config.focus_areas = form.focusAreas
+    fd.append('config', JSON.stringify(config))
+  } else {
+    // Issue 4A checklist (older callers), only when HR changed something.
+    const config = toApiConfig(form.config)
+    if (config) fd.append('config', JSON.stringify(config))
+  }
   if (form.cvFile) fd.append('cv_file', form.cvFile)
   if (form.scheduledAt) fd.append('scheduled_at', form.scheduledAt)
   return fd
