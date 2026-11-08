@@ -114,6 +114,9 @@ POST /api/v1/interviews/{id}/end
 | `GET` | `/api/v1/interviews/{id}/join-token` | LiveKit token: `role=candidate` (publishes, dispatches the agent) or `role=hr` (JWT + owner; subscribe-only observer, mic only when `HR_VOICE_ENABLED`) |
 | `POST` | `/api/v1/interviews/{id}/hr/control` | HR observer control: skip / mute / unmute / end (audited) |
 | `POST` | `/api/v1/interviews/{id}/send-agent-message` | HR "speak as interviewer" relay into the room |
+| `POST` | `/api/v1/interviews/{id}/hr/questions/transcribe` | HR live question: speech-to-text of the dictated draft (session language) |
+| `POST` | `/api/v1/interviews/{id}/hr/questions/polish` | HR live question: one question in the session language + duplicate check against the plan |
+| `POST` | `/api/v1/interviews/{id}/hr/questions` | HR live question: queue at the end of a part (vi: Orchestrator `hr_question_added`, 409 with the reason; en: relayed to the worker only) |
 | `GET` | `/api/v1/interviews/{id}/transcript` | Transcript so far (UI backfill on connect/reconnect) |
 | `POST` | `/api/v1/interviews/{id}/transcript/append` | Append a turn (worker, `X-Service-Key`) |
 | `POST` | `/api/v1/interviews/{id}/end` | End the interview and start the evaluation |
