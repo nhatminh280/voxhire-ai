@@ -23,6 +23,39 @@ _MAX_ATTEMPTS = 3
 _RETRY_DELAY_SEC = 2.0
 
 
+def test_spec(interview: Interview) -> dict:
+    """HR's test part from the create form (structure v2), or {} (no choice)."""
+    config = interview.config if isinstance(interview.config, dict) else {}
+    sections = config.get("sections") if isinstance(config.get("sections"), dict) else {}
+    spec = sections.get("assignment")
+    return spec if isinstance(spec, dict) else {}
+
+
+def test_enabled(interview: Interview) -> bool:
+    """False only when HR switched the test part off on the create form."""
+    return test_spec(interview).get("enabled", True) is not False
+
+
+def _hr_test_choices(interview: Interview) -> dict:
+    """The create form's test choices as Assignment Agent fields ("auto" = none)."""
+    spec = test_spec(interview)
+    out: dict = {}
+    kind = spec.get("kind")
+    if kind in ("coding", "cognitive"):
+        out["track"] = "tech" if kind == "coding" else "nontech"
+    if spec.get("coding_mode") in ("dsa", "project"):
+        out["coding_mode"] = spec["coding_mode"]
+    if spec.get("difficulty") in ("easy", "medium", "hard"):
+        out["difficulty"] = spec["difficulty"]
+    count = spec.get("count")
+    if isinstance(count, int) and count > 0:
+        if kind == "cognitive":
+            out["quiz_questions"] = max(3, min(count, 30))
+        else:
+            out["problem_count"] = min(count, 5)
+    return out
+
+
 def _build_request(
     interview: Interview,
     track: str | None,
@@ -30,6 +63,7 @@ def _build_request(
     level: str | None,
 ) -> dict:
     plan = interview.plan or {}
+    hr = _hr_test_choices(interview)
     return {
         "interview_id": str(interview.id),
         "position": interview.position,
@@ -42,8 +76,11 @@ def _build_request(
         # Session language (B9): a vi session gets a Vietnamese statement
         # even from an English JD. The agent always prefers this value.
         "language": interview.language or "en",
-        "track": track,
-        "coding_mode": coding_mode or interview.coding_mode,
+        "track": track or hr.get("track"),
+        "coding_mode": coding_mode or hr.get("coding_mode") or interview.coding_mode,
+        "difficulty": hr.get("difficulty"),
+        "problem_count": hr.get("problem_count"),
+        "quiz_questions": hr.get("quiz_questions"),
         "assignment_brief": plan.get("assignment_brief", ""),
         "special_requirements": interview.special_requirements,
     }

@@ -50,6 +50,7 @@ from app.schemas.interview import (
 from app.schemas.plan import InterviewConfig, InterviewPlan, PlanRefineRequest
 from app.services import (
     activity_log_service,
+    assignment_agent,
     interview_service,
     mail_service,
     planning_agent,
@@ -622,14 +623,17 @@ async def approve_draft(
             status_code=status.HTTP_409_CONFLICT,
             detail="Draft has no plan yet — wait for plan_ready or refine first",
         )
-    if not interview.assignment:
+    has_test = assignment_agent.test_enabled(interview)
+    if has_test and not interview.assignment:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Draft has no assignment yet — wait for plan_ready or regenerate it",
         )
     # The human decision: HR confirms having read every AI-drafted part the
-    # candidate meets — the question set, the test and the interview script.
-    missing = [item for item in REVIEW_ITEMS if item not in (req.reviewed if req else [])]
+    # candidate meets — the question set, the test (when there is one) and
+    # the interview script.
+    required = [i for i in REVIEW_ITEMS if has_test or i != "assignment"]
+    missing = [item for item in required if item not in (req.reviewed if req else [])]
     if missing:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -652,7 +656,7 @@ async def approve_draft(
         event_data={
             "position": interview.position,
             "scheduled_at": interview.scheduled_at.isoformat(),
-            "reviewed": list(REVIEW_ITEMS),
+            "reviewed": required,
             "approved_by": str(_current_user.id),
             "assignment_source": (interview.assignment or {}).get("source"),
         },

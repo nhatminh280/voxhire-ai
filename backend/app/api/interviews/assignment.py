@@ -397,6 +397,11 @@ async def generate_assignment(
             status_code=status.HTTP_409_CONFLICT,
             detail="The assignment is locked once the interview is approved",
         )
+    if not assignment_agent.test_enabled(interview):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This interview has no test (switched off on the create form)",
+        )
     overrides = req or GenerateAssignmentRequest()
 
     assignment = await assignment_agent.generate_assignment(

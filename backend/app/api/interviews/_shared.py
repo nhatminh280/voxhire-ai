@@ -139,16 +139,21 @@ async def _plan_background(interview_id: UUID) -> None:
                 language=interview.language,
                 level=interview.level,
                 coding_mode=interview.coding_mode,
+                config=interview.config,
             )
-            plan, assignment = await asyncio.gather(
-                planning_agent.generate_plan(plan_req, cv_fields),
-                assignment_agent.generate_assignment(assignment_input),
-            )
+            if assignment_agent.test_enabled(interview):
+                plan, assignment = await asyncio.gather(
+                    planning_agent.generate_plan(plan_req, cv_fields),
+                    assignment_agent.generate_assignment(assignment_input),
+                )
+            else:
+                # HR switched the test part off on the create form: no test.
+                plan, assignment = await planning_agent.generate_plan(plan_req, cv_fields), None
             interview.plan = plan.model_dump()
-            interview.assignment = assignment.model_dump(mode="json")
+            interview.assignment = assignment.model_dump(mode="json") if assignment else None
             interview.coding_assistant_enabled = (
                 assignment.coding.ai_assistant_enabled
-                if assignment.type == AssignmentType.coding and assignment.coding
+                if assignment and assignment.type == AssignmentType.coding and assignment.coding
                 else False
             )
             await session.commit()
