@@ -24,6 +24,7 @@ PURPOSES = (
     "coding_assistant",
     "inspector",
     "code_review",
+    "hr_assist",
 )
 
 
@@ -40,6 +41,9 @@ _LEGACY_MODEL_CHAINS: dict[str, Callable[[Settings], str]] = {
     "coding_assistant": lambda s: s.coding_assistant_model or s.planning_model,
     "inspector": lambda s: s.inspector_model or s.planning_model,
     "code_review": lambda s: s.openai_model or s.assignment_model,
+    # HR live-question polishing: short, latency-sensitive, same model as the
+    # in-editor assistant.
+    "hr_assist": lambda s: s.coding_assistant_model or s.planning_model,
 }
 
 # purpose -> TODAY's run options, verbatim values (2 literals preserved:
@@ -67,6 +71,8 @@ _CHAT_OPTIONS: dict[str, Callable[[Settings], dict[str, Any]]] = {
         "max_tokens": s.inspector_max_tokens,
     },
     "code_review": lambda s: {"temperature": 0.3, "max_tokens": 512},
+    # one rewritten question as JSON; room for a gateway's forced thinking
+    "hr_assist": lambda s: {"temperature": 0.2, "max_tokens": 1024},
 }
 
 
