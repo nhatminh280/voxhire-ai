@@ -32,12 +32,12 @@ def test_run_order_hr_questions_first_and_exact_ai_counts():
     )
     phases = enforce_sections(LLM_PHASES, sections, assignment_type="coding")
     assert [(p.kind, p.section) for p in phases] == [
-        ("intro", None), ("qa", "technical"), ("coding", None), ("qa", "behavioral"), ("wrapup", None)]
+        ("intro", None), ("qa", "technical"), ("qa", "behavioral"), ("coding", None), ("wrapup", None)]
     tech = phases[1].questions
     assert [q.text for q in tech] == ["Why Postgres over Mongo here?", "Explain indexes.", "CAP theorem?"]
     assert [q.required for q in tech] == [True, False, False]
     assert [q.text for q in phases[0].questions] == ["Tell me about you."]
-    assert [q.text for q in phases[3].questions] == ["A conflict you solved?"]  # title fallback: behavioural
+    assert [q.text for q in phases[2].questions] == ["A conflict you solved?"]  # title fallback: behavioural
     assert phases[4].questions[0].text == BANK["en"]["candidate_questions"]
     assert [p.id for p in phases] == ["phase-1", "phase-2", "phase-3", "phase-4", "phase-5"]
     assert phases[1].questions[0].id == "qa-1"

@@ -82,7 +82,7 @@ from app.orchestrator.report import build_report
 from app.orchestrator.utterance import is_unclear
 
 S = InterviewState
-IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding})
+IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 PRE_SESSION = frozenset({S.created, S.planned, S.assigned, S.scheduled})
 ENDED = frozenset({S.completed, S.failed, S.canceled})
 
@@ -91,6 +91,15 @@ CODING_TRIGGERS = frozenset(
     {"problem_start", "code_run", "problem_submitted", "coding_speech", "coding_silence"})
 CODING_SIDE_TRIGGERS = frozenset({"coding_silence", "coding_speech"})  # coding side lines, not the pending question
 QA_OPENING_TRIGGERS = frozenset({"qa_start", "qa_answer"})  # a silent reply here means no question is left
+CLOSING_TRIGGERS = frozenset({"closing_start", "closing_answer"})  # structure v2: the candidate asks
+# "No more questions" in the closing part (Vietnamese + English, lower-case, accents kept). A
+# phrase must say it outright ("không ạ" alone ends many real questions: "...remote không ạ?"),
+# and a bare "no" only counts as the WHOLE utterance.
+_DONE_ASKING = ("không có câu hỏi", "không còn câu hỏi", "hết câu hỏi", "không có thắc mắc",
+                "không còn thắc mắc", "no more questions", "no questions", "that's all", "nothing else")
+_DONE_SHORT = frozenset({"không", "dạ không", "không ạ", "dạ không ạ", "không có", "dạ không có",
+                         "dạ không có ạ", "không có ạ", "hết rồi", "dạ hết rồi", "hết rồi ạ", "no",
+                         "no thanks", "no thank you", "nope"})
 THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
 TIME_UP = "Hết giờ bài này rồi, mình đã lưu bài của bạn."  # #9, #18
 REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording: Claude chọn)
@@ -180,6 +189,10 @@ def _silence_nudge(c: InterviewContext, now: float, so_far: list[Effect],
     """
     if any(e.type == "request_agent_turn" for e in so_far):
         return []
+    if c.state == S.in_closing and (c.state, c.problem_index) == start:
+        if c.silence_due is not None and now >= c.silence_due:
+            return _finish(c)  # silent after the invitation / an answer: nothing more to ask
+        return []
     if (c.state, c.problem_index) != start or c.state not in (S.in_qa, S.in_coding):
         return []
     if c.post_problem_open or c.qa_time_up or c.silence_due is None or now < c.silence_due:
@@ -197,6 +210,8 @@ def phase_of(c: InterviewContext) -> SessionPhase | None:
         return SessionPhase.qa
     if state == S.in_coding:
         return SessionPhase.project if c.directive.coding_mode == CodingMode.project else SessionPhase.coding
+    if state == S.in_closing:
+        return SessionPhase.closing
     return None
 
 
@@ -253,7 +268,7 @@ def _advance(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
 
 def _maybe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
     """2' before a quiz / Q&A / item deadline: one on-screen warning (#9)."""
-    if c.state not in IN_SESSION or c.warned or c.deadline is None:
+    if c.state not in IN_SESSION or c.state == S.in_closing or c.warned or c.deadline is None:
         return []
     if c.post_problem_open or c.qa_time_up:
         return []
@@ -283,6 +298,8 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
         if c.post_problem_open:  # nobody answered the review question in time
             return _next_problem_or_finish(c, at, r)
         return _submit_problem(c, at, r, early=False, auto=True)
+    if c.state == S.in_closing:
+        return _finish(c)
     if c.state == S.disconnected:
         return _to_awaiting_hr(c, at, r)
     if c.state == S.awaiting_hr:
@@ -400,6 +417,8 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     effects += _advance(c, e.ts, r)
     if c.state in (S.in_qa, S.in_coding):
         effects[1:1] = [Say(text=REJOIN)] + _resume(c, e, r, effects[1:])  # I32
+    elif c.state == S.in_closing and not any(x.type in ("say", "request_agent_turn") for x in effects[1:]):
+        effects[1:1] = [Say(text=REJOIN), RequestAgentTurn(trigger="closing_start")]
     return effects
 
 
@@ -561,7 +580,13 @@ def _agent_spoke(c: InterviewContext, e: AgentSpoke, r: TimingRules) -> list[Eff
 
 
 def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effect]:
-    _expect(c, S.in_qa, S.in_coding)
+    _expect(c, S.in_qa, S.in_coding, S.in_closing)
+    if c.state == S.in_closing:
+        _append_turn(c, "candidate", e.text, e.ts)
+        c.last_candidate_at, c.silence_due = e.ts, None
+        if is_done_asking(e.text):
+            return _finish(c)
+        return [RequestAgentTurn(trigger="closing_answer")]
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
     _append_turn(c, "candidate", e.text, e.ts)
     c.last_candidate_at = e.ts
@@ -579,7 +604,19 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
 
 
 def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effect]:
-    _expect(c, S.in_qa, S.in_coding)
+    _expect(c, S.in_qa, S.in_coding, S.in_closing)
+    if c.state == S.in_closing:
+        if e.trigger not in CLOSING_TRIGGERS:
+            raise Rejected(f"trigger {e.trigger!r} does not belong to in_closing")
+        if e.text is None:
+            return _finish(c)
+        _append_turn(c, "agent", e.text, e.ts)
+        if e.log is not None:
+            _log_question(c, e, len(c.transcript.turns) - 1)
+        if e.end_qa:  # the agent closed the part (the candidate has no more questions)
+            return _finish(c)
+        c.silence_due = e.ts + r.qa_silence_s
+        return []
     allowed = QA_TRIGGERS if c.state == S.in_qa else CODING_TRIGGERS
     if e.trigger not in allowed:
         raise Rejected(f"trigger {e.trigger!r} does not belong to {c.state.value}")
@@ -617,6 +654,10 @@ def _log_question(c: InterviewContext, e: AgentTurn, turn_index: int | None) -> 
 
 
 def _enter_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    if c.request.overrides is not None and c.request.overrides.skip_coding:
+        # structure v2: HR switched the test off — straight to the closing part (or the end)
+        c.qa_time_up = c.qa_last_question = c.qa_last_asked = False
+        return _after_coding(c, at, r)
     c.state, c.problem_index, c.post_problem_open = S.in_coding, 0, False
     c.qa_time_up = c.qa_last_question = c.qa_last_asked = False
     specs = c.directive.problems
@@ -659,8 +700,31 @@ def _next_problem_or_finish(c: InterviewContext, at: float, r: TimingRules) -> l
     if c.problem_index + 1 < len(c.directive.problems):
         c.problem_index += 1
         return _start_problem(c, at, r)
+    return _after_coding(c, at, r)
+
+
+def is_done_asking(text: str) -> bool:
+    """Closing part: the candidate says they have no (more) questions."""
+    low = " ".join(text.lower().replace(",", " ").replace(".", " ").replace("!", " ").split())
+    if "?" in low:
+        return False  # still asking something
+    return low in _DONE_SHORT or any(p in low for p in _DONE_ASKING)
+
+
+def _finish(c: InterviewContext) -> list[Effect]:
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
     return [Say(text=THANKS), RunEvaluation()]  # thanks at the very end (#16)
+
+
+def _after_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    """After the test: the candidate's questions when HR set that part, else the end."""
+    minutes = c.request.overrides.closing_minutes if c.request.overrides else None
+    if not minutes:
+        return _finish(c)
+    c.state, c.deadline, c.warned = S.in_closing, at + minutes * 60, False
+    c.post_problem_open, c.silence_due = False, None
+    return [PartIntro(phase=SessionPhase.closing, items=0, minutes=minutes),
+            RequestAgentTurn(trigger="closing_start")]
 
 
 def _snapshot(c: InterviewContext, e: CodeSnapshot, r: TimingRules) -> list[Effect]:

@@ -36,7 +36,8 @@ DEFAULT_NAME = "Ứng viên"  # also the name for an empty ``candidate_name`` / 
 _SRC_PROBLEM = "voxhire"
 _SRC_NO_PROBLEM = "voxhire-no-problem"
 _HR_SKILL = "HR"  # label of an HR must-ask question, or of an approved question with no competency
-_MAX_APPROVED = 30  # HrOverrides.qa_questions cap
+_MAX_APPROVED = 40  # HrOverrides.qa_questions cap
+_DEFAULT_CLOSING_MIN = 5  # the candidate's questions when HR set no minutes (Claude chọn)
 
 
 # KEO TẠM — xoá khi: B8 (JD/CV toàn văn), B1 (cấp) — K1: GET /interviews/{id} -> InterviewRequest
@@ -86,6 +87,7 @@ def request_from_detail(detail: dict, default_level: SeniorityLevel) -> Intervie
     approved = qa_from_detail(detail)
     if approved:
         fields["qa_questions"] = approved[:_MAX_APPROVED]  # B11
+    fields.update(_structure_overrides(detail, fields.get("problems")))
     overrides = HrOverrides(**fields) if fields else None
     return InterviewRequest(candidate_name=_flatten(detail.get("candidate_name")) or DEFAULT_NAME,
                             position=position, jd=jd, cv=cv, level=level, scheduled_at=0, overrides=overrides)
@@ -135,15 +137,52 @@ def mode_from_detail(detail: dict) -> CodingMode | None:
         return None
 
 
+def _sections(detail: dict) -> dict:
+    config = detail.get("config") if isinstance(detail.get("config"), dict) else {}
+    sections = config.get("sections")
+    return sections if isinstance(sections, dict) else {}
+
+
+def _part(sections: dict, key: str) -> dict:
+    part = sections.get(key)
+    return part if isinstance(part, dict) else {}
+
+
+def _structure_overrides(detail: dict, problems: list[ProblemSpec] | None) -> dict:
+    """Structure v2 (create form) -> Orchestrator overrides: the spoken minutes, no test part,
+    the test's minutes split over its problems, and the candidate's questions with HR's facts."""
+    sections = _sections(detail)
+    if not sections:
+        return {}
+    out: dict[str, Any] = {}
+    spoken = [p for p in (_part(sections, k) for k in ("intro", "technical", "behavioral"))
+              if p.get("enabled", True) is not False]
+    minutes = sum(int(p.get("minutes") or 0) for p in spoken)
+    if minutes:
+        out["qa_minutes"] = max(1, min(minutes, 30))
+    test = _part(sections, "assignment")
+    if test.get("enabled", True) is False:
+        out["skip_coding"] = True
+    elif problems and test.get("minutes"):
+        each = max(1, min(int(test["minutes"]) // len(problems), 60))
+        out["problems"] = [p.model_copy(update={"minutes": each}) for p in problems]
+    closing = _part(sections, "candidate_questions")
+    if closing.get("enabled", True) is not False:
+        out["closing_minutes"] = max(1, min(int(closing.get("minutes") or _DEFAULT_CLOSING_MIN), 30))
+        out["closing_facts"] = [str(f).strip() for f in closing.get("facts") or [] if str(f).strip()][:20]
+    return out
+
+
 def qa_from_detail(detail: dict) -> list[QaQuestion]:
     """B11: the HR-approved spoken questions, every ``qa`` phase of ``plan.phases`` in order (must-ask
     first, ``required``, as the planning service placed them). The Orchestrator gets them in
-    ``HrOverrides.qa_questions`` and asks them before its generated ones. Other phase kinds stay
-    with the Orchestrator's own flow (its intro, coding and closing parts); no question set
-    (v1 plan) -> ``[]``."""
+    ``HrOverrides.qa_questions`` and asks only them. With structure v2 (``config.sections``) the
+    warm-up (``intro``) questions open the list; otherwise the other phase kinds stay with the
+    Orchestrator's own flow. No question set (v1 plan) -> ``[]``."""
+    kinds = ("intro", "qa") if _sections(detail) else ("qa",)
     out: list[QaQuestion] = []
     for phase in (detail.get("plan") or {}).get("phases") or []:
-        if not isinstance(phase, dict) or phase.get("kind") != "qa":
+        if not isinstance(phase, dict) or phase.get("kind") not in kinds:
             continue
         for q in phase.get("questions") or []:
             text = _flatten(q.get("text")) if isinstance(q, dict) else ""

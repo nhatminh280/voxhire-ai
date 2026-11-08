@@ -1,0 +1,160 @@
+"""Structure v2 in the Orchestrator: no test part (skip_coding) and the candidate's questions.
+
+Intern defaults: Q&A starts T0+120 (deadline T0+720); the closing part follows coding.
+"""
+
+from app.agents.interview_core.agent import ClosingAnswer, LiveInterview
+from app.agents.interview_core.lines import CLOSING_DEFER, CLOSING_INVITE
+from app.contracts import (
+    AgentTurn,
+    AssignmentReady,
+    CandidateJoined,
+    CandidateLeft,
+    CandidateRejoined,
+    CandidateSpoke,
+    HrOverrides,
+    InterviewState as S,
+    LinkReady,
+    PartSubmitted,
+    PlanReady,
+    PrecheckResult,
+    SessionPhase,
+    Start,
+    Tick,
+)
+from app.orchestrator.adapters import voxhire
+from app.orchestrator.fsm import is_done_asking, new_context, transition
+from app.orchestrator.progress import progress_of
+from test.orchestrator.factories import RULES, T0, apply, make_assignment, make_plan, make_request
+
+
+def _in_qa(**overrides):
+    request = make_request(overrides=HrOverrides(**overrides))
+    ctx = apply(new_context("t-1", request), Start(ts=0))
+    ctx = apply(ctx, PlanReady(ts=1, plan=make_plan()))
+    return apply(ctx, AssignmentReady(ts=2, assignment=make_assignment(ctx.directive)),
+                 LinkReady(ts=3, link="mock://t-1"), CandidateJoined(ts=T0),
+                 PrecheckResult(ts=T0 + 60, passed=True, consent=True), PartSubmitted(ts=T0 + 120))
+
+
+def _types(step):
+    return [e.type for e in step.effects]
+
+
+def _closing(**overrides):
+    """Q&A ends with nothing left; skip_coding takes the session straight to the closing part."""
+    step = transition(_in_qa(skip_coding=True, closing_minutes=5, **overrides),
+                      AgentTurn(ts=T0 + 130, trigger="qa_start", text=None), RULES)
+    return step
+
+
+def test_no_test_part_goes_from_qa_to_the_candidates_questions():
+    step = _closing()
+    assert step.ctx.state == S.in_closing and step.ctx.deadline == T0 + 130 + 300
+    assert _types(step) == ["part_intro", "request_agent_turn"]
+    assert step.effects[0].phase == SessionPhase.closing and step.effects[1].trigger == "closing_start"
+
+
+def test_no_test_and_no_closing_ends_right_after_qa():
+    step = transition(_in_qa(skip_coding=True), AgentTurn(ts=T0 + 130, trigger="qa_start", text=None), RULES)
+    assert step.ctx.state == S.evaluating and _types(step) == ["say", "run_evaluation"]
+
+
+def test_candidate_asks_agent_answers_until_no_more_questions():
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 140, text="Team mình làm việc remote không ạ?"), RULES)
+    assert [e.trigger for e in step.effects] == ["closing_answer"]
+    ctx = apply(step.ctx, AgentTurn(ts=T0 + 145, trigger="closing_answer", text="Làm hybrid bạn nhé. Bạn còn câu hỏi nào khác không?"))
+    assert ctx.state == S.in_closing and ctx.silence_due == T0 + 145 + RULES.qa_silence_s
+    step = transition(ctx, CandidateSpoke(ts=T0 + 160, text="Dạ em không có câu hỏi nào nữa ạ"), RULES)
+    assert step.ctx.state == S.evaluating and _types(step) == ["say", "run_evaluation"]
+    assert [t.phase for t in step.ctx.transcript.turns][-1] == SessionPhase.closing
+
+
+def test_closing_ends_on_time_and_on_silence():
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
+    assert transition(ctx, Tick(ts=T0 + 131 + RULES.qa_silence_s), RULES).ctx.state == S.evaluating
+    ctx.silence_due = None
+    assert transition(ctx, Tick(ts=T0 + 130 + 300), RULES).ctx.state == S.evaluating
+
+
+def test_agent_can_close_the_part_and_wrong_triggers_are_refused():
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
+    assert transition(ctx, AgentTurn(ts=T0 + 140, trigger="qa_answer", text="?"), RULES).rejected
+    step = transition(ctx, AgentTurn(ts=T0 + 140, trigger="closing_answer", text="Cảm ơn bạn.", end_qa=True), RULES)
+    assert step.ctx.state == S.evaluating
+
+
+def test_rejoining_the_closing_part_reinvites():
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
+                CandidateLeft(ts=T0 + 135))
+    step = transition(ctx, CandidateRejoined(ts=T0 + 150), RULES)
+    assert step.ctx.state == S.in_closing
+    assert [e.trigger for e in step.effects if e.type == "request_agent_turn"] == ["closing_start"]
+
+
+def test_done_asking_detection():
+    assert is_done_asking("Dạ em không có câu hỏi gì ạ")
+    assert is_done_asking("No more questions, thanks")
+    assert is_done_asking("Dạ không ạ.")
+    assert not is_done_asking("Lương khởi điểm bao nhiêu ạ?")
+    assert not is_done_asking("Team mình làm việc remote không ạ")  # a real question (STT drops the "?")
+    assert not is_done_asking("Không ạ, em muốn hỏi về lộ trình thăng tiến")
+
+
+def test_progress_shows_the_closing_part_and_hides_a_skipped_test():
+    ctx = _closing().ctx
+    parts = [(p["phase"], p["status"]) for p in progress_of(ctx)["parts"]]
+    assert parts == [("quiz", "done"), ("qa", "done"), ("closing", "current")]
+
+
+class _FakeClient:
+    def __init__(self, reply=None, error=None):
+        self.reply, self.error, self.messages = reply, error, None
+
+    def call(self, agent, messages, result_type, *, interview_id=None):
+        self.messages = messages
+        if self.error:
+            raise self.error
+        return self.reply
+
+
+def test_live_agent_answers_only_from_hr_facts_and_defers_on_failure():
+    ctx = apply(_closing(closing_facts=["Hybrid: 3 ngày lên văn phòng"]).ctx,
+                AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
+                CandidateSpoke(ts=T0 + 140, text="Có làm remote không ạ?"))
+    client = _FakeClient(ClosingAnswer(answer="Bên mình làm hybrid 3 ngày. Bạn còn câu hỏi nào khác không?"))
+    agent = LiveInterview(client)
+    assert agent.next_turn(ctx, "closing_start").text == CLOSING_INVITE
+    reply = agent.next_turn(ctx, "closing_answer")
+    assert reply.text.startswith("Bên mình làm hybrid") and reply.end_qa is False
+    assert "Hybrid: 3 ngày lên văn phòng" in client.messages[1]["content"]
+    assert "Có làm remote không ạ?" in client.messages[1]["content"]
+    assert LiveInterview(_FakeClient(error=RuntimeError("down"))).next_turn(ctx, "closing_answer").text == CLOSING_DEFER
+
+
+def test_voxhire_structure_maps_onto_the_orchestrator_overrides():
+    detail = {
+        "position": "Backend", "plan": {"phases": [
+            {"kind": "intro", "questions": [{"text": "Giới thiệu bản thân?"}]},
+            {"kind": "qa", "questions": [{"text": "Index là gì?", "required": True}]},
+        ]},
+        "assignment": {"type": "coding", "problems": [
+            {"title": "A", "statement": "s", "difficulty": "easy"},
+            {"title": "B", "statement": "s", "difficulty": "easy"}]},
+        "config": {"sections": {
+            "intro": {"minutes": 5}, "technical": {"minutes": 15}, "behavioral": {"enabled": False, "minutes": 10},
+            "assignment": {"minutes": 40},
+            "candidate_questions": {"minutes": 6, "facts": ["Hybrid", " "]},
+        }},
+    }
+    req = voxhire.request_from_detail(detail, voxhire.SeniorityLevel.junior)
+    o = req.overrides
+    assert [q.text for q in o.qa_questions] == ["Giới thiệu bản thân?", "Index là gì?"]  # warm-up first
+    assert o.qa_minutes == 20 and o.skip_coding is False
+    assert [p.minutes for p in o.problems] == [20, 20]
+    assert (o.closing_minutes, o.closing_facts) == (6, ["Hybrid"])
+    off = {**detail, "config": {"sections": {"assignment": {"enabled": False},
+                                             "candidate_questions": {"enabled": False}}}}
+    o2 = voxhire.request_from_detail(off, voxhire.SeniorityLevel.junior).overrides
+    assert o2.skip_coding is True and o2.closing_minutes is None

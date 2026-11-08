@@ -1,14 +1,15 @@
 """Interview structure v2 (create form, 2026-11-08): the question set part by part.
 
 HR switches five parts on or off on the create form — warm-up (``intro``),
-``technical``, the test (``assignment``), ``behavioral`` and the candidate's
+``technical``, ``behavioral``, the test (``assignment``) and the candidate's
 own questions (``candidate_questions``) — and gives each spoken part its
 minutes, how many questions the AI adds and HR's own questions. The planning
 LLM is told the structure (``sections_block``) but, as with the v1
 checklist, everything is ENFORCED IN CODE on its output (``enforce_sections``):
 
-* run order is fixed: intro -> technical -> assignment -> behavioral ->
-  candidate questions; a part switched off has no phase;
+* run order is fixed: intro -> technical -> behavioral -> assignment ->
+  candidate questions (both interview runners do the test after the spoken
+  questions); a part switched off has no phase;
 * HR's questions open their part verbatim, flagged ``required`` (never
   skipped, the clock never cuts them on the Orchestrator);
 * the AI adds exactly ``ai_questions`` (0 = HR's only; None = up to the
@@ -189,10 +190,10 @@ def enforce_sections(
 
     spoken("intro", "intro")
     spoken("technical", "qa", "technical")
+    spoken("behavioral", "qa", "behavioral")
     if sections.assignment.enabled and assignment_type == "coding":
         coding = _fill(pools["coding"], 1, bank["coding"], taken)
         out.append(PlanPhase(id="?", kind="coding", title=titles["coding"], questions=coding))
-    spoken("behavioral", "qa", "behavioral")
     if sections.candidate_questions.enabled:
         out.append(PlanPhase(id="?", kind="wrapup", title=titles["candidate_questions"],
                              questions=[PlanQuestion(id="?", text=bank["candidate_questions"])]))
@@ -214,10 +215,10 @@ def interview_lines(sections: InterviewSections) -> list[str]:
         lines.append(f"  1. Warm-up{_minutes(sections.intro)}: light rapport, no assessment.")
     if sections.technical.enabled:
         lines.append(f"  2. Technical questions{_minutes(sections.technical)}.")
-    if sections.assignment.enabled:
-        lines.append(f"  3. The test{_minutes(sections.assignment)}: hand over to the coding / quiz screen.")
     if sections.behavioral.enabled:
-        lines.append(f"  4. Behavioural questions{_minutes(sections.behavioral)}: past situations, STAR.")
+        lines.append(f"  3. Behavioural questions{_minutes(sections.behavioral)}: past situations, STAR.")
+    if sections.assignment.enabled:
+        lines.append(f"  4. The test{_minutes(sections.assignment)}: hand over to the coding / quiz screen.")
     if sections.candidate_questions.enabled:
         lines.append(f"  5. The candidate's questions{_minutes(sections.candidate_questions)}: invite them, "
                      "answer briefly.")

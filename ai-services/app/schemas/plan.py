@@ -125,7 +125,7 @@ _MustAsk = Annotated[
 # questions the AI adds (0 = only HR's) and HR's own questions (asked verbatim,
 # first, never skipped). The closing part takes the company facts the AI may
 # use to answer the candidate's questions. Run order is fixed:
-# intro -> technical -> assignment -> behavioral -> candidate_questions.
+# intro -> technical -> behavioral -> assignment -> candidate_questions.
 
 _SectionQuestion = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)

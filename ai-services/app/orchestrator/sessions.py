@@ -39,7 +39,7 @@ PortsFactory = Callable[[], Ports]
 EventHook = Callable[[InterviewContext, dict], list[dict]]  # ctx after the event, the event -> next events
 ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx, all actions -> kept actions
 
-_IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding})
+_IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
@@ -76,7 +76,7 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     if ctx.deadline is not None:
         due.append(ctx.deadline)
     quiet = ctx.post_problem_open or ctx.qa_time_up
-    if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding) and not quiet:
+    if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding, S.in_closing) and not quiet:
         due.append(ctx.silence_due)
     if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
         due.append(ctx.deadline - rules.warn_before_s)
