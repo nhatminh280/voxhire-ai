@@ -219,6 +219,19 @@ class Settings(BaseSettings):
     otel_console: bool = False                            # in span ra console (debug)
     otel_sensitive: bool = True   # also log prompt/response content (dev only)
 
+    @field_validator("orchestrator_languages")
+    @classmethod
+    def _validate_orchestrator_languages(cls, value: list[str]) -> list[str]:
+        # The Orchestrator's spoken lines and prompts are Vietnamese only:
+        # routing an English session to it would mix the two languages.
+        bad = [lang for lang in value if not str(lang).lower().startswith("vi")]
+        if bad:
+            raise ValueError(
+                "orchestrator_languages may only list Vietnamese tags "
+                f"(the Orchestrator speaks Vietnamese only), got {bad!r}"
+            )
+        return value
+
     @field_validator("llm_provider")
     @classmethod
     def _validate_llm_provider(cls, value: str) -> str:

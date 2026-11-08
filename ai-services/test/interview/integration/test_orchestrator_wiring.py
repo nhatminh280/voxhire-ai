@@ -766,3 +766,10 @@ async def test_close_mid_goodbye_ends_the_interview_once_without_left(monkeypatc
     assert await rig.finish(task) is True
     assert rig.backend.ended == ["iv-1"]  # ended exactly once, by VoxHire
     assert "candidate_left" not in client.events
+
+
+def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator():
+    # The Orchestrator speaks Vietnamese only: an English session must never reach it.
+    with pytest.raises(ValueError, match="orchestrator_languages"):
+        Settings(orchestrator_languages=["vi", "en"])
+    assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
