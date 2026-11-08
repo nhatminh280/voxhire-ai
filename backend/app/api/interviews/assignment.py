@@ -24,6 +24,7 @@ from app.api.interviews._shared import (
     _ch_testcase,
     _get_or_404,
 )
+from app.common.enums import InterviewStatus
 from app.databases.session import get_session
 from app.schemas.assignment import (
     Assignment,
@@ -389,6 +390,13 @@ async def generate_assignment(
     session: AsyncSession = Depends(get_session),
 ) -> Assignment:
     interview = await _get_or_404(session, interview_id)
+    if interview.status != InterviewStatus.DRAFT:
+        # The test HR approved is the one the candidate gets: once approved,
+        # no regenerate (by anyone, mid-session included) may replace it.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The assignment is locked once the interview is approved",
+        )
     overrides = req or GenerateAssignmentRequest()
 
     assignment = await assignment_agent.generate_assignment(

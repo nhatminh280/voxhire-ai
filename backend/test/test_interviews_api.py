@@ -8,6 +8,9 @@ import pytest
 from app.services import inspector_agent, livekit_service
 from app.services.inspector_agent import _to_backward_compatible
 
+# HR review confirmation the approve route requires.
+_REVIEWED = {"reviewed": ["questions", "assignment", "script"]}
+
 CV_BYTES = (
     b"Nguyen Van A\n"
     b"a.nguyen@example.com\n"
@@ -264,7 +267,7 @@ async def test_approve_schedules_and_sends_the_invite_exactly_once(
     iid = await _draft(app_client)
     assert invites == []  # nothing before approval
 
-    resp = await app_client.post(f"/api/v1/interviews/{iid}/approve")
+    resp = await app_client.post(f"/api/v1/interviews/{iid}/approve", json=_REVIEWED)
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["status"] == "scheduled"
@@ -283,7 +286,7 @@ async def test_approve_schedules_and_sends_the_invite_exactly_once(
 
 async def test_approve_rejects_non_draft(app_client):
     iid = await _create(app_client)  # the alias lands SCHEDULED directly
-    resp = await app_client.post(f"/api/v1/interviews/{iid}/approve")
+    resp = await app_client.post(f"/api/v1/interviews/{iid}/approve", json=_REVIEWED)
     assert resp.status_code == 409
 
 
@@ -313,7 +316,7 @@ async def test_approve_rejects_explicit_full_slot(app_client, monkeypatch):
 
     await _wait_plan(app_client, iid)
     approve = await app_client.post(
-        f"/api/v1/interviews/{iid}/approve", json={"scheduled_at": slot}
+        f"/api/v1/interviews/{iid}/approve", json={"scheduled_at": slot, **_REVIEWED}
     )
     assert approve.status_code == 409
     detail = await app_client.get(f"/api/v1/interviews/{iid}")
@@ -344,7 +347,7 @@ async def test_approve_auto_repicks_a_taken_held_slot(app_client, monkeypatch):
     assert fill.status_code == 201, fill.text
 
     await _wait_plan(app_client, iid)
-    approve = await app_client.post(f"/api/v1/interviews/{iid}/approve")
+    approve = await app_client.post(f"/api/v1/interviews/{iid}/approve", json=_REVIEWED)
     assert approve.status_code == 201, approve.text
     assert approve.json()["status"] == "scheduled"
     # re-picked: not the taken held slot, still a valid future slot

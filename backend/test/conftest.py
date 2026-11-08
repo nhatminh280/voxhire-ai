@@ -90,6 +90,8 @@ async def app_client(_db_ready, tmp_path_factory):
     from app.services.auth_service import create_access_token, hash_password
 
     settings.storage_dir = str(tmp_path_factory.mktemp("storage"))
+    # The suite drives the one-shot /generate-link alias (no HR review step).
+    settings.allow_unreviewed_links = True
 
     engine = create_async_engine(TEST_DB_URL)
     sessionmaker = async_sessionmaker(

@@ -31,9 +31,12 @@ from app.common.language import parse_language
 from app.config import settings
 from app.databases.session import get_session
 from app.models.user import User
+from app.schemas.assignment import Assignment, AssignmentType
 from app.schemas.cv import CVFields
 from app.schemas.interview import (
+    REVIEW_ITEMS,
     ApproveRequest,
+    BriefsEdit,
     DraftResponse,
     GenerateLinkResponse,
     PlanEditRequest,
@@ -52,6 +55,7 @@ from app.services import (
     planning_agent,
     slot_service,
 )
+from app.services.assignment_edit import AssignmentEditError, apply_assignment_edit
 from app.services.plan_edit import PlanEditError, apply_question_edits
 
 logger = logging.getLogger(__name__)
@@ -201,7 +205,17 @@ async def generate_link(
     """DEPRECATED alias for the review-before-link flow, kept so existing
     clients keep working: draft → wait for the background planning → approve,
     back to back. New callers should POST /draft, review/refine the plan,
-    then POST /{id}/approve (the invite email is sent at approval)."""
+    then POST /{id}/approve (the invite email is sent at approval).
+
+    It approves without HR reading the AI-drafted questions, test and
+    script, so it is refused (410) unless ``allow_unreviewed_links`` is on
+    (test suites, load scripts)."""
+    if not settings.allow_unreviewed_links:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Interviews need HR review: POST /draft, review the plan and "
+            "the test, then POST /{id}/approve",
+        )
     cv_bytes, cv_filename = await _read_cv(cv_file)
     parsed_level = _parse_choice(level, _LEVELS, "level")
     parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
@@ -481,6 +495,103 @@ async def edit_plan_questions(
     return PlanEditResponse(interview_id=interview.id, plan=edited)
 
 
+@router.put(
+    "/{interview_id}/plan/briefs",
+    response_model=PlanEditResponse,
+    summary="Edit a draft's interview script (the three briefs) by hand",
+)
+async def edit_plan_briefs(
+    interview_id: UUID,
+    req: BriefsEdit,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(get_current_user),
+) -> PlanEditResponse:
+    """HR rewrites the interview script before approving: the interviewer's
+    brief, the evaluation rubric brief and the assignment brief. Draft only;
+    the question set, duration and test are untouched."""
+    interview = await _get_or_404(session, interview_id)
+    if interview.status != InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft interviews can be edited",
+        )
+    if not interview.plan:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft has no plan yet — wait for plan_ready first",
+        )
+    plan = InterviewPlan.model_validate(interview.plan).model_copy(update=req.model_dump())
+    interview.plan = plan.model_dump()
+    await session.commit()
+    _ch_system_event(
+        event_type="plan_briefs_edited",
+        message="Draft interview script edited by HR",
+        interview_id=interview.id,
+        event_data={k: len(v) for k, v in req.model_dump().items()},
+    )
+    return PlanEditResponse(interview_id=interview.id, plan=plan)
+
+
+@router.put(
+    "/{interview_id}/assignment",
+    summary="Edit a draft's test (coding problems / cognitive quiz) by hand",
+)
+async def edit_assignment(
+    request: Request,
+    interview_id: UUID,
+    req: Assignment,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(get_current_user),
+) -> dict:
+    """HR rewrites the drafted test before approving it: every field of every
+    problem (statement, test cases, starter code...) or quiz question. Draft
+    only — the approved test is locked. A test that breaks the rules
+    (app/services/assignment_edit.py) is a 422 and nothing is saved."""
+    interview = await _get_or_404(session, interview_id)
+    if interview.status != InterviewStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The assignment is locked once the interview is approved",
+        )
+    if not interview.assignment:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft has no assignment yet — wait for plan_ready or regenerate it",
+        )
+    try:
+        edited = apply_assignment_edit(interview.assignment, req)
+    except AssignmentEditError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+    interview.assignment = edited.model_dump(mode="json")
+    if edited.type == AssignmentType.coding and edited.coding:
+        interview.coding_assistant_enabled = edited.coding.ai_assistant_enabled
+    await activity_log_service.log(
+        session,
+        "assignment_edited",
+        interview_id=interview.id,
+        actor_type="hr",
+        actor_id=str(_current_user.id),
+        event_data={
+            "type": edited.type.value,
+            "problems": len(edited.problems),
+            "questions": len(edited.cognitive.questions) if edited.cognitive else 0,
+        },
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    await session.commit()
+    _ch_system_event(
+        event_type="assignment_edited",
+        message="Draft test edited by HR",
+        interview_id=interview.id,
+        event_data={"type": edited.type.value},
+    )
+    return {"interview_id": str(interview.id), "assignment": interview.assignment}
+
+
 @router.post(
     "/{interview_id}/approve",
     response_model=GenerateLinkResponse,
@@ -511,6 +622,19 @@ async def approve_draft(
             status_code=status.HTTP_409_CONFLICT,
             detail="Draft has no plan yet — wait for plan_ready or refine first",
         )
+    if not interview.assignment:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft has no assignment yet — wait for plan_ready or regenerate it",
+        )
+    # The human decision: HR confirms having read every AI-drafted part the
+    # candidate meets — the question set, the test and the interview script.
+    missing = [item for item in REVIEW_ITEMS if item not in (req.reviewed if req else [])]
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Confirm you reviewed: {', '.join(missing)}",
+        )
 
     parsed_scheduled_at = await _parse_scheduled_at(
         session, req.scheduled_at if req else None
@@ -528,6 +652,9 @@ async def approve_draft(
         event_data={
             "position": interview.position,
             "scheduled_at": interview.scheduled_at.isoformat(),
+            "reviewed": list(REVIEW_ITEMS),
+            "approved_by": str(_current_user.id),
+            "assignment_source": (interview.assignment or {}).get("source"),
         },
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),

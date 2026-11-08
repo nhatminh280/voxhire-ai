@@ -115,6 +115,11 @@ class Settings(BaseSettings):
     # --- Slot / concurrency ---
     max_concurrent_sessions: int = 3
     session_window_minutes: int = 18
+    # The deprecated one-shot /generate-link (draft + plan + approve in one
+    # request) skips HR's review of the questions, the test and the script.
+    # Off: every interview goes draft -> HR review -> /approve. Test suites
+    # and load scripts turn it on.
+    allow_unreviewed_links: bool = False
     slot_open_buffer_minutes: int = 10
 
     # --- Question engine (P12) ---

@@ -128,11 +128,35 @@ class PlanEditResponse(BaseModel):
     plan: InterviewPlan
 
 
+class BriefsEdit(BaseModel):
+    """HR hand edit of a draft's interview script: the three briefs."""
+
+    interview_brief: str = Field(..., min_length=1, max_length=20000)
+    evaluation_brief: str = Field(..., min_length=1, max_length=20000)
+    assignment_brief: str = Field(..., min_length=1, max_length=20000)
+
+    @field_validator("interview_brief", "evaluation_brief", "assignment_brief", mode="before")
+    @classmethod
+    def _strip(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+REVIEW_ITEMS = ("questions", "assignment", "script")
+
+
 class ApproveRequest(BaseModel):
-    """Optional approve body: an explicit slot (ISO-8601 UTC). Without one,
-    the draft's held slot is re-validated and auto re-picked when taken."""
+    """Approve body: HR's review confirmation, plus an optional explicit slot
+    (ISO-8601 UTC). Without a slot, the draft's held slot is re-validated and
+    auto re-picked when taken.
+
+    ``reviewed`` must name every item of ``REVIEW_ITEMS`` — the question set,
+    the test (assignment) and the interview script (briefs): the human
+    decision that nothing AI-drafted reaches the candidate unread."""
 
     scheduled_at: str | None = None
+    reviewed: list[Literal["questions", "assignment", "script"]] = Field(
+        default_factory=list
+    )
 
 
 class JoinTokenResponse(BaseModel):
