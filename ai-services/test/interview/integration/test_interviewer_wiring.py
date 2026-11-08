@@ -138,7 +138,9 @@ class _FakeLocalParticipant:
                 f"ui:transcript:{msg['role']}:{msg['final']}:{msg['text']}"
             )
             return
-        if msg.get("type") == "ui:proctor_count":
+        if msg.get("type") in ("ui:proctor_count", "ui:hr_questions", "ui:progress"):
+            if destination_identities:
+                msg["_to"] = list(destination_identities)  # targeted (HR-only) publish
             return  # asserted through room.published (order-free)
         self._calls.append(
             f"publish:{msg['action']}:{reliable}:"
@@ -1946,3 +1948,85 @@ def test_start_options_pins_candidate_only_on_real_dispatch():
         "room_options": RoomOptions(participant_identity="candidate-iv-7")
     }
     assert _start_options(False, "iv-7") == {}
+
+
+# ---------------------------------------------------------------- HR live questions (en engine)
+
+def _hr_items(room):
+    sent = [m for m in room.published if m["type"] == "ui:hr_questions"]
+    return sent[-1] if sent else None
+
+
+async def test_hr_question_is_queued_at_the_end_of_its_phase_and_tracked(monkeypatch):
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, closed, reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room, "hr-iv")
+    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv")
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+
+    room.emit("data_received", _Packet({
+        "type": "hr:queue_question", "id": "hr-1", "phase_id": "ph-quiz",
+        "text": "  How do you   detect leakage? ",
+    }))
+    await asyncio.sleep(0)
+    sent = _hr_items(room)
+    assert sent["_to"] == ["hr-iv"]  # never broadcast: the candidate must not see it
+    assert sent["items"] == [{"id": "hr-1", "text": "How do you detect leakage?",
+                              "phase": "ph-quiz", "status": "queued"}]
+
+    # Quiz-1 answered -> quiz-2 (still before the HR question: end of the phase).
+    driver.note_candidate_turn("A real answer to the first question.")
+    driver.note_agent_turn("Good.")
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_2}")
+    driver.note_candidate_turn("A real answer to the second question.")
+    driver.note_agent_turn("Thanks.")
+    await _wait_for_call(session.calls, "say:True:How do you detect leakage?")
+    await asyncio.sleep(0)
+    assert _hr_items(room)["items"][0]["status"] == "asked"
+
+
+async def test_hr_question_for_a_finished_phase_is_rejected(monkeypatch):
+    import app.agents.interview.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    session, driver, closed, reminding, _now = _make_driver()
+    room = _FakeRoom(session.calls)
+    driver.wire_room(room, "hr-iv")
+    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv")
+    driver.start()
+    await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
+    for answer in ("First real answer here.", "Second real answer here."):
+        driver.note_candidate_turn(answer)
+        driver.note_agent_turn("Ok.")
+        await asyncio.sleep(0.01)
+    await _wait_for_call(session.calls, f"say:True:{QA_1}")
+
+    room.emit("data_received", _Packet({
+        "type": "hr:queue_question", "id": "hr-1", "phase_id": "ph-quiz", "text": "Late quiz question?",
+    }))
+    await asyncio.sleep(0)
+    item = _hr_items(room)["items"][0]
+    assert item["status"] == "rejected" and item["reason"] == "this part is already over"
+
+
+async def test_hr_question_from_a_participant_or_without_engine():
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    _wire_hr_control(session, _FakeContext(room), asyncio.Event(), asyncio.Event(), None, "iv")
+
+    # A room participant (e.g. the candidate) cannot queue anything.
+    room.emit("data_received", _Packet(
+        {"type": "hr:queue_question", "id": "x", "phase_id": "p", "text": "t"}, identity="candidate-iv"))
+    await asyncio.sleep(0)
+    assert _hr_items(room) is None
+
+    # No question engine (flag off): refused, to HR only.
+    room.emit("data_received", _Packet(
+        {"type": "hr:queue_question", "id": "hr-1", "phase_id": "ph-qa", "text": "Why us?"}))
+    await asyncio.sleep(0)
+    sent = _hr_items(room)
+    assert sent["_to"] == ["hr-iv"] and sent["items"][0]["status"] == "rejected"

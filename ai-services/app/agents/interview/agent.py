@@ -46,6 +46,7 @@ from app.agents.interview.domain.question_engine import (
     EngineActionKind,
     QuestionEngine,
 )
+from app.agents.interview.domain.plan_models import PlanQuestion
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import (
@@ -240,8 +241,9 @@ async def entrypoint(ctx: JobContext) -> None:
     _wire_hr_control(session, ctx, closed, reminding, driver, config.interview_id)
     if driver is not None:
         # Room wiring for the engine: ui:phase_changed broadcasts + mode
-        # tracking (the backend's ui:switch_mode goes to all participants).
-        driver.wire_room(ctx.room)
+        # tracking (the backend's ui:switch_mode goes to all participants),
+        # and the HR observer's question queue (sent to HR only).
+        driver.wire_room(ctx.room, _hr_identity(config.interview_id))
 
     # Intro spoken verbatim (no LLM, no token cap). Language matches the
     # session: "vi" → Vietnamese variants, anything else → English variants.
@@ -413,6 +415,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         agent_busy=agent_busy,
         report_playout=True,  # R6: the server counts the silence window from the end of playout
     )
+    mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))
+    driver.on_view = mirror.on_view  # every Orchestrator reply: ui:progress + HR's queue
     try:
         view = await driver.start(body)
     except OrchestratorUnavailable as exc:
@@ -491,6 +495,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     @ctx.room.on("participant_connected")
     def _on_participant_back(participant) -> None:  # noqa: ANN001 (livekit Participant)
         nonlocal away, rejoin_timer
+        if not closed.is_set():
+            mirror.republish()  # a reloaded page or a late HR observer gets the state again
         if not _is_candidate(participant) or closed.is_set() or not away or expiring:
             return
         away = False
@@ -600,6 +606,71 @@ async def _ui_room_publish(room: Any, payload: str) -> None:
         await room.local_participant.publish_data(payload, reliable=True)
     except Exception as exc:  # noqa: BLE001 - UI hint only
         logger.info("ui publish skipped: %s", str(exc)[:120])
+
+
+async def _ui_publish_to(room: Any, payload: str, identities: list[str]) -> None:
+    """Best-effort publish to the named participants only (never the candidate:
+    HR-only data such as the text of the HR observer's queued questions)."""
+    try:
+        await room.local_participant.publish_data(
+            payload, reliable=True, destination_identities=identities
+        )
+    except Exception as exc:  # noqa: BLE001 - UI hint only
+        logger.info("targeted ui publish skipped: %s", str(exc)[:120])
+
+
+MAX_HR_LIVE_QUESTIONS = 5  # per session, same cap as the Orchestrator's
+
+
+def _hr_identity(interview_id: str) -> str:
+    """The HR observer's room identity (the backend's observer token)."""
+    return f"hr-{interview_id}"
+
+
+class _RoomMirror:
+    """Mirrors the Orchestrator's view into the room (vi sessions).
+
+    ``progress`` (parts, question number — never question text) goes to the
+    whole room as ``ui:progress``; ``hr_questions`` (with text) goes to the HR
+    observer only as ``ui:hr_questions``. Only changes are published, and
+    ``republish`` repeats both for a participant who just (re)joined.
+    """
+
+    def __init__(self, room: Any, hr_identity: str) -> None:
+        self._room = room
+        self._hr_identity = hr_identity
+        self._progress: dict | None = None
+        self._hr: list | None = None
+        self._bg: set[asyncio.Task] = set()
+
+    def _spawn(self, coro) -> None:  # noqa: ANN001 (coroutine)
+        task = asyncio.create_task(coro)
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+
+    def _send_progress(self) -> None:
+        payload = json.dumps({"type": "ui:progress", **(self._progress or {})})
+        self._spawn(_ui_room_publish(self._room, payload))
+
+    def _send_hr(self) -> None:
+        payload = json.dumps({"type": "ui:hr_questions", "items": self._hr or []})
+        self._spawn(_ui_publish_to(self._room, payload, [self._hr_identity]))
+
+    def on_view(self, view: dict) -> None:
+        progress = view.get("progress")
+        if isinstance(progress, dict) and progress != self._progress:
+            self._progress = progress
+            self._send_progress()
+        hr = view.get("hr_questions")
+        if isinstance(hr, list) and hr != self._hr:
+            self._hr = hr
+            self._send_hr()
+
+    def republish(self) -> None:
+        if self._progress is not None:
+            self._send_progress()
+        if self._hr:
+            self._send_hr()
 
 
 # ---------------------------------------------------------------------------
@@ -1043,10 +1114,14 @@ class QuestionEngineDriver:
         # tagging survives any emission/ordering timing in the speech pipeline.
         self._line_tags: dict[str, _TurnTags] = {}
         self._last_context: CurrentQuestion | None = None
+        # HR observer's live questions: {id, text, phase, status[, reason]},
+        # status queued -> asked / skipped, or rejected. Sent to HR only.
+        self._hr_identity: str | None = None
+        self._hr_items: list[dict] = []
 
     # ------------------------------------------------------------------ wiring
 
-    def wire_room(self, room: Any) -> None:
+    def wire_room(self, room: Any, hr_identity: str | None = None) -> None:
         """Attach the room: broadcast channel + ui:switch_mode tracking.
 
         The backend's switch-mode route broadcasts to ALL participants, so the
@@ -1057,6 +1132,13 @@ class QuestionEngineDriver:
         change — dropped as a spoof.
         """
         self._room = room
+        self._hr_identity = hr_identity
+
+        @room.on("participant_connected")
+        def _on_joined(participant) -> None:  # noqa: ANN001 (livekit Participant)
+            # A late / reloaded HR observer gets its question queue again.
+            if str(getattr(participant, "identity", "")).startswith("hr-"):
+                self._publish_hr()
 
         @room.on("data_received")
         def _on_mode(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
@@ -1253,6 +1335,54 @@ class QuestionEngineDriver:
             return
         self._perform(action, by="hr")
 
+    def queue_hr_question(self, qid: str, phase_id: str, text: str) -> None:
+        """The HR observer queues a question at the END of a paced phase.
+
+        The engine refuses a phase that is over (or not paced); the outcome
+        goes back to the observer only, as ``ui:hr_questions``. The question
+        is asked verbatim when the engine reaches it, like a planned one.
+        """
+        qid = str(qid or "").strip()[:64]
+        text = " ".join(str(text or "").split())[:500]
+        if not qid or any(item["id"] == qid for item in self._hr_items):
+            return  # empty or a repeated relay of the same question
+        reason: str | None
+        if not text:
+            reason = "the question is empty"
+        elif sum(1 for i in self._hr_items if i["status"] != "rejected") >= MAX_HR_LIVE_QUESTIONS:
+            reason = f"at most {MAX_HR_LIVE_QUESTIONS} HR questions per session"
+        else:
+            reason = self._engine.add_question(
+                phase_id, PlanQuestion(id=qid, text=text, competency="HR")
+            )
+        item = {"id": qid, "text": text, "phase": phase_id,
+                "status": "rejected" if reason else "queued"}
+        if reason:
+            item["reason"] = reason
+        self._hr_items.append(item)
+        logger.info("hr question %s: %s", qid, reason or "queued")
+        self._publish_hr()
+
+    def _note_hr(self, event: str, ctx: CurrentQuestion | None) -> None:
+        """Track an HR question through the engine's ask / skip events."""
+        if ctx is None or event not in ("ask", "skipped"):
+            return
+        for item in self._hr_items:
+            if item["id"] == ctx.question.id and item["status"] == "queued":
+                item["status"] = "asked" if event == "ask" else "skipped"
+                self._publish_hr()
+                return
+
+    def _publish_hr(self) -> None:
+        if self._room is None or self._hr_identity is None or not self._hr_items:
+            return
+        payload = json.dumps({"type": "ui:hr_questions", "items": self._hr_items})
+        task = asyncio.create_task(
+            _ui_publish_to(self._room, payload, [self._hr_identity])
+        )
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+
     def _perform(self, action: EngineAction, *, by: str | None = None) -> None:
         """Speak one engine action. Single-flight; strong ref (GC safety)."""
         if action.kind is EngineActionKind.NONE:
@@ -1394,6 +1524,7 @@ class QuestionEngineDriver:
         task = asyncio.create_task(self._publish(json.dumps(payload)))
         self._bg.add(task)
         task.add_done_callback(self._bg.discard)
+        self._note_hr(event, ctx)
 
     async def _publish(self, payload: str) -> None:
         await _ui_room_publish(self._room, payload)
@@ -1572,6 +1703,31 @@ def _wire_hr_control(
                 logger.info("hr:skip_question ignored: no question engine")
                 return
             driver.hr_skip()
+            return
+
+        if mtype == "hr:queue_question":
+            # Relayed by the backend to this worker only (never the whole
+            # room: the candidate must not receive the question text).
+            if driver is not None:
+                driver.queue_hr_question(
+                    msg.get("id"), str(msg.get("phase_id") or ""), msg.get("text")
+                )
+                return
+            qid = str(msg.get("id") or "").strip()[:64]
+            if not qid:
+                return
+            refusal = json.dumps({"type": "ui:hr_questions", "items": [{
+                "id": qid,
+                "text": " ".join(str(msg.get("text") or "").split())[:500],
+                "phase": str(msg.get("phase_id") or ""),
+                "status": "rejected",
+                "reason": "this session runs without the question engine, so it has no question queue",
+            }]})
+            task = asyncio.create_task(
+                _ui_publish_to(ctx.room, refusal, [_hr_identity(interview_id)])
+            )
+            bg.add(task)
+            task.add_done_callback(bg.discard)
             return
 
         if mtype == "hr:mic":

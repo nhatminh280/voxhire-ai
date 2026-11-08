@@ -776,3 +776,32 @@ def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator()
     with pytest.raises(ValueError, match="orchestrator_languages"):
         Settings(orchestrator_languages=["vi", "en"])
     assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
+
+
+# ---------- the room mirror (ui:progress to all, ui:hr_questions to HR only) ----------
+
+class _PubRoom:
+    def __init__(self) -> None:
+        self.sent: list[tuple[dict, list | None]] = []
+        self.local_participant = self
+
+    async def publish_data(self, payload, *, reliable, destination_identities=None) -> None:
+        self.sent.append((json.loads(payload), destination_identities))
+
+
+async def test_room_mirror_publishes_changes_only_and_hr_text_to_hr_only():
+    room = _PubRoom()
+    mirror = agent_mod._RoomMirror(room, "hr-iv")
+    progress = {"phase": "qa", "parts": [], "accepts_hr_questions": True}
+    hr = [{"id": "hr-1", "text": "Câu HR?", "phase": "qa", "status": "queued"}]
+    mirror.on_view({"state": "in_qa", "progress": progress, "hr_questions": hr})
+    mirror.on_view({"state": "in_qa", "progress": progress, "hr_questions": hr})  # no change
+    await asyncio.sleep(0)
+    assert room.sent == [
+        ({"type": "ui:progress", **progress}, None),
+        ({"type": "ui:hr_questions", "items": hr}, ["hr-iv"]),
+    ]
+    mirror.republish()  # someone (re)joined
+    await asyncio.sleep(0)
+    assert [m["type"] for m, _ in room.sent[2:]] == ["ui:progress", "ui:hr_questions"]
+    assert all("Câu HR?" not in json.dumps(m) for m, to in room.sent if to is None)
