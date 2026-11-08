@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     assignment_endpoint: str
     coding_assistant_endpoint: str
     inspector_endpoint: str = "/api/v1/inspector/evaluate"
+    hr_assist_endpoint: str = "/api/v1/hr-assist"  # transcribe / polish an HR live question
     ai_request_timeout: float
     # The inspector runs a multi-turn tool loop on the LLM (each turn re-sends
     # the whole history) — a healthy run legitimately takes minutes, so it gets
@@ -221,6 +222,10 @@ class Settings(BaseSettings):
     @property
     def inspector_url(self) -> str:
         return f"{self.ai_service_url.rstrip('/')}{self.inspector_endpoint}"
+
+    @property
+    def hr_assist_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.hr_assist_endpoint}"
 
 
 @lru_cache

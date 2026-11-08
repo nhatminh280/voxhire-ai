@@ -340,6 +340,24 @@ class TranscriptAppendRequest(BaseModel):
     by: Literal["engine", "hr"] | None = None
 
 
+class HrQuestionDraft(BaseModel):
+    """An HR live question for one part of the session (polish or queue)."""
+
+    phase_id: str = Field(..., min_length=1, max_length=64)
+    text: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _strip(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value
+
+
+class HrQuestionPolishRequest(HrQuestionDraft):
+    """A raw draft to polish (a speech transcript may run longer)."""
+
+    text: str = Field(..., min_length=1, max_length=1000)
+
+
 class HRControlRequest(BaseModel):
     """An HR observer control action (POST /{id}/hr/control, P12 tier 1)."""
 

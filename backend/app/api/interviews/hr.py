@@ -1,10 +1,20 @@
 """HR-facing routes: the interview list, detail, and the live observer
-controls (P12 tier 1: skip / mute / unmute / end, plus tier-1.5 speak)."""
+controls (P12 tier 1: skip / mute / unmute / end, plus tier-1.5 speak), and
+the observer's live questions (dictate -> polish -> queue at the end of a
+part, see app/services/hr_questions.py)."""
 
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,10 +31,12 @@ from app.models.interview import Interview
 from app.models.user import User
 from app.schemas.interview import (
     HRControlRequest,
+    HrQuestionDraft,
+    HrQuestionPolishRequest,
     InterviewDetail,
     InterviewSummary,
 )
-from app.services import activity_log_service, livekit_service
+from app.services import activity_log_service, hr_questions, livekit_service
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 
@@ -194,3 +206,114 @@ async def hr_control(
         event_data={"action": req.action, "actor_id": observer_id},
     )
     return {"ok": True, "action": req.action, "status": interview.status}
+
+
+# ── HR live questions ────────────────────────────────────────────────────────
+
+MAX_DICTATION_BYTES = 10 * 1024 * 1024
+
+
+def _check_live_owner(interview: Interview, caller: User) -> None:
+    """Same gate as the observer controls: the owning HR user, live session."""
+    if interview.created_by is not None and interview.created_by != caller.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the HR user who created this interview may add questions",
+        )
+    if interview.status not in (InterviewStatus.SCHEDULED, InterviewStatus.IN_PROGRESS):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Interview has no live session",
+        )
+
+
+def _raise(exc: hr_questions.HrQuestionError) -> None:
+    raise HTTPException(status_code=exc.status, detail=exc.reason) from exc
+
+
+@router.post(
+    "/{interview_id}/hr/questions/transcribe",
+    summary="HR live question: speech-to-text of the dictated draft (session language)",
+)
+async def transcribe_hr_question(
+    interview_id: UUID,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+    caller: User = Depends(get_current_user),
+) -> dict:
+    interview = await _get_or_404(session, interview_id)
+    _check_live_owner(interview, caller)
+    audio = await file.read()
+    if not audio:
+        raise HTTPException(status_code=422, detail="The recording is empty")
+    if len(audio) > MAX_DICTATION_BYTES:
+        raise HTTPException(status_code=413, detail="The recording is too long")
+    try:
+        return await hr_questions.transcribe(
+            interview, audio, file.filename or "", file.content_type or ""
+        )
+    except hr_questions.HrQuestionError as exc:
+        _raise(exc)
+
+
+@router.post(
+    "/{interview_id}/hr/questions/polish",
+    summary="HR live question: rewrite the draft as one question in the session language",
+)
+async def polish_hr_question(
+    interview_id: UUID,
+    req: HrQuestionPolishRequest,
+    session: AsyncSession = Depends(get_session),
+    caller: User = Depends(get_current_user),
+) -> dict:
+    interview = await _get_or_404(session, interview_id)
+    _check_live_owner(interview, caller)
+    try:
+        return await hr_questions.polish(interview, req.phase_id, req.text)
+    except hr_questions.HrQuestionError as exc:
+        _raise(exc)
+
+
+@router.post(
+    "/{interview_id}/hr/questions",
+    status_code=status.HTTP_201_CREATED,
+    summary="HR live question: queue the reviewed question at the end of a part",
+)
+async def queue_hr_question(
+    interview_id: UUID,
+    req: HrQuestionDraft,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    caller: User = Depends(get_current_user),
+) -> dict:
+    """Queue at the END of the chosen part (running or still to come).
+
+    A part that is over, on its last question / last minutes, or not a
+    spoken part is refused with 409 and the reason. Orchestrator sessions
+    answer at once (``queued``); legacy sessions answer ``pending`` and the
+    worker reports the outcome to the observer page (``ui:hr_questions``).
+    """
+    interview = await _get_or_404(session, interview_id)
+    _check_live_owner(interview, caller)
+    try:
+        result = await hr_questions.queue(interview, req.phase_id, req.text)
+    except hr_questions.HrQuestionError as exc:
+        await activity_log_service.log(
+            session, "hr_question", interview_id=interview.id, actor_type="hr",
+            actor_id=f"hr-{interview_id}",
+            event_data={"phase_id": req.phase_id, "text": req.text, "rejected": exc.reason},
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        await session.commit()
+        _raise(exc)
+    await activity_log_service.log(
+        session, "hr_question", interview_id=interview.id, actor_type="hr",
+        actor_id=f"hr-{interview_id}",
+        event_data={"phase_id": req.phase_id, "text": req.text, "id": result["id"],
+                    "status": result["status"]},
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    await session.commit()
+    return result

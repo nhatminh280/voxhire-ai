@@ -86,6 +86,19 @@ async def _send_after(prev: asyncio.Task | None, iid: str, event: dict) -> None:
         )
 
 
+async def send_event_now(interview: Interview, event: dict) -> dict:
+    """POST one event and return the session view (the caller needs the
+    answer: e.g. whether an HR question was accepted or ``rejected``).
+
+    Raises on transport/HTTP failure; ordering with the fire-and-forget
+    forwards is not needed for the events sent this way (HR actions)."""
+    url = f"{settings.orchestrator_url.rstrip('/')}/sessions/{interview.id}/events"
+    async with httpx.AsyncClient(timeout=settings.orchestrator_event_timeout) as client:
+        resp = await client.post(url, json=event)
+        resp.raise_for_status()
+        return resp.json()
+
+
 def code_run_event(run: dict, problem_index: int | None) -> dict:
     """``code_run {passed, total, failures}`` from a RunCodeResponse dict."""
     failures = [

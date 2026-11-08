@@ -26,20 +26,47 @@ def meeting_url_for(interview_id: UUID, token: str | None = None) -> str:
     return f"{url}?t={token}" if token else url
 
 
-async def send_room_data(room_name: str, payload: dict) -> None:
-    """Broadcast a JSON data message to all participants in a LiveKit room."""
+async def send_room_data(
+    room_name: str,
+    payload: dict,
+    destination_identities: list[str] | None = None,
+) -> None:
+    """Send a JSON data message into a LiveKit room: to every participant, or
+    only to ``destination_identities`` (e.g. HR-only data the candidate's
+    browser must never receive)."""
     lkapi = api.LiveKitAPI(
         url=_http_url(settings.livekit_url),
         api_key=settings.livekit_api_key,
         api_secret=settings.livekit_api_secret,
     )
     try:
-        await lkapi.room.send_data(
-            api.SendDataRequest(
-                room=room_name,
-                data=json.dumps(payload).encode(),
-            )
+        request = api.SendDataRequest(
+            room=room_name,
+            data=json.dumps(payload).encode(),
         )
+        if destination_identities:
+            request.destination_identities.extend(destination_identities)
+        await lkapi.room.send_data(request)
+    finally:
+        await lkapi.aclose()
+
+
+def _is_agent(identity: str) -> bool:
+    return identity.startswith("agent-") or identity == settings.livekit_agent_name
+
+
+async def agent_identities(room_name: str) -> list[str]:
+    """Identities of the interview agent(s) in the room (empty: no worker)."""
+    lkapi = api.LiveKitAPI(
+        url=_http_url(settings.livekit_url),
+        api_key=settings.livekit_api_key,
+        api_secret=settings.livekit_api_secret,
+    )
+    try:
+        participants = await lkapi.room.list_participants(
+            api.ListParticipantsRequest(room=room_name)
+        )
+        return [p.identity for p in participants.participants if _is_agent(p.identity)]
     finally:
         await lkapi.aclose()
 
