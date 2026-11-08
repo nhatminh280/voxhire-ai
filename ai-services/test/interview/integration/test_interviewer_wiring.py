@@ -138,6 +138,8 @@ class _FakeLocalParticipant:
                 f"ui:transcript:{msg['role']}:{msg['final']}:{msg['text']}"
             )
             return
+        if msg.get("type") == "ui:proctor_count":
+            return  # asserted through room.published (order-free)
         self._calls.append(
             f"publish:{msg['action']}:{reliable}:"
             f"{','.join(destination_identities or [])}"
@@ -419,6 +421,55 @@ async def test_proctoring_warning_mutes_mic_before_speaking():
     assert session.calls[4] == "wait_for_playout"
     assert session.calls[5] == "clear_user_turn"
     assert session.calls[6] == "publish:restore:True:candidate-iv-1"
+
+
+async def test_proctoring_warning_publishes_the_count_to_the_room():
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    ctx = _FakeContext(room)
+
+    _wire_proctoring(
+        session, ctx, asyncio.Event(), asyncio.Event(), _FakeBackend(), "iv-1", "vi"
+    )
+    room.emit(
+        "data_received",
+        _Packet({"type": "proctor:violation", "kind": "tab_switch", "severity": "high"}),
+    )
+    await _wait_for_call(session.calls, "publish:restore")
+
+    counts = [m for m in room.published if m["type"] == "ui:proctor_count"]
+    assert counts == [{
+        "type": "ui:proctor_count", "count": 1, "max": 5,
+        "kind": "tab_switch", "ending": False,
+    }]
+
+    # A reloaded page / late observer gets the current count again.
+    room.emit("participant_connected", object())
+    await asyncio.sleep(0)
+    counts = [m for m in room.published if m["type"] == "ui:proctor_count"]
+    assert len(counts) == 2 and counts[-1]["count"] == 1
+
+
+async def test_low_severity_and_unknown_kinds_are_not_counted():
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+    ctx = _FakeContext(room)
+
+    _wire_proctoring(
+        session, ctx, asyncio.Event(), asyncio.Event(), _FakeBackend(), "iv-1", "en"
+    )
+    room.emit(
+        "data_received",
+        _Packet({"type": "proctor:violation", "kind": "gaze_away", "severity": "low"}),
+    )
+    room.emit(
+        "data_received",
+        _Packet({"type": "proctor:violation", "kind": "made_up", "severity": "high"}),
+    )
+    room.emit("participant_connected", object())
+    await asyncio.sleep(0.01)
+
+    assert [m for m in room.published if m["type"] == "ui:proctor_count"] == []
 
 
 async def test_proctoring_warning_continues_when_mic_ack_times_out(monkeypatch):

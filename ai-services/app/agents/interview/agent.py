@@ -1656,6 +1656,29 @@ def _wire_proctoring(
     reminder_task: asyncio.Task | None = None
     # Strong refs for fire-and-forget re-assert publishes (GC safety).
     bg: set[asyncio.Task] = set()
+    last_kind: str | None = None
+
+    def _publish_count(ending: bool = False) -> None:
+        """``ui:proctor_count`` to the whole room: the candidate's screen shows
+        it as a deterrent and the HR observer sees the same number. It is
+        exactly the counter that ends the session at ``_PROCTOR_END_AFTER``."""
+        payload = json.dumps({
+            "type": "ui:proctor_count",
+            "count": total_violations,
+            "max": _PROCTOR_END_AFTER,
+            "kind": last_kind,
+            "ending": ending,
+        })
+        task = asyncio.create_task(_ui_room_publish(ctx.room, payload))
+        bg.add(task)
+        task.add_done_callback(bg.discard)
+
+    @ctx.room.on("participant_connected")
+    def _on_joined(_participant) -> None:  # noqa: ANN001 (livekit Participant)
+        # A reloaded candidate page or a late HR observer gets the count
+        # again (the counter lives in this worker, not in the browser).
+        if total_violations and not closed.is_set():
+            _publish_count()
 
     async def _mute_candidate(lock_id: str) -> None:
         fut = asyncio.get_running_loop().create_future()
@@ -1703,7 +1726,7 @@ def _wire_proctoring(
 
     @ctx.room.on("data_received")
     def _on_data(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
-        nonlocal last_reminder, reminder_task, total_violations
+        nonlocal last_reminder, reminder_task, total_violations, last_kind
         try:
             msg = json.loads(bytes(packet.data).decode())
         except Exception:  # noqa: BLE001 - ignore non-JSON / unrelated packets
@@ -1761,8 +1784,11 @@ def _wire_proctoring(
         count = total_violations
         line, ending = _proctor_line(kind, count, language)
         if not line:
-            return  # unknown kind — nothing to say
+            total_violations -= 1  # unknown kind: not a warning, not counted
+            return
         last_reminder = now
+        last_kind = kind
+        _publish_count(ending)
 
         async def _act() -> None:
             # Block pacing while the warning itself is queued so it does not
