@@ -4,6 +4,12 @@ import RULES from '@/data/interviewRules.json'
 import NowAsking from '@/components/NowAsking.jsx'
 import ProctorBadge from '@/components/ProctorBadge.jsx'
 import { roomText } from '@/utils/sessionLanguage.js'
+import {
+  HEARTBEAT_MS,
+  acquireSession,
+  releaseSession,
+  renewSession,
+} from '@/utils/candidateSession.js'
 import AssignmentPanel from '@/components/AssignmentPanel.jsx'
 import PhaseSidebar from '@/components/PhaseSidebar.jsx'
 import LiveTranscript from '@/components/LiveTranscript.jsx'
@@ -289,6 +295,18 @@ export default function InterviewRoom({ interviewId }) {
     }
   }, [interviewId])
 
+  // One candidate session at a time: another tab/device took over → close
+  // this page WITHOUT uploading its recording (the new page records now).
+  const supersededRef = useRef(false)
+  const supersede = useCallback(() => {
+    if (supersededRef.current) return
+    supersededRef.current = true
+    finalizedRef.current = true
+    setProctoringActive(false)
+    recorderRef.current?.stop?.()?.catch?.(() => {})
+    setPhase('superseded')
+  }, [])
+
   const handleDataMessage = useCallback((msg) => {
     if (msg.type === 'ui:switch_mode') {
       setMode(msg.mode)
@@ -367,21 +385,40 @@ export default function InterviewRoom({ interviewId }) {
   const wasConnectedRef = useRef(false)
   useEffect(() => {
     if (livekit.status === 'connected') wasConnectedRef.current = true
-    else if (wasConnectedRef.current && livekit.status === 'idle') {
-      setPhase('saving')
-      finalizeRecording().finally(() => setPhase('ended'))
+    else if (wasConnectedRef.current && livekit.status === 'idle' && !supersededRef.current) {
+      // Kicked because another tab took over? Then this page just closes.
+      renewSession(interviewId).then((held) => {
+        if (held === false) {
+          supersede()
+          return
+        }
+        setPhase('saving')
+        finalizeRecording().finally(() => setPhase('ended'))
+      })
     }
-  }, [livekit.status, finalizeRecording])
+  }, [livekit.status, finalizeRecording, interviewId, supersede])
+
+  // Renew the session lease while the room is open; losing it = superseded.
+  useEffect(() => {
+    if (!['connecting', 'chatting', 'final'].includes(phase)) return undefined
+    const timer = setInterval(() => {
+      renewSession(interviewId).then((held) => { if (held === false) supersede() })
+    }, HEARTBEAT_MS)
+    return () => clearInterval(timer)
+  }, [phase, interviewId, supersede])
 
   // Last resort: flush on page hide and on unmount (navigation away).
   useEffect(() => {
-    const onHide = () => { finalizeRecording() }
+    const onHide = () => {
+      finalizeRecording()
+      releaseSession(interviewId)
+    }
     window.addEventListener('pagehide', onHide)
     return () => {
       window.removeEventListener('pagehide', onHide)
       finalizeRecording()
     }
-  }, [finalizeRecording])
+  }, [finalizeRecording, interviewId])
 
   // Cheating detection: delayed by 25s from when chatting begins
   useProctoring(
@@ -466,9 +503,23 @@ export default function InterviewRoom({ interviewId }) {
     return () => { cancelled = true }
   }, [interviewId, livekit.status, livekit.reconnects])
 
-  async function startInterview() {
+  async function startInterview({ takeover = false } = {}) {
     setErrMsg('')
     setAgentReady(false)
+    // One candidate session at a time: hold the lease before joining.
+    let lease
+    try {
+      lease = await acquireSession(interviewId, { takeover })
+    } catch {
+      setErrMsg('Could not reach the server. Check your connection and try again.')
+      return
+    }
+    if (!lease.ok) {
+      if (lease.code === 'session_active') setPhase('locked')
+      else setErrMsg('Could not open the interview. Please reload the page.')
+      return
+    }
+    if (phase === 'locked') setPhase('ready')
     const started = await recorder.start()
     if (!started) {
       setErrMsg('Camera access is required to join the interview. Please allow your camera and microphone, then try again.')
@@ -489,6 +540,46 @@ export default function InterviewRoom({ interviewId }) {
     setMode('interview')
     setAgentAssignment(null)
     setAgentProblem(null)
+  }
+
+  // ── One session at a time ────────────────────────────────────────────────────
+
+  const lockText = roomText(interview?.language)
+  if (phase === 'locked' || (phase === 'connecting' && livekit.status === 'failed' && livekit.errorStatus === 409)) {
+    return (
+      <Shell interview={null}>
+        <div style={{ ...centeredStyle, flexDirection: 'column', gap: 18, padding: '0 24px' }}>
+          <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'rgba(251,191,36,0.1)', border: '2px solid rgba(251,191,36,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fbbf24' }}>
+            <Icon name="shield" size={24} />
+          </div>
+          <div style={{ textAlign: 'center', maxWidth: 380 }}>
+            <p style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 600, color: '#fbbf24' }}>{lockText.lockedTitle}</p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--color-muted)', lineHeight: 1.6 }}>{lockText.lockedBody}</p>
+          </div>
+          <button className="btn btn--primary" onClick={() => startInterview({ takeover: true })}>
+            {lockText.takeOver}
+          </button>
+          <p style={{ margin: 0, fontSize: 12, color: 'var(--color-muted)' }}>{lockText.lockedHint}</p>
+          {errMsg && <p style={{ margin: 0, fontSize: 12.5, color: '#ff6b6b' }}>{errMsg}</p>}
+        </div>
+      </Shell>
+    )
+  }
+
+  if (phase === 'superseded') {
+    return (
+      <Shell interview={null}>
+        <div style={{ ...centeredStyle, flexDirection: 'column', gap: 18, padding: '0 24px' }}>
+          <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'rgba(156,163,175,0.08)', border: '2px solid rgba(156,163,175,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9ca3af' }}>
+            <Icon name="shield" size={24} />
+          </div>
+          <div style={{ textAlign: 'center', maxWidth: 380 }}>
+            <p style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 600, color: '#9ca3af' }}>{lockText.supersededTitle}</p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--color-muted)', lineHeight: 1.6 }}>{lockText.supersededBody}</p>
+          </div>
+        </div>
+      </Shell>
+    )
   }
 
   // ── Loading ──────────────────────────────────────────────────────────────────
@@ -710,7 +801,7 @@ export default function InterviewRoom({ interviewId }) {
                 {interview?.position}
               </p>
             </div>
-            <button className="btn btn--primary" onClick={startInterview}>
+            <button className="btn btn--primary" onClick={() => startInterview()}>
               <Icon name="spark" size={16} />
               Start Interview
             </button>

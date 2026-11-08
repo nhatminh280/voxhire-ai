@@ -51,6 +51,21 @@ async def send_room_data(
         await lkapi.aclose()
 
 
+async def remove_participant(room_name: str, identity: str) -> None:
+    """Kick one participant out of the room (e.g. a superseded candidate tab)."""
+    lkapi = api.LiveKitAPI(
+        url=_http_url(settings.livekit_url),
+        api_key=settings.livekit_api_key,
+        api_secret=settings.livekit_api_secret,
+    )
+    try:
+        await lkapi.room.remove_participant(
+            api.RoomParticipantIdentity(room=room_name, identity=identity)
+        )
+    finally:
+        await lkapi.aclose()
+
+
 def _is_agent(identity: str) -> bool:
     return identity.startswith("agent-") or identity == settings.livekit_agent_name
 

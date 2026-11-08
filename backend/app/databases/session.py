@@ -69,5 +69,8 @@ async def init_db() -> None:
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS problem_deadline DOUBLE PRECISION",
             # Issue 4A: HR's structured interview checklist.
             "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS config JSONB",
+            # One candidate session at a time (candidate_session lease).
+            "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS candidate_session_id VARCHAR(64)",
+            "ALTER TABLE interviews ADD COLUMN IF NOT EXISTS candidate_session_seen_at TIMESTAMPTZ",
         ]:
             await conn.execute(sa.text(stmt))

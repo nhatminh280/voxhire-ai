@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from fastapi import Depends, Header, HTTPException, Query, status
+from fastapi import Depends, Header, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy import select
@@ -12,6 +12,7 @@ from app.config import settings
 from app.databases.session import get_session
 from app.models.interview import Interview
 from app.models.user import User
+from app.services import candidate_session
 from app.services.auth_service import decode_candidate_token, decode_token
 
 _bearer = HTTPBearer()
@@ -88,7 +89,7 @@ async def _hr_user(token: str, session: AsyncSession) -> Optional[User]:
         return None
 
 
-def interview_access(*, candidate: bool) -> Callable:
+def interview_access(*, candidate: bool, check_session: bool = True) -> Callable:
     """Dependency factory guarding one interview's routes.
 
     Accepts, in order: the internal service key (``X-Service-Key``), the HR
@@ -98,12 +99,19 @@ def interview_access(*, candidate: bool) -> Callable:
     (``X-Candidate-Token`` header, or ``ct`` query for EventSource).
     Anything else is 401; a valid credential for the wrong interview or a
     staff-only route is 403.
+
+    One candidate session at a time (services/candidate_session.py): a
+    candidate WRITE (any non-GET) from a page that does not hold the live
+    lease (``X-Candidate-Session``) is 409 ``session_superseded``.
+    ``check_session=False`` exempts the lease routes themselves.
     """
 
     async def _dep(
+        request: Request,
         interview_id: uuid.UUID,
         x_service_key: Optional[str] = Header(None, alias="X-Service-Key"),
         x_candidate_token: Optional[str] = Header(None, alias="X-Candidate-Token"),
+        x_candidate_session: Optional[str] = Header(None, alias="X-Candidate-Session"),
         access_token: Optional[str] = Query(None),
         ct: Optional[str] = Query(None),
         creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
@@ -117,7 +125,10 @@ def interview_access(*, candidate: bool) -> Callable:
             return await _owner_principal(user, interview_id, session)
         cand = x_candidate_token or ct
         if cand:
-            return _candidate_principal(cand, interview_id, allowed=candidate)
+            principal = _candidate_principal(cand, interview_id, allowed=candidate)
+            if check_session and request.method not in ("GET", "HEAD", "OPTIONS"):
+                await _check_candidate_session(interview_id, x_candidate_session, session)
+            return principal
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
@@ -125,6 +136,20 @@ def interview_access(*, candidate: bool) -> Callable:
         )
 
     return _dep
+
+
+async def _check_candidate_session(
+    interview_id: uuid.UUID, session_id: Optional[str], session: AsyncSession
+) -> None:
+    interview = await session.get(Interview, interview_id)
+    if interview is not None and not candidate_session.may_write(interview, session_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "session_superseded",
+                "message": "This interview is open in another tab or device.",
+            },
+        )
 
 
 def _service_principal(key: str) -> Principal:

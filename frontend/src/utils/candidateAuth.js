@@ -23,7 +23,23 @@ export function candidateToken(interviewId) {
   }
 }
 
+// One candidate session at a time: this page's lease id (random per page
+// load, never shared with another tab). Sent on every candidate call so the
+// backend refuses writes from a page that lost the lease to another tab.
+let pageSession = null
+
+export function setCandidateSession(interviewId, sessionId) {
+  pageSession = sessionId ? { interviewId, sessionId } : null
+}
+
+export function candidateSessionId(interviewId) {
+  return pageSession && pageSession.interviewId === interviewId ? pageSession.sessionId : null
+}
+
 export function candidateHeaders(interviewId) {
   const token = candidateToken(interviewId)
-  return token ? { 'X-Candidate-Token': token } : {}
+  const headers = token ? { 'X-Candidate-Token': token } : {}
+  const sessionId = candidateSessionId(interviewId)
+  if (sessionId) headers['X-Candidate-Session'] = sessionId
+  return headers
 }

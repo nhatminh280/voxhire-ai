@@ -100,6 +100,12 @@ class Interview(Base):
     # — and its server deadline (epoch seconds) so a reload restores both (B5).
     current_problem_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     problem_deadline: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # One candidate session at a time (services/candidate_session.py): the
+    # tab/device holding the lease and its last heartbeat.
+    candidate_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    candidate_session_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Evaluation report (mocked for now)
     report: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

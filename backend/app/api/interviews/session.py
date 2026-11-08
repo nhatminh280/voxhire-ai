@@ -19,12 +19,14 @@ from fastapi import (
     status,
 )
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     CANDIDATE_OR_STAFF,
     STAFF_ONLY,
     get_current_user_optional,
+    interview_access,
     require_hr_or_service,
 )
 from app.api.interviews._shared import (
@@ -53,6 +55,7 @@ from app.schemas.interview import (
 from app.schemas.plan import InterviewPlan
 from app.services import (
     activity_log_service,
+    candidate_session,
     candidate_view,
     interview_agent,
     livekit_service,
@@ -287,6 +290,7 @@ async def join_token(
     role: str = "candidate",
     session: AsyncSession = Depends(get_session),
     caller: User | None = Depends(get_current_user_optional),
+    x_candidate_session: str | None = Header(None, alias="X-Candidate-Session"),
 ) -> JoinTokenResponse:
     role = (role or "candidate").lower()
     if role not in _JOIN_ROLES:
@@ -309,6 +313,17 @@ async def join_token(
     if role == "hr":
         return await _mint_observer_join(
             interview, session, request, caller, interview_id
+        )
+
+    # One candidate session at a time: a page that does not hold the live
+    # lease gets no room token (it must acquire / take over first).
+    if caller is None and not candidate_session.may_write(interview, x_candidate_session):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "session_active",
+                "message": "This interview is already open in another tab or device.",
+            },
         )
 
     # Server-chosen identity ALWAYS (P12): the worker's sender-trust checks
@@ -353,6 +368,104 @@ async def join_token(
         identity=token_identity,
         expires_in=settings.livekit_token_ttl,
     )
+
+
+# ── One candidate session at a time (the session lease) ──────────────────────
+
+CANDIDATE_LEASE = Depends(interview_access(candidate=True, check_session=False))
+
+
+class CandidateSessionRequest(BaseModel):
+    session_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    takeover: bool = False
+
+
+@router.post(
+    "/{interview_id}/candidate-session",
+    dependencies=[CANDIDATE_LEASE],
+    summary="Candidate page: take the one-session lease (or take over another tab)",
+)
+async def acquire_candidate_session(
+    request: Request,
+    interview_id: UUID,
+    req: CandidateSessionRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """409 ``session_active`` while another tab/device holds a live lease,
+    unless ``takeover``: then the old page is kicked from the room and its
+    later writes are refused; the takeover is in the activity log."""
+    interview = await _get_or_404(session, interview_id)
+    result = candidate_session.acquire(interview, req.session_id, takeover=req.takeover)
+    if not result["acquired"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "session_active",
+                "message": "This interview is already open in another tab or device.",
+            },
+        )
+    if result["took_over"]:
+        await activity_log_service.log(
+            session,
+            "candidate_session_takeover",
+            interview_id=interview.id,
+            actor_type="candidate",
+            event_data={"from": result["took_over"][:8], "to": req.session_id[:8]},
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+    await session.commit()
+    if result["took_over"] and interview.room_name:
+        try:  # best effort: the old page also learns it from its heartbeat
+            await livekit_service.remove_participant(
+                interview.room_name, f"candidate-{interview_id}"
+            )
+        except Exception:  # noqa: BLE001 - not in the room / LiveKit down
+            pass
+    return {
+        "session_id": req.session_id,
+        "lease_ttl_s": candidate_session.LEASE_TTL_S,
+        "took_over": bool(result["took_over"]),
+    }
+
+
+@router.post(
+    "/{interview_id}/candidate-session/heartbeat",
+    dependencies=[CANDIDATE_LEASE],
+    summary="Candidate page: renew the one-session lease",
+)
+async def renew_candidate_session(
+    interview_id: UUID,
+    req: CandidateSessionRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    interview = await _get_or_404(session, interview_id)
+    if not candidate_session.renew(interview, req.session_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "session_superseded",
+                "message": "This interview is open in another tab or device.",
+            },
+        )
+    await session.commit()
+    return {"ok": True}
+
+
+@router.post(
+    "/{interview_id}/candidate-session/release",
+    dependencies=[CANDIDATE_LEASE],
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Candidate page: drop the lease on page hide (sendBeacon, ?ct=)",
+)
+async def release_candidate_session(
+    interview_id: UUID,
+    req: CandidateSessionRequest,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    interview = await _get_or_404(session, interview_id)
+    if candidate_session.release(interview, req.session_id):
+        await session.commit()
 
 
 @router.post(
