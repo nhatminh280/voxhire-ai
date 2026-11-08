@@ -25,6 +25,7 @@ import logging
 
 import httpx
 
+from app.common.language import normalize_language
 from app.config import settings
 from app.models.interview import Interview
 
@@ -43,8 +44,8 @@ def enabled_for(interview: Interview) -> bool:
     """True when forwarding is configured and this session is Orchestrator-run."""
     if not settings.orchestrator_url.strip():
         return False
-    lang = (interview.language or "").lower()
-    return bool(lang) and any(
+    lang = normalize_language(interview.language)
+    return any(
         lang.startswith(p.lower()) for p in settings.orchestrator_languages if p
     )
 

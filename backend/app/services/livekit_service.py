@@ -4,6 +4,7 @@ from uuid import UUID
 
 from livekit import api
 
+from app.common.language import normalize_language
 from app.config import settings
 
 
@@ -78,7 +79,8 @@ async def dispatch_interview_agent(
     try:
         metadata = {
             "interview_id": str(interview_id),
-            "config": {"language": (language or "en").lower()},
+            # The worker routes on this (vi -> Orchestrator): always en / vi.
+            "config": {"language": normalize_language(language)},
         }
         dispatch = await lkapi.agent_dispatch.create_dispatch(
             api.CreateAgentDispatchRequest(

@@ -15,6 +15,7 @@ from email.utils import make_msgid
 
 import aiosmtplib
 
+from app.common.language import normalize_language
 from app.config import settings
 from app.models.interview import Interview
 
@@ -53,7 +54,7 @@ def _build_invite(interview: Interview) -> EmailMessage:
     slot = _format_slot(interview.scheduled_at) if interview.scheduled_at else None
     position = (interview.position or "").strip()
 
-    if interview.language == "vi":
+    if normalize_language(interview.language) == "vi":
         fallback_name = "Ứng viên"
         position_clause = f" cho vị trí {position}" if position else ""
         subject = f"Thư mời phỏng vấn{position_clause} — VoxHire"

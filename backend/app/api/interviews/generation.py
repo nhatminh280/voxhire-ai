@@ -27,6 +27,7 @@ from app.api.interviews._shared import (
     _plan_config,
 )
 from app.common.enums import InterviewStatus
+from app.common.language import parse_language
 from app.config import settings
 from app.databases.session import get_session
 from app.models.user import User
@@ -89,6 +90,19 @@ def _parse_choice(value: str | None, allowed: tuple[str, ...], field: str) -> st
             detail=f"Invalid {field} {value!r}. Use one of: {', '.join(allowed)} (or auto).",
         )
     return v
+
+
+def _parse_language(raw: str | None) -> str:
+    """The session language HR picked: ``en`` or ``vi`` (422 otherwise).
+
+    Fixed for the whole session once the draft exists — see
+    app/common/language.py."""
+    try:
+        return parse_language(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
 
 def _parse_config(raw: str | None) -> dict | None:
@@ -192,6 +206,7 @@ async def generate_link(
     parsed_level = _parse_choice(level, _LEVELS, "level")
     parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
     parsed_config = _parse_config(config)
+    parsed_language = _parse_language(interview_language)
     parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
@@ -203,7 +218,7 @@ async def generate_link(
         special_requirements=special_requirements,
         candidate_name=candidate_name,
         candidate_email=candidate_email,
-        language=(interview_language or "en").lower(),
+        language=parsed_language,
         scheduled_at=parsed_scheduled_at,
         created_by=current_user.id,
         level=parsed_level,
@@ -288,6 +303,7 @@ async def create_draft(
     parsed_level = _parse_choice(level, _LEVELS, "level")
     parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
     parsed_config = _parse_config(config)
+    parsed_language = _parse_language(interview_language)
     parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
@@ -299,7 +315,7 @@ async def create_draft(
         special_requirements=special_requirements,
         candidate_name=candidate_name,
         candidate_email=candidate_email,
-        language=(interview_language or "en").lower(),
+        language=parsed_language,
         scheduled_at=parsed_scheduled_at,
         created_by=current_user.id,
         level=parsed_level,
