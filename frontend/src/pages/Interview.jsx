@@ -1,67 +1,31 @@
 import { useRef, useState } from 'react'
 import { Icon, Spinner } from '../components/icons.jsx'
-import { ReasoningStream } from '../components/ReasoningStream.jsx'
 import SchedulerModal from '../components/SchedulerModal.jsx'
-import LinkBox from '../components/LinkBox.jsx'
 import InterviewChecklist from '../components/InterviewChecklist.jsx'
 import { EMPTY } from '../constants/interview.js'
 import { createDraft } from '../utils/interviews.js'
 
-export default function Interview({ onCreate }) {
+export default function Interview() {
   const [form, setForm] = useState(EMPTY)
-  const [created, setCreated] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [showScheduler, setShowScheduler] = useState(false)
   const fileRef = useRef(null)
-  // The link is revealed only once BOTH the API result is in AND the mock
-  // reasoning flow has finished narrating (the API call is usually faster than
-  // the animation). Whichever finishes last triggers the reveal. Refs, not
-  // state, so the two async completion points coordinate without an effect.
-  const recordRef = useRef(null)
-  const reasoningDoneRef = useRef(false)
-
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
   const valid = form.candidateName.trim() && form.email.trim() && form.role.trim() && form.jd.trim() && form.cvFile
-
-  function reveal(record) {
-    setCreated(record)
-    setForm(EMPTY)
-    if (fileRef.current) fileRef.current.value = ''
-    setLoading(false)
-    recordRef.current = null
-    reasoningDoneRef.current = false
-  }
-
-  function handleReasoningComplete() {
-    reasoningDoneRef.current = true
-    if (recordRef.current) reveal(recordRef.current)
-  }
 
   async function submitWithSlot(scheduledAt) {
     setShowScheduler(false)
     setError(null)
-    recordRef.current = null
-    reasoningDoneRef.current = false
     setLoading(true)
     try {
-      if (scheduledAt === 'instant') {
-        // Instant path: the deprecated /generate-link alias runs the whole
-        // pipeline (draft → plan → auto-approve) in one request, so the link
-        // it returns is already approved — reveal it here as before.
-        const resolvedAt = new Date().toISOString()
-        const record = await onCreate({ ...form, scheduledAt: resolvedAt })
-        // Park the result; reveal only after the reasoning flow finishes too.
-        recordRef.current = record
-        if (reasoningDoneRef.current) reveal(record)
-      } else {
-        // Scheduled path (P9): create a DRAFT and hand off to the review
-        // page — the link + invite email exist only after HR approves there.
-        const draft = await createDraft({ ...form, scheduledAt })
-        window.location.assign(`/plan/${draft.interview_id}`)
-      }
+      // Every interview goes draft → HR review → approve: the AI-drafted
+      // question set, test and script are read (and edited) by HR before any
+      // link exists. "Instant" only means the slot is "now" at approval.
+      const instant = scheduledAt === 'instant'
+      const draft = await createDraft({ ...form, scheduledAt: instant ? null : scheduledAt })
+      window.location.assign(`/plan/${draft.interview_id}${instant ? '?instant=1' : ''}`)
     } catch (err) {
-      // On failure there's nothing to narrate toward — stop immediately.
       setError(err.message)
       setLoading(false)
     }
@@ -267,25 +231,23 @@ export default function Interview({ onCreate }) {
 
         {/* Aside: created link */}
         <aside className="card aside-card">
-          <h3>Generated session</h3>
-          <p>The candidate-facing meeting link appears here.</p>
+          <h3>Review before the link</h3>
+          <p>Nothing reaches the candidate until you have reviewed and approved it.</p>
 
           {loading ? (
-            <ReasoningStream
-              role={form.role}
-              seniority={form.seniority}
-              candidateName={form.candidateName}
-              onComplete={handleReasoningComplete}
-            />
-          ) : !created ? (
+            <div className="empty">
+              <Spinner size={24} />
+              Creating the draft — the review page opens next…
+            </div>
+          ) : (
             <div className="empty">
               <div className="empty__icon">
                 <Icon name="link" size={30} />
               </div>
-              No interview created yet. Fill in the form and generate a link.
+              After you submit, review the question set, the test and the
+              interview script (edit anything you like). The link exists only
+              once you approve.
             </div>
-          ) : (
-            <LinkBox record={created} />
           )}
         </aside>
       </div>

@@ -171,17 +171,47 @@ export async function editPlanQuestions(interviewId, body) {
 // room + meeting link, flips the row to SCHEDULED and sends the invite email.
 // Optional `scheduledAt` (ISO string) overrides the slot held at draft time;
 // omitted entirely, no body is sent (an empty JSON body would 422).
-export async function approveInterview(interviewId, scheduledAt = null) {
+// `reviewed`: HR's confirmation ['questions', 'assignment', 'script'] — the
+// backend refuses an approval that does not name all three.
+export async function approveInterview(interviewId, scheduledAt = null, reviewed = []) {
+  const body = { reviewed }
+  if (scheduledAt) body.scheduled_at = scheduledAt
   const res = await fetch(`${API}/interviews/${interviewId}/approve`, {
     method: 'POST',
-    headers: { ...(scheduledAt ? { 'Content-Type': 'application/json' } : {}), ...authHeaders() },
-    ...(scheduledAt ? { body: JSON.stringify({ scheduled_at: scheduledAt }) } : {}),
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.detail || 'Failed to approve interview')
   }
   return res.json()
+}
+
+// HR hand edit of a draft (review before approval): the whole test, and the
+// interview script (the three briefs). Draft only — 409 after approval.
+async function _putDraft(url, body, fallback) {
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    const detail = Array.isArray(err.detail)
+      ? err.detail.map((d) => `${(d.loc || []).slice(1).join('.')}: ${d.msg}`).join('; ')
+      : err.detail
+    throw new Error(detail || fallback)
+  }
+  return res.json()
+}
+
+export function editAssignment(interviewId, assignment) {
+  return _putDraft(`${API}/interviews/${interviewId}/assignment`, assignment, 'Failed to save the test')
+}
+
+export function editPlanBriefs(interviewId, briefs) {
+  return _putDraft(`${API}/interviews/${interviewId}/plan/briefs`, briefs, 'Failed to save the script')
 }
 
 // Regenerate the coding/cognitive assignment for an interview (D4: refine

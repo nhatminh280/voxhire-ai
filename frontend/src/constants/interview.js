@@ -88,5 +88,5 @@ export const PLAN_POLL_MS = 5000
 // D4: refine edits the plan only — the assignment is untouched. Regenerating
 // the assignment is the separate action next to it, noted in the review UI.
 export const ASSIGNMENT_NOTE =
-  'Refine edits the plan only — the assignment is untouched. ' +
-  'Use "Regenerate assignment" below to redesign the task.'
+  'Refine edits the plan only — the test is untouched. Edit any part of the test above, ' +
+  'or use "Regenerate assignment" below to redesign it. Both lock at approval.'

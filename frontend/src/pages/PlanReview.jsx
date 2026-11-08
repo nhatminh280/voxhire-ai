@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '../components/icons.jsx'
 import { ReasoningStream } from '../components/ReasoningStream.jsx'
+import AssignmentEditor from '../components/AssignmentEditor.jsx'
+import AssignmentReview from '../components/AssignmentReview.jsx'
+import BriefsEditor from '../components/BriefsEditor.jsx'
 import LinkBox from '../components/LinkBox.jsx'
 import Markdown from '../components/Markdown.jsx'
 import PlanQuestionEditor from '../components/PlanQuestionEditor.jsx'
@@ -11,6 +14,8 @@ import { getToken } from '../utils/auth.js'
 import { summarizeConfig } from '../utils/interviewConfig.js'
 import {
   approveInterview,
+  editAssignment,
+  editPlanBriefs,
   editPlanQuestions,
   fetchInterview,
   fmtScheduled,
@@ -130,31 +135,13 @@ function ChatMessage({ msg }) {
   return <div className={cls}>{msg.content}</div>
 }
 
-// The concrete task the candidate will get (from the Assignment Agent).
-function AssignmentSummary({ assignment }) {
-  if (!assignment) {
-    return (
-      <p className="hint">
-        No assignment yet — it lands together with the plan.
-      </p>
-    )
-  }
-  const meta =
-    assignment.type === 'coding' && assignment.coding
-      ? `Coding · ${assignment.coding.mode === 'dsa' ? 'DSA' : 'Project'} · ${assignment.coding.difficulty || 'medium'}`
-      : assignment.type === 'cognitive' && assignment.cognitive
-        ? `Cognitive quiz · ${assignment.cognitive.topic} · ${(assignment.cognitive.questions || []).length} questions`
-        : assignment.type
-  return (
-    <>
-      <div className="assign-meta">{meta}</div>
-      {assignment.coding?.title && (
-        <div className="assign-title">{assignment.coding.title}</div>
-      )}
-      <p className="assign-summary">{assignment.summary}</p>
-    </>
-  )
-}
+// What HR must confirm having read before approving: every AI-drafted part
+// the candidate meets. A box un-ticks itself when that part changes.
+const REVIEW_ITEMS = [
+  ['questions', 'I reviewed the question set'],
+  ['assignment', 'I reviewed the test (every problem / question)'],
+  ['script', 'I reviewed the interview script (briefs)'],
+]
 
 // HR plan review (route /plan/:id) — the review-before-link flow (P9).
 // Refresh-safe: every view derives from GET /interviews/{id} plus the
@@ -172,6 +159,19 @@ export default function PlanReview({ interviewId }) {
   const [regenerating, setRegenerating] = useState(false)
   // Hand edit of the question set (issue 4B) — the editor owns its state.
   const [editing, setEditing] = useState(false)
+  // Hand edit of the test and of the script (review before approval).
+  const [editingTest, setEditingTest] = useState(false)
+  const [editingScript, setEditingScript] = useState(false)
+  // HR's review confirmation: { questions, assignment, script } → bool.
+  const [reviewed, setReviewed] = useState({})
+  const unreview = (...items) => setReviewed((r) => {
+    const next = { ...r }
+    items.forEach((item) => { delete next[item] })
+    return next
+  })
+  // "Instant link" from the create page: the slot is "now" at approval.
+  const instant = typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).get('instant') === '1'
   // The approve response — present only in the session that approved.
   const [link, setLink] = useState(null)
   const chatRef = useRef(null)
@@ -236,7 +236,7 @@ export default function PlanReview({ interviewId }) {
   async function handleRefine(e) {
     e.preventDefault()
     const text = message.trim()
-    if (!text || refining || approving || editing) return
+    if (!text || refining || approving || anyEditor) return
     pushChat({ role: 'hr', content: text })
     setMessage('')
     setRefining(true)
@@ -260,6 +260,7 @@ export default function PlanReview({ interviewId }) {
         })
       } else if (res.plan) {
         setData((d) => ({ ...d, plan: res.plan }))
+        unreview('questions', 'script')
         pushChat({
           role: 'agent',
           content: 'Plan updated — the question set below reflects your request.',
@@ -282,18 +283,42 @@ export default function PlanReview({ interviewId }) {
     const res = await editPlanQuestions(interviewId, body)
     setData((d) => ({ ...d, plan: res.plan }))
     setEditing(false)
+    unreview('questions')
     pushChat({
       role: 'agent',
       content: 'Your question edits are saved — the question set below is what the interviewer will use.',
     })
   }
 
+  async function handleSaveTest(body) {
+    const res = await editAssignment(interviewId, body)
+    setData((d) => ({ ...d, assignment: res.assignment }))
+    setEditingTest(false)
+    unreview('assignment')
+    pushChat({ role: 'agent', content: 'Your test edits are saved — the test below is exactly what the candidate gets.' })
+  }
+
+  async function handleSaveScript(briefs) {
+    const res = await editPlanBriefs(interviewId, briefs)
+    setData((d) => ({ ...d, plan: res.plan }))
+    setEditingScript(false)
+    unreview('script')
+    pushChat({ role: 'agent', content: 'Your script edits are saved — the interviewer and the Inspector use these briefs.' })
+  }
+
+  const anyEditor = editing || editingTest || editingScript
+  const allReviewed = REVIEW_ITEMS.every(([key]) => reviewed[key])
+
   async function handleApprove() {
-    if (approving || regenerating || editing) return
+    if (approving || regenerating || anyEditor || !allReviewed) return
     setApproving(true)
     setApproveError(null)
     try {
-      const res = await approveInterview(interviewId)
+      const res = await approveInterview(
+        interviewId,
+        instant ? new Date().toISOString() : null,
+        REVIEW_ITEMS.map(([key]) => key),
+      )
       setLink(res)
       // Keep the header in sync (status badge) without a refetch.
       setData((d) =>
@@ -314,15 +339,16 @@ export default function PlanReview({ interviewId }) {
   }
 
   async function handleRegenerate() {
-    if (regenerating || approving || editing) return
+    if (regenerating || approving || anyEditor) return
     setRegenerating(true)
     try {
       await regenerateAssignment(interviewId)
       const d = await fetchInterview(interviewId)
       setData(d)
+      unreview('assignment')
       pushChat({
         role: 'agent',
-        content: 'Assignment regenerated — the summary card shows the new task.',
+        content: 'Assignment regenerated — read the new test below before approving.',
       })
     } catch (err) {
       pushChat({ role: 'agent', content: err.message, error: true })
@@ -504,7 +530,7 @@ export default function PlanReview({ interviewId }) {
                   type="button"
                   className="btn btn--ghost btn--sm"
                   onClick={() => setEditing(true)}
-                  disabled={refining || approving || regenerating}
+                  disabled={refining || approving || regenerating || editingTest || editingScript}
                 >
                   Edit questions
                 </button>
@@ -539,31 +565,73 @@ export default function PlanReview({ interviewId }) {
                 briefs below instead.
               </p>
             )}
-            <div className="briefs">
-              <BriefSection
-                title="Interview brief"
-                markdown={plan.interview_brief}
-                defaultOpen={!phases.length}
-              />
-              <BriefSection
-                title="Evaluation brief"
-                markdown={plan.evaluation_brief}
-              />
-              <BriefSection
-                title="Assignment brief"
-                markdown={plan.assignment_brief}
-                defaultOpen={!phases.length}
-              />
+            <div className="plan-card__head" style={{ marginTop: 14 }}>
+              <h3>
+                <Icon name="doc" size={15} /> Interview script
+              </h3>
+              {loggedIn && !editingScript && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setEditingScript(true)}
+                  disabled={refining || approving || regenerating || editing || editingTest}
+                >
+                  Edit script
+                </button>
+              )}
             </div>
+            {editingScript ? (
+              <BriefsEditor
+                plan={plan}
+                onSave={handleSaveScript}
+                onCancel={() => setEditingScript(false)}
+              />
+            ) : (
+              <div className="briefs">
+                <BriefSection
+                  title="Interview brief"
+                  markdown={plan.interview_brief}
+                  defaultOpen={!phases.length}
+                />
+                <BriefSection
+                  title="Evaluation brief"
+                  markdown={plan.evaluation_brief}
+                />
+                <BriefSection
+                  title="Assignment brief"
+                  markdown={plan.assignment_brief}
+                  defaultOpen={!phases.length}
+                />
+              </div>
+            )}
           </div>
 
           <div className="card plan-card">
             <div className="plan-card__head">
               <h3>
-                <Icon name="code" size={15} /> Assignment
+                <Icon name="code" size={15} /> Test
               </h3>
+              <span className="hint">Exactly what the candidate gets — read every part.</span>
+              {loggedIn && data.assignment && !editingTest && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setEditingTest(true)}
+                  disabled={refining || approving || regenerating || editing || editingScript}
+                >
+                  Edit test
+                </button>
+              )}
             </div>
-            <AssignmentSummary assignment={data.assignment} />
+            {editingTest ? (
+              <AssignmentEditor
+                assignment={data.assignment}
+                onSave={handleSaveTest}
+                onCancel={() => setEditingTest(false)}
+              />
+            ) : (
+              <AssignmentReview assignment={data.assignment} />
+            )}
             <p className="assign-note">{ASSIGNMENT_NOTE}</p>
           </div>
 
@@ -601,12 +669,12 @@ export default function PlanReview({ interviewId }) {
                 placeholder="Tell the Planning Agent what to change…"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                disabled={refining || approving || editing}
+                disabled={refining || approving || anyEditor}
               />
               <button
                 className="btn btn--primary btn--sm"
                 type="submit"
-                disabled={!message.trim() || refining || approving || editing}
+                disabled={!message.trim() || refining || approving || anyEditor}
               >
                 {refining ? <Spinner size={15} /> : <Icon name="chat" size={15} />}
                 Refine
@@ -630,12 +698,37 @@ export default function PlanReview({ interviewId }) {
             </div>
           )}
 
+          {loggedIn && (
+            <div className="card plan-card review-gate" aria-label="Review before approval">
+              <div className="plan-card__head">
+                <h3>
+                  <Icon name="check" size={15} /> Your review
+                </h3>
+                <span className="hint">
+                  Approval sends the link — tick each part once you have read it.
+                  {instant ? ' The link opens right after approval.' : ''}
+                </span>
+              </div>
+              {REVIEW_ITEMS.map(([key, label]) => (
+                <label key={key} className="review-gate__item">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(reviewed[key])}
+                    onChange={(e) => setReviewed((r) => ({ ...r, [key]: e.target.checked }))}
+                    disabled={approving || anyEditor || (key === 'assignment' && !data.assignment)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          )}
+
           <div className="review-actions review-actions--bar">
             <button
               type="button"
               className="btn btn--ghost"
               onClick={handleRegenerate}
-              disabled={regenerating || approving || editing}
+              disabled={regenerating || approving || anyEditor}
             >
               {regenerating ? (
                 <Spinner size={16} />
@@ -648,8 +741,14 @@ export default function PlanReview({ interviewId }) {
               type="button"
               className="btn btn--primary"
               onClick={handleApprove}
-              disabled={approving || regenerating || editing}
-              title={editing ? 'Save or cancel the question edits first' : undefined}
+              disabled={approving || regenerating || anyEditor || !allReviewed || !data.assignment}
+              title={
+                anyEditor
+                  ? 'Save or cancel your edits first'
+                  : !allReviewed
+                    ? 'Tick the three review boxes first'
+                    : undefined
+              }
             >
               {approving ? (
                 <Spinner size={16} />

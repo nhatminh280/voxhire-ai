@@ -62,7 +62,12 @@ POST /api/v1/interviews/{id}/plan/refine      (optional, repeatable)
   -> rework the plan's question set from HR's message
 PUT  /api/v1/interviews/{id}/plan/questions   (optional, repeatable)
   -> HR's hand edit of the questions inside the existing phases
-POST /api/v1/interviews/{id}/approve
+PUT  /api/v1/interviews/{id}/assignment        (optional, repeatable)
+  -> HR's hand edit of the whole test (every problem / quiz question)
+PUT  /api/v1/interviews/{id}/plan/briefs       (optional, repeatable)
+  -> HR's hand edit of the interview script (the three briefs)
+POST /api/v1/interviews/{id}/approve           {reviewed: [questions, assignment, script]}
+  -> refuse without HR's three review confirmations (422) or without a test (409)
   -> re-validate the slot (auto re-pick if it was taken)
   -> build room_name + meeting_url
   -> send the invite email
@@ -70,7 +75,8 @@ POST /api/v1/interviews/{id}/approve
 ```
 
 `POST /api/v1/interviews/generate-link` is a deprecated alias that runs the three
-steps inline in one request.
+steps inline in one request — with no HR review, so it answers 410 unless
+`allow_unreviewed_links` is on (the test suites turn it on).
 
 A candidate joining:
 
@@ -105,9 +111,11 @@ POST /api/v1/interviews/{id}/end
 | `POST` | `/api/v1/interviews/draft` | CV + JD → DRAFT interview; plan + assignment generated in the background |
 | `POST` | `/api/v1/interviews/{id}/plan/refine` | Rework the draft plan's question set from HR feedback |
 | `PUT` | `/api/v1/interviews/{id}/plan/questions` | Hand edit of the draft's questions (no LLM; must-ask questions kept) |
-| `POST` | `/api/v1/interviews/{id}/approve` | Re-validate the slot, mint room + meeting link, send the invite, → SCHEDULED |
+| `PUT` | `/api/v1/interviews/{id}/plan/briefs` | Hand edit of the draft's interview script (the three briefs) |
+| `PUT` | `/api/v1/interviews/{id}/assignment` | Hand edit of the draft's whole test (problems / quiz questions); draft only |
+| `POST` | `/api/v1/interviews/{id}/approve` | Needs `reviewed: [questions, assignment, script]`; re-validate the slot, mint room + meeting link, send the invite, → SCHEDULED; locks the questions, test and script |
 | `POST` | `/api/v1/interviews/{id}/resend-invite` | Re-mint the link from the current public URL and resend (SCHEDULED only) |
-| `POST` | `/api/v1/interviews/generate-link` | Deprecated alias: draft + plan + approve in one request |
+| `POST` | `/api/v1/interviews/generate-link` | Deprecated alias: draft + plan + approve in one request, no HR review — 410 unless `allow_unreviewed_links` |
 | `GET` | `/api/v1/interviews` | Interviews for the HR user or a service caller |
 | `GET` | `/api/v1/interviews/{id}` | Interview details (owning HR or service key only) |
 | `GET` | `/api/v1/interviews/{id}/candidate-view` | The candidate room's view: no plan text, report or CV; MCQ key only after submission |

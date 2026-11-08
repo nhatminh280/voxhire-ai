@@ -6,7 +6,7 @@ import Interview from './pages/Interview.jsx'
 import Result from './pages/Result.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
-import { loadInterviews, submitInterview } from './utils/interviews.js'
+import { loadInterviews } from './utils/interviews.js'
 import { fetchMe, logout } from './utils/auth.js'
 import { POLL_MS, TABS } from './constants/app.js'
 
@@ -214,12 +214,6 @@ export default function App() {
     }
   }, [tab, refresh])
 
-  async function handleCreate(form) {
-    const record = await submitInterview(form)
-    setInterviews((list) => [record, ...list])
-    return record
-  }
-
   function goHomeStart(target = 'interview') {
     selectTab(target)
   }
@@ -295,7 +289,7 @@ export default function App() {
 
       <main className="app__main">
         {tab === 'home' && <Home onStart={goHomeStart} />}
-        {tab === 'interview' && <Interview onCreate={handleCreate} />}
+        {tab === 'interview' && <Interview />}
         {tab === 'result' && (
           <Result
             interviews={interviews}
