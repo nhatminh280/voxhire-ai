@@ -13,6 +13,8 @@ import { describe, it } from 'node:test'
 import {
   TRANSCRIPT_CAP,
   appendTranscriptTurn,
+  applyProctorCount,
+  initialProctorCount,
   applyPhaseEvent,
   applyProblemEvent,
   clockOffset,
@@ -404,5 +406,34 @@ describe('phasesFromOutline', () => {
 
   it('returns no phases without an outline', () => {
     assert.deepEqual(phasesFromOutline(undefined), [])
+  })
+})
+
+describe('ui:proctor_count', () => {
+  it('takes the worker count, max and last kind', () => {
+    const s = applyProctorCount(initialProctorCount(), {
+      type: 'ui:proctor_count', count: 2, max: 5, kind: 'tab_switch', ending: false,
+    })
+    assert.deepEqual(s, { count: 2, max: 5, kind: 'tab_switch', ending: false })
+  })
+
+  it('flags the final warning', () => {
+    const s = applyProctorCount(initialProctorCount(), {
+      type: 'ui:proctor_count', count: 5, max: 5, kind: 'phone_detected', ending: true,
+    })
+    assert.equal(s.ending, true)
+  })
+
+  it('ignores other types and malformed counts (same reference)', () => {
+    const s0 = initialProctorCount()
+    assert.equal(applyProctorCount(s0, { type: 'ui:transcript' }), s0)
+    assert.equal(applyProctorCount(s0, { type: 'ui:proctor_count', count: 'x' }), s0)
+    assert.equal(applyProctorCount(s0, { type: 'ui:proctor_count', count: -1 }), s0)
+  })
+
+  it('keeps the known max when a message omits it', () => {
+    const s1 = applyProctorCount(initialProctorCount(), { type: 'ui:proctor_count', count: 1, max: 5 })
+    const s2 = applyProctorCount(s1, { type: 'ui:proctor_count', count: 2 })
+    assert.equal(s2.max, 5)
   })
 })

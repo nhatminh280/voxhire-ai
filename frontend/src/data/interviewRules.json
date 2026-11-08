@@ -6,6 +6,7 @@
       "This system works best on Microsoft Edge or Google Chrome.",
       "Camera and microphone must be enabled. They are recorded throughout the session, and the HR team may watch your camera live.",
       "Do not cheat or use any external assistance. The system actively monitors for suspicious behaviour in real time.",
+      "Each detected violation adds a warning shown on your screen. Too many warnings end the interview automatically.",
       "Your evaluation results will be available to HR after the interview session ends."
     ],
     "confirm": "I Understand — Continue",
@@ -18,6 +19,7 @@
       "Hệ thống hoạt động tốt nhất trên trình duyệt Microsoft Edge hoặc Google Chrome.",
       "Bắt buộc bật camera và microphone trong suốt buổi phỏng vấn. Video của bạn sẽ được ghi lại, và HR có thể xem trực tiếp camera của bạn.",
       "Không được gian lận hoặc sử dụng tài liệu, thiết bị hỗ trợ bên ngoài. Hệ thống theo dõi và phát hiện hành vi vi phạm trong thời gian thực.",
+      "Mỗi vi phạm bị phát hiện tính một cảnh báo, hiển thị trên màn hình của bạn. Quá nhiều cảnh báo, buổi phỏng vấn sẽ tự kết thúc.",
       "Kết quả đánh giá sẽ được gửi đến HR sau khi kết thúc buổi phỏng vấn."
     ],
     "confirm": "Tôi Đã Hiểu — Tiếp Tục",

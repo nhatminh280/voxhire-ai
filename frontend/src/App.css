@@ -2628,3 +2628,38 @@
   text-transform: uppercase;
   letter-spacing: 1px;
 }
+
+/* ── Proctoring warning counter (candidate + HR observer) ─────────────── */
+.pc {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--color-muted);
+  border: 1px solid var(--color-border);
+  background: rgba(255, 255, 255, 0.03);
+}
+.pc--hot {
+  color: #ff6b6b;
+  border-color: rgba(255, 107, 107, 0.55);
+  background: rgba(255, 80, 80, 0.12);
+  animation: pc-flash 0.6s ease-in-out 4;
+}
+.pc--final {
+  animation: pc-flash 0.8s ease-in-out infinite;
+}
+.pc__detail {
+  font-weight: 400;
+  opacity: 0.85;
+}
+@keyframes pc-flash {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 80, 80, 0); background: rgba(255, 80, 80, 0.12); }
+  50% { box-shadow: 0 0 0 4px rgba(255, 80, 80, 0.35); background: rgba(255, 80, 80, 0.38); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc--hot, .pc--final { animation: none; }
+}

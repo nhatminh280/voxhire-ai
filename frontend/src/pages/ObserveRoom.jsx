@@ -2,14 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
 import CandidateCamera from '@/components/CandidateCamera.jsx'
 import PhaseSidebar from '@/components/PhaseSidebar.jsx'
+import ProctorBadge from '@/components/ProctorBadge.jsx'
 import LiveTranscript from '@/components/LiveTranscript.jsx'
 import { useLiveKit } from '@/hooks/useLiveKit.js'
 import {
   appendTranscriptTurn,
   applyPhaseEvent,
+  applyProctorCount,
   initialPhaseProgress,
+  initialProctorCount,
   mergeBackfill,
 } from '@/utils/roomMessages.js'
+import { roomText } from '@/utils/sessionLanguage.js'
 import {
   fetchInterview,
   fetchTranscript,
@@ -27,6 +31,16 @@ import '@/App.css'
 // authenticated backend routes (hrControl / speakAsInterviewer) — never the
 // room's data channel.
 
+// HR sees the counter in English (the dashboard language) with the last kind.
+const HR_LABELS = roomText('en')
+const KIND_LABELS = {
+  tab_switch: 'left the tab',
+  gaze_away: 'looked away',
+  multiple_faces: 'another face',
+  phone_detected: 'phone in view',
+  secondary_monitor: 'second monitor',
+}
+
 const centeredStyle = {
   flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
   minHeight: 200,
@@ -38,6 +52,7 @@ export default function ObserveRoom({ interviewId }) {
   const [errMsg, setErrMsg] = useState('')
   // Same room-message state as the candidate room (P11 reducers, reused).
   const [phaseProgress, setPhaseProgress] = useState(initialPhaseProgress)
+  const [proctorCount, setProctorCount] = useState(initialProctorCount)
   const [transcript, setTranscript] = useState([])
   const [interimText, setInterimText] = useState(null)
   const [mode, setMode] = useState('interview')
@@ -81,6 +96,8 @@ export default function ObserveRoom({ interviewId }) {
       setMode(msg.mode)
     } else if (msg.type === 'ui:phase_changed') {
       setPhaseProgress((p) => applyPhaseEvent(p, msg))
+    } else if (msg.type === 'ui:proctor_count') {
+      setProctorCount((c) => applyProctorCount(c, msg))
     } else if (msg.type === 'ui:transcript') {
       if (msg.final === false) {
         setInterimText(typeof msg.text === 'string' && msg.text ? msg.text : null)
@@ -279,7 +296,14 @@ export default function ObserveRoom({ interviewId }) {
   const micBusy = busyAction === 'mute_candidate' || busyAction === 'unmute_candidate'
 
   return (
-    <Shell interview={interview} qNum={qNum} qTotal={qTotal} isLive={isLive} connecting={connecting}>
+    <Shell
+      interview={interview}
+      qNum={qNum}
+      qTotal={qTotal}
+      isLive={isLive}
+      connecting={connecting}
+      proctorCount={proctorCount}
+    >
       <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
 
         {/* Control column */}
@@ -470,7 +494,7 @@ export default function ObserveRoom({ interviewId }) {
 
 // ── Shared shell + state screens ──────────────────────────────────────────────
 
-function Shell({ interview, qNum, qTotal, isLive, connecting, children }) {
+function Shell({ interview, qNum, qTotal, isLive, connecting, proctorCount, children }) {
   return (
     <div style={{ height: '100vh', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <header style={{
@@ -495,6 +519,13 @@ function Shell({ interview, qNum, qTotal, isLive, connecting, children }) {
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 14 }}>
             {qTotal > 0 && (
               <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>Q {qNum} / {qTotal}</span>
+            )}
+            {proctorCount && isLive && (
+              <ProctorBadge
+                state={proctorCount}
+                labels={HR_LABELS}
+                detail={proctorCount.kind ? KIND_LABELS[proctorCount.kind] || proctorCount.kind : null}
+              />
             )}
             <span style={{ fontSize: 12, color: 'var(--color-muted)' }}>
               {interview.candidate_name} · {interview.position}

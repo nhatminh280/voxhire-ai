@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
 import RULES from '@/data/interviewRules.json'
+import ProctorBadge from '@/components/ProctorBadge.jsx'
+import { roomText } from '@/utils/sessionLanguage.js'
 import AssignmentPanel from '@/components/AssignmentPanel.jsx'
 import PhaseSidebar from '@/components/PhaseSidebar.jsx'
 import LiveTranscript from '@/components/LiveTranscript.jsx'
@@ -8,6 +10,8 @@ import { useLiveKit } from '@/hooks/useLiveKit.js'
 import { useCameraRecorder } from '@/hooks/useCameraRecorder.js'
 import { useProctoring } from '@/hooks/useProctoring.js'
 import {
+  applyProctorCount,
+  initialProctorCount,
   appendTranscriptTurn,
   applyPhaseEvent,
   applyProblemEvent,
@@ -202,6 +206,8 @@ export default function InterviewRoom({ interviewId }) {
   // indicator (previously a dead useState(0)) and the phase sidebar. Stays at
   // its initial value with the engine flag off — inert by design.
   const [phaseProgress, setPhaseProgress] = useState(initialPhaseProgress)
+  // Proctoring warnings (ui:proctor_count): shown on purpose as a deterrent.
+  const [proctorCount, setProctorCount] = useState(initialProctorCount)
   // Live transcript (P11): finalized turns (ui:transcript + backfill) and the
   // current interim STT hypothesis as a transient caption slot.
   const [transcript, setTranscript] = useState([])
@@ -310,6 +316,8 @@ export default function InterviewRoom({ interviewId }) {
       setProblemState((s) => applyProblemEvent(s, msg))
     } else if (msg.type === 'ui:phase_changed') {
       setPhaseProgress((p) => applyPhaseEvent(p, msg))
+    } else if (msg.type === 'ui:proctor_count') {
+      setProctorCount((c) => applyProctorCount(c, msg))
     } else if (msg.type === 'ui:transcript') {
       if (msg.final === false) {
         setInterimText(typeof msg.text === 'string' && msg.text ? msg.text : null)
@@ -630,6 +638,7 @@ export default function InterviewRoom({ interviewId }) {
         livekit={livekit}
         recording={recorder.recording}
         selfStream={recorder.stream}
+        proctorCount={proctorCount}
         micMuted={micMuted}
         micLocked={micLocked}
         introSecsLeft={introSecsLeft}
@@ -668,6 +677,7 @@ export default function InterviewRoom({ interviewId }) {
       livekit={livekit}
       recording={recorder.recording}
       selfStream={recorder.stream}
+      proctorCount={proctorCount}
     >
       <div style={{ ...centeredStyle, flexDirection: 'column', gap: 32, padding: '32px 24px' }}>
 
@@ -799,7 +809,7 @@ function SelfViewDock({ stream }) {
 
 function Shell({
   interview, qNum, qTotal, phase, livekit, onSwitchMode, recording, selfStream, children,
-  micMuted, micLocked, introSecsLeft, isLive, onToggleMic, mode,
+  micMuted, micLocked, introSecsLeft, isLive, onToggleMic, mode, proctorCount,
 }) {
   return (
     <div style={{ height: '100vh', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -831,6 +841,9 @@ function Shell({
             )}
             {qTotal > 0 && (phase === 'chatting' || phase === 'final') && (
               <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>Q {qNum} / {qTotal}</span>
+            )}
+            {proctorCount && (phase === 'chatting' || phase === 'final') && (
+              <ProctorBadge state={proctorCount} labels={roomText(interview.language)} />
             )}
             <span style={{ fontSize: 12, color: 'var(--color-muted)' }}>
               {interview.candidate_name} · {interview.position}

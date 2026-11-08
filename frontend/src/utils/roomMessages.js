@@ -246,3 +246,22 @@ export function phasesFromOutline(outline, language = 'en') {
     }),
   }))
 }
+
+// ui:proctor_count — the worker's warning counter (the one that ends the
+// session at `max`), shown to the candidate and the HR observer alike.
+export function initialProctorCount() {
+  return { count: 0, max: null, kind: null, ending: false }
+}
+
+export function applyProctorCount(state, msg) {
+  if (!msg || msg.type !== 'ui:proctor_count') return state
+  const count = _num(msg.count)
+  if (count === null || count < 0) return state
+  const max = _num(msg.max)
+  return {
+    count,
+    max: max !== null && max > 0 ? max : state.max,
+    kind: typeof msg.kind === 'string' && msg.kind ? msg.kind : state.kind,
+    ending: msg.ending === true,
+  }
+}
