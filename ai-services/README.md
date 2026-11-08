@@ -112,6 +112,8 @@ the candidate's answer and never drive the question pacing.
 | `POST` | `/api/v1/assignment/generate` | Build a coding/cognitive assignment |
 | `POST` | `/api/v1/coding-assistant/chat` | Coding-assistant reply |
 | `POST` | `/api/v1/inspector/evaluate` | Score the interview and build the report |
+| `POST` | `/api/v1/hr-assist/transcribe` | HR live question: dictated audio -> text (session-language Whisper) |
+| `POST` | `/api/v1/hr-assist/polish` | HR live question: one question in the session language + duplicate check |
 
 ## MCP tools
 
