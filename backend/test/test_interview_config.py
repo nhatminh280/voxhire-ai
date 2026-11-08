@@ -41,6 +41,7 @@ def test_config_is_parsed_and_normalized():
         "duration_minutes": 40,
         "focus_areas": ["System design"],
         "must_ask": ["Why us?"],
+        "sections": None,  # structure v2 not used by this (v1) checklist
     }
 
 
