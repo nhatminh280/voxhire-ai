@@ -9,7 +9,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from livekit.agents import Agent, stt
+from livekit.agents import Agent, AutoSubscribe, stt
 
 from app.agents.interview import agent as agent_mod
 from app.agents.interview.agent import (
@@ -90,8 +90,9 @@ class _Ctx:
         self.room = _Room(log)
         self.log = log
 
-    async def connect(self) -> None:
+    async def connect(self, **kwargs) -> None:
         self.log.append("connect")
+        self.connect_kwargs = kwargs
 
     def shutdown(self, reason: str = "") -> None:  # plain function, like JobContext.shutdown
         self.log.append("shutdown")
@@ -380,6 +381,8 @@ async def test_bootstrap_is_called_even_when_the_view_is_precheck(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:precheck")  # the driver gates candidate turns on it
     assert rig.log.index("connect") < rig.log.index("session.start") < rig.log.index("bootstrap:precheck")
+    # The candidate's camera is for the HR observer only: the worker never pulls video.
+    assert rig.ctx.connect_kwargs == {"auto_subscribe": AutoSubscribe.AUDIO_ONLY}
     rig.session.emit("close", None)
     await rig.finish(task)
 

@@ -14,6 +14,7 @@ from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
+    AutoSubscribe,
     JobContext,
     TurnHandlingOptions,
     WorkerOptions,
@@ -68,6 +69,11 @@ _ORCH_CLOSE_TIMEOUT_S = 10.0  # R13: how long to wait for candidate_left after l
 _ORCH_DISCONNECT_TIMEOUT_S = 5.0  # bound for ctx.room.disconnect() when leaving
 _ORCH_BACKGROUND_WAIT_S = 5.0  # bound for in-flight drop/rejoin calls at cleanup
 _REJOIN_GRACE_S = 2.0  # the window timer fires this long after rejoin_window_s (server clock)
+
+
+# The candidate publishes their camera for the HR observer; the worker only
+# listens (candidate mic + the HR sidecar's mic), so it never pulls video.
+_AUTO_SUBSCRIBE = AutoSubscribe.AUDIO_ONLY
 
 
 def _start_options(real_dispatch: bool, interview_id: str) -> dict:
@@ -191,7 +197,7 @@ async def entrypoint(ctx: JobContext) -> None:
         )
         logger.info("hr voice sidecar armed for hr-%s", config.interview_id)
 
-    await ctx.connect()
+    await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
     # Wired after connect (no event can fire before session.start): the
     # transcript wiring publishes ui:transcript to the connected room.
     _wire_transcript(
@@ -495,7 +501,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     closed_wait: asyncio.Task | None = None
     try:
-        await ctx.connect()
+        await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
