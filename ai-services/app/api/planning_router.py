@@ -12,6 +12,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/planning", tags=["planning"])
 
 
+def _vi(req: PlanRequest | PlanRefineRequest) -> bool:
+    return str(getattr(req, "language", "") or "").lower().startswith("vi")
+
+
 @router.post("/plan", response_model=InterviewPlan)
 async def create_plan(req: PlanRequest) -> InterviewPlan:
     """Generate a structured interview plan from CV + JD.
@@ -28,7 +32,7 @@ async def create_plan(req: PlanRequest) -> InterviewPlan:
             plan = await runner(req)
         else:
             plan = await run_planning_agent(req)
-        return apply_config(plan, req.config)
+        return apply_config(plan, req.config, vietnamese=_vi(req))
     except Exception as exc:
         logger.error("Planning agent failed: %s", exc)
         raise HTTPException(status_code=500, detail=f"Planning agent error: {exc}")
@@ -53,7 +57,7 @@ async def refine_plan(req: PlanRefineRequest) -> InterviewPlan:
             plan = await runner(req)
         else:
             plan = await run_refine_agent(req)
-        return apply_config(plan, req.config, trim_qa=False)
+        return apply_config(plan, req.config, trim_qa=False, vietnamese=_vi(req))
     except Exception as exc:
         logger.error("Planning refine failed: %s", exc)
         raise HTTPException(

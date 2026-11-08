@@ -48,6 +48,9 @@ class PlanPhase(BaseModel):
     id: str
     kind: Literal["intro", "quiz", "qa", "coding", "wrapup"]
     title: str
+    # Which spoken section a "qa" phase belongs to (structure v2); None on
+    # plans made before it.
+    section: Literal["technical", "behavioral"] | None = None
     questions: list[PlanQuestion] = Field(default_factory=list)
 
 
@@ -117,6 +120,93 @@ _MustAsk = Annotated[
 ]
 
 
+# ── Interview structure v2: the four spoken sections + the test (create form) ──
+# HR switches each part on or off. A spoken section takes its minutes, how many
+# questions the AI adds (0 = only HR's) and HR's own questions (asked verbatim,
+# first, never skipped). The closing part takes the company facts the AI may
+# use to answer the candidate's questions. Run order is fixed:
+# intro -> technical -> assignment -> behavioral -> candidate_questions.
+
+_SectionQuestion = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+_Fact = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+
+
+def _clean_texts(value: object) -> object:
+    """Blank entries dropped, repeats (case-insensitive) collapsed."""
+    if not isinstance(value, list):
+        return value
+    seen: set[str] = set()
+    out: list[object] = []
+    for item in value:
+        if isinstance(item, str):
+            item = item.strip()
+            if not item or item.lower() in seen:
+                continue
+            seen.add(item.lower())
+        out.append(item)
+    return out
+
+
+class SectionSpec(BaseModel):
+    """One spoken section (intro / technical / behavioral)."""
+
+    enabled: bool = True
+    minutes: int | None = Field(default=None, ge=1, le=60)
+    # Questions the AI adds besides HR's; None = planner decides, 0 = HR's only.
+    ai_questions: int | None = Field(default=None, ge=0, le=10)
+    questions: list[_SectionQuestion] = Field(default_factory=list, max_length=10)
+
+    @field_validator("questions", mode="before")
+    @classmethod
+    def _clean_questions(cls, value: object) -> object:
+        return _clean_texts(value)
+
+
+class CandidateQuestionsSpec(BaseModel):
+    """The closing part where the candidate asks the interviewer."""
+
+    enabled: bool = True
+    minutes: int | None = Field(default=None, ge=1, le=30)
+    # What the AI may tell the candidate (company, team, process...). Anything
+    # else: the AI says HR will follow up.
+    facts: list[_Fact] = Field(default_factory=list, max_length=20)
+
+    @field_validator("facts", mode="before")
+    @classmethod
+    def _clean_facts(cls, value: object) -> object:
+        return _clean_texts(value)
+
+
+class AssignmentSpec(BaseModel):
+    """The test part: a coding task or a multiple-choice (cognitive) quiz."""
+
+    enabled: bool = True
+    kind: Literal["auto", "coding", "cognitive"] = "auto"
+    coding_mode: Literal["auto", "dsa", "project"] = "auto"
+    # Coding: number of problems (1-5); cognitive: number of questions (3-30).
+    count: int | None = Field(default=None, ge=1, le=30)
+    difficulty: Literal["auto", "easy", "medium", "hard"] = "auto"
+    minutes: int | None = Field(default=None, ge=5, le=120)
+
+
+class InterviewSections(BaseModel):
+    intro: SectionSpec = Field(default_factory=SectionSpec)
+    technical: SectionSpec = Field(default_factory=SectionSpec)
+    behavioral: SectionSpec = Field(default_factory=SectionSpec)
+    candidate_questions: CandidateQuestionsSpec = Field(default_factory=CandidateQuestionsSpec)
+    assignment: AssignmentSpec = Field(default_factory=AssignmentSpec)
+
+    def total_minutes(self) -> int | None:
+        """Sum of the minutes HR set on the enabled parts (None: none set)."""
+        parts = [self.intro, self.technical, self.behavioral, self.candidate_questions, self.assignment]
+        minutes = [p.minutes for p in parts if p.enabled and p.minutes]
+        return sum(minutes) or None
+
+
 class InterviewConfig(BaseModel):
     """HR's structured interview checklist (the create form, issue 4A).
 
@@ -156,6 +246,10 @@ class InterviewConfig(BaseModel):
         max_length=5,
         description="Questions the interview must ask verbatim, in this order",
     )
+    # v2 (create form, 2026-11-08): the interview structure part by part. When
+    # set it supersedes include_intro / include_wrapup / qa_questions /
+    # must_ask (kept for rows created before it).
+    sections: InterviewSections | None = None
 
     @field_validator("focus_areas", "must_ask", mode="before")
     @classmethod

@@ -21,6 +21,14 @@ The planning router applies it after EVERY runner (the real agent and the
 mock provider alike), so the guarantees hold under ``LLM_PROVIDER=mock`` too.
 """
 
+import re
+
+from app.agents.planning.sections import (
+    enforce_sections,
+    evaluation_lines,
+    interview_lines,
+    sections_block,
+)
 from app.schemas.plan import InterviewConfig, InterviewPlan, PlanPhase, PlanQuestion
 
 HR_CHECKLIST_HEADING = "## HR checklist"
@@ -35,12 +43,18 @@ def _numbered(items: list[str]) -> list[str]:
     return [f"  {i}. {text}" for i, text in enumerate(items, 1)]
 
 
-def config_block(config: InterviewConfig | None) -> str:
+def config_block(config: InterviewConfig | None, *, vietnamese: bool = False) -> str:
     """The checklist as LLM context (planning + refine). Empty when there is
     nothing beyond the defaults, so a config-less request reads exactly as
-    before."""
+    before. Structure v2 (``config.sections``) replaces the v1 lines."""
     if config is None:
         return ""
+    if config.sections is not None:
+        block = sections_block(config.sections, vietnamese=vietnamese)
+        if config.focus_areas:
+            block += ("\nFocus areas — top-priority competencies: "
+                      + "; ".join(config.focus_areas))
+        return block
     lines: list[str] = []
     if config.duration_minutes:
         lines.append(f"Total duration: {config.duration_minutes} minutes.")
@@ -213,15 +227,53 @@ def enforce_phases(
     return kept or None
 
 
+_DIRECTIVE_TYPE = re.compile(r"type:\s*(coding|cognitive)", re.IGNORECASE)
+
+
+def _assignment_type(plan: InterviewPlan, config: InterviewConfig) -> str | None:
+    """The test type: HR's explicit choice, else the plan's directive line."""
+    kind = config.sections.assignment.kind if config.sections else "auto"
+    if kind != "auto":
+        return kind
+    first = (plan.assignment_brief or "").lstrip().split("\n", 1)[0]
+    found = _DIRECTIVE_TYPE.search(first) if first.upper().startswith("ASSIGNMENT DIRECTIVE") else None
+    return found.group(1).lower() if found else None
+
+
+def _apply_sections(plan: InterviewPlan, config: InterviewConfig, vietnamese: bool) -> InterviewPlan:
+    sections = config.sections
+    interview = interview_lines(sections)
+    evaluation = evaluation_lines(sections)
+    if config.focus_areas:
+        interview.append("- Focus areas — spend most of the time here: " + "; ".join(config.focus_areas))
+        evaluation.append("- Focus areas — score each one explicitly in the report: "
+                          + "; ".join(config.focus_areas))
+    update: dict = {
+        "phases": enforce_sections(plan.phases, sections, vietnamese=vietnamese,
+                                   assignment_type=_assignment_type(plan, config)),
+        "interview_brief": with_checklist(plan.interview_brief, interview),
+        "evaluation_brief": with_checklist(plan.evaluation_brief, evaluation),
+    }
+    total = sections.total_minutes() or config.duration_minutes
+    if total:
+        update["duration_minutes"] = max(15, min(total, 120))
+    return plan.model_copy(update=update)
+
+
 def apply_config(
     plan: InterviewPlan,
     config: InterviewConfig | None,
     *,
     trim_qa: bool = True,
+    vietnamese: bool = False,
 ) -> InterviewPlan:
-    """``plan`` with the HR checklist enforced; ``None`` → ``plan`` unchanged."""
+    """``plan`` with the HR checklist enforced; ``None`` → ``plan`` unchanged.
+    Structure v2 (``config.sections``) builds the question set part by part
+    (app/agents/planning/sections.py) instead of the v1 rules."""
     if config is None:
         return plan
+    if config.sections is not None:
+        return _apply_sections(plan, config, vietnamese)
     update: dict = {
         "phases": enforce_phases(plan.phases, config, trim_qa=trim_qa),
         "interview_brief": with_checklist(

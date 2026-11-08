@@ -5,7 +5,7 @@ from agent_framework import Agent
 
 from app.agents.assignment.domain.prompts import build_instructions, build_user_prompt
 from app.agents.assignment.domain.tools import search_problem_bank
-from app.contracts import CodingMode as ContractMode, SeniorityLevel
+from app.contracts import CodingMode as ContractMode, Difficulty as ContractDifficulty, SeniorityLevel
 from app.infra.llm import get_chat_client, get_chat_options
 from app.orchestrator.config import LEVEL_DEFAULTS, coding_plan
 from app.schemas.assignment import (
@@ -94,6 +94,18 @@ def _norm(title: str) -> str:
     return title.strip().lower()
 
 
+def _with_hr_items(plan, req: AssignmentRequest):  # noqa: ANN001, ANN202 (orchestrator CodingPlan)
+    """HR's create-form choices beat the level rule: the number of problems
+    (the last slot repeats / extra slots drop) and one difficulty for all."""
+    specs = list(plan.problems)
+    if req.problem_count:
+        count = min(req.problem_count, 2) if plan.mode == ContractMode.project else req.problem_count
+        specs = [specs[min(i, len(specs) - 1)].model_copy() for i in range(count)]  # project: <= 2 (I9)
+    if req.difficulty in ("easy", "medium", "hard"):
+        specs = [s.model_copy(update={"difficulty": ContractDifficulty(req.difficulty)}) for s in specs]
+    return plan.model_copy(update={"problems": specs})
+
+
 async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
     """D2: with a valid ``level`` on the tech track, build the rule's items into ``problems[]``;
     otherwise one call as before, ``problems`` = [coding] or [].
@@ -104,14 +116,19 @@ async def run_assignment_agent(req: AssignmentRequest) -> Assignment:
     then fails.
     Any failed item fails the whole call: a half set of problems is worse than a retry."""
     level = _valid_level(req.level)
+    if level is None and req.problem_count and req.track != "nontech":
+        level = SeniorityLevel.mid  # HR set a problem count: the multi-problem path needs a level
     if level is None or req.track == "nontech":
         one = await _generate_one(req)
         one.problems = [one.coding] if one.coding else []
+        if one.cognitive and req.quiz_questions:
+            one.cognitive.questions = one.cognitive.questions[: req.quiz_questions]
         return one
 
     hr_raw = (req.coding_mode or "").strip().lower()  # HR may type "Project" / "DSA" (M4)
     hr_mode = ContractMode(hr_raw) if hr_raw in ("dsa", "project") else None
     plan = coding_plan(level, req.position or "", hr_mode)
+    plan = _with_hr_items(plan, req)
     mode = CodingMode(plan.mode.value)  # contracts enum -> schema enum, by value
     problems: list[CodingChallenge] = []
     first: Assignment | None = None

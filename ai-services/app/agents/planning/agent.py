@@ -359,6 +359,23 @@ def _apply_focus(comps: list[dict], focus_areas: list[str]) -> list[dict]:
     return _renormalize((focused + rest)[:keep])
 
 
+def _with_hr_assignment(facts: dict, req: PlanRequest) -> dict:
+    """Structure v2: HR's explicit test choice (kind / mode / difficulty on
+    the create form) overrides the grounded directive; "auto" keeps it."""
+    sections = req.config.sections if req.config else None
+    if sections is None:
+        return facts
+    spec = sections.assignment
+    a = dict(facts["assignment"])
+    if spec.kind != "auto":
+        a["type"] = spec.kind
+    if spec.coding_mode != "auto":
+        a["mode"] = spec.coding_mode
+    if spec.difficulty != "auto":
+        a["difficulty"] = spec.difficulty
+    return {**facts, "assignment": _sanitize_assignment(a, facts["seniority_level"])}
+
+
 def _ground(req: PlanRequest) -> dict:
     """KEYWORD grounding (deterministic, no LLM call) — both the base and the
     FALLBACK when the semantic layer fails. On its own it is SHALLOW (string
@@ -588,7 +605,7 @@ def _grounding_context(req: PlanRequest) -> str:
 def _checklist_suffix(req: PlanRequest | PlanRefineRequest) -> str:
     """The HR checklist block (issue 4A) appended to the raw context — empty
     without a config, so config-less requests read exactly as before."""
-    block = config_block(getattr(req, "config", None))
+    block = config_block(getattr(req, "config", None), vietnamese=_is_vietnamese(req))
     return f"\n\n{block}" if block else ""
 
 
@@ -765,7 +782,10 @@ def _repair_phases(raw: object, facts: dict) -> list[PlanPhase] | None:
         questions = _clean_phase_questions(item)[:_MAX_QUESTIONS_PER_PHASE]
         if not questions:
             continue  # >= 1 question per phase, or the phase is dropped
-        phases.append(PlanPhase(id="?", kind=kind, title=title, questions=questions))
+        section = item.get("section") if kind == "qa" else None
+        section = section if section in ("technical", "behavioral") else None
+        phases.append(PlanPhase(id="?", kind=kind, title=title, section=section,
+                                questions=questions))
         if len(phases) == _MAX_PHASES:
             break
     if not phases:
@@ -1003,6 +1023,7 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
                 facts["competencies"], req.config.focus_areas
             ),
         }
+    facts = _with_hr_assignment(facts, req)
     context = _context(req, facts)
     logger.info(
         "planning: grounding done in %.1fs (%s) — shared context %d chars (sent x4)",

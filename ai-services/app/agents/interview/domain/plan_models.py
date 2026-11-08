@@ -32,6 +32,7 @@ class PlanPhase(BaseModel):
     id: str
     kind: Literal["intro", "quiz", "qa", "coding", "wrapup"]
     title: str
+    section: Literal["technical", "behavioral"] | None = None  # structure v2
     questions: list[PlanQuestion] = Field(default_factory=list)
 
 

@@ -101,6 +101,14 @@ class AssignmentRequest(BaseModel):
         description="'easy' / 'medium' / 'hard': forces the coding item's difficulty "
         "(set per item when /generate builds problems[]).",
     )
+    problem_count: int | None = Field(
+        default=None, ge=1, le=5,
+        description="HR's number of coding problems (create form); overrides the level rule.",
+    )
+    quiz_questions: int | None = Field(
+        default=None, ge=3, le=30,
+        description="HR's number of multiple-choice questions for a cognitive test.",
+    )
     exclude_titles: list[str] = Field(
         default_factory=list,
         description="Titles of problems already chosen for this interview; the agent must "
