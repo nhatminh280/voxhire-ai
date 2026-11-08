@@ -329,6 +329,10 @@ export default function InterviewRoom({ interviewId }) {
     phase === 'connecting' || phase === 'chatting' || phase === 'final',
     handleDataMessage,
     recorder.mixInTrack,
+    'candidate',
+    undefined,
+    // The recorded camera, also shown live to the HR observer.
+    recorder.stream,
   )
 
   const roomPhase = phase === 'connecting' && livekit.status === 'connected' && (agentReady || livekit.agentJoined)
@@ -684,7 +688,7 @@ export default function InterviewRoom({ interviewId }) {
             </button>
             <p style={{ margin: 0, fontSize: 12, color: 'var(--color-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
               <Icon name="video" size={13} />
-              Your camera and microphone will be recorded during the interview.
+              Your camera and microphone will be recorded, and the HR team may watch your camera live.
             </p>
             {errMsg && (
               <p style={{ margin: 0, fontSize: 12.5, color: '#ff6b6b', textAlign: 'center', maxWidth: 320 }}>

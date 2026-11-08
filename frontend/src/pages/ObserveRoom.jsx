@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
+import CandidateCamera from '@/components/CandidateCamera.jsx'
 import PhaseSidebar from '@/components/PhaseSidebar.jsx'
 import LiveTranscript from '@/components/LiveTranscript.jsx'
 import { useLiveKit } from '@/hooks/useLiveKit.js'
@@ -20,7 +21,7 @@ import '@/App.css'
 // HR live observer room (P12 tier 1 + 1.5): /observe/:id.
 //
 // Joins the interview room as a subscribe-only observer (mic off, publishes
-// nothing) and reuses the candidate room's rail (PhaseSidebar +
+// nothing), shows the candidate's live camera, and reuses the candidate room's rail (PhaseSidebar +
 // LiveTranscript, fed by the exact same ui:phase_changed / ui:transcript
 // room messages + transcript backfill). All control goes through the
 // authenticated backend routes (hrControl / speakAsInterviewer) — never the
@@ -311,6 +312,8 @@ export default function ObserveRoom({ interviewId }) {
 
           {isLive && (
             <>
+              <CandidateCamera track={livekit.remoteVideoTrack} />
+
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
                 {engineOn && (
                   <button

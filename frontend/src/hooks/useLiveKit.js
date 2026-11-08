@@ -10,6 +10,22 @@ import { candidateHeaders } from '@/utils/candidateAuth.js'
 // (HR_VOICE_ENABLED on the backend token) the observer MAY publish their
 // mic — they still join muted and unmute on demand, never a hot mic on join.
 // micEnabled defaults to true for 'candidate' and false for everyone else.
+//
+// Camera: the candidate passes the stream it already records (cameraStream)
+// and the hook publishes a CLONE of its video track, downscaled, so the HR
+// observer can watch live. The clone is what LiveKit stops on disconnect —
+// the recorder and the proctoring detectors keep the original. Every role
+// exposes the candidate's camera as remoteVideoTrack (the observer page
+// renders it; the candidate never receives their own).
+const CAMERA_CONSTRAINTS = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { max: 15 } }
+const CAMERA_ENCODING = { maxBitrate: 600_000, maxFramerate: 15 }
+
+function isCandidateCamera(track, participant) {
+  return track?.kind === Track.Kind.Video &&
+    !participant?.isLocal &&
+    String(participant?.identity || '').startsWith('candidate-')
+}
+
 export function useLiveKit(
   interviewId,
   enabled,
@@ -17,6 +33,7 @@ export function useLiveKit(
   onRemoteAudio,
   role = 'candidate',
   micEnabled,
+  cameraStream = null,
 ) {
   const canMic = micEnabled ?? role === 'candidate'
   const roomRef = useRef(null)
@@ -34,6 +51,7 @@ export function useLiveKit(
   // transcript backfill re-runs on each value change to catch turns missed
   // while the connection was down.
   const [reconnects, setReconnects] = useState(0)
+  const [remoteVideoTrack, setRemoteVideoTrack] = useState(null)
   const [forcedMicLocked, setForcedMicLocked] = useState(false)
   const forcedMicLockedRef = useRef(false)
   const forcedMicWasEnabledRef = useRef(true)
@@ -79,6 +97,9 @@ export function useLiveKit(
       room.remoteParticipants.forEach((participant) => {
         participant.trackPublications.forEach((publication) => {
           if (publication.isSubscribed && publication.track) {
+            if (isCandidateCamera(publication.track, participant)) {
+              setRemoteVideoTrack(publication.track)
+            }
             attachAudioTrack(publication.track)
           }
         })
@@ -198,12 +219,16 @@ export function useLiveKit(
           }
         })
         room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
+          if (isCandidateCamera(track, participant)) setRemoteVideoTrack(track)
           attachAudioTrack(track)
           if (track.kind === Track.Kind.Audio && !participant.isLocal) {
             setAgentJoined(true)
           }
         })
         room.on(RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
+          if (isCandidateCamera(track, participant)) {
+            setRemoteVideoTrack((current) => (current === track ? null : current))
+          }
           detachAudioTrack(track)
           if (track.kind === Track.Kind.Audio && !participant.isLocal) {
             const hasOtherAgentAudio = Array.from(room.remoteParticipants.values()).some(
@@ -267,10 +292,51 @@ export function useLiveKit(
       setAgentJoined(false)
       setForcedMicLocked(false)
       setReconnects(0)
+      setRemoteVideoTrack(null)
       forcedMicLockedRef.current = false
       forcedMicWasEnabledRef.current = true
     }
   }, [interviewId, enabled, role, canMic])
+
+  // Candidate camera → room (for the HR observer). Runs once the room is
+  // connected and the recorder's stream exists, whichever comes last; the
+  // SDK re-publishes on its own after a reconnect.
+  const cameraTrack = role === 'candidate'
+    ? cameraStream?.getVideoTracks?.()[0] ?? null
+    : null
+  useEffect(() => {
+    const room = roomRef.current
+    if (status !== 'connected' || !room || !cameraTrack) return
+    if (cameraTrack.readyState === 'ended') return
+    let cancelled = false
+    const clone = cameraTrack.clone()
+    clone.applyConstraints?.(CAMERA_CONSTRAINTS)?.catch?.(() => {})
+    const unpublish = () => {
+      // Async in the SDK, and the room may already be gone: never throw.
+      Promise.resolve()
+        .then(() => room.localParticipant.unpublishTrack(clone, true))
+        .catch(() => {})
+    }
+    room.localParticipant
+      .publishTrack(clone, {
+        source: Track.Source.Camera,
+        name: 'camera',
+        simulcast: false,
+        videoEncoding: CAMERA_ENCODING,
+      })
+      .then(() => {
+        if (cancelled) unpublish() // cleaned up while the publish was in flight
+      })
+      .catch((err) => {
+        // Never block the interview over the observer feed.
+        if (!cancelled) console.warn('[useLiveKit] camera publish failed:', err)
+      })
+    return () => {
+      cancelled = true
+      unpublish()
+      clone.stop()
+    }
+  }, [status, cameraTrack])
 
   const toggleMute = useCallback(async () => {
     const room = roomRef.current
@@ -299,5 +365,5 @@ export function useLiveKit(
     setAudioBlocked(!room.canPlaybackAudio)
   }, [status])
 
-  return { status, errorDetail, errorStatus, muted, speaking, audioBlocked, agentJoined, forcedMicLocked, reconnects, toggleMute, enableAudio }
+  return { status, errorDetail, errorStatus, muted, speaking, audioBlocked, agentJoined, forcedMicLocked, reconnects, remoteVideoTrack, toggleMute, enableAudio }
 }
