@@ -13,6 +13,9 @@ import { describe, it } from 'node:test'
 import {
   TRANSCRIPT_CAP,
   appendTranscriptTurn,
+  applyProgress,
+  nowAsking,
+  sidebarFromProgress,
   applyProctorCount,
   initialProctorCount,
   applyPhaseEvent,
@@ -435,5 +438,55 @@ describe('ui:proctor_count', () => {
     const s1 = applyProctorCount(initialProctorCount(), { type: 'ui:proctor_count', count: 1, max: 5 })
     const s2 = applyProctorCount(s1, { type: 'ui:proctor_count', count: 2 })
     assert.equal(s2.max, 5)
+  })
+})
+
+describe('ui:progress (Orchestrator sessions)', () => {
+  const msg = {
+    type: 'ui:progress',
+    phase: 'qa',
+    parts: [
+      { phase: 'quiz', status: 'done', index: null, total: 2 },
+      { phase: 'qa', status: 'current', index: 2, total: 3 },
+      { phase: 'project', status: 'upcoming', index: null, total: 1 },
+    ],
+    accepts_hr_questions: true,
+  }
+
+  it('keeps the parts and ignores other types (same reference)', () => {
+    const s0 = null
+    assert.equal(applyProgress(s0, { type: 'ui:transcript' }), s0)
+    const s = applyProgress(null, msg)
+    assert.equal(s.phase, 'qa')
+    assert.deepEqual(s.parts[1], { phase: 'qa', status: 'current', index: 2, total: 3 })
+    assert.equal(s.accepts_hr_questions, true)
+  })
+
+  it('renders numbered rows in the session language, current one asked', () => {
+    const { phases, progress } = sidebarFromProgress(applyProgress(null, msg), 'vi')
+    assert.deepEqual(phases.map((p) => [p.id, p.kind, p.title]), [
+      ['quiz', 'quiz', 'Trắc nghiệm'], ['qa', 'qa', 'Hỏi đáp'], ['project', 'coding', 'Lập trình'],
+    ])
+    assert.equal(phases[1].questions[0].text, 'Câu 1')
+    assert.equal(progress.currentPhaseId, 'qa')
+    assert.deepEqual(progress.questionStates, {
+      'quiz-1': 'answered', 'quiz-2': 'answered', 'qa-1': 'answered', 'qa-2': 'asked',
+    })
+    assert.equal(sidebarFromProgress(applyProgress(null, msg), 'en').phases[1].questions[0].text, 'Question 1')
+  })
+
+  it('now asking: the current part and its question number', () => {
+    assert.deepEqual(nowAsking({ progress: applyProgress(null, msg) }), { kind: 'qa', index: 2, total: 3 })
+    assert.equal(nowAsking({ progress: { parts: [{ phase: 'qa', status: 'done' }] } }), null)
+  })
+
+  it('now asking from the question engine (en)', () => {
+    const phaseProgress = { qNum: 3, qTotal: 5, currentPhaseId: 'p2', finished: false }
+    assert.deepEqual(
+      nowAsking({ phaseProgress, planPhases: [{ id: 'p2', kind: 'quiz' }] }),
+      { kind: 'quiz', index: 3, total: 5 },
+    )
+    assert.equal(nowAsking({ phaseProgress: { ...phaseProgress, finished: true } }), null)
+    assert.equal(nowAsking({ phaseProgress: { qNum: 0, currentPhaseId: null } }), null)
   })
 })

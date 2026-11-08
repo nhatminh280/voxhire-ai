@@ -6,6 +6,8 @@
 
 // The room transcript list keeps the newest TRANSCRIPT_CAP turns (P11 risk:
 // interim flood + unbounded growth on long sessions).
+import { roomText } from './sessionLanguage.js'
+
 export const TRANSCRIPT_CAP = 200
 
 // ui:phase_changed event values (FROZEN in P10b — see data-protocol.md).
@@ -264,4 +266,76 @@ export function applyProctorCount(state, msg) {
     kind: typeof msg.kind === 'string' && msg.kind ? msg.kind : state.kind,
     ending: msg.ending === true,
   }
+}
+
+// ui:progress — Orchestrator sessions (vi): the parts of the session with
+// their status and the question number. Never question text (the candidate
+// receives it too).
+const PART_KIND = { quiz: 'quiz', qa: 'qa', coding: 'coding', project: 'coding' }
+
+export function applyProgress(state, msg) {
+  if (!msg || msg.type !== 'ui:progress' || !Array.isArray(msg.parts)) return state
+  return {
+    phase: typeof msg.phase === 'string' ? msg.phase : null,
+    parts: msg.parts
+      .filter((p) => p && typeof p.phase === 'string')
+      .map((p) => ({
+        phase: p.phase,
+        status: p.status === 'done' || p.status === 'current' ? p.status : 'upcoming',
+        index: _num(p.index),
+        total: Math.max(0, _num(p.total) ?? 0),
+      })),
+    accepts_hr_questions: msg.accepts_hr_questions === true,
+  }
+}
+
+// PhaseSidebar view of ui:progress: one numbered row per question/problem,
+// labelled in the session language; done parts read as answered, the current
+// one up to its question number.
+export function sidebarFromProgress(progress, language) {
+  const t = roomText(language)
+  const parts = progress?.parts || []
+  const questionStates = {}
+  const phases = parts.map((part) => {
+    const kind = PART_KIND[part.phase] || part.phase
+    const questions = Array.from({ length: part.total }, (_, i) => {
+      const id = `${part.phase}-${i + 1}`
+      if (part.status === 'done') questionStates[id] = 'answered'
+      else if (part.status === 'current' && part.index) {
+        if (i < part.index - 1) questionStates[id] = 'answered'
+        else if (i === part.index - 1) questionStates[id] = 'asked'
+      }
+      return { id, text: `${t.question} ${i + 1}` }
+    })
+    return { id: part.phase, kind, title: t.kinds[kind] || part.phase, questions }
+  })
+  const current = parts.find((p) => p.status === 'current')
+  return {
+    phases,
+    progress: {
+      ...initialPhaseProgress(),
+      currentPhaseId: current ? current.phase : null,
+      questionStates,
+      finished: parts.length > 0 && parts.every((p) => p.status === 'done'),
+    },
+  }
+}
+
+// "Now asking": the part under way and the question number, from either
+// runner — ui:progress (vi, per part) or the question engine (en, the
+// global number across the paced questions).
+export function nowAsking({ progress, phaseProgress, planPhases }) {
+  if (progress && Array.isArray(progress.parts)) {
+    const current = progress.parts.find((p) => p.status === 'current')
+    if (!current) return null
+    return {
+      kind: PART_KIND[current.phase] || current.phase,
+      index: current.index,
+      total: current.total,
+    }
+  }
+  if (!phaseProgress || phaseProgress.finished || !phaseProgress.currentPhaseId) return null
+  if (!phaseProgress.qNum) return null
+  const phase = (planPhases || []).find((p) => p.id === phaseProgress.currentPhaseId)
+  return { kind: phase?.kind || 'qa', index: phaseProgress.qNum, total: phaseProgress.qTotal }
 }

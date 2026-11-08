@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
 import RULES from '@/data/interviewRules.json'
+import NowAsking from '@/components/NowAsking.jsx'
 import ProctorBadge from '@/components/ProctorBadge.jsx'
 import { roomText } from '@/utils/sessionLanguage.js'
 import AssignmentPanel from '@/components/AssignmentPanel.jsx'
@@ -11,7 +12,10 @@ import { useCameraRecorder } from '@/hooks/useCameraRecorder.js'
 import { useProctoring } from '@/hooks/useProctoring.js'
 import {
   applyProctorCount,
+  applyProgress,
   initialProctorCount,
+  nowAsking,
+  sidebarFromProgress,
   appendTranscriptTurn,
   applyPhaseEvent,
   applyProblemEvent,
@@ -162,7 +166,12 @@ function MicButton({ isLive, micMuted, micLocked, introSecsLeft, speaking, roomP
 // survives the interview↔code tree swap (the rail sits at the same child
 // index in both trees), and switch_mode('code') can collapse it — an open
 // 300px rail covers the assignment editor.
-function RoomSideRail({ interview, phaseProgress, mode, transcript, interimText, live, open, onToggle }) {
+function RoomSideRail({ interview, phaseProgress, progress, mode, transcript, interimText, live, open, onToggle }) {
+  // Orchestrator sessions: the live parts (ui:progress); otherwise the plan
+  // outline painted by the question engine (ui:phase_changed).
+  const rail = progress
+    ? sidebarFromProgress(progress, interview?.language)
+    : { phases: phasesFromOutline(interview?.plan_outline, interview?.language), progress: phaseProgress }
   return (
     <div className="rail">
       <button
@@ -181,8 +190,8 @@ function RoomSideRail({ interview, phaseProgress, mode, transcript, interimText,
       {open && (
         <div className="rail__body">
           <PhaseSidebar
-            phases={phasesFromOutline(interview?.plan_outline, interview?.language)}
-            progress={phaseProgress}
+            phases={rail.phases}
+            progress={rail.progress}
             mode={mode}
           />
           <LiveTranscript entries={transcript} interim={interimText} live={live} />
@@ -208,6 +217,9 @@ export default function InterviewRoom({ interviewId }) {
   const [phaseProgress, setPhaseProgress] = useState(initialPhaseProgress)
   // Proctoring warnings (ui:proctor_count): shown on purpose as a deterrent.
   const [proctorCount, setProctorCount] = useState(initialProctorCount)
+  // Orchestrator sessions (vi): parts + question number (ui:progress); the
+  // rail and the "now asking" chip follow it instead of the plan outline.
+  const [progress, setProgress] = useState(null)
   // Live transcript (P11): finalized turns (ui:transcript + backfill) and the
   // current interim STT hypothesis as a transient caption slot.
   const [transcript, setTranscript] = useState([])
@@ -318,6 +330,8 @@ export default function InterviewRoom({ interviewId }) {
       setPhaseProgress((p) => applyPhaseEvent(p, msg))
     } else if (msg.type === 'ui:proctor_count') {
       setProctorCount((c) => applyProctorCount(c, msg))
+    } else if (msg.type === 'ui:progress') {
+      setProgress((p) => applyProgress(p, msg))
     } else if (msg.type === 'ui:transcript') {
       if (msg.final === false) {
         setInterimText(typeof msg.text === 'string' && msg.text ? msg.text : null)
@@ -609,6 +623,7 @@ export default function InterviewRoom({ interviewId }) {
   const micMuted = livekit.muted
   const micLocked = (introSecsLeft !== null && introSecsLeft > 0) || livekit.forcedMicLocked
   const { qNum, qTotal } = phaseProgress
+  const now = nowAsking({ progress, phaseProgress, planPhases: interview?.plan_outline })
   // The rail only exists while the room is live (connecting → chatting); the
   // welcome/end screens keep the full viewport. Covers both voice and code
   // mode (code mode keeps roomPhase 'chatting').
@@ -617,6 +632,7 @@ export default function InterviewRoom({ interviewId }) {
     <RoomSideRail
       interview={interview}
       phaseProgress={phaseProgress}
+      progress={progress}
       mode={mode}
       transcript={transcript}
       interimText={interimText}
@@ -639,6 +655,7 @@ export default function InterviewRoom({ interviewId }) {
         recording={recorder.recording}
         selfStream={recorder.stream}
         proctorCount={proctorCount}
+        now={now}
         micMuted={micMuted}
         micLocked={micLocked}
         introSecsLeft={introSecsLeft}
@@ -678,6 +695,7 @@ export default function InterviewRoom({ interviewId }) {
       recording={recorder.recording}
       selfStream={recorder.stream}
       proctorCount={proctorCount}
+      now={now}
     >
       <div style={{ ...centeredStyle, flexDirection: 'column', gap: 32, padding: '32px 24px' }}>
 
@@ -809,7 +827,7 @@ function SelfViewDock({ stream }) {
 
 function Shell({
   interview, qNum, qTotal, phase, livekit, onSwitchMode, recording, selfStream, children,
-  micMuted, micLocked, introSecsLeft, isLive, onToggleMic, mode, proctorCount,
+  micMuted, micLocked, introSecsLeft, isLive, onToggleMic, mode, proctorCount, now,
 }) {
   return (
     <div style={{ height: '100vh', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -839,7 +857,9 @@ function Shell({
                 Recording
               </span>
             )}
-            {qTotal > 0 && (phase === 'chatting' || phase === 'final') && (
+            {now && (phase === 'chatting' || phase === 'final') ? (
+              <NowAsking now={now} labels={roomText(interview.language)} />
+            ) : qTotal > 0 && (phase === 'chatting' || phase === 'final') && (
               <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>Q {qNum} / {qTotal}</span>
             )}
             {proctorCount && (phase === 'chatting' || phase === 'final') && (

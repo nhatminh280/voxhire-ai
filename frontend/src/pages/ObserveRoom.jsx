@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
 import CandidateCamera from '@/components/CandidateCamera.jsx'
+import HrQuestionPanel from '@/components/HrQuestionPanel.jsx'
+import NowAsking from '@/components/NowAsking.jsx'
 import PhaseSidebar from '@/components/PhaseSidebar.jsx'
 import ProctorBadge from '@/components/ProctorBadge.jsx'
 import LiveTranscript from '@/components/LiveTranscript.jsx'
@@ -9,11 +11,15 @@ import {
   appendTranscriptTurn,
   applyPhaseEvent,
   applyProctorCount,
+  applyProgress,
   initialPhaseProgress,
   initialProctorCount,
   mergeBackfill,
+  nowAsking,
+  sidebarFromProgress,
 } from '@/utils/roomMessages.js'
-import { roomText } from '@/utils/sessionLanguage.js'
+import { hrQuestionParts, mergeHrItems, upsertHrItem, withHrQuestions } from '@/utils/hrQuestions.js'
+import { roomText, sessionLang } from '@/utils/sessionLanguage.js'
 import {
   fetchInterview,
   fetchTranscript,
@@ -53,6 +59,10 @@ export default function ObserveRoom({ interviewId }) {
   // Same room-message state as the candidate room (P11 reducers, reused).
   const [phaseProgress, setPhaseProgress] = useState(initialPhaseProgress)
   const [proctorCount, setProctorCount] = useState(initialProctorCount)
+  // Orchestrator sessions (vi): parts + question number (ui:progress).
+  const [progress, setProgress] = useState(null)
+  // The observer's own live questions (ui:hr_questions, sent to HR only).
+  const [hrItems, setHrItems] = useState([])
   const [transcript, setTranscript] = useState([])
   const [interimText, setInterimText] = useState(null)
   const [mode, setMode] = useState('interview')
@@ -98,6 +108,10 @@ export default function ObserveRoom({ interviewId }) {
       setPhaseProgress((p) => applyPhaseEvent(p, msg))
     } else if (msg.type === 'ui:proctor_count') {
       setProctorCount((c) => applyProctorCount(c, msg))
+    } else if (msg.type === 'ui:progress') {
+      setProgress((p) => applyProgress(p, msg))
+    } else if (msg.type === 'ui:hr_questions') {
+      setHrItems((items) => mergeHrItems(items, msg.items))
     } else if (msg.type === 'ui:transcript') {
       if (msg.final === false) {
         setInterimText(typeof msg.text === 'string' && msg.text ? msg.text : null)
@@ -293,6 +307,12 @@ export default function ObserveRoom({ interviewId }) {
   const connecting = livekit.status === 'connecting' || livekit.status === 'idle'
   const { qNum, qTotal } = phaseProgress
   const engineOn = !!interview?.question_engine_enabled
+  const planPhases = interview?.plan?.phases
+  const now = nowAsking({ progress, phaseProgress, planPhases })
+  const rail = progress
+    ? sidebarFromProgress(progress, 'en')
+    : { phases: withHrQuestions(planPhases, hrItems), progress: phaseProgress }
+  const hrParts = hrQuestionParts({ progress, planPhases, phaseProgress, engineOn })
   const micBusy = busyAction === 'mute_candidate' || busyAction === 'unmute_candidate'
 
   return (
@@ -303,6 +323,7 @@ export default function ObserveRoom({ interviewId }) {
       isLive={isLive}
       connecting={connecting}
       proctorCount={proctorCount}
+      now={now}
     >
       <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
 
@@ -410,6 +431,14 @@ export default function ObserveRoom({ interviewId }) {
                 )}
               </div>
 
+              <HrQuestionPanel
+                interviewId={interviewId}
+                parts={hrParts}
+                items={hrItems}
+                language={sessionLang(interview?.language)}
+                onQueued={(item) => setHrItems((items) => upsertHrItem(items, item))}
+              />
+
               {/* Tier 1.5 — speak as the interviewer */}
               <form
                 onSubmit={sendSay}
@@ -479,8 +508,8 @@ export default function ObserveRoom({ interviewId }) {
           {railOpen && (
             <div className="rail__body">
               <PhaseSidebar
-                phases={interview?.plan?.phases}
-                progress={phaseProgress}
+                phases={rail.phases}
+                progress={rail.progress}
                 mode={mode}
               />
               <LiveTranscript entries={transcript} interim={interimText} live={isLive} />
@@ -494,7 +523,7 @@ export default function ObserveRoom({ interviewId }) {
 
 // ── Shared shell + state screens ──────────────────────────────────────────────
 
-function Shell({ interview, qNum, qTotal, isLive, connecting, proctorCount, children }) {
+function Shell({ interview, qNum, qTotal, isLive, connecting, proctorCount, now, children }) {
   return (
     <div style={{ height: '100vh', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <header style={{
@@ -517,7 +546,9 @@ function Shell({ interview, qNum, qTotal, isLive, connecting, proctorCount, chil
 
         {interview && (
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 14 }}>
-            {qTotal > 0 && (
+            {now && isLive ? (
+              <NowAsking now={now} labels={HR_LABELS} />
+            ) : qTotal > 0 && (
               <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>Q {qNum} / {qTotal}</span>
             )}
             {proctorCount && isLive && (

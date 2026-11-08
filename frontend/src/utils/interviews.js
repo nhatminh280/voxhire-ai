@@ -282,6 +282,50 @@ export async function speakAsInterviewer(interviewId, message) {
   return res.json()
 }
 
+// HR live questions: dictate (speech-to-text in the session language) →
+// polish (one question in the session language + duplicate check) → queue at
+// the END of a part. The queue answers 409 with the reason when the part is
+// over / on its last question.
+async function _hrQuestionError(res, fallback) {
+  const err = await res.json().catch(() => ({}))
+  const detail = Array.isArray(err.detail)
+    ? err.detail.map((d) => d.msg).join('; ')
+    : err.detail
+  return new Error(detail || fallback)
+}
+
+export async function transcribeHrQuestion(interviewId, blob) {
+  const fd = new FormData()
+  fd.append('file', blob, 'question.webm')
+  const res = await fetch(`${API}/interviews/${interviewId}/hr/questions/transcribe`, {
+    method: 'POST',
+    headers: { ...authHeaders() },
+    body: fd,
+  })
+  if (!res.ok) throw await _hrQuestionError(res, 'Speech-to-text failed — type the question instead')
+  return res.json()
+}
+
+export async function polishHrQuestion(interviewId, body) {
+  const res = await fetch(`${API}/interviews/${interviewId}/hr/questions/polish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await _hrQuestionError(res, 'Could not prepare the question')
+  return res.json()
+}
+
+export async function queueHrQuestion(interviewId, body) {
+  const res = await fetch(`${API}/interviews/${interviewId}/hr/questions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await _hrQuestionError(res, 'Could not queue the question')
+  return res.json()
+}
+
 // HR detail (plan, briefs, report, CV fields) — owner JWT only.
 export async function fetchInterview(interviewId) {
   const res = await fetch(`${API}/interviews/${interviewId}`, { headers: authHeaders() })
