@@ -294,6 +294,9 @@ class HrOverrides(BaseModel):
     qa_minutes: int | None = Field(None, ge=1, le=30)
     problems: list[ProblemSpec] | None = Field(None, min_length=1, max_length=5)
     coding_mode: CodingMode | None = None  # HR forces DSA or project; None = the level/position rule
+    # B11: the Q&A questions HR approved on plan review, in asking order (must-ask first, ``required``).
+    # Asked verbatim before the generated ones; a generated question with the same text is dropped.
+    qa_questions: list["QaQuestion"] | None = Field(None, max_length=30)
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +325,18 @@ class QaQuestion(BaseModel):
     skill: str
     text: str
     purpose: QaPurpose = QaPurpose.main
+    # B11: an HR must-ask question. The clock never cuts it: the 2' warning does not announce the
+    # last question while two or more are unasked, and Q&A time is extended until all are asked.
+    required: bool = False
+
+
+class HrLiveQuestion(BaseModel):
+    """A question the HR observer added during the live session (queued at the end of its part)."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    text: str = Field(..., min_length=1, max_length=500)
+    phase: SessionPhase
+    added_at: float
 
 
 class CodingProblem(BaseModel):
@@ -919,12 +934,24 @@ class AgentSpoke(_Event):
     type: Literal["agent_spoke"] = "agent_spoke"
 
 
+class HrQuestionAdded(_Event):
+    """The HR observer queues a question for a part that is still running or still to come.
+
+    Refused (``rejected``) when the part is over, on its last question, or not a spoken part.
+    """
+
+    type: Literal["hr_question_added"] = "hr_question_added"
+    id: str = Field(..., min_length=1, max_length=64)
+    text: str = Field(..., min_length=1, max_length=500)
+    phase: SessionPhase
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
-        ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke,
+        ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, HrQuestionAdded,
     ],
     Field(discriminator="type"),
 ]
@@ -936,6 +963,7 @@ EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
+    "hr_question_added",
 })
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
@@ -1062,6 +1090,7 @@ class InterviewContext(BaseModel):
     question_log: list[QuestionLog] = Field(default_factory=list)
     episodes: list[ProctorEpisode] = Field(default_factory=list)
     signals: list[SignalRecord] = Field(default_factory=list)
+    hr_questions: list[HrLiveQuestion] = Field(default_factory=list)  # added live by the HR observer
 
     # Outcome.
     complete: bool = True

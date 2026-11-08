@@ -40,6 +40,8 @@ from app.contracts import (
     GuardResult,
     HrChoice,
     HrDecision,
+    HrLiveQuestion,
+    HrQuestionAdded,
     InterviewContext,
     InterviewRequest,
     InterviewState,
@@ -101,8 +103,11 @@ LIVE_FIELDS = (
     "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
     "disconnected_at", "awaiting_hr_since", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
-    "turn_requested_at",
+    "turn_requested_at", "hr_questions",
 )
+MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
+_HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
+_BEFORE_QA = frozenset({S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz})
 
 
 @dataclass
@@ -195,13 +200,38 @@ def phase_of(c: InterviewContext) -> SessionPhase | None:
     return None
 
 
+def _key(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
 def planned_qa(c: InterviewContext) -> list[QaQuestion]:
     """Pre-written Q&A questions of this attempt, in asking order (I2, I2b).
+
+    B11: the questions HR approved (``request.overrides.qa_questions``, must-ask first) come
+    first, then the generated ones not already among them (same text, case and spacing aside),
+    then the questions the HR observer added live, in the order added. Main questions are asked
+    by index into this list, so it only ever grows at the end during the session.
 
     The quiz does not change them: a missed skill is only recorded for the
     report, since every JD skill already has its own Q&A question (I13 dropped).
     """
-    return list(c.assignment.qa_questions) if c.assignment else []
+    if c.assignment is None:
+        return []
+    approved = list(c.request.overrides.qa_questions or []) if c.request.overrides else []
+    seen = {_key(q.text) for q in approved}
+    generated = [q for q in c.assignment.qa_questions if _key(q.text) not in seen]
+    live = [QaQuestion(skill=_HR_SKILL, text=h.text) for h in c.hr_questions if h.phase == SessionPhase.qa]
+    return approved + generated + live
+
+
+def asked_main_count(c: InterviewContext) -> int:
+    """Main Q&A questions asked so far (each carries its ``main_index``)."""
+    return sum(1 for q in c.question_log if q.phase == SessionPhase.qa and q.main_index is not None)
+
+
+def required_left(c: InterviewContext) -> int:
+    """B11: must-ask questions not asked yet."""
+    return sum(1 for q in planned_qa(c)[asked_main_count(c):] if q.required)
 
 
 # ---------------------------------------------------------------------------
@@ -230,7 +260,9 @@ def _maybe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]
         return []
     c.warned = True
     if c.state == S.in_qa:
-        c.qa_last_question = True  # the agent says "câu cuối nhé" on its next turn
+        # the agent says "câu cuối nhé" on its next turn; B11: not while two or more must-ask
+        # questions are unasked (they come first, so the next one is the last only when one is left)
+        c.qa_last_question = required_left(c) <= 1
     return [TimerWarning(phase=phase_of(c), remaining_s=c.deadline - now)]
 
 
@@ -501,6 +533,13 @@ def _enter_qa(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
 
 
 def _qa_time_up(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    left = required_left(c)
+    if left:
+        # B11: the clock never cuts a must-ask question. Keep Q&A open one grace window at a time;
+        # once a single one is left it is announced as the last, and its answer ends Q&A.
+        c.deadline = at + r.qa_answer_grace_s
+        c.qa_last_question = left <= 1
+        return []
     turns = c.transcript.turns
     answering = bool(turns) and turns[-1].role == "agent" and turns[-1].phase == SessionPhase.qa
     if answering and not c.qa_time_up:
@@ -689,6 +728,39 @@ def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
     return [NotifyHr(kind="rescheduled", message="Đã hẹn lại: ra đề mới"), CallAssignment()]
 
 
+def hr_question_refusal(c: InterviewContext, phase: SessionPhase) -> str | None:
+    """Why the HR observer may not queue a question for ``phase`` now; ``None`` when it may.
+
+    Only the spoken Q&A part takes them (the quiz is on screen, coding problems are fixed). It
+    must still be running or still to come, and not on its announced last question.
+    """
+    if phase != SessionPhase.qa:
+        return f"the {phase.value} part does not take HR questions: only the Q&A part does"
+    state = c.resume_to if c.state == S.disconnected else c.state
+    if state in _BEFORE_QA:
+        return None
+    if state != S.in_qa:
+        return "the Q&A part is already over"
+    if c.warned or c.qa_last_question or c.qa_last_asked or c.qa_time_up:
+        return "the Q&A part is in its last minutes: a new question would not be reached"
+    return None
+
+
+def _hr_question(c: InterviewContext, e: HrQuestionAdded, r: TimingRules) -> list[Effect]:
+    reason = hr_question_refusal(c, e.phase)
+    if reason is not None:
+        raise Rejected(reason)
+    if any(h.id == e.id for h in c.hr_questions):
+        raise Rejected(f"question {e.id!r} is already queued")
+    if len(c.hr_questions) >= MAX_HR_LIVE_QUESTIONS:
+        raise Rejected(f"at most {MAX_HR_LIVE_QUESTIONS} HR questions per session")
+    text = " ".join(e.text.split())
+    if any(_key(q.text) == _key(text) for q in planned_qa(c)):
+        raise Rejected("this question is already in the question set")
+    c.hr_questions.append(HrLiveQuestion(id=e.id, text=text, phase=e.phase, added_at=e.ts))
+    return []
+
+
 def _evaluate_partial(c: InterviewContext, auto: bool) -> list[Effect]:
     """Score what exists: chosen by HR, or by the system after 24 h (#6, #20)."""
     c.complete, c.hr_auto_decided = False, auto
@@ -778,6 +850,7 @@ _HANDLERS: dict[str, Handler] = {
     "signal_received": _signal,
     "episodes_detected": _episodes,
     "hr_decision": _hr,
+    "hr_question_added": _hr_question,
     "evaluation_done": _evaluation_done,
     "review_submitted": _review_submitted,
     "agent_failed": _agent_failed,

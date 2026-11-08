@@ -32,6 +32,7 @@ from app.orchestrator.actions import END_STATES, actions_from_trace
 from app.orchestrator.config import TimingRules
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
+from app.orchestrator.progress import hr_questions_of, progress_of
 
 PortsFactory = Callable[[], Ports]
 # Glue hooks (K3, K4); both run in the event loop, so they must not block.
@@ -47,7 +48,8 @@ _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
 # the glue adds inside a worker's call stays worker-delivered.
 BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
-                            "code_run", "signal_received", "hr_decision", "review_submitted"})
+                            "code_run", "signal_received", "hr_decision", "review_submitted",
+                            "hr_question_added"})
 
 
 class SessionView(BaseModel):
@@ -59,6 +61,8 @@ class SessionView(BaseModel):
     actions: list[dict] = Field(default_factory=list)
     rejected: list[str] = Field(default_factory=list)
     queued: int = 0  # actions just put in the outbox; non-zero only for a backend event
+    progress: dict | None = None  # parts + question number, no question text (broadcast to the room)
+    hr_questions: list[dict] = Field(default_factory=list)  # the HR observer's live questions (HR only)
 
 
 def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
@@ -305,7 +309,8 @@ class SessionStore:
         if state in END_STATES:
             self._sessions.pop(session.interview_id, None)  # next call attaches again
         return SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
-                           rejected=[t["rejected"] for t in trace if t["rejected"] is not None])
+                           rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
+                           progress=progress_of(ctx), hr_questions=hr_questions_of(ctx))
 
     def _write_report(self, ctx: InterviewContext) -> None:
         """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""

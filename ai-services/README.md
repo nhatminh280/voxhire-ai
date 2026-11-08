@@ -77,10 +77,11 @@ The checklist (`InterviewConfig`, from the HR create form) is applied by the
 planning router after whichever runner answered, so it binds the mock provider
 too. Refine re-applies it, except the Q&A count: a refine message is newer intent.
 
-Vietnamese sessions run on the Orchestrator, which still builds its own Q&A list;
-until it reads the approved question set (requirement B11), the temporary glue
-(K5 in `orchestrator/adapters/voxhire.py`) puts the plan's `qa` questions —
-must-ask first — at the head of that list.
+Vietnamese sessions run on the Orchestrator. It receives the approved question
+set (the plan's `qa` questions, must-ask first) in `overrides.qa_questions`
+(B11) and asks it verbatim before its own generated questions; the clock never
+cuts a must-ask question. During the session the HR observer can queue more
+questions at the end of the Q&A part (`hr_question_added`).
 
 Interview Agent worker flow:
 
@@ -268,6 +269,6 @@ ai-services/
 
 `app/orchestrator/` is the interview state machine that drives Vietnamese (`vi`) sessions; the LiveKit worker talks to it over
 HTTP (port 8002) and falls back to the legacy single-LLM path when it is unreachable at session start. Run it with
-`python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K5) and the slice-1 limits:
+`python -m app.orchestrator.serve`. How to run locally, env vars, the temporary VoxHire glue (K1-K4) and the slice-1 limits:
 [`__document__/orchestrator.md`](__document__/orchestrator.md). Compose requirement for the infra owner:
 [`../docs/orchestrator/yeu-cau-infra.md`](../docs/orchestrator/yeu-cau-infra.md).
