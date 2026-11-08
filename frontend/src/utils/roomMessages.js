@@ -271,7 +271,7 @@ export function applyProctorCount(state, msg) {
 // ui:progress — Orchestrator sessions (vi): the parts of the session with
 // their status and the question number. Never question text (the candidate
 // receives it too).
-const PART_KIND = { quiz: 'quiz', qa: 'qa', coding: 'coding', project: 'coding' }
+const PART_KIND = { quiz: 'quiz', qa: 'qa', coding: 'coding', project: 'coding', closing: 'closing' }
 
 export function applyProgress(state, msg) {
   if (!msg || msg.type !== 'ui:progress' || !Array.isArray(msg.parts)) return state

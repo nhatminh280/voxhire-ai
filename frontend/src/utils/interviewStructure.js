@@ -17,12 +17,12 @@ export const PARTS = [
     defaults: { minutes: '15', aiQuestions: '4' },
   },
   {
-    key: 'assignment', kind: 'test', title: 'Test', subtitle: 'Bài làm — coding task or multiple-choice quiz',
-    defaults: { minutes: '30' },
-  },
-  {
     key: 'behavioral', kind: 'spoken', title: 'Behavioural', subtitle: 'Hỏi behaviour — past situations (STAR)',
     defaults: { minutes: '10', aiQuestions: '2' },
+  },
+  {
+    key: 'assignment', kind: 'test', title: 'Test', subtitle: 'Bài làm — coding task or multiple-choice quiz',
+    defaults: { minutes: '30' },
   },
   {
     key: 'candidate_questions', kind: 'closing', title: "Candidate's questions",

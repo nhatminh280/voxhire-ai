@@ -68,8 +68,8 @@ export function toggleFocus(config, area) {
 const PART_NAMES = {
   intro: 'Warm-up',
   technical: 'Technical',
-  assignment: 'Test',
   behavioral: 'Behavioural',
+  assignment: 'Test',
   candidate_questions: "Candidate's questions",
 }
 

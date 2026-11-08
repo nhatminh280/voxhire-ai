@@ -6,4 +6,5 @@ export const KIND_META = {
   qa: { label: 'Q&A', color: '#25e35d' },
   coding: { label: 'Coding', color: '#3da5ff' },
   wrapup: { label: 'Wrap-up', color: '#9ca3af' },
+  closing: { label: 'Your questions', color: '#c084fc' },
 }

@@ -12,7 +12,7 @@ import {
 describe('interview structure v2', () => {
   it('runs the five parts in a fixed order', () => {
     assert.deepEqual(PARTS.map((p) => p.key),
-      ['intro', 'technical', 'assignment', 'behavioral', 'candidate_questions'])
+      ['intro', 'technical', 'behavioral', 'assignment', 'candidate_questions'])
   })
 
   it('serializes to the backend sections, cleaning lists', () => {

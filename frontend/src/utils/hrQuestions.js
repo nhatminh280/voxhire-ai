@@ -9,7 +9,7 @@
 //    engine's progress (ui:phase_changed). Without the engine there is no
 //    queue at all.
 
-const KIND_OF_PART = { quiz: 'quiz', qa: 'qa', coding: 'coding', project: 'coding' }
+const KIND_OF_PART = { quiz: 'quiz', qa: 'qa', coding: 'coding', project: 'coding', closing: 'closing' }
 const PACED = new Set(['quiz', 'qa'])
 
 export const HR_STATUS_LABEL = {
@@ -22,7 +22,7 @@ export const HR_STATUS_LABEL = {
   rejected: 'Refused',
 }
 
-const PART_TITLE = { quiz: 'Quiz', qa: 'Q&A', coding: 'Coding', project: 'Project' }
+const PART_TITLE = { quiz: 'Quiz', qa: 'Q&A', coding: 'Coding', project: 'Project', closing: "Candidate's questions" }
 
 // → [{ id, kind, title, status, selectable, reason }]
 export function hrQuestionParts({ progress, planPhases, phaseProgress, engineOn }) {
@@ -31,7 +31,10 @@ export function hrQuestionParts({ progress, planPhases, phaseProgress, engineOn 
       const kind = KIND_OF_PART[part.phase] || part.phase
       let reason = null
       if (part.status === 'done') reason = 'Already over'
-      else if (kind !== 'qa') reason = kind === 'quiz' ? 'The quiz is on screen' : 'Coding problems are fixed'
+      else if (kind !== 'qa') {
+        reason = kind === 'quiz' ? 'The quiz is on screen'
+          : kind === 'closing' ? 'The candidate asks here' : 'Coding problems are fixed'
+      }
       else if (!progress.accepts_hr_questions) reason = 'Last minutes of Q&A'
       return {
         id: part.phase,
