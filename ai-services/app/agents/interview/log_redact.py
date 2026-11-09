@@ -3,13 +3,16 @@
 Project rule: logs carry codes and counts, never what the candidate said. LiveKit's own
 records break it: its ``extra`` carries the transcript (``interim_transcript`` on a commit
 timeout, ``user_input`` on "skipping reply to user input", ``user_transcript`` on the DEBUG
-"received user transcript"), and both its JSON and colored formatters print ``extra``.
+"received user transcript"), and both its JSON and colored formatters print ``extra``. Its DEBUG
+"conversation_item_added" record carries the whole chat item as ``text`` (both roles).
 """
 
 import logging
 
 LIVEKIT_LOGGER = "livekit.agents"
 REDACTED_ATTRS = ("interim_transcript", "user_input", "user_transcript")
+ITEM_RECORD = "conversation_item_added"  # LiveKit's DEBUG record per chat item: ``text`` is the words
+ITEM_ATTR = "text"  # redacted on that record only: other records may use ``text`` for something else
 _DONE = "_candidate_words_redacted"  # set once a record is handled: a second pass must not re-measure
 
 
@@ -26,6 +29,10 @@ class CandidateWordsFilter(logging.Filter):
             value = record.__dict__.get(name)
             if isinstance(value, str):
                 setattr(record, name, f"<redacted {len(value)} chars>")
+        if record.msg == ITEM_RECORD:
+            value = record.__dict__.get(ITEM_ATTR)
+            if isinstance(value, str):
+                setattr(record, ITEM_ATTR, f"<redacted {len(value)} chars>")
         setattr(record, _DONE, True)
         return True
 

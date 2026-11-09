@@ -51,6 +51,27 @@ def test_a_record_filtered_twice_keeps_the_real_length():
     assert rec.user_input == "<redacted 20 chars>"
 
 
+def _item_record(msg: str, **extra) -> logging.LogRecord:
+    rec = logging.LogRecord("livekit.agents", logging.DEBUG, __file__, 1, msg, (), None)
+    for key, value in extra.items():
+        setattr(rec, key, value)
+    return rec
+
+
+@pytest.mark.parametrize("role", ["user", "assistant"])
+def test_conversation_item_added_text_is_redacted_for_every_role(role):
+    rec = _item_record("conversation_item_added", role=role, text="em dùng chỉ mục")
+    assert CandidateWordsFilter().filter(rec) is True
+    assert rec.text == "<redacted 15 chars>"
+    assert rec.role == role  # the role is a code, it stays
+
+
+def test_text_on_other_records_is_untouched():
+    rec = _item_record("some other record", text="keep me")
+    CandidateWordsFilter().filter(rec)
+    assert rec.text == "keep me"
+
+
 class _Capture(logging.Handler):
     def __init__(self) -> None:
         super().__init__(logging.DEBUG)
