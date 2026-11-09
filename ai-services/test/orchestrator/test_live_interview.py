@@ -31,7 +31,7 @@ from app.agents.interview_core.lines import (
     REGEN_REASONS,
     UNKNOWN_ACK,
 )
-from app.agents.interview_core.policy import ANSWERS_QUESTION_NOTE, FREE_ANSWERS_PER_MAIN, _chance_used, thin_answer_reply
+from app.agents.interview_core.policy import ANSWERS_QUESTION_NOTE, FREE_ANSWERS_PER_MAIN, _chance_used, answers_question_note, ask_back_free, thin_answer_reply
 from app.agents.interview_core.scripted import qa_progress
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
@@ -309,10 +309,11 @@ def test_ask_back_reask_is_not_the_chance():
     assert thin.log.move == "answer_reask"  # the chance is still there, not a no_answer move-on
 
 
-def test_qa_safe_fallback_on_the_last_question_keeps_old_path():
+def test_qa_last_question_question_back_moves_on_scripted():
     ctx = qa(answer=ASKED_BACK).model_copy(update={"qa_last_question": True})
+    assert not ask_back_free(ctx, "qa_answer")  # the gate itself: the announced last question never re-asks
     reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
-    assert reply.text == LAST + Q1 and reply.log.move != "ask_back_reask"  # old path: the "last question" line
+    assert reply.text == LAST + Q1 and reply.log.move != "ask_back_reask"  # scripted: no LLM call reaches _safe
 
 
 def test_coding_hint_request_falls_back_to_fixed_line():
@@ -604,3 +605,13 @@ def test_safe_move_on_row_never_carries_the_free_reply_note():
     ctx = ctx.model_copy(update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)})
     reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
     assert reply.text == BRIDGES[1] + Q1 and reply.log.note == ""
+
+
+def test_safe_move_on_row_strips_the_note_of_a_company_question_back():
+    # a company question asked back is not "free" for the safe line (ask_back_free is False) but the policy
+    # still hands the generated line the free note: the move-on row must not inherit it (agent.py "note")
+    ctx = qa(answer="Công ty mình có bao nhiêu nhân viên vậy?")
+    assert answers_question_note(ctx, "qa_answer") == ANSWERS_QUESTION_NOTE and not ask_back_free(ctx, "qa_answer")
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
+    assert reply.log.final_source == "safe_fallback" and reply.log.move != "ask_back_reask"
+    assert reply.log.note == "" and reply.log.main_index == 1
