@@ -477,9 +477,10 @@ class OrchestratorDriver:
             events = ["candidate_joined"]
         elif state == "disconnected":
             events = ["candidate_rejoined"]
-        elif state in ("in_qa", "in_coding"):
+        elif state in ("in_qa", "in_coding", "in_closing"):
             # R20: the previous worker died mid-session; leave then rejoin so the server
-            # repeats the open question (and the screen) as it does for any rejoin.
+            # repeats the open question (and the screen) as it does for any rejoin
+            # (M2: the closing part too, where the rejoin re-invites the candidate's questions).
             events = ["candidate_left", "candidate_rejoined"]
         else:
             return  # precheck / in_quiz: wait for the front end (or the server's glue)

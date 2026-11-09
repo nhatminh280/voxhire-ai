@@ -2675,3 +2675,18 @@ async def test_a_failing_on_view_never_breaks_the_call():
     rig.driver.on_view = boom
     await rig.driver.bootstrap(view("scheduled"))
     assert rig.client.events == [{"type": "candidate_joined"}]
+
+
+
+# ---------- M2: R20 in the closing part ----------
+
+async def test_worker_restart_in_the_closing_part_rejoins_like_any_part():
+    """The server's rejoin in in_closing says REJOIN and asks for the invitation again (FSM ``_rejoined``,
+    test_rejoining_the_closing_part_reinvites); the worker only has to send left + rejoined and run it."""
+    from app.agents.interview_core.lines import CLOSING_INVITE
+
+    rig = Rig({"candidate_left": [view("disconnected")],
+               "candidate_rejoined": [view("in_closing", [{"say": REJOIN}, {"say": CLOSING_INVITE}])]})
+    await rig.driver.bootstrap(view("in_closing"))
+    assert rig.client.events == [{"type": "candidate_left"}, {"type": "candidate_rejoined"}]
+    assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []
