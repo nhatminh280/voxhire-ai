@@ -36,8 +36,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_NAME = "Ứng viên"  # also the name for an empty ``candidate_name`` / ``position``
 _SRC_PROBLEM = "voxhire"
 _SRC_NO_PROBLEM = "voxhire-no-problem"
-QA_PLAN_MAX = 10  # main questions taken from the plan
-_QA_KINDS = ("intro", "qa")  # phase kinds read, in this order
+_HR_SKILL = "HR"  # label of an HR must-ask question, or of an approved question with no competency
+_MAX_APPROVED = 40  # HrOverrides.qa_questions cap
+_DEFAULT_CLOSING_MIN = 5  # the candidate's questions when HR set no minutes (Claude chọn)
 
 
 # KEO TẠM — xoá khi: B8 (JD/CV toàn văn), B1 (cấp) — K1: GET /interviews/{id} -> InterviewRequest
@@ -77,13 +78,18 @@ def request_from_detail(detail: dict, default_level: SeniorityLevel) -> Intervie
     cv = _join([cv_fields.get("summary"), skills, cv_fields.get("experience"), cv_fields.get("education")])
     level = level_from_detail(detail, default_level)
     problems = problems_from_detail(detail)
-    overrides = None
+    fields: dict[str, Any] = {}
     if problems:
         mode = mode_from_detail(detail)  # the type VoxHire's screen shows beats the level/position rule
         slots = coding_plan(level, position, mode).problems
-        overrides = HrOverrides(coding_mode=mode, problems=[
+        fields.update(coding_mode=mode, problems=[
             ProblemSpec(difficulty=p.difficulty, minutes=slots[min(i, len(slots) - 1)].minutes)
             for i, p in enumerate(problems)])  # minutes: the plan's slot at the same place, else the last
+    approved = qa_from_detail(detail)
+    if approved:
+        fields["qa_questions"] = approved[:_MAX_APPROVED]  # B11
+    fields.update(_structure_overrides(detail, fields.get("problems")))
+    overrides = HrOverrides(**fields) if fields else None
     return InterviewRequest(candidate_name=_flatten(detail.get("candidate_name")) or DEFAULT_NAME,
                             position=position, jd=jd, cv=cv, level=level, scheduled_at=0, overrides=overrides)
 
@@ -132,13 +138,50 @@ def mode_from_detail(detail: dict) -> CodingMode | None:
         return None
 
 
+def _sections(detail: dict) -> dict:
+    config = detail.get("config") if isinstance(detail.get("config"), dict) else {}
+    sections = config.get("sections")
+    return sections if isinstance(sections, dict) else {}
+
+
+def _part(sections: dict, key: str) -> dict:
+    part = sections.get(key)
+    return part if isinstance(part, dict) else {}
+
+
+def _structure_overrides(detail: dict, problems: list[ProblemSpec] | None) -> dict:
+    """Structure v2 (create form) -> Orchestrator overrides: the spoken minutes, no test part,
+    the test's minutes split over its problems, and the candidate's questions with HR's facts."""
+    sections = _sections(detail)
+    if not sections:
+        return {}
+    out: dict[str, Any] = {}
+    spoken = [p for p in (_part(sections, k) for k in ("intro", "technical", "behavioral"))
+              if p.get("enabled", True) is not False]
+    minutes = sum(int(p.get("minutes") or 0) for p in spoken)
+    if minutes:
+        out["qa_minutes"] = max(1, min(minutes, 30))
+    test = _part(sections, "assignment")
+    if test.get("enabled", True) is False:
+        out["skip_coding"] = True
+    elif problems and test.get("minutes"):
+        each = max(1, min(int(test["minutes"]) // len(problems), 60))
+        out["problems"] = [p.model_copy(update={"minutes": each}) for p in problems]
+    closing = _part(sections, "candidate_questions")
+    if closing.get("enabled", True) is not False:
+        out["closing_minutes"] = max(1, min(int(closing.get("minutes") or _DEFAULT_CLOSING_MIN), 30))
+        out["closing_facts"] = [str(f).strip() for f in closing.get("facts") or [] if str(f).strip()][:20]
+    return out
+
+
 # KEO TẠM — xoá khi: Assignment Agent thật sinh câu hỏi hỏi đáp từ plan (R1)
 def is_planning_fallback(plan: dict | None) -> bool:
-    """True when the plan is the Planning Agent's deterministic fallback (its LLM phases call failed).
+    """True when the plan is the Planning Agent's ENGLISH deterministic fallback (its LLM phases call failed).
 
-    The fallback questions are English (``FALLBACK_QUESTION_TEXTS``) and would be asked in a Vietnamese
-    interview; the backend overwrites the plan ``source``, so the texts are the only reliable marker.
-    Needs at least one question, and EVERY question of every phase must start with a fallback text.
+    The English fallback questions (``FALLBACK_QUESTION_TEXTS``) would be asked in the Orchestrator's
+    Vietnamese interview; the backend overwrites the plan ``source``, so the texts are the only reliable
+    marker. Needs at least one question, and EVERY question of every phase must start with a fallback text.
+    (The Vietnamese fallback of a Vietnamese session is a normal question set.)
     """
     phases = plan.get("phases") if isinstance(plan, dict) else None
     texts: list[str] = []
@@ -149,17 +192,16 @@ def is_planning_fallback(plan: dict | None) -> bool:
     return bool(texts) and all(t.startswith(FALLBACK_QUESTION_TEXTS) for t in texts)
 
 
-# KEO TẠM — xoá khi: Assignment Agent thật sinh câu hỏi hỏi đáp từ plan (R1)
-def qa_from_plan(plan: dict | None) -> list[QaQuestion]:
-    """Main Q&A questions of the plan: ``intro`` phases, then ``qa`` phases; empty or repeated text dropped.
-
-    Tolerant of a malformed plan (returns what it can read); at most ``QA_PLAN_MAX`` questions.
-    """
+def qa_from_plan(plan: dict | None, kinds: tuple[str, ...] = ("intro", "qa")) -> list[QaQuestion]:
+    """Spoken questions of the plan: the phases of ``kinds``, kind by kind in that order, each in plan
+    order; empty or repeated text dropped (R1). Each keeps ``required`` (B11 must-ask), ``competency``
+    and ``probe`` (the follow-up hint, R1). ``skill``: "HR" for a must-ask or a question with no
+    competency, else the competency (B11). Tolerant of a malformed plan (returns what it can read)."""
     phases = plan.get("phases") if isinstance(plan, dict) else None
     phases = [p for p in phases if isinstance(p, dict)] if isinstance(phases, list) else []
     out: list[QaQuestion] = []
     seen: set[str] = set()
-    for kind in _QA_KINDS:
+    for kind in kinds:
         for phase in (p for p in phases if p.get("kind") == kind):
             questions = phase.get("questions")
             for raw in questions if isinstance(questions, list) else []:
@@ -167,24 +209,39 @@ def qa_from_plan(plan: dict | None) -> list[QaQuestion]:
                 if not text or text.casefold() in seen:
                     continue
                 seen.add(text.casefold())
+                required = bool(raw.get("required"))
                 competency = _flatten(raw.get("competency"))
-                out.append(QaQuestion(skill=competency or "plan", text=text, competency=competency,
+                out.append(QaQuestion(skill=_HR_SKILL if required else competency or _HR_SKILL, text=text,
+                                      required=required, competency=competency,
                                       probe=" ".join(_flatten(raw.get("probe")).split())))
-    return out[:QA_PLAN_MAX]
+    return out
 
 
+def qa_from_detail(detail: dict) -> list[QaQuestion]:
+    """B11: the HR-approved spoken questions (must-ask first, ``required``, as the planning service
+    placed them). The Orchestrator gets them in ``HrOverrides.qa_questions`` and asks only them. With
+    structure v2 (``config.sections``) the warm-up (``intro``) questions open the list; otherwise only
+    the ``qa`` phases (the other kinds stay with the Orchestrator's own flow). No question set (v1 plan
+    without phases) -> ``[]``. R1: the ENGLISH planning fallback -> ``[]`` too (the Vietnamese templates
+    of the Assignment port are asked instead). At most ``_MAX_APPROVED``."""
+    plan = detail.get("plan")
+    if is_planning_fallback(plan):
+        return []
+    kinds = ("intro", "qa") if _sections(detail) else ("qa",)
+    return qa_from_plan(plan, kinds)[:_MAX_APPROVED]
+
+
+# KEO TẠM — xoá khi: B3 (assignment.problems[] theo directive) — K2: đề code của VoxHire thay đề giả
 class VoxHireAssignment:
-    """Assignment port that swaps in VoxHire's coding items and the plan's Q&A questions; quiz stays from ``base``."""
+    """Assignment port that swaps in VoxHire's coding items (K2); the quiz and the Q&A stay from
+    ``base`` (the plan's / HR-approved Q&A questions travel in the request, B11 + R1)."""
 
-    def __init__(self, base: AssignmentPort, problems: list[CodingProblem],
-                 qa: list[QaQuestion] | None = None) -> None:
-        self._base, self._problems, self._qa = base, problems, qa or []
+    def __init__(self, base: AssignmentPort, problems: list[CodingProblem]) -> None:
+        self._base, self._problems = base, problems
 
     def assign(self, request: InterviewRequest, plan: PlanContract, directive: AssignmentDirective,
                attempt: int) -> AssignmentContract:
         contract = self._base.assign(request, plan, directive, attempt)
-        if self._qa:  # plan questions replace the mock templates
-            contract = contract.model_copy(update={"qa_questions": self._qa})
         if not self._problems:  # cognitive or no problem: keep the base items, mark them for K4
             return contract.model_copy(update={"source": _SRC_NO_PROBLEM})
         return contract.model_copy(update={"problems": self._problems, "source": _SRC_PROBLEM})
@@ -201,10 +258,9 @@ async def create_from_detail(store: SessionStore, interview_id: str, detail: dic
     if not problems:
         logger.warning("interview %s: no coding problem in the detail; mock items are used", interview_id)
     ports = store.ports_factory()
-    plan = detail.get("plan")
-    fallback_plan = is_planning_fallback(plan)  # English fallback questions: use the Vietnamese templates
-    qa = [] if fallback_plan else qa_from_plan(plan)
-    ports.assignment = VoxHireAssignment(ports.assignment, problems, qa)  # always wrapped (K4 reads the source)
+    fallback_plan = is_planning_fallback(detail.get("plan"))  # English fallback: the Vietnamese templates
+    qa = request.overrides.qa_questions if request.overrides else None  # B11 + R1: the plan's set, or none
+    ports.assignment = VoxHireAssignment(ports.assignment, problems)  # always wrapped (K4 reads the source)
     view = await store.create(interview_id, request, ports=ports)
     if view.created:  # one line per glue-created session: what the glue made up
         notes = ["consent auto (K3a)", "quiz auto-submitted, score 0/N (K3b)",

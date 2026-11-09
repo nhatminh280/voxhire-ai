@@ -2653,3 +2653,25 @@ async def test_no_replay_while_busy_at_check_whatever_the_hook_timing(fast_cut):
     rig.driver.note_dropped_transcript()
     await _settle(rig)
     assert rig.said == ["Một"]
+
+
+# ---------- on_view: every server view reaches the room mirror ----------
+
+async def test_every_view_reaches_on_view_including_bootstrap_and_ticks():
+    seen: list[str] = []
+    rig = Rig({"tick": [{**view("in_qa"), "progress": {"phase": "qa"}}]})
+    rig.driver.on_view = lambda v: seen.append(v["state"])
+    await rig.driver.bootstrap(view("scheduled"))  # the create view, then candidate_joined's reply
+    await rig.driver.tick_once()
+    assert seen == ["scheduled", "in_qa", "in_qa"]
+
+
+async def test_a_failing_on_view_never_breaks_the_call():
+    rig = Rig()
+
+    def boom(_v):
+        raise RuntimeError("screen hint failed")
+
+    rig.driver.on_view = boom
+    await rig.driver.bootstrap(view("scheduled"))
+    assert rig.client.events == [{"type": "candidate_joined"}]

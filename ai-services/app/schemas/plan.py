@@ -1,6 +1,6 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
 class TestCase(BaseModel):
@@ -28,6 +28,13 @@ class PlanQuestion(BaseModel):
         default=None,
         description="Short note on what depth to probe",
     )
+    required: bool = Field(
+        default=False,
+        description=(
+            "HR must-ask question (InterviewConfig.must_ask): asked verbatim, "
+            "placed by code, never dropped by repair or refine"
+        ),
+    )
 
 
 class PlanPhase(BaseModel):
@@ -41,6 +48,9 @@ class PlanPhase(BaseModel):
     id: str
     kind: Literal["intro", "quiz", "qa", "coding", "wrapup"]
     title: str
+    # Which spoken section a "qa" phase belongs to (structure v2); None on
+    # plans made before it.
+    section: Literal["technical", "behavioral"] | None = None
     questions: list[PlanQuestion] = Field(default_factory=list)
 
 
@@ -102,6 +112,164 @@ class InterviewPlan(BaseModel):
     )
 
 
+_FocusArea = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
+_MustAsk = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+
+
+# ── Interview structure v2: the four spoken sections + the test (create form) ──
+# HR switches each part on or off. A spoken section takes its minutes, how many
+# questions the AI adds (0 = only HR's) and HR's own questions (asked verbatim,
+# first, never skipped). The closing part takes the company facts the AI may
+# use to answer the candidate's questions. Run order is fixed:
+# intro -> technical -> behavioral -> assignment -> candidate_questions.
+
+_SectionQuestion = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+_Fact = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+
+
+def _clean_texts(value: object) -> object:
+    """Blank entries dropped, repeats (case-insensitive) collapsed."""
+    if not isinstance(value, list):
+        return value
+    seen: set[str] = set()
+    out: list[object] = []
+    for item in value:
+        if isinstance(item, str):
+            item = item.strip()
+            if not item or item.lower() in seen:
+                continue
+            seen.add(item.lower())
+        out.append(item)
+    return out
+
+
+class SectionSpec(BaseModel):
+    """One spoken section (intro / technical / behavioral)."""
+
+    enabled: bool = True
+    minutes: int | None = Field(default=None, ge=1, le=60)
+    # Questions the AI adds besides HR's; None = planner decides, 0 = HR's only.
+    ai_questions: int | None = Field(default=None, ge=0, le=10)
+    questions: list[_SectionQuestion] = Field(default_factory=list, max_length=10)
+
+    @field_validator("questions", mode="before")
+    @classmethod
+    def _clean_questions(cls, value: object) -> object:
+        return _clean_texts(value)
+
+
+class CandidateQuestionsSpec(BaseModel):
+    """The closing part where the candidate asks the interviewer."""
+
+    enabled: bool = True
+    minutes: int | None = Field(default=None, ge=1, le=30)
+    # What the AI may tell the candidate (company, team, process...). Anything
+    # else: the AI says HR will follow up.
+    facts: list[_Fact] = Field(default_factory=list, max_length=20)
+
+    @field_validator("facts", mode="before")
+    @classmethod
+    def _clean_facts(cls, value: object) -> object:
+        return _clean_texts(value)
+
+
+class AssignmentSpec(BaseModel):
+    """The test part: a coding task or a multiple-choice (cognitive) quiz."""
+
+    enabled: bool = True
+    kind: Literal["auto", "coding", "cognitive"] = "auto"
+    coding_mode: Literal["auto", "dsa", "project"] = "auto"
+    # Coding: number of problems (1-5); cognitive: number of questions (3-30).
+    count: int | None = Field(default=None, ge=1, le=30)
+    difficulty: Literal["auto", "easy", "medium", "hard"] = "auto"
+    minutes: int | None = Field(default=None, ge=5, le=120)
+
+
+class InterviewSections(BaseModel):
+    intro: SectionSpec = Field(default_factory=SectionSpec)
+    technical: SectionSpec = Field(default_factory=SectionSpec)
+    behavioral: SectionSpec = Field(default_factory=SectionSpec)
+    candidate_questions: CandidateQuestionsSpec = Field(default_factory=CandidateQuestionsSpec)
+    assignment: AssignmentSpec = Field(default_factory=AssignmentSpec)
+
+    def total_minutes(self) -> int | None:
+        """Sum of the minutes HR set on the enabled parts (None: none set)."""
+        parts = [self.intro, self.technical, self.behavioral, self.candidate_questions, self.assignment]
+        minutes = [p.minutes for p in parts if p.enabled and p.minutes]
+        return sum(minutes) or None
+
+
+class InterviewConfig(BaseModel):
+    """HR's structured interview checklist (the create form, issue 4A).
+
+    Every field is optional and defaults to "let the planner decide", so an
+    empty config behaves exactly like no config. The planning agent reads it
+    as guidance, then ``app.agents.planning.hr_config.apply_config`` enforces
+    it IN CODE on the returned plan (sections, Q&A count, must-ask questions,
+    duration, an HR checklist appended to the interview/evaluation briefs).
+    Mirror of the backend ``InterviewConfig`` — keep the two in sync.
+    """
+
+    include_intro: bool = Field(
+        default=True, description="Keep the opening (intro) phase"
+    )
+    include_wrapup: bool = Field(
+        default=True, description="Keep the closing (wrap-up) phase"
+    )
+    qa_questions: int | None = Field(
+        default=None,
+        ge=1,
+        le=6,
+        description="Core Q&A questions besides the must-ask ones; None = planner",
+    )
+    duration_minutes: int | None = Field(
+        default=None,
+        ge=15,
+        le=120,
+        description="Total interview length; None = derived from seniority",
+    )
+    focus_areas: list[_FocusArea] = Field(
+        default_factory=list,
+        max_length=6,
+        description="Areas HR wants assessed — each becomes a scored competency",
+    )
+    must_ask: list[_MustAsk] = Field(
+        default_factory=list,
+        max_length=5,
+        description="Questions the interview must ask verbatim, in this order",
+    )
+    # v2 (create form, 2026-11-08): the interview structure part by part. When
+    # set it supersedes include_intro / include_wrapup / qa_questions /
+    # must_ask (kept for rows created before it).
+    sections: InterviewSections | None = None
+
+    @field_validator("focus_areas", "must_ask", mode="before")
+    @classmethod
+    def _drop_blanks_and_duplicates(cls, value: object) -> object:
+        """Blank entries are dropped and repeats (case-insensitive) collapsed,
+        so a half-filled form list never fails validation."""
+        if not isinstance(value, list):
+            return value
+        seen: set[str] = set()
+        out: list[object] = []
+        for item in value:
+            if isinstance(item, str):
+                item = item.strip()
+                if not item or item.lower() in seen:
+                    continue
+                seen.add(item.lower())
+            out.append(item)
+        return out
+
+
 class PlanRequest(BaseModel):
     """Payload the backend sends to the planning agent (ai-services).
 
@@ -120,6 +288,15 @@ class PlanRequest(BaseModel):
     position: str | None = Field(default=None, description="Job title")
     special_requirements: str | None = Field(
         default=None, description="Special requirements from HR (focus areas)"
+    )
+    config: InterviewConfig | None = Field(
+        default=None, description="HR's structured interview checklist"
+    )
+    language: str = Field(
+        default="en",
+        description=(
+            "Session language ('en' / 'vi'): the question set is written in it"
+        ),
     )
 
 
@@ -141,3 +318,10 @@ class PlanRefineRequest(BaseModel):
         default=None, description="Special requirements from HR (focus areas)"
     )
     cv_markdown: str = Field(description="CV converted to markdown/text")
+    config: InterviewConfig | None = Field(
+        default=None,
+        description="HR checklist — re-enforced on the refined question set",
+    )
+    language: str = Field(
+        default="en", description="Session language ('en' / 'vi')"
+    )

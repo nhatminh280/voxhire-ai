@@ -17,7 +17,7 @@ from app.contracts import (
     QuestionSource,
     SessionPhase,
 )
-from app.agents.interview_core.lines import CHECKPOINT, LAST, REVIEW_DSA, REVIEW_PROJECT  # noqa: F401 (re-exported for tests)
+from app.agents.interview_core.lines import CHECKPOINT, CLOSING_DEFER, CLOSING_INVITE, LAST, REVIEW_DSA, REVIEW_PROJECT  # noqa: F401 (re-exported for tests)
 from app.agents.interview_core.scripted import next_main_reply, problem_intro_reply, review_reply
 from app.orchestrator.config import Switches, switches_for
 
@@ -31,6 +31,10 @@ _PRE = {"source": QuestionSource.prewritten, "guard": GuardResult.not_applicable
 
 class MockInterview:
     def next_turn(self, ctx: InterviewContext, trigger: str) -> AgentReply:
+        if trigger == "closing_start":
+            return AgentReply(text=CLOSING_INVITE, log=QuestionDraft(move="closing_invite", **_PRE))
+        if trigger == "closing_answer":  # the scripted agent defers every question to HR
+            return AgentReply(text=CLOSING_DEFER, log=QuestionDraft(move="closing_defer", **_PRE))
         if trigger in ("qa_silence", "coding_speech", "coding_silence"):
             return AgentReply()  # the scripted agent has nothing to add on silence or speech
         sw = switches_for(ctx.variant)

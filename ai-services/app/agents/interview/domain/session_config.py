@@ -7,7 +7,7 @@ be validated and tested without any environment or I/O.
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.agents.interview.domain.plan_models import InterviewPlan
 from app.config import settings
@@ -36,6 +36,15 @@ class SessionConfig(BaseModel):
     question_babble_min_words: int = Field(
         default=settings.question_babble_min_words, ge=1
     )
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def _one_of_two(cls, value: object) -> str:
+        """The session language is exactly ``en`` or ``vi`` (HR's choice on
+        the create form, fixed for the session): any Vietnamese tag maps to
+        ``vi``, everything else to ``en`` — prompts, lines, STT and TTS all
+        key on it, so it never holds a third value."""
+        return "vi" if str(value or "").strip().lower().startswith("vi") else "en"
 
     @classmethod
     def from_metadata(

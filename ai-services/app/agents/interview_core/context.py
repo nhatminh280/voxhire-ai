@@ -11,6 +11,7 @@ from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewSta
 from app.agents.interview_core.detect import detect
 from app.agents.interview_core.policy import counted_followups
 from app.agents.interview_core.scripted import qa_progress
+from app.orchestrator.fsm import planned_qa
 from app.orchestrator.config import InterviewRules
 
 _LEVEL = {Difficulty.easy: "dễ", Difficulty.medium: "vừa", Difficulty.hard: "khó"}
@@ -47,7 +48,7 @@ def _left(seconds: float) -> str:
 
 def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     p = qa_progress(ctx)
-    planned = list(ctx.assignment.qa_questions) if ctx.assignment else []
+    planned = planned_qa(ctx)  # B11: the HR-approved set when there is one (same list as qa_progress)
     skill = p.current_main.skill if p.current_main else None
     head = [f"- **Vị trí:** {ctx.request.position}. JD: "
             f"{', '.join(s.name for s in ctx.plan.jd_skills) if ctx.plan else ''}."]

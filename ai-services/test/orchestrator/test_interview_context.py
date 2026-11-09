@@ -329,3 +329,20 @@ def test_ask_back_reask_is_labelled_as_a_reask():
                 CandidateSpoke(ts=QA0 + 40, text="Dạ em chưa rõ."))
     out = build_context(_at(ctx, QA0 + 41, 400), "qa_answer", RULES)
     assert "**Agent (nhắc lại):** Mình nhắc lại: " in out and "hỏi tiếp 1" not in out
+
+
+def test_plan_line_lists_the_hr_approved_set_when_there_is_one():
+    # merge with B11: the plan line shows the questions really asked (planned_qa), not the generated ones
+    from app.contracts import HrOverrides
+
+    base = _qa_base()
+    approved = [QaQuestion(skill="HR", text="Vì sao bạn muốn đổi việc?", required=True),
+                QaQuestion(skill="Docker", text="Docker khác máy ảo ở đâu?", probe="khi nào dùng máy ảo")]
+    request = base.request.model_copy(update={"overrides": HrOverrides(qa_questions=approved)})
+    ctx = apply(base.model_copy(update={"request": request}), _main(QA0, approved[0].text, 0, "qa_start"),
+                CandidateSpoke(ts=QA0 + 20, text="dạ em muốn thử thách mới ạ."),
+                _main(QA0 + 30, approved[1].text, 1))
+    text = build_context(_at(ctx, QA0 + 40, 300), "qa_answer", RULES)
+    assert "✓ K1 HR" in text and '▶ **K2 Docker** — câu chính: "Docker khác máy ảo ở đâu?"' in text
+    assert "K3" not in text and "Python" not in text.split("**Kế hoạch:**")[1].split("\n")[0]
+    assert "Hướng hỏi tiếp gợi ý: khi nào dùng máy ảo" in text

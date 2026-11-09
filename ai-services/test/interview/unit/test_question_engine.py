@@ -405,3 +405,47 @@ def test_status_transitions_reprompted_skipped():
     engine.check()
     assert engine._status is QuestionStatus.SKIPPED
     assert engine.is_exhausted() is True
+
+
+# ----------------------------------------------------------- HR live questions
+
+
+def test_hr_question_goes_to_the_end_of_its_phase():
+    engine, _ = _engine()
+    engine.begin()  # quiz-1 under way
+    hr = PlanQuestion(id="hr-1", text="How would you detect leakage?")
+    assert engine.add_question("phase-2", hr) is None
+    assert engine.question_count() == 4
+    assert engine.current().question.id == "quiz-1"  # never displaces the question under way
+    order = []
+    while not engine.is_exhausted():
+        order.append(engine.current().question.id)
+        engine.note_answer("A real answer to it.")
+    assert order == ["quiz-1", "quiz-2", "hr-1", "qa-1"]
+
+
+def test_hr_question_for_an_upcoming_phase_is_accepted():
+    engine, _ = _engine()
+    engine.begin()
+    assert engine.phase_state("phase-3") == "upcoming"
+    assert engine.add_question("phase-3", PlanQuestion(id="hr-1", text="Why this team?")) is None
+    assert engine.phase_state("phase-2") == "current"
+
+
+def test_hr_question_for_a_finished_or_unpaced_phase_is_refused():
+    engine, _ = _engine()
+    engine.begin()
+    engine.note_answer("A real answer one.")
+    engine.note_answer("A real answer two.")  # quiz over, qa-1 under way
+    assert engine.phase_state("phase-2") == "done"
+    assert engine.add_question("phase-2", PlanQuestion(id="hr-1", text="Late?")) == "this part is already over"
+    assert engine.add_question("phase-4", PlanQuestion(id="hr-2", text="Code?")).startswith("this part does not")
+    assert engine.phase_state("phase-4") is None
+
+
+def test_hr_question_duplicates_are_refused():
+    engine, _ = _engine()
+    engine.begin()
+    assert engine.add_question("phase-3", PlanQuestion(id="hr-1", text="how do you FRAME churn as a model?")) \
+        == "this question is already in the question set"
+    assert engine.add_question("phase-3", PlanQuestion(id="quiz-1", text="Other?")) == "question 'quiz-1' is already queued"

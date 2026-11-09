@@ -76,3 +76,13 @@ def test_question_engine_dispatch_override():
     assert cfg.per_question_silence_sec == 5   # overridden by dispatch
     assert cfg.question_reprompt_max == 1      # untouched -> settings default
     assert cfg.question_babble_min_words == 2  # untouched -> settings default
+
+
+def test_language_is_always_en_or_vi():
+    # HR's choice is fixed for the session; prompts, STT and TTS key on it.
+    for raw, expected in [("vi", "vi"), ("vi-VN", "vi"), ("VI", "vi"),
+                          ("en", "en"), ("fr", "en"), ("", "en"), (None, "en")]:
+        cfg = SessionConfig.from_metadata(
+            {"interview_id": "abc", "config": {"language": raw}}
+        )
+        assert cfg.language == expected, raw

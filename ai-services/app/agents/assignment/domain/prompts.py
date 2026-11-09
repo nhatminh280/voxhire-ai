@@ -225,6 +225,11 @@ def build_user_prompt(req: AssignmentRequest) -> str:
         "starter code and test_cases exactly as code (English)."
         if resolve_language(req) == "vi" else ""
     )
+    # only when HR set it, so the default prompt stays byte-identical
+    quiz = (
+        f"\nQUIZ_QUESTIONS (if cognitive): exactly {req.quiz_questions} multiple-choice questions"
+        if req.quiz_questions else ""
+    )
     return f"""
 Design an assignment for the following candidate and role.
 
@@ -233,7 +238,7 @@ POSITION: {req.position or "Unspecified"}
 TRACK (if forced): {req.track or "decide yourself"}
 CODING_MODE (if forced): {req.coding_mode or "decide yourself"}
 LEVEL (if known): {req.level or "infer from CV"}
-DIFFICULTY (if forced): {req.difficulty or "decide yourself"}{language}{exclude}{forced}
+DIFFICULTY (if forced): {req.difficulty or "decide yourself"}{quiz}{language}{exclude}{forced}
 
 === ASSIGNMENT BRIEF (from Planning Agent — HONOR its ASSIGNMENT DIRECTIVE) ===
 {req.assignment_brief or "Not provided — decide the assignment yourself."}

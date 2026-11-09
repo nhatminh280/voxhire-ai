@@ -14,6 +14,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import BaseModel
+
 from app.contracts import (
     AgentReply,
     GuardResult,
@@ -27,6 +29,8 @@ from app.agents.interview_core.detect import detect
 from app.agents.interview_core.generate import GenerationFailed, TurnBudget, generate
 from app.agents.interview_core.guard import GuardOutcome, run_guard
 from app.agents.interview_core.lines import (
+    CLOSING_DEFER,
+    CLOSING_INVITE,
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
@@ -56,6 +60,23 @@ class InterviewUnavailable(Exception):
     """Too many LLM-failed turns in a row: the runner retries, then fails the session."""
 
 
+class ClosingAnswer(BaseModel):
+    """The agent's reply to a candidate question in the closing part."""
+
+    answer: str = ""
+    done: bool = False  # the candidate has no more questions: close the interview
+
+
+_CLOSING_SYS = """Bạn là người phỏng vấn của công ty, đang ở PHẦN CUỐI buổi phỏng vấn: ứng viên đặt câu hỏi.
+Quy tắc:
+- Chỉ trả lời bằng các THÔNG TIN CÔNG TY bên dưới. Không bịa lương, phúc lợi, ngày tháng, kết quả phỏng vấn
+  hay bất kỳ điều gì không có trong danh sách.
+- Câu hỏi không có trong thông tin: nói bộ phận nhân sự sẽ phản hồi qua email.
+- Nói tự nhiên, tối đa 2 câu, xưng "mình", gọi "bạn", rồi hỏi "Bạn còn câu hỏi nào khác không?".
+- Nếu ứng viên nói đã hết câu hỏi: answer là một câu cảm ơn ngắn và done=true.
+Trả về JSON: {"answer": "...", "done": false}"""
+
+
 class LiveInterview:
     """LLM-backed Interview Agent behind the Interview port."""
 
@@ -71,6 +92,10 @@ class LiveInterview:
 
     def next_turn(self, ctx: InterviewContext, trigger: str) -> AgentReply:
         """What the agent says next (or nothing) for ``trigger``."""
+        if trigger == "closing_start":
+            return fixed_reply(CLOSING_INVITE, "closing_invite")
+        if trigger == "closing_answer":
+            return self._closing_answer(ctx)
         budget = TurnBudget(self._rules, self._clock)
         decision = decide(ctx, trigger, self._rules)
         if isinstance(decision, Silent):
@@ -185,6 +210,30 @@ class LiveInterview:
                   "guard_latency_s": guard_latency, "guard_error": "; ".join(guard_errors),
                   "guard_reasons": block_reasons, "note": decision.note}  # a main-question row has no free note
         return self._safe(ctx, trigger, decision.phase, fields, GuardResult.fallback)
+
+    def _closing_answer(self, ctx: InterviewContext) -> AgentReply:
+        """Answer the candidate's question from HR's facts only (structure v2).
+        Any LLM failure defers the question to HR: never an invented answer."""
+        facts = list(ctx.request.overrides.closing_facts) if ctx.request.overrides else []
+        turns = [t for t in (ctx.transcript.turns if ctx.transcript else [])
+                 if t.phase == SessionPhase.closing][-6:]
+        talk = "\n".join(f"{'Ứng viên' if t.role == 'candidate' else 'Bạn'}: {t.content}" for t in turns)
+        known = "\n".join(f"- {f}" for f in facts) or "(không có — mọi câu hỏi đều chuyển cho HR)"
+        messages = [
+            {"role": "system", "content": _CLOSING_SYS},
+            {"role": "user", "content": f"THÔNG TIN CÔNG TY:\n{known}\n\nHỘI THOẠI:\n{talk}"},
+        ]
+        try:
+            reply = self._client.call("interview", messages, ClosingAnswer, interview_id=ctx.interview_id)
+            text = " ".join(reply.answer.split())
+        except Exception as exc:  # noqa: BLE001 - defer to HR, never invent
+            logger.warning("closing answer failed: %s", str(exc)[:160])
+            return fixed_reply(CLOSING_DEFER, "closing_defer")
+        if not text:
+            return fixed_reply(CLOSING_DEFER, "closing_defer")
+        fields = {"source": QuestionSource.generated, "guard": GuardResult.not_applicable,
+                  "final_source": "llm", "move": "closing_answer"}
+        return AgentReply(text=text, log=QuestionDraft(**fields), end_qa=reply.done)
 
     # --- pieces ---------------------------------------------------------------
 

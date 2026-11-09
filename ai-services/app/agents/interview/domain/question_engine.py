@@ -202,6 +202,43 @@ class QuestionEngine:
             total=self._total,
         )
 
+    # ------------------------------------------------------- HR live questions
+
+    def add_question(self, phase_id: str, question: PlanQuestion) -> str | None:
+        """Queue an HR observer's question at the END of a paced phase.
+
+        Allowed while the phase is running or still to come (its last
+        question is at or after the cursor); the question under way is never
+        displaced. Returns ``None`` when queued, else why it was refused.
+        """
+        positions = [
+            i for i, (phase, _) in enumerate(self._items) if phase.id == phase_id
+        ]
+        if not positions:
+            return "this part does not take questions (only quiz and Q&A parts do)"
+        if self.is_exhausted() or positions[-1] < self._cursor:
+            return "this part is already over"
+        key = " ".join(question.text.casefold().split())
+        if any(" ".join(q.text.casefold().split()) == key for _, q in self._items):
+            return "this question is already in the question set"
+        if any(q.id == question.id for _, q in self._items):
+            return f"question {question.id!r} is already queued"
+        phase = self._items[positions[-1]][0]
+        self._items.insert(positions[-1] + 1, (phase, question))
+        self._total = len(self._items)
+        return None
+
+    def phase_state(self, phase_id: str) -> str | None:
+        """``done`` / ``current`` / ``upcoming`` for a paced phase, else None."""
+        positions = [
+            i for i, (phase, _) in enumerate(self._items) if phase.id == phase_id
+        ]
+        if not positions:
+            return None
+        if self.is_exhausted() or positions[-1] < self._cursor:
+            return "done"
+        return "current" if positions[0] <= self._cursor else "upcoming"
+
     # --------------------------------------------------------------- lifecycle
 
     def begin(self) -> EngineAction:

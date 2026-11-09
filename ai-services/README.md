@@ -60,12 +60,28 @@ Planning Agent flow:
 PlanRequest
   -> deterministic grounding: JD requirements, skill match, problem bank
   -> one "analyst" LLM call overlays meaning-aware grounding (falls back to keywords)
+  -> HR focus areas (PlanRequest.config) forced into the scored competencies
   -> 3 separate LLM calls, in sequence: interview, evaluation and assignment briefs
   -> a 4th call: the question set — optional phases[] (kinds quiz / qa / coding /
-     cognitive), validated and repaired in code, deterministic fallback on failure
+     cognitive), validated and repaired in code, deterministic fallback on failure;
+     written in the session language (PlanRequest.language "vi" → Vietnamese
+     questions; the briefs stay English)
   -> validated InterviewPlan
+  -> HR checklist enforced in code (hr_config.apply_config): sections on/off,
+     core Q&A size, must-ask questions (verbatim, flagged required), duration,
+     an "HR checklist" section appended to the interview + evaluation briefs
   -> returned to the backend
 ```
+
+The checklist (`InterviewConfig`, from the HR create form) is applied by the
+planning router after whichever runner answered, so it binds the mock provider
+too. Refine re-applies it, except the Q&A count: a refine message is newer intent.
+
+Vietnamese sessions run on the Orchestrator. It receives the approved question
+set (the plan's `qa` questions, must-ask first) in `overrides.qa_questions`
+(B11) and asks ONLY that set, verbatim — its own generated questions were never
+reviewed by a human, so they are not used; the clock never cuts a must-ask question. During the session the HR observer can queue more
+questions at the end of the Q&A part (`hr_question_added`).
 
 Interview Agent worker flow:
 
@@ -96,6 +112,8 @@ the candidate's answer and never drive the question pacing.
 | `POST` | `/api/v1/assignment/generate` | Build a coding/cognitive assignment |
 | `POST` | `/api/v1/coding-assistant/chat` | Coding-assistant reply |
 | `POST` | `/api/v1/inspector/evaluate` | Score the interview and build the report |
+| `POST` | `/api/v1/hr-assist/transcribe` | HR live question: dictated audio -> text (session-language Whisper) |
+| `POST` | `/api/v1/hr-assist/polish` | HR live question: one question in the session language + duplicate check |
 
 ## MCP tools
 

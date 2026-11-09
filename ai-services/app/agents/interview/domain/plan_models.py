@@ -22,6 +22,8 @@ class PlanQuestion(BaseModel):
     text: str
     competency: str | None = None
     probe: str | None = None
+    # HR must-ask (InterviewConfig.must_ask): ask verbatim, never skip.
+    required: bool = False
 
 
 class PlanPhase(BaseModel):
@@ -30,6 +32,7 @@ class PlanPhase(BaseModel):
     id: str
     kind: Literal["intro", "quiz", "qa", "coding", "wrapup"]
     title: str
+    section: Literal["technical", "behavioral"] | None = None  # structure v2
     questions: list[PlanQuestion] = Field(default_factory=list)
 
 

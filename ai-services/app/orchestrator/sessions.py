@@ -33,13 +33,14 @@ from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import mic_line_due
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
+from app.orchestrator.progress import hr_questions_of, progress_of
 
 PortsFactory = Callable[[], Ports]
 # Glue hooks (K3, K4); both run in the event loop, so they must not block.
 EventHook = Callable[[InterviewContext, dict], list[dict]]  # ctx after the event, the event -> next events
 ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx, all actions -> kept actions
 
-_IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding})
+_IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
@@ -48,7 +49,8 @@ _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
 # the glue adds inside a worker's call stays worker-delivered.
 BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
-                            "code_run", "signal_received", "hr_decision", "review_submitted"})
+                            "code_run", "signal_received", "hr_decision", "review_submitted",
+                            "hr_question_added"})
 
 
 class SessionView(BaseModel):
@@ -61,6 +63,8 @@ class SessionView(BaseModel):
     rejected: list[str] = Field(default_factory=list)
     queued: int = 0  # actions just put in the outbox; non-zero only for a backend event
     retracted: int = 0  # S4: agent lines a merged candidate turn took back (the worker drops that many)
+    progress: dict | None = None  # parts + question number, no question text (broadcast to the room)
+    hr_questions: list[dict] = Field(default_factory=list)  # the HR observer's live questions (HR only)
 
 
 def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
@@ -75,8 +79,11 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     if ctx.deadline is not None:
         due.append(ctx.deadline)
     quiet = ctx.post_problem_open or ctx.qa_time_up
-    frozen = ctx.mic_muted_at is not None  # S2: no silence nudge while the candidate's mic is muted
-    if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding) and not quiet and not frozen:
+    # S2: no silence nudge while the candidate's mic is muted. Not in the closing part: there the silence
+    # ends the interview (nothing is awaited, no "mic is off" line), so a muted candidate is not kept waiting
+    frozen = ctx.mic_muted_at is not None and ctx.state != S.in_closing
+    if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding, S.in_closing) and not quiet \
+            and not frozen:
         due.append(ctx.silence_due)
     if ctx.qa_end_due is not None and ctx.state == S.in_qa:
         due.append(ctx.qa_end_due)  # R5: the tick that opens coding once the last answer is heard
@@ -316,7 +323,8 @@ class SessionStore:
         return SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
                            rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
-                                         if fx.get("type") == "reply_retracted"))
+                                         if fx.get("type") == "reply_retracted"),
+                           progress=progress_of(ctx), hr_questions=hr_questions_of(ctx))
 
     def _write_report(self, ctx: InterviewContext) -> None:
         """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""

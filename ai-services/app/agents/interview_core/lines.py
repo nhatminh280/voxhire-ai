@@ -82,3 +82,7 @@ REGEN_REASONS: dict[str, str] = {
     "code_symbols": "câu sẽ được đọc thành tiếng nên đừng dùng ký hiệu code, hãy nói bằng lời",
     "llm": "bộ kiểm cho rằng câu vi phạm quy tắc hỏi (ví dụ gợi ý đáp án hoặc dẫn dắt)",
 }
+
+# Structure v2: the candidate's questions after the test (Claude chọn)
+CLOSING_INVITE = "Phần cuối, bạn có câu hỏi nào cho bên mình về vị trí, đội ngũ hay các bước tiếp theo không?"
+CLOSING_DEFER = "Câu này bộ phận nhân sự sẽ phản hồi bạn qua email nhé. Bạn còn câu hỏi nào khác không?"

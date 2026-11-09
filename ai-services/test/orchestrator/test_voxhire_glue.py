@@ -1,4 +1,5 @@
-"""Temporary VoxHire glue (K1-K4): detail -> request, VoxHire problem, auto join, silent cognitive coding."""
+"""Temporary VoxHire glue (K1-K4): detail -> request, VoxHire problem, auto join, silent cognitive coding;
+plus B11: the HR-approved Q&A questions travel in the request and are asked first."""
 
 import ast
 import logging
@@ -8,12 +9,13 @@ import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.contracts import CodingMode, Difficulty, InterviewState as S, ProblemSpec, QaPurpose, SeniorityLevel
+from app.contracts import (CodingMode, Difficulty, InterviewState as S, ProblemSpec, QaPurpose, QaQuestion,
+                           SeniorityLevel)
 from app.orchestrator.adapters import voxhire
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.planning import MockPlanning
 from app.orchestrator.config import directive_for
-from app.orchestrator.fsm import THANKS
+from app.orchestrator.fsm import THANKS, planned_qa
 from app.orchestrator.serve import build_app
 from app.orchestrator.sessions import SessionStore
 from test.orchestrator.factories import FakeClock, at_state
@@ -301,6 +303,7 @@ def _plan(intro=(), qa=(), extra=()):
     return {**DETAIL["plan"], "phases": phases}
 
 
+V2_CONFIG = {"sections": {"intro": {"enabled": True, "minutes": 3}, "technical": {"enabled": True, "minutes": 10}}}
 PLAN_INTRO = [_q("i1", "Bạn giới thiệu ngắn về bản thân nhé?", "dự án nổi bật", "Giao tiếp"),
               _q("i2", "Vì sao bạn chọn vị trí này?", "", "Động lực")]
 PLAN_QA = [_q("q1", "Dict trong Python hoạt động thế nào?", "độ phức tạp tra cứu", "Python"),
@@ -325,10 +328,11 @@ def test_qa_from_plan_skips_coding_wrapup_empty_and_duplicates():
     assert [q.text for q in out] == [PLAN_INTRO[0]["text"], PLAN_QA[0]["text"], PLAN_QA[1]["text"]]
 
 
-def test_qa_from_plan_caps_at_ten():
-    qa = [_q(f"q{i}", f"Câu số {i}?") for i in range(15)]
-    out = voxhire.qa_from_plan(_plan(PLAN_INTRO, qa))
-    assert voxhire.QA_PLAN_MAX == 10 and len(out) == 10
+def test_qa_from_detail_caps_at_the_approved_max():
+    # merge with B11: the plan's set is HR-approved, so the cap is the contract's (40), not R1's old 10
+    qa = [_q(f"q{i}", f"Câu số {i}?") for i in range(45)]
+    out = voxhire.qa_from_detail({**DETAIL, "plan": _plan(PLAN_INTRO, qa), "config": V2_CONFIG})
+    assert voxhire._MAX_APPROVED == 40 and len(out) == 40
     assert [q.text for q in out][:3] == [PLAN_INTRO[0]["text"], PLAN_INTRO[1]["text"], "Câu số 0?"]
 
 
@@ -342,16 +346,34 @@ def test_qa_from_plan_tolerates_bad_plan(plan):
 def test_qa_from_plan_question_without_competency_or_probe():
     out = voxhire.qa_from_plan({"phases": [{"kind": "qa", "questions": [{"id": "a", "text": "Câu A?"},
                                                                          {"text": "Câu B?", "competency": None, "probe": None}]}]})
-    assert [(q.text, q.skill, q.competency, q.probe) for q in out] == [("Câu A?", "plan", "", ""), ("Câu B?", "plan", "", "")]
+    # merge with B11: a question with no competency is labelled "HR" (the CV lookup falls back)
+    assert [(q.text, q.skill, q.competency, q.probe) for q in out] == [("Câu A?", "HR", "", ""), ("Câu B?", "HR", "", "")]
+
+
+def test_qa_from_plan_keeps_required_and_labels_it_hr():
+    out = voxhire.qa_from_plan({"phases": [{"kind": "qa", "questions": [
+        {"text": "Câu bắt buộc?", "competency": "SQL", "probe": "gợi ý", "required": True}]}]})
+    assert [(q.skill, q.required, q.competency, q.probe) for q in out] == [("HR", True, "SQL", "gợi ý")]
 
 
 async def test_glue_session_uses_plan_questions(store):
-    detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA)}
+    # structure v2 (sections): the warm-up questions open the set (R1 order, B11 channel)
+    detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA), "config": V2_CONFIG}
     await voxhire.create_from_detail(store, "v1", detail, "junior")
-    qa = (await store._open("v1")).ctx.assignment.qa_questions
-    assert [q.text for q in qa] == [q["text"] for q in PLAN_INTRO + PLAN_QA]
+    ctx = (await store._open("v1")).ctx
+    assert [q.text for q in ctx.request.overrides.qa_questions] == [q["text"] for q in PLAN_INTRO + PLAN_QA]
+    assert [q.text for q in planned_qa(ctx)] == [q["text"] for q in PLAN_INTRO + PLAN_QA]
+    assert [q.probe for q in planned_qa(ctx)][2] == "độ phức tạp tra cứu"  # R1: the follow-up hint travels
     view = await _glue_send(store, JOINED)
     assert view.state == "in_qa" and PLAN_INTRO[0]["text"] in _says(view)[-1]  # first main question the agent asks
+
+
+async def test_glue_v1_plan_asks_only_its_qa_phases(store):
+    # merge RULING: a v1 plan (no sections) keeps B11's rule: only the qa phases, intro left out
+    detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA)}
+    await voxhire.create_from_detail(store, "v1", detail, "junior")
+    ctx = (await store._open("v1")).ctx
+    assert [q.text for q in planned_qa(ctx)] == [q["text"] for q in PLAN_QA]
 
 
 async def test_glue_falls_back_to_templates_without_plan_questions(store, caplog):
@@ -399,10 +421,25 @@ async def test_glue_planning_fallback_plan_uses_templates(store, caplog):
     detail = {**DETAIL, "plan": _fallback_plan_dict()}
     with caplog.at_level(logging.INFO, logger="app.orchestrator.adapters.voxhire"):
         await voxhire.create_from_detail(store, "v1", detail, "junior")
-    qa = (await store._open("v1")).ctx.assignment.qa_questions
+    ctx = (await store._open("v1")).ctx
+    assert ctx.request.overrides.qa_questions is None  # not sent as the approved set
+    qa = planned_qa(ctx)
     assert qa and all(q.skill != "plan" and "Walk me through" not in q.text for q in qa)  # mock templates, not English
     lines = [r.getMessage() for r in caplog.records if "template fallback" in r.getMessage()]
     assert lines == ["interview_id=v1: qa questions: template fallback (planning fallback plan)"]
+
+
+async def test_glue_vietnamese_planning_fallback_is_a_normal_question_set(store):
+    # main's planning words the fallback in the session language: a Vietnamese one is asked as approved
+    from app.agents.planning import agent as planning_agent
+
+    facts = {"competencies": [{"name": "Python", "weight": 100}]}
+    phases = [p.model_dump() for p in planning_agent._fallback_phases(facts, vietnamese=True)]
+    detail = {**DETAIL, "plan": {**DETAIL["plan"], "phases": phases}}
+    assert voxhire.is_planning_fallback(detail["plan"]) is False
+    await voxhire.create_from_detail(store, "v1", detail, "junior")
+    ctx = (await store._open("v1")).ctx
+    assert [q.text for q in planned_qa(ctx)] == [phases[0]["questions"][0]["text"]]
 
 
 async def test_plan_question_text_is_not_logged(store, caplog):
@@ -539,3 +576,66 @@ def test_serve_default_level_is_validated_and_glue_off_is_unchanged(store):
     with TestClient(build_app(store)) as off:  # glue off: no hooks, same 422 as before
         r = off.post("/sessions", json={"interview_id": "v3", "voxhire_detail": DETAIL})
         assert r.status_code == 422 and "ORCHESTRATOR_VOXHIRE_GLUE=1" in r.json()["detail"]
+
+
+# ----- B11 (replaced glue K5) --------------------------------------------------------------
+
+PHASED = {**DETAIL, "plan": {**DETAIL["plan"], "phases": [
+    {"id": "phase-1", "kind": "intro", "title": "Mở đầu", "questions": [{"id": "intro-1", "text": "Chào bạn?"}]},
+    {"id": "phase-2", "kind": "qa", "title": "Hỏi đáp", "questions": [
+        {"id": "qa-1", "text": "Vì sao bạn nghỉ việc cũ?", "required": True, "competency": "Python"},
+        {"id": "qa-2", "text": "Giải thích index trong PostgreSQL.", "competency": "PostgreSQL"},
+        {"id": "qa-3", "text": "  ", "competency": "x"},
+        {"id": "qa-4", "text": "Bạn test API thế nào?"},
+    ]},
+    {"id": "phase-3", "kind": "coding", "title": "Bài code", "questions": [{"id": "coding-1", "text": "Hướng làm?"}]},
+]}}
+
+
+def test_b11_qa_from_detail_takes_the_qa_phases_in_order():
+    assert voxhire.qa_from_detail(PHASED) == [
+        # merge with R1: the competency (and probe) ride along for the follow-ups
+        QaQuestion(skill="HR", text="Vì sao bạn nghỉ việc cũ?", required=True, competency="Python"),  # must-ask: labelled HR
+        QaQuestion(skill="PostgreSQL", text="Giải thích index trong PostgreSQL.", competency="PostgreSQL"),
+        QaQuestion(skill="HR", text="Bạn test API thế nào?"),  # no competency
+    ]
+    assert voxhire.qa_from_detail(DETAIL) == []  # v1 plan: no question set
+    assert voxhire.qa_from_detail({"plan": None}) == []
+    assert voxhire.qa_from_detail({"plan": {"phases": [None, {"kind": "qa", "questions": ["x"]}]}}) == []
+
+
+def test_b11_the_approved_questions_travel_in_the_request_overrides():
+    req = voxhire.request_from_detail(PHASED, JUNIOR)
+    assert [q.text for q in req.overrides.qa_questions] == [
+        "Vì sao bạn nghỉ việc cũ?", "Giải thích index trong PostgreSQL.", "Bạn test API thế nào?"]
+    assert [q.required for q in req.overrides.qa_questions] == [True, False, False]
+    assert req.overrides.problems  # K2's overrides are kept alongside
+    cognitive = {**COGNITIVE, "plan": PHASED["plan"]}
+    only_qa = voxhire.request_from_detail(cognitive, JUNIOR).overrides
+    assert only_qa.problems is None and only_qa.coding_mode is None and len(only_qa.qa_questions) == 3
+
+
+async def test_b11_session_asks_the_approved_questions_first(store, caplog):
+    with caplog.at_level(logging.WARNING):
+        await voxhire.create_from_detail(store, "v1", PHASED, "junior")
+    ctx = (await store._open("v1")).ctx
+    texts = [q.text for q in planned_qa(ctx)]
+    # Only the HR-approved set: the generated questions were never reviewed by a human.
+    assert texts == ["Vì sao bạn nghỉ việc cũ?", "Giải thích index trong PostgreSQL.", "Bạn test API thế nào?"]
+    a = ctx.assignment
+    assert a.source == "voxhire" and [p.title for p in a.problems] == ["Two Sum"]  # K2 untouched
+    assert "K5" not in caplog.text
+
+
+async def test_b11_first_main_question_is_the_must_ask(store):
+    await voxhire.create_from_detail(store, "v1", PHASED, "junior")
+    view = await _glue_send(store, JOINED)
+    assert view.state == "in_qa"
+    assert any("Vì sao bạn nghỉ việc cũ?" in say for say in _says(view))
+
+
+async def test_b11_without_a_question_set_keeps_the_generated_qa(store):
+    await voxhire.create_from_detail(store, "v1", DETAIL, "junior")
+    ctx = (await store._open("v1")).ctx
+    assert planned_qa(ctx) == list(ctx.assignment.qa_questions)
+    assert "Vì sao bạn nghỉ việc cũ?" not in [q.text for q in planned_qa(ctx)]

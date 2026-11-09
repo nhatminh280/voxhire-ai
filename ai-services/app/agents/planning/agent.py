@@ -49,6 +49,7 @@ import time
 from agent_framework import Agent
 from agent_framework.openai import OpenAIChatCompletionClient
 
+from app.agents.planning.hr_config import config_block
 from app.config import settings
 from app.infra.llm import get_chat_client, get_chat_options
 from app.schemas.plan import (
@@ -314,6 +315,67 @@ def _competency_skeleton(
     return _renormalize(raw)
 
 
+_MAX_COMPETENCIES_WITH_FOCUS = 8
+
+
+def _same_area(area: str, name: str) -> bool:
+    """HR focus area ~ competency name: equal ignoring case, or one contains
+    the other when the shorter has >= 4 chars (so "Go" never matches
+    "Google Cloud")."""
+    a, n = area.lower().strip(), name.lower().strip()
+    if a == n:
+        return True
+    short, long_ = sorted((a, n), key=len)
+    return len(short) >= 4 and short in long_
+
+
+def _apply_focus(comps: list[dict], focus_areas: list[str]) -> list[dict]:
+    """HR focus areas (InterviewConfig.focus_areas) become top-priority
+    competencies IN CODE — the Inspector scores against this exact list, so a
+    focus area the analyst left out would otherwise never be scored.
+
+    A matching competency is boosted a notch ABOVE the current top weight
+    (x1.25, so rounding in the renormalize can never put it below another
+    competency) and moved to the front; an unmatched area is added with that
+    weight. Focus areas come
+    first in HR's order; the rest keep their order and are cut so the set
+    stays <= 8 (never cutting a focus area). Renormalized to 100."""
+    if not focus_areas:
+        return comps
+    rest = [dict(c) for c in comps]
+    top = round(max((c["weight"] for c in rest), default=20) * 1.25)
+    focused: list[dict] = []
+    for area in focus_areas:
+        i = next(
+            (i for i, c in enumerate(rest) if _same_area(area, c["name"])), None
+        )
+        if i is None:
+            if not any(_same_area(area, c["name"]) for c in focused):
+                focused.append({"name": area, "weight": top})
+            continue
+        c = rest.pop(i)
+        focused.append({"name": c["name"], "weight": max(c["weight"], top)})
+    keep = max(_MAX_COMPETENCIES_WITH_FOCUS, len(focused))
+    return _renormalize((focused + rest)[:keep])
+
+
+def _with_hr_assignment(facts: dict, req: PlanRequest) -> dict:
+    """Structure v2: HR's explicit test choice (kind / mode / difficulty on
+    the create form) overrides the grounded directive; "auto" keeps it."""
+    sections = req.config.sections if req.config else None
+    if sections is None:
+        return facts
+    spec = sections.assignment
+    a = dict(facts["assignment"])
+    if spec.kind != "auto":
+        a["type"] = spec.kind
+    if spec.coding_mode != "auto":
+        a["mode"] = spec.coding_mode
+    if spec.difficulty != "auto":
+        a["difficulty"] = spec.difficulty
+    return {**facts, "assignment": _sanitize_assignment(a, facts["seniority_level"])}
+
+
 def _ground(req: PlanRequest) -> dict:
     """KEYWORD grounding (deterministic, no LLM call) — both the base and the
     FALLBACK when the semantic layer fails. On its own it is SHALLOW (string
@@ -537,7 +599,31 @@ def _grounding_context(req: PlanRequest) -> str:
 {req.cv_markdown}
 
 === SPECIAL REQUIREMENTS FROM HR ===
-{req.special_requirements or "None specified."}"""
+{req.special_requirements or "None specified."}{_checklist_suffix(req)}"""
+
+
+def _checklist_suffix(req: PlanRequest | PlanRefineRequest) -> str:
+    """The HR checklist block (issue 4A) appended to the raw context — empty
+    without a config, so config-less requests read exactly as before."""
+    block = config_block(getattr(req, "config", None), vietnamese=_is_vietnamese(req))
+    return f"\n\n{block}" if block else ""
+
+
+_VI_QUESTION_SET = """=== SESSION LANGUAGE ===
+The live interview is held in VIETNAMESE. Write every phase "title", question
+"text" and "probe" in natural spoken Vietnamese, the way a Vietnamese interviewer
+would say it. Keep every "competency" EXACTLY as named above (never translate it)."""
+
+
+def _is_vietnamese(req: PlanRequest | PlanRefineRequest) -> bool:
+    return str(getattr(req, "language", "") or "").strip().lower().startswith("vi")
+
+
+def _language_suffix(req: PlanRequest | PlanRefineRequest) -> str:
+    """The session-language instruction for the QUESTION SET calls only (the
+    phases call and refine): the briefs stay English — the Inspector and the
+    Assignment Agent read them. Empty for English sessions."""
+    return f"\n\n{_VI_QUESTION_SET}" if _is_vietnamese(req) else ""
 
 
 def _context(req: PlanRequest, facts: dict) -> str:
@@ -696,7 +782,10 @@ def _repair_phases(raw: object, facts: dict) -> list[PlanPhase] | None:
         questions = _clean_phase_questions(item)[:_MAX_QUESTIONS_PER_PHASE]
         if not questions:
             continue  # >= 1 question per phase, or the phase is dropped
-        phases.append(PlanPhase(id="?", kind=kind, title=title, questions=questions))
+        section = item.get("section") if kind == "qa" else None
+        section = section if section in ("technical", "behavioral") else None
+        phases.append(PlanPhase(id="?", kind=kind, title=title, section=section,
+                                questions=questions))
         if len(phases) == _MAX_PHASES:
             break
     if not phases:
@@ -708,39 +797,50 @@ def _repair_phases(raw: object, facts: dict) -> list[PlanPhase] | None:
     return phases
 
 
+# Deterministic fallback wording per session language: (phase title,
+# per-competency question template, no-competency question).
+_FALLBACK_TEXT = {
+    "en": (
+        "Core competency Q&A",
+        "Walk me through concrete work of yours that shows your {name}.",
+        "Tell me about your most relevant recent project and your part in it.",
+    ),
+    "vi": (
+        "Hỏi đáp năng lực chính",
+        "Bạn hãy kể về một công việc cụ thể của mình thể hiện {name}.",
+        "Bạn hãy kể về dự án gần đây phù hợp nhất và vai trò của bạn trong đó.",
+    ),
+}
+
+
 # The English texts ``_fallback_phases`` writes. Shared with the orchestrator
-# glue (app/orchestrator/adapters/voxhire.py), which recognises a fallback plan
-# by them and uses its own Vietnamese templates instead. Index 0 is the prefix
-# of the per-competency question, index 1 the whole no-competency question.
+# glue (app/orchestrator/adapters/voxhire.py), which recognises an English
+# fallback plan by them and uses its own Vietnamese templates instead (the
+# Orchestrator path speaks Vietnamese). Index 0 is the prefix of the
+# per-competency question, index 1 the whole no-competency question.
 FALLBACK_QUESTION_TEXTS = (
-    "Walk me through concrete work of yours that shows your ",
-    "Tell me about your most relevant recent project and your part in it.",
+    _FALLBACK_TEXT["en"][1].split("{name}")[0],
+    _FALLBACK_TEXT["en"][2],
 )
 
 
-def _fallback_phases(facts: dict) -> list[PlanPhase]:
+def _fallback_phases(facts: dict, *, vietnamese: bool = False) -> list[PlanPhase]:
     """Deterministic question set from the grounding facts when the phases LLM
     call fails: ONE qa phase with one question per competency (the exact agreed
     names/weights the Inspector scores against), so the plan ALWAYS carries a
-    usable v2 question set — an LLM failure never fails link generation."""
+    usable v2 question set — an LLM failure never fails link generation.
+    ``vietnamese`` words it for a Vietnamese session."""
+    title, per_competency, generic = _FALLBACK_TEXT["vi" if vietnamese else "en"]
     competencies = facts.get("competencies") or []
-    prefix, generic = FALLBACK_QUESTION_TEXTS
     questions = [
         PlanQuestion(
             id=f"qa-{i}",
-            text=f"{prefix}{c['name']}.",
+            text=per_competency.format(name=c["name"]),
             competency=c["name"],
         )
         for i, c in enumerate(competencies, 1)
     ] or [PlanQuestion(id="qa-1", text=generic)]
-    return [
-        PlanPhase(
-            id="phase-1",
-            kind="qa",
-            title="Core competency Q&A",
-            questions=questions,
-        )
-    ]
+    return [PlanPhase(id="phase-1", kind="qa", title=title, questions=questions)]
 
 
 def _log_if_cut(result: object, label: str, attempt: int) -> None:
@@ -940,11 +1040,20 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
     t_ground = time.perf_counter()
     base = _ground(req)
     facts = await _ground_semantic(analyst_client, req, base)
+    layer = "keyword-only" if facts is base else "semantic"
+    if req.config and req.config.focus_areas:
+        facts = {
+            **facts,
+            "competencies": _apply_focus(
+                facts["competencies"], req.config.focus_areas
+            ),
+        }
+    facts = _with_hr_assignment(facts, req)
     context = _context(req, facts)
     logger.info(
         "planning: grounding done in %.1fs (%s) — shared context %d chars (sent x4)",
         time.perf_counter() - t_ground,
-        "keyword-only" if facts is base else "semantic",
+        layer,
         len(context),
     )
 
@@ -990,13 +1099,15 @@ async def run_planning_agent(req: PlanRequest) -> InterviewPlan:
     # below, so the plan ALWAYS carries phases (P7 done-criterion) and an LLM
     # failure never fails link generation. Tracked in `degraded` like a brief.
     try:
-        phases = await _gen_phases(client, context, facts)
+        phases = await _gen_phases(
+            client, context + _language_suffix(req), facts
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "planning: phases failed (%s) — using deterministic fallback",
             str(exc)[:160],
         )
-        phases = _fallback_phases(facts)
+        phases = _fallback_phases(facts, vietnamese=_is_vietnamese(req))
         degraded.append("phases")
 
     return InterviewPlan(
@@ -1050,6 +1161,10 @@ def _refine_context(req: PlanRefineRequest) -> str:
             if q.competency and q.competency.lower() not in seen:
                 seen.add(q.competency.lower())
                 names.append(q.competency)
+    # HR must-ask questions are re-placed verbatim by hr_config after the
+    # refine, so the model never sees (and cannot rephrase into duplicates)
+    # the ones the current config still carries.
+    reinserted = bool(req.config and req.config.must_ask)
     current = json.dumps(
         [
             {
@@ -1058,6 +1173,7 @@ def _refine_context(req: PlanRefineRequest) -> str:
                 "questions": [
                     {"text": q.text, "competency": q.competency, "probe": q.probe}
                     for q in p.questions
+                    if not (reinserted and q.required)
                 ],
             }
             for p in req.plan.phases or []
@@ -1073,7 +1189,7 @@ def _refine_context(req: PlanRefineRequest) -> str:
 Competencies already in the set (use these EXACT names): {", ".join(names) or "—"}
 
 === ORIGINAL CONTEXT ===
-{_grounding_context(req)}"""
+{_grounding_context(req)}{_language_suffix(req)}"""
 
 
 async def run_refine_agent(req: PlanRefineRequest) -> InterviewPlan:

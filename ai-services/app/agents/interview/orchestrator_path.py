@@ -159,6 +159,9 @@ class OrchestratorDriver:
         self._turn_open = False
         self._merge_buf: list[str] = []
         self._run_lock = asyncio.Lock()  # one action list at a time on the line
+        # Called with every view the server returns (the worker mirrors progress and the HR
+        # observer's question queue into the room). Must not block; failures are only logged.
+        self.on_view: Callable[[dict], None] | None = None
         # R4: the candidate started speaking within MERGE_AFTER_REPLY_S of the agent's playback start and
         # cut the reply off: the next turn continues that answer (sent with merge). ``_cut_gap_s`` is the
         # measured gap (log only), ``_cut_seen_at`` when the cut was observed (for the expiry).
@@ -414,6 +417,7 @@ class OrchestratorDriver:
         ``disconnected`` is expected (the left of a drop or of a bootstrap). ``reply=True`` marks the
         response to a candidate turn (R4): only its lines can make the next turn a continuation, and only
         when the response is a plain reply (``mergeable``)."""
+        self._notify_view(resp)
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
@@ -447,9 +451,18 @@ class OrchestratorDriver:
         await self._handle(resp, speak=speak)
         return True
 
+    def _notify_view(self, view: dict) -> None:
+        if self.on_view is None:
+            return
+        try:
+            self.on_view(view)
+        except Exception:  # noqa: BLE001 - a screen hint must never break the call
+            logger.exception("orchestrator on_view failed")
+
     @_never_raise
     async def bootstrap(self, view: dict) -> None:
         """First move once the candidate is in the room, from the session's current state."""
+        self._notify_view(view)
         try:
             await self._bootstrap(view)
         finally:

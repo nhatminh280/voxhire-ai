@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from livekit import rtc
-from livekit.agents import Agent, stt
+from livekit.agents import Agent, AutoSubscribe, stt
 
 from app.agents.interview import agent as agent_mod
 from app.agents.interview.agent import (
@@ -94,8 +94,9 @@ class _Ctx:
         self.room = _Room(log)
         self.log = log
 
-    async def connect(self) -> None:
+    async def connect(self, **kwargs) -> None:
         self.log.append("connect")
+        self.connect_kwargs = kwargs
 
     def shutdown(self, reason: str = "") -> None:  # plain function, like JobContext.shutdown
         self.log.append("shutdown")
@@ -428,6 +429,8 @@ async def test_bootstrap_is_called_even_when_the_view_is_precheck(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:precheck")  # the driver gates candidate turns on it
     assert rig.log.index("connect") < rig.log.index("session.start") < rig.log.index("bootstrap:precheck")
+    # The candidate's camera is for the HR observer only: the worker never pulls video.
+    assert rig.ctx.connect_kwargs == {"auto_subscribe": AutoSubscribe.AUDIO_ONLY}
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -1481,3 +1484,90 @@ async def test_stt_node_reports_an_empty_segment_once_and_kept_text(monkeypatch)
     out = [e async for e in voice.stt_node(None, None)]
     assert empties == [1] and texts == [1]
     assert len(out) == 5  # all but the hallucinated final still pass
+
+
+def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator():
+    # The Orchestrator speaks Vietnamese only: an English session must never reach it.
+    with pytest.raises(ValueError, match="orchestrator_languages"):
+        Settings(orchestrator_languages=["vi", "en"])
+    assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
+
+
+# ---------- the room mirror (ui:progress to all, ui:hr_questions to HR only) ----------
+
+class _PubRoom:
+    def __init__(self) -> None:
+        self.sent: list[tuple[dict, list | None]] = []
+        self.local_participant = self
+
+    async def publish_data(self, payload, *, reliable, destination_identities=None) -> None:
+        self.sent.append((json.loads(payload), destination_identities))
+
+
+async def test_room_mirror_publishes_changes_only_and_hr_text_to_hr_only():
+    room = _PubRoom()
+    mirror = agent_mod._RoomMirror(room, "hr-iv")
+    progress = {"phase": "qa", "parts": [], "accepts_hr_questions": True}
+    hr = [{"id": "hr-1", "text": "Câu HR?", "phase": "qa", "status": "queued"}]
+    mirror.on_view({"state": "in_qa", "progress": progress, "hr_questions": hr})
+    mirror.on_view({"state": "in_qa", "progress": progress, "hr_questions": hr})  # no change
+    await asyncio.sleep(0)
+    assert room.sent == [
+        ({"type": "ui:progress", **progress}, None),
+        ({"type": "ui:hr_questions", "items": hr}, ["hr-iv"]),
+    ]
+    mirror.republish()  # someone (re)joined
+    await asyncio.sleep(0)
+    assert [m["type"] for m, _ in room.sent[2:]] == ["ui:progress", "ui:hr_questions"]
+    assert all("Câu HR?" not in json.dumps(m) for m, to in room.sent if to is None)
+
+
+# ---------- merge: ui:proctor_count on the episodes path (S1 + main's warning count) ----------
+
+class _CountParticipant:
+    def __init__(self) -> None:
+        self.counts: list[dict] = []
+
+    async def publish_data(self, payload, *a, **kw) -> None:
+        msg = json.loads(payload)
+        if msg.get("type") == "ui:proctor_count":
+            self.counts.append(msg)
+
+
+async def test_episodes_path_publishes_the_episode_count_and_the_ending(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _CountParticipant()
+    reminding, closed = asyncio.Event(), asyncio.Event()
+    sess = _EpSess(reminding)
+    eps = ProctorEpisodes(end_after=2, cooldown_s=0.0, gap_s=0.01)
+    _wire_proctoring(sess, SimpleNamespace(room=room), closed, reminding, _Backend(), "iv-1", "vi",
+                     episodes=eps)
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    assert [(m["count"], m["ending"]) for m in room.local_participant.counts] == [(1, False)]
+    room.emit("data_received", _violation("gaze_away"))  # past gap_s: episode 2 = end_after
+    await asyncio.wait_for(closed.wait(), WAIT)
+    counts = room.local_participant.counts
+    assert counts[0] == {"type": "ui:proctor_count", "count": 1, "max": agent_mod._PROCTOR_END_AFTER,
+                         "kind": "tab_switch", "ending": False}
+    assert counts[1:] == [{"type": "ui:proctor_count", "count": 2, "max": agent_mod._PROCTOR_END_AFTER,
+                           "kind": "gaze_away", "ending": True}]  # once: the final notice is not sent twice
+    room.emit("participant_connected", object())  # closed: no re-publish
+    await asyncio.sleep(0)
+    assert room.local_participant.counts == counts
+
+
+async def test_episodes_path_republishes_the_episode_count_on_join(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _CountParticipant()
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    _wire_proctoring(sess, SimpleNamespace(room=room), asyncio.Event(), reminding, _Backend(), "iv-1", "vi",
+                     episodes=ProctorEpisodes(end_after=5, cooldown_s=15.0))
+    room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    room.emit("participant_connected", object())  # a reloaded page / late HR observer
+    await asyncio.sleep(0.01)
+    assert [m["count"] for m in room.local_participant.counts] == [1, 1]
