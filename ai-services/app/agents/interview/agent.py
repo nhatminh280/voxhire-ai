@@ -392,6 +392,15 @@ class _UserBusy:
             if ev.old_state == "speaking" and ev.new_state != "speaking":
                 self._stopped_at = self._clock()
 
+    def speaking_now(self) -> bool:
+        """G2: the candidate speaks right now (no quiet window)."""
+        return self._session is not None and self._session.user_state == "speaking"
+
+    @property
+    def stopped_at(self) -> float | None:
+        """G2: when the candidate's last speech stopped (this object's clock), None if never."""
+        return self._stopped_at
+
     def __call__(self) -> bool:
         if self._session is None:
             return False
@@ -470,6 +479,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         reminding=reminding,
         user_busy=user_busy,
         agent_busy=agent_busy,
+        user_speaking=user_busy.speaking_now,  # G2: same clock as the driver (time.monotonic)
+        user_stopped_at=lambda: user_busy.stopped_at,
         report_playout=True,  # R6: the server counts the silence window from the end of playout
     )
     mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))

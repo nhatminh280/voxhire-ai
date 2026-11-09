@@ -124,6 +124,8 @@ class OrchestratorDriver:
     def __init__(self, client, backend, interview_id: str, *, max_failures: int,
                  unreachable_s: float, reminding: asyncio.Event, user_busy: Callable[[], bool],
                  agent_busy: Callable[[], bool] = lambda: False,
+                 user_speaking: Callable[[], bool] | None = None,
+                 user_stopped_at: Callable[[], float | None] | None = None,
                  clock: Callable[[], float] = time.monotonic, report_playout: bool = False) -> None:
         self._client = client
         self._backend = backend
@@ -133,6 +135,11 @@ class OrchestratorDriver:
         self._reminding = reminding
         self._user_busy = user_busy
         self._agent_busy = agent_busy
+        # G2: "speaking right now" and "when the last speech stopped" (read on the SAME clock as ``clock``;
+        # the worker's _UserBusy and this driver both use time.monotonic). Without them has_pending_turn
+        # falls back to ``user_busy``.
+        self._user_speaking = user_speaking
+        self._user_stopped_at = user_stopped_at
         self._clock = clock
         # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
         # window from then. Off by default (Claude chọn): the real worker turns it on.
@@ -182,6 +189,9 @@ class OrchestratorDriver:
         self._turn_speech_at: float | None = None
         # a kept (non-hallucinated) transcript arrived for the open turn: its speech start is real
         self._turn_has_text = False
+        # G2: when the last turn was delivered / closed (None: none yet); speech that stopped before it
+        # belongs to a turn that is already out, so the quiet window after it is not a pending turn
+        self._turn_closed_at: float | None = None
         # R4b: ``(gen, [cut say, the says that were dropped after it])`` of the reply the candidate cut, kept
         # until a dropped / empty turn leaves them with nothing to continue; one check task waits for that.
         self._cut_reply: tuple[int, list[str]] | None = None
@@ -215,8 +225,19 @@ class OrchestratorDriver:
 
     def has_pending_turn(self) -> bool:
         """G2: the candidate has a turn a proctoring reminder must commit, not drop: a kept FINAL not
-        sent yet, or they are speaking (or stopped only a moment ago)."""
-        return self._turn_has_text or self._user_busy()
+        sent yet, they are speaking, or they stopped a moment ago (quiet window) AFTER the last turn was
+        delivered / closed (that speech's turn is not out yet, e.g. its FINAL is in flight). The quiet
+        window alone is not pending once a turn was delivered after the speech stopped."""
+        if self._turn_has_text:
+            return True
+        if self._user_speaking is None or self._user_stopped_at is None:
+            return self._user_busy()
+        if self._user_speaking():
+            return True
+        if not self._user_busy():  # outside the quiet window
+            return False
+        stopped, closed = self._user_stopped_at(), self._turn_closed_at
+        return stopped is not None and (closed is None or stopped > closed)
 
     def note_segment_empty(self) -> None:
         """A VAD segment ended with no transcript (a cough, a noise): it is not the start of the turn.
@@ -246,6 +267,7 @@ class OrchestratorDriver:
     def _close_turn_speech(self) -> None:
         self._turn_speech_at = None
         self._turn_has_text = False
+        self._turn_closed_at = self._clock()  # G2: see has_pending_turn
 
     def note_dropped_turn(self) -> None:
         """R4b: a whole turn was filtered as a hallucination (``on_user_turn_completed``). Every FINAL of it

@@ -814,6 +814,21 @@ def test_user_busy_while_speaking_and_shortly_after():
     assert busy() is False  # over 3 s ago
 
 
+def test_user_busy_exposes_speaking_now_and_the_stop_time():
+    """G2: has_pending_turn reads these two instead of the quiet window."""
+    now = [100.0]
+    session = _Session([])
+    busy = _UserBusy(clock=lambda: now[0])
+    assert busy.speaking_now() is False and busy.stopped_at is None
+    busy.attach(session)
+    session.user_state = "speaking"
+    assert busy.speaking_now() is True
+    session.user_state = "listening"
+    now[0] = 105.0
+    session.emit("user_state_changed", SimpleNamespace(old_state="speaking", new_state="listening"))
+    assert busy.speaking_now() is False and busy.stopped_at == 105.0
+
+
 async def test_driver_gets_a_user_busy_bound_to_the_session(monkeypatch):
     rig = _Rig(monkeypatch)
     task = rig.run()

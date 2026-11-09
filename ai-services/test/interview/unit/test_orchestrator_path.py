@@ -176,7 +176,8 @@ async def _cancel_pending_cut_checks():
 
 class Rig:
     def __init__(self, script=None, *, default_state="in_qa", max_failures=3, unreachable_s=60.0,
-                 busy=False, agent_busy=False, ready=True, report_playout=False) -> None:
+                 busy=False, agent_busy=False, ready=True, report_playout=False,
+                 speaking=False, stopped_at=None) -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
@@ -185,10 +186,13 @@ class Rig:
         self.clock = FakeClock()
         self.busy = busy
         self.agent_is_busy = agent_busy
+        self.speaking = speaking  # G2: the candidate speaks right now
+        self.stopped_at = stopped_at  # G2: when their last speech stopped (None: never)
         self.driver = OrchestratorDriver(
             self.client, self.backend, "iv-1", max_failures=max_failures,
             unreachable_s=unreachable_s, reminding=self.reminding,
             user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
+            user_speaking=lambda: self.speaking, user_stopped_at=lambda: self.stopped_at,
             clock=self.clock, report_playout=report_playout)
         self.driver.session = self.session
         _RIGS.append(self)
@@ -2732,7 +2736,7 @@ def test_has_pending_turn_true_with_a_kept_final():
 
 
 def test_has_pending_turn_true_while_the_candidate_speaks():
-    rig = Rig(busy=True)
+    rig = Rig(busy=True, speaking=True)
     assert rig.driver.has_pending_turn() is True and rig.driver.turn_has_text is False
 
 
@@ -2740,4 +2744,46 @@ async def test_has_pending_turn_false_once_the_turn_is_consumed():
     rig = Rig()
     rig.driver.note_user_text()
     await rig.driver.on_candidate_turn(ANSWER)
+    assert rig.driver.has_pending_turn() is False
+
+
+def test_has_pending_turn_false_in_the_quiet_window_after_a_turn_was_delivered():
+    """G2 live test: LiveKit delivered the turn after the speech stopped; the quiet window alone is no turn."""
+    rig = Rig(busy=True, stopped_at=10.0)  # in the quiet window, speech stopped at t=10
+    rig.clock.t = 10.2
+    rig.driver._close_turn_speech()  # the turn was delivered / closed at t=10.2
+    rig.clock.t = 10.3
+    assert rig.driver.has_pending_turn() is False
+
+
+def test_has_pending_turn_true_in_the_quiet_window_when_the_speech_is_newer_than_the_last_turn():
+    """The speech stopped after the last delivered turn: its FINAL may still be in flight."""
+    rig = Rig(busy=True)
+    rig.clock.t = 5.0
+    rig.driver._close_turn_speech()  # an earlier turn closed at t=5
+    rig.stopped_at = 10.0  # later speech, stopped at t=10, not delivered yet
+    rig.clock.t = 10.3
+    assert rig.driver.has_pending_turn() is True
+
+
+def test_has_pending_turn_true_in_the_quiet_window_when_no_turn_was_ever_delivered():
+    rig = Rig(busy=True, stopped_at=10.0)
+    assert rig.driver.has_pending_turn() is True
+
+
+def test_has_pending_turn_false_outside_the_quiet_window_even_if_the_speech_is_newer():
+    rig = Rig(busy=False, stopped_at=10.0)
+    assert rig.driver.has_pending_turn() is False
+
+
+def test_has_pending_turn_false_with_nothing_at_all():
+    rig = Rig()
+    assert rig.driver.has_pending_turn() is False
+
+
+async def test_has_pending_turn_false_after_on_candidate_turn_delivers_it_in_the_quiet_window():
+    rig = Rig(busy=True, stopped_at=10.0)
+    rig.clock.t = 10.5
+    await rig.driver.on_candidate_turn(ANSWER)  # the turn is delivered after the speech stopped
+    rig.clock.t = 10.6
     assert rig.driver.has_pending_turn() is False
