@@ -284,3 +284,46 @@ def test_skip_coding_after_the_held_last_answer_clears_the_hold():
     step = transition(ctx, Tick(ts=ctx.qa_end_due), RULES)
     assert step.ctx.state == S.in_closing and _types(step) == ["part_intro", "request_agent_turn"]
     assert step.ctx.qa_end_due is None and step.ctx.qa_answer_started_at is None
+
+
+# --- M7: the closing silence counts from the end of the agent's playout (R6) -------------------
+
+def _answered(spoke_at=None):
+    from app.contracts import AgentSpoke
+
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
+                CandidateSpoke(ts=T0 + 140, text="Team mình làm việc remote không ạ?"),
+                AgentTurn(ts=T0 + 145, trigger="closing_answer", text="Một câu trả lời dài về cách team làm việc."))
+    return apply(ctx, AgentSpoke(ts=spoke_at)) if spoke_at is not None else ctx
+
+
+def test_long_closing_answer_counts_the_silence_from_playout_end():
+    ctx = _answered(spoke_at=T0 + 175)  # the answer finished playing 30 s after the turn
+    assert ctx.silence_due == T0 + 175 + RULES.qa_silence_s
+    assert apply(ctx, Tick(ts=T0 + 145 + RULES.qa_silence_s)).state == S.in_closing
+    assert apply(ctx, Tick(ts=T0 + 175 + RULES.qa_silence_s - 1)).state == S.in_closing
+    step = transition(ctx, Tick(ts=T0 + 175 + RULES.qa_silence_s), RULES)
+    assert step.ctx.state == S.evaluating and _types(step) == ["say", "run_evaluation"]
+
+
+def test_closing_without_a_spoke_signal_counts_from_the_turn():
+    ctx = _answered()
+    assert ctx.silence_due == T0 + 145 + RULES.qa_silence_s  # unchanged when the worker sends no agent_spoke
+    assert apply(ctx, Tick(ts=T0 + 145 + RULES.qa_silence_s)).state == S.evaluating
+
+
+def test_agent_spoke_while_the_candidates_question_waits_keeps_the_closing_clock_off():
+    from app.contracts import AgentSpoke
+
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
+                CandidateSpoke(ts=T0 + 140, text="Team mình làm việc remote không ạ?"))
+    step = transition(ctx, AgentSpoke(ts=T0 + 150), RULES)
+    assert step.ctx.silence_due is None and step.effects == [] and step.rejected is None
+
+
+def test_mic_off_line_playout_end_rebases_the_closing_silence():
+    from app.contracts import AgentSpoke
+
+    line_at = T0 + 132 + RULES.mic_muted_s
+    ctx = apply(_invited_muted(), Tick(ts=line_at), AgentSpoke(ts=line_at + 4))
+    assert ctx.silence_due == line_at + 4 + RULES.qa_silence_s

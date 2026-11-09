@@ -684,9 +684,10 @@ def _mic(c: InterviewContext, e: CandidateMic, r: TimingRules) -> list[Effect]:
 
 
 def _agent_spoke(c: InterviewContext, e: AgentSpoke, r: TimingRules) -> list[Effect]:
-    """R6: playout ended, so the silence window counts from now (only while a clock is running)."""
+    """R6: playout ended, so the silence window counts from now (only while a clock is running).
+    M7: the closing part too, with the Q&A window (its invitation, answers and the mic-off line)."""
     if c.silence_due is not None:
-        if c.state == S.in_qa:
+        if c.state in (S.in_qa, S.in_closing):
             c.silence_due = e.ts + r.qa_silence_s
         elif c.state == S.in_coding:
             c.silence_due = e.ts + r.coding_silence_s
