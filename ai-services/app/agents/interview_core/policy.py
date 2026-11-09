@@ -186,12 +186,14 @@ def _asks_back_free(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
 
 
 def ask_back_free(ctx: InterviewContext, trigger: str) -> bool:
-    """A free question back (Q1) on a V2/V3 main question that is not the announced last one: the safe path
-    re-asks the main for it instead of moving on."""
+    """A free question back (Q1) on a V2/V3 main question that is not the announced last one, before any answer
+    content (G1, same bar as the thin answer): the safe path re-asks the main for it instead of moving on.
+    Once the main was answered, re-asking it would be wrong, so the old move-on applies."""
     if not switches_for(ctx.variant).followups or ctx.qa_last_question:
         return False
     p = qa_progress(ctx)
-    return p.current_main is not None and _asks_back_free(ctx, p, trigger)
+    return (p.current_main is not None and _asks_back_free(ctx, p, trigger)
+            and answer_words_since_main(ctx) < THIN_ANSWER_WORDS)
 
 
 def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:

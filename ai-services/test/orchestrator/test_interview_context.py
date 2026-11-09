@@ -318,3 +318,14 @@ def test_context_shows_probe_for_current_main():
 def test_context_has_no_probe_line_when_probe_is_empty():
     out = build_context(_with_probe(""), "qa_answer", RULES)
     assert "Hướng hỏi tiếp gợi ý" not in out
+
+
+def test_ask_back_reask_is_labelled_as_a_reask():
+    q = "Trong Python, tìm một phần tử trong list và trong dict khác nhau thế nào?"
+    safe = QuestionDraft(source=QuestionSource.fixed, guard=GuardResult.fallback, move="ask_back_reask",
+                         note="answers_candidate_question", final_source="safe_fallback")
+    ctx = apply(_qa_base(), _main(QA0, q, 0, "qa_start"), CandidateSpoke(ts=QA0 + 20, text="Qdrant là gì?"),
+                AgentTurn(ts=QA0 + 25, trigger="qa_answer", text="Mình nhắc lại: " + q, log=safe),
+                CandidateSpoke(ts=QA0 + 40, text="Dạ em chưa rõ."))
+    out = build_context(_at(ctx, QA0 + 41, 400), "qa_answer", RULES)
+    assert "**Agent (nhắc lại):** Mình nhắc lại: " in out and "hỏi tiếp 1" not in out

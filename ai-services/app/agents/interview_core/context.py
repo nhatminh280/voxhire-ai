@@ -118,7 +118,8 @@ def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bo
     main_idx = mains[-1].turn_index if mains else None
     counted = counted_followups(p.since_main)
     follow_pos = {q.turn_index: n for n, q in enumerate(counted, 1) if q.turn_index is not None}
-    reask_at = {q.turn_index for q in p.since_main if q.move in ("reask", "answer_reask") and q.turn_index is not None}
+    reask_at = {q.turn_index for q in p.since_main if q.move in ("reask", "answer_reask", "ask_back_reask")
+                and q.turn_index is not None}
     main_ids = {q.turn_index for q in mains}
 
     if main_idx is not None:

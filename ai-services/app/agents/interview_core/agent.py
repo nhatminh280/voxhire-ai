@@ -27,12 +27,12 @@ from app.agents.interview_core.detect import detect
 from app.agents.interview_core.generate import GenerationFailed, TurnBudget, generate
 from app.agents.interview_core.guard import GuardOutcome, run_guard
 from app.agents.interview_core.lines import (
-    ask_back_fallback_line,
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
     HINT_REFUSAL_QA,
     REGEN_REASONS,
+    ask_back_fallback_line,
 )
 from app.agents.interview_core.moves import turn_model
 from app.agents.interview_core.policy import (
@@ -210,7 +210,8 @@ class LiveInterview:
     @staticmethod
     def _safe(
         ctx: InterviewContext, trigger: str, phase: str, fields: dict[str, Any], guard: GuardResult) -> AgentReply:
-        """The safe line: next main question (Q&A), a fixed line (coding speech) or silence.
+        """The safe line: next main question (Q&A) or a re-ask of it (thin answer, question back), a fixed
+        line (coding speech) or silence.
 
         Every call logs one warning (ids, branch, codes and error types; never speech or drafts).
         """

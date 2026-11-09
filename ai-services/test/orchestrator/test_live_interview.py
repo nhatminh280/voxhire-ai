@@ -31,7 +31,10 @@ from app.agents.interview_core.lines import (
     REGEN_REASONS,
     UNKNOWN_ACK,
 )
-from app.agents.interview_core.policy import ANSWERS_QUESTION_NOTE, FREE_ANSWERS_PER_MAIN, _chance_used, answers_question_note, ask_back_free, thin_answer_reply
+from app.agents.interview_core.policy import (
+    ANSWERS_QUESTION_NOTE, FREE_ANSWERS_PER_MAIN, _chance_used, answers_question_note, ask_back_free,
+    thin_answer_reply,
+)
 from app.agents.interview_core.scripted import qa_progress
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
@@ -316,6 +319,18 @@ def test_qa_last_question_question_back_moves_on_scripted():
     assert reply.text == LAST + Q1 and reply.log.move != "ask_back_reask"  # scripted: no LLM call reaches _safe
 
 
+def test_qa_safe_fallback_after_content_question_back_moves_on():
+    dig = _entry(SessionPhase.qa, T0 + 138, "qa_answer", move="clarify", turn_index=2)
+    ctx = qa(answer="Qdrant là gì ạ?", log_extra=[dig])
+    ctx = _turns(ctx, ctx.transcript.turns[0],
+                 TranscriptTurn(role="candidate", content=ANSWER, ts=T0 + 135, phase=SessionPhase.qa),
+                 TranscriptTurn(role="agent", content=GOOD, ts=T0 + 138, phase=SessionPhase.qa),
+                 ctx.transcript.turns[1])  # the main was answered, a dig asked and answered, then a question back
+    assert not ask_back_free(ctx, "qa_answer")  # content already said: re-asking the main would be wrong
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
+    assert reply.text == BRIDGES[1] + Q1 and reply.log.move != "ask_back_reask"
+
+
 def test_coding_hint_request_falls_back_to_fixed_line():
     ctx = code(speech="Cho mình xin gợi ý được không?")
     reply = make_live(Fake()).next_turn(ctx, "coding_speech")
@@ -596,9 +611,7 @@ def test_generation_failures_still_end_the_session_after_the_reask_row():
 
 
 def test_safe_move_on_row_never_carries_the_free_reply_note():
-    # asks back after 16 words of content with the free replies used up: not thin, so the safe line moves on
-    # (G1b: while a free reply is left the safe line re-asks the main instead, see ask_back_reask)
-    ctx = qa(answer=ASK, log_extra=_free_notes(FREE_ANSWERS_PER_MAIN))
+    ctx = qa(answer=ASK)  # asks back after 16 words of content: not thin, so the safe line moves on
     turns = [ctx.transcript.turns[0],
              TranscriptTurn(role="candidate", content=ANSWER, ts=T0 + 140, phase=SessionPhase.qa),
              ctx.transcript.turns[1]]
