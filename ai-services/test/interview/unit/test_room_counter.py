@@ -246,3 +246,22 @@ async def test_saves_land_in_order_even_when_the_first_is_slower(monkeypatch):
     assert eps.count == 2
     await _until(lambda: len(stored) == 2)
     assert stored == [1, 2]  # the room ends with the higher count
+
+
+async def test_legacy_path_does_not_save_an_unknown_kind(monkeypatch):
+    """M5 (merge fix): an unknown kind is no warning; it is not counted, so nothing reaches the room
+    metadata and the next real warning is saved as 1."""
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 5)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    api = _Api()
+    ctx = _ctx(None, api)
+    reminding = asyncio.Event()
+    sess = _EpSess(reminding)
+    _wire_proctoring(sess, ctx, asyncio.Event(), reminding, _Backend(), "iv-1", "vi")
+    ctx.room.emit("data_received", _violation("made_up"))
+    await asyncio.sleep(0.02)
+    assert api.calls == []
+    ctx.room.emit("data_received", _violation("tab_switch"))
+    await _settle(reminding, sess, 1)
+    await _until(lambda: api.calls)
+    assert [json.loads(c.metadata) for c in api.calls] == [{KEY: 1}]

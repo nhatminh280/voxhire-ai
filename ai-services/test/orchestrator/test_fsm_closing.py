@@ -271,3 +271,16 @@ def test_mic_on_in_the_closing_keeps_the_old_silence_end():
     assert _says(transition(ctx, Tick(ts=T0 + 140), RULES)) == []
     step = transition(ctx, Tick(ts=T0 + 131 + RULES.qa_silence_s), RULES)
     assert step.ctx.state == S.evaluating and _types(step) == ["say", "run_evaluation"]
+
+
+# --- M5: skip_coding ends the R5 last-answer hold ----------------------------------------------
+
+def test_skip_coding_after_the_held_last_answer_clears_the_hold():
+    ctx = apply(_in_qa(skip_coding=True, closing_minutes=5),
+                AgentTurn(ts=T0 + 125, trigger="qa_start", text="Câu hỏi duy nhất?"),
+                CandidateSpoke(ts=T0 + 130, text="Dạ em trả lời thế này ạ"),
+                AgentTurn(ts=T0 + 131, trigger="qa_answer", text=None, end_qa=True))  # plan ran out mid-answer
+    assert ctx.state == S.in_qa and ctx.qa_end_due is not None and ctx.qa_answer_started_at == T0 + 130
+    step = transition(ctx, Tick(ts=ctx.qa_end_due), RULES)
+    assert step.ctx.state == S.in_closing and _types(step) == ["part_intro", "request_agent_turn"]
+    assert step.ctx.qa_end_due is None and step.ctx.qa_answer_started_at is None
