@@ -203,3 +203,18 @@ def test_f1_waiver_is_logged_without_text(caplog):
     msgs = [r.getMessage() for r in caplog.records]
     assert "interview iv1: guard F1 waived for move nudge" in msgs
     assert not any(GOOD in m for m in msgs)
+
+
+def test_f1_is_waived_for_lower(caplog):
+    # lower hỏi lại câu chưa trả lời bằng cách dễ hơn nên F1 luôn đúng (buổi 23a08690)
+    client = make_client(reply('{"ok": false, "types": ["F1"], "reason": "Hỏi lặp."}'))
+    with caplog.at_level("INFO"):
+        out = run_guard(GOOD, "lower", ("lower",), [], "Ngữ cảnh", client, InterviewRules(), "iv1")
+    assert out.ok is True and out.reasons == []
+    assert "interview iv1: guard F1 waived for move lower" in [r.getMessage() for r in caplog.records]
+
+
+def test_lower_with_another_type_is_still_blocked():
+    client = make_client(reply('{"ok": false, "types": ["F1", "F3"], "reason": "Lặp và sai."}'))
+    out = run_guard(GOOD, "lower", ("lower",), [], "Ngữ cảnh", client, InterviewRules(), "iv1")
+    assert out.ok is False and out.reasons == ["llm:F1", "llm:F3"]

@@ -21,7 +21,8 @@ from app.orchestrator.config import InterviewRules
 logger = logging.getLogger(__name__)
 
 # Moves that restate an unanswered question, so F1 (repeats) is always true of them (S5)
-F1_WAIVED_MOVES = frozenset({"nudge", "rephrase", "redirect", "redirect_trick"})
+# lower hỏi lại câu chưa trả lời bằng cách dễ hơn (buổi 23a08690)
+F1_WAIVED_MOVES = frozenset({"nudge", "rephrase", "redirect", "redirect_trick", "lower"})
 
 FType = Literal["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"]
 
