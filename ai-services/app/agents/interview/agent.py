@@ -376,6 +376,11 @@ def _build_orchestrator_session(config: SessionConfig) -> AgentSession:
     )
 
 
+def _stt_in_flight(session) -> int:  # noqa: ANN001
+    """G2: STT requests running on the session's probe (0 before the session exists)."""
+    return getattr(getattr(session, "stt", None), "in_flight", 0)
+
+
 class _UserBusy:
     """R7: busy while the candidate speaks, and for a short while after they stop."""
 
@@ -481,6 +486,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         agent_busy=agent_busy,
         user_speaking=user_busy.speaking_now,  # G2: same clock as the driver (time.monotonic)
         user_stopped_at=lambda: user_busy.stopped_at,
+        stt_in_flight=lambda: _stt_in_flight(driver.session),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
     )
     mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))

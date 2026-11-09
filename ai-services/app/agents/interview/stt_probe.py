@@ -35,12 +35,18 @@ class ProbedSTT(stt.STT):
     def __init__(self, inner: stt.STT) -> None:
         super().__init__(capabilities=inner.capabilities)
         self._inner = inner
+        self._in_flight = 0  # recognize requests running now (any outcome decrements)
         # keep the inner label so metrics and error events read as before
         self._label = inner.label
         # the inner STT emits its own metrics; emitting again here would double them
         self._recognize_metrics_needed = False
         inner.on("metrics_collected", self._forward_metrics)
         inner.on("error", self._forward_error)
+
+    @property
+    def in_flight(self) -> int:
+        """G2: how many ``recognize`` requests are running (a candidate segment is being transcribed)."""
+        return self._in_flight
 
     @property
     def wrapped_stt(self) -> stt.STT:
@@ -81,6 +87,7 @@ class ProbedSTT(stt.STT):
         logger.info("stt request: start (%.2f s audio)", audio_s)
         t0 = time.perf_counter()
         outcome, chars = "ok", 0
+        self._in_flight += 1
         try:
             event = await self._inner.recognize(
                 buffer, language=language, conn_options=conn_options
@@ -99,6 +106,7 @@ class ProbedSTT(stt.STT):
                 outcome = "empty"
             return event
         finally:
+            self._in_flight -= 1
             logger.info(
                 "stt request: %s after %d ms (%.2f s audio, %d chars)",
                 outcome,

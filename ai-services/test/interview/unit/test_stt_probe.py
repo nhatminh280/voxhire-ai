@@ -179,3 +179,45 @@ def test_session_stt_is_probe_wrapped(monkeypatch):
     assert seen["stt"].wrapped_stt is inner
     adapter = stt.StreamAdapter(stt=seen["stt"], vad=object())
     assert adapter.wrapped_stt.wrapped_stt is inner
+
+
+async def test_in_flight_count_goes_up_on_start_and_back_to_zero_after_ok():
+    hang = asyncio.Event()
+    probe = ProbedSTT(FakeSTT(result=_event("x"), hang=hang))
+    assert probe.in_flight == 0
+    task = asyncio.create_task(probe.recognize(_audio()))
+    await asyncio.sleep(0)
+    assert probe.in_flight == 1
+    hang.set()
+    await task
+    assert probe.in_flight == 0
+
+
+async def test_in_flight_count_back_to_zero_after_empty_error_and_cancel():
+    probe = ProbedSTT(FakeSTT(result=_event("")))
+    await probe.recognize(_audio())
+    assert probe.in_flight == 0
+    probe = ProbedSTT(FakeSTT(result=ValueError("boom")))
+    with pytest.raises(ValueError):
+        await probe.recognize(_audio())
+    assert probe.in_flight == 0
+    inner = FakeSTT(hang=asyncio.Event())
+    probe = ProbedSTT(inner)
+    task = asyncio.create_task(probe.recognize(_audio()))
+    await asyncio.wait_for(inner.started.wait(), 2)
+    assert probe.in_flight == 1
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert probe.in_flight == 0
+
+
+async def test_in_flight_counts_concurrent_requests():
+    hang = asyncio.Event()
+    probe = ProbedSTT(FakeSTT(result=_event("x"), hang=hang))
+    tasks = [asyncio.create_task(probe.recognize(_audio())) for _ in range(2)]
+    await asyncio.sleep(0)
+    assert probe.in_flight == 2
+    hang.set()
+    await asyncio.gather(*tasks)
+    assert probe.in_flight == 0
