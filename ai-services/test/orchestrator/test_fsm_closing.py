@@ -169,6 +169,7 @@ def test_muted_mic_does_not_freeze_the_closing_silence():
     ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
                 CandidateMic(ts=T0 + 132, muted=True))
     assert ctx.state == S.in_closing and ctx.mic_muted_at == T0 + 132
+    ctx = apply(ctx, Tick(ts=T0 + 132 + RULES.mic_muted_s))  # M1: the "mic is off" line, then the clock runs
     assert next_due(ctx, RULES) == ctx.silence_due  # the tick that ends a silent closing still comes
     assert apply(ctx, Tick(ts=ctx.silence_due)).state == S.evaluating
 
@@ -179,3 +180,94 @@ def test_unmute_in_the_closing_restarts_the_qa_silence_window():
     ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
                 CandidateMic(ts=T0 + 132, muted=True), CandidateMic(ts=T0 + 140, muted=False))
     assert ctx.silence_due == T0 + 140 + RULES.qa_silence_s  # the closing counts silence like Q&A
+
+
+# --- M1 (option B): one "mic is off" line in the closing part, silence still ends it --------
+
+def _invited_muted(muted_at=T0 + 132):
+    from app.contracts import CandidateMic
+
+    return apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
+                 CandidateMic(ts=muted_at, muted=True))
+
+
+def _says(step):
+    return [e.text for e in step.effects if e.type == "say"]
+
+
+def test_muted_mic_in_the_closing_gets_the_mic_off_line_once():
+    from app.orchestrator.fsm import MIC_OFF
+    from app.orchestrator.sessions import next_due
+
+    ctx = _invited_muted()
+    assert next_due(ctx, RULES) == T0 + 132 + RULES.mic_muted_s  # the line comes before the silence end
+    step = transition(ctx, Tick(ts=T0 + 132 + RULES.mic_muted_s), RULES)
+    assert step.ctx.state == S.in_closing and _says(step) == [MIC_OFF]
+    assert step.ctx.mic_line_said is True
+    again = transition(step.ctx, Tick(ts=T0 + 132 + RULES.mic_muted_s + 3), RULES)
+    assert _says(again) == [] and again.ctx.state == S.in_closing  # not repeated
+
+
+def test_mic_muted_before_the_closing_gets_the_line_after_the_invitation():
+    from app.contracts import CandidateMic
+    from app.orchestrator.fsm import MIC_OFF
+
+    step = transition(_in_qa(skip_coding=True, closing_minutes=5), CandidateMic(ts=T0 + 125, muted=True), RULES)
+    ctx = apply(step.ctx, AgentTurn(ts=T0 + 130, trigger="qa_start", text=None),
+                AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
+    step = transition(ctx, Tick(ts=T0 + 132), RULES)
+    assert step.ctx.state == S.in_closing and _says(step) == [MIC_OFF]
+
+
+def test_silence_after_the_mic_off_line_ends_the_closing_counted_from_the_line():
+    from app.orchestrator.sessions import next_due
+
+    line_at = T0 + 132 + RULES.mic_muted_s
+    ctx = apply(_invited_muted(), Tick(ts=line_at))
+    assert ctx.silence_due == line_at + RULES.qa_silence_s and next_due(ctx, RULES) == ctx.silence_due
+    assert apply(ctx, Tick(ts=T0 + 131 + RULES.qa_silence_s)).state == S.in_closing  # the old end is gone
+    step = transition(ctx, Tick(ts=line_at + RULES.qa_silence_s), RULES)
+    assert step.ctx.state == S.evaluating and _types(step) == ["say", "run_evaluation"]  # never frozen
+
+
+def test_mute_just_before_the_closing_silence_end_still_gets_the_line_first():
+    from app.orchestrator.fsm import MIC_OFF
+
+    silence_end = T0 + 131 + RULES.qa_silence_s
+    ctx = _invited_muted(muted_at=silence_end - 1)
+    assert apply(ctx, Tick(ts=silence_end)).state == S.in_closing  # waits the few seconds for the line
+    step = transition(ctx, Tick(ts=silence_end - 1 + RULES.mic_muted_s), RULES)
+    assert _says(step) == [MIC_OFF] and step.ctx.state == S.in_closing
+
+
+def test_unmute_after_the_mic_off_line_restarts_the_closing_silence_window():
+    from app.contracts import CandidateMic
+
+    line_at = T0 + 132 + RULES.mic_muted_s
+    ctx = apply(_invited_muted(), Tick(ts=line_at))
+    step = transition(ctx, CandidateMic(ts=line_at + 4, muted=False), RULES)
+    assert step.effects == [] and step.ctx.mic_muted_at is None  # no "re-ask the question" line here
+    assert step.ctx.silence_due == line_at + 4 + RULES.qa_silence_s
+    assert apply(step.ctx, Tick(ts=line_at + RULES.qa_silence_s)).state == S.in_closing
+    assert apply(step.ctx, Tick(ts=line_at + 4 + RULES.qa_silence_s)).state == S.evaluating
+
+
+def test_no_mic_line_in_the_closing_while_the_candidates_question_is_answered():
+    from app.contracts import CandidateMic
+    from app.orchestrator.fsm import mic_line_due
+
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
+                CandidateSpoke(ts=T0 + 135, text="Team mình làm việc remote không ạ?"),
+                CandidateMic(ts=T0 + 136, muted=True))
+    assert mic_line_due(ctx, RULES) is None  # the agent owes the answer: nothing is awaited from the candidate
+
+
+def test_mic_on_in_the_closing_keeps_the_old_silence_end():
+    from app.orchestrator.fsm import mic_line_due
+    from app.orchestrator.sessions import next_due
+
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
+    assert mic_line_due(ctx, RULES) is None and next_due(ctx, RULES) == T0 + 131 + RULES.qa_silence_s
+    assert _says(transition(ctx, Tick(ts=T0 + 140), RULES)) == []
+    step = transition(ctx, Tick(ts=T0 + 131 + RULES.qa_silence_s), RULES)
+    assert step.ctx.state == S.evaluating and _types(step) == ["say", "run_evaluation"]

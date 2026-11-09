@@ -80,7 +80,7 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
         due.append(ctx.deadline)
     quiet = ctx.post_problem_open or ctx.qa_time_up
     # S2: no silence nudge while the candidate's mic is muted. Not in the closing part: there the silence
-    # ends the interview (nothing is awaited, no "mic is off" line), so a muted candidate is not kept waiting
+    # ends the interview and is never frozen; the "mic is off" line (M1) restarts its window instead
     frozen = ctx.mic_muted_at is not None and ctx.state != S.in_closing
     if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding, S.in_closing) and not quiet \
             and not frozen:

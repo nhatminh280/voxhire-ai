@@ -160,7 +160,7 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     effects = _advance(new, event.ts, rules)
     if event.type == "tick":
         effects += _end_last_answer_wait(new, event.ts, rules, start)
-        effects += _silence_nudge(new, event.ts, effects, start)
+        effects += _silence_nudge(new, event.ts, rules, effects, start)
         effects += _mic_nudge(new, event.ts, rules, effects, start)
         _stamp_request(new, effects, event.ts)
         return Step(ctx=new, effects=effects)
@@ -200,7 +200,7 @@ def _end_last_answer_wait(c: InterviewContext, now: float, r: TimingRules,
     return _enter_coding(c, now, r)
 
 
-def _silence_nudge(c: InterviewContext, now: float, so_far: list[Effect],
+def _silence_nudge(c: InterviewContext, now: float, r: TimingRules, so_far: list[Effect],
                    start: tuple[InterviewState, int]) -> list[Effect]:
     """A tick found the candidate silent long enough: ask the agent to speak (I21.4).
 
@@ -211,6 +211,8 @@ def _silence_nudge(c: InterviewContext, now: float, so_far: list[Effect],
         return []
     if c.state == S.in_closing and (c.state, c.problem_index) == start:
         if c.silence_due is not None and now >= c.silence_due:
+            if mic_line_due(c, r) is not None:
+                return []  # M1: muted and the "mic is off" line not said yet: it comes first (mic_muted_s at most)
             return _finish(c)  # silent after the invitation / an answer: nothing more to ask
         return []
     if (c.state, c.problem_index) != start or c.state not in (S.in_qa, S.in_coding):
@@ -225,7 +227,11 @@ def _silence_nudge(c: InterviewContext, now: float, so_far: list[Effect],
 
 def _waiting(c: InterviewContext) -> bool:
     """S2: the agent is waiting for an answer: Q&A not out of time and the last turn is the agent's, or
-    the review question of the item just submitted was asked and is open."""
+    the review question of the item just submitted was asked and is open, or (M1) in the closing part the
+    last turn is the agent's invitation / answer."""
+    if c.state == S.in_closing:
+        turns = c.transcript.turns
+        return bool(turns) and turns[-1].role == "agent" and turns[-1].phase == SessionPhase.closing
     if c.state == S.in_qa:
         turns = c.transcript.turns
         return (not c.qa_time_up and bool(turns) and turns[-1].role == "agent"
@@ -235,7 +241,8 @@ def _waiting(c: InterviewContext) -> bool:
 
 def mic_line_due(c: InterviewContext, r: TimingRules) -> float | None:
     """S2: when the "mic is off" line is due, or None (not muted, already said, or no answer awaited)."""
-    if c.mic_muted_at is None or c.mic_line_said or c.state not in (S.in_qa, S.in_coding) or not _waiting(c):
+    if c.mic_muted_at is None or c.mic_line_said or c.state not in (S.in_qa, S.in_coding, S.in_closing) \
+            or not _waiting(c):
         return None
     return c.mic_muted_at + r.mic_muted_s
 
@@ -244,13 +251,16 @@ def _mic_nudge(c: InterviewContext, now: float, r: TimingRules, so_far: list[Eff
                start: tuple[InterviewState, int]) -> list[Effect]:
     """S2: a tick found the mic muted long enough while an answer is awaited: say the fixed line once.
 
-    Same guards as ``_silence_nudge``: not in a step that already asked for a turn or changed part."""
+    Same guards as ``_silence_nudge``: not in a step that already asked for a turn or changed part.
+    M1: in the closing part the silence clock is never frozen; the line restarts its window instead."""
     if any(e.type == "request_agent_turn" for e in so_far) or (c.state, c.problem_index) != start:
         return []
     due = mic_line_due(c, r)
     if due is None or now < due:
         return []
     c.mic_line_said = True  # not in the transcript, like REJOIN
+    if c.state == S.in_closing and c.silence_due is not None:
+        c.silence_due = now + r.qa_silence_s  # M1: silence still ends the part, counted from this line
     return [Say(text=MIC_OFF)]
 
 
