@@ -2690,3 +2690,29 @@ async def test_worker_restart_in_the_closing_part_rejoins_like_any_part():
     await rig.driver.bootstrap(view("in_closing"))
     assert rig.client.events == [{"type": "candidate_left"}, {"type": "candidate_rejoined"}]
     assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []
+
+
+async def test_worker_restart_in_the_closing_part_with_a_real_session():
+    """M2 + M6 end to end: the server's real rejoin in in_closing re-invites through the Runner."""
+    from app.agents.interview_core.lines import CLOSING_INVITE
+    from app.contracts import HrOverrides
+
+    s = Session.create("s-1", make_request(overrides=HrOverrides(skip_coding=True, closing_minutes=5)),
+                       Variant.V3, mock_ports())
+    s.send(CandidateJoined(ts=T0))
+    s.send(PrecheckResult(ts=T0 + 60, passed=True, consent=True))
+    for i in range(8):
+        s.send(QuizAnswered(ts=T0 + 70 + i, index=i, choice="A"))
+    s.send(PartSubmitted(ts=T0 + 120))
+    t = T0 + 130
+    while s.ctx.state.value == "in_qa":
+        s.send(CandidateSpoke(ts=t, text=ANSWER))
+        s.send(Tick(ts=t + 5))  # R5: the last answer is heard out on a tick
+        t += 20
+    assert s.ctx.state.value == "in_closing"
+    left = _real_view(s, CandidateLeft(ts=t))
+    rejoined = _real_view(s, CandidateRejoined(ts=t + 30))
+    rig = Rig({"candidate_left": [left], "candidate_rejoined": [rejoined]})
+    await rig.driver.bootstrap(view("in_closing"))
+    assert rig.client.events == [{"type": "candidate_left"}, {"type": "candidate_rejoined"}]
+    assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []

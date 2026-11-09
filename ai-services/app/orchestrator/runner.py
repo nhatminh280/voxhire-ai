@@ -27,7 +27,7 @@ from app.contracts import (
     PlanReady,
 )
 from app.orchestrator.config import TimingRules
-from app.orchestrator.fsm import CODING_TRIGGERS, QA_TRIGGERS, transition
+from app.orchestrator.fsm import CLOSING_TRIGGERS, CODING_TRIGGERS, QA_TRIGGERS, transition
 from app.orchestrator.ports import Ports, inspector_input
 
 # Port results that, when refused by the FSM, mean the agent produced bad output.
@@ -44,6 +44,8 @@ def _trigger_is_current(ctx: InterviewContext, trigger: str) -> bool:
         return trigger in QA_TRIGGERS
     if ctx.state == InterviewState.in_coding:
         return trigger in CODING_TRIGGERS
+    if ctx.state == InterviewState.in_closing:
+        return trigger in CLOSING_TRIGGERS  # M6: the candidate's questions part has its own agent turns
     return False
 
 
