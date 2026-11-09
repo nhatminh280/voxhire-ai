@@ -356,6 +356,16 @@ def test_qa_from_plan_keeps_required_and_labels_it_hr():
     assert [(q.skill, q.required, q.competency, q.probe) for q in out] == [("HR", True, "SQL", "gợi ý")]
 
 
+def test_dedup_keeps_the_must_ask_flag_of_a_dropped_duplicate():
+    # M3: a v2 warm-up question with the same text as a must-ask qa question: one question, still must-ask
+    out = voxhire.qa_from_plan({"phases": [
+        {"kind": "intro", "questions": [{"text": "Bạn giới thiệu  về bản thân?", "competency": "Giao tiếp"}]},
+        {"kind": "qa", "questions": [{"text": "bạn giới thiệu về bản thân?", "required": True},
+                                     {"text": "Câu thường?", "competency": "SQL"}]}]})
+    assert [(q.text, q.required, q.skill, q.competency) for q in out] == [
+        ("Bạn giới thiệu về bản thân?", True, "HR", "Giao tiếp"), ("Câu thường?", False, "SQL", "SQL")]
+
+
 async def test_glue_session_uses_plan_questions(store):
     # structure v2 (sections): the warm-up questions open the set (R1 order, B11 channel)
     detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA), "config": V2_CONFIG}

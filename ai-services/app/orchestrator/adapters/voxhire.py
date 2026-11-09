@@ -196,20 +196,26 @@ def qa_from_plan(plan: dict | None, kinds: tuple[str, ...] = ("intro", "qa")) ->
     """Spoken questions of the plan: the phases of ``kinds``, kind by kind in that order, each in plan
     order; empty or repeated text dropped (R1). Each keeps ``required`` (B11 must-ask), ``competency``
     and ``probe`` (the follow-up hint, R1). ``skill``: "HR" for a must-ask or a question with no
-    competency, else the competency (B11). Tolerant of a malformed plan (returns what it can read)."""
+    competency, else the competency (B11). A dropped duplicate that is must-ask makes the kept one
+    must-ask (M3). Tolerant of a malformed plan (returns what it can read)."""
     phases = plan.get("phases") if isinstance(plan, dict) else None
     phases = [p for p in phases if isinstance(p, dict)] if isinstance(phases, list) else []
     out: list[QaQuestion] = []
-    seen: set[str] = set()
+    seen: dict[str, int] = {}  # casefolded text -> index in ``out``
     for kind in kinds:
         for phase in (p for p in phases if p.get("kind") == kind):
             questions = phase.get("questions")
             for raw in questions if isinstance(questions, list) else []:
                 text = " ".join(_flatten(raw.get("text")).split()) if isinstance(raw, dict) else ""
-                if not text or text.casefold() in seen:
+                if not text:
                     continue
-                seen.add(text.casefold())
                 required = bool(raw.get("required"))
+                kept = seen.get(text.casefold())
+                if kept is not None:
+                    if required and not out[kept].required:  # M3: the must-ask flag survives the dedup
+                        out[kept] = out[kept].model_copy(update={"required": True, "skill": _HR_SKILL})
+                    continue
+                seen[text.casefold()] = len(out)
                 competency = _flatten(raw.get("competency"))
                 out.append(QaQuestion(skill=_HR_SKILL if required else competency or _HR_SKILL, text=text,
                                       required=required, competency=competency,
