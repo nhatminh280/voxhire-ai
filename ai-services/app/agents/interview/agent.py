@@ -2085,8 +2085,8 @@ def _wire_proctoring(
     # G2: the reminder's commit of the candidate's turn, while it is in flight (one at a time)
     commit_fut: asyncio.Future | None = None
 
-    def _on_committed(fut: asyncio.Future) -> None:
-        """G2: the commit ended. Its text goes on as a normal turn; logs carry lengths only."""
+    def _on_committed(fut: asyncio.Future, started: float, timeout: float, final: bool) -> None:
+        """G2: the commit ended. Its text goes on as a normal turn; logs carry lengths and times only."""
         nonlocal commit_fut
         if fut is commit_fut:
             commit_fut = None
@@ -2102,10 +2102,17 @@ def _wire_proctoring(
             # inside a reminder (mic locked); a late result outside one leaves the next turn alone.
             _clear_user_audio_turn()
         text = fut.result() or ""
+        waited_ms = round((asyncio.get_running_loop().time() - started) * 1000)
         if not text.strip():
-            logger.info("proctoring turn commit: nothing to send")
+            logger.info(
+                "proctoring turn commit: nothing to send (waited %d ms, timeout %.1f s, final=%s)",
+                waited_ms, timeout, final,
+            )
             return
-        logger.info("proctoring reminder committed the candidate's turn (%d chars)", len(text))
+        logger.info(
+            "proctoring reminder committed the candidate's turn (%d chars, waited %d ms)",
+            len(text), waited_ms,
+        )
         try:
             on_committed_turn(text)
         except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
@@ -2129,17 +2136,16 @@ def _wire_proctoring(
         if not pending:
             _clear_user_audio_turn()  # R3: nothing said and nobody speaking
             return
+        timeout = 0.0 if has_text else _PROCTOR_COMMIT_SPEAKING_S
+        started = asyncio.get_running_loop().time()
         try:
-            fut = session.commit_user_turn(
-                transcript_timeout=0.0 if has_text else _PROCTOR_COMMIT_SPEAKING_S,
-                skip_reply=True,
-            )
+            fut = session.commit_user_turn(transcript_timeout=timeout, skip_reply=True)
         except Exception as exc:  # noqa: BLE001 - session gone: fall back to the old clear
             logger.info("proctoring turn commit skipped (%s)", type(exc).__name__)
             _clear_user_audio_turn()
             return
         commit_fut = fut
-        fut.add_done_callback(_on_committed)
+        fut.add_done_callback(lambda f: _on_committed(f, started, timeout, has_text))
         logger.info("proctoring reminder commits the candidate's turn (final=%s)", has_text)
 
     async def _await_commit() -> None:

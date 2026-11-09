@@ -1951,6 +1951,30 @@ async def test_g2_ending_reminder_with_a_pending_commit_still_ends_within_the_bo
     assert turn.delivered == []
 
 
+async def test_g2_commit_log_lines_carry_the_wait_and_the_budget(monkeypatch, caplog):
+    import re
+
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.final_after = agent_mod._PROCTOR_COMMIT_SPEAKING_S + 0.5  # overruns: resolves to ""
+    turn = _Turn(pending=True, has_text=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+        sess.final_after = 1.0  # the next one gets its FINAL in time
+        sess.final_text = "câu bí mật của ứng viên"
+        room.emit("data_received", _violation("tab_switch"))
+        await _reminder_done(reminding, sess, says=2)
+    lines = [r.getMessage() for r in caplog.records]
+    empty = [m for m in lines if "nothing to send" in m]
+    assert len(empty) == 1 and re.fullmatch(
+        r"proctoring turn commit: nothing to send \(waited \d+ ms, timeout 4\.0 s, final=False\)", empty[0])
+    done = [m for m in lines if "committed the candidate's turn" in m]
+    assert len(done) == 1 and re.fullmatch(
+        r"proctoring reminder committed the candidate's turn \(\d+ chars, waited \d+ ms\)", done[0])
+    assert not any("bí mật" in m for m in lines)  # numbers and codes only
+
+
 def test_g2_deliver_turn_forwards_a_real_turn_and_filters_a_hallucination():
     got: list[str] = []
     dropped: list[int] = []
