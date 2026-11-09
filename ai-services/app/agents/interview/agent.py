@@ -28,6 +28,7 @@ from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASO
 from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
+from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.mic_watch import MicWatch
 from app.agents.interview.proctor_policy import RETURN_KINDS, STILL_AWAY, ProctorEpisodes
 from app.agents.interview.room_counter import persist_count, read_count
@@ -99,6 +100,7 @@ def _start_options(real_dispatch: bool, interview_id: str) -> dict:
 
 
 async def entrypoint(ctx: JobContext) -> None:
+    install_log_redaction()  # LiveKit's records carry candidate words: lengths only (idempotent)
     metadata = json.loads(ctx.job.metadata) if ctx.job.metadata else {}
     backend = BackendClient(
         settings.backend_url, service_key=settings.internal_service_key
@@ -2138,12 +2140,18 @@ def _wire_proctoring(
 
     async def _await_commit() -> None:
         """G2: before the clean-up after a reminder, let its commit finish (bounded)."""
+        nonlocal commit_fut
         fut = commit_fut
         if fut is None or fut.done():
             return
         done, _ = await asyncio.wait({fut}, timeout=_PROCTOR_COMMIT_WAIT_S)
         if not done:
             logger.warning("proctoring turn commit still pending after the reminder")
+            # a commit that never resolves must not skip every later reminder's first clean-up;
+            # a late result is still handed on by _on_committed
+            if fut is commit_fut:
+                commit_fut = None
+                logger.info("proctoring turn commit guard released (commit_timeout)")
 
     async def _reassert_mute() -> None:
         """Re-lock the mic after a spoofed unmute (worker-side, P12)."""

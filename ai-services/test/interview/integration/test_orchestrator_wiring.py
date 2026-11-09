@@ -1742,9 +1742,20 @@ async def test_g2_empty_or_failed_commit_delivers_nothing(monkeypatch):
     assert turn.delivered == []
 
 
+class _SayFailsOnce(_CommitSess):
+    """The first reminder's ``say`` raises, so its commit is left pending (never awaited)."""
+
+    def say(self, line, *, allow_interruptions=True):
+        if not self.said:
+            self.said.append(line)
+            self.log.append(f"say:{line}")
+            raise RuntimeError("session closing")
+        return super().say(line, allow_interruptions=allow_interruptions)
+
+
 async def test_g2_rf2_no_second_commit_while_the_first_is_pending(monkeypatch):
     monkeypatch.setattr(agent_mod, "_PROCTOR_COMMIT_WAIT_S", 0.01)
-    sess, reminding = _CommitSess(), asyncio.Event()  # the commit future never resolves on its own
+    sess, reminding = _SayFailsOnce(), asyncio.Event()  # the commit future never resolves on its own
     turn = _Turn(pending=True, has_text=True)
     room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
     room.emit("data_received", _violation("gaze_away"))
@@ -1753,13 +1764,39 @@ async def test_g2_rf2_no_second_commit_while_the_first_is_pending(monkeypatch):
     room.emit("data_received", _violation("tab_switch"))
     await _reminder_done(reminding, sess, says=2)
     second = sess.log[first:]
-    # neither a second commit nor a clear that would wipe the transcript the first one still reads
+    # the first commit was never given up on (the reminder failed before waiting for it): neither a
+    # second commit nor a clear that would wipe the transcript it still reads
     assert len(sess.commits) == 1 and _before_say(second) == ["interrupt:True"]
     settled = len(sess.log)
     sess.commits[0].set_result("câu trả lời đến muộn")
     await asyncio.sleep(0.01)
     assert turn.delivered == ["câu trả lời đến muộn"]  # a late result is still the candidate's words
     assert len(sess.log) == settled  # but no clear outside a reminder (the candidate may be talking)
+
+
+async def test_g2_a_commit_that_never_resolves_releases_the_guard(monkeypatch, caplog):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_COMMIT_WAIT_S", 0.01)
+    sess, reminding = _CommitSess(), asyncio.Event()  # the commit future never resolves on its own
+    turn = _Turn(pending=True, has_text=True)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+    first = len(sess.log)
+    assert len(sess.commits) == 1
+    # one INFO line with a code only: no text of the candidate in it
+    released = [r for r in caplog.records if "commit guard released" in r.getMessage()]
+    assert len(released) == 1 and released[0].levelno == logging.INFO
+    room.emit("data_received", _violation("tab_switch"))
+    await _reminder_done(reminding, sess, says=2)
+    second = sess.log[first:]
+    # the second reminder gets a normal first clean-up: a new commit, not a skipped one
+    assert len(sess.commits) == 2 and _before_say(second) == ["commit:0.0:True", "interrupt:True"]
+    # the first commit, resolving very late, is still the candidate's words and changes no guard
+    sess.commits[0].set_result("câu trả lời đến muộn")
+    sess.commits[1].set_result("câu hai")
+    await asyncio.sleep(0.01)
+    assert turn.delivered == ["câu trả lời đến muộn", "câu hai"]
 
 
 def _real_driver(sess: _CommitSess, reminding: asyncio.Event):
@@ -1865,3 +1902,12 @@ async def test_g2_orchestrator_path_wires_the_pending_turn(monkeypatch):
     assert ("candidate", "em chào anh") in rig.backend.turns  # recorded in the transcript
     rig.session.emit("close", None)
     await rig.finish(task)
+
+
+async def test_entrypoint_installs_the_log_redaction_first(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(agent_mod, "install_log_redaction", lambda: calls.append("installed"))
+    ctx = SimpleNamespace(job=SimpleNamespace(metadata="{not json"))  # stops right after the install
+    with pytest.raises(json.JSONDecodeError):
+        await agent_mod.entrypoint(ctx)
+    assert calls == ["installed"]
