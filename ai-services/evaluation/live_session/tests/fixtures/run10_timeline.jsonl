@@ -1,0 +1,47 @@
+{"t": "2026-11-09T20:49:54.562Z", "ev": "lease", "status": 200}
+{"t": "2026-11-09T20:49:57.659Z", "ev": "join_token", "status": 200}
+{"t": "2026-11-09T20:50:05.712Z", "ev": "room_connected"}
+{"t": "2026-11-09T20:50:05.820Z", "ev": "mic_published"}
+{"t": "2026-11-09T20:50:06.079Z", "ev": "agent_audio_subscribed"}
+{"t": "2026-11-09T20:50:06.428Z", "ev": "agent_speech_start", "burst": 1, "rms": 373}
+{"t": "2026-11-09T20:50:08.938Z", "ev": "agent_speech_end", "burst": 1}
+{"t": "2026-11-09T20:50:09.118Z", "ev": "agent_speech_start", "burst": 2, "rms": 2974}
+{"t": "2026-11-09T20:50:16.797Z", "ev": "agent_speech_end", "burst": 2}
+{"t": "2026-11-09T20:50:17.730Z", "ev": "first_question_done"}
+{"t": "2026-11-09T20:50:18.734Z", "ev": "clip_start", "clip": "answer_long.wav", "secs": 7.52}
+{"t": "2026-11-09T20:50:18.735Z", "ev": "clip_first_frame", "muted": false}
+{"t": "2026-11-09T20:50:26.245Z", "ev": "clip_last_frame", "muted": false}
+{"t": "2026-11-09T20:50:26.246Z", "ev": "case1_clip_end"}
+{"t": "2026-11-09T20:50:27.396Z", "ev": "proctor_post_begin", "kind": "gaze_away"}
+{"t": "2026-11-09T20:50:27.724Z", "ev": "proctor_post_done", "status": 200, "notified": true}
+{"t": "2026-11-09T20:50:27.724Z", "ev": "case1_listen_begin"}
+{"t": "2026-11-09T20:50:27.850Z", "ev": "mic_control", "action": "mute", "reason": "proctoring_warning"}
+{"t": "2026-11-09T20:50:27.850Z", "ev": "mic_ack_sent", "action": "mute"}
+{"t": "2026-11-09T20:50:28.428Z", "ev": "agent_speech_start", "burst": 3, "rms": 3108}
+{"t": "2026-11-09T20:50:32.496Z", "ev": "mic_control", "action": "restore", "reason": "proctoring_warning"}
+{"t": "2026-11-09T20:50:32.496Z", "ev": "mic_ack_sent", "action": "restore"}
+{"t": "2026-11-09T20:50:32.728Z", "ev": "agent_speech_end", "burst": 3}
+{"t": "2026-11-09T20:50:35.068Z", "ev": "agent_speech_start", "burst": 4, "rms": 427}
+{"t": "2026-11-09T20:50:36.939Z", "ev": "agent_speech_end", "burst": 4}
+{"t": "2026-11-09T20:50:36.988Z", "ev": "agent_speech_start", "burst": 5, "rms": 437}
+{"t": "2026-11-09T20:50:40.148Z", "ev": "agent_speech_end", "burst": 5}
+{"t": "2026-11-09T20:50:52.725Z", "ev": "case1_listen_end"}
+{"t": "2026-11-09T20:50:52.725Z", "ev": "before_case2", "agent_quiet": true}
+{"t": "2026-11-09T20:50:53.228Z", "ev": "clip_start", "clip": "answer_long.wav", "secs": 7.52}
+{"t": "2026-11-09T20:50:53.235Z", "ev": "clip_first_frame", "muted": false}
+{"t": "2026-11-09T20:50:58.749Z", "ev": "proctor_post_begin", "kind": "gaze_away"}
+{"t": "2026-11-09T20:50:59.102Z", "ev": "proctor_post_done", "status": 200, "notified": true}
+{"t": "2026-11-09T20:50:59.228Z", "ev": "mic_control", "action": "mute", "reason": "proctoring_warning"}
+{"t": "2026-11-09T20:50:59.229Z", "ev": "mic_ack_sent", "action": "mute"}
+{"t": "2026-11-09T20:50:59.707Z", "ev": "agent_speech_start", "burst": 6, "rms": 320}
+{"t": "2026-11-09T20:51:00.745Z", "ev": "clip_last_frame", "muted": true}
+{"t": "2026-11-09T20:51:00.746Z", "ev": "case2_clip_end"}
+{"t": "2026-11-09T20:51:00.746Z", "ev": "case2_listen_begin"}
+{"t": "2026-11-09T20:51:04.919Z", "ev": "mic_control", "action": "restore", "reason": "proctoring_warning"}
+{"t": "2026-11-09T20:51:04.919Z", "ev": "mic_ack_sent", "action": "restore"}
+{"t": "2026-11-09T20:51:05.128Z", "ev": "agent_speech_end", "burst": 6}
+{"t": "2026-11-09T20:51:05.157Z", "ev": "agent_speech_start", "burst": 7, "rms": 1406}
+{"t": "2026-11-09T20:51:09.108Z", "ev": "agent_speech_end", "burst": 7}
+{"t": "2026-11-09T20:51:25.746Z", "ev": "case2_listen_end"}
+{"t": "2026-11-09T20:51:25.747Z", "ev": "leaving"}
+{"t": "2026-11-09T20:51:25.857Z", "ev": "left"}

@@ -1,0 +1,15 @@
+voxhire-interview-agent | 2026-11-09T21:26:56.720353980Z {"message": "stt request: start (5.24 s audio)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:26:56.720393579Z {"message": "vad segment: 4.51 s", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:26:57.323621926Z {"message": "stt request: ok after 603 ms (5.24 s audio, 68 chars)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:26:57.323655724Z {"message": "stt final: 68 chars, 0.60 s after end of speech", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:27:02.311341198Z {"message": "proctoring violation: gaze_away (high)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:27:02.311384757Z {"message": "proctoring episode 3 opened (gaze_away)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:27:02.523399500Z {"message": "proctoring mic muted: proctor-1794259622311598895", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:27:02.523466401Z {"message": "proctoring reminder commits the candidate's turn (final=True)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:27:02.523510758Z {"message": "proctoring reminder speaking: proctor-1794259622311598895 allow_interruptions=False", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:27:02.523539613Z {"message": "proctoring reminder committed the candidate's turn (67 chars, waited 1 ms)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T21:27:02.523546528Z {"message": "candidate turn sent (67 chars)", "level": "INFO", "name": "app.agents.interview.orchestrator_path"}
+voxhire-interview-agent | 2026-11-09T21:27:03.585956550Z {"message": "proctoring count 3 saved in the room metadata", "level": "INFO", "name": "app.agents.interview.room_counter"}
+voxhire-interview-agent | 2026-11-09T21:27:03.864095920Z {"message": "Setting attribute on ended span.", "level": "WARNING", "name": "opentelemetry.sdk.trace"}
+voxhire-interview-agent | 2026-11-09T21:27:03.864109536Z {"message": "Calling end() on an ended span.", "level": "WARNING", "name": "opentelemetry.sdk.trace"}
+voxhire-interview-agent | 2026-11-09T21:27:12.606261595Z {"message": "candidate turn answered in 10.1 s", "level": "INFO", "name": "app.agents.interview.orchestrator_path"}

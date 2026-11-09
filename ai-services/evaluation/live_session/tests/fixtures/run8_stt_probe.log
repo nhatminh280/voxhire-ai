@@ -1,0 +1,84 @@
+voxhire-interview-agent | 2026-11-09T20:15:44.929753233Z {"message": "received job request", "level": "INFO", "name": "livekit.agents"}
+voxhire-interview-agent | 2026-11-09T20:15:45.074049063Z {"message": "initializing process", "level": "INFO", "name": "livekit.agents"}
+voxhire-interview-agent | 2026-11-09T20:15:45.534820145Z {"message": "process initialized", "level": "INFO", "name": "livekit.agents"}
+voxhire-interview-agent | 2026-11-09T20:16:16.853354137Z {"message": "stt request: start (8.50 s audio)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:16.862159271Z {"message": "vad segment: 7.76 s", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.185896909Z {"message": "proctoring violation: gaze_away (high)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.195353857Z {"message": "proctoring episode 1 opened (gaze_away)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.395772954Z {"message": "proctoring mic muted: proctor-1794255377194888567", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.395797004Z {"message": "proctoring reminder commits the candidate's turn (final=False)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.395932897Z {"message": "proctoring reminder speaking: proctor-1794255377194888567 allow_interruptions=False", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.616156202Z {"message": "stt request: ok after 763 ms (8.50 s audio, 129 chars)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.617802498Z {"message": "stt final: 129 chars, 0.75 s after end of speech", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.617983915Z {"message": "proctoring reminder committed the candidate's turn (128 chars, waited 222 ms)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:17.619110366Z {"message": "candidate turn sent (128 chars)", "level": "INFO", "name": "app.agents.interview.orchestrator_path"}
+voxhire-interview-agent | 2026-11-09T20:16:17.788708137Z {"message": "Setting attribute on ended span.", "level": "WARNING", "name": "opentelemetry.sdk.trace"}
+voxhire-interview-agent | 2026-11-09T20:16:17.788715979Z {"message": "Calling end() on an ended span.", "level": "WARNING", "name": "opentelemetry.sdk.trace"}
+voxhire-interview-agent | 2026-11-09T20:16:18.929645916Z {"message": "proctoring count 1 saved in the room metadata", "level": "INFO", "name": "app.agents.interview.room_counter"}
+voxhire-interview-agent | 2026-11-09T20:16:19.962701713Z {"message": "candidate turn answered in 2.3 s", "level": "INFO", "name": "app.agents.interview.orchestrator_path"}
+voxhire-interview-agent | 2026-11-09T20:16:48.585357206Z {"message": "proctoring violation: gaze_away (high)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:48.585393200Z {"message": "proctoring episode 2 opened (gaze_away)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:48.782912902Z {"message": "proctoring mic muted: proctor-1794255408585302702", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:48.782950719Z {"message": "proctoring reminder commits the candidate's turn (final=False)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:48.782974304Z {"message": "proctoring reminder speaking: proctor-1794255408585302702 allow_interruptions=False", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:49.405811937Z {"message": "stt request: start (6.77 s audio)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:49.405979124Z {"message": "vad segment: 6.00 s", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:49.582106034Z {"message": "proctoring count 2 saved in the room metadata", "level": "INFO", "name": "app.agents.interview.room_counter"}
+voxhire-interview-agent | 2026-11-09T20:16:50.056002292Z {"message": "stt request: ok after 652 ms (6.77 s audio, 105 chars)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:50.057518303Z {"message": "stt final: 105 chars, 0.65 s after end of speech", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:50.058141221Z {"message": "proctoring reminder committed the candidate's turn (104 chars, waited 1276 ms)", "level": "INFO", "name": "interview-agent"}
+voxhire-interview-agent | 2026-11-09T20:16:50.059774179Z {"message": "candidate turn sent (104 chars)", "level": "INFO", "name": "app.agents.interview.orchestrator_path"}
+voxhire-interview-agent | 2026-11-09T20:16:50.528908879Z {"message": "Setting attribute on ended span.", "level": "WARNING", "name": "opentelemetry.sdk.trace"}
+voxhire-interview-agent | 2026-11-09T20:16:50.529113961Z {"message": "Calling end() on an ended span.", "level": "WARNING", "name": "opentelemetry.sdk.trace"}
+voxhire-interview-agent | 2026-11-09T20:16:54.442464449Z {"message": "candidate turn answered in 4.4 s", "level": "INFO", "name": "app.agents.interview.orchestrator_path"}
+voxhire-interview-agent | 2026-11-09T20:17:15.310501083Z {"message": "closing agent session due to participant disconnect (disable via `RoomInputOptions.close_on_disconnect=False`)", "level": "INFO", "name": "livekit.agents"}
+voxhire-interview-agent | 2026-11-09T20:17:18.711691324Z {"message": "process exiting", "level": "INFO", "name": "livekit.agents"}
+voxhire-orchestrator | 2026-11-09T20:15:45.084234507Z WARNING:app.orchestrator.adapters.voxhire:interview <id>: no coding problem in the detail; mock items are used
+voxhire-orchestrator | 2026-11-09T20:15:45.108237527Z INFO:     ip:port - "POST /sessions HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:15:46.083811263Z INFO:app.orchestrator.adapters.live.session_ports:<id> {"type":"part_intro","phase":"quiz","items":10,"minutes":10}
+voxhire-orchestrator | 2026-11-09T20:15:46.095101883Z INFO:app.orchestrator.adapters.live.session_ports:<id> {"type":"part_intro","phase":"qa","items":3,"minutes":12}
+voxhire-orchestrator | 2026-11-09T20:15:46.104361301Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:06.175878322Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:06.189267966Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:07.201963732Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:08.222259547Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:18.361186098Z INFO:httpx2:HTTP Request: POST https://openrouter.ai/api/v1/chat/completions "HTTP/1.1 200 OK"
+voxhire-orchestrator | 2026-11-09T20:16:19.747810774Z INFO:httpx2:HTTP Request: POST https://openrouter.ai/api/v1/chat/completions "HTTP/1.1 200 OK"
+voxhire-orchestrator | 2026-11-09T20:16:19.961166241Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:26.887239007Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:27.254518066Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:28.267844354Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:29.283957049Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:30.299926157Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:31.313012710Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:32.328026423Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:33.351682771Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:34.366940144Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:35.380780388Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:36.392613089Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:37.409256982Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:38.428120858Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:39.441124154Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:40.453822582Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:41.473718670Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:42.487500516Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:50.828950362Z INFO:httpx2:HTTP Request: POST https://openrouter.ai/api/v1/chat/completions "HTTP/1.1 200 OK"
+voxhire-orchestrator | 2026-11-09T20:16:52.320195756Z INFO:httpx2:HTTP Request: POST https://openrouter.ai/api/v1/chat/completions "HTTP/1.1 200 OK"
+voxhire-orchestrator | 2026-11-09T20:16:54.435774246Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:16:59.588154016Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:00.527196797Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:01.544633147Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:02.561976298Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:03.576235884Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:04.589222643Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:05.609047917Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:06.626819413Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:07.642650054Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:08.657988524Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:09.673798695Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:10.690256497Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:11.704826096Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:12.716342035Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:13.729263129Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:14.739287700Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
+voxhire-orchestrator | 2026-11-09T20:17:15.444207865Z INFO:     ip:port - "POST /sessions/<id>/events HTTP/1.1" 200 OK
