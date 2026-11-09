@@ -1593,6 +1593,8 @@ class _CommitSess:
         self.log: list[str] = []
         self.commits: list[asyncio.Future] = []
         self.auto_text: str | None = None
+        self.final_text = "em dùng chỉ mục cho cột đó"
+        self.final_after: float | None = None  # a FINAL arrives this many (virtual) s after the commit
         self.gate: asyncio.Event | None = None
         self.said: list[str] = []
 
@@ -1604,6 +1606,11 @@ class _CommitSess:
         fut = asyncio.get_running_loop().create_future()
         if self.auto_text is not None:
             fut.set_result(self.auto_text)
+        elif self.final_after is not None:
+            # like LiveKit (audio_recognition): wait up to transcript_timeout for the FINAL, else ""
+            text = self.final_text if self.final_after <= transcript_timeout else ""
+            asyncio.get_running_loop().call_later(
+                0.05, lambda: fut.done() or fut.set_result(text))  # virtual seconds, short real wait
         self.commits.append(fut)
         return fut
 
@@ -1702,7 +1709,7 @@ async def test_g2_r2_speaking_without_final_commits_with_the_stt_flush(monkeypat
     room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
     room.emit("data_received", _violation("gaze_away"))
     await _reminder_done(reminding, sess)
-    assert _before_say(sess.log) == [f"commit:{agent_mod._PROCTOR_COMMIT_FLUSH_S}:True",
+    assert _before_say(sess.log) == [f"commit:{agent_mod._PROCTOR_COMMIT_SPEAKING_S}:True",
                                      "interrupt:True"]
     assert turn.delivered == ["em nghĩ là"]
 
@@ -1864,6 +1871,84 @@ async def test_g2_rf4_an_ending_reminder_commits_but_no_reply_is_spoken(monkeypa
     await asyncio.wait_for(closed.wait(), WAIT)
     await asyncio.wait_for(asyncio.gather(*tasks), WAIT)
     assert recorded == ["em dùng chỉ mục cho cột đó"] and "REPLY" not in sess.said
+
+
+# ---------- G2 fix 2: the commit of speech still going on waits long enough for its FINAL ----------
+
+async def test_g2_late_final_while_speaking_is_kept(monkeypatch):
+    # live test run2 case 2: the VAD end + Groq answered 2.4 s after the commit: over the old 2.0 s
+    # budget, under the new one
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.final_after = 2.4
+    sess.gate = asyncio.Event()
+    driver, client = _real_driver(sess, reminding)
+    driver._turn_has_text = False  # speaking, no FINAL yet (the helper starts with a kept one)
+    tasks: list[asyncio.Task] = []
+    room, _ = _wire_g2(monkeypatch, sess, reminding, pending_turn=lambda: True,
+                       turn_has_text=lambda: False,
+                       on_committed_turn=lambda t: tasks.append(
+                           asyncio.create_task(driver.on_candidate_turn(t))))
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.2)  # the reminder is playing; the late FINAL has been committed
+    assert [e["type"] for e in client.events] == ["candidate_spoke"] and "REPLY" not in sess.said
+    sess.gate.set()
+    await asyncio.wait_for(asyncio.gather(*tasks), WAIT)
+    assert len(tasks) == 1  # once
+    assert sess.said.count("REPLY") == 1
+    assert sess.log.index("say:REPLY") > sess.log.index("playout")  # the reply comes after the reminder
+
+
+async def test_g2_a_final_later_than_the_speaking_budget_is_still_lost(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.final_after = agent_mod._PROCTOR_COMMIT_SPEAKING_S + 0.5
+    turn = _Turn(pending=True, has_text=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert turn.delivered == []  # the budget is bounded, not infinite
+
+
+async def test_g2_cleanup_after_the_reminder_waits_for_the_commit(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()  # the commit is resolved by hand
+    turn = _Turn(pending=True, has_text=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.15)
+    assert sess.log[-1] == "playout" and "clear" not in sess.log  # waiting on the commit
+    sess.commits[0].set_result("câu nói dở")
+    await _reminder_done(reminding, sess)
+    assert sess.log[-1] == "clear"
+    assert sess.log.index("clear") > sess.log.index("playout")  # no clear before the commit resolved
+    assert turn.delivered == ["câu nói dở"]
+
+
+def test_g2_commit_budget_constants():
+    assert agent_mod._PROCTOR_COMMIT_SPEAKING_S >= 4.0 > 2.4  # covers the 2.4 s FINAL seen live
+    assert agent_mod._PROCTOR_COMMIT_WAIT_S >= agent_mod._PROCTOR_COMMIT_SPEAKING_S  # the clean-up never races
+
+
+async def test_g2_a_kept_final_still_commits_with_timeout_zero(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "xong rồi"
+    turn = _Turn(pending=True, has_text=True)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert sess.log[0] == "commit:0.0:True"
+
+
+async def test_g2_ending_reminder_with_a_pending_commit_still_ends_within_the_bound(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_COMMIT_WAIT_S", 0.2)
+    sess, reminding = _CommitSess(), asyncio.Event()  # the commit never resolves
+    turn = _Turn(pending=True, has_text=False)
+    room, closed = _wire_g2(monkeypatch, sess, reminding, end_after=1, **turn.kwargs())
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 1)
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.wait_for(closed.wait(), WAIT)
+    assert loop.time() - start < 0.2 + 1.0  # delayed by the wait bound at most
+    assert turn.delivered == []
 
 
 def test_g2_deliver_turn_forwards_a_real_turn_and_filters_a_hallucination():

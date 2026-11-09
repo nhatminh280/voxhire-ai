@@ -1169,12 +1169,16 @@ _PROCTOR_END_AFTER = int(settings.proctoring_max_violations)
 # Whether to allow candidate to interrupt the proctoring reminder.
 _PROCTOR_ALLOW_INTERRUPTIONS = settings.proctoring_allow_interruptions
 _PROCTOR_MIC_ACK_TIMEOUT = 0.4
-# G2: how long a reminder's commit may wait for the STT FINAL when the candidate is mid-speech with
-# no FINAL yet (LiveKit's default transcript_timeout). With a FINAL in hand it does not wait (0 s).
-_PROCTOR_COMMIT_FLUSH_S = 2.0
+# G2: how long a reminder's commit may wait for the STT FINAL when the candidate is still speaking
+# with no FINAL yet. The budget starts at the commit, but the FINAL needs the VAD end (~0.6 s after
+# the mic mute) plus the STT latency (0.7-1.4 s seen), so LiveKit's default 2.0 s left ~0.6 s of
+# margin and lost the turn (session 6fddb98a: the FINAL came more than 1.4 s after the VAD end). LiveKit
+# returns as soon as the FINAL arrives, so the normal case is not slower. With a FINAL in hand: 0 s.
+_PROCTOR_COMMIT_SPEAKING_S = 4.0
 # G2: after the reminder, how long the clean-up waits for that commit before clearing (a bound only:
-# the commit itself ends within _PROCTOR_COMMIT_FLUSH_S).
-_PROCTOR_COMMIT_WAIT_S = 2.5
+# the commit itself ends within _PROCTOR_COMMIT_SPEAKING_S). Never below it, so the clear that
+# follows the reminder cannot race the commit and cancel an STT recognition still in flight.
+_PROCTOR_COMMIT_WAIT_S = _PROCTOR_COMMIT_SPEAKING_S + 0.5
 
 
 class _TurnTags(NamedTuple):
@@ -2127,7 +2131,7 @@ def _wire_proctoring(
             return
         try:
             fut = session.commit_user_turn(
-                transcript_timeout=0.0 if has_text else _PROCTOR_COMMIT_FLUSH_S,
+                transcript_timeout=0.0 if has_text else _PROCTOR_COMMIT_SPEAKING_S,
                 skip_reply=True,
             )
         except Exception as exc:  # noqa: BLE001 - session gone: fall back to the old clear
