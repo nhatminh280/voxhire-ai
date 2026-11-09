@@ -185,6 +185,15 @@ def _asks_back_free(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
     return sum(1 for q in p.since_main if q.note == ANSWERS_QUESTION_NOTE) < FREE_ANSWERS_PER_MAIN
 
 
+def ask_back_free(ctx: InterviewContext, trigger: str) -> bool:
+    """A free question back (Q1) on a V2/V3 main question that is not the announced last one: the safe path
+    re-asks the main for it instead of moving on."""
+    if not switches_for(ctx.variant).followups or ctx.qa_last_question:
+        return False
+    p = qa_progress(ctx)
+    return p.current_main is not None and _asks_back_free(ctx, p, trigger)
+
+
 def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
     """Q2: instead of moving on with no content, say the main question once more, then move on (D4, D5).
 

@@ -24,11 +24,15 @@ from app.agents.interview_core.lines import (
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
     ANSWER_REASK,
+    answer_reask_line,
+    ask_back_fallback_line,
     HINT_REFUSAL_QA,
     QA_NUDGES,
     REGEN_REASONS,
     UNKNOWN_ACK,
 )
+from app.agents.interview_core.policy import ANSWERS_QUESTION_NOTE, FREE_ANSWERS_PER_MAIN, _chance_used, thin_answer_reply
+from app.agents.interview_core.scripted import qa_progress
 from app.llm.budget import Budget
 from app.llm.client import LlmClient
 from app.llm.settings import AgentLlmSettings, LlmSettings, Price
@@ -262,6 +266,53 @@ def test_qa_safe_fallback_warns_once(caplog):
     assert reply.text == BRIDGES[1] + Q1 and reply.log.final_source == "safe_fallback"
     warns = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warns) == 1 and "safe_fallback" in warns[0].getMessage()
+
+
+ASKED_BACK = "Queer Drain là gì?"  # STT of "Qdrant là gì?": a free question back about the current main
+
+
+def _free_notes(n):
+    return [_entry(SessionPhase.qa, T0 + 135 + i, "qa_answer", move="answer", note=ANSWERS_QUESTION_NOTE,
+                   turn_index=1 + i) for i in range(n)]
+
+
+def test_qa_safe_fallback_on_a_question_back_reasks_the_main(caplog):
+    ctx = qa(answer=ASKED_BACK)
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
+    log = reply.log
+    assert reply.text == ask_back_fallback_line(Q0) and reply.end_qa is False
+    assert log.main_index is None  # a re-ask, not a new main question: the current one is still pending
+    assert (log.move, log.note, log.final_source) == ("ask_back_reask", ANSWERS_QUESTION_NOTE, "safe_fallback")
+    assert (log.source, log.guard) == (QuestionSource.fixed, GuardResult.fallback)
+    assert log.draft_text == BAD and log.guard_reasons == ["imperative", "imperative"] and log.model == "gen-m"
+    warns = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 1 and "branch=qa_ask_back" in warns[0]
+    assert "Queer" not in warns[0] and BAD not in warns[0]
+
+
+def test_qa_safe_fallback_moves_on_when_free_answers_are_used():
+    ctx = qa(answer=ASKED_BACK, log_extra=_free_notes(FREE_ANSWERS_PER_MAIN))
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
+    # old behaviour: the free replies are gone, so the thin-answer re-ask (D4) takes it, not ask_back_reask
+    assert reply.text == answer_reask_line(Q0) and reply.log.move == "answer_reask"
+
+
+def test_ask_back_reask_is_not_the_chance():
+    ctx = qa(answer=ASKED_BACK)
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
+    row = _entry(SessionPhase.qa, T0 + 150, "qa_answer", move=reply.log.move, note=reply.log.note,
+                 source=QuestionSource.fixed, turn_index=2)
+    after = ctx.model_copy(update={"question_log": [*ctx.question_log, row]})
+    assert reply.log.move == "ask_back_reask" and not _chance_used(qa_progress(after))
+    thin = thin_answer_reply(_turns(after, *after.transcript.turns[:1], TranscriptTurn(
+        role="candidate", content="data file", ts=T0 + 160, phase=SessionPhase.qa)), "qa_answer")
+    assert thin.log.move == "answer_reask"  # the chance is still there, not a no_answer move-on
+
+
+def test_qa_safe_fallback_on_the_last_question_keeps_old_path():
+    ctx = qa(answer=ASKED_BACK).model_copy(update={"qa_last_question": True})
+    reply = make_live(Fake([BAD, BAD2])).next_turn(ctx, "qa_answer")
+    assert reply.text == LAST + Q1 and reply.log.move != "ask_back_reask"  # old path: the "last question" line
 
 
 def test_coding_hint_request_falls_back_to_fixed_line():
@@ -544,7 +595,9 @@ def test_generation_failures_still_end_the_session_after_the_reask_row():
 
 
 def test_safe_move_on_row_never_carries_the_free_reply_note():
-    ctx = qa(answer=ASK)  # asks back after 16 words of content: not thin, so the safe line moves on
+    # asks back after 16 words of content with the free replies used up: not thin, so the safe line moves on
+    # (G1b: while a free reply is left the safe line re-asks the main instead, see ask_back_reask)
+    ctx = qa(answer=ASK, log_extra=_free_notes(FREE_ANSWERS_PER_MAIN))
     turns = [ctx.transcript.turns[0],
              TranscriptTurn(role="candidate", content=ANSWER, ts=T0 + 140, phase=SessionPhase.qa),
              ctx.transcript.turns[1]]

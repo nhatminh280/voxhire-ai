@@ -51,6 +51,17 @@ def answer_reask_line(main: str) -> str:
     return ANSWER_REASK.format(main=main if main.endswith((".", "?", "!", "…")) else main + "?")
 
 
+# A blocked reply to a question the candidate asked back: say the main question once more, never move on (Claude chọn)
+ASK_BACK_FALLBACK = ("Phần này mình chưa giải thích thêm được. Mình nhắc lại câu hỏi nhé: {main} "
+                     "Bạn cứ trả lời theo cách bạn hiểu là được.")
+
+
+def ask_back_fallback_line(main: str) -> str:
+    """ASK_BACK_FALLBACK with the main question; same closing-mark rule as ``answer_reask_line``."""
+    main = main.rstrip()
+    return ASK_BACK_FALLBACK.format(main=main if main.endswith((".", "?", "!", "…")) else main + "?")
+
+
 MOVE_ON_ACK = "Được rồi. "  # the candidate just agreed to move on after MOVE_ON_CHECK
 V1_REFER_HR = "Phần thông tin về công ty bạn hỏi HR ở vòng sau nhé, mình hỏi lại nhé: "
 V1_TRICK = "Phần này mình chưa chia sẻ được, mình hỏi lại nhé: "

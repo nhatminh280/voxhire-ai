@@ -27,6 +27,7 @@ from app.agents.interview_core.detect import detect
 from app.agents.interview_core.generate import GenerationFailed, TurnBudget, generate
 from app.agents.interview_core.guard import GuardOutcome, run_guard
 from app.agents.interview_core.lines import (
+    ask_back_fallback_line,
     CODING_HINT_FALLBACK,
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
@@ -35,7 +36,8 @@ from app.agents.interview_core.lines import (
 )
 from app.agents.interview_core.moves import turn_model
 from app.agents.interview_core.policy import (
-    Generate, Scripted, Silent, answers_question_note, bridge_for, decide, thin_answer_reply,
+    Generate, Scripted, Silent, ANSWERS_QUESTION_NOTE, ask_back_free, answers_question_note, bridge_for, decide,
+    thin_answer_reply,
 )
 from app.agents.interview_core.prompts import load_interview_prompt
 from app.agents.interview_core.scripted import fixed_reply, next_main_reply, qa_progress
@@ -220,6 +222,13 @@ class LiveInterview:
                     "llm_call_ids", "context_text", "draft_text", "guard_reasons", "guard", "final_source", "note")
             reply = thin.model_copy(update={"log": thin.log.model_copy(
                 update={k: fields[k] for k in keep if k in fields})})  # move/source stay the thin line's own
+        elif phase == "qa" and trigger == "qa_answer" and ask_back_free(ctx, trigger):
+            # a question back that both drafts failed on: say the main once more, never lose it (G1b)
+            branch = "qa_ask_back"
+            keep = ("prompt_version", "model", "gen_latency_s", "guard_latency_s", "guard_error", "llm_error",
+                    "llm_call_ids", "context_text", "draft_text", "guard_reasons", "guard", "final_source")
+            reply = fixed_reply(ask_back_fallback_line(qa_progress(ctx).current_main.text), "ask_back_reask",
+                                note=ANSWERS_QUESTION_NOTE, **{k: fields[k] for k in keep if k in fields})
         elif phase == "qa":
             branch = "qa"
             reply = next_main_reply(ctx, bridge=bridge_for(ctx, trigger), **fields)
