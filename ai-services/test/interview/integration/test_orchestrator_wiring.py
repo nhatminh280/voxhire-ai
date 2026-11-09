@@ -297,6 +297,18 @@ async def test_voice_agent_forwards_final_turn():
     assert got == ["em chào anh", ""]
 
 
+class _FakeInnerSTT(stt.STT):
+    """Minimal real STT so the probe wrapper can be built in wiring tests."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            capabilities=stt.STTCapabilities(streaming=False, interim_results=False)
+        )
+
+    async def _recognize_impl(self, buffer, *, language=None, conn_options):
+        raise NotImplementedError
+
+
 def test_orchestrator_session_has_no_llm(monkeypatch):
     seen = {}
 
@@ -305,11 +317,12 @@ def test_orchestrator_session_has_no_llm(monkeypatch):
             seen.update(kw)
 
     monkeypatch.setattr(agent_mod, "AgentSession", Fake)
-    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: "stt")
+    inner = _FakeInnerSTT()
+    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: inner)
     monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
     monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
-    assert seen["stt"] == "stt" and seen["tts"] == "tts" and seen["vad"] == "vad"
+    assert seen["stt"].wrapped_stt is inner and seen["tts"] == "tts" and seen["vad"] == "vad"
     assert "turn_handling" in seen
     assert "llm" not in seen and "mcp_servers" not in seen
 
@@ -322,7 +335,7 @@ def test_orchestrator_session_vad_drops_short_blips(monkeypatch):
         return "vad"
 
     monkeypatch.setattr(agent_mod, "AgentSession", lambda **kw: None)
-    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: "stt")
+    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: _FakeInnerSTT())
     monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
     monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(fake_load))
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))

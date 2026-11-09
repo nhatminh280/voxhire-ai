@@ -33,6 +33,7 @@ from app.agents.interview.mic_watch import MicWatch
 from app.agents.interview.proctor_policy import RETURN_KINDS, STILL_AWAY, ProctorEpisodes
 from app.agents.interview.room_counter import persist_count, read_count
 from app.agents.interview.speech_meter import SpeechMeter
+from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.config import settings
@@ -157,7 +158,7 @@ async def entrypoint(ctx: JobContext) -> None:
     agent = build_interviewer_agent(plan, config, mcp_servers=mcp_servers)
 
     session = AgentSession(
-        stt=build_stt(settings, config.language),
+        stt=ProbedSTT(build_stt(settings, config.language)),
         llm=build_llm(settings),
         tts=build_tts(settings, config.language),
         vad=silero.VAD.load(),
@@ -368,7 +369,7 @@ class OrchestratorVoiceAgent(Agent):
 def _build_orchestrator_session(config: SessionConfig) -> AgentSession:
     """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP."""
     return AgentSession(
-        stt=build_stt(settings, config.language),
+        stt=ProbedSTT(build_stt(settings, config.language)),
         tts=build_tts(settings, config.language),
         vad=silero.VAD.load(min_speech_duration=settings.orchestrator_vad_min_speech_s),
         turn_handling=_build_turn_handling(config),
