@@ -1599,6 +1599,8 @@ class _CommitSess:
     def commit_user_turn(self, *, transcript_timeout: float = 2.0, stt_flush_duration: float = 2.0,
                          skip_reply: bool = False) -> asyncio.Future:
         self.log.append(f"commit:{transcript_timeout}:{skip_reply}")
+        if self.commits and not self.commits[-1].done():
+            self.commits[-1].cancel()  # like LiveKit (audio_recognition): a new commit cancels the previous
         fut = asyncio.get_running_loop().create_future()
         if self.auto_text is not None:
             fut.set_result(self.auto_text)
@@ -1792,11 +1794,11 @@ async def test_g2_a_commit_that_never_resolves_releases_the_guard(monkeypatch, c
     second = sess.log[first:]
     # the second reminder gets a normal first clean-up: a new commit, not a skipped one
     assert len(sess.commits) == 2 and _before_say(second) == ["commit:0.0:True", "interrupt:True"]
-    # the first commit, resolving very late, is still the candidate's words and changes no guard
-    sess.commits[0].set_result("câu trả lời đến muộn")
+    # the new commit cancelled the stuck one, as LiveKit does: one speech never becomes two turns
+    assert sess.commits[0].cancelled()
     sess.commits[1].set_result("câu hai")
     await asyncio.sleep(0.01)
-    assert turn.delivered == ["câu trả lời đến muộn", "câu hai"]
+    assert turn.delivered == ["câu hai"]  # the cancelled first commit delivers nothing
 
 
 def _real_driver(sess: _CommitSess, reminding: asyncio.Event):
