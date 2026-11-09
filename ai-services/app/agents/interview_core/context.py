@@ -52,7 +52,8 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     skill = p.current_main.skill if p.current_main else None
     head = [f"- **Vị trí:** {ctx.request.position}. JD: "
             f"{', '.join(s.name for s in ctx.plan.jd_skills) if ctx.plan else ''}."]
-    cv = _cv(ctx, skill)
+    # M4: a must-ask question's skill is "HR"; its competency names the CV evidence to show
+    cv = _cv(ctx, (p.current_main.competency or skill) if p.current_main else None)
     if cv:
         head.append(f"- **CV:** {cv}")
     parts = []

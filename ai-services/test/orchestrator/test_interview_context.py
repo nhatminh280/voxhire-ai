@@ -346,3 +346,18 @@ def test_plan_line_lists_the_hr_approved_set_when_there_is_one():
     assert "✓ K1 HR" in text and '▶ **K2 Docker** — câu chính: "Docker khác máy ảo ở đâu?"' in text
     assert "K3" not in text and "Python" not in text.split("**Kế hoạch:**")[1].split("\n")[0]
     assert "Hướng hỏi tiếp gợi ý: khi nào dùng máy ảo" in text
+
+
+def test_cv_line_of_a_must_ask_question_uses_its_competency():
+    # M4: a must-ask question is labelled "HR"; the CV evidence is looked up by its competency
+    from app.contracts import HrOverrides
+
+    base = _qa_base()
+    plan = base.plan.model_copy(update={"skill_evidence": [SkillEvidence(name="docker", evidence="có dùng Docker Compose")]})
+    approved = [QaQuestion(skill="HR", text="Bạn đóng gói ứng dụng bằng Docker thế nào?", required=True,
+                           competency="Docker")]
+    request = base.request.model_copy(update={"overrides": HrOverrides(qa_questions=approved)})
+    ctx = apply(base.model_copy(update={"request": request, "plan": plan}),
+                _main(QA0, approved[0].text, 0, "qa_start"))
+    text = build_context(_at(ctx, QA0 + 10, 300), "qa_answer", RULES)
+    assert "- **CV:** có dùng Docker Compose\n" in text and '▶ **K1 HR**' in text
