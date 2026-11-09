@@ -347,7 +347,13 @@ class OrchestratorVoiceAgent(Agent):
             _log(meter.close())
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:  # noqa: ANN001
-        text = new_message.text_content or ""
+        self.deliver_turn(new_message.text_content or "")
+
+    def deliver_turn(self, text: str) -> None:
+        """Hand one finished turn on: the whole-turn hallucination filter, then ``on_turn``.
+
+        G2: a turn a proctoring reminder committed comes in here too (LiveKit does not run
+        ``on_user_turn_completed`` while a reminder that cannot be interrupted is playing)."""
         if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
             logger.info("dropped a hallucinated turn (%d chars)", len(text))
             self._call_hook(self._on_drop_turn, "on_drop_turn")
@@ -498,11 +504,18 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             record("candidate", text)
         await driver.on_candidate_turn(text)
 
+    # G2: built before the proctoring wiring, which hands it the turn a reminder commits
+    voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
+                                   on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
+                                   on_drop_turn=driver.note_dropped_turn)
     closed = asyncio.Event()
     mic = MicWatch()  # S2: the candidate's own mic, apart from the proctoring mute and its restore
     _wire_proctoring(
         session, ctx, closed, reminding, backend, interview_id, config.language,
         on_end=driver.mark_ended,  # R14
+        pending_turn=driver.has_pending_turn,  # G2: commit the candidate's turn, do not drop it
+        turn_has_text=lambda: driver.turn_has_text,
+        on_committed_turn=voice.deliver_turn,
         episodes=ProctorEpisodes(  # S1: count away episodes, not reminders
             end_after=_PROCTOR_END_AFTER,
             cooldown_s=_PROCTOR_REMINDER_COOLDOWN,
@@ -623,9 +636,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
-            agent=OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
-                                   on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
-                                   on_drop_turn=driver.note_dropped_turn),
+            agent=voice,
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
         )
@@ -1156,6 +1167,12 @@ _PROCTOR_END_AFTER = int(settings.proctoring_max_violations)
 # Whether to allow candidate to interrupt the proctoring reminder.
 _PROCTOR_ALLOW_INTERRUPTIONS = settings.proctoring_allow_interruptions
 _PROCTOR_MIC_ACK_TIMEOUT = 0.4
+# G2: how long a reminder's commit may wait for the STT FINAL when the candidate is mid-speech with
+# no FINAL yet (LiveKit's default transcript_timeout). With a FINAL in hand it does not wait (0 s).
+_PROCTOR_COMMIT_FLUSH_S = 2.0
+# G2: after the reminder, how long the clean-up waits for that commit before clearing (a bound only:
+# the commit itself ends within _PROCTOR_COMMIT_FLUSH_S).
+_PROCTOR_COMMIT_WAIT_S = 2.5
 
 
 class _TurnTags(NamedTuple):
@@ -1913,6 +1930,9 @@ def _wire_proctoring(
     on_end: Callable[[], None] | None = None,
     episodes: ProctorEpisodes | None = None,
     on_mic_lock: Callable[[bool], None] | None = None,
+    pending_turn: Callable[[], bool] | None = None,
+    turn_has_text: Callable[[], bool] | None = None,
+    on_committed_turn: Callable[[str], None] | None = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
 
@@ -1941,6 +1961,14 @@ def _wire_proctoring(
 
     ``on_mic_lock`` (S2) is told when the worker's own mic mute starts (True, just before the mute
     request) and ends (False, just after the restore), so the mute is not mistaken for the candidate's.
+
+    G2 (Orchestrator path: ``pending_turn`` and ``on_committed_turn``): when the candidate has a turn
+    in progress as a reminder starts (``pending_turn()``), the first clean-up COMMITS it instead of
+    clearing it. The commit is ``skip_reply=True`` and its text is handed to ``on_committed_turn``:
+    LiveKit would not run ``on_user_turn_completed`` while a reminder that cannot be interrupted is
+    playing. ``turn_has_text()`` True (a FINAL in hand) commits without waiting for another FINAL.
+    The reminder never waits for the commit; the clean-up after it does (bounded). One commit at a
+    time. Without ``pending_turn`` (legacy path) the turn is cleared as before.
     """
     last_reminder = 0.0
     # Count ALL violations together, regardless of type. Seeded from the room metadata so a reload
@@ -2048,6 +2076,75 @@ def _wire_proctoring(
         except Exception as exc:  # noqa: BLE001 - no in-flight turn is fine
             logger.info("proctoring clear user turn skipped: %s", str(exc)[:120])
 
+    # G2: the reminder's commit of the candidate's turn, while it is in flight (one at a time)
+    commit_fut: asyncio.Future | None = None
+
+    def _on_committed(fut: asyncio.Future) -> None:
+        """G2: the commit ended. Its text goes on as a normal turn; logs carry lengths only."""
+        nonlocal commit_fut
+        if fut is commit_fut:
+            commit_fut = None
+        if fut.cancelled():
+            logger.info("proctoring turn commit cancelled")
+            return
+        exc = fut.exception()
+        if exc is not None:
+            logger.info("proctoring turn commit failed (%s)", type(exc).__name__)
+            return
+        if reminding.is_set():
+            # the turn is taken: a late FINAL of the same speech must not make a second turn. Only
+            # inside a reminder (mic locked); a late result outside one leaves the next turn alone.
+            _clear_user_audio_turn()
+        text = fut.result() or ""
+        if not text.strip():
+            logger.info("proctoring turn commit: nothing to send")
+            return
+        logger.info("proctoring reminder committed the candidate's turn (%d chars)", len(text))
+        try:
+            on_committed_turn(text)
+        except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
+            logger.warning("proctoring committed-turn hook failed (%s)", type(exc).__name__)
+
+    def _settle_user_turn() -> None:
+        """First clean-up before a reminder: commit the candidate's turn in progress (G2), else clear."""
+        nonlocal commit_fut
+        if pending_turn is None or on_committed_turn is None:
+            _clear_user_audio_turn()  # legacy path: as before
+            return
+        if commit_fut is not None:  # RF2: never commit twice, never clear what it still reads
+            logger.info("proctoring turn commit still pending: not committed again")
+            return
+        try:
+            pending = bool(pending_turn())
+            has_text = bool(turn_has_text()) if turn_has_text is not None else False
+        except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
+            logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
+            pending = has_text = False
+        if not pending:
+            _clear_user_audio_turn()  # R3: nothing said and nobody speaking
+            return
+        try:
+            fut = session.commit_user_turn(
+                transcript_timeout=0.0 if has_text else _PROCTOR_COMMIT_FLUSH_S,
+                skip_reply=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - session gone: fall back to the old clear
+            logger.info("proctoring turn commit skipped (%s)", type(exc).__name__)
+            _clear_user_audio_turn()
+            return
+        commit_fut = fut
+        fut.add_done_callback(_on_committed)
+        logger.info("proctoring reminder commits the candidate's turn (final=%s)", has_text)
+
+    async def _await_commit() -> None:
+        """G2: before the clean-up after a reminder, let its commit finish (bounded)."""
+        fut = commit_fut
+        if fut is None or fut.done():
+            return
+        done, _ = await asyncio.wait({fut}, timeout=_PROCTOR_COMMIT_WAIT_S)
+        if not done:
+            logger.warning("proctoring turn commit still pending after the reminder")
+
     async def _reassert_mute() -> None:
         """Re-lock the mic after a spoofed unmute (worker-side, P12)."""
         try:
@@ -2073,7 +2170,7 @@ def _wire_proctoring(
             if on_mic_lock is not None:
                 on_mic_lock(True)  # S2: the mute that follows is ours
             await _mute_candidate(lock_id)
-            _clear_user_audio_turn()
+            _settle_user_turn()  # G2: commit the candidate's turn in progress, else clear
             try:
                 await session.interrupt(force=True)
             except Exception:  # noqa: BLE001 - nothing to interrupt is fine
@@ -2087,6 +2184,7 @@ def _wire_proctoring(
                 line, allow_interruptions=_PROCTOR_ALLOW_INTERRUPTIONS
             )
             await handle.wait_for_playout()
+            await _await_commit()  # G2: the clear below must not wipe a turn still being committed
             _clear_user_audio_turn()
 
         except Exception as exc:  # noqa: BLE001 - best-effort

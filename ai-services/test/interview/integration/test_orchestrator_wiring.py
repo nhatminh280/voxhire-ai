@@ -166,6 +166,15 @@ class _Driver:
     def note_user_text(self) -> None:
         self.noted.append("text")
 
+    has_text = False  # G2: what turn_has_text / has_pending_turn report
+
+    @property
+    def turn_has_text(self) -> bool:
+        return self.has_text
+
+    def has_pending_turn(self) -> bool:
+        return self.has_text
+
     async def start(self, body: dict) -> dict:
         self.log.append("start")
         self.body = body
@@ -1571,3 +1580,288 @@ async def test_episodes_path_republishes_the_episode_count_on_join(monkeypatch):
     room.emit("participant_connected", object())  # a reloaded page / late HR observer
     await asyncio.sleep(0.01)
     assert [m["count"] for m in room.local_participant.counts] == [1, 1]
+
+
+# ---------- G2: a reminder commits the candidate's pending turn instead of dropping it ----------
+
+class _CommitSess:
+    """Records commit / clear / interrupt / say / playout in order. ``commit_user_turn`` returns a
+    future: resolved at once with ``auto_text`` when set, else left for the test to resolve.
+    ``gate`` holds every playout open until set. The driver's own says go through ``say`` too."""
+
+    def __init__(self) -> None:
+        self.log: list[str] = []
+        self.commits: list[asyncio.Future] = []
+        self.auto_text: str | None = None
+        self.gate: asyncio.Event | None = None
+        self.said: list[str] = []
+
+    def commit_user_turn(self, *, transcript_timeout: float = 2.0, stt_flush_duration: float = 2.0,
+                         skip_reply: bool = False) -> asyncio.Future:
+        self.log.append(f"commit:{transcript_timeout}:{skip_reply}")
+        fut = asyncio.get_running_loop().create_future()
+        if self.auto_text is not None:
+            fut.set_result(self.auto_text)
+        self.commits.append(fut)
+        return fut
+
+    def clear_user_turn(self) -> None:
+        self.log.append("clear")
+
+    async def interrupt(self, *, force: bool = False) -> None:
+        self.log.append(f"interrupt:{force}")
+
+    def say(self, line, *, allow_interruptions=True):
+        self.said.append(line)
+        self.log.append(f"say:{line}")
+        sess = self
+
+        class Handle:
+            interrupted = False
+
+            async def wait_for_playout(self_inner) -> None:
+                if sess.gate is not None:
+                    await sess.gate.wait()
+                sess.log.append("playout")
+
+        return Handle()
+
+
+class _Turn:
+    """What the Orchestrator path passes in: the driver's pending-turn view and the agent's sink."""
+
+    def __init__(self, *, pending: bool, has_text: bool) -> None:
+        self.pending = pending
+        self.has_text = has_text
+        self.delivered: list[str] = []
+
+    def kwargs(self) -> dict:
+        return {"pending_turn": lambda: self.pending, "turn_has_text": lambda: self.has_text,
+                "on_committed_turn": self.delivered.append}
+
+
+class _EveryEps:
+    """Episodes policy fake: every signal opens a new episode and speaks (no cooldown, no end)."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def on_signal(self, kind, now):
+        self.count += 1
+        return ProctorCue(kind, self.count, "start", False)
+
+    def reminder_done(self, now) -> None: ...
+
+    def next_due(self):
+        return None
+
+
+def _wire_g2(monkeypatch, sess: _CommitSess, reminding: asyncio.Event, *, end_after: int | None = None,
+             **kwargs) -> tuple[_Room, asyncio.Event]:
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    room = _Room()
+    room.local_participant = _EpParticipant()
+    closed = asyncio.Event()
+    eps = _EveryEps() if end_after is None else ProctorEpisodes(end_after=end_after, cooldown_s=0.0)
+    _wire_proctoring(sess, SimpleNamespace(room=room), closed, reminding, _Backend(), "iv-1", "vi",
+                     episodes=eps, **kwargs)
+    return room, closed
+
+
+async def _reminder_done(reminding: asyncio.Event, sess: _CommitSess, says: int = 1) -> None:
+    async def poll() -> None:
+        while sum(e.startswith("say:") for e in sess.log) < says or reminding.is_set():
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.02)
+    await asyncio.wait_for(poll(), WAIT)
+
+
+def _before_say(log: list[str]) -> list[str]:
+    return log[: next(i for i, e in enumerate(log) if e.startswith("say:"))]
+
+
+async def test_g2_r1_a_kept_final_is_committed_not_cleared(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "em dùng chỉ mục cho cột đó"
+    turn = _Turn(pending=True, has_text=True)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    # a FINAL is in hand: commit without waiting for another one, LiveKit must not reply itself
+    assert _before_say(sess.log) == ["commit:0.0:True", "interrupt:True"]
+    assert len(sess.commits) == 1
+    assert turn.delivered == ["em dùng chỉ mục cho cột đó"]  # once, to the orchestrator's sink
+
+
+async def test_g2_r2_speaking_without_final_commits_with_the_stt_flush(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "em nghĩ là"
+    turn = _Turn(pending=True, has_text=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert _before_say(sess.log) == [f"commit:{agent_mod._PROCTOR_COMMIT_FLUSH_S}:True",
+                                     "interrupt:True"]
+    assert turn.delivered == ["em nghĩ là"]
+
+
+async def test_g2_r3_nothing_pending_clears_as_before(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    turn = _Turn(pending=False, has_text=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert _before_say(sess.log) == ["clear", "interrupt:True"]
+    assert sess.commits == [] and turn.delivered == []
+    assert sess.log[-2:] == ["playout", "clear"]  # the clean-up after the reminder is unchanged
+
+
+async def test_g2_r4_legacy_path_never_commits(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    room, _ = _wire_g2(monkeypatch, sess, reminding)  # no pending_turn: the legacy wiring
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert sess.commits == []
+    assert [e for e in sess.log if not e.startswith("say:")] == [
+        "clear", "interrupt:True", "playout", "clear"]
+
+
+async def test_g2_empty_or_failed_commit_delivers_nothing(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = ""  # STT had nothing after all
+    turn = _Turn(pending=True, has_text=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert turn.delivered == []
+    sess.auto_text = None
+    room.emit("data_received", _violation("tab_switch"))
+    await asyncio.sleep(0.01)
+    sess.commits[-1].set_exception(RuntimeError("AgentSession isn't running"))
+    await _reminder_done(reminding, sess, says=2)
+    assert turn.delivered == []
+
+
+async def test_g2_rf2_no_second_commit_while_the_first_is_pending(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_COMMIT_WAIT_S", 0.01)
+    sess, reminding = _CommitSess(), asyncio.Event()  # the commit future never resolves on its own
+    turn = _Turn(pending=True, has_text=True)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    first = len(sess.log)
+    room.emit("data_received", _violation("tab_switch"))
+    await _reminder_done(reminding, sess, says=2)
+    second = sess.log[first:]
+    # neither a second commit nor a clear that would wipe the transcript the first one still reads
+    assert len(sess.commits) == 1 and _before_say(second) == ["interrupt:True"]
+    settled = len(sess.log)
+    sess.commits[0].set_result("câu trả lời đến muộn")
+    await asyncio.sleep(0.01)
+    assert turn.delivered == ["câu trả lời đến muộn"]  # a late result is still the candidate's words
+    assert len(sess.log) == settled  # but no clear outside a reminder (the candidate may be talking)
+
+
+def _real_driver(sess: _CommitSess, reminding: asyncio.Event):
+    from app.agents.interview.orchestrator_path import OrchestratorDriver
+
+    class Client:
+        def __init__(self) -> None:
+            self.events: list[dict] = []
+
+        async def send(self, interview_id: str, event: dict) -> dict:
+            self.events.append(event)
+            actions = [{"say": "REPLY"}] if event["type"] == "candidate_spoke" else []
+            return {"state": "in_qa", "actions": actions, "rejected": []}
+
+    client = Client()
+    driver = OrchestratorDriver(client, _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
+                                reminding=reminding, user_busy=lambda: False)
+    driver.session = sess
+    driver._ready.set()
+    driver.note_user_text()  # a kept FINAL is pending
+    return driver, client
+
+
+async def test_g2_r5_the_reply_plays_after_the_reminder_exactly_once(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "em dùng chỉ mục cho cột đó"
+    sess.gate = asyncio.Event()
+    driver, client = _real_driver(sess, reminding)
+    tasks: list[asyncio.Task] = []
+    room, _ = _wire_g2(monkeypatch, sess, reminding, pending_turn=driver.has_pending_turn,
+                       turn_has_text=lambda: driver.turn_has_text,
+                       on_committed_turn=lambda t: tasks.append(
+                           asyncio.create_task(driver.on_candidate_turn(t))))
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.15)  # the reminder is playing; the turn already reached the orchestrator
+    assert [e["type"] for e in client.events] == ["candidate_spoke"] and "REPLY" not in sess.said
+    sess.gate.set()
+    await asyncio.wait_for(asyncio.gather(*tasks), WAIT)
+    assert sess.said.count("REPLY") == 1
+    assert sess.log.index("say:REPLY") > sess.log.index("playout")  # after the reminder's playout
+
+
+async def test_g2_rf4_an_ending_reminder_commits_but_no_reply_is_spoken(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "em dùng chỉ mục cho cột đó"
+    sess.gate = asyncio.Event()
+    driver, client = _real_driver(sess, reminding)
+    recorded: list[str] = []
+    tasks: list[asyncio.Task] = []
+
+    def deliver(text: str) -> None:
+        recorded.append(text)  # the transcript (on_turn records before the driver)
+        tasks.append(asyncio.create_task(driver.on_candidate_turn(text)))
+
+    room, closed = _wire_g2(monkeypatch, sess, reminding, end_after=1,
+                            pending_turn=driver.has_pending_turn,
+                            turn_has_text=lambda: driver.turn_has_text,
+                            on_committed_turn=deliver, on_end=driver.mark_ended)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 1)
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.15)
+    sess.gate.set()
+    await asyncio.wait_for(closed.wait(), WAIT)
+    await asyncio.wait_for(asyncio.gather(*tasks), WAIT)
+    assert recorded == ["em dùng chỉ mục cho cột đó"] and "REPLY" not in sess.said
+
+
+def test_g2_deliver_turn_forwards_a_real_turn_and_filters_a_hallucination():
+    got: list[str] = []
+    dropped: list[int] = []
+
+    async def on_turn(text: str) -> None:
+        got.append(text)
+
+    async def run() -> None:
+        voice = OrchestratorVoiceAgent(on_turn, on_drop_turn=lambda: dropped.append(1))
+        voice.deliver_turn("em chào anh")
+        voice.deliver_turn(" Cảm ơn các bạn đã theo dõi.")  # RF5: the whole-turn filter still runs
+        await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), WAIT)
+
+    asyncio.run(run())
+    assert got == ["em chào anh"] and dropped == [1]
+
+
+async def test_g2_orchestrator_path_wires_the_pending_turn(monkeypatch):
+    seen: dict = {}
+    real = agent_mod._wire_proctoring
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(agent_mod, "_wire_proctoring", spy)
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert seen["pending_turn"] == rig.driver.has_pending_turn
+    assert seen["turn_has_text"]() is rig.driver.has_text
+    seen["on_committed_turn"]("em chào anh")  # the same sink as a normal turn: the started agent's
+    assert seen["on_committed_turn"].__self__ is rig.session.agent
+    await asyncio.sleep(0.02)
+    assert rig.driver.turns == ["em chào anh"]
+    assert ("candidate", "em chào anh") in rig.backend.turns  # recorded in the transcript
+    rig.session.emit("close", None)
+    await rig.finish(task)

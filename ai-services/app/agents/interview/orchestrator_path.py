@@ -208,6 +208,16 @@ class OrchestratorDriver:
         """A kept (non-hallucinated) FINAL transcript arrived: the speech so far is a real turn."""
         self._turn_has_text = True
 
+    @property
+    def turn_has_text(self) -> bool:
+        """G2: a kept FINAL is in the open turn (it has not been sent yet)."""
+        return self._turn_has_text
+
+    def has_pending_turn(self) -> bool:
+        """G2: the candidate has a turn a proctoring reminder must commit, not drop: a kept FINAL not
+        sent yet, or they are speaking (or stopped only a moment ago)."""
+        return self._turn_has_text or self._user_busy()
+
     def note_segment_empty(self) -> None:
         """A VAD segment ended with no transcript (a cough, a noise): it is not the start of the turn.
         With text already seen, or no start recorded, nothing to undo. A newer "speaking" than the

@@ -2716,3 +2716,28 @@ async def test_worker_restart_in_the_closing_part_with_a_real_session():
     await rig.driver.bootstrap(view("in_closing"))
     assert rig.client.events == [{"type": "candidate_left"}, {"type": "candidate_rejoined"}]
     assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []
+
+
+# ---------- G2: a proctoring reminder keeps the pending turn ----------
+
+def test_has_pending_turn_false_when_quiet_and_no_text():
+    rig = Rig()
+    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False
+
+
+def test_has_pending_turn_true_with_a_kept_final():
+    rig = Rig()
+    rig.driver.note_user_text()
+    assert rig.driver.has_pending_turn() is True and rig.driver.turn_has_text is True
+
+
+def test_has_pending_turn_true_while_the_candidate_speaks():
+    rig = Rig(busy=True)
+    assert rig.driver.has_pending_turn() is True and rig.driver.turn_has_text is False
+
+
+async def test_has_pending_turn_false_once_the_turn_is_consumed():
+    rig = Rig()
+    rig.driver.note_user_text()
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert rig.driver.has_pending_turn() is False
