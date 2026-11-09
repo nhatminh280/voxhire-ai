@@ -7,6 +7,7 @@ hand. Every wait is bounded so a bug in the wiring cannot hang the suite.
 import asyncio
 import json
 import logging
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -174,6 +175,9 @@ class _Driver:
 
     def has_pending_turn(self) -> bool:
         return self.has_text
+
+    def has_speech_beyond_text(self) -> bool:
+        return False
 
     async def start(self, body: dict) -> dict:
         self.log.append("start")
@@ -1667,13 +1671,15 @@ class _CommitSess:
 class _Turn:
     """What the Orchestrator path passes in: the driver's pending-turn view and the agent's sink."""
 
-    def __init__(self, *, pending: bool, has_text: bool) -> None:
+    def __init__(self, *, pending: bool, has_text: bool, beyond: bool = False) -> None:
         self.pending = pending
         self.has_text = has_text
+        self.beyond = beyond  # G2 S4: more speech is pending beyond the kept text
         self.delivered: list[str] = []
 
     def kwargs(self) -> dict:
         return {"pending_turn": lambda: self.pending, "turn_has_text": lambda: self.has_text,
+                "speech_beyond_text": lambda: self.beyond,
                 "on_committed_turn": self.delivered.append}
 
 
@@ -2034,6 +2040,7 @@ async def test_g2_orchestrator_path_wires_the_pending_turn(monkeypatch):
     await rig.until("bootstrap:scheduled")
     assert seen["pending_turn"] == rig.driver.has_pending_turn
     assert seen["turn_has_text"]() is rig.driver.has_text
+    assert seen["speech_beyond_text"] == rig.driver.has_speech_beyond_text  # G2 S4
     seen["on_committed_turn"]("em chào anh")  # the same sink as a normal turn: the started agent's
     assert seen["on_committed_turn"].__self__ is rig.session.agent
     await asyncio.sleep(0.02)
@@ -2050,3 +2057,118 @@ async def test_entrypoint_installs_the_log_redaction_first(monkeypatch):
     with pytest.raises(json.JSONDecodeError):
         await agent_mod.entrypoint(ctx)
     assert calls == ["installed"]
+
+
+# ---------- G2 live suite S4: a held FINAL is not the whole turn while later speech is pending ----------
+
+def _hooked_driver(sess, reminding, *, speaking=False, in_flight=0, stopped_ahead=False):
+    """A real driver with a kept FINAL held and the G2 hooks reading the given conditions."""
+    from app.agents.interview.orchestrator_path import OrchestratorDriver
+
+    driver = OrchestratorDriver(
+        object(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0, reminding=reminding,
+        user_busy=lambda: speaking or stopped_ahead, user_speaking=lambda: speaking,
+        stt_in_flight=lambda: in_flight,
+        user_stopped_at=lambda: time.monotonic() + 1.0 if stopped_ahead else None)
+    driver.session = sess
+    driver.note_user_text()
+    return driver
+
+
+@pytest.mark.parametrize("cond", [{"speaking": True}, {"stopped_ahead": True}, {"in_flight": 1}])
+async def test_g2_s4_held_text_with_later_speech_pending_uses_the_speaking_budget(monkeypatch, cond):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "đoạn một đoạn hai"
+    driver = _hooked_driver(sess, reminding, **cond)
+    delivered: list[str] = []
+    room, _ = _wire_g2(monkeypatch, sess, reminding, pending_turn=driver.has_pending_turn,
+                       turn_has_text=lambda: driver.turn_has_text,
+                       speech_beyond_text=driver.has_speech_beyond_text,
+                       on_committed_turn=delivered.append)
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert sess.log[0] == f"commit:{agent_mod._PROCTOR_COMMIT_SPEAKING_S}:True"
+    assert delivered == ["đoạn một đoạn hai"]
+
+
+async def test_g2_s4_held_text_alone_still_commits_with_timeout_zero(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "xong rồi"
+    turn = _Turn(pending=True, has_text=True, beyond=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    assert sess.log[0] == "commit:0.0:True"
+
+
+async def test_g2_s4_log_code_tells_the_shortcut_from_held_text_with_speech(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "x"
+    turn = _Turn(pending=True, has_text=True, beyond=False)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, **turn.kwargs())
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+        turn.beyond = True
+        room.emit("data_received", _violation("tab_switch"))
+        await _reminder_done(reminding, sess, says=2)
+    lines = [r.getMessage() for r in caplog.records if "commits the candidate's turn" in r.getMessage()]
+    assert lines == ["proctoring reminder commits the candidate's turn (final=True)",
+                     "proctoring reminder commits the candidate's turn (final=True+speech)"]
+
+
+class _TwoSegSess(_CommitSess):
+    """LiveKit-like: segment 1's FINAL is held; segment 2's FINAL arrives ``second_after`` s after the
+    commit. A commit whose budget is shorter returns segment 1 only, and the clear that follows drops
+    segment 2 (the S4 loss)."""
+
+    def __init__(self, second_after: float) -> None:
+        super().__init__()
+        self.second_after = second_after
+        self.lost_second = False
+
+    def commit_user_turn(self, *, transcript_timeout: float = 2.0, stt_flush_duration: float = 2.0,
+                         skip_reply: bool = False) -> asyncio.Future:
+        self.log.append(f"commit:{transcript_timeout}:{skip_reply}")
+        both = self.second_after <= transcript_timeout
+        self.lost_second = not both
+        fut = asyncio.get_running_loop().create_future()
+        asyncio.get_running_loop().call_later(
+            0.05, lambda: fut.done() or fut.set_result("đoạn một đoạn hai" if both else "đoạn một"))
+        self.commits.append(fut)
+        return fut
+
+
+async def test_g2_s4_both_halves_reach_the_orchestrator_as_one_turn_exactly_once(monkeypatch):
+    from app.agents.interview.orchestrator_path import OrchestratorDriver
+
+    class Client:
+        def __init__(self) -> None:
+            self.events: list[dict] = []
+
+        async def send(self, interview_id: str, event: dict) -> dict:
+            self.events.append(event)
+            return {"state": "in_qa", "actions": [], "rejected": []}
+
+    sess, reminding, client = _TwoSegSess(second_after=1.0), asyncio.Event(), Client()
+    # segment 2 has stopped (quiet window), no outcome yet; segment 1's FINAL is held
+    driver = OrchestratorDriver(client, _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
+                                reminding=reminding, user_busy=lambda: True,
+                                user_speaking=lambda: False, stt_in_flight=lambda: 0,
+                                user_stopped_at=lambda: time.monotonic() + 1.0)
+    driver.session = sess
+    driver._ready.set()
+    driver.note_user_text()
+    assert driver.turn_has_text and driver.has_speech_beyond_text()
+    tasks: list[asyncio.Task] = []
+    room, _ = _wire_g2(monkeypatch, sess, reminding, pending_turn=driver.has_pending_turn,
+                       turn_has_text=lambda: driver.turn_has_text,
+                       speech_beyond_text=driver.has_speech_beyond_text,
+                       on_committed_turn=lambda t: tasks.append(
+                           asyncio.create_task(driver.on_candidate_turn(t))))
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    await asyncio.wait_for(asyncio.gather(*tasks), WAIT)
+    assert not sess.lost_second
+    spoke = [e for e in client.events if e["type"] == "candidate_spoke"]
+    assert len(tasks) == 1 and len(spoke) == 1 and spoke[0]["text"] == "đoạn một đoạn hai"

@@ -2826,3 +2826,47 @@ def test_has_pending_turn_falls_back_to_user_busy_without_the_hooks():
     driver = OrchestratorDriver(FakeClient(None, "in_qa"), FakeBackend([]), "iv-1", max_failures=3,
                                 unreachable_s=60.0, reminding=asyncio.Event(), user_busy=lambda: True)
     assert driver.has_pending_turn() is True
+
+
+# ---------- G2 live suite S4: more speech pending beyond the kept text ----------
+
+def test_has_speech_beyond_text_true_while_speaking_with_text_held():
+    rig = Rig(busy=True, speaking=True)
+    rig.driver.note_user_text()
+    assert rig.driver.has_speech_beyond_text() is True
+
+
+def test_has_speech_beyond_text_true_when_a_stt_request_is_in_flight():
+    rig = Rig()
+    rig.driver.note_user_text()
+    rig.in_flight = 1
+    assert rig.driver.has_speech_beyond_text() is True
+
+
+def test_has_speech_beyond_text_true_when_the_stop_is_newer_than_the_last_outcome():
+    rig = Rig(busy=True)
+    rig.clock.t = 5.0
+    rig.driver.note_user_text()  # segment 1's FINAL
+    rig.stopped_at = 10.0  # segment 2 stopped, no outcome yet
+    rig.clock.t = 10.3
+    assert rig.driver.has_speech_beyond_text() is True
+
+
+def test_has_speech_beyond_text_false_with_the_text_alone():
+    rig = Rig(busy=True, stopped_at=4.0)
+    rig.clock.t = 5.0
+    rig.driver.note_user_text()  # the FINAL came after the stop
+    assert rig.driver.has_speech_beyond_text() is False
+
+
+def test_has_speech_beyond_text_false_outside_the_quiet_window():
+    rig = Rig(busy=False, stopped_at=10.0)
+    rig.driver.note_user_text()
+    assert rig.driver.has_speech_beyond_text() is False
+
+
+def test_has_speech_beyond_text_false_without_the_hooks():
+    driver = OrchestratorDriver(FakeClient(None, "in_qa"), FakeBackend([]), "iv-1", max_failures=3,
+                                unreachable_s=60.0, reminding=asyncio.Event(), user_busy=lambda: True)
+    driver.note_user_text()
+    assert driver.has_speech_beyond_text() is False

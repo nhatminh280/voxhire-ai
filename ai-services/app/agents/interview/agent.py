@@ -535,6 +535,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         on_end=driver.mark_ended,  # R14
         pending_turn=driver.has_pending_turn,  # G2: commit the candidate's turn, do not drop it
         turn_has_text=lambda: driver.turn_has_text,
+        speech_beyond_text=driver.has_speech_beyond_text,  # G2 S4: a held FINAL may not be the whole turn
         on_committed_turn=voice.deliver_turn,
         episodes=ProctorEpisodes(  # S1: count away episodes, not reminders
             end_after=_PROCTOR_END_AFTER,
@@ -1956,6 +1957,7 @@ def _wire_proctoring(
     on_mic_lock: Callable[[bool], None] | None = None,
     pending_turn: Callable[[], bool] | None = None,
     turn_has_text: Callable[[], bool] | None = None,
+    speech_beyond_text: Callable[[], bool] | None = None,
     on_committed_turn: Callable[[str], None] | None = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
@@ -1990,7 +1992,9 @@ def _wire_proctoring(
     in progress as a reminder starts (``pending_turn()``), the first clean-up COMMITS it instead of
     clearing it. The commit is ``skip_reply=True`` and its text is handed to ``on_committed_turn``:
     LiveKit would not run ``on_user_turn_completed`` while a reminder that cannot be interrupted is
-    playing. ``turn_has_text()`` True (a FINAL in hand) commits without waiting for another FINAL.
+    playing. ``turn_has_text()`` True (a FINAL in hand) commits without waiting for another FINAL,
+    unless ``speech_beyond_text()`` says later speech is still pending (speaking now, STT running, a stop
+    without an outcome): then the FINAL is not the whole turn and the commit gets the speaking budget.
     The reminder never waits for the commit; the clean-up after it does (bounded). One commit at a
     time. Without ``pending_turn`` (legacy path) the turn is cleared as before.
     """
@@ -2103,7 +2107,7 @@ def _wire_proctoring(
     # G2: the reminder's commit of the candidate's turn, while it is in flight (one at a time)
     commit_fut: asyncio.Future | None = None
 
-    def _on_committed(fut: asyncio.Future, started: float, timeout: float, final: bool) -> None:
+    def _on_committed(fut: asyncio.Future, started: float, timeout: float, final: str) -> None:
         """G2: the commit ended. Its text goes on as a normal turn; logs carry lengths and times only."""
         nonlocal commit_fut
         if fut is commit_fut:
@@ -2148,13 +2152,18 @@ def _wire_proctoring(
         try:
             pending = bool(pending_turn())
             has_text = bool(turn_has_text()) if turn_has_text is not None else False
+            more = has_text and speech_beyond_text is not None and bool(speech_beyond_text())
         except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
             logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
-            pending = has_text = False
+            pending = has_text = more = False
         if not pending:
             _clear_user_audio_turn()  # R3: nothing said and nobody speaking
             return
-        timeout = 0.0 if has_text else _PROCTOR_COMMIT_SPEAKING_S
+        # G2 S4: timeout 0 only when the kept FINAL is the whole turn; later speech still pending means
+        # the commit waits for its FINAL (LiveKit then returns both segments together)
+        shortcut = has_text and not more
+        timeout = 0.0 if shortcut else _PROCTOR_COMMIT_SPEAKING_S
+        code = "True+speech" if more else str(has_text)
         started = asyncio.get_running_loop().time()
         try:
             fut = session.commit_user_turn(transcript_timeout=timeout, skip_reply=True)
@@ -2163,8 +2172,8 @@ def _wire_proctoring(
             _clear_user_audio_turn()
             return
         commit_fut = fut
-        fut.add_done_callback(lambda f: _on_committed(f, started, timeout, has_text))
-        logger.info("proctoring reminder commits the candidate's turn (final=%s)", has_text)
+        fut.add_done_callback(lambda f: _on_committed(f, started, timeout, code))
+        logger.info("proctoring reminder commits the candidate's turn (final=%s)", code)
 
     async def _await_commit() -> None:
         """G2: before the clean-up after a reminder, let its commit finish (bounded)."""
