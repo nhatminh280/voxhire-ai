@@ -1,0 +1,1 @@
+Phỏng vấn bằng tiếng Việt. Ứng viên cấp junior: hỏi kiến thức nền về machine learning (đánh giá mô hình, overfitting), cách hoạt động của RAG và embedding, cách gọi LLM và xử lý đầu ra, kèm một câu về dự án AI đã làm trong CV. Phần thực hành là bài code Python thuần, có thể làm trong một file. Đề bài viết bằng tiếng Việt.
