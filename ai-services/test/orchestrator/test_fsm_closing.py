@@ -327,3 +327,46 @@ def test_mic_off_line_playout_end_rebases_the_closing_silence():
     line_at = T0 + 132 + RULES.mic_muted_s
     ctx = apply(_invited_muted(), Tick(ts=line_at), AgentSpoke(ts=line_at + 4))
     assert ctx.silence_due == line_at + 4 + RULES.qa_silence_s
+
+
+# --- M8 -------------------------------------------------------------------------------------
+
+def test_the_invitation_is_not_merged_into():
+    # M8.1: the first candidate turn of the closing part is never folded into a Q&A answer
+    from app.contracts import SessionPhase
+
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 140, text="Có làm remote không ạ?", merge=True), RULES)
+    assert _types(step) == ["request_agent_turn"] and step.ctx.transcript.turns[-1].phase == SessionPhase.closing
+    assert step.ctx.transcript.turns[-2].content == CLOSING_INVITE
+
+
+def test_a_mic_line_said_in_coding_does_not_silence_the_closing_line():
+    # M8.2: muted since an earlier part (line already said there): the closing part gets its own line
+    from app.contracts import CandidateMic
+    from app.orchestrator.fsm import MIC_OFF
+
+    ctx = apply(_in_qa(skip_coding=True, closing_minutes=5), CandidateMic(ts=T0 + 121, muted=True),
+                AgentTurn(ts=T0 + 122, trigger="qa_start", text="Câu hỏi?"),
+                Tick(ts=T0 + 127))
+    assert ctx.mic_line_said is True and ctx.state == S.in_qa
+    ctx = apply(ctx, AgentTurn(ts=T0 + 128, trigger="qa_silence", text=None, end_qa=True),
+                AgentTurn(ts=T0 + 129, trigger="closing_start", text=CLOSING_INVITE))
+    assert ctx.state == S.in_closing and ctx.mic_line_said is False
+    step = transition(ctx, Tick(ts=T0 + 130), RULES)
+    assert _says(step) == [MIC_OFF]
+
+
+def test_a_done_closing_reply_is_not_spoken_before_the_thanks():
+    # M8.3: done=true -> no LLM goodbye; the FSM's THANKS is the only one
+    from app.orchestrator.fsm import THANKS
+
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
+                CandidateSpoke(ts=T0 + 140, text="Dạ vậy là đủ rồi ạ"))
+    reply = LiveInterview(_FakeClient(ClosingAnswer(answer="Cảm ơn bạn nhiều nhé!", done=True))).next_turn(
+        ctx, "closing_answer")
+    assert reply.text is None and reply.end_qa is True
+    step = transition(ctx, AgentTurn(ts=T0 + 145, trigger="closing_answer", text=reply.text, log=reply.log,
+                                     end_qa=reply.end_qa), RULES)
+    assert step.ctx.state == S.evaluating and _says(step) == [THANKS]
+    assert step.ctx.transcript.turns[-1].role == "candidate"

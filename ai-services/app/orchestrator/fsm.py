@@ -92,7 +92,8 @@ QA_TRIGGERS = frozenset({"qa_start", "qa_answer", "qa_silence"})
 CODING_TRIGGERS = frozenset(
     {"problem_start", "code_run", "problem_submitted", "coding_speech", "coding_silence"})
 # S4: the trigger of the agent line that answers a candidate turn, per state (a merge may retract it)
-REPLY_TRIGGERS = {S.in_qa: frozenset({"qa_answer"}), S.in_coding: frozenset({"coding_speech"})}
+REPLY_TRIGGERS = {S.in_qa: frozenset({"qa_answer"}), S.in_coding: frozenset({"coding_speech"}),
+                  S.in_closing: frozenset({"closing_answer"})}  # M8: not closing_start (the invitation)
 CODING_SIDE_TRIGGERS = frozenset({"coding_silence", "coding_speech"})  # coding side lines, not the pending question
 QA_OPENING_TRIGGERS = frozenset({"qa_start", "qa_answer"})  # a silent reply here means no question is left
 CLOSING_TRIGGERS = frozenset({"closing_start", "closing_answer"})  # structure v2: the candidate asks
@@ -725,11 +726,14 @@ def _merge_into_last(c: InterviewContext, e: CandidateSpoke) -> int | None:
 def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_qa, S.in_coding, S.in_closing)
     if c.state == S.in_closing:
-        _append_turn(c, "candidate", e.text, e.ts)
+        retracted = _merge_into_last(c, e) if e.merge else None  # M8: one question in fragments, one answer
+        if retracted is None:
+            _append_turn(c, "candidate", e.text, e.ts)
         c.last_candidate_at, c.silence_due = e.ts, None
-        if is_done_asking(e.text):
-            return _finish(c)
-        return [RequestAgentTurn(trigger="closing_answer")]
+        head: list[Effect] = [ReplyRetracted(lines=retracted)] if retracted else []
+        if is_done_asking(c.transcript.turns[-1].content):
+            return head + _finish(c)
+        return head + [RequestAgentTurn(trigger="closing_answer")]
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
     retracted = _merge_into_last(c, e) if e.merge else None
     if retracted is None:
@@ -896,6 +900,7 @@ def _after_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect
         return _finish(c)
     c.state, c.deadline, c.warned = S.in_closing, at + minutes * 60, False
     c.post_problem_open, c.silence_due = False, None
+    c.mic_line_said = False  # M8: still muted from an earlier part -> this part says its own line once
     return [PartIntro(phase=SessionPhase.closing, items=0, minutes=minutes),
             RequestAgentTurn(trigger="closing_start")]
 

@@ -366,6 +366,15 @@ def test_dedup_keeps_the_must_ask_flag_of_a_dropped_duplicate():
         ("Bạn giới thiệu về bản thân?", True, "HR", "Giao tiếp"), ("Câu thường?", False, "SQL", "SQL")]
 
 
+def test_dedup_fills_competency_and_probe_from_the_dropped_must_ask_copy():
+    # M8.4: the kept copy has none; the dropped must-ask copy's competency and probe are kept
+    out = voxhire.qa_from_plan({"phases": [
+        {"kind": "intro", "questions": [{"text": "Kể về dự án gần nhất?"}]},
+        {"kind": "qa", "questions": [{"text": "Kể về dự án gần nhất?", "required": True,
+                                      "competency": "Python", "probe": "vai trò của bạn"}]}]})
+    assert [(q.required, q.skill, q.competency, q.probe) for q in out] == [(True, "HR", "Python", "vai trò của bạn")]
+
+
 async def test_glue_session_uses_plan_questions(store):
     # structure v2 (sections): the warm-up questions open the set (R1 order, B11 channel)
     detail = {**DETAIL, "plan": _plan(PLAN_INTRO, PLAN_QA), "config": V2_CONFIG}

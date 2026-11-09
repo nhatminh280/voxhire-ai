@@ -213,7 +213,11 @@ def qa_from_plan(plan: dict | None, kinds: tuple[str, ...] = ("intro", "qa")) ->
                 kept = seen.get(text.casefold())
                 if kept is not None:
                     if required and not out[kept].required:  # M3: the must-ask flag survives the dedup
-                        out[kept] = out[kept].model_copy(update={"required": True, "skill": _HR_SKILL})
+                        q = out[kept]  # M8: empty competency / probe come from the dropped must-ask copy
+                        out[kept] = q.model_copy(update={
+                            "required": True, "skill": _HR_SKILL,
+                            "competency": q.competency or _flatten(raw.get("competency")),
+                            "probe": q.probe or " ".join(_flatten(raw.get("probe")).split())})
                     continue
                 seen[text.casefold()] = len(out)
                 competency = _flatten(raw.get("competency"))

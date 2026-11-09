@@ -229,11 +229,13 @@ class LiveInterview:
         except Exception as exc:  # noqa: BLE001 - defer to HR, never invent
             logger.warning("closing answer failed: %s", str(exc)[:160])
             return fixed_reply(CLOSING_DEFER, "closing_defer")
-        if not text:
-            return fixed_reply(CLOSING_DEFER, "closing_defer")
         fields = {"source": QuestionSource.generated, "guard": GuardResult.not_applicable,
                   "final_source": "llm", "move": "closing_answer"}
-        return AgentReply(text=text, log=QuestionDraft(**fields), end_qa=reply.done)
+        if reply.done:  # M8: no LLM goodbye; the FSM's THANKS is the only one
+            return AgentReply(text=None, log=QuestionDraft(**fields), end_qa=True)
+        if not text:
+            return fixed_reply(CLOSING_DEFER, "closing_defer")
+        return AgentReply(text=text, log=QuestionDraft(**fields), end_qa=False)
 
     # --- pieces ---------------------------------------------------------------
 

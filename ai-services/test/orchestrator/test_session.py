@@ -244,3 +244,31 @@ def test_mic_off_line_in_the_closing_part_through_the_runner():
     assert s.ctx.state == S.in_closing  # the window was restarted by the line
     s.send(Tick(ts=line_at + r.qa_silence_s))
     assert s.ctx.state not in (S.in_closing, S.in_qa)
+
+
+def test_a_closing_question_in_two_fragments_gets_one_answer():
+    # M8.1: the second fragment (merge=True) folds into the first; its unplayed answer is retracted
+    from app.agents.interview_core.lines import CLOSING_DEFER
+    from app.contracts import SessionPhase
+
+    s, opened = _closing_session()
+    s.send(CandidateSpoke(ts=opened + 10, text="Dạ em muốn hỏi là"))
+    trace = s.send(CandidateSpoke(ts=opened + 11, text="team mình có làm remote không ạ?", merge=True))
+    effects = [fx for step in trace for fx in step["effects"]]
+    assert [fx["lines"] for fx in effects if fx["type"] == "reply_retracted"] == [1]
+    ctx = s.ctx
+    assert [q.trigger for q in ctx.question_log if q.phase == SessionPhase.closing] == \
+        ["closing_start", "closing_answer"]
+    closing = [t for t in ctx.transcript.turns if t.phase == SessionPhase.closing]
+    assert [(t.role, t.content) for t in closing[1:]] == [
+        ("candidate", "Dạ em muốn hỏi là team mình có làm remote không ạ?"), ("agent", CLOSING_DEFER)]
+
+
+def test_a_merged_closing_fragment_that_says_no_more_questions_ends_the_part():
+    from app.contracts import SessionPhase
+
+    s, opened = _closing_session()
+    s.send(CandidateSpoke(ts=opened + 10, text="Dạ"))
+    s.send(CandidateSpoke(ts=opened + 11, text="em không có câu hỏi nào nữa ạ", merge=True))
+    assert s.ctx.state not in (S.in_closing, S.in_qa)
+    assert [q.trigger for q in s.ctx.question_log if q.phase == SessionPhase.closing] == ["closing_start"]
