@@ -2909,3 +2909,38 @@ async def test_real_fixer_end_to_end_through_stt_node_and_deliver_turn(monkeypat
     text, asr = got[1]
     assert text == "em dùng FastAPI bằng async" and asr[0]["replacements"][0]["replacement"] == "FastAPI"
     assert not any("FastAPI" in r.getMessage() or "phát" in r.getMessage() for r in caplog.records)
+
+
+async def test_next_turn_segments_are_kept_when_a_turn_is_delivered_late(monkeypatch):
+    """A FINAL yielded after LiveKit committed turn 1 but before its deliver_turn belongs to turn 2."""
+    _script_stt(monkeypatch, [_fin(RAW_API), _fin(" cho dự án phát a pi khác")])
+    got: list = []
+    voice = _voice(_FakeFixer(), got)
+    [e async for e in voice.stt_node(None, None)]
+    voice.deliver_turn("em dùng FastAPI")  # turn 1 only holds the first segment
+    assert [s.fixed for s in voice._segments] == [" cho dự án FastAPI khác"]  # the newer one is put back
+    voice.deliver_turn("cho dự án FastAPI khác")
+    await _settled(voice)
+    assert [s["raw"] for s in got[0][1]] == [RAW_API]
+    assert [s["raw"] for s in got[1][1]] == [" cho dự án phát a pi khác"]
+
+
+async def test_the_wiring_hands_the_driver_the_fixers_count_only_with_a_fixer(monkeypatch):
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert "asr_in_flight" not in rig.driver.kwargs
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
+    rig = _Rig(monkeypatch)
+    monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: ["k"] * len(texts))
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    fixer = rig.session.agent._fixer
+    fixer.in_flight = 1
+    assert rig.driver.kwargs["asr_in_flight"]() == 1  # the fixer's own count, not the probe's
+    fixer.in_flight = 0
+    rig.session.emit("close", None)
+    await rig.finish(task)

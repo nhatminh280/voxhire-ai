@@ -365,11 +365,18 @@ class OrchestratorVoiceAgent(Agent):
         return _with_text(ev, result.text) if result.text != raw else ev
 
     def _take_segments(self, text: str) -> list[_Seg]:
-        """Take (and clear) the open turn's segments; keep the non-empty ones whose words are inside ``text``, in
-        order. A segment of a turn LiveKit cleared meanwhile is not inside the next turn's text. Plain containment,
-        not a left-to-right scan: a stale segment must never make a real one fall out (Claude chọn)."""
+        """Take the open turn's segments: those whose words are inside ``text`` (non-empty, plain containment, in
+        order) are returned. The ones before the last match that are not inside are stale (a turn LiveKit cleared
+        without a callback) and dropped; the ones after it are newer than this turn (a FINAL yielded between
+        LiveKit's commit and this call) and stay for the next one. Without any match everything is dropped: nothing
+        says which turn the rest belongs to. Plain containment, not a left-to-right scan: a stale segment must
+        never make a real one fall out (Claude chọn)."""
         taken, self._segments = self._segments, []
-        return [seg for seg in taken if seg.fixed.strip() and seg.fixed.strip() in text]
+        hits = [i for i, seg in enumerate(taken) if seg.fixed.strip() and seg.fixed.strip() in text]
+        if not hits:
+            return []
+        self._segments = taken[hits[-1] + 1:]
+        return [taken[i] for i in hits]
 
     async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
         """R1: drop a FINAL transcript that is a known STT hallucination; other events pass.
@@ -437,7 +444,7 @@ class OrchestratorVoiceAgent(Agent):
             asr = [s.segment.model_dump(mode="json") for s in segs] if any(
                 s.segment.replacements for s in segs) else None
             ms = segs[-1].total_ms if segs else 0  # the last segment's fix time (Task 13 reads this line)
-            logger.info(f"asr fix turn: {len(segs)} segments, last {ms} ms")
+            logger.info("asr fix turn: %d segments, last %d ms", len(segs), ms)
             coro = self._on_turn(text, asr)
         task = asyncio.create_task(coro)
         self._tasks.add(task)
@@ -571,7 +578,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         # the fixer's time counts as an STT request in flight: a turn being corrected is a turn on its way
         stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
-        **({"on_vocabulary": fixer.set_vocabulary} if fixer is not None else {}),
+        **({"on_vocabulary": fixer.set_vocabulary, "asr_in_flight": lambda: fixer.in_flight}
+           if fixer is not None else {}),
     )
     mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))
     driver.on_view = mirror.on_view  # every Orchestrator reply: ui:progress + HR's queue
@@ -743,7 +751,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     try:
         await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
         if fixer is not None:
-            # the first G2P call loads the model (seconds): do it here, not on the first candidate turn
+            # the first G2P call loads the model (milliseconds, more on a cold disk): do it here, not on the first candidate turn
             try:
                 await asyncio.to_thread(phonetic.keys, ["khởi động"])
             except Exception as exc:  # noqa: BLE001 - the fixer copes (a failed fix passes the raw words)

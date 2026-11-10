@@ -175,7 +175,8 @@ class OrchestratorDriver:
                  user_stopped_at: Callable[[], float | None] | None = None,
                  stt_in_flight: Callable[[], int] | None = None,
                  clock: Callable[[], float] = time.monotonic, report_playout: bool = False,
-                 on_vocabulary: Callable[[list[str]], Awaitable[None]] | None = None) -> None:
+                 on_vocabulary: Callable[[list[str]], Awaitable[None]] | None = None,
+                 asr_in_flight: Callable[[], int] | None = None) -> None:
         self._client = client
         self._backend = backend
         self._id = interview_id
@@ -194,6 +195,9 @@ class OrchestratorDriver:
         self._user_speaking = user_speaking
         self._user_stopped_at = user_stopped_at
         self._stt_in_flight = stt_in_flight
+        # R4b: ASR fixes running now (the fixer's own count). A turn being corrected is a real turn on its way,
+        # so the replay of a cut reply waits for it like for the quiet tail. None (no fixer): exactly as before.
+        self._asr_in_flight = asr_in_flight
         self._clock = clock
         # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
         # window from then. Off by default (Claude chọn): the real worker turns it on.
@@ -359,6 +363,15 @@ class OrchestratorDriver:
                 and (force or not self._cut_replaying):
             task.cancel()
 
+    def _asr_busy(self) -> bool:
+        """R4b: an ASR fix is running (never raises: a failing hook counts as not busy)."""
+        if self._asr_in_flight is None:
+            return False
+        try:
+            return self._asr_in_flight() > 0
+        except Exception:  # noqa: BLE001 - a hook must never break the replay check
+            return False
+
     def _cut_pending(self) -> bool:
         return self._continuation and self._cut_reply is not None
 
@@ -391,7 +404,7 @@ class OrchestratorDriver:
                 if reminding:
                     if held >= _REMINDING_MAX_S:
                         break
-                elif not self._user_busy() or busy >= CUT_RECOVERY_BUSY_MAX_S:
+                elif not (self._user_busy() or self._asr_busy()) or busy >= CUT_RECOVERY_BUSY_MAX_S:
                     break
                 await asyncio.sleep(_CUT_POLL_S)
                 now = loop.time()
@@ -450,7 +463,7 @@ class OrchestratorDriver:
                 reason = "away"
             elif self._reminding.is_set():
                 reason = "reminding"  # before "busy": the candidate's busy tail may be on while it plays
-            elif self._user_busy():
+            elif self._user_busy() or self._asr_busy():
                 reason = "busy"
             else:
                 reason = ""

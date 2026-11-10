@@ -3507,3 +3507,67 @@ async def test_a_slow_early_fetch_does_not_hold_the_greeting():
     assert rig.said == ["Chào bạn"]
     for task in list(rig.driver._bg):
         task.cancel()
+
+
+# ---------- Task 8 review: R4b treats an ASR fix in flight as busy (asr_in_flight hook) ----------
+
+async def test_replay_waits_for_an_asr_fix_in_flight_then_a_real_turn_merges(fast_cut, monkeypatch, caplog):
+    """The quiet tail is over, but a fix is running: the FINAL it works on is a real turn, no replay over it."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)  # generous: CI load must not hit the deadline
+    rig = await _cut_two_says()  # user_busy False: the quiet tail is over
+    fix = {"n": 1}
+    rig.driver._asr_in_flight = lambda: fix["n"]
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.15)  # past the grace (0.05 s): without the hook the reply is replayed here
+    assert rig.said == ["Một"]
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        fix["n"] = 0
+        rig.driver.note_user_text()  # the fix ended, the kept FINAL reached the driver
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: text" in caplog.text
+    assert rig.driver._continuation  # the turn that follows still merges
+    await rig.driver.on_candidate_turn("B")
+    assert rig.client.events[-1].get("merge") is True and rig.said == ["Một"]
+
+
+async def test_replay_happens_after_the_fix_when_nothing_real_came(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)
+    rig = await _cut_two_says()
+    fix = {"n": 1}
+    rig.driver._asr_in_flight = lambda: fix["n"]
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.15)
+    assert rig.said == ["Một"]
+    fix["n"] = 0  # the fix ended with no kept text (e.g. the FINAL was a hallucination)
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_a_fix_that_never_ends_cannot_hold_the_replay_guard(fast_cut, caplog):
+    """The wait is still bounded by CUT_RECOVERY_BUSY_MAX_S, and the guard then refuses as "busy"."""
+    rig = await _cut_two_says()
+    rig.driver._asr_in_flight = lambda: 1
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: busy" in caplog.text
+
+
+async def test_without_the_hook_the_replay_is_as_before(fast_cut):
+    rig = await _cut_two_says()
+    assert rig.driver._asr_in_flight is None
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_a_failing_asr_hook_counts_as_not_busy(fast_cut):
+    rig = await _cut_two_says()
+
+    def boom() -> int:
+        raise RuntimeError("bug")
+
+    rig.driver._asr_in_flight = boom
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
