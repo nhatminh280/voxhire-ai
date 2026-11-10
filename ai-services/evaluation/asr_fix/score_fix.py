@@ -2,7 +2,7 @@
 
     python evaluation/asr_fix/score_fix.py --round goc --run runs/goc/kit-none.jsonl runs/goc/techtest-none.jsonl
 
-Mỗi run: n, term_acc (và bản thô `term_acc_raw`), wer (và `wer_raw`), tổng violations, added_ms p50/p95, đếm llm;
+Mỗi run: n, term_acc (và bản thô `term_acc_raw`; `term_acc_vocab` chỉ tính thuật ngữ có trong từ vựng của dòng), wer (và `wer_raw`), tổng violations, added_ms p50/p95, đếm llm;
 bộ kit thêm theo `kind` (gồm `long`) và theo `speaker`. Thuật ngữ đếm trên chữ đã ghép mảnh (metrics.term_counts).
 """
 import argparse
@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 from manifests import ASR_FIX_DIR, STT_DIR, kit_text_rows, techtest_rows
-from metrics import percentile, scored_wer, term_counts, violations
+from metrics import compact, percentile, scored_wer, term_counts, violations
 
 VIOLATION_KEYS = ("negation", "number", "trap", "broke_correct")
 
@@ -41,11 +41,25 @@ def aggregate(items: list[tuple[dict, dict]]) -> dict:
                 dst[k] += v
         for k, v in violations(rec["raw"], rec["fixed"], ref=row["text"]).items():
             viol[k] += v
+    # term_acc chỉ trên thuật ngữ của dòng có trong từ vựng của dòng đó (rec["vocab"]; run cũ không ghi thì không có số)
+    voc = {"total": 0, "hit": 0}
+    voc_raw = {"total": 0, "hit": 0}
+    for rec, row in items:
+        if rec.get("vocab") is None:
+            continue
+        have = {compact(v) for v in rec["vocab"]}
+        in_vocab = [t for t in row["terms"] if compact(t) in have]
+        for dst, hyp in ((voc, rec["fixed"]), (voc_raw, rec["raw"])):
+            c = term_counts(row["text"], hyp, in_vocab)
+            dst["total"] += c["total"]
+            dst["hit"] += c["hit"]
     added = [rec["added_ms"] for rec, _ in items]
     return {
         "n": len(items),
         "terms": tot["total"],
         "term_acc": _ratio(tot["hit"], tot["total"]), "term_acc_raw": _ratio(tot_raw["hit"], tot_raw["total"]),
+        "terms_vocab": voc["total"],
+        "term_acc_vocab": _ratio(voc["hit"], voc["total"]), "term_acc_vocab_raw": _ratio(voc_raw["hit"], voc_raw["total"]),
         "term_extra": tot["extra"], "term_extra_raw": tot_raw["extra"],
         "wer": _num(scored_wer(refs, fixed, terms)), "wer_raw": _num(scored_wer(refs, raw, terms)),
         "violations": viol,

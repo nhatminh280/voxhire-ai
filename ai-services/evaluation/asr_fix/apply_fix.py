@@ -59,13 +59,15 @@ def source_texts(path: Path) -> tuple[dict[str, str], dict]:
                    "stt_modes": sorted(modes)}
 
 
-def fix_record(row_id: str, raw: str, set_name: str) -> dict:
-    """Bản ghi một lượt sửa với lớp `none`: không đổi chữ, không thêm thời gian."""
+def fix_record(row_id: str, raw: str, set_name: str, vocab: list[str] | None = None) -> dict:
+    """Bản ghi một lượt sửa với lớp `none`: không đổi chữ, không thêm thời gian. `vocab` = từ vựng của dòng (score_fix
+    dùng để đếm term_acc trong từ vựng)."""
     return {"id": row_id, "raw": raw, "fixed": raw, "replacements": [], "suspects": 0, "added_ms": 0.0,
-            "llm": "none", "llm_ms": None, "set": set_name}
+            "llm": "none", "llm_ms": None, "set": set_name, "vocab": vocab}
 
 
-def fix_record_layer2(row_id: str, raw: str, set_name: str, vocab, **thresholds) -> dict:
+def fix_record_layer2(row_id: str, raw: str, set_name: str, vocab, vocab_terms: list[str] | None = None,
+                      **thresholds) -> dict:
     """Bản ghi một lượt sửa với lớp 2: `added_ms` là thời gian `match` (vocab đã dựng sẵn, G2P đã khởi động)."""
     from app.asr_fix.matcher import match  # nạp lười: lớp `none` không cần sea_g2p
 
@@ -74,7 +76,7 @@ def fix_record_layer2(row_id: str, raw: str, set_name: str, vocab, **thresholds)
     ms = (time.perf_counter() - t0) * 1000
     reps = [{"original": r.original, "replacement": r.replacement, "score": round(r.score, 3)} for r in res.replacements]
     return {"id": row_id, "raw": raw, "fixed": res.text, "replacements": reps, "suspects": len(res.suspects),
-            "added_ms": round(ms, 3), "llm": "none", "llm_ms": None, "set": set_name}
+            "added_ms": round(ms, 3), "llm": "none", "llm_ms": None, "set": set_name, "vocab": vocab_terms}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -121,23 +123,30 @@ def main(argv: list[str] | None = None) -> int:
             rows_used += f", chỉ nửa {args.split} (chia theo sha256 của id)"
 
     thresholds = {k: v for k, v in (("replace_min", args.replace_min), ("suspect_min", args.suspect_min)) if v is not None}
-    vocab_of = None
+    _, profiles = load_kit(args.kit_dir)
+    pool = sorted({t for r in techtest_rows(args.stt_manifest, args.labels) if r["labelled"] for t in r["terms"]})
+    terms_cache: dict[str, list[str]] = {}
+
+    def terms_of(row: dict) -> list[str]:
+        """Từ vựng của dòng, dựng một lần cho mỗi hồ sơ (kit) hay mỗi câu (tech-test)."""
+        key = row.get("profile") or row["id"]
+        if key not in terms_cache:
+            terms_cache[key] = vocab_for(row, profiles, pool)
+        return terms_cache[key]
+
+    vocab_cache: dict[str, object] = {}
     if args.layers == "2":
         from app.asr_fix import matcher  # nạp lười: lớp `none` không cần sea_g2p
         from app.asr_fix.matcher import Vocabulary
 
         thresholds = {"replace_min": matcher.REPLACE_MIN, "suspect_min": matcher.SUSPECT_MIN, **thresholds}  # ghi số thật dùng
 
-        _, profiles = load_kit(args.kit_dir)
-        pool = sorted({t for r in techtest_rows(args.stt_manifest, args.labels) if r["labelled"] for t in r["terms"]})
-        cache: dict[str, object] = {}
-
-        def vocab_of(row: dict):
-            """Từ vựng của dòng, dựng một lần cho mỗi hồ sơ (kit) hay mỗi câu (tech-test); không tính vào added_ms."""
-            key = row.get("profile") or row["id"]
-            if key not in cache:
-                cache[key] = Vocabulary(vocab_for(row, profiles, pool))
-            return cache[key]
+    def vocab_of(row: dict):
+        """`Vocabulary` của dòng (dựng một lần, ngoài added_ms)."""
+        key = row.get("profile") or row["id"]
+        if key not in vocab_cache:
+            vocab_cache[key] = Vocabulary(terms_of(row))
+        return vocab_cache[key]
 
     recs, missing = [], 0
     for r in rows:
@@ -148,10 +157,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             missing += 1
             continue
-        if vocab_of is None:
-            recs.append(fix_record(r["id"], raw, args.set_name))
+        if args.layers == "none":
+            recs.append(fix_record(r["id"], raw, args.set_name, terms_of(r)))
         else:
-            recs.append(fix_record_layer2(r["id"], raw, args.set_name, vocab_of(r), **thresholds))
+            recs.append(fix_record_layer2(r["id"], raw, args.set_name, vocab_of(r), terms_of(r), **thresholds))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
     meta = {"round": args.round, "set": args.set_name, "layers": args.layers, "split": args.split, **thresholds, "n": len(recs), "missing_in_source": missing, "rows_used": rows_used,

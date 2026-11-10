@@ -29,13 +29,31 @@ def _viol(v: dict) -> str:
 
 
 def _table(rows: list[tuple[str, dict]], first: str) -> list[str]:
-    out = [f"| {first} | n | term_acc thô | term_acc sau sửa | WER thô | WER sau sửa | vi phạm (neg/số/bẫy/hỏng đúng) "
-           "| added_ms p50 / p95 | llm |", "|---|---|---|---|---|---|---|---|---|"]
+    out = [f"| {first} | n | term_acc thô | term_acc sau sửa | term_acc trong từ vựng thô | term_acc trong từ vựng sau sửa "
+           "| WER thô | WER sau sửa | vi phạm (neg/số/bẫy/hỏng đúng) | added_ms p50 / p95 | llm |",
+           "|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, r in rows:
         llm = ", ".join(f"{k}={v}" for k, v in sorted(r["llm"].items()))
-        out.append(f"| {name} | {r['n']} | {_pct(r['term_acc_raw'])} | {_pct(r['term_acc'])} | {_pct(r['wer_raw'])} "
+        out.append(f"| {name} | {r['n']} | {_pct(r['term_acc_raw'])} | {_pct(r['term_acc'])} "
+                   f"| {_pct(r.get('term_acc_vocab_raw'))} | {_pct(r.get('term_acc_vocab'))} | {_pct(r['wer_raw'])} "
                    f"| {_pct(r['wer'])} | {_viol(r['violations'])} | {_ms(r['added_ms']['p50'])} / "
                    f"{_ms(r['added_ms']['p95'])} | {llm} |")
+    return out
+
+
+def _sweep_section(sweep: dict) -> list[str]:
+    """Bảng quét REPLACE_MIN của `sweep.py` (nửa tune + kit-text): số do code sinh, chỉ để chọn ngưỡng."""
+    out = ["## Quét REPLACE_MIN (nửa tune của tech-test và kit-text; chỉ để chọn ngưỡng, không phải số báo cáo)", "",
+           "| replace_min | tune: n | tune: số thay | term_acc thô → sau sửa | trong từ vựng thô → sau sửa "
+           "| vi phạm (neg/số/bẫy/hỏng đúng) | kit-text: câu bị đổi / n | đạt tiêu chí |", "|---|---|---|---|---|---|---|---|"]
+    for r in sweep["rows"]:
+        out.append(f"| {r['replace_min']:.2f} | {r['tune_n']} | {r['replacements']} "
+                   f"| {_pct(r['term_acc_raw'])} → {_pct(r['term_acc'])} "
+                   f"| {_pct(r.get('term_acc_vocab_raw'))} → {_pct(r.get('term_acc_vocab'))} | {_viol(r['violations'])} "
+                   f"| {r['kit_changed']} / {r['kit_n']} | {'có' if r['ok'] else 'không'} |")
+    chosen = sweep.get("chosen")
+    out += ["", "Tiêu chí: negation = số = bẫy = 0, `broke_correct` ≤ 2 % số thay thế, kit-text 0 câu đổi. "
+            + (f"Mức nhỏ nhất đạt mọi tiêu chí: {chosen:.2f}." if chosen is not None else "Không mức nào đạt mọi tiêu chí."), ""]
     return out
 
 
@@ -122,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
             md += [f"## `{name}` theo kind", ""] + _table(list(r["by_kind"].items()), "kind") + [""]
         if r.get("by_speaker"):
             md += [f"## `{name}` theo người nói", ""] + _table(list(r["by_speaker"].items()), "người nói") + [""]
+    sweep_path = args.runs_dir / args.round / "sweep.json"
+    if sweep_path.exists():
+        md += _sweep_section(json.loads(sweep_path.read_text(encoding="utf-8")))
     notes = _load_notes(args.runs_dir / args.round / "notes.json", args.note)
     md += _notes(runs, today, notes)
     rows = ledger_rows(args.ledger)

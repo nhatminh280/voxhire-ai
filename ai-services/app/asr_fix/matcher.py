@@ -17,10 +17,16 @@ from app.text_vi import has_vietnamese_marks
 
 # Ngưỡng điểm gần âm (Claude chọn). REPLACE_MIN: giá trị đầu 0,80 -> 0,85 sau vòng `lop2` (quét {0,75; 0,80; 0,85; 0,90}
 # trên nửa tune: 0,75 và 0,80 làm kit-text đổi chữ đúng, "bằng tay" -> pandas ở 0,833; Task 10 xác nhận lại).
+# Điểm = 1 - số sửa / độ dài khoá (số nguyên lần sửa), nên 0,85 nghĩa là "khớp hệt, hoặc đúng một sửa trên khoá dài từ 7
+# ký tự" (1/7 = 0,857 qua; 1/6 = 0,833 trượt): ngưỡng cắt theo độ dài khoá chứ không phải một biên an toàn mềm. Danh sách
+# từ Việt gần như không chặn cụm 2-3 chữ thường dùng, nên an toàn của cụm Việt dựa vào ngưỡng này: KHÔNG hạ xuống khi chưa
+# có danh sách cụm/bigram tiếng Việt tốt hơn. Test `test_plan_near_sound_cases_...` ghim điểm của 6 ca của plan.
 REPLACE_MIN = 0.85
 SUSPECT_MIN = 0.60
 
-SHORT_TERM = 3  # thuật ngữ có compact ngắn hơn hoặc bằng thế này: chỉ thay khi đọc hệt và cụm ≥ 2 chữ (Claude chọn)
+# Thuật ngữ có compact ngắn hơn hoặc bằng thế này: chỉ thay khi chữ của cụm (NFC, không phân biệt hoa thường, giữ cả dấu
+# thanh) đúng bằng một cách đánh vần chữ cái của nó và cụm ≥ 2 chữ (Claude chọn; khoá âm bỏ thanh nên "về em" ~ "vê em").
+SHORT_TERM = 3
 _EDGE = ".,;:!?()[]{}\"'“”‘’…*`–—"  # dấu câu ở mép chữ: nằm ngoài cụm và được giữ
 _SEPARATORS = re.compile(r"[\s.\-_/]+")  # bỏ khi so mặt chữ: "Node.js" ~ "node js" ~ "nodejs"; giữ "+#" (C ≠ C++)
 _SPECIAL = frozenset(".+#/_-")
@@ -52,6 +58,10 @@ class MatchResult:
     text: str
     replacements: tuple[Replacement, ...]
     suspects: tuple[Suspect, ...]
+
+
+def _spelling_key(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).lower().split())
 
 
 def _compact(text: str) -> str:
@@ -110,6 +120,11 @@ class Vocabulary:
             for s in [t, *phonetic.letter_spellings(t)]:
                 texts.append(s)
                 owners.append(i)
+        self.by_spelling: dict[str, str] = {}  # cách đánh vần chữ cái (NFC, chữ thường) -> sigla, chỉ cho thuật ngữ ngắn
+        for t in self.terms:
+            if len(_compact(t)) <= SHORT_TERM:
+                for sp in phonetic.letter_spellings(t):
+                    self.by_spelling.setdefault(_spelling_key(sp), t)
         flat: dict[tuple[str, int], None] = {}
         for owner, key in zip(owners, phonetic.keys(texts)):
             if key:
@@ -221,14 +236,20 @@ def match(text: str, vocab: Vocabulary, *, replace_min: float = REPLACE_MIN,
             replaceable = False  # chữ Latin khác không bao giờ thành thuật ngữ (có thể là công nghệ thật khác)
         else:
             replaceable = vi_ok and not (n == 1 and has_vietnamese_marks(span)) and not _vi_blocked(parts)
-        score, idx = vocab.best(key_of[unicodedata.normalize("NFC", span)], floor)
-        if idx < 0:
-            continue
-        term = vocab.terms[idx]
+        spelled = vocab.by_spelling.get(_spelling_key(span))  # đúng tên chữ cái của một sigla ngắn (cả dấu thanh)
+        if spelled is not None:
+            score, term = 1.0, spelled
+        else:
+            score, idx = vocab.best(key_of[unicodedata.normalize("NFC", span)], floor)
+            if idx < 0:
+                continue
+            term = vocab.terms[idx]
+            if len(_compact(term)) <= SHORT_TERM:
+                replaceable = False  # sigla ngắn chỉ thay khi đúng tên chữ cái; còn lại chỉ Suspect
         if guard.violation(span, term) is not None:
             continue
-        if replaceable and len(_compact(term)) <= SHORT_TERM:
-            replaceable = score >= 1.0 - 1e-9 and n >= 2
+        if replaceable and spelled is not None:
+            replaceable = n >= 2
         cands.append((score, n, s, e, span, term, replaceable and score >= replace_min))
 
     # 6. Tham lam theo (điểm giảm, số chữ giảm, vị trí tăng), không chồng nhau; ngưỡng thấp nhất giữ lại để làm Suspect.

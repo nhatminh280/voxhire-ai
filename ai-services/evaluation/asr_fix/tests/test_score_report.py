@@ -218,3 +218,84 @@ def test_apply_fix_split_only_for_techtest(tmp_path):
     with pytest.raises(SystemExit):
         apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "none", "--split", "test",
                         "--out", str(tmp_path / "x.jsonl"), "--kit-dir", str(KIT)])
+
+
+def test_aggregate_in_vocab_term_accuracy_counts_only_terms_of_the_row_vocabulary():
+    row = {"text": "em dùng FastAPI và Docker", "terms": ["FastAPI", "Docker"]}
+    rec = {"raw": "em dùng phát a pi và Docker", "fixed": "em dùng FastAPI và Docker", "added_ms": 1.0, "llm": "none",
+           "vocab": ["FastAPI", "Kafka"]}
+    agg = score_fix.aggregate([(rec, row)])
+    assert agg["term_acc_raw"] == 0.5 and agg["term_acc"] == 1.0  # cả hai thuật ngữ
+    assert agg["terms_vocab"] == 1 and agg["term_acc_vocab_raw"] == 0.0 and agg["term_acc_vocab"] == 1.0  # chỉ FastAPI
+
+
+def test_aggregate_in_vocab_is_none_without_vocab_field():  # run cũ (vòng goc) không ghi từ vựng
+    row = {"text": "em dùng FastAPI", "terms": ["FastAPI"]}
+    rec = {"raw": "em dùng FastAPI", "fixed": "em dùng FastAPI", "added_ms": 0.0, "llm": "none"}
+    agg = score_fix.aggregate([(rec, row)])
+    assert agg["terms_vocab"] == 0 and agg["term_acc_vocab"] is None and agg["term_acc_vocab_raw"] is None
+
+
+def _fastapi_techtest(tmp_path: Path) -> tuple[Path, Path, Path]:
+    man = tmp_path / "m.jsonl"
+    man.write_text("".join(json.dumps({"id": f"techtest-{i}", "set": "techtest", "text": "em dùng FastAPI",
+                                       "duration_s": 2.0}) + "\n" for i in (1, 2, 3, 4)), encoding="utf-8")
+    lab = tmp_path / "t.jsonl"
+    lab.write_text("".join(json.dumps({"id": f"techtest-{i}", "terms": ["FastAPI"], "checked": True}) + "\n"
+                           for i in (1, 2, 3, 4)), encoding="utf-8")
+    src = tmp_path / "raw.jsonl"
+    src.write_text("".join(json.dumps({"id": f"techtest-{i}", "text": " em dùng phát a pi", "model": "m"}) + "\n"
+                           for i in (1, 2, 3, 4)), encoding="utf-8")
+    return man, lab, src
+
+
+def test_in_vocab_accuracy_end_to_end_and_report_columns(tmp_path):
+    man, lab, src = _fastapi_techtest(tmp_path)
+    out = tmp_path / "runs" / "r" / "techtest-2-test.jsonl"
+    assert apply_fix.main(["--round", "r", "--set", "techtest", "--source", str(src), "--layers", "2", "--split", "test",
+                           "--out", str(out), "--stt-manifest", str(man), "--labels", str(lab)]) == 0
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert recs[0]["vocab"] == ["FastAPI"]
+    runs = tmp_path / "runs"
+    assert score_fix.main(["--round", "r", "--run", str(out), "--runs-dir", str(runs), "--stt-manifest", str(man),
+                           "--labels", str(lab)]) == 0
+    run = json.loads((runs / "scores-r.json").read_text(encoding="utf-8"))["runs"]["techtest-2-test"]
+    assert run["terms_vocab"] == 1 and run["term_acc_vocab_raw"] == 0.0 and run["term_acc_vocab"] == 1.0
+    report.main(["--round", "r", "--runs-dir", str(runs), "--out-dir", str(tmp_path / "md"), "--date", "2026-11-11",
+                 "--ledger", str(tmp_path / "l.jsonl")])
+    text = (tmp_path / "md" / "ket-qua-2026-11-11-r.md").read_text(encoding="utf-8")
+    assert "term_acc trong từ vựng thô" in text and "term_acc trong từ vựng sau sửa" in text
+    assert "| 0.0% | 100.0% | 0.0% | 100.0% |" in text  # term_acc thô/sau sửa, rồi trong-từ-vựng thô/sau sửa
+
+
+def test_apply_fix_none_layer_also_records_the_vocabulary(tmp_path):
+    man, lab, src = _fastapi_techtest(tmp_path)
+    out = tmp_path / "n.jsonl"
+    assert apply_fix.main(["--round", "r", "--set", "techtest", "--source", str(src), "--layers", "none",
+                           "--out", str(out), "--stt-manifest", str(man), "--labels", str(lab)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8").splitlines()[0])["vocab"] == ["FastAPI"]
+
+
+def test_sweep_writes_table_from_code_and_report_renders_it(tmp_path):
+    import sweep
+
+    man, lab, src = _fastapi_techtest(tmp_path)
+    runs = tmp_path / "runs"
+    res = sweep.run_sweep("r", src, [0.75, 0.85, 0.95], runs_dir=runs, kit_dir=KIT, stt_manifest=man, labels=lab)
+    assert [row["replace_min"] for row in res["rows"]] == [0.75, 0.85, 0.95]
+    by = {row["replace_min"]: row for row in res["rows"]}
+    assert by[0.75]["replacements"] == 3 and by[0.95]["replacements"] == 0  # tune: techtest-1, 3, 4
+    assert by[0.85]["kit_changed"] == 0 and by[0.85]["ok"]  # mức mặc định không đụng câu kit đúng
+    chosen = min(row["replace_min"] for row in res["rows"] if row["ok"])  # mức nhỏ nhất đạt tiêu chí
+    assert res["chosen"] == chosen <= 0.85 and by[0.95]["ok"]
+    assert by[0.75]["term_acc_vocab"] == 1.0 and by[0.75]["term_acc_vocab_raw"] == 0.0
+    assert json.loads((runs / "r" / "sweep.json").read_text(encoding="utf-8"))["chosen"] == chosen
+    # report cần scores của vòng; dựng từ một run bất kỳ
+    run = runs / "r" / "kit-text-2.jsonl"
+    assert apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "2", "--out", str(run), "--kit-dir", str(KIT)]) == 0
+    assert score_fix.main(["--round", "r", "--run", str(run), "--runs-dir", str(runs), "--kit-dir", str(KIT)]) == 0
+    report.main(["--round", "r", "--runs-dir", str(runs), "--out-dir", str(tmp_path / "md"), "--date", "2026-11-11",
+                 "--ledger", str(tmp_path / "l.jsonl")])
+    text = (tmp_path / "md" / "ket-qua-2026-11-11-r.md").read_text(encoding="utf-8")
+    assert "Quét REPLACE_MIN" in text and "| 0.75 |" in text and "| 0.95 |" in text
+    assert f"nhỏ nhất đạt mọi tiêu chí: {chosen:.2f}" in text

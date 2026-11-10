@@ -193,3 +193,39 @@ def test_replacements_do_not_overlap_best_first():
     r = match("em dùng phát a pi và tê ra phom", Vocabulary(["FastAPI", "Terraform"]))
     assert r.text == "em dùng FastAPI và Terraform" and len(r.replacements) == 2
     assert r.replacements[0].start < r.replacements[1].start
+
+
+@pytest.mark.parametrize("raw,terms", [
+    ("anh hỏi về em nhé", ["VM"]), ("em kể về em một chút", ["VM", "Kubernetes"]),
+    ("à em", ["AM"]), ("em à", ["MA"]), ("tề ca", ["TK"]), ("bể em", ["BM"])])
+def test_short_terms_never_match_a_common_phrase_that_only_sounds_like_the_letters(raw, terms):
+    r = match(raw, Vocabulary(terms))
+    assert r.text == raw and r.replacements == ()  # chữ thanh/dấu khác tên chữ cái: "về em" không phải "vê em"
+
+
+@pytest.mark.parametrize("raw,terms,want", [
+    ("viết ét quy eo thuần", ["SQL"], "viết SQL thuần"), ("viết Ét Quy Eo thuần", ["SQL"], "viết SQL thuần"),
+    ("viết ét quy lờ thuần", ["SQL"], "viết SQL thuần"),  # biến thể L -> lờ
+    ("em dùng a pê i nhé", ["API"], "em dùng API nhé"), ("kể về a em", ["AM"], "kể về AM"),
+    ("tê ca", ["TK"], "TK"), ("bê em", ["BM"], "BM")])  # đúng tên chữ cái, kể cả dấu: vẫn thay
+def test_short_terms_match_the_exact_letter_spelling(raw, terms, want):
+    assert match(raw, Vocabulary(terms)).text == want
+
+
+@pytest.mark.parametrize("raw,term", [
+    ("Em dùng phát a pi để viết", "FastAPI"), ("hạ tầng viết bằng tê ra phom", "Terraform"),
+    ("em dùng lăng chên", "LangChain"), ("Em dùng Fast API", "FastAPI"),
+    ("lưu trong Postgre SQL nhé", "PostgreSQL"), ("viết ét quy eo thuần", "SQL")])
+def test_plan_near_sound_cases_keep_their_score_at_or_above_replace_min(raw, term):
+    """Điểm = 1 - số sửa / độ dài khoá, nên REPLACE_MIN 0,85 là "khớp hệt, hoặc một sửa trên khoá ≥ 7 ký tự". Một thay
+    đổi của bảng gập IPA hay của sea_g2p làm đổi độ dài khoá sẽ làm test này đỏ thay vì lặng lẽ đổi hành vi."""
+    (rep,) = match(raw, Vocabulary([term])).replacements
+    assert rep.replacement == term and rep.score >= REPLACE_MIN
+
+
+def test_ordinary_vietnamese_phrase_near_a_term_scores_below_replace_min():
+    raw = "em hay làm việc bằng tay"
+    r = match(raw, Vocabulary(["pandas"]), replace_min=0.5)
+    (rep,) = r.replacements  # hạ ngưỡng thì mới thấy: điểm nằm ngay dưới REPLACE_MIN
+    assert rep.original == "bằng tay" and 0.8 <= rep.score < REPLACE_MIN
+    assert match(raw, Vocabulary(["pandas"])).text == raw
