@@ -778,6 +778,13 @@ min_silence_duration=settings.orchestrator_vad_min_silence_s)`. Tham số VAD kh
 10. Cổng live 2 lượt cờ tắt + 2 lượt cờ bật (~0,11 USD), điều kiện "chạy thật Đợt 2" coi như đã đạt — đã duyệt.
 11. Ứng viên rời đi giữa chừng: **HR quyết** (giữ `awaiting_hr`) — ngoài phạm vi plan này, ghi để không hỏi lại.
 
+**11/11/2026 (sau review Task 5):**
+12. Mục tiêu ≥ 75 % tính trên **thuật ngữ có trong từ vựng của buổi** (in-vocab). Số "mọi từ tiếng Anh" vẫn báo cáo bên cạnh. Lý do:
+    trên nửa tune, 110/148 lượt là từ tiếng Anh thường (code, data…), không phải thuật ngữ JD/CV.
+13. Đo lớp 1 **ngay** (~0,47 USD, Groq, 3 kiểu × 508 câu): phần đo của Task 9 (prompt.py, stt_call.py, run_stt.py, Step 5–6) làm
+    trước Task 6; phần nối vào agent (`on_vocabulary` → `update_options`) làm sau Task 8. Lý do: số 03/11 cho thấy prompt cố định
+    làm Groq v3 tệ đi (60,7 % → 46,9 %); biết sớm lớp 1 có dùng được không thì mới biết dồn sức vào lớp 3 hay không.
+
 **Chỗ lệch thiết kế** (đã được duyệt ở mục 7, 8, 10):
 - Thiết kế §3 đặt lớp sửa **trước** bộ lọc câu bịa; v2 lọc câu bịa trên chữ thô trước rồi mới sửa (Task 8). Lý do: bộ lọc khớp theo
   độ phủ cụm nên một thay thế có thể làm câu bịa lọt; và không tốn một lần gọi LLM cho mỗi đoạn tiếng động. Lớp sửa chỉ chèn thuật
