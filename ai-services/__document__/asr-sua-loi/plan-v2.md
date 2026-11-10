@@ -784,6 +784,11 @@ min_silence_duration=settings.orchestrator_vad_min_silence_s)`. Tham số VAD kh
 13. Đo lớp 1 **ngay** (~0,47 USD, Groq, 3 kiểu × 508 câu): phần đo của Task 9 (prompt.py, stt_call.py, run_stt.py, Step 5–6) làm
     trước Task 6; phần nối vào agent (`on_vocabulary` → `update_options`) làm sau Task 8. Lý do: số 03/11 cho thấy prompt cố định
     làm Groq v3 tệ đi (60,7 % → 46,9 %); biết sớm lớp 1 có dùng được không thì mới biết dồn sức vào lớp 3 hay không.
+14. Kết quả đo lớp 1 (vòng `lop1`, 0,47 USD; từ vựng mô phỏng nên lạc quan): prompt tăng độ đúng nhưng WER +6–7 điểm do một nhóm nhỏ
+    câu hỏng (mất đoạn, chép lại prompt, thêm chữ). Người dùng chọn **gọi 2 lần song song + chặn câu hỏng** (Task 9b): mỗi đoạn gửi
+    Groq cùng lúc bản có prompt `natural` và bản không prompt; dùng bản có prompt trừ khi nó chép lại khung prompt hoặc số từ
+    < 0,8 × (hay > 1,5 ×) bản không prompt, khi đó dùng bản không prompt. Đo thử offline (ngưỡng chọn trên nửa tune): nửa test in-vocab
+    65,8 → 80,8 %, WER 40,4 → 41,0 %. Tiền STT gấp đôi; cờ vẫn tắt tới khi đo trên giọng người dùng (Task 11).
 
 **Chỗ lệch thiết kế** (đã được duyệt ở mục 7, 8, 10):
 - Thiết kế §3 đặt lớp sửa **trước** bộ lọc câu bịa; v2 lọc câu bịa trên chữ thô trước rồi mới sửa (Task 8). Lý do: bộ lọc khớp theo
