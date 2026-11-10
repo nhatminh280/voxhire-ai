@@ -1,0 +1,124 @@
+"""apply_fix -> score_fix -> report trên dữ liệu nhỏ tự dựng (không STT/LLM thật)."""
+import json
+from pathlib import Path
+
+import pytest
+
+import apply_fix
+import report
+import score_fix
+
+KIT = Path(__file__).resolve().parents[1] / "kit"
+
+
+def _write_kit_audio(tmp_path: Path) -> Path:
+    data = tmp_path / "data"
+    sdir = data / "nguoi1"
+    sdir.mkdir(parents=True)
+    ids = ["s05", "s07"]
+    (sdir / "meta.jsonl").write_text("\n".join(json.dumps({"id": i, "file": f"nguoi1_{i}.wav"}) for i in ids) + "\n",
+                                     encoding="utf-8")
+    for i in ids:
+        (sdir / f"nguoi1_{i}.wav").write_bytes(b"RIFF")
+    return data
+
+
+def test_score_and_report_end_to_end(tmp_path):  # 2 bản ghi -> scores có term_acc, wer, p95; report có "Lưu ý"
+    data = _write_kit_audio(tmp_path)
+    source = tmp_path / "raw.jsonl"
+    source.write_text(
+        json.dumps({"id": "nguoi1_s05", "text": " Em cache kết quả truy vấn nặng trong Redis, hết hạn sau mười phút.",
+                    "model": "whisper-large-v3", "run_date": "2026-11-03"}) + "\n"
+        + json.dumps({"id": "nguoi1_s07", "text": "Em dùng ORM mà viết SQL thuần, vì em muốn kiểm soát từng câu truy vấn.",
+                      "model": "whisper-large-v3", "run_date": "2026-11-03"}) + "\n", encoding="utf-8")
+    runs = tmp_path / "runs"
+    out = runs / "r1" / "kit-none.jsonl"
+    assert apply_fix.main(["--round", "r1", "--set", "kit", "--source", str(source), "--layers", "none", "--out", str(out),
+                           "--kit-dir", str(KIT), "--data-dir", str(data)]) == 0
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [r["id"] for r in recs] == ["nguoi1_s05", "nguoi1_s07"]
+    assert all(r["fixed"] == r["raw"] and r["added_ms"] == 0 and r["replacements"] == [] and r["llm"] == "none"
+               for r in recs)
+    scores_path = runs / "scores-r1.json"
+    assert score_fix.main(["--round", "r1", "--run", str(out), "--kit-dir", str(KIT), "--runs-dir", str(runs)]) == 0
+    scores = json.loads(scores_path.read_text(encoding="utf-8"))
+    run = scores["runs"]["kit-none"]
+    assert run["n"] == 2 and run["term_acc"] == 1.0 and run["wer"] == pytest.approx(run["wer_raw"])
+    assert run["violations"]["negation"] == 0 and run["added_ms"]["p95"] == 0
+    assert run["llm"] == {"none": 2} and set(run["by_speaker"]) == {"nguoi1"}
+    assert set(run["by_kind"]) == {"multi_term", "negation"}
+    # câu s07 thô bỏ "không": WER thô > 0 nhưng thuật ngữ vẫn đủ
+    assert run["wer"] > 0
+    md = report.main(["--round", "r1", "--runs-dir", str(runs), "--out-dir", str(tmp_path), "--date", "2026-11-11",
+                      "--ledger", str(runs / "cost-ledger.jsonl")])
+    text = (tmp_path / "ket-qua-2026-11-11-r1.md").read_text(encoding="utf-8")
+    assert md == 0 and "Lưu ý" in text and "1 người nói" in text and "whisper-large-v3" in text
+    assert "kit-none" in text and "p95" in text and "Chi phí" in text
+
+
+def test_apply_fix_kit_text_needs_no_source(tmp_path):
+    out = tmp_path / "t.jsonl"
+    assert apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "none", "--out", str(out),
+                           "--kit-dir", str(KIT)]) == 0
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(recs) == 50 and recs[0]["id"] == "s01" and recs[0]["raw"] == recs[0]["fixed"]
+    assert recs[0]["raw"].startswith("Em dùng FastAPI")
+
+
+def test_apply_fix_rejects_unknown_layers(tmp_path):
+    with pytest.raises(SystemExit):
+        apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "2", "--out", str(tmp_path / "x.jsonl"),
+                        "--kit-dir", str(KIT)])
+
+
+def _techtest_fixture(tmp_path: Path, labels: list[dict]) -> tuple[Path, Path, Path]:
+    man = tmp_path / "m.jsonl"
+    man.write_text("\n".join(json.dumps({"id": f"techtest-{i}", "set": "techtest", "text": f"em dùng kafka {i}",
+                                         "duration_s": 2.0}) for i in (1, 2, 3, 4)) + "\n", encoding="utf-8")
+    lab = tmp_path / "t.jsonl"
+    lab.write_text("".join(json.dumps(r) + "\n" for r in labels), encoding="utf-8")
+    src = tmp_path / "src.jsonl"
+    src.write_text(  # techtest-1: segments + hậu tố `__clean`; techtest-2: text; techtest-3: lỗi; techtest-4: vắng
+        json.dumps({"id": "techtest-1__clean", "segments": [{"text": " em dùng"}, {"text": "kafka 1"}], "model": "m"}) + "\n"
+        + json.dumps({"id": "techtest-2", "text": " em dùng ka ka 2"}) + "\n"
+        + json.dumps({"id": "techtest-3", "error": "429"}) + "\n", encoding="utf-8")
+    return man, lab, src
+
+
+def _run_techtest(tmp_path: Path, labels: list[dict]):
+    man, lab, src = _techtest_fixture(tmp_path, labels)
+    out = tmp_path / "runs" / "techtest-none.jsonl"
+    assert apply_fix.main(["--round", "r", "--set", "techtest", "--source", str(src), "--layers", "none", "--out", str(out),
+                           "--stt-manifest", str(man), "--labels", str(lab)]) == 0
+    meta = json.loads(out.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    return out, meta, man, lab
+
+
+def test_apply_fix_techtest_uses_labelled_rows_only_when_labels_exist(tmp_path):
+    out, meta, man, lab = _run_techtest(tmp_path, [{"id": "techtest-1", "terms": ["Kafka"], "checked": True},
+                                                  {"id": "techtest-2", "terms": ["Kafka"], "checked": True},
+                                                  {"id": "techtest-4", "terms": ["Kafka"], "checked": False}])
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [r["id"] for r in recs] == ["techtest-1", "techtest-2"]
+    assert recs[0]["raw"] == "em dùng kafka 1" and recs[1]["raw"] == "em dùng ka ka 2"
+    assert meta["rows_used"] == "chỉ câu có nhãn" and meta["missing_in_source"] == 0 and meta["stt_models"] == ["m"]
+    runs = tmp_path / "scores"
+    assert score_fix.main(["--round", "r", "--run", str(out), "--runs-dir", str(runs), "--stt-manifest", str(man),
+                           "--labels", str(lab)]) == 0
+    run = json.loads((runs / "scores-r.json").read_text(encoding="utf-8"))["runs"]["techtest-none"]
+    assert run["n"] == 2 and run["n_labelled"] == 2 and run["term_acc"] == 0.5  # "ka ka" không ghép thành kafka
+
+
+def test_apply_fix_techtest_uses_all_rows_without_reviewed_labels(tmp_path):
+    out, meta, *_ = _run_techtest(tmp_path, [{"id": "techtest-1", "terms": ["Kafka"], "checked": False}])
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [r["id"] for r in recs] == ["techtest-1", "techtest-2"]  # dòng lỗi và dòng vắng không có chữ thô
+    assert meta["rows_used"].startswith("tất cả câu") and meta["missing_in_source"] == 2
+    md_dir = tmp_path / "md"
+    runs = tmp_path / "scores"
+    score_fix.main(["--round", "r", "--run", str(out), "--runs-dir", str(runs), "--stt-manifest", str(tmp_path / "m.jsonl"),
+                    "--labels", str(tmp_path / "t.jsonl")])
+    report.main(["--round", "r", "--runs-dir", str(runs), "--out-dir", str(md_dir), "--date", "2026-11-11",
+                 "--ledger", str(tmp_path / "l.jsonl")])
+    text = (md_dir / "ket-qua-2026-11-11-r.md").read_text(encoding="utf-8")
+    assert "2 câu thiếu chữ thô trong nguồn" in text and "tất cả câu (chưa có nhãn đã soát)" in text
