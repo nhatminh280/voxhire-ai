@@ -10,6 +10,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import re
 import sys
 import tempfile
@@ -22,6 +23,10 @@ DATA_URL = "https://kaikki.org/dictionary/Vietnamese/kaikki.org-dictionary-Vietn
 KAIKKI_LICENSE_URL = "https://kaikki.org/dictionary/index.html"
 WIKTIONARY_LICENSE_URL = "https://en.wiktionary.org/wiki/Wiktionary:Copyrights"
 MIN_SYLLABLES, MAX_SYLLABLES = 2, 4
+# Danh sách mỏng là hướng không an toàn (ít cụm được nhận là tiếng Việt hơn): dưới ngưỡng này thì không ghi (Claude chọn).
+# Bản hiện tại ~35 nghìn mục.
+MIN_WORDS = 20_000
+CREDIT_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 TIMEOUT = 60
 # Cụm ghép như "đốc công" thường chỉ nằm trong mục liên kết của từ gốc chứ không có mục riêng (Claude chọn: lấy cả các mục này,
 # cùng nguồn, không tự thêm từ nào).
@@ -30,7 +35,7 @@ _LINK_KEYS = ("derived", "related", "synonyms", "antonyms", "hypernyms", "hypony
 _VI_BASE = re.compile(r"[abcdeghiklmnopqrstuvxyd]+")
 
 
-def _get(url: str) -> urllib.request.addinfourl:
+def _get(url: str):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "voxhire-fetch-vi-words"}),
                                   timeout=TIMEOUT)
 
@@ -97,6 +102,35 @@ def extract(src: Path) -> list[str]:
     return sorted(out)
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Ghi vào file tạm cùng thư mục rồi os.replace: lỗi giữa chừng không để lại file cụt."""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_outputs(out: Path, words: list[str], sha: str, license_name: str) -> None:
+    """Ghi LICENSE trước, danh sách sau cùng (danh sách không bao giờ tồn tại mà thiếu LICENSE)."""
+    out.mkdir(parents=True, exist_ok=True)
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    _write_atomic(out / "LICENSE-vi_words.txt",
+        f"Source: {DATA_URL}\n"
+        "Credit: Wiktionary contributors (https://en.wiktionary.org/), data extracted with Wiktextract "
+        "(https://github.com/tatuylonen/wiktextract) and published by kaikki.org (https://kaikki.org/).\n"
+        f"License: {license_name}\n"
+        f"License URL: {CREDIT_URL}\n"
+        f"License pages checked: {KAIKKI_LICENSE_URL} ; {WIKTIONARY_LICENSE_URL}\n"
+        f"Downloaded: {today}\n"
+        f"Source file sha256: {sha}\n"
+        f"Filter: entries with lang_code == \"vi\" (headwords and their derived/related/synonym links), "
+        f"{MIN_SYLLABLES}-{MAX_SYLLABLES} syllables, Vietnamese letters only, NFC lowercase.\n"
+        "vi_words.txt là tác phẩm phái sinh theo CC BY-SA 4.0 (derivative work under CC BY-SA 4.0).\n")
+    _write_atomic(out / "vi_words.txt", "\n".join(words) + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", required=True, type=Path, help="thư mục ghi vi_words.txt và LICENSE-vi_words.txt")
@@ -107,25 +141,12 @@ def main(argv: list[str] | None = None) -> int:
             src = Path(tmp) / "kaikki.jsonl"
             sha = download(src)
             words = extract(src)
-    except Exception as exc:  # mạng, giấy phép, dữ liệu hỏng: không ghi gì
+        if len(words) < MIN_WORDS:
+            raise RuntimeError(f"only {len(words)} entries after filtering (< {MIN_WORDS}); nothing written")
+        write_outputs(args.out, words, sha, license_name)
+    except Exception as exc:  # mạng, giấy phép, dữ liệu hỏng, ghi lỗi: không để lại file cụt
         print(f"vi_words: failed ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 1
-    if not words:
-        print("vi_words: no entries after filtering; nothing written", file=sys.stderr)
-        return 1
-    args.out.mkdir(parents=True, exist_ok=True)
-    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    (args.out / "LICENSE-vi_words.txt").write_text(
-        f"Source: {DATA_URL}\n"
-        f"License: {license_name}\n"
-        f"License pages checked: {KAIKKI_LICENSE_URL} ; {WIKTIONARY_LICENSE_URL}\n"
-        f"Downloaded: {today}\n"
-        f"Source file sha256: {sha}\n"
-        f"Filter: entries with lang_code == \"vi\" (headwords and their derived/related/synonym links), "
-        f"{MIN_SYLLABLES}-{MAX_SYLLABLES} syllables, Vietnamese letters only, NFC lowercase.\n"
-        "vi_words.txt là tác phẩm phái sinh theo CC BY-SA 4.0 (derivative work under CC BY-SA 4.0).\n",
-        encoding="utf-8")
-    (args.out / "vi_words.txt").write_text("\n".join(words) + "\n", encoding="utf-8")
     print(f"vi_words: {len(words)} entries -> {args.out}")
     return 0
 

@@ -65,3 +65,75 @@ def test_word_list_is_read_nfc_lowercase(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "WORDS_PATH", f)
     guard._load.cache_clear()
     assert vi_words_available() and is_vi_word("Bản Đồ") and is_vi_word("cà phê") and not is_vi_word("bản")
+
+
+def test_corrupt_word_list_degrades_like_missing(monkeypatch, tmp_path, caplog):
+    f = tmp_path / "w.txt"
+    f.write_bytes(b"b\xe1\xba\n\xff\xfe")  # không phải UTF-8 hợp lệ
+    monkeypatch.setattr(guard, "WORDS_PATH", f)
+    guard._load.cache_clear()
+    assert not vi_words_available() and not is_vi_word("bản đồ")
+    assert sum("vi word list missing" in r.message for r in caplog.records) == 1
+
+
+def test_env_override_sets_words_path(monkeypatch, tmp_path):
+    import importlib
+    monkeypatch.setenv("ASR_FIX_VI_WORDS", str(tmp_path / "x.txt"))
+    try:
+        assert importlib.reload(guard).WORDS_PATH == tmp_path / "x.txt"
+        monkeypatch.delenv("ASR_FIX_VI_WORDS")
+        assert importlib.reload(guard).WORDS_PATH.name == "vi_words.txt"
+    finally:  # trả module về trạng thái mặc định cho test sau
+        monkeypatch.delenv("ASR_FIX_VI_WORDS", raising=False)
+        importlib.reload(guard)
+
+
+# --- scripts/fetch_vi_words.py (không gọi mạng: thay check_license/download/extract) ---
+def _fetch_module():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "scripts" / "fetch_vi_words.py"
+    spec = importlib.util.spec_from_file_location("fetch_vi_words", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _stub(mod, monkeypatch, words):
+    monkeypatch.setattr(mod, "check_license", lambda: "CC BY-SA 4.0 (test)")
+    monkeypatch.setattr(mod, "download", lambda dest: "f" * 64)
+    monkeypatch.setattr(mod, "extract", lambda src: words)
+
+
+def test_fetch_refuses_thin_list_and_writes_nothing(monkeypatch, tmp_path):
+    mod = _fetch_module()
+    _stub(mod, monkeypatch, [f"từ {i}" for i in range(mod.MIN_WORDS - 1)])
+    assert mod.main(["--out", str(tmp_path / "out")]) == 1
+    assert not (tmp_path / "out").exists()
+
+
+def test_fetch_writes_list_and_license_with_credit(monkeypatch, tmp_path):
+    mod = _fetch_module()
+    _stub(mod, monkeypatch, [f"từ {i}" for i in range(mod.MIN_WORDS)])
+    assert mod.main(["--out", str(tmp_path)]) == 0
+    lic = (tmp_path / "LICENSE-vi_words.txt").read_text(encoding="utf-8")
+    assert "Wiktionary" in lic and "Wiktextract" in lic and "kaikki.org" in lic
+    assert "https://creativecommons.org/licenses/by-sa/4.0/" in lic and "CC BY-SA 4.0" in lic
+    assert len((tmp_path / "vi_words.txt").read_text(encoding="utf-8").splitlines()) == mod.MIN_WORDS
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_fetch_failed_write_leaves_no_truncated_list(monkeypatch, tmp_path):
+    mod = _fetch_module()
+    _stub(mod, monkeypatch, [f"từ {i}" for i in range(mod.MIN_WORDS)])
+    real = mod.os.replace
+
+    def boom(src, dst):  # hỏng đúng lúc đổi tên file danh sách (ghi sau cùng)
+        if Path(dst).name == "vi_words.txt":
+            raise OSError("disk full")
+        return real(src, dst)
+
+    from pathlib import Path
+    monkeypatch.setattr(mod.os, "replace", boom)
+    assert mod.main(["--out", str(tmp_path)]) == 1
+    assert not (tmp_path / "vi_words.txt").exists() and not list(tmp_path.glob("*.tmp"))

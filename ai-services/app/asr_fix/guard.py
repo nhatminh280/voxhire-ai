@@ -29,7 +29,7 @@ def _load() -> frozenset[str] | None:
     """Nạp danh sách một lần; None khi file thiếu (cảnh báo đúng một lần)."""
     try:
         lines = WORDS_PATH.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, ValueError):  # file thiếu hoặc hỏng (UnicodeDecodeError là ValueError): như thiếu
         logger.warning("asr fix: vi word list missing, layer 2 Latin-only")
         return None
     return frozenset(w for w in (_nfc_lower(line).strip() for line in lines) if w)
