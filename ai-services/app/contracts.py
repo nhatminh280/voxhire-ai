@@ -820,6 +820,18 @@ def trim_asr(value: Any) -> Any:
     return out
 
 
+def clean_asr(value: Any) -> list[AsrSegment] | None:
+    """``trim_asr`` then validate: a malformed ``asr`` (wrong type, segment without ``raw``, bad replacement) is
+    dropped whole (None), never a reason to refuse the turn. Logs one counts-only line (Claude chọn)."""
+    if value is None:
+        return None
+    try:
+        return [AsrSegment.model_validate(x) for x in trim_asr(value)]
+    except (ValueError, TypeError):  # pydantic's ValidationError is a ValueError
+        logger.info("asr dropped: malformed")
+        return None
+
+
 class AsrLogEntry(BaseModel):
     """Raw segments of one ``candidate_spoke``, filed under the transcript turn it ended up in."""
 
@@ -923,8 +935,8 @@ class CandidateSpoke(_Event):
 
     @field_validator("asr", mode="before")
     @classmethod
-    def _trim_asr(cls, value: Any) -> Any:
-        return trim_asr(value)  # oversize audit data is trimmed, never a reason to refuse the turn
+    def _clean_asr(cls, value: Any) -> Any:
+        return clean_asr(value)  # oversize asr is trimmed, malformed asr dropped: never a reason to refuse the turn
 
 
 class AgentTurn(_Event):

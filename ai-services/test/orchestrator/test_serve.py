@@ -75,6 +75,15 @@ def test_oversize_asr_is_trimmed_and_the_turn_applied(client_asr):
     assert len(current[-1]["segments"]) == 30 and len(current[-1]["segments"][0]["raw"]) == 4000
 
 
+@pytest.mark.parametrize("bad", ["x", [{"no_raw": 1}]])
+def test_malformed_asr_is_dropped_and_the_turn_applied(client_asr, bad):
+    _spoken_session(client_asr)
+    r = client_asr.post("/sessions/int-1/events", json={"type": "candidate_spoke", "text": "em xin hỏi thêm", "asr": bad})
+    assert r.status_code == 200
+    current = client_asr.get("/sessions/int-1/asr-log").json()["current"]
+    assert len(current) == 1 and current[0]["text"] == "em dùng FastAPI"  # only the earlier, valid turn has an entry
+
+
 def test_asr_log_route_env():
     assert _asr_log_route({}) is False
     assert _asr_log_route({"ORCHESTRATOR_ASR_LOG_ROUTE": " 1 "}) is True

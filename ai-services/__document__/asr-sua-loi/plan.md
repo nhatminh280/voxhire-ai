@@ -329,7 +329,7 @@ def test_letter_spellings():             # letter_spellings("SQL")[0] == "ét qu
   - `_spoke`: sau khi thêm hoặc gộp lượt, `e.asr` khác rỗng → `c.asr_log.append(AsrLogEntry(turn_index=len(turns) - 1, ts=e.ts, segments=e.asr))`. Gộp mảnh thêm một mục **cùng** `turn_index`; không gộp mục cũ *(Claude chọn: không mất gì, đơn giản)*.
   - `SessionStore`: `self._held_asr: dict[str, list[dict]]` song song `_held`: lúc giữ thì nối `event.get("asr") or []`; lúc áp lời giữ (riêng, hoặc ghép vào đầu `candidate_spoke` kế) thì `asr = held + (asr của sự kiện)`, rỗng → `None`; xoá cùng chỗ xoá `_held`. `SessionStore.asr_log(interview_id) -> dict` = `{"interview_id", "current": [mục + "text": nội dung lượt], "history": [[...] mỗi lần thử]}`.
   - Route `GET /sessions/{interview_id}/asr-log` (nội bộ, có chữ ứng viên, không dành cho BE) *(Claude chọn: chỗ để Claude và người dùng đối chiếu)*; không có buổi → 404.
-  - `de-xuat-be-fe.md` mục 10 (sau mục 9, trước "Việc phía AI lát 2") "Yêu cầu BE cho chữ gốc lời ứng viên (sửa lỗi ASR)", bản 05/11/2026, nguồn `thiet-ke.md` mục 3, bảng **Mã / Thay đổi / Vì sao / Tiêu chí nghiệm thu**: **B12** (BE `POST /{id}/transcript/append` nhận thêm `raw_content: str` và `asr_replacements: [{original, replacement, layer}]`, tuỳ chọn, lưu và trả trong transcript; body cũ vẫn hợp lệ); **F12** (FE màn transcript của HR: nút xem "chữ gốc" ở lượt có `raw_content`). Thêm "Việc phía AI sau B12: worker gửi hai trường này cùng lượt; tới lúc đó HR chỉ thấy bản đã sửa".
+  - `de-xuat-be-fe.md` mục 10 (sau mục 9, trước "Việc phía AI lát 2") "Yêu cầu BE cho chữ gốc lời ứng viên (sửa lỗi ASR)", bản 05/11/2026, nguồn `thiet-ke.md` mục 3, bảng **Mã / Thay đổi / Vì sao / Tiêu chí nghiệm thu**: **B13** (BE `POST /{id}/transcript/append` nhận thêm `raw_content: str` và `asr_replacements: [{original, replacement, layer}]`, tuỳ chọn, lưu và trả trong transcript; body cũ vẫn hợp lệ); **F13** (FE màn transcript của HR: nút xem "chữ gốc" ở lượt có `raw_content`). Thêm "Việc phía AI sau B13: worker gửi hai trường này cùng lượt; tới lúc đó HR chỉ thấy bản đã sửa".
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -362,9 +362,9 @@ def test_asr_log_endpoint(client):  # test_serve: một candidate_spoke có asr 
 ```
 
 - [ ] **Step 2: Run to verify it fails** — `.venv/bin/python -m pytest test/orchestrator/test_contracts.py test/orchestrator/test_fsm_session.py test/orchestrator/test_sessions.py test/orchestrator/test_serve.py -q` → FAIL.
-- [ ] **Step 3: Implement** theo Interfaces; trước khi viết mục 10, `grep -n "B12\|F12" docs/orchestrator/de-xuat-be-fe.md` → không dòng nào.
+- [ ] **Step 3: Implement** theo Interfaces; trước khi viết mục 10, `grep -n "B13\|F13" docs/orchestrator/de-xuat-be-fe.md` → không dòng nào.
 - [ ] **Step 4: Run** → PASS; Orchestrator suite xanh; kịch bản 20 `ĐẠT`.
-- [ ] **Step 5: Commit** `ai-services/app/contracts.py ai-services/app/orchestrator/fsm.py ai-services/app/orchestrator/sessions.py ai-services/app/orchestrator/serve.py ai-services/test/orchestrator docs/orchestrator/hop-dong-api.md docs/orchestrator/de-xuat-be-fe.md` — `feat(orchestrator): luu chu goc va thay the ASR trong du lieu buoi; yeu cau BE B12/F12`.
+- [ ] **Step 5: Commit** `ai-services/app/contracts.py ai-services/app/orchestrator/fsm.py ai-services/app/orchestrator/sessions.py ai-services/app/orchestrator/serve.py ai-services/test/orchestrator docs/orchestrator/hop-dong-api.md docs/orchestrator/de-xuat-be-fe.md` — `feat(orchestrator): luu chu goc va thay the ASR trong du lieu buoi; yeu cau BE B13/F13`.
 
 ### Task 7: Nối lớp 2 vào `stt_node` sau cờ (mặc định tắt); từ vựng tới worker
 
@@ -573,7 +573,7 @@ Nếu kích hoạt: mỗi đoạn VAD đã là một `FINAL_TRANSCRIPT` được
 
 ## Sau plan
 
-- **Sau B12:** worker gửi `raw_content` + `asr_replacements` cùng lượt transcript; Inspector vẫn đọc chữ đã sửa.
+- **Sau B13:** worker gửi `raw_content` + `asr_replacements` cùng lượt transcript; Inspector vẫn đọc chữ đã sửa.
 - **Buổi tiếng Anh:** cùng `app/asr_fix`, cần bộ đo riêng (thiết kế để sau).
 - **Ngưỡng và từ vựng:** đọc `asr-log` của các buổi thật đầu tiên để thêm ca vào test (`test_matcher.py`), không thêm vào danh sách từ.
 

@@ -378,8 +378,8 @@ ghim; giới hạn cỡ `asr` trong body.)
   `build_app(store, *, glue=False, asr_log_route: bool = False, ...)`: route `GET /sessions/{interview_id}/asr-log` chỉ được đăng ký
   khi `asr_log_route`; không có buổi → 404.
 - `de-xuat-be-fe.md` mục 10 "Yêu cầu BE cho chữ gốc lời ứng viên (sửa lỗi ASR)", bảng **Mã / Thay đổi / Vì sao / Tiêu chí nghiệm
-  thu**: **B12** (`POST /{id}/transcript/append` nhận thêm `raw_content: str`, `asr_replacements: [{original, replacement, layer}]`,
-  tuỳ chọn); **F12** (màn transcript của HR: nút xem "chữ gốc"); dòng "Việc phía AI sau B12".
+  thu**: **B13** (`POST /{id}/transcript/append` nhận thêm `raw_content: str`, `asr_replacements: [{original, replacement, layer}]`,
+  tuỳ chọn); **F13** (màn transcript của HR: nút xem "chữ gốc"); dòng "Việc phía AI sau B13".
 
 - [ ] **Step 1: Write the failing tests** — như v1 Task 6 (`test_candidate_spoke_without_asr_is_unchanged`,
   `test_old_checkpoint_without_asr_log_loads`, `test_spoke_with_asr_logs_segments_under_its_turn`,
@@ -399,10 +399,10 @@ def test_asr_log_route_env():              # _asr_log_route({}) is False; {"ORCH
 
 - [ ] **Step 2: Run to verify it fails** —
   `.venv/bin/python -m pytest test/orchestrator/test_contracts.py test/orchestrator/test_fsm_session.py test/orchestrator/test_fsm_closing.py test/orchestrator/test_sessions.py test/orchestrator/test_serve.py -q` → FAIL.
-- [ ] **Step 3: Implement**; trước khi viết mục 10, `grep -n "B12\|F12" docs/orchestrator/de-xuat-be-fe.md` → không dòng nào.
+- [ ] **Step 3: Implement**; trước khi viết mục 10, `grep -n "B13\|F13" docs/orchestrator/de-xuat-be-fe.md` → không dòng nào.
 - [ ] **Step 4: Run** → PASS; Orchestrator suite xanh (test `_server_config` hiện có không đổi); kịch bản 28 `ĐẠT`.
 - [ ] **Step 5: Commit** `ai-services/app/contracts.py ai-services/app/orchestrator/fsm.py ai-services/app/orchestrator/sessions.py ai-services/app/orchestrator/serve.py ai-services/test/orchestrator docs/orchestrator/hop-dong-api.md docs/orchestrator/de-xuat-be-fe.md`
-  — `feat(orchestrator): luu chu goc va thay the ASR trong du lieu buoi (route dev); yeu cau BE B12/F12`.
+  — `feat(orchestrator): luu chu goc va thay the ASR trong du lieu buoi (route dev); yeu cau BE B13/F13`.
 
 ### Task 7: `AsrFixer` và ống dẫn driver (chưa nối vào `stt_node`)
 
@@ -745,7 +745,7 @@ min_silence_duration=settings.orchestrator_vad_min_silence_s)`. Tham số VAD kh
 
 ## Sau plan
 
-- **Sau B12:** worker gửi `raw_content` + `asr_replacements` cùng lượt transcript; Inspector vẫn đọc chữ đã sửa.
+- **Sau B13:** worker gửi `raw_content` + `asr_replacements` cùng lượt transcript; Inspector vẫn đọc chữ đã sửa.
 - **Thuật ngữ IT tiếng Việt** (quyết định 10/11 số 3): thêm câu và thuật ngữ vào kit sau, theo cùng định dạng `cau-ghi-am.jsonl`;
   `check_kit.py` kiểm.
 - **Buổi tiếng Anh:** cùng `app/asr_fix`, cần bộ đo riêng.

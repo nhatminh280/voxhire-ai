@@ -236,3 +236,13 @@ def test_oversize_asr_is_trimmed_never_refused(caplog):
     # the turn's own fields keep their validation
     with pytest.raises(ValueError):
         EVENT_ADAPTER.validate_python({"type": "candidate_spoke", "ts": 1, "asr": segs})
+
+
+@pytest.mark.parametrize("bad", ["x", 5, {"raw": "a"}, [{"no_raw": 1}], [{"raw": 3}], ["x"], [{"raw": "a", "replacements": "z"}],
+                                 [{"raw": "a", "replacements": [{"original": "o"}]}],
+                                 [{"raw": "a", "replacements": [{"original": "o", "replacement": "r", "layer": "zzz"}]}]])
+def test_malformed_asr_is_dropped_never_refused(bad, caplog):
+    with caplog.at_level("INFO"):
+        ev = EVENT_ADAPTER.validate_python({"type": "candidate_spoke", "text": "a", "ts": 1, "asr": bad})
+    assert ev.asr is None and ev.text == "a"
+    assert [r.getMessage() for r in caplog.records if "asr dropped" in r.getMessage()] == ["asr dropped: malformed"]

@@ -25,14 +25,13 @@ from app.contracts import (
     EVENT_ADAPTER,
     EXTERNAL_EVENTS,
     AsrLogEntry,
-    AsrSegment,
     Event,
     InterviewContext,
     InterviewRequest,
     InterviewState as S,
     TranscriptTurn,
     Variant,
-    trim_asr,
+    clean_asr,
 )
 from app.orchestrator.actions import END_STATES, actions_from_trace
 from app.orchestrator.config import TimingRules
@@ -199,8 +198,7 @@ class SessionStore:
                             "ts": max(at, self._held_at.pop(interview_id, at))}
                     first = self._parse(body)  # without asr: a held line is never lost over audit data
                     if held_asr:
-                        first = first.model_copy(update={"asr": [AsrSegment.model_validate(x)
-                                                                 for x in trim_asr(held_asr)]})
+                        first = first.model_copy(update={"asr": clean_asr(held_asr)})
                 elif ev.type == "candidate_spoke" and not due and self._say_queued(interview_id) \
                         and (ctx.state == S.in_qa or (ctx.state == S.in_coding and ctx.post_problem_open)):
                     # I1: hand over the queued question first; this line waits (not applied, not lost)
@@ -215,11 +213,13 @@ class SessionStore:
                     self._held_at.pop(interview_id, None)
                     text, held_asr = self._take_held(interview_id, ev.text)
                     update: dict[str, Any] = {"text": text}
-                    asr = trim_asr(held_asr + [x.model_dump(mode="json") for x in ev.asr or []])
+                    asr = clean_asr(held_asr + [x.model_dump(mode="json") for x in ev.asr or []])
                     if asr:  # held segments first, then this event's own, trimmed to the cap
-                        update["asr"] = [AsrSegment.model_validate(x) for x in asr]
+                        update["asr"] = asr
                     ev = ev.model_copy(update=update)
-                    event = {**event, "text": ev.text, **({"asr": asr} if asr else {})}
+                    event = {**event, "text": ev.text}
+                    if asr:
+                        event["asr"] = [x.model_dump(mode="json") for x in asr]
             if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):

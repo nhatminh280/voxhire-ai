@@ -1025,3 +1025,15 @@ async def test_held_plus_own_asr_over_cap_is_trimmed_not_refused(store, clock):
     ctx = await _state(store)
     assert (await _candidate_lines(store)).count("em nộp bài nhé à dạ độ phức tạp O(n) ạ") == 1
     assert len(ctx.asr_log[-1].segments) == 30 and ctx.asr_log[-1].segments[0].raw == "a0"
+
+
+async def test_held_line_with_malformed_asr_is_kept(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", {**EARLY, "asr": [{"no_raw": 1}]})  # dropped at parse: the line is held, no asr kept
+    assert store._held == {"i1": ["em nộp bài nhé"]} and store._held_asr == {}
+    store._held_asr["i1"] = [{"no_raw": 1}]  # even a bad stored value cannot refuse the line
+    clock.advance(5)
+    v = await store.send("i1", {"type": "candidate_left"})
+    assert v.state == "disconnected" and (await _candidate_lines(store)).count("em nộp bài nhé") == 1
+    assert (await _state(store)).asr_log == []
