@@ -65,9 +65,17 @@ class FakeClient:
         self.vocab_terms: list[str] = []
         self.vocab_error: Exception | None = None
         self.vocab_delay = 0.0
+        self.vocab_queue: list[tuple[float, list[str]]] = []  # when non-empty: per call (delay, terms), in order
+        self.vocab_raw = None  # when set: the exact response to return
 
     async def vocabulary(self, interview_id: str) -> dict:
         self.vocab_calls += 1
+        if self.vocab_queue:
+            delay, terms = self.vocab_queue.pop(0)
+            await asyncio.sleep(delay)
+            return {"interview_id": interview_id, "phase": "qa", "terms": terms}
+        if self.vocab_raw is not None:
+            return self.vocab_raw
         if self.vocab_delay:
             await asyncio.sleep(self.vocab_delay)
         if self.vocab_error:
@@ -3246,3 +3254,128 @@ async def test_last_said_tracks_spoken_line():
     assert rig.driver.last_said == ""
     await rig.driver.run([{"say": "Câu một"}, {"say": "Câu hai"}])
     assert rig.driver.last_said == "Câu hai" and rig.said == ["Câu một", "Câu hai"]
+
+
+# ---------- review fixes: asr data never loses a turn (I-1) ----------
+
+NAN_SEG = {"raw": "x", "replacements": [{"original": "a", "replacement": "b", "layer": "llm", "score": float("nan")}]}
+
+
+def _real_client_rig(*, delay: float = 0.0):
+    """Rig whose client is a real OrchestratorClient on a MockTransport: bodies are really JSON-encoded."""
+    bodies: list[dict] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if delay:
+            await asyncio.sleep(delay)
+        extra = {"retracted": 1} if len(bodies) > 1 else {}
+        return httpx.Response(200, json={**view("in_qa", [{"say": f"Đáp {len(bodies)}"}]), **extra})
+
+    rig = Rig()
+    rig.client = rig.driver._client = _client(handler)
+    return rig, bodies
+
+
+async def test_unserializable_asr_never_loses_the_first_send(caplog):
+    rig, bodies = _real_client_rig()
+    with caplog.at_level(logging.INFO):
+        await rig.driver.on_candidate_turn("lời ứng viên", [NAN_SEG])
+    assert bodies == [{"type": "candidate_spoke", "text": "lời ứng viên"}]  # sent, no asr key
+    assert rig.said == ["Đáp 1"]  # no apology
+    assert "asr dropped" in caplog.text and "lời ứng viên" not in caplog.text
+
+
+async def test_unserializable_asr_never_loses_the_merge_send():
+    rig, bodies = _real_client_rig(delay=0.05)
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo", [SEG_A]))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("bạn nghe", [NAN_SEG])
+    await first
+    assert bodies[0]["asr"] == [SEG_A]
+    assert bodies[1] == {"type": "candidate_spoke", "text": "bạn nghe", "merge": True}
+    assert rig.said == ["Đáp 2"]
+
+
+async def test_unserializable_asr_on_a_continuation_turn_is_dropped_too():
+    rig, bodies = _real_client_rig()
+    rig.driver._continuation = True
+    rig.driver._cut_seen_at = rig.clock.t
+    await rig.driver.on_candidate_turn("B", [NAN_SEG])
+    assert bodies == [{"type": "candidate_spoke", "text": "B", "merge": True}]
+
+
+def test_asr_body_drops_what_will_not_serialize():
+    assert op._asr_body([NAN_SEG]) == {}
+    assert op._asr_body([{"raw": "x", "replacements": [{"original": "a", "replacement": object()}]}]) == {}
+    assert op._asr_body([{"raw": "x", "replacements": [{"original": "a", "replacement": "b", "score": 0.5}]}])["asr"]
+    assert op._asr_body(None) == {} and op._asr_body([]) == {}
+
+
+# ---------- review fixes: vocabulary retries, ordering, shape ----------
+
+async def test_coding_vocabulary_fetch_retries_after_a_failure_at_most_twice():
+    rig = Rig(on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.client.vocab_error = httpx.ReadTimeout("slow")
+    for _ in range(6):  # six in_coding responses, every fetch fails
+        await rig.driver._handle(view("in_coding"))
+        await _drain(rig.driver)
+    assert rig.client.vocab_calls == 3  # the first try + 2 retries
+
+
+async def test_coding_vocabulary_retry_stops_after_a_success():
+    got: list = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_error = httpx.ReadTimeout("slow")
+    await rig.driver._handle(view("in_coding"))
+    await _drain(rig.driver)
+    rig.client.vocab_error = None
+    rig.client.vocab_terms = ["pandas"]
+    await rig.driver._handle(view("in_coding"))  # retry succeeds
+    await _drain(rig.driver)
+    await rig.driver._handle(view("in_coding"))  # no more
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 2 and got == [["pandas"]]
+
+
+async def test_coding_vocabulary_is_not_retried_on_404():
+    rig = Rig(on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.client.vocab_error = httpx.HTTPStatusError(
+        "nope", request=httpx.Request("GET", "http://x"), response=httpx.Response(404))
+    for _ in range(3):
+        await rig.driver._handle(view("in_coding"))
+        await _drain(rig.driver)
+    assert rig.client.vocab_calls == 1  # an old server: do not poll it on every tick
+
+
+async def test_vocabulary_refreshes_are_serialized_older_never_wins():
+    got: list = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_queue = [(0.1, ["old"]), (0.0, ["new"])]  # the first call is slow
+    older = asyncio.create_task(rig.driver.refresh_vocabulary())
+    await asyncio.sleep(0.01)
+    await rig.driver.refresh_vocabulary()  # started later: must be applied after the older one
+    await older
+    assert got == [["old"], ["new"]] and rig.driver._vocab_terms == ["new"]
+
+
+@pytest.mark.parametrize("raw", [{"terms": "FastAPI"}, {"terms": [1, 2]}, {"terms": None}, {}, ["FastAPI"]])
+async def test_malformed_vocabulary_response_is_a_failed_fetch(raw, caplog):
+    got: list = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_raw = raw
+    with caplog.at_level(logging.WARNING):
+        await rig.driver.refresh_vocabulary()
+    assert got == [] and "vocabulary fetch failed" in caplog.text

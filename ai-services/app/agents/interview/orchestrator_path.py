@@ -7,6 +7,7 @@ the server returns them.
 
 import asyncio
 import functools
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -26,6 +27,7 @@ END_RETRY_S = 1.0  # a backend end that returned False is retried once after thi
 UI_RETRY_S = 0.5  # (Claude chọn)
 BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
 VOCAB_TIMEOUT_S = 2.0  # the session vocabulary is optional: a slow Orchestrator must not hold the worker (Claude chọn)
+VOCAB_CODING_RETRIES = 2  # a failed coding-part fetch is tried again on later in_coding responses, this often (Claude chọn)
 _REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
 _REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
 # Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
@@ -85,8 +87,17 @@ class OrchestratorUnavailable(Exception):
 def _asr_body(asr: list[dict] | None) -> dict:
     """The ``asr`` key of a candidate_spoke body, only when there is something to send. Clamped to the contract's
     caps (30 segments, raw 4000 chars, 20 replacements per segment, 80 chars a side): the server trims too, this is
-    defense in depth so an oversize payload never leaves the worker."""
-    return {"asr": trim_asr(asr)} if asr else {}
+    defense in depth so an oversize payload never leaves the worker. Total: a payload that will not JSON-serialize
+    (NaN score, non-str field) is dropped whole (the turn goes without ``asr``), it never raises."""
+    if not asr:
+        return {}
+    try:
+        trimmed = trim_asr(asr)
+        json.dumps(trimmed, allow_nan=False)  # httpx encodes with allow_nan=False: NaN / non-str fields raise
+    except Exception:  # noqa: BLE001 - audit data must never cost the candidate's turn: send it without
+        logger.info("asr dropped: not serializable (%d segments)", len(asr))  # counts only
+        return {}
+    return {"asr": trimmed}
 
 
 def _never_raise(fn):
@@ -199,6 +210,8 @@ class OrchestratorDriver:
         self._on_vocabulary = on_vocabulary
         self._vocab_terms: list[str] = []
         self._coding_seen = False
+        self._coding_retries = 0  # re-arms of the coding fetch after a failure (at most VOCAB_CODING_RETRIES)
+        self._vocab_lock = asyncio.Lock()  # one refresh at a time (fetch + push)
         self._bg: set[asyncio.Task] = set()
         self.last_said = ""  # the line the agent spoke last (the ASR fixer's "question")
         self._run_lock = asyncio.Lock()  # one action list at a time on the line
@@ -492,8 +505,8 @@ class OrchestratorDriver:
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") == "in_coding" and not self._coding_seen:
-            self._coding_seen = True  # the coding part adds terms (the problem's): fetch them once
-            self._refresh_vocabulary_soon()
+            self._coding_seen = True  # the coding part adds terms (the problem's): fetch them
+            self._refresh_vocabulary_soon(coding=True)
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
         if any("say" in a for a in resp.get("actions") or []):
@@ -648,33 +661,53 @@ class OrchestratorDriver:
             logger.warning("interview %s: still disconnected %.0f s after the rejoin window; "
                            "giving up", self._id, cap_s)
 
-    def _refresh_vocabulary_soon(self) -> None:
+    def _refresh_vocabulary_soon(self, *, coding: bool = False) -> None:
         """Fetch the vocabulary as a background task: never on a turn's path (the GET waits for the session
         lock behind a running turn on the server, contract 3.5). Only called once the worker's own send has
-        returned. No ``on_vocabulary``: nothing to feed, no GET."""
+        returned. No ``on_vocabulary``: nothing to feed, no GET. ``coding``: the fetch for the coding part, which
+        is re-armed (at most ``VOCAB_CODING_RETRIES`` times) when it fails, so a tick that held the server lock
+        past the deadline does not cost the coding terms for the whole session."""
         if self._on_vocabulary is None or self.ended:
             return
         try:
-            task = asyncio.get_running_loop().create_task(self.refresh_vocabulary())
+            task = asyncio.get_running_loop().create_task(self._vocabulary_task(coding))
         except RuntimeError:  # no loop (a sync caller): nothing to schedule on
             return
         self._bg.add(task)
         task.add_done_callback(self._bg.discard)
 
     @_never_raise
+    async def _vocabulary_task(self, coding: bool) -> None:
+        done = await self._refresh_vocabulary()
+        if coding and not done and self._coding_retries < VOCAB_CODING_RETRIES:
+            self._coding_retries += 1
+            self._coding_seen = False  # the next in_coding response tries again
+
+    @_never_raise
     async def refresh_vocabulary(self) -> None:
         """Fetch the session vocabulary; changed terms go to ``on_vocabulary``. The vocabulary is optional: it
         has a hard total deadline (httpx's own timeout is per phase) and any failure keeps the old terms."""
+        await self._refresh_vocabulary()
+
+    async def _refresh_vocabulary(self) -> bool:
+        """True when nothing is left to do (applied, unchanged, no ``on_vocabulary``, or a 404: an old server
+        without the endpoint); False after a failure worth retrying. Refreshes run one at a time, so an older,
+        slower fetch can never be applied after a newer one."""
         if self._on_vocabulary is None:
-            return
-        try:
-            data = await asyncio.wait_for(self._client.vocabulary(self._id), VOCAB_TIMEOUT_S)
-            terms = [str(t) for t in data["terms"]]
-            if terms != self._vocab_terms:
-                await self._on_vocabulary(terms)
-                self._vocab_terms = terms
-        except Exception as exc:  # noqa: BLE001 - optional: keep the old terms; the type only, never a message
-            logger.warning("vocabulary fetch failed: %s", type(exc).__name__)
+            return True
+        async with self._vocab_lock:
+            try:
+                data = await asyncio.wait_for(self._client.vocabulary(self._id), VOCAB_TIMEOUT_S)
+                terms = data.get("terms") if isinstance(data, dict) else None
+                if not isinstance(terms, list) or not all(isinstance(t, str) for t in terms):
+                    raise ValueError("terms is not a list of strings")  # a bad shape is a failed fetch
+                if terms != self._vocab_terms:
+                    await self._on_vocabulary(terms)
+                    self._vocab_terms = terms
+            except Exception as exc:  # noqa: BLE001 - optional: keep the old terms; the type only, never a message
+                logger.warning("vocabulary fetch failed: %s", type(exc).__name__)
+                return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404
+        return True
 
     def _drop_held(self) -> None:
         """Forget the fragments waiting to be merged (their turn failed or the call ended)."""
@@ -749,10 +782,10 @@ class OrchestratorDriver:
         the first send as the continuation of the previous turn (R4)."""
         started = self._clock()
         fragments = 1
+        body = {"type": "candidate_spoke", "text": text, **({"merge": True} if merge else {}), **_asr_body(asr)}
         async with self._send_lock:
             try:
-                resp = await self._post({"type": "candidate_spoke", "text": text,
-                                         **({"merge": True} if merge else {}), **_asr_body(asr)})
+                resp = await self._post(body)
             except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
                 logger.warning("orchestrator candidate_spoke failed: %s", exc)
                 self._turn_open = False
@@ -767,9 +800,9 @@ class OrchestratorDriver:
                 held, self._merge_buf = self._merge_buf, []
                 held_asr, self._merge_asr = self._merge_asr, []
                 fragments += len(held)
+                merge_body = {"type": "candidate_spoke", "text": " ".join(held), "merge": True, **_asr_body(held_asr)}
                 try:
-                    nxt = await self._post({"type": "candidate_spoke", "text": " ".join(held), "merge": True,
-                                            **_asr_body(held_asr)})
+                    nxt = await self._post(merge_body)
                 except Exception as exc:  # noqa: BLE001 - the held response is still the answer so far
                     logger.warning("orchestrator candidate_spoke (merge) failed: %s", exc)
                     self._turn_open = False

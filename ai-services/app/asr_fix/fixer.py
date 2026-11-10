@@ -65,7 +65,9 @@ class AsrFixer:
         # (Claude chọn) hai ngưỡng chỉ để bộ đo quét; worker dùng mặc định của matcher
         self._thresholds = {"replace_min": replace_min, "suspect_min": suspect_min}
         self._vocab: Vocabulary | None = None
-        self.in_flight = 0  # số lời gọi `fix` đang chạy (stt_in_flight của G2 sẽ cộng số này)
+        # Số lời gọi `fix` đang chạy (stt_in_flight của G2 sẽ cộng số này): đếm chữ còn CHỜ gửi đi, không đếm CPU. Quá trần
+        # thì `fix` trả chữ thô ngay và `in_flight` giảm, dù thread `match` bị bỏ lại có thể còn chạy nốt ở nền.
+        self.in_flight = 0
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -142,6 +144,8 @@ def _apply(text: str, proposals: Sequence[AsrReplacement]) -> tuple[str, list[As
     for p in proposals:
         if guard.violation(p.original, p.replacement):
             continue
+        if p.score is not None and not math.isfinite(p.score):
+            continue  # NaN / inf would not survive JSON on the way to the Orchestrator
         span = guard.locate(text, p.original)
         if span is None:
             continue

@@ -113,6 +113,20 @@ async def test_corrector_replacement_breaking_a_rule_is_dropped():
     assert r.text == SENTENCE and r.segment.replacements == [] and r.llm == "ok"
 
 
+@pytest.mark.parametrize("score", [float("nan"), float("inf"), float("-inf")])
+async def test_corrector_proposal_with_a_non_finite_score_is_dropped(score):
+    bad = AsrReplacement(original="bản đồ", replacement="pandas", layer="llm", score=score)
+    f = await _fixer(["pandas"], corrector=FakeCorrector([bad]))
+    r = await f.fix(SENTENCE)
+    assert r.text == SENTENCE and r.segment.replacements == [] and r.llm == "ok"
+
+
+async def test_corrector_proposal_with_a_finite_or_no_score_is_kept():
+    ok = AsrReplacement(original="bản đồ", replacement="pandas", layer="llm", score=0.9)
+    f = await _fixer(["pandas"], corrector=FakeCorrector([ok]))
+    assert (await f.fix(SENTENCE)).text == "xử lý bằng pandas trước"
+
+
 async def test_fix_total_time_is_capped(monkeypatch):
     def slow_match(*a, **k):
         time.sleep(0.5)  # chạy trong thread: bị bỏ lại, `fix` không chờ
