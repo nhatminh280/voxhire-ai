@@ -236,16 +236,6 @@ class OrchestratorDriver:
             return True
         if self._user_speaking is None or self._user_stopped_at is None or self._stt_in_flight is None:
             return self._user_busy()
-        return self.has_speech_beyond_text()
-
-    def has_speech_beyond_text(self) -> bool:
-        """G2 (live suite S4): more speech is pending beyond the kept text, so the kept FINAL is not the
-        whole turn. True when the candidate speaks now, an STT request is running, or they stopped a
-        moment ago (quiet window) and no segment outcome (kept / dropped / empty) has come since
-        (``>=``: no outcome yet counts as pending). Same hooks as ``has_pending_turn``. Without the hooks
-        nothing is known: False (the kept FINAL stands)."""
-        if self._user_speaking is None or self._user_stopped_at is None or self._stt_in_flight is None:
-            return False
         if self._user_speaking() or self._stt_in_flight() > 0:
             return True
         if not self._user_busy():  # outside the quiet window
