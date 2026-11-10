@@ -74,10 +74,6 @@ POST /api/v1/interviews/{id}/approve           {reviewed: [questions, assignment
   -> DRAFT -> SCHEDULED
 ```
 
-`POST /api/v1/interviews/generate-link` is a deprecated alias that runs the three
-steps inline in one request — with no HR review, so it answers 410 unless
-`allow_unreviewed_links` is on (the test suites turn it on).
-
 A candidate joining:
 
 ```text
@@ -115,7 +111,6 @@ POST /api/v1/interviews/{id}/end
 | `PUT` | `/api/v1/interviews/{id}/assignment` | Hand edit of the draft's whole test (problems / quiz questions); draft only |
 | `POST` | `/api/v1/interviews/{id}/approve` | Needs `reviewed: [questions, assignment, script]`; re-validate the slot, mint room + meeting link, send the invite, → SCHEDULED; locks the questions, test and script |
 | `POST` | `/api/v1/interviews/{id}/resend-invite` | Re-mint the link from the current public URL and resend (SCHEDULED only) |
-| `POST` | `/api/v1/interviews/generate-link` | Deprecated alias: draft + plan + approve in one request, no HR review — 410 unless `allow_unreviewed_links` |
 | `GET` | `/api/v1/interviews` | Interviews for the HR user or a service caller |
 | `GET` | `/api/v1/interviews/{id}` | Interview details (owning HR or service key only) |
 | `GET` | `/api/v1/interviews/{id}/candidate-view` | The candidate room's view: no plan text, report or CV; MCQ key only after submission |
@@ -152,7 +147,7 @@ Every `/interviews/{id}/…` route accepts one of three credentials, checked by
 
 The candidate token is the `?t=` part of the meeting link (signed with
 `JWT_SECRET`, scope `candidate`, valid until a day past the slot). It opens
-`candidate-view`, `join-token`, chat, transcript read, the code / sandbox /
+`candidate-view`, `join-token`, transcript read, the code / sandbox /
 answer sync, run-code, code-assist, submit-assignment, recording upload,
 proctor events and `/end`. The HR detail, transcript append, `ui-command`,
 `switch-mode`, assistant toggles and `generate-assignment` are staff-only.

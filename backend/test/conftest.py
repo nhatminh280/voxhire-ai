@@ -79,19 +79,12 @@ async def app_client(_db_ready, tmp_path_factory):
     from app.databases.session import Base, get_session
     from app.databases.session import engine as app_engine
     from app.main import app
-    # Register the two orphan models (nothing in app.main's import chain
-    # pulls them in): the shared scratch DB carries their tables — the
-    # seeder's full model registration creates them — and drop_all only
-    # drops what this process's metadata knows.
-    from app.models import coding_assignment, qa_record  # noqa: F401
     from app.models.user import User
     from app.schemas.assignment import Assignment
     from app.schemas.plan import InterviewPlan
     from app.services.auth_service import create_access_token, hash_password
 
     settings.storage_dir = str(tmp_path_factory.mktemp("storage"))
-    # The suite drives the one-shot /generate-link alias (no HR review step).
-    settings.allow_unreviewed_links = True
 
     engine = create_async_engine(TEST_DB_URL)
     sessionmaker = async_sessionmaker(
@@ -99,6 +92,13 @@ async def app_client(_db_ready, tmp_path_factory):
     )
 
     async with engine.begin() as conn:
+        # Tables of models that no longer exist (removed as never used) may
+        # linger in a scratch DB an older seeder built; their FKs onto
+        # interviews would block drop_all, which only knows today's models.
+        await conn.execute(text(
+            "DROP TABLE IF EXISTS coding_submissions, coding_assignments, "
+            "interview_qa_records, interview_questions CASCADE"
+        ))
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
 

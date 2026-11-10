@@ -293,15 +293,8 @@ class InterviewSummary(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(
         default="",
-        description="Candidate message; send empty string to start the interview",
+        description="The line the interviewer should speak (send-agent-message)",
     )
-
-
-class ChatResponse(BaseModel):
-    response: str
-    is_final: bool
-    question_number: int
-    total_questions: int
 
 
 class ProctorEventRequest(BaseModel):

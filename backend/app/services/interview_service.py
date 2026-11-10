@@ -61,13 +61,12 @@ async def create_draft(
 ) -> tuple[Interview, CVFields]:
     """Persist a DRAFT interview row (review-before-link) — no plan, no link.
 
-    Mirrors the deprecated /generate-link alias's input handling (CV upload +
-    field extraction + slot auto-pick) but skips every LLM call and the room
-    mint: the Planning and Assignment agents run in a background task right
-    after this returns, and the meeting link is only minted at approval
-    (approve_draft below). The row stays DRAFT until then, so the
-    SCHEDULED-only expiry sweep never touches it and the slot can be
-    re-validated at approve time.
+    Handles the inputs (CV upload + field extraction + slot auto-pick) but
+    skips every LLM call and the room mint: the Planning and Assignment
+    agents run in a background task right after this returns, and the
+    meeting link is only minted at approval (approve_draft below). The row
+    stays DRAFT until then, so the SCHEDULED-only expiry sweep never touches
+    it and the slot can be re-validated at approve time.
     """
     interview_id = uuid4()
 

@@ -1,6 +1,6 @@
-"""Link-generation routes: available slots, the deprecated /generate-link
-alias, draft interview (review-before-link), plan refine, hand edit of the
-question set, approve, and the invite resend."""
+"""Link-generation routes: available slots, draft interview
+(review-before-link), plan refine, hand edit of the question set, approve,
+and the invite resend."""
 
 import logging
 from datetime import datetime, timezone
@@ -23,7 +23,6 @@ from app.api.interviews._shared import (
     _ch_system_event,
     _get_or_404,
     _kick_plan_background,
-    _plan_background,
     _plan_config,
 )
 from app.common.enums import InterviewStatus
@@ -181,112 +180,6 @@ async def get_slots(
 
 
 @router.post(
-    "/generate-link",
-    response_model=GenerateLinkResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Generate an interview link from a CV file + JD text",
-    deprecated=True,
-)
-async def generate_link(
-    request: Request,
-    cv_file: UploadFile | None = File(None, description="Candidate CV (PDF, DOCX, or TXT)"),
-    jd_text: str = Form(..., description="Job description as plain text"),
-    position: str | None = Form(None, description="Role / position title"),
-    special_requirements: str | None = Form(None),
-    candidate_name: str | None = Form(None),
-    candidate_email: str | None = Form(None),
-    interview_language: str = Form("en", description="Interview language: 'en' or 'vi'"),
-    scheduled_at: str | None = Form(None, description="ISO-8601 UTC datetime for the slot (optional)"),
-    level: str | None = Form(None, description="Seniority: intern / junior / mid / senior (blank or 'auto' = infer)"),
-    coding_mode: str | None = Form(None, description="Coding task type override: dsa / project (blank or 'auto' = rule by level + position)"),
-    config: str | None = Form(None, description="HR interview checklist: a JSON InterviewConfig (blank = none)"),
-    session: AsyncSession = Depends(get_session),
-    current_user: User = Depends(get_current_user),
-) -> GenerateLinkResponse:
-    """DEPRECATED alias for the review-before-link flow, kept so existing
-    clients keep working: draft → wait for the background planning → approve,
-    back to back. New callers should POST /draft, review/refine the plan,
-    then POST /{id}/approve (the invite email is sent at approval).
-
-    It approves without HR reading the AI-drafted questions, test and
-    script, so it is refused (410) unless ``allow_unreviewed_links`` is on
-    (test suites, load scripts)."""
-    if not settings.allow_unreviewed_links:
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE,
-            detail="Interviews need HR review: POST /draft, review the plan and "
-            "the test, then POST /{id}/approve",
-        )
-    cv_bytes, cv_filename = await _read_cv(cv_file)
-    parsed_level = _parse_choice(level, _LEVELS, "level")
-    parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
-    parsed_config = _parse_config(config)
-    parsed_language = _parse_language(interview_language)
-    parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
-
-    interview, cv_fields = await interview_service.create_draft(
-        session,
-        cv_filename=cv_filename,
-        cv_bytes=cv_bytes,
-        jd_text=jd_text,
-        position=position,
-        special_requirements=special_requirements,
-        candidate_name=candidate_name,
-        candidate_email=candidate_email,
-        language=parsed_language,
-        scheduled_at=parsed_scheduled_at,
-        created_by=current_user.id,
-        level=parsed_level,
-        coding_mode=parsed_coding_mode,
-        config=parsed_config,
-    )
-
-    # The review-before-link pipeline run inline: the same background task
-    # /draft kicks (own DB session), awaited here, then the approve mint.
-    await _plan_background(interview.id)
-    # _plan_background commits through its own session — re-read the row so
-    # this session sees the landed plan (expire_on_commit=False would
-    # otherwise keep the pre-plan snapshot forever).
-    await session.refresh(interview)
-    if not interview.plan:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Planning did not produce a plan — create a draft and retry",
-        )
-    interview = await interview_service.approve_draft(session, interview)
-
-    await activity_log_service.log(
-        session,
-        "link_generated",
-        interview_id=interview.id,
-        actor_type="hr",
-        event_data={"position": position, "candidate_name": candidate_name},
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
-    )
-    await session.commit()
-
-    # Best-effort invite email (meeting link + slot) to the candidate.
-    # mail_service swallows every error, so this can never fail the 201.
-    invite = await mail_service.send_interview_invite(interview)
-
-    return GenerateLinkResponse(
-        interview_id=interview.id,
-        candidate_name=interview.candidate_name,
-        position=interview.position,
-        language=interview.language,
-        status=interview.status,
-        meeting_url=interview.meeting_url,
-        room_name=interview.room_name,
-        scheduled_at=interview.scheduled_at,
-        invite_email_sent=invite.sent,
-        plan=InterviewPlan.model_validate(interview.plan),
-        assignment=interview.assignment,
-        cv_fields=cv_fields,
-    )
-
-
-@router.post(
     "/draft",
     response_model=DraftResponse,
     status_code=status.HTTP_201_CREATED,
@@ -308,8 +201,8 @@ async def create_draft(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> DraftResponse:
-    """Review-before-link: same multipart inputs as /generate-link, but the
-    201 returns as soon as the DRAFT row is persisted — the Planning and
+    """Review-before-link: the 201 returns as soon as the DRAFT row is
+    persisted — the Planning and
     Assignment agents run in a background task and the UI is notified via
     SSE ``plan_ready`` (or polls GET /interviews/{id}). No meeting link, no
     invite email: those move to POST /{id}/approve.

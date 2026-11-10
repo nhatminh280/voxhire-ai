@@ -42,7 +42,6 @@ from app.models.user import User
 from app.schemas.interview import (
     CandidateInterviewView,
     ChatRequest,
-    ChatResponse,
     EndInterviewResponse,
     JoinTokenResponse,
     ProctorEventRequest,
@@ -57,7 +56,6 @@ from app.services import (
     activity_log_service,
     candidate_session,
     candidate_view,
-    interview_agent,
     livekit_service,
     orchestrator_client,
     problem_service,
@@ -466,80 +464,6 @@ async def release_candidate_session(
     interview = await _get_or_404(session, interview_id)
     if candidate_session.release(interview, req.session_id):
         await session.commit()
-
-
-@router.post(
-    "/{interview_id}/chat",
-    dependencies=[CANDIDATE_OR_STAFF],
-    response_model=ChatResponse,
-    summary="Send a message to the mock interview agent",
-)
-async def chat(
-    request: Request,
-    interview_id: UUID,
-    req: ChatRequest,
-    session: AsyncSession = Depends(get_session),
-) -> ChatResponse:
-    interview = await _get_or_404(session, interview_id)
-    if interview.status == InterviewStatus.COMPLETED:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Interview already completed",
-        )
-
-    if interview.status == InterviewStatus.SCHEDULED:
-        interview.status = InterviewStatus.IN_PROGRESS
-        await session.commit()
-        await session.refresh(interview)
-
-    response, is_final, q_num, total_q = interview_agent.process_message(
-        str(interview_id), interview, req.message
-    )
-
-    # Persist conversation turn to DB so the agent MCP server can read it.
-    history: list = list(interview.conversation_history or [])
-    if req.message:
-        history.append({"role": "candidate", "content": req.message})
-    history.append({"role": "agent", "content": response})
-    interview.conversation_history = history
-
-    event = "interview_started" if not req.message else "chat_message_sent"
-    await activity_log_service.log(
-        session,
-        event,
-        interview_id=interview.id,
-        actor_type="candidate",
-        event_data={
-            "question_number": q_num,
-            "total_questions": total_q,
-            "is_final": is_final,
-            "message_length": len(req.message),
-        },
-        ip_address=request.client.host if request.client else None,
-    )
-    await session.commit()
-
-    if is_final and interview.room_name and interview.plan:
-        plan = InterviewPlan.model_validate(interview.plan)
-        if plan.assignment_brief:
-            try:
-                await livekit_service.send_room_data(
-                    interview.room_name,
-                    {
-                        "type": "ui:switch_mode",
-                        "mode": "code",
-                        "problem": {"assignment_brief": plan.assignment_brief},
-                    },
-                )
-            except Exception:
-                pass  # LiveKit unavailable — frontend stays in current mode
-
-    return ChatResponse(
-        response=response,
-        is_final=is_final,
-        question_number=q_num,
-        total_questions=total_q,
-    )
 
 
 @router.post(

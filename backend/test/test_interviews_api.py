@@ -67,12 +67,18 @@ def _form():
     }
 
 
-async def _create(client):
-    resp = await client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
-    )
+async def _scheduled(client, **form_extra):
+    """HR's real flow to a SCHEDULED interview: draft, wait for the
+    background plan, approve with the review confirmation. The approve body
+    keeps the slot held at draft time (``scheduled_at`` in form_extra)."""
+    iid = await _draft(client, **form_extra)
+    resp = await client.post(f"/api/v1/interviews/{iid}/approve", json=_REVIEWED)
     assert resp.status_code == 201, resp.text
-    return resp.json()["interview_id"]
+    return resp.json()
+
+
+async def _create(client):
+    return (await _scheduled(client))["interview_id"]
 
 
 async def _wait_status(client, interview_id, status, tries: int = 50):
@@ -115,12 +121,8 @@ async def test_health(app_client):
     assert resp.json()["status"] == "ok"
 
 
-async def test_generate_link_full_flow(app_client):
-    resp = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
-    )
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
+async def test_approve_returns_the_full_link_payload(app_client):
+    body = await _scheduled(app_client)
 
     assert body["status"] == "scheduled"
     # The link carries the candidate token (?t=) bound to this interview.
@@ -133,14 +135,6 @@ async def test_generate_link_full_flow(app_client):
     # CV extraction surfaced fields
     assert body["cv_fields"]["email"] == "a.nguyen@example.com"
     assert "Python" in body["cv_fields"]["skills"]
-
-
-async def test_generate_link_rejects_empty_cv(app_client):
-    files = {"cv_file": ("empty.txt", io.BytesIO(b""), "text/plain")}
-    resp = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=files
-    )
-    assert resp.status_code == 400
 
 
 async def test_draft_full_flow(app_client):
@@ -306,13 +300,9 @@ async def test_approve_rejects_explicit_full_slot(app_client, monkeypatch):
     assert resp.status_code == 201, resp.text
     iid = resp.json()["interview_id"]
 
-    # The alias fills that slot (draft rows do not count toward capacity).
-    fill = await app_client.post(
-        "/api/v1/interviews/generate-link",
-        data={**_form(), "scheduled_at": slot},
-        files=_cv_file(),
-    )
-    assert fill.status_code == 201, fill.text
+    # A second interview, approved first, fills that slot (draft rows do
+    # not count toward capacity).
+    await _scheduled(app_client, scheduled_at=slot)
 
     await _wait_plan(app_client, iid)
     approve = await app_client.post(
@@ -339,12 +329,7 @@ async def test_approve_auto_repicks_a_taken_held_slot(app_client, monkeypatch):
     assert resp.status_code == 201, resp.text
     iid = resp.json()["interview_id"]
 
-    fill = await app_client.post(
-        "/api/v1/interviews/generate-link",
-        data={**_form(), "scheduled_at": slot.isoformat()},
-        files=_cv_file(),
-    )
-    assert fill.status_code == 201, fill.text
+    await _scheduled(app_client, scheduled_at=slot.isoformat())  # fills it
 
     await _wait_plan(app_client, iid)
     approve = await app_client.post(f"/api/v1/interviews/{iid}/approve", json=_REVIEWED)
@@ -590,10 +575,7 @@ async def test_resend_invite_remints_the_meeting_url(app_client, monkeypatch):
 
 
 async def test_get_interview_and_list(app_client):
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
-    )
-    iid = create.json()["interview_id"]
+    iid = await _create(app_client)
 
     detail = await app_client.get(f"/api/v1/interviews/{iid}")
     assert detail.status_code == 200
@@ -645,12 +627,7 @@ async def test_join_token_marks_in_progress(app_client, monkeypatch):
     # is joinable now. Without this the auto-picked future slot 403s with
     # session_not_open.
     slot = datetime.now(timezone.utc) + timedelta(minutes=5)
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link",
-        data={**_form(), "scheduled_at": slot.isoformat()},
-        files=_cv_file(),
-    )
-    iid = create.json()["interview_id"]
+    iid = (await _scheduled(app_client, scheduled_at=slot.isoformat()))["interview_id"]
 
     token_resp = await app_client.get(f"/api/v1/interviews/{iid}/join-token")
     assert token_resp.status_code == 200
@@ -680,10 +657,7 @@ async def test_transcript_append_persists_and_broadcasts_agent_turn(
 
     monkeypatch.setattr(livekit_service, "send_room_data", fake_send_room_data)
 
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
-    )
-    iid = create.json()["interview_id"]
+    iid = await _create(app_client)
 
     resp = await app_client.post(
         f"/api/v1/interviews/{iid}/transcript/append",
@@ -711,10 +685,7 @@ async def test_transcript_append_persists_and_broadcasts_agent_turn(
 async def test_transcript_append_persists_engine_tags(app_client):
     """P10b: the question-engine tags (phase_id / question_id / kind) persist
     additively and round-trip through the GET transcript endpoint."""
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
-    )
-    iid = create.json()["interview_id"]
+    iid = await _create(app_client)
 
     turns = [
         {
@@ -749,10 +720,7 @@ async def test_transcript_append_persists_engine_tags(app_client):
 
 
 async def test_transcript_append_rejects_unknown_kind(app_client):
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link", data=_form(), files=_cv_file()
-    )
-    iid = create.json()["interview_id"]
+    iid = await _create(app_client)
 
     resp = await app_client.post(
         f"/api/v1/interviews/{iid}/transcript/append",
@@ -1038,12 +1006,7 @@ async def test_candidate_join_token_identity_is_server_chosen(
 
     # A slot already open for joining (see test_join_token_marks_in_progress).
     slot = datetime.now(timezone.utc) + timedelta(minutes=5)
-    create = await app_client.post(
-        "/api/v1/interviews/generate-link",
-        data={**_form(), "scheduled_at": slot.isoformat()},
-        files=_cv_file(),
-    )
-    iid = create.json()["interview_id"]
+    iid = (await _scheduled(app_client, scheduled_at=slot.isoformat()))["interview_id"]
 
     resp = await app_client.get(
         f"/api/v1/interviews/{iid}/join-token"
