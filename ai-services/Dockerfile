@@ -24,6 +24,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY ai-services/scripts/prefetch_models.py ./scripts/prefetch_models.py
 RUN python scripts/prefetch_models.py
 
+# Vietnamese word list for the ASR fix layer (CC BY-SA 4.0, never committed). Fetched before `COPY app` so the layer
+# stays cached across code changes; written outside app/ and found via ASR_FIX_VI_WORDS. A failed fetch never fails the
+# build: the layer then runs Latin-only.
+COPY ai-services/scripts/fetch_vi_words.py ./scripts/fetch_vi_words.py
+RUN python scripts/fetch_vi_words.py --out /app/vi_words \
+    || echo "vi_words: not fetched, layer 2 runs Latin-only"
+ENV ASR_FIX_VI_WORDS=/app/vi_words/vi_words.txt
+
 COPY ai-services/app ./app
 COPY ai-services/mock ./mock
 # Bundle non-secret YAML config into the image (works without volume mounts).
