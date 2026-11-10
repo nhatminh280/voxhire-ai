@@ -473,6 +473,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     }
 
     reminding = asyncio.Event()  # set while a proctoring reminder holds the line (R19)
+    # G2-C: set while a reminder is deferred (waiting for the candidate's turn): replies wait for it too
+    reminder_due = asyncio.Event()
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     driver = OrchestratorDriver(
@@ -482,6 +484,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         max_failures=settings.orchestrator_max_failures,
         unreachable_s=settings.orchestrator_unreachable_s,
         reminding=reminding,
+        reminder_due=reminder_due,
         user_busy=user_busy,
         agent_busy=agent_busy,
         user_speaking=user_busy.speaking_now,  # G2: same clock as the driver (time.monotonic)
@@ -543,6 +546,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             start_count=read_count(_room_metadata(ctx)),  # R7: a reload keeps the count
         ),
         on_mic_lock=mic.lock_changed,
+        reminder_due=reminder_due,
     )
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
@@ -1963,6 +1967,7 @@ def _wire_proctoring(
     pending_turn: Callable[[], bool] | None = None,
     turn_has_text: Callable[[], bool] | None = None,
     on_committed_turn: Callable[[str], None] | None = None,
+    reminder_due: asyncio.Event | None = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
 
@@ -2225,6 +2230,8 @@ def _wire_proctoring(
         loop = asyncio.get_running_loop()
         started = loop.time()
         logger.info("proctoring reminder deferred: candidate turn in progress")
+        if reminder_due is not None:
+            reminder_due.set()  # G2-C: replies made from now on wait for the reminder (cleared by _act)
         outcome = "timeout"
         while True:
             if closed.is_set():
@@ -2256,22 +2263,29 @@ def _wire_proctoring(
     async def _act(line: str, ending: bool, count: int, kind: str) -> None:
         # G2-C: with a candidate turn in progress, wait for it to be delivered BEFORE anything below
         # (no reminding flag, no pause, no mute): nothing is cut, so G2's rescue is the rare fallback.
-        if await _wait_for_turn() == "closed":
-            # The session closed meanwhile: speak nothing, mute nothing, and return before ``if ending:``
-            # (no second end_interview when HR's control:end or an earlier end already closed it). A
-            # candidate leave or reload does NOT end the interview here: the session close only sends
-            # candidate_left. The rejoin-window expiry then hands the session to HR (awaiting_hr), it is
-            # not an end_interview. The Nth-episode count is saved in room metadata, so after a rejoin the
-            # very next high signal ends it (ProctorEpisodes start_count).
-            if episodes is not None:
-                _release_line()  # never speaks into a closed session; just frees the line
-                _arm_still_timer()
-            return
-        # Block pacing while the warning itself is queued so it does not
-        # race the speech pipeline. Do not generate a resume turn here;
-        # the candidate's next answer should drive the next normal reply.
-        lock_id = f"proctor-{time.time_ns()}"
-        reminding.set()
+        # ``reminder_due`` is set by the wait (only when it really defers) and cleared right after
+        # ``reminding.set()`` (the reminder then holds the line itself) or on any exit: try/finally, so
+        # a closed session, a hook error or an exception can never leave a reply held.
+        try:
+            if await _wait_for_turn() == "closed":
+                # The session closed meanwhile: speak nothing, mute nothing, and return before ``if ending:``
+                # (no second end_interview when HR's control:end or an earlier end already closed it). A
+                # candidate leave or reload does NOT end the interview here: the session close only sends
+                # candidate_left. The rejoin-window expiry then hands the session to HR (awaiting_hr), it is
+                # not an end_interview. The Nth-episode count is saved in room metadata, so after a rejoin
+                # the very next high signal ends it (ProctorEpisodes start_count).
+                if episodes is not None:
+                    _release_line()  # never speaks into a closed session; just frees the line
+                    _arm_still_timer()
+                return
+            # Block pacing while the warning itself is queued so it does not
+            # race the speech pipeline. Do not generate a resume turn here;
+            # the candidate's next answer should drive the next normal reply.
+            lock_id = f"proctor-{time.time_ns()}"
+            reminding.set()  # before the clear below: the line is never free in between
+        finally:
+            if reminder_due is not None:
+                reminder_due.clear()
         if driver is not None:
             driver.pause()  # freeze the engine's per-question clock (P10b)
         try:

@@ -182,6 +182,7 @@ class Rig:
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
         self.reminding = asyncio.Event()
+        self.reminder_due = asyncio.Event()  # G2-C: a proctoring reminder is deferred, not yet speaking
         self.session = FakeSession(self.log, self.reminding)
         self.clock = FakeClock()
         self.busy = busy
@@ -192,7 +193,7 @@ class Rig:
         self.driver = OrchestratorDriver(
             self.client, self.backend, "iv-1", max_failures=max_failures,
             unreachable_s=unreachable_s, reminding=self.reminding,
-            user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
+            reminder_due=self.reminder_due, user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
             user_speaking=lambda: self.speaking, user_stopped_at=lambda: self.stopped_at,
             stt_in_flight=lambda: self.in_flight,
             clock=self.clock, report_playout=report_playout)
@@ -734,6 +735,65 @@ async def test_reminding_wait_is_capped(monkeypatch):
     rig.reminding.set()  # never cleared
     await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 2)
     assert rig.said == ["Câu hỏi"]
+
+
+async def test_reply_waits_while_a_reminder_is_due():
+    """G2-C: a reminder deferred for the candidate's turn holds the replies made meanwhile."""
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    rig.reminder_due.set()
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.2)  # several polls
+    assert rig.said == [] and not turn.done()
+    rig.reminder_due.clear()
+    await asyncio.wait_for(turn, 2)
+    assert rig.said == ["Câu hỏi"]
+
+
+async def test_reply_waits_through_the_hand_over_from_due_to_reminding():
+    """The wiring sets ``reminding`` BEFORE it clears ``reminder_due``: the line is never free between."""
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    rig.reminder_due.set()
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.1)
+    rig.reminding.set()
+    rig.reminder_due.clear()
+    await asyncio.sleep(0.15)
+    assert rig.said == []
+    rig.reminding.clear()
+    await asyncio.wait_for(turn, 2)
+    assert rig.said == ["Câu hỏi"]
+
+
+async def test_reminder_due_wait_is_capped(monkeypatch):
+    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    rig.reminder_due.set()  # never cleared
+    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 2)
+    assert rig.said == ["Câu hỏi"]
+
+
+async def test_driver_without_reminder_due_behaves_as_before():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    driver = OrchestratorDriver(rig.client, rig.backend, "iv-1", max_failures=3, unreachable_s=60.0,
+                                reminding=rig.reminding, user_busy=lambda: False)
+    driver.session = rig.session
+    driver._ready.set()
+    await asyncio.wait_for(driver.on_candidate_turn(ANSWER), 2)
+    assert rig.said == ["Câu hỏi"]
+
+
+async def test_cut_while_a_reminder_is_due_is_still_the_candidates_cut():
+    """G2-C: during the deferral the candidate is the one speaking: a reply they cut (reminder_due set,
+    ``reminding`` not) is a candidate cut (R4 continuation), not a reminder cut."""
+    rig, client = _real_rig(1.2)
+    rig.session.on_cut = lambda: (setattr(rig.clock, "t", 1.2), rig.reminder_due.set())
+    await rig.driver.on_candidate_turn("A")  # cut by the candidate while a reminder waits for their turn
+    assert rig.driver._continuation
+    assert len(rig.said) == 1  # the cut reply is not replayed as if a reminder had cut it
+    rig.reminder_due.clear()
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
+    assert client.candidate_turns() == ["A B"]
 
 
 @pytest.mark.parametrize("call,bad_event", [

@@ -123,6 +123,7 @@ class OrchestratorDriver:
 
     def __init__(self, client, backend, interview_id: str, *, max_failures: int,
                  unreachable_s: float, reminding: asyncio.Event, user_busy: Callable[[], bool],
+                 reminder_due: asyncio.Event | None = None,
                  agent_busy: Callable[[], bool] = lambda: False,
                  user_speaking: Callable[[], bool] | None = None,
                  user_stopped_at: Callable[[], float | None] | None = None,
@@ -134,6 +135,10 @@ class OrchestratorDriver:
         self._max_failures = max_failures
         self._unreachable_s = unreachable_s
         self._reminding = reminding
+        # G2-C: set by the proctoring wiring while a reminder is DEFERRED (waiting for the candidate's turn):
+        # replies made meanwhile wait for it (_hold_for_reminder only; the cut classification keeps
+        # reading ``reminding``). None (legacy path, tests): no deferral hold.
+        self._reminder_due = reminder_due
         self._user_busy = user_busy
         self._agent_busy = agent_busy
         # G2: "speaking right now", "when the last speech stopped" (read on the SAME clock as ``clock``;
@@ -878,10 +883,14 @@ class OrchestratorDriver:
             await asyncio.shield(task)
 
     async def _hold_for_reminder(self) -> None:
-        """R19: a proctoring reminder holds the line, for at most ``_REMINDING_MAX_S``."""
+        """R19: a proctoring reminder holds the line, for at most ``_REMINDING_MAX_S``. G2-C: also while a
+        reminder is deferred (``reminder_due``): the reply made meanwhile waits for it instead of starting
+        and being cut. Only this hold reads ``reminder_due``: whether a cut was the candidate's or the
+        reminder's is still decided by ``reminding`` alone."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _REMINDING_MAX_S
-        while self._reminding.is_set():
+        due = self._reminder_due
+        while self._reminding.is_set() or (due is not None and due.is_set()):
             if loop.time() >= deadline:
                 logger.warning("proctoring reminder held the line over %.0f s; speaking anyway",
                                _REMINDING_MAX_S)

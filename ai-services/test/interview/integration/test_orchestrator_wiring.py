@@ -2036,6 +2036,9 @@ async def test_g2_orchestrator_path_wires_the_pending_turn(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     assert seen["pending_turn"] == rig.driver.has_pending_turn
+    # G2-C: one event, shared: the wiring sets it while a reminder is deferred, the driver holds on it
+    assert seen["reminder_due"] is rig.driver.kwargs["reminder_due"]
+    assert isinstance(seen["reminder_due"], asyncio.Event) and seen["reminder_due"] is not seen_reminding(rig)
     assert seen["turn_has_text"]() is rig.driver.has_text
     seen["on_committed_turn"]("em chào anh")  # the same sink as a normal turn: the started agent's
     assert seen["on_committed_turn"].__self__ is rig.session.agent
@@ -2319,3 +2322,136 @@ async def test_c_legacy_path_never_defers(monkeypatch, caplog):
     assert [e for e in sess.log if not e.startswith("say:")] == [
         "mute", "clear", "interrupt:True", "playout", "clear", "restore"]
     assert _deferral_logs(caplog) == []
+
+
+# ---------- G2-C live-suite follow-up: a reply made while a reminder is deferred waits for it ----------
+
+def seen_reminding(rig):
+    return rig.driver.kwargs["reminding"]
+
+
+def _due_driver(sess: _CommitSess, reminding: asyncio.Event, due: asyncio.Event | None):
+    """The real driver (answers every candidate turn with REPLY at once) sharing ``due`` with the wiring."""
+    from app.agents.interview.orchestrator_path import OrchestratorDriver
+
+    class Client:
+        async def send(self, interview_id: str, event: dict) -> dict:
+            actions = [{"say": "REPLY"}] if event["type"] == "candidate_spoke" else []
+            return {"state": "in_qa", "actions": actions, "rejected": []}
+
+    driver = OrchestratorDriver(Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
+                                reminding=reminding, user_busy=lambda: False, reminder_due=due)
+    driver.session = sess
+    driver._ready.set()
+    return driver
+
+
+def _flag_turn(state: dict) -> dict:
+    return {"pending_turn": lambda: state["pending"], "turn_has_text": lambda: True,
+            "on_committed_turn": lambda t: None}
+
+
+async def test_c2_a_reply_made_during_the_deferral_waits_for_the_reminder(monkeypatch, caplog):
+    sess, reminding, due = _CommitSess(), asyncio.Event(), asyncio.Event()
+    driver = _due_driver(sess, reminding, due)
+    state = {"pending": True}
+    # poll 0.15 s: the reply is issued well inside the gap before the wiring notices the turn is done
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=0.15, max_s=5.0, reminder_due=due,
+                         **_flag_turn(state))
+    with caplog.at_level(logging.INFO):
+        room.emit("data_received", _violation("gaze_away"))
+        await asyncio.sleep(0.05)
+        assert due.is_set() and not reminding.is_set()  # deferred: the line is already spoken for
+        state["pending"] = False  # LiveKit delivered the turn ...
+        await driver.on_candidate_turn("em dùng chỉ mục")  # ... and the orchestrator answered at once
+        await _reminder_done(reminding, sess, says=2)
+        await asyncio.sleep(0.1)
+    assert sess.said.count("REPLY") == 1 and len(sess.said) == 2
+    assert sess.said[1] == "REPLY"  # the reminder first, the held reply after it
+    assert sess.log.index("say:REPLY") > sess.log.index("playout")  # only after the reminder's playout
+    assert "say cut off by a proctoring reminder" not in caplog.text
+    assert not due.is_set() and not reminding.is_set()
+
+
+async def test_c2_the_reminder_clears_due_once_it_holds_the_line_itself(monkeypatch):
+    sess, reminding, due = _CommitSess(), asyncio.Event(), asyncio.Event()
+    sess.gate = asyncio.Event()
+    state = {"pending": True}
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, reminder_due=due, **_flag_turn(state))
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.03)
+    assert due.is_set()
+    state["pending"] = False
+    await asyncio.sleep(0.1)  # the reminder is playing now (gate closed)
+    assert reminding.is_set() and not due.is_set()  # handed over: reminding alone holds the line
+    sess.gate.set()
+    await _reminder_done(reminding, sess)
+
+
+async def test_c2_due_is_cleared_when_the_session_closes_during_the_deferral(monkeypatch):
+    sess, reminding, due = _CommitSess(), asyncio.Event(), asyncio.Event()
+    state = {"pending": True}
+    room, closed, _ = _wire_c(monkeypatch, sess, reminding, reminder_due=due, **_flag_turn(state))
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.03)
+    assert due.is_set()
+    closed.set()
+    await asyncio.sleep(0.1)
+    assert not due.is_set() and sess.log == []  # nothing waits on a reminder that will never play
+
+
+async def test_c2_due_is_cleared_after_a_hook_error(monkeypatch):
+    sess, reminding, due = _CommitSess(), asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    def flaky() -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return True
+        raise RuntimeError("driver gone")
+
+    seen_due: list[bool] = []
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=0.05, reminder_due=due, pending_turn=flaky,
+                         turn_has_text=lambda: False, on_committed_turn=lambda t: None)
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.02)
+    seen_due.append(due.is_set())
+    await _reminder_done(reminding, sess)
+    assert seen_due == [True] and not due.is_set()  # set while it waited, never left set
+
+
+async def test_c2_due_is_cleared_when_the_deferral_is_cancelled(monkeypatch):
+    """try/finally: an exception (here a cancel) leaving the deferral cannot leave ``reminder_due`` set."""
+    sess, reminding, due = _CommitSess(), asyncio.Event(), asyncio.Event()
+    state = {"pending": True}
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, reminder_due=due, **_flag_turn(state))
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.03)
+    assert due.is_set()
+    acts = [t for t in asyncio.all_tasks() if t.get_coro().__qualname__.endswith("_act")]
+    assert len(acts) == 1
+    acts[0].cancel()
+    await asyncio.sleep(0.05)
+    assert not due.is_set()
+
+
+async def test_c2_a_reply_already_playing_is_not_cut_by_the_deferral(monkeypatch):
+    sess, reminding, due = _CommitSess(), asyncio.Event(), asyncio.Event()
+    sess.gate = asyncio.Event()  # the reply is playing
+    driver = _due_driver(sess, reminding, due)
+    state = {"pending": False}
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=0.02, reminder_due=due, **_flag_turn(state))
+    reply = asyncio.create_task(driver.on_candidate_turn("em dùng chỉ mục"))
+    await asyncio.sleep(0.05)
+    assert sess.log == ["say:REPLY"]
+    state["pending"] = True  # the candidate starts talking: the reminder defers
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.1)
+    assert due.is_set() and sess.log == ["say:REPLY"]  # no interrupt, no mute, no second say
+    state["pending"] = False
+    await asyncio.sleep(0.1)  # now the reminder cuts it, as before G2-C
+    assert "interrupt:True" in sess.log and reminding.is_set()
+    sess.gate.set()
+    await asyncio.wait_for(reply, WAIT)
+    await _reminder_done(reminding, sess, says=2)
