@@ -73,11 +73,6 @@ def agent_utterances(timeline: list[dict], after: float, gap_s: float = 1.5) -> 
     return n
 
 
-def _first_ts(events: list[M.Event], key: str) -> float | None:
-    hit = M._grab(events, key, "worker")
-    return hit[0][0].ts if hit else None
-
-
 def _candidate_text(history: list[dict]) -> str:
     return " ".join(h.get("content") or "" for h in history if h.get("role") == "candidate")
 

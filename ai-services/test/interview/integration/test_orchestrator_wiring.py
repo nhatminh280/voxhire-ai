@@ -2038,7 +2038,7 @@ async def test_g2_orchestrator_path_wires_the_pending_turn(monkeypatch):
     assert seen["pending_turn"] == rig.driver.has_pending_turn
     # G2-C: one event, shared: the wiring sets it while a reminder is deferred, the driver holds on it
     assert seen["reminder_due"] is rig.driver.kwargs["reminder_due"]
-    assert isinstance(seen["reminder_due"], asyncio.Event) and seen["reminder_due"] is not seen_reminding(rig)
+    assert isinstance(seen["reminder_due"], asyncio.Event) and seen["reminder_due"] is not rig.driver.kwargs["reminding"]
     assert seen["turn_has_text"]() is rig.driver.has_text
     seen["on_committed_turn"]("em chào anh")  # the same sink as a normal turn: the started agent's
     assert seen["on_committed_turn"].__self__ is rig.session.agent
@@ -2325,10 +2325,6 @@ async def test_c_legacy_path_never_defers(monkeypatch, caplog):
 
 
 # ---------- G2-C live-suite follow-up: a reply made while a reminder is deferred waits for it ----------
-
-def seen_reminding(rig):
-    return rig.driver.kwargs["reminding"]
-
 
 def _due_driver(sess: _CommitSess, reminding: asyncio.Event, due: asyncio.Event | None):
     """The real driver (answers every candidate turn with REPLY at once) sharing ``due`` with the wiring."""

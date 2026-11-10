@@ -796,6 +796,83 @@ async def test_cut_while_a_reminder_is_due_is_still_the_candidates_cut():
     assert client.candidate_turns() == ["A B"]
 
 
+async def test_reply_is_not_held_for_a_due_reminder_while_the_candidate_speaks():
+    """G2-C review I1: a reply the candidate talks over must be able to play and be cut, so that R4 merges
+    the next part. Turn A is answered while the candidate speaks again (a reminder is deferred): the reply
+    plays, they cut it, B is delivered as a continuation, the server keeps one turn 'A B'."""
+    rig, client = _real_rig(1.2)
+    rig.reminder_due.set()
+    rig.speaking = True  # the candidate went on talking after A
+    turn_a = asyncio.create_task(rig.driver.on_candidate_turn("A"))
+    await asyncio.wait_for(turn_a, 2)  # not held (it would wait on the due reminder for _REMINDING_MAX_S)
+    assert len(rig.said) == 1 and rig.driver._continuation  # played, and cut by the candidate
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
+    assert client.candidate_turns() == ["A B"]
+
+
+async def test_hold_for_a_due_reminder_ends_when_the_candidate_starts_speaking():
+    """The speaking check is repeated on every poll: held while quiet, released once they speak."""
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    rig.reminder_due.set()
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.15)
+    assert rig.said == []  # quiet candidate: held (the c1 race)
+    rig.speaking = True
+    await asyncio.wait_for(turn, 2)
+    assert rig.said == ["Câu hỏi"]
+
+
+async def test_reminding_holds_even_while_the_candidate_speaks():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
+    rig.reminding.set()
+    rig.speaking = True
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.15)
+    assert rig.said == []  # unchanged: the reminder itself holds the line unconditionally
+    rig.reminding.clear()
+    await asyncio.wait_for(turn, 2)
+    assert rig.said == ["Câu hỏi"]
+
+
+async def test_a_held_reply_is_not_played_when_a_newer_response_arrived():
+    """G2-C review I1: a line held for a reminder is stale when the server has moved on meanwhile."""
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}, {"say": "Đáp A tiếp"}])]})
+    rig.reminder_due.set()
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.1)
+    assert rig.said == []
+    rig.driver._responses += 1  # a newer response landed while this one waited
+    rig.reminder_due.clear()
+    await asyncio.wait_for(turn, 2)
+    assert rig.said == []  # neither say of the stale response is played
+
+
+async def test_a_held_reply_with_no_newer_response_is_played(caplog):
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}])]})
+    rig.reminder_due.set()
+    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
+    await asyncio.sleep(0.1)
+    rig.reminder_due.clear()
+    await asyncio.wait_for(turn, 2)
+    assert rig.said == ["Đáp A"]
+
+
+async def test_a_held_replay_is_not_played_when_a_newer_response_arrived():
+    """R4b replay: its guard passed before the hold, so the same stale check protects it."""
+    rig = Rig()
+    rig.driver._cut_reply = (rig.driver._responses, ["Đáp A"])
+    rig.driver._continuation = True
+    rig.reminder_due.set()
+    replay = asyncio.create_task(rig.driver._replay_cut())
+    await asyncio.sleep(0.1)
+    assert rig.said == []
+    rig.driver._responses += 1
+    rig.reminder_due.clear()
+    await asyncio.wait_for(replay, 2)
+    assert rig.said == []
+
+
 @pytest.mark.parametrize("call,bad_event", [
     (lambda d: d.bootstrap(view("scheduled")), "candidate_joined"),
     (lambda d: d.on_candidate_turn(ANSWER), "candidate_spoke"),

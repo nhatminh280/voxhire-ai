@@ -155,6 +155,7 @@ class OrchestratorDriver:
         # M1 (Claude chọn): bumped for every response that carries a say (M6: not for ui-only ones); a cut
         # line is not replayed when a newer response arrived meanwhile (its lines are the current ones).
         self._responses = 0
+        self._stale_gen: int | None = None  # G2-C: the response whose held line was dropped as stale
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
@@ -882,20 +883,35 @@ class OrchestratorDriver:
         if task is not None and not task.done():
             await asyncio.shield(task)
 
-    async def _hold_for_reminder(self) -> None:
+    async def _hold_for_reminder(self) -> bool:
         """R19: a proctoring reminder holds the line, for at most ``_REMINDING_MAX_S``. G2-C: also while a
         reminder is deferred (``reminder_due``): the reply made meanwhile waits for it instead of starting
         and being cut. Only this hold reads ``reminder_due``: whether a cut was the candidate's or the
-        reminder's is still decided by ``reminding`` alone."""
+        reminder's is still decided by ``reminding`` alone.
+
+        G2-C: the due hold applies only while the candidate is NOT speaking (re-checked on every poll;
+        ``reminding`` holds unconditionally). A reply the candidate talks over must be able to play and be
+        cut, so R4 merges their next part; holding it would send the next part as a separate turn.
+        ``_REMINDING_MAX_S`` is one budget for the deferral (up to ``_PROCTOR_DEFER_MAX_S``) and the
+        reminder together. True when the hold waited at all."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _REMINDING_MAX_S
-        due = self._reminder_due
-        while self._reminding.is_set() or (due is not None and due.is_set()):
+        waited = False
+        while self._reminding.is_set() or self._due_hold():
             if loop.time() >= deadline:
                 logger.warning("proctoring reminder held the line over %.0f s; speaking anyway",
                                _REMINDING_MAX_S)
-                return
+                return True
+            waited = True
             await asyncio.sleep(_REMINDING_POLL_S)
+        return waited
+
+    def _due_hold(self) -> bool:
+        """G2-C: a reminder is deferred and the candidate is quiet (no ``user_speaking`` hook: hold)."""
+        due = self._reminder_due
+        if due is None or not due.is_set():
+            return False
+        return not (self._user_speaking is not None and self._user_speaking())
 
     def _cut_window(self, reply: bool) -> tuple[float, float] | None:
         """``(gap, candidate_start)``: seconds from the reply's playback start to the candidate starting
@@ -918,12 +934,20 @@ class OrchestratorDriver:
 
         R8: a line a proctoring reminder cut off is played again once, after the reminder."""
         for attempt in range(2):
-            await self._hold_for_reminder()
+            waited = await self._hold_for_reminder()
             if self.ended:  # the call ended while we waited
                 return False
             if attempt == 1 and gen is not None and self._responses != gen:
                 logger.info("cut line not replayed: newer response pending")  # M1
                 return True
+            # G2-C: a line that waited for a reminder is stale when the server moved on meanwhile (also the
+            # R4b replay, whose guard passed before the wait). The rest of that response is stale too:
+            # ``_stale_gen`` remembers it, as the next say of it no longer waits.
+            if attempt == 0 and gen is not None and (waited or self._stale_gen == gen):
+                if self._responses != gen:
+                    self._stale_gen = gen
+                    logger.info("held line not played: newer response pending")
+                    return True
             try:
                 if self.session is None:
                     raise RuntimeError("no session")
