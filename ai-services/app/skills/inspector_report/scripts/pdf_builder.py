@@ -628,7 +628,7 @@ def _coverage_section(doc: _Doc, cov: CoverageSummary, lang: str) -> None:
     doc.set_text_color(*INK)
 
 
-# ── Chart rendering (inlined from charts_bridge to keep skill self-contained) ─
+# ── Chart rendering (kept here so the skill stays self-contained) ──────────────
 def _render_charts(sc: ScoreCard, lang: str) -> dict[str, bytes]:
     """Deterministic chart selection + render by track. Returns name→PNG bytes."""
     t = _L[lang]
