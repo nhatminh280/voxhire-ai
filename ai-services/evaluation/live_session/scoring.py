@@ -102,11 +102,14 @@ def score_scenario(s: Scenario, ev: M.Evidence, window: tuple[float, float]) -> 
     sent, answered = _count(events, "sent"), _count(events, "answered")
     cuts, halluc = _count(events, "cut"), _count(events, "halluc_stt") + _count(events, "halluc_turn")
     reminders = _count(events, "reminder")
-    reminder_at, answered_at = _first_ts(events, "reminder"), _first_ts(events, "answered")
+    # G2-C: the answer may be logged BEFORE the reminder speaks (its speech is held until the reminder is
+    # done), so the order of the speech is judged by the absence of a reminder cut, not by the log times.
+    reminder_cuts = _count(events, "reminder_cut")
     thanks = _count(events, "thanks", "orchestrator")  # the closing line, as the orchestrator sent it
     last_clip_end = max((t1 for t0, t1, n in M.speech_clips(w.timeline) if n == "s10end"), default=None)
     res.facts = {"candidate_turns": len(cand_turns), "replies": replies, "sent": sent, "answered": answered,
                  "cut_offs": cuts, "hallucinations": halluc, "reminders_spoken": reminders,
+                 "reminder_cuts": reminder_cuts,
                  "main_moves": len(main_rows), "nudges": len(nudges), "recall": recalls,
                  "turns_merged": _count(events, "held") + _count(events, "merged_after"), **tf}
     lat = M.reply_start_latencies(w.timeline)
@@ -130,12 +133,12 @@ def score_scenario(s: Scenario, ev: M.Evidence, window: tuple[float, float]) -> 
         c["held_in_transcript"] = len(cand_turns) == 1 and recall_ok("long")
         c["reminder_spoken"] = reminders >= 1
         c["one_turn_one_reply"] = sent == 1 and replies == [1]
-        c["reply_after_reminder"] = reminder_at is not None and answered_at is not None and answered_at >= reminder_at
+        c["reply_after_reminder"] = reminders >= 1 and reminder_cuts == 0
     elif s.id == "S4":
         c["both_halves_in_transcript"] = recall_ok("s4a", "s4b", floor=SHORT_RECALL_OK)
         c["reminder_spoken"] = reminders >= 1
         c["answered_once"] = bool(replies) and replies[-1] == 1
-        c["reply_after_reminder"] = reminder_at is not None and answered_at is not None and answered_at >= reminder_at
+        c["reply_after_reminder"] = reminders >= 1 and reminder_cuts == 0
     elif s.id == "S5":
         c["question_in_transcript"] = len(cand_turns) >= 1 and recall_ok("s5", floor=SHORT_RECALL_OK)
         c["no_main_move"] = len(main_rows) == 0

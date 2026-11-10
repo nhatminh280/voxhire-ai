@@ -210,6 +210,7 @@ _RX = {
     "stt_empty": re.compile(r"^stt empty: no transcript"),
     "violation": re.compile(r"^proctoring violation:"),
     "reminder": re.compile(r"^proctoring reminder speaking"),
+    "reminder_cut": re.compile(r"^say cut off by a proctoring reminder"),  # G2-C: a reply the reminder cut
     "safe": re.compile(r"safe path,"),
     "thanks": re.compile(r'"type":\s*"say",\s*"text":\s*"' + THANKS_PREFIX),
 }

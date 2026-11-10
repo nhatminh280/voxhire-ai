@@ -75,6 +75,59 @@ def test_s2_requires_reminder_and_reply_after_it():
     assert "reminder_spoken" in result("S2", ev).failed_checks
 
 
+def _held_logs(cut: bool) -> list[str]:
+    """G2-C: the orchestrator answers (0.0 s) BEFORE the deferred reminder starts to speak."""
+    logs = [wline(10, "vad segment: 7.00 s"), wline(11, "stt final: 120 chars, 0.8 s after end of speech"),
+            wline(11.1, "candidate turn sent (120 chars)"), wline(11.15, "candidate turn answered in 0.0 s"),
+            wline(11.2, "proctoring reminder after deferral (waited 800 ms, turn_done)"),
+            wline(11.3, "proctoring reminder speaking: p1 allow_interruptions=False")]
+    if cut:
+        logs.append(wline(11.5, "say cut off by a proctoring reminder: replaying once after it", "WARNING"))
+    return logs
+
+
+def test_s3_answer_logged_before_the_reminder_passes_when_its_speech_was_held():
+    logs = _held_logs(cut=False)
+    ev = session("S3", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
+    r = result("S3", ev)
+    assert r.passed and "reply_after_reminder" not in r.failed_checks, r.failed_checks
+
+
+def test_s3_a_reply_cut_by_the_reminder_fails():
+    logs = _held_logs(cut=True)
+    ev = session("S3", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
+    assert "reply_after_reminder" in result("S3", ev).failed_checks
+
+
+def test_s2_a_reply_cut_by_the_reminder_fails_and_the_second_cut_line_counts_too():
+    logs = _held_logs(cut=True)
+    logs[-1] = wline(11.5, "say cut off by a proctoring reminder again: not replayed twice", "WARNING")
+    ev = session("S2", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
+    assert "reply_after_reminder" in result("S2", ev).failed_checks
+
+
+def test_s4_answer_before_the_reminder_passes_and_a_cut_fails():
+    def logs(cut: bool) -> list[str]:
+        base = [wline(10, "vad segment: 4.0 s"), wline(11, "stt final: 60 chars, 0.7 s after end of speech"),
+                wline(16, "vad segment: 5.0 s"), wline(17, "stt final: 70 chars, 0.7 s after end of speech"),
+                wline(17.1, "candidate turn sent (131 chars)"), wline(17.15, "candidate turn answered in 0.0 s"),
+                wline(17.3, "proctoring reminder speaking: p")]
+        return base + ([wline(17.5, "say cut off by a proctoring reminder: replaying once after it", "WARNING")]
+                       if cut else [])
+
+    both = hist(17.1, clips.TEXTS["s4a"] + " " + clips.TEXTS["s4b"])
+    ok = session("S4", logs(False), [turn("candidate", 17.1), turn("agent", 22)], [row(22)], [both])
+    assert result("S4", ok).passed
+    bad = session("S4", logs(True), [turn("candidate", 17.1), turn("agent", 22)], [row(22)], [both])
+    assert "reply_after_reminder" in result("S4", bad).failed_checks
+
+
+def test_a_cut_line_outside_the_scenario_window_is_not_counted():
+    logs = _held_logs(cut=False) + [wline(60, "say cut off by a proctoring reminder: replaying once after it", "WARNING")]
+    ev = session("S3", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
+    assert "reply_after_reminder" not in result("S3", ev).failed_checks
+
+
 def test_s2_lost_turn_is_caught():
     logs = [wline(10, "vad segment: 7.00 s"), wline(14, "proctoring turn commit: nothing to send (waited 4001 ms, timeout 4.0 s, final=False)")]
     ev = session("S2", logs, [], [], [])
