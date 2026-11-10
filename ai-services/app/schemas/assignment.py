@@ -127,17 +127,3 @@ class AssignmentRequest(BaseModel):
         "Inferred from the JD when missing.",
     )
 
-
-class AssignmentRecord(BaseModel):
-    """Persistence envelope: the generated assignment plus the candidate's
-    answer and grading result, filled in as the session progresses.
-
-    ``interview_answer`` is a code string for a coding challenge, or a list of
-    chosen option letters for a cognitive test. ``result`` is a list of test-case
-    results (coding) or per-question correctness (cognitive)."""
-
-    id: str = ""
-    interview_id: str = ""
-    assignments: Assignment
-    interview_answer: str | list | None = None
-    result: list = Field(default_factory=list)

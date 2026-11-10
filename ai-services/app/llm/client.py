@@ -32,17 +32,6 @@ T = TypeVar("T", bound=BaseModel)
 
 
 @dataclass
-class _Streamed:
-    """What one streamed model answer yielded."""
-
-    text: str
-    finish_reason: str | None
-    usage: Any
-    ttft_s: float | None
-    total_s: float
-
-
-@dataclass
 class _Progress:
     """What has arrived so far; survives a failure so it can be charged."""
 
