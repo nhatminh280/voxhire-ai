@@ -3,6 +3,7 @@ import base64
 import io
 import json
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app.services import inspector_agent, livekit_service
@@ -53,6 +54,14 @@ MOCK_REPORT = {
     },
     "is_mock": True,
 }
+
+
+def _assert_candidate_link(url: str, iid: str) -> None:
+    """The candidate's meeting link: /interview/{id} carrying its signed
+    candidate token in ``?t=`` (livekit_service.meeting_url_for)."""
+    parts = urlsplit(url)
+    assert parts.path.endswith(f"/interview/{iid}"), url
+    assert parse_qs(parts.query).get("t"), url
 
 
 def _cv_file():
@@ -265,7 +274,7 @@ async def test_approve_schedules_and_sends_the_invite_exactly_once(
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["status"] == "scheduled"
-    assert body["meeting_url"].endswith(f"/interview/{iid}")
+    _assert_candidate_link(body["meeting_url"], iid)
     assert body["room_name"] == f"interview-{iid}"
     assert body["scheduled_at"]
     assert body["invite_email_sent"] is True
@@ -275,7 +284,7 @@ async def test_approve_schedules_and_sends_the_invite_exactly_once(
 
     detail = await app_client.get(f"/api/v1/interviews/{iid}")
     assert detail.json()["status"] == "scheduled"
-    assert detail.json()["meeting_url"].endswith(f"/interview/{iid}")
+    _assert_candidate_link(detail.json()["meeting_url"], iid)
 
 
 async def test_approve_rejects_non_draft(app_client):
@@ -339,7 +348,7 @@ async def test_approve_auto_repicks_a_taken_held_slot(app_client, monkeypatch):
     assert approve.json()["scheduled_at"] != slot.isoformat()
     detail = await app_client.get(f"/api/v1/interviews/{iid}")
     assert detail.json()["scheduled_at"] != slot.isoformat()
-    assert detail.json()["meeting_url"].endswith(f"/interview/{iid}")
+    _assert_candidate_link(detail.json()["meeting_url"], iid)
 
 
 async def test_draft_join_token_is_forbidden(app_client):
@@ -939,7 +948,7 @@ async def test_hr_join_token_rejects_non_owner(app_client):
         "/api/v1/auth/register",
         json={
             "username": "Other HR",
-            "email": "other.hr@test.local",
+            "email": "other.hr@example.com",
             "password": "pw-123456",
         },
     )
@@ -1147,7 +1156,7 @@ async def test_hr_control_auth_wall_and_ownership(app_client, monkeypatch):
             "/api/v1/auth/register",
             json={
                 "username": "Other HR",
-                "email": "other.hr@test.local",
+                "email": "other.hr@example.com",
                 "password": "pw-123456",
             },
         )
@@ -1197,7 +1206,7 @@ async def test_send_agent_message_ownership(app_client, monkeypatch):
             "/api/v1/auth/register",
             json={
                 "username": "Other HR",
-                "email": "other.hr@test.local",
+                "email": "other.hr@example.com",
                 "password": "pw-123456",
             },
         )

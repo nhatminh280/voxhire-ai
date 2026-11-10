@@ -107,7 +107,7 @@ async def app_client(_db_ready, tmp_path_factory):
     stub_user = User(
         id=uuid4(),
         username="Test HR",
-        email=f"hr.test.{uuid4().hex[:8]}@test.local",
+        email=f"hr.test.{uuid4().hex[:8]}@example.com",
         password_hash=hash_password("test-password"),
         role="hr",
     )
