@@ -631,6 +631,10 @@ class OrchestratorDriver:
             return
         if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
             self._merge_buf.append(text)
+            # G2-C: the held text is already taken by the merge, so it is no unsent FINAL any more. A stale
+            # flag made a later reminder wait the full bound, then commit with timeout 0 and drop the
+            # segment in flight. Not _close_turn_speech(): R4 keeps _turn_speech_at across holds on purpose.
+            self._turn_has_text = False
             logger.info("candidate turn held for merging (%d chars)", len(text))  # length only
             return
         merge = self._continuation  # R4: read now, a later cut belongs to the next reply

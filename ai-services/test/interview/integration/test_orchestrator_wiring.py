@@ -2172,6 +2172,28 @@ async def test_c_deferral_is_bounded(monkeypatch, caplog):
     assert len(logs) == 2 and logs[1].endswith(", timeout)")
 
 
+async def test_c_a_held_fragment_does_not_make_the_reminder_wait(monkeypatch, caplog):
+    """G2-C review (Case B): a fragment held for merging is no unsent FINAL. A reminder with the candidate
+    quiet plays at once: no wait for the bound, no commit with timeout 0 that drops the segment."""
+    sess, reminding = _CommitSess(), asyncio.Event()
+    driver, client = _real_driver(sess, reminding)  # a kept FINAL is pending (has_text True)
+    delivered: list[str] = []
+    driver._turn_open = True  # a reply is being made: the next fragment is held for merging
+    await driver.on_candidate_turn("bạn nghe mình rõ không")
+    assert driver._merge_buf == ["bạn nghe mình rõ không"]
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=30.0, pending_turn=driver.has_pending_turn,
+                         turn_has_text=lambda: driver.turn_has_text, on_committed_turn=delivered.append)
+    loop = asyncio.get_running_loop()
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        start = loop.time()
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+        assert loop.time() - start < 0.5  # not the 30 s bound
+    assert _before_say(sess.log) == ["mute", "clear", "interrupt:True"]  # no commit before the say
+    assert sess.commits == [] and delivered == []
+    assert _deferral_logs(caplog) == []  # nothing was pending: no deferral at all
+
+
 async def test_c_closed_during_deferral(monkeypatch):
     sess, reminding = _CommitSess(), asyncio.Event()
     turn = _Turn(pending=True, has_text=True)

@@ -2749,6 +2749,28 @@ async def test_has_pending_turn_false_once_the_turn_is_consumed():
     assert rig.driver.has_pending_turn() is False
 
 
+async def test_a_held_fragment_no_longer_keeps_the_turn_pending():
+    """G2-C review: a fragment held for merging is taken by the merge: it is not an unsent FINAL any more.
+    The turn start stays (R4), and the merge still sends both fragments together."""
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)  # the first send is in flight: the turn is open
+    rig.clock.t = 5.0
+    rig.driver.note_user_speaking()  # the next fragment's speech starts ...
+    rig.driver.note_user_text()  # ... and its FINAL is kept
+    assert rig.driver.turn_has_text is True
+    await rig.driver.on_candidate_turn("bạn nghe mình rõ không")  # held for merging
+    assert rig.driver.turn_has_text is False  # the merge owns the text now
+    assert rig.driver.has_pending_turn() is False  # quiet, nothing else in flight
+    assert rig.driver._turn_speech_at == 5.0  # R4: the start is kept across holds
+    await first
+    sent = [(e["text"], e.get("merge", False)) for e in rig.client.events if e["type"] == "candidate_spoke"]
+    assert sent == [("Alo", False), ("bạn nghe mình rõ không", True)]  # both fragments, together
+    assert rig.said == ["Đáp AB"]
+
+
 async def test_has_pending_turn_false_run7_final_after_the_stop_and_turn_delivered():
     """G2 live test (run7): the FINAL came after the stop, LiveKit delivered the turn, nothing in flight."""
     rig = Rig(busy=True, stopped_at=10.0)  # quiet window, speech stopped at t=10
