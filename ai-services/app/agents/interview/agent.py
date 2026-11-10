@@ -2212,7 +2212,8 @@ def _wire_proctoring(
         reminder mutes or speaks. Polls ``pending_turn`` every ``_PROCTOR_DEFER_POLL_S`` and stops when
         it is False (``turn_done``), the session closes (``closed``) or ``_PROCTOR_DEFER_MAX_S`` passed
         (``timeout``: the G2 commit + rescue runs as the fallback). Returns None when nothing was
-        pending (no wait, no log). A hook that raises ends the wait: play now (G2's settle follows)."""
+        pending (no wait, no log). A hook that raises ends the wait (``hook_error``): play now (G2's
+        settle follows)."""
         if pending_turn is None or on_committed_turn is None:
             return None  # legacy path: never defers
         try:
@@ -2244,7 +2245,7 @@ def _wire_proctoring(
                     break
             except Exception as exc:  # noqa: BLE001 - play now; the existing settle handles the rest
                 logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
-                outcome = "turn_done"
+                outcome = "hook_error"
                 break
         logger.info(
             "proctoring reminder after deferral (waited %d ms, %s)",
@@ -2256,9 +2257,12 @@ def _wire_proctoring(
         # G2-C: with a candidate turn in progress, wait for it to be delivered BEFORE anything below
         # (no reminding flag, no pause, no mute): nothing is cut, so G2's rescue is the rare fallback.
         if await _wait_for_turn() == "closed":
-            # The session closed meanwhile: speak nothing, mute nothing. The closer (session close, HR
-            # control:end, rejoin window, or the end reminder's own task) already owns ending the
-            # interview, so the ``ending`` block below must not call end_interview a second time.
+            # The session closed meanwhile: speak nothing, mute nothing, and return before ``if ending:``
+            # (no second end_interview when HR's control:end or an earlier end already closed it). A
+            # candidate leave or reload does NOT end the interview here: the session close only sends
+            # candidate_left. The rejoin-window expiry then hands the session to HR (awaiting_hr), it is
+            # not an end_interview. The Nth-episode count is saved in room metadata, so after a rejoin the
+            # very next high signal ends it (ProctorEpisodes start_count).
             if episodes is not None:
                 _release_line()  # never speaks into a closed session; just frees the line
                 _arm_still_timer()

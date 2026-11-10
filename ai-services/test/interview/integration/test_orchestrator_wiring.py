@@ -2143,11 +2143,14 @@ async def test_c_reminder_waits_until_turn_delivered(monkeypatch, caplog):
 async def test_c_reminder_plays_at_once_when_nothing_pending(monkeypatch, caplog):
     sess, reminding = _CommitSess(), asyncio.Event()
     turn = _Turn(pending=False, has_text=False)
-    # a poll interval far over the test bound: any wait at all would hang the test
-    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=30.0, **turn.kwargs())
+    # a bound and a poll far over the test: any wait at all (even a silent one) shows in the elapsed time
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=30.0, poll_s=30.0, **turn.kwargs())
+    loop = asyncio.get_running_loop()
     with caplog.at_level(logging.INFO, logger="interview-agent"):
+        start = loop.time()
         room.emit("data_received", _violation("gaze_away"))
         await _reminder_done(reminding, sess)
+        assert loop.time() - start < 0.2
     assert _before_say(sess.log) == ["mute", "clear", "interrupt:True"]
     assert _deferral_logs(caplog) == []
 
@@ -2263,22 +2266,56 @@ async def test_c_hook_failure_plays_now(monkeypatch, caplog):
     def boom() -> bool:
         raise RuntimeError("driver gone")
 
-    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=30.0, pending_turn=boom,
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=30.0, poll_s=30.0, pending_turn=boom,
                          turn_has_text=lambda: False, on_committed_turn=lambda t: None)
+    loop = asyncio.get_running_loop()
     with caplog.at_level(logging.INFO, logger="interview-agent"):
+        start = loop.time()
         room.emit("data_received", _violation("gaze_away"))
         await _reminder_done(reminding, sess)
+        assert loop.time() - start < 0.2  # played now, no silent wait
     assert "say:" + sess.said[0] in sess.log and sess.commits == []  # played, G2 settle did not commit
     failed = [r for r in caplog.records if r.getMessage() == "proctoring pending-turn hook failed (RuntimeError)"]
     assert failed and "driver gone" not in caplog.text  # the exception type only
 
 
-async def test_c_legacy_path_never_defers(monkeypatch, caplog):
+async def test_c_hook_failure_mid_wait_plays_now(monkeypatch, caplog):
+    """The hook says pending first, then raises while the reminder waits: the outcome is ``hook_error``
+    (not ``turn_done``), the wait stops and the reminder plays once."""
     sess, reminding = _CommitSess(), asyncio.Event()
-    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=30.0)  # no pending_turn: the legacy wiring
+    calls = 0
+
+    def flaky() -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return True  # pending: the reminder defers
+        raise RuntimeError("driver gone")
+
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=30.0, pending_turn=flaky,
+                         turn_has_text=lambda: False, on_committed_turn=lambda t: None)
     with caplog.at_level(logging.INFO, logger="interview-agent"):
         room.emit("data_received", _violation("gaze_away"))
         await _reminder_done(reminding, sess)
+    assert len(sess.said) == 1 and sess.commits == []  # played once, G2 settle did not commit
+    logs = _deferral_logs(caplog)
+    assert len(logs) == 2 and logs[0] == "proctoring reminder deferred: candidate turn in progress"
+    import re
+    assert re.fullmatch(r"proctoring reminder after deferral \(waited \d+ ms, hook_error\)", logs[1])
+    failed = [r for r in caplog.records if r.getMessage() == "proctoring pending-turn hook failed (RuntimeError)"]
+    assert failed and "driver gone" not in caplog.text
+
+
+async def test_c_legacy_path_never_defers(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    # no pending_turn: the legacy wiring
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=30.0, poll_s=30.0)
+    loop = asyncio.get_running_loop()
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        start = loop.time()
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+        assert loop.time() - start < 0.2
     assert [e for e in sess.log if not e.startswith("say:")] == [
         "mute", "clear", "interrupt:True", "playout", "clear", "restore"]
     assert _deferral_logs(caplog) == []
