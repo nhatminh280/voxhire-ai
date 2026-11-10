@@ -3,22 +3,31 @@
     python evaluation/asr_fix/apply_fix.py --round goc --set kit --source <jsonl thô> --layers none \
         --out evaluation/asr_fix/runs/goc/kit-none.jsonl
 
-`--set kit-text` không cần `--source` (chữ thô = câu đúng). Task 1 chỉ có `--layers none` (fixed = raw, added_ms = 0);
-các lớp thật thêm ở các task sau. Bên cạnh file ra có `<tên>.meta.json` (nguồn, model STT, ngày) để báo cáo in "Lưu ý".
-Dòng ra: {"id","raw","fixed","replacements","suspects","added_ms","llm","llm_ms","set"}.
+`--set kit-text` không cần `--source` (chữ thô = câu đúng). `--layers none`: fixed = raw, added_ms = 0; `--layers 2`:
+lớp 2 (dò chữ gần âm, `app/asr_fix/matcher.py`; `--replace-min`/`--suspect-min` ghi đè ngưỡng; added_ms = thời gian `match`,
+đã khởi động G2P và dựng `Vocabulary` ngoài phép đo). `--split tune|test` chỉ chạy một nửa của tech-test (labels.split_of):
+chỉnh ngưỡng trên `tune`, báo cáo trên `test`. Bên cạnh file ra có `<tên>.meta.json` (nguồn, model STT, ngày) để báo cáo
+in "Lưu ý". Dòng ra: {"id","raw","fixed","replacements","suspects","added_ms","llm","llm_ms","set"}; ở lớp 2,
+`replacements` là danh sách {"original","replacement","score"} và `suspects` là số cụm đáng ngờ.
 """
 import argparse
 import datetime
 import json
 import sys
+import time
 from pathlib import Path
 
-from manifests import ASR_FIX_DIR, STT_DIR, kit_rows, kit_text_rows, techtest_rows
+from labels import split_of
+from manifests import ASR_FIX_DIR, STT_DIR, AI_SERVICES, kit_rows, kit_text_rows, load_kit, techtest_rows, vocab_for
 
-LAYERS = ("none",)
+if str(AI_SERVICES) not in sys.path:  # chạy `python evaluation/asr_fix/apply_fix.py` từ thư mục khác vẫn import được app/
+    sys.path.insert(0, str(AI_SERVICES))
+
+LAYERS = ("none", "2")
 SETS = ("kit", "kit-text", "techtest")
-VOCAB_SOURCE = {"kit": "vocabulary_realistic của hồ sơ trong kit (không lấy từ đáp án)",
-                "kit-text": "không dùng (lớp none)",
+SPLITS = ("all", "tune", "test")
+VOCAB_SOURCE = {"kit": "build_vocabulary từ JD + CV của hồ sơ trong kit (không lấy từ đáp án)",
+                "kit-text": "build_vocabulary từ JD + CV của hồ sơ trong kit (không lấy từ đáp án)",
                 "techtest": "mô phỏng từ nhãn tay: giữ 70 % thuật ngữ đúng, thêm 5 thuật ngữ thừa (sim_vocab)"}
 
 
@@ -56,12 +65,27 @@ def fix_record(row_id: str, raw: str, set_name: str) -> dict:
             "llm": "none", "llm_ms": None, "set": set_name}
 
 
+def fix_record_layer2(row_id: str, raw: str, set_name: str, vocab, **thresholds) -> dict:
+    """Bản ghi một lượt sửa với lớp 2: `added_ms` là thời gian `match` (vocab đã dựng sẵn, G2P đã khởi động)."""
+    from app.asr_fix.matcher import match  # nạp lười: lớp `none` không cần sea_g2p
+
+    t0 = time.perf_counter()
+    res = match(raw, vocab, **thresholds)
+    ms = (time.perf_counter() - t0) * 1000
+    reps = [{"original": r.original, "replacement": r.replacement, "score": round(r.score, 3)} for r in res.replacements]
+    return {"id": row_id, "raw": raw, "fixed": res.text, "replacements": reps, "suspects": len(res.suspects),
+            "added_ms": round(ms, 3), "llm": "none", "llm_ms": None, "set": set_name}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--round", required=True, help="tên vòng đo; chỉ so số trong cùng một vòng")
     ap.add_argument("--set", required=True, choices=SETS, dest="set_name")
     ap.add_argument("--source", type=Path, help="jsonl thô của STT (bắt buộc trừ kit-text)")
     ap.add_argument("--layers", default="none", choices=LAYERS)
+    ap.add_argument("--replace-min", type=float, default=None, help="lớp 2: ngưỡng thay (mặc định matcher.REPLACE_MIN)")
+    ap.add_argument("--suspect-min", type=float, default=None, help="lớp 2: ngưỡng đáng ngờ (mặc định matcher.SUSPECT_MIN)")
+    ap.add_argument("--split", default="all", choices=SPLITS, help="tech-test: chỉ nửa tune hoặc test (labels.split_of)")
     ap.add_argument("--out", type=Path, help="mặc định runs/<round>/<set>-<layers>.jsonl")
     ap.add_argument("--kit-dir", type=Path, default=ASR_FIX_DIR / "kit")
     ap.add_argument("--data-dir", type=Path, default=ASR_FIX_DIR / "data")
@@ -70,7 +94,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.set_name != "kit-text" and args.source is None:
         ap.error("--source là bắt buộc với --set kit và techtest")
-    out = args.out or ASR_FIX_DIR / "runs" / args.round / f"{args.set_name}-{args.layers}.jsonl"
+    if args.layers == "none" and (args.replace_min is not None or args.suspect_min is not None):
+        ap.error("--replace-min và --suspect-min chỉ có nghĩa với --layers 2")
+    if args.split != "all" and args.set_name != "techtest":
+        ap.error("--split chỉ dùng với --set techtest")
+    suffix = "" if args.split == "all" else f"-{args.split}"
+    out = args.out or ASR_FIX_DIR / "runs" / args.round / f"{args.set_name}-{args.layers}{suffix}.jsonl"
 
     rows_used = "tất cả câu"
     texts, info = ({}, {"stt_models": [], "stt_run_dates": [], "stt_prompt_kinds": [], "stt_modes": []})
@@ -87,6 +116,28 @@ def main(argv: list[str] | None = None) -> int:
             rows_used = "chỉ câu có nhãn"
         else:
             rows_used = "tất cả câu (chưa có nhãn đã soát)"
+        if args.split != "all":
+            rows = [r for r in rows if split_of(r["id"]) == args.split]
+            rows_used += f", chỉ nửa {args.split} (chia theo sha256 của id)"
+
+    thresholds = {k: v for k, v in (("replace_min", args.replace_min), ("suspect_min", args.suspect_min)) if v is not None}
+    vocab_of = None
+    if args.layers == "2":
+        from app.asr_fix import matcher  # nạp lười: lớp `none` không cần sea_g2p
+        from app.asr_fix.matcher import Vocabulary
+
+        thresholds = {"replace_min": matcher.REPLACE_MIN, "suspect_min": matcher.SUSPECT_MIN, **thresholds}  # ghi số thật dùng
+
+        _, profiles = load_kit(args.kit_dir)
+        pool = sorted({t for r in techtest_rows(args.stt_manifest, args.labels) if r["labelled"] for t in r["terms"]})
+        cache: dict[str, object] = {}
+
+        def vocab_of(row: dict):
+            """Từ vựng của dòng, dựng một lần cho mỗi hồ sơ (kit) hay mỗi câu (tech-test); không tính vào added_ms."""
+            key = row.get("profile") or row["id"]
+            if key not in cache:
+                cache[key] = Vocabulary(vocab_for(row, profiles, pool))
+            return cache[key]
 
     recs, missing = [], 0
     for r in rows:
@@ -97,10 +148,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             missing += 1
             continue
-        recs.append(fix_record(r["id"], raw, args.set_name))
+        if vocab_of is None:
+            recs.append(fix_record(r["id"], raw, args.set_name))
+        else:
+            recs.append(fix_record_layer2(r["id"], raw, args.set_name, vocab_of(r), **thresholds))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
-    meta = {"round": args.round, "set": args.set_name, "layers": args.layers, "n": len(recs), "missing_in_source": missing, "rows_used": rows_used,
+    meta = {"round": args.round, "set": args.set_name, "layers": args.layers, "split": args.split, **thresholds, "n": len(recs), "missing_in_source": missing, "rows_used": rows_used,
             "source": args.source.name if args.source else None, "vocab_source": VOCAB_SOURCE[args.set_name],
             "applied_on": datetime.date.today().isoformat(), **info}
     out.with_suffix(".meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")

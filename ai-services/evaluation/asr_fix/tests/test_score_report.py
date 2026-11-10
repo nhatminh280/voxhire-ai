@@ -67,8 +67,25 @@ def test_apply_fix_kit_text_needs_no_source(tmp_path):
 
 def test_apply_fix_rejects_unknown_layers(tmp_path):
     with pytest.raises(SystemExit):
-        apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "2", "--out", str(tmp_path / "x.jsonl"),
+        apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "9", "--out", str(tmp_path / "x.jsonl"),
                         "--kit-dir", str(KIT)])
+
+
+def test_apply_fix_thresholds_need_layer_2(tmp_path):
+    with pytest.raises(SystemExit):
+        apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "none", "--replace-min", "0.9",
+                        "--out", str(tmp_path / "x.jsonl"), "--kit-dir", str(KIT)])
+
+
+def test_apply_fix_layer2_kit_text_changes_nothing(tmp_path):  # chữ kit đúng không bị lớp 2 đụng tới
+    out = tmp_path / "k2.jsonl"
+    assert apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "2", "--replace-min", "0.9",
+                           "--out", str(out), "--kit-dir", str(KIT)]) == 0
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(recs) == 50 and all(r["fixed"] == r["raw"] and r["replacements"] == [] for r in recs)
+    assert all(r["added_ms"] > 0 for r in recs)
+    meta = json.loads(out.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    assert meta["layers"] == "2" and meta["replace_min"] == 0.9 and meta["split"] == "all"
 
 
 def _techtest_fixture(tmp_path: Path, labels: list[dict]) -> tuple[Path, Path, Path]:
@@ -173,3 +190,31 @@ def test_report_notes_persist_in_notes_json(tmp_path):
                          "--ledger", str(runs / "l.jsonl"), "--note", "ghi chú hai"])
     text2 = (tmp_path / "md" / "ket-qua-2026-11-11-r.md").read_text(encoding="utf-8")
     assert again == 0 and "- nhãn do Claude gắn" in text2 and text2.count("- ghi chú hai") == 1
+
+
+def _layer2_techtest(tmp_path: Path, split: str):
+    man, lab, _ = _techtest_fixture(tmp_path, [{"id": f"techtest-{i}", "terms": ["FastAPI"], "checked": True}
+                                              for i in (1, 2, 3, 4)])
+    src = tmp_path / "raw.jsonl"
+    src.write_text("".join(json.dumps({"id": f"techtest-{i}", "text": " em dùng phát a pi", "model": "m"}) + "\n"
+                           for i in (1, 2, 3, 4)), encoding="utf-8")
+    out = tmp_path / f"t-{split}.jsonl"
+    assert apply_fix.main(["--round", "r", "--set", "techtest", "--source", str(src), "--layers", "2", "--split", split,
+                           "--out", str(out), "--stt-manifest", str(man), "--labels", str(lab)]) == 0
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    return recs, json.loads(out.with_suffix(".meta.json").read_text(encoding="utf-8"))
+
+
+def test_apply_fix_layer2_techtest_replaces_and_splits(tmp_path):  # split_of: 2 -> test; 1, 3, 4 -> tune
+    recs, meta = _layer2_techtest(tmp_path, "test")
+    assert [r["id"] for r in recs] == ["techtest-2"] and meta["split"] == "test" and "test" in meta["rows_used"]
+    assert recs[0]["fixed"] == "em dùng FastAPI" and recs[0]["raw"] == "em dùng phát a pi"
+    assert recs[0]["replacements"][0]["replacement"] == "FastAPI" and recs[0]["added_ms"] > 0
+    recs, _ = _layer2_techtest(tmp_path, "tune")
+    assert [r["id"] for r in recs] == ["techtest-1", "techtest-3", "techtest-4"]
+
+
+def test_apply_fix_split_only_for_techtest(tmp_path):
+    with pytest.raises(SystemExit):
+        apply_fix.main(["--round", "r", "--set", "kit-text", "--layers", "none", "--split", "test",
+                        "--out", str(tmp_path / "x.jsonl"), "--kit-dir", str(KIT)])
