@@ -28,6 +28,7 @@ UI_RETRY_S = 0.5  # (Claude chọn)
 BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
 VOCAB_TIMEOUT_S = 2.0  # the session vocabulary is optional: a slow Orchestrator must not hold the worker (Claude chọn)
 VOCAB_CODING_RETRIES = 2  # a failed coding-part fetch is tried again on later in_coding responses, this often (Claude chọn)
+VOCAB_BOOTSTRAP_RETRIES = 2  # same for the bootstrap (Q&A) fetch, on later responses, while no terms are loaded (Claude chọn)
 _REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
 _REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
 # Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
@@ -84,20 +85,35 @@ class OrchestratorUnavailable(Exception):
     """The Orchestrator could not be reached to create the session (the caller falls back)."""
 
 
+def _asr_wire_ok(segments: list) -> bool:
+    """True when ``segments`` encode exactly as httpx will encode the body: ``ensure_ascii=False``, no NaN, utf-8
+    (a lone surrogate passes the default ``ensure_ascii`` encoding and fails only at the utf-8 step)."""
+    try:
+        json.dumps(segments, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except Exception:  # noqa: BLE001 - any encoding failure means "would not go out"
+        return False
+    return True
+
+
 def _asr_body(asr: list[dict] | None) -> dict:
     """The ``asr`` key of a candidate_spoke body, only when there is something to send. Clamped to the contract's
     caps (30 segments, raw 4000 chars, 20 replacements per segment, 80 chars a side): the server trims too, this is
-    defense in depth so an oversize payload never leaves the worker. Total: a payload that will not JSON-serialize
-    (NaN score, non-str field) is dropped whole (the turn goes without ``asr``), it never raises."""
+    defense in depth so an oversize payload never leaves the worker. Total, it never raises: a payload httpx would
+    not encode (NaN score, non-str field, lone surrogate) loses only its unserializable segments, the good ones
+    still go; with none left the turn goes without ``asr``."""
     if not asr:
         return {}
     try:
         trimmed = trim_asr(asr)
-        json.dumps(trimmed, allow_nan=False)  # httpx encodes with allow_nan=False: NaN / non-str fields raise
+        if _asr_wire_ok(trimmed):
+            return {"asr": trimmed}
+        good = [seg for seg in asr if _asr_wire_ok(trim_asr([seg]))]
+        logger.info("asr dropped: not serializable (%d of %d segments)", len(asr) - len(good), len(asr))  # counts only
+        trimmed = trim_asr(good) if good else []
+        return {"asr": trimmed} if trimmed and _asr_wire_ok(trimmed) else {}
     except Exception:  # noqa: BLE001 - audit data must never cost the candidate's turn: send it without
-        logger.info("asr dropped: not serializable (%d segments)", len(asr))  # counts only
+        logger.info("asr dropped: not serializable (%d segments)", len(asr))
         return {}
-    return {"asr": trimmed}
 
 
 def _never_raise(fn):
@@ -211,6 +227,9 @@ class OrchestratorDriver:
         self._vocab_terms: list[str] = []
         self._coding_seen = False
         self._coding_retries = 0  # re-arms of the coding fetch after a failure (at most VOCAB_CODING_RETRIES)
+        self._boot_vocab_started = False  # the bootstrap fetch was started (once, as early as the sends allow)
+        self._boot_vocab_retries = 0  # re-arms of the bootstrap fetch after a failure (at most VOCAB_BOOTSTRAP_RETRIES)
+        self._boot_vocab_due = False  # a failed bootstrap fetch waits for the next response to try again
         self._vocab_lock = asyncio.Lock()  # one refresh at a time (fetch + push)
         self._bg: set[asyncio.Task] = set()
         self.last_said = ""  # the line the agent spoke last (the ASR fixer's "question")
@@ -507,6 +526,9 @@ class OrchestratorDriver:
         if resp.get("state") == "in_coding" and not self._coding_seen:
             self._coding_seen = True  # the coding part adds terms (the problem's): fetch them
             self._refresh_vocabulary_soon(coding=True)
+        if self._boot_vocab_due and not self._vocab_terms:  # a failed bootstrap fetch: this response retries it
+            self._boot_vocab_due = False
+            self._refresh_vocabulary_soon(bootstrap=True)
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
         if any("say" in a for a in resp.get("actions") or []):
@@ -554,7 +576,7 @@ class OrchestratorDriver:
             await self._bootstrap(view)
         finally:
             self._ready.set()
-        self._refresh_vocabulary_soon()  # after the worker's own sends have returned
+        self._start_bootstrap_vocabulary()  # nothing was sent (precheck, quiz) or the sends failed: still fetch
 
     async def _bootstrap(self, view: dict) -> None:
         state = view.get("state")
@@ -586,6 +608,9 @@ class OrchestratorDriver:
                 return
             await self.run([{"say": FAILED_LINE}, {"end": True}])
             return
+        # M-3: the worker's own sends have returned (the GET waits for the server's session lock), and the greeting
+        # below has not started playing: the fetch runs during it, as a background task that never blocks
+        self._start_bootstrap_vocabulary()
         for resp in responses:
             await self._handle(resp, heal=resp is responses[-1])  # the left reply is disconnected
 
@@ -661,27 +686,39 @@ class OrchestratorDriver:
             logger.warning("interview %s: still disconnected %.0f s after the rejoin window; "
                            "giving up", self._id, cap_s)
 
-    def _refresh_vocabulary_soon(self, *, coding: bool = False) -> None:
+    def _start_bootstrap_vocabulary(self) -> None:
+        """The bootstrap fetch, once: from ``_bootstrap`` right after its sends (before the greeting plays), or
+        from ``bootstrap`` when there was nothing to send."""
+        if self._boot_vocab_started:
+            return
+        self._boot_vocab_started = True
+        self._refresh_vocabulary_soon(bootstrap=True)
+
+    def _refresh_vocabulary_soon(self, *, coding: bool = False, bootstrap: bool = False) -> None:
         """Fetch the vocabulary as a background task: never on a turn's path (the GET waits for the session
         lock behind a running turn on the server, contract 3.5). Only called once the worker's own send has
-        returned. No ``on_vocabulary``: nothing to feed, no GET. ``coding``: the fetch for the coding part, which
-        is re-armed (at most ``VOCAB_CODING_RETRIES`` times) when it fails, so a tick that held the server lock
-        past the deadline does not cost the coding terms for the whole session."""
+        returned. No ``on_vocabulary``: nothing to feed, no GET. ``coding`` / ``bootstrap``: the fetch for the
+        coding part / the first one of the session, each re-armed (at most ``VOCAB_CODING_RETRIES`` /
+        ``VOCAB_BOOTSTRAP_RETRIES`` times) when it fails, so a tick that held the server lock past the deadline
+        does not cost the terms for the whole session."""
         if self._on_vocabulary is None or self.ended:
             return
         try:
-            task = asyncio.get_running_loop().create_task(self._vocabulary_task(coding))
+            task = asyncio.get_running_loop().create_task(self._vocabulary_task(coding, bootstrap))
         except RuntimeError:  # no loop (a sync caller): nothing to schedule on
             return
         self._bg.add(task)
         task.add_done_callback(self._bg.discard)
 
     @_never_raise
-    async def _vocabulary_task(self, coding: bool) -> None:
+    async def _vocabulary_task(self, coding: bool, bootstrap: bool = False) -> None:
         done = await self._refresh_vocabulary()
         if coding and not done and self._coding_retries < VOCAB_CODING_RETRIES:
             self._coding_retries += 1
             self._coding_seen = False  # the next in_coding response tries again
+        if bootstrap and not done and not self._vocab_terms and self._boot_vocab_retries < VOCAB_BOOTSTRAP_RETRIES:
+            self._boot_vocab_retries += 1
+            self._boot_vocab_due = True  # the next response tries again (only while no terms are loaded)
 
     @_never_raise
     async def refresh_vocabulary(self) -> None:

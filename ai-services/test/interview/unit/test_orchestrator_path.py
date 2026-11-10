@@ -3379,3 +3379,131 @@ async def test_malformed_vocabulary_response_is_a_failed_fetch(raw, caplog):
     with caplog.at_level(logging.WARNING):
         await rig.driver.refresh_vocabulary()
     assert got == [] and "vocabulary fetch failed" in caplog.text
+
+
+# ---------- Task 7 review (M-8, M-9, M-3, M-10): httpx-exact check, bootstrap retries, early fetch, per-segment drop ----------
+
+LONE_SURROGATE_SEG = {"raw": "x\ud800y", "replacements": []}  # json.dumps escapes it, httpx's utf-8 encode refuses it
+
+
+def test_asr_body_check_matches_httpx_on_a_lone_surrogate():
+    """M-8: httpx encodes with ensure_ascii=False, so a lone surrogate raises there: it must be caught here."""
+    assert op._asr_body([LONE_SURROGATE_SEG]) == {}
+    with pytest.raises(UnicodeEncodeError):  # what the real client would have raised on the send
+        json.dumps([LONE_SURROGATE_SEG], ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+async def test_a_lone_surrogate_in_asr_never_loses_the_turn():
+    rig, bodies = _real_client_rig()
+    await rig.driver.on_candidate_turn("lời ứng viên", [LONE_SURROGATE_SEG])
+    assert bodies == [{"type": "candidate_spoke", "text": "lời ứng viên"}]
+    assert rig.said == ["Đáp 1"]  # sent, no apology
+
+
+def test_asr_body_keeps_the_good_segments_and_drops_only_the_bad_ones():
+    """M-10"""
+    assert op._asr_body([SEG_A, NAN_SEG, SEG_B, LONE_SURROGATE_SEG]) == {"asr": [SEG_A, SEG_B]}
+    assert op._asr_body([NAN_SEG, LONE_SURROGATE_SEG]) == {}
+
+
+async def test_a_merged_send_drops_only_the_unserializable_segments(caplog):
+    rig, bodies = _real_client_rig(delay=0.05)
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo", [SEG_A]))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("bạn nghe", [NAN_SEG, SEG_B])  # held: one bad, one good segment
+    with caplog.at_level(logging.INFO):
+        await first
+    assert bodies[0]["asr"] == [SEG_A]
+    assert bodies[1] == {"type": "candidate_spoke", "text": "bạn nghe", "merge": True, "asr": [SEG_B]}
+    assert rig.said == ["Đáp 2"]
+    assert "asr dropped" in caplog.text and "bạn nghe" not in caplog.text  # counts only
+
+
+# M-9: the bootstrap (Q&A) fetch is retried like the coding one
+
+async def test_bootstrap_vocabulary_fetch_retries_after_a_failure_at_most_twice():
+    rig = Rig(on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.client.vocab_error = httpx.ReadTimeout("slow")
+    await rig.driver.bootstrap(view("scheduled"))
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 1  # no response yet: nothing to retry on
+    for _ in range(6):  # six responses, every fetch fails
+        await rig.driver._handle(view("in_qa"))
+        await _drain(rig.driver)
+    assert rig.client.vocab_calls == 3  # the first try + 2 retries
+
+
+async def test_bootstrap_vocabulary_retry_stops_after_a_success():
+    got: list = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_error = httpx.ReadTimeout("slow")
+    await rig.driver.bootstrap(view("scheduled"))
+    await _drain(rig.driver)
+    rig.client.vocab_error = None
+    rig.client.vocab_terms = ["FastAPI"]
+    for _ in range(4):
+        await rig.driver._handle(view("in_qa"))
+        await _drain(rig.driver)
+    assert rig.client.vocab_calls == 2 and got == [["FastAPI"]]
+
+
+async def test_bootstrap_vocabulary_is_not_retried_on_404():
+    rig = Rig(on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.client.vocab_error = httpx.HTTPStatusError(
+        "nope", request=httpx.Request("GET", "http://x"), response=httpx.Response(404))
+    await rig.driver.bootstrap(view("scheduled"))
+    for _ in range(3):
+        await rig.driver._handle(view("in_qa"))
+        await _drain(rig.driver)
+    assert rig.client.vocab_calls == 1
+
+
+async def test_bootstrap_vocabulary_retry_is_skipped_once_terms_are_loaded():
+    """Terms came from another fetch (the coding one) meanwhile: the pending Q&A retry has nothing left to do."""
+    rig = Rig(on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.client.vocab_error = httpx.ReadTimeout("slow")
+    await rig.driver.bootstrap(view("scheduled"))
+    await _drain(rig.driver)
+    rig.driver._vocab_terms = ["pandas"]  # loaded by a refresh in between
+    await rig.driver._handle(view("in_qa"))
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 1
+
+
+# M-3: the fetch starts once the bootstrap sends have returned, before the greeting plays
+
+async def test_bootstrap_vocabulary_fetch_starts_before_the_greeting_plays():
+    rig = Rig({"candidate_joined": [view("in_qa", [{"say": "Chào bạn"}])]},
+              on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.session.playout_s = 0.05  # the greeting takes a while to play
+    real_send, real_vocab = rig.client.send, rig.client.vocabulary
+
+    async def send(interview_id, event):
+        resp = await real_send(interview_id, event)
+        rig.log.append(f"sent:{event['type']}")
+        return resp
+
+    async def vocabulary(interview_id):
+        rig.log.append("vocab")
+        return await real_vocab(interview_id)
+
+    rig.client.send, rig.client.vocabulary = send, vocabulary
+    await rig.driver.bootstrap(view("scheduled"))
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 1  # still exactly one fetch
+    # after the worker's own send returned (the GET waits for the server's session lock), before the playout
+    assert rig.log.index("sent:candidate_joined") < rig.log.index("vocab") < rig.log.index("playout")
+
+
+async def test_a_slow_early_fetch_does_not_hold_the_greeting():
+    rig = Rig({"candidate_joined": [view("in_qa", [{"say": "Chào bạn"}])]},
+              on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.client.vocab_delay = 5.0
+    await asyncio.wait_for(rig.driver.bootstrap(view("scheduled")), 1)
+    assert rig.said == ["Chào bạn"]
+    for task in list(rig.driver._bg):
+        task.cancel()
