@@ -38,9 +38,3 @@ def upload_cv(interview_id: UUID, filename: str, data: bytes) -> str:
     )
     return key
 
-
-def download_cv(object_key: str) -> bytes:
-    """Fetch a CV file from the cvs bucket. Raises if the object is missing."""
-    client = get_minio()
-    resp = client.get_object(Bucket=settings.minio_bucket_cvs, Key=object_key)
-    return resp["Body"].read()

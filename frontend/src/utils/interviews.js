@@ -98,35 +98,6 @@ function interviewFormData(form) {
   return fd
 }
 
-export async function submitInterview(form) {
-  const res = await fetch(`${API}/interviews/generate-link`, {
-    method: 'POST',
-    headers: authHeaders(),
-    body: interviewFormData(form),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || 'Failed to create interview')
-  }
-  const data = await res.json()
-
-  const scheduledAt = data.scheduled_at ? new Date(data.scheduled_at) : null
-  return {
-    id: data.interview_id,
-    candidateName: data.candidate_name || form.candidateName.trim(),
-    role: data.position || form.role.trim(),
-    seniority: form.seniority || '',
-    scheduledAt: data.scheduled_at || null,
-    scheduledLabel: scheduledAt ? formatSchedule(scheduledAt) : '—',
-    meetingLink: data.meeting_url || `${window.location.origin}/interview/${data.interview_id}`,
-    status: 'Scheduled',
-    score: null,
-    maxScore: 5,
-    reportUrl: null,
-    rawReport: null,
-  }
-}
-
 // Create a DRAFT interview (review-before-link). Planning + assignment run in
 // a background task after the 201 — the review page polls fetchInterview()
 // (and listens for the SSE plan_ready event), then refine → approve mints the
@@ -252,19 +223,6 @@ export async function regenerateAssignment(interviewId, hints = {}) {
   return res.json()
 }
 
-export async function sendChat(interviewId, message) {
-  const res = await fetch(`${API}/interviews/${interviewId}/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
-    body: JSON.stringify({ message }),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || 'Chat request failed')
-  }
-  return res.json()
-}
-
 // Report an anti-cheat signal (secondary monitor, tab switch, gaze-away) to the
 // backend. Fire-and-forget: a failed report must never disrupt the interview.
 // `event` is { kind, severity, detail?, ts }.
@@ -279,18 +237,6 @@ export async function reportProctorEvent(interviewId, event) {
   } catch (e) {
     console.warn('[proctor] failed to report event:', e)
   }
-}
-
-export async function endInterview(interviewId) {
-  const res = await fetch(`${API}/interviews/${interviewId}/end`, {
-    method: 'POST',
-    headers: candidateHeaders(interviewId),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || 'Failed to end interview')
-  }
-  return res.json()
 }
 
 // HR observer control (P12 tier 1): skip_question / mute_candidate /
@@ -433,29 +379,6 @@ export async function uploadRecording(interviewId, blob) {
     throw new Error(err.detail || 'Failed to upload recording')
   }
   return res.json()
-}
-
-// Download the evaluation report PDF. The endpoint requires auth, so a plain
-// <a href> (which can't send the Bearer token) 401s — fetch it with the auth
-// header, then trigger a browser download from the returned blob.
-export async function downloadReportPdf(interviewId, candidateName) {
-  const res = await fetch(`${API}/interviews/${interviewId}/report.pdf`, {
-    headers: authHeaders(),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || 'PDF report not available')
-  }
-  const blob = await res.blob()
-  const url = URL.createObjectURL(blob)
-  const safeName = (candidateName || interviewId).replace(/\s+/g, '_')
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `evaluation-${safeName}.pdf`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
 }
 
 // HR-facing candidate dossier (keyed by interview id). Returns CV, evaluation

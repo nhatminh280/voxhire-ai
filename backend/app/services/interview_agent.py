@@ -78,6 +78,3 @@ def process_message(
     session["messages"].append({"role": "agent", "content": reply})
     return reply, True, total, total
 
-
-def get_messages(interview_id: str) -> list[dict]:
-    return _sessions.get(interview_id, {}).get("messages", [])

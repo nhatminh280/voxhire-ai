@@ -14,8 +14,6 @@ export const DEFAULT_CONFIG = {
 // Backend limits (InterviewConfig): keep in sync.
 export const MAX_FOCUS_AREAS = 6
 export const MAX_MUST_ASK = 5
-export const QA_COUNTS = ['2', '3', '4', '5', '6']
-export const DURATIONS = ['30', '45', '60', '75', '90']
 
 // Ready-made focus areas HR can tick; custom ones can be typed in too.
 export const FOCUS_OPTIONS = [

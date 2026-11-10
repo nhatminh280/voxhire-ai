@@ -146,8 +146,8 @@ async def run_code(
     )
     await session.commit()
 
-    # Per-test-case results into ClickHouse (interview_id stands in as the
-    # submission id until a CodingSubmission record is persisted).
+    # Per-test-case results into ClickHouse (interview_id doubles as the
+    # submission id: runs are not stored as separate records).
     for r in result.test_results:
         _ch_testcase(
             interview_id=interview_id,

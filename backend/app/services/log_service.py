@@ -1,7 +1,6 @@
 """ClickHouse log service.
 
-Three write paths (all fire-and-forget — never raise into callers):
-  - log_conversation()        → conversation_logs
+Two write paths (both fire-and-forget — never raise into callers):
   - log_system_event()        → system_event_logs
   - log_testcase_execution()  → testcase_execution_logs
 """
@@ -32,51 +31,6 @@ def _to_json(value: Any) -> str:
         return json.dumps(value, ensure_ascii=False)
     except (TypeError, ValueError):
         return "{}"
-
-
-# ── Conversation logs ──────────────────────────────────────────────────────
-
-
-def log_conversation(
-    *,
-    interview_id: str | uuid.UUID,
-    role: str,
-    content: str,
-    agent_type: str = "",
-    turn_index: int = 0,
-    tokens_input: int = 0,
-    tokens_output: int = 0,
-    latency_ms: int = 0,
-    metadata: dict[str, Any] | None = None,
-) -> None:
-    """Append one conversation turn (AI or human) to ClickHouse.
-
-    role: 'human' | 'ai' | 'system'
-    agent_type: 'interview_agent' | 'code_assignment_agent' | 'inspector_agent' | ''
-    """
-    try:
-        client = get_client()
-        client.insert(
-            "conversation_logs",
-            [[
-                str(interview_id),
-                turn_index,
-                _now_utc(),
-                role,
-                agent_type,
-                content,
-                tokens_input,
-                tokens_output,
-                latency_ms,
-                _to_json(metadata),
-            ]],
-            column_names=[
-                "interview_id", "turn_index", "timestamp", "role", "agent_type",
-                "content", "tokens_input", "tokens_output", "latency_ms", "metadata",
-            ],
-        )
-    except Exception as exc:
-        logger.warning("log_conversation failed: %s", exc)
 
 
 # ── System event logs ──────────────────────────────────────────────────────
