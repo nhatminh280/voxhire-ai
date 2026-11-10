@@ -763,6 +763,31 @@ class ProblemResult(BaseModel):
     last_run: RunResult | None = None
 
 
+class AsrReplacement(BaseModel):
+    """One change the ASR fixer made to the raw STT text (counts toward the audit trail, never scored)."""
+
+    original: str = Field(..., max_length=80)
+    replacement: str = Field(..., max_length=80)
+    layer: Literal["match", "llm"]
+    score: float | None = None
+
+
+class AsrSegment(BaseModel):
+    """One STT segment as heard (``raw``) and what the fixer replaced in it. Caps keep a bad body from bloating
+    the checkpoint (Claude chọn)."""
+
+    raw: str = Field(..., max_length=4000)
+    replacements: list[AsrReplacement] = Field(default_factory=list, max_length=20)
+
+
+class AsrLogEntry(BaseModel):
+    """Raw segments of one ``candidate_spoke``, filed under the transcript turn it ended up in."""
+
+    turn_index: int = Field(..., ge=0)
+    ts: float
+    segments: list[AsrSegment] = Field(..., min_length=1)
+
+
 class Attempt(BaseModel):
     """A previous attempt kept when HR reschedules a partial session (#27)."""
 
@@ -772,6 +797,7 @@ class Attempt(BaseModel):
     problem_results: list[ProblemResult] = Field(default_factory=list)
     episodes: list[ProctorEpisode] = Field(default_factory=list)
     question_log: list[QuestionLog] = Field(default_factory=list)
+    asr_log: list[AsrLogEntry] = Field(default_factory=list)
 
 
 class InspectorInput(BaseModel):
@@ -852,6 +878,8 @@ class CandidateSpoke(_Event):
     text: str
     # S4: this turn continues the previous candidate turn; the reply to that one was never played
     merge: bool = False
+    # ASR fixer: the raw STT segments behind ``text`` and what was replaced; None when the worker sends none
+    asr: list[AsrSegment] | None = Field(None, max_length=30)
 
 
 class AgentTurn(_Event):
@@ -1124,6 +1152,7 @@ class InterviewContext(BaseModel):
     episodes: list[ProctorEpisode] = Field(default_factory=list)
     signals: list[SignalRecord] = Field(default_factory=list)
     hr_questions: list[HrLiveQuestion] = Field(default_factory=list)  # added live by the HR observer
+    asr_log: list[AsrLogEntry] = Field(default_factory=list)  # raw STT text + fixer replacements per candidate turn
 
     # Outcome.
     complete: bool = True

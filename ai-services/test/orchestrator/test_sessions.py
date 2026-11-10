@@ -916,3 +916,70 @@ async def test_store_vocabulary_unknown_and_unsafe_id(store):
         await store.vocabulary("nope")
     with pytest.raises(ValueError):
         await store.vocabulary("../x")
+
+
+# ----- ASR log: held lines keep their segments -----
+
+A_SEG = {"raw": "em nộp bài nhé", "replacements": []}
+B_SEG = {"raw": "à", "replacements": []}
+C_SEG = {"raw": "dạ độ phức tạp ô n ạ", "replacements": [
+    {"original": "ô n", "replacement": "O(n)", "layer": "match", "score": None}]}
+
+
+async def test_held_line_keeps_its_asr_segments(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    review = list(store._outbox["i1"])
+    v = await store.send("i1", {**EARLY, "asr": [A_SEG]})
+    assert v.actions == review and store._held_asr == {"i1": [A_SEG]}
+    store._outbox["i1"] = [{"say": "một câu khác đang chờ"}]
+    await store.send("i1", {"type": "candidate_spoke", "text": "à", "asr": [B_SEG]})
+    await store.send("i1", {**ANSWER, "asr": [C_SEG]})
+    ctx = await _state(store)
+    assert [s.raw for s in ctx.asr_log[-1].segments] == [A_SEG["raw"], B_SEG["raw"], C_SEG["raw"]]
+    assert ctx.asr_log[-1].segments[2].replacements[0].replacement == "O(n)"
+    assert ctx.transcript.turns[ctx.asr_log[-1].turn_index].role == "candidate"
+    assert store._held_asr == {} and store._held == {}
+
+
+async def test_held_line_without_asr_leaves_no_held_asr(store, clock):
+    await _in_coding(store, clock)
+    await _review_reaches_worker_first(store, clock)
+    assert store._held_asr == {}
+    await store.send("i1", ANSWER)
+    assert (await _state(store)).asr_log == []
+
+
+async def test_held_line_applied_alone_keeps_asr(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", {**EARLY, "asr": [A_SEG]})
+    clock.advance(5)
+    v = await store.send("i1", {"type": "candidate_left"})
+    assert v.state == "disconnected" and store._held == {} and store._held_asr == {}
+    ctx = await _state(store)
+    assert [s.raw for s in ctx.asr_log[-1].segments] == [A_SEG["raw"]]
+    assert ctx.transcript.turns[ctx.asr_log[-1].turn_index].content == "em nộp bài nhé"
+
+
+async def test_held_asr_cleared_when_state_leaves_hold_states(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", {**EARLY, "asr": [A_SEG]})
+    assert store._held and store._held_asr
+    view = await store.get("i1")
+    store._deliver("i1", view, backend=False)  # still in_coding: the held line stays
+    assert store._held and store._held_asr
+    # N3: every real way out of the hold states applies the held line first, so ask the step itself
+    store._deliver("i1", view.model_copy(update={"state": "evaluating"}), backend=False)
+    assert store._held == {} and store._held_asr == {} and store._held_at == {}
+
+
+async def test_asr_log_view(store, clock):
+    await _join(store)
+    await store.send("i1", {"type": "candidate_spoke", "text": "em dùng FastAPI", "asr": [C_SEG]})
+    log = await store.asr_log("i1")
+    assert log["interview_id"] == "i1" and log["history"] == []
+    assert log["current"][0]["text"] == "em dùng FastAPI" and log["current"][0]["segments"][0]["raw"] == C_SEG["raw"]
+    with pytest.raises(KeyError):
+        await store.asr_log("nope")

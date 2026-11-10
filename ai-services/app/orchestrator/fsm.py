@@ -19,6 +19,7 @@ from app.contracts import (
     AgentFailed,
     AgentSpoke,
     AgentTurn,
+    AsrLogEntry,
     AssignmentReady,
     Attempt,
     CallAssignment,
@@ -119,7 +120,7 @@ LIVE_FIELDS = (
     "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
     "disconnected_at", "awaiting_hr_since", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
-    "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions",
+    "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log",
 )
 MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
@@ -723,12 +724,20 @@ def _merge_into_last(c: InterviewContext, e: CandidateSpoke) -> int | None:
     return n
 
 
+def _log_asr(c: InterviewContext, e: CandidateSpoke) -> None:
+    """File the raw STT segments of ``e`` under the candidate turn it just joined (the last one); a merge adds
+    one more entry under the same turn, nothing older is rewritten (Claude chọn)."""
+    if e.asr:
+        c.asr_log.append(AsrLogEntry(turn_index=len(c.transcript.turns) - 1, ts=e.ts, segments=e.asr))
+
+
 def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_qa, S.in_coding, S.in_closing)
     if c.state == S.in_closing:
         retracted = _merge_into_last(c, e) if e.merge else None  # M8: one question in fragments, one answer
         if retracted is None:
             _append_turn(c, "candidate", e.text, e.ts)
+        _log_asr(c, e)
         c.last_candidate_at, c.silence_due = e.ts, None
         head: list[Effect] = [ReplyRetracted(lines=retracted)] if retracted else []
         if is_done_asking(c.transcript.turns[-1].content):
@@ -738,6 +747,7 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
     retracted = _merge_into_last(c, e) if e.merge else None
     if retracted is None:
         _append_turn(c, "candidate", e.text, e.ts)
+    _log_asr(c, e)
     effects = _react_to_speech(c, e, r, answers_review, c.transcript.turns[-1].content)
     return [ReplyRetracted(lines=retracted), *effects] if retracted else effects
 
@@ -1022,6 +1032,7 @@ def _archive_attempt(c: InterviewContext, at: float) -> None:
     c.history.append(Attempt(
         ended_at=at, transcript=c.transcript, quiz_result=c.quiz_result,
         problem_results=c.problem_results, episodes=c.episodes, question_log=c.question_log,
+        asr_log=c.asr_log,
     ))
     _reset_live(c)
 

@@ -7,6 +7,7 @@ from app.agents.interview_core.agent import ClosingAnswer, LiveInterview
 from app.agents.interview_core.lines import CLOSING_DEFER, CLOSING_INVITE
 from app.contracts import (
     AgentTurn,
+    AsrSegment,
     AssignmentReady,
     CandidateJoined,
     CandidateLeft,
@@ -69,6 +70,18 @@ def test_candidate_asks_agent_answers_until_no_more_questions():
     step = transition(ctx, CandidateSpoke(ts=T0 + 160, text="Dạ em không có câu hỏi nào nữa ạ"), RULES)
     assert step.ctx.state == S.evaluating and _types(step) == ["say", "run_evaluation"]
     assert [t.phase for t in step.ctx.transcript.turns][-1] == SessionPhase.closing
+
+
+def test_closing_turn_logs_asr():
+    ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
+    seg = AsrSegment(raw="team mình làm remote không ạ")
+    step = transition(ctx, CandidateSpoke(ts=T0 + 140, text="Team mình làm việc remote không ạ?", asr=[seg]), RULES)
+    assert step.ctx.state == S.in_closing
+    assert step.ctx.asr_log[-1].turn_index == len(step.ctx.transcript.turns) - 1
+    assert step.ctx.asr_log[-1].segments == [seg]
+    ctx = apply(step.ctx, AgentTurn(ts=T0 + 145, trigger="closing_answer", text="Làm hybrid bạn nhé."))
+    merged = transition(ctx, CandidateSpoke(ts=T0 + 150, text="Dạ em hiểu rồi", asr=[seg]), RULES)
+    assert len(merged.ctx.asr_log) == 2 and merged.ctx.asr_log[-1].turn_index == len(merged.ctx.transcript.turns) - 1
 
 
 def test_closing_ends_on_time_and_on_silence():

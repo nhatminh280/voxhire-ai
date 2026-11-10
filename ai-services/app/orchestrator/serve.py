@@ -41,9 +41,11 @@ class CreateBody(BaseModel):
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
-def build_app(store: SessionStore, *, glue: bool = False,
+def build_app(store: SessionStore, *, glue: bool = False, asr_log_route: bool = False,
               on_shutdown: Callable[[], None] | None = None) -> FastAPI:
-    """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown."""
+    """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown.
+
+    ``asr_log_route`` registers the dev-only ``GET /sessions/{id}/asr-log`` (raw candidate text: off by default)."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -108,6 +110,14 @@ def build_app(store: SessionStore, *, glue: bool = False,
         logger.info("vocabulary served: %d terms, phase %s", len(vocab.terms), vocab.phase)  # counts only
         return vocab
 
+    if asr_log_route:
+        @app.get("/sessions/{interview_id}/asr-log")
+        async def get_asr_log(interview_id: str) -> dict[str, Any]:
+            """Dev only: raw STT segments and replacements per candidate turn. Carries candidate text."""
+            log = await call(store.asr_log(interview_id))
+            logger.info("asr-log served: %d current entries, %d attempts", len(log["current"]), len(log["history"]))
+            return log  # counts only in the log line
+
     return app
 
 
@@ -159,6 +169,12 @@ def _server_config(env: Mapping[str, str]) -> tuple[str, int, str, bool, TimingR
             TimingRules(qa_silence_s=qa_silence_s))
 
 
+def _asr_log_route(env: Mapping[str, str]) -> bool:
+    """Dev-only asr-log route: on only when ORCHESTRATOR_ASR_LOG_ROUTE is exactly ``1`` (kept out of
+    ``_server_config`` so its pinned tuple stays as is)."""
+    return env.get("ORCHESTRATOR_ASR_LOG_ROUTE", "").strip() == "1"
+
+
 def main() -> None:
     """Run the server; settings come from ORCHESTRATOR_* env vars (the DSN is never logged)."""
     import uvicorn
@@ -179,7 +195,7 @@ def main() -> None:
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
     store = SessionStore(live_session_ports, saver, rules=rules)
-    app = build_app(store, glue=glue, on_shutdown=on_shutdown)
+    app = build_app(store, glue=glue, asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown)
     uvicorn.run(app, host=host, port=port)
 
 

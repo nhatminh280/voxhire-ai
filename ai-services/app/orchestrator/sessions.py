@@ -23,6 +23,7 @@ from app.asr_fix.vocab import build_vocabulary
 from app.contracts import (
     EVENT_ADAPTER,
     EXTERNAL_EVENTS,
+    AsrSegment,
     Event,
     InterviewContext,
     InterviewRequest,
@@ -133,6 +134,8 @@ class SessionStore:
         # candidate_left. ``_held_at``: arrival time of the newest held line.
         self._held: dict[str, list[str]] = {}
         self._held_at: dict[str, float] = {}
+        # ASR segments (dicts) of the held lines, flat in arrival order; present only when a held line had any.
+        self._held_asr: dict[str, list[dict]] = {}
 
     # ----- public API ------------------------------------------------------------------
 
@@ -187,18 +190,29 @@ class SessionStore:
                 if interview_id in self._held and (due or ev.type == "candidate_left"):
                     # before the deadline fires (it may end the session) or the candidate leaves
                     at = min(now, ctx.deadline - _HELD_EPS_S) if due else now
-                    first = self._parse({"type": "candidate_spoke", "text": self._take_held(interview_id),
-                                         "ts": max(at, self._held_at.pop(interview_id, at))})
+                    text, held_asr = self._take_held(interview_id)
+                    body = {"type": "candidate_spoke", "text": text,
+                            "ts": max(at, self._held_at.pop(interview_id, at))}
+                    if held_asr:
+                        body["asr"] = held_asr
+                    first = self._parse(body)
                 elif ev.type == "candidate_spoke" and not due and self._say_queued(interview_id) \
                         and (ctx.state == S.in_qa or (ctx.state == S.in_coding and ctx.post_problem_open)):
                     # I1: hand over the queued question first; this line waits (not applied, not lost)
                     self._held.setdefault(interview_id, []).append(ev.text)
+                    if ev.asr:
+                        self._held_asr.setdefault(interview_id, []).extend(x.model_dump(mode="json") for x in ev.asr)
                     self._held_at[interview_id] = now
                     return self._deliver(interview_id, await self._view(session), backend=False)
                 elif ev.type == "candidate_spoke" and interview_id in self._held:
                     self._held_at.pop(interview_id, None)
-                    ev = ev.model_copy(update={"text": self._take_held(interview_id, ev.text)})
-                    event = {**event, "text": ev.text}
+                    text, held_asr = self._take_held(interview_id, ev.text)
+                    update: dict[str, Any] = {"text": text}
+                    asr = held_asr + [x.model_dump(mode="json") for x in ev.asr or []]
+                    if asr:  # held segments first, then this event's own
+                        update["asr"] = [AsrSegment.model_validate(x) for x in asr]
+                    ev = ev.model_copy(update=update)
+                    event = {**event, "text": ev.text, **({"asr": asr} if asr else {})}
             if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
@@ -244,6 +258,28 @@ class SessionStore:
                                         assignment=ctx.assignment, phase=phase)
         return SessionVocabulary(interview_id=interview_id, phase=phase, terms=terms)
 
+    async def asr_log(self, interview_id: str) -> dict[str, Any]:
+        """Raw STT segments and fixer replacements of the session, for the dev-only route; read-only.
+
+        ``current`` is this attempt, ``history`` one list per archived attempt; each entry carries ``text``, the
+        turn's (fixed) content. Holds candidate text: never logged, never meant for the backend. Like ``get``,
+        takes the lock only to open the session and read its ctx. ``KeyError`` / ``ValueError`` as for ``get``.
+        """
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            session = await self._open(interview_id)
+            ctx = await self._ctx(session)
+            if ctx.state.value in END_STATES:
+                self._sessions.pop(interview_id, None)  # as _view: an ended session is not kept open
+
+        def dump(entries, turns) -> list[dict]:
+            return [{**x.model_dump(mode="json"),
+                     "text": turns[x.turn_index].content if x.turn_index < len(turns) else ""} for x in entries]
+
+        return {"interview_id": interview_id,
+                "current": dump(ctx.asr_log, ctx.transcript.turns if ctx.transcript else []),
+                "history": [dump(a.asr_log, a.transcript.turns) for a in ctx.history]}
+
     # ----- internals -------------------------------------------------------------------
 
     def _lock(self, interview_id: str) -> asyncio.Lock:
@@ -274,6 +310,7 @@ class SessionStore:
         if view.state not in _HOLD_STATES:  # N3: nothing to apply a held line to any more
             self._held.pop(interview_id, None)
             self._held_at.pop(interview_id, None)
+            self._held_asr.pop(interview_id, None)
         if backend:
             if view.actions:
                 self._outbox.setdefault(interview_id, []).extend(view.actions)  # no empty entries
@@ -284,9 +321,11 @@ class SessionStore:
     def _say_queued(self, interview_id: str) -> bool:
         return any("say" in a for a in self._outbox.get(interview_id, []))
 
-    def _take_held(self, interview_id: str, text: str | None = None) -> str:
-        """Held lines (arrival order) plus ``text``, as one utterance; the held entry is removed."""
-        return " ".join(self._held.pop(interview_id) + ([text] if text is not None else []))
+    def _take_held(self, interview_id: str, text: str | None = None) -> tuple[str, list[dict]]:
+        """Held lines (arrival order) plus ``text``, as one utterance, with the held ASR segments; the held
+        entries are removed."""
+        line = " ".join(self._held.pop(interview_id) + ([text] if text is not None else []))
+        return line, self._held_asr.pop(interview_id, [])
 
     def _is_idle(self, ctx: InterviewContext, now: float) -> bool:
         due = next_due(ctx, self._rules)

@@ -10,7 +10,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.contracts import SeniorityLevel
 from app.orchestrator.config import TimingRules
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.serve import _server_config, build_app, postgres_checkpointer
+from app.orchestrator.serve import _asr_log_route, _server_config, build_app, postgres_checkpointer
 from app.orchestrator.sessions import SessionStore
 from test.orchestrator.factories import FakeClock, make_request
 
@@ -30,6 +30,52 @@ def make_store(saver=None) -> SessionStore:
 def client():
     with TestClient(build_app(make_store())) as c:
         yield c
+
+
+@pytest.fixture
+def client_asr():
+    with TestClient(build_app(make_store(), asr_log_route=True)) as c:
+        yield c
+
+
+def _spoken_session(c):
+    """A session in Q&A where the candidate has said one line carrying an asr segment."""
+    c.post("/sessions", json=BODY)
+    for ev in (JOINED, {"type": "precheck_result", "passed": True, "consent": True}, {"type": "part_submitted"},
+               {"type": "tick"}):
+        assert c.post("/sessions/int-1/events", json=ev).status_code == 200
+    seg = {"raw": "em dùng phát a pi", "replacements": [
+        {"original": "phát a pi", "replacement": "FastAPI", "layer": "match", "score": 0.9}]}
+    r = c.post("/sessions/int-1/events", json={"type": "candidate_spoke", "text": "em dùng FastAPI", "asr": [seg]})
+    assert r.status_code == 200
+
+
+def test_asr_log_route_off_by_default(client):
+    _spoken_session(client)
+    assert client.get("/sessions/int-1/asr-log").status_code == 404  # a real session, route not registered
+
+
+def test_asr_log_endpoint_when_enabled(client_asr):
+    _spoken_session(client_asr)
+    body = client_asr.get("/sessions/int-1/asr-log").json()
+    assert body["interview_id"] == "int-1" and body["history"] == []
+    assert body["current"][0]["text"] == "em dùng FastAPI"
+    assert body["current"][0]["segments"][0]["raw"] == "em dùng phát a pi"
+    assert client_asr.get("/sessions/nope/asr-log").status_code == 404
+
+
+def test_asr_body_too_big_is_422(client_asr):
+    _spoken_session(client_asr)
+    r = client_asr.post("/sessions/int-1/events", json={
+        "type": "candidate_spoke", "text": "x", "asr": [{"raw": "y"}] * 31})
+    assert r.status_code == 422
+
+
+def test_asr_log_route_env():
+    assert _asr_log_route({}) is False
+    assert _asr_log_route({"ORCHESTRATOR_ASR_LOG_ROUTE": " 1 "}) is True
+    assert _asr_log_route({"ORCHESTRATOR_ASR_LOG_ROUTE": "true"}) is False
+    assert _asr_log_route({"ORCHESTRATOR_ASR_LOG_ROUTE": ""}) is False
 
 
 def test_health(client):

@@ -9,6 +9,8 @@ from app.contracts import (
     AgentFailed,
     AgentSpoke,
     AgentTurn,
+    AsrReplacement,
+    AsrSegment,
     AssignmentReady,
     CandidateLeft,
     CandidateRejoined,
@@ -604,3 +606,40 @@ def test_merge_keeps_a_reply_that_is_not_to_the_last_candidate_turn():
 def test_merge_flag_is_ignored_on_the_first_turn():
     step = transition(_asked(), CandidateSpoke(ts=T0 + 140, text="Alo", merge=True), RULES)
     assert _types(step) == ["request_agent_turn"] and step.ctx.transcript.turns[-1].content == "Alo"
+
+
+# --- ASR log: raw text and replacements kept per candidate turn ---
+
+SEG = AsrSegment(raw="em dùng phát a pi", replacements=[AsrReplacement(
+    original="phát a pi", replacement="FastAPI", layer="match", score=0.86)])
+
+
+def test_spoke_with_asr_logs_segments_under_its_turn():
+    ctx = apply(_asked(), CandidateSpoke(ts=T0 + 140, text="em dùng FastAPI", asr=[SEG]))
+    assert ctx.asr_log[-1].turn_index == len(ctx.transcript.turns) - 1
+    assert ctx.transcript.turns[-1].content == "em dùng FastAPI" and ctx.asr_log[-1].segments == [SEG]
+    assert ctx.asr_log[-1].ts == T0 + 140
+
+
+def test_spoke_without_asr_adds_no_entry():
+    ctx = apply(_asked(), CandidateSpoke(ts=T0 + 140, text="em dùng FastAPI"),
+                CandidateSpoke(ts=T0 + 141, text="rỗng", asr=[]))
+    assert ctx.asr_log == []
+
+
+def test_merge_appends_asr_entry_to_same_turn():
+    other = AsrSegment(raw="bạn nghe mình rõ không")
+    ctx = apply(_asked(), CandidateSpoke(ts=T0 + 140, text="Alo", asr=[SEG]), _reply(T0 + 141, "Bạn nghe rõ chứ?"))
+    step = transition(ctx, CandidateSpoke(ts=T0 + 144, text="bạn nghe mình rõ không", merge=True, asr=[other]), RULES)
+    i = len(step.ctx.transcript.turns) - 1
+    assert [e.turn_index for e in step.ctx.asr_log] == [i, i] and step.ctx.transcript.turns[i].role == "candidate"
+    assert [e.segments for e in step.ctx.asr_log] == [[SEG], [other]]
+
+
+def test_reschedule_archives_asr_log():
+    ctx = apply(at_state(S.in_coding), CandidateSpoke(ts=T0 + 150, text="em dùng FastAPI", asr=[SEG]),
+                CandidateLeft(ts=T0 + 200), Tick(ts=T0 + 500))
+    assert len(ctx.asr_log) == 1
+    step = transition(ctx, HrDecision(ts=T0 + 600, choice=HrChoice.reschedule, actor="hr",
+                                      new_scheduled_at=T0 + 90_000), RULES)
+    assert len(step.ctx.history[0].asr_log) == 1 and step.ctx.asr_log == []

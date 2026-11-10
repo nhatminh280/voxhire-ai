@@ -6,12 +6,15 @@ from pydantic import ValidationError
 from app.contracts import (
     EVENT_ADAPTER,
     AssignmentDirective,
+    AsrReplacement,
+    AsrSegment,
     CodeRun,
     CodeSnapshot,
     CodingMode,
     Competency,
     CompetencyScore,
     Difficulty,
+    InterviewContext,
     InterviewState,
     JdSkill,
     PlanContract,
@@ -180,3 +183,37 @@ def test_code_snapshot_with_only_code_parses_as_before():
 
 def test_flatten_files_is_sorted_and_labelled():
     assert flatten_files({"/b.js": "B", "/a.js": "A"}) == "// file: /a.js\nA\n\n// file: /b.js\nB"
+
+
+# --- ASR log (the fixer's raw text and replacements, per candidate turn) ---
+
+def test_candidate_spoke_without_asr_is_unchanged():
+    ev = EVENT_ADAPTER.validate_python({"type": "candidate_spoke", "text": "a", "ts": 1})
+    assert ev.asr is None and ev.merge is False
+
+
+def test_old_checkpoint_without_asr_log_loads():
+    from test.orchestrator.factories import at_state
+    raw = at_state(InterviewState.in_qa).model_dump(mode="json")
+    raw.pop("asr_log")
+    for attempt in raw["history"]:
+        attempt.pop("asr_log")
+    raw["history"] = [{"ended_at": 1.0, "transcript": {"interview_id": raw["interview_id"], "turns": []}}]
+    ctx = InterviewContext.model_validate(raw)
+    assert ctx.asr_log == [] and ctx.history[0].asr_log == []
+
+
+def test_asr_body_size_is_capped():
+    seg = {"raw": "x"}
+    base = {"type": "candidate_spoke", "text": "a", "ts": 1}
+    EVENT_ADAPTER.validate_python({**base, "asr": [seg] * 30})  # the cap itself is fine
+    with pytest.raises(ValueError):
+        EVENT_ADAPTER.validate_python({**base, "asr": [seg] * 31})
+    with pytest.raises(ValueError):
+        EVENT_ADAPTER.validate_python({**base, "asr": [{"raw": "x" * 4001}]})
+    with pytest.raises(ValueError):
+        AsrReplacement(original="a" * 81, replacement="b", layer="match")
+    with pytest.raises(ValueError):
+        AsrSegment(raw="x", replacements=[AsrReplacement(original="a", replacement="b", layer="match")] * 21)
+    with pytest.raises(ValueError):
+        AsrReplacement(original="a", replacement="b", layer="other")
