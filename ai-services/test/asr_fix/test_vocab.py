@@ -116,3 +116,37 @@ def test_kit_profiles_recall():
         want = p["vocabulary_realistic"]
         assert sum(t.lower() in v for t in want) / len(want) >= 0.9, p["id"]
         assert all(t in text.lower() for t in v), p["id"]
+
+
+# ---------- review của Task 3: JD tiếng Anh, dấu markdown ----------
+
+ENGLISH_JD = Path(__file__).resolve().parents[3] / "data" / "fixtures" / "jd_ai_engineer.md"  # JD mẫu của repo (tracked)
+STOPWORDS = {"for", "and", "of", "with", "are", "from", "or", "have", "one", "other", "least"}
+
+
+def test_english_jd_keeps_tech_terms_inside_the_cap():
+    v = build_vocabulary(jd=ENGLISH_JD.read_text(encoding="utf-8"), cv="")
+    assert len(v) == 60
+    assert {"Docker", "MLOps", "RAG", "LLM", "vLLM", "Python/FastAPI"} <= {w for t in v for w in t.split()}
+    # trước: Docker ở vị trí 75 (bị cắt); nay các thuật ngữ mạnh đứng đầu phần JD
+    assert v.index("Docker") == 23 and "Python/FastAPI services" in v and "solid Python" in v
+    assert v.index("LLM") < v.index("Docker") < v.index("vLLM") < v.index("sample")  # mạnh trước chữ thường thuần
+    assert not STOPWORDS & {t.lower() for t in v}  # từ chức năng không thành thuật ngữ
+    assert not any(w in STOPWORDS for t in v for w in t.lower().split())  # cũng không nằm trong cụm
+
+
+def test_strong_terms_come_before_plain_lowercase_within_a_source():
+    jd = "tuning cache và Docker, index, async/await, k8s"
+    assert build_vocabulary(jd=jd, cv="") == ["Docker", "async/await", "k8s", "tuning cache", "index"]
+    assert extract_terms(jd) == ["tuning cache", "Docker", "index", "async/await", "k8s"]  # extract_terms giữ thứ tự xuất hiện
+    # thứ tự giữa các nguồn không đổi: CV (cả chữ thường) vẫn đứng trước JD
+    assert build_vocabulary(jd="Kafka", cv="cache") == ["cache", "Kafka"]
+
+
+def test_stopword_list_keeps_upper_case_and_tech_words():
+    assert extract_terms("Work with IT and OR logic, or the SQL") == ["Work", "IT", "OR logic", "SQL"]  # IT / OR viết hoa giữ
+
+
+def test_markdown_and_ellipsis_glued_tokens_split_cleanly():
+    t = "Qdrant… `docker` **Redis** “Kafka” \"Git\" • Linux | Nginx"
+    assert extract_terms(t) == ["Qdrant", "docker", "Redis", "Kafka", "Git", "Linux", "Nginx"]

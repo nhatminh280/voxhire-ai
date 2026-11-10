@@ -29,7 +29,8 @@ def is_vi_syllable(tok: str) -> bool:
 
 # ---------- của buổi này ----------
 
-_SPLIT = re.compile(r"[,;:()\[\]!?\n]|\.(?=\s|$)")  # dấu ngắt; dấu chấm chỉ ngắt ở cuối câu (Node.js còn nguyên)
+# dấu ngắt; dấu chấm chỉ ngắt ở cuối câu (Node.js còn nguyên). `…"“”*`•|` thêm sau review Task 3 (markdown, dấu lửng)
+_SPLIT = re.compile(r"[,;:()\[\]!?\n…\"“”*`•|]|\.(?=\s|$)")
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9.+#/_-]*[A-Za-z0-9+#]")  # tối thiểu 2 ký tự: token 1 ký tự bị bỏ
 _SPECIAL = frozenset(".+#/_-")
 _MAX_PHRASE = 3  # 2-3 token liền nhau thành một cụm; dài hơn thì từng token
@@ -38,9 +39,21 @@ _FROM = re.compile(r"^[ \t]*from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b", re.M)
 _MODULE = re.compile(r"[A-Za-z_]\w*")
 
 
+# (Claude chọn) từ chức năng tiếng Anh: JD tiếng Anh không để chúng chiếm chỗ của thuật ngữ. Chỉ bỏ khi không viết
+# hoa toàn bộ (IT, OR, AS còn nguyên); không có từ nào trong đây là tên công nghệ.
+STOPWORDS = frozenset("""
+a an the and or but nor of to in on at by for from with without into onto over under about as is are was were be been
+being am do does did have has had will would can could should may might must shall we you he she it they our your their
+its this that these those who whom which what when where why how not no if than then so such also both each any all
+other more most some one least well very just only per via etc
+""".split())
+
+
 def _is_term(tok: str) -> bool:
     """Token ASCII đáng là thuật ngữ: có chữ hoa, chữ số hoặc `.+#/_-`, hay chữ thường không phải âm tiết Việt."""
     if _TOKEN.fullmatch(tok) is None:
+        return False
+    if tok.lower() in STOPWORDS and not tok.isupper():
         return False
     if any(c.isupper() or c.isdigit() or c in _SPECIAL for c in tok):
         return True
@@ -78,6 +91,18 @@ def extract_terms(text: str) -> list[str]:
     return _dedupe(out)
 
 
+def _is_strong(term: str) -> bool:
+    """Có chữ hoa, chữ số hoặc `.+#/_-` (ở token nào của cụm): khó là từ thường của câu."""
+    return any(c.isupper() or c.isdigit() or c in _SPECIAL for c in term)
+
+
+def _ordered_terms(text: str) -> list[str]:
+    """`extract_terms` của một nguồn chữ tự do, thuật ngữ "mạnh" trước chữ thường thuần, giữ thứ tự xuất hiện trong
+    từng nhóm (Claude chọn, review Task 3: JD tiếng Anh đầy chữ thường, không để chúng đẩy Docker ra khỏi trần)."""
+    terms = extract_terms(text)
+    return [t for t in terms if _is_strong(t)] + [t for t in terms if not _is_strong(t)]
+
+
 def _dedupe(terms: list[str]) -> list[str]:
     seen: set[str] = set()
     out = []
@@ -108,7 +133,7 @@ def _problem_terms(assignment: AssignmentContract) -> list[str]:
             out.append(p.function_name)
         for code in (p.starter_code, *p.starter_files.values()):
             out += _modules(code)
-        out += extract_terms(f"{p.title}\n{p.statement}")
+        out += _ordered_terms(f"{p.title}\n{p.statement}")
     return out
 
 
@@ -134,16 +159,17 @@ def build_vocabulary(*, jd: str, cv: str, plan: PlanContract | None = None,
                      max_terms: int = MAX_TERMS) -> list[str]:
     """Từ vựng của buổi, đã khử trùng và cắt còn `max_terms`.
 
+    Mỗi nguồn chữ tự do (CV, JD, câu hỏi, đề) xếp thuật ngữ có chữ hoa/chữ số/`.+#/_-` trước chữ thường thuần.
     Thứ tự `qa`: kỹ năng của kế hoạch (core, jd_gap, verify_cv) và bằng chứng CV, CV, JD, câu hỏi Q&A, đề bài.
     `coding`: phần đề bài lên đầu rồi đến thứ tự trên (Claude chọn: làm mới khi sang phần làm bài).
     """
     head: list[str] = []
     if plan is not None:
         head += _plan_terms(plan)
-    head += extract_terms(cv) + extract_terms(jd)
+    head += _ordered_terms(cv) + _ordered_terms(jd)
     if assignment is not None:
         for q in assignment.qa_questions:
-            head += extract_terms(q.text)
+            head += _ordered_terms(q.text)
     problem = _problem_terms(assignment) if assignment is not None else []
     ordered = problem + head if phase == "coding" else head + problem
     return _dedupe(ordered)[:max_terms]
