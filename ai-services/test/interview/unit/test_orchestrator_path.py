@@ -3571,3 +3571,48 @@ async def test_a_failing_asr_hook_counts_as_not_busy(fast_cut):
     rig.driver.note_dropped_transcript()
     await _settle(rig)
     assert rig.said == ["Một", "Một", "Hai"]
+
+
+# ---------- Task 8 review round 2: R4b also waits while the candidate's STT request is in flight ----------
+
+async def test_replay_waits_while_the_stt_is_in_flight_then_a_real_text_blocks_it(fast_cut, monkeypatch, caplog):
+    """Quiet tail over, no fixer: the answer is still in STT. No replay over it; its text refuses the replay."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)  # generous: CI load must not hit the deadline
+    rig = await _cut_two_says(in_flight=1)  # user_busy False, one STT request running
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.15)  # past the grace (0.05 s): without the check the reply is replayed here
+    assert rig.said == ["Một"]
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.in_flight = 0
+        rig.driver.note_user_text()  # the STT outcome: a kept FINAL
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: text" in caplog.text
+    assert rig.driver._continuation  # the turn that follows still merges
+
+
+async def test_replay_happens_after_an_empty_stt_outcome(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)
+    rig = await _cut_two_says(in_flight=1)
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.15)
+    assert rig.said == ["Một"]
+    rig.in_flight = 0
+    rig.driver.note_segment_empty()  # the request ended with nothing
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_an_stt_request_that_never_ends_cannot_hold_the_replay_guard(fast_cut, caplog):
+    rig = await _cut_two_says(in_flight=1)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: busy" in caplog.text
+
+
+async def test_replay_without_an_stt_hook_is_as_before(fast_cut):
+    rig = await _cut_two_says()
+    rig.driver._stt_in_flight = None  # a driver built without the hook
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
