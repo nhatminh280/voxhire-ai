@@ -39,7 +39,40 @@ def _table(rows: list[tuple[str, dict]], first: str) -> list[str]:
     return out
 
 
-def _notes(runs: dict, today: str) -> list[str]:
+def _load_notes(path: Path, new: list[str]) -> list[str]:
+    """Ghi chú tự do của vòng: đọc `notes.json`, thêm ghi chú mới (không trùng) và lưu lại để chạy lại báo cáo vẫn còn."""
+    notes: list[str] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    notes += [n for n in new if n not in notes]
+    if new:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
+    return notes
+
+
+def _round_notes(runs: dict) -> list[str]:
+    """Ghi chú theo dữ liệu của từng run: dòng STT (sidecar), số chữ thô có chữ số, ghi chú tập con tech-test."""
+    out = []
+    for name, r in runs.items():
+        meta = r.get("meta", {})
+        kinds = meta.get("stt_prompt_kinds")
+        if kinds is not None and (kinds or meta.get("stt_modes")):
+            prompt = "không prompt" if kinds in ([], ["none"]) else f"prompt ({', '.join(kinds)})"
+            modes = f", mode {', '.join(meta['stt_modes'])}" if meta.get("stt_modes") else ""
+            out.append(f"- STT thật (`{name}`): {', '.join(meta.get('stt_models', [])) or 'model không rõ'}, {prompt}{modes}; "
+                       f"chữ thô từ `{meta.get('source') or 'câu đúng'}`.")
+        if r.get("raw_digit_rows"):
+            out.append(f"- `{name}`: {r['raw_digit_rows']}/{r['n']} chữ thô có chữ số; chuẩn hoá không đổi số thành chữ, nên chỗ "
+                       "câu đúng viết số bằng chữ (hoặc ngược lại) tính là lỗi WER.")
+        if r["set"] == "techtest":
+            if r.get("n_labelled"):
+                out.append(f"- `{name}`: chỉ {r['n_labelled']} câu có chữ Anh (ứng viên ASCII) được chọn và gắn nhãn tay, "
+                           "không phải toàn bộ tech-test, nên không đại diện cho cả bộ.")
+            out.append(f"- `{name}`: khác cách đếm với 60,7 % của benchmark STT (`cs_stats`, theo vị trí, trên toàn bộ tech-test); "
+                       "`term_acc` ở đây đếm trên chữ đã ghép mảnh, không theo vị trí. Không so hai số này.")
+    return out
+
+
+def _notes(runs: dict, today: str, free_notes: list[str] | None = None) -> list[str]:
     out = ["## Lưu ý", ""]
     for name, r in runs.items():
         meta = r.get("meta", {})
@@ -64,6 +97,7 @@ def _notes(runs: dict, today: str) -> list[str]:
             "- `term_acc` đếm trên chữ đã ghép mảnh thuật ngữ (`fast api` = `fastapi`), không theo vị trí, nên không so thẳng với "
             "con số của benchmark STT (`cs_stats`).",
             "- Vi phạm = tổng số chỗ đổi nghĩa so với chữ thô: phủ định / số / từ bẫy / chữ đang đúng bị làm sai.",
+            ] + _round_notes(runs) + [f"- {n}" for n in (free_notes or [])] + [
             f"- Ngày dựng báo cáo: {today}. Giá STT đọc ngày {GROQ_PRICE_CHECKED}.", ""]
     return out
 
@@ -75,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=DOC_DIR)
     ap.add_argument("--ledger", type=Path, default=LEDGER)
     ap.add_argument("--date", default=None, help="YYYY-MM-DD, mặc định hôm nay")
+    ap.add_argument("--note", action="append", default=[], help="ghi chú tự do (lặp được); lưu vào runs/<round>/notes.json")
     args = ap.parse_args(argv)
     today = args.date or datetime.date.today().isoformat()
     scores = json.loads((args.runs_dir / f"scores-{args.round}.json").read_text(encoding="utf-8"))
@@ -87,7 +122,8 @@ def main(argv: list[str] | None = None) -> int:
             md += [f"## `{name}` theo kind", ""] + _table(list(r["by_kind"].items()), "kind") + [""]
         if r.get("by_speaker"):
             md += [f"## `{name}` theo người nói", ""] + _table(list(r["by_speaker"].items()), "người nói") + [""]
-    md += _notes(runs, today)
+    notes = _load_notes(args.runs_dir / args.round / "notes.json", args.note)
+    md += _notes(runs, today, notes)
     rows = ledger_rows(args.ledger)
     md += ["## Chi phí (từ sổ)", "",
            f"- Đã chi tổng cộng: {spent(args.ledger):.4f} USD / trần {CAP_USD:.2f} USD ({len(rows)} dòng sổ).",

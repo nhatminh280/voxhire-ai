@@ -7,6 +7,7 @@ bộ kit thêm theo `kind` (gồm `long`) và theo `speaker`. Thuật ngữ đ�
 """
 import argparse
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -75,7 +76,8 @@ def score_run(path: Path, kit_dir: Path, stt_manifest: Path, labels: Path | None
     set_name = recs[0]["set"] if recs else "kit"
     ref = reference_lookup(set_name, kit_dir, stt_manifest, labels)
     items = [(rec, ref(rec["id"])) for rec in recs]
-    res = {"file": str(path), "set": set_name, **aggregate(items)}
+    res = {"file": str(path), "set": set_name, **aggregate(items),
+           "raw_digit_rows": sum(bool(re.search(r"\d", rec["raw"])) for rec, _ in items)}  # chữ thô có chữ số (báo cáo in)
     if set_name == "techtest":
         res["n_labelled"] = sum(1 for _, row in items if row["labelled"])
     if set_name != "techtest":

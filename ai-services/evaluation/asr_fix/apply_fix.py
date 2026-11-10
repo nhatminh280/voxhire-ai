@@ -27,6 +27,8 @@ def source_texts(path: Path) -> tuple[dict[str, str], dict]:
     texts: dict[str, str] = {}
     models: set[str] = set()
     dates: set[str] = set()
+    prompts: set[str] = set()
+    modes: set[str] = set()
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -40,7 +42,12 @@ def source_texts(path: Path) -> tuple[dict[str, str], dict]:
             models.add(rec["model"])
         if rec.get("run_date"):
             dates.add(rec["run_date"])
-    return texts, {"stt_models": sorted(models), "stt_run_dates": sorted(dates)}
+        if "prompt_kind" in rec or "mode" in rec:  # prompt_kind null = không gửi prompt cho STT
+            prompts.add(rec.get("prompt_kind") or "none")
+        if rec.get("mode"):
+            modes.add(rec["mode"])
+    return texts, {"stt_models": sorted(models), "stt_run_dates": sorted(dates), "stt_prompt_kinds": sorted(prompts),
+                   "stt_modes": sorted(modes)}
 
 
 def fix_record(row_id: str, raw: str, set_name: str) -> dict:
@@ -66,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     out = args.out or ASR_FIX_DIR / "runs" / args.round / f"{args.set_name}-{args.layers}.jsonl"
 
     rows_used = "tất cả câu"
-    texts, info = ({}, {"stt_models": [], "stt_run_dates": []})
+    texts, info = ({}, {"stt_models": [], "stt_run_dates": [], "stt_prompt_kinds": [], "stt_modes": []})
     if args.source is not None:
         texts, info = source_texts(args.source)
     if args.set_name == "kit":

@@ -122,3 +122,54 @@ def test_apply_fix_techtest_uses_all_rows_without_reviewed_labels(tmp_path):
                  "--ledger", str(tmp_path / "l.jsonl")])
     text = (md_dir / "ket-qua-2026-11-11-r.md").read_text(encoding="utf-8")
     assert "2 câu thiếu chữ thô trong nguồn" in text and "tất cả câu (chưa có nhãn đã soát)" in text
+
+
+def _techtest_report(tmp_path: Path, notes: list[str] | None = None, round_name: str = "r") -> tuple[str, Path]:
+    """Chạy apply_fix -> score_fix -> report trên tech-test giả (nguồn có prompt_kind/mode, một chữ thô có chữ số)."""
+    man, lab, _ = _techtest_fixture(tmp_path, [{"id": "techtest-1", "terms": ["Kafka"], "checked": True},
+                                              {"id": "techtest-2", "terms": ["Kafka"], "checked": True}])
+    src = tmp_path / "plain.jsonl"
+    src.write_text(
+        json.dumps({"id": "techtest-1", "text": " em dùng kafka 1", "model": "whisper-large-v3", "mode": "plain",
+                    "prompt_kind": None, "run_date": "2026-11-03"}) + "\n"
+        + json.dumps({"id": "techtest-2", "text": " em dùng kafka hai", "model": "whisper-large-v3", "mode": "plain",
+                      "prompt_kind": None, "run_date": "2026-11-03"}) + "\n", encoding="utf-8")
+    runs = tmp_path / "runs"
+    out = runs / round_name / "techtest-none.jsonl"
+    apply_fix.main(["--round", round_name, "--set", "techtest", "--source", str(src), "--layers", "none", "--out", str(out),
+                    "--stt-manifest", str(man), "--labels", str(lab)])
+    score_fix.main(["--round", round_name, "--run", str(out), "--runs-dir", str(runs), "--stt-manifest", str(man),
+                    "--labels", str(lab)])
+    args = ["--round", round_name, "--runs-dir", str(runs), "--out-dir", str(tmp_path / "md"), "--date", "2026-11-11",
+            "--ledger", str(runs / "l.jsonl")]
+    for n in notes or []:
+        args += ["--note", n]
+    assert report.main(args) == 0
+    return (tmp_path / "md" / f"ket-qua-2026-11-11-{round_name}.md").read_text(encoding="utf-8"), runs
+
+
+def test_report_prints_generated_round_notes(tmp_path):
+    text, _ = _techtest_report(tmp_path)
+    assert "STT thật (`techtest-none`): whisper-large-v3, không prompt, mode plain; chữ thô từ `plain.jsonl`" in text  # (a)
+    assert "1/2 chữ thô có chữ số" in text  # (b) tính từ dữ liệu: chỉ techtest-1 có chữ số
+    assert "chỉ 2 câu có chữ Anh" in text  # (c)
+    assert "khác cách đếm với 60,7 %" in text  # (d)
+
+
+def test_report_prompt_kind_is_read_from_source(tmp_path):
+    src = tmp_path / "s.jsonl"
+    src.write_text(json.dumps({"id": "techtest-1", "text": "x", "model": "m", "mode": "vocab", "prompt_kind": "jd"}) + "\n",
+                   encoding="utf-8")
+    _, info = apply_fix.source_texts(src)
+    assert info["stt_prompt_kinds"] == ["jd"] and info["stt_modes"] == ["vocab"]
+
+
+def test_report_notes_persist_in_notes_json(tmp_path):
+    text, runs = _techtest_report(tmp_path, ["nhãn do Claude gắn", "ghi chú hai"])
+    assert "- nhãn do Claude gắn" in text and "- ghi chú hai" in text
+    assert json.loads((runs / "r" / "notes.json").read_text(encoding="utf-8")) == ["nhãn do Claude gắn", "ghi chú hai"]
+    # chạy lại không có --note: ghi chú còn; có --note trùng: không nhân đôi
+    again = report.main(["--round", "r", "--runs-dir", str(runs), "--out-dir", str(tmp_path / "md"), "--date", "2026-11-11",
+                         "--ledger", str(runs / "l.jsonl"), "--note", "ghi chú hai"])
+    text2 = (tmp_path / "md" / "ket-qua-2026-11-11-r.md").read_text(encoding="utf-8")
+    assert again == 0 and "- nhãn do Claude gắn" in text2 and text2.count("- ghi chú hai") == 1
