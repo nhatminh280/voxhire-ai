@@ -1,0 +1,118 @@
+"""Từ vựng của buổi: tách thuật ngữ từ chữ tự do, ưu tiên theo nguồn, cắt trần, và độ phủ trên 5 hồ sơ kit."""
+import json
+from pathlib import Path
+
+from app.asr_fix.vocab import MAX_TERMS, build_vocabulary, extract_terms
+from app.contracts import (
+    AssignmentContract,
+    CodingProblem,
+    Competency,
+    JdSkill,
+    PlanContract,
+    QaQuestion,
+    QuizQuestion,
+    ScoreColumn,
+    SeniorityLevel,
+    SkillEvidence,
+    SkillKind,
+)
+
+PROFILES = Path(__file__).resolve().parents[2] / "evaluation" / "asr_fix" / "kit" / "profiles.json"
+
+
+def cv_text(f: dict) -> str:
+    """Cách ghép của keo VoxHire (adapters/voxhire.py): summary, skills nối ", ", experience, education."""
+    return "\n".join(t for t in (f.get("summary"), ", ".join(f.get("skills") or []), f.get("experience"),
+                                 f.get("education")) if t)
+
+
+def make_plan(*skills: JdSkill, evidence: tuple[SkillEvidence, ...] = ()) -> PlanContract:
+    return PlanContract(
+        seniority_level=SeniorityLevel.junior,
+        competencies=[Competency(name=ScoreColumn.technical_depth, weight=40),
+                      Competency(name=ScoreColumn.problem_solving, weight=40),
+                      Competency(name=ScoreColumn.communication, weight=20)],
+        jd_skills=list(skills), skill_evidence=list(evidence))
+
+
+def js(name: str, kind: SkillKind) -> JdSkill:
+    return JdSkill(name=name, column=ScoreColumn.technical_depth, kind=kind)
+
+
+JD = "Yêu cầu: có kinh nghiệm với Kafka, làm việc nhóm tốt."
+CV = "Python, Redis"
+PLAN = make_plan(js("FastAPI", SkillKind.core), js("Docker", SkillKind.jd_gap))
+ASG = AssignmentContract(
+    quiz=[QuizQuestion(prompt="q", options=["a", "b", "c", "d"], answer="A", skill="FastAPI")],
+    qa_questions=[QaQuestion(skill="FastAPI", text="Bạn dùng Pydantic để làm gì?")],
+    problems=[CodingProblem(title="Two Sum", difficulty="easy", statement="Tìm hai số có tổng bằng target.",
+                            function_name="two_sum",
+                            starter_code="import collections\n\ndef two_sum(nums, target):\n    pass\n")])
+
+
+def test_extract_terms_keeps_terms_and_phrases():
+    t = "Yêu cầu: thành thạo Python và FastAPI, hiểu async/await; thiết kế REST API, Git."
+    assert extract_terms(t) == ["Python", "FastAPI", "async/await", "REST API", "Git"]
+    assert extract_terms("dùng cache và index cho bảng") == ["cache", "index"]
+    assert extract_terms("em làm ở đây a") == []
+
+
+def test_extract_terms_edge_rules():
+    assert extract_terms("Node.js, C++ và C#, Python.") == ["Node.js", "C++", "C#", "Python"]  # dấu chấm cuối câu mới tách
+    assert extract_terms("Python Kafka Redis Docker") == ["Python", "Kafka", "Redis", "Docker"]  # dãy > 3: từng token
+    assert extract_terms("Redis  Docker") == ["Redis", "Docker"]  # hai dấu cách: không thành cụm
+    assert extract_terms("fastapi, FastAPI, FASTAPI") == ["fastapi"]  # trùng không phân biệt hoa thường: giữ đầu
+    assert extract_terms("có 2 năm, dùng k8s và s3") == ["k8s", "s3"]  # có chữ số thì giữ; token 1 ký tự bỏ
+
+
+def test_vocabulary_priority_qa_vs_coding():
+    qa = build_vocabulary(jd=JD, cv=CV, plan=PLAN, assignment=ASG)
+    assert qa.index("FastAPI") < qa.index("Docker") < qa.index("Redis") < qa.index("Kafka") < qa.index("two_sum")
+    assert qa.index("Pydantic") < qa.index("two_sum")  # câu hỏi Q&A đứng trước đề bài
+    coding = build_vocabulary(jd=JD, cv=CV, plan=PLAN, assignment=ASG, phase="coding")
+    assert coding[:2] == ["two_sum", "collections"]
+    assert coding.index("Two Sum") < coding.index("FastAPI")  # phần đề bài lên đầu
+    assert sorted(qa) == sorted(coding)  # cùng tập, khác thứ tự
+
+
+def test_vocabulary_plan_skill_order_and_evidence():
+    plan = make_plan(js("MongoDB", SkillKind.verify_cv), js("Kafka", SkillKind.jd_gap), js("thiết kế REST API", SkillKind.core),
+                     evidence=(SkillEvidence(name="Terraform", evidence="đã dùng"),))
+    v = build_vocabulary(jd="", cv="", plan=plan)
+    assert v == ["REST API", "Kafka", "MongoDB", "Terraform"]  # core, jd_gap, verify_cv; tên có dấu qua extract_terms
+
+
+def test_vocabulary_ignores_default_solution_and_reads_imports():
+    asg = AssignmentContract(
+        quiz=ASG.quiz, qa_questions=ASG.qa_questions,
+        problems=[CodingProblem(title="x", difficulty="easy", statement="y",
+                                starter_code="import os.path\nfrom collections import deque\nfrom . import local\n"
+                                             "import numpy as np, pandas\n",
+                                starter_files={"main.py": "from fastapi import FastAPI\n"})])
+    v = build_vocabulary(jd="", cv="", assignment=asg, phase="coding")
+    assert "solution" not in v
+    assert v[:5] == ["os", "collections", "numpy", "pandas", "fastapi"]
+
+
+def test_vocabulary_without_plan_or_assignment():
+    assert build_vocabulary(jd=JD, cv=CV) == ["Python", "Redis", "Kafka"]
+
+
+def test_vocabulary_is_capped_and_deduped():
+    many = ", ".join(f"Lib{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(100))
+    v = build_vocabulary(jd=many, cv="")
+    assert MAX_TERMS == 60 and len(v) == 60 and v == extract_terms(many)[:60]
+    assert len(build_vocabulary(jd=many, cv="", max_terms=10)) == 10
+    d = build_vocabulary(jd="fastapi", cv="FastAPI", plan=make_plan(js("FASTAPI", SkillKind.core)))
+    assert d == ["FASTAPI"]  # một thuật ngữ, giữ cách viết đầu
+
+
+def test_kit_profiles_recall():
+    profiles = json.loads(PROFILES.read_text(encoding="utf-8"))
+    assert len(profiles) == 5
+    for p in profiles:
+        text = p["jd_text"] + " " + cv_text(p["cv_fields"])
+        v = {t.lower() for t in build_vocabulary(jd=p["jd_text"], cv=cv_text(p["cv_fields"]))}
+        want = p["vocabulary_realistic"]
+        assert sum(t.lower() in v for t in want) / len(want) >= 0.9, p["id"]
+        assert all(t in text.lower() for t in v), p["id"]

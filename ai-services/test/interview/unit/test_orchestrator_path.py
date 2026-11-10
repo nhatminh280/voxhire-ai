@@ -1303,6 +1303,25 @@ async def test_client_posts_session_and_events():
     assert seen[1][2] == b'{"type":"tick"}'
 
 
+async def test_client_vocabulary_get():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.content, request.extensions["timeout"]["read"]))
+        return httpx.Response(200, json={"interview_id": "i1", "phase": "qa", "terms": ["FastAPI"]})
+
+    got = await _client(handler).vocabulary("i1")
+    assert got == {"interview_id": "i1", "phase": "qa", "terms": ["FastAPI"]}
+    # own short deadline: the vocabulary is optional, never the 75 s of a turn
+    assert seen == [("GET", "/sessions/i1/vocabulary", b"", op.VOCAB_TIMEOUT_S)] and op.VOCAB_TIMEOUT_S == 2.0
+
+
+async def test_client_vocabulary_raises_on_http_error():
+    client = _client(lambda r: httpx.Response(404, json={"detail": "unknown session"}))
+    with pytest.raises(httpx.HTTPStatusError):
+        await client.vocabulary("nope")
+
+
 async def test_client_raises_on_http_error():
     client = _client(lambda r: httpx.Response(422, json={"detail": "bad"}))
     with pytest.raises(httpx.HTTPStatusError):

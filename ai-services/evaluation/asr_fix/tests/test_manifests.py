@@ -87,7 +87,7 @@ def test_sim_vocab_ignores_pool_order_and_pool_terms_in_answer():
 def test_vocab_for_kit_uses_profile_vocabulary():
     rows, profiles = load_kit(KIT)
     row = {"profile": "p02", "text": "x", "terms": []}
-    assert vocab_for(row, profiles, []) == profiles["p02"]["vocabulary_realistic"]
+    assert vocab_for(row, profiles, [], source="kit") == profiles["p02"]["vocabulary_realistic"]
 
 
 def test_vocab_for_techtest_labelled_and_unlabelled():
@@ -98,9 +98,16 @@ def test_vocab_for_techtest_labelled_and_unlabelled():
     assert vocab_for(unl, {}, pool) == sim_vocab(["docker", "kafka"], pool, "techtest-2")
 
 
-def test_vocab_for_builder_source_not_built_yet():
-    with pytest.raises(NotImplementedError):
-        vocab_for({"profile": "p01"}, {}, [], source="builder")
+def test_vocab_for_builder_is_default_and_builds_from_profile_jd_cv():
+    from app.asr_fix.vocab import build_vocabulary
+    _, profiles = load_kit(KIT)
+    p = profiles["p01"]
+    f = p["cv_fields"]
+    cv = "\n".join(t for t in (f["summary"], ", ".join(f["skills"]), f["experience"], f["education"]) if t)
+    got = vocab_for({"profile": "p01"}, profiles, [])
+    assert got == vocab_for({"profile": "p01"}, profiles, [], source="builder") == build_vocabulary(jd=p["jd_text"], cv=cv)
+    assert {"FastAPI", "Redis", "Kafka"} <= set(got)
+    assert got != vocab_for({"profile": "p01"}, profiles, [], source="kit")  # not the hand-written list
 
 
 def test_techtest_rows_with_and_without_labels(tmp_path):

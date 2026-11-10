@@ -24,6 +24,7 @@ END_RETRY_S = 1.0  # a backend end that returned False is retried once after thi
 # failed (False: 5xx, timeout) is retried once after this pause; a 404 (None) is not.
 UI_RETRY_S = 0.5  # (Claude chọn)
 BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pause
+VOCAB_TIMEOUT_S = 2.0  # the session vocabulary is optional: a slow Orchestrator must not hold the worker (Claude chọn)
 _REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
 _REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
 # Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
@@ -107,6 +108,16 @@ class OrchestratorClient:
             r = await client.post(f"{self._base}{path}", json=body)
             r.raise_for_status()
             return r.json()
+
+    async def _get(self, path: str, *, timeout: float | None = None) -> dict:
+        async with httpx.AsyncClient(timeout=timeout or self._timeout, transport=self._transport) as client:
+            r = await client.get(f"{self._base}{path}")
+            r.raise_for_status()
+            return r.json()
+
+    async def vocabulary(self, interview_id: str) -> dict:
+        """``GET /sessions/{id}/vocabulary``: ``{"interview_id", "phase", "terms"}``; raises on any failure."""
+        return await self._get(f"/sessions/{interview_id}/vocabulary", timeout=VOCAB_TIMEOUT_S)
 
     async def create_session(self, body: dict) -> dict:
         return await self._post("/sessions", body)

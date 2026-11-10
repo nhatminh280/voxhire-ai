@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from app.contracts import InterviewRequest
 from app.orchestrator.config import TimingRules
-from app.orchestrator.sessions import SessionStore, SessionView
+from app.orchestrator.sessions import SessionStore, SessionView, SessionVocabulary
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -59,7 +59,7 @@ def build_app(store: SessionStore, *, glue: bool = False,
         from app.orchestrator.adapters import voxhire  # temporary glue: imported only here (K1-K4)
         hooks = {"follow_up": voxhire.follow_up, "action_filter": voxhire.action_filter}
 
-    async def call(coro) -> SessionView:
+    async def call(coro) -> Any:
         """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault)."""
         try:
             return await coro
@@ -100,6 +100,13 @@ def build_app(store: SessionStore, *, glue: bool = False,
     @app.get("/sessions/{interview_id}")
     async def get_session(interview_id: str) -> SessionView:
         return await call(store.get(interview_id))
+
+    @app.get("/sessions/{interview_id}/vocabulary")
+    async def get_vocabulary(interview_id: str) -> SessionVocabulary:
+        """Read-only: the session's technical terms for the worker's ASR correction. No mailbox, no candidate text."""
+        vocab = await call(store.vocabulary(interview_id))
+        logger.info("vocabulary served: %d terms, phase %s", len(vocab.terms), vocab.phase)  # counts only
+        return vocab
 
     return app
 

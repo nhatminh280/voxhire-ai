@@ -81,6 +81,18 @@ def test_unknown_session_404(client):
     assert client.post("/sessions/nope/events", json=JOINED).status_code == 404
 
 
+def test_vocabulary_endpoint(client):
+    client.post("/sessions", json=BODY)
+    r = client.get("/sessions/int-1/vocabulary")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"interview_id", "phase", "terms"}  # no candidate text, no actions
+    assert body["interview_id"] == "int-1" and body["phase"] == "qa" and body["terms"]
+    assert {"sql", "docker"} <= {t.lower() for t in body["terms"]}  # the plan's skills (mock plan)
+    assert client.get("/sessions/int-1").json()["actions"] == []  # read-only: nothing was handed out
+    assert client.get("/sessions/nope/vocabulary").status_code == 404
+
+
 def test_internal_or_bad_event_422(client):
     client.post("/sessions", json=BODY)
     for bad in ({"type": "start"}, {"type": "no_such_event"}, {"type": "quiz_answered", "index": "x"}):

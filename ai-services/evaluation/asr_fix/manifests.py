@@ -4,12 +4,14 @@ import hashlib
 import json
 import random
 import re
+import sys
 from pathlib import Path
 from typing import Literal
 
 from metrics import compact, normalize
 
 ASR_FIX_DIR = Path(__file__).resolve().parent
+AI_SERVICES = ASR_FIX_DIR.parents[1]
 STT_DIR = ASR_FIX_DIR.parent / "stt"  # chỉ đọc
 TECHTEST_AUDIO = STT_DIR / "data" / "techtest" / "clean"
 KIT_ID = r"^(s\d{2}|l\d{2})$"
@@ -151,12 +153,24 @@ def sim_vocab(terms, pool, key: str, drop: float = 0.3, extra: int = 5) -> list[
     return vocab
 
 
-def vocab_for(row: dict, profiles: dict, pool, source: Literal["kit", "builder"] = "kit") -> list[str]:
-    """Từ vựng của một dòng đo. kit: `vocabulary_realistic` của hồ sơ; tech-test: mô phỏng từ nhãn
-    (không nhãn thì từ ứng viên ASCII của câu). `builder` (từ vựng do `app/asr_fix/vocab.py` dựng) chưa có."""
-    if source == "builder":
-        raise NotImplementedError("source='builder' chờ app/asr_fix/vocab.py (Task 5)")
+def cv_text(cv_fields: dict) -> str:
+    """CV như keo VoxHire ghép (`adapters/voxhire.py`): summary, skills nối ", ", experience, education, mỗi phần một dòng."""
+    skills = ", ".join(str(x) for x in cv_fields.get("skills") or [] if str(x).strip())
+    return "\n".join(t for t in (cv_fields.get("summary"), skills, cv_fields.get("experience"),
+                                 cv_fields.get("education")) if t)
+
+
+def vocab_for(row: dict, profiles: dict, pool, source: Literal["kit", "builder"] = "builder") -> list[str]:
+    """Từ vựng của một dòng đo. Dòng kit (có hồ sơ): `builder` (mặc định) dựng bằng `app/asr_fix/vocab.py` từ
+    JD + CV của hồ sơ, đúng đường chạy thật; `kit` lấy `vocabulary_realistic` viết tay. Tech-test (không có hồ sơ,
+    không có JD/CV): mô phỏng từ nhãn (không nhãn thì từ ứng viên ASCII của câu), cho cả hai `source`."""
     if row.get("profile"):
-        return list(profiles[row["profile"]]["vocabulary_realistic"])
+        p = profiles[row["profile"]]
+        if source == "builder":
+            if str(AI_SERVICES) not in sys.path:  # chạy từ thư mục khác (script) vẫn import được app/
+                sys.path.insert(0, str(AI_SERVICES))
+            from app.asr_fix.vocab import build_vocabulary
+            return build_vocabulary(jd=p["jd_text"], cv=cv_text(p["cv_fields"]))
+        return list(p["vocabulary_realistic"])
     terms = row["terms"] if row.get("labelled") else ascii_candidates(row["text"])
     return sim_vocab(terms, pool, row["id"])

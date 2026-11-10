@@ -886,3 +886,33 @@ async def test_merge_reports_retracted_lines(store):
     first = await store.send("i1", {"type": "candidate_spoke", "text": "Alo"})
     merged = await store.send("i1", {"type": "candidate_spoke", "text": "bạn nghe mình rõ không", "merge": True})
     assert first.retracted == 0 and merged.retracted == 1 and len(_says(merged)) == 1
+
+
+# ----- vocabulary: read-only, no mailbox ---------------------------------------------
+
+async def test_store_vocabulary_switches_phase_in_coding(store, clock):
+    await _join(store)
+    qa = await store.vocabulary("i1")
+    assert qa.interview_id == "i1" and qa.phase == "qa" and qa.terms
+    assert {"sql", "docker"} <= {t.lower() for t in qa.terms}  # plan skills, then the JD (REQ.jd)
+    clock.advance(841)
+    assert (await store.send("i1", TICK)).state == "in_coding"
+    coding = await store.vocabulary("i1")
+    assert coding.phase == "coding" and sorted(coding.terms) == sorted(qa.terms)
+
+
+async def test_store_vocabulary_does_not_touch_the_mailbox(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)  # backend event: its actions wait in the outbox
+    outbox, held = {k: list(v) for k, v in store._outbox.items()}, dict(store._held)
+    assert outbox
+    await store.vocabulary("i1")
+    assert store._outbox == outbox and store._held == held
+    assert any("say" in a for a in (await store.send("i1", TICK)).actions)  # still delivered to the worker
+
+
+async def test_store_vocabulary_unknown_and_unsafe_id(store):
+    with pytest.raises(KeyError):
+        await store.vocabulary("nope")
+    with pytest.raises(ValueError):
+        await store.vocabulary("../x")

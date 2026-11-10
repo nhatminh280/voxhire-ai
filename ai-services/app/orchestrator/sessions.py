@@ -14,11 +14,12 @@ import re
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel, Field
 
+from app.asr_fix.vocab import build_vocabulary
 from app.contracts import (
     EVENT_ADAPTER,
     EXTERNAL_EVENTS,
@@ -65,6 +66,14 @@ class SessionView(BaseModel):
     retracted: int = 0  # S4: agent lines a merged candidate turn took back (the worker drops that many)
     progress: dict | None = None  # parts + question number, no question text (broadcast to the room)
     hr_questions: list[dict] = Field(default_factory=list)  # the HR observer's live questions (HR only)
+
+
+class SessionVocabulary(BaseModel):
+    """``GET /sessions/{id}/vocabulary``: the session's technical terms (JD, CV, plan, assignment); no candidate text."""
+
+    interview_id: str
+    phase: Literal["qa", "coding"]
+    terms: list[str]
 
 
 def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
@@ -216,6 +225,24 @@ class SessionStore:
         self._check_id(interview_id)
         async with self._lock(interview_id):
             return await self._view(await self._open(interview_id))
+
+    async def vocabulary(self, interview_id: str) -> SessionVocabulary:
+        """Technical terms for the worker's ASR correction; read-only.
+
+        Takes the interview's lock only to open the session and read its ctx (like ``get``); the terms are built
+        after it is released. Never touches the outbox or the held lines, and returns no candidate text.
+        ``KeyError`` / ``ValueError`` as for ``get``.
+        """
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            session = await self._open(interview_id)
+            ctx = await self._ctx(session)
+            if ctx.state.value in END_STATES:
+                self._sessions.pop(interview_id, None)  # as _view: an ended session is not kept open
+        phase = "coding" if ctx.state == S.in_coding else "qa"
+        terms = await asyncio.to_thread(build_vocabulary, jd=ctx.request.jd, cv=ctx.request.cv, plan=ctx.plan,
+                                        assignment=ctx.assignment, phase=phase)
+        return SessionVocabulary(interview_id=interview_id, phase=phase, terms=terms)
 
     # ----- internals -------------------------------------------------------------------
 
