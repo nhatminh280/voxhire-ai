@@ -2451,3 +2451,461 @@ async def test_c2_a_reply_already_playing_is_not_cut_by_the_deferral(monkeypatch
     sess.gate.set()
     await asyncio.wait_for(reply, WAIT)
     await _reminder_done(reminding, sess, says=2)
+
+
+# ---------- ASR fixer in stt_node / deliver_turn / the session wiring (Task 8; the flag is off by default) ----------
+
+from app.asr_fix.fixer import AsrFixer, FixResult  # noqa: E402
+from app.contracts import AsrReplacement, AsrSegment  # noqa: E402
+
+_F = stt.SpeechEventType.FINAL_TRANSCRIPT
+_S, _E = stt.SpeechEventType.START_OF_SPEECH, stt.SpeechEventType.END_OF_SPEECH
+RAW_API = " em dùng phát a pi"  # the STT's words; the fixer changes " phát a pi" into " FastAPI"
+FIXED_API = " em dùng FastAPI"
+
+
+def _fin(text: str) -> stt.SpeechEvent:
+    return stt.SpeechEvent(type=_F, alternatives=[stt.SpeechData(language="vi", text=text)])
+
+
+def _result(raw: str, text: str, *, failed: bool = False, ms: int = 7) -> FixResult:
+    reps = [] if text == raw else [AsrReplacement(original="phát a pi", replacement="FastAPI", layer="match",
+                                                  score=0.857)]
+    return FixResult(text=text, segment=AsrSegment(raw=raw, replacements=reps), suspects=len(reps), llm="off",
+                     llm_ms=None, total_ms=ms, failed=failed)
+
+
+class _FakeFixer:
+    """``fix`` swaps " phát a pi" for " FastAPI". ``gate`` (an Event) holds the fix open; ``events`` takes the
+    order of fix_start / fix_end; ``in_flight`` counts like the real AsrFixer."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.in_flight = 0
+        self.gate: asyncio.Event | None = None
+        self.events: list[str] | None = None
+        self.failed = False
+        self.vocabulary: list[str] | None = None
+
+    async def set_vocabulary(self, terms) -> None:
+        self.vocabulary = list(terms)
+
+    async def fix(self, text, *, question="", earlier=()):
+        self.calls.append((text, question, list(earlier)))
+        self.in_flight += 1
+        try:
+            if self.events is not None:
+                self.events.append("fix_start")
+            if self.gate is not None:
+                await self.gate.wait()
+            if self.events is not None:
+                self.events.append("fix_end")
+            if self.failed:
+                return _result(text, text, failed=True)
+            return _result(text, text.replace(" phát a pi", " FastAPI"))
+        finally:
+            self.in_flight -= 1
+
+
+def _script_stt(monkeypatch, events) -> None:
+    async def fake_stt_node(agent, audio, model_settings):
+        for ev in events:
+            yield ev
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+
+
+def _voice(fixer, got=None, **hooks):
+    async def on_turn(text, asr=None):
+        if got is not None:
+            got.append((text, asr))
+
+    return OrchestratorVoiceAgent(on_turn, fixer=fixer, last_question=lambda: "Bạn dùng framework nào?", **hooks)
+
+
+async def _settled(voice) -> None:
+    await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), WAIT)
+
+
+def _finals(out) -> list[str]:
+    return [e.alternatives[0].text for e in out if not isinstance(e, str) and e.type == _F]
+
+
+async def test_stt_node_without_fixer_is_unchanged(monkeypatch):
+    """No fixer: the raw FINAL passes untouched, on_turn is called with the text only (one-parameter fakes)."""
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    got: list[str] = []
+
+    async def on_turn(text: str) -> None:  # one parameter, like every fake that existed before the fixer
+        got.append(text)
+
+    voice = OrchestratorVoiceAgent(on_turn)
+    out = [e async for e in voice.stt_node(None, None)]
+    assert _finals(out) == [RAW_API] and voice._segments == []
+    voice.deliver_turn(RAW_API.strip())
+    await _settled(voice)
+    assert got == [RAW_API.strip()]
+
+
+async def test_stt_node_drops_hallucination_before_fixing(monkeypatch):
+    _script_stt(monkeypatch, [_fin(" Hãy subscribe cho kênh Ghiền Mì Gõ"), _fin(RAW_API)])
+    fixer, dropped = _FakeFixer(), []
+    voice = _voice(fixer, on_drop=lambda: dropped.append(1))
+    out = [e async for e in voice.stt_node(None, None)]
+    assert [c[0] for c in fixer.calls] == [RAW_API]  # the invented line never reached the fixer
+    assert dropped == [1] and _finals(out) == [FIXED_API]
+
+
+async def test_stt_node_yields_fixed_text_and_logs_counts_only(monkeypatch, caplog):
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    fixer = _FakeFixer()
+    with caplog.at_level(logging.DEBUG):
+        out = [e async for e in _voice(fixer).stt_node(None, None)]
+    assert _finals(out) == [FIXED_API]
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("asr fix:") for m in msgs)
+    assert not any(w in r.getMessage() or w in str(r.args) for r in caplog.records for w in ("FastAPI", "phát", "em dùng"))
+    assert fixer.calls == [(RAW_API, "Bạn dùng framework nào?", [])]  # the question and no earlier segment
+
+
+async def test_stt_node_replaces_a_str_item_too(monkeypatch):
+    _script_stt(monkeypatch, [RAW_API])
+    out = [e async for e in _voice(_FakeFixer()).stt_node(None, None)]
+    assert out == [FIXED_API]
+
+
+async def test_meter_final_logged_before_fix(monkeypatch, caplog):
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        [e async for e in _voice(_FakeFixer()).stt_node(None, None)]
+    msgs = [r.getMessage() for r in caplog.records]
+    first_final = next(i for i, m in enumerate(msgs) if m.startswith("stt final"))
+    assert first_final < next(i for i, m in enumerate(msgs) if m.startswith("asr fix:"))
+
+
+async def test_the_next_segment_events_come_after_the_fix_of_the_previous_final(monkeypatch):
+    """The generator is sequential: the event order of the stream is kept (no FINAL overtakes another)."""
+    _script_stt(monkeypatch, [_fin(RAW_API), SimpleNamespace(type=_S, alternatives=[]), _fin(" ờ cache")])
+    fixer = _FakeFixer()
+    out = [e async for e in _voice(fixer).stt_node(None, None)]
+    assert [getattr(e, "type", None) for e in out] == [_F, _S, _F]
+    assert [c[0] for c in fixer.calls] == [RAW_API, " ờ cache"]
+    assert fixer.calls[1][2] == [FIXED_API]  # the second fix sees the first segment's corrected words
+
+
+async def test_on_text_fires_after_the_fix(monkeypatch):
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    fixer = _FakeFixer()
+    order: list[str] = []
+    fixer.events = order
+    voice = _voice(fixer, on_text=lambda: order.append("on_text"))
+    async for _ in voice.stt_node(None, None):
+        order.append("yield")
+    assert order == ["fix_start", "fix_end", "on_text", "yield"]
+
+
+async def test_fixer_failure_passes_raw_text(monkeypatch):
+    _script_stt(monkeypatch, [_fin(RAW_API), _fin(" tiếp theo")])
+    fixer = _FakeFixer()
+    fixer.failed = True
+    got: list = []
+    voice = _voice(fixer, got)
+    out = [e async for e in voice.stt_node(None, None)]
+    assert _finals(out) == [RAW_API, " tiếp theo"]  # raw words, the stream goes on
+    voice.deliver_turn("em dùng phát a pi tiếp theo")
+    await _settled(voice)
+    assert got == [("em dùng phát a pi tiếp theo", None)]  # nothing replaced: no asr
+
+
+async def test_an_unexpected_fix_error_passes_raw_text_and_keeps_the_raw_segment(monkeypatch):
+    class Boom(_FakeFixer):
+        async def fix(self, text, **kw):
+            raise RuntimeError("bug")
+
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    voice = _voice(Boom())
+    out = [e async for e in voice.stt_node(None, None)]
+    assert _finals(out) == [RAW_API]
+    assert [s.segment.raw for s in voice._segments] == [RAW_API]
+
+
+# ---------- the fix counts as an STT request in flight (G2 / G2-C / R4b) ----------
+
+async def test_fix_counts_as_stt_in_flight(monkeypatch):
+    fixer = _FakeFixer()
+    fixer.gate = asyncio.Event()
+    monkeypatch.setattr(agent_mod, "_build_asr_fixer", lambda language: fixer)
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    in_flight = rig.driver.kwargs["stt_in_flight"]
+    rig.driver.last_said = ""  # the real driver has it; the fake does not
+    assert in_flight() == 0
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    consumer = asyncio.create_task(_drain_stt(rig.session.agent))
+    await asyncio.sleep(0.02)
+    assert fixer.in_flight == 1 and in_flight() == 1  # the fix is waiting
+    fixer.gate.set()
+    await asyncio.wait_for(consumer, WAIT)
+    assert in_flight() == 0
+    # a cancelled consumer (the session closes mid-fix) leaves 0 behind
+    fixer.gate = asyncio.Event()
+    consumer = asyncio.create_task(_drain_stt(rig.session.agent))
+    await asyncio.sleep(0.02)
+    assert in_flight() == 1
+    consumer.cancel()
+    await asyncio.gather(consumer, return_exceptions=True)
+    assert in_flight() == 0
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def _drain_stt(voice) -> None:
+    async for _ in voice.stt_node(None, None):
+        pass
+
+
+def _quiet_driver(fixer, sent: list):
+    """A real driver, the candidate stopped 5 s ago (past the 3 s quiet window), the STT probe idle: only the
+    fixer's ``in_flight`` can say a turn is on its way."""
+    from app.agents.interview.orchestrator_path import OrchestratorDriver
+    import time
+
+    class Client:
+        async def send(self, interview_id, event):
+            sent.append(event)
+            return {"state": "in_qa", "actions": [], "rejected": []}
+
+    driver = OrchestratorDriver(
+        Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0, reminding=asyncio.Event(),
+        user_busy=lambda: False,  # outside the quiet window
+        user_speaking=lambda: False, user_stopped_at=lambda: time.monotonic() - 5.0,
+        stt_in_flight=lambda: fixer.in_flight)
+    driver._ready.set()
+    return driver
+
+
+async def test_pending_turn_stays_true_while_fixing_past_the_quiet_window(monkeypatch):
+    fixer = _FakeFixer()
+    fixer.gate = asyncio.Event()
+    sent: list = []
+    driver = _quiet_driver(fixer, sent)
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+
+    async def on_turn(text, asr=None):
+        await driver.on_candidate_turn(text, asr)
+
+    voice = OrchestratorVoiceAgent(on_turn, on_text=driver.note_user_text, fixer=fixer,
+                                   last_question=lambda: driver.last_said)
+    assert driver.has_pending_turn() is False  # nothing yet, 5 s of quiet
+    seen: list[bool] = []
+
+    async def consume() -> None:
+        async for _ in voice.stt_node(None, None):
+            seen.append(driver.has_pending_turn())  # right after the yield (on_text already ran)
+
+    consumer = asyncio.create_task(consume())
+    await asyncio.sleep(0.02)
+    assert fixer.in_flight == 1 and driver.has_pending_turn() is True  # during the fix
+    fixer.gate.set()
+    await asyncio.wait_for(consumer, WAIT)
+    assert seen == [True] and driver.turn_has_text  # after the yield: the kept FINAL is unsent
+    voice.deliver_turn(FIXED_API.strip())
+    await _settled(voice)
+    assert driver.has_pending_turn() is False  # delivered
+    assert sent[0]["text"] == FIXED_API.strip() and sent[0]["asr"][0]["raw"] == RAW_API
+
+
+async def test_reminder_deferral_waits_for_a_slow_fix(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    fixer = _FakeFixer()
+    fixer.gate = asyncio.Event()
+    sent: list = []
+    driver = _quiet_driver(fixer, sent)
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    voice = OrchestratorVoiceAgent(
+        lambda text, asr=None: driver.on_candidate_turn(text, asr), on_text=driver.note_user_text, fixer=fixer,
+        last_question=lambda: "")
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=5.0, pending_turn=driver.has_pending_turn,
+                         turn_has_text=lambda: driver.turn_has_text, on_committed_turn=voice.deliver_turn)
+    consumer = asyncio.create_task(_drain_stt(voice))
+    await asyncio.sleep(0.02)  # the fix is waiting
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await asyncio.sleep(0.3)  # a slow fix: the reminder keeps waiting, nothing muted, nothing said
+        assert sess.log == [] and not reminding.is_set()
+        assert _deferral_logs(caplog) == ["proctoring reminder deferred: candidate turn in progress"]
+        fixer.gate.set()
+        await asyncio.wait_for(consumer, WAIT)
+        await asyncio.sleep(0.1)  # the FINAL is yielded, the turn is not delivered yet: still waiting
+        assert sess.log == [] and driver.has_pending_turn()
+        voice.deliver_turn(FIXED_API.strip())  # LiveKit delivers the turn the normal way
+        await _reminder_done(reminding, sess)
+    logs = _deferral_logs(caplog)
+    import re
+    assert len(logs) == 2 and re.fullmatch(r"proctoring reminder after deferral \(waited \d+ ms, turn_done\)", logs[1])
+    assert sess.commits == []  # the G2 commit never ran
+    assert [e["text"] for e in sent] == [FIXED_API.strip()]  # the Orchestrator got the corrected words
+
+
+# ---------- the segments of a turn: taken in deliver_turn, stale ones filtered ----------
+
+async def test_deliver_turn_carries_asr_only_when_something_changed(monkeypatch, caplog):
+    _script_stt(monkeypatch, [_fin(RAW_API), _fin(" bằng async")])
+    got: list = []
+    voice = _voice(_FakeFixer(), got)
+    [e async for e in voice.stt_node(None, None)]
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        voice.deliver_turn("em dùng FastAPI bằng async")
+    await _settled(voice)
+    text, asr = got[0]
+    assert text == "em dùng FastAPI bằng async"
+    assert [s["raw"] for s in asr] == [RAW_API, " bằng async"]  # every segment, in order, raw words
+    assert asr[0]["replacements"][0]["replacement"] == "FastAPI" and asr[1]["replacements"] == []
+    assert "asr fix turn: 2 segments, last 7 ms" in caplog.text
+    assert voice._segments == []  # taken
+    _script_stt(monkeypatch, [_fin(" dạ vâng")])
+    [e async for e in voice.stt_node(None, None)]
+    voice.deliver_turn("dạ vâng")
+    await _settled(voice)
+    assert got[1] == ("dạ vâng", None)  # nothing replaced: no asr key at all
+
+
+async def test_committed_turn_carries_its_asr(monkeypatch):
+    """G2: a reminder commits the turn; deliver_turn is the sink, so the asr of the yielded segment goes along."""
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    got: list = []
+    voice = _voice(_FakeFixer(), got)
+    [e async for e in voice.stt_node(None, None)]
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = FIXED_API.strip()
+    room, _ = _wire_g2(monkeypatch, sess, reminding, pending_turn=lambda: True, turn_has_text=lambda: True,
+                       on_committed_turn=voice.deliver_turn)
+    room.emit("data_received", _violation("gaze_away"))
+    await _reminder_done(reminding, sess)
+    await _settled(voice)
+    assert got[0][0] == FIXED_API.strip() and got[0][1][0]["raw"] == RAW_API
+    assert got[0][1][0]["replacements"][0]["original"] == "phát a pi"
+
+
+async def test_stale_segments_of_a_cleared_turn_are_not_sent(monkeypatch):
+    """Segment A was yielded, then LiveKit cleared the turn (no callback). The next turn is B: asr has only B."""
+    _script_stt(monkeypatch, [_fin(RAW_API)])
+    got: list = []
+    voice = _voice(_FakeFixer(), got)
+    [e async for e in voice.stt_node(None, None)]  # A yielded, never delivered
+    _script_stt(monkeypatch, [_fin(" cho dự án phát a pi khác")])
+    [e async for e in voice.stt_node(None, None)]
+    voice.deliver_turn("cho dự án FastAPI khác")  # only B's words: A (" em dùng FastAPI") is not inside
+    await _settled(voice)
+    asr = got[0][1]
+    assert [s["raw"] for s in asr] == [" cho dự án phát a pi khác"]
+
+
+async def test_hallucinated_turn_clears_segments(monkeypatch):
+    _script_stt(monkeypatch, [_fin(" FastAPI phát a pi")])
+    got: list = []
+    dropped: list = []
+    voice = _voice(_FakeFixer(), got, on_drop_turn=lambda: dropped.append(1))
+    [e async for e in voice.stt_node(None, None)]
+    assert len(voice._segments) == 1
+    voice.deliver_turn(" Cảm ơn các bạn đã theo dõi.")  # the whole turn is an invented line: dropped
+    assert dropped == [1] and voice._segments == []
+    _script_stt(monkeypatch, [_fin(" em dùng FastAPI")])  # unchanged by the fixer
+    [e async for e in voice.stt_node(None, None)]
+    voice.deliver_turn("em dùng FastAPI")  # the earlier segment's words are inside this text, but it was cleared
+    await _settled(voice)
+    assert got == [("em dùng FastAPI", None)]
+
+
+# ---------- the session wiring ----------
+
+def test_asr_fixer_only_for_vi_with_flag_on(monkeypatch):
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
+    assert agent_mod._build_asr_fixer("vi") is None
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
+    assert isinstance(agent_mod._build_asr_fixer("vi"), AsrFixer)
+    assert isinstance(agent_mod._build_asr_fixer(" VI "), AsrFixer)
+    for language in ("en", "vi-VN", None, ""):
+        assert agent_mod._build_asr_fixer(language) is None
+
+
+async def test_orchestrator_path_without_the_flag_has_no_fixer(monkeypatch):
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert rig.session.agent._fixer is None
+    assert "on_vocabulary" not in rig.driver.kwargs  # the driver is built as before
+    assert rig.driver.kwargs["stt_in_flight"]() == 0
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_orchestrator_path_wires_the_fixer(monkeypatch):
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
+    rig = _Rig(monkeypatch)
+    monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: rig.log.append("g2p") or ["k"] * len(texts))
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    voice, fixer = rig.session.agent, rig.session.agent._fixer
+    assert isinstance(fixer, AsrFixer)
+    assert rig.driver.kwargs["on_vocabulary"] == fixer.set_vocabulary
+    assert rig.log.index("g2p") < rig.log.index("session.start")  # G2P warmed up before the session starts
+    fixer.in_flight = 2
+    assert rig.driver.kwargs["stt_in_flight"]() == 2  # the session's probe (none here) + the fixer
+    fixer.in_flight = 0
+    rig.driver.last_said = "Câu hỏi vừa rồi"
+    assert voice._last_question() == "Câu hỏi vừa rồi"
+    # on_turn: the transcript gets the corrected words, the driver gets the text and the asr
+    sent: list = []
+
+    async def on_candidate_turn(text, asr=None):
+        sent.append((text, asr))
+
+    rig.driver.on_candidate_turn = on_candidate_turn
+    seg = {"raw": RAW_API, "replacements": []}
+    await voice._on_turn("em dùng FastAPI", [seg])
+    await voice._on_turn("dạ", None)
+    await asyncio.sleep(0.02)
+    assert sent == [("em dùng FastAPI", [seg]), ("dạ", None)]
+    assert ("candidate", "em dùng FastAPI") in rig.backend.turns
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_a_failing_g2p_warmup_does_not_stop_the_session(monkeypatch, caplog):
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
+    rig = _Rig(monkeypatch)
+
+    def boom(texts):
+        raise RuntimeError("no g2p")
+
+    monkeypatch.setattr(agent_mod.phonetic, "keys", boom)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")  # the interview still runs
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_real_fixer_end_to_end_through_stt_node_and_deliver_turn(monkeypatch, caplog):
+    """The real AsrFixer (matcher, no LLM, no network): the vocabulary arrives late, the words are corrected."""
+    fixer = AsrFixer()
+    _script_stt(monkeypatch, [_fin(RAW_API), _fin(" bằng async")])
+    got: list = []
+    voice = _voice(fixer, got)
+    out = [e async for e in voice.stt_node(None, None)]
+    assert _finals(out) == [RAW_API, " bằng async"]  # no vocabulary yet: the words pass through untouched
+    voice.deliver_turn("em dùng phát a pi bằng async")
+    await _settled(voice)
+    assert got == [("em dùng phát a pi bằng async", None)]
+    await fixer.set_vocabulary(["FastAPI", "PostgreSQL"])
+    _script_stt(monkeypatch, [_fin(RAW_API), _fin(" bằng async")])
+    with caplog.at_level(logging.DEBUG):
+        out = [e async for e in voice.stt_node(None, None)]
+    assert _finals(out) == [FIXED_API, " bằng async"] and fixer.in_flight == 0
+    voice.deliver_turn("em dùng FastAPI bằng async")
+    await _settled(voice)
+    text, asr = got[1]
+    assert text == "em dùng FastAPI bằng async" and asr[0]["replacements"][0]["replacement"] == "FastAPI"
+    assert not any("FastAPI" in r.getMessage() or "phát" in r.getMessage() for r in caplog.records)

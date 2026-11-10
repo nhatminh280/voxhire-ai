@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import json
 import logging
 import os
@@ -36,7 +37,10 @@ from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
+from app.asr_fix import phonetic
+from app.asr_fix.fixer import AsrFixer
 from app.config import settings
+from app.contracts import ASR_MAX_RAW, AsrSegment
 from app.agents.interview.domain.pacing import (
     PacingClock,
     PacingSignal,
@@ -285,20 +289,53 @@ def uses_orchestrator(language: str | None, languages: list[str]) -> bool:
     return bool(lang) and any(lang.startswith(p.lower()) for p in languages if p)
 
 
+class _Seg(NamedTuple):
+    """One corrected STT segment of the open turn: its words as yielded, the audit record, the fix time."""
+
+    fixed: str
+    segment: AsrSegment
+    total_ms: int = 0
+
+
+def _build_asr_fixer(language: str | None) -> AsrFixer | None:
+    """The ASR fixer of a session: only with the flag on and a Vietnamese session (same test as ``build_stt``,
+    where ``"vi-VN"`` does not get the Vietnamese STT either)."""
+    if not settings.asr_fix_enabled or (language or "").strip().lower() != "vi":
+        return None
+    return AsrFixer()
+
+
+def _with_text(ev, text: str):  # noqa: ANN001 (livekit SpeechEvent or str)
+    """``ev`` with the first alternative's words replaced (a str item is just the new string)."""
+    if isinstance(ev, str):
+        return text
+    first, *rest = ev.alternatives
+    return dataclasses.replace(ev, alternatives=[dataclasses.replace(first, text=text), *rest])
+
+
 class OrchestratorVoiceAgent(Agent):
     """Voice shell for the Orchestrator path: no LLM, it only forwards each final turn."""
 
-    def __init__(self, on_turn: Callable[[str], Awaitable[None]],
+    def __init__(self, on_turn: Callable[..., Awaitable[None]],
                  on_drop: Callable[[], None] | None = None,
                  on_empty: Callable[[], None] | None = None,
                  on_text: Callable[[], None] | None = None,
-                 on_drop_turn: Callable[[], None] | None = None) -> None:
+                 on_drop_turn: Callable[[], None] | None = None,
+                 *, fixer: AsrFixer | None = None,
+                 last_question: Callable[[], str] = lambda: "") -> None:
         super().__init__(instructions="")
+        # ``on_turn(text)``; with a ``fixer`` it is ``on_turn(text, asr)`` (what the fixer changed, or None)
         self._on_turn = on_turn
         self._on_empty = on_empty  # R4: a VAD segment ended with no transcript (a cough, a noise)
         self._on_text = on_text  # R4: a kept (non-hallucinated) transcript arrived
         self._on_drop = on_drop  # R4: one FINAL was dropped as a hallucination (the turn may go on)
         self._on_drop_turn = on_drop_turn  # R4b: a whole turn was dropped as a hallucination
+        self._fixer = fixer
+        self._last_question = last_question  # the line the agent spoke last: context for the fixer
+        # The corrected segments yielded since the last turn was taken. LiveKit does not say when it clears a
+        # turn (a reminder, an interrupted answer), so deliver_turn takes the whole list and keeps only the
+        # segments whose words are in the turn's text (Claude chọn).
+        self._segments: list[_Seg] = []
         self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
 
     @staticmethod
@@ -311,10 +348,39 @@ class OrchestratorVoiceAgent(Agent):
         except Exception:  # noqa: BLE001
             logger.warning("%s hook failed", name, exc_info=True)
 
+    async def _fix_final(self, ev, raw: str):  # noqa: ANN001 (livekit SpeechEvent or str)
+        """Run the ASR fixer on one kept FINAL: returns the event with the corrected words (the raw ones when
+        nothing changed or the fix failed) and records the segment for ``deliver_turn``. ``fix`` never raises
+        except on cancel; the catch below only guards against a bug costing the candidate's words. The time spent
+        here counts as an STT request in flight (``fixer.in_flight``, read by the driver's ``stt_in_flight``)."""
+        try:
+            earlier = [seg.fixed for seg in self._segments]
+            result = await self._fixer.fix(raw, question=self._last_question(), earlier=earlier)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("asr fix failed unexpectedly: %s", type(exc).__name__)  # the type only, no text
+            self._segments.append(_Seg(raw, AsrSegment(raw=raw[:ASR_MAX_RAW])))  # the raw words stay on record
+            return ev
+        self._segments.append(_Seg(result.text, result.segment, result.total_ms))
+        logger.info(result.log_line())  # counts only
+        return _with_text(ev, result.text) if result.text != raw else ev
+
+    def _take_segments(self, text: str) -> list[_Seg]:
+        """Take (and clear) the open turn's segments; keep the non-empty ones whose words are inside ``text``, in
+        order. A segment of a turn LiveKit cleared meanwhile is not inside the next turn's text. Plain containment,
+        not a left-to-right scan: a stale segment must never make a real one fall out (Claude chọn)."""
+        taken, self._segments = self._segments, []
+        return [seg for seg in taken if seg.fixed.strip() and seg.fixed.strip() in text]
+
     async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
         """R1: drop a FINAL transcript that is a known STT hallucination; other events pass.
 
         S3: log VAD segment length and STT latency / empty answers (lengths only, no text).
+
+        ASR fixer (only with a ``fixer``): a kept FINAL is corrected after the hallucination filter and before
+        ``on_text`` (so the driver sees the turn as pending the whole time: the fix counts as an STT request in
+        flight). The generator is sequential: events after a FINAL wait for its fix (at most the fixer's cap), so
+        the next segment's ``vad segment`` log line can come up to that much late; the audio and the next STT
+        request keep running in StreamAdapter meanwhile (Claude chọn: no second task, no reordering of FINALs).
         """
         meter = SpeechMeter(on_empty=self._on_empty)
 
@@ -340,6 +406,8 @@ class OrchestratorVoiceAgent(Agent):
                     logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
                     self._call_hook(self._on_drop, "on_drop")
                     continue
+                if text and self._fixer is not None:
+                    ev = await self._fix_final(ev, text)
                 if text and self._on_text is not None:
                     try:
                         self._on_text()
@@ -357,11 +425,21 @@ class OrchestratorVoiceAgent(Agent):
 
         G2: a turn a proctoring reminder committed comes in here too (LiveKit does not run
         ``on_user_turn_completed`` while a reminder that cannot be interrupted is playing)."""
+        segs = self._take_segments(text)  # first: a dropped turn must not leave its segments for the next one
         if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
             logger.info("dropped a hallucinated turn (%d chars)", len(text))
             self._call_hook(self._on_drop_turn, "on_drop_turn")
             return
-        task = asyncio.create_task(self._on_turn(text))
+        if self._fixer is None:
+            coro = self._on_turn(text)
+        else:
+            # the audit trail goes along only when something was replaced (every segment then, in order)
+            asr = [s.segment.model_dump(mode="json") for s in segs] if any(
+                s.segment.replacements for s in segs) else None
+            ms = segs[-1].total_ms if segs else 0  # the last segment's fix time (Task 13 reads this line)
+            logger.info(f"asr fix turn: {len(segs)} segments, last {ms} ms")
+            coro = self._on_turn(text, asr)
+        task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -477,6 +555,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     reminder_due = asyncio.Event()
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
+    fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
     driver = OrchestratorDriver(
         OrchestratorClient(settings.orchestrator_url),
         backend,
@@ -489,8 +568,10 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         agent_busy=agent_busy,
         user_speaking=user_busy.speaking_now,  # G2: same clock as the driver (time.monotonic)
         user_stopped_at=lambda: user_busy.stopped_at,
-        stt_in_flight=lambda: _stt_in_flight(driver.session),
+        # the fixer's time counts as an STT request in flight: a turn being corrected is a turn on its way
+        stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
+        **({"on_vocabulary": fixer.set_vocabulary} if fixer is not None else {}),
     )
     mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))
     driver.on_view = mirror.on_view  # every Orchestrator reply: ui:progress + HR's queue
@@ -522,15 +603,19 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         session, backend, interview_id, TranscriptLog(), None, record_candidate=False
     )
 
-    async def on_turn(text: str) -> None:
+    async def on_turn(text: str, asr: list[dict] | None = None) -> None:
         if text.strip():
-            record("candidate", text)
-        await driver.on_candidate_turn(text)
+            record("candidate", text)  # the corrected words, as the Orchestrator gets them
+        if asr is None:
+            await driver.on_candidate_turn(text)
+        else:
+            await driver.on_candidate_turn(text, asr)
 
     # G2: built before the proctoring wiring, which hands it the turn a reminder commits
     voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
-                                   on_drop_turn=driver.note_dropped_turn)
+                                   on_drop_turn=driver.note_dropped_turn,
+                                   fixer=fixer, last_question=lambda: driver.last_said)
     closed = asyncio.Event()
     mic = MicWatch()  # S2: the candidate's own mic, apart from the proctoring mute and its restore
     _wire_proctoring(
@@ -657,6 +742,12 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     closed_wait: asyncio.Task | None = None
     try:
         await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
+        if fixer is not None:
+            # the first G2P call loads the model (seconds): do it here, not on the first candidate turn
+            try:
+                await asyncio.to_thread(phonetic.keys, ["khởi động"])
+            except Exception as exc:  # noqa: BLE001 - the fixer copes (a failed fix passes the raw words)
+                logger.warning("asr fix g2p warm-up failed: %s", type(exc).__name__)
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
