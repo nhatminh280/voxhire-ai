@@ -61,6 +61,18 @@ class FakeClient:
         self.delay = 0.0
         self.in_flight = 0
         self.max_in_flight = 0
+        self.vocab_calls = 0  # GET /vocabulary calls
+        self.vocab_terms: list[str] = []
+        self.vocab_error: Exception | None = None
+        self.vocab_delay = 0.0
+
+    async def vocabulary(self, interview_id: str) -> dict:
+        self.vocab_calls += 1
+        if self.vocab_delay:
+            await asyncio.sleep(self.vocab_delay)
+        if self.vocab_error:
+            raise self.vocab_error
+        return {"interview_id": interview_id, "phase": "qa", "terms": list(self.vocab_terms)}
 
     async def create_session(self, body: dict) -> dict:
         self.created.append(body)
@@ -177,7 +189,7 @@ async def _cancel_pending_cut_checks():
 class Rig:
     def __init__(self, script=None, *, default_state="in_qa", max_failures=3, unreachable_s=60.0,
                  busy=False, agent_busy=False, ready=True, report_playout=False,
-                 speaking=False, stopped_at=None, in_flight=0) -> None:
+                 speaking=False, stopped_at=None, in_flight=0, on_vocabulary=None) -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
@@ -196,7 +208,7 @@ class Rig:
             reminder_due=self.reminder_due, user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
             user_speaking=lambda: self.speaking, user_stopped_at=lambda: self.stopped_at,
             stt_in_flight=lambda: self.in_flight,
-            clock=self.clock, report_playout=report_playout)
+            clock=self.clock, report_playout=report_playout, on_vocabulary=on_vocabulary)
         self.driver.session = self.session
         _RIGS.append(self)
         if ready:  # as if bootstrap had finished (turns wait for it otherwise)
@@ -3004,3 +3016,233 @@ def test_has_pending_turn_falls_back_to_user_busy_without_the_hooks():
     driver = OrchestratorDriver(FakeClient(None, "in_qa"), FakeBackend([]), "iv-1", max_failures=3,
                                 unreachable_s=60.0, reminding=asyncio.Event(), user_busy=lambda: True)
     assert driver.has_pending_turn() is True
+
+
+# ---------- asr: the audit trail of what the ASR fixer changed (Task 7) ----------
+
+SEG_A = {"raw": "em dùng phát a pi", "replacements": [{"original": "phát a pi", "replacement": "FastAPI",
+                                                        "layer": "match", "score": 0.857}]}
+SEG_B = {"raw": "bản đồ", "replacements": [{"original": "bản đồ", "replacement": "pandas", "layer": "llm"}]}
+SEG_C = {"raw": "cát và", "replacements": [{"original": "cát và", "replacement": "cache", "layer": "match"}]}
+
+
+async def test_candidate_turn_sends_asr_field():
+    rig = Rig()
+    await rig.driver.on_candidate_turn("t", [SEG_A])
+    assert rig.client.events[0] == {"type": "candidate_spoke", "text": "t", "asr": [SEG_A]}
+
+
+async def test_turn_without_asr_has_no_asr_key():
+    rig = Rig()
+    await rig.driver.on_candidate_turn("t")
+    await rig.driver.on_candidate_turn("t", None)
+    await rig.driver.on_candidate_turn("t", [])
+    assert rig.client.events == [{"type": "candidate_spoke", "text": "t"}] * 3
+
+
+async def test_merged_fragments_carry_their_asr():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp ABC"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo", [SEG_A]))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("bạn nghe", [SEG_B])
+    await rig.driver.on_candidate_turn("mình rõ không", [SEG_C])
+    await first
+    sent = _spoke_events(rig.client)
+    assert sent[0]["asr"] == [SEG_A]
+    assert sent[1]["text"] == "bạn nghe mình rõ không" and sent[1]["merge"] is True
+    assert sent[1]["asr"] == [SEG_B, SEG_C]
+    assert rig.driver._merge_asr == [] and rig.driver._merge_buf == []
+
+
+async def test_merged_fragments_without_asr_have_no_asr_key():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp AB"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo", [SEG_A]))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("bạn nghe mình rõ không")
+    await first
+    assert "asr" not in _spoke_events(rig.client)[1]
+
+
+async def test_continuation_turn_carries_asr():
+    rig, client = _real_rig(1.2)
+    await rig.driver.on_candidate_turn("A")  # cut inside the window
+    await rig.driver.on_candidate_turn("B", [SEG_A])
+    sent = _spoke_events(client)
+    assert sent[0] == {"type": "candidate_spoke", "text": "A"}
+    assert sent[1] == {"type": "candidate_spoke", "text": "B", "merge": True, "asr": [SEG_A]}
+
+
+async def test_dropped_held_fragments_drop_their_asr():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]), httpx.ReadTimeout("slow")]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A", [SEG_A]))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B", [SEG_B])
+    await first
+    assert rig.said == ["Đáp A", APOLOGY]
+    assert rig.driver._merge_buf == [] and rig.driver._merge_asr == []
+
+
+async def test_failed_first_send_drops_held_asr():
+    rig = Rig({"candidate_spoke": [httpx.ReadTimeout("slow")]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A", [SEG_A]))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B", [SEG_B])
+    await first
+    assert rig.driver._merge_buf == [] and rig.driver._merge_asr == []
+
+
+async def test_asr_is_clamped_before_sending():
+    big = {"raw": "x" * 5000, "replacements": [
+        {"original": f"o{i}", "replacement": f"r{i}", "layer": "match"} for i in range(25)]
+        + [{"original": "o" * 81, "replacement": "ok", "layer": "match"},
+           {"original": "ok", "replacement": "r" * 81, "layer": "llm"}]}
+    rig = Rig()
+    await rig.driver.on_candidate_turn("t", [big] + [SEG_A] * 40)
+    asr = rig.client.events[0]["asr"]
+    assert len(asr) == 30
+    assert len(asr[0]["raw"]) == 4000 and len(asr[0]["replacements"]) == 20
+    assert all(len(r["original"]) <= 80 and len(r["replacement"]) <= 80 for r in asr[0]["replacements"])
+    assert asr[1] == SEG_A
+
+
+async def test_asr_with_oversize_replacement_text_is_trimmed_not_sent_raw():
+    long_one = {"raw": "r", "replacements": [{"original": "o" * 81, "replacement": "ok", "layer": "match"},
+                                             {"original": "a", "replacement": "b", "layer": "match"}]}
+    rig = Rig()
+    await rig.driver.on_candidate_turn("t", [long_one])
+    assert rig.client.events[0]["asr"] == [{"raw": "r", "replacements": [
+        {"original": "a", "replacement": "b", "layer": "match"}]}]
+
+
+# ---------- vocabulary: fetched in the background, never on the turn's path ----------
+
+async def _drain(driver) -> None:
+    while driver._bg:
+        await asyncio.gather(*list(driver._bg))
+
+
+async def test_vocabulary_fetched_after_bootstrap_and_on_coding():
+    got: list[list[str]] = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig({"candidate_joined": [view("in_qa")]}, on_vocabulary=on_vocab)
+    rig.client.vocab_terms = ["FastAPI"]
+    await rig.driver.bootstrap(view("scheduled"))
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 1 and got == [["FastAPI"]]
+    rig.client.vocab_terms = ["FastAPI", "pandas"]
+    await rig.driver._handle(view("in_coding"))
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 2 and got == [["FastAPI"], ["FastAPI", "pandas"]]
+    await rig.driver._handle(view("in_coding"))  # the first sight only
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 2
+
+
+async def test_vocabulary_is_fetched_even_when_bootstrap_has_nothing_to_send():
+    rig = Rig(on_vocabulary=lambda terms: asyncio.sleep(0))
+    await rig.driver.bootstrap(view("precheck"))
+    await _drain(rig.driver)
+    assert rig.client.vocab_calls == 1
+
+
+async def test_vocabulary_not_fetched_without_on_vocabulary():
+    rig = Rig()
+    await rig.driver.bootstrap(view("scheduled"))
+    await rig.driver._handle(view("in_coding"))
+    await asyncio.sleep(0.01)
+    assert rig.client.vocab_calls == 0 and not rig.driver._bg
+
+
+async def test_vocabulary_unchanged_terms_are_not_pushed_again():
+    got: list = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_terms = ["FastAPI"]
+    await rig.driver.refresh_vocabulary()
+    await rig.driver.refresh_vocabulary()
+    assert rig.client.vocab_calls == 2 and got == [["FastAPI"]]
+
+
+async def test_vocabulary_fetch_failure_keeps_old_terms(caplog):
+    got: list = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_error = httpx.ConnectError("secret-host-name")
+    with caplog.at_level(logging.WARNING):
+        await rig.driver.refresh_vocabulary()  # does not raise
+    assert got == [] and rig.client.vocab_calls == 1
+    assert "vocabulary fetch failed: ConnectError" in caplog.text and "secret-host-name" not in caplog.text
+    rig.client.vocab_error = None
+    rig.client.vocab_terms = ["FastAPI"]
+    await rig.driver.refresh_vocabulary()  # a later fetch still works
+    assert got == [["FastAPI"]]
+
+
+async def test_vocabulary_fetch_has_a_hard_total_timeout(monkeypatch):
+    monkeypatch.setattr(op, "VOCAB_TIMEOUT_S", 0.05)
+    got: list = []
+
+    async def on_vocab(terms):
+        got.append(terms)
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_delay = 5.0
+    rig.client.vocab_terms = ["FastAPI"]
+    t0 = asyncio.get_running_loop().time()
+    await rig.driver.refresh_vocabulary()
+    assert asyncio.get_running_loop().time() - t0 < 1.0 and got == []
+
+
+async def test_vocabulary_callback_failure_is_swallowed():
+    async def on_vocab(terms):
+        raise RuntimeError("bad")
+
+    rig = Rig(on_vocabulary=on_vocab)
+    rig.client.vocab_terms = ["FastAPI"]
+    await rig.driver.refresh_vocabulary()  # does not raise
+
+
+async def test_vocabulary_fetch_never_blocks_a_turn():
+    rig = Rig({"candidate_joined": [view("in_qa")]}, on_vocabulary=lambda terms: asyncio.sleep(0))
+    rig.client.vocab_delay = 5.0  # a hanging GET
+    await asyncio.wait_for(rig.driver.bootstrap(view("scheduled")), 1)  # bootstrap returns, the fetch runs on
+    await asyncio.wait_for(rig.driver.on_candidate_turn("t"), 1)
+    assert [e["type"] for e in rig.client.events] == ["candidate_joined", "candidate_spoke"]
+    for task in list(rig.driver._bg):
+        task.cancel()
+
+
+async def test_client_get_zero_timeout_is_not_replaced_by_the_default():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={})
+
+    client = _client(handler)
+    await client._get("/x", timeout=0)
+    await client._get("/x")
+    await client._get("/x", timeout=1.5)
+    assert seen == [0, 75.0, 1.5]
+
+
+async def test_last_said_tracks_spoken_line():
+    rig = Rig()
+    assert rig.driver.last_said == ""
+    await rig.driver.run([{"say": "Câu một"}, {"say": "Câu hai"}])
+    assert rig.driver.last_said == "Câu hai" and rig.said == ["Câu một", "Câu hai"]

@@ -9,10 +9,11 @@ import asyncio
 import functools
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import httpx
 
+from app.contracts import trim_asr
 from app.orchestrator.actions import END_STATES, FAILED_LINE
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,13 @@ class OrchestratorUnavailable(Exception):
     """The Orchestrator could not be reached to create the session (the caller falls back)."""
 
 
+def _asr_body(asr: list[dict] | None) -> dict:
+    """The ``asr`` key of a candidate_spoke body, only when there is something to send. Clamped to the contract's
+    caps (30 segments, raw 4000 chars, 20 replacements per segment, 80 chars a side): the server trims too, this is
+    defense in depth so an oversize payload never leaves the worker."""
+    return {"asr": trim_asr(asr)} if asr else {}
+
+
 def _never_raise(fn):
     """Entry points run as background tasks: log anything unexpected instead of raising."""
     @functools.wraps(fn)
@@ -110,7 +118,7 @@ class OrchestratorClient:
             return r.json()
 
     async def _get(self, path: str, *, timeout: float | None = None) -> dict:
-        async with httpx.AsyncClient(timeout=timeout or self._timeout, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=self._timeout if timeout is None else timeout, transport=self._transport) as client:
             r = await client.get(f"{self._base}{path}")
             r.raise_for_status()
             return r.json()
@@ -139,7 +147,8 @@ class OrchestratorDriver:
                  user_speaking: Callable[[], bool] | None = None,
                  user_stopped_at: Callable[[], float | None] | None = None,
                  stt_in_flight: Callable[[], int] | None = None,
-                 clock: Callable[[], float] = time.monotonic, report_playout: bool = False) -> None:
+                 clock: Callable[[], float] = time.monotonic, report_playout: bool = False,
+                 on_vocabulary: Callable[[list[str]], Awaitable[None]] | None = None) -> None:
         self._client = client
         self._backend = backend
         self._id = interview_id
@@ -184,6 +193,14 @@ class OrchestratorDriver:
         # in hand; fragments that arrive meanwhile wait in the buffer and go out as one merged turn.
         self._turn_open = False
         self._merge_buf: list[str] = []
+        self._merge_asr: list[dict] = []  # the held fragments' asr segments, in order (parallel to _merge_buf)
+        # ASR fixer vocabulary: the session's terms fetched in the background (refresh_vocabulary), pushed to
+        # ``on_vocabulary`` when they change; ``_bg`` keeps the fetch tasks alive until they finish.
+        self._on_vocabulary = on_vocabulary
+        self._vocab_terms: list[str] = []
+        self._coding_seen = False
+        self._bg: set[asyncio.Task] = set()
+        self.last_said = ""  # the line the agent spoke last (the ASR fixer's "question")
         self._run_lock = asyncio.Lock()  # one action list at a time on the line
         # Called with every view the server returns (the worker mirrors progress and the HR
         # observer's question queue into the room). Must not block; failures are only logged.
@@ -474,6 +491,9 @@ class OrchestratorDriver:
         self._notify_view(resp)
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
+        if resp.get("state") == "in_coding" and not self._coding_seen:
+            self._coding_seen = True  # the coding part adds terms (the problem's): fetch them once
+            self._refresh_vocabulary_soon()
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
         if any("say" in a for a in resp.get("actions") or []):
@@ -521,6 +541,7 @@ class OrchestratorDriver:
             await self._bootstrap(view)
         finally:
             self._ready.set()
+        self._refresh_vocabulary_soon()  # after the worker's own sends have returned
 
     async def _bootstrap(self, view: dict) -> None:
         state = view.get("state")
@@ -627,14 +648,44 @@ class OrchestratorDriver:
             logger.warning("interview %s: still disconnected %.0f s after the rejoin window; "
                            "giving up", self._id, cap_s)
 
+    def _refresh_vocabulary_soon(self) -> None:
+        """Fetch the vocabulary as a background task: never on a turn's path (the GET waits for the session
+        lock behind a running turn on the server, contract 3.5). Only called once the worker's own send has
+        returned. No ``on_vocabulary``: nothing to feed, no GET."""
+        if self._on_vocabulary is None or self.ended:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(self.refresh_vocabulary())
+        except RuntimeError:  # no loop (a sync caller): nothing to schedule on
+            return
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+
+    @_never_raise
+    async def refresh_vocabulary(self) -> None:
+        """Fetch the session vocabulary; changed terms go to ``on_vocabulary``. The vocabulary is optional: it
+        has a hard total deadline (httpx's own timeout is per phase) and any failure keeps the old terms."""
+        if self._on_vocabulary is None:
+            return
+        try:
+            data = await asyncio.wait_for(self._client.vocabulary(self._id), VOCAB_TIMEOUT_S)
+            terms = [str(t) for t in data["terms"]]
+            if terms != self._vocab_terms:
+                await self._on_vocabulary(terms)
+                self._vocab_terms = terms
+        except Exception as exc:  # noqa: BLE001 - optional: keep the old terms; the type only, never a message
+            logger.warning("vocabulary fetch failed: %s", type(exc).__name__)
+
     def _drop_held(self) -> None:
         """Forget the fragments waiting to be merged (their turn failed or the call ended)."""
         if self._merge_buf:
             logger.info("held candidate text dropped (%d chars)", sum(len(t) for t in self._merge_buf))
         self._merge_buf.clear()
+        self._merge_asr.clear()
 
     @_never_raise
-    async def on_candidate_turn(self, text: str) -> None:
+    async def on_candidate_turn(self, text: str, asr: list[dict] | None = None) -> None:
+        """``asr``: what the ASR fixer changed in this turn's segments (audit trail for the server)."""
         if self.ended or not text.strip():
             if not self.ended and self._cut_pending():
                 # R4b: an empty turn is not a reason to forget the cut reply. The check scheduled at the cut
@@ -648,6 +699,7 @@ class OrchestratorDriver:
             return
         if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
             self._merge_buf.append(text)
+            self._merge_asr.extend(asr or [])
             # G2-C: the held text is already taken by the merge, so it is no unsent FINAL any more. A stale
             # flag made a later reminder wait the full bound, then commit with timeout 0 and drop the
             # segment in flight. Not _close_turn_speech(): R4 keeps _turn_speech_at across holds on purpose.
@@ -674,7 +726,7 @@ class OrchestratorDriver:
             if self.ended:
                 return
             logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
-            resp = await self._send_turn(text, merge=merge)
+            resp = await self._send_turn(text, merge=merge, asr=asr)
         finally:
             if self._turn_open:  # every normal path closed it already; this covers an exception / cancel
                 self._turn_open = False
@@ -687,7 +739,8 @@ class OrchestratorDriver:
             return await self._turn_failed()
         self._turn_failures = 0
 
-    async def _send_turn(self, text: str, merge: bool = False) -> tuple[dict, bool] | None:
+    async def _send_turn(self, text: str, merge: bool = False,
+                         asr: list[dict] | None = None) -> tuple[dict, bool] | None:
         """Send the turn, then each merged continuation, under one hold of the send lock.
 
         Returns ``(response, False)``, ``(held response, True)`` when a merge send failed, or None when
@@ -699,7 +752,7 @@ class OrchestratorDriver:
         async with self._send_lock:
             try:
                 resp = await self._post({"type": "candidate_spoke", "text": text,
-                                         **({"merge": True} if merge else {})})
+                                         **({"merge": True} if merge else {}), **_asr_body(asr)})
             except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
                 logger.warning("orchestrator candidate_spoke failed: %s", exc)
                 self._turn_open = False
@@ -712,9 +765,11 @@ class OrchestratorDriver:
                     logger.info("candidate turn merge refused by the server")
             while self._merge_buf:
                 held, self._merge_buf = self._merge_buf, []
+                held_asr, self._merge_asr = self._merge_asr, []
                 fragments += len(held)
                 try:
-                    nxt = await self._post({"type": "candidate_spoke", "text": " ".join(held), "merge": True})
+                    nxt = await self._post({"type": "candidate_spoke", "text": " ".join(held), "merge": True,
+                                            **_asr_body(held_asr)})
                 except Exception as exc:  # noqa: BLE001 - the held response is still the answer so far
                     logger.warning("orchestrator candidate_spoke (merge) failed: %s", exc)
                     self._turn_open = False
@@ -964,6 +1019,7 @@ class OrchestratorDriver:
                     raise RuntimeError("no session")
                 if reply and self._reply_issued_at is None:
                     self._reply_issued_at = self._clock()  # first say of this reply
+                self.last_said = text
                 handle = self.session.say(text, allow_interruptions=True)  # R7
                 await handle.wait_for_playout()
             except RuntimeError as exc:

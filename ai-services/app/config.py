@@ -222,6 +222,8 @@ class Settings(BaseSettings):
     orchestrator_fallback_legacy: bool = True
     # (Claude chọn) S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
     orchestrator_vad_min_speech_s: float = 0.25
+    # (Claude chọn) tắt tới khi qua cổng (Task 12): sửa lỗi ASR (thuật ngữ tiếng Anh) trong lời ứng viên tiếng Việt
+    asr_fix_enabled: bool = False
 
     # Monitoring — OpenTelemetry export to Arize Phoenix UI (local)
     otel_enabled: bool = False                            # turn tracing on/off

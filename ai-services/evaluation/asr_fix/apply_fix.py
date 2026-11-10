@@ -4,17 +4,17 @@
         --out evaluation/asr_fix/runs/goc/kit-none.jsonl
 
 `--set kit-text` không cần `--source` (chữ thô = câu đúng). `--layers none`: fixed = raw, added_ms = 0; `--layers 2`:
-lớp 2 (dò chữ gần âm, `app/asr_fix/matcher.py`; `--replace-min`/`--suspect-min` ghi đè ngưỡng; added_ms = thời gian `match`,
-đã khởi động G2P và dựng `Vocabulary` ngoài phép đo). `--split tune|test` chỉ chạy một nửa của tech-test (labels.split_of):
+lớp 2 chạy qua `AsrFixer.fix` (cùng đường code với worker; dò chữ gần âm `app/asr_fix/matcher.py`; `--replace-min`/
+`--suspect-min` ghi đè ngưỡng; added_ms = `total_ms` của `fix`, đã khởi động G2P và dựng `Vocabulary` ngoài phép đo). `--split tune|test` chỉ chạy một nửa của tech-test (labels.split_of):
 chỉnh ngưỡng trên `tune`, báo cáo trên `test`. Bên cạnh file ra có `<tên>.meta.json` (nguồn, model STT, ngày) để báo cáo
 in "Lưu ý". Dòng ra: {"id","raw","fixed","replacements","suspects","added_ms","llm","llm_ms","set"}; ở lớp 2,
 `replacements` là danh sách {"original","replacement","score"} và `suspects` là số cụm đáng ngờ.
 """
 import argparse
+import asyncio
 import datetime
 import json
 import sys
-import time
 from pathlib import Path
 
 from labels import split_of
@@ -66,17 +66,32 @@ def fix_record(row_id: str, raw: str, set_name: str, vocab: list[str] | None = N
             "llm": "none", "llm_ms": None, "set": set_name, "vocab": vocab}
 
 
-def fix_record_layer2(row_id: str, raw: str, set_name: str, vocab, vocab_terms: list[str] | None = None,
-                      **thresholds) -> dict:
-    """Bản ghi một lượt sửa với lớp 2: `added_ms` là thời gian `match` (vocab đã dựng sẵn, G2P đã khởi động)."""
-    from app.asr_fix.matcher import match  # nạp lười: lớp `none` không cần sea_g2p
+async def fix_record_layer2(row_id: str, raw: str, set_name: str, fixer, vocab_terms: list[str] | None = None) -> dict:
+    """Bản ghi một lượt sửa với lớp 2, qua `AsrFixer.fix` (cùng đường code với worker): `added_ms` là `total_ms` của
+    `fix` (`fixer` đã `set_vocabulary`, G2P đã khởi động)."""
+    res = await fixer.fix(raw)
+    reps = [{"original": r.original, "replacement": r.replacement, "score": r.score} for r in res.segment.replacements]
+    return {"id": row_id, "raw": raw, "fixed": res.text, "replacements": reps, "suspects": res.suspects,
+            "added_ms": float(res.total_ms), "llm": "none", "llm_ms": None, "set": set_name, "vocab": vocab_terms,
+            "failed": res.failed}
 
-    t0 = time.perf_counter()
-    res = match(raw, vocab, **thresholds)
-    ms = (time.perf_counter() - t0) * 1000
-    reps = [{"original": r.original, "replacement": r.replacement, "score": round(r.score, 3)} for r in res.replacements]
-    return {"id": row_id, "raw": raw, "fixed": res.text, "replacements": reps, "suspects": len(res.suspects),
-            "added_ms": round(ms, 3), "llm": "none", "llm_ms": None, "set": set_name, "vocab": vocab_terms}
+
+async def fix_rows_layer2(items: list[tuple[str, str, str]], set_name: str, terms_of_key: dict[str, list[str]],
+                          **thresholds) -> list[dict]:
+    """Lớp 2 cho `items` = [(id, chữ thô, khoá từ vựng)]: một `AsrFixer` cho mỗi khoá (dựng từ vựng một lần, ngoài
+    added_ms); `terms_of_key` = {khoá: từ vựng}."""
+    from app.asr_fix import phonetic  # nạp lười: lớp `none` không cần sea_g2p
+    from app.asr_fix.fixer import AsrFixer
+
+    await asyncio.to_thread(phonetic.keys, ["khởi động"])  # như worker: G2P khởi động trước lượt đầu
+    fixers: dict[str, AsrFixer] = {}
+    recs = []
+    for row_id, raw, key in items:
+        if key not in fixers:
+            fixers[key] = AsrFixer(**thresholds)
+            await fixers[key].set_vocabulary(terms_of_key[key])
+        recs.append(await fix_record_layer2(row_id, raw, set_name, fixers[key], terms_of_key[key]))
+    return recs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -134,21 +149,14 @@ def main(argv: list[str] | None = None) -> int:
             terms_cache[key] = vocab_for(row, profiles, pool)
         return terms_cache[key]
 
-    vocab_cache: dict[str, object] = {}
     if args.layers == "2":
         from app.asr_fix import matcher  # nạp lười: lớp `none` không cần sea_g2p
-        from app.asr_fix.matcher import Vocabulary
 
         thresholds = {"replace_min": matcher.REPLACE_MIN, "suspect_min": matcher.SUSPECT_MIN, **thresholds}  # ghi số thật dùng
 
-    def vocab_of(row: dict):
-        """`Vocabulary` của dòng (dựng một lần, ngoài added_ms)."""
-        key = row.get("profile") or row["id"]
-        if key not in vocab_cache:
-            vocab_cache[key] = Vocabulary(terms_of(row))
-        return vocab_cache[key]
-
     recs, missing = [], 0
+    layer2_items: list[tuple[str, str, str]] = []  # (id, chữ thô, khoá từ vựng)
+    layer2_terms: dict[str, list[str]] = {}
     for r in rows:
         if args.set_name == "kit-text":
             raw = r["text"]
@@ -160,7 +168,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.layers == "none":
             recs.append(fix_record(r["id"], raw, args.set_name, terms_of(r)))
         else:
-            recs.append(fix_record_layer2(r["id"], raw, args.set_name, vocab_of(r), terms_of(r), **thresholds))
+            key = r.get("profile") or r["id"]
+            layer2_terms[key] = terms_of(r)
+            layer2_items.append((r["id"], raw, key))
+    if args.layers == "2":
+        recs = asyncio.run(fix_rows_layer2(layer2_items, args.set_name, layer2_terms, **thresholds))
+        if failed := sum(1 for r in recs if r["failed"]):
+            print(f"cảnh báo: {failed} dòng `fix` quá trần thời gian hoặc lỗi (giữ chữ thô); số không so được với vòng trước",
+                  file=sys.stderr)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
     meta = {"round": args.round, "set": args.set_name, "layers": args.layers, "split": args.split, **thresholds, "n": len(recs), "missing_in_source": missing, "rows_used": rows_used,
