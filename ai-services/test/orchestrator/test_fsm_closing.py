@@ -13,12 +13,15 @@ from app.contracts import (
     CandidateLeft,
     CandidateRejoined,
     CandidateSpoke,
+    GuardResult,
     HrOverrides,
     InterviewState as S,
     LinkReady,
     PartSubmitted,
     PlanReady,
     PrecheckResult,
+    QuestionDraft,
+    QuestionSource,
     SessionPhase,
     Start,
     Tick,
@@ -79,9 +82,13 @@ def test_closing_turn_logs_asr():
     assert step.ctx.state == S.in_closing
     assert step.ctx.asr_log[-1].turn_index == len(step.ctx.transcript.turns) - 1
     assert step.ctx.asr_log[-1].segments == [seg]
-    ctx = apply(step.ctx, AgentTurn(ts=T0 + 145, trigger="closing_answer", text="Làm hybrid bạn nhé."))
-    merged = transition(ctx, CandidateSpoke(ts=T0 + 150, text="Dạ em hiểu rồi", asr=[seg]), RULES)
-    assert len(merged.ctx.asr_log) == 2 and merged.ctx.asr_log[-1].turn_index == len(merged.ctx.transcript.turns) - 1
+    draft = QuestionDraft(source=QuestionSource.generated, guard=GuardResult.passed)
+    ctx = apply(step.ctx, AgentTurn(ts=T0 + 145, trigger="closing_answer", text="Làm hybrid bạn nhé.", log=draft))
+    n = len(ctx.transcript.turns)
+    merged = transition(ctx, CandidateSpoke(ts=T0 + 150, text="và cả lương nữa ạ?", merge=True, asr=[seg]), RULES)
+    turns = merged.ctx.transcript.turns  # M8: the reply was retracted, the text joined the last candidate turn
+    assert len(turns) == n - 1 and turns[-1].role == "candidate" and turns[-1].content.endswith("và cả lương nữa ạ?")
+    assert [e.turn_index for e in merged.ctx.asr_log] == [len(turns) - 1, len(turns) - 1]
 
 
 def test_closing_ends_on_time_and_on_silence():

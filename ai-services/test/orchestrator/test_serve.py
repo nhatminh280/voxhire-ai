@@ -64,11 +64,15 @@ def test_asr_log_endpoint_when_enabled(client_asr):
     assert client_asr.get("/sessions/nope/asr-log").status_code == 404
 
 
-def test_asr_body_too_big_is_422(client_asr):
+def test_oversize_asr_is_trimmed_and_the_turn_applied(client_asr):
     _spoken_session(client_asr)
-    r = client_asr.post("/sessions/int-1/events", json={
-        "type": "candidate_spoke", "text": "x", "asr": [{"raw": "y"}] * 31})
-    assert r.status_code == 422
+    seg = {"raw": "y" * 4001, "replacements": []}
+    r = client_asr.post("/sessions/int-1/events", json={"type": "candidate_spoke", "text": "em xin hỏi thêm",
+                                                        "asr": [seg] * 31})
+    assert r.status_code == 200
+    current = client_asr.get("/sessions/int-1/asr-log").json()["current"]
+    assert current[-1]["text"].endswith("em xin hỏi thêm")
+    assert len(current[-1]["segments"]) == 30 and len(current[-1]["segments"][0]["raw"]) == 4000
 
 
 def test_asr_log_route_env():

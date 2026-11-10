@@ -983,3 +983,45 @@ async def test_asr_log_view(store, clock):
     assert log["current"][0]["text"] == "em dùng FastAPI" and log["current"][0]["segments"][0]["raw"] == C_SEG["raw"]
     with pytest.raises(KeyError):
         await store.asr_log("nope")
+
+
+def _segs(tag, n):
+    return [{"raw": f"{tag}{i}", "replacements": []} for i in range(n)]
+
+
+async def _two_held_lines_with_big_asr(store, clock):
+    """Two held lines of 16 segments each: together over the 30-segment cap of one event."""
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", {**EARLY, "asr": _segs("a", 16)})
+    store._outbox["i1"] = [{"say": "một câu khác đang chờ"}]
+    await store.send("i1", {"type": "candidate_spoke", "text": "à", "asr": _segs("b", 16)})
+    assert store._held == {"i1": ["em nộp bài nhé", "à"]}
+
+
+async def test_held_lines_survive_big_combined_asr_on_leave(store, clock):
+    await _two_held_lines_with_big_asr(store, clock)
+    clock.advance(5)
+    v = await store.send("i1", {"type": "candidate_left"})  # never a 422: audit data cannot lose a held line
+    assert v.state == "disconnected" and store._held == {} and store._held_asr == {}
+    ctx = await _state(store)
+    assert (await _candidate_lines(store)).count("em nộp bài nhé à") == 1
+    assert len(ctx.asr_log[-1].segments) == 30 and ctx.asr_log[-1].segments[0].raw == "a0"
+
+
+async def test_held_lines_survive_big_combined_asr_on_due_tick(store, clock):
+    await _two_held_lines_with_big_asr(store, clock)
+    clock.advance(200)  # the review window runs out: the held lines are applied on their own first
+    v = await store.send("i1", TICK)
+    assert (await _state(store)).problem_index == 1 and v.rejected == []
+    assert (await _candidate_lines(store)).count("em nộp bài nhé à") == 1 and store._held_asr == {}
+    assert len((await _state(store)).asr_log[-1].segments) == 30
+
+
+async def test_held_plus_own_asr_over_cap_is_trimmed_not_refused(store, clock):
+    await _two_held_lines_with_big_asr(store, clock)
+    v = await store.send("i1", {**ANSWER, "asr": _segs("c", 30)})
+    assert v.rejected == [] and (await _state(store)).problem_index == 1
+    ctx = await _state(store)
+    assert (await _candidate_lines(store)).count("em nộp bài nhé à dạ độ phức tạp O(n) ạ") == 1
+    assert len(ctx.asr_log[-1].segments) == 30 and ctx.asr_log[-1].segments[0].raw == "a0"

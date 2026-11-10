@@ -188,32 +188,51 @@ def test_flatten_files_is_sorted_and_labelled():
 # --- ASR log (the fixer's raw text and replacements, per candidate turn) ---
 
 def test_candidate_spoke_without_asr_is_unchanged():
+    from test.orchestrator.factories import RULES, T0, at_state
+    from app.orchestrator.fsm import transition
     ev = EVENT_ADAPTER.validate_python({"type": "candidate_spoke", "text": "a", "ts": 1})
     assert ev.asr is None and ev.merge is False
+    # an event with no asr and one with an explicit null give the same applied state and effects
+    ctx = at_state(InterviewState.in_qa)
+    body = {"type": "candidate_spoke", "text": "em dùng index", "ts": T0 + 140}
+    plain = transition(ctx, EVENT_ADAPTER.validate_python(body), RULES)
+    null = transition(ctx, EVENT_ADAPTER.validate_python({**body, "asr": None}), RULES)
+    assert plain.ctx.model_dump(mode="json") == null.ctx.model_dump(mode="json")
+    assert [e.model_dump(mode="json") for e in plain.effects] == [e.model_dump(mode="json") for e in null.effects]
+    assert plain.ctx.asr_log == [] and plain.rejected is None
 
 
 def test_old_checkpoint_without_asr_log_loads():
     from test.orchestrator.factories import at_state
     raw = at_state(InterviewState.in_qa).model_dump(mode="json")
     raw.pop("asr_log")
-    for attempt in raw["history"]:
-        attempt.pop("asr_log")
-    raw["history"] = [{"ended_at": 1.0, "transcript": {"interview_id": raw["interview_id"], "turns": []}}]
+    raw["history"] = [{"ended_at": 1.0, "transcript": {"interview_id": raw["interview_id"], "turns": []}}]  # no asr_log
     ctx = InterviewContext.model_validate(raw)
     assert ctx.asr_log == [] and ctx.history[0].asr_log == []
 
 
-def test_asr_body_size_is_capped():
-    seg = {"raw": "x"}
-    base = {"type": "candidate_spoke", "text": "a", "ts": 1}
-    EVENT_ADAPTER.validate_python({**base, "asr": [seg] * 30})  # the cap itself is fine
-    with pytest.raises(ValueError):
-        EVENT_ADAPTER.validate_python({**base, "asr": [seg] * 31})
-    with pytest.raises(ValueError):
-        EVENT_ADAPTER.validate_python({**base, "asr": [{"raw": "x" * 4001}]})
+def test_oversize_asr_is_trimmed_never_refused(caplog):
+    long_term = "x" * 81
+    segs = [{"raw": f"s{i}"} for i in range(33)]
+    segs[0] = {"raw": "y" * 4001, "replacements": [
+        {"original": f"o{i}", "replacement": f"r{i}", "layer": "match"} for i in range(22)]
+        + [{"original": long_term, "replacement": "ok", "layer": "llm"}]}
+    segs[1] = {"raw": "z", "replacements": [{"original": "a", "replacement": long_term, "layer": "match"},
+                                            {"original": "b", "replacement": "c", "layer": "match"}]}
+    with caplog.at_level("INFO"):
+        ev = EVENT_ADAPTER.validate_python({"type": "candidate_spoke", "text": "a", "ts": 1, "asr": segs})
+    assert len(ev.asr) == 30 and len(ev.asr[0].raw) == 4000
+    assert len(ev.asr[0].replacements) == 20 and [r.original for r in ev.asr[0].replacements][:2] == ["o0", "o1"]
+    assert [r.original for r in ev.asr[1].replacements] == ["b"]  # the 81-char replacement is dropped
+    line = [r.getMessage() for r in caplog.records if "asr trimmed" in r.getMessage()]
+    assert line == ["asr trimmed: 3 segments, 4 replacements dropped, 1 raw cut"]  # counts only, no text
+    assert "yyyy" not in caplog.text and "zz" not in caplog.text
+    EVENT_ADAPTER.validate_python({"type": "candidate_spoke", "text": "a", "ts": 1, "asr": segs[2:32]})  # in caps: no log
+    # the models themselves stay strict
     with pytest.raises(ValueError):
         AsrReplacement(original="a" * 81, replacement="b", layer="match")
     with pytest.raises(ValueError):
-        AsrSegment(raw="x", replacements=[AsrReplacement(original="a", replacement="b", layer="match")] * 21)
-    with pytest.raises(ValueError):
         AsrReplacement(original="a", replacement="b", layer="other")
+    # the turn's own fields keep their validation
+    with pytest.raises(ValueError):
+        EVENT_ADAPTER.validate_python({"type": "candidate_spoke", "ts": 1, "asr": segs})

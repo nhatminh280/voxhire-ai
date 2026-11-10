@@ -21,14 +21,18 @@ from pydantic import BaseModel, Field
 
 from app.asr_fix.vocab import build_vocabulary
 from app.contracts import (
+    ASR_MAX_SEGMENTS,
     EVENT_ADAPTER,
     EXTERNAL_EVENTS,
+    AsrLogEntry,
     AsrSegment,
     Event,
     InterviewContext,
     InterviewRequest,
     InterviewState as S,
+    TranscriptTurn,
     Variant,
+    trim_asr,
 )
 from app.orchestrator.actions import END_STATES, actions_from_trace
 from app.orchestrator.config import TimingRules
@@ -193,23 +197,26 @@ class SessionStore:
                     text, held_asr = self._take_held(interview_id)
                     body = {"type": "candidate_spoke", "text": text,
                             "ts": max(at, self._held_at.pop(interview_id, at))}
+                    first = self._parse(body)  # without asr: a held line is never lost over audit data
                     if held_asr:
-                        body["asr"] = held_asr
-                    first = self._parse(body)
+                        first = first.model_copy(update={"asr": [AsrSegment.model_validate(x)
+                                                                 for x in trim_asr(held_asr)]})
                 elif ev.type == "candidate_spoke" and not due and self._say_queued(interview_id) \
                         and (ctx.state == S.in_qa or (ctx.state == S.in_coding and ctx.post_problem_open)):
                     # I1: hand over the queued question first; this line waits (not applied, not lost)
                     self._held.setdefault(interview_id, []).append(ev.text)
                     if ev.asr:
-                        self._held_asr.setdefault(interview_id, []).extend(x.model_dump(mode="json") for x in ev.asr)
+                        held = self._held_asr.setdefault(interview_id, [])
+                        held.extend(x.model_dump(mode="json") for x in ev.asr)
+                        del held[ASR_MAX_SEGMENTS:]  # bounded: the first segments are kept (Claude chọn)
                     self._held_at[interview_id] = now
                     return self._deliver(interview_id, await self._view(session), backend=False)
                 elif ev.type == "candidate_spoke" and interview_id in self._held:
                     self._held_at.pop(interview_id, None)
                     text, held_asr = self._take_held(interview_id, ev.text)
                     update: dict[str, Any] = {"text": text}
-                    asr = held_asr + [x.model_dump(mode="json") for x in ev.asr or []]
-                    if asr:  # held segments first, then this event's own
+                    asr = trim_asr(held_asr + [x.model_dump(mode="json") for x in ev.asr or []])
+                    if asr:  # held segments first, then this event's own, trimmed to the cap
                         update["asr"] = [AsrSegment.model_validate(x) for x in asr]
                     ev = ev.model_copy(update=update)
                     event = {**event, "text": ev.text, **({"asr": asr} if asr else {})}
@@ -272,7 +279,7 @@ class SessionStore:
             if ctx.state.value in END_STATES:
                 self._sessions.pop(interview_id, None)  # as _view: an ended session is not kept open
 
-        def dump(entries, turns) -> list[dict]:
+        def dump(entries: list[AsrLogEntry], turns: list[TranscriptTurn]) -> list[dict[str, Any]]:
             return [{**x.model_dump(mode="json"),
                      "text": turns[x.turn_index].content if x.turn_index < len(turns) else ""} for x in entries]
 

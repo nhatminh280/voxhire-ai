@@ -19,10 +19,13 @@ Pydantic v2.
 
 from __future__ import annotations
 
+import logging
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -780,6 +783,43 @@ class AsrSegment(BaseModel):
     replacements: list[AsrReplacement] = Field(default_factory=list, max_length=20)
 
 
+ASR_MAX_SEGMENTS = 30  # per event
+ASR_MAX_RAW = 4000
+ASR_MAX_REPLACEMENTS = 20  # per segment
+ASR_MAX_TERM = 80
+
+
+def trim_asr(value: Any) -> Any:
+    """Cut an ``asr`` payload down to the caps instead of refusing it (the server never refuses a turn over
+    audit data): first 30 segments, ``raw`` cut to 4000 chars, first 20 replacements per segment, replacements
+    whose ``original``/``replacement`` exceed 80 chars dropped. Returns plain dicts; anything not shaped like a
+    list of segments is returned untouched for the normal validation. Logs one line, counts only (Claude chọn)."""
+    if not isinstance(value, list):
+        return value
+    items = [x.model_dump() if isinstance(x, AsrSegment) else x for x in value]
+    if not all(isinstance(x, dict) and isinstance(x.get("raw"), str)
+               and isinstance(x.get("replacements", []), list) for x in items):
+        return value
+    out: list[dict] = []
+    raw_cut = repl_dropped = 0
+    for seg in items[:ASR_MAX_SEGMENTS]:
+        raw = seg["raw"]
+        if len(raw) > ASR_MAX_RAW:
+            raw, raw_cut = raw[:ASR_MAX_RAW], raw_cut + 1
+        repls = [r.model_dump() if isinstance(r, AsrReplacement) else r for r in seg.get("replacements", [])]
+        kept = [r for r in repls if not (isinstance(r, dict) and (
+            len(str(r.get("original", ""))) > ASR_MAX_TERM or len(str(r.get("replacement", ""))) > ASR_MAX_TERM))]
+        kept = kept[:ASR_MAX_REPLACEMENTS]
+        repl_dropped += len(repls) - len(kept)
+        out.append({**seg, "raw": raw, "replacements": kept})
+    for seg in items[ASR_MAX_SEGMENTS:]:  # replacements of the cut segments count as dropped too
+        repl_dropped += len(seg.get("replacements", []))
+    cut = len(items) - len(out)
+    if cut or repl_dropped or raw_cut:
+        logger.info("asr trimmed: %d segments, %d replacements dropped, %d raw cut", cut, repl_dropped, raw_cut)
+    return out
+
+
 class AsrLogEntry(BaseModel):
     """Raw segments of one ``candidate_spoke``, filed under the transcript turn it ended up in."""
 
@@ -879,7 +919,12 @@ class CandidateSpoke(_Event):
     # S4: this turn continues the previous candidate turn; the reply to that one was never played
     merge: bool = False
     # ASR fixer: the raw STT segments behind ``text`` and what was replaced; None when the worker sends none
-    asr: list[AsrSegment] | None = Field(None, max_length=30)
+    asr: list[AsrSegment] | None = Field(None, max_length=ASR_MAX_SEGMENTS)
+
+    @field_validator("asr", mode="before")
+    @classmethod
+    def _trim_asr(cls, value: Any) -> Any:
+        return trim_asr(value)  # oversize audit data is trimmed, never a reason to refuse the turn
 
 
 class AgentTurn(_Event):
