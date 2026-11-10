@@ -55,3 +55,13 @@ Lỗi có từ first commit 7431e80. Đã ghi parked ở Đợt 3a-4.
 - [ ] Step 3: sửa.
 - [ ] Step 4: chạy file test, cả bộ, rồi `app.orchestrator.run --all --quiet`.
 - [ ] Step 5: commit `fix(interview): a proctoring reminder commits the candidate's pending turn instead of dropping it (G2)`.
+
+---
+
+## G2-C (10/11): chờ lượt xong rồi mới nhắc
+
+- Vì sao: G2 cắt lời ứng viên để phát lời nhắc rồi mới cứu lượt bằng `commit_user_turn`; năm lần sửa đều lòi thêm một race với cách LiveKit tự kết thúc lượt (nó bỏ qua `on_user_turn_completed` khi đang phát câu không ngắt được). Người dùng chọn phương án C.
+- Luật: khi lời nhắc đến hạn mà ứng viên đang có lượt (`pending_turn()` True), chưa mute, chưa pause, chưa nói. Đợi lượt được giao theo đường thường (end of turn của LiveKit, `on_user_turn_completed`, orchestrator), rồi mới phát. Vi phạm vẫn được đếm ngay lúc có tín hiệu (số đợt, `ui:proctor_count`, metadata phòng); chỉ câu nói phải chờ. Lời nhắc kết thúc buổi (lần thứ N) cũng chờ như vậy, trễ thêm tối đa 6 s.
+- Giới hạn: `_PROCTOR_DEFER_MAX_S = 6.0` s (Claude chọn, người dùng đồng ý "khoảng 6 giây"), kiểm tra mỗi `_PROCTOR_DEFER_POLL_S = 0.1` s. Hook `pending_turn` lỗi: phát ngay. Phiên đóng trong lúc chờ: không nói, không mute, nhả đường nhắc, không gọi `end_interview` lần hai.
+- Dự phòng: quá giới hạn thì chạy đúng đường G2 hiện tại (commit + cứu lượt, như ở bd85fa5), không đổi; các test G2 cũ giờ phủ đường dự phòng này.
+- Hoàn tác: 28bebb1 (chọn timeout theo `has_speech_beyond_text` trong `_settle_user_turn`) đã bị da13144 revert vì mất đoạn 1 mỗi khi STT chậm hơn ~0,95 s; không đưa lại.

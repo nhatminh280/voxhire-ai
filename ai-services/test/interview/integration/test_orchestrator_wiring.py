@@ -1696,6 +1696,9 @@ class _EveryEps:
 def _wire_g2(monkeypatch, sess: _CommitSess, reminding: asyncio.Event, *, end_after: int | None = None,
              **kwargs) -> tuple[_Room, asyncio.Event]:
     monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    # G2-C: a reminder now waits for the pending turn first. These G2 tests cover the fallback that
+    # runs after that wait (commit + rescue), so the wait is cut to 0 here (the G2-C tests below set it).
+    monkeypatch.setattr(agent_mod, "_PROCTOR_DEFER_MAX_S", 0.0)
     room = _Room()
     room.local_participant = _EpParticipant()
     closed = asyncio.Event()
@@ -2050,3 +2053,210 @@ async def test_entrypoint_installs_the_log_redaction_first(monkeypatch):
     with pytest.raises(json.JSONDecodeError):
         await agent_mod.entrypoint(ctx)
     assert calls == ["installed"]
+
+
+# ---------- G2-C: a reminder waits for the candidate's turn to be delivered, then plays ----------
+
+class _MicLogParticipant:
+    """Puts each mic control the worker publishes (mute / restore) into the session's log."""
+
+    def __init__(self, log: list[str]) -> None:
+        self.log = log
+
+    async def publish_data(self, payload, *a, **kw) -> None:
+        msg = json.loads(payload)
+        if msg.get("type") == "control:mic":
+            self.log.append(msg["action"])
+
+
+class _PauseDriver:
+    """The engine driver as ``_wire_proctoring`` sees it: only pause / resume, counted."""
+
+    def __init__(self) -> None:
+        self.pauses = 0
+        self.resumes = 0
+
+    def pause(self) -> None:
+        self.pauses += 1
+
+    def resume(self) -> None:
+        self.resumes += 1
+
+
+class _CountEps(_EveryEps):
+    """``_EveryEps`` that counts how often the reminder line was released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.released = 0
+
+    def reminder_done(self, now) -> None:
+        self.released += 1
+
+
+def _wire_c(monkeypatch, sess: _CommitSess, reminding: asyncio.Event, *, max_s: float = 1.0,
+            poll_s: float = 0.005, eps=None, backend=None, **kwargs):
+    """The G2 wiring with the G2-C wait switched on. The mic controls land in ``sess.log``.
+    Times are scaled down (poll 5 ms, bound ``max_s``) so the tests model the wait in real, short time."""
+    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_DEFER_MAX_S", max_s)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_DEFER_POLL_S", poll_s)
+    room = _Room()
+    room.local_participant = _MicLogParticipant(sess.log)
+    closed = asyncio.Event()
+    backend = backend if backend is not None else _Backend()
+    _wire_proctoring(sess, SimpleNamespace(room=room), closed, reminding, backend, "iv-1", "vi",
+                     episodes=eps if eps is not None else _EveryEps(), **kwargs)
+    return room, closed, backend
+
+
+def _deferral_logs(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "deferred" in r.getMessage()
+            or "after deferral" in r.getMessage()]
+
+
+def test_c_constants():
+    assert agent_mod._PROCTOR_DEFER_MAX_S == 6.0
+    assert agent_mod._PROCTOR_DEFER_POLL_S == 0.1
+
+
+async def test_c_reminder_waits_until_turn_delivered(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    turn = _Turn(pending=True, has_text=True)
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, **turn.kwargs())
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await asyncio.sleep(0.2)  # the candidate's turn is still in progress
+        # nothing yet: no mute, no say, no clear, no commit, and the pacing is not frozen
+        assert sess.log == [] and not reminding.is_set()
+        turn.pending = False  # LiveKit delivered the turn the normal way
+        await _reminder_done(reminding, sess)
+    assert _before_say(sess.log) == ["mute", "clear", "interrupt:True"]
+    assert sess.commits == [] and turn.delivered == []  # the G2 commit never ran
+    assert sess.log[-3:] == ["playout", "clear", "restore"]
+    logs = _deferral_logs(caplog)
+    assert len(logs) == 2 and logs[0] == "proctoring reminder deferred: candidate turn in progress"
+    import re
+    assert re.fullmatch(r"proctoring reminder after deferral \(waited \d+ ms, turn_done\)", logs[1])
+
+
+async def test_c_reminder_plays_at_once_when_nothing_pending(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    turn = _Turn(pending=False, has_text=False)
+    # a poll interval far over the test bound: any wait at all would hang the test
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=30.0, **turn.kwargs())
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+    assert _before_say(sess.log) == ["mute", "clear", "interrupt:True"]
+    assert _deferral_logs(caplog) == []
+
+
+async def test_c_deferral_is_bounded(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = "câu trả lời dở"
+    turn = _Turn(pending=True, has_text=True)  # never delivered: the fallback has to run
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=0.25, **turn.kwargs())
+    loop = asyncio.get_running_loop()
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        start = loop.time()
+        room.emit("data_received", _violation("gaze_away"))
+        await asyncio.sleep(0.15)
+        assert sess.log == []  # still inside the bound
+        await _reminder_done(reminding, sess)
+        elapsed = loop.time() - start
+    assert 0.25 <= elapsed < 0.25 + 1.0  # started at the bound, not later
+    assert _before_say(sess.log) == ["mute", "commit:0.0:True", "interrupt:True"]  # G2 fallback, once
+    assert len(sess.commits) == 1 and turn.delivered == ["câu trả lời dở"]
+    logs = _deferral_logs(caplog)
+    assert len(logs) == 2 and logs[1].endswith(", timeout)")
+
+
+async def test_c_closed_during_deferral(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    turn = _Turn(pending=True, has_text=True)
+    driver, eps = _PauseDriver(), _CountEps()
+    room, closed, backend = _wire_c(monkeypatch, sess, reminding, eps=eps, driver=driver, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.05)
+    closed.set()  # the session closes while the reminder waits
+    await asyncio.sleep(0.1)
+    assert sess.log == []  # no mute, no say, no restore, no clear
+    assert (driver.pauses, driver.resumes) == (0, 0) and not reminding.is_set()  # balanced
+    assert eps.released == 1  # the line is free again: nothing stays busy
+    assert backend.ended == []
+
+
+async def test_c_closed_during_the_wait_of_an_ending_does_not_end_twice(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 1)
+    sess, reminding = _CommitSess(), asyncio.Event()
+    turn = _Turn(pending=True, has_text=True)
+    ended: list[int] = []
+    eps = ProctorEpisodes(end_after=1, cooldown_s=0.0)
+    room, closed, backend = _wire_c(monkeypatch, sess, reminding, eps=eps,
+                                    on_end=lambda: ended.append(1), **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))  # the first episode is the ending
+    await asyncio.sleep(0.05)
+    closed.set()  # whoever closed the session already ended the interview
+    await asyncio.sleep(0.1)
+    assert sess.log == [] and backend.ended == [] and ended == []
+
+
+async def test_c_second_signal_during_deferral_single_flight(monkeypatch):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    turn = _Turn(pending=True, has_text=True)
+    eps = ProctorEpisodes(end_after=5, cooldown_s=0.0, gap_s=0.01, long_s=30.0)
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, eps=eps, **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.05)  # past gap_s while the first reminder still waits
+    room.emit("data_received", _violation("gaze_away"))  # a new episode, but the line is busy
+    assert eps.count == 2  # the violation still counts at signal time
+    await asyncio.sleep(0.05)
+    assert sess.log == []
+    turn.pending = False
+    await _reminder_done(reminding, sess)
+    assert len(sess.said) == 1 and eps.count == 2  # one reminder, not two
+
+
+async def test_c_ending_reminder_deferred_then_ends(monkeypatch):
+    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 1)
+    sess, reminding = _CommitSess(), asyncio.Event()
+    turn = _Turn(pending=True, has_text=True)
+    ended: list[int] = []
+    eps = ProctorEpisodes(end_after=1, cooldown_s=0.0)
+    room, closed, backend = _wire_c(monkeypatch, sess, reminding, eps=eps,
+                                    on_end=lambda: ended.append(1), **turn.kwargs())
+    room.emit("data_received", _violation("gaze_away"))
+    await asyncio.sleep(0.15)
+    assert sess.log == [] and not closed.is_set() and backend.ended == []  # the last answer goes first
+    turn.pending = False
+    await asyncio.wait_for(closed.wait(), WAIT)
+    assert len(sess.said) == 1 and sess.commits == []
+    assert backend.ended == ["iv-1"] and ended == [1]  # the session ends once
+
+
+async def test_c_hook_failure_plays_now(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+
+    def boom() -> bool:
+        raise RuntimeError("driver gone")
+
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=30.0, pending_turn=boom,
+                         turn_has_text=lambda: False, on_committed_turn=lambda t: None)
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+    assert "say:" + sess.said[0] in sess.log and sess.commits == []  # played, G2 settle did not commit
+    failed = [r for r in caplog.records if r.getMessage() == "proctoring pending-turn hook failed (RuntimeError)"]
+    assert failed and "driver gone" not in caplog.text  # the exception type only
+
+
+async def test_c_legacy_path_never_defers(monkeypatch, caplog):
+    sess, reminding = _CommitSess(), asyncio.Event()
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, poll_s=30.0)  # no pending_turn: the legacy wiring
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+    assert [e for e in sess.log if not e.startswith("say:")] == [
+        "mute", "clear", "interrupt:True", "playout", "clear", "restore"]
+    assert _deferral_logs(caplog) == []

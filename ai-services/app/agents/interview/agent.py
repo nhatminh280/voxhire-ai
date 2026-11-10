@@ -1197,6 +1197,12 @@ _PROCTOR_COMMIT_SPEAKING_S = 4.0
 # the commit itself ends within _PROCTOR_COMMIT_SPEAKING_S). Never below it, so the clear that
 # follows the reminder cannot race the commit and cancel an STT recognition still in flight.
 _PROCTOR_COMMIT_WAIT_S = _PROCTOR_COMMIT_SPEAKING_S + 0.5
+# G2-C: a reminder that comes due while the candidate has a turn in progress waits for that turn to be
+# delivered the normal way (LiveKit's end of turn -> on_user_turn_completed) instead of cutting it. It
+# polls every _PROCTOR_DEFER_POLL_S and gives up after _PROCTOR_DEFER_MAX_S (user agreed "about 6 s");
+# past it the G2 commit + rescue above runs as the rare fallback.
+_PROCTOR_DEFER_MAX_S = 6.0
+_PROCTOR_DEFER_POLL_S = 0.1
 
 
 class _TurnTags(NamedTuple):
@@ -1993,6 +1999,13 @@ def _wire_proctoring(
     playing. ``turn_has_text()`` True (a FINAL in hand) commits without waiting for another FINAL.
     The reminder never waits for the commit; the clean-up after it does (bounded). One commit at a
     time. Without ``pending_turn`` (legacy path) the turn is cleared as before.
+
+    G2-C (same wiring): the commit above is now the fallback. A reminder that is due while
+    ``pending_turn()`` is True first WAITS (polling every ``_PROCTOR_DEFER_POLL_S``, at most
+    ``_PROCTOR_DEFER_MAX_S``) for the turn to be delivered the normal way, then plays; nothing is
+    muted, spoken or paused during the wait, and the violation still counts at signal time. If the
+    session closes during the wait the reminder is dropped (the line is released, no
+    ``end_interview`` from here). Only past the bound does the G2 commit + rescue run.
     """
     last_reminder = 0.0
     # Count ALL violations together, regardless of type. Seeded from the room metadata so a reload
@@ -2194,7 +2207,62 @@ def _wire_proctoring(
         except Exception as exc:  # noqa: BLE001 - best-effort
             logger.info("mic re-assert skipped: %s", str(exc)[:120])
 
+    async def _wait_for_turn() -> str | None:
+        """G2-C: the candidate has a turn in progress: let it be delivered the normal way before the
+        reminder mutes or speaks. Polls ``pending_turn`` every ``_PROCTOR_DEFER_POLL_S`` and stops when
+        it is False (``turn_done``), the session closes (``closed``) or ``_PROCTOR_DEFER_MAX_S`` passed
+        (``timeout``: the G2 commit + rescue runs as the fallback). Returns None when nothing was
+        pending (no wait, no log). A hook that raises ends the wait: play now (G2's settle follows)."""
+        if pending_turn is None or on_committed_turn is None:
+            return None  # legacy path: never defers
+        try:
+            if not pending_turn():
+                return None
+        except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
+            logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
+            return None
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        logger.info("proctoring reminder deferred: candidate turn in progress")
+        outcome = "timeout"
+        while True:
+            if closed.is_set():
+                outcome = "closed"
+                break
+            remaining = _PROCTOR_DEFER_MAX_S - (loop.time() - started)
+            if remaining <= 0:
+                break
+            try:  # wakes early (and stays silent) when the session closes
+                await asyncio.wait_for(closed.wait(), min(_PROCTOR_DEFER_POLL_S, remaining))
+                outcome = "closed"
+                break
+            except asyncio.TimeoutError:
+                pass
+            try:
+                if not pending_turn():
+                    outcome = "turn_done"
+                    break
+            except Exception as exc:  # noqa: BLE001 - play now; the existing settle handles the rest
+                logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
+                outcome = "turn_done"
+                break
+        logger.info(
+            "proctoring reminder after deferral (waited %d ms, %s)",
+            round((loop.time() - started) * 1000), outcome,
+        )
+        return outcome
+
     async def _act(line: str, ending: bool, count: int, kind: str) -> None:
+        # G2-C: with a candidate turn in progress, wait for it to be delivered BEFORE anything below
+        # (no reminding flag, no pause, no mute): nothing is cut, so G2's rescue is the rare fallback.
+        if await _wait_for_turn() == "closed":
+            # The session closed meanwhile: speak nothing, mute nothing. The closer (session close, HR
+            # control:end, rejoin window, or the end reminder's own task) already owns ending the
+            # interview, so the ``ending`` block below must not call end_interview a second time.
+            if episodes is not None:
+                _release_line()  # never speaks into a closed session; just frees the line
+                _arm_still_timer()
+            return
         # Block pacing while the warning itself is queued so it does not
         # race the speech pipeline. Do not generate a resume turn here;
         # the candidate's next answer should drive the next normal reply.
