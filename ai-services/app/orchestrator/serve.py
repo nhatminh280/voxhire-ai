@@ -52,6 +52,8 @@ def build_app(store: SessionStore, *, glue: bool = False,
             await asyncio.to_thread(on_shutdown)
 
     app = FastAPI(title="Orchestrator", lifespan=lifespan)
+    from app.log_setup import InterviewContextMiddleware
+    app.add_middleware(InterviewContextMiddleware)  # /sessions/{id} -> interview_id on log lines
     app.state.store = store
     voxhire: Any = None  # the glue module, only with glue=True
     hooks: dict[str, Any] = {}
@@ -68,7 +70,7 @@ def build_app(store: SessionStore, *, glue: bool = False,
         except ValueError as exc:  # includes pydantic's ValidationError
             raise HTTPException(422, str(exc)) from exc
         except RuntimeError as exc:
-            logger.error("%s", exc, exc_info=exc)
+            logger.error("Session event failed after it was applied: %s", exc, exc_info=exc)
             raise HTTPException(500, str(exc)) from exc
 
     @app.get("/health")
@@ -157,10 +159,11 @@ def main() -> None:
     import uvicorn
     from dotenv import load_dotenv
 
+    from app.log_setup import configure_logging
     from app.orchestrator.adapters.live.session_ports import live_session_ports
 
     load_dotenv()  # DSN or LLM key may live in .env (git-ignored)
-    logging.basicConfig(level=logging.INFO)
+    configure_logging("orchestrator")
     host, port, dsn, glue, rules = _server_config(os.environ)
     on_shutdown: Callable[[], None] | None = None
     saver: BaseCheckpointSaver
@@ -169,11 +172,11 @@ def main() -> None:
         on_shutdown = pool.close
     else:
         from langgraph.checkpoint.memory import MemorySaver
-        logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
+        logger.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
     store = SessionStore(live_session_ports, saver, rules=rules)
     app = build_app(store, glue=glue, on_shutdown=on_shutdown)
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(app, host=host, port=port, log_config=None)  # keep the JSON format
 
 
 if __name__ == "__main__":

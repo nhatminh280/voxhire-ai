@@ -14,9 +14,13 @@ from app.api.hr_assist_router import router as hr_assist_router
 from app.api.inspector_router import router as inspector_router
 from app.api.planning_router import router as planning_router
 from app.config import settings
+from app.log_setup import InterviewContextMiddleware, configure_logging
 from app.mcp.assignment_tools import mcp as assignment_mcp
 from app.mcp.interview_tools import mcp
 from app.observability import setup_observability
+
+# One JSON log format for every VoxHire service (app/log_setup.py).
+configure_logging("ai-services")
 
 # Enable OpenTelemetry → Phoenix (no-op when OTEL_ENABLED=false). Called before
 # any agent is created so every LLM/tool call is traced.
@@ -27,6 +31,8 @@ app = FastAPI(
     description="Planning Agent (REST) + Interview Agent tools (MCP)",
     version="0.1.0",
 )
+
+app.add_middleware(InterviewContextMiddleware)
 
 # REST endpoints cho backend
 app.include_router(planning_router)
@@ -57,4 +63,5 @@ if __name__ == "__main__":
         host=settings.mcp_host,
         port=settings.mcp_port,
         reload=True,
+        log_config=None,  # keep configure_logging's JSON format
     )

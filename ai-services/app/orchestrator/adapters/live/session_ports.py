@@ -24,7 +24,10 @@ class LoggingNotifier:
     """Notifier that writes each effect to the log (R17)."""
 
     def emit(self, interview_id: str, effect) -> None:
-        logger.info("%s %s", interview_id, effect.model_dump_json())
+        logger.info(
+            "Orchestrator effect: %s", effect.model_dump_json(),
+            extra={"interview_id": interview_id},
+        )
 
 
 def shared_call_logger() -> CallLogger:

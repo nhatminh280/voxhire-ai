@@ -22,6 +22,7 @@ from livekit.agents import (
     room_io,
     stt,
 )
+from livekit.agents.cli import log as _lk_cli_log
 from livekit.agents.stt import SpeechEventType, StreamAdapter
 from livekit.agents.voice.room_io import RoomOptions
 from livekit.agents.voice.room_io.types import DEFAULT_CLOSE_ON_DISCONNECT_REASONS
@@ -30,6 +31,7 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
+from app import log_setup
 from app.config import settings
 from app.agents.interview.domain.pacing import (
     PacingClock,
@@ -64,6 +66,14 @@ from app.orchestrator.utterance import is_hallucination
 
 logger = logging.getLogger("interview-agent")
 
+# One JSON log format for every VoxHire service (app/log_setup.py). The
+# LiveKit CLI installs the stdout handler itself; stamp service +
+# interview_id on every record (job processes forward theirs to the main
+# process pickled, so the stamp must happen at creation) and make the
+# CLI's JSON handler render our shape (it looks the class up at setup).
+log_setup.set_service("interview-agent")
+_lk_cli_log.JsonFormatter = log_setup.JsonFormatter
+
 _ORCH_TICK_S = 1.0  # Orchestrator path: pause between two ticks
 _ORCH_USER_QUIET_S = 3.0  # R7: the candidate counts as busy this long after they stop speaking
 _ORCH_CLOSE_TIMEOUT_S = 10.0  # R13: how long to wait for candidate_left after leaving the room
@@ -96,6 +106,9 @@ def _start_options(real_dispatch: bool, interview_id: str) -> dict:
 
 async def entrypoint(ctx: JobContext) -> None:
     metadata = json.loads(ctx.job.metadata) if ctx.job.metadata else {}
+    if metadata.get("interview_id"):
+        # every line this job logs carries the interview it belongs to
+        log_setup.interview_id_var.set(str(metadata["interview_id"]))
     backend = BackendClient(
         settings.backend_url, service_key=settings.internal_service_key
     )

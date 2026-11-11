@@ -50,4 +50,6 @@ def test_notifier_logs_effect_json(caplog):
 
     with caplog.at_level(logging.INFO, logger=session_ports.logger.name):
         ports.notifier.emit("iv-1", _Effect())
-    assert 'iv-1 {"kind": "x"}' in caplog.text
+    (record,) = caplog.records
+    assert record.getMessage() == 'Orchestrator effect: {"kind": "x"}'
+    assert record.interview_id == "iv-1"  # its own field, not in the sentence
