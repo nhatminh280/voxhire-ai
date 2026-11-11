@@ -1,6 +1,33 @@
+# VoxHire's one log format (see ai-services/app/log_setup.py): the access log
+# as one JSON object per line. Paths are logged WITHOUT the query string —
+# candidate links hold a token in ?t= that must never reach a log. nginx's own error log
+# stays plain text on stderr (nginx cannot format it).
+map $status $vh_level {
+    ~^5     ERROR;
+    ~^4     WARNING;
+    default INFO;
+}
+# The path as the client asked for it, without the query (try_files later
+# rewrites $uri to /index.html for SPA routes).
+map $request_uri $vh_path {
+    "~^(?<vh_p>[^?]*)" $vh_p;
+    default $request_uri;
+}
+map $vh_path $vh_interview_id {
+    "~/(?:interview|interviews|sessions|candidate)/(?<vh_iid>[0-9a-fA-F-]{36})" $vh_iid;
+    default "";
+}
+log_format voxhire_json escape=json
+    '{"timestamp":"$time_iso8601","level":"$vh_level","service":"frontend",'
+    '"name":"nginx.access","message":"$request_method $vh_path $status",'
+    '"interview_id":"$vh_interview_id","http_method":"$request_method",'
+    '"http_path":"$vh_path","http_status":$status,"client":"$remote_addr",'
+    '"duration_s":$request_time,"user_agent":"$http_user_agent"}';
+
 server {
     # The container listens on 8080; compose maps it to the host port.
     listen 8080;
+    access_log /dev/stdout voxhire_json;
     root /usr/share/nginx/html;
     index index.html;
 

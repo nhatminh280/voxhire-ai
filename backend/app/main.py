@@ -5,11 +5,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import auth, candidates, health, interviews
+from app.common.log_setup import InterviewContextMiddleware, configure_logging
 from app.config import settings
 from app.databases.clickhouse import close_clickhouse, init_clickhouse
 from app.databases.minio_client import init_minio
 from app.databases.session import init_db
 
+# One JSON log format for every VoxHire service (app/common/log_setup.py).
+configure_logging("backend")
 logger = logging.getLogger(__name__)
 
 
@@ -45,6 +48,7 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
+app.add_middleware(InterviewContextMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
