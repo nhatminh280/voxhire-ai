@@ -28,6 +28,13 @@ server {
     # The container listens on 8080; compose maps it to the host port.
     listen 8080;
     access_log /dev/stdout voxhire_json;
+    # Behind the gateway / a tunnel (private Docker addresses): log and
+    # forward the real client from X-Forwarded-For, not the proxy's address.
+    set_real_ip_from 10.0.0.0/8;
+    set_real_ip_from 172.16.0.0/12;
+    set_real_ip_from 192.168.0.0/16;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
     root /usr/share/nginx/html;
     index index.html;
 
