@@ -333,3 +333,93 @@ def test_a_drop_takes_the_final_just_before_it():
         _fin(4.4, 70), (4.5, "worker", "INFO", "candidate turn sent (65 chars)"),
     ])
     assert M.finals_missing_from_turns(ev) == [M.iso_to_epoch("2026-11-09T20:50:04.400Z")]
+
+
+# ------------------------------------------------------------------------------------ ASR fix (Task 12)
+
+
+def _fix_line(llm, *, replaced=1, suspects=3, llm_ms=None, total_ms=100, failed=False):
+    """A line made by the real formatter of the fixer (app/asr_fix/fixer.py), so the regex cannot drift from it."""
+    from app.asr_fix.fixer import FixResult
+    from app.contracts import AsrReplacement, AsrSegment
+
+    reps = [AsrReplacement(original=f"h{i}", replacement=f"f{i}", layer="match", score=0.9) for i in range(replaced)]
+    seg = AsrSegment(raw="x", replacements=reps)
+    return FixResult(text="x", segment=seg, suspects=suspects, llm=llm, llm_ms=llm_ms, total_ms=total_ms,
+                     failed=failed).log_line()
+
+
+def test_asr_fix_lines_are_counted():
+    lines = [
+        (1, "worker", "INFO", _fix_line("ok", replaced=2, llm_ms=300, total_ms=420)),
+        (2, "worker", "INFO", _fix_line("timeout", replaced=0, total_ms=900)),
+        (3, "worker", "WARNING", _fix_line("off", failed=True, total_ms=50)),
+        (4, "worker", "INFO", "asr fix turn: 1 segments, last 420 ms"),
+        (5, "worker", "WARNING", "asr fix: vi word list missing, layer 2 Latin-only"),  # guard.py: not a fix line
+        (6, "worker", "WARNING", "asr fix failed: ValueError"),  # fixer.py: not a fix line either
+        (7, "orchestrator", "INFO", "asr fix: 9 replaced, 9 suspect, llm off, 9 ms total"),  # wrong service
+    ]
+    a = M.compute(M.Evidence(_synthetic(lines)))["compare"]["asr"]
+    assert a["fix_lines"] == 3 and a["turn_lines"] == 1
+    assert a["llm_ok"] == 1 and a["llm_timeout"] == 1 and a["llm_error"] == 0 and a["failed"] == 1
+    assert a["replaced"] == 2
+    assert a["fix_ms_p50"] == 420 and a["fix_ms_p95"] == 852  # 50, 420, 900: linear interpolation
+    assert "asr replaced | 2" in M.to_markdown(M.compute(M.Evidence(_synthetic(lines))))
+
+
+def test_asr_fix_real_log_lines_are_matched():
+    for line, key in ((_fix_line("ok", llm_ms=210, total_ms=250), "llm_ok"), (_fix_line("error"), "llm_error"),
+                      (_fix_line("off", replaced=0), None), (_fix_line("skipped", replaced=0), None)):
+        a = M.compute(M.Evidence(_synthetic([(1, "worker", "INFO", line)])))["compare"]["asr"]
+        assert a["fix_lines"] == 1 and a["failed"] == 0, line
+        assert all(a[k] == 0 for k in ("llm_ok", "llm_timeout", "llm_error") if k != key), line
+        if key:
+            assert a[key] == 1, line
+
+
+def test_combine_pools_asr_fix_numbers():
+    one = M.compute(M.Evidence(_synthetic([(1, "worker", "INFO", _fix_line("ok", llm_ms=1, total_ms=100))])))
+    two = M.compute(M.Evidence(_synthetic([(1, "worker", "INFO", _fix_line("error", total_ms=300))])))
+    a = M.combine([one, two])["compare"]["asr"]
+    assert a["fix_lines"] == 2 and a["llm_ok"] == 1 and a["llm_error"] == 1 and a["fix_ms_p50"] == 200
+
+
+def _asr_cp(*raws):
+    return {"state": "ended", "asr_log": [{"turn_index": i, "ts": 10.0 + i, "segments": [{"raw": r}]}
+                                          for i, r in enumerate(raws)]}
+
+
+def test_raw_asr_text_in_logs_counts_as_leak():
+    hist = [{"role": "candidate", "content": "em dùng chroma db để lưu vector"}]  # the fixed text
+    cp = _asr_cp("em dùng crom đi bi để lưu vector")  # what the STT heard
+    logs = _synthetic([(1, "worker", "DEBUG", "item: crom đi bi để lưu")])  # raw words only, 3-gram
+    assert M.leaked_chars(hist, logs) == 0  # the fixed text is not in the logs
+    raws = M.asr_raw_texts(cp)
+    assert raws == ["em dùng crom đi bi để lưu vector"]
+    assert M.leaked_chars(hist, logs, raws) == len("crom") + len("đi") + len("bi") + len("để") + len("lưu")
+    m = M.compute(M.Evidence(logs, history=hist, checkpoint=cp))
+    assert m["unacceptable"]["leaked_chars"] > 0
+
+
+def test_old_evidence_without_asr_log_scores_the_same():
+    hist = [{"role": "candidate", "content": "Dạ vâng, em từng làm dự án RAG."}]
+    leaky = _synthetic([(1, "worker", "DEBUG", "item: dạ vâng em từng")])
+    assert M.asr_raw_texts(None) == [] and M.asr_raw_texts({"state": "ended"}) == []
+    assert M.leaked_chars(hist, leaky, M.asr_raw_texts({"state": "ended"})) == M.leaked_chars(hist, leaky)
+    assert M.compute(M.Evidence(leaky, history=hist, checkpoint={"state": "ended"}))["unacceptable"][
+        "leaked_chars"] == M.leaked_chars(hist, leaky)
+
+
+def test_window_slices_the_asr_log():
+    ev = M.Evidence([], checkpoint=_asr_cp("a b c", "d e f", "g h i"))
+    w = ev.window(10.5, 11.5)
+    assert [e["turn_index"] for e in w.checkpoint["asr_log"]] == [1]
+
+
+def test_dump_keeps_only_the_raw_text_of_the_asr_log():
+    from evaluation.live_session.checkpoint_dump import asr_log_rows
+
+    ctx = {"asr_log": [{"turn_index": 2, "ts": 5.0, "segments": [
+        {"raw": "xin chào", "replacements": [{"original": "a", "replacement": "b"}]}, {"raw": "tạm biệt", "replacements": []}]}]}
+    assert asr_log_rows(ctx) == [{"turn_index": 2, "ts": 5.0, "segments": [{"raw": "xin chào"}, {"raw": "tạm biệt"}]}]
+    assert asr_log_rows({}) == []

@@ -44,7 +44,10 @@ UNACCEPTABLE errors (the release gate needs every one of them to be 0)
   log_errors       Worker or orchestrator lines at ERROR/CRITICAL level plus lines holding a Traceback.
   leaked_chars     Letters of the candidate's words found in the logs: every word 3-gram of a candidate turn
                    (casefolded, punctuation stripped) is searched in the normalised log lines; the letters
-                   of the words covered by a matching 3-gram are counted once each.
+                   of the words covered by a matching 3-gram are counted once each. With the ASR fix on, the
+                   checkpoint's ``asr_log`` also holds what the STT heard (``segments[].raw``); each raw text is
+                   tested by the same rule (the fixer may log a raw word the fixed text no longer has). No
+                   ``asr_log`` (old evidence, flag off) -> exactly the old number.
 
 COMPARISON metrics
   reply latency    ``answered_in_s``: the worker's ``candidate turn answered in X s`` (p50/p95). With the bot
@@ -56,6 +59,10 @@ COMPARISON metrics
                    and ms p50/p95 of the finished ones; ``stt empty`` segment lines.
   reminders        ``proctoring violation`` (received) and ``proctoring reminder speaking`` (spoken).
   safe_path        ``safe path`` warnings of the orchestrator.
+  asr fix          ``asr fix: N replaced, M suspect, llm X, T ms total`` and ``asr fix: failed, T ms total``
+                   (worker; not the guard's ``asr fix: vi word list missing``): T ms p50/p95, layer-3 outcomes
+                   (ok / timeout / error; ``failed`` = the fix itself failed), replacements summed. ``asr fix
+                   turn: N segments, last T ms`` lines are only counted.
 """
 from __future__ import annotations
 
@@ -184,6 +191,8 @@ class Evidence:
             cp = dict(cp)
             cp["question_log"] = [q for q in cp.get("question_log", []) if t0 <= (q.get("ts") or 0) <= t1]
             cp["turns"] = [t for t in cp.get("turns", []) if t0 <= (t.get("ts") or 0) <= t1]
+            if "asr_log" in cp:
+                cp["asr_log"] = [a for a in cp["asr_log"] if t0 <= (a.get("ts") or 0) <= t1]
             cp["_sliced"] = True
         return Evidence(
             events=[e for e in self.events if t0 <= e.ts <= t1],
@@ -223,6 +232,11 @@ _RX = {
     "reminder": re.compile(r"^proctoring reminder speaking"),
     "reminder_cut": re.compile(r"^say cut off by a proctoring reminder"),  # G2-C: a reply the reminder cut
     "safe": re.compile(r"safe path,"),
+    # app/asr_fix/fixer.py FixResult.log_line and app/agents/interview/agent.py; the guard's own "asr fix: vi word
+    # list missing, ..." line matches neither alternative
+    "asr_fix": re.compile(r"^asr fix: (?:(\d+) replaced, (\d+) suspect, llm (\S+)(?: ms)?, (\d+) ms total"
+                          r"|failed, (\d+) ms total)"),
+    "asr_turn": re.compile(r"^asr fix turn: (\d+) segments, last (\d+) ms"),
     "thanks": re.compile(r'"type":\s*"say",\s*"text":\s*"' + THANKS_PREFIX),
 }
 
@@ -377,6 +391,28 @@ def stt_stats(events: list[Event]) -> dict:
             "empty_segments": len(_grab(events, "stt_empty", "worker")), "_ms": ms}
 
 
+def asr_fix_stats(events: list[Event]) -> dict:
+    """Counts and times of the worker's ``asr fix:`` lines (see the module docstring); no text."""
+    counts = {"llm_ok": 0, "llm_timeout": 0, "llm_error": 0, "failed": 0, "replaced": 0}
+    ms: list[float] = []
+    lines = 0
+    for _, m in _grab(events, "asr_fix", "worker"):
+        lines += 1
+        if m.group(5) is not None:
+            counts["failed"] += 1
+            ms.append(float(m.group(5)))
+            continue
+        counts["replaced"] += int(m.group(1))
+        ms.append(float(m.group(4)))
+        llm = m.group(3)
+        if llm.isdigit():  # "llm 420 ms": the call finished
+            counts["llm_ok"] += 1
+        elif llm in ("timeout", "error"):
+            counts["llm_" + llm] += 1
+    return {**counts, "fix_lines": lines, "turn_lines": len(_grab(events, "asr_turn", "worker")),
+            "fix_ms_p50": _r(percentile(ms, 50), 0), "fix_ms_p95": _r(percentile(ms, 95), 0), "_ms": ms}
+
+
 # ---------------------------------------------------------------------------------------------- latency
 
 
@@ -409,14 +445,22 @@ def _norm_line(text: str) -> str:
     return " " + " ".join(_words(text)) + " "
 
 
-def leaked_chars(history: list[dict], events: list[Event]) -> int:
-    """Letters of candidate words that appear in the logs (3-gram test, see the module docstring)."""
+def asr_raw_texts(cp: dict | None) -> list[str]:
+    """What the STT heard, from the checkpoint's ``asr_log`` (empty without one: old evidence, flag off)."""
+    if not cp:
+        return []
+    return [str(seg.get("raw") or "") for entry in cp.get("asr_log") or [] for seg in entry.get("segments") or []]
+
+
+def leaked_chars(history: list[dict], events: list[Event], raw_texts: Iterable[str] = ()) -> int:
+    """Letters of candidate words that appear in the logs (3-gram test, see the module docstring).
+
+    ``raw_texts`` are the STT's raw segments (``asr_raw_texts``): each is tested like a candidate turn."""
     haystack = "".join(_norm_line(e.raw or e.msg) for e in events)
     total = 0
-    for turn in history:
-        if turn.get("role") != "candidate":
-            continue
-        words = _words(turn.get("content") or "")
+    texts = [t.get("content") or "" for t in history if t.get("role") == "candidate"] + list(raw_texts)
+    for text in texts:
+        words = _words(text)
         covered: set[int] = set()
         for i in range(len(words) - 2):
             if " " + " ".join(words[i:i + 3]) + " " in haystack:
@@ -503,11 +547,13 @@ def compute(ev: Evidence) -> dict:
         "wrong_move_ons": wrong_move_ons(ev.checkpoint),
         "ended_by_error": ended_by_error(ev.checkpoint),
         "log_errors": log_errors(events),
-        "leaked_chars": leaked_chars(ev.history, events),
+        "leaked_chars": leaked_chars(ev.history, events, asr_raw_texts(ev.checkpoint)),
     }
     total = sum(int(v) for v in unacceptable.values() if v is not None)
     answered = [float(m.group(1)) for _, m in _grab(events, "answered", "worker")]
     reply_start = reply_start_latencies(ev.timeline)
+    asr = asr_fix_stats(events)
+    asr_ms = asr.pop("_ms")
     compare = {
         "answered_in_s": {"n": len(answered), "p50": _r(percentile(answered, 50)), "p95": _r(percentile(answered, 95))},
         "reply_start_s": {"n": len(reply_start), "p50": _r(percentile(reply_start, 50)),
@@ -516,6 +562,7 @@ def compute(ev: Evidence) -> dict:
         "replays": len(_grab(events, "replay", "worker")),
         "hallucinations_dropped": len(_grab(events, "halluc_stt", "worker")) + len(_grab(events, "halluc_turn", "worker")),
         "stt": stt_stats(events),
+        "asr": asr,
         "reminders_received": len(_grab(events, "violation", "worker")),
         "reminders_spoken": len(_grab(events, "reminder", "worker")),
         "safe_path": len(_grab(events, "safe", "orchestrator")),
@@ -529,7 +576,8 @@ def compute(ev: Evidence) -> dict:
     if lost["causes"]:
         notes.append("lost-turn causes: " + ", ".join(lost["causes"]))
     stt_ms = compare["stt"].pop("_ms")
-    raw = {"answered_in_s": answered, "reply_start_s": reply_start, "stt_ms": stt_ms}  # for pooling runs
+    raw = {"answered_in_s": answered, "reply_start_s": reply_start, "stt_ms": stt_ms,  # for pooling runs
+           "asr_fix_ms": asr_ms}
     return {"unacceptable": unacceptable, "unacceptable_total": total, "compare": compare, "notes": notes,
             "raw": raw}
 
@@ -546,6 +594,7 @@ def combine(parts: list[dict]) -> dict:
     answered = [x for p in parts for x in p["raw"]["answered_in_s"]]
     reply = [x for p in parts for x in p["raw"]["reply_start_s"]]
     stt_ms = [x for p in parts for x in p["raw"]["stt_ms"]]
+    asr_ms = [x for p in parts for x in p["raw"].get("asr_fix_ms", [])]  # results saved before the ASR fix lack it
     cs = [p["compare"] for p in parts]
     costs = [c["cost_usd"] for c in cs if c["cost_usd"] is not None]
     compare = {
@@ -556,12 +605,16 @@ def combine(parts: list[dict]) -> dict:
         "cost_usd": round(sum(costs), 6) if costs else None,
     }
     compare["stt"].update(ms_p50=_r(percentile(stt_ms, 50), 0), ms_p95=_r(percentile(stt_ms, 95), 0))
+    asr_keys = ("llm_ok", "llm_timeout", "llm_error", "failed", "replaced", "fix_lines", "turn_lines")
+    compare["asr"] = {k: sum(c.get("asr", {}).get(k, 0) for c in cs) for k in asr_keys}
+    compare["asr"].update(fix_ms_p50=_r(percentile(asr_ms, 50), 0), fix_ms_p95=_r(percentile(asr_ms, 95), 0))
     for k in ("cut_offs", "replays", "hallucinations_dropped", "reminders_received", "reminders_spoken", "safe_path",
               "turns_sent", "turns_merged"):
         compare[k] = sum(c[k] for c in cs)
     notes = [n for p in parts for n in p.get("notes", [])]
     return {"unacceptable": u, "unacceptable_total": sum(p["unacceptable_total"] for p in parts), "compare": compare,
-            "notes": notes, "raw": {"answered_in_s": answered, "reply_start_s": reply, "stt_ms": stt_ms}}
+            "notes": notes, "raw": {"answered_in_s": answered, "reply_start_s": reply, "stt_ms": stt_ms,
+                                                        "asr_fix_ms": asr_ms}}
 
 
 def to_markdown(m: dict, title: str = "Session metrics") -> str:
@@ -575,6 +628,7 @@ def to_markdown(m: dict, title: str = "Session metrics") -> str:
     rows += [f"| {k} | {cell(u[k])} |" for k in _UNACCEPTABLE]
     rows += ["", "| Comparison | Value |", "|---|---|"]
     a, r, s = c["answered_in_s"], c["reply_start_s"], c["stt"]
+    f = c.get("asr")
     rows += [
         f"| answered_in_s p50 / p95 (n) | {cell(a['p50'])} / {cell(a['p95'])} ({a['n']}) |",
         f"| reply_start_s p50 / p95 (n) | {cell(r['p50'])} / {cell(r['p95'])} ({r['n']}) |",
@@ -583,6 +637,16 @@ def to_markdown(m: dict, title: str = "Session metrics") -> str:
         f"| stt ok / empty / error / cancelled / unfinished | "
         f"{s['ok']} / {s['empty']} / {s['error']} / {s['cancelled']} / {s['unfinished']} |",
         f"| stt ms p50 / p95 | {cell(s['ms_p50'])} / {cell(s['ms_p95'])} |",
+    ]
+    if f is not None:
+        rows += [
+            f"| asr_fix ms p50 / p95 | {cell(f['fix_ms_p50'])} / {cell(f['fix_ms_p95'])} |",
+            f"| asr_fix llm ok / timeout / error / failed | "
+            f"{f['llm_ok']} / {f['llm_timeout']} / {f['llm_error']} / {f['failed']} |",
+            f"| asr replaced | {f['replaced']} |",
+            f"| asr fix lines / turn lines | {f['fix_lines']} / {f['turn_lines']} |",
+        ]
+    rows += [
         f"| reminders received / spoken | {c['reminders_received']} / {c['reminders_spoken']} |",
         f"| safe path | {c['safe_path']} |",
         f"| turns sent / merged | {c['turns_sent']} / {c['turns_merged']} |",
