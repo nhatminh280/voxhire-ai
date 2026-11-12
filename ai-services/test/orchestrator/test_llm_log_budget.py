@@ -184,3 +184,16 @@ def test_two_concurrent_reserves_near_cap_cannot_both_succeed():
         t.join()
     assert results.count(True) == 1
     assert b.spent_usd == pytest.approx(0.6)
+
+
+def test_log_content_off_keeps_only_the_error_type(tmp_path: Path):
+    p = tmp_path / "calls.jsonl"
+    entry = make_entry(ok=False, error_type="LlmOutputError", error="answer is not valid; first 200 chars: 'từ của ứng viên'")
+    CallLogger(p, log_content=False).write(entry)
+    line = p.read_text(encoding="utf-8")
+    assert "ứng viên" not in line and '"error":"LlmOutputError"' in line.replace(" ", "")
+    CallLogger(p, log_content=True).write(entry)
+    assert "ứng viên" in p.read_text(encoding="utf-8").splitlines()[1]
+    ok = tmp_path / "ok.jsonl"
+    CallLogger(ok, log_content=False).write(make_entry())
+    assert '"error":null' in ok.read_text(encoding="utf-8").replace(" ", "")

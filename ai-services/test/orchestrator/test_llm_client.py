@@ -105,16 +105,31 @@ def test_request_carries_model_schema_and_no_key_in_log(tmp_path):
         seen["auth"] = request.headers["authorization"]
         return sse_response(sse_chunks([ANSWER], USAGE))
 
-    client, _ = make_client(tmp_path, handler)
+    client, _ = make_client(tmp_path, handler, agents={"interview": agent_cfg(base_url="https://openrouter.ai/api/v1")})
     client.call("interview", MESSAGES, Reply)
     body = seen["body"]
     assert body["model"] == "m"
     assert body["stream"] is True
     assert body["response_format"]["type"] == "json_schema"
-    assert body["usage"]["include"] is True
+    assert body["usage"]["include"] is True  # OpenRouter reports the cost when asked
     assert seen["auth"] == "Bearer k"
     log_text = (tmp_path / "calls.jsonl").read_text(encoding="utf-8")
     assert "Bearer" not in log_text
+
+
+def test_usage_field_is_sent_only_to_openrouter(tmp_path):
+    for base, expected in (("https://api.groq.com/openai/v1", False), ("https://a.example.test/v1", False),
+                           ("https://openrouter.ai/api/v1", True)):
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["body"] = json.loads(request.content)
+            return sse_response(sse_chunks([ANSWER], USAGE))
+
+        client, _ = make_client(tmp_path, handler, agents={"interview": agent_cfg(base_url=base)})
+        client.call("interview", MESSAGES, Reply)
+        assert ("usage" in seen["body"]) is expected, base
+        assert seen["body"]["stream_options"] == {"include_usage": True}  # standard field, kept for everyone
 
 
 def test_object_mode_puts_the_schema_in_a_system_message(tmp_path):

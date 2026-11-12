@@ -17,8 +17,14 @@ class CallLogger:
     def write(self, entry: LlmCallLog) -> None:
         """Append `entry` as one line (Vietnamese kept readable, UTF-8)."""
         if not self._log_content:
+            # The error text can echo the model's answer or the input (pydantic
+            # "input_value", "first 200 chars"): keep only the exception type.
             entry = entry.model_copy(
-                update={"request_messages": None, "response_text": None}
+                update={
+                    "request_messages": None,
+                    "response_text": None,
+                    "error": entry.error_type if entry.error else None,
+                }
             )
         line = entry.model_dump_json() + "\n"
         with self._lock:

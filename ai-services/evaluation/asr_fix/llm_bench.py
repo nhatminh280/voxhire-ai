@@ -247,32 +247,9 @@ class RecordTap:
         return [r for r in self.records if "HTTP 429" not in (r.error or "")]
 
 
-class _DropFields(httpx.BaseTransport):
-    """Bỏ trường JSON nhà cung cấp có thể từ chối (Groq báo lỗi với trường lạ như `usage` của OpenRouter)."""
-
-    def __init__(self, inner: httpx.BaseTransport, fields: tuple[str, ...]) -> None:
-        self._inner, self._fields = inner, fields
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        try:
-            body = json.loads(request.content)
-        except (ValueError, httpx.RequestNotRead):
-            return self._inner.handle_request(request)
-        for f in self._fields:
-            body.pop(f, None)
-        headers = [(k, v) for k, v in request.headers.items() if k.lower() != "content-length"]
-        return self._inner.handle_request(httpx.Request(request.method, request.url, headers=headers,
-                                                        content=json.dumps(body).encode(), extensions=request.extensions))
-
-    def close(self) -> None:
-        self._inner.close()
-
-
-def make_http_client(provider: str, net: RateTap, *, inner: httpx.BaseTransport | None = None) -> httpx.Client:
-    transport = inner or httpx.HTTPTransport()
-    if provider == "groq":
-        transport = _DropFields(transport, ("usage",))
-    return httpx.Client(transport=transport, event_hooks={"response": [net.on_response]}, timeout=30.0)
+def make_http_client(net: RateTap, *, inner: httpx.BaseTransport | None = None) -> httpx.Client:
+    """Client httpx cho LlmClient: chỉ thêm hook đọc Retry-After của 429 (bản thân request y như production)."""
+    return httpx.Client(transport=inner or httpx.HTTPTransport(), event_hooks={"response": [net.on_response]}, timeout=30.0)
 
 
 @dataclass
@@ -293,7 +270,7 @@ def make_runtime(cand: Candidate, key: str, *, log_path: Path | None, budget_usd
         prices={cand.model: Price(input_per_m=cand.price_in, output_per_m=cand.price_out)},
         budget_usd=budget_usd, log_path=os.devnull, log_content=False)
     client = LlmClient(settings, budget=Budget(budget_usd), logger=tap,
-                       http_client=http_client or make_http_client(cand.provider, net), env={cand.api_key_env: key})
+                       http_client=http_client or make_http_client(net), env={cand.api_key_env: key})
     return Runtime(client=client, tap=tap, net=net)
 
 
@@ -631,6 +608,13 @@ def unique_label(kind: str, label: str, ledger: Path) -> str:
     return cand
 
 
+def _record_spend(args, label: str, est: float, runtimes: list["Runtime"], finished: bool) -> None:
+    """Một dòng sổ cho lượt chi. Xong: `actual` = tiền của MỌI runtime đã dựng (kể cả ứng viên dở dang). Bị ngắt: `actual=None`
+    để sổ tính theo ước tính, không bao giờ thấp hơn thật (lời gọi đang bay chưa vào bản ghi)."""
+    actual = sum(r.cost_usd or 0.0 for rt in runtimes for r in rt.tap.billable()) if finished else None
+    cost.record("llm", unique_label("llm", label, args.ledger), est, actual, args.ledger)
+
+
 def _key(env_name: str) -> str:
     """Khoá từ biến môi trường, không có thì từ `.env` gốc repo; không bao giờ in."""
     return os.environ.get(env_name) or stt_call.read_env((env_name,))[env_name]
@@ -742,13 +726,18 @@ def cmd_sieve(args, sleep) -> int:
                                  "trigger": trigger, "results": [dataclasses.asdict(r) for r in results]})
 
     kept_before = len(results)
+    runtimes: list[Runtime] = []
+
+    def build(c: Candidate) -> Runtime:
+        runtimes.append(make_runtime(c, _key(c.api_key_env), log_path=rd / "llm-calls.jsonl", budget_usd=max(estimate_usd(c, msgs + msgs[:1]) * 3, 0.05)))
+        return runtimes[-1]
+
+    done = False
     try:
-        asyncio.run(run_sieve(todo, sets.tune, sets.tune_l2, make_runtime=lambda c: make_runtime(
-            c, _key(c.api_key_env), log_path=rd / "llm-calls.jsonl", budget_usd=max(est * 3, 0.05)),
-            pacer=Pacer(args.rpm), sleep=sleep, on_done=keep))
-    finally:  # ngắt giữa chừng vẫn ghi tiền đã chi cho các ứng viên xong
-        cost.record("llm", unique_label("llm", f"{args.round}/sieve", args.ledger), est,
-                    sum(r.cost_usd for r in results[kept_before:]), args.ledger)
+        asyncio.run(run_sieve(todo, sets.tune, sets.tune_l2, make_runtime=build, pacer=Pacer(args.rpm), sleep=sleep, on_done=keep))
+        done = True
+    finally:  # ngắt giữa chừng: ghi `actual=None` (sổ tính theo ước tính) vì lời gọi đang bay chưa vào bản ghi
+        _record_spend(args, f"{args.round}/sieve", est, runtimes, done)
     for r in results[kept_before:]:
         print(f"  {r.model}: {'đạt' if r.passed else 'loại'} p95={r.p95_s} gọi={r.calls} JSON hỏng={r.broken} "
               f"đề xuất qua luật={r.accepted_rows}/{r.answered} {r.reason}")
@@ -782,13 +771,18 @@ def cmd_quality(args, sleep) -> int:
     cost.guard_budget(est, args.ledger)
     if args.dry_run or not todo:
         return 0
-    actual = 0.0
+    runtimes: list[Runtime] = []
+
+    def build(c: Candidate) -> Runtime:
+        runtimes.append(make_runtime(c, _key(c.api_key_env), log_path=rd / "llm-calls.jsonl",
+                                     budget_usd=max(estimate_usd(c, msgs) * 3, 0.05)))
+        return runtimes[-1]
+
+    done = False
     try:
         for cand in todo:
-            out = asyncio.run(run_quality(cand, sets, make_runtime=lambda c: make_runtime(
-                c, _key(c.api_key_env), log_path=rd / "llm-calls.jsonl", budget_usd=max(est * 3, 0.05)),
-                vi_fixes=args.vi_fixes, pacer=Pacer(args.rpm), sleep=sleep))
-            actual += out.cost_usd
+            out = asyncio.run(run_quality(cand, sets, make_runtime=build, vi_fixes=args.vi_fixes, pacer=Pacer(args.rpm),
+                                          sleep=sleep))
             safe = cand.model.replace("/", "_")
             for name, recs in (("test", out.test_recs), ("clean", out.clean_recs)):
                 p = rd / f"llm-{safe}-{name}{'-vi' if args.vi_fixes else ''}.jsonl"
@@ -800,9 +794,9 @@ def cmd_quality(args, sleep) -> int:
             _write_json(quality_path, saved)
             m = out.measured
             print(f"  {cand.model}: p95={m.p95_s} tăng {m.gain_points:+.1f} điểm, sạch đổi {m.clean_changes}, vi phạm {m.violations}")
+        done = True
     finally:
-        cost.record("llm", unique_label("llm", f"{args.round}/quality{'-vi' if args.vi_fixes else ''}", args.ledger), est,
-                    actual, args.ledger)
+        _record_spend(args, f"{args.round}/quality{'-vi' if args.vi_fixes else ''}", est, runtimes, done)
     return 0
 
 

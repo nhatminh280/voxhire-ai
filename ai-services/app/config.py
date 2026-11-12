@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -81,13 +81,13 @@ class Settings(BaseSettings):
 
     # MCP server (Interview Agent tools)
     backend_url: str = "http://backend:8000"
-    internal_service_key: str = ""
+    internal_service_key: str = Field("", repr=False)
     mcp_host: str = "0.0.0.0"
     mcp_port: int = 8001
 
     # Planning Agent — OpenAI-compatible provider. Non-secret defaults live in
     # configs/ai-services.yml. Secrets (OPENAI_API_KEY) go in repo-root .env.
-    openai_api_key: str = ""
+    openai_api_key: str = Field("", repr=False)
     openai_base_url: str = ""
     # LLM provider seam (P2): which provider the single factory builds clients
     # from. vllm = pass-through of today's args; glm-api (P3) injects the GLM
@@ -123,8 +123,8 @@ class Settings(BaseSettings):
 
     # Interview worker — LiveKit connection. Secrets in .env.
     livekit_url: str = ""
-    livekit_api_key: str = ""
-    livekit_api_secret: str = ""
+    livekit_api_key: str = Field("", repr=False)
+    livekit_api_secret: str = Field("", repr=False)
 
     # Interview worker — LLM. Default in configs/ai-services.yml.
     openai_model: str = ""
@@ -135,27 +135,27 @@ class Settings(BaseSettings):
     # Interview worker — STT (English). Default URL/model in configs/ai-services.yml.
     # STT_API_KEY is env-only.
     stt_base_url: str = ""
-    stt_api_key: str = ""
+    stt_api_key: str = Field("", repr=False)
     stt_model: str = ""
 
     # Interview worker — STT (Vietnamese). STT_VI_API_KEY is env-only; use
     # "local" for unauthenticated local servers. Defaults to a local Whisper
     # instance until a hosted Vietnamese model is provisioned.
     stt_vi_base_url: str = "http://localhost:9000/v1"
-    stt_vi_api_key: str = ""
+    stt_vi_api_key: str = Field("", repr=False)
     stt_vi_model: str = "whisper-1"
 
     # Interview worker — TTS (English kokoro-fastapi). URL/model/voice in
     # configs/ai-services.yml. KOKORO_API_KEY is env-only.
     tts_base_url: str = ""
-    kokoro_api_key: str = ""
+    kokoro_api_key: str = Field("", repr=False)
     tts_model: str = ""
     tts_voice: str = ""
     tts_response_format: str = "wav"
 
     # Interview worker — Vietnamese TTS. TTS_VI_API_KEY is env-only.
     tts_vi_base_url: str = ""
-    tts_vi_api_key: str = ""
+    tts_vi_api_key: str = Field("", repr=False)
     tts_vi_model: str = ""
     tts_vi_voice: str = ""
     # Applies to the gTTS engine: it voices <en>...</en> spans.

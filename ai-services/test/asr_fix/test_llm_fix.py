@@ -137,20 +137,53 @@ def test_reply_is_capped_at_five_fixes():
         LlmFixReply(fixes=[LlmFix(original=f"a{i}", replacement="b") for i in range(6)])
 
 
-def test_no_model_means_no_corrector():
-    assert build_llm_client(Settings(asr_fix_llm_model="")) is None
+def _settings(monkeypatch, **kw) -> Settings:
+    """Settings without .env and without ASR_FIX_* from the process environment (a failing assert must not echo secrets)."""
+    for name in list(__import__("os").environ):
+        if name.upper().startswith("ASR_FIX_"):
+            monkeypatch.delenv(name)
+    return Settings(_env_file=None, **kw)
 
 
-def test_llm_defaults_keep_layer_3_off():
-    s = Settings()
+def test_no_model_means_no_corrector(monkeypatch):
+    assert build_llm_client(_settings(monkeypatch, asr_fix_llm_model="")) is None
+
+
+def test_settings_repr_never_shows_secrets(monkeypatch):
+    fake = "FAKE-SECRET-VALUE-0123"
+    secrets = {name: f"{fake}-{name}" for name in ("internal_service_key", "openai_api_key", "livekit_api_key",
+                                                   "livekit_api_secret", "stt_api_key", "stt_vi_api_key", "kokoro_api_key",
+                                                   "tts_vi_api_key")}
+    text = repr(_settings(monkeypatch, **secrets)) + str(_settings(monkeypatch, **secrets))
+    assert fake not in text
+    # every field that looks like a secret is hidden
+    for name, field in Settings.model_fields.items():
+        if any(w in name for w in ("_key", "_secret", "_token", "password")) and "max_tokens" not in name and not name.endswith("_env"):
+            assert field.repr is False, name
+
+
+async def test_call_log_of_a_broken_reply_carries_no_candidate_words(tmp_path):
+    six = ",".join(f'{{"original":"cụm bí mật {i}","replacement":"x"}}' for i in range(6))
+    client = _client(tmp_path, '{"fixes":[' + six + "]}")
+    corrector = LlmCorrector(client)
+    with pytest.raises(Exception):
+        await corrector.propose("em dùng bản đồ", suspects=_suspects(), vocabulary=["pandas"], question="", earlier=[])
+    text = (tmp_path / "calls.jsonl").read_text(encoding="utf-8")
+    assert "bí mật" not in text and "bản đồ" not in text
+    rec = json.loads(text.splitlines()[0])
+    assert rec["ok"] is False and rec["error_type"] == "LlmOutputError" and "bí mật" not in str(rec["error"])
+
+
+def test_llm_defaults_keep_layer_3_off(monkeypatch):
+    s = _settings(monkeypatch)
     assert s.asr_fix_llm_model == "" and s.asr_fix_vi_fixes is False
     assert s.asr_fix_llm_base_url == "https://api.groq.com/openai/v1" and s.asr_fix_llm_api_key_env == "STT_VI_API_KEY"
     assert s.asr_fix_llm_json_mode == "object" and s.asr_fix_llm_timeout_s == 0.8
     assert (s.asr_fix_llm_price_in_per_m, s.asr_fix_llm_price_out_per_m, s.asr_fix_llm_budget_usd) == (1.0, 1.0, 0.05)
 
 
-def test_build_llm_client_uses_the_settings():
-    s = Settings(asr_fix_llm_model="m1", asr_fix_llm_base_url="https://b.example/v1", asr_fix_llm_api_key_env="MY_KEY",
+def test_build_llm_client_uses_the_settings(monkeypatch):
+    s = _settings(monkeypatch, asr_fix_llm_model="m1", asr_fix_llm_base_url="https://b.example/v1", asr_fix_llm_api_key_env="MY_KEY",
                  asr_fix_llm_timeout_s=0.5, asr_fix_llm_price_in_per_m=0.1, asr_fix_llm_price_out_per_m=0.2,
                  asr_fix_llm_budget_usd=0.01, asr_fix_llm_extra_body={"reasoning_effort": "low"})
     client = build_llm_client(s, env={})

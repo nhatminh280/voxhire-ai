@@ -120,17 +120,11 @@ def test_rate_tap_records_retry_after_from_a_429():
     assert tap.take_429() >= 2.0  # không có Retry-After: lùi tối thiểu 2 s
 
 
-def test_groq_requests_drop_the_usage_field_openrouter_keeps_it():
-    seen = []
-
-    def handler(request):
-        seen.append(json.loads(request.content))
-        return httpx.Response(200, json={})
-
-    for provider, keep in (("groq", False), ("openrouter", True)):
-        client = llm_bench.make_http_client(provider, llm_bench.RateTap(), inner=httpx.MockTransport(handler))
-        client.post("https://x.example/v1/chat/completions", json={"model": "m", "usage": {"include": True}, "stream": True})
-        assert ("usage" in seen[-1]) is keep and seen[-1]["model"] == "m"
+def test_http_client_reports_429_to_the_tap():
+    tap = llm_bench.RateTap()
+    client = llm_bench.make_http_client(tap, inner=httpx.MockTransport(lambda r: httpx.Response(429, headers={"retry-after": "3"})))
+    client.post("https://x.example/v1/chat/completions", json={})
+    assert tap.take_429() == pytest.approx(3.5)
 
 
 # ---------- sets and trigger quality ----------
@@ -350,3 +344,55 @@ def test_report_says_no_model_passed(tmp_path):
     assert llm_bench.main(["report", "--runs-dir", str(tmp_path / "runs"), "--round", "r3", "--out-dir", str(tmp_path / "d"),
                            "--date", "2026-11-13"]) == 0
     assert "Không model nào đạt" in (tmp_path / "d" / "ket-qua-2026-11-13-lop3.md").read_text(encoding="utf-8")
+
+
+class _Boom(FakeClient):
+    def call_with_record(self, *a, **k):
+        super().call_with_record(*a, **k)  # warm-up works, then the process "is interrupted" mid-candidate
+        if self.calls >= 3:
+            raise RuntimeError("interrupted")
+        return super().call_with_record(*a, **k)
+
+
+def test_interrupted_sieve_leaves_a_ledger_row_that_never_under_counts(tmp_path, monkeypatch):
+    s = _write_sets(tmp_path)
+    _models_file(tmp_path)
+    monkeypatch.setattr(llm_bench, "_key", lambda env: "k")
+    monkeypatch.setattr(llm_bench, "make_runtime", lambda cand, key, **kw: _runtime(_Boom([(0.2, "ok")])))
+    with pytest.raises(RuntimeError, match="interrupted"):
+        llm_bench.main(["sieve", *_common(tmp_path, s), "--rpm", "60000"])
+    rows = cost.ledger_rows(tmp_path / "ledger.jsonl")
+    assert [r["label"] for r in rows] == ["r3/sieve"] and rows[0]["actual"] is None and rows[0]["estimate"] > 0
+    assert cost.spent(tmp_path / "ledger.jsonl") == pytest.approx(rows[0]["estimate"])  # the estimate is counted
+
+
+def test_interrupted_quality_leaves_a_ledger_row_that_never_under_counts(tmp_path, monkeypatch):
+    s = _write_sets(tmp_path)
+    _models_file(tmp_path)
+    monkeypatch.setattr(llm_bench, "_key", lambda env: "k")
+
+    async def boom(*a, **k):
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(llm_bench, "run_quality", boom)
+    with pytest.raises(RuntimeError):
+        llm_bench.main(["quality", "--assume-survivors", "1", "--candidates", "llama-3.1-8b-instant", *_common(tmp_path, s)])
+    rows = cost.ledger_rows(tmp_path / "ledger.jsonl")
+    assert rows[0]["label"] == "r3/quality" and rows[0]["actual"] is None and cost.spent(tmp_path / "ledger.jsonl") > 0
+
+
+def test_finished_phase_records_the_cost_of_every_runtime_built(tmp_path, monkeypatch):
+    s = _write_sets(tmp_path)
+    _models_file(tmp_path)
+    monkeypatch.setattr(llm_bench, "_key", lambda env: "k")
+    real = llm_bench.make_runtime
+
+    def handler(request):
+        return sse_response(sse_chunks(['{"fixes":[]}'], usage={"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}))
+
+    monkeypatch.setattr(llm_bench, "make_runtime", lambda cand, key, **kw: real(cand, key, **{**kw, "http_client": fake_http(handler)}))
+    assert llm_bench.main(["sieve", *_common(tmp_path, s), "--rpm", "60000"]) == 0
+    (row,) = cost.ledger_rows(tmp_path / "ledger.jsonl")
+    cands = llm_bench.shortlist(json.loads((tmp_path / "models.json").read_text(encoding="utf-8")))
+    want = sum((3 + 1) * (100 * c.price_in + 10 * c.price_out) / 1e6 for c in cands)  # 3 rows + warm-up per candidate
+    assert row["actual"] == pytest.approx(want)

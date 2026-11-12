@@ -71,6 +71,11 @@ def _strip_fence(text: str) -> str:
     return s
 
 
+def _usage_option(base_url: str) -> dict[str, Any]:
+    """OpenRouter reports the cost of a call when asked; other providers (Groq...) may answer 400 to the unknown field."""
+    return {"usage": {"include": True}} if "openrouter.ai" in base_url else {}
+
+
 class LlmClient:
     """Calls the model configured for an agent and returns a validated model."""
 
@@ -284,7 +289,7 @@ class LlmClient:
                 stream=True,
                 stream_options={"include_usage": True},
                 response_format=response_format,
-                extra_body={"usage": {"include": True}, **cfg.extra_body},
+                extra_body={**_usage_option(cfg.base_url), **cfg.extra_body},
             )
         except openai.APITimeoutError as exc:
             if guard_first:  # no response headers within the first deadline
