@@ -168,10 +168,16 @@ def _chance_used(p: QaProgress) -> bool:
     return any(_is_chance(q) for q in p.since_main)
 
 
+def _is_silence_nudge(q: QuestionLog) -> bool:
+    """Is this line the nudge said on silence? A ``nudge`` the model chose in reply to an answer
+    (trigger ``qa_answer``) is a follow-up, not the silence nudge (live run h1, S6)."""
+    return q.move == "nudge" and q.trigger == "qa_silence"
+
+
 def _nudged_since_chance(p: QaProgress) -> bool:
     """Is there a silence nudge after the latest chance line of this main question?"""
     last = max((i for i, q in enumerate(p.since_main) if _is_chance(q)), default=-1)
-    return any(q.move == "nudge" for q in p.since_main[last + 1:])
+    return any(_is_silence_nudge(q) for q in p.since_main[last + 1:])
 
 
 def _asks_back_free(ctx: InterviewContext, p: QaProgress, trigger: str) -> bool:
@@ -270,9 +276,11 @@ def fixed_nudge(ctx: InterviewContext) -> AgentReply:
     return fixed_reply(QA_NUDGES[said % len(QA_NUDGES)], "nudge")
 
 
-def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, used: set[str]) -> Decision:
-    """V2/V3 silence: nudge, then ask (mic check if nobody ever spoke), then move on."""
-    if "nudge" not in used:
+def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, fresh: list[QuestionLog]) -> Decision:
+    """V2/V3 silence: nudge, then ask (mic check if nobody ever spoke), then move on.
+    ``fresh`` are the lines since the main question (or since the latest re-ask)."""
+    used = {q.move for q in fresh}
+    if not any(_is_silence_nudge(q) for q in fresh):
         return Scripted(reply=fixed_nudge(ctx))
     if _spoke_since_main(ctx, p) or used & {"move_on_check", "audio_check", "wait"}:
         # answered, or still silent; but after the question was asked again with no content: no_answer (D5)
@@ -289,7 +297,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     if trigger == "qa_answer" and is_unclear(last_said):  # R1: filler is not an answer, every variant
         return Scripted(reply=fixed_reply(UNCLEAR, "unclear"))
     if ctx.qa_last_asked and trigger == "qa_silence":  # silent on the announced last question
-        if any(q.move == "nudge" for q in p.since_main):
+        if any(_is_silence_nudge(q) for q in p.since_main):
             return Scripted(reply=AgentReply(end_qa=True))
         if not switches_for(ctx.variant).followups:
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
@@ -321,7 +329,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     main = p.current_main.text if p.current_main else ""
     if not switches_for(ctx.variant).followups:  # V1: fixed protocol
         if trigger == "qa_silence":
-            if "nudge" in used:
+            if any(_is_silence_nudge(q) for q in p.since_main):
                 return Scripted(reply=next_main_reply(ctx))
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
         if "hint_request" in found:
@@ -338,7 +346,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
             if fresh[i].move == "reask":
                 fresh = fresh[i + 1:]
                 break
-        return _qa_silence_v2(ctx, p, {q.move for q in fresh})
+        return _qa_silence_v2(ctx, p, fresh)
     if last_move == "audio_check":  # the candidate answered the mic check: say the question again
         return Scripted(reply=fixed_reply(AUDIO_OK + main, "reask"))
     if last_move == "move_on_check":

@@ -87,8 +87,9 @@ def qa(variant, *moves, answer=ANSWER, last=False, asked=False):
     log = [_entry(SessionPhase.qa, T0 + 130, "qa_start", source=PRE, main_index=0)]
     for i, m in enumerate(moves):
         move, src, *rest = m if isinstance(m, tuple) else (m, GEN)
-        log.append(_entry(SessionPhase.qa, T0 + 140 + i, "qa_answer", move=move, source=src,
-                          note=rest[0] if rest else ""))
+        # a bare "nudge" is the silence nudge (said on qa_silence); a model nudge in reply is added by hand (S6)
+        log.append(_entry(SessionPhase.qa, T0 + 140 + i, "qa_silence" if move == "nudge" else "qa_answer",
+                          move=move, source=src, note=rest[0] if rest else ""))
     ctx = ctx.model_copy(update={"question_log": log, "qa_last_question": last or asked,
                                  "qa_last_asked": asked})
     return _said(ctx, answer)
@@ -768,7 +769,8 @@ def qa_main1(*moves, answer):
            _entry(SessionPhase.qa, T0 + 150, "qa_answer", source=PRE, main_index=1)]
     for i, m in enumerate(moves):
         move, src = m if isinstance(m, tuple) else (m, GEN)
-        log.append(_entry(SessionPhase.qa, T0 + 160 + i, "qa_answer", move=move, source=src))
+        log.append(_entry(SessionPhase.qa, T0 + 160 + i, "qa_silence" if move == "nudge" else "qa_answer",
+                          move=move, source=src))
     ctx = ctx.model_copy(update={"question_log": log, "qa_last_question": False, "qa_last_asked": False})
     return _said(ctx, answer)
 
@@ -1192,3 +1194,39 @@ def test_live_sequence_not_an_ask_back_after_the_free_lower_is_still_reasked():
     # f2032b32: "FATAPI là gì?" -> free lower -> "Thế bạn là API" (not an ask-back) -> answer_reask
     d = decide(_after_question_back(("lower", GEN, NOTE), said="Thế bạn là API"), "qa_answer", R7)
     assert d.reply.log.move == "answer_reask"
+
+
+# live run h1, S6: a nudge the model chose in reply to an answer (trigger qa_answer) is not the silence nudge
+
+def _with_llm_nudge(ctx):
+    """The model chose ``nudge`` in reply to an answer: trigger qa_answer, not the fixed silence nudge."""
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 140, "qa_answer", move="nudge", source=GEN)]
+    return ctx.model_copy(update={"question_log": log})
+
+
+def test_llm_nudge_reply_does_not_count_as_silence_nudge():
+    ctx = _with_llm_nudge(qa(Variant.V3, answer="Cũng là gì à?"))
+    d = decide(ctx, "qa_silence", R7)
+    assert _text(d) in QA_NUDGES and (d.reply.log.move, d.reply.log.source) == ("nudge", FIX)
+    assert d.reply.log.main_index is None
+
+
+def test_silence_nudge_still_counts_on_second_silence():
+    d = decide(silent_qa("nudge"), "qa_silence", R7)
+    assert _text(d) == MOVE_ON_CHECK
+    d = decide(silent_qa("nudge", "move_on_check"), "qa_silence", R7)
+    assert _text(d) == SILENT_BRIDGES[1] + Q1 and d.reply.log.main_index == 1
+
+
+def test_llm_nudge_reply_does_not_use_up_silence_nudge_on_last_question():
+    ctx = _with_llm_nudge(qa(Variant.V3, answer="Cũng là gì à?", asked=True))
+    d = decide(ctx, "qa_silence", R7)
+    assert isinstance(d, Scripted) and not d.reply.end_qa
+    assert _text(d) in QA_NUDGES and d.reply.log.move == "nudge"
+
+
+def test_silence_nudge_still_counts_on_second_silence_on_last_question():
+    ctx = silent_qa("nudge").model_copy(update={"qa_last_question": True, "qa_last_asked": True})
+    d = decide(ctx, "qa_silence", R7)
+    assert isinstance(d, Scripted) and d.reply.end_qa
+
