@@ -20,6 +20,15 @@ UNACCEPTABLE errors (the release gate needs every one of them to be 0)
                    (d) with the bot timeline: a speech clip (mic not muted at its first frame) that no ``vad
                    segment`` ended within 12 s after it, i.e. speech the worker never saw as a segment (a
                    reminder that clears the turn in flight does this: no log line says so, the bot does).
+                   (e) an ``stt final`` that the delivered turns do not hold: each ``candidate turn sent`` /
+                   ``held for merging`` / ``dropped a hallucinated turn`` line (K chars) takes the run of not-yet
+                   taken finals (logged up to it) whose chars add up closest to K, within max(8, 20 %). Older
+                   finals before that run are stepped over and lost; with no run that close there is no
+                   judgement and the whole pool is taken. A final no line takes is lost. This is the live-run-g2
+                   pattern: LiveKit committed seg 1 alone and seg 2's FINAL stayed behind, while some delivery
+                   within 25 s hid it from (b). A counts-only heuristic (it never reads the words).
+                   (f) a worker ``candidate text not delivered: N segments, M chars`` warning (the worker's
+                   own report that yielded FINALs expired undelivered).
                    One cluster = one lost turn. (A late reminder commit after a natural commit finds nothing to
                    send, which is harmless: (c) skips it because the turn was delivered.)
   double_replies   Per candidate turn of the checkpoint transcript: the agent turns that follow it before the
@@ -199,13 +208,14 @@ _RX = {
     "stt_start": re.compile(r"^stt request: start"),
     "stt_done": re.compile(r"^stt request: (ok|empty|cancelled|error[^ ]*(?: [^ ]+)?) after (\d+) ms"),
     "sent": re.compile(r"^candidate turn sent \((\d+) chars\)"),
-    "held": re.compile(r"^candidate turn held for merging"),
+    "held": re.compile(r"^candidate turn held for merging(?: \((\d+) chars\))?"),
     "answered": re.compile(r"^candidate turn answered in ([\d.]+) s"),
     "merged_after": re.compile(r"^candidate turn merged after reply started"),
     "cut": re.compile(r"^reply cut off by the candidate"),
     "replay": re.compile(r"cut reply replayed|replaying once"),
     "halluc_stt": re.compile(r"^dropped a hallucinated STT transcript"),
-    "halluc_turn": re.compile(r"^dropped a hallucinated turn"),
+    "halluc_turn": re.compile(r"^dropped a hallucinated turn(?: \((\d+) chars\))?"),
+    "undelivered": re.compile(r"^candidate text not delivered: (\d+) segments"),
     "nothing": re.compile(r"^proctoring turn commit: nothing to send(?: \(waited (\d+) ms)?"),
     "stt_empty": re.compile(r"^stt empty: no transcript"),
     "violation": re.compile(r"^proctoring violation:"),
@@ -247,6 +257,55 @@ def speech_clips(timeline: list[dict]) -> list[tuple[float, float, str]]:
     return out
 
 
+FINAL_PREFIX_TOL = 0.20  # a delivered turn's chars may differ from its finals' sum by this share (fixes, strips)
+FINAL_PREFIX_MIN = 8  # ... and by at least this many chars
+
+
+def finals_missing_from_turns(events: list[Event]) -> list[float]:
+    """(e) of ``lost_turns``: the times of the ``stt final`` lines no delivered turn holds (see the docstring).
+    Counts only: the finals' and the turns' char counts."""
+    finals = [(e.ts, int(m.group(1))) for e, m in _grab(events, "final", "worker")]
+    stt_drops = sorted(e.ts for e, _ in _grab(events, "halluc_stt", "worker"))
+    kept: list[tuple[float, int]] = []
+    free = list(stt_drops)  # a dropped hallucination is no turn: each drop takes the final just before it
+    for ts, n in sorted(finals):
+        hit = next((d for d in free if ts - 0.5 <= d <= ts + 3.0), None)
+        if hit is not None:
+            free.remove(hit)
+        else:
+            kept.append((ts, n))
+    deliveries: list[tuple[float, int | None]] = []
+    for key in ("sent", "held", "halluc_turn"):
+        for e, m in _grab(events, key, "worker"):
+            deliveries.append((e.ts, int(m.group(1)) if m.group(1) else None))
+    deliveries.sort(key=lambda d: d[0])
+    pool: list[tuple[float, int]] = []
+    skipped: list[float] = []  # finals a later delivery stepped over: older than the run it holds
+    nxt = 0
+    for d_ts, k in deliveries:
+        while nxt < len(kept) and kept[nxt][0] <= d_ts + 0.2:  # a final is logged just before its delivery
+            pool.append(kept[nxt])
+            nxt += 1
+        if not pool:
+            continue
+        best: tuple[float, int, int] | None = None  # (gap, start, end) of the run of the pool closest to K
+        if k is not None:
+            tol = max(FINAL_PREFIX_MIN, FINAL_PREFIX_TOL * k)
+            for j in range(len(pool)):
+                total = 0
+                for i in range(j, len(pool)):
+                    total += pool[i][1]
+                    gap = abs(k - total)
+                    if gap <= tol and (best is None or (gap, j) < (best[0], best[1])):
+                        best = (gap, j, i + 1)
+        if best is None:  # no chars (an old log line) or no run close enough: no judgement, the whole pool
+            pool = []
+        else:
+            skipped += [ts for ts, _ in pool[:best[1]]]
+            pool = pool[best[2]:]
+    return skipped + [ts for ts, _ in pool]  # finals after the last delivery are (b)'s: nobody delivered them
+
+
 def lost_turns(events: list[Event], timeline: list[dict] | None = None) -> dict:
     """The lost-turn clusters (see the module docstring); returns the count and its causes."""
     vads = [(e.ts, float(m.group(1))) for e, m in _grab(events, "vad", "worker")]
@@ -277,6 +336,12 @@ def lost_turns(events: list[Event], timeline: list[dict] | None = None) -> dict:
         waited = int(m.group(1)) / 1000.0 if m.group(1) else 4.0
         if not any(e.ts - waited - DELIVERED_BEFORE_S <= d <= e.ts for d in delivered):
             causes.append((e.ts, "nothing_to_send"))
+
+    for ts in finals_missing_from_turns(events):  # (e) a final the delivered turns do not hold
+        causes.append((ts, "final_missing_from_turn"))
+
+    for e, _ in _grab(events, "undelivered", "worker"):  # (f) the worker's own lost-text warning
+        causes.append((e.ts, "text_not_delivered"))
 
     for t0, t1, _name in speech_clips(timeline or []):  # (d) speech that never became a vad segment
         if not any(t0 <= t <= t1 + CLIP_VAD_S for t, _ in vads):

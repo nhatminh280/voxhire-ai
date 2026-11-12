@@ -261,3 +261,58 @@ def test_noise_and_muted_clips_are_not_speech_clips():
 def test_thanks_line_of_the_orchestrator_is_matched():
     ev = _ev("base1_thanks_line.log")
     assert len(M._grab(ev, "thanks", "orchestrator")) == 1
+
+
+# ---------- live run g2: a FINAL that never reached a sent turn ----------
+
+def _fin(sec, chars):
+    return (sec, "worker", "INFO", f"stt final: {chars} chars, 0.80 s after end of speech")
+
+
+def test_lost_turns_counts_undelivered_warning():
+    ev = _synthetic([
+        (1, "worker", "INFO", "vad segment: 3.00 s"), _fin(2, 50),
+        (2.1, "worker", "INFO", "candidate turn sent (49 chars)"),
+        (20, "worker", "WARNING", "candidate text not delivered: 2 segments, 140 chars"),
+    ])
+    assert M.lost_turns(ev) == {"count": 1, "causes": ["text_not_delivered"]}
+    clean = _synthetic([(1, "worker", "INFO", "vad segment: 3.00 s"), _fin(2, 50),
+                        (2.1, "worker", "INFO", "candidate turn sent (49 chars)")])
+    assert M.lost_turns(clean)["count"] == 0
+
+
+def test_lost_turns_detects_final_missing_from_sent_turn():
+    """The g2 pattern: seg 2's FINAL came right after LiveKit's commit, a later sent line (seg 1 only, 65 of 66
+    chars) hides it from the old 'some delivery within 25 s' test."""
+    ev = _synthetic([
+        (1, "worker", "INFO", "vad segment: 4.50 s"), _fin(2, 66),
+        (7, "worker", "INFO", "vad segment: 5.41 s"), _fin(8.0, 70),
+        (8.02, "worker", "INFO", "candidate turn sent (65 chars)"),
+    ])
+    assert M.lost_turns(ev) == {"count": 1, "causes": ["final_missing_from_turn"]}
+
+
+def test_a_second_final_delivered_by_a_later_turn_is_not_missing():
+    ev = _synthetic([
+        (1, "worker", "INFO", "vad segment: 4.50 s"), _fin(2, 66),
+        (7, "worker", "INFO", "vad segment: 5.41 s"), _fin(8.0, 70),
+        (8.02, "worker", "INFO", "candidate turn sent (65 chars)"),
+        (9.5, "worker", "INFO", "candidate turn held for merging (69 chars)"),
+    ])
+    assert M.lost_turns(ev)["count"] == 0
+
+
+def test_finals_inside_one_turn_a_fixed_length_and_drops_are_not_missing():
+    two_in_one = _synthetic([_fin(2, 60), _fin(5, 60), (6, "worker", "INFO", "candidate turn sent (121 chars)")])
+    assert M.lost_turns(two_in_one)["count"] == 0
+    fixed = _synthetic([_fin(2, 50), (2.1, "worker", "INFO", "candidate turn sent (45 chars)")])  # words replaced
+    assert M.lost_turns(fixed)["count"] == 0
+    dropped = _synthetic([  # an invented line dropped between two real finals
+        _fin(2, 66), _fin(4, 20), (4, "worker", "INFO", "dropped a hallucinated STT transcript (20 chars)"),
+        (4.5, "worker", "INFO", "candidate turn sent (65 chars)")])
+    assert M.lost_turns(dropped)["count"] == 0
+    turn_drop = _synthetic([_fin(2, 30), _fin(3, 30),
+                            (3.2, "worker", "INFO", "dropped a hallucinated turn (61 chars)")])
+    assert M.lost_turns(turn_drop)["count"] == 0
+    unsure = _synthetic([_fin(2, 90), (2.1, "worker", "INFO", "candidate turn sent (20 chars)")])
+    assert M.lost_turns(unsure)["count"] == 0  # no prefix of the finals fits the turn: no judgement
