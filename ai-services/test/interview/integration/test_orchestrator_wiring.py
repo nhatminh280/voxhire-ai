@@ -2830,6 +2830,21 @@ def test_asr_fixer_only_for_vi_with_flag_on(monkeypatch):
         assert agent_mod._build_asr_fixer(language) is None
 
 
+def test_asr_fixer_gets_a_layer_3_corrector_only_with_a_model(monkeypatch):
+    from app.asr_fix.llm_fix import LlmCorrector
+
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_llm_model", "")
+    assert agent_mod._build_asr_fixer("vi")._corrector is None  # the default: layer 3 off
+    monkeypatch.setattr("app.llm.client.load_dotenv", lambda *a, **k: False)  # LlmClient would copy .env into os.environ
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_llm_model", "some-model")
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_llm_timeout_s", 0.6)
+    fixer = agent_mod._build_asr_fixer("vi")
+    assert isinstance(fixer._corrector, LlmCorrector) and fixer._llm_timeout_s == 0.6
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
+    assert agent_mod._build_asr_fixer("vi") is None  # the flag off beats the model
+
+
 async def test_orchestrator_path_without_the_flag_has_no_fixer(monkeypatch):
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
     rig = _Rig(monkeypatch)

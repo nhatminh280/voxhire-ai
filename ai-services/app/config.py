@@ -227,6 +227,18 @@ class Settings(BaseSettings):
     # (Claude chọn) tắt tới khi qua cổng (Task 12): lớp 1, mỗi đoạn STT gọi Groq hai lần (có / không prompt từ vựng) và chặn
     # câu hỏng. Chỉ có tác dụng khi asr_fix_enabled bật và buổi là tiếng Việt; "off" thì STT y như cũ
     asr_fix_whisper_prompt: Literal["off", "list", "natural"] = "off"
+    # (Claude chọn) lớp 3: LLM nhỏ đề xuất thay thế từ ngữ cảnh. Tắt khi model rỗng (không dựng corrector); chọn model bằng
+    # evaluation/asr_fix/llm_bench.py. Khoá mặc định là khoá Groq đã có (STT_VI_API_KEY, Task 0), nên base_url mặc định là Groq.
+    asr_fix_llm_model: str = ""
+    asr_fix_llm_base_url: str = "https://api.groq.com/openai/v1"
+    asr_fix_llm_api_key_env: str = "STT_VI_API_KEY"  # tên biến môi trường, không phải khoá
+    asr_fix_llm_json_mode: Literal["schema", "object"] = "object"
+    asr_fix_llm_timeout_s: float = 0.8  # thiết kế: p95 < 0,8 s; quá hạn thì giữ kết quả lớp 2
+    asr_fix_llm_price_in_per_m: float = 1.0  # trần USD / 1M token tới khi đo xong
+    asr_fix_llm_price_out_per_m: float = 1.0
+    asr_fix_llm_budget_usd: float = 0.05  # mỗi buổi
+    asr_fix_llm_extra_body: dict[str, Any] = {}  # tham số riêng của model (vd. reasoning_effort); bench in giá trị cần đặt
+    asr_fix_vi_fixes: bool = False  # cho lớp 3 sửa cả chữ Việt (chỉ bật khi bench cho thấy WER giảm ≥ 0,5 điểm)
 
     # Monitoring — OpenTelemetry export to Arize Phoenix UI (local)
     otel_enabled: bool = False                            # turn tracing on/off

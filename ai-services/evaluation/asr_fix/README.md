@@ -35,6 +35,20 @@ Từ `ai-services/`:
 - Bản ghi một lượt sửa: `{"id","raw","fixed","replacements","suspects","added_ms","llm","llm_ms"}` (kèm `set`).
 - `runs/<vòng>/` và `data/` bị git bỏ qua. **Chỉ so số trong cùng một vòng (`--round`).**
 
+## Lớp 3: chọn model (`llm_bench.py`)
+
+LLM nhỏ đề xuất thay thế từ ngữ cảnh (`app/asr_fix/llm_fix.py`, tắt mặc định: `asr_fix_llm_model = ""`). Chọn model bằng đo, mỗi pha tốn tiền có `--dry-run` in ước tính (lần gọi, USD, phút) trước và ghi một dòng vào sổ chi phí:
+
+```bash
+.venv/bin/python evaluation/asr_fix/llm_bench.py list                    # miễn phí: runs/llm-models-<ngày>.json
+.venv/bin/python evaluation/asr_fix/llm_bench.py sieve --dry-run         # pha A: sàng p95 <= 0,8 s, JSON hỏng <= 10 %
+.venv/bin/python evaluation/asr_fix/llm_bench.py quality --dry-run       # pha B: lớp 2 + 3 qua AsrFixer thật + 50 câu kit đúng
+.venv/bin/python evaluation/asr_fix/llm_bench.py quality --vi-fixes --candidates <id>   # model được chọn, bật vi_fixes
+.venv/bin/python evaluation/asr_fix/llm_bench.py report                  # -> __document__/asr-sua-loi/ket-qua-<ngày>-lop3.md
+```
+
+Chữ thô lấy từ `--source` (mặc định `runs/lop1/guard-natural-0.8.jsonl`, chữ lớp 1; không gọi lại STT). `--rpm` giãn nhịp (mặc định 30), 429 chờ theo Retry-After. In kèm chất lượng bộ kích hoạt của lớp 2 (bao nhiêu câu bị gọi LLM, bao nhiêu câu thật sự còn thiếu thuật ngữ, trần độ đúng).
+
 ## Nguồn chép
 
 Mỗi file chép có dòng đầu `# chép từ evaluation/stt/<file> @ <hash HEAD lúc chép>, không sửa logic`; không ghi vào `evaluation/stt/`.

@@ -40,6 +40,7 @@ from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.asr_fix import phonetic
 from app.asr_fix.dual_stt import DEFAULT_SILENCE_THRESHOLD_S, DualPromptSTT
 from app.asr_fix.fixer import AsrFixer
+from app.asr_fix.llm_fix import LlmCorrector, build_llm_client
 from app.asr_fix.prompt import build_whisper_prompt
 from app.config import settings
 from app.contracts import ASR_MAX_RAW, AsrSegment
@@ -301,10 +302,14 @@ class _Seg(NamedTuple):
 
 def _build_asr_fixer(language: str | None) -> AsrFixer | None:
     """The ASR fixer of a session: only with the flag on and a Vietnamese session (same test as ``build_stt``,
-    where ``"vi-VN"`` does not get the Vietnamese STT either)."""
+    where ``"vi-VN"`` does not get the Vietnamese STT either). Layer 3 (a small LLM) joins only when ``asr_fix_llm_model`` is set."""
     if not settings.asr_fix_enabled or (language or "").strip().lower() != "vi":
         return None
-    return AsrFixer()
+    client = build_llm_client(settings)  # layer 3: None unless asr_fix_llm_model is set
+    if client is None:
+        return AsrFixer()
+    return AsrFixer(corrector=LlmCorrector(client, vi_fixes=settings.asr_fix_vi_fixes),
+                    llm_timeout_s=settings.asr_fix_llm_timeout_s)
 
 
 def _build_dual_stt(language: str | None, fixer: AsrFixer | None,
