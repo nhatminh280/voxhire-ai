@@ -22,7 +22,8 @@ UNACCEPTABLE errors (the release gate needs every one of them to be 0)
                    reminder that clears the turn in flight does this: no log line says so, the bot does).
                    (e) an ``stt final`` that the delivered turns do not hold: each ``candidate turn sent`` /
                    ``held for merging`` / ``dropped a hallucinated turn`` line (K chars) takes the run of not-yet
-                   taken finals (logged up to it) whose chars add up closest to K, within max(8, 20 %). Older
+                   taken finals (logged up to it) whose chars add up to K within max(8, 20 %): the earliest start,
+                   then the longest run (a fix shrinks a turn, so the chars are only near). Older
                    finals before that run are stepped over and lost; with no run that close there is no
                    judgement and the whole pool is taken. A final no line takes is lost. This is the live-run-g2
                    pattern: LiveKit committed seg 1 alone and seg 2's FINAL stayed behind, while some delivery
@@ -265,15 +266,12 @@ def finals_missing_from_turns(events: list[Event]) -> list[float]:
     """(e) of ``lost_turns``: the times of the ``stt final`` lines no delivered turn holds (see the docstring).
     Counts only: the finals' and the turns' char counts."""
     finals = [(e.ts, int(m.group(1))) for e, m in _grab(events, "final", "worker")]
-    stt_drops = sorted(e.ts for e, _ in _grab(events, "halluc_stt", "worker"))
-    kept: list[tuple[float, int]] = []
-    free = list(stt_drops)  # a dropped hallucination is no turn: each drop takes the final just before it
-    for ts, n in sorted(finals):
-        hit = next((d for d in free if ts - 0.5 <= d <= ts + 3.0), None)
+    kept = sorted(finals)
+    for d in sorted(e.ts for e, _ in _grab(events, "halluc_stt", "worker")):
+        # a dropped hallucination is no turn: it takes the latest final logged up to it (just before it)
+        hit = next((f for f in reversed(kept) if d - 3.0 <= f[0] <= d + 0.02), None)
         if hit is not None:
-            free.remove(hit)
-        else:
-            kept.append((ts, n))
+            kept.remove(hit)
     deliveries: list[tuple[float, int | None]] = []
     for key in ("sent", "held", "halluc_turn"):
         for e, m in _grab(events, key, "worker"):
@@ -288,21 +286,22 @@ def finals_missing_from_turns(events: list[Event]) -> list[float]:
             nxt += 1
         if not pool:
             continue
-        best: tuple[float, int, int] | None = None  # (gap, start, end) of the run of the pool closest to K
+        run: tuple[int, int] | None = None  # (start, end) of the earliest, then longest, run of the pool within K's tolerance
         if k is not None:
             tol = max(FINAL_PREFIX_MIN, FINAL_PREFIX_TOL * k)
             for j in range(len(pool)):
                 total = 0
                 for i in range(j, len(pool)):
                     total += pool[i][1]
-                    gap = abs(k - total)
-                    if gap <= tol and (best is None or (gap, j) < (best[0], best[1])):
-                        best = (gap, j, i + 1)
-        if best is None:  # no chars (an old log line) or no run close enough: no judgement, the whole pool
+                    if abs(k - total) <= tol:
+                        run = (j, i + 1)  # a later i is a longer run from the same start: it wins
+                if run is not None:
+                    break  # the earliest start with any run in tolerance
+        if run is None:  # no chars (an old log line) or no run close enough: no judgement, the whole pool
             pool = []
         else:
-            skipped += [ts for ts, _ in pool[:best[1]]]
-            pool = pool[best[2]:]
+            skipped += [ts for ts, _ in pool[:run[0]]]
+            pool = pool[run[1]:]
     return skipped + [ts for ts, _ in pool]  # finals after the last delivery are (b)'s: nobody delivered them
 
 

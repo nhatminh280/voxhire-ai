@@ -316,3 +316,20 @@ def test_finals_inside_one_turn_a_fixed_length_and_drops_are_not_missing():
     assert M.lost_turns(turn_drop)["count"] == 0
     unsure = _synthetic([_fin(2, 90), (2.1, "worker", "INFO", "candidate turn sent (20 chars)")])
     assert M.lost_turns(unsure)["count"] == 0  # no prefix of the finals fits the turn: no judgement
+
+
+def test_a_fixed_turn_with_a_short_trailing_final_is_not_missing():
+    """Fixer ON: 50 + 12 raw chars delivered as one 53-char turn (a fix shrank it). The earliest, longest run in
+    tolerance holds both finals."""
+    ev = _synthetic([_fin(2, 50), _fin(4, 12), (4.2, "worker", "INFO", "candidate turn sent (53 chars)")])
+    assert M.lost_turns(ev)["count"] == 0
+
+
+def test_a_drop_takes_the_final_just_before_it():
+    """The drop at 4.0 s belongs to the 20-char final at 4.0 s, not to the 66-char one at 2.0 s: the sent turn
+    (65 chars) then holds the 66-char final, and a real missing one after it is still found."""
+    ev = _synthetic([
+        _fin(2, 66), _fin(4, 20), (4, "worker", "INFO", "dropped a hallucinated STT transcript (20 chars)"),
+        _fin(4.4, 70), (4.5, "worker", "INFO", "candidate turn sent (65 chars)"),
+    ])
+    assert M.finals_missing_from_turns(ev) == [M.iso_to_epoch("2026-11-09T20:50:04.400Z")]
