@@ -38,7 +38,9 @@ from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.asr_fix import phonetic
+from app.asr_fix.dual_stt import DualPromptSTT
 from app.asr_fix.fixer import AsrFixer
+from app.asr_fix.prompt import build_whisper_prompt
 from app.config import settings
 from app.contracts import ASR_MAX_RAW, AsrSegment
 from app.agents.interview.domain.pacing import (
@@ -305,6 +307,27 @@ def _build_asr_fixer(language: str | None) -> AsrFixer | None:
     return AsrFixer()
 
 
+def _build_dual_stt(language: str | None, fixer: AsrFixer | None) -> DualPromptSTT | None:
+    """Layer 1: the session's STT as two Groq requests per segment (plain + vocabulary prompt). Only with a fixer (flag on,
+    Vietnamese) and a prompt style other than "off"; otherwise None and the STT is built exactly as before."""
+    if fixer is None or settings.asr_fix_whisper_prompt == "off":
+        return None
+    return DualPromptSTT(build_stt(settings, language), build_stt(settings, language))
+
+
+def _vocabulary_handler(fixer: AsrFixer, dual: DualPromptSTT | None):
+    """``on_vocabulary`` of the driver: the fixer's vocabulary, and (layer 1 on) the prompt built from the same terms."""
+    if dual is None:
+        return fixer.set_vocabulary
+    style = settings.asr_fix_whisper_prompt
+
+    async def on_vocabulary(terms: list[str]) -> None:
+        await fixer.set_vocabulary(terms)
+        dual.set_prompt(build_whisper_prompt(terms, style))
+
+    return on_vocabulary
+
+
 def _with_text(ev, text: str):  # noqa: ANN001 (livekit SpeechEvent or str)
     """``ev`` with the first alternative's words replaced (a str item is just the new string)."""
     if isinstance(ev, str):
@@ -451,10 +474,11 @@ class OrchestratorVoiceAgent(Agent):
         task.add_done_callback(self._tasks.discard)
 
 
-def _build_orchestrator_session(config: SessionConfig) -> AgentSession:
-    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP."""
+def _build_orchestrator_session(config: SessionConfig, stt_inner: DualPromptSTT | None = None) -> AgentSession:
+    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP. ``stt_inner``: the layer-1 dual STT
+    (it sits inside the probe, so one segment is still one request in flight)."""
     return AgentSession(
-        stt=ProbedSTT(build_stt(settings, config.language)),
+        stt=ProbedSTT(stt_inner if stt_inner is not None else build_stt(settings, config.language)),
         tts=build_tts(settings, config.language),
         vad=silero.VAD.load(min_speech_duration=settings.orchestrator_vad_min_speech_s),
         turn_handling=_build_turn_handling(config),
@@ -563,6 +587,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
+    dual = _build_dual_stt(config.language, fixer)  # layer 1; None unless the fixer exists and the style is not "off"
     driver = OrchestratorDriver(
         OrchestratorClient(settings.orchestrator_url),
         backend,
@@ -578,7 +603,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         # the fixer's time counts as an STT request in flight: a turn being corrected is a turn on its way
         stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
-        **({"on_vocabulary": fixer.set_vocabulary, "asr_in_flight": lambda: fixer.in_flight}
+        **({"on_vocabulary": _vocabulary_handler(fixer, dual), "asr_in_flight": lambda: fixer.in_flight}
            if fixer is not None else {}),
     )
     mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))
@@ -587,9 +612,11 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         view = await driver.start(body)
     except OrchestratorUnavailable as exc:
         logger.warning("orchestrator unavailable for interview %s: %s", interview_id, exc)
+        if dual is not None:
+            await dual.aclose()
         return False
 
-    session = _build_orchestrator_session(config)
+    session = _build_orchestrator_session(config, **({"stt_inner": dual} if dual is not None else {}))
     driver.session = session
     user_busy.attach(session)
     agent_busy.attach(session)

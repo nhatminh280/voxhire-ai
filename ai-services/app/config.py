@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import field_validator
@@ -224,6 +224,9 @@ class Settings(BaseSettings):
     orchestrator_vad_min_speech_s: float = 0.25
     # (Claude chọn) tắt tới khi qua cổng (Task 12): sửa lỗi ASR (thuật ngữ tiếng Anh) trong lời ứng viên tiếng Việt
     asr_fix_enabled: bool = False
+    # (Claude chọn) tắt tới khi qua cổng (Task 12): lớp 1, mỗi đoạn STT gọi Groq hai lần (có / không prompt từ vựng) và chặn
+    # câu hỏng. Chỉ có tác dụng khi asr_fix_enabled bật và buổi là tiếng Việt; "off" thì STT y như cũ
+    asr_fix_whisper_prompt: Literal["off", "list", "natural"] = "off"
 
     # Monitoring — OpenTelemetry export to Arize Phoenix UI (local)
     otel_enabled: bool = False                            # turn tracing on/off

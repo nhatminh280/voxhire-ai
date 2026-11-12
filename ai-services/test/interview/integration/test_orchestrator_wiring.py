@@ -2944,3 +2944,120 @@ async def test_the_wiring_hands_the_driver_the_fixers_count_only_with_a_fixer(mo
     fixer.in_flight = 0
     rig.session.emit("close", None)
     await rig.finish(task)
+
+
+# ---------- layer 1 in the worker: dual STT (Task 9b) ----------
+
+class _PromptSTT(stt.STT):
+    """Built by the faked ``build_stt``: remembers the prompt it was given."""
+
+    def __init__(self) -> None:
+        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
+        self.prompts: list[str] = []
+
+    def update_options(self, *, prompt=None, **_kw) -> None:
+        self.prompts.append(prompt)
+
+    async def _recognize_impl(self, buffer, *, language=None, conn_options):
+        raise NotImplementedError
+
+
+def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
+    from app.asr_fix.dual_stt import DualPromptSTT  # noqa: F401 (documented by the asserts below)
+
+    built: list[_PromptSTT] = []
+
+    def fake_build_stt(settings, language=None):
+        built.append(_PromptSTT())
+        return built[-1]
+
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", fixer_on)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", style)
+    monkeypatch.setattr(agent_mod, "build_stt", fake_build_stt)
+    monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: ["k"] * len(texts))
+    rig = _Rig(monkeypatch)
+    seen: dict = {}
+
+    def build_session(config, **kw):
+        seen.update(kw)
+        return rig.session
+
+    monkeypatch.setattr(agent_mod, "_build_orchestrator_session", build_session)
+    return rig, built, seen
+
+
+async def test_vocabulary_updates_prompt_only_when_enabled(monkeypatch):
+    from app.asr_fix.dual_stt import DualPromptSTT
+    from app.asr_fix.prompt import build_whisper_prompt
+
+    # "natural": the fixer gets the terms, then the prompted STT gets the prompt built from the same terms (once)
+    rig, built, seen = _layer1_rig(monkeypatch, style="natural")
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    fixer, dual = rig.session.agent._fixer, seen["stt_inner"]
+    assert isinstance(dual, DualPromptSTT) and len(built) == 2  # plain + prompted, from build_stt
+    on_vocabulary = rig.driver.kwargs["on_vocabulary"]
+    assert on_vocabulary != fixer.set_vocabulary
+    await on_vocabulary(["FastAPI", "Redis"])
+    assert list(fixer.terms) == ["FastAPI", "Redis"]
+    assert built[1].prompts == [build_whisper_prompt(["FastAPI", "Redis"], "natural")] and built[0].prompts == []
+    assert built[1].prompts[0].startswith("Trong buổi phỏng vấn")
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+    # "list" builds the list prompt
+    rig, built, seen = _layer1_rig(monkeypatch, style="list")
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    await rig.driver.kwargs["on_vocabulary"](["Redis"])
+    assert built[1].prompts == ["Phỏng vấn tuyển dụng IT. Thuật ngữ: Redis."]
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+    # "off": no wrapper, the vocabulary goes to the fixer only, the session is built exactly as before
+    rig, built, seen = _layer1_rig(monkeypatch, style="off")
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    fixer = rig.session.agent._fixer
+    assert rig.driver.kwargs["on_vocabulary"] == fixer.set_vocabulary
+    assert seen == {} and built == []
+
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_layer1_needs_a_fixer(monkeypatch):
+    rig, built, seen = _layer1_rig(monkeypatch, style="natural", fixer_on=False)  # asr_fix_enabled off: no fixer
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert "on_vocabulary" not in rig.driver.kwargs and seen == {} and built == []
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+def test_layer1_not_for_other_languages(monkeypatch):
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "natural")
+    assert agent_mod._build_dual_stt("en", agent_mod._build_asr_fixer("en")) is None
+
+
+def test_whisper_prompt_setting_defaults_off():
+    assert Settings.model_fields["asr_fix_whisper_prompt"].default == "off"
+
+
+def test_orchestrator_session_puts_the_dual_stt_inside_the_probe(monkeypatch):
+    from app.agents.interview.stt_probe import ProbedSTT
+    from app.asr_fix.dual_stt import DualPromptSTT
+
+    seen = {}
+
+    class Fake:
+        def __init__(self, **kw) -> None:
+            seen.update(kw)
+
+    monkeypatch.setattr(agent_mod, "AgentSession", Fake)
+    monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
+    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
+    dual = DualPromptSTT(_PromptSTT(), _PromptSTT())
+    _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"), stt_inner=dual)
+    assert isinstance(seen["stt"], ProbedSTT) and seen["stt"].wrapped_stt is dual
