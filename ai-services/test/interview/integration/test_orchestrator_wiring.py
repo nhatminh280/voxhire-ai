@@ -3139,6 +3139,11 @@ def _lost_rig(sess: _CommitSess, reminding: asyncio.Event, *, fixer=None):
     return driver, voice
 
 
+def _lost_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.levelno == logging.WARNING and r.getMessage().startswith("candidate text not delivered")]
+
+
 async def _yield_final(monkeypatch, voice, text: str) -> None:
     _script_stt(monkeypatch, [_fin(text)])
     await _drain_stt(voice)
@@ -3172,7 +3177,7 @@ async def test_reminder_waits_for_a_final_lost_between_turns(monkeypatch, caplog
     driver, voice = _lost_rig(sess, reminding)
     room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=3.0, pending_turn=driver.has_pending_turn,
                          turn_has_text=lambda: driver.turn_has_text, on_committed_turn=voice.deliver_turn,
-                         on_turn_cleared=voice.clear_undelivered)
+                         on_turn_cleared=voice.on_turn_cleared)
     await _yield_final(monkeypatch, voice, SEG1)
     await _yield_final(monkeypatch, voice, SEG2)  # right after LiveKit's commit, before deliver_turn(seg1)
     voice.deliver_turn(SEG1.strip())
@@ -3190,18 +3195,22 @@ async def test_reminder_waits_for_a_final_lost_between_turns(monkeypatch, caplog
     assert voice.undelivered_finals() == 0
 
 
-async def test_cleared_turn_clears_tracked_finals(monkeypatch):
-    """The G2 commit path (here: nothing to send) clears LiveKit's turn, so the tracked FINALs go too."""
+async def test_cleared_turn_clears_tracked_finals(monkeypatch, caplog):
+    """The G2 commit path (here: nothing to send) clears LiveKit's turn, so the tracked FINALs go too, and the
+    loss is reported once, counts only (review I3: it used to be silent)."""
     sess, reminding = _CommitSess(), asyncio.Event()
     sess.auto_text = ""
     driver, voice = _lost_rig(sess, reminding)
     room, _ = _wire_g2(monkeypatch, sess, reminding, pending_turn=lambda: True, turn_has_text=lambda: True,
-                       on_committed_turn=voice.deliver_turn, on_turn_cleared=voice.clear_undelivered)
+                       on_committed_turn=voice.deliver_turn, on_turn_cleared=voice.on_turn_cleared)
     await _yield_final(monkeypatch, voice, SEG1)
     assert voice.undelivered_finals() == 1
-    room.emit("data_received", _violation("gaze_away"))
-    await _reminder_done(reminding, sess)
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
     assert sess.log.count("clear") >= 1 and voice.undelivered_finals() == 0
+    assert _lost_warnings(caplog) == [f"candidate text not delivered: 1 segments, {len(SEG1)} chars"]
+    assert not any("chỉ mục" in r.getMessage() for r in caplog.records)
 
 
 async def test_every_session_clear_goes_through_the_hook(monkeypatch):
@@ -3311,7 +3320,7 @@ async def test_worker_wires_the_undelivered_view_and_the_clear_hook(monkeypatch)
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     voice = rig.session.agent
-    assert seen["on_turn_cleared"] == voice.clear_undelivered
+    assert seen["on_turn_cleared"] == voice.on_turn_cleared
     assert rig.driver.kwargs["undelivered_finals"]() == 0
     _script_stt(monkeypatch, [_fin(SEG1)])
     await _drain_stt(voice)
@@ -3319,3 +3328,167 @@ async def test_worker_wires_the_undelivered_view_and_the_clear_hook(monkeypatch)
     rig.session.emit("close", None)
     await rig.finish(task)
     assert voice.undelivered_finals() == 0  # the session close clears it
+
+
+# ---------- lost-seg2 review, fix round 1 ----------
+
+async def test_a_long_answer_of_several_finals_is_not_reported_lost(monkeypatch, caplog):
+    """I1: the expiry runs from the NEWEST FINAL. Three FINALs spread over more than the TTL, delivered as one turn
+    (LiveKit commits 1.5 s after the last segment), are no loss."""
+    monkeypatch.setattr(agent_mod, "UNDELIVERED_TTL_S", 0.2)
+    voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
+    parts = [" phần một của câu trả lời dài", " phần hai tiếp theo", " phần ba cuối cùng"]
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        for part in parts:
+            await _yield_final(monkeypatch, voice, part)
+            await asyncio.sleep(0.12)  # the first FINAL is older than the TTL by the third
+        assert voice.undelivered_finals() == 3
+        voice.deliver_turn(" ".join(p.strip() for p in parts))
+        await asyncio.sleep(0.05)
+    assert _lost_warnings(caplog) == [] and voice.undelivered_finals() == 0
+
+
+async def test_no_expiry_while_the_candidate_speaks_or_a_request_is_in_flight(monkeypatch, caplog):
+    monkeypatch.setattr(agent_mod, "UNDELIVERED_TTL_S", 0.05)
+    busy = {"on": True}
+    voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0), busy=lambda: busy["on"])
+    await _yield_final(monkeypatch, voice, SEG1)
+    # a VAD segment is open (START seen, END not): the stt_node generator stays suspended
+    _script_stt(monkeypatch, [stt.SpeechEvent(type=_S)])
+    agen = voice.stt_node(None, None)
+    await agen.__anext__()
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        busy["on"] = False
+        await asyncio.sleep(0.2)
+        assert voice.undelivered_finals() == 1 and _lost_warnings(caplog) == []  # still speaking
+        _script_stt(monkeypatch, [stt.SpeechEvent(type=_E)])
+        await agen.aclose()  # the stream ends: no segment is open any more
+        await asyncio.sleep(0.2)
+        assert voice.undelivered_finals() == 0 and len(_lost_warnings(caplog)) == 1
+    # the hook says an STT request / fix is running: the same
+    caplog.clear()
+    await _yield_final(monkeypatch, voice, SEG2)
+    busy["on"] = True
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        await asyncio.sleep(0.2)
+        assert voice.undelivered_finals() == 1 and _lost_warnings(caplog) == []
+        busy["on"] = False
+        await asyncio.sleep(1.3)  # the busy re-check runs about once a second
+        assert voice.undelivered_finals() == 0 and len(_lost_warnings(caplog)) == 1
+    voice.clear_undelivered()
+
+
+@pytest.mark.parametrize("tail", [" Dạ.", " Vâng."])
+async def test_a_short_follow_up_contained_in_the_turn_text_stays_tracked(monkeypatch, caplog, tail):
+    """I2: tracked [A + 'Dạ.', 'Dạ.']; turn 1 is exactly A + 'Dạ.'. Containment alone would consume the follow-up
+    too and the reminder would play over its turn. The ordered run leaves it, and the reminder waits."""
+    first = " em dùng chỉ mục cho cột đó." + tail
+    sess, reminding = _CommitSess(), asyncio.Event()
+    driver, voice = _lost_rig(sess, reminding)
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=3.0, pending_turn=driver.has_pending_turn,
+                         turn_has_text=lambda: driver.turn_has_text, on_committed_turn=voice.deliver_turn,
+                         on_turn_cleared=voice.on_turn_cleared)
+    await _yield_final(monkeypatch, voice, first)
+    await _yield_final(monkeypatch, voice, tail)
+    voice.deliver_turn(first.strip())
+    await _settled(voice)
+    assert voice.undelivered_finals() == 1  # the follow-up is LiveKit's next turn
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await asyncio.sleep(0.2)
+        assert sess.log == [] and not reminding.is_set()  # the reminder waits for it
+        voice.deliver_turn(tail.strip())
+        await _settled(voice)
+        await _reminder_done(reminding, sess)
+    assert sess.commits == [] and _lost_warnings(caplog) == []
+
+
+async def test_a_turn_joined_from_whitespace_different_finals_matches_in_order(monkeypatch):
+    voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
+    await _yield_final(monkeypatch, voice, "  em dùng\n chỉ mục")
+    await _yield_final(monkeypatch, voice, " cho cột đó ")
+    await _yield_final(monkeypatch, voice, " tiếp theo")
+    voice.deliver_turn("em dùng chỉ mục cho cột đó")
+    assert voice.undelivered_finals() == 1
+
+
+async def test_entries_a_turn_steps_over_are_reported(monkeypatch, caplog):
+    """I3(b): FINALs older than the run a turn holds never reached deliver_turn; they are logged, counts only."""
+    voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
+    await _yield_final(monkeypatch, voice, " một câu cũ bị bỏ")
+    await _yield_final(monkeypatch, voice, SEG1)
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        voice.deliver_turn(SEG1.strip())
+        assert _lost_warnings(caplog) == [f"candidate text not delivered: 1 segments, {len(' một câu cũ bị bỏ')} chars"]
+        caplog.clear()
+        await _yield_final(monkeypatch, voice, SEG2)
+        voice.deliver_turn("một câu từ nguồn khác")  # no match: everything tracked is stepped over
+        assert _lost_warnings(caplog) == [f"candidate text not delivered: 1 segments, {len(SEG2)} chars"]
+    assert voice.undelivered_finals() == 0
+
+
+async def test_committed_text_is_delivered_before_the_clear_so_it_is_not_counted_lost(monkeypatch, caplog):
+    """I3(a): the G2 commit path delivers LiveKit's text first and clears after; delivered words are no loss, a
+    FINAL the commit did not hold is reported."""
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = SEG1.strip()
+    driver, voice = _lost_rig(sess, reminding)
+    room, _ = _wire_g2(monkeypatch, sess, reminding, pending_turn=lambda: True, turn_has_text=lambda: True,
+                       on_committed_turn=voice.deliver_turn, on_turn_cleared=voice.on_turn_cleared)
+    await _yield_final(monkeypatch, voice, SEG1)
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+        await _settled(voice)
+    assert _lost_warnings(caplog) == [] and voice.undelivered_finals() == 0
+    caplog.clear()
+    sess2, reminding2 = _CommitSess(), asyncio.Event()
+    sess2.auto_text = SEG1.strip()
+    driver2, voice2 = _lost_rig(sess2, reminding2)
+    room2, _ = _wire_g2(monkeypatch, sess2, reminding2, pending_turn=lambda: True, turn_has_text=lambda: True,
+                        on_committed_turn=voice2.deliver_turn, on_turn_cleared=voice2.on_turn_cleared)
+    await _yield_final(monkeypatch, voice2, SEG1)
+    await _yield_final(monkeypatch, voice2, SEG2)  # the commit text does not hold it
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room2.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding2, sess2)
+        await _settled(voice2)
+    assert _lost_warnings(caplog) == [f"candidate text not delivered: 1 segments, {len(SEG2)} chars"]
+
+
+async def test_the_deferral_timing_out_with_a_final_tracked_falls_back_to_the_commit(monkeypatch, caplog):
+    """G2-C gives up after its bound with a FINAL still tracked (LiveKit never delivers turn 2): the G2 commit runs
+    with timeout 0 (``turn_has_text``), delivers what LiveKit holds, nothing is lost and nothing stays pending."""
+    sess, reminding = _CommitSess(), asyncio.Event()
+    sess.auto_text = SEG2.strip()  # what LiveKit holds for its second turn
+    driver, voice = _lost_rig(sess, reminding)
+    room, _, _ = _wire_c(monkeypatch, sess, reminding, max_s=0.2, pending_turn=driver.has_pending_turn,
+                         turn_has_text=lambda: driver.turn_has_text, on_committed_turn=voice.deliver_turn,
+                         on_turn_cleared=voice.on_turn_cleared)
+    await _yield_final(monkeypatch, voice, SEG1)
+    await _yield_final(monkeypatch, voice, SEG2)
+    voice.deliver_turn(SEG1.strip())
+    await _settled(voice)
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        room.emit("data_received", _violation("gaze_away"))
+        await _reminder_done(reminding, sess)
+        await _settled(voice)
+    assert "commit:0.0:True" in sess.log  # a FINAL in hand: no wait for another one
+    assert any(m.endswith("timeout)") for m in _deferral_logs(caplog))
+    assert _lost_warnings(caplog) == []
+    assert voice.undelivered_finals() == 0 and driver.has_pending_turn() is False
+
+
+async def test_one_list_holds_the_text_and_the_fixer_record(monkeypatch):
+    """The fixer's segments and the tracked FINALs are one structure: a clear or an empty turn treats both alike,
+    and the next fix is not given a cleared turn's words as context."""
+    fixer = _FakeFixer()
+    voice = _voice(fixer)
+    await _yield_final(monkeypatch, voice, RAW_API)
+    assert len(voice._segments) == 1 and voice.undelivered_finals() == 1
+    voice.deliver_turn("")  # LiveKit committed nothing: both stay
+    assert len(voice._segments) == 1 and voice.undelivered_finals() == 1
+    voice.on_turn_cleared()
+    assert voice._segments == [] and voice.undelivered_finals() == 0
+    await _yield_final(monkeypatch, voice, " bằng async")
+    assert fixer.calls[-1][2] == []  # ``earlier``: the cleared turn's words are not context any more
