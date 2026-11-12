@@ -38,7 +38,7 @@ from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.asr_fix import phonetic
-from app.asr_fix.dual_stt import DualPromptSTT
+from app.asr_fix.dual_stt import DEFAULT_SILENCE_THRESHOLD_S, DualPromptSTT
 from app.asr_fix.fixer import AsrFixer
 from app.asr_fix.prompt import build_whisper_prompt
 from app.config import settings
@@ -307,12 +307,15 @@ def _build_asr_fixer(language: str | None) -> AsrFixer | None:
     return AsrFixer()
 
 
-def _build_dual_stt(language: str | None, fixer: AsrFixer | None) -> DualPromptSTT | None:
+def _build_dual_stt(language: str | None, fixer: AsrFixer | None,
+                    silence_threshold_s: float = DEFAULT_SILENCE_THRESHOLD_S) -> DualPromptSTT | None:
     """Layer 1: the session's STT as two Groq requests per segment (plain + vocabulary prompt). Only with a fixer (flag on,
-    Vietnamese) and a prompt style other than "off"; otherwise None and the STT is built exactly as before."""
+    Vietnamese) and a prompt style other than "off"; otherwise None and the STT is built exactly as before.
+    ``silence_threshold_s``: the session's end-of-turn silence, which sets how long the dual waits for its slower request."""
     if fixer is None or settings.asr_fix_whisper_prompt == "off":
         return None
-    return DualPromptSTT(build_stt(settings, language), build_stt(settings, language))
+    return DualPromptSTT(build_stt(settings, language), build_stt(settings, language),
+                         silence_threshold_s=silence_threshold_s)
 
 
 def _vocabulary_handler(fixer: AsrFixer, dual: DualPromptSTT | None):
@@ -587,7 +590,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
-    dual = _build_dual_stt(config.language, fixer)  # layer 1; None unless the fixer exists and the style is not "off"
+    dual = _build_dual_stt(config.language, fixer, config.silence_threshold_ms / 1000.0)  # layer 1; None unless the fixer exists and the style is not "off"
     driver = OrchestratorDriver(
         OrchestratorClient(settings.orchestrator_url),
         backend,
@@ -615,6 +618,10 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         if dual is not None:
             await dual.aclose()
         return False
+    except BaseException:  # the session never got the dual: close its two clients before the error goes on
+        if dual is not None:
+            await dual.aclose()
+        raise
 
     session = _build_orchestrator_session(config, **({"stt_inner": dual} if dual is not None else {}))
     driver.session = session

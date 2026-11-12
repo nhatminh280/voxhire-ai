@@ -2963,8 +2963,6 @@ class _PromptSTT(stt.STT):
 
 
 def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
-    from app.asr_fix.dual_stt import DualPromptSTT  # noqa: F401 (documented by the asserts below)
-
     built: list[_PromptSTT] = []
 
     def fake_build_stt(settings, language=None):
@@ -3061,3 +3059,31 @@ def test_orchestrator_session_puts_the_dual_stt_inside_the_probe(monkeypatch):
     dual = DualPromptSTT(_PromptSTT(), _PromptSTT())
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"), stt_inner=dual)
     assert isinstance(seen["stt"], ProbedSTT) and seen["stt"].wrapped_stt is dual
+
+
+async def test_dual_window_follows_the_session_silence_threshold(monkeypatch):
+    rig, built, seen = _layer1_rig(monkeypatch, style="natural")
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert abs(seen["stt_inner"]._window_s - 0.95) < 1e-9  # silence_threshold_ms 1500 - the VAD's 0,55 s
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    dual = agent_mod._build_dual_stt("vi", agent_mod._build_asr_fixer("vi"), 2.05)
+    assert abs(dual._window_s - 1.5) < 1e-9
+
+
+async def test_dual_is_closed_when_the_driver_fails_to_start(monkeypatch):
+    closed: list[str] = []
+    real_aclose = agent_mod.DualPromptSTT.aclose
+
+    async def aclose(self):
+        closed.append("dual")
+        await real_aclose(self)
+
+    monkeypatch.setattr(agent_mod.DualPromptSTT, "aclose", aclose)
+    _rig, _built, _seen = _layer1_rig(monkeypatch, style="natural")
+    rig = _Rig(monkeypatch, start_exc=RuntimeError("boom"))
+    task = rig.run()
+    with pytest.raises(RuntimeError):
+        await rig.finish(task)
+    assert closed == ["dual"]

@@ -1,17 +1,19 @@
 """Lớp 1 trong worker: STT gọi hai lần song song (có / không prompt) + chặn câu hỏng. Không có mạng."""
 import asyncio
+import dataclasses
 import logging
 import time
 from types import SimpleNamespace
 
 import pytest
 from livekit import rtc
-from livekit.agents import stt
+from livekit.agents import APIConnectionError, stt
+from livekit.agents.types import APIConnectOptions
 from livekit.plugins import openai as lk_openai
 
 from app.agents.interview.stt_probe import ProbedSTT
 from app.asr_fix import dual_stt
-from app.asr_fix.dual_stt import DualPromptSTT, guard_broken
+from app.asr_fix.dual_stt import VAD_SILENCE_S, DualPromptSTT, guard_broken, second_wait_s
 from app.asr_fix.prompt import LIST_FRAME, NATURAL_FRAME, build_whisper_prompt
 
 SECRET = "ung vien noi mot dieu rat bi mat ve du an"  # chữ của ứng viên: không bao giờ vào log
@@ -39,6 +41,7 @@ class FakeInner(stt.STT):
         self.text, self.delay, self.exc = text, delay, exc
         self.prompt = None
         self.calls: list[object] = []  # prompt có hiệu lực lúc yêu cầu bắt đầu
+        self.retries: list[int] = []  # max_retry của mỗi yêu cầu
         self.started = asyncio.Event()
         self.cancelled = False
         self.closed = False
@@ -56,6 +59,7 @@ class FakeInner(stt.STT):
 
     async def _recognize_impl(self, buffer, *, language=None, conn_options):
         self.calls.append(self.prompt)
+        self.retries.append(conn_options.max_retry)
         self.started.set()
         try:
             if self.delay:
@@ -71,7 +75,10 @@ class FakeInner(stt.STT):
         self.closed = True
 
 
-def _dual(plain: FakeInner, prompted: FakeInner, **kw) -> DualPromptSTT:
+def _dual(plain: FakeInner, prompted: FakeInner, window_s: float | None = None, **kw) -> DualPromptSTT:
+    """`window_s`: cửa sổ end-of-turn còn lại cho STT (W = ngưỡng im lặng - VAD_SILENCE_S)."""
+    if window_s is not None:
+        kw["silence_threshold_s"] = VAD_SILENCE_S + window_s
     d = DualPromptSTT(plain, prompted, **kw)
     d.set_prompt(PROMPT)
     return d
@@ -96,7 +103,7 @@ def _frame_phrases():
 
 def test_guard_broken_cases():
     plain = "em dùng fast a pi và redis cho dự án đó"  # 10 chữ
-    ok = "em dùng FastAPI và Redis cho dự án đó"  # 8 chữ: 0,8 * 10 = 8, không ngắn hơn
+    ok = "em dùng FastAPI và Redis cho dự án đó"  # 9 chữ: không ngắn hơn 0,8 * 10 = 8
     assert not guard_broken(ok, plain)
     for echo in _frame_phrases():  # lặp lại prompt
         assert guard_broken(echo, plain)
@@ -114,8 +121,18 @@ def test_guard_broken_cases():
     assert not guard_broken("a b c d e f g", "a b c d e f g h i j", ratio=0.7)
 
 
+def test_guard_long_boundary_is_exactly_one_and_a_half():
+    plain = " ".join(["a"] * 12)
+    assert not guard_broken(" ".join(["a"] * 18), plain)  # 1,5 x: không phải "dài" (2,3 - 0,8 = 1,4999... trước đây)
+    assert guard_broken(" ".join(["a"] * 19), plain)
+    assert not guard_broken(" ".join(["a"] * 9), " ".join(["a"] * 6))
+    assert guard_broken(" ".join(["a"] * 10), " ".join(["a"] * 6))
+
+
 def test_guard_ratio_is_the_measured_value():
-    assert dual_stt.GUARD_RATIO == 0.8 and dual_stt.PLAIN_WAIT_S == 0.6 and dual_stt.PROMPTED_WAIT_S == 0.6
+    assert dual_stt.GUARD_RATIO == 0.8 and dual_stt.VAD_SILENCE_S == 0.55
+    assert dual_stt.MIN_EXTRA_WAIT_S == 0.1 and dual_stt.MAX_EXTRA_WAIT_S == 0.6 and dual_stt.DEFAULT_SILENCE_THRESHOLD_S == 1.5
+    assert abs(DualPromptSTT(FakeInner(), FakeInner())._window_s - 0.95) < 1e-9  # mặc định: 1,5 - 0,55
 
 
 def test_guard_phrases_come_from_the_frames(monkeypatch):
@@ -209,47 +226,132 @@ async def test_a_recovered_request_emits_no_error_event():
 
 # ---------- chặn thời gian chờ ----------
 
-async def test_late_plain_and_late_prompted_bounds(caplog):
-    # prompted xong trước, plain quá muộn: dùng prompted sau PLAIN_WAIT_S
-    plain, prompted = FakeInner(PLAIN_TEXT, delay=1.0), FakeInner(PROMPTED_TEXT, delay=0.05)
-    d = _dual(plain, prompted, plain_wait_s=0.2, prompted_wait_s=0.2)
+def test_second_wait_deadline_formula():
+    # t0 = 0, cửa sổ W = 0,95, tối thiểu 0,1, tối đa 0,6 sau kết quả đầu (đồng hồ điều khiển được: số đưa thẳng vào)
+    assert abs(second_wait_s(0.0, 0.30, 0.30, 0.95) - 0.60) < 1e-9  # đầu về 0,3: tới 0,95 còn 0,65, kẹp ở trần 0,6
+    assert abs(second_wait_s(0.0, 0.50, 0.50, 0.95) - 0.45) < 1e-9  # tới hết cửa sổ
+    assert abs(second_wait_s(0.0, 0.90, 0.90, 0.95) - 0.10) < 1e-9  # sát hết cửa sổ: vẫn cho tối thiểu 0,1
+    assert abs(second_wait_s(0.0, 1.50, 1.50, 0.95) - 0.10) < 1e-9  # cửa sổ đã qua: chỉ 0,1
+    assert second_wait_s(0.0, 0.50, 0.70, 0.95) < 0.26  # đã trôi một phần
+    assert second_wait_s(0.0, 0.50, 5.0, 0.95) == 0.0  # không âm
+    assert abs(second_wait_s(0.0, 0.0, 0.0, 0.95) - 0.6) < 1e-9
+
+
+async def test_both_inside_the_window_pick_by_the_guard(caplog):
+    # cả hai về trong cửa sổ, dù bản thường muộn hơn 0,2 s sau bản có prompt: kiểm độ dài chạy được
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.25), FakeInner("em dùng", delay=0.05)  # prompted ngắn
+    d = _dual(plain, prompted, window_s=0.5)
+    assert await _run(d) == PLAIN_TEXT
+    assert any("chose plain (short)" in r.getMessage() for r in caplog.records)
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.05), FakeInner(PROMPTED_TEXT, delay=0.25)
+    assert await _run(_dual(plain, prompted, window_s=0.5)) == PROMPTED_TEXT
+    assert any("chose prompted (ok)" in r.getMessage() for r in caplog.records)
+
+
+async def test_prompted_first_late_plain_uses_prompted_at_the_deadline(caplog):
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=2.0), FakeInner(PROMPTED_TEXT, delay=0.05)
+    d = _dual(plain, prompted, window_s=0.3, min_extra_wait_s=0.0, max_extra_wait_s=0.6)
     t0 = time.perf_counter()
     assert await _run(d) == PROMPTED_TEXT
-    assert time.perf_counter() - t0 < 0.05 + 0.2 + 0.15
+    took = time.perf_counter() - t0
+    assert 0.25 < took < 0.3 + 0.15  # hạn = t0 + W (0,3), không phải t_first + 0,6
     assert plain.cancelled
     assert any("chose prompted (plain_late)" in r.getMessage() for r in caplog.records)
-    # plain xong trước, prompted quá muộn: dùng plain sau PROMPTED_WAIT_S
-    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.05), FakeInner(PROMPTED_TEXT, delay=1.0)
-    d = _dual(plain, prompted, plain_wait_s=0.2, prompted_wait_s=0.2)
+    assert any("plain >" in r.getMessage() for r in caplog.records)  # bản bị huỷ ghi dạng ">N ms"
+
+
+async def test_plain_first_late_prompted_uses_plain_at_the_deadline(caplog):
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.05), FakeInner(PROMPTED_TEXT, delay=2.0)
+    d = _dual(plain, prompted, window_s=0.3, min_extra_wait_s=0.0)
     t0 = time.perf_counter()
     assert await _run(d) == PLAIN_TEXT
-    assert time.perf_counter() - t0 < 0.05 + 0.2 + 0.15
+    assert 0.25 < time.perf_counter() - t0 < 0.3 + 0.15
     assert prompted.cancelled
     assert any("chose plain (prompted_late)" in r.getMessage() for r in caplog.records)
 
 
-async def test_other_request_inside_the_wait_is_used():
-    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.15), FakeInner("em dùng", delay=0.02)  # prompted ngắn
-    d = _dual(plain, prompted, plain_wait_s=0.5)
+async def test_after_the_window_the_other_still_gets_the_minimum():
+    # cửa sổ đã hết lúc kết quả đầu về: vẫn chờ MIN_EXTRA (0,2 ở đây), bản kia về trong hạn đó thì được dùng
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.2), FakeInner("em dùng", delay=0.05)
+    d = _dual(plain, prompted, window_s=0.0, min_extra_wait_s=0.3)
+    assert await _run(d) == PLAIN_TEXT  # plain về sau 0,2 s < 0,05 + 0,3: kiểm độ dài bắt được prompted ngắn
+
+
+async def test_the_extra_wait_never_exceeds_the_cap():
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=2.0), FakeInner(PROMPTED_TEXT, delay=0.01)
+    d = _dual(plain, prompted, window_s=5.0, max_extra_wait_s=0.2)  # cửa sổ rất dài nhưng trần 0,2 s
     t0 = time.perf_counter()
-    assert await _run(d) == PLAIN_TEXT  # plain về trong hạn nên kiểm độ dài chạy được
-    assert time.perf_counter() - t0 < 0.15 + 0.15
+    assert await _run(d) == PROMPTED_TEXT
+    assert time.perf_counter() - t0 < 0.2 + 0.15
 
 
 async def test_late_plain_with_an_echoing_prompted_waits_for_plain(caplog):
     echo = "Trong buổi phỏng vấn, ứng viên nói về FastAPI và Redis."
     plain, prompted = FakeInner(PLAIN_TEXT, delay=0.3), FakeInner(echo, delay=0.01)
-    d = _dual(plain, prompted, plain_wait_s=0.05)
+    d = _dual(plain, prompted, window_s=0.05, min_extra_wait_s=0.0)
     assert await _run(d) == PLAIN_TEXT  # tiếng vọng thì không dùng được dù plain muộn
     assert not plain.cancelled
     assert any("chose plain (echo)" in r.getMessage() for r in caplog.records)
 
 
-async def test_late_plain_failing_after_an_echo_keeps_the_segment():
+async def test_late_plain_with_an_empty_prompted_waits_for_plain(caplog):
+    # I2: prompted rỗng về trước, plain có chữ nhưng muộn: không được bỏ đoạn
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.3), FakeInner("", delay=0.01)
+    d = _dual(plain, prompted, window_s=0.05, min_extra_wait_s=0.0)
+    assert await _run(d) == PLAIN_TEXT
+    assert not plain.cancelled
+
+
+async def test_plain_failing_after_an_echo_raises_plain_error():
+    # I1: không còn bản thường để kiểm thì chữ vọng prompt (mang thuật ngữ JD) không được trả về: như khi chỉ có yêu cầu thường
     echo = "Trong buổi phỏng vấn, ứng viên nói về FastAPI và Redis."
-    plain, prompted = FakeInner(exc=ValueError("x"), delay=0.15), FakeInner(echo, delay=0.01)
-    d = _dual(plain, prompted, plain_wait_s=0.05)
-    assert await _run(d) == echo  # không còn gì khác: không mất đoạn
+    plain, prompted = FakeInner(exc=ValueError("plain down"), delay=0.15), FakeInner(echo, delay=0.01)
+    with pytest.raises(ValueError, match="plain down"):
+        await _run(_dual(plain, prompted, window_s=0.05, min_extra_wait_s=0.0))
+
+
+async def test_plain_failing_first_then_prompted_echo_raises_plain_error():
+    echo = "Phỏng vấn tuyển dụng IT. Thuật ngữ: FastAPI, Redis."
+    plain, prompted = FakeInner(exc=ValueError("plain down"), delay=0.01), FakeInner(echo, delay=0.1)
+    with pytest.raises(ValueError, match="plain down"):
+        await _run(_dual(plain, prompted))
+
+
+async def test_plain_failing_then_prompted_empty_raises_plain_error():
+    plain, prompted = FakeInner(exc=ValueError("plain down"), delay=0.01), FakeInner("", delay=0.05)
+    with pytest.raises(ValueError, match="plain down"):
+        await _run(_dual(plain, prompted))
+
+
+async def test_prompted_failing_first_then_plain_later(caplog):
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.2), FakeInner(exc=ValueError("429"), delay=0.01)
+    assert await _run(_dual(plain, prompted, window_s=0.05)) == PLAIN_TEXT  # plain muộn hơn cửa sổ: vẫn chờ, đoạn không mất
+    assert any("chose plain (prompted_failed)" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_request_that_cancels_itself_counts_as_failed():
+    class SelfCancel(FakeInner):
+        async def _recognize_impl(self, buffer, *, language=None, conn_options):
+            raise asyncio.CancelledError
+
+    assert await _run(_dual(FakeInner(PLAIN_TEXT, delay=0.05), SelfCancel())) == PLAIN_TEXT
+    assert await _run(_dual(SelfCancel(), FakeInner(PROMPTED_TEXT, delay=0.05))) == PROMPTED_TEXT
+
+
+async def test_prompted_request_does_not_retry_but_plain_keeps_the_policy():
+    plain, prompted = FakeInner(PLAIN_TEXT), FakeInner(PROMPTED_TEXT)
+    conn = APIConnectOptions(max_retry=3, retry_interval=0.1, timeout=7.0)
+    ev = await asyncio.wait_for(_dual(plain, prompted).recognize(_audio(), conn_options=conn), WAIT)
+    assert ev.alternatives[0].text == PROMPTED_TEXT
+    assert plain.retries == [3] and prompted.retries == [0]
+    assert dataclasses.replace(conn, max_retry=0).timeout == 7.0  # chỉ max_retry đổi
+    # prompted hỏng với APIError: gọi đúng một lần (không thử lại), đoạn dùng plain ngay, không chờ hết hạn
+    err = APIConnectionError("429")
+    plain, prompted = FakeInner(PLAIN_TEXT, delay=0.05), FakeInner(exc=err)
+    t0 = time.perf_counter()
+    ev = await asyncio.wait_for(_dual(plain, prompted).recognize(_audio(), conn_options=conn), WAIT)
+    assert ev.alternatives[0].text == PLAIN_TEXT and len(prompted.calls) == 1
+    assert time.perf_counter() - t0 < 0.4
 
 
 # ---------- huỷ ----------
@@ -266,7 +368,7 @@ async def test_cancel_cancels_both():
 
 async def test_cancel_during_the_wait_cancels_the_other():
     plain, prompted = FakeInner(PLAIN_TEXT, delay=5), FakeInner(PROMPTED_TEXT, delay=0.01)
-    task = asyncio.create_task(_dual(plain, prompted, plain_wait_s=3).recognize(_audio()))
+    task = asyncio.create_task(_dual(plain, prompted, window_s=3, max_extra_wait_s=3).recognize(_audio()))
     await asyncio.wait_for(plain.started.wait(), WAIT)
     await asyncio.sleep(0.1)  # prompted đã xong, đang chờ plain
     task.cancel()
