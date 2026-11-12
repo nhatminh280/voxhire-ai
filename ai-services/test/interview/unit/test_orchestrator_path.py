@@ -3616,3 +3616,68 @@ async def test_replay_without_an_stt_hook_is_as_before(fast_cut):
     rig.driver.note_dropped_transcript()
     await _settle(rig)
     assert rig.said == ["Một", "Một", "Hai"]
+
+
+# ---------- live run g2: a FINAL yielded to LiveKit but not delivered yet is a turn on its way ----------
+
+async def test_r4b_waits_for_an_undelivered_final(fast_cut, monkeypatch, caplog):
+    """The quiet tail is over and nothing is in flight, but a FINAL waits inside LiveKit: no replay over it."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)  # generous: CI load must not hit the deadline
+    rig = await _cut_two_says()
+    waiting = {"n": 1}
+    rig.driver._undelivered_finals = lambda: waiting["n"]
+    rig.driver.note_dropped_transcript()
+    await asyncio.sleep(0.15)  # past the grace (0.05 s): without the hook the reply is replayed here
+    assert rig.said == ["Một"]
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        waiting["n"] = 0  # LiveKit delivered it
+        rig.driver.note_user_text()
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: text" in caplog.text
+    assert rig.driver._continuation  # the turn that follows still merges
+
+
+async def test_an_undelivered_final_that_never_arrives_cannot_hold_the_replay_guard(fast_cut, caplog):
+    rig = await _cut_two_says()
+    rig.driver._undelivered_finals = lambda: 1
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_dropped_transcript()
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: busy" in caplog.text
+
+
+async def test_a_failing_undelivered_hook_counts_as_not_busy(fast_cut):
+    rig = await _cut_two_says()
+
+    def boom() -> int:
+        raise RuntimeError("bug")
+
+    rig.driver._undelivered_finals = boom
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+
+
+async def test_has_pending_turn_true_while_a_final_waits_inside_livekit():
+    """Turn 1 was delivered (its text consumed, the quiet window over); seg2's FINAL is yielded, not delivered."""
+    rig = Rig(busy=False, stopped_at=1.0)
+    waiting = {"n": 0}
+    rig.driver._undelivered_finals = lambda: waiting["n"]
+    rig.clock.t = 10.0
+    rig.driver.note_user_text()
+    await rig.driver.on_candidate_turn(ANSWER)
+    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False
+    waiting["n"] = 1
+    assert rig.driver.has_pending_turn() is True and rig.driver.turn_has_text is True
+    waiting["n"] = 0
+    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False
+
+
+async def test_has_pending_turn_ignores_a_failing_undelivered_hook():
+    rig = Rig(busy=False, stopped_at=1.0)
+
+    def boom() -> int:
+        raise RuntimeError("bug")
+
+    rig.driver._undelivered_finals = boom
+    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False

@@ -176,7 +176,8 @@ class OrchestratorDriver:
                  stt_in_flight: Callable[[], int] | None = None,
                  clock: Callable[[], float] = time.monotonic, report_playout: bool = False,
                  on_vocabulary: Callable[[list[str]], Awaitable[None]] | None = None,
-                 asr_in_flight: Callable[[], int] | None = None) -> None:
+                 asr_in_flight: Callable[[], int] | None = None,
+                 undelivered_finals: Callable[[], int] | None = None) -> None:
         self._client = client
         self._backend = backend
         self._id = interview_id
@@ -198,6 +199,10 @@ class OrchestratorDriver:
         # R4b: ASR fixes running now (the fixer's own count). A turn being corrected is a real turn on its way,
         # so the replay of a cut reply waits for it like for the quiet tail (as it does for an STT request in flight).
         self._asr_in_flight = asr_in_flight
+        # Live run g2: FINALs the voice agent yielded to LiveKit that no turn has delivered yet. LiveKit commits ~1.5 s
+        # after the VAD end with the text it has; a FINAL that arrives right after forms a second turn. While it
+        # waits there the answer is not complete, even though the first turn already closed ``_turn_has_text``.
+        self._undelivered_finals = undelivered_finals
         self._clock = clock
         # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
         # window from then. Off by default (Claude chọn): the real worker turns it on.
@@ -291,18 +296,31 @@ class OrchestratorDriver:
         self._turn_has_text = True
         self._last_segment_outcome_at = self._clock()
 
+    def _final_waiting(self) -> bool:
+        """A FINAL was yielded to LiveKit and no turn has delivered it yet. Never raises: a failing hook counts as
+        nothing waiting."""
+        if self._undelivered_finals is None:
+            return False
+        try:
+            return self._undelivered_finals() > 0
+        except Exception:  # noqa: BLE001 - a hook must never break the pending-turn checks
+            return False
+
     @property
     def turn_has_text(self) -> bool:
-        """G2: a kept FINAL is in the open turn (it has not been sent yet)."""
-        return self._turn_has_text
+        """G2: a kept FINAL is in the open turn (it has not been sent yet), or one yielded to LiveKit is still
+        waiting for its turn to be delivered."""
+        return self._turn_has_text or self._final_waiting()
 
     def has_pending_turn(self) -> bool:
         """G2: the candidate has a turn a proctoring reminder must commit, not drop. Pending when: a kept
         FINAL is not sent yet; they speak now; an STT request is running (a segment is being transcribed);
         or they stopped a moment ago (quiet window) and no segment outcome (kept / dropped / empty) has
         come since (``>=``: no outcome yet counts as pending). Whether LiveKit already delivered an
-        earlier segment does not matter: a later segment may still be on its way."""
-        if self._turn_has_text:
+        earlier segment does not matter: a later segment may still be on its way. A FINAL yielded to LiveKit
+        and not delivered yet (``undelivered_finals``) keeps the turn pending whatever else says: it forms
+        LiveKit's next turn (live run g2)."""
+        if self._turn_has_text or self._final_waiting():
             return True
         if self._user_speaking is None or self._user_stopped_at is None or self._stt_in_flight is None:
             return self._user_busy()
@@ -366,8 +384,9 @@ class OrchestratorDriver:
     def _stt_busy(self) -> bool:
         """R4b: the candidate's answer is still on its way: an STT request is running (``stt_in_flight``, which
         the worker wiring already adds the fixer's count to) or an ASR fix is (``asr_in_flight``). A boolean, so
-        the two hooks never double count. Never raises: a failing hook counts as not busy."""
-        for hook in (self._stt_in_flight, self._asr_in_flight):
+        the hooks never double count. A FINAL yielded to LiveKit and not delivered yet (``undelivered_finals``) is
+        a real answer on its way too. Never raises: a failing hook counts as not busy."""
+        for hook in (self._stt_in_flight, self._asr_in_flight, self._undelivered_finals):
             if hook is None:
                 continue
             try:

@@ -292,6 +292,22 @@ def uses_orchestrator(language: str | None, languages: list[str]) -> bool:
     return bool(lang) and any(lang.startswith(p.lower()) for p in languages if p)
 
 
+# A FINAL the stt_node yielded and no ``deliver_turn`` consumed yet is a candidate turn still on its way inside LiveKit.
+# After this long it counts as lost (LiveKit skipped its end-of-turn, e.g. during an uninterruptible reminder): it is
+# forgotten and ONE warning with counts is logged, so a dropped turn can never keep the session pending (Claude chọn:
+# above the 6 s reminder deferral bound, so the deferral gives up first and the G2 commit rescues the text).
+UNDELIVERED_TTL_S = 8.0
+
+
+class _Yielded(NamedTuple):
+    """One FINAL handed to LiveKit and not yet delivered: its words (stripped, for matching), its length as
+    yielded (for the lost-turn warning) and when it was yielded (``time.monotonic``)."""
+
+    text: str
+    chars: int
+    at: float
+
+
 class _Seg(NamedTuple):
     """One corrected STT segment of the open turn: its words as yielded, the audit record, the fix time."""
 
@@ -367,6 +383,11 @@ class OrchestratorVoiceAgent(Agent):
         # turn (a reminder, an interrupted answer), so deliver_turn takes the whole list and keeps only the
         # segments whose words are in the turn's text (Claude chọn).
         self._segments: list[_Seg] = []
+        # The FINALs yielded to LiveKit that no deliver_turn has taken yet, with or without a fixer (live run g2:
+        # a FINAL that reaches LiveKit just after its commit forms a second turn; until that one is delivered the
+        # candidate's answer is not complete). In memory only, never logged.
+        self._undelivered: list[_Yielded] = []
+        self._undelivered_handle: asyncio.TimerHandle | None = None  # expires the oldest one
         self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
 
     @staticmethod
@@ -409,6 +430,60 @@ class OrchestratorVoiceAgent(Agent):
         self._segments = taken[hits[-1] + 1:]
         return [taken[i] for i in hits]
 
+    # ----- FINALs waiting inside LiveKit (live run g2) -----
+
+    def undelivered_finals(self) -> int:
+        """How many FINALs the stt_node yielded that no ``deliver_turn`` has taken yet (the driver reads this as
+        "a turn is still on its way"). One that waited longer than ``UNDELIVERED_TTL_S`` is dropped first."""
+        if self._undelivered and time.monotonic() - self._undelivered[0].at >= UNDELIVERED_TTL_S:
+            self._expire_undelivered()
+        return len(self._undelivered)
+
+    def clear_undelivered(self) -> None:
+        """LiveKit's turn was cleared (a reminder, the session closed): nothing yielded is coming any more."""
+        self._undelivered = []
+        self._arm_undelivered_timer()
+
+    def _track_yielded(self, text: str) -> None:
+        self._undelivered.append(_Yielded(text.strip(), len(text), time.monotonic()))
+        if self._undelivered_handle is None:
+            self._arm_undelivered_timer()
+
+    def _take_undelivered(self, text: str) -> None:
+        """A turn was delivered: the FINALs whose words are inside ``text`` are consumed (like ``_take_segments``:
+        plain containment; the ones before the last match are stale and go too; the ones after it are newer than
+        this turn and stay for the next). An empty turn consumes nothing (LiveKit committed no words); a turn
+        with no match drops them all: nothing says which turn they belong to."""
+        if not self._undelivered or not text.strip():
+            return
+        hits = [i for i, y in enumerate(self._undelivered) if y.text and y.text in text]
+        self._undelivered = self._undelivered[hits[-1] + 1:] if hits else []
+        self._arm_undelivered_timer()
+
+    def _expire_undelivered(self) -> None:
+        """Forget the FINALs older than the TTL: ONE warning (counts only) that this candidate text was lost."""
+        now = time.monotonic()
+        gone = [y for y in self._undelivered if now - y.at >= UNDELIVERED_TTL_S]
+        if gone:
+            self._undelivered = [y for y in self._undelivered if now - y.at < UNDELIVERED_TTL_S]
+            logger.warning("candidate text not delivered: %d segments, %d chars", len(gone),
+                           sum(y.chars for y in gone))
+        self._arm_undelivered_timer()
+
+    def _arm_undelivered_timer(self) -> None:
+        """One timer, set for the oldest FINAL's expiry (none when the list is empty); re-armed after any change."""
+        if self._undelivered_handle is not None:
+            self._undelivered_handle.cancel()
+            self._undelivered_handle = None
+        if not self._undelivered:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no loop (a sync caller): the next read expires them
+            return
+        delay = max(0.0, self._undelivered[0].at + UNDELIVERED_TTL_S - time.monotonic()) + 0.001
+        self._undelivered_handle = loop.call_later(delay, self._expire_undelivered)
+
     async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
         """R1: drop a FINAL transcript that is a known STT hallucination; other events pass.
 
@@ -446,6 +521,8 @@ class OrchestratorVoiceAgent(Agent):
                     continue
                 if text and self._fixer is not None:
                     ev = await self._fix_final(ev, text)
+                if text:  # what LiveKit now holds for its turn: the fixed words, or the raw ones
+                    self._track_yielded(ev if isinstance(ev, str) else ev.alternatives[0].text)
                 if text and self._on_text is not None:
                     try:
                         self._on_text()
@@ -464,6 +541,7 @@ class OrchestratorVoiceAgent(Agent):
         G2: a turn a proctoring reminder committed comes in here too (LiveKit does not run
         ``on_user_turn_completed`` while a reminder that cannot be interrupted is playing)."""
         segs = self._take_segments(text)  # first: a dropped turn must not leave its segments for the next one
+        self._take_undelivered(text)  # the same for the FINALs LiveKit was holding for this turn
         if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
             logger.info("dropped a hallucinated turn (%d chars)", len(text))
             self._call_hook(self._on_drop_turn, "on_drop_turn")
@@ -610,6 +688,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         user_stopped_at=lambda: user_busy.stopped_at,
         # the fixer's time counts as an STT request in flight: a turn being corrected is a turn on its way
         stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
+        # live run g2: a FINAL yielded to LiveKit and not delivered yet is a turn on its way (fixer or not)
+        undelivered_finals=lambda: voice.undelivered_finals(),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
         **({"on_vocabulary": _vocabulary_handler(fixer, dual), "asr_in_flight": lambda: fixer.in_flight}
            if fixer is not None else {}),
@@ -671,6 +751,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         pending_turn=driver.has_pending_turn,  # G2: commit the candidate's turn, do not drop it
         turn_has_text=lambda: driver.turn_has_text,
         on_committed_turn=voice.deliver_turn,
+        on_turn_cleared=voice.clear_undelivered,
         episodes=ProctorEpisodes(  # S1: count away episodes, not reminders
             end_after=_PROCTOR_END_AFTER,
             cooldown_s=_PROCTOR_REMINDER_COOLDOWN,
@@ -684,6 +765,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     @session.on("close")
     def _on_close(_ev) -> None:  # noqa: ANN001 (livekit event type)
+        voice.clear_undelivered()  # nothing yielded is coming any more (and its timer must not outlive the session)
         closed.set()  # reload / leave: R13a, handled after the loop
 
     # R13b (controller ruling, corrected): a network drop while the AgentSession is still open.
@@ -2106,6 +2188,7 @@ def _wire_proctoring(
     turn_has_text: Callable[[], bool] | None = None,
     on_committed_turn: Callable[[str], None] | None = None,
     reminder_due: asyncio.Event | None = None,
+    on_turn_cleared: Callable[[], None] | None = None,
 ) -> None:
     """React to anti-cheat signals the candidate's browser broadcasts.
 
@@ -2142,6 +2225,9 @@ def _wire_proctoring(
     playing. ``turn_has_text()`` True (a FINAL in hand) commits without waiting for another FINAL.
     The reminder never waits for the commit; the clean-up after it does (bounded). One commit at a
     time. Without ``pending_turn`` (legacy path) the turn is cleared as before.
+
+    ``on_turn_cleared`` (live run g2) is told each time LiveKit's turn was cleared, so the voice agent forgets
+    the FINALs it yielded for it.
 
     G2-C (same wiring): the commit above is now the fallback. A reminder that is due while
     ``pending_turn()`` is True first WAITS (polling every ``_PROCTOR_DEFER_POLL_S``, at most
@@ -2255,6 +2341,12 @@ def _wire_proctoring(
             session.clear_user_turn()
         except Exception as exc:  # noqa: BLE001 - no in-flight turn is fine
             logger.info("proctoring clear user turn skipped: %s", str(exc)[:120])
+            return
+        if on_turn_cleared is not None:  # the FINALs LiveKit held for that turn are gone with it
+            try:
+                on_turn_cleared()
+            except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
+                logger.warning("proctoring turn-cleared hook failed (%s)", type(exc).__name__)
 
     # G2: the reminder's commit of the candidate's turn, while it is in flight (one at a time)
     commit_fut: asyncio.Future | None = None
