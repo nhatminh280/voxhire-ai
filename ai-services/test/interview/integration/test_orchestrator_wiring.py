@@ -2045,3 +2045,70 @@ async def test_a_short_follow_up_contained_in_the_turn_text_stays_tracked(monkey
         await _settled(voice)
     assert voice.undelivered_finals() == 0 and _lost_warnings(caplog) == []
     assert sess.commits == []
+
+
+# ---------- silent proctoring through the real wiring ----------
+
+async def test_proctoring_through_the_real_orchestrator_wiring_is_silent_and_pushes(monkeypatch):
+    """Signals sent through the real ``_run_orchestrator_session`` wiring (the ``_Rig``): HR is told and the backend
+    gets the checkpoints; the candidate hears nothing, the session is not ended, nothing is muted.
+
+    6 high ``tab_switch`` signals (more than the old limit of 5 that used to end the interview), one ``info`` signal
+    and one high signal from a candidate identity (spoofed, dropped). The legacy ``entrypoint`` path is pinned
+    by the signature and source check in ``test_proctoring_silent.py`` and by the wiring having no session
+    parameter; a full legacy rig (prepare_session, agent, AgentSession) is not worth its cost here.
+    """
+    rig = _Rig(monkeypatch)
+    rig.ctx.job = SimpleNamespace(
+        room=SimpleNamespace(name="room-1", metadata=json.dumps({"proctor_t0": 1000.0})))
+    published: list[tuple] = []
+
+    async def publish_data(payload, *, reliable, destination_identities=None):
+        published.append((json.loads(payload), destination_identities))
+
+    rig.ctx.room.local_participant = SimpleNamespace(publish_data=publish_data)
+    upserts: list[tuple] = []
+
+    async def upsert_proctor_checkpoints(interview_id, cps):
+        upserts.append((interview_id, list(cps)))
+        return True
+
+    rig.backend.upsert_proctor_checkpoints = upsert_proctor_checkpoints
+
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    said = list(rig.session.said)
+
+    def send(payload: dict, participant=None) -> None:
+        rig.ctx.room.emit(
+            "data_received", SimpleNamespace(data=json.dumps(payload).encode(), participant=participant))
+
+    for i in range(6):
+        send({"type": "proctor:violation", "kind": "tab_switch", "severity": "high", "ts": 1012.0 + 20.0 * i})
+    send({"type": "proctor:violation", "kind": "detection_unsupported", "severity": "info", "ts": 1500.0})
+    send({"type": "proctor:violation", "kind": "phone_detected", "severity": "high", "ts": 1600.0},
+         participant=SimpleNamespace(identity="candidate-iv-1"))
+
+    async def until(cond, bound: float = WAIT) -> None:
+        async def poll() -> None:
+            while not cond():
+                await asyncio.sleep(0.01)
+        await asyncio.wait_for(poll(), bound)
+
+    await until(lambda: upserts)
+    assert rig.session.said == said  # nothing said to the candidate
+    assert rig.backend.ended == []
+    assert "shutdown" not in rig.log and not task.done()
+    await until(lambda: any(m.get("type") == "ui:proctor_count" and m["count"] == 6 for m, _ in published))
+    hr_messages = [(m, dest) for m, dest in published if str(m.get("type", "")).startswith("ui:proctor_")]
+    assert hr_messages and all(dest == ["hr-iv-1"] for _, dest in hr_messages)
+    assert not any(str(m.get("type", "")).startswith("control:mic") for m, _ in published)
+    first = upserts[0][1][0]
+    assert first.start_s == 12.0  # t0 came from the job snapshot, before connect
+    assert all(iv == "iv-1" for iv, _ in upserts)
+
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    await until(lambda: len(upserts[-1][1]) == 6, bound=5.0)
+    assert {cp.kind for cp in upserts[-1][1]} == {"tab_switch"}
+    assert rig.backend.ended == []  # the close did not end the interview either
