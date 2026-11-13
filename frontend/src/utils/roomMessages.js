@@ -249,22 +249,22 @@ export function phasesFromOutline(outline, language = 'en') {
   }))
 }
 
-// ui:proctor_count — the worker's warning counter (the one that ends the
-// session at `max`), shown to the candidate and the HR observer alike.
+// ui:proctor_count — silent proctoring (HR observer only; the candidate never
+// receives it). The message carries `count` and the newest `kind`; the count
+// the observer SHOWS is the number of distinct checkpoints it holds (see
+// utils/proctorCheckpoints.js), since the message count only covers the
+// current worker job. No `max` / `ending`: the AI never ends a session.
 export function initialProctorCount() {
-  return { count: 0, max: null, kind: null, ending: false }
+  return { count: 0, kind: null }
 }
 
 export function applyProctorCount(state, msg) {
   if (!msg || msg.type !== 'ui:proctor_count') return state
   const count = _num(msg.count)
   if (count === null || count < 0) return state
-  const max = _num(msg.max)
   return {
     count,
-    max: max !== null && max > 0 ? max : state.max,
     kind: typeof msg.kind === 'string' && msg.kind ? msg.kind : state.kind,
-    ending: msg.ending === true,
   }
 }
 

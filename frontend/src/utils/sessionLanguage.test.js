@@ -16,10 +16,6 @@ describe('sessionLang', () => {
 
 describe('roomText', () => {
   it('gives the candidate strings in the session language only', () => {
-    assert.equal(roomText('vi').warnings, 'Cảnh báo')
-    assert.equal(roomText('en').warnings, 'Warnings')
-    assert.match(roomText('vi').warningsHint(5), /5 cảnh báo/)
-    assert.match(roomText('en').warningsHint(null), /Too many/)
     assert.equal(roomText('vi').kinds.qa, 'Hỏi đáp')
   })
 })

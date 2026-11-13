@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
-import { fetchCandidate, subscribeToEvents } from '@/utils/interviews.js'
+import ProctorCheckpointList from '@/components/ProctorCheckpointList.jsx'
+import { fetchCandidate, fetchProctorCheckpoints, subscribeToEvents } from '@/utils/interviews.js'
 import { STATUS_LABEL } from '@/constants/candidate.js'
 import '@/App.css'
 
@@ -127,11 +128,21 @@ function isWarning(content) {
 export default function CandidateProfile({ candidateId }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  // Silent-proctoring checkpoints (B14): a failed / 404 read shows as empty.
+  const [checkpoints, setCheckpoints] = useState([])
 
   useEffect(() => {
     fetchCandidate(candidateId)
       .then(setData)
       .catch((e) => setError(e.message))
+  }, [candidateId])
+
+  useEffect(() => {
+    let cancelled = false
+    fetchProctorCheckpoints(candidateId)
+      .then((list) => { if (!cancelled) setCheckpoints(list) })
+      .catch(() => { if (!cancelled) setCheckpoints([]) })
+    return () => { cancelled = true }
   }, [candidateId])
 
   // The HR list's "Recording" shortcut links here with #recording: jump to
@@ -268,6 +279,10 @@ export default function CandidateProfile({ candidateId }) {
                 No recording available yet.
               </p>
             )}
+          </Section>
+
+          <Section icon="shield" title={`Mốc giám sát${checkpoints.length ? ` · ${checkpoints.length}` : ''}`}>
+            <ProctorCheckpointList checkpoints={checkpoints} maxHeight={320} />
           </Section>
         </div>
 

@@ -9,10 +9,6 @@ export function sessionLang(value) {
 
 const ROOM_TEXT = {
   en: {
-    warnings: 'Warnings',
-    warningsHint: (max) => (max
-      ? `Every detected violation adds one warning. At ${max} warnings the interview ends automatically.`
-      : 'Every detected violation adds one warning. Too many warnings end the interview automatically.'),
     question: 'Question',
     nowAsking: 'Now asking',
     kinds: { intro: 'Intro', quiz: 'Quiz', qa: 'Q&A', coding: 'Coding', wrapup: 'Wrap-up', closing: 'Your questions' },
@@ -24,10 +20,6 @@ const ROOM_TEXT = {
     supersededBody: 'You continued the interview in another tab or on another device, so this one was closed. You can close this page.',
   },
   vi: {
-    warnings: 'Cảnh báo',
-    warningsHint: (max) => (max
-      ? `Mỗi vi phạm bị phát hiện tính một cảnh báo. Đủ ${max} cảnh báo, buổi phỏng vấn tự kết thúc.`
-      : 'Mỗi vi phạm bị phát hiện tính một cảnh báo. Quá nhiều cảnh báo, buổi phỏng vấn tự kết thúc.'),
     question: 'Câu',
     nowAsking: 'Đang hỏi',
     kinds: { intro: 'Mở đầu', quiz: 'Trắc nghiệm', qa: 'Hỏi đáp', coding: 'Lập trình', wrapup: 'Kết thúc', closing: 'Bạn hỏi lại' },

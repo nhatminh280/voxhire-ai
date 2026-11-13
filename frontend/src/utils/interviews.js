@@ -466,6 +466,19 @@ export async function fetchCandidate(candidateId) {
   return res.json()
 }
 
+// Silent-proctoring checkpoints (B14), ordered by start_s: the HR observer's
+// first list and the post-interview review. HR owner JWT. Throws on any
+// non-2xx (404 while the backend has no B14 route); callers treat that as an
+// empty list.
+export async function fetchProctorCheckpoints(interviewId) {
+  const res = await fetch(`${API}/interviews/${interviewId}/proctor-checkpoints`, {
+    headers: authHeaders(),
+  })
+  if (!res.ok) throw new Error('Proctor checkpoints not available')
+  const data = await res.json()
+  return Array.isArray(data) ? data : []
+}
+
 // Subscribe to SSE events for an interview (HR pages). Returns a cleanup
 // function. EventSource cannot send headers, so the HR JWT rides in the query.
 // `onEvent` receives the parsed event object (e.g. { event: 'report_ready' }).

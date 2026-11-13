@@ -5,6 +5,7 @@ import HrQuestionPanel from '@/components/HrQuestionPanel.jsx'
 import NowAsking from '@/components/NowAsking.jsx'
 import PhaseSidebar from '@/components/PhaseSidebar.jsx'
 import ProctorBadge from '@/components/ProctorBadge.jsx'
+import ProctorCheckpointList from '@/components/ProctorCheckpointList.jsx'
 import LiveTranscript from '@/components/LiveTranscript.jsx'
 import { useLiveKit } from '@/hooks/useLiveKit.js'
 import {
@@ -18,10 +19,17 @@ import {
   nowAsking,
   sidebarFromProgress,
 } from '@/utils/roomMessages.js'
+import {
+  applyCheckpointMessage,
+  checkpointCount,
+  kindLabel,
+  seedCheckpoints,
+} from '@/utils/proctorCheckpoints.js'
 import { hrQuestionParts, mergeHrItems, upsertHrItem, withHrQuestions } from '@/utils/hrQuestions.js'
 import { roomText, sessionLang } from '@/utils/sessionLanguage.js'
 import {
   fetchInterview,
+  fetchProctorCheckpoints,
   fetchTranscript,
   hrControl,
   speakAsInterviewer,
@@ -37,15 +45,9 @@ import '@/App.css'
 // authenticated backend routes (hrControl / speakAsInterviewer) — never the
 // room's data channel.
 
-// HR sees the counter in English (the dashboard language) with the last kind.
+// "Now asking" labels in English (the dashboard language). The silent-proctoring
+// strings are Vietnamese, like the worker's checkpoint notes.
 const HR_LABELS = roomText('en')
-const KIND_LABELS = {
-  tab_switch: 'left the tab',
-  gaze_away: 'looked away',
-  multiple_faces: 'another face',
-  phone_detected: 'phone in view',
-  secondary_monitor: 'second monitor',
-}
 
 const centeredStyle = {
   flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -58,7 +60,12 @@ export default function ObserveRoom({ interviewId }) {
   const [errMsg, setErrMsg] = useState('')
   // Same room-message state as the candidate room (P11 reducers, reused).
   const [phaseProgress, setPhaseProgress] = useState(initialPhaseProgress)
+  // Newest checkpoint kind (ui:proctor_count) and the checkpoints themselves:
+  // merged by checkpoint_id, seeded from the backend, never replaced. The shown
+  // count is how many distinct ones are held, not the message's count (that
+  // only covers the current worker job; a candidate reload restarts it).
   const [proctorCount, setProctorCount] = useState(initialProctorCount)
+  const [checkpoints, setCheckpoints] = useState([])
   // Orchestrator sessions (vi): parts + question number (ui:progress).
   const [progress, setProgress] = useState(null)
   // The observer's own live questions (ui:hr_questions, sent to HR only).
@@ -108,6 +115,8 @@ export default function ObserveRoom({ interviewId }) {
       setPhaseProgress((p) => applyPhaseEvent(p, msg))
     } else if (msg.type === 'ui:proctor_count') {
       setProctorCount((c) => applyProctorCount(c, msg))
+    } else if (msg.type === 'ui:proctor_checkpoint' || msg.type === 'ui:proctor_checkpoints') {
+      setCheckpoints((list) => applyCheckpointMessage(list, msg))
     } else if (msg.type === 'ui:progress') {
       setProgress((p) => applyProgress(p, msg))
     } else if (msg.type === 'ui:hr_questions') {
@@ -152,6 +161,20 @@ export default function ObserveRoom({ interviewId }) {
       .catch(() => {})
     return () => { cancelled = true }
   }, [interviewId, livekit.status, livekit.reconnects])
+
+  // Checkpoint seed (B14 route): on mount and on every (re)connect, merged
+  // with whatever the room already sent. A 404 / failure leaves the list as
+  // the live messages build it.
+  useEffect(() => {
+    if (phase !== 'observing') return
+    let cancelled = false
+    fetchProctorCheckpoints(interviewId)
+      .then((fetched) => {
+        if (!cancelled) setCheckpoints((list) => seedCheckpoints(list, fetched))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [interviewId, phase, livekit.status, livekit.reconnects])
 
   // Safety net (same race as the candidate room): if the room drops after
   // having connected (the agent auto-ended and the worker tore the room down
@@ -323,6 +346,7 @@ export default function ObserveRoom({ interviewId }) {
       isLive={isLive}
       connecting={connecting}
       proctorCount={proctorCount}
+      checkpointTotal={checkpointCount(checkpoints)}
       now={now}
     >
       <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
@@ -431,6 +455,14 @@ export default function ObserveRoom({ interviewId }) {
                 )}
               </div>
 
+              {/* Silent proctoring: HR only, the candidate never sees it. */}
+              <div style={{ width: '100%', maxWidth: 460 }}>
+                <div style={{ fontSize: 11, color: 'var(--color-muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>
+                  Mốc giám sát · {checkpointCount(checkpoints)}
+                </div>
+                <ProctorCheckpointList checkpoints={checkpoints} />
+              </div>
+
               <HrQuestionPanel
                 interviewId={interviewId}
                 parts={hrParts}
@@ -523,7 +555,7 @@ export default function ObserveRoom({ interviewId }) {
 
 // ── Shared shell + state screens ──────────────────────────────────────────────
 
-function Shell({ interview, qNum, qTotal, isLive, connecting, proctorCount, now, children }) {
+function Shell({ interview, qNum, qTotal, isLive, connecting, proctorCount, checkpointTotal = 0, now, children }) {
   return (
     <div style={{ height: '100vh', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <header style={{
@@ -553,9 +585,8 @@ function Shell({ interview, qNum, qTotal, isLive, connecting, proctorCount, now,
             )}
             {proctorCount && isLive && (
               <ProctorBadge
-                state={proctorCount}
-                labels={HR_LABELS}
-                detail={proctorCount.kind ? KIND_LABELS[proctorCount.kind] || proctorCount.kind : null}
+                count={checkpointTotal}
+                detail={proctorCount.kind ? kindLabel(proctorCount.kind) : null}
               />
             )}
             <span style={{ fontSize: 12, color: 'var(--color-muted)' }}>

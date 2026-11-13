@@ -413,18 +413,18 @@ describe('phasesFromOutline', () => {
 })
 
 describe('ui:proctor_count', () => {
-  it('takes the worker count, max and last kind', () => {
+  it('takes the worker count and the newest kind', () => {
     const s = applyProctorCount(initialProctorCount(), {
-      type: 'ui:proctor_count', count: 2, max: 5, kind: 'tab_switch', ending: false,
+      type: 'ui:proctor_count', count: 2, kind: 'tab_switch',
     })
-    assert.deepEqual(s, { count: 2, max: 5, kind: 'tab_switch', ending: false })
+    assert.deepEqual(s, { count: 2, kind: 'tab_switch' })
   })
 
-  it('flags the final warning', () => {
+  it('ignores a leftover max / ending from an older worker', () => {
     const s = applyProctorCount(initialProctorCount(), {
       type: 'ui:proctor_count', count: 5, max: 5, kind: 'phone_detected', ending: true,
     })
-    assert.equal(s.ending, true)
+    assert.deepEqual(s, { count: 5, kind: 'phone_detected' })
   })
 
   it('ignores other types and malformed counts (same reference)', () => {
@@ -434,10 +434,10 @@ describe('ui:proctor_count', () => {
     assert.equal(applyProctorCount(s0, { type: 'ui:proctor_count', count: -1 }), s0)
   })
 
-  it('keeps the known max when a message omits it', () => {
-    const s1 = applyProctorCount(initialProctorCount(), { type: 'ui:proctor_count', count: 1, max: 5 })
+  it('keeps the known kind when a message omits it', () => {
+    const s1 = applyProctorCount(initialProctorCount(), { type: 'ui:proctor_count', count: 1, kind: 'gaze_away' })
     const s2 = applyProctorCount(s1, { type: 'ui:proctor_count', count: 2 })
-    assert.equal(s2.max, 5)
+    assert.equal(s2.kind, 'gaze_away')
   })
 })
 

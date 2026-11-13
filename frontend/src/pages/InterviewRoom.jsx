@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
 import RULES from '@/data/interviewRules.json'
 import NowAsking from '@/components/NowAsking.jsx'
-import ProctorBadge from '@/components/ProctorBadge.jsx'
 import { roomText } from '@/utils/sessionLanguage.js'
 import {
   HEARTBEAT_MS,
@@ -17,9 +16,7 @@ import { useLiveKit } from '@/hooks/useLiveKit.js'
 import { useCameraRecorder } from '@/hooks/useCameraRecorder.js'
 import { useProctoring } from '@/hooks/useProctoring.js'
 import {
-  applyProctorCount,
   applyProgress,
-  initialProctorCount,
   nowAsking,
   sidebarFromProgress,
   appendTranscriptTurn,
@@ -44,7 +41,7 @@ const PROCTORING_DELAY_MS = 25000
 function MicButton({ isLive, micMuted, micLocked, introSecsLeft, speaking, roomPhase, onToggle, audioBlocked, onEnableAudio, compact = false }) {
   const disabled = !isLive || roomPhase === 'final' || micLocked
   const introLocked = micLocked && introSecsLeft !== null && introSecsLeft > 0
-  const lockTitle = introLocked ? `Mic unlocks in ${introSecsLeft}s` : 'Mic locked by proctoring warning'
+  const lockTitle = introLocked ? `Mic unlocks in ${introSecsLeft}s` : 'Mic locked by the interviewer'
   const lockText = introLocked ? `${introSecsLeft}s` : 'Locked'
 
   if (compact) {
@@ -221,8 +218,6 @@ export default function InterviewRoom({ interviewId }) {
   // indicator (previously a dead useState(0)) and the phase sidebar. Stays at
   // its initial value with the engine flag off — inert by design.
   const [phaseProgress, setPhaseProgress] = useState(initialPhaseProgress)
-  // Proctoring warnings (ui:proctor_count): shown on purpose as a deterrent.
-  const [proctorCount, setProctorCount] = useState(initialProctorCount)
   // Orchestrator sessions (vi): parts + question number (ui:progress); the
   // rail and the "now asking" chip follow it instead of the plan outline.
   const [progress, setProgress] = useState(null)
@@ -346,8 +341,6 @@ export default function InterviewRoom({ interviewId }) {
       setProblemState((s) => applyProblemEvent(s, msg))
     } else if (msg.type === 'ui:phase_changed') {
       setPhaseProgress((p) => applyPhaseEvent(p, msg))
-    } else if (msg.type === 'ui:proctor_count') {
-      setProctorCount((c) => applyProctorCount(c, msg))
     } else if (msg.type === 'ui:progress') {
       setProgress((p) => applyProgress(p, msg))
     } else if (msg.type === 'ui:transcript') {
@@ -745,7 +738,6 @@ export default function InterviewRoom({ interviewId }) {
         livekit={livekit}
         recording={recorder.recording}
         selfStream={recorder.stream}
-        proctorCount={proctorCount}
         now={now}
         micMuted={micMuted}
         micLocked={micLocked}
@@ -785,7 +777,6 @@ export default function InterviewRoom({ interviewId }) {
       livekit={livekit}
       recording={recorder.recording}
       selfStream={recorder.stream}
-      proctorCount={proctorCount}
       now={now}
     >
       <div style={{ ...centeredStyle, flexDirection: 'column', gap: 32, padding: '32px 24px' }}>
@@ -918,7 +909,7 @@ function SelfViewDock({ stream }) {
 
 function Shell({
   interview, qNum, qTotal, phase, livekit, onSwitchMode, recording, selfStream, children,
-  micMuted, micLocked, introSecsLeft, isLive, onToggleMic, mode, proctorCount, now,
+  micMuted, micLocked, introSecsLeft, isLive, onToggleMic, mode, now,
 }) {
   return (
     <div style={{ height: '100vh', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -952,9 +943,6 @@ function Shell({
               <NowAsking now={now} labels={roomText(interview.language)} />
             ) : qTotal > 0 && (phase === 'chatting' || phase === 'final') && (
               <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>Q {qNum} / {qTotal}</span>
-            )}
-            {proctorCount && (phase === 'chatting' || phase === 'final') && (
-              <ProctorBadge state={proctorCount} labels={roomText(interview.language)} />
             )}
             <span style={{ fontSize: 12, color: 'var(--color-muted)' }}>
               {interview.candidate_name} · {interview.position}

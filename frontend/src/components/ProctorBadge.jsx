@@ -1,26 +1,21 @@
 import { Icon } from '@/components/icons.jsx'
 
-// The proctoring warning counter (ui:proctor_count). Shown on purpose to the
-// candidate as a deterrent, and to the HR observer: the same number the
-// worker uses to end the session. Each new warning re-mounts the chip (key
-// = count), which replays the flash animation.
-//
-// `labels`: { warnings, warningsHint(max) } — the session language for the
-// candidate, English for HR. `detail`: optional extra text (HR: last kind).
-export default function ProctorBadge({ state, labels, detail }) {
-  const { count = 0, max = null, ending = false } = state || {}
+// The silent-proctoring counter on the HR observer header (F14): how many
+// distinct checkpoints the page holds, plus the newest kind. HR only: the
+// candidate never sees any of it. Each new checkpoint re-mounts the chip
+// (key = count), which replays the flash animation.
+export default function ProctorBadge({ count, detail }) {
   const hot = count > 0
-  const text = max ? `${labels.warnings} ${count}/${max}` : `${labels.warnings} ${count}`
   return (
     <span
       key={count}
-      className={`pc ${hot ? 'pc--hot' : ''} ${ending ? 'pc--final' : ''}`}
-      title={labels.warningsHint(max)}
+      className={`pc ${hot ? 'pc--hot' : ''}`}
+      title="Số mốc giám sát khác nhau (chỉ HR thấy, ứng viên không biết)"
       role="status"
       aria-live="polite"
     >
       <Icon name="shield" size={12} />
-      {text}
+      {`Mốc giám sát ${count}`}
       {detail && <span className="pc__detail">· {detail}</span>}
     </span>
   )
