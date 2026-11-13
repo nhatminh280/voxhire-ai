@@ -83,3 +83,27 @@ def test_note_never_contains_detail_text():
     for t in (0, 3, 6, 14):
         cp = b.add("gaze_away", "high", T0 + t, T0 + t)
     assert cp.note == "Nhìn ra ngoài màn hình (4 tín hiệu trong khoảng 14 giây)"
+
+
+def test_put_back_of_an_older_snapshot_sends_the_latest_state():
+    b = _book()
+    b.add("gaze_away", "high", T0 + 1, T0 + 1)
+    sent = b.take_dirty()  # push in flight with n_signals 1
+    b.add("gaze_away", "high", T0 + 2, T0 + 2)  # the checkpoint grows meanwhile
+    b.put_back(sent)  # the push failed
+    again = b.take_dirty()
+    assert len(again) == 1 and again[0].n_signals == 2
+
+
+def test_nan_ts_uses_now():
+    b = _book()
+    cp = b.add("tab_switch", "high", float("nan"), T0 + 7)
+    assert cp is not None and cp.start_s == 7.0
+
+
+def test_an_id_merged_away_by_a_reorder_is_not_pushed():
+    b = _book()
+    b.add("gaze_away", "high", T0 + 5, T0 + 5)
+    b.add("gaze_away", "high", T0 + 3, T0 + 6)  # arrives late, earlier ts: the start moves to 3
+    ids = [c.checkpoint_id for c in b.take_dirty()]
+    assert ids == [f"iv:gaze_away:{T0 + 3:.3f}"]

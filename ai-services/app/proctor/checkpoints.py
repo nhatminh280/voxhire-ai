@@ -8,7 +8,9 @@ Episodes follow ``merge_signals`` (same kind, gap <= ``gap_s``).
 
 from __future__ import annotations
 
-from app.contracts import ProctorCheckpoint, ProctorSignal, Severity, SignalRecord
+import math
+
+from app.contracts import ProctorCheckpoint, ProctorEpisode, ProctorSignal, Severity, SignalRecord
 from app.proctor.episodes import EPISODE_GAP_S, merge_signals
 
 # Real ``kind`` strings emitted by frontend/src/hooks/useProctoring.js.
@@ -47,7 +49,7 @@ class CheckpointBook:
         """Record a signal; the checkpoint it opened or extended, None if not high."""
         if severity != Severity.high.value:
             return None
-        ts = now if ts is None else ts
+        ts = now if ts is None or not math.isfinite(ts) else ts  # missing / NaN browser time: when it arrived
         self._records.append(
             SignalRecord(signal=ProctorSignal(kind=kind, severity=Severity.high, ts=ts))
         )
@@ -73,16 +75,17 @@ class CheckpointBook:
     def take_dirty(self) -> list[ProctorCheckpoint]:
         """Checkpoints changed since the last take (latest state), then clear."""
         latest = {c.checkpoint_id: c for c in self._checkpoints}
-        out = [latest.get(cid, cp) for cid, cp in self._dirty.items()]
+        # an id a reordered signal merged away is not pushed (it never was, or the backend keeps the old row)
+        out = [latest[cid] for cid in self._dirty if cid in latest]
         self._dirty = {}
         return out
 
     def put_back(self, cps: list[ProctorCheckpoint]) -> None:
         """Mark checkpoints dirty again (their push failed)."""
         for cp in cps:
-            self._dirty[cp.checkpoint_id] = cp
+            self._dirty.setdefault(cp.checkpoint_id, cp)  # take_dirty sends the latest state anyway
 
-    def _build(self, ep) -> ProctorCheckpoint:
+    def _build(self, ep: ProctorEpisode) -> ProctorCheckpoint:
         start_s = max(0.0, round(ep.start_ts - self._t0, 1))
         end_s = max(0.0, round(ep.end_ts - self._t0, 1))
         return ProctorCheckpoint(
