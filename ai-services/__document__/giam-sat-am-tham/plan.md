@@ -84,7 +84,7 @@ def test_start_s_is_relative_and_never_negative():  # t0=100, ts=99 -> start_s 0
 def test_take_dirty_and_put_back():           # add 2 -> take 2 -> take 0 -> extend one -> take 1 (latest n) -> put_back -> take 1
 def test_note_never_contains_detail_text():   # detail is not an input at all; note for n=1 and n=3 match the templates
 ```
-- [ ] **Step 2:** `.venv/bin/python -m pytest test/proctor/test_checkpoints.py -q` → FAIL (module missing).
+- [ ] **Step 2:** `.venv/bin/python -m pytest test/orchestrator/test_checkpoints.py -q` → FAIL (module missing).
 - [ ] **Step 3:** Implement as in Interfaces.
 - [ ] **Step 4:** Same command → PASS; full suite 0 failures.
 - [ ] **Step 5: Commit** `feat(proctor): moc giam sat (checkpoint) gom tu tin hieu, thuan, khong I/O`.
