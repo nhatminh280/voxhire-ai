@@ -1,7 +1,7 @@
 """Silent proctoring in the worker: signals become HR checkpoints, the candidate notices nothing.
 
-Fakes only (room, backend): the wiring has no session, so nothing is spoken or muted, and nothing is ended; HR gets targeted messages and the backend
-gets checkpoints. Every wait is bounded so a bug cannot hang the suite.
+Fakes only (room, backend): the wiring has no session, so nothing is spoken or muted, and nothing is ended;
+HR gets targeted messages and the backend gets checkpoints. Every wait is bounded so a bug cannot hang the suite.
 """
 
 import asyncio

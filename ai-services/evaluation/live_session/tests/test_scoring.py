@@ -177,6 +177,7 @@ def test_session_a_check_fails_on_an_ending_line_an_end_state_an_error_or_missin
     assert not scoring.session_not_ended_by_proctoring(_session_a(extra_logs=[ending]))
     assert not scoring.session_not_ended_by_proctoring(_session_a(state="evaluating"))
     assert not scoring.session_not_ended_by_proctoring(_session_a(state="failed"))
+    assert not scoring.session_not_ended_by_proctoring(_session_a(state="canceled"))
     assert not scoring.session_not_ended_by_proctoring(_session_a(posts=2))
     assert not scoring.session_not_ended_by_proctoring(_session_a(post_status=500))
     ev = _session_a()

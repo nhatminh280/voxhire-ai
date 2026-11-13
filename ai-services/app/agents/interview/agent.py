@@ -2114,7 +2114,8 @@ def _wire_proctoring(
     checkpoints are pushed to the backend (``BackendClient.upsert_proctor_checkpoints``).
 
     Push loop: one task at a time, at most one request per ``PUSH_DEBOUNCE_S``. The first signal pushes at once;
-    signals that follow wait for the debounce and go in one request, so a burst is at most two requests. A
+    signals that follow wait for the debounce and go in one request, so a short burst is at most two requests and
+    signals that keep coming (a phone held in view, re-reported every 0.25 s) cost about one request per second. A
     push takes the checkpoints changed since the last one; a failed push puts them back (a later signal or
     the close push carries them). When the session closes (``closed``, or the job shuts down, whichever the worker
     reaches first) the push loop stops and ONE last push sends every checkpoint, bounded by

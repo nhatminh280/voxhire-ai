@@ -115,10 +115,9 @@ class _FakeSession:
 
 
 class _FakeLocalParticipant:
-    def __init__(self, room: "_FakeRoom", calls: list[str], ack_mute: bool) -> None:
+    def __init__(self, room: "_FakeRoom", calls: list[str]) -> None:
         self._room = room
         self._calls = calls
-        self._ack_mute = ack_mute
 
     async def publish_data(
         self,
@@ -137,7 +136,7 @@ class _FakeLocalParticipant:
                 f"ui:transcript:{msg['role']}:{msg['final']}:{msg['text']}"
             )
             return
-        if msg.get("type") in ("ui:proctor_count", "ui:hr_questions", "ui:progress"):
+        if msg.get("type") in ("ui:hr_questions", "ui:progress"):
             if destination_identities:
                 msg["_to"] = list(destination_identities)  # targeted (HR-only) publish
             return  # asserted through room.published (order-free)
@@ -145,26 +144,14 @@ class _FakeLocalParticipant:
             f"publish:{msg['action']}:{reliable}:"
             f"{','.join(destination_identities or [])}"
         )
-        if msg["action"] == "mute" and self._ack_mute:
-            self._room.emit(
-                "data_received",
-                _Packet(
-                    {
-                        "type": "control:mic_ack",
-                        "action": "mute",
-                        "lock_id": msg["lock_id"],
-                        "ok": True,
-                    }
-                ),
-            )
 
 
 class _FakeRoom:
-    def __init__(self, calls: list[str], *, ack_mute: bool = True) -> None:
+    def __init__(self, calls: list[str]) -> None:
         self.handlers: dict[str, list] = {}
         # Every publish_data payload, decoded (assert payload details directly).
         self.published: list[dict] = []
-        self.local_participant = _FakeLocalParticipant(self, calls, ack_mute)
+        self.local_participant = _FakeLocalParticipant(self, calls)
         # Participants already in the room at wiring time (the P14 sidecar
         # scan reads this, mirroring RoomIO's own init scan).
         self.remote_participants: dict = {}

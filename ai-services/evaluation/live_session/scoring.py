@@ -22,6 +22,9 @@ from .scenarios import BY_ID, Scenario
 RECALL_OK = 0.6  # share of a clip's words the transcript must hold (STT is not perfect)
 SHORT_RECALL_OK = 0.5  # for 1-3 word clips ("Qdrant là gì ạ?", "Dạ có ạ")
 END_STATES = ("evaluating", "completed", "awaiting_hr", "awaiting_review")
+# Every state the session is over in; mirrors ``app/orchestrator/actions.END_STATES``. ``END_STATES`` above stays
+# the normal-completion set (S10's ``session_ended``): a failed or canceled session is not a normal end there.
+OVER_STATES = END_STATES + ("failed", "canceled")
 TAIL_S = 0.0  # the next scenario starts at the same instant: no tail
 
 
@@ -90,7 +93,7 @@ def session_not_ended_by_proctoring(ev: M.Evidence) -> bool:
     if cp is None or posts < 3:
         return False
     return (_count(ev.events, "ending") == 0 and M.ended_by_error(cp) is False
-            and cp.get("state") not in END_STATES)
+            and cp.get("state") not in OVER_STATES)
 
 
 def _candidate_text(history: list[dict]) -> str:

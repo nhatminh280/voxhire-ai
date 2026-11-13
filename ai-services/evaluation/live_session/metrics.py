@@ -15,8 +15,8 @@ needs them) but never written out.
 UNACCEPTABLE errors (the release gate needs every one of them to be 0)
   lost_turns       Clusters (15 s apart at most) of: (a) a ``vad segment`` of >= 1.0 s that no ``stt final``
                    followed within 25 s; (b) an ``stt final`` that no ``candidate turn sent`` / ``held for
-                   merging`` followed within 25 s and that was not dropped as a hallucination; (c) a
-                   (c) retired: the worker no longer commits a turn for a proctoring reminder.
+                   merging`` followed within 25 s and that was not dropped as a hallucination;
+                   (c) retired: the worker no longer commits a turn for a proctoring reminder;
                    (d) with the bot timeline: a speech clip (mic not muted at its first frame) that no ``vad
                    segment`` ended within 12 s after it, i.e. speech the worker never saw as a segment (a
                    turn cleared in flight would do this: no log line says so, the bot does).
@@ -379,7 +379,8 @@ def log_errors(events: list[Event]) -> int:
 
 
 def proctor_push_counts(events: list[Event]) -> tuple[int, int]:
-    """(checkpoints pushed, checkpoints whose push failed): sums of N in the worker's two push lines."""
+    """(checkpoints pushed, checkpoints whose push failed): sums of N in the worker's two push lines.
+    A batch that failed and was pushed again later is counted in both."""
     return (sum(int(m.group(1)) for _, m in _grab(events, "pushed", "worker")),
             sum(int(m.group(1)) for _, m in _grab(events, "push_failed", "worker")))
 
