@@ -9,6 +9,8 @@ import logging
 
 import httpx
 
+from app.contracts import ProctorCheckpoint
+
 logger = logging.getLogger(__name__)
 
 
@@ -85,6 +87,36 @@ class BackendClient:
             return False
         except Exception as exc:  # noqa: BLE001 - the interview goes on
             logger.warning("ui command %r failed: %s", type, exc)
+            return False
+
+    async def upsert_proctor_checkpoints(
+        self, interview_id: str, checkpoints: list[ProctorCheckpoint]
+    ) -> bool:
+        """Push silent-proctoring checkpoints for HR (upsert by id). Never raises.
+
+        The warning carries the status code or exception type and the number of
+        checkpoints only.
+        """
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                r = await client.post(
+                    f"{self._base}/{interview_id}/proctor-checkpoints",
+                    json={"checkpoints": [cp.model_dump() for cp in checkpoints]},
+                    headers=self._headers,
+                )
+                r.raise_for_status()
+            return True
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "proctor checkpoints push failed (HTTP %s), %d checkpoints",
+                exc.response.status_code, len(checkpoints),
+            )
+            return False
+        except Exception as exc:  # noqa: BLE001 - proctoring never stops the interview
+            logger.warning(
+                "proctor checkpoints push failed (%s), %d checkpoints",
+                exc.__class__.__name__, len(checkpoints),
+            )
             return False
 
     async def append_transcript_turn(
