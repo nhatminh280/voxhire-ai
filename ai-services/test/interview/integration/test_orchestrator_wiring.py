@@ -622,8 +622,8 @@ async def test_orchestrator_session_wires_silent_proctoring(monkeypatch):
     monkeypatch.setattr(agent_mod, "_wire_proctoring", lambda *a, **kw: seen.update(args=a, kwargs=kw))
     task = rig.run()
     await rig.until("bootstrap:scheduled")
-    assert seen["args"][0] is rig.session and seen["args"][3] is rig.backend
-    assert seen["kwargs"] == {}  # silent proctoring: no reminder hooks, no episodes, no mic lock
+    assert seen["args"][2] is rig.backend and len(seen["args"]) == 4
+    assert seen["kwargs"] == {}  # silent proctoring: nothing but the room, the close event, the backend and the id
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -671,7 +671,7 @@ async def test_driver_gets_a_user_busy_bound_to_the_session(monkeypatch):
     rig.session.user_state = "speaking"
     assert busy() is True
     assert rig.driver.session is rig.session
-    assert isinstance(rig.driver.kwargs["reminding"], asyncio.Event)
+    assert "reminding" not in rig.driver.kwargs and "reminder_due" not in rig.driver.kwargs
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -1022,9 +1022,6 @@ async def test_mic_is_read_again_after_a_network_drop(monkeypatch):
     await rig.finish(task)
 
 
-# ---------- R6: tab_return routing and the timer-driven "still away" reminder ----------
-
-
 def test_return_events_flag_is_off_by_default():
     assert Settings.model_fields["proctoring_tab_return_events"].default is False
 
@@ -1092,10 +1089,7 @@ async def test_room_mirror_publishes_changes_only_and_hr_text_to_hr_only():
     assert all("Câu HR?" not in json.dumps(m) for m, to in room.sent if to is None)
 
 
-# ---------- merge: ui:proctor_count on the episodes path (S1 + main's warning count) ----------
-
-
-# ---------- G2: a reminder commits the candidate's pending turn instead of dropping it ----------
+# ---------- the candidate's pending turn ----------
 
 class _CommitSess:
     """Records commit / clear / interrupt / say / playout in order. ``commit_user_turn`` returns a
@@ -1152,11 +1146,6 @@ class _CommitSess:
 # ---------- G2 fix 2: the commit of speech still going on waits long enough for its FINAL ----------
 
 
-def test_g2_commit_budget_constants():
-    assert agent_mod._PROCTOR_COMMIT_SPEAKING_S >= 4.0 > 2.4  # covers the 2.4 s FINAL seen live
-    assert agent_mod._PROCTOR_COMMIT_WAIT_S >= agent_mod._PROCTOR_COMMIT_SPEAKING_S  # the clean-up never races
-
-
 def test_g2_deliver_turn_forwards_a_real_turn_and_filters_a_hallucination():
     got: list[str] = []
     dropped: list[int] = []
@@ -1181,17 +1170,6 @@ async def test_entrypoint_installs_the_log_redaction_first(monkeypatch):
     with pytest.raises(json.JSONDecodeError):
         await agent_mod.entrypoint(ctx)
     assert calls == ["installed"]
-
-
-# ---------- G2-C: a reminder waits for the candidate's turn to be delivered, then plays ----------
-
-
-def test_c_constants():
-    assert agent_mod._PROCTOR_DEFER_MAX_S == 6.0
-    assert agent_mod._PROCTOR_DEFER_POLL_S == 0.1
-
-
-# ---------- G2-C live-suite follow-up: a reply made while a reminder is deferred waits for it ----------
 
 
 # ---------- ASR fixer in stt_node / deliver_turn / the session wiring (Task 8; the flag is off by default) ----------
@@ -1418,7 +1396,7 @@ def _quiet_driver(fixer, sent: list):
             return {"state": "in_qa", "actions": [], "rejected": []}
 
     driver = OrchestratorDriver(
-        Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0, reminding=asyncio.Event(),
+        Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
         user_busy=lambda: False,  # outside the quiet window
         user_speaking=lambda: False, user_stopped_at=lambda: time.monotonic() - 5.0,
         stt_in_flight=lambda: fixer.in_flight)
@@ -1804,7 +1782,7 @@ SEG1 = " em dùng chỉ mục cho cột đó"
 SEG2 = " và em đo lại bằng explain"
 
 
-def _lost_rig(sess: _CommitSess, reminding: asyncio.Event, *, fixer=None):
+def _lost_rig(sess: _CommitSess, *, fixer=None):
     """A real driver and a real voice agent sharing the undelivered-FINAL view, as the worker wires them.
     The candidate stopped 5 s ago, STT idle, so only a FINAL waiting inside LiveKit can say a turn is on its way."""
     import time
@@ -1817,7 +1795,7 @@ def _lost_rig(sess: _CommitSess, reminding: asyncio.Event, *, fixer=None):
 
     voice_box: list = []
     driver = OrchestratorDriver(
-        Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0, reminding=reminding,
+        Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
         user_busy=lambda: False, user_speaking=lambda: False,
         user_stopped_at=lambda: time.monotonic() - 5.0, stt_in_flight=lambda: 0,
         undelivered_finals=lambda: voice_box[0].undelivered_finals())
@@ -1848,7 +1826,7 @@ async def test_yielded_final_after_commit_keeps_the_turn_pending(monkeypatch, yi
     """LiveKit committed the turn with seg1 only; seg2's FINAL came right after. No fixer (flag OFF).
     Live run g2: seg2 reached the stt_node (``note_user_text``) BEFORE ``deliver_turn(seg1)`` ran, which then closed
     the driver's turn speech; the other order (seg2 after the delivery) must hold too."""
-    driver, voice = _lost_rig(_CommitSess(), asyncio.Event())
+    driver, voice = _lost_rig(_CommitSess())
     await _yield_final(monkeypatch, voice, SEG1)
     if yielded_before_delivery:
         await _yield_final(monkeypatch, voice, SEG2)
@@ -1868,7 +1846,7 @@ async def test_hallucinated_turn_clears_tracked_finals(monkeypatch):
     """Each FINAL passed the stt_node, the merged turn is an invented line: dropped, nothing left tracked."""
     monkeypatch.setattr(agent_mod, "is_hallucination", lambda t: t.strip() == "ẢO ẢO")
     dropped: list[int] = []
-    driver, voice = _lost_rig(_CommitSess(), asyncio.Event())
+    driver, voice = _lost_rig(_CommitSess())
     voice._on_drop_turn = lambda: (dropped.append(1), driver.note_dropped_turn())  # as the worker wires it
     await _yield_final(monkeypatch, voice, " ẢO")
     await _yield_final(monkeypatch, voice, " ẢO")
@@ -2027,13 +2005,13 @@ async def test_one_list_holds_the_text_and_the_fixer_record(monkeypatch):
     assert len(voice._segments) == 1 and voice.undelivered_finals() == 1
     voice.deliver_turn("")  # LiveKit committed nothing: both stay
     assert len(voice._segments) == 1 and voice.undelivered_finals() == 1
-    voice.on_turn_cleared()
+    voice.clear_undelivered()  # the session closed
     assert voice._segments == [] and voice.undelivered_finals() == 0
     await _yield_final(monkeypatch, voice, " bằng async")
     assert fixer.calls[-1][2] == []  # ``earlier``: the cleared turn's words are not context any more
 
 
-# ---------- coverage kept after the reminder machinery left the proctoring wiring (task 3 review, I1 / I2) ----------
+# ---------- undelivered-FINAL tracking: coverage kept after the reminder machinery was removed (I1 / I2) ----------
 
 async def test_worker_wires_the_undelivered_view_and_clears_it_on_close(monkeypatch, caplog):
     """I1: the worker hands the driver the voice agent's undelivered-FINAL view (it gates the R4b cut-reply replay
@@ -2061,7 +2039,7 @@ async def test_a_short_follow_up_contained_in_the_turn_text_stays_tracked(monkey
     second turn. The ordered run takes only the first FINAL."""
     first = " em dùng chỉ mục cho cột đó." + tail
     sess = _CommitSess()
-    driver, voice = _lost_rig(sess, asyncio.Event())
+    driver, voice = _lost_rig(sess)
     with caplog.at_level(logging.INFO, logger="interview-agent"):
         await _yield_final(monkeypatch, voice, first)
         await _yield_final(monkeypatch, voice, tail)

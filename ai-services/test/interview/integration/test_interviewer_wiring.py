@@ -75,7 +75,7 @@ class _SpeechHandle:
     async def wait_for_playout(self) -> None:
         self._calls.append("wait_for_playout")
         if self._gate is not None:
-            # Hold the playout open (a reminder mid-speech) until released.
+            # Hold the playout open (a line mid-playout) until released.
             await self._gate.wait()
 
 
@@ -84,7 +84,7 @@ class _FakeSession:
         self.calls: list[str] = []
         self.handlers: dict[str, list] = {}
         # When set, every say() handle blocks on it — used to freeze a
-        # proctoring reminder mid-playout so pause/resume is observable.
+        # spoken line mid-playout.
         self.playout_gate: asyncio.Event | None = None
 
     def on(self, event: str):
@@ -191,7 +191,7 @@ class _FakeBackend:
         self.appended: list[dict] = []
 
     async def end_interview(self, _interview_id: str) -> None:
-        raise AssertionError("first proctoring reminder should not end interview")
+        raise AssertionError("the worker must not end the interview here")
 
     async def append_transcript_turn(
         self,
@@ -454,20 +454,18 @@ def _engine_config(**over) -> SessionConfig:
 def _make_driver(**cfg_over):
     session = _FakeSession()
     closed = asyncio.Event()
-    reminding = asyncio.Event()
     now = _FakeNow()
     driver = _build_driver(
-        session, _paced_plan(), _engine_config(**cfg_over), closed, reminding,
+        session, _paced_plan(), _engine_config(**cfg_over), closed,
         now=now,
     )
     assert driver is not None
-    return session, driver, closed, reminding, now
+    return session, driver, closed, now
 
 
 def test_build_driver_gates_on_flag_and_paced_questions():
     session = _FakeSession()
     closed = asyncio.Event()
-    reminding = asyncio.Event()
     plan_v1 = InterviewPlan(
         interview_brief="b", evaluation_brief="e", assignment_brief="a"
     )
@@ -485,19 +483,19 @@ def test_build_driver_gates_on_flag_and_paced_questions():
     assert _build_driver(
         session, _paced_plan(),
         SessionConfig(interview_id="iv", question_engine_enabled=False),
-        closed, reminding,
+        closed,
     ) is None
     # Flag on but v1 plan (no phases[]) → legacy flow.
     assert _build_driver(
-        session, plan_v1, _engine_config(), closed, reminding
+        session, plan_v1, _engine_config(), closed
     ) is None
     # Flag on but only non-paced kinds (intro/wrapup) → nothing to pace.
     assert _build_driver(
-        session, plan_unpaced, _engine_config(), closed, reminding
+        session, plan_unpaced, _engine_config(), closed
     ) is None
     # Flag on + paced questions → driver over the paced set.
     driver = _build_driver(
-        session, _paced_plan(), _engine_config(), closed, reminding
+        session, _paced_plan(), _engine_config(), closed
     )
     assert driver is not None
     assert driver.owns_wait() is True
@@ -525,7 +523,7 @@ def test_engine_prompt_variant_gates_on_flag_and_plan():
 
 
 async def test_driver_asks_first_question_verbatim_and_broadcasts():
-    session, driver, _closed, _reminding, _now = _make_driver()
+    session, driver, _closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
 
@@ -538,7 +536,7 @@ async def test_driver_asks_first_question_verbatim_and_broadcasts():
 
 
 async def test_candidate_answer_advances_after_llm_reaction():
-    session, driver, _closed, _reminding, _now = _make_driver()
+    session, driver, _closed, _now = _make_driver()
     driver.start()
     await _wait_for_call(session.calls, "say:True:")
 
@@ -563,7 +561,7 @@ async def test_silence_reprompts_once_then_skips(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, _closed, _reminding, now = _make_driver()
+    session, driver, _closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
     driver.start()
@@ -590,7 +588,7 @@ async def test_babble_never_advances_or_resets_the_clock(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, _closed, _reminding, now = _make_driver()
+    session, driver, _closed, now = _make_driver()
     driver.start()
     await _wait_for_call(session.calls, "say:True:")
 
@@ -609,11 +607,10 @@ async def test_stale_pending_fires_without_reaction():
     # recovery asks the next question anyway; the engine never stalls.
     session = _FakeSession()
     closed = asyncio.Event()
-    reminding = asyncio.Event()
     now = _FakeNow()
     engine = QuestionEngine(_paced_phases(), per_question_silence_sec=2, now=now)
     driver = QuestionEngineDriver(
-        session, engine, closed, reminding, reaction_timeout=1.0, now=now
+        session, engine, closed, reaction_timeout=1.0, now=now
     )
     driver.start()
     await _wait_for_call(session.calls, "say:True:")
@@ -631,14 +628,13 @@ async def test_exhaustion_from_answer_wraps_up_via_llm():
     # reaction, the wrap-up is handed to the LLM with the engine instruction.
     session = _FakeSession()
     closed = asyncio.Event()
-    reminding = asyncio.Event()
     now = _FakeNow()
     phases = [
         PlanPhase(id="ph-quiz", kind="quiz", title="Knowledge",
                   questions=[PlanQuestion(id="quiz-1", text=QUIZ_1)]),
     ]
     engine = QuestionEngine(phases, per_question_silence_sec=2, now=now)
-    driver = QuestionEngineDriver(session, engine, closed, reminding, now=now)
+    driver = QuestionEngineDriver(session, engine, closed, now=now)
 
     driver.start()
     await _wait_for_call(session.calls, "say:True:")
@@ -658,14 +654,13 @@ async def test_silence_at_last_question_exhausts_with_skip_line(monkeypatch):
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session = _FakeSession()
     closed = asyncio.Event()
-    reminding = asyncio.Event()
     now = _FakeNow()
     phases = [
         PlanPhase(id="ph-quiz", kind="quiz", title="Knowledge",
                   questions=[PlanQuestion(id="quiz-1", text=QUIZ_1)]),
     ]
     engine = QuestionEngine(phases, per_question_silence_sec=2, now=now)
-    driver = QuestionEngineDriver(session, engine, closed, reminding, now=now)
+    driver = QuestionEngineDriver(session, engine, closed, now=now)
 
     driver.start()
     await _wait_for_call(session.calls, "say:True:")
@@ -690,7 +685,7 @@ async def test_switch_mode_pauses_and_resumes_engine(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, _closed, _reminding, now = _make_driver()
+    session, driver, _closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
     driver.start()
@@ -725,7 +720,7 @@ async def test_engine_turns_tagged_through_transcript_wiring(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, _closed, _reminding, _now = _make_driver()
+    session, driver, _closed, _now = _make_driver()
     backend = _FakeBackend()
     transcript = TranscriptLog()
     clock = _StubClock(PacingSignal.ON_TRACK)
@@ -767,7 +762,7 @@ async def test_finalized_turns_publish_ui_transcript(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, _closed, _reminding, _now = _make_driver()
+    session, driver, _closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     backend = _FakeBackend()
     transcript = TranscriptLog()
@@ -917,7 +912,7 @@ async def test_run_pacing_suppresses_dead_air_while_engine_owns_wait():
     driver = SimpleNamespace(tick=lambda: None, owns_wait=lambda: True)
 
     task = asyncio.create_task(
-        _run_pacing(session, clock, closed, asyncio.Event(), driver)
+        _run_pacing(session, clock, closed, driver)
     )
     await asyncio.sleep(2.3)  # at least two 1s ticks
     closed.set()
@@ -933,7 +928,7 @@ async def test_run_pacing_dead_air_nudges_once_engine_released():
     driver = SimpleNamespace(tick=lambda: None, owns_wait=lambda: False)
 
     task = asyncio.create_task(
-        _run_pacing(session, clock, closed, asyncio.Event(), driver)
+        _run_pacing(session, clock, closed, driver)
     )
     await asyncio.sleep(1.35)  # one 1s tick
     closed.set()
@@ -971,10 +966,10 @@ async def test_hr_skip_sender_trust_and_immediate_attribution(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, closed, reminding, _now = _make_driver()
+    session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
-    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv")
+    _wire_hr_control(session, _FakeContext(room), closed, driver, "iv")
 
     driver.start()
     await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
@@ -1021,7 +1016,7 @@ async def test_hr_skip_parks_while_reply_plays_then_fires_at_boundary(
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, closed, reminding, _now = _make_driver()
+    session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
     backend = _FakeBackend()
@@ -1030,7 +1025,7 @@ async def test_hr_skip_parks_while_reply_plays_then_fires_at_boundary(
         session, backend, "iv-1", transcript,
         _StubClock(PacingSignal.ON_TRACK), driver, room,
     )
-    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+    _wire_hr_control(session, _FakeContext(room), closed, driver, "iv-1")
 
     gate = asyncio.Event()
     session.playout_gate = gate  # the ask's playout holds the task open
@@ -1095,7 +1090,7 @@ async def test_hr_skip_ignored_without_engine_or_in_code_mode(monkeypatch):
     session = _FakeSession()
     room = _FakeRoom(session.calls)
     _wire_hr_control(
-        session, _FakeContext(room), asyncio.Event(), asyncio.Event(), None, "iv-1"
+        session, _FakeContext(room), asyncio.Event(), None, "iv-1"
     )
     room.emit("data_received", _Packet({"type": "hr:skip_question"}))
     await asyncio.sleep(0.05)
@@ -1103,11 +1098,11 @@ async def test_hr_skip_ignored_without_engine_or_in_code_mode(monkeypatch):
 
     # Code mode: the engine is frozen for the coding assignment — ignored.
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session2, driver2, closed2, reminding2, _now2 = _make_driver()
+    session2, driver2, closed2, _now2 = _make_driver()
     room2 = _FakeRoom(session2.calls)
     driver2.wire_room(room2)
     _wire_hr_control(
-        session2, _FakeContext(room2), closed2, reminding2, driver2, "iv-1"
+        session2, _FakeContext(room2), closed2, driver2, "iv-1"
     )
     driver2.start()
     await _wait_for_call(session2.calls, "say:True:")
@@ -1124,7 +1119,7 @@ async def test_silence_skip_attributed_to_engine(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, _closed, _reminding, now = _make_driver()
+    session, driver, _closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
     backend = _FakeBackend()
@@ -1169,7 +1164,7 @@ async def test_hr_mic_relay_targeted_and_sender_checked():
     session = _FakeSession()
     room = _FakeRoom(session.calls)
     _wire_hr_control(
-        session, _FakeContext(room), asyncio.Event(), asyncio.Event(), None, "iv-1"
+        session, _FakeContext(room), asyncio.Event(), None, "iv-1"
     )
 
     room.emit("data_received", _Packet({"type": "hr:mic", "action": "mute"}))
@@ -1196,21 +1191,16 @@ async def test_hr_mic_relay_targeted_and_sender_checked():
 
 
 async def test_hr_say_guards_and_single_flight():
-    """hr:say (tier 1.5): empty text, a playing proctoring reminder, a busy
-    speak-as line, or an untrusted sender — all dropped before any speech."""
+    """hr:say (tier 1.5): empty text, a busy speak-as line, or an untrusted
+    sender — all dropped before any speech."""
     session = _FakeSession()
     room = _FakeRoom(session.calls)
-    reminding = asyncio.Event()
     _wire_hr_control(
-        session, _FakeContext(room), asyncio.Event(), reminding, None, "iv-1"
+        session, _FakeContext(room), asyncio.Event(), None, "iv-1"
     )
 
     # Empty text: dropped.
     room.emit("data_received", _Packet({"type": "hr:say", "message": "   "}))
-    # A proctoring reminder is playing: dropped.
-    reminding.set()
-    room.emit("data_received", _Packet({"type": "hr:say", "message": "Hold on."}))
-    reminding.clear()
     # Untrusted sender: dropped.
     room.emit(
         "data_received",
@@ -1242,7 +1232,7 @@ async def test_hr_say_guards_and_single_flight():
 async def test_switch_mode_participant_sender_dropped():
     """ui:switch_mode is backend-relayed only — a participant publishing one
     (even an hr identity) must not freeze or resume the engine."""
-    session, driver, _closed, _reminding, _now = _make_driver()
+    session, driver, _closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
 
@@ -1270,7 +1260,7 @@ async def test_hr_say_lands_as_followup_in_transcript(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, closed, reminding, _now = _make_driver()
+    session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
     backend = _FakeBackend()
@@ -1279,7 +1269,7 @@ async def test_hr_say_lands_as_followup_in_transcript(monkeypatch):
         session, backend, "iv-1", transcript,
         _StubClock(PacingSignal.ON_TRACK), driver, room,
     )
-    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+    _wire_hr_control(session, _FakeContext(room), closed, driver, "iv-1")
 
     driver.start()
     await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
@@ -1314,7 +1304,7 @@ async def test_hr_skip_in_answer_window_replaces_parked_ask_and_drops_double_pre
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, closed, reminding, _now = _make_driver()
+    session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
     backend = _FakeBackend()
@@ -1323,7 +1313,7 @@ async def test_hr_skip_in_answer_window_replaces_parked_ask_and_drops_double_pre
         session, backend, "iv-1", transcript,
         _StubClock(PacingSignal.ON_TRACK), driver, room,
     )
-    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+    _wire_hr_control(session, _FakeContext(room), closed, driver, "iv-1")
 
     driver.start()
     await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
@@ -1410,10 +1400,10 @@ async def test_hr_say_engine_busy_drop_and_pacing_frozen_while_line_plays(
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, closed, reminding, now = _make_driver()
+    session, driver, closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
-    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv-1")
+    _wire_hr_control(session, _FakeContext(room), closed, driver, "iv-1")
 
     # Engine speech in flight (the quiz-1 ask is still playing) → dropped.
     gate = asyncio.Event()
@@ -1726,10 +1716,10 @@ async def test_hr_question_is_queued_at_the_end_of_its_phase_and_tracked(monkeyp
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, closed, reminding, _now = _make_driver()
+    session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room, "hr-iv")
-    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv")
+    _wire_hr_control(session, _FakeContext(room), closed, driver, "iv")
     driver.start()
     await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
 
@@ -1758,10 +1748,10 @@ async def test_hr_question_for_a_finished_phase_is_rejected(monkeypatch):
     import app.agents.interview.agent as agent_module
 
     monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    session, driver, closed, reminding, _now = _make_driver()
+    session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room, "hr-iv")
-    _wire_hr_control(session, _FakeContext(room), closed, reminding, driver, "iv")
+    _wire_hr_control(session, _FakeContext(room), closed, driver, "iv")
     driver.start()
     await _wait_for_call(session.calls, f"say:True:{QUIZ_1}")
     for answer in ("First real answer here.", "Second real answer here."):
@@ -1781,7 +1771,7 @@ async def test_hr_question_for_a_finished_phase_is_rejected(monkeypatch):
 async def test_hr_question_from_a_participant_or_without_engine():
     session = _FakeSession()
     room = _FakeRoom(session.calls)
-    _wire_hr_control(session, _FakeContext(room), asyncio.Event(), asyncio.Event(), None, "iv")
+    _wire_hr_control(session, _FakeContext(room), asyncio.Event(), None, "iv")
 
     # A room participant (e.g. the candidate) cannot queue anything.
     room.emit("data_received", _Packet(

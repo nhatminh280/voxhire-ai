@@ -184,15 +184,9 @@ async def entrypoint(ctx: JobContext) -> None:
     def _on_close(_ev) -> None:  # noqa: ANN001 (livekit event type)
         closed.set()
 
-    # Shared flag: set while a proctoring reminder (say + resume reply) is
-    # in progress so the pacing loop skips its own generate_reply and the two
-    # producers never race on the session's speech pipeline. Built before the
-    # driver so proctoring and the engine see the same event.
-    reminding = asyncio.Event()
-
     # Question-engine driver (P10b): None when the flag is off or the plan
     # carries no paced questions (v1) → the legacy LLM-led flow, unchanged.
-    driver = _build_driver(session, plan, config, closed, reminding)
+    driver = _build_driver(session, plan, config, closed)
 
     # HR voice sidecar (P14 tier 2, HR_VOICE_ENABLED): a second STT stream
     # transcribes the observer's mic into the transcript as role "hr". The
@@ -238,12 +232,12 @@ async def entrypoint(ctx: JobContext) -> None:
         **_start_options(real_dispatch, config.interview_id),
     )
 
-    _wire_proctoring(session, ctx, closed, backend, config.interview_id, config.language)
+    _wire_proctoring(ctx, closed, backend, config.interview_id)
     _wire_end_control(ctx, closed)
     # HR observer controls (P12): skip / mic / speak-as, relayed by the
     # backend. Wired for every session — the relays simply never arrive when
     # nobody observes.
-    _wire_hr_control(session, ctx, closed, reminding, driver, config.interview_id)
+    _wire_hr_control(session, ctx, closed, driver, config.interview_id)
     if driver is not None:
         # Room wiring for the engine: ui:phase_changed broadcasts + mode
         # tracking (the backend's ui:switch_mode goes to all participants),
@@ -274,7 +268,7 @@ async def entrypoint(ctx: JobContext) -> None:
         )
 
     clock.start()
-    await _run_pacing(session, clock, closed, reminding, driver)
+    await _run_pacing(session, clock, closed, driver)
 
 
 def uses_orchestrator(language: str | None, languages: list[str]) -> bool:
@@ -284,12 +278,11 @@ def uses_orchestrator(language: str | None, languages: list[str]) -> bool:
 
 
 # A FINAL the stt_node yielded and no ``deliver_turn`` consumed yet is a candidate turn still on its way inside LiveKit.
-# It counts as lost (LiveKit skipped its end-of-turn, e.g. during an uninterruptible reminder) when this long has passed
+# It counts as lost (LiveKit skipped its end-of-turn) when this long has passed
 # since the candidate's LAST activity (the newest FINAL, the last start / end of a speech segment) with nobody speaking
 # and no STT request or fix running: it is then forgotten and ONE warning with counts is logged, so a dropped turn can
 # never keep the session pending. Measured from the newest activity, not the oldest FINAL: a long answer in several
-# segments commits 1.5 s after its last one, long after the first FINAL (review I1). Claude chọn: 8 s, above the 6 s
-# reminder deferral bound, so for text the deferral waited for it gives up first and the G2 commit rescues it.
+# segments commits 1.5 s after its last one, long after the first FINAL (review I1). Claude chọn: 8 s.
 UNDELIVERED_TTL_S = 8.0
 _BUSY_RECHECK_S = 1.0  # a busy candidate / STT holds the expiry; it is looked at again this often
 _OPEN_SPEECH_MAX_S = 60.0  # a START_OF_SPEECH without its end holds the expiry at most this long (a lost END event)
@@ -385,7 +378,7 @@ class OrchestratorVoiceAgent(Agent):
         # The FINALs yielded to LiveKit that no deliver_turn has taken yet, with or without a fixer (live run g2: a
         # FINAL that reaches LiveKit just after its commit forms a second turn; until that one is delivered the
         # candidate's answer is not complete). With the fixer each carries its audit record (``_segments``). LiveKit
-        # does not say when it clears a turn (a reminder, an interrupted answer), so deliver_turn takes the turn's
+        # does not say when it clears a turn (an interrupted answer), so deliver_turn takes the turn's
         # run of FINALs and reports the older ones it steps over (Claude chọn). In memory only, never logged.
         self._held: list[_Held] = []
         self._undelivered_handle: asyncio.TimerHandle | None = None  # the expiry check
@@ -436,12 +429,6 @@ class OrchestratorVoiceAgent(Agent):
         """Forget the tracked FINALs without a word (the session closed: nothing is lost any more)."""
         self._held = []
         self._arm_undelivered_timer()
-
-    def on_turn_cleared(self) -> None:
-        """LiveKit's turn was cleared (a reminder's clean-up): what was still tracked is lost, so it is reported
-        once (counts only) and forgotten."""
-        self._report_lost(self._held)
-        self.clear_undelivered()
 
     @staticmethod
     def _report_lost(entries: list[_Held]) -> None:
@@ -594,10 +581,7 @@ class OrchestratorVoiceAgent(Agent):
         self.deliver_turn(new_message.text_content or "")
 
     def deliver_turn(self, text: str) -> None:
-        """Hand one finished turn on: the whole-turn hallucination filter, then ``on_turn``.
-
-        G2: a turn a proctoring reminder committed comes in here too (LiveKit does not run
-        ``on_user_turn_completed`` while a reminder that cannot be interrupted is playing)."""
+        """Hand one finished turn on: the whole-turn hallucination filter, then ``on_turn``."""
         # first: a dropped turn must not leave its FINALs (and their fixer records) for the next one
         segs = [h.seg for h in self._take_held(text) if h.seg is not None]
         if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
@@ -725,9 +709,6 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         "default_level": settings.orchestrator_default_level,
     }
 
-    reminding = asyncio.Event()  # set while a proctoring reminder holds the line (R19)
-    # G2-C: set while a reminder is deferred (waiting for the candidate's turn): replies wait for it too
-    reminder_due = asyncio.Event()
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
@@ -738,8 +719,6 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         interview_id,
         max_failures=settings.orchestrator_max_failures,
         unreachable_s=settings.orchestrator_unreachable_s,
-        reminding=reminding,
-        reminder_due=reminder_due,
         user_busy=user_busy,
         agent_busy=agent_busy,
         user_speaking=user_busy.speaking_now,  # G2: same clock as the driver (time.monotonic)
@@ -796,7 +775,6 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         else:
             await driver.on_candidate_turn(text, asr)
 
-    # G2: built before the proctoring wiring, which hands it the turn a reminder commits
     voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
                                    on_drop_turn=driver.note_dropped_turn,
@@ -804,8 +782,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
                                    # candidate speaking / an STT request running: the tracked FINALs do not expire
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0)
     closed = asyncio.Event()
-    mic = MicWatch()  # S2: the candidate's own mic, apart from the proctoring mute and its restore
-    _wire_proctoring(session, ctx, closed, backend, interview_id, config.language)
+    mic = MicWatch()  # S2: the candidate's own mic mute state
+    _wire_proctoring(ctx, closed, backend, interview_id)
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
     @session.on("close")
@@ -839,13 +817,10 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     def _mic_changed(is_muted: bool) -> None:
         """S2: a mic state was seen; only a change of the candidate's OWN mute goes to the driver."""
-        proctor_own = mic.is_proctor_event(is_muted)  # read before muted() consumes the flag
         state = mic.muted(is_muted)
         if state is not None:
             logger.info("candidate mic %s reported", "muted" if state else "unmuted")
             _spawn(driver.on_mic(state))
-        elif proctor_own:
-            logger.info("candidate mic event ignored (proctoring lock)")
 
     def _report_mic() -> None:
         """S2: read the candidate's mic as it is now (at join, after a rejoin)."""
@@ -1125,8 +1100,7 @@ async def _publish_mic_control(
     """Target the candidate's browser with one mic control (best-effort).
 
     ``action`` is ``mute`` or ``restore``; ``reason`` names who asked
-    (``proctoring_warning`` / ``hr_control``). Shared by the proctoring
-    reminders and the HR observer controls (P12).
+    (``hr_control``). Used by the HR observer controls (P12).
     """
     payload = json.dumps(
         {
@@ -1419,17 +1393,6 @@ def _wire_transcript(
     return record
 
 
-# Pre-written reminder lines live in data/sample-reminder.json so they can be
-# edited/localized without touching code. Each is spoken VERBATIM via
-# session.say() (TTS only, no LLM round-trip) so the warning lands the instant
-# the agent barges in — generating the line through the LLM left a long,
-# unnatural silence after the interrupt.
-_REMINDER_DATA_PATH = (
-    Path(__file__).resolve().parent / "data" / "sample-reminder.json"
-)
-with _REMINDER_DATA_PATH.open(encoding="utf-8") as _fh:
-    _REMINDER_DATA = json.load(_fh)
-
 _INTRO_DATA_PATH = (
     Path(__file__).resolve().parent / "data" / "sample-intro.json"
 )
@@ -1437,7 +1400,7 @@ with _INTRO_DATA_PATH.open(encoding="utf-8") as _fh:
     _INTRO_DATA = json.load(_fh)
 
 # Spoken engine lines (P10b): re-prompt and skip lines per language, edited
-# like the intro/reminder data without touching code. The question text itself
+# like the intro data without touching code. The question text itself
 # comes from the plan; these only cover the engine's own interjections. The
 # engine's built-in constants act as fallback when a language is missing.
 _REPROMPT_DATA_PATH = (
@@ -1445,33 +1408,6 @@ _REPROMPT_DATA_PATH = (
 )
 with _REPROMPT_DATA_PATH.open(encoding="utf-8") as _fh:
     _REPROMPT_DATA = json.load(_fh)
-
-# Minimum seconds between two spoken proctoring reminders, so the agent does
-# not talk over itself. Short enough that while a violation PERSISTS (the browser
-# re-reports it every ~15-20s) the agent keeps nudging until it stops.
-_PROCTOR_REMINDER_COOLDOWN = float(settings.proctoring_cooldown_seconds)
-# After this many high-severity warnings for the same behaviour, the agent gives
-# a final notice and leaves the meeting (ends the interview).
-_PROCTOR_END_AFTER = int(settings.proctoring_max_violations)
-# Whether to allow candidate to interrupt the proctoring reminder.
-_PROCTOR_ALLOW_INTERRUPTIONS = settings.proctoring_allow_interruptions
-_PROCTOR_MIC_ACK_TIMEOUT = 0.4
-# G2: how long a reminder's commit may wait for the STT FINAL when the candidate is still speaking
-# with no FINAL yet. The budget starts at the commit, but the FINAL needs the VAD end (~0.6 s after
-# the mic mute) plus the STT latency (0.7-1.4 s seen), so LiveKit's default 2.0 s left ~0.6 s of
-# margin and lost the turn (session 6fddb98a: the FINAL came more than 1.4 s after the VAD end). LiveKit
-# returns as soon as the FINAL arrives, so the normal case is not slower. With a FINAL in hand: 0 s.
-_PROCTOR_COMMIT_SPEAKING_S = 4.0
-# G2: after the reminder, how long the clean-up waits for that commit before clearing (a bound only:
-# the commit itself ends within _PROCTOR_COMMIT_SPEAKING_S). Never below it, so the clear that
-# follows the reminder cannot race the commit and cancel an STT recognition still in flight.
-_PROCTOR_COMMIT_WAIT_S = _PROCTOR_COMMIT_SPEAKING_S + 0.5
-# G2-C: a reminder that comes due while the candidate has a turn in progress waits for that turn to be
-# delivered the normal way (LiveKit's end of turn -> on_user_turn_completed) instead of cutting it. It
-# polls every _PROCTOR_DEFER_POLL_S and gives up after _PROCTOR_DEFER_MAX_S (user agreed "about 6 s");
-# past it the G2 commit + rescue above runs as the rare fallback.
-_PROCTOR_DEFER_MAX_S = 6.0
-_PROCTOR_DEFER_POLL_S = 0.1
 
 
 class _TurnTags(NamedTuple):
@@ -1495,10 +1431,9 @@ class QuestionEngineDriver:
     """Drives the question engine against the live session (design doc F4).
 
     Speaks each planned question verbatim via ``session.say`` (single-flight,
-    playout-serialized like the proctoring reminders so speech calls never
-    stack), tags engine turns in the transcript, broadcasts ``ui:phase_changed``
-    to the room, and freezes the engine during proctoring reminders and the
-    coding phase. The LLM only reacts inside a question: the next question is
+    playout-serialized so speech calls never stack), tags engine turns in the
+    transcript, broadcasts ``ui:phase_changed`` to the room, and freezes the
+    engine during the coding phase and HR speak-as lines. The LLM only reacts inside a question: the next question is
     asked only after that reaction has finished playing (assistant items fire
     post-playout, so the speech pipeline is idle when the next ask starts).
     """
@@ -1508,7 +1443,6 @@ class QuestionEngineDriver:
         session: AgentSession,
         engine: QuestionEngine,
         closed: asyncio.Event,
-        reminding: asyncio.Event,
         language: str = "en",
         *,
         reaction_timeout: float = 10.0,
@@ -1517,7 +1451,6 @@ class QuestionEngineDriver:
         self._session = session
         self._engine = engine
         self._closed = closed
-        self._reminding = reminding
         self._lang = (
             "vi" if str(language or "").lower().startswith("vi") else "en"
         )
@@ -1525,10 +1458,9 @@ class QuestionEngineDriver:
         self._now = now
         self._room: Any = None  # set by wire_room()
         self._mode = "interview"  # tracks ui:switch_mode broadcasts
-        self._proctor_pauses = 0
         # hr:say pauses (P12 review): a spoken HR line freezes the pacing
         # loop (silence clock + stale-recovery) so no engine action fires
-        # underneath it — but unlike proctoring it must NOT block turn
+        # underneath it — but it must NOT block turn
         # intake, or the spoken line itself could never land as a turn.
         self._say_pauses = 0
         self._pending: EngineAction | None = None
@@ -1536,7 +1468,7 @@ class QuestionEngineDriver:
         # Who parked the pending action (P12): None (an answer advanced the
         # engine) or "hr" (the observer's skip waits for the safe boundary).
         self._pending_by: str | None = None
-        # Single-flight guard (proctoring idiom): never run two engine
+        # Single-flight guard: never run two engine
         # speeches at once, and keep a strong ref so the task isn't GC'd.
         self._task: asyncio.Task | None = None
         # Strong refs for short fire-and-forget broadcast tasks (same reason).
@@ -1602,7 +1534,7 @@ class QuestionEngineDriver:
         question is NOT spoken here — it waits for the LLM's reaction to land
         (see :meth:`note_agent_turn`).
         """
-        if self._proctor_pauses or self._pending is not None:
+        if self._pending is not None:
             return None
         if not self.owns_wait():
             return None
@@ -1625,8 +1557,6 @@ class QuestionEngineDriver:
         the current question — and the signal that a pending next-question ask
         (or wrap-up) may now be spoken.
         """
-        if self._proctor_pauses or self._reminding.is_set():
-            return None  # a proctoring reminder is playing, not a reaction
         tags = self._line_tags.get(content)
         if tags is not None:
             return tags
@@ -1643,7 +1573,7 @@ class QuestionEngineDriver:
 
     def tick(self) -> None:
         """1s-loop probe: stale-recover a pending ask, then check silence."""
-        if self._proctor_pauses or self._say_pauses:
+        if self._say_pauses:
             return
         if (
             self._pending is not None
@@ -1670,26 +1600,11 @@ class QuestionEngineDriver:
 
     # ------------------------------------------------------ pause arbitration
 
-    def pause(self) -> None:
-        """Freeze the engine while a proctoring reminder / mic lock plays."""
-        self._proctor_pauses += 1
-        self._apply_pause()
-
-    def resume(self) -> None:
-        if self._proctor_pauses > 0:
-            self._proctor_pauses -= 1
-        self._apply_pause()
-
     def _apply_pause(self) -> None:
         """One arbitration point — the engine has a single pause flag, so the
-        driver owns the bookkeeping for the pause sources (proctoring,
-        hr:say, and code mode) and only touches the engine when the
-        aggregate state flips."""
-        if (
-            self._proctor_pauses
-            or self._say_pauses
-            or self._mode != "interview"
-        ):
+        driver owns the bookkeeping for the pause sources (hr:say and code
+        mode) and only touches the engine when the aggregate state flips."""
+        if self._say_pauses or self._mode != "interview":
             self._engine.pause()
         else:
             self._engine.resume()
@@ -1697,7 +1612,7 @@ class QuestionEngineDriver:
     def say_pause(self) -> None:
         """Freeze the pacing loop while an HR speak-as line plays (P12).
 
-        A lighter pause than proctoring: turn intake stays open (the spoken
+        Turn intake stays open (the spoken
         line itself must land as a follow-up turn, and a candidate answer
         may still advance the engine — the next ask parks as usual), but the
         silence clock and stale-recovery stop so no reprompt/skip fires
@@ -1736,8 +1651,8 @@ class QuestionEngineDriver:
         stacks on a pending ask. A second press while one is parked is
         dropped: one skip must not silently swallow two questions.
         """
-        if self._proctor_pauses or self._mode != "interview":
-            logger.info("hr skip ignored: engine paused (code mode / proctoring)")
+        if self._mode != "interview":
+            logger.info("hr skip ignored: engine paused (code mode)")
             return
         if self._pending is not None and self._pending_by == "hr":
             logger.info("hr skip ignored: a skip is already pending")
@@ -1966,7 +1881,6 @@ def _build_driver(
     plan: Any,
     config: SessionConfig,
     closed: asyncio.Event,
-    reminding: asyncio.Event,
     now: Callable[[], float] = time.monotonic,
 ) -> "QuestionEngineDriver | None":
     """Build the question-engine driver, or None when disabled / v1 plan.
@@ -1987,35 +1901,8 @@ def _build_driver(
     if engine.question_count() == 0:
         return None
     return QuestionEngineDriver(
-        session, engine, closed, reminding, config.language, now=now
+        session, engine, closed, config.language, now=now
     )
-
-
-def _proctor_line(kind: str, count: int, language: str) -> tuple[str | None, bool]:
-    """Pick the verbatim reminder line for ``kind`` at occurrence ``count``.
-
-    Returns ``(line, ending)`` where ``ending`` is True once the count reaches
-    ``_PROCTOR_END_AFTER`` (final notice before leaving). ``line`` is None for an
-    unknown kind, which the caller ignores.
-    """
-    lang = "vi" if str(language or "").lower().startswith("vi") else "en"
-    interjections = _REMINDER_DATA.get("interjections", {}).get(lang)
-
-    if count >= _PROCTOR_END_AFTER:
-        line = _REMINDER_DATA["final_notice"][lang].get(kind)
-        if line and interjections:
-            line = f"{random.choice(interjections)} {line}"
-        return line, True
-
-    levels = _REMINDER_DATA["reminders"][lang].get(kind)
-    if not levels:
-        return None, False
-    line = levels[min(count, len(levels)) - 1]
-    # Lead with a varied attention-grabbing interjection so the barge-in sounds
-    # natural and human, not like a canned alarm firing the same words each time.
-    if interjections:
-        line = f"{random.choice(interjections)} {line}"
-    return line, False
 
 
 def _wire_end_control(
@@ -2058,7 +1945,6 @@ def _wire_hr_control(
     session: AgentSession,
     ctx: JobContext,
     closed: asyncio.Event,
-    reminding: asyncio.Event,
     driver: "QuestionEngineDriver | None",
     interview_id: str,
 ) -> None:
@@ -2080,15 +1966,14 @@ def _wire_hr_control(
     - ``hr:say`` (tier 1.5): speak the text as the interviewer. The spoken
       turn flows through the normal pipeline: tagged as a follow-up, flushed
       to the backend, and published to every room as ``ui:transcript``.
-      Dropped (logged) while a reminder plays, while another speak-as line
-      plays, or while the engine has speech in flight / an action parked —
+      Dropped (logged) while another speak-as line plays, or while the engine has speech in flight / an action parked —
       and while it plays, the engine's pacing loop is frozen so no
       reprompt/skip fires underneath it (stacking speech can hang the
       session).
     """
     # Strong refs for fire-and-forget tasks (same GC reason as elsewhere).
     bg: set[asyncio.Task] = set()
-    # Single-flight for hr:say (proctoring idiom): stacking speech calls can
+    # Single-flight for hr:say: stacking speech calls can
     # hang the session — a second request while one plays is dropped+logged.
     say_task: asyncio.Task | None = None
 
@@ -2169,9 +2054,6 @@ def _wire_hr_control(
             text = str(msg.get("message") or "").strip()
             if not text:
                 return
-            if reminding.is_set():
-                logger.info("hr:say dropped: a proctoring reminder is playing")
-                return
             if say_task is not None and not say_task.done():
                 logger.info("hr:say dropped: a speak-as line is still playing")
                 return
@@ -2224,12 +2106,10 @@ PROCTOR_T0_KEY = "proctor_t0"  # room metadata: when the interview began (wall-c
 
 
 def _wire_proctoring(
-    session: AgentSession,
     ctx: JobContext,
     closed: asyncio.Event,
     backend: BackendClient,
     interview_id: str,
-    language: str = "",
 ) -> None:
     """Record anti-cheat signals the candidate's browser broadcasts as HR checkpoints. Silent.
 
@@ -2250,7 +2130,6 @@ def _wire_proctoring(
     ``t0`` (the zero of ``start_s`` / ``end_s``) is saved in the room metadata (``proctor_t0``) by the first
     job; a reload starts a new job for the same room that reads it, so its checkpoint ids and times match the
     first job's and the backend merges them. The browser time is wall-clock, so ``t0`` and ``now`` are too.
-    ``session`` and ``language`` are unused now (they only served the spoken reminders); Task 4 may drop them.
     Logs carry counts and kinds only.
     """
     hr_identity = _hr_identity(interview_id)
@@ -2476,14 +2355,12 @@ async def _run_pacing(
     session: AgentSession,
     clock: PacingClock,
     closed: asyncio.Event,
-    reminding: asyncio.Event,
     driver: "QuestionEngineDriver | None" = None,
 ) -> None:
     """Tick the clock; pump pacing instructions; end on a terminal signal.
 
     Stops promptly when the session closes (participant disconnect) so we never
-    call generate_reply on a dead session.  Skips pacing nudges while a
-    proctoring reminder is in progress to avoid racing on the speech pipeline.
+    call generate_reply on a dead session.
 
     With the question engine attached, each tick first probes the engine
     (silence → re-prompt → skip), and the session-level DEAD_AIR nudge stays
@@ -2513,10 +2390,6 @@ async def _run_pacing(
             continue
         instruction = signal_instruction(signal)
         if instruction:
-            # Skip this nudge if a proctoring reminder + resume is in flight;
-            # the reminder's own generate_reply already re-establishes the turn.
-            if reminding.is_set():
-                continue
             # tool_choice="none": pacing nudges are system-driven, never need
             # MCP tools; offering them makes the LLM loop to max steps.
             try:

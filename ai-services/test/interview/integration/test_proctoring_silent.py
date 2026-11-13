@@ -1,6 +1,6 @@
 """Silent proctoring in the worker: signals become HR checkpoints, the candidate notices nothing.
 
-Fakes only (room, session, backend): nothing is spoken, muted, ended; HR gets targeted messages and the backend
+Fakes only (room, backend): the wiring has no session, so nothing is spoken or muted, and nothing is ended; HR gets targeted messages and the backend
 gets checkpoints. Every wait is bounded so a bug cannot hang the suite.
 """
 
@@ -58,19 +58,6 @@ class _Room:
         return [(m, to) for m, to in self.local_participant.sent if m.get("type") == kind]
 
 
-class _Session:
-    """Any call at all on the session is a failure of silence: it is recorded and asserted empty."""
-
-    def __init__(self) -> None:
-        self.calls: list[str] = []
-
-    def __getattr__(self, name: str):
-        def _call(*args, **kwargs):
-            self.calls.append(name)
-            raise AssertionError(f"session.{name} must not be called for a proctoring signal")
-        return _call
-
-
 class _Backend:
     def __init__(self, results: list[bool] | None = None, hang: bool = False) -> None:
         self.calls: list[list[dict]] = []
@@ -106,7 +93,6 @@ class _Rig:
     def __init__(self, metadata: str | None = None, backend: _Backend | None = None, ctx_extra: dict | None = None):
         self.room = _Room()
         self.room.metadata = metadata
-        self.session = _Session()
         self.closed = asyncio.Event()
         self.backend = backend or _Backend()
         self.shutdown_callbacks: list = []
@@ -114,7 +100,7 @@ class _Rig:
             room=self.room, add_shutdown_callback=self.shutdown_callbacks.append, **(ctx_extra or {})
         )
         _RIGS.append(self)
-        _wire_proctoring(self.session, self.ctx, self.closed, self.backend, IV, "vi")
+        _wire_proctoring(self.ctx, self.closed, self.backend, IV)
 
     def signal(self, kind="tab_switch", severity="high", ts=None, identity=None, **extra) -> None:
         msg = {"type": "proctor:violation", "kind": kind, "severity": severity, **extra}
@@ -135,7 +121,7 @@ async def _quiet(rig: _Rig, seconds: float = 0.1) -> None:
 
 
 def _assert_silent(rig: _Rig) -> None:
-    assert rig.session.calls == []  # no say / interrupt / clear_user_turn / commit_user_turn / generate_reply
+    # (the wiring is not given the AgentSession at all, so it cannot say / interrupt / commit anything)
     assert rig.backend.ended == []
     assert not rig.closed.is_set()
     for msg, to in rig.room.local_participant.sent:
@@ -192,13 +178,13 @@ async def test_many_episodes_never_end_the_session(via):
 
 
 def test_both_entrypoints_wire_the_same_silent_signature():
-    # the legacy path (entrypoint) and the Orchestrator path (_run_orchestrator_session) call it without reminder hooks
+    # the legacy path (entrypoint) and the Orchestrator path (_run_orchestrator_session) call it the same way
     legacy = inspect.getsource(agent_mod.entrypoint)
     orch = inspect.getsource(agent_mod._run_orchestrator_session)
-    assert "_wire_proctoring(session, ctx, closed, backend, config.interview_id, config.language)" in legacy
-    assert "_wire_proctoring(session, ctx, closed, backend, interview_id, config.language)" in orch
+    assert "_wire_proctoring(ctx, closed, backend, config.interview_id)" in legacy
+    assert "_wire_proctoring(ctx, closed, backend, interview_id)" in orch
     assert list(inspect.signature(_wire_proctoring).parameters) == [
-        "session", "ctx", "closed", "backend", "interview_id", "language",
+        "ctx", "closed", "backend", "interview_id",
     ]
 
 
@@ -415,7 +401,7 @@ async def test_t0_is_saved_with_the_job_room_name_before_connect():
     )
     before = time.time()
     closed = asyncio.Event()
-    _wire_proctoring(_Session(), ctx, closed, _Backend(), IV, "vi")
+    _wire_proctoring(ctx, closed, _Backend(), IV)
     await _until(lambda: saved)
     closed.set()
     await _quiet(SimpleNamespace(), 0.05)

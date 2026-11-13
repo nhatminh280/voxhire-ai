@@ -29,8 +29,6 @@ BOOTSTRAP_RETRY_S = 1.0  # a failed bootstrap send is retried once after this pa
 VOCAB_TIMEOUT_S = 2.0  # the session vocabulary is optional: a slow Orchestrator must not hold the worker (Claude chọn)
 VOCAB_CODING_RETRIES = 2  # a failed coding-part fetch is tried again on later in_coding responses, this often (Claude chọn)
 VOCAB_BOOTSTRAP_RETRIES = 2  # same for the bootstrap (Q&A) fetch, on later responses, while no terms are loaded (Claude chọn)
-_REMINDING_POLL_S = 0.05  # R19: how often a say re-checks the proctoring reminder flag
-_REMINDING_MAX_S = 30.0  # R19: never hold the line longer than this for a reminder
 # Fail-safe for the wait on bootstrap: longer than its worst case (2 x 75 s + 1 s + opening speech).
 _READY_MAX_S = 200.0
 # I2: a close does not queue behind a send in flight (a slow turn would let the old candidate_left
@@ -168,8 +166,7 @@ class OrchestratorDriver:
     """
 
     def __init__(self, client, backend, interview_id: str, *, max_failures: int,
-                 unreachable_s: float, reminding: asyncio.Event, user_busy: Callable[[], bool],
-                 reminder_due: asyncio.Event | None = None,
+                 unreachable_s: float, user_busy: Callable[[], bool],
                  agent_busy: Callable[[], bool] = lambda: False,
                  user_speaking: Callable[[], bool] | None = None,
                  user_stopped_at: Callable[[], float | None] | None = None,
@@ -183,11 +180,6 @@ class OrchestratorDriver:
         self._id = interview_id
         self._max_failures = max_failures
         self._unreachable_s = unreachable_s
-        self._reminding = reminding
-        # G2-C: set by the proctoring wiring while a reminder is DEFERRED (waiting for the candidate's turn):
-        # replies made meanwhile wait for it (_hold_for_reminder only; the cut classification keeps
-        # reading ``reminding``). None (legacy path, tests): no deferral hold.
-        self._reminder_due = reminder_due
         self._user_busy = user_busy
         self._agent_busy = agent_busy
         # G2: "speaking right now", "when the last speech stopped" (read on the SAME clock as ``clock``;
@@ -207,11 +199,9 @@ class OrchestratorDriver:
         # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
         # window from then. Off by default (Claude chọn): the real worker turns it on.
         self._report_playout = report_playout
-        self._reminded = False  # a proctor reminder spoke since the last event: report it on the next tick
         # M1 (Claude chọn): bumped for every response that carries a say (M6: not for ui-only ones); a cut
         # line is not replayed when a newer response arrived meanwhile (its lines are the current ones).
         self._responses = 0
-        self._stale_gen: int | None = None  # G2-C: the response whose held line was dropped as stale
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
         self.ended = False  # stop forwarding events / speaking
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
@@ -274,8 +264,7 @@ class OrchestratorDriver:
         self._cut_reply: tuple[int, list[str]] | None = None
         self._cut_task: asyncio.Task | None = None
         self._cut_replaying = False  # the replay is speaking: a soft clear must not cancel its task
-        self._cut_refusal = ""  # why the last replay attempt was refused by its guard ("" if it was not)
-        self._say_cut_by_user = False  # the last say was cut by the candidate (not a reminder, not a window cut)
+        self._say_cut_by_user = False  # the last say was cut by the candidate (not a window cut)
 
     # ----- R4 timing seam (called by the agent wiring on livekit state changes) -----
 
@@ -313,7 +302,7 @@ class OrchestratorDriver:
         return self._turn_has_text or self._final_waiting()
 
     def has_pending_turn(self) -> bool:
-        """G2: the candidate has a turn a proctoring reminder must commit, not drop. Pending when: a kept
+        """The candidate has a turn that is not complete yet. Pending when: a kept
         FINAL is not sent yet; they speak now; an STT request is running (a segment is being transcribed);
         or they stopped a moment ago (quiet window) and no segment outcome (kept / dropped / empty) has
         come since (``>=``: no outcome yet counts as pending). Whether LiveKit already delivered an
@@ -417,59 +406,36 @@ class OrchestratorDriver:
         loop = asyncio.get_running_loop()
         await asyncio.sleep(grace)
         # user_busy outlasts the grace: wait for the quiet, but stop at once when real speech settles it.
-        # F1: a speaking proctoring reminder is waited for apart (mic locked, nothing ages meanwhile): its
-        # time (``held``) is bounded by _REMINDING_MAX_S, counts neither toward the quiet cap nor the TTL.
-        # A reminder inside the grace sleep above is not counted (at most the grace: negligible vs the TTL)
-        busy = held = 0.0
-        while True:
-            last = loop.time()
-            while self._cut_pending() and not self._turn_has_text and not self.ended and not self.away:
-                reminding = self._reminding.is_set()
-                if reminding:
-                    if held >= _REMINDING_MAX_S:
-                        break
-                elif not (self._user_busy() or self._stt_busy()) or busy >= CUT_RECOVERY_BUSY_MAX_S:
-                    break
-                await asyncio.sleep(_CUT_POLL_S)
-                now = loop.time()
-                if reminding:
-                    held += now - last
-                else:
-                    busy += now - last
-                last = now
-            if await self._replay_cut(held_s=held):
-                return
-            # a reminder that started while the replay waited for the line made the guard refuse "reminding":
-            # wait for it too (same cap), then try again. Any other refusal ends the check: it would only
-            # repeat. (Only while the wait loop above would sleep again: ended/away/text end the check, so
-            # a retry never spins without an await.)
-            if (self._cut_refusal != "reminding" or not self._cut_pending() or not self._reminding.is_set()
-                    or self._turn_has_text or self.ended or self.away or held >= _REMINDING_MAX_S):
-                return
+        busy = 0.0
+        last = loop.time()
+        while self._cut_pending() and not self._turn_has_text and not self.ended and not self.away:
+            if not (self._user_busy() or self._stt_busy()) or busy >= CUT_RECOVERY_BUSY_MAX_S:
+                break
+            await asyncio.sleep(_CUT_POLL_S)
+            now = loop.time()
+            busy += now - last
+            last = now
+        await self._replay_cut()
 
-    async def _replay_cut(self, held_s: float = 0.0) -> bool:
+    async def _replay_cut(self) -> bool:
         """Play the cut reply again, once, when nothing real followed the cut. The conditions are checked
         under the run lock (``guard``), so a response that lands while this waits for the line wins (M1).
-        ``held_s`` is the time the check spent waiting for a reminder: it does not age the cut (F1).
         Not a reply (``reply=False``): no new merge window. True when it ran."""
         cut = self._cut_reply
         if cut is None:
             return False
         gen, texts = cut
         started = False
-        self._cut_refusal = ""
 
         def guard() -> bool:
             nonlocal started
-            self._cut_refusal = ""
             now_cut = self._cut_reply
             if (now_cut is not None and self._continuation
-                    and self._clock() - self._cut_seen_at - held_s > CONTINUATION_TTL_S):
+                    and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
                 # M3: past the continuation window the replay would answer a stale moment: no replay. The
                 # continuation stays: on_candidate_turn applies the merge TTL from the speech start, and a
                 # long real answer (several segments, a late hook) must still merge
                 self._cut_reply = None
-                self._cut_refusal = "ttl"
                 logger.info("cut reply not replayed: ttl")
                 return False
             if now_cut is None:
@@ -485,14 +451,11 @@ class OrchestratorDriver:
                 reason = "ended"
             elif self.away:
                 reason = "away"
-            elif self._reminding.is_set():
-                reason = "reminding"  # before "busy": the candidate's busy tail may be on while it plays
             elif self._user_busy() or self._stt_busy():
                 reason = "busy"
             else:
                 reason = ""
             if reason:
-                self._cut_refusal = reason
                 logger.info("cut reply not replayed: %s", reason)
                 return False
             started = True
@@ -510,8 +473,7 @@ class OrchestratorDriver:
         finally:
             self._cut_replaying = False
         if spoke and self._report_playout and not self.ended:  # R6: as ``_handle`` does, off the run lock
-            if await self._send_and_handle({"type": "agent_spoke"}):
-                self._reminded = False
+            await self._send_and_handle({"type": "agent_spoke"})
         return started
 
     # ----- events -----
@@ -574,9 +536,8 @@ class OrchestratorDriver:
         actions = resp.get("actions") or []
         spoke = await self.run(actions, speak=speak, gen=self._responses, reply=reply and mergeable(actions))
         if spoke and self._report_playout and not self.ended:
-            # R6: failure is harmless, it is optional; M5: this report also covers a past reminder
-            if await self._send_and_handle({"type": "agent_spoke"}):
-                self._reminded = False
+            # R6: failure is harmless, it is optional
+            await self._send_and_handle({"type": "agent_spoke"})
         if resp.get("state") in END_STATES and not self._end_sent:
             await self.run([{"end": True}])
         if resp.get("state") != "disconnected":
@@ -796,7 +757,7 @@ class OrchestratorDriver:
         if self.ended or not text.strip():
             if not self.ended and self._cut_pending():
                 # R4b: an empty turn is not a reason to forget the cut reply. The check scheduled at the cut
-                # decides (it waits for the quiet and for a speaking reminder); make sure one is pending.
+                # decides (it waits for the quiet); make sure one is pending.
                 self._undo_turn_start()
                 self._schedule_cut_check(0.0)
                 return
@@ -807,9 +768,9 @@ class OrchestratorDriver:
         if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
             self._merge_buf.append(text)
             self._merge_asr.extend(asr or [])
-            # G2-C: the held text is already taken by the merge, so it is no unsent FINAL any more. A stale
-            # flag made a later reminder wait the full bound, then commit with timeout 0 and drop the
-            # segment in flight. Not _close_turn_speech(): R4 keeps _turn_speech_at across holds on purpose.
+            # The held text is already taken by the merge, so it is no unsent FINAL any more (a stale flag
+            # would keep the turn pending). Not _close_turn_speech(): R4 keeps _turn_speech_at across holds
+            # on purpose.
             self._turn_has_text = False
             logger.info("candidate turn held for merging (%d chars)", len(text))  # length only
             return
@@ -902,20 +863,13 @@ class OrchestratorDriver:
     async def tick_once(self) -> None:
         if self.ended or self.away or not self._ready.is_set():
             return
-        if self._report_playout and self._reminding.is_set():
-            self._reminded = True  # R6: a proctor reminder is speaking; the window restarts after it
-            return
         if self._report_playout and self._run_lock.locked():
             return  # M2: a run is speaking (or between its lines): agent_spoke follows it
         if self._user_busy():  # R7: never talk over the candidate
             return
         if self._agent_busy():  # I1: the silence clock must not run while the agent talks
             return
-        # R6: the first tick after a reminder reports the playout instead (Claude chọn: the window
-        # counts again from the end of the reminder, wider than freezing it)
-        event = {"type": "agent_spoke"} if self._reminded else {"type": "tick"}
-        if await self._send_and_handle(event):
-            self._reminded = False
+        if await self._send_and_handle({"type": "tick"}):
             return
         if self.ended:  # the candidate left meanwhile: no worker-decided end
             return
@@ -992,7 +946,7 @@ class OrchestratorDriver:
                     if skip_say:
                         continue
                     self._say_cut_by_user = False
-                    played = await self._say(action["say"], gen, reply)
+                    played = await self._say(action["say"], reply)
                     spoke = spoke or played
                     if stop_on_cut and self._say_cut_by_user:
                         skip_say = True  # no new continuation: the candidate's next turn is a plain turn
@@ -1056,36 +1010,6 @@ class OrchestratorDriver:
         if task is not None and not task.done():
             await asyncio.shield(task)
 
-    async def _hold_for_reminder(self) -> bool:
-        """R19: a proctoring reminder holds the line, for at most ``_REMINDING_MAX_S``. G2-C: also while a
-        reminder is deferred (``reminder_due``): the reply made meanwhile waits for it instead of starting
-        and being cut. Only this hold reads ``reminder_due``: whether a cut was the candidate's or the
-        reminder's is still decided by ``reminding`` alone.
-
-        G2-C: the due hold applies only while the candidate is NOT speaking (re-checked on every poll;
-        ``reminding`` holds unconditionally). A reply the candidate talks over must be able to play and be
-        cut, so R4 merges their next part; holding it would send the next part as a separate turn.
-        ``_REMINDING_MAX_S`` is one budget for the deferral (up to ``_PROCTOR_DEFER_MAX_S``) and the
-        reminder together. True when the hold waited at all."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + _REMINDING_MAX_S
-        waited = False
-        while self._reminding.is_set() or self._due_hold():
-            if loop.time() >= deadline:
-                logger.warning("proctoring reminder held the line over %.0f s; speaking anyway",
-                               _REMINDING_MAX_S)
-                return True
-            waited = True
-            await asyncio.sleep(_REMINDING_POLL_S)
-        return waited
-
-    def _due_hold(self) -> bool:
-        """G2-C: a reminder is deferred and the candidate is quiet (no ``user_speaking`` hook: hold)."""
-        due = self._reminder_due
-        if due is None or not due.is_set():
-            return False
-        return not (self._user_speaking is not None and self._user_speaking())
-
     def _cut_window(self, reply: bool) -> tuple[float, float] | None:
         """``(gap, candidate_start)``: seconds from the reply's playback start to the candidate starting
         to speak, and when that was; None when this say is not part of a reply. Fallbacks: no "speaking"
@@ -1099,61 +1023,39 @@ class OrchestratorDriver:
         candidate = user_at if user_at is not None and user_at >= issued else self._clock()
         return max(0.0, candidate - started), candidate
 
-    async def _say(self, text: str, gen: int | None = None, reply: bool = False) -> bool:
+    async def _say(self, text: str, reply: bool = False) -> bool:
         """Speak and wait until played out. False when the session is gone [Rv21], or (R4) when the
         candidate started speaking within MERGE_AFTER_REPLY_S of the reply's playback start and cut it
         off: they were only pausing, so the response's remaining says are dropped and their next turn is
-        sent as a continuation. The window is measured once per reply (its first say), not per say.
-
-        R8: a line a proctoring reminder cut off is played again once, after the reminder."""
-        for attempt in range(2):
-            waited = await self._hold_for_reminder()
-            if self.ended:  # the call ended while we waited
-                return False
-            if attempt == 1 and gen is not None and self._responses != gen:
-                logger.info("cut line not replayed: newer response pending")  # M1
-                return True
-            # G2-C: a line that waited for a reminder is stale when the server moved on meanwhile (also the
-            # R4b replay, whose guard passed before the wait). The rest of that response is stale too:
-            # ``_stale_gen`` remembers it, as the next say of it no longer waits.
-            if attempt == 0 and gen is not None and (waited or self._stale_gen == gen):
-                if self._responses != gen:
-                    self._stale_gen = gen
-                    logger.info("held line not played: newer response pending")
-                    return True
-            try:
-                if self.session is None:
-                    raise RuntimeError("no session")
-                if reply and self._reply_issued_at is None:
-                    self._reply_issued_at = self._clock()  # first say of this reply
-                self.last_said = text
-                handle = self.session.say(text, allow_interruptions=True)  # R7
-                await handle.wait_for_playout()
-            except RuntimeError as exc:
-                logger.warning("say skipped (session closed): %s", exc)
-                return False
-            if not handle.interrupted:
-                return True
-            if not self._reminding.is_set():  # the candidate talked over it: their turn is next
-                window = self._cut_window(reply)
-                if window is not None and window[0] <= MERGE_AFTER_REPLY_S:
-                    gap, self._cut_candidate_at = window
-                    # the turn's speech starts at the speech that cut the reply (when a real "speaking"
-                    # event gave it); anything recorded before the cut (a noise, a turn already
-                    # consumed) does not belong to this turn
-                    user_at, issued = self._user_speaking_at, self._reply_issued_at
-                    self._close_turn_speech()
-                    if user_at is not None and issued is not None and user_at >= issued:
-                        self._turn_speech_at = self._cut_candidate_at
-                    self._continuation, self._cut_gap_s, self._cut_seen_at = True, gap, self._clock()
-                    logger.info("reply cut off by the candidate %.1f s after playback began: "
-                                "their next turn may continue the answer", gap)
-                    return False
-                logger.info("say cut off by the candidate speaking: not replayed")
-                self._say_cut_by_user = True
-                return True
-            if attempt == 1:
-                logger.warning("say cut off by a proctoring reminder again: not replayed twice")
-                return True
-            logger.warning("say cut off by a proctoring reminder: replaying once after it")
-        return True  # unreachable: the loop returns on its last attempt
+        sent as a continuation. The window is measured once per reply (its first say), not per say."""
+        try:
+            if self.session is None:
+                raise RuntimeError("no session")
+            if reply and self._reply_issued_at is None:
+                self._reply_issued_at = self._clock()  # first say of this reply
+            self.last_said = text
+            handle = self.session.say(text, allow_interruptions=True)  # R7
+            await handle.wait_for_playout()
+        except RuntimeError as exc:
+            logger.warning("say skipped (session closed): %s", exc)
+            return False
+        if not handle.interrupted:
+            return True
+        # the candidate talked over it: their turn is next
+        window = self._cut_window(reply)
+        if window is not None and window[0] <= MERGE_AFTER_REPLY_S:
+            gap, self._cut_candidate_at = window
+            # the turn's speech starts at the speech that cut the reply (when a real "speaking"
+            # event gave it); anything recorded before the cut (a noise, a turn already
+            # consumed) does not belong to this turn
+            user_at, issued = self._user_speaking_at, self._reply_issued_at
+            self._close_turn_speech()
+            if user_at is not None and issued is not None and user_at >= issued:
+                self._turn_speech_at = self._cut_candidate_at
+            self._continuation, self._cut_gap_s, self._cut_seen_at = True, gap, self._clock()
+            logger.info("reply cut off by the candidate %.1f s after playback began: "
+                        "their next turn may continue the answer", gap)
+            return False
+        logger.info("say cut off by the candidate speaking: not replayed")
+        self._say_cut_by_user = True
+        return True

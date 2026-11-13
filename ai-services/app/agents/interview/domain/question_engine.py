@@ -302,10 +302,10 @@ class QuestionEngine:
         self._status = QuestionStatus.SKIPPED
         return self._advance(preamble=SKIP_LINES[self._lang])
 
-    # ------------------------------------------------- pause (proctor/mic locks)
+    # ------------------------------------------------- pause (HR speak-as / coding mode)
 
     def pause(self) -> None:
-        """Stop the silence clock (spoken proctoring reminder, mic lock)."""
+        """Stop the silence clock (HR speak-as line, coding mode)."""
         if self._paused_at is None:
             self._paused_at = self._now()
 

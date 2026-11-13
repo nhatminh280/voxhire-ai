@@ -1,4 +1,4 @@
-"""R7: the proctoring count lives in the room metadata, so a reload (new worker job) keeps it.
+"""R7: small values (``proctor_t0``) live in the room metadata, so a reload (new worker job) keeps them.
 
 Fakes only: no LiveKit server is ever called. Logs carry no metadata content.
 """
@@ -9,53 +9,36 @@ import math
 from types import SimpleNamespace
 
 import pytest
-from livekit import api as lk_api
 
 from app.agents.interview.room_counter import (
     merged_metadata,
-    persist_count,
     persist_value,
-    read_count,
     read_float,
 )
 
-KEY = "proctor_episodes"
+KEY = "some_key"
 
 
 # ---------- pure helpers ----------
 
-@pytest.mark.parametrize(
-    "metadata",
-    [None, "", "not json", "[]", "3", "null", json.dumps({KEY: "x"}), json.dumps({KEY: None}),
-     json.dumps({KEY: True}), json.dumps({KEY: -2}), json.dumps({KEY: 2.5}), json.dumps({"a": 1})],
-)
-def test_read_count_tolerates_bad_metadata(metadata):
-    assert read_count(metadata) == 0
-
-
-def test_read_count_reads_the_saved_number():
-    assert read_count(json.dumps({"a": 1, KEY: 4})) == 4
-    assert read_count(json.dumps({"n": 7}), key="n") == 7
-
-
 def test_merged_metadata_keeps_backend_keys():
     backend = {"interview_id": "iv-1", "config": {"language": "vi"}, KEY: 1}
-    out = json.loads(merged_metadata(json.dumps(backend), 3))
+    out = json.loads(merged_metadata(json.dumps(backend), 3, KEY))
     assert out == {"interview_id": "iv-1", "config": {"language": "vi"}, KEY: 3}
 
 
 @pytest.mark.parametrize("metadata", [None, "", "not json", "[1]", "7"])
 def test_merged_metadata_without_an_object_starts_fresh(metadata):
-    assert json.loads(merged_metadata(metadata, 2)) == {KEY: 2}
+    assert json.loads(merged_metadata(metadata, 2, KEY)) == {KEY: 2}
 
 
 def test_merged_metadata_warns_on_a_non_object(caplog):
     with caplog.at_level(logging.WARNING):
-        merged_metadata("secret-looking-text", 2)
+        merged_metadata("secret-looking-text", 2, KEY)
     assert caplog.records and "secret-looking-text" not in caplog.text
     caplog.clear()
     with caplog.at_level(logging.WARNING):
-        merged_metadata(None, 2)  # the normal fresh room: nothing to warn about
+        merged_metadata(None, 2, KEY)  # the normal fresh room: nothing to warn about
     assert not caplog.records
 
 
@@ -70,28 +53,6 @@ class _Api:
         if self.exc:
             raise self.exc
         return None
-
-
-async def test_persist_count_updates_the_room_metadata():
-    api = _Api()
-    await persist_count(api, "room-1", json.dumps({"a": 1}), 2)
-    (request,) = api.calls
-    assert isinstance(request, lk_api.UpdateRoomMetadataRequest)
-    assert request.room == "room-1"
-    assert json.loads(request.metadata) == {"a": 1, KEY: 2}
-
-
-@pytest.mark.parametrize(
-    "exc", [RuntimeError("network down"), PermissionError("no grant"), lk_api.TwirpError("not_found", "room gone", status=404)]
-)
-async def test_persist_count_swallows_errors(exc, caplog):
-    with caplog.at_level(logging.WARNING):
-        await persist_count(_Api(exc), "room-1", None, 2)  # must not raise
-    assert caplog.records
-
-
-async def test_persist_count_swallows_a_broken_api():
-    await persist_count(SimpleNamespace(), "room-1", None, 2)  # no .room at all
 
 
 # ---------- proctor_t0: a float saved next to the other keys ----------

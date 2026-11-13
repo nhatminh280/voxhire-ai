@@ -105,16 +105,13 @@ class FakeClient:
 
 
 class FakeSession:
-    def __init__(self, log: list[str], reminding: asyncio.Event | None = None) -> None:
+    def __init__(self, log: list[str]) -> None:
         self.log = log
         self.said: list[str] = []
         self.interruptions: list[bool] = []
         self.closed = False
         self.cut: list[bool] = []  # per say, in order: was it cut off (Handle.interrupted)? default no
-        self.cut_by_reminder = False  # a cut also raises the proctoring reminder flag
-        self.reminder_s = 0.1  # how long that reminder holds the line
         self.on_cut = None  # called when a say is cut, e.g. to end the call meanwhile
-        self.reminding = reminding
         self.playout_s = 0.0  # how long each say takes to play out
         self.on_say = None  # called with the 1-based index of each say, at the moment it is issued
 
@@ -138,9 +135,6 @@ class FakeSession:
                 log.append("playout")
                 if not cut:
                     return
-                if session.cut_by_reminder and session.reminding is not None:
-                    session.reminding.set()  # the reminder raises its flag, then interrupts
-                    asyncio.get_running_loop().call_later(session.reminder_s, session.reminding.clear)
                 if session.on_cut:
                     session.on_cut()
 
@@ -201,9 +195,7 @@ class Rig:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
-        self.reminding = asyncio.Event()
-        self.reminder_due = asyncio.Event()  # G2-C: a proctoring reminder is deferred, not yet speaking
-        self.session = FakeSession(self.log, self.reminding)
+        self.session = FakeSession(self.log)
         self.clock = FakeClock()
         self.busy = busy
         self.agent_is_busy = agent_busy
@@ -212,8 +204,7 @@ class Rig:
         self.in_flight = in_flight  # G2: STT requests running
         self.driver = OrchestratorDriver(
             self.client, self.backend, "iv-1", max_failures=max_failures,
-            unreachable_s=unreachable_s, reminding=self.reminding,
-            reminder_due=self.reminder_due, user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
+            unreachable_s=unreachable_s, user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
             user_speaking=lambda: self.speaking, user_stopped_at=lambda: self.stopped_at,
             stt_in_flight=lambda: self.in_flight,
             clock=self.clock, report_playout=report_playout, on_vocabulary=on_vocabulary)
@@ -443,17 +434,6 @@ async def test_say_is_played_out_before_end():
     assert rig.log == ["say:Cảm ơn", "playout", "end"]
 
 
-async def test_say_waits_while_reminding():
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.reminding.set()  # proctoring reminder in progress (R19)
-    task = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.15)
-    assert rig.said == [] and not task.done()
-    rig.reminding.clear()
-    await asyncio.wait_for(task, 2)
-    assert rig.said == ["Câu hỏi"]
-
-
 async def test_say_after_close_does_not_raise():
     rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "A"}, {"say": "B"}, {"switch_mode": "code"}])]})
     rig.session.closed = True
@@ -637,8 +617,7 @@ async def test_no_tick_while_agent_speaking():
 async def test_agent_busy_defaults_to_never_busy():
     rig = Rig()
     driver = OrchestratorDriver(
-        rig.client, rig.backend, "iv-2", max_failures=3, unreachable_s=60.0,
-        reminding=rig.reminding, user_busy=lambda: False)
+        rig.client, rig.backend, "iv-2", max_failures=3, unreachable_s=60.0, user_busy=lambda: False)
     driver._ready.set()
     await driver.tick_once()
     assert rig.client.events == [{"type": "tick"}]
@@ -728,13 +707,13 @@ async def test_left_not_sent_after_own_end():
 
 async def test_terminal_response_in_flight_still_ends_after_session_closed():
     rig = Rig({"candidate_spoke": [view("completed", [{"say": THANKS}, {"end": True}])]})
-    rig.reminding.set()  # holds the say so the close lands in the middle of the run
+    await rig.driver._run_lock.acquire()  # holds the say so the close lands in the middle of the run
     turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
     while not rig.client.events:
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.1)  # the turn response is in, the say is waiting
     await rig.driver.on_session_closed()
-    rig.reminding.clear()
+    rig.driver._run_lock.release()
     await asyncio.wait_for(turn, 2)
     assert rig.said == []  # the room is gone: no speech
     assert rig.calls == [("end",)]  # but the interview is still ended, once
@@ -747,150 +726,6 @@ async def test_end_after_session_closed_goes_through_once():
     await rig.driver.run([{"end": True}])
     await rig.driver.run([{"end": True}])
     assert rig.calls == [("end",)]
-
-
-async def test_reminding_wait_is_capped(monkeypatch):
-    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.reminding.set()  # never cleared
-    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 2)
-    assert rig.said == ["Câu hỏi"]
-
-
-async def test_reply_waits_while_a_reminder_is_due():
-    """G2-C: a reminder deferred for the candidate's turn holds the replies made meanwhile."""
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.reminder_due.set()
-    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.2)  # several polls
-    assert rig.said == [] and not turn.done()
-    rig.reminder_due.clear()
-    await asyncio.wait_for(turn, 2)
-    assert rig.said == ["Câu hỏi"]
-
-
-async def test_reply_waits_through_the_hand_over_from_due_to_reminding():
-    """The wiring sets ``reminding`` BEFORE it clears ``reminder_due``: the line is never free between."""
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.reminder_due.set()
-    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.1)
-    rig.reminding.set()
-    rig.reminder_due.clear()
-    await asyncio.sleep(0.15)
-    assert rig.said == []
-    rig.reminding.clear()
-    await asyncio.wait_for(turn, 2)
-    assert rig.said == ["Câu hỏi"]
-
-
-async def test_reminder_due_wait_is_capped(monkeypatch):
-    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.reminder_due.set()  # never cleared
-    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 2)
-    assert rig.said == ["Câu hỏi"]
-
-
-async def test_driver_without_reminder_due_behaves_as_before():
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    driver = OrchestratorDriver(rig.client, rig.backend, "iv-1", max_failures=3, unreachable_s=60.0,
-                                reminding=rig.reminding, user_busy=lambda: False)
-    driver.session = rig.session
-    driver._ready.set()
-    await asyncio.wait_for(driver.on_candidate_turn(ANSWER), 2)
-    assert rig.said == ["Câu hỏi"]
-
-
-async def test_cut_while_a_reminder_is_due_is_still_the_candidates_cut():
-    """G2-C: during the deferral the candidate is the one speaking: a reply they cut (reminder_due set,
-    ``reminding`` not) is a candidate cut (R4 continuation), not a reminder cut."""
-    rig, client = _real_rig(1.2)
-    rig.session.on_cut = lambda: (setattr(rig.clock, "t", 1.2), rig.reminder_due.set())
-    await rig.driver.on_candidate_turn("A")  # cut by the candidate while a reminder waits for their turn
-    assert rig.driver._continuation
-    assert len(rig.said) == 1  # the cut reply is not replayed as if a reminder had cut it
-    rig.reminder_due.clear()
-    await rig.driver.on_candidate_turn("B")
-    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
-    assert client.candidate_turns() == ["A B"]
-
-
-async def test_reply_is_not_held_for_a_due_reminder_while_the_candidate_speaks():
-    """G2-C review I1: a reply the candidate talks over must be able to play and be cut, so that R4 merges
-    the next part. Turn A is answered while the candidate speaks again (a reminder is deferred): the reply
-    plays, they cut it, B is delivered as a continuation, the server keeps one turn 'A B'."""
-    rig, client = _real_rig(1.2)
-    rig.reminder_due.set()
-    rig.speaking = True  # the candidate went on talking after A
-    turn_a = asyncio.create_task(rig.driver.on_candidate_turn("A"))
-    await asyncio.wait_for(turn_a, 2)  # not held (it would wait on the due reminder for _REMINDING_MAX_S)
-    assert len(rig.said) == 1 and rig.driver._continuation  # played, and cut by the candidate
-    await rig.driver.on_candidate_turn("B")
-    assert [e.get("merge", False) for e in _spoke_events(client)] == [False, True]
-    assert client.candidate_turns() == ["A B"]
-
-
-async def test_hold_for_a_due_reminder_ends_when_the_candidate_starts_speaking():
-    """The speaking check is repeated on every poll: held while quiet, released once they speak."""
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.reminder_due.set()
-    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.15)
-    assert rig.said == []  # quiet candidate: held (the c1 race)
-    rig.speaking = True
-    await asyncio.wait_for(turn, 2)
-    assert rig.said == ["Câu hỏi"]
-
-
-async def test_reminding_holds_even_while_the_candidate_speaks():
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.reminding.set()
-    rig.speaking = True
-    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.15)
-    assert rig.said == []  # unchanged: the reminder itself holds the line unconditionally
-    rig.reminding.clear()
-    await asyncio.wait_for(turn, 2)
-    assert rig.said == ["Câu hỏi"]
-
-
-async def test_a_held_reply_is_not_played_when_a_newer_response_arrived():
-    """G2-C review I1: a line held for a reminder is stale when the server has moved on meanwhile."""
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}, {"say": "Đáp A tiếp"}])]})
-    rig.reminder_due.set()
-    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.1)
-    assert rig.said == []
-    rig.driver._responses += 1  # a newer response landed while this one waited
-    rig.reminder_due.clear()
-    await asyncio.wait_for(turn, 2)
-    assert rig.said == []  # neither say of the stale response is played
-
-
-async def test_a_held_reply_with_no_newer_response_is_played(caplog):
-    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}])]})
-    rig.reminder_due.set()
-    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.1)
-    rig.reminder_due.clear()
-    await asyncio.wait_for(turn, 2)
-    assert rig.said == ["Đáp A"]
-
-
-async def test_a_held_replay_is_not_played_when_a_newer_response_arrived():
-    """R4b replay: its guard passed before the hold, so the same stale check protects it."""
-    rig = Rig()
-    rig.driver._cut_reply = (rig.driver._responses, ["Đáp A"])
-    rig.driver._continuation = True
-    rig.reminder_due.set()
-    replay = asyncio.create_task(rig.driver._replay_cut())
-    await asyncio.sleep(0.1)
-    assert rig.said == []
-    rig.driver._responses += 1
-    rig.reminder_due.clear()
-    await asyncio.wait_for(replay, 2)
-    assert rig.said == []
 
 
 @pytest.mark.parametrize("call,bad_event", [
@@ -1193,13 +1028,14 @@ async def test_window_expired_terminal_reply_ends_without_speaking():
 
 async def test_close_during_a_terminal_say_still_ends_once_without_left():
     rig = Rig({"tick": [view("completed", [{"say": THANKS}, {"end": True}])]})
-    rig.reminding.set()  # holds the closing say, so the cancel lands inside it
+    await rig.driver._run_lock.acquire()  # holds the closing say, so the cancel lands inside it
     tick = asyncio.create_task(rig.driver.tick_once())
     while not rig.client.events:
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.1)
     tick.cancel()  # the wiring cancels a slow tick when the session closes
     await asyncio.gather(tick, return_exceptions=True)
+    rig.driver._run_lock.release()
     assert rig.calls == []  # the trailing end never ran
     await rig.driver.on_session_closed()
     assert rig.calls == [("end",)]
@@ -1401,114 +1237,16 @@ async def test_no_playout_event_without_say_or_when_off():
     assert [e["type"] for e in ended.client.events] == ["candidate_spoke"]  # the call ended
 
 
-async def test_reminder_end_reports_playout():
-    rig = Rig(report_playout=True)
-    rig.reminding.set()
-    await rig.driver.tick_once()
-    assert rig.client.events == []  # a reminder is speaking: no tick, not even a plain one
-    rig.reminding.clear()
-    await rig.driver.tick_once()
-    assert rig.client.events == [{"type": "agent_spoke"}]  # in place of that tick
-    await rig.driver.tick_once()
-    assert rig.client.events[1:] == [{"type": "tick"}]  # back to normal ticks
-    off = Rig()
-    off.reminding.set()
-    await off.driver.tick_once()
-    off.reminding.clear()
-    await off.driver.tick_once()
-    assert off.client.events == [{"type": "tick"}, {"type": "tick"}]  # flag off: ticks as before
-
-
-async def test_reminder_report_waits_for_the_candidate_to_stop():
-    rig = Rig(report_playout=True)
-    rig.reminding.set()
-    await rig.driver.tick_once()
-    rig.reminding.clear()
-    rig.busy = True
-    await rig.driver.tick_once()
-    assert rig.client.events == []  # still held back: the candidate is talking
-    rig.busy = False
-    await rig.driver.tick_once()
-    assert rig.client.events == [{"type": "agent_spoke"}]
-
-
-# ---------- R8: a line cut by a proctoring reminder is replayed once ----------
-
-PROBLEM = "Bài 1: Hãy dùng vòng lặp để tính tổng"
-
-
-async def test_say_cut_by_reminder_is_replayed(caplog):
-    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]})
-    rig.session.cut, rig.session.cut_by_reminder = [True], True
-    with caplog.at_level(logging.INFO, logger=op.logger.name):
-        await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
-    assert rig.said == [PROBLEM, PROBLEM]
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1 and PROBLEM not in warnings[0].getMessage()  # no candidate/agent text
-
-
-async def test_replay_waits_for_the_reminder_to_finish():
-    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]})
-    rig.session.cut, rig.session.cut_by_reminder, rig.session.reminder_s = [True], True, 0.3
-    task = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.sleep(0.15)
-    assert rig.said == [PROBLEM] and not task.done()  # the reminder still holds the line
-    await asyncio.wait_for(task, 3)
-    assert rig.said == [PROBLEM, PROBLEM]
-
-
-async def test_cut_say_replayed_at_most_once():
-    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}, {"say": "Dòng sau"}])]})
-    rig.session.cut, rig.session.cut_by_reminder = [True, True], True  # the replay is cut as well
-    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
-    assert rig.said == [PROBLEM, PROBLEM, "Dòng sau"]  # two plays of the line, then the run goes on
-
+# ---------- a line the candidate cuts is not replayed by the say itself ----------
 
 async def test_say_cut_by_candidate_is_logged_not_replayed(caplog):
     rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Câu hỏi"}])]})
-    rig.session.cut = [True]  # the candidate talked over it: the reminder flag is not set
+    rig.session.cut = [True]  # the candidate talked over it
     with caplog.at_level(logging.INFO, logger=op.logger.name):
         await rig.driver.on_candidate_turn(ANSWER)
     assert rig.said == ["Câu hỏi"]
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert any(r.levelno == logging.INFO and "candidate" in r.getMessage() for r in caplog.records)
-
-
-async def test_no_replay_after_end():
-    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]})
-    rig.session.cut, rig.session.cut_by_reminder = [True], True
-    rig.session.on_cut = lambda: setattr(rig.driver, "ended", True)  # the call ends during the reminder
-    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
-    assert rig.said == [PROBLEM]
-
-
-async def test_stale_replay_is_skipped_when_a_newer_response_is_pending(caplog):
-    # M1: a tick's line is cut by a reminder; a candidate_spoke reply lands during the reminder
-    rig = Rig({"tick": [view("in_qa", [{"say": "Câu 3?"}])],
-               "candidate_spoke": [view("in_qa", [{"say": "Câu 4?"}])]}, report_playout=True)
-    rig.session.cut, rig.session.cut_by_reminder, rig.session.reminder_s = [True], True, 0.3
-    with caplog.at_level(logging.INFO, logger=op.logger.name):
-        tick = asyncio.create_task(rig.driver.tick_once())
-        await asyncio.sleep(0.1)  # the line is cut, the reminder holds the line
-        turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-        await asyncio.wait_for(asyncio.gather(tick, turn), 3)
-    assert rig.said == ["Câu 3?", "Câu 4?"]
-    assert any("newer response pending" in r.getMessage() and r.levelno == logging.INFO
-               for r in caplog.records)
-    assert not any("Câu" in r.getMessage() for r in caplog.records)
-
-
-async def test_ui_only_response_does_not_block_the_replay():
-    # M6: a response without a say (only ui:timer_warning) is not a newer line: the cut line still replays
-    rig = Rig({"tick": [view("in_qa", [{"say": "Câu 3?"}])],
-               "candidate_spoke": [view("in_qa", [UI_WARN])]}, report_playout=True)
-    rig.session.cut, rig.session.cut_by_reminder, rig.session.reminder_s = [True], True, 0.3
-    tick = asyncio.create_task(rig.driver.tick_once())
-    await asyncio.sleep(0.1)  # the line is cut, the reminder holds the line
-    turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
-    await asyncio.wait_for(asyncio.gather(tick, turn), 3)
-    assert rig.said == ["Câu 3?", "Câu 3?"]
-    assert ("ui_command", "iv-1", "ui:timer_warning", {"phase": "coding"}) in rig.calls
 
 
 async def test_tick_is_skipped_during_a_multi_say_run_only_when_reporting():
@@ -1528,20 +1266,6 @@ async def test_tick_is_skipped_during_a_multi_say_run_only_when_reporting():
     assert [e["type"] for e in on] == ["candidate_spoke", "agent_spoke"]  # no tick in the run
     off = await ticks_during_run(False)
     assert [e["type"] for e in off] == ["candidate_spoke", "tick", "tick"]  # flag off: as before
-
-
-async def test_one_agent_spoke_follows_a_replayed_line():
-    # M5: the reminder seen by tick_once and the replay's own report must not send two agent_spoke
-    rig = Rig({"candidate_spoke": [view("in_coding", [{"say": PROBLEM}])]}, report_playout=True)
-    rig.session.cut, rig.session.cut_by_reminder = [True], True
-    rig.reminding.set()
-    await rig.driver.tick_once()  # the reminder is seen: the next tick would report it
-    rig.reminding.clear()
-    await asyncio.wait_for(rig.driver.on_candidate_turn(ANSWER), 3)
-    assert rig.said == [PROBLEM, PROBLEM]
-    assert [e["type"] for e in rig.client.events] == ["candidate_spoke", "agent_spoke"]
-    await rig.driver.tick_once()
-    assert [e["type"] for e in rig.client.events][-1] == "tick"  # not a second agent_spoke
 
 
 # ---------- S4: fragments of one utterance become one turn ----------
@@ -1807,11 +1531,10 @@ class _RealClient:
         return [t.content for t in self.session.ctx.transcript.turns if t.role == "candidate"]
 
 
-def _cut_rig(cut_at_s: float, *, by_reminder: bool = False, script=None) -> Rig:
+def _cut_rig(cut_at_s: float, *, script=None) -> Rig:
     """Rig whose first say starts at t=0 and is cut by the candidate at ``cut_at_s``."""
     rig = Rig(script)
     rig.session.cut = [True]
-    rig.session.cut_by_reminder = by_reminder
     rig.session.on_cut = lambda: setattr(rig.clock, "t", cut_at_s)
     return rig
 
@@ -1865,16 +1588,6 @@ async def test_tick_nudge_cut_does_not_merge():
     assert rig.said == ["Bạn còn đó không?"] and not rig.driver._continuation
     await rig.driver.on_candidate_turn("A")
     assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False]
-
-
-async def test_proctor_cut_does_not_merge():
-    rig = _cut_rig(1.2, by_reminder=True,
-                   script={"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]), view("in_qa")]})
-    rig.session.reminder_s = 0.05
-    await rig.driver.on_candidate_turn("A")  # the reply is cut by a proctoring reminder, then replayed
-    assert rig.said == ["Đáp A", "Đáp A"] and not rig.driver._continuation
-    await rig.driver.on_candidate_turn("B")
-    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, False]
 
 
 async def test_rest_of_response_dropped_after_continuation():
@@ -2420,150 +2133,51 @@ async def test_replay_waiting_for_the_line_is_dropped_when_a_response_lands(fast
     assert rig.said == ["Một"]
 
 
-async def test_no_replay_while_reminding(fast_cut, monkeypatch):
-    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)  # F1: the check now waits for the reminder, up to this
-    rig = await _cut_two_says()
-    rig.reminding.set()
-    rig.driver.note_dropped_transcript()
-    await _settle(rig)
-    assert rig.said == ["Một"]
+# ---------- the replay check and the age limit of a cut reply ----------
 
-
-# ---------- F1: a proctoring reminder that outlasts the quiet-wait must not eat the replay ----------
-
-async def test_replay_after_a_reminder_longer_than_the_quiet_wait(fast_cut, caplog):
-    rig = await _cut_two_says()
-    rig.driver.note_dropped_transcript()
-    await asyncio.sleep(0.02)
-    rig.reminding.set()  # before the grace (0.05 s) is over
-    await asyncio.sleep(0.5)  # longer than CUT_RECOVERY_BUSY_MAX_S (0.3 s)
-    assert rig.said == ["Một"]
-    with caplog.at_level(logging.INFO, logger=op.logger.name):
-        rig.reminding.clear()
-        await _settle(rig)
-    assert rig.said == ["Một", "Một", "Hai"]
-    assert not rig.driver._continuation and rig.driver._cut_reply is None
-    messages = [r.getMessage() for r in caplog.records]
-    assert messages.count("cut reply replayed after a dropped or empty turn (2 says)") == 1
-
-
-async def test_reminder_that_starts_during_the_quiet_wait_does_not_eat_the_wait(fast_cut):
-    rig = await _cut_two_says(busy=True)
-    rig.driver.note_dropped_transcript()
-    await asyncio.sleep(0.15)  # past the grace, waiting for the quiet
-    rig.reminding.set()
-    await asyncio.sleep(0.5)  # the reminder speaks longer than the whole quiet-wait cap
-    assert rig.said == ["Một"]
-    rig.reminding.clear()
-    await asyncio.sleep(0.04)  # still busy after it: only this counts toward the cap (0.3 s), not the 0.5 s
-    assert rig.said == ["Một"]
-    rig.busy = False
-    await _settle(rig)
-    assert rig.said == ["Một", "Một", "Hai"]
-
-
-async def test_reminder_time_does_not_count_toward_the_replay_ttl(fast_cut, monkeypatch):
+async def test_replay_is_refused_past_the_ttl(fast_cut, monkeypatch):
     monkeypatch.setattr(op, "CONTINUATION_TTL_S", 1.0)
-    ttl_s = op.CONTINUATION_TTL_S
-    # control: the same clock jump with no reminder is past the TTL, so the replay is refused
-    ctl = await _cut_two_says()
-    ctl.driver.note_dropped_transcript()
-    ctl.clock.t = 0.2 + ttl_s + 0.2
-    await _settle(ctl)
-    assert ctl.said == ["Một"] and ctl.driver._cut_reply is None
-    # the whole jump happens while the reminder speaks (0.5 s real held, 1.2 s on the rig clock): replay
     rig = await _cut_two_says()
     rig.driver.note_dropped_transcript()
-    await asyncio.sleep(0.02)
-    rig.reminding.set()
-    rig.clock.t = 0.2 + ttl_s + 0.2
-    await asyncio.sleep(0.5)
-    rig.reminding.clear()
+    rig.clock.t = 0.2 + op.CONTINUATION_TTL_S + 0.2  # the clock jumps past the window while the check waits
     await _settle(rig)
-    assert rig.said == ["Một", "Một", "Hai"]
+    assert rig.said == ["Một"] and rig.driver._cut_reply is None
 
 
-async def test_no_replay_when_the_reminder_outlasts_the_cap(fast_cut, monkeypatch, caplog):
-    monkeypatch.setattr(op, "_REMINDING_MAX_S", 0.1)
-    rig = await _cut_two_says()
-    rig.reminding.set()  # never cleared
+async def test_real_text_during_the_quiet_wait_cancels_the_replay(fast_cut, caplog):
+    rig = await _cut_two_says(busy=True)
     with caplog.at_level(logging.INFO, logger=op.logger.name):
         rig.driver.note_dropped_transcript()
-        await _settle(rig)  # the task ends, it does not hang on the reminder
-    assert rig.said == ["Một"]
-    messages = [r.getMessage() for r in caplog.records]
-    assert "cut reply not replayed: reminding" in messages
-    assert not any("Một" in m or "Hai" in m for m in messages)
-
-
-async def test_real_text_during_the_reminder_wait_cancels_the_replay(fast_cut, caplog):
-    rig = await _cut_two_says()
-    rig.reminding.set()
-    with caplog.at_level(logging.INFO, logger=op.logger.name):
-        rig.driver.note_dropped_transcript()
-        await asyncio.sleep(0.15)  # past the grace, holding for the reminder
+        await asyncio.sleep(0.15)  # past the grace, waiting for the quiet
         rig.driver.note_user_speaking()
-        rig.driver.note_user_text()  # real words while it speaks
+        rig.driver.note_user_text()  # real words while the candidate is still busy
         await _settle(rig)
     assert rig.said == ["Một"]
     assert rig.driver._continuation  # the real turn still merges
     assert "cut reply not replayed: text" in [r.getMessage() for r in caplog.records]
-    rig.reminding.clear()
 
 
-async def test_newer_response_during_the_reminder_wait_cancels_the_replay(fast_cut, caplog):
-    rig = await _cut_two_says()
-    rig.reminding.set()
+async def test_newer_response_during_the_quiet_wait_cancels_the_replay(fast_cut, caplog):
+    rig = await _cut_two_says(busy=True)
     with caplog.at_level(logging.INFO, logger=op.logger.name):
         rig.driver.note_dropped_transcript()
-        await asyncio.sleep(0.15)  # holding for the reminder
+        await asyncio.sleep(0.15)  # waiting for the quiet
         rig.driver._responses += 1  # a newer response was issued meanwhile
-        rig.reminding.clear()
+        rig.busy = False
         await _settle(rig)
     assert rig.said == ["Một"]
     assert "cut reply not replayed: newer" in [r.getMessage() for r in caplog.records]
 
 
-async def test_a_reminder_cutting_the_replay_does_not_replay_a_third_time(fast_cut, caplog):
-    rig = await _cut_two_says()
-    rig.session.cut, rig.session.cut_by_reminder = [True], True  # the replayed "Một" is cut by a reminder
-    with caplog.at_level(logging.INFO, logger=op.logger.name):
-        rig.driver.note_dropped_transcript()
-        await _settle(rig)
-    assert rig.said == ["Một", "Một", "Một", "Hai"]  # that say once more (R8), then the rest: no third replay
-    assert [r.getMessage() for r in caplog.records].count(
-        "cut reply replayed after a dropped or empty turn (2 says)") == 1
-    assert rig.driver._cut_reply is None
-
-
-@pytest.mark.parametrize("busy", [False, True])
-async def test_a_reminder_that_starts_while_the_replay_waits_for_the_line_is_waited_for(fast_cut, busy):
-    rig = await _cut_two_says(busy=busy)
-    await rig.driver._run_lock.acquire()  # something else holds the line
-    rig.driver.note_dropped_transcript()
-    # the check is past its grace (and, when busy, past the whole quiet cap) and queued on the lock
-    await asyncio.sleep(0.5)
-    rig.reminding.set()  # a reminder starts meanwhile
-    rig.driver._run_lock.release()  # the guard now refuses "reminding", even with the busy tail still on
-    await asyncio.sleep(0.5)  # longer than the quiet cap (0.3 s): the reminder does not use it up, the check still waits
-    assert rig.said == ["Một"]
-    rig.reminding.clear()
-    rig.busy = False  # the candidate's busy tail ends after the reminder
-    await _settle(rig)
-    assert rig.said == ["Một", "Một", "Hai"]
-
-
-async def test_a_newer_refusal_while_a_reminder_is_on_does_not_retry(fast_cut, caplog):
+async def test_a_newer_refusal_is_logged_once_and_not_retried(fast_cut, caplog):
     rig = await _cut_two_says()
     await rig.driver._run_lock.acquire()  # something else holds the line
     with caplog.at_level(logging.INFO, logger=op.logger.name):
         rig.driver.note_dropped_transcript()
         await asyncio.sleep(0.15)  # the check is past its grace and queued on the lock
-        rig.reminding.set()
         rig.driver._responses += 1  # a newer response was issued meanwhile
-        rig.driver._run_lock.release()  # the guard refuses "newer" (not "reminding")
+        rig.driver._run_lock.release()  # the guard refuses "newer"
         await asyncio.sleep(0.1)
-        rig.reminding.clear()
         await _settle(rig)
     assert rig.said == ["Một"]
     assert [r.getMessage() for r in caplog.records].count("cut reply not replayed: newer") == 1
@@ -2571,8 +2185,7 @@ async def test_a_newer_refusal_while_a_reminder_is_on_does_not_retry(fast_cut, c
 
 @pytest.mark.parametrize("how", ["ended", "away"])
 async def test_the_wait_stops_when_the_call_ends_or_the_candidate_leaves(fast_cut, how):
-    rig = await _cut_two_says()
-    rig.reminding.set()  # the check holds for the reminder (cap 30 s)
+    rig = await _cut_two_says(busy=True)  # the check waits for the quiet
     rig.driver.note_dropped_transcript()
     await asyncio.sleep(0.15)
     task = rig.driver._cut_task
@@ -2583,7 +2196,6 @@ async def test_the_wait_stops_when_the_call_ends_or_the_candidate_leaves(fast_cu
         rig.driver.away = True
     await asyncio.wait([task], timeout=1)
     assert task.done() and rig.said == ["Một"]
-    rig.reminding.clear()
 
 
 async def test_no_replay_while_away(fast_cut):
@@ -2728,24 +2340,10 @@ async def test_replay_reports_playout(fast_cut):
     rig.session.cut = [True]
     rig.session.on_cut = lambda: setattr(rig.clock, "t", 0.2)
     await rig.driver.on_candidate_turn("A")
-    rig.driver._reminded = True
     rig.driver.note_dropped_transcript()
     await _settle(rig)
     assert rig.said == ["Một", "Một", "Hai"]
     assert [e["type"] for e in rig.client.events] == ["candidate_spoke", "agent_spoke"]
-    assert rig.driver._reminded is False
-
-
-async def test_quiet_wait_also_waits_for_a_speaking_reminder(fast_cut, monkeypatch):
-    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)
-    rig = await _cut_two_says()
-    rig.reminding.set()
-    rig.driver.note_dropped_transcript()
-    await asyncio.sleep(0.15)  # past the grace: the reminder is still speaking
-    assert rig.said == ["Một"]
-    rig.reminding.clear()
-    await _settle(rig)
-    assert rig.said == ["Một", "Một", "Hai"]
 
 
 # ---------- R4b final review: the check starts at the cut, not at a hook ----------
@@ -2795,14 +2393,13 @@ async def test_dropped_transcript_after_the_ttl_does_not_replay(fast_cut):
     assert rig.driver._cut_reply is None  # nothing to replay; the continuation itself is left to the merge TTL
 
 
-async def test_empty_turn_while_a_reminder_speaks_waits_then_replays(fast_cut, monkeypatch):
+async def test_empty_turn_while_the_candidate_is_busy_waits_then_replays(fast_cut, monkeypatch):
     monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)
-    rig = await _cut_two_says()
-    rig.reminding.set()
+    rig = await _cut_two_says(busy=True)
     await rig.driver.on_candidate_turn("")
     await asyncio.sleep(0.15)
-    assert rig.said == ["Một"]  # the reminder holds the line
-    rig.reminding.clear()
+    assert rig.said == ["Một"]  # the quiet-wait holds the replay
+    rig.busy = False
     await _settle(rig)
     assert rig.said == ["Một", "Một", "Hai"]
 
@@ -2900,7 +2497,7 @@ async def test_worker_restart_in_the_closing_part_with_a_real_session():
     assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []
 
 
-# ---------- G2: a proctoring reminder keeps the pending turn ----------
+# ---------- G2: the pending turn ----------
 
 def test_has_pending_turn_false_when_quiet_and_no_text():
     rig = Rig()
@@ -3022,7 +2619,7 @@ def test_has_pending_turn_false_with_nothing_at_all():
 
 def test_has_pending_turn_falls_back_to_user_busy_without_the_hooks():
     driver = OrchestratorDriver(FakeClient(None, "in_qa"), FakeBackend([]), "iv-1", max_failures=3,
-                                unreachable_s=60.0, reminding=asyncio.Event(), user_busy=lambda: True)
+                                unreachable_s=60.0, user_busy=lambda: True)
     assert driver.has_pending_turn() is True
 
 

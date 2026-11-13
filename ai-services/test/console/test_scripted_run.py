@@ -230,11 +230,10 @@ async def test_console_scripted_run_full_engine_flow(monkeypatch):
     transcript = TranscriptLog()
     clock = _StubClock(PacingSignal.ON_TRACK)
     closed = asyncio.Event()
-    reminding = asyncio.Event()
     now = _FakeNow()
 
     driver = _build_driver(
-        session, plan, config, closed, reminding, now=now
+        session, plan, config, closed, now=now
     )
     assert driver is not None  # mock plan v2 carries 5 paced questions
     # Entrypoint order (P11): the room is wired into the transcript publisher —
