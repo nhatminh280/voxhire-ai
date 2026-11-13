@@ -24,7 +24,8 @@ async def upsert(
     checkpoint. Returns how many checkpoints the request carried.
     """
     table = ProctorCheckpoint.__table__
-    for cp in checkpoints:
+    # One lock order for every request: two pushes with the same ids never deadlock.
+    for cp in sorted(checkpoints, key=lambda c: c.checkpoint_id):
         stmt = insert(table).values(
             interview_id=interview_id,
             checkpoint_id=cp.checkpoint_id,
