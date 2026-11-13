@@ -2250,7 +2250,8 @@ def _wire_proctoring(
     ``t0`` (the zero of ``start_s`` / ``end_s``) is saved in the room metadata (``proctor_t0``) by the first
     job; a reload starts a new job for the same room that reads it, so its checkpoint ids and times match the
     first job's and the backend merges them. The browser time is wall-clock, so ``t0`` and ``now`` are too.
-    ``session`` and ``language`` are unused now (they only served the spoken reminders); Task 4 may drop them. logs carry counts and kinds only.
+    ``session`` and ``language`` are unused now (they only served the spoken reminders); Task 4 may drop them.
+    Logs carry counts and kinds only.
     """
     hr_identity = _hr_identity(interview_id)
     saved_t0 = read_float(_room_metadata(ctx), PROCTOR_T0_KEY)
@@ -2299,7 +2300,11 @@ def _wire_proctoring(
             batch = book.take_dirty()
             if not batch:
                 return
-            ok = await backend.upsert_proctor_checkpoints(interview_id, batch)
+            try:
+                ok = await backend.upsert_proctor_checkpoints(interview_id, batch)
+            except Exception as exc:  # noqa: BLE001 - the client never raises; a stub or a bug must not kill the loop
+                logger.debug("proctoring checkpoints push error (%s)", type(exc).__name__)
+                ok = False
             last_push_end = loop.time()
             if finished:
                 return  # the final push sends everything
@@ -2334,8 +2339,8 @@ def _wire_proctoring(
                 backend.upsert_proctor_checkpoints(interview_id, cps), FINAL_PUSH_TIMEOUT_S
             )
         except Exception as exc:  # noqa: BLE001 - timeout or backend trouble: the close goes on
-            logger.warning("proctoring checkpoints push failed: %d (%s)", len(cps), type(exc).__name__)
-            return
+            logger.debug("proctoring checkpoints push error (%s)", type(exc).__name__)
+            ok = False
         if ok:
             logger.info("proctoring checkpoints pushed: %d", len(cps))
         else:
@@ -2351,10 +2356,12 @@ def _wire_proctoring(
         await closed.wait()
         await asyncio.shield(_ensure_final())
 
-    _spawn(_on_closed())
+    watcher = _spawn(_on_closed())
 
     async def _on_job_shutdown() -> None:
         # the job is going away: the push must finish first (the closed-watcher may not have run yet)
+        if not closed.is_set():
+            watcher.cancel()  # `closed` never came: the watcher must not stay pending
         await asyncio.shield(_ensure_final())
 
     add_callback = getattr(ctx, "add_shutdown_callback", None)

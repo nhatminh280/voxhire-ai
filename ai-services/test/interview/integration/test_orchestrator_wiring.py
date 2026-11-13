@@ -2031,3 +2031,47 @@ async def test_one_list_holds_the_text_and_the_fixer_record(monkeypatch):
     assert voice._segments == [] and voice.undelivered_finals() == 0
     await _yield_final(monkeypatch, voice, " bằng async")
     assert fixer.calls[-1][2] == []  # ``earlier``: the cleared turn's words are not context any more
+
+
+# ---------- coverage kept after the reminder machinery left the proctoring wiring (task 3 review, I1 / I2) ----------
+
+async def test_worker_wires_the_undelivered_view_and_clears_it_on_close(monkeypatch, caplog):
+    """I1: the worker hands the driver the voice agent's undelivered-FINAL view (it gates the R4b cut-reply replay
+    through ``_stt_busy``), and the session close clears what is still tracked, silently."""
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    voice = rig.session.agent
+    view = rig.driver.kwargs["undelivered_finals"]
+    assert view() == 0
+    _script_stt(monkeypatch, [_fin(SEG1)])
+    await _drain_stt(voice)
+    assert view() == 1 and voice.undelivered_finals() == 1
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    assert voice.undelivered_finals() == 0  # the session close clears it ...
+    assert _lost_warnings(caplog) == []  # ... without reporting it as a lost turn
+
+
+@pytest.mark.parametrize("tail", [" Dạ.", " Vâng."])
+async def test_a_short_follow_up_contained_in_the_turn_text_stays_tracked(monkeypatch, caplog, tail):
+    """I2: tracked [A + 'Dạ.', 'Dạ.']; turn 1 is exactly A + 'Dạ.'. Plain containment would consume the follow-up
+    too (it is a substring of turn 1) and the driver would think nothing is on its way while LiveKit still holds a
+    second turn. The ordered run takes only the first FINAL."""
+    first = " em dùng chỉ mục cho cột đó." + tail
+    sess = _CommitSess()
+    driver, voice = _lost_rig(sess, asyncio.Event())
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        await _yield_final(monkeypatch, voice, first)
+        await _yield_final(monkeypatch, voice, tail)
+        assert voice.undelivered_finals() == 2
+        voice.deliver_turn(first.strip())
+        await _settled(voice)
+        assert voice.undelivered_finals() == 1  # the follow-up is LiveKit's next turn, still on its way
+        # driver view of the same fact: a turn is pending, so the cut-reply replay (R4b) keeps waiting
+        assert driver.turn_has_text is True and driver._stt_busy() is True
+        voice.deliver_turn(tail.strip())
+        await _settled(voice)
+    assert voice.undelivered_finals() == 0 and _lost_warnings(caplog) == []
+    assert sess.commits == []

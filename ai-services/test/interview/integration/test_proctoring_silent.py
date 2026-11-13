@@ -373,3 +373,90 @@ async def test_push_failure_log_line(caplog):
     rig = _Rig(backend=_Backend(results=[False]))
     rig.signal("gaze_away", ts=time.time())
     await _until(lambda: "proctoring checkpoints push failed: 1" in "\n".join(r.getMessage() for r in caplog.records))
+
+
+# ---------- task 3 review: reload on the Orchestrator path (I3) and the small guards (M1, M2, M5) ----------
+
+async def test_t0_survives_a_new_job_from_the_job_snapshot():
+    """Orchestrator path: proctoring is wired BEFORE ctx.connect(), the live room metadata is still empty and the
+    previous job's t0 is only in the job's room snapshot."""
+    saved: list = []
+
+    async def _update(request):
+        saved.append(request)
+
+    api = SimpleNamespace(room=SimpleNamespace(update_room_metadata=_update))
+    rig = _Rig(metadata="", ctx_extra={
+        "api": api,
+        "job": SimpleNamespace(room=SimpleNamespace(name="room-1", metadata=json.dumps({"proctor_t0": 1000.0}))),
+    })
+    rig.signal("tab_switch", ts=1012.0)
+    await _until(lambda: rig.backend.calls)
+    (cp,) = rig.backend.calls[0]
+    assert cp["start_s"] == 12.0 and cp["checkpoint_id"] == f"{IV}:tab_switch:1012.000"
+    await _quiet(rig)
+    assert saved == []  # the snapshot's t0 is kept, nothing is saved
+
+
+async def test_t0_is_saved_with_the_job_room_name_before_connect():
+    """Before connect the live room has no name: the job's room name is used, the snapshot's other keys are kept."""
+    saved: list = []
+
+    async def _update(request):
+        saved.append(request)
+
+    api = SimpleNamespace(room=SimpleNamespace(update_room_metadata=_update))
+    room = _Room()
+    room.name = ""
+    room.metadata = ""
+    ctx = SimpleNamespace(
+        room=room, api=api,
+        job=SimpleNamespace(room=SimpleNamespace(name="room-1", metadata=json.dumps({"other": 7}))),
+    )
+    before = time.time()
+    closed = asyncio.Event()
+    _wire_proctoring(_Session(), ctx, closed, _Backend(), IV, "vi")
+    await _until(lambda: saved)
+    closed.set()
+    await _quiet(SimpleNamespace(), 0.05)
+    (request,) = saved
+    assert request.room == "room-1"
+    meta = json.loads(request.metadata)
+    assert meta["other"] == 7 and before <= meta["proctor_t0"] <= time.time()
+
+
+async def test_a_raising_backend_does_not_kill_the_push_loop():
+    class _Raising(_Backend):
+        async def upsert_proctor_checkpoints(self, interview_id, checkpoints) -> bool:
+            await super().upsert_proctor_checkpoints(interview_id, checkpoints)
+            if len(self.calls) == 1:
+                raise RuntimeError("boom")
+            return True
+
+    rig = _Rig(backend=_Raising())
+    t = time.time()
+    rig.signal("tab_switch", ts=t)
+    await _until(lambda: len(rig.backend.calls) == 1)
+    await _quiet(rig)
+    rig.signal("phone_detected", ts=t + 100)  # the next signal pushes again, with the batch that failed
+    await _until(lambda: len(rig.backend.calls) == 2)
+    assert {cp["kind"] for cp in rig.backend.calls[1]} == {"tab_switch", "phone_detected"}
+
+
+async def test_shutdown_without_closed_leaves_no_pending_watcher():
+    rig = _Rig()
+    await asyncio.wait_for(rig.shutdown_callbacks[0](), WAIT)
+    await _quiet(rig, 0.05)
+    leftover = [t for t in asyncio.all_tasks() if "_on_closed" in repr(t) and not t.done()]
+    assert leftover == []  # the close-watcher was cancelled with the job
+
+
+async def test_a_failed_push_is_logged_once_by_the_worker(caplog):
+    caplog.set_level(logging.DEBUG)
+    rig = _Rig(backend=_Backend(results=[False]))
+    rig.signal("gaze_away", ts=time.time())
+    await _until(lambda: rig.backend.calls)
+    await _quiet(rig)
+    msgs = [r.getMessage() for r in caplog.records if r.name == "interview-agent"]
+    assert msgs.count("proctoring checkpoints push failed: 1") == 1
+    assert not [m for m in msgs if "push error" in m]

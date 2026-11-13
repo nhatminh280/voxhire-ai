@@ -94,8 +94,8 @@ class BackendClient:
     ) -> bool:
         """Push silent-proctoring checkpoints for HR (upsert by id). Never raises.
 
-        The warning carries the status code or exception type and the number of
-        checkpoints only.
+        The failure detail (status code or exception type, number of checkpoints, never
+        content) is logged at DEBUG: the worker logs the one INFO/WARNING line for the push.
         """
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -107,13 +107,13 @@ class BackendClient:
                 r.raise_for_status()
             return True
         except httpx.HTTPStatusError as exc:
-            logger.warning(
+            logger.debug(
                 "proctor checkpoints push failed (HTTP %s), %d checkpoints",
                 exc.response.status_code, len(checkpoints),
             )
             return False
         except Exception as exc:  # noqa: BLE001 - proctoring never stops the interview
-            logger.warning(
+            logger.debug(
                 "proctor checkpoints push failed (%s), %d checkpoints",
                 exc.__class__.__name__, len(checkpoints),
             )
