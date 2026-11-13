@@ -6,6 +6,10 @@ counts log lines, reads the checkpoint rows and compares the transcript with the
 recall (the words themselves are never written out). Every check is a name and a boolean; a scenario
 passes when all its checks hold. The three checks every scenario shares: no lost turn, no double reply,
 no ERROR/Traceback in the window.
+
+Proctoring is silent: S2-S4 post ``gaze_away`` and check that the worker said nothing, muted nothing, cut
+nothing and still delivered and answered the turn. Session A also gets one check on its last scenario: after
+three posted signals the session was not ended (see ``session_not_ended_by_proctoring``).
 """
 from __future__ import annotations
 
@@ -73,6 +77,22 @@ def agent_utterances(timeline: list[dict], after: float, gap_s: float = 1.5) -> 
     return n
 
 
+def proctor_mic_locks(timeline: list[dict]) -> int:
+    """``control:mic`` packets the bot received for a proctoring reason (a reminder's mute / restore)."""
+    return sum(1 for r in timeline if r["ev"] == "mic_control" and str(r.get("reason") or "").startswith("proctoring"))
+
+
+def session_not_ended_by_proctoring(ev: M.Evidence) -> bool:
+    """True when at least three gaze_away posts were accepted and the session was still running afterwards:
+    no worker ``ending interview`` line, the checkpoint neither failed nor in an end state. No checkpoint: False."""
+    posts = sum(1 for r in ev.timeline if r["ev"] == "proctor_post_done" and r.get("status") == 200)
+    cp = ev.checkpoint
+    if cp is None or posts < 3:
+        return False
+    return (_count(ev.events, "ending") == 0 and M.ended_by_error(cp) is False
+            and cp.get("state") not in END_STATES)
+
+
 def _candidate_text(history: list[dict]) -> str:
     return " ".join(h.get("content") or "" for h in history if h.get("role") == "candidate")
 
@@ -96,15 +116,15 @@ def score_scenario(s: Scenario, ev: M.Evidence, window: tuple[float, float]) -> 
     nudges = [q for q in (cp or {}).get("question_log", []) if q.get("move") == "nudge"]
     sent, answered = _count(events, "sent"), _count(events, "answered")
     cuts, halluc = _count(events, "cut"), _count(events, "halluc_stt") + _count(events, "halluc_turn")
+    # regression sentinels: the removed reminder code's log lines, and the mic lock packets the bot would see
     reminders = _count(events, "reminder")
-    # G2-C: the answer may be logged BEFORE the reminder speaks (its speech is held until the reminder is
-    # done), so the order of the speech is judged by the absence of a reminder cut, not by the log times.
-    reminder_cuts = _count(events, "reminder_cut")
+    mic_locks = proctor_mic_locks(w.timeline)
+    signals = _count(events, "violation")
     thanks = _count(events, "thanks", "orchestrator")  # the closing line, as the orchestrator sent it
     last_clip_end = max((t1 for t0, t1, n in M.speech_clips(w.timeline) if n == "s10end"), default=None)
     res.facts = {"candidate_turns": len(cand_turns), "replies": replies, "sent": sent, "answered": answered,
                  "cut_offs": cuts, "hallucinations": halluc, "reminders_spoken": reminders,
-                 "reminder_cuts": reminder_cuts,
+                 "mic_locks": mic_locks, "signals_received": signals,
                  "main_moves": len(main_rows), "nudges": len(nudges), "recall": recalls,
                  "turns_merged": _count(events, "held") + _count(events, "merged_after"), **tf}
     lat = M.reply_start_latencies(w.timeline)
@@ -125,15 +145,17 @@ def score_scenario(s: Scenario, ev: M.Evidence, window: tuple[float, float]) -> 
         c["one_turn_one_reply"] = sent == 1 and answered == 1 and replies == [1]
         c["no_reminder_no_cut"] = reminders == 0 and cuts == 0
     elif s.id in ("S2", "S3"):
+        c["signal_received"] = signals >= 1  # else the check below proves nothing
+        c["no_reminder_spoken"] = reminders == 0 and mic_locks == 0
+        c["no_cut"] = cuts == 0
         c["held_in_transcript"] = len(cand_turns) == 1 and recall_ok("long")
-        c["reminder_spoken"] = reminders >= 1
         c["one_turn_one_reply"] = sent == 1 and replies == [1]
-        c["reply_after_reminder"] = reminders >= 1 and reminder_cuts == 0
     elif s.id == "S4":
+        c["signal_received"] = signals >= 1
+        c["no_reminder_spoken"] = reminders == 0 and mic_locks == 0
+        c["no_cut"] = cuts == 0
         c["both_halves_in_transcript"] = recall_ok("s4a", "s4b", floor=SHORT_RECALL_OK)
-        c["reminder_spoken"] = reminders >= 1
         c["answered_once"] = bool(replies) and replies[-1] == 1
-        c["reply_after_reminder"] = reminders >= 1 and reminder_cuts == 0
     elif s.id == "S5":
         c["question_in_transcript"] = len(cand_turns) >= 1 and recall_ok("s5", floor=SHORT_RECALL_OK)
         c["no_main_move"] = len(main_rows) == 0
@@ -181,4 +203,7 @@ def score_session(scenario_ids: list[str], ev: M.Evidence) -> list[Result]:
             out.append(r)
         else:
             out.append(score_scenario(s, ev, wins[sid]))
+    if {"S2", "S3", "S4"} <= set(scenario_ids) and out and "not_run" not in out[-1].checks:
+        # the three signals have been posted by the end of the last scenario; the session must still be running
+        out[-1].checks["session_not_ended_by_proctoring"] = session_not_ended_by_proctoring(ev)
     return out

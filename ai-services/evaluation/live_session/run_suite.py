@@ -77,8 +77,6 @@ def head() -> str:
 def run_session(kind: str, tag: str, only: set[str] | None) -> dict:
     """One live session of config ``kind``; returns its result dict (also written to out/<tag>/<kind>/)."""
     chosen = [s for s in scenarios.for_session(kind) if not only or s.id in only]
-    if sum(s.reminders for s in chosen) > 3:
-        raise SystemExit("more than 3 reminders in one session: five violations end the interview")
     out = OUT / tag / kind
     out.mkdir(parents=True, exist_ok=True)
     clips.ensure_all()

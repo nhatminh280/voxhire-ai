@@ -44,7 +44,7 @@ def test_run10_clean_session_has_no_unacceptable_errors():
     assert u == {"lost_turns": 0, "double_replies": 0, "wrong_move_ons": 0, "ended_by_error": False,
                  "log_errors": 0, "leaked_chars": 0}
     c = m["compare"]
-    assert c["turns_sent"] == 2 and c["reminders_received"] == 2 and c["reminders_spoken"] == 2
+    assert c["turns_sent"] == 2 and c["signals_received"] == 2 and c["reminders_spoken"] == 2  # old log: the sentinel sees the removed line
     assert c["answered_in_s"]["n"] == 2 and c["answered_in_s"]["p50"] == 4.8  # 6.7 and 2.9 s
     assert c["stt"]["ok"] == 2 and c["stt"]["started"] == 2 and c["stt"]["unfinished"] == 0
     assert c["stt"]["ms_p50"] in (816, 817)  # 888 and 745 ms
@@ -59,14 +59,8 @@ def test_run10_timeline_gives_reply_start_latency():
 def test_run5_lost_turn_is_counted_once():
     ev = _ev("run5_lost_turn.log")
     lost = M.lost_turns(ev)
-    assert lost["count"] == 1  # the vad segment without a final and the nothing-to-send are one lost turn
+    assert lost["count"] == 1  # the vad segment without a final (the old nothing-to-send line is no longer read)
     assert "vad_without_final" in lost["causes"]
-
-
-def test_run7_nothing_to_send_after_a_delivered_turn_is_harmless():
-    ev = _ev("run7_harmless_nothing_to_send.log")
-    assert any("nothing to send" in e.msg for e in ev)
-    assert M.lost_turns(ev)["count"] == 0
 
 
 def test_run8_stt_probe_lines():
@@ -98,12 +92,12 @@ def test_cut_halluc_safe_path_counts_synthetic():
         (1, "worker", "INFO", "reply cut off by the candidate 1.2 s after playback began: their next turn may continue the answer"),
         (2, "worker", "INFO", "dropped a hallucinated STT transcript (12 chars)"),
         (3, "worker", "INFO", "dropped a hallucinated turn (12 chars)"),
-        (4, "worker", "WARNING", "say cut off by a proctoring reminder: replaying once after it"),
+        (4, "worker", "WARNING", "say cut off by a proctoring reminder: replaying once after it"),  # removed line: ignored
         (5, "worker", "INFO", "cut reply replayed after a dropped or empty turn (1 says)"),
         (6, "orchestrator", "WARNING", "interview abc: safe path, trigger=qa_answer branch=silent final_source=x guard_reasons=[] llm_error_types=[]"),
     ])
     c = M.compute(M.Evidence(ev))["compare"]
-    assert c["cut_offs"] == 1 and c["hallucinations_dropped"] == 2 and c["replays"] == 2 and c["safe_path"] == 1
+    assert c["cut_offs"] == 1 and c["hallucinations_dropped"] == 2 and c["replays"] == 1 and c["safe_path"] == 1
 
 
 def test_error_lines_and_tracebacks_counted():
@@ -423,3 +417,32 @@ def test_dump_keeps_only_the_raw_text_of_the_asr_log():
         {"raw": "xin chào", "replacements": [{"original": "a", "replacement": "b"}]}, {"raw": "tạm biệt", "replacements": []}]}]}
     assert asr_log_rows(ctx) == [{"turn_index": 2, "ts": 5.0, "segments": [{"raw": "xin chào"}, {"raw": "tạm biệt"}]}]
     assert asr_log_rows({}) == []
+
+
+def test_silent_proctoring_log_lines_are_counted_and_the_failed_push_is_no_log_error():
+    """Until the backend has route B14 every push answers 404: the worker's WARNING line is a count, not an error."""
+    ev = _synthetic([
+        (1, "worker", "INFO", "proctoring violation: gaze_away (high)"),
+        (2, "worker", "INFO", "proctoring violation: gaze_away (high)"),
+        (3, "worker", "INFO", "proctoring checkpoints pushed: 2"),
+        (4, "worker", "WARNING", "proctoring checkpoints push failed: 1"),
+        (5, "worker", "WARNING", "proctoring checkpoints push failed: 3"),
+    ])
+    m = M.compute(M.Evidence(ev))
+    c = m["compare"]
+    assert (c["signals_received"], c["checkpoints_pushed"], c["checkpoints_push_failed"]) == (2, 2, 4)
+    assert c["reminders_spoken"] == 0
+    assert m["unacceptable"]["log_errors"] == 0 and m["unacceptable_total"] == 0
+    md = M.to_markdown(m)
+    assert "| proctoring checkpoints pushed / failed | 2 / 4 |" in md
+    assert "reminders spoken (must be 0) | 2 / 0 |" in md
+
+
+def test_combine_and_markdown_read_a_result_saved_before_silent_proctoring():
+    old = M.compute(M.Evidence(_ev("run10_two_reminders.log")))
+    for k in ("signals_received", "checkpoints_pushed", "checkpoints_push_failed"):
+        del old["compare"][k]
+    old["compare"]["reminders_received"] = 2
+    run = M.combine([old, old])
+    assert run["compare"]["signals_received"] == 4 and run["compare"]["checkpoints_pushed"] == 0
+    assert "| proctoring checkpoints pushed / failed | 0 / 0 |" in M.to_markdown(run)

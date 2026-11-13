@@ -16,10 +16,10 @@ UNACCEPTABLE errors (the release gate needs every one of them to be 0)
   lost_turns       Clusters (15 s apart at most) of: (a) a ``vad segment`` of >= 1.0 s that no ``stt final``
                    followed within 25 s; (b) an ``stt final`` that no ``candidate turn sent`` / ``held for
                    merging`` followed within 25 s and that was not dropped as a hallucination; (c) a
-                   ``proctoring turn commit: nothing to send`` with no delivered turn in the 12 s before it.
+                   (c) retired: the worker no longer commits a turn for a proctoring reminder.
                    (d) with the bot timeline: a speech clip (mic not muted at its first frame) that no ``vad
                    segment`` ended within 12 s after it, i.e. speech the worker never saw as a segment (a
-                   reminder that clears the turn in flight does this: no log line says so, the bot does).
+                   turn cleared in flight would do this: no log line says so, the bot does).
                    (e) an ``stt final`` that the delivered turns do not hold: each ``candidate turn sent`` /
                    ``held for merging`` / ``dropped a hallucinated turn`` line (K chars) takes the run of not-yet
                    taken finals (logged up to it) whose chars add up to K within max(8, 20 %): the earliest start,
@@ -30,8 +30,7 @@ UNACCEPTABLE errors (the release gate needs every one of them to be 0)
                    within 25 s hid it from (b). A counts-only heuristic (it never reads the words).
                    (f) a worker ``candidate text not delivered: N segments, M chars`` warning (the worker's
                    own report that yielded FINALs expired undelivered).
-                   One cluster = one lost turn. (A late reminder commit after a natural commit finds nothing to
-                   send, which is harmless: (c) skips it because the turn was delivered.)
+                   One cluster = one lost turn.
   double_replies   Per candidate turn of the checkpoint transcript: the agent turns that follow it before the
                    next candidate turn, minus 1, counted only for answer replies (not silence nudges, not
                    the closing thanks). None when there is no checkpoint.
@@ -41,7 +40,9 @@ UNACCEPTABLE errors (the release gate needs every one of them to be 0)
                    silence it is wrong when no nudge came since the previous main question. None when there
                    is no checkpoint (reported as "not measured").
   ended_by_error   The checkpoint says ``failed`` or end reason ``agent_failed``. None without checkpoint.
-  log_errors       Worker or orchestrator lines at ERROR/CRITICAL level plus lines holding a Traceback.
+  log_errors       Worker or orchestrator lines at ERROR/CRITICAL level plus lines holding a Traceback. The worker's
+                   ``proctoring checkpoints push failed: N`` line is a WARNING (it is what a missing backend B14 route
+                   logs), so it never counts here; it is counted on its own (``checkpoints_push_failed``).
   leaked_chars     Letters of the candidate's words found in the logs: every word 3-gram of a candidate turn
                    (casefolded, punctuation stripped) is searched in the normalised log lines; the letters
                    of the words covered by a matching 3-gram are counted once each. With the ASR fix on, the
@@ -53,11 +54,14 @@ COMPARISON metrics
   reply latency    ``answered_in_s``: the worker's ``candidate turn answered in X s`` (p50/p95). With the bot
                    timeline also ``reply_start_s``: end of a candidate utterance (last frame of a
                    speech clip not followed by another clip within 3 s) to the next agent speech start.
-  cut_offs / replays   ``reply cut off`` lines; ``cut reply replayed`` and ``replaying once`` lines.
+  cut_offs / replays   ``reply cut off`` lines; ``cut reply replayed`` lines.
   hallucinations   ``dropped a hallucinated STT transcript`` and ``... turn`` lines.
   stt              ``stt request`` outcomes (ok, empty, error, cancelled, unfinished = start without outcome)
                    and ms p50/p95 of the finished ones; ``stt empty`` segment lines.
-  reminders        ``proctoring violation`` (received) and ``proctoring reminder speaking`` (spoken).
+  proctoring       Proctoring is silent. ``signals_received`` = ``proctoring violation`` lines; ``checkpoints_pushed`` /
+                   ``checkpoints_push_failed`` = the sums of N in ``proctoring checkpoints pushed: N`` / ``push failed: N``.
+                   ``reminders_spoken`` is a regression sentinel (must be 0): the removed
+                   ``proctoring reminder speaking`` line (the bot's timeline also sees any proctoring mic lock).
   safe_path        ``safe path`` warnings of the orchestrator.
   asr fix          ``asr fix: N replaced, M suspect, llm X, T ms total`` and ``asr fix: failed, T ms total``
                    (worker; not the guard's ``asr fix: vi word list missing``): T ms p50/p95, layer-3 outcomes
@@ -79,7 +83,6 @@ SANCTIONED_MOVES = frozenset({"no_answer", "admits_unknown"})
 VAD_MIN_S = 1.0  # shorter segments (a click, a cough) are noise, not a turn
 MATCH_S = 25.0  # a final / a delivery must follow a segment / a final this soon
 CLUSTER_S = 15.0
-DELIVERED_BEFORE_S = 12.0
 THANKS_PREFIX = "Cảm ơn bạn đã tham gia"  # fsm.THANKS: the closing line
 
 
@@ -222,15 +225,18 @@ _RX = {
     "answered": re.compile(r"^candidate turn answered in ([\d.]+) s"),
     "merged_after": re.compile(r"^candidate turn merged after reply started"),
     "cut": re.compile(r"^reply cut off by the candidate"),
-    "replay": re.compile(r"cut reply replayed|replaying once"),
+    "replay": re.compile(r"cut reply replayed"),
     "halluc_stt": re.compile(r"^dropped a hallucinated STT transcript"),
     "halluc_turn": re.compile(r"^dropped a hallucinated turn(?: \((\d+) chars\))?"),
     "undelivered": re.compile(r"^candidate text not delivered: (\d+) segments"),
-    "nothing": re.compile(r"^proctoring turn commit: nothing to send(?: \(waited (\d+) ms)?"),
     "stt_empty": re.compile(r"^stt empty: no transcript"),
     "violation": re.compile(r"^proctoring violation:"),
+    # silent proctoring: the worker logs one info line per accepted signal and these two per push
+    "pushed": re.compile(r"^proctoring checkpoints pushed: (\d+)"),
+    "push_failed": re.compile(r"^proctoring checkpoints push failed: (\d+)"),
+    # the reminder code is gone; this line means it came back (regression sentinel, must stay 0)
     "reminder": re.compile(r"^proctoring reminder speaking"),
-    "reminder_cut": re.compile(r"^say cut off by a proctoring reminder"),  # G2-C: a reply the reminder cut
+    "ending": re.compile(r"^ending interview "),  # the removed "ending interview X after N proctoring violations"
     "safe": re.compile(r"safe path,"),
     # app/asr_fix/fixer.py FixResult.log_line and app/agents/interview/agent.py; the guard's own "asr fix: vi word
     # list missing, ..." line matches neither alternative
@@ -345,11 +351,6 @@ def lost_turns(events: list[Event], timeline: list[dict] | None = None) -> dict:
             continue
         causes.append((f, "final_not_delivered"))
 
-    for e, m in _grab(events, "nothing", "worker"):  # (c) nothing to send and nothing delivered just before
-        waited = int(m.group(1)) / 1000.0 if m.group(1) else 4.0
-        if not any(e.ts - waited - DELIVERED_BEFORE_S <= d <= e.ts for d in delivered):
-            causes.append((e.ts, "nothing_to_send"))
-
     for ts in finals_missing_from_turns(events):  # (e) a final the delivered turns do not hold
         causes.append((ts, "final_missing_from_turn"))
 
@@ -375,6 +376,12 @@ def log_errors(events: list[Event]) -> int:
         if e.level in ("ERROR", "CRITICAL") or "Traceback (most recent call last)" in e.raw:
             n += 1
     return n
+
+
+def proctor_push_counts(events: list[Event]) -> tuple[int, int]:
+    """(checkpoints pushed, checkpoints whose push failed): sums of N in the worker's two push lines."""
+    return (sum(int(m.group(1)) for _, m in _grab(events, "pushed", "worker")),
+            sum(int(m.group(1)) for _, m in _grab(events, "push_failed", "worker")))
 
 
 def stt_stats(events: list[Event]) -> dict:
@@ -563,8 +570,10 @@ def compute(ev: Evidence) -> dict:
         "hallucinations_dropped": len(_grab(events, "halluc_stt", "worker")) + len(_grab(events, "halluc_turn", "worker")),
         "stt": stt_stats(events),
         "asr": asr,
-        "reminders_received": len(_grab(events, "violation", "worker")),
-        "reminders_spoken": len(_grab(events, "reminder", "worker")),
+        "signals_received": len(_grab(events, "violation", "worker")),
+        "reminders_spoken": len(_grab(events, "reminder", "worker")),  # sentinel: must be 0
+        "checkpoints_pushed": proctor_push_counts(events)[0],
+        "checkpoints_push_failed": proctor_push_counts(events)[1],
         "safe_path": len(_grab(events, "safe", "orchestrator")),
         "turns_sent": len(_grab(events, "sent", "worker")),
         "turns_merged": len(_grab(events, "held", "worker")) + len(_grab(events, "merged_after", "worker")),
@@ -608,9 +617,10 @@ def combine(parts: list[dict]) -> dict:
     asr_keys = ("llm_ok", "llm_timeout", "llm_error", "failed", "replaced", "fix_lines", "turn_lines")
     compare["asr"] = {k: sum(c.get("asr", {}).get(k, 0) for c in cs) for k in asr_keys}
     compare["asr"].update(fix_ms_p50=_r(percentile(asr_ms, 50), 0), fix_ms_p95=_r(percentile(asr_ms, 95), 0))
-    for k in ("cut_offs", "replays", "hallucinations_dropped", "reminders_received", "reminders_spoken", "safe_path",
-              "turns_sent", "turns_merged"):
-        compare[k] = sum(c[k] for c in cs)
+    for k in ("cut_offs", "replays", "hallucinations_dropped", "signals_received", "reminders_spoken", "checkpoints_pushed",
+              "checkpoints_push_failed", "safe_path", "turns_sent", "turns_merged"):
+        # results saved before silent proctoring lack the new keys; their "received" count had another name
+        compare[k] = sum(c.get(k, c.get("reminders_received", 0) if k == "signals_received" else 0) for c in cs)
     notes = [n for p in parts for n in p.get("notes", [])]
     return {"unacceptable": u, "unacceptable_total": sum(p["unacceptable_total"] for p in parts), "compare": compare,
             "notes": notes, "raw": {"answered_in_s": answered, "reply_start_s": reply, "stt_ms": stt_ms,
@@ -647,7 +657,10 @@ def to_markdown(m: dict, title: str = "Session metrics") -> str:
             f"| asr fix lines / turn lines | {f['fix_lines']} / {f['turn_lines']} |",
         ]
     rows += [
-        f"| reminders received / spoken | {c['reminders_received']} / {c['reminders_spoken']} |",
+        f"| proctoring signals received / reminders spoken (must be 0) | "
+        f"{c.get('signals_received', c.get('reminders_received', 0))} / {c.get('reminders_spoken', 0)} |",
+        f"| proctoring checkpoints pushed / failed | "
+        f"{c.get('checkpoints_pushed', 0)} / {c.get('checkpoints_push_failed', 0)} |",
         f"| safe path | {c['safe_path']} |",
         f"| turns sent / merged | {c['turns_sent']} / {c['turns_merged']} |",
         f"| cost USD | {cell(c['cost_usd'])} |",

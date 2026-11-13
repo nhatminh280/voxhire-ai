@@ -32,7 +32,6 @@ SR, FRAME = clips.SR, 480  # 10 ms frames
 RMS_THRESHOLD = 250.0  # int16 RMS of a 20-100 ms window that counts as agent speech
 QUIET_S = 3.5  # the agent counts as done after this much silence
 REPLY_TIMEOUT_S = 60.0
-REMINDER_COOLDOWN_S = 17.0  # the worker's proctoring_cooldown_seconds is 15, counted from the reminder's end
 REPO = api.REPO
 
 
@@ -67,7 +66,6 @@ class Bot:
         self.scn_started_iso = now_iso()
         self.answered_base = 0
         self.proctor_posts = 0
-        self.last_reminder_end = float("-inf")  # monotonic time the last reminder's mic restore came in
         self._http: httpx.AsyncClient | None = None
         self._hc: dict = {}
 
@@ -163,8 +161,6 @@ class Bot:
         if msg.get("type") == "control:mic" and sender.startswith(("agent-", "hr-")):
             action = msg.get("action")
             self.muted = action == "mute"
-            if action == "restore" and msg.get("reason") == "proctoring_warning":
-                self.last_reminder_end = time.monotonic()
             self.log("mic_control", action=action, reason=msg.get("reason"))
             ack = json.dumps({"type": "control:mic_ack", "action": action,
                               "lock_id": msg.get("lock_id", ""), "ok": True}).encode()
@@ -207,13 +203,6 @@ class Bot:
             await asyncio.sleep(st[1])
         elif kind == "proctor":
             await self.proctor(f"bot {self.scn}")
-        elif kind == "cooldown":
-            # a reminder inside the 15 s cooldown after the last one is counted but not spoken: hold the
-            # scenario back so that its gaze_away (``st[1]`` seconds from now) falls after the cooldown
-            wait = self.last_reminder_end + REMINDER_COOLDOWN_S - (time.monotonic() + st[1])
-            if wait > 0:
-                self.fact("cooldown_wait_s", round(wait, 1))
-                await asyncio.sleep(wait)
         elif kind == "wait_thanks":
             self.fact("thanks_wait", True)
             await self.wait_agent_start(st[1])

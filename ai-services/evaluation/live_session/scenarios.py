@@ -7,8 +7,6 @@ Each scenario is a list of steps the bot runs in one LiveKit room, and a name fo
   ("play", clip, {"proctor_lead": s})  same, and fire gaze_away ``s`` seconds before the clip ends
   ("sleep", s)
   ("proctor",)                         POST a gaze_away proctor event (what useProctoring.js sends)
-  ("cooldown", s)                      hold back until a gaze_away ``s`` seconds from now falls outside the
-                                       15 s cooldown after the previous reminder (else it is not spoken)
   ("wait_thanks", timeout)             wait for the agent's closing line to start and end (the bot must not
                                        leave before it)
   ("wait_reply", k)                    wait until k more ``candidate turn answered`` lines are in the worker
@@ -23,14 +21,16 @@ Each scenario is a list of steps the bot runs in one LiveKit room, and a name fo
 One scenario uses one main question as far as the plan lets it: the bot does not read the plan, it
 answers whatever the agent asked, so a scenario's expectation never depends on the question text.
 
-Sessions: ``A`` holds S1-S9 (three reminders at most: five proctoring violations end a session) and
-``B`` holds S10 (it needs the candidate-questions part, so the Q&A has to end first).
+Proctoring is silent (the worker never speaks, mutes or ends because of a signal): S2-S4 keep their gaze_away
+moments and check that nothing is said and the answer goes through. Session ``A`` holds S1-S9 (three gaze_away
+posts; ``scoring.score_session`` also checks that the session was not ended by them) and ``B`` holds S10 (it
+needs the candidate-questions part, so the Q&A has to end first).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-# Reminder timing (seconds) the brief fixes.
+# gaze_away timing (seconds) the brief fixes.
 S2_DELAY_AFTER_CLIP = 1.15
 S3_LEAD_BEFORE_END = 2.0
 S4_GAP_BETWEEN_CLIPS = 1.0
@@ -43,22 +43,22 @@ class Scenario:
     session: str  # "A" | "B"
     steps: tuple
     clips: tuple[str, ...]  # spoken clips whose words must reach the transcript (see clips.TEXTS)
-    reminders: int = 0  # gaze_away posts the scenario makes
+    signals: int = 0  # gaze_away posts the scenario makes
 
 
 SCENARIOS: tuple[Scenario, ...] = (
     Scenario("S1", "normal long answer", "A",
              (("play", "long"), ("wait_reply", 1)), ("long",)),
-    Scenario("S2", f"reminder {S2_DELAY_AFTER_CLIP} s after the answer", "A",
-             (("cooldown", 10.1), ("play", "long"), ("sleep", S2_DELAY_AFTER_CLIP), ("proctor",), ("wait_reply", 1)),
-             ("long",), reminders=1),
-    Scenario("S3", f"reminder {S3_LEAD_BEFORE_END} s before the answer ends", "A",
-             (("cooldown", 6.9), ("play", "long", {"proctor_lead": S3_LEAD_BEFORE_END}), ("wait_reply", 1)),
-             ("long",), reminders=1),
-    Scenario("S4", "answer with a pause (2 clips), reminder right after clip 2", "A",
-             (("cooldown", 10.7), ("play", "s4a"), ("sleep", S4_GAP_BETWEEN_CLIPS), ("play", "s4b"), ("proctor",),
+    Scenario("S2", f"gaze_away {S2_DELAY_AFTER_CLIP} s after the answer, silent", "A",
+             (("play", "long"), ("sleep", S2_DELAY_AFTER_CLIP), ("proctor",), ("wait_reply", 1)),
+             ("long",), signals=1),
+    Scenario("S3", f"gaze_away {S3_LEAD_BEFORE_END} s before the answer ends, silent", "A",
+             (("play", "long", {"proctor_lead": S3_LEAD_BEFORE_END}), ("wait_reply", 1)),
+             ("long",), signals=1),
+    Scenario("S4", "answer with a pause (2 clips), gaze_away right after clip 2, silent", "A",
+             (("play", "s4a"), ("sleep", S4_GAP_BETWEEN_CLIPS), ("play", "s4b"), ("proctor",),
               ("wait_reply", 1)),
-             ("s4a", "s4b"), reminders=1),
+             ("s4a", "s4b"), signals=1),
     Scenario("S5", "asks the meaning of a term before answering", "A",
              (("play", "s5"), ("wait_reply", 1)), ("s5",)),
     Scenario("S6", "silence after the agent's line", "A",
@@ -85,6 +85,6 @@ def for_session(kind: str) -> tuple[Scenario, ...]:
     return tuple(s for s in SCENARIOS if s.session == kind)
 
 
-def reminders_in(kind: str) -> int:
-    """Gaze_away posts a session makes; five end the interview, so the suite keeps it at three or fewer."""
-    return sum(s.reminders for s in for_session(kind))
+def signals_in(kind: str) -> int:
+    """Gaze_away posts a session makes (the session check wants at least three in session A)."""
+    return sum(s.signals for s in for_session(kind))

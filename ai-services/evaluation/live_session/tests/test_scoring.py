@@ -65,86 +65,140 @@ def test_s1_fails_when_text_missing_from_transcript():
     assert "in_transcript" in result("S1", ev).failed_checks
 
 
-def test_s2_requires_reminder_and_reply_after_it():
-    logs = [wline(10, "vad segment: 7.00 s"), wline(11, "stt final: 120 chars, 0.8 s after end of speech"),
-            wline(11.1, "proctoring reminder speaking: p1 allow_interruptions=False"),
-            wline(11.2, "candidate turn sent (120 chars)"), wline(18, "candidate turn answered in 6.8 s")]
-    ev = session("S2", logs, [turn("candidate", 11.2), turn("agent", 18)], [row(18)], [hist(11.2, clips.TEXTS["long"])])
-    assert result("S2", ev).passed
-    ev.events = [e for e in ev.events if "reminder speaking" not in e.msg]
-    assert "reminder_spoken" in result("S2", ev).failed_checks
+SIGNAL = "proctoring violation: gaze_away (high)"
 
 
-def _held_logs(cut: bool) -> list[str]:
-    """G2-C: the orchestrator answers (0.0 s) BEFORE the deferred reminder starts to speak."""
-    logs = [wline(10, "vad segment: 7.00 s"), wline(11, "stt final: 120 chars, 0.8 s after end of speech"),
-            wline(11.1, "candidate turn sent (120 chars)"), wline(11.15, "candidate turn answered in 0.0 s"),
-            wline(11.2, "proctoring reminder after deferral (waited 800 ms, turn_done)"),
-            wline(11.3, "proctoring reminder speaking: p1 allow_interruptions=False")]
-    if cut:
-        logs.append(wline(11.5, "say cut off by a proctoring reminder: replaying once after it", "WARNING"))
-    return logs
+def _silent_logs(extra=()):
+    """A silent S2/S3: the signal is logged, the turn is delivered and answered, no reminder line."""
+    return [wline(10, "vad segment: 7.00 s"), wline(11, "stt final: 120 chars, 0.8 s after end of speech"),
+            wline(11.05, SIGNAL), wline(11.1, "candidate turn sent (120 chars)"),
+            wline(11.15, "candidate turn answered in 0.0 s"), *extra]
 
 
-def test_s3_answer_logged_before_the_reminder_passes_when_its_speech_was_held():
-    logs = _held_logs(cut=False)
-    ev = session("S3", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
-    r = result("S3", ev)
-    assert r.passed and "reply_after_reminder" not in r.failed_checks, r.failed_checks
+def _s23(sid, logs, extra_tl=()):
+    return session(sid, logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)],
+                   [hist(11.1, clips.TEXTS["long"])], extra_tl)
 
 
-def test_s3_a_reply_cut_by_the_reminder_fails():
-    logs = _held_logs(cut=True)
-    ev = session("S3", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
-    assert "reply_after_reminder" in result("S3", ev).failed_checks
+def test_s2_s3_silent_signal_passes():
+    for sid in ("S2", "S3"):
+        r = result(sid, _s23(sid, _silent_logs()))
+        assert r.passed, r.failed_checks
+        assert r.facts["signals_received"] == 1 and r.facts["reminders_spoken"] == 0 and r.facts["mic_locks"] == 0
 
 
-def test_s2_a_reply_cut_by_the_reminder_fails_and_the_second_cut_line_counts_too():
-    logs = _held_logs(cut=True)
-    logs[-1] = wline(11.5, "say cut off by a proctoring reminder again: not replayed twice", "WARNING")
-    ev = session("S2", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
-    assert "reply_after_reminder" in result("S2", ev).failed_checks
+def test_s2_s3_a_spoken_reminder_fails():
+    spoken = _silent_logs([wline(11.3, "proctoring reminder speaking: p1 allow_interruptions=False")])
+    for sid in ("S2", "S3"):
+        assert result(sid, _s23(sid, spoken)).failed_checks == ["no_reminder_spoken"]
 
 
-def test_s4_answer_before_the_reminder_passes_and_a_cut_fails():
-    def logs(cut: bool) -> list[str]:
-        base = [wline(10, "vad segment: 4.0 s"), wline(11, "stt final: 60 chars, 0.7 s after end of speech"),
-                wline(16, "vad segment: 5.0 s"), wline(17, "stt final: 70 chars, 0.7 s after end of speech"),
-                wline(17.1, "candidate turn sent (131 chars)"), wline(17.15, "candidate turn answered in 0.0 s"),
-                wline(17.3, "proctoring reminder speaking: p")]
-        return base + ([wline(17.5, "say cut off by a proctoring reminder: replaying once after it", "WARNING")]
-                       if cut else [])
-
-    both = hist(17.1, clips.TEXTS["s4a"] + " " + clips.TEXTS["s4b"])
-    ok = session("S4", logs(False), [turn("candidate", 17.1), turn("agent", 22)], [row(22)], [both])
-    assert result("S4", ok).passed
-    bad = session("S4", logs(True), [turn("candidate", 17.1), turn("agent", 22)], [row(22)], [both])
-    assert "reply_after_reminder" in result("S4", bad).failed_checks
+def test_s2_a_mic_lock_the_bot_saw_fails_even_without_a_log_line():
+    lock = [tl(11.3, "mic_control", action="mute", reason="proctoring_warning")]
+    r = result("S2", _s23("S2", _silent_logs(), lock))
+    assert r.failed_checks == ["no_reminder_spoken"] and r.facts["mic_locks"] == 1
+    other = [tl(11.3, "mic_control", action="mute", reason="hr")]  # an HR mute is not proctoring
+    assert result("S2", _s23("S2", _silent_logs(), other)).passed
 
 
-def test_a_cut_line_outside_the_scenario_window_is_not_counted():
-    logs = _held_logs(cut=False) + [wline(60, "say cut off by a proctoring reminder: replaying once after it", "WARNING")]
-    ev = session("S3", logs, [turn("candidate", 11.1), turn("agent", 15)], [row(15)], [hist(11.1, clips.TEXTS["long"])])
-    assert "reply_after_reminder" not in result("S3", ev).failed_checks
+def test_s3_a_reply_cut_fails():
+    cut = _silent_logs([wline(11.5, "reply cut off by the candidate 1.0 s after playback began: x")])
+    assert "no_cut" in result("S3", _s23("S3", cut)).failed_checks
+
+
+def test_s2_s3_without_the_signal_the_scenario_proves_nothing():
+    logs = [e for e in _silent_logs() if SIGNAL not in e]
+    assert result("S2", _s23("S2", logs)).failed_checks == ["signal_received"]
+
+
+def test_s2_one_turn_one_reply_and_transcript_still_checked():
+    ev = _s23("S2", _silent_logs())
+    ev.checkpoint["turns"].append(turn("agent", 16))
+    ev.checkpoint["question_log"].append(row(16))
+    assert {"no_double_reply", "one_turn_one_reply"} <= set(result("S2", ev).failed_checks)
+    ev.history = [hist(11.1, "xin chào")]
+    assert "held_in_transcript" in result("S2", ev).failed_checks
+
+
+def test_a_line_outside_the_scenario_window_is_not_counted():
+    logs = _silent_logs([wline(60, "proctoring reminder speaking: p")])
+    assert result("S3", _s23("S3", logs)).passed
+
+
+def _s4_logs(extra=()):
+    return [wline(10, "vad segment: 4.0 s"), wline(11, "stt final: 60 chars, 0.7 s after end of speech"),
+            wline(16, "vad segment: 5.0 s"), wline(17, "stt final: 70 chars, 0.7 s after end of speech"),
+            wline(17.05, SIGNAL), wline(17.1, "candidate turn sent (131 chars)"),
+            wline(17.15, "candidate turn answered in 5 s"), *extra]
+
+
+def _s4(logs, history=None):
+    both = history or hist(17.1, clips.TEXTS["s4a"] + " " + clips.TEXTS["s4b"])
+    return session("S4", logs, [turn("candidate", 17.1), turn("agent", 22)], [row(22)], [both])
+
+
+def test_s4_silent_signal_passes_and_a_reminder_a_cut_or_a_lost_half_fails():
+    assert result("S4", _s4(_s4_logs())).passed
+    assert result("S4", _s4(_s4_logs([wline(17.3, "proctoring reminder speaking: p")]))).failed_checks == [
+        "no_reminder_spoken"]
+    cut = _s4_logs([wline(17.5, "reply cut off by the candidate 1.0 s after playback began: x")])
+    assert "no_cut" in result("S4", _s4(cut)).failed_checks
+    assert "both_halves_in_transcript" in result("S4", _s4(_s4_logs(), hist(17.1, clips.TEXTS["s4b"]))).failed_checks
 
 
 def test_s2_lost_turn_is_caught():
-    logs = [wline(10, "vad segment: 7.00 s"), wline(14, "proctoring turn commit: nothing to send (waited 4001 ms, timeout 4.0 s, final=False)")]
+    logs = [wline(10, "vad segment: 7.00 s"), wline(11.05, SIGNAL)]
     ev = session("S2", logs, [], [], [])
     r = result("S2", ev)
     assert not r.passed and "no_lost_turn" in r.failed_checks and "held_in_transcript" in r.failed_checks
 
 
+def test_a_failed_checkpoint_push_is_not_a_log_error_in_a_scenario():
+    logs = _silent_logs([wline(12, "proctoring checkpoints push failed: 1", "WARNING")])
+    assert result("S2", _s23("S2", logs)).passed
+
+
+def _session_a(posts=3, state="disconnected", extra_logs=(), post_status=200):
+    """The three S2/S3/S4 scenarios with their posts in the timeline, then the checkpoint as the suite dumps it."""
+    timeline = []
+    for sid in ("S2", "S3", "S4"):
+        timeline += [tl(0, "scn_start", scn=sid, title="x"), tl(40, "scn_end", scn=sid)]
+    timeline += [tl(1 + i, "proctor_post_done", status=post_status, notified=True) for i in range(posts)]
+    cp = {"state": state, "end_reason": None, "question_log": [], "turns": []}
+    return M.Evidence(M.parse_logs("\n".join(extra_logs)), timeline=timeline, checkpoint=cp)
+
+
+def test_session_a_is_not_ended_by_proctoring():
+    assert scoring.session_not_ended_by_proctoring(_session_a())
+
+
+def test_session_a_check_fails_on_an_ending_line_an_end_state_an_error_or_missing_posts():
+    ending = wline(5, "ending interview abc after 5 proctoring violations")
+    assert not scoring.session_not_ended_by_proctoring(_session_a(extra_logs=[ending]))
+    assert not scoring.session_not_ended_by_proctoring(_session_a(state="evaluating"))
+    assert not scoring.session_not_ended_by_proctoring(_session_a(state="failed"))
+    assert not scoring.session_not_ended_by_proctoring(_session_a(posts=2))
+    assert not scoring.session_not_ended_by_proctoring(_session_a(post_status=500))
+    ev = _session_a()
+    ev.checkpoint = None
+    assert not scoring.session_not_ended_by_proctoring(ev)
+
+
+def test_score_session_puts_the_session_check_on_the_last_scenario_of_a_full_session_a():
+    ev = _session_a()
+    out = scoring.score_session(["S2", "S3", "S4"], ev)
+    assert "session_not_ended_by_proctoring" in out[-1].checks
+    assert all("session_not_ended_by_proctoring" not in r.checks for r in out[:-1])
+    partial = scoring.score_session(["S2", "S3"], ev)  # a --only run: not three signals by design
+    assert all("session_not_ended_by_proctoring" not in r.checks for r in partial)
+    ev.checkpoint["state"] = "evaluating"
+    assert "session_not_ended_by_proctoring" in scoring.score_session(["S2", "S3", "S4"], ev)[-1].failed_checks
+
+
 def test_s4_needs_both_halves():
-    logs = [wline(10, "vad segment: 4.0 s"), wline(11, "stt final: 60 chars, 0.7 s after end of speech"),
-            wline(16, "vad segment: 5.0 s"), wline(17, "stt final: 70 chars, 0.7 s after end of speech"),
-            wline(17.1, "proctoring reminder speaking: p"), wline(17.2, "candidate turn sent (131 chars)"),
-            wline(22, "candidate turn answered in 5 s")]
-    both = hist(17.2, clips.TEXTS["s4a"] + " " + clips.TEXTS["s4b"])
-    ev = session("S4", logs, [turn("candidate", 17.2), turn("agent", 22)], [row(22)], [both])
-    assert result("S4", ev).passed
-    ev.history = [hist(17.2, clips.TEXTS["s4b"])]
-    assert "both_halves_in_transcript" in result("S4", ev).failed_checks
+    both = hist(17.1, clips.TEXTS["s4a"] + " " + clips.TEXTS["s4b"])
+    assert result("S4", _s4(_s4_logs(), both)).passed
+    assert "both_halves_in_transcript" in result("S4", _s4(_s4_logs(), hist(17.1, clips.TEXTS["s4b"]))).failed_checks
 
 
 def test_s5_move_on_is_a_failure():
@@ -236,7 +290,7 @@ def test_scenario_not_reached_fails_not_run():
 
 def test_declared_suite_shape():
     assert [s.id for s in scenarios.SCENARIOS] == [f"S{i}" for i in range(1, 11)]
-    assert scenarios.reminders_in("A") == 3  # five end a session
+    assert scenarios.signals_in("A") == 3  # the session check wants three gaze_away posts
     assert all(c in clips.TEXTS for s in scenarios.SCENARIOS for c in s.clips)
 
 
