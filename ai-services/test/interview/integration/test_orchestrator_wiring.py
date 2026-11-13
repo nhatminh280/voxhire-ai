@@ -164,13 +164,10 @@ class _Driver:
     def note_user_text(self) -> None:
         self.noted.append("text")
 
-    has_text = False  # G2: what turn_has_text / has_pending_turn report
+    has_text = False  # what turn_has_text reports
 
     @property
     def turn_has_text(self) -> bool:
-        return self.has_text
-
-    def has_pending_turn(self) -> bool:
         return self.has_text
 
     async def start(self, body: dict) -> dict:
@@ -649,18 +646,18 @@ def test_user_busy_while_speaking_and_shortly_after():
 
 
 def test_user_busy_exposes_speaking_now_and_the_stop_time():
-    """G2: has_pending_turn reads these two instead of the quiet window."""
+    """G2: speaking_now reads the live state with no quiet window; the stop time feeds only ``__call__``."""
     now = [100.0]
     session = _Session([])
     busy = _UserBusy(clock=lambda: now[0])
-    assert busy.speaking_now() is False and busy.stopped_at is None
+    assert busy.speaking_now() is False
     busy.attach(session)
     session.user_state = "speaking"
     assert busy.speaking_now() is True
     session.user_state = "listening"
     now[0] = 105.0
     session.emit("user_state_changed", SimpleNamespace(old_state="speaking", new_state="listening"))
-    assert busy.speaking_now() is False and busy.stopped_at == 105.0
+    assert busy.speaking_now() is False
 
 
 async def test_driver_gets_a_user_busy_bound_to_the_session(monkeypatch):
@@ -1385,10 +1382,9 @@ async def _drain_stt(voice) -> None:
 
 
 def _quiet_driver(fixer, sent: list):
-    """A real driver, the candidate stopped 5 s ago (past the 3 s quiet window), the STT probe idle: only the
+    """A real driver, the candidate quiet (``user_busy`` False), the STT probe idle: only the
     fixer's ``in_flight`` can say a turn is on its way."""
     from app.agents.interview.orchestrator_path import OrchestratorDriver
-    import time
 
     class Client:
         async def send(self, interview_id, event):
@@ -1398,13 +1394,12 @@ def _quiet_driver(fixer, sent: list):
     driver = OrchestratorDriver(
         Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
         user_busy=lambda: False,  # outside the quiet window
-        user_speaking=lambda: False, user_stopped_at=lambda: time.monotonic() - 5.0,
         stt_in_flight=lambda: fixer.in_flight)
     driver._ready.set()
     return driver
 
 
-async def test_pending_turn_stays_true_while_fixing_past_the_quiet_window(monkeypatch):
+async def test_pending_turn_stays_true_while_fixing(monkeypatch):
     fixer = _FakeFixer()
     fixer.gate = asyncio.Event()
     sent: list = []
@@ -1416,22 +1411,22 @@ async def test_pending_turn_stays_true_while_fixing_past_the_quiet_window(monkey
 
     voice = OrchestratorVoiceAgent(on_turn, on_text=driver.note_user_text, fixer=fixer,
                                    last_question=lambda: driver.last_said)
-    assert driver.has_pending_turn() is False  # nothing yet, 5 s of quiet
+    assert driver.turn_has_text is False and driver._stt_busy() is False  # nothing yet
     seen: list[bool] = []
 
     async def consume() -> None:
         async for _ in voice.stt_node(None, None):
-            seen.append(driver.has_pending_turn())  # right after the yield (on_text already ran)
+            seen.append(driver.turn_has_text)  # right after the yield (on_text already ran)
 
     consumer = asyncio.create_task(consume())
     await asyncio.sleep(0.02)
-    assert fixer.in_flight == 1 and driver.has_pending_turn() is True  # during the fix
+    assert fixer.in_flight == 1 and driver._stt_busy() is True  # during the fix
     fixer.gate.set()
     await asyncio.wait_for(consumer, WAIT)
     assert seen == [True] and driver.turn_has_text  # after the yield: the kept FINAL is unsent
     voice.deliver_turn(FIXED_API.strip())
     await _settled(voice)
-    assert driver.has_pending_turn() is False  # delivered
+    assert driver._stt_busy() is False and driver.turn_has_text is False  # delivered
     assert sent[0]["text"] == FIXED_API.strip() and sent[0]["asr"][0]["raw"] == RAW_API
 
 
@@ -1784,9 +1779,7 @@ SEG2 = " và em đo lại bằng explain"
 
 def _lost_rig(sess: _CommitSess, *, fixer=None):
     """A real driver and a real voice agent sharing the undelivered-FINAL view, as the worker wires them.
-    The candidate stopped 5 s ago, STT idle, so only a FINAL waiting inside LiveKit can say a turn is on its way."""
-    import time
-
+    The candidate is quiet, STT idle, so only a FINAL waiting inside LiveKit can say a turn is on its way."""
     from app.agents.interview.orchestrator_path import OrchestratorDriver
 
     class Client:
@@ -1796,8 +1789,7 @@ def _lost_rig(sess: _CommitSess, *, fixer=None):
     voice_box: list = []
     driver = OrchestratorDriver(
         Client(), _Backend(), "iv-1", max_failures=3, unreachable_s=60.0,
-        user_busy=lambda: False, user_speaking=lambda: False,
-        user_stopped_at=lambda: time.monotonic() - 5.0, stt_in_flight=lambda: 0,
+        user_busy=lambda: False, stt_in_flight=lambda: 0,
         undelivered_finals=lambda: voice_box[0].undelivered_finals())
     driver.session = sess
     driver._ready.set()
@@ -1833,13 +1825,13 @@ async def test_yielded_final_after_commit_keeps_the_turn_pending(monkeypatch, yi
     voice.deliver_turn(SEG1.strip())  # turn 1: LiveKit's commit, seg1 only
     await _settled(voice)
     if not yielded_before_delivery:
-        assert driver.has_pending_turn() is False and voice.undelivered_finals() == 0
+        assert driver._stt_busy() is False and voice.undelivered_finals() == 0
         await _yield_final(monkeypatch, voice, SEG2)
     assert voice.undelivered_finals() == 1  # seg2 forms LiveKit's turn 2
-    assert driver.has_pending_turn() is True and driver.turn_has_text is True
+    assert driver._stt_busy() is True and driver.turn_has_text is True
     voice.deliver_turn(SEG2.strip())  # turn 2 delivered the normal way
     await _settled(voice)
-    assert voice.undelivered_finals() == 0 and driver.has_pending_turn() is False
+    assert voice.undelivered_finals() == 0 and driver._stt_busy() is False
 
 
 async def test_hallucinated_turn_clears_tracked_finals(monkeypatch):
@@ -1852,7 +1844,7 @@ async def test_hallucinated_turn_clears_tracked_finals(monkeypatch):
     await _yield_final(monkeypatch, voice, " ẢO")
     assert voice.undelivered_finals() == 2
     voice.deliver_turn("ẢO ẢO")
-    assert dropped == [1] and voice.undelivered_finals() == 0 and driver.has_pending_turn() is False
+    assert dropped == [1] and voice.undelivered_finals() == 0 and driver._stt_busy() is False
 
 
 async def test_undelivered_final_expires_and_logs_counts_only(monkeypatch, caplog):

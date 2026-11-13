@@ -191,7 +191,7 @@ async def _cancel_pending_cut_checks():
 class Rig:
     def __init__(self, script=None, *, default_state="in_qa", max_failures=3, unreachable_s=60.0,
                  busy=False, agent_busy=False, ready=True, report_playout=False,
-                 speaking=False, stopped_at=None, in_flight=0, on_vocabulary=None) -> None:
+                 in_flight=0, on_vocabulary=None) -> None:
         self.log: list[str] = []
         self.client = FakeClient(script, default_state)
         self.backend = FakeBackend(self.log)
@@ -199,13 +199,10 @@ class Rig:
         self.clock = FakeClock()
         self.busy = busy
         self.agent_is_busy = agent_busy
-        self.speaking = speaking  # G2: the candidate speaks right now
-        self.stopped_at = stopped_at  # G2: when their last speech stopped (None: never)
         self.in_flight = in_flight  # G2: STT requests running
         self.driver = OrchestratorDriver(
             self.client, self.backend, "iv-1", max_failures=max_failures,
             unreachable_s=unreachable_s, user_busy=lambda: self.busy, agent_busy=lambda: self.agent_is_busy,
-            user_speaking=lambda: self.speaking, user_stopped_at=lambda: self.stopped_at,
             stt_in_flight=lambda: self.in_flight,
             clock=self.clock, report_playout=report_playout, on_vocabulary=on_vocabulary)
         self.driver.session = self.session
@@ -707,7 +704,7 @@ async def test_left_not_sent_after_own_end():
 
 async def test_terminal_response_in_flight_still_ends_after_session_closed():
     rig = Rig({"candidate_spoke": [view("completed", [{"say": THANKS}, {"end": True}])]})
-    await rig.driver._run_lock.acquire()  # holds the say so the close lands in the middle of the run
+    await rig.driver._run_lock.acquire()  # holds the run lock, so the close lands while the run waits for the line (before it starts)
     turn = asyncio.create_task(rig.driver.on_candidate_turn(ANSWER))
     while not rig.client.events:
         await asyncio.sleep(0.01)
@@ -1028,7 +1025,7 @@ async def test_window_expired_terminal_reply_ends_without_speaking():
 
 async def test_close_during_a_terminal_say_still_ends_once_without_left():
     rig = Rig({"tick": [view("completed", [{"say": THANKS}, {"end": True}])]})
-    await rig.driver._run_lock.acquire()  # holds the closing say, so the cancel lands inside it
+    await rig.driver._run_lock.acquire()  # holds the run lock, so the cancel lands while the run waits for the line (before it starts)
     tick = asyncio.create_task(rig.driver.tick_once())
     while not rig.client.events:
         await asyncio.sleep(0.01)
@@ -2497,29 +2494,24 @@ async def test_worker_restart_in_the_closing_part_with_a_real_session():
     assert rig.said == [REJOIN, CLOSING_INVITE] and rig.calls == []
 
 
-# ---------- G2: the pending turn ----------
+# ---------- G2: the open turn (turn_has_text) and the STT work in flight (_stt_busy) ----------
 
-def test_has_pending_turn_false_when_quiet_and_no_text():
+def test_turn_has_text_false_and_stt_idle_when_quiet_and_no_text():
     rig = Rig()
-    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False
+    assert rig.driver.turn_has_text is False and rig.driver._stt_busy() is False
 
 
-def test_has_pending_turn_true_with_a_kept_final():
+def test_turn_has_text_true_with_a_kept_final():
     rig = Rig()
     rig.driver.note_user_text()
-    assert rig.driver.has_pending_turn() is True and rig.driver.turn_has_text is True
+    assert rig.driver.turn_has_text is True
 
 
-def test_has_pending_turn_true_while_the_candidate_speaks():
-    rig = Rig(busy=True, speaking=True)
-    assert rig.driver.has_pending_turn() is True and rig.driver.turn_has_text is False
-
-
-async def test_has_pending_turn_false_once_the_turn_is_consumed():
+async def test_turn_has_text_false_once_the_turn_is_consumed():
     rig = Rig()
     rig.driver.note_user_text()
     await rig.driver.on_candidate_turn(ANSWER)
-    assert rig.driver.has_pending_turn() is False
+    assert rig.driver.turn_has_text is False and rig.driver._stt_busy() is False
 
 
 async def test_a_held_fragment_no_longer_keeps_the_turn_pending():
@@ -2536,7 +2528,7 @@ async def test_a_held_fragment_no_longer_keeps_the_turn_pending():
     assert rig.driver.turn_has_text is True
     await rig.driver.on_candidate_turn("bạn nghe mình rõ không")  # held for merging
     assert rig.driver.turn_has_text is False  # the merge owns the text now
-    assert rig.driver.has_pending_turn() is False  # quiet, nothing else in flight
+    assert rig.driver._stt_busy() is False  # nothing else in flight
     assert rig.driver._turn_speech_at == 5.0  # R4: the start is kept across holds
     await first
     sent = [(e["text"], e.get("merge", False)) for e in rig.client.events if e["type"] == "candidate_spoke"]
@@ -2544,83 +2536,9 @@ async def test_a_held_fragment_no_longer_keeps_the_turn_pending():
     assert rig.said == ["Đáp AB"]
 
 
-async def test_has_pending_turn_false_run7_final_after_the_stop_and_turn_delivered():
-    """G2 live test (run7): the FINAL came after the stop, LiveKit delivered the turn, nothing in flight."""
-    rig = Rig(busy=True, stopped_at=10.0)  # quiet window, speech stopped at t=10
-    rig.clock.t = 10.1
-    rig.driver.note_user_text()  # the FINAL outcome, after the stop
-    rig.clock.t = 10.2
-    await rig.driver.on_candidate_turn(ANSWER)  # the natural end of turn delivered it
-    rig.clock.t = 10.3
-    assert rig.driver.has_pending_turn() is False
-
-
-async def test_has_pending_turn_true_two_segments_second_stt_in_flight():
-    """An answer with a pause: segment 1 was delivered after segment 2 stopped, segment 2 is recognised."""
-    rig = Rig(busy=True)
-    rig.clock.t = 5.0
-    rig.driver.note_user_text()  # segment 1's FINAL
-    rig.stopped_at = 10.0  # segment 2 ended
-    rig.in_flight = 1  # its recognition is running
-    rig.clock.t = 10.3
-    await rig.driver.on_candidate_turn(ANSWER)  # EOU delivered segment 1 only
-    rig.clock.t = 10.4
-    assert rig.driver.has_pending_turn() is True
-
-
-async def test_has_pending_turn_true_two_segments_between_vad_end_and_recognize_start():
-    """Same timing, but the recognition has not started yet (in_flight 0) and segment 2 has no outcome."""
-    rig = Rig(busy=True)
-    rig.clock.t = 5.0
-    rig.driver.note_user_text()
-    rig.stopped_at = 10.0
-    rig.clock.t = 10.3
-    await rig.driver.on_candidate_turn(ANSWER)
-    rig.clock.t = 10.4
-    assert rig.in_flight == 0
-    assert rig.driver.has_pending_turn() is True
-
-
-def test_has_pending_turn_true_when_an_stt_request_is_in_flight_outside_the_quiet_window():
-    rig = Rig(busy=False, stopped_at=10.0)
-    rig.in_flight = 1
-    assert rig.driver.has_pending_turn() is True
-
-
-def test_has_pending_turn_true_when_no_outcome_was_recorded_yet():
-    rig = Rig(busy=True, stopped_at=10.0)
-    assert rig.driver.has_pending_turn() is True
-
-
-def test_has_pending_turn_true_when_the_stop_and_the_outcome_are_equal():
-    rig = Rig(busy=True, stopped_at=10.0)
-    rig.clock.t = 10.0
-    rig.driver.note_segment_empty()  # an outcome at exactly the stop time
-    assert rig.driver.has_pending_turn() is True
-
-
-@pytest.mark.parametrize("outcome", ["empty", "dropped"])
-def test_has_pending_turn_false_once_an_empty_or_dropped_segment_outcome_came_after_the_stop(outcome):
-    rig = Rig(busy=True, stopped_at=10.0)
-    rig.clock.t = 10.1
-    (rig.driver.note_segment_empty if outcome == "empty" else rig.driver.note_dropped_transcript)()
-    assert rig.driver.has_pending_turn() is False
-
-
-def test_has_pending_turn_false_outside_the_quiet_window_even_if_the_speech_is_newer():
-    rig = Rig(busy=False, stopped_at=10.0)
-    assert rig.driver.has_pending_turn() is False
-
-
-def test_has_pending_turn_false_with_nothing_at_all():
-    rig = Rig()
-    assert rig.driver.has_pending_turn() is False
-
-
-def test_has_pending_turn_falls_back_to_user_busy_without_the_hooks():
-    driver = OrchestratorDriver(FakeClient(None, "in_qa"), FakeBackend([]), "iv-1", max_failures=3,
-                                unreachable_s=60.0, user_busy=lambda: True)
-    assert driver.has_pending_turn() is True
+def test_stt_busy_true_while_an_stt_request_is_in_flight():
+    rig = Rig(busy=False, in_flight=1)
+    assert rig.driver._stt_busy() is True and rig.driver.turn_has_text is False
 
 
 # ---------- asr: the audit trail of what the ASR fixer changed (Task 7) ----------
@@ -3255,26 +3173,26 @@ async def test_a_failing_undelivered_hook_counts_as_not_busy(fast_cut):
     assert rig.said == ["Một", "Một", "Hai"]
 
 
-async def test_has_pending_turn_true_while_a_final_waits_inside_livekit():
+async def test_turn_has_text_and_stt_busy_while_a_final_waits_inside_livekit():
     """Turn 1 was delivered (its text consumed, the quiet window over); seg2's FINAL is yielded, not delivered."""
-    rig = Rig(busy=False, stopped_at=1.0)
+    rig = Rig(busy=False)
     waiting = {"n": 0}
     rig.driver._undelivered_finals = lambda: waiting["n"]
     rig.clock.t = 10.0
     rig.driver.note_user_text()
     await rig.driver.on_candidate_turn(ANSWER)
-    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False
+    assert rig.driver._stt_busy() is False and rig.driver.turn_has_text is False
     waiting["n"] = 1
-    assert rig.driver.has_pending_turn() is True and rig.driver.turn_has_text is True
+    assert rig.driver._stt_busy() is True and rig.driver.turn_has_text is True
     waiting["n"] = 0
-    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False
+    assert rig.driver._stt_busy() is False and rig.driver.turn_has_text is False
 
 
-async def test_has_pending_turn_ignores_a_failing_undelivered_hook():
-    rig = Rig(busy=False, stopped_at=1.0)
+async def test_turn_state_ignores_a_failing_undelivered_hook():
+    rig = Rig(busy=False)
 
     def boom() -> int:
         raise RuntimeError("bug")
 
     rig.driver._undelivered_finals = boom
-    assert rig.driver.has_pending_turn() is False and rig.driver.turn_has_text is False
+    assert rig.driver._stt_busy() is False and rig.driver.turn_has_text is False

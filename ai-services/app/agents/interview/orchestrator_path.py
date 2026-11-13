@@ -168,8 +168,6 @@ class OrchestratorDriver:
     def __init__(self, client, backend, interview_id: str, *, max_failures: int,
                  unreachable_s: float, user_busy: Callable[[], bool],
                  agent_busy: Callable[[], bool] = lambda: False,
-                 user_speaking: Callable[[], bool] | None = None,
-                 user_stopped_at: Callable[[], float | None] | None = None,
                  stt_in_flight: Callable[[], int] | None = None,
                  clock: Callable[[], float] = time.monotonic, report_playout: bool = False,
                  on_vocabulary: Callable[[list[str]], Awaitable[None]] | None = None,
@@ -182,11 +180,7 @@ class OrchestratorDriver:
         self._unreachable_s = unreachable_s
         self._user_busy = user_busy
         self._agent_busy = agent_busy
-        # G2: "speaking right now", "when the last speech stopped" (read on the SAME clock as ``clock``;
-        # the worker's _UserBusy and this driver both use time.monotonic) and "STT requests running".
-        # Without all three has_pending_turn falls back to ``user_busy``.
-        self._user_speaking = user_speaking
-        self._user_stopped_at = user_stopped_at
+        # G2: "STT requests running" (a segment is being transcribed); ``_stt_busy`` reads it.
         self._stt_in_flight = stt_in_flight
         # R4b: ASR fixes running now (the fixer's own count). A turn being corrected is a real turn on its way,
         # so the replay of a cut reply waits for it like for the quiet tail (as it does for an STT request in flight).
@@ -256,9 +250,6 @@ class OrchestratorDriver:
         self._turn_speech_at: float | None = None
         # a kept (non-hallucinated) transcript arrived for the open turn: its speech start is real
         self._turn_has_text = False
-        # G2: when the last STT outcome (kept FINAL, dropped FINAL, empty segment) arrived (None: none yet);
-        # speech that stopped before it already has its outcome, so the quiet window after it is no turn
-        self._last_segment_outcome_at: float | None = None
         # R4b: ``(gen, [cut say, the says that were dropped after it])`` of the reply the candidate cut, kept
         # until a dropped / empty turn leaves them with nothing to continue; one check task waits for that.
         self._cut_reply: tuple[int, list[str]] | None = None
@@ -283,7 +274,6 @@ class OrchestratorDriver:
     def note_user_text(self) -> None:
         """A kept (non-hallucinated) FINAL transcript arrived: the speech so far is a real turn."""
         self._turn_has_text = True
-        self._last_segment_outcome_at = self._clock()
 
     def _final_waiting(self) -> bool:
         """A FINAL was yielded to LiveKit and no turn has delivered it yet. Never raises: a failing hook counts as
@@ -297,28 +287,9 @@ class OrchestratorDriver:
 
     @property
     def turn_has_text(self) -> bool:
-        """G2: a kept FINAL is in the open turn (it has not been sent yet), or one yielded to LiveKit is still
+        """A kept FINAL is in the open turn (it has not been sent yet), or one yielded to LiveKit is still
         waiting for its turn to be delivered."""
         return self._turn_has_text or self._final_waiting()
-
-    def has_pending_turn(self) -> bool:
-        """The candidate has a turn that is not complete yet. Pending when: a kept
-        FINAL is not sent yet; they speak now; an STT request is running (a segment is being transcribed);
-        or they stopped a moment ago (quiet window) and no segment outcome (kept / dropped / empty) has
-        come since (``>=``: no outcome yet counts as pending). Whether LiveKit already delivered an
-        earlier segment does not matter: a later segment may still be on its way. A FINAL yielded to LiveKit
-        and not delivered yet (``undelivered_finals``) keeps the turn pending whatever else says: it forms
-        LiveKit's next turn (live run g2)."""
-        if self._turn_has_text or self._final_waiting():
-            return True
-        if self._user_speaking is None or self._user_stopped_at is None or self._stt_in_flight is None:
-            return self._user_busy()
-        if self._user_speaking() or self._stt_in_flight() > 0:
-            return True
-        if not self._user_busy():  # outside the quiet window
-            return False
-        stopped, outcome = self._user_stopped_at(), self._last_segment_outcome_at
-        return stopped is not None and (outcome is None or stopped >= outcome)
 
     def note_segment_empty(self) -> None:
         """A VAD segment ended with no transcript (a cough, a noise): it is not the start of the turn.
@@ -327,7 +298,6 @@ class OrchestratorDriver:
         cleared and the next "speaking" sets it. ``_continuation`` is left alone: real speech soon after
         a cough still continues the cut answer. R4b: the replay check starts at the cut itself; this only
         makes sure one is pending (it re-arms after a quiet-wait that gave up)."""
-        self._last_segment_outcome_at = self._clock()
         self._undo_turn_start()
         self._schedule_cut_check()
 
@@ -336,7 +306,6 @@ class OrchestratorDriver:
         turn, like an empty segment. It no longer wipes ``_continuation`` (this also fixes the old leftover
         "on_drop clears the continuation when only one fragment is dropped"): real speech soon after still
         continues the cut answer; with silence the cut reply is replayed."""
-        self._last_segment_outcome_at = self._clock()
         self._undo_turn_start()
         self._schedule_cut_check()
 
@@ -417,18 +386,16 @@ class OrchestratorDriver:
             last = now
         await self._replay_cut()
 
-    async def _replay_cut(self) -> bool:
+    async def _replay_cut(self) -> None:
         """Play the cut reply again, once, when nothing real followed the cut. The conditions are checked
         under the run lock (``guard``), so a response that lands while this waits for the line wins (M1).
-        Not a reply (``reply=False``): no new merge window. True when it ran."""
+        Not a reply (``reply=False``): no new merge window."""
         cut = self._cut_reply
         if cut is None:
-            return False
+            return
         gen, texts = cut
-        started = False
 
         def guard() -> bool:
-            nonlocal started
             now_cut = self._cut_reply
             if (now_cut is not None and self._continuation
                     and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
@@ -458,7 +425,6 @@ class OrchestratorDriver:
             if reason:
                 logger.info("cut reply not replayed: %s", reason)
                 return False
-            started = True
             self._continuation = False
             self._close_turn_speech()
             self._cut_reply = None  # once only
@@ -474,7 +440,6 @@ class OrchestratorDriver:
             self._cut_replaying = False
         if spoke and self._report_playout and not self.ended:  # R6: as ``_handle`` does, off the run lock
             await self._send_and_handle({"type": "agent_spoke"})
-        return started
 
     # ----- events -----
 

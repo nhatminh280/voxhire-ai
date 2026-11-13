@@ -638,11 +638,6 @@ class _UserBusy:
         """G2: the candidate speaks right now (no quiet window)."""
         return self._session is not None and self._session.user_state == "speaking"
 
-    @property
-    def stopped_at(self) -> float | None:
-        """G2: when the candidate's last speech stopped (this object's clock), None if never."""
-        return self._stopped_at
-
     def __call__(self) -> bool:
         if self._session is None:
             return False
@@ -721,8 +716,6 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         unreachable_s=settings.orchestrator_unreachable_s,
         user_busy=user_busy,
         agent_busy=agent_busy,
-        user_speaking=user_busy.speaking_now,  # G2: same clock as the driver (time.monotonic)
-        user_stopped_at=lambda: user_busy.stopped_at,
         # the fixer's time counts as an STT request in flight: a turn being corrected is a turn on its way
         stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
         # live run g2: a FINAL yielded to LiveKit and not delivered yet is a turn on its way (fixer or not)
