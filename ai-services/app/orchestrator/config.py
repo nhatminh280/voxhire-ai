@@ -17,6 +17,7 @@ from app.contracts import (
     SeniorityLevel,
     Variant,
 )
+from app.proctor.episodes import EPISODE_GAP_S
 
 
 class Switches(BaseModel):
@@ -87,7 +88,7 @@ class TimingRules(BaseModel):
     qa_answer_grace_s: int = 120   # #9 let the last answer finish, capped (Claude chọn)
     qa_last_answer_quiet_s: float = 2.0  # R5: the last answer ends Q&A on the first tick this long after its latest fragment (Claude chọn)
     post_problem_cap_s: int = 120  # I14.6 answer window after each item (Claude chọn)
-    episode_gap_s: float = 10.0    # #25
+    episode_gap_s: float = EPISODE_GAP_S    # #25
     agent_retries: int = 2         # port calls retried before AgentFailed
     qa_silence_s: int = 20         # I21.4 silence in Q&A before the agent nudges
     coding_silence_s: int = 60     # silence in coding before a nudge (Claude chọn, tune after pilot)

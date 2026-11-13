@@ -10,6 +10,10 @@ from __future__ import annotations
 
 from app.contracts import ProctorEpisode, SignalRecord
 
+# Silence of one kind's signal stream that closes an episode (#25). The single
+# source of the number: TimingRules.episode_gap_s and the checkpoint book use it.
+EPISODE_GAP_S = 10.0
+
 
 def merge_signals(records: list[SignalRecord], gap_s: float) -> list[ProctorEpisode]:
     """Episodes in start order. ``records`` are in arrival (time) order."""

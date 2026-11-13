@@ -451,6 +451,23 @@ class ProctorEpisode(BaseModel):
         return self
 
 
+class ProctorCheckpoint(BaseModel):
+    """A silent proctoring checkpoint for HR: one episode of high-severity signals.
+
+    ``start_s``/``end_s`` are seconds from the interview start (the recording
+    offset HR seeks to). Counts, kind and times only; never candidate speech.
+    """
+
+    checkpoint_id: str
+    kind: str
+    start_ts: float
+    end_ts: float
+    start_s: float
+    end_s: float
+    n_signals: int = Field(1, ge=1)
+    note: str = ""
+
+
 class SignalRecord(BaseModel):
     """A raw signal as stored by the Orchestrator, with the session part it arrived in.
 
