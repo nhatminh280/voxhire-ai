@@ -45,8 +45,6 @@ def describe(entry: dict[str, Any], t0: float) -> list[str]:
         kind = eff["type"]
         if kind == "notify_hr":
             lines.append(f"      → HR: {eff['message']}")
-        elif kind == "warn_candidate":
-            lines.append(f"      → cảnh báo trên màn hình ứng viên: {eff['episode_kind']}")
         elif kind == "part_intro":
             lines.append(f"      → màn hình: phần {eff['phase']}, {eff['items']} mục, {eff['minutes']} phút")
         elif kind == "timer_warning":

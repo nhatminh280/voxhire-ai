@@ -296,10 +296,10 @@ def test_signal_is_forwarded_with_phase_and_policy():
     assert fwd.context.phase == SessionPhase.project and fwd.context.ai_assistant_enabled
 
 
-def test_episode_notifies_hr_and_warns_without_changing_state():
+def test_episode_notifies_hr_only_without_changing_state():
     ep = ProctorEpisode(kind="phone_detected", start_ts=T0 + 100, end_ts=T0 + 105, n_signals=3)
     step = transition(at_state(S.in_quiz), EpisodesDetected(ts=T0 + 105, episodes=[ep]), RULES)
-    assert step.ctx.state == S.in_quiz and _types(step) == ["notify_hr", "warn_candidate"]
+    assert step.ctx.state == S.in_quiz and _types(step) == ["notify_hr"]
     assert step.ctx.episodes == [ep]
 
 

@@ -76,7 +76,6 @@ from app.contracts import (
     TranscriptContract,
     TranscriptTurn,
     Variant,
-    WarnCandidate,
     flatten_files,
 )
 from app.orchestrator.config import TimingRules, directive_for
@@ -949,9 +948,9 @@ def _episodes(c: InterviewContext, e: EpisodesDetected, r: TimingRules) -> list[
     effects: list[Effect] = []
     for ep in e.episodes:
         c.episodes.append(ep)
-        # One HR notification + one on-screen warning per episode; never a state change (P3, P4).
-        effects += [NotifyHr(kind="episode", message=f"Đợt nghi gian lận: {ep.kind}"),
-                    WarnCandidate(episode_kind=ep.kind)]
+        # One HR notification per episode; the candidate sees nothing and the state never changes
+        # (silent proctoring, P3, P4).
+        effects.append(NotifyHr(kind="episode", message=f"Đợt nghi gian lận: {ep.kind}"))
     return effects
 
 

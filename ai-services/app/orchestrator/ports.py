@@ -55,7 +55,7 @@ class RoomPort(Protocol):
 
 
 class NotifierPort(Protocol):
-    """HR notifications, on-screen warnings, part intros, timer warnings, fixed lines."""
+    """HR notifications, part intros, timer warnings, fixed lines."""
 
     def emit(self, interview_id: str, effect: Effect) -> None: ...
 

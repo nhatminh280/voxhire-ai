@@ -435,7 +435,7 @@ class ProctorEpisode(BaseModel):
     The browser re-reports a persisting violation every 0.25–8 s, so counting
     raw signals conflates duration with frequency. Episodes are also the unit
     the ground-truth labels use (``CheatLabel`` segments). One episode = one
-    realtime notification to HR and one on-screen warning to the candidate.
+    realtime notification to HR; the candidate is never told (silent proctoring).
     """
 
     kind: str
@@ -1042,7 +1042,7 @@ class Tick(_Event):
 
 
 class AgentSpoke(_Event):
-    """The worker finished playing the agent's lines (or a proctor reminder): the silence clock
+    """The worker finished playing the agent's lines: the silence clock
     restarts from now. Optional: without it the clock counts from the agent turn request (R6)."""
 
     type: Literal["agent_spoke"] = "agent_spoke"
@@ -1117,13 +1117,6 @@ class NotifyHr(BaseModel):
     message: str
 
 
-class WarnCandidate(BaseModel):
-    """On-screen warning only, never voice (P4)."""
-
-    type: Literal["warn_candidate"] = "warn_candidate"
-    episode_kind: str
-
-
 class PartIntro(BaseModel):
     """Told before each part: how many items and how long (#9)."""
 
@@ -1172,7 +1165,7 @@ class RunEvaluation(BaseModel):
 
 Effect = Annotated[
     Union[
-        CallPlanning, CallAssignment, CreateLink, NotifyHr, WarnCandidate, PartIntro,
+        CallPlanning, CallAssignment, CreateLink, NotifyHr, PartIntro,
         TimerWarning, Say, ReplyRetracted, RequestAgentTurn, ForwardSignal, RunEvaluation,
     ],
     Field(discriminator="type"),

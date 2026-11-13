@@ -96,7 +96,7 @@ class Runner:
                 return self._call("proctor", lambda: self._episodes(ctx, now), now)
             case "run_evaluation":
                 return self._call("inspector", lambda: self._evaluate(ctx, now), now)
-            case _:  # notify_hr, warn_candidate, part_intro, timer_warning, say
+            case _:  # notify_hr, part_intro, timer_warning, say
                 p.notifier.emit(ctx.interview_id, effect)
                 return []
 
