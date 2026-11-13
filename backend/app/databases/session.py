@@ -42,6 +42,7 @@ async def init_db() -> None:
         activity_log,
         conversation_log,
         interview,
+        proctor_checkpoint,
         user,
     )
 

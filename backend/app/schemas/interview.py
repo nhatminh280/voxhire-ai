@@ -326,6 +326,31 @@ class ProctorEventRequest(BaseModel):
     )
 
 
+class ProctorCheckpointIn(BaseModel):
+    """One silent-proctoring checkpoint (mirrors the worker's ProctorCheckpoint)."""
+
+    checkpoint_id: str = Field(min_length=1, max_length=255)
+    kind: str = Field(min_length=1, max_length=64)
+    start_ts: float
+    end_ts: float
+    start_s: float
+    end_s: float
+    n_signals: int = Field(default=1, ge=1)
+    note: str = ""
+
+
+class ProctorCheckpointsRequest(BaseModel):
+    """Body of the worker's checkpoint push: the new or grown checkpoints."""
+
+    checkpoints: list[ProctorCheckpointIn] = Field(max_length=500)
+
+
+class ProctorCheckpointOut(ProctorCheckpointIn):
+    """A stored checkpoint as HR reads it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 # Multi-problem mode (D2, issue #2): the problem the frontend is editing.
 # Optional — missing = the current problem; ignored in a single-problem session.
 def _problem_index_field():

@@ -132,6 +132,8 @@ POST /api/v1/interviews/{id}/end
 | `GET` | `/api/v1/interviews/{id}/report.pdf` | Download the report PDF |
 | `GET` | `/api/v1/interviews/{id}/events` | SSE lifecycle: `plan_ready` (draft plan landed) and `report_ready` |
 | `POST` | `/api/v1/interviews/{id}/proctor-event` | Receive a proctoring signal |
+| `POST` | `/api/v1/interviews/{id}/proctor-checkpoints` | Worker pushes silent-proctoring checkpoints (service key only; upsert by `checkpoint_id`, keeps the largest `end_ts` / `end_s` / `n_signals`) |
+| `GET` | `/api/v1/interviews/{id}/proctor-checkpoints` | Checkpoints for HR (owner or service key), ordered by `start_s`; `[]` when none |
 | `POST` | `/api/v1/interviews/{id}/generate-assignment` | Regenerate the assignment |
 | `POST` | `/api/v1/interviews/{id}/submit-assignment` | Submit coding/cognitive/sandbox work |
 | `POST` | `/api/v1/interviews/{id}/code-assist` | Call the AI coding assistant |

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import (
     CANDIDATE_OR_STAFF,
     STAFF_ONLY,
+    Principal,
     get_current_user_optional,
     interview_access,
     require_hr_or_service,
@@ -45,6 +46,8 @@ from app.schemas.interview import (
     ChatResponse,
     EndInterviewResponse,
     JoinTokenResponse,
+    ProctorCheckpointOut,
+    ProctorCheckpointsRequest,
     ProctorEventRequest,
     SyncAnswersRequest,
     SyncCodeRequest,
@@ -61,6 +64,7 @@ from app.services import (
     livekit_service,
     orchestrator_client,
     problem_service,
+    proctor_checkpoint_service,
     recording_service,
 )
 
@@ -1031,6 +1035,54 @@ async def proctor_event(
         return {"ok": True, "notified": False, "error": str(exc)}
 
     return {"ok": True, "notified": True}
+
+
+@router.post(
+    "/{interview_id}/proctor-checkpoints",
+    summary="Voice worker pushes silent-proctoring checkpoints (upsert by checkpoint_id)",
+)
+async def upsert_proctor_checkpoints(
+    interview_id: UUID,
+    req: ProctorCheckpointsRequest,
+    principal: Principal = STAFF_ONLY,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Store the checkpoints the worker recorded for HR (B14).
+
+    Internal service key only: the guard already refuses a missing or wrong
+    credential (401) and the candidate link (403); an HR token is a valid
+    staff credential there but may not write checkpoints, so it gets 403 here.
+    Re-sending an id overwrites it, keeping the largest ``end_ts`` / ``end_s``
+    / ``n_signals`` so a late, older copy never shrinks a checkpoint.
+    """
+    if principal.kind != "service":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Proctor checkpoints are written by the internal service only",
+        )
+    await _get_or_404(session, interview_id)
+    count = await proctor_checkpoint_service.upsert(
+        session, interview_id, req.checkpoints
+    )
+    await session.commit()
+    return {"ok": True, "count": count}
+
+
+@router.get(
+    "/{interview_id}/proctor-checkpoints",
+    dependencies=[STAFF_ONLY],
+    response_model=list[ProctorCheckpointOut],
+    summary="Silent-proctoring checkpoints for HR, ordered by start_s",
+)
+async def list_proctor_checkpoints(
+    interview_id: UUID, session: AsyncSession = Depends(get_session)
+) -> list:
+    """Staff only (owning HR or service key); the candidate is refused (403).
+    No checkpoints yet -> ``[]`` (200)."""
+    await _get_or_404(session, interview_id)
+    return await proctor_checkpoint_service.list_for_interview(
+        session, interview_id
+    )
 
 
 @router.get(
