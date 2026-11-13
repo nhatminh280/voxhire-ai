@@ -677,7 +677,7 @@ về đây.)
 - `compose-asr-on.yml`: chỉ khối `services.interview-agent.environment` (`ASR_FIX_ENABLED: "true"` và các `ASR_FIX_*` của cấu hình
   Task 11) và `services.orchestrator.environment.ORCHESTRATOR_ASR_LOG_ROUTE: "1"`. Dùng:
   `docker compose -f docker-compose.yml -f docker-compose.override.yml -f ai-services/evaluation/asr_fix/compose-asr-on.yml up -d interview-agent orchestrator`
-  (ghi `-f` thì override mặc định phải ghi rõ). Cờ tắt: lệnh `up -d` thường.
+  (ghi `-f` thì override mặc định phải ghi rõ). Cờ tắt: lệnh `up -d` thường *(đến `d4c09d2`; sau khi bật mặc định, cờ tắt dùng `compose-asr-off.yml`)*.
 
 - [ ] **Step 1: Write the failing tests** (`evaluation/live_session/tests/test_metrics.py`)
 

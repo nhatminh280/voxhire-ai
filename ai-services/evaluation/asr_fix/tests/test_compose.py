@@ -20,3 +20,16 @@ def test_overlay_names_are_real_settings():
     agent = yaml.safe_load(OVERLAY.read_text())["services"]["interview-agent"]["environment"]
     for name in agent:
         assert name.lower() in Settings.model_fields, name
+
+
+OFF_OVERLAY = OVERLAY.with_name("compose-asr-off.yml")
+
+
+def test_off_overlay_turns_the_fix_off():
+    # mặc định đã bật (d4c09d2), nên đường gốc của bộ live cần file chồng tắt cờ rõ ràng
+    doc = yaml.safe_load(OFF_OVERLAY.read_text())
+    assert set(doc) == {"services"} and set(doc["services"]) == {"interview-agent"}
+    agent = doc["services"]["interview-agent"]["environment"]
+    assert agent == {"ASR_FIX_ENABLED": "false", "ASR_FIX_WHISPER_PROMPT": "off"}
+    assert Settings(_env_file=None, asr_fix_enabled=agent["ASR_FIX_ENABLED"],
+                    asr_fix_whisper_prompt=agent["ASR_FIX_WHISPER_PROMPT"]).asr_fix_enabled is False

@@ -81,3 +81,5 @@ Sổ 0,1585 = tiền LLM phỏng vấn của 4 lượt 0,1289 (0,0268 + 0,0263 +
 - Một lần chạy trước đó bị tắt giữa chừng do phiên thoát (~2 phút); chứng cứ đã dời sang `out/asr-off1-killed`, không dùng trong số liệu.
 - Lớp 2 chưa thay chữ nào trong 4 lượt live (0 thay thế); mọi lợi ích đo được đến từ lớp 1.
 - Buổi thật với mặc định mới (Task 12 Step 11) do người dùng chạy; kết quả sẽ ghi bổ sung vào file này.
+- **Giới hạn request Groq**: lớp 1 gửi 2 request mỗi đoạn, nên ngoài tiền gấp đôi, số request/phút lên Groq cũng gấp đôi (gần giới hạn 20 request/phút của gói hiện tại hơn khi nhiều buổi chạy cùng lúc).
+- **Đo lại cờ tắt**: từ `d4c09d2` mặc định là bật, nên `docker compose up -d` thường cũng là cờ bật. Muốn chạy đường gốc để so thì dùng file chồng `evaluation/asr_fix/compose-asr-off.yml`; lượt cờ tắt hợp lệ phải có `asr fix lines / turn lines` = 0 / 0.

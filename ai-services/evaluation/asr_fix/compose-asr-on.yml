@@ -3,7 +3,8 @@
 # Chạy, từ thư mục gốc repo (ghi -f thì override mặc định cũng phải ghi rõ):
 #   docker compose -f docker-compose.yml -f docker-compose.override.yml \
 #     -f ai-services/evaluation/asr_fix/compose-asr-on.yml up -d interview-agent orchestrator
-# Cờ tắt: lệnh `docker compose up -d interview-agent orchestrator` thường (không có file này).
+# Từ d4c09d2 mặc định đã BẬT (lớp 1 + 2): `up -d` thường cũng là cờ bật (nhưng không có route asr-log).
+# Cờ tắt (đường gốc để so): dùng file chồng compose-asr-off.yml.
 services:
   interview-agent:
     environment:
