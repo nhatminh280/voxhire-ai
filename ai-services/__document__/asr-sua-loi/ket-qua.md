@@ -63,7 +63,7 @@ Hai điều đáng chú ý:
 | `task12-gate-af24f15` (4 lượt live) | live | 0,1585 |
 | **Tổng** | | **0,7429 / trần 2,00** |
 
-Báo cáo cổng cộng tiền LLM phỏng vấn của 4 lượt là 0,1289 (0,0268 + 0,0263 + 0,0277 + 0,0481); sổ ghi 0,1585, lấy số sổ làm chuẩn. Chạy thật mỗi buổi tiếng Việt: tiền STT **gấp đôi** (2 request mỗi đoạn) khi lớp 1 bật.
+Sổ 0,1585 = tiền LLM phỏng vấn của 4 lượt 0,1289 (0,0268 + 0,0263 + 0,0277 + 0,0481, theo báo cáo cổng) + tiền STT **ước tính** 0,0296 (96 request × tối thiểu 10 s × 0,111 USD/giờ: 32 request cờ tắt + 64 request cờ bật); STT của bộ live không có số thật từng request nên ghi theo ước tính. Chạy thật mỗi buổi tiếng Việt: tiền STT **gấp đôi** (2 request mỗi đoạn) khi lớp 1 bật.
 
 ## 5. Liên kết
 
