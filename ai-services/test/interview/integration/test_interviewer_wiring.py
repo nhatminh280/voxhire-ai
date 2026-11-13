@@ -23,7 +23,6 @@ from app.agents.interview.agent import (
     _start_options,
     _wire_end_control,
     _wire_hr_control,
-    _wire_proctoring,
     _wire_transcript,
 )
 from app.agents.interview.domain.pacing import PacingSignal
@@ -399,103 +398,6 @@ def test_vietnamese_turn_handling_uses_vad_and_configured_silence():
     assert opts["preemptive_generation"]["enabled"] is False
 
 
-async def test_proctoring_warning_mutes_mic_before_speaking():
-    session = _FakeSession()
-    room = _FakeRoom(session.calls)
-    ctx = _FakeContext(room)
-    closed = asyncio.Event()
-    reminding = asyncio.Event()
-
-    _wire_proctoring(
-        session, ctx, closed, reminding, _FakeBackend(), "iv-1", "vi"
-    )
-
-    room.emit(
-        "data_received",
-        _Packet({"type": "proctor:violation", "kind": "phone_detected", "severity": "high"}),
-    )
-    await _wait_for_call(session.calls, "publish:restore")
-
-    assert session.calls[0] == "publish:mute:True:candidate-iv-1"
-    assert session.calls[1] == "clear_user_turn"
-    assert session.calls[2] == "interrupt:True"
-    assert session.calls[3].startswith("say:False:")
-    assert session.calls[4] == "wait_for_playout"
-    assert session.calls[5] == "clear_user_turn"
-    assert session.calls[6] == "publish:restore:True:candidate-iv-1"
-
-
-async def test_proctoring_warning_publishes_the_count_to_the_room():
-    session = _FakeSession()
-    room = _FakeRoom(session.calls)
-    ctx = _FakeContext(room)
-
-    _wire_proctoring(
-        session, ctx, asyncio.Event(), asyncio.Event(), _FakeBackend(), "iv-1", "vi"
-    )
-    room.emit(
-        "data_received",
-        _Packet({"type": "proctor:violation", "kind": "tab_switch", "severity": "high"}),
-    )
-    await _wait_for_call(session.calls, "publish:restore")
-
-    counts = [m for m in room.published if m["type"] == "ui:proctor_count"]
-    assert counts == [{
-        "type": "ui:proctor_count", "count": 1, "max": 5,
-        "kind": "tab_switch", "ending": False,
-    }]
-
-    # A reloaded page / late observer gets the current count again.
-    room.emit("participant_connected", object())
-    await asyncio.sleep(0)
-    counts = [m for m in room.published if m["type"] == "ui:proctor_count"]
-    assert len(counts) == 2 and counts[-1]["count"] == 1
-
-
-async def test_low_severity_and_unknown_kinds_are_not_counted():
-    session = _FakeSession()
-    room = _FakeRoom(session.calls)
-    ctx = _FakeContext(room)
-
-    _wire_proctoring(
-        session, ctx, asyncio.Event(), asyncio.Event(), _FakeBackend(), "iv-1", "en"
-    )
-    room.emit(
-        "data_received",
-        _Packet({"type": "proctor:violation", "kind": "gaze_away", "severity": "low"}),
-    )
-    room.emit(
-        "data_received",
-        _Packet({"type": "proctor:violation", "kind": "made_up", "severity": "high"}),
-    )
-    room.emit("participant_connected", object())
-    await asyncio.sleep(0.01)
-
-    assert [m for m in room.published if m["type"] == "ui:proctor_count"] == []
-
-
-async def test_proctoring_warning_continues_when_mic_ack_times_out(monkeypatch):
-    import app.agents.interview.agent as agent_module
-
-    monkeypatch.setattr(agent_module, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
-    session = _FakeSession()
-    room = _FakeRoom(session.calls, ack_mute=False)
-    ctx = _FakeContext(room)
-
-    _wire_proctoring(
-        session, ctx, asyncio.Event(), asyncio.Event(), _FakeBackend(), "iv-1", "vi"
-    )
-
-    room.emit(
-        "data_received",
-        _Packet({"type": "proctor:violation", "kind": "phone_detected", "severity": "high"}),
-    )
-    await _wait_for_call(session.calls, "publish:restore")
-
-    assert any(call.startswith("say:False:") for call in session.calls)
-    assert session.calls[-1] == "publish:restore:True:candidate-iv-1"
-
-
 # --------------------------------------------------------------------------
 # Question engine (P10b)
 # --------------------------------------------------------------------------
@@ -782,49 +684,6 @@ async def test_silence_at_last_question_exhausts_with_skip_line(monkeypatch):
         f"generate_reply:none:{WRAP_UP_INSTRUCTIONS['en']}"
     )
     assert driver.owns_wait() is False
-
-
-async def test_proctoring_reminder_pauses_engine(monkeypatch):
-    import app.agents.interview.agent as agent_module
-
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
-    monkeypatch.setattr(agent_module, "_PROCTOR_REMINDER_COOLDOWN", 0.0)
-    session, driver, closed, reminding, now = _make_driver()
-    room = _FakeRoom(session.calls)
-    ctx = _FakeContext(room)
-
-    _wire_proctoring(
-        session, ctx, closed, reminding, _FakeBackend(), "iv-1", "vi", driver
-    )
-    driver.start()
-    await _wait_for_call(session.calls, "say:True:")
-
-    # A high violation mid-wait: the reminder speaks; hold its playout open.
-    gate = asyncio.Event()
-    session.playout_gate = gate
-    room.emit(
-        "data_received",
-        _Packet({"type": "proctor:violation", "kind": "phone_detected",
-                 "severity": "high"}),
-    )
-    await _wait_for_call(session.calls, "say:False:")
-
-    # While the reminder plays the engine is frozen: fake time keeps running
-    # but neither the engine nor tick() may speak.
-    now.advance(30.0)
-    driver.tick()
-    assert len([c for c in session.calls if c.startswith("say:")]) == 2
-
-    # Reminder finishes → engine resumes, but the frozen 30s never counted.
-    gate.set()
-    await _wait_for_call(session.calls, "publish:restore")
-    driver.tick()
-    assert len([c for c in session.calls if c.startswith("say:")]) == 2
-
-    # Active silence past the threshold → the re-prompt fires normally.
-    now.advance(2.0)
-    driver.tick()
-    await _wait_for_call(session.calls, "say:True:REPROMPT-LINE")
 
 
 async def test_switch_mode_pauses_and_resumes_engine(monkeypatch):
@@ -1380,100 +1239,6 @@ async def test_hr_say_guards_and_single_flight():
     await _wait_for_call(session.calls, "say:True:Next line.")
 
 
-async def test_untrusted_control_mic_reasserted_during_reminder():
-    """A candidate-published control:mic is dropped, and while a proctoring
-    reminder holds the mic lock the worker re-asserts the mute within RTT."""
-    session = _FakeSession()
-    room = _FakeRoom(session.calls)
-    closed = asyncio.Event()
-    reminding = asyncio.Event()
-    gate = asyncio.Event()
-    session.playout_gate = gate  # hold the reminder mid-speech
-
-    _wire_proctoring(
-        session, _FakeContext(room), closed, reminding, _FakeBackend(), "iv-1", "vi"
-    )
-
-    room.emit(
-        "data_received",
-        _Packet(
-            {"type": "proctor:violation", "kind": "phone_detected", "severity": "high"}
-        ),
-    )
-    await _wait_for_call(session.calls, "say:False:")
-    assert reminding.is_set()
-
-    # Spoofed restore from the candidate's own browser session: dropped, and
-    # the mute re-asserted (a fresh lock, same proctoring reason).
-    room.emit(
-        "data_received",
-        _Packet(
-            {"type": "control:mic", "action": "restore", "lock_id": "spoof-1"},
-            identity="candidate-iv-1",
-        ),
-    )
-    await asyncio.sleep(0.05)
-    mutes = [
-        m for m in room.published
-        if m.get("type") == "control:mic" and m["action"] == "mute"
-    ]
-    assert len(mutes) == 2
-    assert mutes[1]["lock_id"].startswith("reassert-")
-    assert mutes[1]["reason"] == "proctoring_warning"
-    # The spoofed restore itself never reached the wire.
-    assert not any(
-        m.get("type") == "control:mic" and m["action"] == "restore"
-        for m in room.published
-    )
-
-    # Trusted senders (the worker itself / an HR relay / the backend): nothing
-    # to apply, nothing re-asserted.
-    for sender in ("agent-iv-1", "hr-iv-1", None):
-        room.emit(
-            "data_received",
-            _Packet(
-                {"type": "control:mic", "action": "restore", "lock_id": "x"},
-                identity=sender,
-            ),
-        )
-    await asyncio.sleep(0.05)
-    assert len([m for m in room.published if m.get("type") == "control:mic"]) == 2
-
-    # The reminder itself still restores once it finishes.
-    gate.set()
-    await _wait_for_call(session.calls, "publish:restore:True:candidate-iv-1")
-
-
-async def test_proctor_violation_from_participant_sender_dropped():
-    """proctor:violation only ever arrives via the backend relay — a
-    participant publishing one is spoofing agent warnings: dropped."""
-    session = _FakeSession()
-    room = _FakeRoom(session.calls)
-    _wire_proctoring(
-        session, _FakeContext(room), asyncio.Event(), asyncio.Event(),
-        _FakeBackend(), "iv-1", "vi",
-    )
-
-    room.emit(
-        "data_received",
-        _Packet(
-            {"type": "proctor:violation", "kind": "phone_detected", "severity": "high"},
-            identity="candidate-iv-1",
-        ),
-    )
-    room.emit(
-        "data_received",
-        _Packet(
-            {"type": "proctor:violation", "kind": "phone_detected", "severity": "high"},
-            identity="hr-iv-1",
-        ),
-    )
-    await asyncio.sleep(0.05)
-
-    assert session.calls == []
-    assert room.published == []
-
-
 async def test_switch_mode_participant_sender_dropped():
     """ui:switch_mode is backend-relayed only — a participant publishing one
     (even an hr identity) must not freeze or resume the engine."""
@@ -1948,39 +1713,6 @@ def test_start_options_pins_candidate_only_on_real_dispatch():
         "room_options": RoomOptions(participant_identity="candidate-iv-7")
     }
     assert _start_options(False, "iv-7") == {}
-
-
-async def test_legacy_proctoring_still_counts_each_reminder(monkeypatch):
-    # Pins the legacy path: with no ``episodes`` every spoken reminder is one violation.
-    import app.agents.interview.agent as agent_module
-
-    monkeypatch.setattr(agent_module, "_PROCTOR_REMINDER_COOLDOWN", 0.0)
-    monkeypatch.setattr(agent_module, "_PROCTOR_END_AFTER", 2)
-    monkeypatch.setattr(agent_module, "_PROCTOR_MIC_ACK_TIMEOUT", 0.001)
-
-    class _CountingBackend:
-        def __init__(self) -> None:
-            self.ended: list[str] = []
-
-        async def end_interview(self, interview_id: str) -> None:
-            self.ended.append(interview_id)
-
-    session = _FakeSession()
-    room = _FakeRoom(session.calls)
-    closed, backend = asyncio.Event(), _CountingBackend()
-    _wire_proctoring(
-        session, _FakeContext(room), closed, asyncio.Event(), backend, "iv-1", "vi"
-    )
-    packet = _Packet({"type": "proctor:violation", "kind": "phone_detected", "severity": "high"})
-
-    room.emit("data_received", packet)
-    await _wait_for_call(session.calls, "publish:restore")
-    await asyncio.sleep(0.02)  # the first reminder task finishes
-    assert not closed.is_set()
-    room.emit("data_received", packet)
-    await asyncio.wait_for(closed.wait(), timeout=1.0)
-
-    assert backend.ended == ["iv-1"]
 
 
 # ---------------------------------------------------------------- HR live questions (en engine)

@@ -31,8 +31,7 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.mic_watch import MicWatch
-from app.agents.interview.proctor_policy import RETURN_KINDS, STILL_AWAY, ProctorEpisodes
-from app.agents.interview.room_counter import persist_count, read_count
+from app.agents.interview.room_counter import persist_value, read_float
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.workflow import build_interviewer_agent
@@ -73,6 +72,7 @@ from app.infra.mcp_client import build_mcp_server
 from app.infra.stt import build_stt
 from app.infra.tts import build_tts
 from app.orchestrator.config import TimingRules
+from app.proctor.checkpoints import CheckpointBook
 from app.orchestrator.utterance import is_hallucination
 
 logger = logging.getLogger("interview-agent")
@@ -238,16 +238,7 @@ async def entrypoint(ctx: JobContext) -> None:
         **_start_options(real_dispatch, config.interview_id),
     )
 
-    _wire_proctoring(
-        session,
-        ctx,
-        closed,
-        reminding,
-        backend,
-        config.interview_id,
-        config.language,
-        driver,
-    )
+    _wire_proctoring(session, ctx, closed, backend, config.interview_id, config.language)
     _wire_end_control(ctx, closed)
     # HR observer controls (P12): skip / mic / speak-as, relayed by the
     # backend. Wired for every session — the relays simply never arrive when
@@ -814,22 +805,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0)
     closed = asyncio.Event()
     mic = MicWatch()  # S2: the candidate's own mic, apart from the proctoring mute and its restore
-    _wire_proctoring(
-        session, ctx, closed, reminding, backend, interview_id, config.language,
-        on_end=driver.mark_ended,  # R14
-        pending_turn=driver.has_pending_turn,  # G2: commit the candidate's turn, do not drop it
-        turn_has_text=lambda: driver.turn_has_text,
-        on_committed_turn=voice.deliver_turn,
-        on_turn_cleared=voice.on_turn_cleared,
-        episodes=ProctorEpisodes(  # S1: count away episodes, not reminders
-            end_after=_PROCTOR_END_AFTER,
-            cooldown_s=_PROCTOR_REMINDER_COOLDOWN,
-            return_events=settings.proctoring_tab_return_events,  # timers only with tab_return
-            start_count=read_count(_room_metadata(ctx)),  # R7: a reload keeps the count
-        ),
-        on_mic_lock=mic.lock_changed,
-        reminder_due=reminder_due,
-    )
+    _wire_proctoring(session, ctx, closed, backend, interview_id, config.language)
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
     @session.on("close")
@@ -2241,578 +2217,211 @@ def _room_metadata(ctx: JobContext) -> str | None:
     return getattr(job_room, "metadata", None) or None
 
 
+# Silent proctoring: a burst of re-reported signals becomes at most two pushes, and the close push is bounded.
+PUSH_DEBOUNCE_S = 1.0  # Claude chose: wait this long before pushing signals that came in during a push
+FINAL_PUSH_TIMEOUT_S = 3.0  # Claude chose: the push on close never holds the job longer than this
+PROCTOR_T0_KEY = "proctor_t0"  # room metadata: when the interview began (wall-clock s), shared by every job of the room
+
+
 def _wire_proctoring(
     session: AgentSession,
     ctx: JobContext,
     closed: asyncio.Event,
-    reminding: asyncio.Event,
     backend: BackendClient,
     interview_id: str,
-    language: str,
-    driver: "QuestionEngineDriver | None" = None,
-    on_end: Callable[[], None] | None = None,
-    episodes: ProctorEpisodes | None = None,
-    on_mic_lock: Callable[[bool], None] | None = None,
-    pending_turn: Callable[[], bool] | None = None,
-    turn_has_text: Callable[[], bool] | None = None,
-    on_committed_turn: Callable[[str], None] | None = None,
-    reminder_due: asyncio.Event | None = None,
-    on_turn_cleared: Callable[[], None] | None = None,
+    language: str = "",
 ) -> None:
-    """React to anti-cheat signals the candidate's browser broadcasts.
+    """Record anti-cheat signals the candidate's browser broadcasts as HR checkpoints. Silent.
 
-    The backend forwards each proctoring violation into the room as a
-    ``{"type": "proctor:violation", ...}`` message. The browser RE-REPORTS a
-    violation that persists, so on each high-severity signal the agent speaks a
-    short, pre-written reminder, escalating as it recurs. After
-    ``_PROCTOR_END_AFTER`` warnings for the same behaviour it gives a final
-    notice and ENDS the interview (leaves the meeting). It naturally stops once
-    the candidate corrects the behaviour (the events stop arriving).
+    The backend forwards each proctoring signal into the room as a ``{"type": "proctor:violation", ...}``
+    message (the browser re-reports a behaviour that persists). Nothing is said to the candidate, the mic is
+    never touched and the interview is never ended because of a signal: each accepted high-severity signal is
+    added to a ``CheckpointBook`` (episodes of the same kind, gap ``EPISODE_GAP_S``), the HR observer is told
+    (``ui:proctor_count``, and ``ui:proctor_checkpoint`` when a checkpoint opens; targeted at HR only), and the
+    checkpoints are pushed to the backend (``BackendClient.upsert_proctor_checkpoints``).
 
-    Proctoring warnings must not be interrupted by the candidate, but playing
-    them over an active microphone can create loud full-duplex artifacts. The
-    agent asks the browser to mute the candidate mic, clears the in-flight user
-    turn, waits for any current agent audio to finish interrupting, and only
-    then plays the warning. It does not schedule a follow-up ``generate_reply``;
-    the candidate's next answer drives the normal reply flow.
+    Push loop: one task at a time, at most one request per ``PUSH_DEBOUNCE_S``. The first signal pushes at once;
+    signals that follow wait for the debounce and go in one request, so a burst is at most two requests. A
+    push takes the checkpoints changed since the last one; a failed push puts them back (a later signal or
+    the close push carries them). When the session closes (``closed``, or the job shuts down, whichever the worker
+    reaches first) the push loop stops and ONE last push sends every checkpoint, bounded by
+    ``FINAL_PUSH_TIMEOUT_S``; nothing is pushed after it.
 
-    When a question-engine driver is attached, its per-question silence clock
-    is frozen for the duration of the reminder (the engine must not re-prompt
-    or skip over a proctoring interjection).
-
-    With ``episodes`` (Orchestrator path, S1) the count is per EPISODE of absence, not per
-    reminder: the policy decides when to speak and when the session ends, and is told when
-    each reminder finished playing. Without it the legacy per-reminder counting runs as before.
-
-    ``on_mic_lock`` (S2) is told when the worker's own mic mute starts (True, just before the mute
-    request) and ends (False, just after the restore), so the mute is not mistaken for the candidate's.
-
-    G2 (Orchestrator path: ``pending_turn`` and ``on_committed_turn``): when the candidate has a turn
-    in progress as a reminder starts (``pending_turn()``), the first clean-up COMMITS it instead of
-    clearing it. The commit is ``skip_reply=True`` and its text is handed to ``on_committed_turn``:
-    LiveKit would not run ``on_user_turn_completed`` while a reminder that cannot be interrupted is
-    playing. ``turn_has_text()`` True (a FINAL in hand) commits without waiting for another FINAL.
-    The reminder never waits for the commit; the clean-up after it does (bounded). One commit at a
-    time. Without ``pending_turn`` (legacy path) the turn is cleared as before.
-
-    ``on_turn_cleared`` (live run g2) is told each time LiveKit's turn was cleared, so the voice agent forgets
-    the FINALs it yielded for it.
-
-    G2-C (same wiring): the commit above is now the fallback. A reminder that is due while
-    ``pending_turn()`` is True first WAITS (polling every ``_PROCTOR_DEFER_POLL_S``, at most
-    ``_PROCTOR_DEFER_MAX_S``) for the turn to be delivered the normal way, then plays; nothing is
-    muted, spoken or paused during the wait, and the violation still counts at signal time. If the
-    session closes during the wait the reminder is dropped (the line is released, no
-    ``end_interview`` from here). Only past the bound does the G2 commit + rescue run.
+    ``t0`` (the zero of ``start_s`` / ``end_s``) is saved in the room metadata (``proctor_t0``) by the first
+    job; a reload starts a new job for the same room that reads it, so its checkpoint ids and times match the
+    first job's and the backend merges them. The browser time is wall-clock, so ``t0`` and ``now`` are too.
+    ``session`` and ``language`` are unused now (they only served the spoken reminders); Task 4 may drop them. logs carry counts and kinds only.
     """
-    last_reminder = 0.0
-    # Count ALL violations together, regardless of type. Seeded from the room metadata so a reload
-    # (a new worker job for the same room) does not reset it (R7).
-    total_violations: int = read_count(_room_metadata(ctx))
-    mic_ack_waiters: dict[str, asyncio.Future[bool]] = {}
-    # Single-flight guard: never run two reminders at once, and keep a strong ref
-    # so the task isn't GC'd. Stacking speech calls can hang the session.
-    reminder_task: asyncio.Task | None = None
-    # Strong refs for fire-and-forget re-assert publishes (GC safety).
-    bg: set[asyncio.Task] = set()
-    # R6: the one timer (single-flight) that fires a reminder no signal will trigger.
-    still_timer: asyncio.Task | None = None
+    hr_identity = _hr_identity(interview_id)
+    saved_t0 = read_float(_room_metadata(ctx), PROCTOR_T0_KEY)
+    t0 = saved_t0 if saved_t0 is not None else time.time()
+    book = CheckpointBook(interview_id, t0)
+    last_kind: str | None = None
+    last_sent: tuple | None = None  # the last count message (an identical one is not sent twice)
+    finished = False  # the final push started: no signal and no push after it
+    push_task: asyncio.Task | None = None
+    final_task: asyncio.Task | None = None
+    rerun = False  # a signal came in while a push ran or waited
+    last_push_end = float("-inf")  # loop time when the last push request ended
+    bg: set[asyncio.Task] = set()  # strong refs for fire-and-forget tasks (GC safety)
 
-    # M5: the latest save; the next one waits for it, so writes land in count order
-    last_save: asyncio.Task | None = None
-
-    def _save_count(count: int) -> None:
-        """R7: save the new count in the room metadata, in the background (failures only logged).
-        Saves are chained: each waits for the previous one, so a slow write never lands last."""
-        nonlocal last_save
-        try:
-            api_client = ctx.api
-            room_name = getattr(ctx.room, "name", "") or ctx.job.room.name
-        except Exception as exc:  # noqa: BLE001 - no API / room name (console mode): memory only
-            logger.info("proctoring count not saved (%s)", type(exc).__name__)
-            return
-        previous = last_save
-
-        async def _save() -> None:
-            if previous is not None and not previous.done():
-                await asyncio.wait({previous})  # never raises; persist_count logs its own failure
-            # metadata read at write time (the freshest view of the other keys)
-            await persist_count(api_client, room_name, _room_metadata(ctx), count)
-
-        task = last_save = asyncio.create_task(_save())
+    def _spawn(coro) -> asyncio.Task:  # noqa: ANN001 (coroutine)
+        task = asyncio.create_task(coro)
         bg.add(task)
         task.add_done_callback(bg.discard)
+        return task
 
-    last_kind: str | None = None
+    if saved_t0 is None:
+        _save_t0(ctx, t0, _spawn)
 
-    def _current_count() -> int:
-        """The counter that ends the session: episodes (S1) or legacy reminders."""
-        return episodes.count if episodes is not None else total_violations
+    def _to_hr(payload: dict) -> None:
+        _spawn(_ui_publish_to(ctx.room, json.dumps(payload), [hr_identity]))
 
-    last_sent: tuple | None = None  # the last count message (an identical one is not sent twice)
-
-    def _publish_count(ending: bool = False, *, force: bool = False) -> None:
-        """``ui:proctor_count`` to the whole room: the candidate's screen shows
-        it as a deterrent and the HR observer sees the same number. It is
-        exactly the counter that ends the session at ``_PROCTOR_END_AFTER``
-        (with ``episodes`` the episode count, else the reminder count).
-        ``force``: send even when nothing changed (someone joined)."""
+    def _publish_count(*, force: bool = False) -> None:
         nonlocal last_sent
-        key = (_current_count(), last_kind, ending)
+        key = (book.count(), last_kind)
         if key == last_sent and not force:
             return
         last_sent = key
-        payload = json.dumps({
-            "type": "ui:proctor_count",
-            "count": key[0],
-            "max": _PROCTOR_END_AFTER,
-            "kind": last_kind,
-            "ending": ending,
-        })
-        task = asyncio.create_task(_ui_room_publish(ctx.room, payload))
-        bg.add(task)
-        task.add_done_callback(bg.discard)
+        _to_hr({"type": "ui:proctor_count", "count": key[0], "kind": key[1]})
+
+    async def _push_loop() -> None:
+        nonlocal rerun, last_push_end
+        loop = asyncio.get_running_loop()
+        while not finished:
+            # at most one request per PUSH_DEBOUNCE_S: a browser re-reporting every 0.25 s is a burst, not a stream
+            wait = last_push_end + PUSH_DEBOUNCE_S - loop.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+                if finished:
+                    return
+            rerun = False
+            batch = book.take_dirty()
+            if not batch:
+                return
+            ok = await backend.upsert_proctor_checkpoints(interview_id, batch)
+            last_push_end = loop.time()
+            if finished:
+                return  # the final push sends everything
+            if ok:
+                logger.info("proctoring checkpoints pushed: %d", len(batch))
+            else:
+                book.put_back(batch)
+                logger.warning("proctoring checkpoints push failed: %d", len(batch))
+            if not rerun:
+                return
+
+    def _schedule_push() -> None:
+        nonlocal push_task, rerun
+        if finished:
+            return
+        if push_task is not None and not push_task.done():
+            rerun = True
+            return
+        push_task = _spawn(_push_loop())
+
+    async def _final_push() -> None:
+        nonlocal finished
+        finished = True
+        if push_task is not None and not push_task.done():
+            push_task.cancel()
+            await asyncio.gather(push_task, return_exceptions=True)
+        cps = book.all()
+        if not cps:
+            return
+        try:
+            ok = await asyncio.wait_for(
+                backend.upsert_proctor_checkpoints(interview_id, cps), FINAL_PUSH_TIMEOUT_S
+            )
+        except Exception as exc:  # noqa: BLE001 - timeout or backend trouble: the close goes on
+            logger.warning("proctoring checkpoints push failed: %d (%s)", len(cps), type(exc).__name__)
+            return
+        if ok:
+            logger.info("proctoring checkpoints pushed: %d", len(cps))
+        else:
+            logger.warning("proctoring checkpoints push failed: %d", len(cps))
+
+    def _ensure_final() -> asyncio.Task:
+        nonlocal final_task
+        if final_task is None:
+            final_task = _spawn(_final_push())
+        return final_task
+
+    async def _on_closed() -> None:
+        await closed.wait()
+        await asyncio.shield(_ensure_final())
+
+    _spawn(_on_closed())
+
+    async def _on_job_shutdown() -> None:
+        # the job is going away: the push must finish first (the closed-watcher may not have run yet)
+        await asyncio.shield(_ensure_final())
+
+    add_callback = getattr(ctx, "add_shutdown_callback", None)
+    if callable(add_callback):
+        try:
+            add_callback(_on_job_shutdown)
+        except Exception as exc:  # noqa: BLE001 - the closed-watcher still pushes
+            logger.info("proctoring shutdown hook not added (%s)", type(exc).__name__)
 
     @ctx.room.on("participant_connected")
-    def _on_joined(_participant) -> None:  # noqa: ANN001 (livekit Participant)
-        # A reloaded candidate page or a late HR observer gets the count
-        # again (the counter lives in this worker, not in the browser).
-        if _current_count() and not closed.is_set():
-            _publish_count(force=True)
-
-    async def _mute_candidate(lock_id: str) -> None:
-        fut = asyncio.get_running_loop().create_future()
-        mic_ack_waiters[lock_id] = fut
-        try:
-            await _publish_mic_control(
-                ctx.room, interview_id, "mute", lock_id, "proctoring_warning"
-            )
-            try:
-                await asyncio.wait_for(fut, timeout=_PROCTOR_MIC_ACK_TIMEOUT)
-                logger.info("proctoring mic muted: %s", lock_id)
-            except asyncio.TimeoutError:
-                logger.info("proctoring mic mute ack timed out: %s", lock_id)
-        except Exception as exc:  # noqa: BLE001 - warning must still land
-            logger.info("proctoring mic mute skipped: %s", str(exc)[:120])
-        finally:
-            mic_ack_waiters.pop(lock_id, None)
-
-    async def _restore_candidate_mic(lock_id: str) -> None:
-        try:
-            await _publish_mic_control(
-                ctx.room, interview_id, "restore", lock_id, "proctoring_warning"
-            )
-        except Exception as exc:  # noqa: BLE001 - best-effort
-            logger.info("proctoring mic restore skipped: %s", str(exc)[:120])
-
-    def _clear_user_audio_turn() -> None:
-        try:
-            session.clear_user_turn()
-        except Exception as exc:  # noqa: BLE001 - no in-flight turn is fine
-            logger.info("proctoring clear user turn skipped: %s", str(exc)[:120])
+    def _on_joined(participant) -> None:  # noqa: ANN001 (livekit Participant)
+        # A late or reloaded HR page gets everything again (the book lives in this worker, not in the browser).
+        if str(getattr(participant, "identity", "") or "") != hr_identity or not book.count():
             return
-        if on_turn_cleared is not None:  # the FINALs LiveKit held for that turn are gone with it
-            try:
-                on_turn_cleared()
-            except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
-                logger.warning("proctoring turn-cleared hook failed (%s)", type(exc).__name__)
-
-    # G2: the reminder's commit of the candidate's turn, while it is in flight (one at a time)
-    commit_fut: asyncio.Future | None = None
-
-    def _on_committed(fut: asyncio.Future, started: float, timeout: float, final: bool) -> None:
-        """G2: the commit ended. Its text goes on as a normal turn; logs carry lengths and times only."""
-        nonlocal commit_fut
-        if fut is commit_fut:
-            commit_fut = None
-        if fut.cancelled():
-            logger.info("proctoring turn commit cancelled")
-            return
-        exc = fut.exception()
-        if exc is not None:
-            logger.info("proctoring turn commit failed (%s)", type(exc).__name__)
-            return
-        text = fut.result() or ""
-        waited_ms = round((asyncio.get_running_loop().time() - started) * 1000)
-        if not text.strip():
-            if reminding.is_set():
-                _clear_user_audio_turn()  # the turn is taken (see below)
-            logger.info(
-                "proctoring turn commit: nothing to send (waited %d ms, timeout %.1f s, final=%s)",
-                waited_ms, timeout, final,
-            )
-            return
-        logger.info(
-            "proctoring reminder committed the candidate's turn (%d chars, waited %d ms)",
-            len(text), waited_ms,
-        )
-        try:
-            on_committed_turn(text)  # first: its words are delivered, so the clear below does not count them lost
-        except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
-            logger.warning("proctoring committed-turn hook failed (%s)", type(exc).__name__)
-        if reminding.is_set():
-            # the turn is taken: a late FINAL of the same speech must not make a second turn. Only
-            # inside a reminder (mic locked); a late result outside one leaves the next turn alone.
-            _clear_user_audio_turn()
-
-    def _settle_user_turn() -> None:
-        """First clean-up before a reminder: commit the candidate's turn in progress (G2), else clear."""
-        nonlocal commit_fut
-        if pending_turn is None or on_committed_turn is None:
-            _clear_user_audio_turn()  # legacy path: as before
-            return
-        if commit_fut is not None:  # RF2: never commit twice, never clear what it still reads
-            logger.info("proctoring turn commit still pending: not committed again")
-            return
-        try:
-            pending = bool(pending_turn())
-            has_text = bool(turn_has_text()) if turn_has_text is not None else False
-        except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
-            logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
-            pending = has_text = False
-        if not pending:
-            _clear_user_audio_turn()  # R3: nothing said and nobody speaking
-            return
-        timeout = 0.0 if has_text else _PROCTOR_COMMIT_SPEAKING_S
-        started = asyncio.get_running_loop().time()
-        try:
-            fut = session.commit_user_turn(transcript_timeout=timeout, skip_reply=True)
-        except Exception as exc:  # noqa: BLE001 - session gone: fall back to the old clear
-            logger.info("proctoring turn commit skipped (%s)", type(exc).__name__)
-            _clear_user_audio_turn()
-            return
-        commit_fut = fut
-        fut.add_done_callback(lambda f: _on_committed(f, started, timeout, has_text))
-        logger.info("proctoring reminder commits the candidate's turn (final=%s)", has_text)
-
-    async def _await_commit() -> None:
-        """G2: before the clean-up after a reminder, let its commit finish (bounded)."""
-        nonlocal commit_fut
-        fut = commit_fut
-        if fut is None:
-            return
-        if fut.done():
-            await asyncio.sleep(0)  # its done-callback (_on_committed) is scheduled, not run yet: let it deliver first
-            return
-        done, _ = await asyncio.wait({fut}, timeout=_PROCTOR_COMMIT_WAIT_S)
-        if not done:
-            logger.warning("proctoring turn commit still pending after the reminder")
-            # a commit that never resolves must not skip every later reminder's first clean-up;
-            # a late result is still handed on by _on_committed
-            if fut is commit_fut:
-                commit_fut = None
-                logger.info("proctoring turn commit guard released (commit_timeout)")
-
-    async def _reassert_mute() -> None:
-        """Re-lock the mic after a spoofed unmute (worker-side, P12)."""
-        try:
-            await _publish_mic_control(
-                ctx.room,
-                interview_id,
-                "mute",
-                f"reassert-{time.time_ns()}",
-                "proctoring_warning",
-            )
-        except Exception as exc:  # noqa: BLE001 - best-effort
-            logger.info("mic re-assert skipped: %s", str(exc)[:120])
-
-    async def _wait_for_turn() -> str | None:
-        """G2-C: the candidate has a turn in progress: let it be delivered the normal way before the
-        reminder mutes or speaks. Polls ``pending_turn`` every ``_PROCTOR_DEFER_POLL_S`` and stops when
-        it is False (``turn_done``), the session closes (``closed``) or ``_PROCTOR_DEFER_MAX_S`` passed
-        (``timeout``: the G2 commit + rescue runs as the fallback). Returns None when nothing was
-        pending (no wait, no log). A hook that raises ends the wait (``hook_error``): play now (G2's
-        settle follows)."""
-        if pending_turn is None or on_committed_turn is None:
-            return None  # legacy path: never defers
-        try:
-            if not pending_turn():
-                return None
-        except Exception as exc:  # noqa: BLE001 - a hook must never break the reminder
-            logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
-            return None
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        logger.info("proctoring reminder deferred: candidate turn in progress")
-        if reminder_due is not None:
-            reminder_due.set()  # G2-C: replies made from now on wait for the reminder (cleared by _act)
-        outcome = "timeout"
-        while True:
-            if closed.is_set():
-                outcome = "closed"
-                break
-            remaining = _PROCTOR_DEFER_MAX_S - (loop.time() - started)
-            if remaining <= 0:
-                break
-            try:  # wakes early (and stays silent) when the session closes
-                await asyncio.wait_for(closed.wait(), min(_PROCTOR_DEFER_POLL_S, remaining))
-                outcome = "closed"
-                break
-            except asyncio.TimeoutError:
-                pass
-            try:
-                if not pending_turn():
-                    outcome = "turn_done"
-                    break
-            except Exception as exc:  # noqa: BLE001 - play now; the existing settle handles the rest
-                logger.warning("proctoring pending-turn hook failed (%s)", type(exc).__name__)
-                outcome = "hook_error"
-                break
-        logger.info(
-            "proctoring reminder after deferral (waited %d ms, %s)",
-            round((loop.time() - started) * 1000), outcome,
-        )
-        return outcome
-
-    async def _act(line: str, ending: bool, count: int, kind: str) -> None:
-        # G2-C: with a candidate turn in progress, wait for it to be delivered BEFORE anything below
-        # (no reminding flag, no pause, no mute): nothing is cut, so G2's rescue is the rare fallback.
-        # ``reminder_due`` is set by the wait (only when it really defers) and cleared right after
-        # ``reminding.set()`` (the reminder then holds the line itself) or on any exit: try/finally, so
-        # a closed session, a hook error or an exception can never leave a reply held.
-        try:
-            if await _wait_for_turn() == "closed":
-                # The session closed meanwhile: speak nothing, mute nothing, and return before ``if ending:``
-                # (no second end_interview when HR's control:end or an earlier end already closed it). A
-                # candidate leave or reload does NOT end the interview here: the session close only sends
-                # candidate_left. The rejoin-window expiry then hands the session to HR (awaiting_hr), it is
-                # not an end_interview. The Nth-episode count is saved in room metadata, so after a rejoin
-                # the very next high signal ends it (ProctorEpisodes start_count).
-                if episodes is not None:
-                    _release_line()  # never speaks into a closed session; just frees the line
-                    _arm_still_timer()
-                return
-            # Block pacing while the warning itself is queued so it does not
-            # race the speech pipeline. Do not generate a resume turn here;
-            # the candidate's next answer should drive the next normal reply.
-            lock_id = f"proctor-{time.time_ns()}"
-            reminding.set()  # before the clear below: the line is never free in between
-        finally:
-            if reminder_due is not None:
-                reminder_due.clear()
-        if driver is not None:
-            driver.pause()  # freeze the engine's per-question clock (P10b)
-        try:
-            if on_mic_lock is not None:
-                on_mic_lock(True)  # S2: the mute that follows is ours
-            await _mute_candidate(lock_id)
-            _settle_user_turn()  # G2: commit the candidate's turn in progress, else clear
-            try:
-                await session.interrupt(force=True)
-            except Exception:  # noqa: BLE001 - nothing to interrupt is fine
-                pass
-            logger.info(
-                "proctoring reminder speaking: %s allow_interruptions=%s",
-                lock_id,
-                _PROCTOR_ALLOW_INTERRUPTIONS,
-            )
-            handle = session.say(
-                line, allow_interruptions=_PROCTOR_ALLOW_INTERRUPTIONS
-            )
-            await handle.wait_for_playout()
-            await _await_commit()  # G2: the clear below must not wipe a turn still being committed
-            _clear_user_audio_turn()
-
-        except Exception as exc:  # noqa: BLE001 - best-effort
-            logger.info("proctoring reminder skipped: %s", str(exc)[:120])
-        finally:
-            await _restore_candidate_mic(lock_id)
-            if on_mic_lock is not None:
-                on_mic_lock(False)  # S2: the restore is done (its unmute event may still arrive)
-            if driver is not None:
-                driver.resume()
-            reminding.clear()
-            if episodes is not None:  # S1: the cooldown runs from the end of playout
-                _release_line()  # may hand out an ending that waited for this reminder
-                _arm_still_timer()  # R6: a due reminder may have waited for this one
-
-        if ending:
-            # Mark the interview ended, then close the session so the agent
-            # actually leaves the meeting (closed → pacing loop exits →
-            # entrypoint returns → worker disconnects).
-            logger.warning(
-                "ending interview %s after %d proctoring violations (%s)",
-                interview_id, count, kind,
-            )
-            if on_end is not None:  # R14
-                on_end()
-            try:
-                await backend.end_interview(interview_id)
-            except Exception:  # noqa: BLE001 - leave regardless
-                logger.exception("backend end_interview failed")
-            closed.set()
-            _cancel_still_timer()
-
-    def _cancel_still_timer() -> None:
-        nonlocal still_timer
-        if (
-            still_timer is not None
-            and not still_timer.done()
-            and still_timer is not asyncio.current_task()  # the timer re-arming from inside
-        ):
-            still_timer.cancel()
-        still_timer = None
-
-    def _arm_still_timer() -> None:
-        """R6: (re)start the one timer for the reminder that is next due, if any."""
-        nonlocal still_timer
-        assert episodes is not None
-        _cancel_still_timer()
-        if closed.is_set():
-            return
-        due = episodes.next_due()
-        if due is None:
-            return
-
-        async def _fire() -> None:
-            try:  # wake early (and stay silent) when the session closes
-                await asyncio.wait_for(closed.wait(), max(0.0, due - time.monotonic()))
-                return
-            except asyncio.TimeoutError:
-                pass
-            if closed.is_set():  # closed in the same loop turn as the wake-up
-                return
-            cue = episodes.on_timer(time.monotonic())
-            if cue is not None:  # (no cue = line busy: the re-arm after reminder_done covers it)
-                _speak_cue(cue, _lang(), timer=True)
-                _arm_still_timer()  # a cue without a line must not lose the timer
-
-        still_timer = asyncio.create_task(_fire())
-
-    def _lang() -> str:
-        return "vi" if str(language or "").lower().startswith("vi") else "en"
-
-    def _release_line() -> None:
-        """The reminder line is free again; speak the ending that was waiting for it, if any."""
-        assert episodes is not None
-        cue = episodes.reminder_done(time.monotonic())
-        if cue is not None and not closed.is_set():  # never speak into a closing session
-            _speak_cue(cue, _lang())
-
-    def _speak_cue(cue, lang: str, *, timer: bool = False) -> None:  # noqa: ANN001 (ProctorCue)
-        """Turn a policy cue into the spoken reminder (shared by signals and the timer)."""
-        nonlocal reminder_task
-        assert episodes is not None
-        if cue.step == "still":
-            line, ending = STILL_AWAY[lang], False
-            logger.info(
-                "proctoring episode %d still open: one more reminder", cue.count
-            )
-        else:
-            line, final = _proctor_line(cue.kind, cue.count, language)
-            ending = cue.ending or final  # a final notice is never spoken without ending
-            if ending and line:
-                _publish_count(True)  # the room sees the final notice (deferred ones too)
-            if timer:
-                logger.info(
-                    "proctoring episode %d: deferred reminder after cooldown", cue.count
-                )
-            else:
-                logger.info("proctoring episode %d opened (%s)", cue.count, cue.kind)
-            if not line:  # no line for this kind: release the line, nothing to speak
-                _release_line()
-                return
-        reminder_task = asyncio.create_task(_act(line, ending, cue.count, cue.kind))
-
-    def _on_episode_signal(kind: str) -> None:
-        """Episodes path (S1): the policy groups signals and decides when to speak."""
-        nonlocal last_kind
-        assert episodes is not None
-        if closed.is_set():
-            return
-        lang = _lang()
-        if kind not in _REMINDER_DATA["reminders"][lang]:
-            return  # unknown kind — nothing to say
-        before = episodes.count
-        cue = episodes.on_signal(kind, time.monotonic())
-        if episodes.count > before:
-            _save_count(episodes.count)  # R7: a new episode: a reload must keep it
-            last_kind = kind
-            _publish_count(bool(cue is not None and cue.ending))  # the room sees the new count
-        if cue is None:
-            if episodes.count > before:
-                logger.info("proctoring episode %d opened during cooldown", episodes.count)
-        else:
-            _speak_cue(cue, lang)
-        _arm_still_timer()  # R6: the signal may have opened an episode that needs a timer
+        _to_hr({
+            "type": "ui:proctor_checkpoints",
+            "checkpoints": [cp.model_dump(mode="json") for cp in book.all()],
+        })
+        _publish_count(force=True)
 
     @ctx.room.on("data_received")
     def _on_data(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
-        nonlocal last_reminder, reminder_task, total_violations, last_kind
+        nonlocal last_kind
         try:
             msg = json.loads(bytes(packet.data).decode())
         except Exception:  # noqa: BLE001 - ignore non-JSON / unrelated packets
             return
-        if msg.get("type") == "control:mic_ack":
-            lock_id = str(msg.get("lock_id") or "")
-            fut = mic_ack_waiters.get(lock_id)
-            if fut is not None and not fut.done():
-                fut.set_result(bool(msg.get("ok", False)))
+        if not isinstance(msg, dict) or msg.get("type") != "proctor:violation":
             return
-        if msg.get("type") == "control:mic":
-            # Worker-side sender check (P12): mic controls are only ever
-            # published by this worker (targeted at the candidate's browser)
-            # or relayed by the backend. The stock client honors ANY sender,
-            # so a second candidate session could otherwise publish a forged
-            # "restore" and unmute itself during a proctoring lock. Drop it,
-            # and while a lock is active re-assert the mute within RTT.
-            if _sender_trusted(packet, ("agent-", "hr-")):
-                return  # our own / an HR-relayed control — nothing to apply
-            logger.info(
-                "untrusted control:mic from %s dropped",
-                _packet_sender_identity(packet) or "?",
-            )
-            if reminding.is_set():
-                task = asyncio.create_task(_reassert_mute())
-                bg.add(task)
-                task.add_done_callback(bg.discard)
-            return
-        if msg.get("type") != "proctor:violation":
-            return
-        # Server-relayed only (P12): proctor events arrive via the backend.
-        # A participant publishing one is spoofing agent warnings (which
-        # could force the interview to end) — dropped.
+        # Server-relayed only (P12): proctor events arrive via the backend. A participant publishing
+        # one is spoofing HR's checkpoints: dropped.
         if not _sender_is_server(packet):
             logger.info(
                 "proctor:violation from %s dropped (non-server sender)",
                 _packet_sender_identity(packet) or "?",
             )
             return
-
-        kind = msg.get("kind")
-        logger.info("proctoring violation: %s (%s)", kind, msg.get("severity"))
-        if episodes is not None and kind in RETURN_KINDS:  # R6: the candidate is back
-            episodes.on_return(kind, time.monotonic())
-            logger.info("proctoring return reported (%s)", kind)
-            _arm_still_timer()
+        kind, severity = msg.get("kind"), msg.get("severity")
+        if not isinstance(kind, str) or not kind:
             return
-        if msg.get("severity") != "high":
+        logger.info("proctoring violation: %s (%s)", kind[:40], str(severity)[:12])
+        if closed.is_set() or finished:
             return
-
-        if episodes is not None:
-            _on_episode_signal(kind)
-            return
-
-        now = time.monotonic()
-        if closed.is_set() or now - last_reminder < _PROCTOR_REMINDER_COOLDOWN:
-            return
-        # A reminder is still being spoken — don't stack another speech call.
-        if reminder_task is not None and not reminder_task.done():
-            return
-
-        # Count ANY violation toward the total - don't distinguish between types
-        total_violations += 1
-        count = total_violations
-        line, ending = _proctor_line(kind, count, language)
-        if not line:
-            total_violations -= 1  # unknown kind: not a warning, not counted
-            return
-        _save_count(count)  # R7 (a counted warning only)
-        last_reminder = now
+        ts = msg.get("ts")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            ts = None
+        cp = book.add(kind, str(severity), ts, time.time())
+        if cp is None:
+            return  # info / low: not a checkpoint
         last_kind = kind
-        _publish_count(ending)
+        _publish_count()
+        if cp.n_signals == 1:
+            _to_hr({"type": "ui:proctor_checkpoint", "checkpoint": cp.model_dump(mode="json")})
+        _schedule_push()
 
-        reminder_task = asyncio.create_task(_act(line, ending, count, kind))
+
+def _save_t0(ctx: JobContext, t0: float, spawn: Callable) -> None:
+    """Save ``proctor_t0`` in the room metadata in the background (a failure is only logged)."""
+    try:
+        api_client = ctx.api
+        room_name = getattr(ctx.room, "name", "") or ctx.job.room.name
+    except Exception as exc:  # noqa: BLE001 - no API / room name (console mode): memory only
+        logger.info("proctoring t0 not saved (%s)", type(exc).__name__)
+        return
+    # metadata read at write time (the freshest view of the other keys)
+    spawn(persist_value(api_client, room_name, _room_metadata(ctx), PROCTOR_T0_KEY, t0))
+
 
 
 async def _flush(

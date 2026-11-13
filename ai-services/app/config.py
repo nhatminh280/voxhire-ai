@@ -207,10 +207,13 @@ class Settings(BaseSettings):
 
     # ========== PROCTORING ==========
     # Cheating detection settings (defaults in configs/ai-services.yml).
-    proctoring_cooldown_seconds: int = 15
-    proctoring_max_violations: int = 5
-    proctoring_allow_interruptions: bool = False
-    proctoring_tab_return_events: bool = False  # the browser sends tab_return (issue #9)
+    # Silent proctoring: the four settings below no longer change behaviour (the worker neither speaks, mutes
+    # nor ends the interview on a signal; it records HR checkpoints). They stay so team configs that set them
+    # keep loading.
+    proctoring_cooldown_seconds: int = 15  # no effect (was: seconds between spoken reminders)
+    proctoring_max_violations: int = 5  # no effect (was: episodes before the interview ended)
+    proctoring_allow_interruptions: bool = False  # no effect (was: candidate could cut a reminder)
+    proctoring_tab_return_events: bool = False  # no effect (was: the browser sends tab_return, issue #9)
 
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
