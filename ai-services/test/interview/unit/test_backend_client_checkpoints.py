@@ -68,7 +68,7 @@ async def test_upsert_404_returns_false_and_logs_counts_only(monkeypatch, caplog
     _patch(monkeypatch, status=404)
     client = BackendClient("http://backend:8000", service_key="k")
 
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.INFO):
         assert await client.upsert_proctor_checkpoints("iv", [_cp(), _cp(3)]) is False
 
     msgs = [r.getMessage() for r in caplog.records]
@@ -81,7 +81,7 @@ async def test_upsert_network_error_returns_false(monkeypatch, caplog):
     _patch(monkeypatch, error=httpx.ConnectError("secret-host down"))
     client = BackendClient("http://backend:8000")
 
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.INFO):
         assert await client.upsert_proctor_checkpoints("iv", [_cp()]) is False
 
     msgs = [r.getMessage() for r in caplog.records]
