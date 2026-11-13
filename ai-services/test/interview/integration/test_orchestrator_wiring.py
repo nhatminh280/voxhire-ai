@@ -231,6 +231,10 @@ class _Rig:
         self.driver: _Driver | None = None
         self.built_sessions = 0
         rig = self
+        # the ASR fixer and layer 1 are on by default (Task 12); these rigs test the session wiring around them, so they
+        # start with both off and the tests that exercise them switch them on after building the rig
+        monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
+        monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "off")
 
         def make_driver(client, backend, interview_id, **kwargs):
             rig.driver = _Driver(rig.log, kwargs, start_exc=start_exc, view=view)
@@ -2858,8 +2862,8 @@ async def test_orchestrator_path_without_the_flag_has_no_fixer(monkeypatch):
 
 
 async def test_orchestrator_path_wires_the_fixer(monkeypatch):
-    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
     rig = _Rig(monkeypatch)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)  # after the rig, which switches the flag off
     monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: rig.log.append("g2p") or ["k"] * len(texts))
     task = rig.run()
     await rig.until("bootstrap:scheduled")
@@ -2948,8 +2952,8 @@ async def test_the_wiring_hands_the_driver_the_fixers_count_only_with_a_fixer(mo
     assert "asr_in_flight" not in rig.driver.kwargs
     rig.session.emit("close", None)
     await rig.finish(task)
-    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
     rig = _Rig(monkeypatch)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)  # after the rig, which switches the flag off
     monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: ["k"] * len(texts))
     task = rig.run()
     await rig.until("bootstrap:scheduled")
@@ -2984,11 +2988,11 @@ def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
         built.append(_PromptSTT())
         return built[-1]
 
-    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", fixer_on)
-    monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", style)
     monkeypatch.setattr(agent_mod, "build_stt", fake_build_stt)
     monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: ["k"] * len(texts))
     rig = _Rig(monkeypatch)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", fixer_on)  # after the rig, which switches both off
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", style)
     seen: dict = {}
 
     def build_session(config, **kw):
@@ -3054,8 +3058,8 @@ def test_layer1_not_for_other_languages(monkeypatch):
     assert agent_mod._build_dual_stt("en", agent_mod._build_asr_fixer("en")) is None
 
 
-def test_whisper_prompt_setting_defaults_off():
-    assert Settings.model_fields["asr_fix_whisper_prompt"].default == "off"
+def test_whisper_prompt_setting_defaults_natural():  # on since Task 12 (live gate passed 13/11); "off" is still accepted
+    assert Settings.model_fields["asr_fix_whisper_prompt"].default == "natural"
 
 
 def test_orchestrator_session_puts_the_dual_stt_inside_the_probe(monkeypatch):
@@ -3097,7 +3101,9 @@ async def test_dual_is_closed_when_the_driver_fails_to_start(monkeypatch):
 
     monkeypatch.setattr(agent_mod.DualPromptSTT, "aclose", aclose)
     _rig, _built, _seen = _layer1_rig(monkeypatch, style="natural")
-    rig = _Rig(monkeypatch, start_exc=RuntimeError("boom"))
+    rig = _Rig(monkeypatch, start_exc=RuntimeError("boom"))  # a second rig resets both settings, so turn layer 1 back on
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
+    monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "natural")
     task = rig.run()
     with pytest.raises(RuntimeError):
         await rig.finish(task)

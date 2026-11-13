@@ -222,11 +222,12 @@ class Settings(BaseSettings):
     orchestrator_fallback_legacy: bool = True
     # (Claude chọn) S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
     orchestrator_vad_min_speech_s: float = 0.25
-    # (Claude chọn) tắt tới khi qua cổng (Task 12): sửa lỗi ASR (thuật ngữ tiếng Anh) trong lời ứng viên tiếng Việt
-    asr_fix_enabled: bool = False
-    # (Claude chọn) tắt tới khi qua cổng (Task 12): lớp 1, mỗi đoạn STT gọi Groq hai lần (có / không prompt từ vựng) và chặn
-    # câu hỏng. Chỉ có tác dụng khi asr_fix_enabled bật và buổi là tiếng Việt; "off" thì STT y như cũ
-    asr_fix_whisper_prompt: Literal["off", "list", "natural"] = "off"
+    # Bật từ Task 12 (cổng live qua 13/11, người dùng duyệt "lớp 1 + lớp 2, không lớp 3"): sửa lỗi ASR (thuật ngữ tiếng Anh)
+    # trong lời ứng viên tiếng Việt. Buổi tiếng Anh không bị ảnh hưởng (chỉ dựng bộ sửa khi language == "vi")
+    asr_fix_enabled: bool = True
+    # Bật từ Task 12: lớp 1, mỗi đoạn STT gọi Groq hai lần (có / không prompt từ vựng) và chặn câu hỏng; tiền STT gấp đôi.
+    # Chỉ có tác dụng khi asr_fix_enabled bật và buổi là tiếng Việt; "off" thì STT y như cũ
+    asr_fix_whisper_prompt: Literal["off", "list", "natural"] = "natural"
     # (Claude chọn) lớp 3: LLM nhỏ đề xuất thay thế từ ngữ cảnh. Tắt khi model rỗng (không dựng corrector); chọn model bằng
     # evaluation/asr_fix/llm_bench.py. Khoá mặc định là khoá Groq đã có (STT_VI_API_KEY, Task 0), nên base_url mặc định là Groq.
     asr_fix_llm_model: str = ""
