@@ -107,3 +107,9 @@ def test_an_id_merged_away_by_a_reorder_is_not_pushed():
     b.add("gaze_away", "high", T0 + 3, T0 + 6)  # arrives late, earlier ts: the start moves to 3
     ids = [c.checkpoint_id for c in b.take_dirty()]
     assert ids == [f"iv:gaze_away:{T0 + 3:.3f}"]
+
+
+def test_absurd_ts_uses_now():
+    b = _book()
+    cp = b.add("tab_switch", "high", 1e300, T0 + 4)
+    assert cp is not None and cp.start_s == 4.0 and len(cp.checkpoint_id) < 80

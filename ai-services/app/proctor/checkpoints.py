@@ -13,6 +13,10 @@ import math
 from app.contracts import ProctorCheckpoint, ProctorEpisode, ProctorSignal, Severity, SignalRecord
 from app.proctor.episodes import EPISODE_GAP_S, merge_signals
 
+# Epoch seconds outside (0, MAX_TS) are not a real browser clock (Claude chose; 1e11 s ≈ year 5000): a forged
+# huge value would make an over-long checkpoint_id the backend rejects on every push.
+MAX_TS = 1e11
+
 # Real ``kind`` strings emitted by frontend/src/hooks/useProctoring.js.
 _LABELS: dict[str, str] = {
     "tab_switch": "Chuyển tab",
@@ -49,7 +53,9 @@ class CheckpointBook:
         """Record a signal; the checkpoint it opened or extended, None if not high."""
         if severity != Severity.high.value:
             return None
-        ts = now if ts is None or not math.isfinite(ts) else ts  # missing / NaN browser time: when it arrived
+        # missing / NaN / absurd browser time: use when it arrived
+        if ts is None or not math.isfinite(ts) or not 0 < ts < MAX_TS:
+            ts = now
         self._records.append(
             SignalRecord(signal=ProctorSignal(kind=kind, severity=Severity.high, ts=ts))
         )
