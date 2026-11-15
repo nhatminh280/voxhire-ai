@@ -107,7 +107,7 @@ def test_the_livekit_grant_follows_the_mode():
 
     human = video("human_led")
     assert human["canPublish"] and human["canPublishData"] and not human.get("hidden")
-    assert human["canPublishSources"] == ["CAMERA", "MICROPHONE"]
+    assert human["canPublishSources"] == ["camera", "microphone"]
     for mode in ("ai_led", "proctored"):
         hidden = video(mode)
         assert hidden["hidden"] and not hidden["canPublish"] and not hidden["canPublishData"]

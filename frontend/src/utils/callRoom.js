@@ -59,6 +59,20 @@ export function kindLabel(kind) {
 
 export const initialFeed = { events: [], counts: {}, total: 0 }
 
+// Shown in the feed but not counted (the report does not count them either,
+// backend integrity_service.summary): a check the browser could not run, and
+// the device list reported once when the candidate joined.
+export function isCounted(msg) {
+  if (msg?.kind === 'detection_unsupported') return false
+  return !(msg?.kind === 'device_change' && /^initial\b/i.test(String(msg?.detail ?? '')))
+}
+
+// The feed's label of one event (the joining device list is not a plug-in).
+export function eventLabel(event) {
+  if (event?.kind === 'device_change' && !isCounted(event)) return 'Devices at start'
+  return kindLabel(event?.kind)
+}
+
 // Epoch seconds from a time in seconds or milliseconds; `fallback` if none.
 function epochSeconds(value, fallback) {
   const n = Number(value)
@@ -79,8 +93,10 @@ export function applyViolation(feed, msg, now, keep = 50) {
     at,
   }
   if (feed.events.some((e) => e.id === event.id)) return feed
+  const events = [event, ...feed.events].slice(0, keep)
+  if (!isCounted(event)) return { ...feed, events }
   return {
-    events: [event, ...feed.events].slice(0, keep),
+    events,
     counts: { ...feed.counts, [event.kind]: (feed.counts[event.kind] ?? 0) + 1 },
     total: feed.total + 1,
   }

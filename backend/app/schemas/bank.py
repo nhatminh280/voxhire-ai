@@ -40,6 +40,9 @@ class BankQuestion(BaseModel):
     must_ask: bool = False
     skippable: bool = False
     rubric_ref: str | None = None
+    # SOW-13 B7: QA and behavioural questions share one screening set; the
+    # tag keeps each question's kind (None = the set's type).
+    tag: Literal["qa", "behavioral"] | None = None
 
 
 class QuestionSetIn(BaseModel):

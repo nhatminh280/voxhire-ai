@@ -195,10 +195,10 @@ describe('screening structure and questions', () => {
       { candidateName: 'Jane Doe', position: 'Backend Engineer', language: 'vi' },
     )
     assert.deepEqual(body, {
-      name: 'Screening · Jane Doe · Backend Engineer',
+      name: 'Screening · Backend Engineer', // never the candidate: the bank is shared
       type: 'behavioral',
       language: 'vi',
-      questions: [{ text: 'Q1', must_ask: false, skippable: false }],
+      questions: [{ text: 'Q1', must_ask: false, skippable: false, tag: 'behavioral' }],
     })
     assert.equal(questionSetBody([{ text: 'Q', tag: 'qa' }], { language: 'fr' }).language, 'en')
   })
@@ -250,7 +250,7 @@ describe('reports and integrity', () => {
   })
 
   it('labels integrity kinds, with a fallback', () => {
-    assert.equal(integrityLabel('tab_switch'), 'Left the test page')
+    assert.equal(integrityLabel('tab_switch'), 'Left the page')
     assert.equal(integrityLabel('gaze_away'), 'Looked away')
     assert.equal(integrityLabel('multiple_faces'), 'Another person in view')
     assert.equal(integrityLabel('phone_detected'), 'Phone in view')
@@ -263,7 +263,7 @@ describe('reports and integrity', () => {
 
   it('turns counts into chips, most frequent first', () => {
     assert.deepEqual(countChips({ gaze_away: 2, tab_switch: 5, phone_detected: 0 }), [
-      { kind: 'tab_switch', label: 'Left the test page', n: 5 },
+      { kind: 'tab_switch', label: 'Left the page', n: 5 },
       { kind: 'gaze_away', label: 'Looked away', n: 2 },
     ])
     assert.deepEqual(countChips(null), [])

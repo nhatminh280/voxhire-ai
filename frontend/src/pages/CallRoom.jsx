@@ -465,6 +465,11 @@ export default function CallRoom({ sessionId }) {
         onToggleCam={call.toggleCam}
         disabled={call.status !== 'connected'}
       >
+        {call.publishError && (
+          <span role="alert" style={{ color: '#ff6b6b', fontSize: 13, alignSelf: 'center' }}>
+            {call.publishError}
+          </span>
+        )}
         {call.audioBlocked && (
           <button type="button" className="call-btn" onClick={call.enableAudio}>
             <Icon name="volume" size={16} /> Enable audio

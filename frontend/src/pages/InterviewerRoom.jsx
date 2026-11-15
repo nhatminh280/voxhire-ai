@@ -24,6 +24,7 @@ import {
   clockTime,
   feedFromEvents,
   initialFeed,
+  eventLabel,
   kindLabel,
   problemOf,
   roomCommand,
@@ -539,7 +540,7 @@ export default function InterviewerRoom({ sessionId, name }) {
           <ul className="call-feed call-panel__scroll">
             {feed.events.map((e) => (
               <li key={e.id} className={e.severity === 'high' ? 'call-feed__high' : undefined} title={e.detail}>
-                <span>{kindLabel(e.kind)}</span>
+                <span>{eventLabel(e)}</span>
                 <span>{clockTime(e.at)}</span>
               </li>
             ))}
@@ -555,6 +556,11 @@ export default function InterviewerRoom({ sessionId, name }) {
         onToggleCam={call.toggleCam}
         disabled={call.status !== 'connected'}
       >
+        {call.publishError && (
+          <span role="alert" style={{ color: '#ff6b6b', fontSize: 13, alignSelf: 'center' }}>
+            {call.publishError}
+          </span>
+        )}
         {call.audioBlocked && (
           <button type="button" className="call-btn" onClick={call.enableAudio}>
             <Icon name="volume" size={16} /> Enable audio

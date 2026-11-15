@@ -66,7 +66,7 @@ export default function ScreeningEditor({
     setBank((b) => ({ ...b, open: true, error: null }))
     if (bank.sets) return
     try {
-      const sets = (await listQuestionSets()).filter((s) => s.type === 'qa' || s.type === 'behavioral')
+      const sets = (await listQuestionSets()).filter((s) => (s.type === 'qa' || s.type === 'behavioral') && s.status === 'approved') // drafts are other phases' own sets
       setBank((b) => ({ ...b, sets, pick: sets[0]?.id ?? '' }))
     } catch (e) {
       setBank((b) => ({ ...b, error: errorText(e, 'The question bank') }))

@@ -25,12 +25,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import INTERVIEWER_OR_STAFF, STAFF_ONLY, Principal, get_current_user
 from app.api.interviews._shared import _get_or_404
 from app.api.interviews.rounds import _out as session_out
-from app.api.interviews.session import _enforce_session_window, _guard_joinable_status
+from app.api.interviews.session import _guard_joinable_status
 from app.common.enums import InterviewStatus, ParticipantRole, SessionType
 from app.config import settings
 from app.databases.session import get_session
@@ -164,17 +166,32 @@ async def decide_case(
 )
 async def ensure_phases(interview_id: UUID, principal: Staff, db: Db) -> list[SessionOut]:
     """409 ``phases_unavailable`` for a case whose first session is already
-    in use as something else (an old-flow case): it cannot become phase 1."""
+    in use as something else (an old-flow case): it cannot become phase 1.
+
+    Two calls at once (two tabs, React StrictMode) must not both create the
+    missing phases: the case row is locked first, so the second call waits
+    and then finds them. Where the lock is not available (SQLite), a clash
+    on the session order is retried once instead of answering 500."""
     _hr_only(principal)
-    interview = await _get_or_404(db, interview_id)
-    try:
-        phases = await people_service.ensure_phases(db, interview)
-    except people_service.PhaseError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "phases_unavailable", "message": str(exc)},
-        ) from exc
-    await db.commit()
+    for attempt in (1, 2):
+        await db.execute(
+            select(Interview.id).where(Interview.id == interview_id).with_for_update()
+        )
+        interview = await _get_or_404(db, interview_id)
+        try:
+            phases = await people_service.ensure_phases(db, interview)
+        except people_service.PhaseError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": "phases_unavailable", "message": str(exc)},
+            ) from exc
+        try:
+            await db.commit()
+            break
+        except IntegrityError:
+            await db.rollback()
+            if attempt == 2:
+                raise
     for s in phases:
         await db.refresh(s)
     return [session_out(s) for s in phases]
@@ -343,11 +360,13 @@ async def interviewer_join(
     principal: StaffOrInterviewer,
     db: Db,
 ) -> dict:
-    """Gated like the HR observer join: a scheduled or running session, no
-    "not open yet" gate (an interviewer may wait in the room), the shared
-    expiry (410). Human-led: visible with camera + mic + data; otherwise
-    hidden and subscribe-only (D19). Never dispatches the AI agent and
-    never changes the session status."""
+    """A scheduled or running session, at any time: no "not open yet" gate
+    (an interviewer may wait in the room) and no expiry flip — a late
+    interviewer must not cancel the session (only a human cancels, SOW-08
+    D12; the link token itself still expires a day after the slot).
+    Human-led: visible with camera + mic + data; otherwise hidden and
+    subscribe-only (D19). Never dispatches the AI agent and never changes
+    the session status."""
     if principal.kind not in ("hr", "interviewer"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -365,8 +384,6 @@ async def interviewer_join(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "session_closed", "status": str(interview.status)},
         )
-    if interview.status == InterviewStatus.SCHEDULED:
-        await _enforce_session_window(interview, db, "interviewer")
     if not target.room_name:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="The session has no call room"

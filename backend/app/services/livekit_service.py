@@ -169,7 +169,10 @@ def create_access_token(
 
 # What a participant of a human-led call publishes (SOW-13 P4): camera and
 # microphone, never a screen share.
-CALL_SOURCES = ("CAMERA", "MICROPHONE")
+# LiveKit reads canPublishSources as the LOWER-case source names: an
+# upper-case name matches nothing and every publish times out ("no
+# permission to publish track").
+CALL_SOURCES = ("camera", "microphone")
 
 
 def create_call_token(
@@ -224,7 +227,7 @@ def create_observer_token(
     (control goes through the backend).
     """
     if mode == "human_led":
-        sources = ["CAMERA", "MICROPHONE"]
+        sources = list(CALL_SOURCES)
         grants = api.VideoGrants(
             room_join=True, room=room, can_subscribe=True, can_publish_data=False,
             can_publish=True, can_publish_sources=sources,

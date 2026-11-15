@@ -257,11 +257,12 @@ const tagOf = (tag) => (tag === 'behavioral' ? 'behavioral' : 'qa')
 
 export const newQuestion = (tag = 'qa') => ({ text: '', tag: tagOf(tag) })
 
-// A bank question carries no tag of its own: it takes its set's type.
+// A bank question's own tag wins; an untagged one (older sets, the seed)
+// takes its set's type.
 export function questionsFromSet(set) {
   const tag = tagOf(set?.type)
   return (set?.questions ?? [])
-    .map((q) => ({ text: String(q?.text ?? '').trim(), tag }))
+    .map((q) => ({ text: String(q?.text ?? '').trim(), tag: q?.tag ? tagOf(q.tag) : tag }))
     .filter((q) => q.text)
 }
 
@@ -298,14 +299,18 @@ export function moveItem(list, index, delta) {
 }
 
 // POST /banks/question-sets body for one screening's questions. The set's
-// type is "behavioral" only when every question is (B7: one QA type).
-export function questionSetBody(questions, { candidateName, position, language } = {}) {
+// type is "behavioral" only when every question is (B7: one QA type); each
+// question keeps its own tag. The bank is shared by every HR user, so the
+// name carries the position only — never the candidate (P11).
+export function questionSetBody(questions, { position, language } = {}) {
   const clean = cleanQuestions(questions)
   return {
-    name: ['Screening', candidateName, position].filter(Boolean).join(' · ').slice(0, 255),
+    name: ['Screening', position].filter(Boolean).join(' · ').slice(0, 255),
     type: clean.length && clean.every((q) => q.tag === 'behavioral') ? 'behavioral' : 'qa',
     language: language === 'vi' ? 'vi' : 'en',
-    questions: clean.map((q) => ({ text: q.text, must_ask: false, skippable: false })),
+    questions: clean.map((q) => ({
+      text: q.text, must_ask: false, skippable: false, tag: q.tag === 'behavioral' ? 'behavioral' : 'qa',
+    })),
   }
 }
 
@@ -427,7 +432,7 @@ export function asText(value) {
 
 // What each integrity event kind means for HR (SOW-13 §5.3).
 const INTEGRITY_LABELS = {
-  tab_switch: 'Left the test page',
+  tab_switch: 'Left the page',
   gaze_away: 'Looked away',
   multiple_faces: 'Another person in view',
   phone_detected: 'Phone in view',

@@ -41,8 +41,16 @@ async function request(path, what, { method = 'GET', body } = {}) {
 // ── Case (§5.1, §5.6) ────────────────────────────────────────────────────────
 
 // Creates / converts the three phase sessions; idempotent → [session × 3].
+// One call per case at a time: React StrictMode runs the setup effect twice,
+// and the second call would only wait on the server's row lock.
+const phasesInFlight = new Map()
 export function ensurePhases(caseId) {
-  return request(`/interviews/${caseId}/phases`, 'Preparing the phases', { method: 'POST' })
+  if (!phasesInFlight.has(caseId)) {
+    const call = request(`/interviews/${caseId}/phases`, 'Preparing the phases', { method: 'POST' })
+      .finally(() => phasesInFlight.delete(caseId))
+    phasesInFlight.set(caseId, call)
+  }
+  return phasesInFlight.get(caseId)
 }
 
 // → {case, phases: [{phase, session, links, interviewers, report, hr, integrity, recordings}]}

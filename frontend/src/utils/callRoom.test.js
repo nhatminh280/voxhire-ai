@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   applyViolation,
+  eventLabel,
   clockTime,
   feedFromEvents,
   initialFeed,
@@ -87,4 +88,15 @@ test('labels, tiles and clock times', () => {
   assert.deepEqual(others.map((p) => p.identity), [IV, 'hr-1'])
   assert.equal(splitTiles([{ identity: IV }]).candidate, null)
   assert.match(clockTime(1_763_200_000), /^\d{2}:\d{2}:\d{2}$/)
+})
+
+test('the joining device list and unavailable checks are listed but not counted', () => {
+  let feed = applyViolation(initialFeed, { kind: 'device_change', detail: 'initial: 1 camera, 1 mic', event_id: 'd0' }, 10)
+  feed = applyViolation(feed, { kind: 'detection_unsupported', detail: 'usb', event_id: 'u0' }, 11)
+  feed = applyViolation(feed, { kind: 'device_change', detail: 'added: USB mic', event_id: 'd1' }, 12)
+  assert.equal(feed.events.length, 3)
+  assert.equal(feed.total, 1)
+  assert.deepEqual(feed.counts, { device_change: 1 })
+  assert.equal(eventLabel(feed.events[2]), 'Devices at start')
+  assert.equal(eventLabel(feed.events[0]), 'Device plugged in')
 })

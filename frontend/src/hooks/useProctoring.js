@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { errorText } from '@/utils/errorText.js'
 import { newEventId } from '@/api/client.js'
 import { uploadFrames } from '@/api/integrity.js'
 import { candidateHeaders } from '@/utils/candidateAuth.js'
@@ -185,7 +186,7 @@ export function useProctoring(
             events.once(
               'detection_unsupported',
               'info',
-              `Window Management permission unavailable: ${e?.message || e}`,
+              `Window Management permission unavailable: ${errorText(e)}`,
             )
           }
         })
@@ -563,7 +564,7 @@ function startGazeDetection({
       report({
         kind: 'detection_unsupported',
         severity: 'info',
-        detail: `Gaze detection unavailable (MediaPipe failed to load): ${e?.message || e}`,
+        detail: `Gaze detection unavailable (MediaPipe failed to load): ${errorText(e)}`,
       })
       return
     }
@@ -590,7 +591,7 @@ function startGazeDetection({
       report({
         kind: 'detection_unsupported',
         severity: 'info',
-        detail: `Gaze model could not initialize: ${e?.message || e}`,
+        detail: `Gaze model could not initialize: ${errorText(e)}`,
       })
       return
     }
@@ -672,7 +673,7 @@ function startObjectDetection({
       report({
         kind: 'detection_unsupported',
         severity: 'info',
-        detail: `Phone detection unavailable (MediaPipe failed to load): ${e?.message || e}`,
+        detail: `Phone detection unavailable (MediaPipe failed to load): ${errorText(e)}`,
       })
       return
     }
@@ -689,7 +690,7 @@ function startObjectDetection({
       report({
         kind: 'detection_unsupported',
         severity: 'info',
-        detail: `Phone detector could not initialize: ${e?.message || e}`,
+        detail: `Phone detector could not initialize: ${errorText(e)}`,
       })
       return
     }

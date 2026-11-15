@@ -47,7 +47,6 @@ export default function PhasePanel({ caseInfo, phase, previous, focusToken, onCh
     let ref = baseline && sameQuestions(questions, baseline.items) ? baseline.ref : null
     if (!ref) { // new or edited questions: a question set of their own
       const created = await createQuestionSet(questionSetBody(questions, {
-        candidateName: caseInfo.candidate_name,
         position: caseInfo.position,
         language: caseInfo.language,
       }))

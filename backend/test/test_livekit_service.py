@@ -60,7 +60,7 @@ def test_interviewer_in_a_human_led_session_is_visible_with_camera_and_mic():
     )["video"]
     assert grants.get("hidden") in (None, False)
     assert grants["canPublish"] is True
-    assert sorted(grants["canPublishSources"]) == ["CAMERA", "MICROPHONE"]
+    assert sorted(grants["canPublishSources"]) == ["camera", "microphone"]
     assert grants["canPublishData"] is False
 
 

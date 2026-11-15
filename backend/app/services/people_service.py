@@ -43,6 +43,7 @@ from app.services import (
     auth_service,
     case_sources,
     integrity_service,
+    livekit_service,
     mail_service,
     recording_parts,
     snapshot_service,
@@ -532,7 +533,7 @@ def interviewer_livekit_token(room: str, identity: str, name: str, mode: str) ->
     if mode == SessionMode.HUMAN_LED:
         grants = api.VideoGrants(
             room_join=True, room=room, can_subscribe=True, can_publish=True,
-            can_publish_data=True, can_publish_sources=["CAMERA", "MICROPHONE"],
+            can_publish_data=True, can_publish_sources=list(livekit_service.CALL_SOURCES),
         )
     else:
         grants = api.VideoGrants(

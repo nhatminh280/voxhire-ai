@@ -1,4 +1,5 @@
 import { Icon } from '@/components/icons.jsx'
+import { createPortal } from 'react-dom'
 import { STATUS_MAP } from '@/constants/result.js'
 import { decisionLabel, kindLabel, summarizeMatches } from '@/utils/candidateLookup.js'
 import { fmtScheduled } from '@/utils/interviews.js'
@@ -63,9 +64,12 @@ function MatchRow({ match }) {
 export default function CandidateDuplicateModal({ result, onContinue, onCancel }) {
   const summary = summarizeMatches(result)
   const matches = result?.matches ?? []
-  return (
+  // Rendered into <body>: a parent with a transform (the page's entry
+  // animation) would otherwise pin this fixed overlay to the page, not the screen.
+  return createPortal(
     <div className="sched-overlay" role="presentation">
-      <div className="sched-modal" role="dialog" aria-modal="true" aria-labelledby="dup-title">
+      <div className="sched-modal" role="dialog" aria-modal="true" aria-labelledby="dup-title"
+        style={{ padding: 20, gap: 10 }}>
         <h3 id="dup-title">
           <Icon name="user" size={16} /> This candidate was interviewed before
         </h3>
@@ -92,6 +96,7 @@ export default function CandidateDuplicateModal({ result, onContinue, onCancel }
           <button type="button" className="btn btn--primary" onClick={onContinue}>Continue anyway</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

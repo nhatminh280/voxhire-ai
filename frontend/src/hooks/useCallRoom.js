@@ -45,6 +45,9 @@ export function useCallRoom({ connection, localStream, onData, onNotepad, onPart
   const [micTrack, setMicTrack] = useState(null)
   const [audioBlocked, setAudioBlocked] = useState(false)
   const [reconnects, setReconnects] = useState(0)
+  // Joined but the camera / mic could not be published (permissions, a
+  // token without the grant): shown on screen, never only in the console.
+  const [publishError, setPublishError] = useState(null)
 
   useEffect(() => {
     handlersRef.current = { onData, onNotepad, onParticipantJoined, onRemoteAudio }
@@ -154,8 +157,13 @@ export function useCallRoom({ connection, localStream, onData, onNotepad, onPart
       setAudioBlocked(!room.canPlaybackAudio)
       try {
         await publish()
+        if (!cancelled) setPublishError(null)
       } catch (err) {
         console.warn('[call] could not publish camera / microphone:', err) // still in the call
+        if (!cancelled) {
+          setPublishError('Your camera or microphone could not be shared with the call. '
+            + 'Check the browser permissions, then reconnect.')
+        }
       }
       if (cancelled) return
       setMicTrack(audio)
@@ -247,7 +255,7 @@ export function useCallRoom({ connection, localStream, onData, onNotepad, onPart
   }, [])
 
   return {
-    status, participants, micOn, camOn, micTrack, audioBlocked, reconnects,
+    status, participants, micOn, camOn, micTrack, audioBlocked, reconnects, publishError,
     toggleMic, toggleCam, enableAudio, sendJson, sendNotepad,
   }
 }

@@ -41,7 +41,7 @@ from app.api.interviews._shared import (
     _notify_event,
     _sse_queues,
 )
-from app.common.enums import InterviewStatus, SessionMode
+from app.common.enums import InterviewStatus, SessionMode, SessionType
 from app.config import settings
 from app.databases.session import get_session
 from app.models.user import User
@@ -1251,8 +1251,10 @@ async def proctor_event(
     await session.commit()
 
     # Notify the interview agent (also a room participant) so it can react live.
-    # Broadcast is fine — the candidate UI ignores this message type.
-    if not interview.room_name:
+    # Broadcast is fine — the candidate UI ignores this message type. An OA
+    # runs without a LiveKit room (SOW-13 P3): sending would only wait for
+    # LiveKit's "no response" timeout (~3 s) on every event.
+    if not interview.room_name or target.type == SessionType.OA:
         return {"ok": True, "event_id": str(event.id), "notified": False}
     try:
         await livekit_service.send_room_data(

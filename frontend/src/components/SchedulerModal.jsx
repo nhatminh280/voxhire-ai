@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { fetchSlots } from '../utils/interviews.js'
 import { Icon, Spinner } from './icons.jsx'
 
@@ -188,7 +189,9 @@ export default function SchedulerModal({ onConfirm, onCancel }) {
 
   const selectedSlot = slots.find(s => s.start === selected)
 
-  return (
+  // Rendered into <body>: a parent with a transform (the page's entry
+  // animation) would otherwise pin this fixed overlay to the page, not the screen.
+  return createPortal(
     <div className="sched-overlay" ref={overlayRef}
       onClick={e => e.target === overlayRef.current && onCancel()}>
       <div className="sched-modal" role="dialog" aria-modal="true">
@@ -282,6 +285,7 @@ export default function SchedulerModal({ onConfirm, onCancel }) {
         </div>
 
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

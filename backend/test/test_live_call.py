@@ -30,7 +30,7 @@ def test_a_call_participant_publishes_camera_mic_and_data_only():
     assert claims["sub"] == "candidate-s1" and claims["name"] == "Minh"
     assert grants["roomJoin"] is True and grants["room"] == "room-1"
     assert grants["canSubscribe"] is True and grants["canPublish"] is True
-    assert sorted(grants["canPublishSources"]) == ["CAMERA", "MICROPHONE"]
+    assert sorted(grants["canPublishSources"]) == ["camera", "microphone"]
     assert grants["canPublishData"] is True
     assert grants.get("hidden") in (None, False)
 

@@ -1,11 +1,14 @@
 import { Icon } from './icons.jsx'
+import { createPortal } from 'react-dom'
 import { structureSummary } from '../utils/interviewStructure.js'
 
 // "This is the interview" — the structure HR built, in run order, before the
 // draft is created. Confirm -> pick a slot; Back -> keep editing.
 export default function StructureModal({ structure, language, onConfirm, onBack }) {
   const { rows, total, skipped } = structureSummary(structure)
-  return (
+  // Rendered into <body>: a parent with a transform (the page's entry
+  // animation) would otherwise pin this fixed overlay to the page, not the screen.
+  return createPortal(
     <div className="sched-overlay" role="presentation">
       <div className="sched-modal stm" role="dialog" aria-modal="true" aria-label="Interview structure">
         <h3>
@@ -43,6 +46,7 @@ export default function StructureModal({ structure, language, onConfirm, onBack 
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
