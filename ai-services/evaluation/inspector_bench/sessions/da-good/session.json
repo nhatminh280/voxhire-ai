@@ -1,0 +1,133 @@
+{
+  "id": "da-good",
+  "group": "da",
+  "level": "good",
+  "position": "Data Analyst (SQL/BI)",
+  "plan": {
+    "seniority_level": "junior",
+    "domain": "data",
+    "competencies": [
+      {
+        "name": "technical_depth",
+        "weight": 40
+      },
+      {
+        "name": "problem_solving",
+        "weight": 35
+      },
+      {
+        "name": "communication",
+        "weight": 25
+      }
+    ],
+    "jd_skills": [
+      {
+        "name": "sql",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "power bi",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "kpi",
+        "column": "problem_solving",
+        "kind": "core"
+      }
+    ]
+  },
+  "transcript": {
+    "interview_id": "da-good",
+    "turns": [
+      {
+        "role": "agent",
+        "content": "Chào bạn, mình bắt đầu nhé. Bạn phân biệt giúp INNER JOIN và LEFT JOIN. Có khi nào dùng LEFT JOIN mà số liệu báo cáo vẫn bị sai không?",
+        "ts": 4.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, INNER JOIN chỉ giữ các dòng khớp ở cả hai bảng, còn LEFT JOIN giữ mọi dòng của bảng bên trái, dòng nào không khớp thì cột bên phải là NULL. Có hai lỗi em hay gặp. Một là đặt điều kiện của bảng bên phải vào WHERE, ví dụ `WHERE o.status = 'paid'`, thì các khách không có đơn bị loại hết, LEFT JOIN thành INNER JOIN mà không ai để ý. Muốn giữ khách không có đơn thì phải đưa điều kiện đó lên mệnh đề ON. Hai là join quan hệ một nhiều rồi mới SUM. Ví dụ join bảng đơn hàng với bảng chi tiết đơn rồi cộng phí ship, thì phí ship của một đơn bị cộng lặp theo số sản phẩm. Lần trước em làm báo cáo cho chuỗi trà sữa Lá Me, tổng phí ship bị thổi lên gần gấp ba vì lỗi này. Em sửa bằng cách tổng hợp chi tiết đơn trước trong một CTE rồi mới join.",
+        "ts": 19.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bạn cần lấy 3 sản phẩm có doanh thu cao nhất trong từng tháng. Bạn sẽ viết câu SQL theo hướng nào, dùng những hàm gì?",
+        "ts": 99.6,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em làm hai bước. Bước một, em gom doanh thu theo tháng và sản phẩm: `date_trunc('month', order_date)` làm tháng, `SUM(quantity * unit_price)` làm doanh thu, đặt trong một CTE. Bước hai, em dùng window function đánh số trong từng tháng: `ROW_NUMBER() OVER (PARTITION BY month ORDER BY revenue DESC)`, rồi lấy các dòng có số thứ tự từ 1 đến 3. Vì không lọc được window function trong WHERE cùng cấp, em lọc ở truy vấn bên ngoài. Chỗ cần hỏi lại là khi hai sản phẩm bằng doanh thu. ROW_NUMBER luôn cắt đúng 3 dòng nhưng chọn tuỳ ý giữa hai sản phẩm bằng nhau, còn RANK giữ cả hai nên có thể ra 4 dòng. Báo cáo cho quản lý thì em sẽ hỏi họ muốn đúng 3 dòng hay muốn giữ cả sản phẩm đồng hạng.",
+        "ts": 113.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Dashboard cho thấy doanh thu tháng 9 giảm 30% so với tháng 8, và trưởng phòng hỏi vì sao. Bạn phân tích như thế nào?",
+        "ts": 181.0,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, trước khi tìm lý do kinh doanh, em kiểm số liệu có đúng không. Em xem dữ liệu tháng 9 đã nạp đủ chưa, ví dụ có ngày nào số đơn bằng 0 hay một kênh bán bị mất dữ liệu, và bộ lọc ngày trên dashboard có cắt đúng múi giờ không. Nếu số liệu đúng, em tách doanh thu thành số đơn nhân giá trị trung bình mỗi đơn, để biết giảm vì ít khách hay vì khách mua ít hơn. Sau đó em chia nhỏ theo kênh, theo khu vực và theo nhóm sản phẩm, tìm phần nào đóng góp nhiều nhất vào mức giảm. Em cũng so với tháng 9 năm ngoái, vì tháng 8 có thể cao bất thường do khuyến mãi. Khi đó giảm 30% có khi chỉ là quay về mức bình thường. Cuối cùng em báo lại bằng con số cụ thể, kiểu như 20 trong 30 điểm phần trăm đến từ kênh sàn thương mại điện tử vì hết chương trình giảm giá.",
+        "ts": 194.0,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bảng khách hàng có nhiều dòng trùng và nhiều ô trống ở cột tỉnh thành. Bạn làm sạch dữ liệu này thế nào trước khi làm báo cáo?",
+        "ts": 276.9,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, với dòng trùng, em xác định trước thế nào là cùng một khách. Thường em chuẩn hoá số điện thoại về một dạng, bỏ dấu cách và đổi +84 thành 0, rồi coi số điện thoại là khoá. Trong các dòng trùng, em giữ dòng có updated_at mới nhất bằng `ROW_NUMBER() OVER (PARTITION BY phone ORDER BY updated_at DESC)`. Với ô tỉnh thành trống, em không xoá dòng, vì xoá thì doanh thu tổng bị hụt. Em thử điền từ địa chỉ giao hàng gần nhất, chỗ nào không suy ra được thì để nhóm 'Không xác định' để báo cáo vẫn cộng đủ. Em ghi lại số dòng trước và sau mỗi bước, ví dụ 120 nghìn dòng còn 104 nghìn khách, để người xem biết dữ liệu đã được xử lý những gì. Nếu tỷ lệ trống cao, khoảng trên 20%, em ghi chú ngay trên báo cáo là số liệu theo tỉnh chưa đủ tin cậy.",
+        "ts": 291.1,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Câu cuối: bạn trình bày kết quả phân tích cho một trưởng phòng kinh doanh không rành số liệu như thế nào? Bạn kể một lần bạn đã làm việc này.",
+        "ts": 368.1,
+        "competency": "communication",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em nói kết luận trước rồi mới nói số liệu. Lần thực tập ở công ty mỹ phẩm Hoa Sứ, em phân tích tỷ lệ khách quay lại mua. Em mở đầu bằng một câu: khách mua lần đầu nhờ chương trình tặng quà chỉ quay lại 8%, so với 21% của khách tự tìm đến. Sau đó em chỉ đưa một biểu đồ cột so sánh hai nhóm, không đưa bảng chi tiết. Em tránh từ chuyên môn như cohort, em nói là nhóm khách mua lần đầu trong cùng một tháng. Cuối cùng em đề xuất một việc cụ thể: thử giảm ngân sách quà tặng 20% trong một tháng rồi theo dõi lại. Trưởng phòng hỏi số liệu có chắc không, em nói rõ là dữ liệu mới có 3 tháng nên cần theo dõi thêm. Sau buổi đó họ đồng ý chạy thử.",
+        "ts": 383.4,
+        "competency": "communication",
+        "phase": "qa"
+      }
+    ]
+  },
+  "problem_results": [],
+  "expected": {
+    "bands": {
+      "technical_depth": [
+        4,
+        5
+      ],
+      "problem_solving": [
+        4,
+        5
+      ],
+      "communication": [
+        4,
+        5
+      ]
+    }
+  }
+}

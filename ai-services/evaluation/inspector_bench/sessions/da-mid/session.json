@@ -1,0 +1,133 @@
+{
+  "id": "da-mid",
+  "group": "da",
+  "level": "mid",
+  "position": "Data Analyst (SQL/BI)",
+  "plan": {
+    "seniority_level": "junior",
+    "domain": "data",
+    "competencies": [
+      {
+        "name": "technical_depth",
+        "weight": 40
+      },
+      {
+        "name": "problem_solving",
+        "weight": 35
+      },
+      {
+        "name": "communication",
+        "weight": 25
+      }
+    ],
+    "jd_skills": [
+      {
+        "name": "sql",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "power bi",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "kpi",
+        "column": "problem_solving",
+        "kind": "core"
+      }
+    ]
+  },
+  "transcript": {
+    "interview_id": "da-mid",
+    "turns": [
+      {
+        "role": "agent",
+        "content": "Chào bạn, mình bắt đầu nhé. Bạn phân biệt giúp INNER JOIN và LEFT JOIN. Có khi nào dùng LEFT JOIN mà số liệu báo cáo vẫn bị sai không?",
+        "ts": 4.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, INNER JOIN là lấy những dòng có ở cả hai bảng, còn LEFT JOIN là lấy hết bảng bên trái, bên phải không có thì để NULL. Số liệu sai thì em nghĩ là khi join sai khoá, ví dụ join nhầm cột. Em thường kiểm lại bằng cách đếm số dòng trước và sau khi join. Em hay dùng LEFT JOIN nhiều hơn vì sợ mất dữ liệu. Nếu số dòng tăng lên bất thường thì em xem lại điều kiện join.",
+        "ts": 19.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bạn cần lấy 3 sản phẩm có doanh thu cao nhất trong từng tháng. Bạn sẽ viết câu SQL theo hướng nào, dùng những hàm gì?",
+        "ts": 61.8,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em sẽ GROUP BY theo tháng và sản phẩm để tính tổng doanh thu, sau đó dùng hàm RANK hoặc ROW_NUMBER để xếp hạng trong từng tháng rồi lấy top 3. Em có dùng window function vài lần nhưng cú pháp cụ thể thì em hay phải tra lại. Em nghĩ cũng có thể làm bằng subquery, nhưng window function thì gọn hơn.",
+        "ts": 75.2,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Dashboard cho thấy doanh thu tháng 9 giảm 30% so với tháng 8, và trưởng phòng hỏi vì sao. Bạn phân tích như thế nào?",
+        "ts": 109.0,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em sẽ xem doanh thu giảm ở sản phẩm nào, khu vực nào để tìm nguyên nhân. Có thể là do mùa vụ hoặc do đối thủ cạnh tranh. Em cũng sẽ hỏi thêm bộ phận kinh doanh xem tháng 9 có thay đổi gì không. Sau đó em vẽ biểu đồ theo ngày để xem giảm từ lúc nào. Rồi em tổng hợp lại để báo cáo cho trưởng phòng.",
+        "ts": 122.0,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bảng khách hàng có nhiều dòng trùng và nhiều ô trống ở cột tỉnh thành. Bạn làm sạch dữ liệu này thế nào trước khi làm báo cáo?",
+        "ts": 159.4,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em sẽ xoá các dòng trùng, ví dụ dùng DISTINCT hoặc chức năng Remove Duplicates trong Power BI. Còn ô trống thì em sẽ điền là 'Không rõ' hoặc bỏ đi tuỳ trường hợp. Sau đó em kiểm tra lại dữ liệu một lượt rồi mới làm báo cáo. Em nghĩ làm sạch dữ liệu là bước quan trọng nhất, vì dữ liệu bẩn thì báo cáo sẽ sai.",
+        "ts": 173.6,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Câu cuối: bạn trình bày kết quả phân tích cho một trưởng phòng kinh doanh không rành số liệu như thế nào? Bạn kể một lần bạn đã làm việc này.",
+        "ts": 210.1,
+        "competency": "communication",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em sẽ làm dashboard trên Power BI cho dễ nhìn, dùng biểu đồ thay vì bảng số. Hồi thực tập em cũng có trình bày báo cáo doanh số cho anh quản lý, em giải thích từng biểu đồ một. Em nghĩ quan trọng là trình bày đơn giản, dễ hiểu. Em thường chọn màu dễ nhìn và đặt tiêu đề rõ ràng cho từng biểu đồ. Nếu anh ấy hỏi thì em giải thích thêm.",
+        "ts": 225.5,
+        "competency": "communication",
+        "phase": "qa"
+      }
+    ]
+  },
+  "problem_results": [],
+  "expected": {
+    "bands": {
+      "technical_depth": [
+        2.5,
+        3.5
+      ],
+      "problem_solving": [
+        2.5,
+        3.5
+      ],
+      "communication": [
+        2.5,
+        3.5
+      ]
+    }
+  }
+}

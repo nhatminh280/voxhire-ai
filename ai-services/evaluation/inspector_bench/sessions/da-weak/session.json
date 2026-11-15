@@ -1,0 +1,133 @@
+{
+  "id": "da-weak",
+  "group": "da",
+  "level": "weak",
+  "position": "Data Analyst (SQL/BI)",
+  "plan": {
+    "seniority_level": "junior",
+    "domain": "data",
+    "competencies": [
+      {
+        "name": "technical_depth",
+        "weight": 40
+      },
+      {
+        "name": "problem_solving",
+        "weight": 35
+      },
+      {
+        "name": "communication",
+        "weight": 25
+      }
+    ],
+    "jd_skills": [
+      {
+        "name": "sql",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "power bi",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "kpi",
+        "column": "problem_solving",
+        "kind": "core"
+      }
+    ]
+  },
+  "transcript": {
+    "interview_id": "da-weak",
+    "turns": [
+      {
+        "role": "agent",
+        "content": "Chào bạn, mình bắt đầu nhé. Bạn phân biệt giúp INNER JOIN và LEFT JOIN. Có khi nào dùng LEFT JOIN mà số liệu báo cáo vẫn bị sai không?",
+        "ts": 4.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em nghĩ INNER JOIN với LEFT JOIN thì kết quả giống nhau, chỉ khác là LEFT JOIN chạy nhanh hơn nên em hay dùng LEFT JOIN. Còn số liệu sai thì chắc do dữ liệu gốc bị sai ạ.",
+        "ts": 19.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bạn cần lấy 3 sản phẩm có doanh thu cao nhất trong từng tháng. Bạn sẽ viết câu SQL theo hướng nào, dùng những hàm gì?",
+        "ts": 42.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ em sẽ `ORDER BY` doanh thu giảm dần rồi `LIMIT 3` ạ. Như vậy là ra 3 sản phẩm cao nhất mỗi tháng.",
+        "ts": 55.4,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Dashboard cho thấy doanh thu tháng 9 giảm 30% so với tháng 8, và trưởng phòng hỏi vì sao. Bạn phân tích như thế nào?",
+        "ts": 71.2,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ chắc là do kinh tế khó khăn nên khách mua ít đi ạ. Em sẽ báo lại với trưởng phòng là do thị trường.",
+        "ts": 84.2,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bảng khách hàng có nhiều dòng trùng và nhiều ô trống ở cột tỉnh thành. Bạn làm sạch dữ liệu này thế nào trước khi làm báo cáo?",
+        "ts": 100.5,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ em sẽ xoá hết các dòng bị trống đi cho sạch ạ. Còn dòng trùng thì em nghĩ không ảnh hưởng gì nhiều nên để nguyên.",
+        "ts": 114.7,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Câu cuối: bạn trình bày kết quả phân tích cho một trưởng phòng kinh doanh không rành số liệu như thế nào? Bạn kể một lần bạn đã làm việc này.",
+        "ts": 131.8,
+        "competency": "communication",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ em sẽ gửi file Excel cho anh ấy tự xem ạ. Em chưa trình bày bao giờ nên em không rõ lắm, chắc là đọc số liệu cho anh ấy nghe.",
+        "ts": 147.2,
+        "competency": "communication",
+        "phase": "qa"
+      }
+    ]
+  },
+  "problem_results": [],
+  "expected": {
+    "bands": {
+      "technical_depth": [
+        0,
+        2
+      ],
+      "problem_solving": [
+        0,
+        2
+      ],
+      "communication": [
+        0,
+        2
+      ]
+    }
+  }
+}

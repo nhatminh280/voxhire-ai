@@ -1,0 +1,216 @@
+{
+  "id": "be-weak",
+  "group": "be",
+  "level": "weak",
+  "position": "Backend Intern (Python/FastAPI/PostgreSQL)",
+  "plan": {
+    "seniority_level": "intern",
+    "domain": "backend",
+    "competencies": [
+      {
+        "name": "technical_depth",
+        "weight": 40
+      },
+      {
+        "name": "problem_solving",
+        "weight": 30
+      },
+      {
+        "name": "communication",
+        "weight": 20
+      },
+      {
+        "name": "domain_knowledge",
+        "weight": 10
+      }
+    ],
+    "jd_skills": [
+      {
+        "name": "python",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "fastapi",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "postgresql",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "rest api",
+        "column": "domain_knowledge",
+        "kind": "core"
+      }
+    ]
+  },
+  "transcript": {
+    "interview_id": "be-weak",
+    "turns": [
+      {
+        "role": "agent",
+        "content": "Chào bạn, mình bắt đầu nhé. Trong FastAPI, khi nào bạn khai báo endpoint bằng `async def`, khi nào dùng `def` thường? Nếu trong `async def` mà gọi một thư viện đồng bộ như `requests` thì chuyện gì xảy ra?",
+        "ts": 4.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ em nghĩ `async def` lúc nào cũng nhanh hơn `def` nên em khai báo hết bằng `async def` cho chắc. Còn gọi `requests` trong đó thì FastAPI tự chuyển nó thành bất đồng bộ nên không sao ạ.",
+        "ts": 23.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bạn giải thích giúp index trong PostgreSQL hoạt động như thế nào? Có trường hợp nào thêm index mà truy vấn vẫn không nhanh hơn không?",
+        "ts": 45.5,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, index là để sắp xếp lại bảng cho gọn ạ. Em nghĩ cột nào cũng nên đánh index, càng nhiều index thì truy vấn càng nhanh, cả lúc thêm dữ liệu cũng nhanh hơn.",
+        "ts": 58.9,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Giả sử endpoint `GET /orders?customer_id=...` trước đây trả về trong khoảng 200 ms, nhưng khi bảng orders lên 5 triệu dòng thì mất 4 giây. Bạn điều tra và xử lý theo các bước nào?",
+        "ts": 79.7,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ chắc là server yếu quá ạ. Em sẽ đề xuất nâng cấp RAM và CPU cho server, hoặc tăng số worker lên. Em nghĩ 5 triệu dòng thì chậm là bình thường.",
+        "ts": 96.7,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Hai request đặt hàng đến cùng lúc và cùng trừ tồn kho của một sản phẩm, đôi khi tồn kho bị âm. Bạn nghĩ nguyên nhân là gì và xử lý thế nào?",
+        "ts": 116.5,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ em không rõ lắm ạ. Chắc là do code bị lỗi chỗ nào đó, em sẽ thêm try except để bắt lỗi rồi in log ra xem.",
+        "ts": 132.8,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Khi thiết kế REST API cho chức năng đặt hàng, bạn đặt tên endpoint và chọn status code như thế nào? Ví dụ khi tạo đơn thành công, khi dữ liệu gửi lên không hợp lệ, và khi khách bấm đặt hàng hai lần.",
+        "ts": 150.3,
+        "competency": "domain_knowledge",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ em sẽ đặt là `/createOrder` và `/getOrder` cho dễ hiểu ạ. Status code thì em trả 200 hết rồi ghi lỗi vào trong body. Bấm hai lần thì tạo hai đơn cũng được, khách tự huỷ một đơn.",
+        "ts": 170.9,
+        "competency": "domain_knowledge",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Câu cuối phần hỏi đáp: bạn kể ngắn về một dự án backend bạn tâm đắc nhất, và giải thích sao cho một người không làm kỹ thuật cũng hiểu nó giải quyết vấn đề gì.",
+        "ts": 193.5,
+        "competency": "communication",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ dự án thì em có làm với nhóm, em làm phần... phần database, à không, phần giao diện cũng có làm. Nói chung là có API, có database, rồi deploy lên. Em không nhớ rõ nó giải quyết vấn đề gì lắm, chủ yếu là để nộp môn ạ.",
+        "ts": 210.9,
+        "competency": "communication",
+        "phase": "qa"
+      }
+    ]
+  },
+  "problem_results": [
+    {
+      "index": 0,
+      "started_at": 271.0,
+      "submitted_at": 2071.0,
+      "early": false,
+      "auto_submitted": true,
+      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    \"\"\"Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\n    Mỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc.\n    Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ\n    (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo\n    giờ bắt đầu.\n\n    Ví dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]\n    \"\"\"\n    bookings.sort()\n    result = []\n    for i in range(len(bookings) - 1):\n        if bookings[i][1] > bookings[i + 1][0]:\n            result.append((bookings[i][0], bookings[i + 1][1]))\n    return result\n",
+      "last_run": {
+        "passed": 2,
+        "total": 10,
+        "ts": 1976.0,
+        "failures": [
+          {
+            "input": "[(10, 40)]",
+            "expected": "[(10, 40)]",
+            "got": "[]"
+          },
+          {
+            "input": "[(0, 10), (20, 30)]",
+            "expected": "[(0, 10), (20, 30)]",
+            "got": "[]"
+          },
+          {
+            "input": "[(60, 90), (0, 30), (20, 50)]",
+            "expected": "[(0, 50), (60, 90)]",
+            "got": "[(0, 50)]"
+          },
+          {
+            "input": "[(0, 30), (30, 60)]",
+            "expected": "[(0, 60)]",
+            "got": "[]"
+          },
+          {
+            "input": "[(0, 100), (10, 20)]",
+            "expected": "[(0, 100)]",
+            "got": "[(0, 20)]"
+          },
+          {
+            "input": "[(40, 70), (0, 30), (20, 50)]",
+            "expected": "[(0, 70)]",
+            "got": "[(0, 50), (20, 70)]"
+          },
+          {
+            "input": "[(10, 20), (10, 20), (40, 50)]",
+            "expected": "[(10, 20), (40, 50)]",
+            "got": "[(10, 20)]"
+          },
+          {
+            "input": "1000 khung ngẫu nhiên, chưa sắp xếp (seed 28)",
+            "expected": "515 khung",
+            "got": "457 khung"
+          }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "bands": {
+      "technical_depth": [
+        0,
+        2
+      ],
+      "problem_solving": [
+        0,
+        2
+      ],
+      "communication": [
+        0,
+        2
+      ],
+      "domain_knowledge": [
+        0,
+        2
+      ]
+    }
+  }
+}
