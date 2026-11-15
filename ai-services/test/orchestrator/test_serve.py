@@ -285,3 +285,21 @@ def test_v1_is_the_default_contract(client):
     assert client.post("/sessions", json=BODY).status_code == 200
     assert client.get("/sessions/int-1", headers={"X-Contract-Version": "9"}).status_code == 200
     assert client.get("/openapi.json").status_code == 200
+
+
+def test_v1_500_log_has_no_error_message(client, monkeypatch, caplog):
+    """v1 keeps its 500 body; the log names the cause's class only (the message can quote candidate text)."""
+    import logging
+    from app.orchestrator.graph import Session
+    client.post("/sessions", json=BODY)
+    client.post("/sessions/int-1/events", json=JOINED)
+
+    def boom(self, *_a, **_k):
+        raise ValueError("input_value=MARKER-CHU-UNG-VIEN")
+
+    monkeypatch.setattr(Session, "send", boom)
+    caplog.set_level(logging.DEBUG)
+    r = client.post("/sessions/int-1/events", json={"type": "candidate_spoke", "text": "MARKER-CHU-UNG-VIEN"})
+    assert r.status_code == 500
+    assert "MARKER-CHU-UNG-VIEN" not in caplog.text and all(rec.exc_info is None for rec in caplog.records)
+    assert any("ValueError" in rec.getMessage() for rec in caplog.records)

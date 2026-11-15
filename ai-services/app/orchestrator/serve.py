@@ -46,8 +46,14 @@ class CreateBody(BaseModel):
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
-async def call(coro) -> Any:
+FAILED_AFTER_APPLY = "event applied, call failed: resend the same event_id"
+
+
+async def call(coro, *, fixed_500: bool = False) -> Any:
     """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault).
+
+    The log line of a 500 names the cause's class only, never its message (it can quote candidate text or row values).
+    ``fixed_500`` (v2) answers a fixed text too; v1 keeps the message of the error (pinned by its tests).
 
     Validation errors (``BadRequest``, pydantic's ``ValidationError``) answer ``loc`` + ``type`` only, never the input."""
     try:
@@ -67,8 +73,9 @@ async def call(coro) -> Any:
     except Forbidden as exc:
         raise HTTPException(403, str(exc)) from exc
     except RuntimeError as exc:
-        logger.error("%s", exc, exc_info=exc)
-        raise HTTPException(500, str(exc)) from exc
+        cause = exc.__cause__ if exc.__cause__ is not None else exc
+        logger.error("event applied, call failed: cause %s", type(cause).__name__)  # no message, no traceback
+        raise HTTPException(500, FAILED_AFTER_APPLY if fixed_500 else str(exc)) from exc
 
 
 def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys: ServiceKeys | None = None,

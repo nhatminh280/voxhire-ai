@@ -1,5 +1,7 @@
 """HTTP server v2: contract header, service keys per caller, error codes, no input echoed (spec 2, 2.1, 4)."""
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
@@ -8,7 +10,8 @@ from app.orchestrator import serve_v2
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.serve import _contract_config, build_app
+from app.orchestrator.graph import Session
+from app.orchestrator.serve import FAILED_AFTER_APPLY, _contract_config, build_app
 from app.orchestrator.sessions import SessionStore
 from test.orchestrator.factories import V2_T0, FakeClock, make_spec
 
@@ -46,7 +49,8 @@ def _create(c):
     return r.json()
 
 
-def test_missing_or_wrong_contract_header_400(client):
+def test_missing_or_wrong_contract_header_400(client_asr):
+    client = client_asr
     _create(client)
     for headers in ({"X-Service-Key": "be-secret"}, {**HB, "X-Contract-Version": "1.0"},
                     {**HB, "X-Contract-Version": ""}):
@@ -54,18 +58,22 @@ def test_missing_or_wrong_contract_header_400(client):
         assert client.post(EVENTS, json={"type": "tick"}, headers=headers).status_code == 400
         assert client.get(f"/sessions/{SID}", headers=headers).status_code == 400
         assert client.get(f"/sessions/{SID}/vocabulary", headers=headers).status_code == 400
+        assert client.get(f"/sessions/{SID}/asr-log", headers=headers).status_code == 400
     health = client.get("/health")  # no header, no key
     assert health.status_code == 200 and health.json() == {"status": "ok", "service": "orchestrator"}
 
 
-def test_missing_or_wrong_key_401(client):
+def test_missing_or_wrong_key_401(client_asr):
+    client = client_asr
     _create(client)
     only_header = {"X-Contract-Version": "2.0"}
     for headers in (only_header, {**only_header, "X-Service-Key": "nope"}, {**only_header, "X-Service-Key": ""},
                     {**only_header, "X-Service-Key": "be-secret "}):
         for r in (client.post("/sessions", json=BODY, headers=headers),
                   client.post(EVENTS, json={"type": "tick"}, headers=headers),
-                  client.get(f"/sessions/{SID}", headers=headers)):
+                  client.get(f"/sessions/{SID}", headers=headers),
+                  client.get(f"/sessions/{SID}/vocabulary", headers=headers),
+                  client.get(f"/sessions/{SID}/asr-log", headers=headers)):
             assert r.status_code == 401
             assert "be-secret" not in r.text and "wk-secret" not in r.text  # nothing about the keys
 
@@ -265,3 +273,24 @@ def test_contract_config_strips_keys():
     # the same key with different padding is still the same key
     with pytest.raises(ValueError, match="different"):
         _contract_config({**ENV_V2, "ORCH_KEY_BACKEND": "k", "ORCH_KEY_WORKER": " k "})
+
+
+MARKER = "MARKER-CHU-UNG-VIEN"
+
+
+def test_500_never_carries_the_error_message(client, monkeypatch, caplog):
+    """The cause can quote candidate text (pydantic ``input_value``, a DB row): neither body nor log may carry it."""
+    _create(client)
+    assert client.post(EVENTS, json={"type": "candidate_joined", "event_id": "e-join"}, headers=HW).status_code == 200
+
+    def boom(self, *_a, **_k):
+        raise ValueError(f"input_value={MARKER}")
+
+    monkeypatch.setattr(Session, "send", boom)
+    caplog.set_level(logging.DEBUG)
+    r = client.post(EVENTS, json={"type": "candidate_spoke", "event_id": "e-say", "text": MARKER}, headers=HW)
+    assert r.status_code == 500
+    assert r.json() == {"detail": FAILED_AFTER_APPLY}
+    assert MARKER not in r.text
+    assert MARKER not in caplog.text and all(rec.exc_info is None for rec in caplog.records)
+    assert any("ValueError" in rec.getMessage() for rec in caplog.records)  # the class of the cause is logged
