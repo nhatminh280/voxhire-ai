@@ -9,6 +9,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
+from app.orchestrator.errors import BadRequest
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.sessions import SessionStore, SweepResult, sweep_due_at
 from test.orchestrator.factories import V2_T0, FakeClock, S, make_spec, v2_ctx
@@ -397,6 +398,303 @@ async def test_restart_sweeps_from_registry(saver, clock, tmp_path):
     assert (await second.sweep_due()).ticked == 1  # no GET first: the row alone is enough
     assert (await second.get("i1")).state == "awaiting_hr"
     assert (await second.sweep_due()).ticked == 0
+
+
+# ----- lost worker (spec 3.6) -----------------------------------------------------------------------------
+
+async def _oa_with_worker(store, sid_spec=None):
+    """An oa session in coding whose worker has just ticked: the worker clock starts now."""
+    spec = sid_spec or make_spec("oa")
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")
+    await store.send(sid, PRECHECK, caller="backend")
+    await store.send(sid, SUBMIT, caller="backend")
+    await store.send(sid, TICK, caller="worker")
+    assert (await store.get(sid)).state == "in_coding"
+    return sid
+
+
+async def _screening_ai_with_worker(store):
+    """A screening/ai session in Q&A whose worker has just ticked."""
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")
+    await store.send(sid, PRECHECK, caller="backend")
+    await store.send(sid, TICK, caller="worker")
+    assert (await store.get(sid)).state == "in_qa"
+    return sid
+
+
+def _spy_lost(monkeypatch, store):
+    """Record every ``worker_lost`` the sweeper sends: (session id, event, send kwargs)."""
+    sent = []
+    real = store.send
+
+    async def spy(session_id, event, **kw):
+        if event.get("type") == "worker_lost":
+            sent.append((session_id, event, kw))
+        return await real(session_id, event, **kw)
+
+    monkeypatch.setattr(store, "send", spy)
+    return sent
+
+
+async def test_worker_lost_notice_once_after_15s(store, clock, monkeypatch):
+    sid = await _oa_with_worker(store)
+    sent = _spy_lost(monkeypatch, store)
+    clock.advance(14)
+    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)
+    clock.advance(2)  # 16 s without a worker event
+    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=1)
+    assert [(i, e["silent_s"], kw) for i, e, kw in sent] == [(sid, 16, {"caller": "sweeper"})]
+    clock.advance(30)
+    assert (await store.sweep_due()).worker_lost == 0  # told once, not every round
+    assert len(sent) == 1
+    ctx = await _state(store, sid)
+    assert ctx.state.value == "in_coding" and ctx.hr_reason is None  # oa: only a notice
+
+
+async def test_oa_is_notified_once_and_never_goes_to_hr(store, clock, monkeypatch):
+    sid = await _oa_with_worker(store)
+    sent = _spy_lost(monkeypatch, store)
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1
+    clock.advance(200)  # far past the 2' mark of screening/ai
+    assert (await store.sweep_due()).worker_lost == 0
+    clock.advance(500)
+    assert (await store.sweep_due()).worker_lost == 0
+    assert [e["silent_s"] for _, e, _ in sent][0] == 16
+    assert store._watch[sid].stage == 2  # the watch is done: no more attempts
+    assert (await _state(store, sid)).state.value == "in_coding"
+
+
+async def test_worker_back_resets_the_watch(store, clock):
+    sid = await _oa_with_worker(store)
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1  # the notice
+    await store.send(sid, TICK, caller="worker")  # the worker is back
+    assert store._watch[sid].stage == 0
+    clock.advance(14)
+    assert (await store.sweep_due()).worker_lost == 0  # no new notice yet
+    clock.advance(2)  # 16 s of silence since the worker's call
+    assert (await store.sweep_due()).worker_lost == 1  # a new one
+
+
+async def test_worker_tick_that_changes_nothing_still_counts(store, clock):
+    sid = await _oa_with_worker(store)
+    for _ in range(4):  # idle ticks write no checkpoint but are worker events
+        clock.advance(10)
+        await store.send(sid, TICK, caller="worker")
+        assert (await store.sweep_due()).worker_lost == 0
+    assert store._watch[sid].last_at == clock()
+
+
+async def test_screening_ai_awaiting_hr_after_120s(store, clock):
+    sid = await _screening_ai_with_worker(store)
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1  # notice only
+    assert (await store.get(sid)).state == "in_qa"
+    clock.advance(103)  # 119 s of silence
+    assert (await store.sweep_due()).worker_lost == 0
+    assert (await store.get(sid)).state == "in_qa"
+    clock.advance(2)  # 121 s
+    assert (await store.sweep_due()).worker_lost == 1
+    view = await store.get(sid)
+    assert view.state == "awaiting_hr"
+    assert view.hr_decision["reason"] == "worker_lost" and view.hr_decision["options"] == ["score_partial", "cancel"]
+    assert view.hr_decision["since"] == clock()
+    ctx = await _state(store, sid)
+    assert ctx.hr_reason == "worker_lost" and ctx.resume_to.value == "in_qa" and ctx.deadline is None
+    assert sid not in store._watch  # out of the room: nobody to watch
+    assert _row(store, sid).state == "awaiting_hr" and _row(store, sid).next_due_at is None
+    clock.advance(10 * 24 * 3600)
+    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)  # HR decides; never auto-evaluated
+    assert (await store.get(sid)).state == "awaiting_hr"
+
+
+async def test_screening_ai_late_sweeper_still_tells_hr_first(store, clock):
+    sid = await _screening_ai_with_worker(store)
+    clock.advance(150)  # the sweeper was late or down: the silence is already past 2'
+    assert (await store.sweep_due()).worker_lost == 1  # one step per round: the notice comes first
+    assert (await store.get(sid)).state == "in_qa"
+    assert (await store.sweep_due()).worker_lost == 1  # then the escalation
+    assert (await store.get(sid)).state == "awaiting_hr"
+
+
+@pytest.mark.parametrize("choice, state", [("cancel", "canceled"), ("score_partial", "evaluating")])
+async def test_worker_lost_hr_options_are_accepted(store, clock, choice, state):
+    sid = await _screening_ai_with_worker(store)
+    clock.advance(150)
+    await store.sweep_due()
+    await store.sweep_due()
+    assert (await store.get(sid)).hr_decision["options"] == ["score_partial", "cancel"]
+    done = await store.send(sid, {"type": "hr_decision", "choice": choice, "actor": "hr:u1"}, caller="backend")
+    assert done.state == state
+
+
+async def test_worker_lost_in_precheck_of_screening_ai(store, clock):
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")
+    assert (await store.get(sid)).state == "precheck" and sid in store._watch
+    clock.advance(121)
+    assert (await store.sweep_due()).worker_lost == 1  # the notice
+    assert (await store.sweep_due()).worker_lost == 1  # the 2' step
+    ctx = await _state(store, sid)
+    assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "worker_lost"
+    assert ctx.resume_to.value == "precheck" and ctx.saved_deadline == V2_T0 + RULES.precheck_limit_s  # F29
+
+
+async def test_backend_events_do_not_count_as_worker(store, clock, monkeypatch):
+    sid = await _oa_with_worker(store)
+    sent = _spy_lost(monkeypatch, store)
+    for _ in range(2):  # a backend event every 5 s, no worker call
+        clock.advance(5)
+        await store.send(sid, {"type": "code_run", "passed": 1, "total": 2}, caller="backend")
+        await store.send(sid, TICK, caller="backend")
+        assert (await store.sweep_due()).worker_lost == 0
+    clock.advance(5)  # 15 s since the worker's last call, backend events or not
+    await store.send(sid, TICK, caller="backend")
+    assert store._watch[sid].last_at == clock() - 15
+    assert (await store.sweep_due()).worker_lost == 1
+    assert len(sent) == 1
+
+
+async def test_sweeper_ticks_do_not_count_as_worker(store, clock):
+    sid = await _oa_with_worker(store)
+    clock.advance(20 * 60 + 1)  # the sweeper ticks problem 1 over by itself
+    result = await store.sweep_due()
+    assert result.ticked == 1 and result.worker_lost == 1  # and finds the worker gone for 20 minutes
+    assert (await _state(store, sid)).problem_index == 1
+
+
+async def test_worker_lost_is_not_applied_when_the_worker_came_back_first(store, clock, monkeypatch):
+    sid = await _screening_ai_with_worker(store)
+    clock.advance(16)
+    await store.sweep_due()  # stage 1
+    clock.advance(110)  # 126 s of silence: the next round would send the 2' escalation
+    real_send = store.send
+
+    async def worker_first(session_id, event, **kw):
+        if event.get("type") == "worker_lost":  # the worker's call wins the session's lock
+            await real_send(session_id, TICK, caller="worker")
+        return await real_send(session_id, event, **kw)
+
+    monkeypatch.setattr(store, "send", worker_first)
+    assert (await store.sweep_due()).worker_lost == 0
+    monkeypatch.undo()
+    assert (await store.get(sid)).state == "in_qa"
+    assert store._watch[sid].stage == 0 and store._watch[sid].last_at == clock()
+
+
+async def test_leaving_the_room_drops_the_watch(store, clock):
+    sid = await _oa_with_worker(store)
+    assert sid in store._watch
+    await store.send(sid, LEFT, caller="worker")
+    assert (await store.get(sid)).state == "disconnected" and sid not in store._watch
+    clock.advance(100)
+    assert (await store.sweep_due()).worker_lost == 0  # the rejoin window is the clock now
+    await store.send(sid, {"type": "candidate_rejoined"}, caller="worker")
+    assert (await store.get(sid)).state == "in_coding" and store._watch[sid].last_at == clock()
+
+
+async def test_session_that_goes_to_evaluation_drops_the_watch(store, clock):
+    sid = await _oa_with_worker(store)
+    await store.send(sid, SUBMIT, caller="backend")  # the last problem handed in
+    await store.send(sid, SUBMIT, caller="backend")
+    assert (await store.get(sid)).state == "evaluating" and sid not in store._watch
+    clock.advance(1000)
+    assert (await store.sweep_due()).worker_lost == 0
+
+
+async def test_v1_and_pre_room_sessions_are_not_watched(store, clock):
+    await _join(store, "i1")  # v1, in Q&A
+    await store.send("i1", TICK, caller="worker")
+    spec = make_spec()
+    await store.create_v2(spec)
+    await store.send(spec.session_id, TICK, caller="worker")  # scheduled: no room yet
+    assert store._watch == {}
+    clock.advance(1000)
+    assert (await store.sweep_due()).worker_lost == 0
+
+
+async def test_early_join_opened_by_the_sweeper_starts_the_watch(saver, tmp_path):
+    clock = FakeClock(V2_T0 - 3600)
+    store = SessionStore(mock_ports, saver, clock, report_dir=tmp_path)
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")
+    assert (await store.get(sid)).state == "scheduled" and sid not in store._watch
+    clock.advance(3600 - RULES.early_join_s + 1)
+    assert (await store.sweep_due()).ticked == 1  # precheck opens with no worker call at all
+    assert store._watch[sid].last_at == clock()
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1
+
+
+async def test_failing_worker_lost_does_not_stop_the_round(store, clock, monkeypatch, caplog):
+    bad = await _oa_with_worker(store, make_spec("oa", session_id="oa-bad"))
+    good = await _oa_with_worker(store, make_spec("oa", session_id="oa-good"))
+    clock.advance(16)
+    real_send = store.send
+
+    async def flaky(session_id, event, **kw):
+        if event.get("type") == "worker_lost" and session_id == bad:
+            raise RuntimeError("secret-detail")
+        return await real_send(session_id, event, **kw)
+
+    monkeypatch.setattr(store, "send", flaky)
+    with caplog.at_level(logging.INFO):
+        assert (await store.sweep_due()).worker_lost == 1  # the other session was still told
+    lines = [r.getMessage() for r in caplog.records if bad in r.getMessage()]
+    assert len(lines) == 1 and "RuntimeError" in lines[0] and "secret-detail" not in lines[0]
+    assert all(r.exc_info is None for r in caplog.records)
+    assert store._watch[good].stage == 1 and store._watch[bad].stage == 0
+    monkeypatch.undo()
+    assert (await store.sweep_due()).worker_lost == 1  # the failed one is tried again: its stage did not move
+    assert store._watch[bad].stage == 1
+
+
+async def test_worker_lost_is_never_accepted_from_a_caller(store):
+    sid = await _oa_with_worker(store)
+    body = {"type": "worker_lost", "silent_s": 99}
+    for kw in ({}, {"caller": "worker"}, {"caller": "backend"}):
+        with pytest.raises(BadRequest):
+            await store.send(sid, body, **kw)
+    await store.create("i1", REQ)
+    with pytest.raises(BadRequest):
+        await store.send("i1", body)  # v1 route: no caller
+    view = await store.send(sid, body, caller="sweeper")  # the sweeper's own event is parsed, but the worker is fine
+    assert view.state == "in_coding" and view.rejected  # not applied: the store checks the silence itself
+
+
+async def test_restart_gives_worker_15s(saver, clock, tmp_path):
+    registry = MemoryRegistry()  # one registry for both stores: it stands for the database
+    first = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
+    sid = await _oa_with_worker(first)
+    clock.advance(1000)  # the old process was down for a long time
+    second = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)  # a new process
+    assert await second.reopen() == 1
+    assert second._watch[sid].last_at == clock() and second._watch[sid].stage == 0
+    clock.advance(14)
+    assert (await second.sweep_due()).worker_lost == 0
+    clock.advance(2)
+    assert (await second.sweep_due()).worker_lost == 1  # 16 s after the restart
+
+
+async def test_reopen_watches_only_v2_sessions_in_the_room(saver, clock, tmp_path):
+    registry = MemoryRegistry()
+    first = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
+    await _join(first, "v1-in-qa")
+    oa = await _oa_with_worker(first)
+    await first.create_v2(make_spec(session_id="late-1"))  # scheduled: no room yet
+    second = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
+    assert await second.reopen() == 3
+    assert set(second._watch) == {oa}
 
 
 # ----- the pure function ---------------------------------------------------------------------------------

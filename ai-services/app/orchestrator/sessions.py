@@ -14,6 +14,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
@@ -26,6 +27,7 @@ from app.contracts import (
     ASR_MAX_SEGMENTS,
     EVENT_ADAPTER,
     EXTERNAL_EVENTS,
+    STORE_EVENTS,
     AsrLogEntry,
     Event,
     InterviewContext,
@@ -41,7 +43,7 @@ from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, safe_errors
-from app.orchestrator.fsm import mic_line_due, silent
+from app.orchestrator.fsm import ai_speaks, mic_line_due, silent
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
@@ -57,6 +59,9 @@ ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx
 
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
+# States with a room, where a worker should be sending events (spec 3.6): the device check and the parts.
+_ROOM_STATES = _IN_SESSION | {S.precheck}
+_ROOM_VALUES = frozenset(state.value for state in _ROOM_STATES)
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
 
@@ -165,6 +170,32 @@ def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     return None
 
 
+@dataclass
+class _Watch:
+    """The worker clock of one v2 session in a room: when its last event came, and how far the check went.
+
+    ``stage``: 0 nothing said, 1 HR told that the worker is missing, 2 nothing more to do (the 2' step ran, or the
+    session is not screening/ai). Kept in memory only (Claude chọn): an idle tick writes no checkpoint, so the
+    time cannot live in the ctx, and after a restart ``reopen`` gives every room a fresh 15 s.
+    """
+
+    last_at: float
+    stage: int = 0
+
+
+def _next_lost_stage(stage: int, silent_s: float, rules: TimingRules) -> int | None:
+    """The stage a worker-lost check moves to after ``silent_s`` s without a worker event, or ``None`` (not yet).
+
+    Stage 0 -> 1 at ``worker_lost_notice_s`` (the event tells HR, or in screening/ai past ``worker_lost_hr_s`` it
+    already goes to ``awaiting_hr``); stage 1 -> 2 at ``worker_lost_hr_s`` (what that does depends on the type).
+    """
+    if stage == 0 and silent_s >= rules.worker_lost_notice_s:
+        return 1
+    if stage == 1 and silent_s >= rules.worker_lost_hr_s:
+        return 2
+    return None
+
+
 class SweepResult(NamedTuple):
     """One sweeper round: sessions ticked, and sessions whose worker was found lost (wave 1 task 13)."""
 
@@ -208,6 +239,9 @@ class SessionStore:
         # them again first, so one failed write cannot strand a session. In memory: a restart reads the registry.
         self._unindexed: set[str] = set()
         self._sweep_failures: dict[str, int] = {}  # consecutive failed sweeps per id (log rate only)
+        # Spec 3.6: v2 sessions in a room, with the time of their worker's last event. Only the worker's own
+        # calls move ``last_at``; read and written in the event loop, the checks that act on it under the session lock.
+        self._watch: dict[str, _Watch] = {}
 
     # ----- public API ------------------------------------------------------------------
 
@@ -274,12 +308,17 @@ class SessionStore:
         its own before any event that finds the deadline due (stamped just before the deadline) and
         before a ``candidate_left``. With an item open, the line is applied at once, after the outbox.
 
+        v2 worker clock (spec 3.6): every call with ``caller="worker"`` restarts the session's silence time (an idle
+        tick too); ``worker_lost`` (``STORE_EVENTS``) is accepted from ``caller="sweeper"`` only, and is applied
+        only if, under the session's lock, the silence is still long enough (the worker may have called first).
+        An event not applied for that reason comes back with ``rejected`` set.
+
         ``KeyError`` (no such session) and ``ValueError`` (bad id or event; ``BadRequest`` for an event) come
         from the checks before the event is applied. Anything that fails after that is a ``RuntimeError``: the
         event is already in the checkpoint, so it is a server fault, not a bad request.
         """
         self._check_id(interview_id)
-        ev = self._parse(self._stamp(event))  # validate before waiting for the lock
+        ev = self._parse(self._stamp(event), store_ok=caller == "sweeper")  # validate before waiting for the lock
         async with self._lock(interview_id):
             # Stamp again: events queued on the lock must not carry a time older than the
             # follow-ups of the call ahead of them (ts must never go backwards).
@@ -287,6 +326,8 @@ class SessionStore:
             ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
             ctx = await self._ctx(session)
+            if caller == "worker" and ctx.spec is not None:
+                self._watch[interview_id] = _Watch(last_at=now)  # alive; ``_index`` drops it if the state has no room
             if ev.event_id is not None:
                 seen = await self._seen(interview_id, ev.event_id, session, ctx)
                 if seen is not None:
@@ -295,6 +336,13 @@ class SessionStore:
                 raise BadRequest([{"loc": ["type"], "type": "not_for_session_type"}],
                                  f"event {ev.type!r} is not for this session type")
             backend = ev.type in BACKEND_EVENTS if caller is None else caller in ("backend", "sweeper")
+            lost_stage: int | None = None
+            if ev.type == "worker_lost":
+                checked = self._check_worker_lost(interview_id, ctx, ev, now)
+                if checked is None:  # the worker called first, or there is nothing more to say
+                    view = await self._view(session, index=True)
+                    return view.model_copy(update={"rejected": ["worker_lost: not due"]})
+                ev, lost_stage = checked
             first: Event | None = None  # held lines applied on their own before this event
             if interview_id in self._held or ev.type == "candidate_spoke":
                 due = ctx.deadline is not None and now >= ctx.deadline
@@ -338,6 +386,8 @@ class SessionStore:
             try:
                 trace = await asyncio.to_thread(session.send, first) if first is not None else []
                 trace += await asyncio.to_thread(session.send, ev)
+                if lost_stage is not None and interview_id in self._watch:
+                    self._watch[interview_id].stage = lost_stage  # after the event is in: a failed one is tried again
                 if follow_up is not None:
                     # Called once with the ctx after the event; its events do not call it again [R3#10].
                     # All are validated before the first is sent, so a bad one applies none.
@@ -407,6 +457,7 @@ class SessionStore:
         is logged with the id and the error's class only, and the round goes on with the next session.
         A failing session is logged at its 1st, 10th, 100th... consecutive failure, never dropped from the registry.
         Rows that failed to be written earlier (``_unindexed``) are written again before the round.
+        After the ticks, ``_sweep_worker_lost`` looks at the sessions whose worker went quiet (spec 3.6).
         """
         await self._reindex_failed()
         ids = await asyncio.to_thread(self.registry.due, self._clock())
@@ -425,7 +476,37 @@ class SessionStore:
                     cause = exc.__cause__ if exc.__cause__ is not None else exc
                     logger.error("sweep: session %s failed (%s), %d in a row", session_id, type(cause).__name__,
                                  failures)
-        return SweepResult(ticked=ticked, worker_lost=0)
+        return SweepResult(ticked=ticked, worker_lost=await self._sweep_worker_lost())
+
+    async def _sweep_worker_lost(self) -> int:
+        """Send ``worker_lost`` to each watched session whose worker has been quiet long enough; how many were applied.
+
+        Logged like a failed tick (id and the cause's class, 1st / 10th / 100th failure), and the stage stays, so
+        the next round tries again. A session with no checkpoint any more is dropped, as in ``sweep_due``.
+        """
+        now = self._clock()
+        lost = 0
+        for session_id, watch in list(self._watch.items()):
+            silent_s = now - watch.last_at
+            if _next_lost_stage(watch.stage, silent_s, self._rules) is None:
+                continue
+            key = f"worker:{session_id}"  # ids have no ':', so this never meets a tick's count
+            try:
+                view = await self.send(session_id, {"type": "worker_lost", "silent_s": silent_s}, caller="sweeper")
+                if not view.rejected:  # a no-op (the worker called first) is not a lost worker
+                    lost += 1
+                self._sweep_failures.pop(key, None)
+            except KeyError:
+                self._watch.pop(session_id, None)
+                await asyncio.to_thread(self.registry.drop_open, session_id)
+                logger.warning("sweep: session %s has no checkpoint, row dropped", session_id)
+            except Exception as exc:  # one bad session must not stop the round
+                failures = self._sweep_failures[key] = self._sweep_failures.get(key, 0) + 1
+                if _log_failure_count(failures):
+                    cause = exc.__cause__ if exc.__cause__ is not None else exc
+                    logger.error("sweep: worker_lost of session %s failed (%s), %d in a row", session_id,
+                                 type(cause).__name__, failures)
+        return lost
 
     async def _reindex_failed(self) -> None:
         """Write again the rows ``_index`` could not write; an id stays in ``_unindexed`` until its write works."""
@@ -444,8 +525,14 @@ class SessionStore:
         """At startup: read the open rows of the registry once; returns how many there are.
 
         A row needs no session in memory (``sweep_due`` opens it from its checkpoint when it is due), so nothing is
-        loaded here; wave 1 task 13 uses these rows to start the worker clocks."""
-        return len(await asyncio.to_thread(self.registry.open_rows))
+        loaded here. A v2 row (it has a ``session_type``) in a room state starts its worker clock now: whatever the
+        worker did before the restart is unknown, so it gets the full ``worker_lost_notice_s`` (spec 3.6)."""
+        rows = await asyncio.to_thread(self.registry.open_rows)
+        now = self._clock()
+        for row in rows:
+            if row.session_type is not None and row.state in _ROOM_VALUES:
+                self._watch[row.session_id] = _Watch(last_at=now)
+        return len(rows)
 
     # ----- internals -------------------------------------------------------------------
 
@@ -465,15 +552,35 @@ class SessionStore:
         return {**event, "ts": self._clock()}
 
     @staticmethod
-    def _parse(event: dict) -> Event:
+    def _parse(event: dict, store_ok: bool = False) -> Event:
+        """Validate ``event``; ``store_ok`` also lets through the events only the store makes (``STORE_EVENTS``)."""
         try:
             ev = EVENT_ADAPTER.validate_python(event)
         except ValidationError as exc:  # a ValueError too; ``str(exc)`` would repeat the input, so it is not used
             raise BadRequest(safe_errors(exc), "bad event") from exc
-        if ev.type not in EXTERNAL_EVENTS:
+        if ev.type not in (EXTERNAL_EVENTS | STORE_EVENTS if store_ok else EXTERNAL_EVENTS):
             raise BadRequest([{"loc": ["type"], "type": "value_error"}],
                              f"{ev.type!r} is produced by the runner, not sent from outside")
         return ev
+
+    def _check_worker_lost(self, interview_id: str, ctx: InterviewContext, ev: Event,
+                           now: float) -> tuple[Event, int] | None:
+        """Under the session's lock: the ``worker_lost`` event to apply with the silence as the store sees it now, and
+        the stage to move to afterwards; ``None`` when there is nothing to say (the worker called since the sweeper
+        looked, the stage went by, or the 2' step is not for this session type: that one only ends the watch)."""
+        watch = self._watch.get(interview_id)
+        if watch is None:
+            return None
+        silent_s = now - watch.last_at
+        stage = _next_lost_stage(watch.stage, silent_s, self._rules)
+        if stage is None:
+            return None
+        if stage == 2 and not ai_speaks(ctx):  # oa / quan_sat: HR was told at stage 1, the clocks go on
+            watch.stage = 2
+            return None
+        if stage == 1:  # the notice step never escalates, even for a late sweeper: HR is told first, the 2' step follows
+            silent_s = min(silent_s, self._rules.worker_lost_hr_s - 1)
+        return ev.model_copy(update={"silent_s": silent_s}), stage
 
     async def _seen(self, interview_id: str, event_id: str, session: Session,
                     ctx: InterviewContext) -> SessionView | None:
@@ -620,6 +727,10 @@ class SessionStore:
         A failing registry does not fail the call (the event is already in the checkpoint): the id goes into
         ``_unindexed`` and is logged at ERROR (class name only); the next sweep round writes the row again."""
         sid = ctx.interview_id
+        if ctx.spec is not None and ctx.state in _ROOM_STATES:
+            self._watch.setdefault(sid, _Watch(last_at=self._clock()))  # entered the room: the worker has 15 s to show
+        else:
+            self._watch.pop(sid, None)
         try:
             if ctx.state in (S.completed, S.canceled):
                 await asyncio.to_thread(self.registry.drop_open, sid)

@@ -15,7 +15,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
 
-from app.contracts import EVENT_ADAPTER, EXTERNAL_EVENTS, Event, InterviewContext, InterviewRequest, Start, Variant
+from app.contracts import EVENT_ADAPTER, EXTERNAL_EVENTS, STORE_EVENTS, Event, InterviewContext, InterviewRequest, Start, Variant
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context
 from app.orchestrator.ports import Ports
@@ -109,7 +109,7 @@ class Session:
         return session
 
     def send(self, event: Event) -> list[dict[str, Any]]:
-        if event.type not in EXTERNAL_EVENTS:
+        if event.type not in EXTERNAL_EVENTS | STORE_EVENTS:
             raise ValueError(f"{event.type!r} is produced by the runner, not sent from outside")
         recovered = self.finish_pending()
         self._graph.invoke(Command(resume=event.model_dump(mode="json")), self._config)

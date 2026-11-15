@@ -79,6 +79,7 @@ from app.contracts import (
     TranscriptTurn,
     Variant,
     WorkerDegraded,
+    WorkerLost,
     flatten_files,
 )
 from app.orchestrator.config import TimingRules, directive_for
@@ -150,6 +151,11 @@ def silent(c: InterviewContext) -> bool:
     return c.spec is not None and (c.spec.session_type == SessionType.oa or observe(c))
 
 
+def ai_speaks(c: InterviewContext) -> bool:
+    """screening / ai: the AI is the interviewer, so a room with no worker cannot go on (spec 3.6)."""
+    return c.spec is not None and c.spec.session_type == SessionType.screening and c.spec.mode == SessionMode.ai
+
+
 def observe_cap_s(c: InterviewContext, r: TimingRules) -> float:
     """A quan_sat session ends by itself this long after its first part opens (spec 3.4)."""
     return c.spec.duration_minutes * 60 + r.quan_sat_cap_extra_s
@@ -187,7 +193,9 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     """Apply one event. Deadlines reached by ``event.ts`` fire first."""
     new = ctx.model_copy(deep=True)
     start = (new.state, new.problem_index)
-    effects = _advance(new, event.ts, rules)
+    # worker_lost is no clock event: in screening/ai only the worker (and its "do not talk over the candidate" rule)
+    # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did
+    effects = [] if event.type == "worker_lost" else _advance(new, event.ts, rules)
     if event.type == "tick":
         effects += _end_last_answer_wait(new, event.ts, rules, start)
         effects += _silence_nudge(new, event.ts, rules, effects, start)
@@ -1199,6 +1207,26 @@ def _worker_degraded(c: InterviewContext, e: WorkerDegraded, r: TimingRules) -> 
     return [NotifyHr(kind=AI_DEGRADED, message=f"Worker báo lỗi {e.component} ({e.error_code}); buổi chạy tiếp")]
 
 
+WORKER_LOST = "worker_lost"  # kind of the NotifyHr (and the hr_reason) for a room with no worker
+
+
+def _worker_lost(c: InterviewContext, e: WorkerLost, r: TimingRules) -> list[Effect]:
+    """v2 (spec 3.6): the store saw no worker event for ``e.silent_s`` s in a room session.
+
+    Only a notice, except in screening/ai after ``worker_lost_hr_s``: there nobody can interview, so HR decides
+    (a system fault, not the candidate's). The way back (``resume_to``, ``saved_deadline``) is kept as in ``_left``,
+    also from ``precheck``, for the wave-2 ``continue``.
+    """
+    if not is_v2(c):
+        raise Rejected("worker_lost is for v2 sessions")
+    _expect(c, S.precheck, *IN_SESSION)
+    if ai_speaks(c) and e.silent_s >= r.worker_lost_hr_s:
+        c.resume_to, c.saved_deadline = c.state, c.deadline
+        c.silence_due = None
+        return _to_awaiting_hr_v2(c, e.ts, WORKER_LOST)
+    return [NotifyHr(kind=WORKER_LOST, message="Không thấy worker trong phòng; BE cần dispatch lại worker")]
+
+
 def _evaluation_done(c: InterviewContext, e: EvaluationDone, r: TimingRules) -> list[Effect]:
     _expect(c, S.evaluating)
     c.evaluation, c.risk = e.evaluation, e.risk
@@ -1252,4 +1280,5 @@ _HANDLERS: dict[str, Handler] = {
     "review_submitted": _review_submitted,
     "agent_failed": _agent_failed,
     "worker_degraded": _worker_degraded,
+    "worker_lost": _worker_lost,
 }

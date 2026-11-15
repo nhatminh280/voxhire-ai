@@ -316,3 +316,12 @@ def test_internal_sweep_runs_one_round():
         assert r.status_code == 200 and r.json() == {"ticked": 1, "worker_lost": 0}
         assert c.get(f"/sessions/{SID}", headers=HB).json()["state"] == "awaiting_hr"
         assert c.post("/internal/sweep", headers=HB).json() == {"ticked": 0, "worker_lost": 0}
+
+
+def test_worker_lost_over_http_is_422(client):
+    _create(client)
+    for headers in (HB, HW):  # internal event: no caller may send it
+        r = client.post(EVENTS, json={"type": "worker_lost", "event_id": "wl-1", "silent_s": 130}, headers=headers)
+        assert r.status_code == 422
+        assert r.json()["detail"] == [{"loc": ["type"], "type": "value_error"}]
+    assert client.get(f"/sessions/{SID}", headers=HB).json()["state"] == "scheduled"

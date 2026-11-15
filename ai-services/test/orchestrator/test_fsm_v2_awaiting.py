@@ -7,8 +7,10 @@ from app.contracts import (
     CandidateLeft,
     HrChoice,
     HrDecision,
+    PartSubmitted,
     PrecheckResult,
     Tick,
+    WorkerLost,
 )
 from app.orchestrator.fsm import transition, _to_awaiting_hr_v2
 from test.orchestrator.factories import RULES, S, T0, V2_T0, at_state, make_spec, v2_apply, v2_ctx
@@ -165,3 +167,83 @@ def test_to_awaiting_hr_v2_messages_differ_per_reason():
         effects = _to_awaiting_hr_v2(v2_ctx(), V2_T0, reason)
         messages.add(effects[0].message)
     assert len(messages) == 4
+
+
+# ----- worker lost (spec 3.6) ------------------------------------------------------------------------------
+
+
+def _oa_in_coding():
+    return v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, PartSubmitted(ts=V2_T0 + 70))
+
+
+def test_worker_lost_in_oa_only_notifies():
+    c = _oa_in_coding()
+    assert c.state == S.in_coding
+    step = transition(c, WorkerLost(ts=V2_T0 + 700, silent_s=600), RULES)
+    assert step.rejected is None
+    assert step.ctx.state == S.in_coding and step.ctx.hr_reason is None and step.ctx.deadline == c.deadline
+    assert [(e.type, e.kind) for e in step.effects] == [("notify_hr", "worker_lost")]
+    assert step.effects[0].message == "Không thấy worker trong phòng; BE cần dispatch lại worker"
+
+
+def test_worker_lost_quan_sat_only_notifies():
+    c = v2_apply(v2_ctx(make_spec("human")), JOIN, PRECHECK)
+    step = transition(c, WorkerLost(ts=V2_T0 + 400, silent_s=300), RULES)
+    assert step.rejected is None and step.ctx.state == c.state and step.ctx.deadline == c.deadline
+    assert [(e.type, e.kind) for e in step.effects] == [("notify_hr", "worker_lost")]
+
+
+def test_worker_lost_screening_ai_after_2m_goes_awaiting_hr():
+    c = v2_apply(v2_ctx(), JOIN, PRECHECK)
+    assert c.state == S.in_qa
+    part_deadline = c.deadline
+    step = transition(c, WorkerLost(ts=V2_T0 + 200, silent_s=120), RULES)
+    assert step.rejected is None
+    assert step.ctx.state == S.awaiting_hr and step.ctx.hr_reason == "worker_lost" and step.ctx.deadline is None
+    assert step.ctx.resume_to == S.in_qa and step.ctx.saved_deadline == part_deadline
+    assert step.ctx.awaiting_hr_since == V2_T0 + 200 and step.ctx.end_reason is None
+    assert [(e.type, e.kind) for e in step.effects] == [("notify_hr", "needs_decision")]
+
+
+def test_worker_lost_screening_ai_before_2m_only_notifies():
+    c = v2_apply(v2_ctx(), JOIN, PRECHECK)
+    step = transition(c, WorkerLost(ts=V2_T0 + 200, silent_s=119.9), RULES)
+    assert step.rejected is None and step.ctx.state == S.in_qa and step.ctx.hr_reason is None
+    assert step.ctx.deadline == c.deadline and step.ctx.resume_to is None
+    assert [(e.type, e.kind) for e in step.effects] == [("notify_hr", "worker_lost")]
+
+
+def test_worker_lost_in_precheck_screening_ai_keeps_the_way_back():
+    c = v2_apply(v2_ctx(), JOIN)
+    assert c.state == S.precheck
+    step = transition(c, WorkerLost(ts=V2_T0 + 100, silent_s=130), RULES)
+    assert step.ctx.state == S.awaiting_hr and step.ctx.hr_reason == "worker_lost"
+    assert step.ctx.resume_to == S.precheck and step.ctx.saved_deadline == c.deadline  # F29
+    assert step.ctx.deadline is None
+
+
+def test_worker_lost_does_not_fire_part_deadlines():
+    c = v2_apply(v2_ctx(), JOIN, PRECHECK)  # screening/ai: only the worker moves the part clocks
+    step = transition(c, WorkerLost(ts=c.deadline + 3600, silent_s=60), RULES)
+    assert step.rejected is None and step.ctx.state == S.in_qa and step.ctx.deadline == c.deadline
+    assert [e.type for e in step.effects] == ["notify_hr"]
+
+
+def test_worker_lost_oa_never_goes_awaiting_hr_however_long():
+    step = transition(_oa_in_coding(), WorkerLost(ts=V2_T0 + 1000, silent_s=900), RULES)
+    assert step.ctx.state == S.in_coding and [e.kind for e in step.effects] == ["worker_lost"]
+
+
+@pytest.mark.parametrize("state", ["scheduled", "disconnected", "awaiting_hr", "evaluating", "completed"])
+def test_worker_lost_outside_the_room_is_rejected(state):
+    c = v2_ctx().model_copy(update={"state": S(state)})
+    step = transition(c, WorkerLost(ts=V2_T0 + 100, silent_s=200), RULES)
+    assert step.rejected is not None and step.effects == []
+    assert step.ctx.state == S(state) and step.ctx.hr_reason is None
+
+
+def test_worker_lost_in_a_v1_session_is_rejected():
+    c = at_state(S.in_qa)
+    step = transition(c, WorkerLost(ts=T0 + 200, silent_s=500), RULES)
+    assert step.rejected is not None and step.effects == []
+    assert step.ctx.state == S.in_qa and step.ctx.hr_reason is None

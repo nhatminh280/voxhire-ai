@@ -1289,13 +1289,23 @@ class WorkerDegraded(_Event):
     error_code: str = Field(..., pattern=r"^[a-z0-9_.-]{1,64}$")
 
 
+class WorkerLost(_Event):
+    """v2, internal: the store saw no worker event for ``silent_s`` seconds in a room session (spec 3.6).
+
+    Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it.
+    """
+
+    type: Literal["worker_lost"] = "worker_lost"
+    silent_s: float = Field(..., ge=0)
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded, WorkerDegraded,
+        HrQuestionAdded, WorkerDegraded, WorkerLost,
     ],
     Field(discriminator="type"),
 ]
@@ -1309,6 +1319,8 @@ EXTERNAL_EVENTS = frozenset({
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
     "candidate_mic", "hr_question_added", "worker_degraded",
 })
+# Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
+STORE_EVENTS = frozenset({"worker_lost"})
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
 QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait", "skip_refused",
