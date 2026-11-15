@@ -1163,6 +1163,29 @@ class ShowText(BaseModel):
     text: str
 
 
+class PhaseStarted(BaseModel):
+    """A snapshot phase is on screen; ``deadline`` is the server's clock for it (D13)."""
+
+    type: Literal["phase_started"] = "phase_started"
+    phase_id: str
+    kind: str
+    deadline: float | None = None
+    problem_refs: list[str] = Field(default_factory=list)
+
+
+class PhaseResult(BaseModel):
+    """One OA phase as submitted (by the candidate or automatically at its deadline)."""
+
+    phase_id: str
+    kind: str
+    started_at: float
+    submitted_at: float
+    auto_submitted: bool
+    quiz_answers: dict[int, str] = Field(default_factory=dict)
+    code: str = ""
+    last_run: RunResult | None = None
+
+
 class SaveAnswer(BaseModel):
     """Persist one closed answer with its exact boundaries (SOW-03 §3.3)."""
 
@@ -1181,7 +1204,7 @@ Effect = Annotated[
     Union[
         CallPlanning, CallAssignment, CreateLink, NotifyHr, WarnCandidate, PartIntro,
         TimerWarning, Say, RequestAgentTurn, ForwardSignal, RunEvaluation,
-        PlayQuestion, SayLine, ShowText, SaveAnswer,
+        PlayQuestion, SayLine, ShowText, SaveAnswer, PhaseStarted,
     ],
     Field(discriminator="type"),
 ]
@@ -1254,6 +1277,8 @@ class InterviewContext(BaseModel):
     # SOW-11: generic phases + the AI-led answer being captured (filled from task 3.2).
     phase_index: int = 0
     cursor: QuestionCursor | None = None
+    phase_started_at: float | None = None
+    phase_results: list[PhaseResult] = Field(default_factory=list)
     awaiting_hr_since: float | None = None
     transcript: TranscriptContract | None = None
     question_log: list[QuestionLog] = Field(default_factory=list)

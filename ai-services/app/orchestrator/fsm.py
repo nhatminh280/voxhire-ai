@@ -82,7 +82,7 @@ from app.contracts import (
     WarnCandidate,
     flatten_files,
 )
-from app.orchestrator import answer
+from app.orchestrator import answer, oa, phases
 from app.orchestrator.config import TimingRules, directive_for
 from app.orchestrator.evidence import evidence_flags
 from app.orchestrator.report import build_report
@@ -226,6 +226,10 @@ def phase_of(c: InterviewContext) -> SessionPhase | None:
         return SessionPhase.project if c.directive.coding_mode == CodingMode.project else SessionPhase.coding
     if state == S.in_closing:
         return SessionPhase.closing
+    if state == S.in_phase:
+        kind = (phases.current_phase(c) or {}).get("kind")
+        return {"quiz": SessionPhase.quiz, "coding": SessionPhase.coding,
+                "project": SessionPhase.project, "closing": SessionPhase.closing}.get(kind, SessionPhase.qa)
     return None
 
 
@@ -309,6 +313,8 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
         return [NotifyHr(kind="precheck_slow",
                          message=f"Ứng viên chưa qua kiểm thiết bị sau {_minutes(r.precheck_limit_s)} phút; "
                                  "vẫn cho thử lại — HR chọn chờ / hẹn lại / huỷ")]
+    if c.state == S.in_phase:  # an OA phase ran out: submit what was saved (D13)
+        return oa.submit(c, at, auto=True)
     if c.state == S.in_quiz:
         return _finish_quiz(c, at, r, early=False)
     if c.state == S.in_qa:
@@ -393,8 +399,8 @@ def _precheck(c: InterviewContext, e: PrecheckResult, r: TimingRules) -> list[Ef
     if not e.passed or not e.consent:
         return []  # stay; the 15' limit keeps running (P9, #23). No consent, no recording, no session
     c.consent_at = e.ts
-    if answer.session_flow(c):  # AI-led session from a snapshot (task 3.2)
-        return answer.enter_phase(c, 0, e.ts)
+    if phases.snapshot_flow(c):  # AI-led / OA session from a snapshot (tasks 3.2, 3.4)
+        return phases.enter_phase(c, 0, e.ts)
     return _enter_quiz(c, e.ts)
 
 
@@ -442,7 +448,7 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
         effects += _on_deadline(c, e.ts, r)
     effects += _advance(c, e.ts, r)
     if c.state == S.in_phase:
-        effects += answer.on_rejoin(c, e.ts)
+        effects += answer.on_rejoin(c, e.ts) if c.cursor is not None else oa.on_rejoin(c)
     elif c.state in (S.in_qa, S.in_coding):
         effects[1:1] = [Say(text=REJOIN)] + _resume(c, e, r, effects[1:])  # I32
     elif c.state == S.in_closing and not any(x.type in ("say", "request_agent_turn") for x in effects[1:]):
@@ -534,6 +540,9 @@ def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bo
 
 
 def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list[Effect]:
+    if c.state == S.in_phase and c.cursor is None:  # an OA quiz phase
+        c.quiz_draft[e.index] = e.choice
+        return []
     _expect(c, S.in_quiz)
     if e.index >= len(c.assignment.quiz):
         raise Rejected(f"the quiz has {len(c.assignment.quiz)} questions")
@@ -542,6 +551,8 @@ def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list
 
 
 def _submitted(c: InterviewContext, e: PartSubmitted, r: TimingRules) -> list[Effect]:
+    if c.state == S.in_phase and c.cursor is None:  # the candidate submits an OA phase
+        return oa.submit(c, e.ts, auto=False)
     _expect(c, S.in_quiz, S.in_coding)
     if c.state == S.in_quiz:
         return _finish_quiz(c, e.ts, r, early=True)
@@ -752,6 +763,10 @@ def _after_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect
 
 
 def _snapshot(c: InterviewContext, e: CodeSnapshot, r: TimingRules) -> list[Effect]:
+    if c.state == S.in_phase and c.cursor is None:  # OA: what gets auto-submitted (D13)
+        c.latest_code = e.code if e.code is not None else flatten_files(e.files)
+        c.latest_code_at = e.ts
+        return []
     _expect(c, S.in_coding)
     if c.post_problem_open:
         raise Rejected("this item is already submitted")
@@ -761,6 +776,9 @@ def _snapshot(c: InterviewContext, e: CodeSnapshot, r: TimingRules) -> list[Effe
 
 
 def _code_run(c: InterviewContext, e: CodeRun, r: TimingRules) -> list[Effect]:
+    if c.state == S.in_phase and c.cursor is None:  # OA: kept with the phase, nobody comments
+        c.last_run = RunResult(passed=e.passed, total=e.total, ts=e.ts, failures=list(e.failures))
+        return []
     _expect(c, S.in_coding)
     if c.post_problem_open:
         raise Rejected("this item is already submitted")
@@ -924,7 +942,7 @@ def _resume_paused(c: InterviewContext, e: Resume, r: TimingRules) -> list[Effec
     if c.state in _REDO_ON_RESUME:
         effects.append(_REDO_ON_RESUME[c.state]())
     elif c.state == S.in_phase:
-        effects += answer.on_resume(c, e.ts)
+        effects += answer.on_resume(c, e.ts) if c.cursor is not None else oa.on_rejoin(c)
     elif c.state in (S.in_qa, S.in_coding):
         effects += _resume(c, e, r, [])  # re-ask the pending line (I32)
     return effects

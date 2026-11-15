@@ -19,15 +19,15 @@ from app.contracts import (
     InterviewState,
     PlayQuestion,
     QuestionCursor,
-    RunEvaluation,
     SaveAnswer,
     SayLine,
 )
+from app.orchestrator import phases
 from app.orchestrator.config import TimingRules
 from app.orchestrator.session_lines import line
 
 S = InterviewState
-VOICE_KINDS = frozenset({"intro", "qa", "behavioral", "closing"})
+VOICE_KINDS = phases.VOICE_KINDS
 
 # Short replies that close an answer (checked on the whole fragment, lowercased).
 _DONE = ("xong", "xong rồi", "em xong rồi", "tôi xong rồi", "mình xong rồi", "hết rồi",
@@ -37,12 +37,6 @@ _AFTER_PROMPT = ("rồi", "dạ rồi", "rồi ạ", "yes", "yeah", "yes i'm don
                  "không ạ", "no", "nope", "no thanks", "nothing else")
 _REPEAT = ("nhắc lại", "đọc lại", "lặp lại", "nói lại", "repeat", "say that again", "again please",
            "can you repeat")
-
-
-def session_flow(c: InterviewContext) -> bool:
-    """Whether this context runs the AI-led snapshot flow (else the per-part flow)."""
-    snap = c.request.snapshot
-    return bool(snap) and not snap.get("legacy") and c.request.mode == "ai_led"
 
 
 def _norm(text: str) -> str:
@@ -82,29 +76,13 @@ def _say(c: InterviewContext, line_id: str) -> SayLine:
     return SayLine(line_id=line_id, text=line(c.request.language, line_id, n))
 
 
-def _ask(c: InterviewContext, phase_index: int, q_index: int, at: float) -> list[Effect]:
+def ask(c: InterviewContext, phase_index: int, q_index: int, at: float) -> list[Effect]:
     qid, text = questions_of(c, phase_index)[q_index]
     # AI-led voice phases are untimed (D11): no deadline is left running.
     c.state, c.phase_index, c.deadline = S.in_phase, phase_index, None
     c.cursor = QuestionCursor(phase_index=phase_index, question_index=q_index, question_id=qid,
                               question_text=text, t_question_start=at)
     return [PlayQuestion(question_id=qid, text=text)]
-
-
-def enter_phase(c: InterviewContext, phase_index: int, at: float) -> list[Effect]:
-    """Ask the first question of the first phase at or after ``phase_index`` that has any;
-    finish when none is left."""
-    phases = (c.request.snapshot or {}).get("phases") or []
-    for i in range(phase_index, len(phases)):
-        if questions_of(c, i):
-            return _ask(c, i, 0, at)
-    return finish(c)
-
-
-def finish(c: InterviewContext) -> list[Effect]:
-    c.cursor = None
-    c.state, c.deadline, c.silence_due = S.evaluating, None, None
-    return [SayLine(line_id="closing", text=line(c.request.language, "closing")), RunEvaluation()]
 
 
 def close(c: InterviewContext, at: float, reason: AnswerEndReason) -> list[Effect]:
@@ -119,8 +97,8 @@ def close(c: InterviewContext, at: float, reason: AnswerEndReason) -> list[Effec
     if reason == AnswerEndReason.disconnected:
         return [saved]  # re-asked on rejoin
     if cur.question_index + 1 < len(questions_of(c, cur.phase_index)):
-        return [saved, *_ask(c, cur.phase_index, cur.question_index + 1, at)]
-    return [saved, *enter_phase(c, cur.phase_index + 1, at)]
+        return [saved, *ask(c, cur.phase_index, cur.question_index + 1, at)]
+    return [saved, *phases.enter_phase(c, cur.phase_index + 1, at)]
 
 
 def on_playout(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
@@ -154,7 +132,7 @@ def on_speech(c: InterviewContext, text: str, ts_start: float, ts_end: float,
         return []
     intent = reply_intent(text, cur.stage)
     if intent == "repeat":
-        return _ask(c, cur.phase_index, cur.question_index, ts_end)
+        return ask(c, cur.phase_index, cur.question_index, ts_end)
     if intent == "done" and (cur.answer_open or cur.stage > 0):
         if cur.t_answer_start is None:
             cur.t_answer_start = ts_start
@@ -213,13 +191,13 @@ def on_resume(c: InterviewContext, at: float) -> list[Effect]:
     """After a pause: read the current question again (its answer starts over)."""
     cur = c.cursor
     if cur is None:
-        return enter_phase(c, c.phase_index, at)
-    return _ask(c, cur.phase_index, cur.question_index, at)
+        return phases.enter_phase(c, c.phase_index, at)
+    return ask(c, cur.phase_index, cur.question_index, at)
 
 
 def on_rejoin(c: InterviewContext, at: float) -> list[Effect]:
     cur = c.cursor
     if cur is None:
-        return enter_phase(c, c.phase_index, at)
+        return phases.enter_phase(c, c.phase_index, at)
     rejoin = SayLine(line_id="rejoin", text=line(c.request.language, "rejoin"))
-    return [rejoin, *_ask(c, cur.phase_index, cur.question_index, at)]
+    return [rejoin, *ask(c, cur.phase_index, cur.question_index, at)]
