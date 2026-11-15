@@ -338,10 +338,22 @@ async def test_worker_restart_after_session_expired_ends():
 
 async def test_bootstrap_end_state_ends_once():
     rig = Rig()
-    await rig.driver.bootstrap(view("awaiting_hr"))
+    await rig.driver.bootstrap(view("completed"))
     await rig.driver.bootstrap(view("completed"))
     assert rig.calls == [("end",)]
     assert rig.client.events == []
+
+
+async def test_bootstrap_awaiting_hr_leaves_backend_interview_open(caplog):
+    # C1: "HR decides": the worker stops but the backend interview is not ended by it
+    rig = Rig()
+    with caplog.at_level(logging.INFO):
+        await rig.driver.bootstrap(view("awaiting_hr"))
+    assert rig.calls == [] and rig.said == [] and rig.client.events == []
+    assert rig.driver.ended
+    assert any("awaiting HR decision: backend interview left open" in r.getMessage() for r in caplog.records)
+    await rig.driver.on_session_closed()
+    assert rig.calls == []
 
 
 async def test_reconnect_sends_rejoined():
@@ -360,15 +372,32 @@ async def test_rejoin_too_late_ends():
     rig = Rig({"candidate_rejoined": [late]})
     await rig.driver.bootstrap(view("disconnected"))
     assert rig.said == []
-    assert rig.calls == [("end",)]
+    assert rig.calls == []  # C1: awaiting_hr is "HR decides": the worker leaves, the backend interview stays open
+    assert rig.driver.ended
 
 
 async def test_end_state_without_end_action_still_ends():
     # R21: the driver does not rely on the server having put {"end": True} in the actions.
-    rig = Rig({"tick": [view("awaiting_hr", [{"say": "Tạm biệt"}])]})
+    rig = Rig({"tick": [view("completed", [{"say": "Tạm biệt"}])]})
     await rig.driver.tick_once()
     assert rig.said == ["Tạm biệt"]
     assert rig.calls == [("end",)]
+
+
+async def test_awaiting_hr_stops_the_worker_without_backend_end():
+    rig = Rig({"tick": [view("awaiting_hr", [{"say": "Tạm biệt"}, {"end": True}])]})
+    await rig.driver.tick_once()
+    assert rig.said == ["Tạm biệt"] and rig.driver.ended
+    assert rig.calls == []
+    await rig.driver.on_session_closed()  # the room closes afterwards: still no backend end
+    assert rig.calls == []
+
+
+@pytest.mark.parametrize("state", ["evaluating", "completed", "failed", "canceled", "awaiting_review"])
+async def test_other_end_states_still_end_the_backend_once(state):
+    rig = Rig({"tick": [view(state, [{"end": True}])]})
+    await rig.driver.tick_once()
+    assert rig.calls == [("end",)] and rig.driver.ended
 
 
 # ---------- bootstrap failures and ordering ----------
@@ -817,7 +846,7 @@ async def test_session_closed_after_drop_does_not_resend_left():
 
 
 async def test_drop_with_terminal_response_ends_once():
-    rig = Rig({"candidate_left": [view("awaiting_hr")]})
+    rig = Rig({"candidate_left": [view("completed")]})
     await rig.driver.on_dropped()
     assert rig.calls == [("end",)]  # R21: an end state always ends the call
     await rig.driver.on_session_closed()
@@ -838,7 +867,7 @@ async def test_drop_never_raises():
 
 
 async def test_window_expired_sends_one_tick_while_away_and_ends_on_terminal_reply():
-    rig = Rig({"tick": [view("awaiting_hr")]})
+    rig = Rig({"tick": [view("completed")]})
     await rig.driver.on_dropped()
     await rig.driver.tick_once()  # away: nothing
     assert [e["type"] for e in rig.client.events] == ["candidate_left"]
@@ -855,7 +884,7 @@ async def test_window_expiry_retries_until_not_disconnected():
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
     assert [e["type"] for e in rig.client.events] == ["candidate_left", "tick", "tick", "tick"]
-    assert rig.calls == [("end",)]  # the terminal reply ends once, as any server-driven end
+    assert rig.calls == [] and rig.driver.ended  # C1: awaiting_hr: HR decides, the backend end is not sent
     assert "candidate_rejoined" not in [e["type"] for e in rig.client.events]  # away: no heal
 
 
@@ -875,11 +904,11 @@ async def test_window_expiry_single_tick_when_server_moves():
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
     assert [e["type"] for e in rig.client.events].count("tick") == 1
-    assert rig.calls == [("end",)]
+    assert rig.calls == []  # C1: the network-drop path ends like the clean leave: HR decides
 
 
 async def test_window_expiry_retries_after_a_failed_tick():
-    rig = Rig({"tick": [httpx.ConnectError("down"), view("awaiting_hr")]})
+    rig = Rig({"tick": [httpx.ConnectError("down"), view("completed")]})
     await rig.driver.on_dropped()
     await rig.driver.on_window_expired(retry_s=0.0, cap_s=1.0)
     assert [e["type"] for e in rig.client.events].count("tick") == 2
