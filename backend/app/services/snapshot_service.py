@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.interview import Interview
-from app.services import bank_service, tts_cache
+from app.services import bank_service, case_sources, tts_cache
 
 
 def _refs_of(phase: dict) -> list[tuple[str, str, str]]:
@@ -48,7 +48,8 @@ async def build_snapshot(db: AsyncSession, interview: Interview) -> dict:
         }
     phases = []
     for phase in target.structure.get("phases") or []:
-        resolved: dict = {}
+        # Content from the case itself (task 3.17a), then bank refs.
+        resolved: dict = case_sources.resolve(interview, phase)
         for key, kind, ref in _refs_of(phase):
             item = await bank_service.resolve_ref(db, kind, ref)
             if isinstance((phase.get("refs") or {}).get(key), list):

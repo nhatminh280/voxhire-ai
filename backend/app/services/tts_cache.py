@@ -31,7 +31,7 @@ from app.config import settings
 from app.databases.minio_client import get_minio
 from app.databases.session import SessionLocal
 from app.models.interview import Interview
-from app.services import bank_service
+from app.services import bank_service, case_sources
 from app.services.session_service import resolve_interview
 
 logger = logging.getLogger(__name__)
@@ -53,19 +53,27 @@ def needs_audio(interview: Interview) -> bool:
     if target.mode != SessionMode.AI_LED or not target.structure:
         return False
     return any(
-        p.get("kind") in VOICE_KINDS and (p.get("refs") or {}).get("question_set")
+        p.get("kind") in VOICE_KINDS and _spoken_set(p)
         for p in target.structure.get("phases") or []
     )
+
+
+def _spoken_set(phase: dict) -> bool:
+    refs = phase.get("refs") or {}
+    return bool(refs.get("question_set")) or refs.get("from_case") == case_sources.PLAN_QUESTIONS
 
 
 async def question_texts(db, interview: Interview) -> list[str]:  # db: AsyncSession
     """Every question text of the session's voice phases, in reading order, without repeats."""
     texts: list[str] = []
     for phase in (interview.active_session.structure or {}).get("phases") or []:
-        ref = (phase.get("refs") or {}).get("question_set")
-        if phase.get("kind") not in VOICE_KINDS or not ref:
+        if phase.get("kind") not in VOICE_KINDS or not _spoken_set(phase):
             continue
-        item = await bank_service.resolve_ref(db, "question-sets", ref)
+        ref = (phase.get("refs") or {}).get("question_set")
+        if ref:
+            item = await bank_service.resolve_ref(db, "question-sets", ref)
+        else:  # the case's own plan questions (task 3.17a)
+            item = case_sources.resolve(interview, phase).get("question_set")
         for q in (item or {}).get("questions") or []:
             text = (q.get("text") or "").strip()
             if text and text not in texts:

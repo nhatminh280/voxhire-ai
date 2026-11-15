@@ -50,6 +50,7 @@ from app.schemas.plan import InterviewConfig, InterviewPlan, PlanRefineRequest
 from app.services import (
     activity_log_service,
     assignment_agent,
+    case_pipeline,
     interview_service,
     mail_service,
     planning_agent,
@@ -551,11 +552,23 @@ async def approve_draft(
     interview = await interview_service.approve_draft(
         session, interview, scheduled_at=parsed_scheduled_at
     )
+    # A first session approved with no structure is split into OA +
+    # AI-led screening built from the case's own test and plan (task 3.17a).
+    pipeline = (
+        await case_pipeline.split(session, interview)
+        if case_pipeline.needs_split(interview)
+        else case_pipeline.Split(sessions=[interview.active_session])
+    )
     # An AI-led session reads its questions from cached audio (task 3.14):
     # not startable until the background job has made it.
-    presynth = tts_cache.needs_audio(interview)
-    if presynth:
-        tts_cache.mark_pending(interview)
+    presynth = []
+    approved = interview.active_session
+    for target in pipeline.sessions:
+        interview.bind_session(target)
+        if tts_cache.needs_audio(interview):
+            tts_cache.mark_pending(interview)
+            presynth.append(target.id)
+    interview.bind_session(approved)
 
     await activity_log_service.log(
         session,
@@ -581,11 +594,17 @@ async def approve_draft(
         event_data={"position": interview.position},
     )
 
-    if presynth:
-        tts_cache.start(interview.active_session.id)
+    for sid in presynth:
+        tts_cache.start(sid)
 
     # Best-effort invite email — the ONLY place a draft's invite is sent.
     invite = await mail_service.send_interview_invite(interview)
+    for added in pipeline.added:  # the screening after the OA: its own link + time
+        interview.bind_session(added)
+        try:
+            await mail_service.send_interview_invite(interview)
+        finally:
+            interview.bind_session(approved)
 
     cv_fields = CVFields(
         **{**(interview.cv_fields or {}), "raw_text": interview.cv_text}
