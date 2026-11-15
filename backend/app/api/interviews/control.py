@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +31,8 @@ from app.models.interview import Interview
 from app.schemas.session_control import (
     AnswerListResponse,
     AnswerOut,
+    AudioRequest,
+    AudioStatus,
     CancelRequest,
     RescheduleRequest,
     SaveAnswerRequest,
@@ -43,6 +45,7 @@ from app.services import (
     livekit_service,
     mail_service,
     orchestrator_client,
+    tts_cache,
 )
 
 logger = logging.getLogger(__name__)
@@ -321,3 +324,57 @@ async def cancel_session(
         except Exception:  # noqa: BLE001 - best-effort
             logger.warning("control:end for canceled session %s not delivered", interview.id)
     return _response(interview, view)
+
+
+# ----- pre-synthesised question audio (task 3.14) -----------------------------
+
+
+@router.post(
+    "/{interview_id}/audio",
+    response_model=AudioStatus,
+    summary="HR: make the questions' audio again, or start the session without it",
+)
+async def session_audio(
+    interview_id: UUID,
+    req: AudioRequest,
+    principal: Principal = STAFF,
+    session: AsyncSession = Depends(get_session),
+) -> AudioStatus:
+    _hr_only(principal)
+    interview = await _get_or_404(session, interview_id)
+    if not tts_cache.needs_audio(interview):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This session reads no questions aloud",
+        )
+    target = interview.active_session
+    if req.force:  # SOW-08: only HR may start a session with audio missing
+        target.audio = {**(target.audio or {}), "forced": True}
+    else:
+        target.audio = {**(target.audio or {}), "status": "pending", "error": None}
+    await session.commit()
+    if not req.force:
+        tts_cache.start(target.id)
+    return AudioStatus.of(target.audio)
+
+
+@router.get(
+    "/{interview_id}/audio-file",
+    dependencies=[STAFF_ONLY],
+    response_class=Response,
+    responses={200: {"content": {"audio/wav": {}}}},
+    summary="One pre-synthesised question (the voice worker plays it)",
+)
+async def session_audio_file(
+    interview_id: UUID,
+    key: str = Query(..., max_length=256),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    await _get_or_404(session, interview_id)
+    if not tts_cache.is_audio_key(key):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Not an audio key")
+    try:
+        data = await tts_cache.read(key)
+    except Exception as exc:  # the worker falls back to live TTS
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such audio") from exc
+    return Response(content=data, media_type="audio/wav")

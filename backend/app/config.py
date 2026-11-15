@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     coding_assistant_endpoint: str
     inspector_endpoint: str = "/api/v1/inspector/evaluate"
     hr_assist_endpoint: str = "/api/v1/hr-assist"  # transcribe / polish an HR live question
+    # TTS pre-synthesis (task 3.14): ai-services speaks a line with the
+    # worker's voice; the backend caches it in S3 before the session.
+    tts_endpoint: str = "/api/v1/tts"
+    tts_request_timeout: float = 60.0
+    # One job's retry budget for a failing TTS server (SOW-08: ≤ 10').
+    tts_presynth_budget_s: float = 600.0
     ai_request_timeout: float
     # The inspector runs a multi-turn tool loop on the LLM (each turn re-sends
     # the whole history) — a healthy run legitimately takes minutes, so it gets
@@ -226,6 +232,10 @@ class Settings(BaseSettings):
     @property
     def hr_assist_url(self) -> str:
         return f"{self.ai_service_url.rstrip('/')}{self.hr_assist_endpoint}"
+
+    @property
+    def tts_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.tts_endpoint}"
 
 
 @lru_cache

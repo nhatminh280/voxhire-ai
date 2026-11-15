@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.interview import Interview
-from app.services import bank_service
+from app.services import bank_service, tts_cache
 
 
 def _refs_of(phase: dict) -> list[tuple[str, str, str]]:
@@ -55,6 +55,13 @@ async def build_snapshot(db: AsyncSession, interview: Interview) -> dict:
                 resolved.setdefault(key, []).append(item)
             else:
                 resolved[key] = item
+        qset = resolved.get("question_set")
+        if isinstance(qset, dict) and phase.get("kind") in tts_cache.VOICE_KINDS:
+            # Each question's pre-synthesised audio, when it was made (task 3.14).
+            resolved["question_set"] = {**qset, "questions": [
+                {**q, "audio_key": tts_cache.audio_key_for(target.audio, q.get("text") or "")}
+                for q in qset.get("questions") or []
+            ]}
         phases.append({**phase, "resolved": resolved})
     return {
         "version": 1, "legacy": False, "taken_at": taken_at,

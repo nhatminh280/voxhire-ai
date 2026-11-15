@@ -53,4 +53,6 @@ class SessionOut(BaseModel):
     meeting_url: str | None
     has_recording: bool = False
     has_report: bool = False
+    # Pre-synthesised question audio (task 3.14): None when nothing is read aloud.
+    audio: dict | None = None
     created_at: datetime

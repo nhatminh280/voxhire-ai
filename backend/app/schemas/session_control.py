@@ -70,3 +70,26 @@ class SessionControlResponse(BaseModel):
     fsm_state: str | None = None
     scheduled_at: datetime | None = None
     invite_email_sent: bool | None = None
+
+
+class AudioRequest(BaseModel):
+    # False: make the missing audio again; True: let the session start without it.
+    force: bool = False
+
+
+class AudioStatus(BaseModel):
+    """A session's pre-synthesised question audio (task 3.14); HR shows "audio pending"."""
+
+    status: Literal["pending", "ready", "failed"] | None = None
+    done: int = 0
+    total: int | None = None
+    forced: bool = False
+    error: str | None = None
+
+    @classmethod
+    def of(cls, audio: dict | None) -> "AudioStatus | None":
+        if audio is None:
+            return None
+        return cls(status=audio.get("status"), done=audio.get("done") or 0,
+                   total=audio.get("total"), forced=bool(audio.get("forced")),
+                   error=audio.get("error"))

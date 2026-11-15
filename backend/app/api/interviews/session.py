@@ -61,6 +61,7 @@ from app.services import (
     problem_service,
     recording_service,
     snapshot_service,
+    tts_cache,
 )
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
@@ -339,6 +340,16 @@ async def join_token(
 
     dispatch_result = None
     is_active = interview.status in (InterviewStatus.SCHEDULED, InterviewStatus.IN_PROGRESS)
+    if role == "candidate" and is_active and not tts_cache.ready(interview):
+        # SOW-08: an AI-led session never starts with its questions' audio
+        # still missing (HR sees "audio pending" and may force the start).
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "audio_pending",
+                "message": "The interview is being prepared. Please try again in a minute.",
+            },
+        )
     if role == "candidate" and is_active:
         # Session start: freeze the structure before the worker reads it (2.7).
         await snapshot_service.ensure_snapshot(session, interview)

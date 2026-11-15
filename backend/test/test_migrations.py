@@ -31,7 +31,7 @@ if not TEST_DB_URL:
 import app.models  # noqa: F401  (register every table)
 from app.databases.session import Base, _alembic_config, _migrate
 
-HEAD = "0002"
+HEAD = "0003"
 
 _BASE, _NAME = TEST_DB_URL.rsplit("/", 1)
 SCRATCH_URL = f"{_BASE}/{_NAME}_migrations"

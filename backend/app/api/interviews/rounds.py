@@ -23,6 +23,7 @@ from app.schemas.session import (
     SessionOut,
     SessionStructure,
 )
+from app.schemas.session_control import AudioStatus
 
 router = APIRouter(tags=["sessions"])
 
@@ -35,6 +36,8 @@ def _out(s: InterviewSession) -> SessionOut:
     out = SessionOut.model_validate(s)
     out.has_recording = bool(s.recording_url)
     out.has_report = bool(s.report)
+    audio = AudioStatus.of(s.audio)  # status only: the cache keys stay internal
+    out.audio = audio.model_dump() if audio else None
     return out
 
 

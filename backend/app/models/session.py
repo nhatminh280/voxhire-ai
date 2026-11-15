@@ -59,6 +59,10 @@ class InterviewSession(Base):
     structure: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # Frozen copy of every referenced item, written at session start.
     snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Pre-synthesised question audio (SOW-09 D17, task 3.14): None when the
+    # session reads nothing aloud; else {status: pending|ready|failed, voice,
+    # language, done, total, keys: {digest: s3 key}, forced, error}.
+    audio: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     status: Mapped[InterviewStatus] = mapped_column(
         Enum(InterviewStatus, name="interview_status", native_enum=False),

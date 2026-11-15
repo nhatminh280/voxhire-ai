@@ -55,6 +55,7 @@ from app.services import (
     planning_agent,
     slot_service,
     snapshot_service,
+    tts_cache,
 )
 from app.services.assignment_edit import AssignmentEditError, apply_assignment_edit
 from app.services.plan_edit import PlanEditError, apply_question_edits
@@ -550,6 +551,11 @@ async def approve_draft(
     interview = await interview_service.approve_draft(
         session, interview, scheduled_at=parsed_scheduled_at
     )
+    # An AI-led session reads its questions from cached audio (task 3.14):
+    # not startable until the background job has made it.
+    presynth = tts_cache.needs_audio(interview)
+    if presynth:
+        tts_cache.mark_pending(interview)
 
     await activity_log_service.log(
         session,
@@ -574,6 +580,9 @@ async def approve_draft(
         interview_id=interview.id,
         event_data={"position": interview.position},
     )
+
+    if presynth:
+        tts_cache.start(interview.active_session.id)
 
     # Best-effort invite email — the ONLY place a draft's invite is sent.
     invite = await mail_service.send_interview_invite(interview)

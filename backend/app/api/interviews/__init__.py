@@ -75,6 +75,8 @@ _LIVE_SUFFIXES = {
     "approve", "resend-invite",
     # control: answers + HR resume / reschedule / cancel (task 3.13)
     "answers", "resume", "reschedule", "cancel",
+    # control: pre-synthesised question audio (task 3.14)
+    "audio", "audio-file",
 }
 _CASE_PREFIX = "/interviews/{interview_id}/"
 
