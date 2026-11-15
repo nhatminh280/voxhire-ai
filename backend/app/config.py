@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     orchestrator_url: str = ""
     # Language prefixes the voice worker routes to the Orchestrator — mirrors
     # ai-services `orchestrator_languages`; only those sessions get events.
-    orchestrator_languages: list[str] = ["vi"]
+    orchestrator_languages: list[str] = ["vi", "en"]
     # Background POST budget; a timeout never fails the original API.
     orchestrator_event_timeout: float = 5.0
 
