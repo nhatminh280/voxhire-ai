@@ -207,7 +207,7 @@ async def _mint_observer_join(
         room=interview.room_name,
         identity=token_identity,
         name=(caller.email or _OBSERVER_NAME) if caller else _OBSERVER_NAME,
-        voice=settings.hr_voice_enabled,
+        mode=interview.active_session.mode,  # D19: hidden unless human-led
     )
     await activity_log_service.log(
         session,

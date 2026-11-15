@@ -43,34 +43,27 @@ def test_tokens_differ_per_identity():
     assert t1 != t2
 
 
-def test_observer_token_is_subscribe_only_by_default():
-    """P12: the observer token (voice off, the default) can publish nothing —
-    no tracks, no data — only subscribe."""
-    token = livekit_service.create_observer_token("room-1", "hr-iv-1")
-    grants = _jwt_claims(token)["video"]
-    assert grants["roomJoin"] is True
-    assert grants["room"] == "room-1"
-    assert grants["canSubscribe"] is True
+@pytest.mark.parametrize("mode", ["proctored", "ai_led"])
+def test_observer_is_hidden_and_publishes_nothing_without_an_interviewer_role(mode):
+    """D19: in an OA or AI-only screening the candidate never sees or hears HR."""
+    grants = _jwt_claims(livekit_service.create_observer_token("room-1", "hr-iv-1", mode=mode))["video"]
+    assert grants["roomJoin"] is True and grants["canSubscribe"] is True
+    assert grants["hidden"] is True
     assert grants["canPublish"] is False
     assert grants["canPublishData"] is False
     assert "canPublishSources" not in grants
 
 
-def test_observer_token_voice_grants_mic_publish_only():
-    """P14 tier 2 (HR_VOICE_ENABLED): voice=True grants the observer mic
-    publish ONLY — canPublishSources supersedes canPublish, so still no
-    camera, no screen share, no data messages."""
-    token = livekit_service.create_observer_token(
-        "room-1", "hr-iv-1", voice=True
-    )
-    grants = _jwt_claims(token)["video"]
-    assert grants["canSubscribe"] is True
+def test_interviewer_in_a_human_led_session_is_visible_with_camera_and_mic():
+    grants = _jwt_claims(
+        livekit_service.create_observer_token("room-1", "hr-iv-1", mode="human_led")
+    )["video"]
+    assert grants.get("hidden") in (None, False)
     assert grants["canPublish"] is True
-    assert grants["canPublishSources"] == ["MICROPHONE"]
+    assert sorted(grants["canPublishSources"]) == ["CAMERA", "MICROPHONE"]
     assert grants["canPublishData"] is False
 
 
-@pytest.mark.asyncio
 async def test_dispatch_interview_agent_creates_livekit_dispatch(monkeypatch):
     created = {}
 

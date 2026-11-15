@@ -168,7 +168,7 @@ def create_observer_token(
     identity: str,
     name: str | None = None,
     ttl: int | None = None,
-    voice: bool = False,
+    mode: str = "ai_led",
 ) -> str:
     """Mint a subscribe-only LiveKit JWT (HR observer, P12 tier 1).
 
@@ -176,19 +176,24 @@ def create_observer_token(
     tracks, no data messages. All HR control goes through the authenticated
     backend routes, never the room's data channel.
 
-    ``voice=True`` (P14 tier 2, HR_VOICE_ENABLED) additionally lets the
-    observer publish their MICROPHONE — ``can_publish_sources`` supersedes
-    ``can_publish``, so voice-on grants mic only: still no camera, no screen
-    share, no data messages.
+    ``mode`` (D19/D20, task 2.9): in a ``proctored`` (OA) or ``ai_led``
+    session the HR user joins HIDDEN and publishes nothing — the candidate
+    never sees or hears them (the P14 HR-voice mic grant is gone with D20;
+    HR queues a question for the AI instead). In a ``human_led`` session HR is
+    the interviewer: visible, camera + microphone, still no data messages
+    (control goes through the backend).
     """
-    grants = api.VideoGrants(
-        room_join=True,
-        room=room,
-        can_publish=voice,
-        can_publish_sources=["MICROPHONE"] if voice else None,
-        can_subscribe=True,
-        can_publish_data=False,
-    )
+    if mode == "human_led":
+        sources = ["CAMERA", "MICROPHONE"]
+        grants = api.VideoGrants(
+            room_join=True, room=room, can_subscribe=True, can_publish_data=False,
+            can_publish=True, can_publish_sources=sources,
+        )
+    else:
+        grants = api.VideoGrants(
+            room_join=True, room=room, can_subscribe=True, can_publish_data=False,
+            can_publish=False, hidden=True,
+        )
     token = (
         api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
         .with_identity(identity)
