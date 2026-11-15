@@ -9,9 +9,11 @@ import copy
 import json
 import logging
 import re
+import subprocess
 import time
 import tomllib
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from app.agents.inspector.domain.tools import quote_warning
@@ -38,6 +40,10 @@ from .schema import (
 )
 from .sessions import to_inspector_input
 
+ROOT = Path(__file__).parents[2]  # ai-services/
+# Code that the measurement depends on, relative to ``ROOT``.
+MEASURED_PATHS = ("app", "evaluation/inspector_bench")
+
 AGENT = "inspector"
 LANGUAGE = "vi"
 AGENT_LOGGER = "app.agents.inspector.agent"
@@ -49,6 +55,56 @@ CALLS_PER_RUN = 15
 INPUT_TOKENS = 6000
 LIKELY_OUTPUT_TOKENS = 300
 AGENT_ATTEMPTS = 2
+
+
+def _git(*args: str) -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout
+
+
+def git_head() -> str:
+    """Short HEAD of the repository, or ``unknown``."""
+    out = _git("rev-parse", "--short", "HEAD")
+    return (out or "").strip() or "unknown"
+
+
+def git_state() -> tuple[str, bool]:
+    """(HEAD, dirty): dirty means uncommitted changes in the measured code.
+
+    When git cannot tell, ``dirty`` is True (the safe answer).
+    """
+    status = _git("status", "--porcelain", "--", *MEASURED_PATHS)
+    return git_head(), status is None or bool(status.strip())
+
+
+def write_meta(out_dir: Path) -> None:
+    """Append the HEAD of this run to ``out_dir/meta.json`` (a list)."""
+    path = Path(out_dir) / "meta.json"
+    entries: list = []
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            loaded = []
+        entries = loaded if isinstance(loaded, list) else []
+    head, dirty = git_state()
+    entries.append(
+        {
+            "head": head,
+            "dirty": dirty,
+            "started": datetime.now().isoformat(timespec="seconds"),
+        }
+    )
+    path.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
 
 
 def load_models(path: Path) -> tuple[list[ModelEntry], AgentOverrides]:
@@ -274,6 +330,7 @@ def run_round(
     budget = Budget(cap_usd)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    write_meta(out)
     ordered = sorted(models, key=lambda m: m.ceiling)  # stable
     groups = [
         [m for m in ordered if not m.ceiling],

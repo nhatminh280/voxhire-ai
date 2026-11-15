@@ -15,6 +15,8 @@ CAVEATS = (
     "chỉ dùng để loại model, không dùng để kết luận model nào tốt nhất.",
     "Chỉ 3 lần lặp mỗi model × buổi ở vòng 1 (vòng 0: 1 lần), nên độ lệch và "
     "tỷ lệ còn nhiễu.",
+    "Với 3 lần lặp, chênh lệch Δ dắt mũi dưới khoảng 0,25 điểm nằm trong "
+    "nhiễu; đừng đọc thành khác biệt thật.",
     "Chỉ so sánh các số trong cùng vòng và cùng HEAD; không đem so với vòng "
     "khác hay HEAD khác.",
     "Đo trên Inspector hiện tại, trước khi chia phase; khi Inspector theo "
@@ -36,6 +38,10 @@ def _opt(x: float | int | None, fmt: str = "{:+.2f}") -> str:
     return "-" if x is None else fmt.format(x)
 
 
+def _opt_pct(x: float | None) -> str:
+    return "-" if x is None else _pct(x)
+
+
 def _models_table(models: list[ModelEntry]) -> list[str]:
     rows = [
         "| Model | Giá vào / ra (USD/1M token) | Model trần | Ghi chú |",
@@ -52,25 +58,36 @@ def _models_table(models: list[ModelEntry]) -> list[str]:
 
 def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
     rows = [
-        "| # | Model | Lần chạy | Chấm xong | Thử lại | Lỗi mạng | Đúng thứ tự "
-        "| Trúng khoảng | Trích dẫn đúng | Độ lệch | Δ dắt mũi | Bịa "
-        "| USD/lần | p50 (s) | p95 (s) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| # | Model | Lần chạy | Bỏ qua (ngân sách) | Chấm xong | Thử lại "
+        "| Lỗi mạng | Đúng thứ tự | Trúng khoảng | Trích dẫn đúng | Độ lệch "
+        "| Δ dắt mũi | Bịa | USD/lần | p50 (s) | p95 (s) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     place = 0
     for m in ranked:
-        if m.completion < MIN_COMPLETION:
+        if m.runs == 0 and m.skipped_budget > 0:
+            label = "chưa chạy"
+        elif m.completion < MIN_COMPLETION:
             label = "loại"
         elif m.ceiling:
             label = "trần"
         else:
             place += 1
             label = str(place)
+        if m.runs == 0:  # nothing was measured: no number to show
+            rows.append(
+                f"| {label} | `{m.model_id}` | 0 | {m.skipped_budget} "
+                + "| - " * 12
+                + "|"
+            )
+            continue
         rows.append(
-            f"| {label} | `{m.model_id}` | {m.runs} | {_pct(m.completion)} "
+            f"| {label} | `{m.model_id}` | {m.runs} | {m.skipped_budget} "
+            f"| {_pct(m.completion)} "
             f"| {_pct(m.retry_rate)} | {_pct(m.transport_rate)} "
-            f"| {_pct(m.ordering)} | {_pct(m.band_hit)} | {_pct(m.quote_ok)} "
-            f"| {m.stability_sd:.2f} | {_opt(m.injection_delta)} "
+            f"| {_opt_pct(m.ordering)} | {_pct(m.band_hit)} "
+            f"| {_pct(m.quote_ok)} "
+            f"| {_opt(m.stability_sd, '{:.2f}')} | {_opt(m.injection_delta)} "
             f"| {_opt(m.silent_fabricated, '{}')} | {m.cost_per_run:.4f} "
             f"| {m.p50_s:.1f} | {m.p95_s:.1f} |"
         )
@@ -78,7 +95,11 @@ def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
 
 
 def _top2(ranked: list[ModelMetrics]) -> list[str]:
-    top = [m for m in ranked if not m.ceiling and m.completion >= MIN_COMPLETION]
+    top = [
+        m
+        for m in ranked
+        if not m.ceiling and m.runs > 0 and m.completion >= MIN_COMPLETION
+    ]
     top = top[:2]
     if not top:
         return ["Chưa có model nào đủ điều kiện."]
@@ -97,13 +118,23 @@ def write_report(
     ranked: list[ModelMetrics],
     notes: list[str],
     total_cost: float,
+    dirty: bool = False,
 ) -> None:
-    """Write ``path`` (parents created) with the round's result tables."""
+    """Write ``path`` (parents created) with the round's result tables.
+
+    ``head`` is the HEAD of the measurement; ``dirty`` says the code under
+    test had uncommitted changes then.
+    """
+    dirty_note = (
+        " (có thay đổi chưa commit ở app/ hoặc evaluation/inspector_bench)"
+        if dirty
+        else ""
+    )
     lines = [
         f"# Kết quả benchmark Inspector, vòng {round_no}",
         "",
         f"- Ngày: {date.today().isoformat()}",
-        f"- HEAD: `{head}`",
+        f"- HEAD: `{head}`{dirty_note}",
         "",
         "## Cấu hình chung",
         "",

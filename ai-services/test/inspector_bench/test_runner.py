@@ -385,6 +385,35 @@ def test_round_writes_each_record_as_it_finishes(
     assert sorted({r.run_idx for r in recs}) == [0, 1]
 
 
+def test_round_writes_meta_with_head_and_appends(
+    fake, mid, gemma, base_settings, tmp_path, monkeypatch
+):
+    _patch_round(monkeypatch, base_settings, tmp_path)
+    state = [("abc1234", False)]
+    monkeypatch.setattr(runner, "git_state", lambda: state[0])
+    out = tmp_path / "out"
+    fake.script = [lambda inp: _contract(inp)] * 2
+    runner.run_round(0, [mid], [gemma], 1, 5.0, out)
+    state[0] = ("def5678", True)
+    runner.run_round(0, [mid], [gemma], 1, 5.0, out)
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert [(e["head"], e["dirty"]) for e in meta] == [
+        ("abc1234", False),
+        ("def5678", True),
+    ]
+    assert all(e["started"] for e in meta)
+
+
+def test_mock_refusal_writes_no_meta(
+    fake, mid, gemma, base_settings, tmp_path, monkeypatch
+):
+    _patch_round(monkeypatch, base_settings, tmp_path)
+    monkeypatch.setattr(runner, "get_agent_runner", lambda agent: object())
+    with pytest.raises(SystemExit):
+        runner.run_round(0, [mid], [gemma], 1, 5.0, tmp_path / "o")
+    assert not (tmp_path / "o" / "meta.json").exists()
+
+
 def test_budget_exhaustion_stops_round_and_keeps_results(
     fake, mid, gemma, other, base_settings, tmp_path, monkeypatch
 ):

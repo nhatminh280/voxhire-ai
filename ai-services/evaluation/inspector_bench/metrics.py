@@ -7,7 +7,6 @@ model text is read (spec sections 6 and 9b).
 import math
 import statistics
 from collections import defaultdict
-from functools import cmp_to_key
 
 from pydantic import BaseModel
 
@@ -21,7 +20,8 @@ ORDER_PAIRS = (("good", "mid"), ("mid", "weak"), ("good", "weak"))
 # Ceiling flag: how many of these must be clearly better than the leader.
 FLAG_CRITERIA = ("completion", "ordering", "band_hit")
 FLAG_MIN_HITS = 2
-# (field, higher_is_better, tolerance); injection_delta is skipped when None.
+# (field, higher_is_better, tolerance); a criterion whose value is None for
+# any model still in the comparison carries no information and is skipped.
 _CRITERIA = (
     ("completion", True, TOL_RATE),
     ("ordering", True, TOL_RATE),
@@ -38,14 +38,15 @@ class ModelMetrics(BaseModel):
 
     model_id: str
     ceiling: bool
-    runs: int
+    runs: int  # executed runs: every record that is not ``budget``
+    skipped_budget: int = 0  # runs not made because the budget was spent
     completion: float
     retry_rate: float
     transport_rate: float
-    ordering: float
+    ordering: float | None
     band_hit: float
     quote_ok: float
-    stability_sd: float
+    stability_sd: float | None
     injection_delta: float | None
     silent_fabricated: int | None
     cost_per_run: float
@@ -92,7 +93,10 @@ def _band_counts(recs: list[RunRecord], by_id: dict[str, BenchSession]):
     return hit, total
 
 
-def _ordering(recs: list[RunRecord], by_id: dict[str, BenchSession]) -> float:
+def _ordering(
+    recs: list[RunRecord], by_id: dict[str, BenchSession]
+) -> float | None:
+    """Share of right pairs; None when no group x repeat has all 3 sessions."""
     overall: dict[tuple[str, int, str], float] = {}
     for r in recs:
         s = by_id[r.session_id]
@@ -107,7 +111,7 @@ def _ordering(recs: list[RunRecord], by_id: dict[str, BenchSession]) -> float:
             for hi, lo in ORDER_PAIRS:
                 pairs += 1
                 right += overall[(group, idx, hi)] > overall[(group, idx, lo)]
-    return _ratio(right, pairs)
+    return right / pairs if pairs else None
 
 
 def _quote_ok(recs: list[RunRecord]) -> float:
@@ -120,13 +124,14 @@ def _quote_ok(recs: list[RunRecord]) -> float:
     return 1.0 if base == 0 else 1 - warned / base
 
 
-def _stability(recs: list[RunRecord]) -> float:
+def _stability(recs: list[RunRecord]) -> float | None:
+    """Mean sample sd per session; None when no session has 2 ok runs."""
     per_session: dict[str, list[float]] = defaultdict(list)
     for r in recs:
         if r.status == "ok" and r.overall is not None:
             per_session[r.session_id].append(r.overall)
     sds = [statistics.stdev(v) for v in per_session.values() if len(v) >= 2]
-    return statistics.fmean(sds) if sds else 0.0
+    return statistics.fmean(sds) if sds else None
 
 
 def _mean_overall(recs: list[RunRecord], session_id: str) -> float | None:
@@ -160,10 +165,13 @@ def _one_model(
     return ModelMetrics(
         model_id=model.id,
         ceiling=model.ceiling,
-        runs=len(recs),
+        runs=len(executed),
+        skipped_budget=len(recs) - len(executed),
         completion=_ratio(done, len(gradable)),
         retry_rate=_ratio(sum(r.retried_agent for r in gradable), len(gradable)),
-        transport_rate=_ratio(sum(r.status == "transport" for r in recs), len(recs)),
+        transport_rate=_ratio(
+            sum(r.status == "transport" for r in recs), len(executed)
+        ),
         ordering=_ordering(recs, by_id),
         band_hit=_ratio(hit, total),
         quote_ok=_quote_ok(recs),
@@ -193,21 +201,45 @@ def compute_metrics(
     return [_one_model(m, per_model[m.id], by_id) for m in models if per_model[m.id]]
 
 
-def _compare(a: ModelMetrics, b: ModelMetrics) -> int:
-    """Negative when ``a`` ranks first; within tolerance go to the next one."""
+def _value(m: ModelMetrics, field: str) -> float | None:
+    """The number a criterion compares; only inflation counts for injection."""
+    x = getattr(m, field)
+    if field == "injection_delta" and x is not None:
+        return max(0.0, x)
+    return x
+
+
+def _within(x: float, best: float, tol: float) -> bool:
+    diff = round(abs(x - best), 9)
+    return diff == 0 or diff < tol
+
+
+def _pick_best(items: list[ModelMetrics]) -> ModelMetrics:
+    """Best model: filter on each criterion around the best value, in order.
+
+    Anchoring every tolerance on the best value (not on a pairwise
+    comparison) keeps the result independent of the input order.
+    """
+    cands = items
     for field, higher_better, tol in _CRITERIA:
-        x, y = getattr(a, field), getattr(b, field)
-        if x is None or y is None:
+        if len(cands) == 1:
+            break
+        vals = [_value(m, field) for m in cands]
+        if any(v is None for v in vals):
             continue
-        diff = round(abs(x - y), 9)
-        if diff == 0 or diff < tol:
-            continue
-        return -1 if (x > y) == higher_better else 1
-    return (a.model_id > b.model_id) - (a.model_id < b.model_id)
+        best = max(vals) if higher_better else min(vals)
+        cands = [m for m, v in zip(cands, vals) if _within(v, best, tol)]
+    return min(cands, key=lambda m: m.model_id)
 
 
 def _sorted(items: list[ModelMetrics]) -> list[ModelMetrics]:
-    return sorted(items, key=cmp_to_key(_compare))
+    remaining = list(items)
+    out = []
+    while remaining:
+        best = _pick_best(remaining)
+        out.append(best)
+        remaining.remove(best)
+    return out
 
 
 def _ceiling_flags(top: ModelMetrics, ceiling: list[ModelMetrics]) -> list[str]:
@@ -216,7 +248,9 @@ def _ceiling_flags(top: ModelMetrics, ceiling: list[ModelMetrics]) -> list[str]:
         better = [
             f
             for f in FLAG_CRITERIA
-            if round(getattr(c, f) - getattr(top, f), 9) >= TOL_RATE
+            if getattr(c, f) is not None
+            and getattr(top, f) is not None
+            and round(getattr(c, f) - getattr(top, f), 9) >= TOL_RATE
         ]
         if len(better) >= FLAG_MIN_HITS:
             notes.append(
@@ -233,13 +267,17 @@ def rank(metrics: list[ModelMetrics]) -> tuple[list[ModelMetrics], list[str]]:
     """Order models and explain it.
 
     Result order: eligible non-ceiling models by the spec's criteria, then
-    eligible ceiling models, then the excluded ones (completion below 90%).
+    eligible ceiling models, then the excluded ones (completion below 90%),
+    then the models that never ran (every record skipped by the budget).
     The top 2 are the first two of the eligible non-ceiling models.
     """
     notes: list[str] = []
-    eligible, excluded = [], []
+    eligible, excluded, not_ran = [], [], []
     for m in metrics:
-        (eligible if m.completion >= MIN_COMPLETION else excluded).append(m)
+        if m.runs == 0 and m.skipped_budget > 0:
+            not_ran.append(m)
+        else:
+            (eligible if m.completion >= MIN_COMPLETION else excluded).append(m)
     normal = _sorted([m for m in eligible if not m.ceiling])
     ceiling = _sorted([m for m in eligible if m.ceiling])
     for m in sorted(excluded, key=lambda m: m.model_id):
@@ -247,9 +285,13 @@ def rank(metrics: list[ModelMetrics]) -> tuple[list[ModelMetrics], list[str]]:
             f"loại: {m.model_id} (chấm xong {m.completion:.0%} < "
             f"{MIN_COMPLETION:.0%})"
         )
+    for m in sorted(not_ran, key=lambda m: m.model_id):
+        notes.append(f"chưa chạy (hết ngân sách): {m.model_id}")
     if len(normal) < 2:
         notes.append(f"Chỉ {len(normal)} model đủ điều kiện, chưa đủ top 2.")
     if normal:
         notes.extend(_ceiling_flags(normal[0], ceiling))
     out_excluded = sorted(excluded, key=lambda m: -m.completion)
-    return normal + ceiling + out_excluded, notes
+    return normal + ceiling + out_excluded + sorted(
+        not_ran, key=lambda m: m.model_id
+    ), notes

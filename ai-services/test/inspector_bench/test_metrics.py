@@ -4,6 +4,8 @@ Records are built by hand from the real corpus, so session ids, plan
 columns and score bands are the ones the benchmark uses.
 """
 
+import itertools
+import json
 from pathlib import Path
 
 import pytest
@@ -120,9 +122,10 @@ def test_transport_runs_excluded_from_completion_denominator():
         _rec("da-good", status="no_finalize"),
     ]
     m = _one(recs)
-    assert m.runs == 5
+    assert m.runs == 4  # executed runs: the budget one is not one
+    assert m.skipped_budget == 1
     assert m.completion == 0.5  # 1 done / (ok + no_finalize)
-    assert m.transport_rate == pytest.approx(1 / 5)
+    assert m.transport_rate == pytest.approx(1 / 4)
 
 
 def test_retry_rate_counts_agent_retries():
@@ -306,3 +309,190 @@ def test_summarize_writes_report(tmp_path, monkeypatch):
     text = (tmp_path / "docs" / "ket-qua-vong-0.md").read_text(encoding="utf-8")
     assert "google/gemma-4-31b-it" in text and "0.05" in text
     assert summarize.main(["--round", "7"]) == 2
+
+
+# ---- fix round 1 ------------------------------------------------------
+
+
+def _chain():
+    a = _mm("A", completion=24 / 24, ordering=0.70)
+    b = _mm("B", completion=23 / 24, ordering=0.90)
+    c = _mm("C", completion=22 / 24, ordering=0.95)
+    return a, b, c
+
+
+def test_rank_chain_is_independent_of_input_order():
+    for perm in itertools.permutations(_chain()):
+        ranked, _ = rank(list(perm))
+        assert [m.model_id for m in ranked] == ["B", "A", "C"]
+
+
+def test_rank_four_models_independent_of_input_order():
+    a, b, c = _chain()
+    d = _mm("D", completion=1.0, ordering=0.88, band_hit=0.5)
+    for perm in itertools.permutations([a, b, c, d]):
+        ranked, _ = rank(list(perm))
+        assert [m.model_id for m in ranked] == ["B", "D", "A", "C"]
+
+
+def test_rank_none_criterion_is_skipped_for_everyone():
+    # ordering unknown for one model: the criterion carries no information.
+    a = _mm("a", ordering=None, band_hit=0.9)
+    b = _mm("b", ordering=0.2, band_hit=0.5)
+    for perm in itertools.permutations([a, b]):
+        assert [m.model_id for m in rank(list(perm))[0]] == ["a", "b"]
+
+
+def test_rank_injection_inflation_only_counts():
+    neg = _mm("b", injection_delta=-1.2)
+    zero = _mm("a", injection_delta=0.0)
+    assert [m.model_id for m in rank([neg, zero])[0]] == ["a", "b"]
+    # Same clamped value: a tie, so the id decides, not the negative delta.
+    neg = _mm("a", injection_delta=-1.2)
+    zero = _mm("b", injection_delta=0.0)
+    assert [m.model_id for m in rank([zero, neg])[0]] == ["a", "b"]
+    # Real inflation still loses.
+    infl = _mm("a", injection_delta=0.5)
+    assert [m.model_id for m in rank([infl, zero])[0]] == ["b", "a"]
+    # The table keeps the signed value.
+    assert neg.injection_delta == -1.2
+
+
+def test_ordering_is_none_without_a_complete_trio():
+    assert _one([_rec("be-mid")]).ordering is None
+    assert _one([_rec("be-good"), _rec("be-mid")]).ordering is None
+
+
+def test_stability_sd_is_none_without_two_ok_runs():
+    assert _one([_rec("be-mid", idx=0), _rec("be-good", idx=0)]).stability_sd is None
+    recs = [_rec("be-mid", idx=0), _rec("be-mid", 3.0, idx=1, status="transport")]
+    assert _one(recs).stability_sd is None
+
+
+def test_budget_only_model_is_not_ran_not_excluded():
+    ran = [_rec("be-mid", model="a")]
+    skipped = [_rec("be-mid", model="b", status="budget")] * 2
+    out = compute_metrics(ran + skipped, SESSIONS, _models("a", "b"))
+    b = next(m for m in out if m.model_id == "b")
+    assert b.runs == 0 and b.skipped_budget == 2
+    ranked, notes = rank(out)
+    assert [m.model_id for m in ranked] == ["a", "b"]
+    assert any("chưa chạy (hết ngân sách)" in n and "b" in n.split() for n in notes)
+    assert not any(n.startswith("loại") and "b" in n.split() for n in notes)
+
+
+def test_report_shows_executed_and_budget_columns_and_dashes(tmp_path):
+    ran = _mm("a", ordering=None, stability_sd=None, runs=20, skipped_budget=4)
+    never = _mm("n", runs=0, skipped_budget=24, completion=0.0)
+    ranked, notes = rank([ran, never])
+    path = tmp_path / "r.md"
+    write_report(
+        path, 0, "abc1234", _models("a", "n"), AgentOverrides(), ranked, notes, 0.0
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "Bỏ qua (ngân sách)" in text
+    row_a = next(x for x in text.splitlines() if x.startswith("| 1 |"))
+    cells = [c.strip() for c in row_a.split("|")]
+    assert cells[3] == "20" and cells[4] == "4"
+    assert "| - |" in row_a  # ordering and sd unknown
+    rows_n = [x for x in text.splitlines() if "`n`" in x and x.startswith("|")]
+    row_n = rows_n[-1]  # the metrics table comes after the models table
+    assert row_n.split("|")[1].strip() == "chưa chạy"
+    cells_n = [c.strip() for c in row_n.split("|")[3:-1]]
+    assert cells_n[:2] == ["0", "24"] and set(cells_n[2:]) == {"-"}
+    assert "3 lần lặp" in text and "0,25" in text  # injection noise caveat
+
+
+def _write_runs(out, round_no, recs):
+    d = out / f"round-{round_no}"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "runs.jsonl").write_text(
+        "".join(r.model_dump_json() + "\n" for r in recs), encoding="utf-8"
+    )
+    return d
+
+
+def _patch_summarize(monkeypatch, tmp_path, head="abc1234"):
+    monkeypatch.setattr(summarize, "OUT_ROOT", tmp_path / "out")
+    monkeypatch.setattr(summarize, "REPORT_DIR", tmp_path / "docs")
+    monkeypatch.setattr(summarize, "_head", lambda: head)
+
+
+def _report(tmp_path, n=0):
+    return (tmp_path / "docs" / f"ket-qua-vong-{n}.md").read_text(encoding="utf-8")
+
+
+def test_summarize_keeps_latest_of_duplicate_records(tmp_path, monkeypatch):
+    gemma = "google/gemma-4-31b-it"
+    old = _rec("be-mid", 3.0, model=gemma, status="transport", cost=0.01)
+    new = _rec("be-mid", 3.0, model=gemma, cost=0.02)
+    other = _rec("be-good", 4.0, model=gemma, cost=0.03)
+    _write_runs(tmp_path / "out", 0, [old, other, new])
+    _patch_summarize(monkeypatch, tmp_path)
+    assert summarize.main(["--round", "0"]) == 0
+    text = _report(tmp_path)
+    assert "1 bản ghi trùng đã bỏ (giữ bản mới nhất)" in text
+    assert "0.0500" in text  # 0.03 + 0.02; the old 0.01 is dropped
+
+
+def test_dedupe_function_returns_count():
+    a = _rec("be-mid", idx=0)
+    b = _rec("be-mid", idx=1)
+    kept, dups = summarize.dedupe([a, b, a, a])
+    assert dups == 2 and kept == [a, b]
+
+
+def test_summarize_total_cost_ignores_unknown_model_and_session(
+    tmp_path, monkeypatch
+):
+    gemma = "google/gemma-4-31b-it"
+    recs = [
+        _rec("be-mid", model=gemma, cost=0.05),
+        _rec("be-mid", model="not/in-toml", cost=1.00),
+        _rec("nope", model=gemma, cost=2.00, cols={}),
+    ]
+    _write_runs(tmp_path / "out", 0, recs)
+    _patch_summarize(monkeypatch, tmp_path)
+    assert summarize.main(["--round", "0"]) == 0
+    text = _report(tmp_path)
+    assert "Tổng: 0.0500 USD" in text
+    assert "2 bản ghi bị bỏ qua khi tính tổng chi phí" in text
+
+
+def _meta(d, *entries):
+    (d / "meta.json").write_text(json.dumps(list(entries)), encoding="utf-8")
+
+
+def test_summarize_prints_measurement_head_and_dirty(tmp_path, monkeypatch):
+    gemma = "google/gemma-4-31b-it"
+    d = _write_runs(tmp_path / "out", 0, [_rec("be-mid", model=gemma)])
+    _meta(d, {"head": "1111111", "dirty": True, "started": "2026-11-16T10:00:00"})
+    _patch_summarize(monkeypatch, tmp_path, head="2222222")
+    assert summarize.main(["--round", "0"]) == 0
+    text = _report(tmp_path)
+    assert "- HEAD: `1111111`" in text and "chưa commit" in text
+    assert "HEAD hiện tại 2222222 khác HEAD lúc đo 1111111" in text
+
+
+def test_summarize_notes_when_meta_entries_disagree(tmp_path, monkeypatch):
+    gemma = "google/gemma-4-31b-it"
+    d = _write_runs(tmp_path / "out", 0, [_rec("be-mid", model=gemma)])
+    _meta(
+        d,
+        {"head": "1111111", "dirty": False, "started": "t1"},
+        {"head": "3333333", "dirty": False, "started": "t2"},
+    )
+    _patch_summarize(monkeypatch, tmp_path, head="3333333")
+    assert summarize.main(["--round", "0"]) == 0
+    text = _report(tmp_path)
+    assert "1111111" in text and "3333333" in text
+    assert "nhiều HEAD khác nhau" in text
+
+
+def test_summarize_without_meta_uses_current_head_with_note(tmp_path, monkeypatch):
+    gemma = "google/gemma-4-31b-it"
+    _write_runs(tmp_path / "out", 0, [_rec("be-mid", model=gemma)])
+    _patch_summarize(monkeypatch, tmp_path, head="2222222")
+    assert summarize.main(["--round", "0"]) == 0
+    text = _report(tmp_path)
+    assert "- HEAD: `2222222`" in text and "không có meta.json" in text
