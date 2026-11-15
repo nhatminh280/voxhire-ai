@@ -136,6 +136,13 @@
       }
     ]
   },
+  "problem": {
+    "title": "merge_bookings",
+    "difficulty": "easy",
+    "statement": "Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\nMỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc. Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo giờ bắt đầu.\n\nVí dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]",
+    "function_name": "merge_bookings",
+    "starter_code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    pass\n"
+  },
   "problem_results": [
     {
       "index": 0,
@@ -143,7 +150,7 @@
       "submitted_at": 1999.0,
       "early": false,
       "auto_submitted": true,
-      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    \"\"\"Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\n    Mỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc.\n    Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ\n    (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo\n    giờ bắt đầu.\n\n    Ví dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]\n    \"\"\"\n    pass\n",
+      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    pass\n",
       "last_run": {
         "passed": 0,
         "total": 10,

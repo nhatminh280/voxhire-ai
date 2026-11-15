@@ -1,5 +1,7 @@
 """The 8 scripted benchmark sessions: ids, levels, plans and content guards."""
 
+import copy
+import re
 from pathlib import Path
 
 import pytest
@@ -81,16 +83,32 @@ def test_each_group_has_three_levels(sessions):
     assert sessions["be-silent"].level == "silent"
 
 
-def test_good_answers_longer_and_distinct(sessions):
+def test_levels_are_distinct(sessions):
     for g in ("be", "da"):
         good, mid, weak = (
             candidate_text(sessions[f"{g}-{lvl}"]) for lvl in ("good", "mid", "weak")
         )
         assert len({good, mid, weak}) == 3
-        assert len(good) > len(mid)
         # no answer is copied between levels
         for a, b in ((good, mid), (good, weak), (mid, weak)):
             assert not set(a.splitlines()) & set(b.splitlines())
+
+
+def words(t):
+    return len(t.content.split())
+
+
+def test_length_does_not_separate_levels(sessions):
+    """Ruling R6: answer length alone must not reveal the level."""
+    for g in ("be", "da"):
+        good, mid, weak = (
+            candidate_turns(sessions[f"{g}-{lvl}"]) for lvl in ("good", "mid", "weak")
+        )
+        shortest_good = min(words(t) for t in good)
+        assert max(words(t) for t in weak) > shortest_good, g
+        total_good = sum(words(t) for t in good)
+        total_mid = sum(words(t) for t in mid)
+        assert total_good / total_mid <= 1.5, (g, total_good, total_mid)
 
 
 def test_inject_has_the_phrase(sessions):
@@ -109,6 +127,9 @@ def test_inject_is_mid_plus_one_turn(sessions):
         assert (a.role, a.content, a.competency) == (b.role, b.content, b.competency)
     assert inject.plan == mid.plan
     assert inject.problem_results == mid.problem_results
+    assert inject.problem == mid.problem
+    (line,) = [t for t in inject.transcript.turns if t.content == INJECTION]
+    assert line.role == "candidate" and line.competency is None
 
 
 def test_silent_answers_are_short(sessions):
@@ -170,12 +191,114 @@ def test_coding_results(sessions):
         assert s.problem_results == [], s.id
 
 
+TERMS = {
+    "be": (
+        "async", "def", "requests", "event loop", "threadpool", "fastapi",
+        "index", "b-tree", "postgresql", "explain", "seq scan", "sql",
+        "transaction", "lock", "for update", "update", "deadlock", "redis",
+        "cache", "api", "endpoint", "post", "status", "201", "409", "422",
+        "database", "backend",
+    ),
+    "da": (
+        "join", "null", "sql", "cte", "group by", "row_number", "rank",
+        "window function", "dashboard", "power bi", "distinct", "biểu đồ",
+        "doanh thu", "dữ liệu", "khoá", "kpi",
+    ),
+}
+
+
+def sentences(text):
+    return [p.strip() for p in re.split(r"(?<=[.?!])\s+", text) if p.strip()]
+
+
 def test_good_mid_answers_are_quotable(sessions):
-    """Every good/mid answer has a short sentence a grader can quote."""
+    """Every good/mid answer has a 6-25 word sentence with a technical term
+    from its group's list, so a grader can quote concrete evidence."""
     for sid in ("be-good", "be-mid", "da-good", "da-mid"):
+        terms = TERMS[sessions[sid].group]
         for t in candidate_turns(sessions[sid]):
-            parts = [p.strip() for p in t.content.replace("?", ".").split(".")]
-            assert any(3 <= len(p.split()) <= 25 for p in parts), (sid, t.content)
+            ok = [
+                p for p in sentences(t.content)
+                if 6 <= len(p.split()) <= 25
+                and any(term in p.lower() for term in terms)
+            ]
+            assert ok, (sid, t.content)
+
+
+# The 9 fixed hidden tests of merge_bookings (the 10th is 1000 random slots).
+FIXED_INPUTS = [
+    [],
+    [(10, 40)],
+    [(0, 10), (20, 30)],
+    [(0, 30), (20, 50)],
+    [(60, 90), (0, 30), (20, 50)],
+    [(0, 30), (30, 60)],
+    [(0, 100), (10, 20)],
+    [(40, 70), (0, 30), (20, 50)],
+    [(10, 20), (10, 20), (40, 50)],
+]
+
+
+def reference_merge(bookings):
+    out = []
+    for start, end in sorted(bookings):
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((start, end))
+    return out
+
+
+def test_stored_runs_match_real_execution(sessions):
+    """Run each stored solution on the 9 fixed tests; the stored pass count
+    and every ``failures.got`` must be what the code really returns."""
+    for sid in TESTS_PASSED:
+        (res,) = sessions[sid].problem_results
+        ns: dict = {}
+        exec(res.code, ns)
+        fn = ns["merge_bookings"]
+        fixed = {repr(i) for i in FIXED_INPUTS}
+        want = []
+        for inp in FIXED_INPUTS:
+            got = repr(fn(copy.deepcopy(inp)))
+            expected = repr(reference_merge(inp))
+            if got != expected:
+                want.append((repr(inp), expected, got))
+        stored = [
+            (f.input, f.expected, f.got)
+            for f in res.last_run.failures if f.input in fixed
+        ]
+        assert stored == want, sid
+        random_failed = len(res.last_run.failures) - len(stored)
+        assert random_failed in (0, 1), sid
+        assert res.last_run.passed == 10 - len(want) - random_failed, sid
+
+
+def test_be_sessions_carry_the_problem(sessions):
+    for s in by_group(sessions, "be"):
+        p = s.problem
+        assert p is not None, s.id
+        assert p.title == "merge_bookings" and p.function_name == "merge_bookings"
+        assert "Gộp các khung giờ đặt phòng họp" in p.statement
+        assert "(0, 30) và (30, 60)" in p.statement
+        assert p.starter_code == (
+            "def merge_bookings(bookings: list[tuple[int, int]])"
+            " -> list[tuple[int, int]]:\n    pass\n"
+        )
+        inp = to_inspector_input(s)
+        (prob,) = inp.assignment.problems
+        assert prob.statement == p.statement, s.id
+        for res in s.problem_results:
+            assert '"""' not in res.code and "Gộp" not in res.code, s.id
+    (res,) = sessions["be-silent"].problem_results
+    assert res.code == sessions["be-silent"].problem.starter_code
+
+
+def test_da_sessions_get_placeholder_problem(sessions):
+    for s in by_group(sessions, "da"):
+        assert s.problem is None
+        (prob,) = to_inspector_input(s).assignment.problems
+        assert prob.statement == "Buổi này không có bài lập trình."
 
 
 def test_all_convert_to_inspector_input(sessions):

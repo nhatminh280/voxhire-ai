@@ -59,7 +59,7 @@
       },
       {
         "role": "candidate",
-        "content": "Dạ, `async def` thì dùng khi có thao tác bất đồng bộ, ví dụ gọi database hay gọi API bên ngoài, còn `def` thì dùng cho các hàm bình thường. Nếu gọi `requests` trong `async def` thì nó sẽ bị chặn, chương trình chạy chậm hơn. Em nghĩ nên dùng thư viện async cho đúng. Cụ thể bên trong FastAPI xử lý thế nào thì em chưa tìm hiểu kỹ. Em thấy tài liệu FastAPI có nói nếu không chắc thì cứ dùng `def` thường. Dự án của em thì em hay để `async def` hết, chạy cũng ổn.",
+        "content": "Dạ, `async def` thì dùng khi có thao tác bất đồng bộ, ví dụ gọi database hay gọi API bên ngoài, còn `def` thì dùng cho các hàm bình thường. Bất đồng bộ nghĩa là trong lúc chờ thì chương trình có thể làm việc khác chứ không đứng yên. Nếu gọi `requests` trong `async def` thì nó sẽ bị chặn, chương trình chạy chậm hơn. Em nghĩ nên dùng thư viện async cho đúng, ví dụ httpx. Cụ thể bên trong FastAPI xử lý thế nào thì em chưa tìm hiểu kỹ. Em thấy tài liệu FastAPI có nói nếu không chắc thì cứ dùng `def` thường. Dự án của em thì em hay để `async def` hết, chạy cũng ổn. Em nghĩ quan trọng nhất là code chạy đúng trước, còn tối ưu thì để sau khi có người dùng thật.",
         "ts": 23.0,
         "competency": "technical_depth",
         "phase": "qa"
@@ -67,87 +67,94 @@
       {
         "role": "agent",
         "content": "Bạn giải thích giúp index trong PostgreSQL hoạt động như thế nào? Có trường hợp nào thêm index mà truy vấn vẫn không nhanh hơn không?",
-        "ts": 72.6,
+        "ts": 92.4,
         "competency": "technical_depth",
         "phase": "qa"
       },
       {
         "role": "candidate",
-        "content": "Dạ, index giống như mục lục của cuốn sách, giúp database tìm dữ liệu nhanh hơn mà không phải quét hết bảng. Em thường tạo index cho các cột hay dùng trong WHERE. Trường hợp không nhanh hơn thì chắc là khi bảng còn ít dữ liệu. Ngoài ra em nghĩ index nhiều quá cũng không tốt nhưng em chưa rõ lý do cụ thể. Trong dự án môn học em có tạo index cho cột email ở bảng users, vì lúc đăng nhập hay tìm theo email. Còn nhanh hơn bao nhiêu thì em chưa đo.",
-        "ts": 86.0,
+        "content": "Dạ, index giống như mục lục của cuốn sách, giúp database tìm dữ liệu nhanh hơn mà không phải quét hết bảng. Em thường tạo index cho các cột hay dùng trong WHERE. Trường hợp không nhanh hơn thì chắc là khi bảng còn ít dữ liệu. Ngoài ra em nghĩ index nhiều quá cũng không tốt nhưng em chưa rõ lý do cụ thể. Trong dự án môn học em có tạo index cho cột email ở bảng users, vì lúc đăng nhập hay tìm theo email. Còn nhanh hơn bao nhiêu thì em chưa đo. Em nghĩ index rất quan trọng với bảng lớn, nên khi thiết kế database em sẽ để ý cột nào hay được tìm kiếm.",
+        "ts": 105.8,
         "competency": "technical_depth",
         "phase": "qa"
       },
       {
         "role": "agent",
         "content": "Giả sử endpoint `GET /orders?customer_id=...` trước đây trả về trong khoảng 200 ms, nhưng khi bảng orders lên 5 triệu dòng thì mất 4 giây. Bạn điều tra và xử lý theo các bước nào?",
-        "ts": 134.6,
+        "ts": 165.2,
         "competency": "problem_solving",
         "phase": "qa"
       },
       {
         "role": "candidate",
-        "content": "Dạ, em sẽ xem câu truy vấn có vấn đề gì không, chắc là do bảng lớn quá nên chạy chậm. Em sẽ thử thêm index cho cột customer_id. Nếu vẫn chậm thì em có thể thêm phân trang để mỗi lần lấy ít dữ liệu hơn. Hoặc là dùng cache, ví dụ Redis. Em nghĩ cũng nên xem log xem có lỗi gì không. Nói chung là em sẽ thử từng cách, cách nào nhanh hơn thì giữ lại.",
-        "ts": 151.6,
+        "content": "Dạ, chắc là do bảng lớn quá nên chạy chậm. Em sẽ chạy EXPLAIN xem có dùng index không rồi thêm index cho cột customer_id. Nếu vẫn chậm thì em có thể thêm phân trang để mỗi lần lấy ít dữ liệu hơn. Hoặc là dùng cache, ví dụ Redis. Em nghĩ cũng nên xem log xem có lỗi gì không. Nói chung là em sẽ thử từng cách, cách nào nhanh hơn thì giữ lại.",
+        "ts": 182.2,
         "competency": "problem_solving",
         "phase": "qa"
       },
       {
         "role": "agent",
         "content": "Hai request đặt hàng đến cùng lúc và cùng trừ tồn kho của một sản phẩm, đôi khi tồn kho bị âm. Bạn nghĩ nguyên nhân là gì và xử lý thế nào?",
-        "ts": 192.6,
+        "ts": 221.4,
         "competency": "problem_solving",
         "phase": "qa"
       },
       {
         "role": "candidate",
-        "content": "Dạ, cái này là do hai request chạy song song nên bị xung đột dữ liệu. Em sẽ dùng transaction để xử lý, hoặc dùng lock để một lúc chỉ có một request được trừ tồn kho. Em nghĩ như vậy là sẽ không bị âm nữa. Lúc học môn cơ sở dữ liệu em có đọc về các mức isolation, nhưng em chưa áp dụng thực tế nên không nhớ chi tiết từng mức.",
-        "ts": 208.8,
+        "content": "Dạ, cái này là do hai request chạy song song nên bị xung đột dữ liệu. Em sẽ mở transaction rồi `SELECT ... FOR UPDATE` dòng sản phẩm, để một lúc chỉ có một request được trừ tồn kho. Em nghĩ như vậy là sẽ không bị âm nữa. Lúc học môn cơ sở dữ liệu em có đọc về các mức isolation, nhưng em chưa áp dụng thực tế nên không nhớ chi tiết từng mức.",
+        "ts": 237.6,
         "competency": "problem_solving",
         "phase": "qa"
       },
       {
         "role": "agent",
         "content": "Khi thiết kế REST API cho chức năng đặt hàng, bạn đặt tên endpoint và chọn status code như thế nào? Ví dụ khi tạo đơn thành công, khi dữ liệu gửi lên không hợp lệ, và khi khách bấm đặt hàng hai lần.",
-        "ts": 247.6,
+        "ts": 277.2,
         "competency": "domain_knowledge",
         "phase": "qa"
       },
       {
         "role": "candidate",
         "content": "Dạ, em sẽ đặt là `POST /orders` để tạo đơn, tạo thành công thì trả 200 hoặc 201. Dữ liệu không hợp lệ thì trả 400. Còn trường hợp bấm hai lần thì em nghĩ frontend nên khoá nút sau khi bấm. Ngoài ra em sẽ để tài liệu Swagger mà FastAPI tạo sẵn cho frontend xem. Khi có lỗi thì em trả thêm một câu thông báo cho người dùng.",
-        "ts": 268.2,
+        "ts": 297.9,
         "competency": "domain_knowledge",
         "phase": "qa"
       },
       {
         "role": "agent",
         "content": "Câu cuối phần hỏi đáp: bạn kể ngắn về một dự án backend bạn tâm đắc nhất, và giải thích sao cho một người không làm kỹ thuật cũng hiểu nó giải quyết vấn đề gì.",
-        "ts": 305.1,
+        "ts": 334.8,
         "competency": "communication",
         "phase": "qa"
       },
       {
         "role": "candidate",
-        "content": "Dạ, em có làm một dự án web bán hàng bằng FastAPI trong môn học. Hệ thống có đăng nhập, quản lý sản phẩm, giỏ hàng, rồi đặt hàng. Em làm phần backend, viết các API cho frontend gọi. Dự án giúp người dùng mua hàng online tiện hơn. Em học được nhiều thứ về cách làm API. Nhóm em có bốn người, em làm backend cùng một bạn nữa. Lúc đầu hơi khó vì chưa quen chia việc, nhưng sau đó thì ổn. Cuối kỳ nhóm em demo được hết chức năng.",
-        "ts": 322.5,
+        "content": "Dạ, em có làm một dự án web bán hàng bằng FastAPI trong môn học. Hệ thống có đăng nhập, quản lý sản phẩm, giỏ hàng, rồi đặt hàng. Em làm phần backend, viết các API cho frontend gọi. Dự án giúp người dùng mua hàng online tiện hơn. Em học được nhiều thứ về cách làm API. Nhóm em có bốn người, em làm backend cùng một bạn nữa. Lúc đầu hơi khó vì chưa quen chia việc, nhưng sau đó thì ổn. Cuối kỳ nhóm em demo được hết chức năng. Em nghĩ dự án này giúp em hiểu backend làm việc như thế nào.",
+        "ts": 352.2,
         "competency": "communication",
         "phase": "qa"
       }
     ]
   },
+  "problem": {
+    "title": "merge_bookings",
+    "difficulty": "easy",
+    "statement": "Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\nMỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc. Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo giờ bắt đầu.\n\nVí dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]",
+    "function_name": "merge_bookings",
+    "starter_code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    pass\n"
+  },
   "problem_results": [
     {
       "index": 0,
-      "started_at": 382.0,
-      "submitted_at": 2122.0,
+      "started_at": 412.0,
+      "submitted_at": 2152.0,
       "early": false,
       "auto_submitted": false,
-      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    \"\"\"Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\n    Mỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc.\n    Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ\n    (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo\n    giờ bắt đầu.\n\n    Ví dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]\n    \"\"\"\n    result = []\n    for b in bookings:\n        if result and b[0] <= result[-1][1]:\n            result[-1] = (result[-1][0], b[1])\n        else:\n            result.append(b)\n    return result\n",
+      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    result = []\n    for b in bookings:\n        if result and b[0] <= result[-1][1]:\n            result[-1] = (result[-1][0], b[1])\n        else:\n            result.append(b)\n    return result\n",
       "last_run": {
         "passed": 6,
         "total": 10,
-        "ts": 2082.0,
+        "ts": 2112.0,
         "failures": [
           {
             "input": "[(60, 90), (0, 30), (20, 50)]",

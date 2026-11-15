@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.contracts import (
+    CodingProblem,
     PlanContract,
     ProblemResult,
     ScoreColumn,
@@ -44,6 +45,8 @@ class BenchSession(BaseModel):
     position: str
     plan: PlanContract
     transcript: TranscriptContract
+    # The coding problem the candidate saw; None when the session has none.
+    problem: CodingProblem | None = None
     problem_results: list[ProblemResult] = Field(default_factory=list)
     expected: Expected
 

@@ -15,6 +15,7 @@ from .schema import BenchSession
 
 FAKE_CANDIDATE = "Ứng viên giả"
 _FALLBACK_QUESTION = "Hãy giới thiệu ngắn gọn về bản thân."
+NO_PROBLEM = "Buổi này không có bài lập trình."
 
 
 def load_sessions(root: Path) -> list[BenchSession]:
@@ -50,7 +51,10 @@ def _minimal_assignment(s: BenchSession) -> AssignmentContract:
         ],
         qa_questions=qa,
         problems=[
-            CodingProblem(title="p0", difficulty=Difficulty.easy, statement="...")
+            s.problem
+            or CodingProblem(
+                title="p0", difficulty=Difficulty.easy, statement=NO_PROBLEM
+            )
         ],
     )
 

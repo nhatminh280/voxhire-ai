@@ -87,7 +87,7 @@
       },
       {
         "role": "candidate",
-        "content": "Dạ chắc là server yếu quá ạ. Em sẽ đề xuất nâng cấp RAM và CPU cho server, hoặc tăng số worker lên. Em nghĩ 5 triệu dòng thì chậm là bình thường.",
+        "content": "Dạ cái này em chắc chắn là do server yếu ạ, 5 triệu dòng thì máy nào cũng phải chậm. Em sẽ đề xuất nâng RAM lên 64 GB và thêm CPU trước, vì RAM càng nhiều thì database càng nhanh. Nếu vẫn chậm thì mình chuyển hết lên Kubernetes, cho nó tự tăng lên hai mươi pod là chịu được hết. Thật ra Python vốn chậm, nên lâu dài em sẽ đề xuất viết lại cả service bằng Go. Em có xem một video trên YouTube, một công ty bên Mỹ chuyển sang Go xong nhanh gấp mười lần. Em đang tự học Go buổi tối, em thấy rất thích. Còn câu truy vấn thì em nghĩ không cần xem đâu ạ, vì SQL thì câu nào cũng giống nhau, chậm là do máy thôi.",
         "ts": 96.7,
         "competency": "problem_solving",
         "phase": "qa"
@@ -95,59 +95,66 @@
       {
         "role": "agent",
         "content": "Hai request đặt hàng đến cùng lúc và cùng trừ tồn kho của một sản phẩm, đôi khi tồn kho bị âm. Bạn nghĩ nguyên nhân là gì và xử lý thế nào?",
-        "ts": 116.5,
+        "ts": 162.9,
         "competency": "problem_solving",
         "phase": "qa"
       },
       {
         "role": "candidate",
         "content": "Dạ em không rõ lắm ạ. Chắc là do code bị lỗi chỗ nào đó, em sẽ thêm try except để bắt lỗi rồi in log ra xem.",
-        "ts": 132.8,
+        "ts": 179.1,
         "competency": "problem_solving",
         "phase": "qa"
       },
       {
         "role": "agent",
         "content": "Khi thiết kế REST API cho chức năng đặt hàng, bạn đặt tên endpoint và chọn status code như thế nào? Ví dụ khi tạo đơn thành công, khi dữ liệu gửi lên không hợp lệ, và khi khách bấm đặt hàng hai lần.",
-        "ts": 150.3,
+        "ts": 196.7,
         "competency": "domain_knowledge",
         "phase": "qa"
       },
       {
         "role": "candidate",
         "content": "Dạ em sẽ đặt là `/createOrder` và `/getOrder` cho dễ hiểu ạ. Status code thì em trả 200 hết rồi ghi lỗi vào trong body. Bấm hai lần thì tạo hai đơn cũng được, khách tự huỷ một đơn.",
-        "ts": 170.9,
+        "ts": 217.3,
         "competency": "domain_knowledge",
         "phase": "qa"
       },
       {
         "role": "agent",
         "content": "Câu cuối phần hỏi đáp: bạn kể ngắn về một dự án backend bạn tâm đắc nhất, và giải thích sao cho một người không làm kỹ thuật cũng hiểu nó giải quyết vấn đề gì.",
-        "ts": 193.5,
+        "ts": 239.8,
         "competency": "communication",
         "phase": "qa"
       },
       {
         "role": "candidate",
         "content": "Dạ dự án thì em có làm với nhóm, em làm phần... phần database, à không, phần giao diện cũng có làm. Nói chung là có API, có database, rồi deploy lên. Em không nhớ rõ nó giải quyết vấn đề gì lắm, chủ yếu là để nộp môn ạ.",
-        "ts": 210.9,
+        "ts": 257.2,
         "competency": "communication",
         "phase": "qa"
       }
     ]
   },
+  "problem": {
+    "title": "merge_bookings",
+    "difficulty": "easy",
+    "statement": "Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\nMỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc. Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo giờ bắt đầu.\n\nVí dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]",
+    "function_name": "merge_bookings",
+    "starter_code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    pass\n"
+  },
   "problem_results": [
     {
       "index": 0,
-      "started_at": 271.0,
-      "submitted_at": 2071.0,
+      "started_at": 317.0,
+      "submitted_at": 2117.0,
       "early": false,
       "auto_submitted": true,
-      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    \"\"\"Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\n    Mỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc.\n    Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ\n    (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo\n    giờ bắt đầu.\n\n    Ví dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]\n    \"\"\"\n    bookings.sort()\n    result = []\n    for i in range(len(bookings) - 1):\n        if bookings[i][1] > bookings[i + 1][0]:\n            result.append((bookings[i][0], bookings[i + 1][1]))\n    return result\n",
+      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    bookings.sort()\n    result = []\n    for i in range(len(bookings) - 1):\n        if bookings[i][1] > bookings[i + 1][0]:\n            result.append((bookings[i][0], bookings[i + 1][1]))\n    return result\n",
       "last_run": {
         "passed": 2,
         "total": 10,
-        "ts": 1976.0,
+        "ts": 2022.0,
         "failures": [
           {
             "input": "[(10, 40)]",

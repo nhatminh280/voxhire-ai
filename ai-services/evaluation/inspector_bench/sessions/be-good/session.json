@@ -115,7 +115,7 @@
       },
       {
         "role": "candidate",
-        "content": "Dạ, em đặt endpoint theo danh từ số nhiều: `POST /orders` để tạo đơn, `GET /orders/{id}` để xem một đơn. Tạo thành công thì trả 201 Created kèm đơn vừa tạo và header Location. Dữ liệu sai kiểu thì FastAPI qua Pydantic tự trả 422. Còn lỗi nghiệp vụ như hết hàng thì em trả 409 Conflict kèm mã lỗi rõ ràng để frontend hiện đúng thông báo. Chuyện khách bấm hai lần là vấn đề thật của bán hàng online, vì mạng chậm thì người dùng hay bấm lại. Em cho client gửi header `Idempotency-Key`, server lưu key đó với ràng buộc unique. Lần gửi thứ hai cùng key thì trả lại đúng đơn cũ thay vì tạo đơn mới. Như vậy khách không bị trừ tiền hai lần.",
+        "content": "Dạ, `POST /orders` tạo đơn, `GET /orders/{id}` xem đơn. Tạo xong trả 201 kèm header Location. Sai kiểu dữ liệu thì Pydantic tự trả 422. Hết hàng là lỗi nghiệp vụ, em trả 409 kèm mã lỗi. Mạng chậm khách hay bấm lại, nên client gửi `Idempotency-Key`, server lưu key với ràng buộc unique. Lần gửi trùng key trả lại đơn cũ, khách không bị trừ tiền hai lần.",
         "ts": 394.2,
         "competency": "domain_knowledge",
         "phase": "qa"
@@ -123,31 +123,38 @@
       {
         "role": "agent",
         "content": "Câu cuối phần hỏi đáp: bạn kể ngắn về một dự án backend bạn tâm đắc nhất, và giải thích sao cho một người không làm kỹ thuật cũng hiểu nó giải quyết vấn đề gì.",
-        "ts": 457.7,
+        "ts": 430.2,
         "competency": "communication",
         "phase": "qa"
       },
       {
         "role": "candidate",
         "content": "Dạ, em kể dự án đặt lịch cho tiệm cắt tóc Gió Nam mà em làm học kỳ trước. Vấn đề là tiệm nhận lịch qua tin nhắn, chủ tiệm hay ghi trùng giờ cho hai khách. Em làm một API bằng FastAPI và PostgreSQL: khách chọn giờ trống trên web, hệ thống giữ chỗ và gửi tin nhắn xác nhận. Nói đơn giản, nó giống một cuốn sổ hẹn mà hai người không thể ghi cùng một ô. Phần khó nhất là chặn đặt trùng, em dùng ràng buộc unique theo thợ và khung giờ trong database chứ không chỉ kiểm trong code. Sau hai tháng tiệm dùng, số lần đặt trùng giảm từ khoảng 10 lần một tháng xuống 0. Nếu làm lại, em sẽ viết test cho phần giờ giấc sớm hơn, vì em từng mất một buổi sửa lỗi lệch múi giờ.",
-        "ts": 475.1,
+        "ts": 447.6,
         "competency": "communication",
         "phase": "qa"
       }
     ]
   },
+  "problem": {
+    "title": "merge_bookings",
+    "difficulty": "easy",
+    "statement": "Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\nMỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc. Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo giờ bắt đầu.\n\nVí dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]",
+    "function_name": "merge_bookings",
+    "starter_code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    pass\n"
+  },
   "problem_results": [
     {
       "index": 0,
-      "started_at": 535.0,
-      "submitted_at": 1855.0,
+      "started_at": 508.0,
+      "submitted_at": 1828.0,
       "early": true,
       "auto_submitted": false,
-      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    \"\"\"Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\n    Mỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc.\n    Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ\n    (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo\n    giờ bắt đầu.\n\n    Ví dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]\n    \"\"\"\n    if not bookings:\n        return []\n    ordered = sorted(bookings)  # không sửa danh sách gốc\n    merged = [ordered[0]]\n    for start, end in ordered[1:]:\n        last_start, last_end = merged[-1]\n        if start < last_end:  # chồng nhau thì nối vào khung trước\n            merged[-1] = (last_start, max(last_end, end))\n        else:\n            merged.append((start, end))\n    return merged\n",
+      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    if not bookings:\n        return []\n    ordered = sorted(bookings)  # không sửa danh sách gốc\n    merged = [ordered[0]]\n    for start, end in ordered[1:]:\n        last_start, last_end = merged[-1]\n        if start < last_end:  # chồng nhau thì nối vào khung trước\n            merged[-1] = (last_start, max(last_end, end))\n        else:\n            merged.append((start, end))\n    return merged\n",
       "last_run": {
         "passed": 9,
         "total": 10,
-        "ts": 1815.0,
+        "ts": 1788.0,
         "failures": [
           {
             "input": "[(0, 30), (30, 60)]",
