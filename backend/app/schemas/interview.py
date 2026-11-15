@@ -467,5 +467,9 @@ class UiCommandRequest(BaseModel):
     session to that problem; ``ui:timer_warning`` payload ``{phase}``.
     """
 
-    type: Literal["ui:problem", "ui:timer_warning"]
+    # ui:phase {phase_id, kind, deadline, problem_refs} — a snapshot phase is on
+    # screen (SOW-11); ui:show_text {text} — a line shown when TTS failed
+    # (SOW-08); ui:paused {reason} / ui:resumed — the session paused / resumed.
+    type: Literal["ui:problem", "ui:timer_warning", "ui:phase", "ui:show_text", "ui:paused",
+                  "ui:resumed"]
     payload: dict = Field(default_factory=dict)

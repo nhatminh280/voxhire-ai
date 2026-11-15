@@ -814,6 +814,16 @@ async def ui_command(
         )
 
     message: dict = {**req.payload, "type": req.type}
+    if req.type == "ui:phase":
+        # The phase's server deadline is the timer a reload restores (D13).
+        deadline = req.payload.get("deadline")
+        if deadline is not None and (isinstance(deadline, bool) or not isinstance(deadline, (int, float))):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="ui:phase 'deadline' must be epoch seconds or null",
+            )
+        interview.problem_deadline = float(deadline) if deadline is not None else None
+        await session.commit()
     if req.type == "ui:problem":
         index = req.payload.get("index")
         deadline = req.payload.get("deadline")
