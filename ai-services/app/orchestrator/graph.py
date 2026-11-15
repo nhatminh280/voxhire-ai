@@ -71,6 +71,19 @@ class Session:
         return session
 
     @classmethod
+    def create_from_context(cls, interview_id: str, ctx: InterviewContext, ports: Ports, rules: TimingRules,
+                            checkpointer: BaseCheckpointSaver) -> "Session":
+        """Start a session from a ready context (v2: ``scheduled``, no event applied, no port called).
+
+        The graph stops at ``wait`` at once, so the runner does not run. ``ValueError`` if it exists.
+        """
+        session = cls(interview_id, build_graph(Runner(ports, rules), checkpointer))
+        if session._graph.get_state(session._config).values:
+            raise ValueError(f"session {interview_id!r} already exists: use Session.attach")
+        session._graph.invoke({"ctx": ctx.model_dump(mode="json"), "pending": [], "trace": []}, session._config)
+        return session
+
+    @classmethod
     def attach(cls, interview_id: str, ports: Ports, checkpointer: BaseCheckpointSaver,
                rules: TimingRules | None = None) -> "Session":
         """Re-open a session from its checkpoints (e.g. after the process crashed)."""

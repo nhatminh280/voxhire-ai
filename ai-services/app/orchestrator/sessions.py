@@ -29,16 +29,20 @@ from app.contracts import (
     InterviewContext,
     InterviewRequest,
     InterviewState as S,
+    SessionCreate,
     TranscriptTurn,
     Variant,
     clean_asr,
+    session_body_hash,
 )
-from app.orchestrator.actions import END_STATES, actions_from_trace
+from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.config import TimingRules
+from app.orchestrator.errors import Conflict
 from app.orchestrator.fsm import mic_line_due
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
-from app.orchestrator.progress import hr_questions_of, progress_of
+from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
+from app.orchestrator.v2_build import context_from_spec
 
 PortsFactory = Callable[[], Ports]
 # Glue hooks (K3, K4); both run in the event loop, so they must not block.
@@ -70,6 +74,19 @@ class SessionView(BaseModel):
     retracted: int = 0  # S4: agent lines a merged candidate turn took back (the worker drops that many)
     progress: dict | None = None  # parts + question number, no question text (broadcast to the room)
     hr_questions: list[dict] = Field(default_factory=list)  # the HR observer's live questions (HR only)
+    # v2 only (spec 4.2); a v1 view leaves them at their defaults and the v1 route serves ``V1_VIEW_FIELDS``
+    session_type: str | None = None
+    mode: str | None = None
+    duplicate: bool = False
+    last_seq: int = 0  # wave 1: no webhook yet
+    hr_decision: dict | None = None  # {"reason", "since", "options"} while the session waits for HR
+
+
+# What a v1 caller has always got from a view: the v1 route returns only these.
+V1_VIEW_FIELDS = frozenset({"interview_id", "state", "created", "actions", "rejected", "queued", "retracted",
+                            "progress", "hr_questions"})
+# What HR can choose at ``awaiting_hr`` in wave 1 (reschedule and continue come in wave 2).
+_HR_OPTIONS_V2 = ["cancel", "score_partial"]
 
 
 class SessionVocabulary(BaseModel):
@@ -160,6 +177,31 @@ class SessionStore:
             session, trace = await asyncio.to_thread(make)
             self._sessions[interview_id] = session
             return await self._view(session, created=True, trace=trace)
+
+    async def create_v2(self, spec: SessionCreate) -> SessionView:
+        """Start a v2 session at ``scheduled``: no port is called (no plan, no link, no LLM).
+
+        Under the session's lock. One that exists with the same body hash is returned as it is now
+        (``created=False``); a different body, or a v1 session, is a ``Conflict``.
+        """
+        session_id = spec.session_id
+        self._check_id(session_id)
+        body_hash = session_body_hash(spec)
+        async with self._lock(session_id):
+            if session_id in self._sessions or await self._has_checkpoint(session_id):
+                session = await self._open(session_id)
+                if (await self._ctx(session)).create_hash != body_hash:
+                    raise Conflict(f"session {session_id!r} exists with a different body")
+                return await self._view(session, created=False)
+            ctx = context_from_spec(spec, body_hash, self._rules)  # the body's scheduled_at stays (not the server's)
+
+            def make() -> Session:  # one thread: factory and graph
+                return Session.create_from_context(session_id, ctx, self.ports_factory(), self._rules,
+                                                   self._checkpointer)
+
+            session = await asyncio.to_thread(make)
+            self._sessions[session_id] = session
+            return await self._view(session, created=True)
 
     async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
                    action_filter: ActionFilter | None = None) -> SessionView:
@@ -388,6 +430,16 @@ class SessionStore:
         actions = actions_from_trace(trace, problem)
         if action_filter is not None:
             actions = action_filter(ctx, actions)
+        extra: dict[str, Any] = {}
+        progress = progress_of(ctx)
+        if ctx.spec is not None:  # v2: its own progress, no voice or screen actions, its type and HR options
+            actions = v2_actions(ctx.spec, actions)
+            progress = progress_v2(ctx)
+            extra = {"session_type": ctx.spec.session_type.value,
+                     "mode": ctx.spec.mode.value if ctx.spec.mode is not None else None}
+            if ctx.state == S.awaiting_hr:
+                extra["hr_decision"] = {"reason": ctx.hr_reason, "since": ctx.awaiting_hr_since,
+                                        "options": list(_HR_OPTIONS_V2)}
         state = ctx.state.value
         if state in _REPORT_STATES:
             await asyncio.to_thread(self._write_report, ctx)
@@ -397,7 +449,7 @@ class SessionStore:
                            rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
                                          if fx.get("type") == "reply_retracted"),
-                           progress=progress_of(ctx), hr_questions=hr_questions_of(ctx))
+                           progress=progress, hr_questions=hr_questions_of(ctx), **extra)
 
     def _write_report(self, ctx: InterviewContext) -> None:
         """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""
