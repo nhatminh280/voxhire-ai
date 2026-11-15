@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { newRecordingPart } from '@/utils/recordingTiming.js'
 
 // Emit a recorded chunk every this many ms. WITHOUT a timeslice, MediaRecorder
 // buffers the entire session in memory and only fires `ondataavailable` once —
@@ -15,6 +16,8 @@ const CHUNK_MS = 1000
 // everything up to the last successful flush. The final uploadRecording() call
 // combines the temp file with any remaining chunks → one complete file in S3.
 const UPLOAD_INTERVAL_MS = 30_000
+// stop() waits this long at most for a chunk upload still in flight.
+const FINAL_WAIT_MS = 15_000
 
 // Pick a webm codec the browser actually supports.
 function pickMimeType() {
@@ -36,8 +39,16 @@ function pickMimeType() {
 // later (the agent joins after the candidate) can be added live.
 //
 // Optional: pass { onChunk } to receive a periodic backup blob every
-// UPLOAD_INTERVAL_MS. Fire-and-forget; failures are warned, not retried.
+// UPLOAD_INTERVAL_MS as onChunk(blob, part). Fire-and-forget; failures are
+// warned, not retried. Uploads run one at a time, and stop() resolves only
+// after the last one finished, so the final blob always comes after them.
 // The final stop() blob still captures any chunks not yet flushed.
+//
+// Recording parts (SOW-13 P6): every start() is a new part — getPart()
+// returns { recordingId, kind: 'video', speaker: 'candidate', startedAt }
+// (kept after stop() until the next start), to send with the chunk and final
+// uploads (utils/interviews.js uploadChunk / uploadRecording). A rejoin is a
+// new part, never an overwrite.
 export function useCameraRecorder({ onChunk } = {}) {
   const recorderRef = useRef(null)
   const chunksRef = useRef([])
@@ -48,6 +59,8 @@ export function useCameraRecorder({ onChunk } = {}) {
   const mimeRef = useRef('')
   const uploadIntervalRef = useRef(null)
   const onChunkRef = useRef(onChunk)
+  const partRef = useRef(null)         // this recorder run (SOW-13 P6)
+  const uploadsRef = useRef(Promise.resolve()) // chunk uploads, one at a time
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState('')
   const [stream, setStream] = useState(null)
@@ -77,10 +90,15 @@ export function useCameraRecorder({ onChunk } = {}) {
     const pending = chunksRef.current.splice(0)
     if (!pending.length || !onChunkRef.current) return
     const blob = new Blob(pending, { type: mimeRef.current || 'video/webm' })
-    Promise.resolve()
-      .then(() => onChunkRef.current(blob))
+    const part = partRef.current
+    // In order, one at a time: the server appends chunks as they come.
+    uploadsRef.current = uploadsRef.current
+      .then(() => onChunkRef.current?.(blob, part))
       .catch((e) => console.warn('[recording] periodic chunk upload failed:', e))
   }, [])
+
+  // The current (or last) part: { recordingId, kind, speaker, startedAt }.
+  const getPart = useCallback(() => partRef.current, [])
 
   const start = useCallback(async () => {
     setError('')
@@ -118,6 +136,7 @@ export function useCameraRecorder({ onChunk } = {}) {
       // Timeslice: flush a chunk every CHUNK_MS so the recording is assembled
       // incrementally instead of in one giant blob at stop() — see CHUNK_MS.
       recorder.start(CHUNK_MS)
+      partRef.current = newRecordingPart('video', 'candidate')
       setRecording(true)
       if (onChunkRef.current) {
         uploadIntervalRef.current = setInterval(flushChunks, UPLOAD_INTERVAL_MS)
@@ -158,7 +177,7 @@ export function useCameraRecorder({ onChunk } = {}) {
       setRecording(false)
       return Promise.resolve(null)
     }
-    return new Promise((resolve) => {
+    const stopped = new Promise((resolve) => {
       recorder.onstop = () => {
         const blob = chunksRef.current.length
           ? new Blob(chunksRef.current, { type: mimeRef.current || 'video/webm' })
@@ -177,7 +196,14 @@ export function useCameraRecorder({ onChunk } = {}) {
         resolve(null)
       }
     })
+    // The final blob goes after the chunk upload still in flight (if any) —
+    // waiting at most FINAL_WAIT_MS, so a hung request never blocks the end.
+    const uploads = Promise.race([
+      uploadsRef.current,
+      new Promise((resolve) => setTimeout(resolve, FINAL_WAIT_MS)),
+    ])
+    return stopped.then((blob) => uploads.then(() => blob))
   }, [cleanup])
 
-  return { recording, error, stream, start, stop, mixInTrack }
+  return { recording, error, stream, start, stop, mixInTrack, getPart }
 }
