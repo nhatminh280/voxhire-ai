@@ -41,6 +41,10 @@ class CreateBody(BaseModel):
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
+class ResumeBody(BaseModel):
+    by: Literal["system", "candidate", "hr"] = "system"
+
+
 def build_app(store: SessionStore, *, glue: bool = False,
               on_shutdown: Callable[[], None] | None = None) -> FastAPI:
     """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown."""
@@ -98,6 +102,12 @@ def build_app(store: SessionStore, *, glue: bool = False,
     @app.post("/sessions/{interview_id}/events")
     async def send_event(interview_id: str, event: dict[str, Any] = Body(...)) -> SessionView:
         return await call(store.send(interview_id, event, **hooks))
+
+    @app.post("/sessions/{interview_id}/resume")
+    async def resume_session(interview_id: str, body: ResumeBody | None = None) -> SessionView:
+        """Leave ``paused`` (SOW-08): recovery, the candidate's "continue", or HR."""
+        by = body.by if body else "system"
+        return await call(store.send(interview_id, {"type": "resume", "by": by}, **hooks))
 
     @app.get("/sessions/{interview_id}")
     async def get_session(interview_id: str) -> SessionView:

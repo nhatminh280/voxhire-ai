@@ -173,3 +173,26 @@ def test_serve_backend_event_returns_queued(client):
     assert r.status_code == 200
     assert r.json()["actions"] == [] and r.json()["queued"] >= 0
     assert client.post("/sessions/int-1/events", json=JOINED).json()["queued"] == 0  # worker event
+
+
+def test_resume_endpoint_leaves_paused(client):
+    """SOW-08 (task 3.7): POST /sessions/{id}/resume."""
+    client.post("/sessions", json=BODY)
+    client.post("/sessions/int-1/events", json={"type": "agent_failed", "agent": "interview", "error": "x"})
+    assert client.get("/sessions/int-1").json()["state"] == "paused"
+    r = client.post("/sessions/int-1/resume", json={"by": "hr"})
+    assert r.status_code == 200 and r.json()["state"] == "scheduled" and r.json()["queued"]
+    assert client.post("/sessions/int-1/resume").json()["rejected"]  # not paused any more
+
+
+def test_create_with_a_session_snapshot_runs_the_phase_flow(client):
+    snap = {"legacy": False, "phases": [{"id": "p", "kind": "qa", "resolved": {"question_set": {
+        "questions": [{"text": "Q1?"}]}}}]}
+    body = {**BODY, "interview_id": "sess-2",
+            "request": {**BODY["request"], "mode": "ai_led", "session_type": "screening", "snapshot": snap}}
+    assert client.post("/sessions", json=body).status_code == 200
+    client.post("/sessions/sess-2/events", json=JOINED)
+    r = client.post("/sessions/sess-2/events", json={"type": "precheck_result", "passed": True, "consent": True})
+    assert r.json()["state"] == "in_phase" and r.json()["queued"]  # a backend event: queued for the worker
+    r = client.post("/sessions/sess-2/events", json={"type": "tick"})  # the worker's next call drains it
+    assert {"play": {"question_id": "p:0", "text": "Q1?", "audio_key": None}} in r.json()["actions"]

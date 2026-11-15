@@ -480,3 +480,15 @@ async def test_b11_without_a_question_set_keeps_the_generated_qa(store):
     ctx = (await store._open("v1")).ctx
     assert planned_qa(ctx) == list(ctx.assignment.qa_questions)
     assert "Vì sao bạn nghỉ việc cũ?" not in [q.text for q in planned_qa(ctx)]
+
+
+def test_the_glue_passes_the_backend_session_through():
+    """Task 3.7: a session's type / mode / snapshot / language reach the request."""
+    snap = {"legacy": False, "phases": []}
+    req = voxhire.request_from_detail({**DETAIL, "language": "en", "session_id": "s-2",
+                                       "session_type": "oa", "session_mode": "proctored",
+                                       "snapshot": snap}, JUNIOR)
+    assert (req.session_id, req.session_type, req.mode, req.snapshot, req.language) == (
+        "s-2", "oa", "proctored", snap, "en")
+    legacy = voxhire.request_from_detail({**DETAIL, "snapshot": {"legacy": True}}, JUNIOR)
+    assert legacy.snapshot is None and legacy.mode is None

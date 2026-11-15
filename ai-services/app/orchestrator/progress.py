@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.contracts import CodingMode, InterviewContext, InterviewState as S, SessionPhase
+from app.orchestrator import answer, phases
 from app.orchestrator.fsm import asked_main_count, hr_question_refusal, phase_of, planned_qa
 
 _ORDER = (SessionPhase.quiz, SessionPhase.qa, SessionPhase.coding, SessionPhase.closing)
@@ -18,18 +19,43 @@ _RANK_AFTER = frozenset({S.awaiting_hr, S.evaluating, S.awaiting_review, S.compl
                          S.canceled})
 
 
+def _live_state(ctx: InterviewContext) -> S | None:
+    """The state the session is really in: through a pause and a disconnect (SOW-08)."""
+    state = ctx.paused_resume_to if ctx.state == S.paused else ctx.state
+    return ctx.resume_to if state == S.disconnected else state
+
+
 def _rank(ctx: InterviewContext) -> int:
     """0..3 = the part under way (quiz, Q&A, coding, closing); -1 before the session, 4 after it."""
-    state = ctx.resume_to if ctx.state == S.disconnected else ctx.state
+    state = _live_state(ctx)
     if state in _RANK_BEFORE:
         return -1
     if state in _RANK_AFTER or state is None:
         return 4
-    return {S.in_quiz: 0, S.in_qa: 1, S.in_coding: 2, S.in_closing: 3}[state]
+    return {S.in_quiz: 0, S.in_qa: 1, S.in_coding: 2, S.in_closing: 3, S.in_phase: 1}[state]
+
+
+def _phase_progress(ctx: InterviewContext) -> dict[str, Any]:
+    """A snapshot session's phases (SOW-11): status, and the question number of a voice phase."""
+    state = _live_state(ctx)
+    before, after = state in _RANK_BEFORE, state in _RANK_AFTER or state is None
+    parts = []
+    for i, phase in enumerate(phases.phases_of(ctx)):
+        status = ("upcoming" if before else "done" if after or i < ctx.phase_index
+                  else "current" if i == ctx.phase_index else "upcoming")
+        total = len(answer.questions_of(ctx, i)) if phase.get("kind") in phases.VOICE_KINDS else 0
+        index = ctx.cursor.question_index + 1 if status == "current" and ctx.cursor else None
+        parts.append({"phase": phase.get("kind"), "id": phase.get("id"), "status": status,
+                      "index": index, "total": total})
+    current = phases.current_phase(ctx) if not (before or after) else None
+    return {"phase": (current or {}).get("kind"), "parts": parts,
+            "accepts_hr_questions": False, "paused": ctx.state == S.paused}
 
 
 def progress_of(ctx: InterviewContext) -> dict[str, Any] | None:
     """Parts of the session (quiz, Q&A, coding) with their status and question number."""
+    if phases.snapshot_flow(ctx):
+        return _phase_progress(ctx)
     if ctx.assignment is None:
         return None
     rank = _rank(ctx)

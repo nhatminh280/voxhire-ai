@@ -90,7 +90,27 @@ def request_from_detail(detail: dict, default_level: SeniorityLevel) -> Intervie
     fields.update(_structure_overrides(detail, fields.get("problems")))
     overrides = HrOverrides(**fields) if fields else None
     return InterviewRequest(candidate_name=_flatten(detail.get("candidate_name")) or DEFAULT_NAME,
-                            position=position, jd=jd, cv=cv, level=level, scheduled_at=0, overrides=overrides)
+                            position=position, jd=jd, cv=cv, level=level, scheduled_at=0, overrides=overrides,
+                            **_session_fields(detail))
+
+
+def _session_fields(detail: dict) -> dict[str, Any]:
+    """The backend session this detail is bound to (SOW-01): type, mode, frozen snapshot, language.
+
+    Only a real (non-legacy) snapshot switches the FSM to the phase flow (task 3.7)."""
+    fields: dict[str, Any] = {}
+    if str(detail.get("language") or "").lower().startswith("en"):
+        fields["language"] = "en"
+    if detail.get("session_id"):
+        fields["session_id"] = str(detail["session_id"])
+    if detail.get("session_type") in ("oa", "screening", "technical"):
+        fields["session_type"] = detail["session_type"]
+    if detail.get("session_mode") in ("proctored", "ai_led", "human_led"):
+        fields["mode"] = detail["session_mode"]
+    snap = detail.get("snapshot")
+    if isinstance(snap, dict) and not snap.get("legacy"):
+        fields["snapshot"] = snap
+    return fields
 
 
 # KEO TẠM — xoá khi: B3 (assignment.problems[] theo directive) — K2: đề code của VoxHire thay đề giả
