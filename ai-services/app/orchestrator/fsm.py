@@ -16,6 +16,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.contracts import (
+    AnswerDone,
+    MicSilent,
+    SpeechFragment,
+    SpeechStarted,
     AgentFailed,
     AgentSpoke,
     AgentTurn,
@@ -76,13 +80,14 @@ from app.contracts import (
     WarnCandidate,
     flatten_files,
 )
+from app.orchestrator import answer
 from app.orchestrator.config import TimingRules, directive_for
 from app.orchestrator.evidence import evidence_flags
 from app.orchestrator.report import build_report
 from app.orchestrator.utterance import is_unclear
 
 S = InterviewState
-IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
+IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing, S.in_phase})
 PRE_SESSION = frozenset({S.created, S.planned, S.assigned, S.scheduled})
 ENDED = frozenset({S.completed, S.failed, S.canceled})
 
@@ -153,6 +158,8 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     start = (new.state, new.problem_index)
     effects = _advance(new, event.ts, rules)
     if event.type == "tick":
+        if new.state == S.in_phase:  # AI-led answer capture (SOW-03, task 3.2)
+            effects += answer.on_tick(new, event.ts, rules)
         effects += _silence_nudge(new, event.ts, effects, start)
         _stamp_request(new, effects, event.ts)
         return Step(ctx=new, effects=effects)
@@ -370,6 +377,8 @@ def _precheck(c: InterviewContext, e: PrecheckResult, r: TimingRules) -> list[Ef
     if not e.passed or not e.consent:
         return []  # stay; the 15' limit keeps running (P9, #23). No consent, no recording, no session
     c.consent_at = e.ts
+    if answer.session_flow(c):  # AI-led session from a snapshot (task 3.2)
+        return answer.enter_phase(c, 0, e.ts)
     return _enter_quiz(c, e.ts)
 
 
@@ -393,12 +402,13 @@ def _left(c: InterviewContext, e: CandidateLeft, r: TimingRules) -> list[Effect]
     _expect(c, S.precheck, *IN_SESSION)
     if c.state == S.precheck:
         return []  # left during the device check: the 15' limit keeps running (#23)
+    kept = answer.on_left(c, e.ts) if c.state == S.in_phase else []
     c.resume_to, c.saved_deadline = c.state, c.deadline
     c.state, c.disconnected_at = S.disconnected, e.ts
     c.silence_due = None
     c.deadline = e.ts + r.rejoin_window_s  # #5
-    return [NotifyHr(kind="disconnected",
-                     message=f"Ứng viên rời phòng; chờ vào lại tối đa {_minutes(r.rejoin_window_s)} phút (#5)")]
+    return kept + [NotifyHr(kind="disconnected",
+                            message=f"Ứng viên rời phòng; chờ vào lại tối đa {_minutes(r.rejoin_window_s)} phút (#5)")]
 
 
 def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list[Effect]:
@@ -415,7 +425,9 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     if c.deadline is not None and c.deadline <= e.ts:
         effects += _on_deadline(c, e.ts, r)
     effects += _advance(c, e.ts, r)
-    if c.state in (S.in_qa, S.in_coding):
+    if c.state == S.in_phase:
+        effects += answer.on_rejoin(c, e.ts)
+    elif c.state in (S.in_qa, S.in_coding):
         effects[1:1] = [Say(text=REJOIN)] + _resume(c, e, r, effects[1:])  # I32
     elif c.state == S.in_closing and not any(x.type in ("say", "request_agent_turn") for x in effects[1:]):
         effects[1:1] = [Say(text=REJOIN), RequestAgentTurn(trigger="closing_start")]
@@ -571,6 +583,8 @@ def _qa_time_up(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
 
 def _agent_spoke(c: InterviewContext, e: AgentSpoke, r: TimingRules) -> list[Effect]:
     """R6: playout ended, so the silence window counts from now (only while a clock is running)."""
+    if c.state == S.in_phase:
+        return answer.on_playout(c, e.ts, r)
     if c.silence_due is not None:
         if c.state == S.in_qa:
             c.silence_due = e.ts + r.qa_silence_s
@@ -580,6 +594,9 @@ def _agent_spoke(c: InterviewContext, e: AgentSpoke, r: TimingRules) -> list[Eff
 
 
 def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effect]:
+    if c.state == S.in_phase:  # alias of speech_fragment for one release (task 3.2)
+        _append_turn(c, "candidate", e.text, e.ts)
+        return answer.on_speech(c, e.text, e.ts, e.ts, r)
     _expect(c, S.in_qa, S.in_coding, S.in_closing)
     if c.state == S.in_closing:
         _append_turn(c, "candidate", e.text, e.ts)
@@ -896,6 +913,27 @@ def _review_submitted(c: InterviewContext, e: ReviewSubmitted, r: TimingRules) -
     return [NotifyHr(kind="report_ready", message=f"Kết luận sau khi xem lại: {c.report.validity.value}")]
 
 
+def _speech_started(c: InterviewContext, e: SpeechStarted, r: TimingRules) -> list[Effect]:
+    _expect(c, S.in_phase)
+    return answer.on_speech_started(c, e.ts)
+
+
+def _speech_fragment(c: InterviewContext, e: SpeechFragment, r: TimingRules) -> list[Effect]:
+    _expect(c, S.in_phase)
+    _append_turn(c, "candidate", e.text, e.ts_end)
+    return answer.on_speech(c, e.text, e.ts_start, e.ts_end, r)
+
+
+def _answer_done(c: InterviewContext, e: AnswerDone, r: TimingRules) -> list[Effect]:
+    _expect(c, S.in_phase)
+    return answer.on_answer_done(c, e.ts)
+
+
+def _mic_silent(c: InterviewContext, e: MicSilent, r: TimingRules) -> list[Effect]:
+    _expect(c, S.in_phase)
+    return answer.on_mic_silent(c, e.ts)
+
+
 _HANDLERS: dict[str, Handler] = {
     "start": _start,
     "plan_ready": _plan_ready,
@@ -919,4 +957,8 @@ _HANDLERS: dict[str, Handler] = {
     "evaluation_done": _evaluation_done,
     "review_submitted": _review_submitted,
     "agent_failed": _agent_failed,
+    "speech_started": _speech_started,
+    "speech_fragment": _speech_fragment,
+    "answer_done": _answer_done,
+    "mic_silent": _mic_silent,
 }

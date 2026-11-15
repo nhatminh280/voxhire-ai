@@ -142,4 +142,4 @@ def test_messages_read_the_minutes_from_config():
 
 def test_rejection_lists_allowed_states_in_a_fixed_order():
     step = transition(at_state(S.scheduled), CandidateLeft(ts=T0), RULES)  # _left expands a frozenset
-    assert step.rejected and "allowed in: precheck, in_quiz, in_qa, in_coding, in_closing)" in step.rejected
+    assert step.rejected and "allowed in: precheck, in_quiz, in_qa, in_coding, in_closing, in_phase)" in step.rejected

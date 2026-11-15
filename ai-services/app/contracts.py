@@ -665,6 +665,7 @@ class InterviewRequest(BaseModel):
     mode: Literal["proctored", "ai_led", "human_led"] | None = None
     drive: Drive = Drive.auto
     snapshot: dict | None = None  # frozen phases + bank items (backend task 2.7)
+    language: Literal["vi", "en"] = "vi"  # the scripted lines' language
 
 
 class QuestionDraft(BaseModel):
@@ -1186,6 +1187,26 @@ Effect = Annotated[
 ]
 
 
+class QuestionCursor(BaseModel):
+    """The AI-led question being asked and its answer (SOW-03 §3)."""
+
+    phase_index: int
+    question_index: int
+    question_id: str
+    question_text: str
+    t_question_start: float
+    t_question_end: float | None = None   # playout ended (agent_spoke)
+    answer_open: bool = False
+    t_answer_start: float | None = None
+    t_last_speech: float | None = None
+    fragments: list[str] = Field(default_factory=list)
+    stage: int = 0                # 0 listening · 1 "are you done?" said · 2 move-on check said
+    due: float | None = None      # next silence check (tick)
+    reread_offered: bool = False
+    still_there_asked: bool = False
+    prompts_said: int = 0         # rotates the prompt wording
+
+
 class InterviewContext(BaseModel):
     """The Orchestrator's live state for one interview (checkpointed after every event)."""
 
@@ -1231,7 +1252,7 @@ class InterviewContext(BaseModel):
     seen_event_ids: list[str] = Field(default_factory=list)
     # SOW-11: generic phases + the AI-led answer being captured (filled from task 3.2).
     phase_index: int = 0
-    cursor: dict | None = None
+    cursor: QuestionCursor | None = None
     awaiting_hr_since: float | None = None
     transcript: TranscriptContract | None = None
     question_log: list[QuestionLog] = Field(default_factory=list)

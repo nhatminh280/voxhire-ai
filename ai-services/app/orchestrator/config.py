@@ -90,6 +90,10 @@ class TimingRules(BaseModel):
     agent_retries: int = 2         # port calls retried before AgentFailed
     qa_silence_s: int = 20         # I21.4 silence in Q&A before the agent nudges
     coding_silence_s: int = 60     # silence in coding before a nudge (Claude chọn, tune after pilot)
+    # AI-led answer capture (SOW-03 §3.1, tune on recordings):
+    answer_silence_s: float = 5.0  # quiet after speech → "are you done?"
+    answer_confirm_s: float = 8.0  # quiet after a prompt → next prompt / close
+    reread_offer_s: float = 15.0   # no speech at all after the question → offer to re-read
 
 
 class InterviewRules(BaseModel):

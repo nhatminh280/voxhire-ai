@@ -78,6 +78,8 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     quiet = ctx.post_problem_open or ctx.qa_time_up
     if ctx.silence_due is not None and ctx.state in (S.in_qa, S.in_coding, S.in_closing) and not quiet:
         due.append(ctx.silence_due)
+    if ctx.state == S.in_phase and ctx.cursor is not None and ctx.cursor.due is not None:
+        due.append(ctx.cursor.due)  # AI-led answer capture (task 3.2)
     if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
         due.append(ctx.deadline - rules.warn_before_s)
     return min(due) if due else None
