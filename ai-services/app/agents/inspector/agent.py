@@ -9,9 +9,9 @@ Flow (tool-based, agentic):
      agent pulls data (transcript, coding, briefs...) through tools, records each
      competency with ``score_competency()``, and finally calls ``finalize_scorecard()``.
   4. Overwrite identity fields + backfill test counts from last_run_result.
-  5. Render charts theo track → build PDF + markdown (coverage section when
-     the plan carried phases; a neutral integrity placeholder that the router
-     replaces).
+  5. ``render=True``: build PDF + markdown ONCE, after the loop (coverage
+     section when the plan carried phases; the caller's ``integrity`` or a
+     neutral ``IntegritySummary()``). ``render=False`` returns no files.
 
 ai-services keeps no database/disk → the PDF goes back base64-encoded in the
 EvaluationResponse; the backend stores the file and the record.
@@ -195,9 +195,12 @@ def _final_turn_signature(resp: object) -> str | None:
 
 
 def _build_agent(
-    tools: list, language: str, score_columns: list | None = None
+    tools: list,
+    language: str,
+    score_columns: list | None = None,
+    chat_client: object | None = None,
 ) -> Agent:
-    client = get_chat_client("inspector")
+    client = chat_client if chat_client is not None else get_chat_client("inspector")
     return Agent(
         client,
         build_instructions(language, score_columns),
@@ -218,29 +221,43 @@ def _backfill(sc: ScoreCard, req: EvaluationRequest, track: str) -> ScoreCard:
     return sc
 
 
-async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
-    """Score + render the report. Raises if the agent never calls finalize_scorecard()."""
+async def run_inspector_agent(
+    req: EvaluationRequest,
+    *,
+    integrity: IntegritySummary | None = None,
+    render: bool = True,
+    chat_client: object | None = None,
+    chat_options: object | None = None,
+) -> EvaluationResponse:
+    """Score the interview and (optionally) render the report files.
+
+    ``integrity`` is NEVER shown to the model; it only feeds the files built
+    after the loop (None → a neutral ``IntegritySummary()``). ``render=False``
+    returns empty ``pdf_base64`` / ``report_markdown``. ``chat_client`` /
+    ``chat_options`` None → the team's ``inspector`` profile. Raises if the
+    agent never calls finalize_scorecard().
+    """
     track = _derive_track(req)
     coverage = _summarize_coverage(req)
 
     # One retry with a firmer instruction: small local models sometimes answer in
     # plain text instead of emitting a tool call, which ends the run with no
     # ScoreCard. Fresh tools per attempt (they hold the accumulated state).
+    options = chat_options
+    if options is None:
+        options = get_chat_options("inspector")
     sc: ScoreCard | None = None
     scored = 0
     for attempt in (1, 2):
         tools, result = make_inspector_tools(req, None, coverage)
-        agent = _build_agent(tools, req.language, req.score_columns)
+        agent = _build_agent(tools, req.language, req.score_columns, chat_client)
         prompt = build_user_prompt(req, track)
         if attempt == 2:
             prompt += (
                 "\nIMPORTANT: complete the workflow ONLY by calling tools — do NOT"
                 " write a plain-text answer. Start by calling get_evaluation_brief()."
             )
-        resp = await agent.run(
-            prompt,
-            options=get_chat_options("inspector"),
-        )
+        resp = await agent.run(prompt, options=options)
         sc = result.get("scorecard")
         scored = result.get("scored", 0)
         if sc is not None:
@@ -266,15 +283,18 @@ async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
 
     sc = _backfill(sc, req, track)
 
-    # Agent should have called generate_report(); fallback if it skipped the step.
-    # Integrity is a neutral placeholder: the router re-renders with the real one.
-    integrity = IntegritySummary()
-    pdf_bytes: bytes = result.get("pdf_bytes") or report_builder.build_pdf(
-        sc, integrity, req.language, coverage=coverage
-    )
-    markdown: str = result.get("markdown") or report_builder.build_markdown(
-        sc, integrity, req.language, coverage=coverage
-    )
+    # Files are built exactly once, here, after scoring (the model has no
+    # render tool and never sees ``integrity``).
+    pdf_bytes = b""
+    markdown = ""
+    if render:
+        final_integrity = integrity if integrity is not None else IntegritySummary()
+        pdf_bytes = report_builder.build_pdf(
+            sc, final_integrity, req.language, coverage=coverage
+        )
+        markdown = report_builder.build_markdown(
+            sc, final_integrity, req.language, coverage=coverage
+        )
 
     report_dict = sc.model_dump(mode="json")
     if coverage is not None:
@@ -282,18 +302,19 @@ async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
     report_dict["is_mock"] = False
 
     logger.info(
-        "inspector: scored %s (%s) overall=%.1f rec=%s — PDF %d bytes",
+        "inspector: scored %s (%s) overall=%.1f rec=%s — PDF %d bytes (render=%s)",
         sc.candidate_name,
         track,
         sc.overall_score,
         sc.recommendation.value,
         len(pdf_bytes),
+        render,
     )
 
     return EvaluationResponse(
         interview_id=req.interview_id,
         report=report_dict,
         report_markdown=markdown,
-        pdf_base64=base64.b64encode(pdf_bytes).decode("ascii"),
+        pdf_base64=base64.b64encode(pdf_bytes).decode("ascii") if render else "",
         source="inspector-agent",
     )

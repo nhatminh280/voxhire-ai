@@ -78,13 +78,14 @@ python -m app.test.inspector.demo_report
 
 `app/agents/inspector/agent.py` → `run_inspector_agent(EvaluationRequest)`:
 1. Derive `track` (tech/nontech) from the assignment.
-2. Compute `IntegritySummary` deterministically from `proctor_events`.
-3. The LLM runs a tool loop: it pulls the evaluation brief, transcript evidence,
-   coding context and integrity summary, records each competency with
-   `score_competency()`, then locks the result in with `finalize_scorecard()`
-   (which also computes the weighted overall score if the LLM omits it).
-4. `generate_report()` calls `build_pdf(sc, integrity)` + `build_markdown(sc, integrity)`
-   → `EvaluationResponse` (the agent falls back to calling them directly if the
-   LLM skips that step).
+2. `IntegritySummary` is computed deterministically from `proctor_events` by the
+   caller (the HTTP router) and passed in; the LLM never sees it.
+3. The LLM runs a tool loop: it pulls the evaluation brief, transcript evidence
+   and coding context, records each competency with `score_competency()`, then
+   locks the result in with `finalize_scorecard()` (which also computes the
+   weighted overall score if the LLM omits it).
+4. After the loop, `run_inspector_agent` calls `build_pdf(sc, integrity)` +
+   `build_markdown(sc, integrity)` exactly once (`render=True`; `render=False`
+   returns no files) → `EvaluationResponse`. There is no render tool.
 
 ai-services is stateless — returns PDF as base64; backend saves the file.

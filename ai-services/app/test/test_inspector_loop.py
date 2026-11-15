@@ -150,7 +150,7 @@ def _req() -> EvaluationRequest:
 
 
 def _full_script() -> list[ChatResponse]:
-    """The happy-path script: workflow tools → 3 scores → finalize → report.
+    """The happy-path script: workflow tools → 3 scores → finalize.
 
     A FACTORY, not a module-level list: the invocation layer mutates the
     scripted responses while looping (function results merge into them in
@@ -193,8 +193,7 @@ def _full_script() -> list[ChatResponse]:
             red_flags=[],
             next_steps="Re-probe system design in a follow-up round.",
         ),
-        _tool_call("generate_report"),
-        _text_turn("Done — the report is generated."),
+        _text_turn("Done — the scorecard is finalized."),
     ]
 
 
@@ -211,7 +210,7 @@ def _install_script(monkeypatch, responses) -> ScriptedChatClient:
 async def test_full_tool_loop_produces_report(monkeypatch):
     """The scripted tool calls drive the REAL tools end to end: the loop
     walks the workflow, finalize_scorecard locks the ScoreCard, and
-    generate_report builds the actual PDF + markdown."""
+    run_inspector_agent then builds the actual PDF + markdown once."""
     client = _install_script(monkeypatch, _full_script())
 
     out = await run_inspector_agent(_req())
@@ -222,7 +221,7 @@ async def test_full_tool_loop_produces_report(monkeypatch):
     assert out.report["candidate_name"] == "Nguyen Loop Test"  # _backfill
     assert len(out.report["competencies"]) == 3
     assert out.report["overall_score"] == 3.6  # weighted: (4*.5+3*.3+3.5*.2)/1.0
-    assert out.pdf_base64  # generate_report tool ran (real bytes)
+    assert out.pdf_base64  # rendered once after the loop (real bytes)
     assert "Question Coverage" in out.report_markdown
 
 

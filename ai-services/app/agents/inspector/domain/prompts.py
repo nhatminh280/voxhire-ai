@@ -53,10 +53,7 @@ For each competency, call `score_competency(name, score, weight, rationale, evid
 **Step 7 — Finalize**
 Call `finalize_scorecard(headline, summary, recommendation, strengths, concerns,
 red_flags, next_steps)`. Leave `overall_score` null — computed automatically.
-
-**Step 8 — Generate report**
-Call `generate_report()`. This builds the PDF and markdown from your ScoreCard.
-This is your LAST tool call.
+This is your LAST tool call: the report files are built for you afterwards.
 
 ## Scoring scale (calibrate strictly — do NOT inflate)
 - 5 = Exceptional, exceeds level expectations

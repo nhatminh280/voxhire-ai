@@ -64,7 +64,9 @@ def _fixed_response(req: EvaluationRequest) -> EvaluationResponse:
 
 @pytest.fixture
 def fake_agent(monkeypatch):
-    async def _fake(req: EvaluationRequest) -> EvaluationResponse:
+    async def _fake(
+        req: EvaluationRequest, *, integrity=None
+    ) -> EvaluationResponse:
         return _fixed_response(req)
 
     monkeypatch.setattr(inspector_router, "run_inspector_agent", _fake)
@@ -142,7 +144,9 @@ def test_run_inspector_agent_does_not_read_proctor_events(
             return object()
 
     monkeypatch.setattr(
-        agent_mod, "_build_agent", lambda tools, lang, cols=None: _FakeAgent(tools)
+        agent_mod,
+        "_build_agent",
+        lambda tools, lang, cols=None, client=None: _FakeAgent(tools),
     )
     resp = asyncio.run(agent_mod.run_inspector_agent(req_with_events))
     assert "integrity" not in resp.report
@@ -161,13 +165,16 @@ def test_http_router_keeps_integrity_section(
     assert integ["risk"] == "high"  # 2 high-severity events
 
 
-def test_http_router_rerenders_files_with_real_integrity(
+def test_http_router_leaves_rendered_files_untouched(
     client, req_with_events_json, monkeypatch
 ):
-    async def _fake(req):
+    """Files are rendered once inside run_inspector_agent; the router only
+    attaches report["integrity"] and must not re-render them."""
+
+    async def _fake(req, *, integrity=None):
         resp = _fixed_response(req)
-        resp.report_markdown = "stale"
-        resp.pdf_base64 = base64.b64encode(b"stale").decode()
+        resp.report_markdown = "as-rendered"
+        resp.pdf_base64 = base64.b64encode(b"as-rendered").decode()
         return resp
 
     monkeypatch.setattr(inspector_router, "run_inspector_agent", _fake)
@@ -175,6 +182,6 @@ def test_http_router_rerenders_files_with_real_integrity(
     body = client.post(
         "/api/v1/inspector/evaluate", json=req_with_events_json
     ).json()
-    assert body["report_markdown"] != "stale"
-    assert "3" in body["report_markdown"]  # total violations rendered
-    assert base64.b64decode(body["pdf_base64"]).startswith(b"%PDF")
+    assert body["report_markdown"] == "as-rendered"
+    assert base64.b64decode(body["pdf_base64"]) == b"as-rendered"
+    assert body["report"]["integrity"]["total_violations"] == 3

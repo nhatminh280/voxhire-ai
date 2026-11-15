@@ -1,4 +1,4 @@
-"""Tools cho Inspector (Judge) Agent — 8 tools, stateful via closure.
+"""Tools cho Inspector (Judge) Agent — 7 tools, stateful via closure.
 
 Order in which the agent calls the tools:
   1. get_evaluation_brief()     ← scoring criteria from the Planning Agent
@@ -8,10 +8,10 @@ Order in which the agent calls the tools:
   5. get_coverage_report()      ← planned-vs-delivered questions (deterministic)
   6. score_competency(...)  × N ← record each competency score (accumulated)
   7. finalize_scorecard(...)    ← lock in the ScoreCard (ends the agent run)
-  8. generate_report()          ← build the PDF + markdown (LAST tool call)
 
-No tool exposes proctor/integrity data: the model never sees it. The
-``integrity`` argument is only used to render the PDF/markdown files.
+No tool exposes proctor/integrity data: the model never sees it, and no tool
+renders files: the PDF/markdown are built once by ``run_inspector_agent``
+after the loop.
 
 Factory ``make_inspector_tools(req, integrity, coverage)`` returns
 (tool_list, result_container). result_container["scorecard"] is populated when
@@ -100,13 +100,11 @@ def make_inspector_tools(
     ``coverage`` is the deterministic planned-vs-delivered rollup (None on
     requests without phases — get_coverage_report then says so).
 
-    ``integrity`` only feeds the rendered PDF/markdown (None → a neutral
-    placeholder; the HTTP router re-renders with the real one). No tool
-    exposes it to the model.
+    ``integrity`` is accepted only so existing callers keep working; it is
+    unused (no tool renders files and none exposes it to the model).
 
     Returns (tool_list, result) — result["scorecard"] is set by finalize_scorecard().
     """
-    _integrity = integrity if integrity is not None else IntegritySummary()
     _competencies: list[CompetencyScore] = []
     result: dict = {}
 
@@ -462,44 +460,6 @@ def make_inspector_tools(
             f"rec={recommendation}  competencies={len(_competencies)}"
         )
 
-    # ── 8. generate_report ───────────────────────────────────────────────────
-
-    @tool(approval_mode="never_require")
-    def generate_report() -> str:
-        """Build the PDF report and markdown from the finalized ScoreCard.
-
-        Call this AFTER finalize_scorecard() — it is the last step that
-        produces the deliverable. Returns a summary of what was generated."""
-        from app.agents.inspector.domain import report as report_builder
-
-        sc = result.get("scorecard")
-        if sc is None:
-            return "ERROR: no ScoreCard found — call finalize_scorecard() first"
-
-        try:
-            pdf_bytes = report_builder.build_pdf(
-                sc, _integrity, req.language, coverage=coverage
-            )
-            markdown = report_builder.build_markdown(
-                sc, _integrity, req.language, coverage=coverage
-            )
-            result["pdf_bytes"] = pdf_bytes
-            result["markdown"] = markdown
-            logger.info(
-                "inspector report generated: PDF %d bytes, markdown %d chars",
-                len(pdf_bytes),
-                len(markdown),
-            )
-            return (
-                f"Report generated: PDF {len(pdf_bytes):,} bytes · "
-                f"Markdown {len(markdown):,} chars. "
-                f"Candidate: {sc.candidate_name} · "
-                f"Overall: {sc.overall_score}/5 · {sc.recommendation.value}"
-            )
-        except Exception as exc:
-            logger.error("generate_report failed: %s", exc)
-            return f"ERROR generating report: {exc}"
-
     return [
         get_evaluation_brief,
         get_candidate_context,
@@ -508,5 +468,4 @@ def make_inspector_tools(
         get_coverage_report,
         score_competency,
         finalize_scorecard,
-        generate_report,
     ], result
