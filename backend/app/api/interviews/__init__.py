@@ -19,6 +19,7 @@ Layout:
 - ``reports``    — report fetch + PDF download.
 - ``control``    — AI-led answers; HR resume / reschedule / cancel (SOW-08).
 - ``tickets``    — a session's support tickets (SOW-05).
+- ``oa``         — the OA test page under /sessions/{id}/oa (SOW-13 §5.2).
 
 Include order preserves the pre-split registration order where it matters for
 path matching: ``/slots`` (generation) must be registered before the
@@ -40,6 +41,7 @@ from app.api.interviews import (
     control,
     generation,
     hr,
+    oa,
     reports,
     rounds,
     session,
@@ -55,6 +57,7 @@ router.include_router(reports.router)
 router.include_router(rounds.router)
 router.include_router(control.router)
 router.include_router(tickets.router)
+router.include_router(oa.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any

@@ -3,9 +3,15 @@
 Items are shared across HR users. An edit keeps the previous version in
 history (see bank_service); nothing is deleted, since scheduled sessions may
 still reference an item.
+
+List filters (SOW-13 oa): problems by ``kind`` (dsa | project | quiz) and
+``language`` (``content.language``, "en" when absent); question sets by
+``type`` and ``language``.
 """
 
 import uuid
+from collections.abc import Callable
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -14,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.databases.session import get_session
+from app.models.bank import Problem
 from app.models.user import User
 from app.schemas.bank import (
     ProblemIn,
@@ -28,7 +35,37 @@ from app.services import bank_service
 router = APIRouter(prefix="/banks", tags=["banks"])
 
 
-def _mount(kind: str, schema_in: type[BaseModel], schema_out: type[BaseModel]) -> None:
+def _no_filters() -> dict:
+    return {}
+
+
+def _problem_filters(
+    kind: Literal["dsa", "project", "quiz"] | None = Query(None),
+    language: str | None = Query(None, max_length=8, description="content.language (default en)"),
+) -> dict:
+    return {"kind": kind, "language": language}
+
+
+def _question_set_filters(
+    type_: Literal["qa", "behavioral", "oa"] | None = Query(None, alias="type"),
+    language: str | None = Query(None, max_length=8),
+) -> dict:
+    return {"type": type_, "language": language}
+
+
+def _language_of(item) -> str:
+    """A question set's language column, or a problem's ``content.language``."""
+    if isinstance(item, Problem):
+        return (item.content or {}).get("language") or "en"
+    return item.language
+
+
+def _mount(
+    kind: str,
+    schema_in: type[BaseModel],
+    schema_out: type[BaseModel],
+    filters: Callable[..., dict] = _no_filters,
+) -> None:
     model = bank_service.KINDS[kind]
 
     async def _get(db: AsyncSession, item_id: uuid.UUID):
@@ -39,6 +76,7 @@ def _mount(kind: str, schema_in: type[BaseModel], schema_out: type[BaseModel]) -
 
     @router.get(f"/{kind}", response_model=list[schema_out], name=f"list_{kind}")
     async def list_items(
+        where: Annotated[dict, Depends(filters)],
         status_: str | None = Query(None, alias="status"),
         db: AsyncSession = Depends(get_session),
         _user: User = Depends(get_current_user),
@@ -46,7 +84,13 @@ def _mount(kind: str, schema_in: type[BaseModel], schema_out: type[BaseModel]) -
         stmt = select(model).order_by(model.updated_at.desc())
         if status_:
             stmt = stmt.where(model.status == status_)
-        return list((await db.scalars(stmt)).all())
+        for column in ("kind", "type"):
+            if where.get(column):
+                stmt = stmt.where(getattr(model, column) == where[column])
+        items = list((await db.scalars(stmt)).all())
+        if where.get("language"):  # a JSONB field on problems: filtered here, not in SQL
+            items = [i for i in items if _language_of(i) == where["language"]]
+        return items
 
     @router.get(f"/{kind}/{{item_id}}", response_model=schema_out, name=f"get_{kind}")
     async def get_item(
@@ -94,6 +138,6 @@ def _mount(kind: str, schema_in: type[BaseModel], schema_out: type[BaseModel]) -
         return item
 
 
-_mount("problems", ProblemIn, ProblemOut)
-_mount("question-sets", QuestionSetIn, QuestionSetOut)
+_mount("problems", ProblemIn, ProblemOut, _problem_filters)
+_mount("question-sets", QuestionSetIn, QuestionSetOut, _question_set_filters)
 _mount("rubrics", RubricIn, RubricOut)
