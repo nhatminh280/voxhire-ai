@@ -6,7 +6,7 @@ Pure functions; ``send`` (sessions) and the HTTP layer call them. Error messages
 from __future__ import annotations
 
 import hmac
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from app.contracts import SessionCreate
@@ -19,8 +19,8 @@ Caller = Literal["backend", "worker"]
 class ServiceKeys:
     """``ORCH_KEY_BACKEND`` and ``ORCH_KEY_WORKER``."""
 
-    backend: str
-    worker: str
+    backend: str = field(repr=False)
+    worker: str = field(repr=False)
 
 
 # 5.1: what the backend may send. 5.2: what the worker may send. Anything else (``evaluation_done``, ``worker_lost``,
@@ -47,7 +47,7 @@ ACTOR_KINDS: dict[str, set[str]] = {
 _ALL_KINDS = frozenset({"hr", "interviewer"})
 _ACTOR_FIELDS = frozenset({"kind", "id", "name"})
 
-# 5.1 / 5.2 "Loại buổi" / "Mode" columns, only for the restricted types: (session_type, mode) pairs; other types: any session.
+# 5.1 "Loại buổi" / 5.2 "Mode" columns (spec wins), only for the restricted types: (session_type, mode) pairs; other types: any session.
 SESSION_EVENTS: dict[str, frozenset[tuple[str, str | None]]] = {
     "quiz_answered": frozenset({("oa", None)}),
     "part_submitted": frozenset({("oa", None)}),
@@ -56,6 +56,10 @@ SESSION_EVENTS: dict[str, frozenset[tuple[str, str | None]]] = {
     "agent_spoke": frozenset({("screening", "ai")}),
     "candidate_mic": frozenset({("screening", "ai")}),
     "candidate_spoke": frozenset({("screening", "ai"), ("screening", "quan_sat"), ("human", "quan_sat")}),
+    "judge_result": frozenset({("oa", None), ("human", "quan_sat")}),
+    "section_switched": frozenset({("human", "quan_sat")}),
+    "end_requested": frozenset({("screening", "quan_sat"), ("human", "quan_sat")}),
+    "interviewer_spoke": frozenset({("screening", "quan_sat"), ("human", "quan_sat")}),
 }
 
 

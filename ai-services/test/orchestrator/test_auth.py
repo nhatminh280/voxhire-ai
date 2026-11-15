@@ -29,6 +29,11 @@ def test_caller_for_keys():
             caller_for(bad, KEYS)
 
 
+def test_service_keys_repr_hides_the_keys():
+    text = repr(KEYS)
+    assert "be-secret" not in text and "wk-secret" not in text
+
+
 def test_empty_configured_key_never_matches():
     with pytest.raises(Unauthorized):
         caller_for("", ServiceKeys(backend="", worker=""))
@@ -126,5 +131,9 @@ def test_allowed_for_session_table():
     for etype in ("hr_question_added", "agent_spoke", "candidate_mic"):
         assert [allowed_for_session(etype, s) for s in (oa, ai, obs, human)] == [False, True, False, False]
     assert [allowed_for_session("candidate_spoke", s) for s in (oa, ai, obs, human)] == [False, True, True, True]
-    for etype in ("tick", "precheck_result", "candidate_joined", "hr_decision", "proctor_checkpoints"):
+    assert [allowed_for_session("judge_result", s) for s in (oa, ai, obs, human)] == [True, False, False, True]
+    assert [allowed_for_session("section_switched", s) for s in (oa, ai, obs, human)] == [False, False, False, True]
+    for etype in ("end_requested", "interviewer_spoke"):
+        assert [allowed_for_session(etype, s) for s in (oa, ai, obs, human)] == [False, False, True, True]
+    for etype in ("tick", "precheck_result", "interviewer_joined", "interviewer_left", "candidate_joined", "hr_decision", "proctor_checkpoints"):
         assert all(allowed_for_session(etype, s) for s in (oa, ai, obs, human))
