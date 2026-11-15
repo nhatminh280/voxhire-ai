@@ -10,7 +10,7 @@ from app.agents.inspector.domain.prompts import build_instructions
 from app.agents.inspector.domain.tools import make_inspector_tools
 from app.api import inspector_router
 from app.contracts import ScoreColumn
-from app.schemas.evaluation import EvaluationRequest, IntegritySummary
+from app.schemas.evaluation import EvaluationRequest
 
 _EVENTS = [
     {"kind": "tab_switch", "severity": "high", "ts": 1},
@@ -89,7 +89,10 @@ def test_router_renders_pdf_once_with_real_integrity(
         "/api/v1/inspector/evaluate", json=req_with_events_json
     ).json()
     assert pdf_counter.calls == 1
-    assert "Interview Integrity" in body["report_markdown"]  # en request
+    md = body["report_markdown"]
+    assert "Interview Integrity" in md  # en request
+    # Only the REAL summary prints these (the neutral one has no kinds).
+    assert "tab_switch: 2" in md and "face_missing: 1" in md
     assert body["report"]["integrity"]["total_violations"] == len(_EVENTS)
     assert body["pdf_base64"]
 
@@ -115,6 +118,7 @@ async def test_render_true_uses_given_integrity(req, fake_agent):
     integrity = agent_mod._summarize_integrity(req.proctor_events)
     resp = await agent_mod.run_inspector_agent(req, integrity=integrity)
     assert "Interview Integrity" in resp.report_markdown
+    assert "tab_switch: 2" in resp.report_markdown  # from the given summary
     assert resp.pdf_base64.startswith("JVBER")  # base64 of "%PDF"
 
 
@@ -123,6 +127,7 @@ async def test_render_true_without_integrity_uses_neutral_summary(
 ):
     resp = await agent_mod.run_inspector_agent(req)
     assert resp.pdf_base64 and resp.report_markdown
+    assert "tab_switch" not in resp.report_markdown
 
 
 async def test_injected_chat_client_is_used(req, monkeypatch):
@@ -187,7 +192,8 @@ def test_prompt_never_mentions_generate_report():
     assert "generate_report" not in build_instructions("vi", list(ScoreColumn))
 
 
-def test_tools_ignore_integrity_argument(req):
-    names_a = [t.name for t in make_inspector_tools(req, None, None)[0]]
-    names_b = [t.name for t in make_inspector_tools(req, IntegritySummary(), None)[0]]
-    assert names_a == names_b
+def test_tools_never_expose_integrity_data(req):
+    tools, _ = make_inspector_tools(req, agent_mod._summarize_integrity(_EVENTS), None)
+    for t in tools:
+        blob = f"{t.name} {t.description}".lower()
+        assert "integrity" not in blob and "proctor" not in blob

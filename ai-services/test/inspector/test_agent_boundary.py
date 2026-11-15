@@ -64,13 +64,17 @@ def _fixed_response(req: EvaluationRequest) -> EvaluationResponse:
 
 @pytest.fixture
 def fake_agent(monkeypatch):
+    seen = {}
+
     async def _fake(
         req: EvaluationRequest, *, integrity=None
     ) -> EvaluationResponse:
+        seen["integrity"] = integrity
         return _fixed_response(req)
 
     monkeypatch.setattr(inspector_router, "run_inspector_agent", _fake)
     monkeypatch.setattr(inspector_router, "get_agent_runner", lambda _n: None)
+    return seen
 
 
 @pytest.fixture
@@ -163,6 +167,11 @@ def test_http_router_keeps_integrity_section(
     assert integ["total_violations"] == len(req_with_events_json["proctor_events"])
     assert integ["high_severity_count"] == 2
     assert integ["risk"] == "high"  # 2 high-severity events
+    # the router handed the real summary to the agent (for the one render)
+    given = fake_agent["integrity"]
+    assert given is not None
+    assert given.total_violations == len(req_with_events_json["proctor_events"])
+    assert given.counts_by_kind == {"tab_switch": 2, "face_missing": 1}
 
 
 def test_http_router_leaves_rendered_files_untouched(
