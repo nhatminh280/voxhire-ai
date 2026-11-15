@@ -20,6 +20,7 @@ export const router = createBrowserRouter([
   { path: '/', element: <App /> },
   { path: '/interviews', element: <App /> },
   { path: '/interviews/new', element: <App /> },
+  { path: '/tickets', element: <App /> },  // HR ticket inbox (SOW-05)
   { path: '/interviews/:id', element: <CasePage /> },
   { path: '/sessions/:id/setup', element: <SessionSetup /> },
   { path: '/plan/:id', element: <WithId page={PlanReview} prop="interviewId" /> },

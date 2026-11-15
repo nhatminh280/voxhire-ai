@@ -10,13 +10,24 @@ const overlayStyle = {
   justifyContent: 'center', background: 'rgba(8,10,16,0.78)', padding: 24,
 }
 
-export function PausedOverlay({ title, body }) {
+export function PausedOverlay({ title, body, continueLabel, onContinue }) {
+  const [busy, setBusy] = useState(false)
+  async function cont() {
+    setBusy(true)
+    try { await onContinue?.() } catch { /* still paused: the screen stays */ }
+    setBusy(false)
+  }
   return (
     <div role="alertdialog" aria-live="assertive" style={overlayStyle}>
       <div style={{ maxWidth: 420, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="spinner" aria-hidden="true" style={{ margin: '0 auto' }} />
         <p style={{ margin: 0, fontSize: 16, fontWeight: 600, color: '#fbbf24' }}>{title}</p>
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--color-muted)', lineHeight: 1.6 }}>{body}</p>
+        {onContinue && (
+          <button className="btn btn--primary" style={{ margin: '0 auto' }} disabled={busy} onClick={cont}>
+            {continueLabel}
+          </button>
+        )}
       </div>
     </div>
   )

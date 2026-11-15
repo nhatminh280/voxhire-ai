@@ -5,6 +5,7 @@ import { Icon } from './components/icons.jsx'
 import Home from './pages/Home.jsx'
 import Interview from './pages/Interview.jsx'
 import Result from './pages/Result.jsx'
+import TicketInbox from './hr/TicketInbox.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
 import { loadInterviews } from './utils/interviews.js'
@@ -304,6 +305,7 @@ export default function App() {
             onRefresh={refresh}
           />
         )}
+        {tab === 'tickets' && <TicketInbox />}
       </main>
 
       <footer className="footer">

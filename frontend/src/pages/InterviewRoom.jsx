@@ -21,6 +21,9 @@ import {
   ShownText,
   TestTimer,
 } from '@/components/SessionFlowLayer.jsx'
+import TicketButton from '@/components/TicketButton.jsx'
+import { continueSession } from '@/api/tickets.js'
+import { ticketDiagnostics, ticketText } from '@/utils/tickets.js'
 import {
   ANSWER_DONE,
   applySessionEvent,
@@ -423,6 +426,12 @@ export default function InterviewRoom({ interviewId }) {
   const sendAnswerDone = useCallback(() => { sendLiveData(ANSWER_DONE) }, [sendLiveData])
   // The OA quiz ran out: the server submits it; the screen locks (D13).
   const onTestTimeUp = useCallback(() => setAssignmentFinished(true), [])
+  // SOW-05: what a "Báo lỗi" report carries about the device and the call.
+  const collectDiagnostics = useCallback(() => ticketDiagnostics({
+    livekitStatus: livekit.status, reconnects: livekit.reconnects, mode, micMuted: livekit.muted,
+    userAgent: navigator.userAgent, online: navigator.onLine,
+  }), [livekit.status, livekit.reconnects, livekit.muted, mode])
+  const resumeAfterPause = useCallback(() => continueSession(interviewId), [interviewId])
 
   // Safety net: if the room drops after having connected (agent auto-ended, the
   // worker tore the room down, or a network drop), flush the recording before
@@ -800,7 +809,21 @@ export default function InterviewRoom({ interviewId }) {
           onDismiss={() => setFlow(dismissShownText)}
         />
       )}
-      {flow.paused && <PausedOverlay title={flowText.pausedTitle} body={flowText.pausedBody} />}
+      {flow.paused && (
+        <PausedOverlay
+          title={flowText.pausedTitle}
+          body={flowText.pausedBody}
+          continueLabel={ticketText(interview?.language).continue}
+          onContinue={resumeAfterPause}
+        />
+      )}
+      {(roomPhase === 'chatting' || roomPhase === 'final') && (
+        <TicketButton
+          interviewId={interviewId}
+          language={interview?.language}
+          diagnostics={collectDiagnostics}
+        />
+      )}
     </>
   )
 
