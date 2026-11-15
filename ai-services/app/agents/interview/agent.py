@@ -237,16 +237,7 @@ async def entrypoint(ctx: JobContext) -> None:
         **_start_options(real_dispatch, config.interview_id),
     )
 
-    _wire_proctoring(
-        session,
-        ctx,
-        closed,
-        reminding,
-        backend,
-        config.interview_id,
-        config.language,
-        driver,
-    )
+    _wire_proctoring(ctx, closed)
     _wire_end_control(ctx, closed)
     # HR observer controls (P12): skip / mic / speak-as, relayed by the
     # backend. Wired for every session — the relays simply never arrive when
@@ -452,10 +443,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         await driver.on_candidate_turn(text)
 
     closed = asyncio.Event()
-    _wire_proctoring(
-        session, ctx, closed, reminding, backend, interview_id, config.language,
-        on_end=driver.mark_ended,  # R14
-    )
+    _wire_proctoring(ctx, closed)
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
     @session.on("close")
@@ -1017,17 +1005,6 @@ def _wire_transcript(
     return record
 
 
-# Pre-written reminder lines live in data/sample-reminder.json so they can be
-# edited/localized without touching code. Each is spoken VERBATIM via
-# session.say() (TTS only, no LLM round-trip) so the warning lands the instant
-# the agent barges in — generating the line through the LLM left a long,
-# unnatural silence after the interrupt.
-_REMINDER_DATA_PATH = (
-    Path(__file__).resolve().parent / "data" / "sample-reminder.json"
-)
-with _REMINDER_DATA_PATH.open(encoding="utf-8") as _fh:
-    _REMINDER_DATA = json.load(_fh)
-
 _INTRO_DATA_PATH = (
     Path(__file__).resolve().parent / "data" / "sample-intro.json"
 )
@@ -1044,16 +1021,14 @@ _REPROMPT_DATA_PATH = (
 with _REPROMPT_DATA_PATH.open(encoding="utf-8") as _fh:
     _REPROMPT_DATA = json.load(_fh)
 
-# Minimum seconds between two spoken proctoring reminders, so the agent does
-# not talk over itself. Short enough that while a violation PERSISTS (the browser
-# re-reports it every ~15-20s) the agent keeps nudging until it stops.
-_PROCTOR_REMINDER_COOLDOWN = float(settings.proctoring_cooldown_seconds)
-# After this many high-severity warnings for the same behaviour, the agent gives
-# a final notice and leaves the meeting (ends the interview).
-_PROCTOR_END_AFTER = int(settings.proctoring_max_violations)
-# Whether to allow candidate to interrupt the proctoring reminder.
-_PROCTOR_ALLOW_INTERRUPTIONS = settings.proctoring_allow_interruptions
-_PROCTOR_MIC_ACK_TIMEOUT = 0.4
+# Signals of one persisting violation closer than this count once (the browser
+# re-reports a violation every few seconds while it lasts).
+_PROCTOR_COUNT_COOLDOWN = float(settings.proctoring_cooldown_seconds)
+# Kinds counted toward ui:proctor_count (useProctoring.js; "detection_unsupported"
+# is a capability notice, not a violation).
+_PROCTOR_KINDS = frozenset({
+    "secondary_monitor", "tab_switch", "gaze_away", "multiple_faces", "phone_detected",
+})
 
 
 class _TurnTags(NamedTuple):
@@ -1573,33 +1548,6 @@ def _build_driver(
     )
 
 
-def _proctor_line(kind: str, count: int, language: str) -> tuple[str | None, bool]:
-    """Pick the verbatim reminder line for ``kind`` at occurrence ``count``.
-
-    Returns ``(line, ending)`` where ``ending`` is True once the count reaches
-    ``_PROCTOR_END_AFTER`` (final notice before leaving). ``line`` is None for an
-    unknown kind, which the caller ignores.
-    """
-    lang = "vi" if str(language or "").lower().startswith("vi") else "en"
-    interjections = _REMINDER_DATA.get("interjections", {}).get(lang)
-
-    if count >= _PROCTOR_END_AFTER:
-        line = _REMINDER_DATA["final_notice"][lang].get(kind)
-        if line and interjections:
-            line = f"{random.choice(interjections)} {line}"
-        return line, True
-
-    levels = _REMINDER_DATA["reminders"][lang].get(kind)
-    if not levels:
-        return None, False
-    line = levels[min(count, len(levels)) - 1]
-    # Lead with a varied attention-grabbing interjection so the barge-in sounds
-    # natural and human, not like a canned alarm firing the same words each time.
-    if interjections:
-        line = f"{random.choice(interjections)} {line}"
-    return line, False
-
-
 def _wire_end_control(
     ctx: JobContext,
     closed: asyncio.Event,
@@ -1785,58 +1733,30 @@ def _wire_hr_control(
             say_task.add_done_callback(bg.discard)
 
 
-def _wire_proctoring(
-    session: AgentSession,
-    ctx: JobContext,
-    closed: asyncio.Event,
-    reminding: asyncio.Event,
-    backend: BackendClient,
-    interview_id: str,
-    language: str,
-    driver: "QuestionEngineDriver | None" = None,
-    on_end: Callable[[], None] | None = None,
-) -> None:
-    """React to anti-cheat signals the candidate's browser broadcasts.
+def _wire_proctoring(ctx: JobContext, closed: asyncio.Event) -> None:
+    """Count anti-cheat signals the candidate's browser reports; never react.
 
     The backend forwards each proctoring violation into the room as a
-    ``{"type": "proctor:violation", ...}`` message. The browser RE-REPORTS a
-    violation that persists, so on each high-severity signal the agent speaks a
-    short, pre-written reminder, escalating as it recurs. After
-    ``_PROCTOR_END_AFTER`` warnings for the same behaviour it gives a final
-    notice and ENDS the interview (leaves the meeting). It naturally stops once
-    the candidate corrects the behaviour (the events stop arriving).
+    ``{"type": "proctor:violation", ...}`` message. The AI makes no decision
+    on it (SOW-04 D7): no spoken warning, no mic lock, no ending. Each
+    high-severity signal of a known kind adds one to a counter, published as
+    ``ui:proctor_count`` so the candidate's screen and the HR observer show
+    it; the raw signal is already in the activity log for the report.
 
-    Proctoring warnings must not be interrupted by the candidate, but playing
-    them over an active microphone can create loud full-duplex artifacts. The
-    agent asks the browser to mute the candidate mic, clears the in-flight user
-    turn, waits for any current agent audio to finish interrupting, and only
-    then plays the warning. It does not schedule a follow-up ``generate_reply``;
-    the candidate's next answer drives the normal reply flow.
-
-    When a question-engine driver is attached, its per-question silence clock
-    is frozen for the duration of the reminder (the engine must not re-prompt
-    or skip over a proctoring interjection).
+    The browser RE-REPORTS a violation that persists, so signals closer than
+    ``_PROCTOR_COUNT_COOLDOWN`` seconds count once.
     """
-    last_reminder = 0.0
-    total_violations: int = 0  # Count ALL violations together, regardless of type
-    mic_ack_waiters: dict[str, asyncio.Future[bool]] = {}
-    # Single-flight guard: never run two reminders at once, and keep a strong ref
-    # so the task isn't GC'd. Stacking speech calls can hang the session.
-    reminder_task: asyncio.Task | None = None
-    # Strong refs for fire-and-forget re-assert publishes (GC safety).
-    bg: set[asyncio.Task] = set()
+    last_counted = 0.0
+    total_violations: int = 0
     last_kind: str | None = None
+    # Strong refs for fire-and-forget publishes (GC safety).
+    bg: set[asyncio.Task] = set()
 
-    def _publish_count(ending: bool = False) -> None:
-        """``ui:proctor_count`` to the whole room: the candidate's screen shows
-        it as a deterrent and the HR observer sees the same number. It is
-        exactly the counter that ends the session at ``_PROCTOR_END_AFTER``."""
+    def _publish_count() -> None:
         payload = json.dumps({
             "type": "ui:proctor_count",
             "count": total_violations,
-            "max": _PROCTOR_END_AFTER,
             "kind": last_kind,
-            "ending": ending,
         })
         task = asyncio.create_task(_ui_room_publish(ctx.room, payload))
         bg.add(task)
@@ -1849,86 +1769,17 @@ def _wire_proctoring(
         if total_violations and not closed.is_set():
             _publish_count()
 
-    async def _mute_candidate(lock_id: str) -> None:
-        fut = asyncio.get_running_loop().create_future()
-        mic_ack_waiters[lock_id] = fut
-        try:
-            await _publish_mic_control(
-                ctx.room, interview_id, "mute", lock_id, "proctoring_warning"
-            )
-            try:
-                await asyncio.wait_for(fut, timeout=_PROCTOR_MIC_ACK_TIMEOUT)
-                logger.info("proctoring mic muted: %s", lock_id)
-            except asyncio.TimeoutError:
-                logger.info("proctoring mic mute ack timed out: %s", lock_id)
-        except Exception as exc:  # noqa: BLE001 - warning must still land
-            logger.info("proctoring mic mute skipped: %s", str(exc)[:120])
-        finally:
-            mic_ack_waiters.pop(lock_id, None)
-
-    async def _restore_candidate_mic(lock_id: str) -> None:
-        try:
-            await _publish_mic_control(
-                ctx.room, interview_id, "restore", lock_id, "proctoring_warning"
-            )
-        except Exception as exc:  # noqa: BLE001 - best-effort
-            logger.info("proctoring mic restore skipped: %s", str(exc)[:120])
-
-    def _clear_user_audio_turn() -> None:
-        try:
-            session.clear_user_turn()
-        except Exception as exc:  # noqa: BLE001 - no in-flight turn is fine
-            logger.info("proctoring clear user turn skipped: %s", str(exc)[:120])
-
-    async def _reassert_mute() -> None:
-        """Re-lock the mic after a spoofed unmute (worker-side, P12)."""
-        try:
-            await _publish_mic_control(
-                ctx.room,
-                interview_id,
-                "mute",
-                f"reassert-{time.time_ns()}",
-                "proctoring_warning",
-            )
-        except Exception as exc:  # noqa: BLE001 - best-effort
-            logger.info("mic re-assert skipped: %s", str(exc)[:120])
-
     @ctx.room.on("data_received")
     def _on_data(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
-        nonlocal last_reminder, reminder_task, total_violations, last_kind
+        nonlocal last_counted, total_violations, last_kind
         try:
             msg = json.loads(bytes(packet.data).decode())
         except Exception:  # noqa: BLE001 - ignore non-JSON / unrelated packets
             return
-        if msg.get("type") == "control:mic_ack":
-            lock_id = str(msg.get("lock_id") or "")
-            fut = mic_ack_waiters.get(lock_id)
-            if fut is not None and not fut.done():
-                fut.set_result(bool(msg.get("ok", False)))
-            return
-        if msg.get("type") == "control:mic":
-            # Worker-side sender check (P12): mic controls are only ever
-            # published by this worker (targeted at the candidate's browser)
-            # or relayed by the backend. The stock client honors ANY sender,
-            # so a second candidate session could otherwise publish a forged
-            # "restore" and unmute itself during a proctoring lock. Drop it,
-            # and while a lock is active re-assert the mute within RTT.
-            if _sender_trusted(packet, ("agent-", "hr-")):
-                return  # our own / an HR-relayed control — nothing to apply
-            logger.info(
-                "untrusted control:mic from %s dropped",
-                _packet_sender_identity(packet) or "?",
-            )
-            if reminding.is_set():
-                task = asyncio.create_task(_reassert_mute())
-                bg.add(task)
-                task.add_done_callback(bg.discard)
-            return
         if msg.get("type") != "proctor:violation":
             return
         # Server-relayed only (P12): proctor events arrive via the backend.
-        # A participant publishing one is spoofing agent warnings (which
-        # could force the interview to end) — dropped.
+        # A participant publishing one is spoofing the counter — dropped.
         if not _sender_is_server(packet):
             logger.info(
                 "proctor:violation from %s dropped (non-server sender)",
@@ -1938,78 +1789,15 @@ def _wire_proctoring(
 
         kind = msg.get("kind")
         logger.info("proctoring violation: %s (%s)", kind, msg.get("severity"))
-        if msg.get("severity") != "high":
+        if msg.get("severity") != "high" or kind not in _PROCTOR_KINDS:
             return
-
         now = time.monotonic()
-        if closed.is_set() or now - last_reminder < _PROCTOR_REMINDER_COOLDOWN:
+        if closed.is_set() or now - last_counted < _PROCTOR_COUNT_COOLDOWN:
             return
-        # A reminder is still being spoken — don't stack another speech call.
-        if reminder_task is not None and not reminder_task.done():
-            return
-
-        # Count ANY violation toward the total - don't distinguish between types
+        last_counted = now
         total_violations += 1
-        count = total_violations
-        line, ending = _proctor_line(kind, count, language)
-        if not line:
-            total_violations -= 1  # unknown kind: not a warning, not counted
-            return
-        last_reminder = now
         last_kind = kind
-        _publish_count(ending)
-
-        async def _act() -> None:
-            # Block pacing while the warning itself is queued so it does not
-            # race the speech pipeline. Do not generate a resume turn here;
-            # the candidate's next answer should drive the next normal reply.
-            lock_id = f"proctor-{time.time_ns()}"
-            reminding.set()
-            if driver is not None:
-                driver.pause()  # freeze the engine's per-question clock
-            try:
-                await _mute_candidate(lock_id)
-                _clear_user_audio_turn()
-                try:
-                    await session.interrupt(force=True)
-                except Exception:  # noqa: BLE001 - nothing to interrupt is fine
-                    pass
-                logger.info(
-                    "proctoring reminder speaking: %s allow_interruptions=%s",
-                    lock_id,
-                    _PROCTOR_ALLOW_INTERRUPTIONS,
-                )
-                handle = session.say(
-                    line, allow_interruptions=_PROCTOR_ALLOW_INTERRUPTIONS
-                )
-                await handle.wait_for_playout()
-                _clear_user_audio_turn()
-
-            except Exception as exc:  # noqa: BLE001 - best-effort
-                logger.info("proctoring reminder skipped: %s", str(exc)[:120])
-            finally:
-                await _restore_candidate_mic(lock_id)
-                if driver is not None:
-                    driver.resume()
-                reminding.clear()
-
-            if ending:
-                # Mark the interview ended, then close the session so the agent
-                # actually leaves the meeting (closed → pacing loop exits →
-                # entrypoint returns → worker disconnects).
-                logger.warning(
-                    "ending interview %s after %d proctoring violations (%s)",
-                    interview_id, count, kind,
-                )
-                if on_end is not None:  # R14
-                    on_end()
-                try:
-                    await backend.end_interview(interview_id)
-                except Exception:  # noqa: BLE001 - leave regardless
-                    logger.exception("backend end_interview failed")
-                closed.set()
-
-        reminder_task = asyncio.create_task(_act())
+        _publish_count()
 
 
 async def _flush(

@@ -544,30 +544,21 @@ def test_end_control_default_keeps_legacy_behaviour():
     assert closed.is_set()
 
 
-async def test_proctoring_end_calls_on_end(monkeypatch):
-    class Handle:
-        async def wait_for_playout(self) -> None:
-            return None
-
-    class Sess:
-        def clear_user_turn(self) -> None: ...
-        async def interrupt(self, *, force: bool = False) -> None: ...
-        def say(self, line, *, allow_interruptions): return Handle()
-
+async def test_proctoring_never_ends_the_session(monkeypatch):
+    """SOW-04 D7: however many violations arrive, the session goes on."""
     class Participant:
         async def publish_data(self, *a, **kw) -> None: ...
 
-    monkeypatch.setattr(agent_mod, "_PROCTOR_END_AFTER", 1)
-    monkeypatch.setattr(agent_mod, "_PROCTOR_MIC_ACK_TIMEOUT", 0.01)
+    monkeypatch.setattr(agent_mod, "_PROCTOR_COUNT_COOLDOWN", 0.0)
     room = _Room()
     room.local_participant = Participant()
-    closed, backend, ended = asyncio.Event(), _Backend(), []
-    _wire_proctoring(Sess(), SimpleNamespace(room=room), closed, asyncio.Event(), backend, "iv-1",
-                     "vi", on_end=lambda: ended.append(1))
-    room.emit("data_received", _data({"type": "proctor:violation", "kind": "tab_switch",
-                                      "severity": "high"}))
-    await asyncio.wait_for(closed.wait(), WAIT)
-    assert ended == [1] and backend.ended == ["iv-1"]
+    closed = asyncio.Event()
+    _wire_proctoring(SimpleNamespace(room=room), closed)
+    for _ in range(20):
+        room.emit("data_received", _data({"type": "proctor:violation", "kind": "tab_switch",
+                                          "severity": "high"}))
+    await asyncio.sleep(0.05)
+    assert not closed.is_set()
 
 
 # ---------- R7: user_busy ----------

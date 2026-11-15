@@ -35,7 +35,6 @@ def test_non_secret_defaults():
     assert s.tts_vi_model == yaml_defaults["tts_vi_model"]
     assert s.tts_vi_voice == yaml_defaults["tts_vi_voice"]
     assert s.barge_in is False
-    assert s.proctoring_allow_interruptions is False
     # Question engine (design doc F4) — kill switch off by default everywhere.
     assert s.question_engine_enabled is False
     assert s.per_question_silence_sec == 7

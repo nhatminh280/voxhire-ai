@@ -199,8 +199,6 @@ class Settings(BaseSettings):
     # ========== PROCTORING ==========
     # Cheating detection settings (defaults in configs/ai-services.yml).
     proctoring_cooldown_seconds: int = 15
-    proctoring_max_violations: int = 5
-    proctoring_allow_interruptions: bool = False
 
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
