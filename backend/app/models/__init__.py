@@ -4,6 +4,7 @@ from app.models.bank import Problem, QuestionSet, Rubric
 from app.models.conversation_log import ConversationLog
 from app.models.interview import Interview
 from app.models.session import InterviewSession, SessionParticipant
+from app.models.ticket import SupportTicket
 from app.models.user import User
 
 __all__ = [
@@ -15,6 +16,7 @@ __all__ = [
     "QuestionSet",
     "Rubric",
     "SessionParticipant",
+    "SupportTicket",
     "User",
     "UserActivityLog",
 ]

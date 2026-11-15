@@ -18,6 +18,7 @@ Layout:
 - ``assignment`` — run code, coding assistant, assignment generate/submit.
 - ``reports``    — report fetch + PDF download.
 - ``control``    — AI-led answers; HR resume / reschedule / cancel (SOW-08).
+- ``tickets``    — a session's support tickets (SOW-05).
 
 Include order preserves the pre-split registration order where it matters for
 path matching: ``/slots`` (generation) must be registered before the
@@ -42,6 +43,7 @@ from app.api.interviews import (
     reports,
     rounds,
     session,
+    tickets,
 )
 
 router = APIRouter()
@@ -52,6 +54,7 @@ router.include_router(assignment.router)
 router.include_router(reports.router)
 router.include_router(rounds.router)
 router.include_router(control.router)
+router.include_router(tickets.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any
@@ -77,13 +80,15 @@ _LIVE_SUFFIXES = {
     "answers", "resume", "reschedule", "cancel",
     # control: pre-synthesised question audio (task 3.14)
     "audio", "audio-file",
+    # tickets (SOW-05, task 5.1)
+    "tickets",
 }
 _CASE_PREFIX = "/interviews/{interview_id}/"
 
 
 def _session_routes() -> APIRouter:
     sessions = APIRouter(tags=["sessions"])
-    for module in (generation, hr, session, assignment, reports, control):
+    for module in (generation, hr, session, assignment, reports, control, tickets):
         for route in module.router.routes:
             if not isinstance(route, APIRoute) or not route.path.startswith(_CASE_PREFIX):
                 continue

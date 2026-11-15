@@ -201,12 +201,12 @@ def _response(interview: Interview, view: dict | None, **extra) -> SessionContro
 @router.post(
     "/{interview_id}/resume",
     response_model=SessionControlResponse,
-    summary="Resume a paused session (HR); the current question is read again",
+    summary="Resume a paused session (HR, or the candidate's 'Continue'); the question is read again",
 )
 async def resume_session(
     request: Request,
     interview_id: UUID,
-    principal: Principal = STAFF,
+    principal: Principal = Depends(interview_access(candidate=True)),
     session: AsyncSession = Depends(get_session),
 ) -> SessionControlResponse:
     interview = await _get_or_404(session, interview_id)
@@ -216,7 +216,8 @@ async def resume_session(
             status_code=status.HTTP_409_CONFLICT,
             detail="This session is not run by the Orchestrator: there is nothing to resume",
         )
-    by = "hr" if principal.kind == "hr" else "system"
+    # SOW-05: the candidate's "Tiếp tục" after their own blocking ticket counts too.
+    by = {"hr": "hr", "candidate": "candidate"}.get(principal.kind, "system")
     view = await _forward(interview, lambda: orchestrator_client.resume_now(interview, by))
     if view is None:
         raise HTTPException(

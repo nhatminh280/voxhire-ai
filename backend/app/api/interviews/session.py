@@ -34,6 +34,7 @@ from app.api.interviews._shared import (
     _ch_system_event,
     _end_session,
     _get_or_404,
+    _notify_event,
     _sse_queues,
 )
 from app.common.enums import InterviewStatus
@@ -63,6 +64,7 @@ from app.services import (
     problem_service,
     recording_service,
     snapshot_service,
+    ticket_service,
     tts_cache,
 )
 
@@ -898,6 +900,9 @@ async def ui_command(
         # different system clocks show the same time left.
         message["server_now"] = time.time()
 
+    if req.type in ("ui:paused", "ui:resumed"):
+        await _system_ticket(session, interview, req)
+
     if not interview.room_name:
         return {"ok": False, "error": _NO_ROOM_DETAIL}
     try:
@@ -908,6 +913,21 @@ async def ui_command(
             detail=f"LiveKit relay failed: {exc}",
         ) from exc
     return {"ok": True, "type": req.type}
+
+
+async def _system_ticket(session: AsyncSession, interview, req: UiCommandRequest) -> None:
+    """SOW-05 / task 5.2: a failure pause opens a system ticket HR sees at once;
+    the resume resolves it. A pause the candidate's own ticket caused opens none."""
+    if req.type == "ui:paused":
+        changed = await ticket_service.open_system_ticket(
+            session, interview, req.payload.get("reason")) is not None
+        event = "ticket_raised"
+    else:
+        changed = await ticket_service.resolve_system_tickets(session, interview) > 0
+        event = "ticket_updated"
+    if changed:
+        await session.commit()
+        await _notify_event(str(interview.id), event)
 
 
 def _case_problem_of_phase(interview, phase_id) -> tuple[int, int] | None:
