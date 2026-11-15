@@ -11,15 +11,21 @@ async def log(
     event_type: str,
     *,
     interview_id: UUID | None = None,
+    session_id: UUID | None = None,
     actor_type: str = "system",
     actor_id: str | None = None,
     event_data: dict | None = None,
     ip_address: str | None = None,
     user_agent: str | None = None,
 ) -> None:
-    """Write one activity log entry and flush (no commit — caller owns the transaction)."""
+    """Write one activity log entry and flush (no commit — caller owns the transaction).
+
+    ``session_id`` names the session (round) of the case the entry belongs to
+    (SOW-13); callers that do not know it leave it null.
+    """
     entry = UserActivityLog(
         interview_id=interview_id,
+        session_id=session_id,
         actor_type=actor_type,
         actor_id=actor_id,
         event_type=event_type,

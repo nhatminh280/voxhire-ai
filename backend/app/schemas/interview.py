@@ -321,7 +321,14 @@ class ChatRequest(BaseModel):
 
 
 class ProctorEventRequest(BaseModel):
-    """A single anti-cheat signal reported by the candidate's browser."""
+    """A single anti-cheat signal reported by the candidate's browser.
+
+    SOW-13 P7: a condition that lasts (a tab switch, a look away) is reported
+    twice under one ``event_id`` — when it starts and again with ``ended_ts``
+    when it clears. Browser times are epoch milliseconds; ``client_now`` (the
+    browser clock when the report was sent) lets the server move them onto
+    its own clock. Older clients send ``ts`` in epoch seconds, still accepted.
+    """
 
     kind: Literal[
         "secondary_monitor",
@@ -329,16 +336,32 @@ class ProctorEventRequest(BaseModel):
         "gaze_away",
         "multiple_faces",
         "phone_detected",
+        "device_change",
+        "key_shortcut",
         "detection_unsupported",
     ] = Field(description="Which proctoring signal fired")
-    severity: Literal["info", "low", "high"] = Field(
+    severity: Literal["info", "low", "medium", "high"] = Field(
         default="low", description="How serious the signal is"
     )
     detail: str | None = Field(
         default=None, description="Human-readable context for the event"
     )
     ts: float | None = Field(
-        default=None, description="Epoch seconds when the event happened in the browser"
+        default=None,
+        description="When the event happened in the browser (epoch ms; epoch s from older clients)",
+    )
+    event_id: UUID | None = Field(
+        default=None,
+        description="Browser-chosen id: the start and the end update of one event share it",
+    )
+    started_ts: float | None = Field(
+        default=None, ge=0, description="When the condition started (browser clock, epoch ms)"
+    )
+    ended_ts: float | None = Field(
+        default=None, ge=0, description="When the condition cleared (browser clock, epoch ms)"
+    )
+    client_now: float | None = Field(
+        default=None, ge=0, description="Browser clock when the report was sent (epoch ms)"
     )
 
 
