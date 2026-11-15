@@ -31,6 +31,7 @@ a bare container that mounts them all as ONE router.
 """
 
 from fastapi import APIRouter
+from fastapi.routing import APIRoute
 
 from app.api.interviews import (
     assignment,
@@ -46,3 +47,50 @@ router.include_router(hr.router)
 router.include_router(session.router)
 router.include_router(assignment.router)
 router.include_router(reports.router)
+
+
+# /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any
+# session of a case. The handlers are shared: their lookup resolves an
+# interview id (= its first session) or a session id and binds the live
+# fields to that session. Case-level routes (draft, plan, approve, assignment
+# generation, detail, list) stay under /interviews only.
+_LIVE_SUFFIXES = {
+    # session
+    "candidate-view", "join-token", "candidate-session", "candidate-session/heartbeat",
+    "candidate-session/release", "end", "transcript", "transcript/append", "sync-code",
+    "sync-sandbox", "sync-answers", "recording/chunk", "recording", "switch-mode",
+    "ui-command", "send-agent-message", "proctor-event", "events",
+    # hr (live observer)
+    "hr/control", "hr/questions/transcribe", "hr/questions/polish", "hr/questions",
+    # assignment (live work)
+    "run-code", "code-assist", "set-assistant", "coding-assistant", "submit-assignment",
+    # reports
+    "report", "report.pdf",
+}
+_CASE_PREFIX = "/interviews/{interview_id}/"
+
+
+def _session_routes() -> APIRouter:
+    sessions = APIRouter(tags=["sessions"])
+    for module in (hr, session, assignment, reports):
+        for route in module.router.routes:
+            if not isinstance(route, APIRoute) or not route.path.startswith(_CASE_PREFIX):
+                continue
+            if route.path.removeprefix(_CASE_PREFIX) not in _LIVE_SUFFIXES:
+                continue
+            sessions.add_api_route(
+                "/sessions/{interview_id}/" + route.path.removeprefix(_CASE_PREFIX),
+                route.endpoint,
+                methods=list(route.methods),
+                response_model=route.response_model,
+                status_code=route.status_code,
+                summary=route.summary,
+                description=route.description,
+                response_class=route.response_class,
+                dependencies=list(route.dependencies),
+                name=f"session_{route.name}",
+            )
+    return sessions
+
+
+router.include_router(_session_routes())

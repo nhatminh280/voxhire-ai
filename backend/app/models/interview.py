@@ -108,6 +108,18 @@ class Interview(Base):
         return self.sessions[0]
 
     @property
+    def active_session(self) -> "InterviewSession":
+        """The session the live-field proxies act on: the one a /sessions/{sid}
+        route bound (``bind_session``), else the first session."""
+        return self.__dict__.get("_bound_session") or self.primary_session
+
+    def bind_session(self, target: "InterviewSession") -> None:
+        """Point the live-field proxies at ``target`` (one of this case's sessions)."""
+        if target.interview_id != self.id:
+            raise ValueError("session belongs to another interview")
+        self.__dict__["_bound_session"] = target
+
+    @property
     def has_recording(self) -> bool:
         """Whether a session recording was uploaded (the HR list shows a
         "Recording" shortcut; the presigned link itself is minted per view)."""
@@ -115,15 +127,15 @@ class Interview(Base):
 
 
 def _live(name: str) -> property:
-    """Read/write ``name`` on the interview's first session."""
+    """Read/write ``name`` on the interview's active session."""
 
     def get(self: Interview):
-        return getattr(self.primary_session, name)
+        return getattr(self.active_session, name)
 
     def set_(self: Interview, value) -> None:
-        setattr(self.primary_session, name, value)
+        setattr(self.active_session, name, value)
 
-    return property(get, set_, doc=f"Proxy to primary_session.{name}.")
+    return property(get, set_, doc=f"Proxy to active_session.{name}.")
 
 
 # Live state lives on the session; these keep `interview.<name>` working.

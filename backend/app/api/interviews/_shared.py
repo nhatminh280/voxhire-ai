@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.enums import InterviewStatus
 from app.databases.session import SessionLocal
 from app.models.interview import Interview
+from app.services.session_service import resolve_interview
 from app.schemas.assignment import AssignmentType
 from app.schemas.cv import CVFields
 from app.schemas.plan import InterviewConfig, PlanRequest
@@ -192,7 +193,7 @@ async def _evaluate_background(
     """Inspector Agent runs here; called via asyncio.create_task from /end."""
     try:
         async with SessionLocal() as session:
-            interview = await session.get(Interview, interview_id)
+            interview = await resolve_interview(session, interview_id)
             if interview is None:
                 logger.error(
                     "_evaluate_background: interview %s not found", interview_id
@@ -256,7 +257,8 @@ async def _end_session(
     # Frontend subscribes to /{interview_id}/events for the report_ready signal.
     # Strong ref (same reason as _plan_tasks): the loop only holds weak refs,
     # so an unreferenced task can be garbage-collected mid-flight.
-    task = asyncio.create_task(_evaluate_background(interview.id, proctor_events))
+    # the session that ended (= interview.id for the first session)
+    task = asyncio.create_task(_evaluate_background(interview.active_session.id, proctor_events))
     _evaluate_tasks.add(task)
     task.add_done_callback(_evaluate_tasks.discard)
 
@@ -288,7 +290,8 @@ async def _end_session(
 
 
 async def _get_or_404(session: AsyncSession, interview_id: UUID) -> Interview:
-    interview = await session.get(Interview, interview_id)
+    """The case for an interview id or a session id (live fields bound to that session)."""
+    interview = await resolve_interview(session, interview_id)
     if interview is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Interview not found"

@@ -14,6 +14,7 @@ from app.models.interview import Interview
 from app.models.user import User
 from app.services import candidate_session
 from app.services.auth_service import decode_candidate_token, decode_token
+from app.services.session_service import case_id_of, resolve_interview
 
 _bearer = HTTPBearer()
 _bearer_optional = HTTPBearer(auto_error=False)
@@ -125,7 +126,9 @@ def interview_access(*, candidate: bool, check_session: bool = True) -> Callable
             return await _owner_principal(user, interview_id, session)
         cand = x_candidate_token or ct
         if cand:
-            principal = _candidate_principal(cand, interview_id, allowed=candidate)
+            # the link token grants the whole case, so every session of it
+            case_id = await case_id_of(session, interview_id)
+            principal = _candidate_principal(cand, case_id, allowed=candidate)
             if check_session and request.method not in ("GET", "HEAD", "OPTIONS"):
                 await _check_candidate_session(interview_id, x_candidate_session, session)
             return principal
@@ -141,7 +144,7 @@ def interview_access(*, candidate: bool, check_session: bool = True) -> Callable
 async def _check_candidate_session(
     interview_id: uuid.UUID, session_id: Optional[str], session: AsyncSession
 ) -> None:
-    interview = await session.get(Interview, interview_id)
+    interview = await resolve_interview(session, interview_id)
     if interview is not None and not candidate_session.may_write(interview, session_id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -165,8 +168,10 @@ async def _owner_principal(
     user: User, interview_id: uuid.UUID, session: AsyncSession
 ) -> Principal:
     # A missing interview passes through: the route's own lookup 404s it.
+    # A session id is checked against the owner of its interview.
+    case_id = await case_id_of(session, interview_id)
     owner = await session.scalar(
-        select(Interview.created_by).where(Interview.id == interview_id)
+        select(Interview.created_by).where(Interview.id == case_id)
     )
     if owner is not None and owner != user.id:
         raise HTTPException(
