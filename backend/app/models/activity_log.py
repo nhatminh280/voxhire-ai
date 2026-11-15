@@ -30,6 +30,14 @@ class UserActivityLog(Base):
         nullable=True,
         index=True,
     )
+    # The session (round) the row belongs to; null on rows from before the
+    # session split until the backfill fills it (SOW-01 §7).
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("interview_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     actor_type: Mapped[str] = mapped_column(String(50), nullable=False)
     actor_id: Mapped[str | None] = mapped_column(String(255), nullable=True)

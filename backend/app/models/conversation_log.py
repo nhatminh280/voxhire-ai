@@ -30,6 +30,14 @@ class ConversationLog(Base):
         nullable=True,
         index=True,
     )
+    # The session (round) the row belongs to; null on rows from before the
+    # session split until the backfill fills it (SOW-01 §7).
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("interview_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     turn_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     source: Mapped[str] = mapped_column(String(50), default="coding_assistant", nullable=False)

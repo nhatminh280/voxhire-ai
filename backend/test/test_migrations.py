@@ -1,9 +1,8 @@
 """Alembic migrations against a REAL Postgres (task 1.2).
 
 - A fresh database is built by the revisions and matches the models (no drift).
-- A pre-Alembic database (tables, no alembic_version) is adopted: the legacy
-  ALTERs fill missing columns, it is stamped at the baseline, nothing is lost.
-- A pre-Alembic database missing a baseline table is refused.
+- A pre-Alembic database (tables, no alembic_version) is refused untouched:
+  its data is disposable, it is dropped and re-created instead.
 
 Requires TEST_DATABASE_URL (same gate as every DB-bound backend test); runs in
 its own scratch database ``<name>_migrations`` so it never touches the shared
@@ -27,8 +26,8 @@ if not TEST_DB_URL:
         allow_module_level=True,
     )
 
+import app.models  # noqa: F401  (register every table)
 from app.databases.session import Base, _migrate
-from app.models import activity_log, conversation_log, interview, user  # noqa: F401
 
 _BASE, _NAME = TEST_DB_URL.rsplit("/", 1)
 SCRATCH_URL = f"{_BASE}/{_NAME}_migrations"
@@ -76,37 +75,32 @@ async def test_second_boot_is_a_no_op(engine):
         assert await conn.run_sync(_version) == "0001"
 
 
-async def test_pre_alembic_database_is_adopted_without_data_loss(engine):
-    # A database last booted by an older release: create_all, then lacking
-    # columns that later init_db ALTERs added, with a row in it.
+async def test_pre_alembic_database_is_refused_untouched(engine):
+    # Built by the old create_all boot: tables, no alembic_version.
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(text(
-            "ALTER TABLE interviews DROP COLUMN level, DROP COLUMN config, "
-            "DROP COLUMN candidate_session_id, DROP COLUMN candidate_session_seen_at"
-        ))
-        await conn.execute(text(
-            "INSERT INTO interviews (id, jd_text, language, status, coding_assistant_enabled) "
-            "VALUES (gen_random_uuid(), 'JD', 'vi', 'COMPLETED', false)"
-        ))
 
-    async with engine.begin() as conn:
-        await conn.run_sync(_migrate)
-
-    async with engine.connect() as conn:
-        assert await conn.run_sync(_version) == "0001"
-        assert await conn.run_sync(_drift) == []
-        assert await conn.scalar(text("SELECT count(*) FROM interviews WHERE jd_text = 'JD'")) == 1
-
-
-async def test_pre_alembic_database_missing_a_table_is_refused(engine):
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(text("DROP TABLE conversation_logs"))
-
-    with pytest.raises(RuntimeError, match="conversation_logs"):
+    with pytest.raises(RuntimeError, match="before Alembic"):
         async with engine.begin() as conn:
             await conn.run_sync(_migrate)
 
-    async with engine.connect() as conn:  # the failed boot changed nothing
+    async with engine.connect() as conn:
         assert not await conn.run_sync(lambda c: inspect(c).has_table("alembic_version"))
+
+
+async def test_database_refuses_a_disallowed_type_mode_pair(engine):
+    async with engine.begin() as conn:
+        await conn.run_sync(_migrate)
+        await conn.execute(text(
+            "INSERT INTO interviews (id, jd_text, language, status, coding_assistant_enabled) "
+            "VALUES ('00000000-0000-0000-0000-000000000001', 'JD', 'en', 'CREATED', false)"
+        ))
+    insert = (
+        "INSERT INTO interview_sessions (id, interview_id, \"order\", type, mode, status) "
+        "VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', :o, :t, :m, 'CREATED')"
+    )
+    async with engine.begin() as conn:
+        await conn.execute(text(insert), {"o": 1, "t": "screening", "m": "ai_led"})
+    with pytest.raises(SQLAlchemyError, match="ck_interview_sessions_type_mode"):
+        async with engine.begin() as conn:
+            await conn.execute(text(insert), {"o": 2, "t": "technical", "m": "ai_led"})

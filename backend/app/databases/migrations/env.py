@@ -16,7 +16,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import settings
 from app.databases.session import Base
-from app.models import activity_log, conversation_log, interview, user  # noqa: F401  (register tables)
+from app.models import (  # noqa: F401  (register tables)
+    activity_log,
+    bank,
+    conversation_log,
+    interview,
+    session,
+    user,
+)
 
 target_metadata = Base.metadata
 
