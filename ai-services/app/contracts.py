@@ -191,6 +191,7 @@ class EndReason(str, Enum):
     precheck_failed = "precheck_failed"  # #23
     hr_canceled = "hr_canceled"
     agent_failed = "agent_failed"
+    time_cap = "time_cap"                # v2: the quan_sat ceiling (duration + 15') ended the session
 
 
 # ---------------------------------------------------------------------------

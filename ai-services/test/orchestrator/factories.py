@@ -100,6 +100,11 @@ def apply(ctx, *events):
     return ctx
 
 
+def v2_apply(ctx: InterviewContext, *events) -> InterviewContext:
+    """Like ``apply`` for a v2 context (``v2_ctx``): events in order, a refused one fails the test."""
+    return apply(ctx, *events)
+
+
 _ORDER = [S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz, S.in_qa, S.in_coding]
 
 

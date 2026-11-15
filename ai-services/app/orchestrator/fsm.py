@@ -68,7 +68,9 @@ from app.contracts import (
     RunEvaluation,
     RunResult,
     Say,
+    SessionMode,
     SessionPhase,
+    SessionType,
     SignalReceived,
     SignalRecord,
     Start,
@@ -124,6 +126,31 @@ LIVE_FIELDS = (
 MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
 _BEFORE_QA = frozenset({S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz})
+
+
+# ---------------------------------------------------------------------------
+# v2 sessions (a context with a ``spec``): which parts run depends on session_type / mode
+# ---------------------------------------------------------------------------
+
+
+def is_v2(c: InterviewContext) -> bool:
+    """A session created by the v2 body; every v1 session has no ``spec``."""
+    return c.spec is not None
+
+
+def observe(c: InterviewContext) -> bool:
+    """quan_sat: a human interviewer runs the conversation, the AI only listens."""
+    return c.spec is not None and c.spec.mode == SessionMode.quan_sat
+
+
+def silent(c: InterviewContext) -> bool:
+    """The AI never speaks: an oa session (no conversation) or a quan_sat one."""
+    return c.spec is not None and (c.spec.session_type == SessionType.oa or observe(c))
+
+
+def observe_cap_s(c: InterviewContext, r: TimingRules) -> float:
+    """A quan_sat session ends by itself this long after its first part opens (spec 3.4)."""
+    return c.spec.duration_minutes * 60 + r.quan_sat_cap_extra_s
 
 
 @dataclass
@@ -354,6 +381,8 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
     if c.state == S.precheck:
         return _cancel(c, EndReason.precheck_failed,
                        f"Ứng viên không qua kiểm thiết bị sau {_minutes(r.precheck_limit_s)} phút (#23)")
+    if observe(c) and c.state in (S.in_qa, S.in_coding):
+        return _finish(c, EndReason.time_cap)  # v2: the quan_sat ceiling (the interviewer never pressed end)
     if c.state == S.in_quiz:
         return _finish_quiz(c, at, r, early=False)
     if c.state == S.in_qa:
@@ -436,7 +465,18 @@ def _precheck(c: InterviewContext, e: PrecheckResult, r: TimingRules) -> list[Ef
     if not e.passed or not e.consent:
         return []  # stay; the 15' limit keeps running (P9, #23). No consent, no recording, no session
     c.consent_at = e.ts
-    return _enter_quiz(c, e.ts)
+    return _enter_first_part(c, e.ts, r)
+
+
+def _enter_first_part(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    """The part that opens once the device check passes: v1 always the quiz; v2 depends on the type."""
+    if not is_v2(c):
+        return _enter_quiz(c, at)
+    if c.spec.session_type == SessionType.oa:
+        return _enter_quiz(c, at) if c.assignment.quiz else _enter_coding(c, at, r)
+    if c.spec.human is not None and c.spec.human.start_section == "coding":
+        return _enter_coding(c, at, r)
+    return _enter_qa(c, at, r)
 
 
 def _enter_quiz(c: InterviewContext, at: float) -> list[Effect]:
@@ -627,11 +667,15 @@ def _finish_quiz(c: InterviewContext, at: float, r: TimingRules, early: bool) ->
         correct=len(quiz) - len(wrong), total=len(quiz),
         wrong_skills=list(dict.fromkeys(wrong)), submitted_at=at, early=early,
     )
+    if is_v2(c):  # only oa has a quiz: its coding follows, or the session ends
+        return _enter_coding(c, at, r)
     return _enter_qa(c, at, r)
 
 
 def _enter_qa(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     """Q&A starts when the quiz ends: unused quiz time is not carried over (#22)."""
+    if observe(c):
+        return _enter_observe(c, at, r, S.in_qa)
     c.state, c.deadline, c.warned = S.in_qa, at + c.directive.qa_minutes * 60, False
     c.qa_last_question = c.qa_last_asked = c.qa_time_up = False
     c.qa_end_due = c.qa_answer_started_at = None
@@ -640,6 +684,18 @@ def _enter_qa(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
         PartIntro(phase=SessionPhase.qa, items=len(planned_qa(c)), minutes=c.directive.qa_minutes),
         RequestAgentTurn(trigger="qa_start"),
     ]
+
+
+def _enter_observe(c: InterviewContext, at: float, r: TimingRules, state: InterviewState) -> list[Effect]:
+    """quan_sat part: the human runs it. Only the ceiling runs, nothing is said, no item has its own clock."""
+    c.state, c.deadline = state, at + observe_cap_s(c, r)
+    c.warned = True  # the candidate sees no countdown to the ceiling (spec 3.4)
+    c.qa_last_question = c.qa_last_asked = c.qa_time_up = False
+    c.qa_end_due = c.qa_answer_started_at = None
+    c.silence_due, c.post_problem_open = None, False
+    if state == S.in_coding:
+        c.problem_index, c.problem_started_at = 0, None
+    return []
 
 
 def _qa_time_up(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
@@ -840,6 +896,10 @@ def _log_question(c: InterviewContext, e: AgentTurn, turn_index: int | None) -> 
 
 
 def _enter_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    if observe(c):
+        return _enter_observe(c, at, r, S.in_coding)
+    if is_v2(c) and not c.directive.problems:  # an oa session without a coding part ends with the quiz
+        return _after_coding(c, at, r)
     if c.request.overrides is not None and c.request.overrides.skip_coding:
         # structure v2: HR switched the test off — straight to the closing part (or the end)
         c.qa_time_up = c.qa_last_question = c.qa_last_asked = False
@@ -870,6 +930,8 @@ def _submit_problem(c: InterviewContext, at: float, r: TimingRules,
         index=c.problem_index, started_at=c.problem_started_at, submitted_at=at,
         early=early, auto_submitted=auto, code=c.latest_code, last_run=c.last_run,
     ))
+    if silent(c):  # no review window, no TIME_UP: the next problem (or the end) follows at once
+        return _next_problem_or_finish(c, at, r)
     # Ask about complexity / further optimisation before the next item starts (I14.6).
     c.post_problem_open, c.deadline = True, at + r.post_problem_cap_s
     c.silence_due = None
@@ -899,9 +961,16 @@ def is_done_asking(text: str) -> bool:
     return low in _DONE_SHORT or any(p in low for p in _DONE_ASKING)
 
 
-def _finish(c: InterviewContext) -> list[Effect]:
+def _evaluation_effects(c: InterviewContext) -> list[Effect]:
+    """What starts the evaluation. v2 sessions start none (đợt 3, §11 mục 7, thay: Inspector chạy nền)."""
+    return [] if is_v2(c) else [RunEvaluation()]
+
+
+def _finish(c: InterviewContext, reason: EndReason | None = None) -> list[Effect]:
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
-    return [Say(text=THANKS), RunEvaluation()]  # thanks at the very end (#16)
+    if reason is not None:
+        c.end_reason = reason
+    return [Say(text=THANKS)] + _evaluation_effects(c)  # thanks at the very end (#16)
 
 
 def _after_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
@@ -1020,7 +1089,7 @@ def _evaluate_partial(c: InterviewContext, auto: bool) -> list[Effect]:
     """Score what exists: chosen by HR, or by the system after 24 h (#6, #20)."""
     c.complete, c.hr_auto_decided = False, auto
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
-    effects: list[Effect] = [RunEvaluation()]
+    effects: list[Effect] = _evaluation_effects(c)
     if auto:
         effects.insert(0, NotifyHr(
             kind="auto_decided",
