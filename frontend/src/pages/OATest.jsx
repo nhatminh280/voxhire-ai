@@ -114,9 +114,9 @@ export default function OATest({ sessionId }) {
   }, [])
 
   // ── Recording (the camera + microphone for the whole test) ─────────────────
-  const onChunk = useCallback(async (blob) => {
+  const onChunk = useCallback(async (blob, part) => {
     try {
-      await uploadChunk(sessionId, blob)
+      await uploadChunk(sessionId, blob, part)
     } catch (e) {
       console.warn('[recording] chunk upload failed:', e)
     }
@@ -130,7 +130,8 @@ export default function OATest({ sessionId }) {
     recordingRef.current = false
     try {
       const blob = await recorderRef.current?.stop()
-      if (blob && upload) await uploadRecording(sessionId, blob)
+      // this recorder run's part (SOW-13 P6): a reload is a new part
+      if (blob && upload) await uploadRecording(sessionId, blob, recorderRef.current?.getPart?.())
     } catch (e) {
       console.error('[recording] finalize / upload failed:', e)
     }

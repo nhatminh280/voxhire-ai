@@ -54,9 +54,9 @@ export default function CallRoom({ sessionId }) {
   const preview = useMediaPreview()
 
   // ── the camera recording (as the AI room records it) ────────────────────
-  const onChunk = useCallback(async (blob) => {
+  const onChunk = useCallback(async (blob, part) => {
     try {
-      await uploadChunk(sessionId, blob)
+      await uploadChunk(sessionId, blob, part)
     } catch (e) {
       console.warn('[recording] periodic chunk upload failed:', e)
     }
@@ -76,7 +76,8 @@ export default function CallRoom({ sessionId }) {
     finalizedRef.current = true
     try {
       const blob = await rec.stop()
-      if (blob) await uploadRecording(sessionId, blob)
+      // this recorder run's part (SOW-13 P6): a rejoin is a new part
+      if (blob) await uploadRecording(sessionId, blob, rec.getPart?.())
     } catch (e) {
       console.error('[recording] finalize/upload failed:', e)
     }
