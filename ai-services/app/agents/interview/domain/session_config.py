@@ -36,6 +36,9 @@ class SessionConfig(BaseModel):
     question_babble_min_words: int = Field(
         default=settings.question_babble_min_words, ge=1
     )
+    # C3 (task 3.16): "counter" shows the cheat counter to the candidate;
+    # "off" sends it to the HR observer only.
+    integrity_notice: Literal["counter", "off"] = "counter"
 
     @field_validator("language", mode="before")
     @classmethod

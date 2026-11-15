@@ -236,7 +236,8 @@ async def entrypoint(ctx: JobContext) -> None:
         **_start_options(real_dispatch, config.interview_id),
     )
 
-    _wire_proctoring(ctx, closed)
+    _wire_proctoring(ctx, closed, notice=config.integrity_notice,
+                     hr_identity=_hr_identity(config.interview_id))
     _wire_end_control(ctx, closed)
     # HR observer controls (P12): skip / mic / speak-as, relayed by the
     # backend. Wired for every session — the relays simply never arrive when
@@ -493,7 +494,8 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             _spawn(driver.on_answer_done())
 
     closed = asyncio.Event()
-    _wire_proctoring(ctx, closed)
+    _wire_proctoring(ctx, closed, notice=config.integrity_notice,
+                     hr_identity=_hr_identity(interview_id))
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
     @session.on("close")
@@ -1784,7 +1786,13 @@ def _wire_hr_control(
             say_task.add_done_callback(bg.discard)
 
 
-def _wire_proctoring(ctx: JobContext, closed: asyncio.Event) -> None:
+def _wire_proctoring(
+    ctx: JobContext,
+    closed: asyncio.Event,
+    *,
+    notice: str = "counter",
+    hr_identity: str | None = None,
+) -> None:
     """Count anti-cheat signals the candidate's browser reports; never react.
 
     The backend forwards each proctoring violation into the room as a
@@ -1796,6 +1804,9 @@ def _wire_proctoring(ctx: JobContext, closed: asyncio.Event) -> None:
 
     The browser RE-REPORTS a violation that persists, so signals closer than
     ``_PROCTOR_COUNT_COOLDOWN`` seconds count once.
+
+    C3 (task 3.16): with ``notice="off"`` the candidate never sees the count;
+    it goes to the HR observer (``hr_identity``) only.
     """
     last_counted = 0.0
     total_violations: int = 0
@@ -1809,7 +1820,13 @@ def _wire_proctoring(ctx: JobContext, closed: asyncio.Event) -> None:
             "count": total_violations,
             "kind": last_kind,
         })
-        task = asyncio.create_task(_ui_room_publish(ctx.room, payload))
+        if notice == "off":
+            if hr_identity is None:
+                return
+            send = _ui_publish_to(ctx.room, payload, [hr_identity])
+        else:
+            send = _ui_room_publish(ctx.room, payload)
+        task = asyncio.create_task(send)
         bg.add(task)
         task.add_done_callback(bg.discard)
 

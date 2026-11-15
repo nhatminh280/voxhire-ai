@@ -440,6 +440,22 @@ async def test_proctoring_publishes_the_count_to_the_room():
     assert len(counts) == 2 and counts[-1]["count"] == 1
 
 
+async def test_with_the_notice_off_only_hr_sees_the_count():
+    """C3 (task 3.16): integrity_notice="off" — the candidate never gets ui:proctor_count."""
+    session = _FakeSession()
+    room = _FakeRoom(session.calls)
+
+    _wire_proctoring(_FakeContext(room), asyncio.Event(), notice="off", hr_identity="hr-iv-1")
+    room.emit(
+        "data_received",
+        _Packet({"type": "proctor:violation", "kind": "tab_switch", "severity": "high"}),
+    )
+    await asyncio.sleep(0.01)
+    counts = [m for m in room.published if m["type"] == "ui:proctor_count"]
+    assert counts == [{"type": "ui:proctor_count", "count": 1, "kind": "tab_switch",
+                       "_to": ["hr-iv-1"]}]
+
+
 async def test_proctoring_rereports_within_cooldown_count_once(monkeypatch):
     import app.agents.interview.agent as agent_module
 
