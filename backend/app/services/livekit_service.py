@@ -167,6 +167,42 @@ def create_access_token(
     return token.to_jwt()
 
 
+# What a participant of a human-led call publishes (SOW-13 P4): camera and
+# microphone, never a screen share.
+CALL_SOURCES = ("CAMERA", "MICROPHONE")
+
+
+def create_call_token(
+    room: str,
+    identity: str,
+    name: str | None = None,
+    ttl: int | None = None,
+) -> str:
+    """Mint a LiveKit JWT for one side of a human-led call (SOW-13 P4, §5.4).
+
+    The holder publishes their camera and microphone (``CALL_SOURCES``) and
+    data messages — the shared notepad (topic ``notepad``) and the
+    interviewer's ``ui:mode`` / ``ui:problem`` — and subscribes to everyone
+    else. No AI worker is in such a room.
+    """
+    grants = api.VideoGrants(
+        room_join=True,
+        room=room,
+        can_subscribe=True,
+        can_publish=True,
+        can_publish_sources=list(CALL_SOURCES),
+        can_publish_data=True,
+    )
+    token = (
+        api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
+        .with_identity(identity)
+        .with_name(name or identity)
+        .with_grants(grants)
+        .with_ttl(timedelta(seconds=ttl or settings.livekit_token_ttl))
+    )
+    return token.to_jwt()
+
+
 def create_observer_token(
     room: str,
     identity: str,

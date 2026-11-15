@@ -22,6 +22,9 @@ Layout:
 - ``integrity``  — integrity frames, the integrity timeline and the recording
                    parts of a session (SOW-13 §5.3; /sessions/… paths only).
 - ``oa``         — the OA test page under /sessions/{id}/oa (SOW-13 §5.2).
+- ``live``       — the human-led call (SOW-13 §5.4): notepad, interviewer
+                   notes, bank picker, the interviewer's end. Per session
+                   only (``/sessions/{id}/…``).
 
 Include order preserves the pre-split registration order where it matters for
 path matching: ``/slots`` (generation) must be registered before the
@@ -44,6 +47,7 @@ from app.api.interviews import (
     generation,
     hr,
     integrity,
+    live,
     oa,
     people,
     reports,
@@ -68,6 +72,9 @@ router.include_router(people.router)
 router.include_router(integrity.router)
 # SOW-13 §5.2 (oa slice): the OA test under /sessions/{id}/oa.
 router.include_router(oa.router)
+# Before the generated /sessions/{id}/… copies below: live's own
+# POST /sessions/{id}/end (interviewer or HR) must match first.
+router.include_router(live.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any

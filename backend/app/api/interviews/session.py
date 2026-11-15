@@ -41,7 +41,7 @@ from app.api.interviews._shared import (
     _notify_event,
     _sse_queues,
 )
-from app.common.enums import InterviewStatus
+from app.common.enums import InterviewStatus, SessionMode
 from app.config import settings
 from app.databases.session import get_session
 from app.models.user import User
@@ -346,7 +346,15 @@ async def join_token(
     # used to mint a trusted identity for the asking. No caller string may
     # reach the room as an identity.
     token_identity = f"{role}-{interview_id}"
-    token = livekit_service.create_access_token(
+    # SOW-13 P4: a human-led session is a two-way call with no AI worker —
+    # the candidate publishes camera + mic + data (the shared notepad).
+    human_led = interview.active_session.mode == SessionMode.HUMAN_LED
+    mint = (
+        livekit_service.create_call_token
+        if human_led
+        else livekit_service.create_access_token
+    )
+    token = mint(
         room=interview.room_name,
         identity=token_identity,
         name=interview.candidate_name or role,
@@ -367,7 +375,8 @@ async def join_token(
     if role == "candidate" and is_active:
         # Session start: freeze the structure before the worker reads it (2.7).
         await snapshot_service.ensure_snapshot(session, interview)
-        dispatch_result = await _dispatch_candidate_agent(interview)
+        if not human_led:  # a human-led call never gets the AI worker (P4)
+            dispatch_result = await _dispatch_candidate_agent(interview)
 
     # The SCHEDULED→IN_PROGRESS flip marks the CANDIDATE having joined — an
     # HR observer join must never flip it (P12: explicitly candidate-only).
