@@ -11,7 +11,7 @@ from app.contracts import (
     ScreeningBlock,
     Tick,
 )
-from app.orchestrator.fsm import THANKS, transition
+from app.orchestrator.fsm import THANKS, TIME_UP, transition
 from test.orchestrator.factories import RULES, S, V2_T0, make_spec, v2_apply, v2_ctx
 
 JOIN = CandidateJoined(ts=V2_T0)
@@ -128,7 +128,8 @@ def test_quan_sat_cap_ends_with_time_cap():
     assert c.state == S.in_qa  # still running one second before the cap
     c, effects = _run(c, Tick(ts=cap))
     assert c.state == S.evaluating and c.end_reason == EndReason.time_cap and c.deadline is None
-    assert "run_evaluation" not in _types(effects)  # the closing line is Task 4's (silent sessions say nothing)
+    assert "run_evaluation" not in _types(effects)
+    assert "say" not in _types(effects)  # a silent session ends without THANKS
 
 
 def test_quan_sat_gives_no_timer_warning_before_the_cap():
@@ -158,3 +159,12 @@ def test_v1_session_does_not_use_the_cap_rule():
 
     c = at_state(S.in_qa)
     assert c.spec is None and c.end_reason is None
+    # v1 Q&A deadline: no time_cap, the part simply hands over to coding with the agent speaking
+    c, effects = _run(c, Tick(ts=c.deadline))
+    assert c.state == S.in_coding and c.end_reason is None
+    assert {"part_intro", "request_agent_turn"} <= set(_types(effects))
+    # v1 coding deadline: the item is saved, TIME_UP is said and a review window opens (no silent branch)
+    c, effects = _run(c, Tick(ts=c.deadline))
+    assert c.state == S.in_coding and c.end_reason is None and c.post_problem_open
+    assert [e.text for e in effects if e.type == "say"] == [TIME_UP]
+    assert "request_agent_turn" in _types(effects)

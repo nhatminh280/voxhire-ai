@@ -78,6 +78,7 @@ from app.contracts import (
     TranscriptContract,
     TranscriptTurn,
     Variant,
+    WorkerDegraded,
     flatten_files,
 )
 from app.orchestrator.config import TimingRules, directive_for
@@ -111,6 +112,7 @@ THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng v�
 TIME_UP = "Hết giờ bài này rồi, mình đã lưu bài của bạn."  # #9, #18
 REJOIN = "Chào mừng bạn quay lại, mình tiếp tục nhé."  # I32 (wording: Claude chọn)
 MIC_OFF = "Hình như micro của bạn đang tắt, bạn bật lên giúp mình nhé."  # S2 (user's wording)
+AI_DEGRADED = "ai_degraded"  # kind of the NotifyHr a worker fault produces in a v2 session
 MIC_BACK = "Micro của bạn bật lại rồi, mình nhắc lại câu hỏi nhé."  # S2 (user's wording)
 
 # Fields of a live session, reset when HR reschedules (#19, #23, #27).
@@ -235,7 +237,7 @@ def _silence_nudge(c: InterviewContext, now: float, r: TimingRules, so_far: list
     Only on a tick, after every deadline fired, and never in a step that already
     asked for a turn or moved to another part / item (that turn comes first).
     """
-    if any(e.type == "request_agent_turn" for e in so_far):
+    if silent(c) or any(e.type == "request_agent_turn" for e in so_far):
         return []
     if c.state == S.in_closing and (c.state, c.problem_index) == start:
         if c.silence_due is not None and now >= c.silence_due:
@@ -269,8 +271,8 @@ def _waiting(c: InterviewContext) -> bool:
 
 def mic_line_due(c: InterviewContext, r: TimingRules) -> float | None:
     """S2: when the "mic is off" line is due, or None (not muted, already said, or no answer awaited)."""
-    if c.mic_muted_at is None or c.mic_line_said or c.state not in (S.in_qa, S.in_coding, S.in_closing) \
-            or not _waiting(c):
+    if silent(c) or c.mic_muted_at is None or c.mic_line_said \
+            or c.state not in (S.in_qa, S.in_coding, S.in_closing) or not _waiting(c):
         return None
     return c.mic_muted_at + r.mic_muted_s
 
@@ -482,6 +484,8 @@ def _enter_first_part(c: InterviewContext, at: float, r: TimingRules) -> list[Ef
 def _enter_quiz(c: InterviewContext, at: float) -> list[Effect]:
     d = c.directive
     c.state, c.deadline, c.warned = S.in_quiz, at + d.quiz_minutes * 60, False
+    if silent(c):  # oa: the quiz is on screen, nobody introduces it
+        return []
     return [PartIntro(phase=SessionPhase.quiz, items=d.quiz_count, minutes=d.quiz_minutes)]
 
 
@@ -513,8 +517,10 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     if c.state == S.precheck:
         return []
     c.state, c.deadline = c.resume_to, c.saved_deadline
-    if c.state == S.in_qa and c.deadline is not None and c.disconnected_at is not None:
-        c.deadline += max(0.0, e.ts - c.disconnected_at)  # the Q&A clock pauses while away, grace included (R5, Claude chọn)
+    if (c.state == S.in_qa or observe(c)) and c.deadline is not None and c.disconnected_at is not None:
+        # the Q&A clock pauses while away, grace included (R5, Claude chọn); so does the quan_sat cap in any
+        # of its parts (spec 3.4). The oa clocks keep running (spec 3.2).
+        c.deadline += max(0.0, e.ts - c.disconnected_at)
     c.resume_to = c.saved_deadline = c.disconnected_at = None
     effects: list[Effect] = [NotifyHr(kind="rejoined", message="Ứng viên đã vào lại")]
     # A part that ran out while away is handled now, at rejoin time, so the next
@@ -522,6 +528,8 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     if c.deadline is not None and c.deadline <= e.ts:
         effects += _on_deadline(c, e.ts, r)
     effects += _advance(c, e.ts, r)
+    if silent(c):
+        return effects  # the AI never speaks: no REJOIN line, no re-ask, no agent turn
     if c.state in (S.in_qa, S.in_coding):
         effects[1:1] = [Say(text=REJOIN)] + _resume(c, e, r, effects[1:])  # I32
     elif c.state == S.in_closing and not any(x.type in ("say", "request_agent_turn") for x in effects[1:]):
@@ -653,6 +661,8 @@ def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list
 
 def _submitted(c: InterviewContext, e: PartSubmitted, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_quiz, S.in_coding)
+    if observe(c):
+        raise Rejected("a quan_sat session has no part to submit: the interviewer runs it")
     if c.state == S.in_quiz:
         return _finish_quiz(c, e.ts, r, early=True)
     if c.post_problem_open:
@@ -725,8 +735,8 @@ def _mic(c: InterviewContext, e: CandidateMic, r: TimingRules) -> list[Effect]:
     """S2: the candidate's own mic changed. Never refused; outside the device check and the session it
     is dropped. Muted: remember when (the tick says the line after ``mic_muted_s``). Unmuted: after the
     line, say MIC_BACK and re-ask the open line as a rejoin does; else only restart the silence window."""
-    if c.state != S.precheck and c.state not in IN_SESSION:
-        return []
+    if silent(c) or (c.state != S.precheck and c.state not in IN_SESSION):
+        return []  # a silent session says nothing about the mic and keeps no mute clock
     if e.muted:
         if c.mic_muted_at is None:
             c.mic_muted_at, c.mic_line_said = e.ts, False
@@ -790,6 +800,13 @@ def _log_asr(c: InterviewContext, e: CandidateSpoke) -> None:
 
 def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_qa, S.in_coding, S.in_closing)
+    if silent(c):
+        if not observe(c):
+            raise Rejected("an oa session has no conversation")
+        _append_turn(c, "candidate", e.text, e.ts)  # quan_sat: only the transcript, nobody answers
+        _log_asr(c, e)
+        c.last_candidate_at = e.ts
+        return []
     if c.state == S.in_closing:
         retracted = _merge_into_last(c, e) if e.merge else None  # M8: one question in fragments, one answer
         if retracted is None:
@@ -842,6 +859,8 @@ def _hold_last_answer(c: InterviewContext, at: float, r: TimingRules) -> list[Ef
 
 
 def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effect]:
+    if silent(c):
+        raise Rejected("no agent turn in a silent session")
     _expect(c, S.in_qa, S.in_coding, S.in_closing)
     if c.state == S.in_closing:
         if e.trigger not in CLOSING_TRIGGERS:
@@ -909,6 +928,8 @@ def _enter_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect
     c.qa_time_up = c.qa_last_question = c.qa_last_asked = False
     c.qa_end_due = c.qa_answer_started_at = None
     specs = c.directive.problems
+    if silent(c):  # oa: the problems are on screen, nobody introduces them
+        return _start_problem(c, at, r)
     intro = PartIntro(phase=phase_of(c), items=len(specs), minutes=sum(p.minutes for p in specs))
     return [intro] + _start_problem(c, at, r)
 
@@ -917,11 +938,11 @@ def _start_problem(c: InterviewContext, at: float, r: TimingRules) -> list[Effec
     """Each item has its own clock, started when the item starts (I11)."""
     i = c.problem_index
     c.problem_started_at, c.warned = at, False
-    c.silence_due = at + r.coding_silence_s
+    c.silence_due = None if silent(c) else at + r.coding_silence_s
     c.latest_code_at = None
     c.deadline = at + c.directive.problems[i].minutes * 60
     c.latest_code, c.last_run = c.assignment.problems[i].starter_code, None
-    return [RequestAgentTurn(trigger="problem_start")]
+    return [] if silent(c) else [RequestAgentTurn(trigger="problem_start")]
 
 
 def _submit_problem(c: InterviewContext, at: float, r: TimingRules,
@@ -970,7 +991,8 @@ def _finish(c: InterviewContext, reason: EndReason | None = None) -> list[Effect
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
     if reason is not None:
         c.end_reason = reason
-    return [Say(text=THANKS)] + _evaluation_effects(c)  # thanks at the very end (#16)
+    thanks: list[Effect] = [] if silent(c) else [Say(text=THANKS)]  # thanks at the very end (#16)
+    return thanks + _evaluation_effects(c)
 
 
 def _after_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
@@ -999,7 +1021,7 @@ def _code_run(c: InterviewContext, e: CodeRun, r: TimingRules) -> list[Effect]:
     if c.post_problem_open:
         raise Rejected("this item is already submitted")
     c.last_run = RunResult(passed=e.passed, total=e.total, ts=e.ts, failures=list(e.failures))
-    return [RequestAgentTurn(trigger="code_run")]
+    return [] if silent(c) else [RequestAgentTurn(trigger="code_run")]
 
 
 def _signal(c: InterviewContext, e: SignalReceived, r: TimingRules) -> list[Effect]:
@@ -1124,8 +1146,15 @@ def _agent_failed(c: InterviewContext, e: AgentFailed, r: TimingRules) -> list[E
         raise Rejected("the session has already ended")
     if c.state == S.awaiting_review:
         raise Rejected("scoring is done; only the human review is left")  # no agent runs here
+    if silent(c) and c.state != S.evaluating:  # the session goes on; HR is told (spec 3.1)
+        return [NotifyHr(kind=AI_DEGRADED, message=f"Agent {e.agent} báo lỗi; buổi chạy tiếp")]
     c.state, c.end_reason, c.deadline = S.failed, EndReason.agent_failed, None
     return [NotifyHr(kind="agent_failed", message=f"{e.agent} lỗi: {e.error}")]
+
+
+def _worker_degraded(c: InterviewContext, e: WorkerDegraded, r: TimingRules) -> list[Effect]:
+    """v2: a fault of the worker's own pipeline never changes the state; HR is told once per report."""
+    return [NotifyHr(kind=AI_DEGRADED, message=f"Worker báo lỗi {e.component} ({e.error_code}); buổi chạy tiếp")]
 
 
 def _evaluation_done(c: InterviewContext, e: EvaluationDone, r: TimingRules) -> list[Effect]:
@@ -1180,4 +1209,5 @@ _HANDLERS: dict[str, Handler] = {
     "evaluation_done": _evaluation_done,
     "review_submitted": _review_submitted,
     "agent_failed": _agent_failed,
+    "worker_degraded": _worker_degraded,
 }

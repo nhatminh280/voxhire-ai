@@ -14,12 +14,13 @@ from app.orchestrator.actions import (
     FAILED_LINE,
     actions_from_trace,
     intro_line,
+    v2_actions,
 )
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import REJOIN
 from app.orchestrator.graph import Session
-from test.orchestrator.factories import T0, make_request
+from test.orchestrator.factories import T0, make_request, make_spec
 
 CODING_INTRO = "Bây giờ là phần làm bài: 1 bài trong 15 phút. Đề đã hiện trên màn hình."
 
@@ -251,3 +252,34 @@ def test_entering_coding_with_problem_start_emits_one_ui_problem():
              _turn("in_coding", "in_coding", "Bài 1: ...")]
     acts = actions_from_trace(trace, problem=PROBLEM)
     assert acts.count(UI_PROBLEM) == 1 and acts[:2] == [{"switch_mode": "code"}, UI_PROBLEM]
+
+
+MIXED = [{"switch_mode": "code"}, {"ui": {"type": "ui:problem", "payload": {"index": 0}}}, {"say": "Bài 1"},
+         {"ui": {"type": "ui:timer_warning", "payload": {"phase": "coding"}}}, {"say": FAILED_LINE}, {"end": True}]
+
+
+def test_v2_actions_drop_screen_commands():
+    for spec in (make_spec("oa"), make_spec("screening", "ai"), make_spec("human")):
+        out = v2_actions(spec, MIXED)
+        assert not any("switch_mode" in a or "ui" in a for a in out)
+
+
+def test_v2_actions_drop_say_in_silent_session():
+    for spec in (make_spec("oa"), make_spec("screening", "quan_sat"), make_spec("human")):
+        assert v2_actions(spec, MIXED) == [{"end": True}]  # FAILED_LINE goes too
+
+
+def test_v2_actions_keep_say_in_screening_ai():
+    spec = make_spec("screening", "ai")
+    assert v2_actions(spec, MIXED) == [{"say": "Bài 1"}, {"say": FAILED_LINE}, {"end": True}]
+
+
+def test_v2_actions_end_stays_last():
+    spec = make_spec("screening", "ai")
+    acts = [{"end": True}, {"say": "Cảm ơn"}, {"switch_mode": "code"}]
+    assert v2_actions(spec, acts) == [{"say": "Cảm ơn"}, {"end": True}]
+    assert v2_actions(spec, [{"say": "Cảm ơn"}]) == [{"say": "Cảm ơn"}]  # no end in, none out
+
+
+def test_v2_actions_v1_unchanged():
+    assert v2_actions(None, MIXED) == MIXED

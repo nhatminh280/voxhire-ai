@@ -1273,13 +1273,24 @@ class HrQuestionAdded(_Event):
     phase: SessionPhase
 
 
+class WorkerDegraded(_Event):
+    """v2: the voice worker lost a part of its pipeline (STT, TTS or the LLM) but the session goes on.
+
+    The Orchestrator only tells HR (``ai_degraded``); it never changes state for it.
+    """
+
+    type: Literal["worker_degraded"] = "worker_degraded"
+    component: Literal["stt", "tts", "llm"]
+    error_code: str = Field(..., pattern=r"^[a-z0-9_.-]{1,64}$")
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded,
+        HrQuestionAdded, WorkerDegraded,
     ],
     Field(discriminator="type"),
 ]
@@ -1291,7 +1302,7 @@ EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
-    "candidate_mic", "hr_question_added",
+    "candidate_mic", "hr_question_added", "worker_degraded",
 })
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
