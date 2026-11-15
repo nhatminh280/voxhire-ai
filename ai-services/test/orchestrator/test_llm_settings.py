@@ -69,7 +69,7 @@ def test_shipped_config_is_valid():
     s = load_settings(REPO_ROOT / "configs" / "llm.toml")
     assert set(s.agents) == {
         "planning", "assignment", "interview", "inspector",
-        "coding_assistant", "interview_fallback", "guard",
+        "coding_assistant", "interview_fallback", "guard", "followup",
     }
     assert s.budget_usd == 5.0
     assert s.for_agent("interview").timeout_s == 10
@@ -141,3 +141,11 @@ def test_shipped_config_has_fallback_and_guard():
     assert s.prices["google/gemini-3.1-flash-lite"].input_per_m == 0.25
     assert s.prices["google/gemini-3.1-flash-lite"].output_per_m == 1.50
     assert s.for_agent("planning").first_token_timeout_s is None
+
+
+def test_shipped_followup_role_is_small_and_quick():
+    """SOW-13 P5: the candidate waits for the follow-up decision — ~6 s, short output."""
+    f = load_settings(REPO_ROOT / "configs" / "llm.toml").for_agent("followup")
+    assert f.model == "google/gemma-4-31b-it"
+    assert (f.timeout_s, f.first_token_timeout_s, f.max_tokens) == (6, 3, 120)
+    assert f.extra_body == {"reasoning": {"enabled": False}}

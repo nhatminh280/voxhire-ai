@@ -1,19 +1,27 @@
 """AI-led answer capture: read HR's questions, record answers (SOW-03, task 3.2).
 
 Pure functions over the FSM context, called from ``fsm.transition`` when
-the session is AI-led and runs from a snapshot. The AI decides nothing:
-questions come from the snapshot in order, every one is asked, and an
-answer closes only when the candidate says so (button, "xong") or stays
-silent through the confirm prompts. No time limit, no LLM.
+the session is AI-led and runs from a snapshot. Questions come from the
+snapshot in order, every one is asked, and an answer closes only when the
+candidate says so (button, "xong") or stays silent through the confirm
+prompts. No time limit.
 
     question read ─▶ answer OPEN ─(5 s quiet)─▶ "are you done?" ─(8 s)─▶ move-on check ─(8 s)─▶ close
                        ▲  speech reopens  │ "xong" / Done button ─────────────────────────────▶ close
+
+SOW-13 P5 (overrides D3 when the snapshot says ``followups: true``): after a
+base question's answer closes, the LLM may add ONE short follow-up. The FSM
+emits ``AskFollowup`` and waits (the cursor is ``followup_pending``: nothing
+is open, candidate input is not captured); ``followup_ready`` then reads the
+follow-up with live TTS (id ``"<qid>#f1"``) or goes on to the next question.
+A follow-up never gets a follow-up.
 """
 
 from __future__ import annotations
 
 from app.contracts import (
     AnswerEndReason,
+    AskFollowup,
     Effect,
     InterviewContext,
     InterviewState,
@@ -28,6 +36,11 @@ from app.orchestrator.session_lines import line
 
 S = InterviewState
 VOICE_KINDS = phases.VOICE_KINDS
+FOLLOWUP_SUFFIX = "#f1"  # the one follow-up of a question (SOW-13 P5)
+FOLLOWUP_KINDS = frozenset({"qa", "behavioral"})  # HR's evaluated questions; not intro / closing
+# Closes after which a follow-up may be asked (a drop re-asks the question instead).
+_FOLLOWUP_AFTER = frozenset({AnswerEndReason.button, AnswerEndReason.said_done,
+                             AnswerEndReason.silence_confirmed})
 
 # Short replies that close an answer (checked on the whole fragment, lowercased).
 _DONE = ("xong", "xong rồi", "em xong rồi", "tôi xong rồi", "mình xong rồi", "hết rồi",
@@ -94,8 +107,34 @@ def ask(c: InterviewContext, phase_index: int, q_index: int, at: float) -> list[
                          audio_key=audio_key_of(c, phase_index, q_index))]
 
 
+def followups_on(c: InterviewContext) -> bool:
+    """SOW-13 P5: HR left follow-ups on for this AI-led session.
+
+    The backend writes the flag into the snapshot explicitly (its default is
+    on for a screening); a snapshot without it predates P5 and asks none.
+    """
+    return c.request.mode == "ai_led" and (c.request.snapshot or {}).get("followups") is True
+
+
+def _wants_followup(c: InterviewContext, cur: QuestionCursor, reason: AnswerEndReason,
+                    transcript: str) -> bool:
+    """One follow-up per base question, after a real answer to an evaluated question."""
+    if cur.followup_of is not None or reason not in _FOLLOWUP_AFTER or not followups_on(c):
+        return False  # never a follow-up of a follow-up
+    phase_list = phases.phases_of(c)
+    kind = phase_list[cur.phase_index].get("kind") if cur.phase_index < len(phase_list) else None
+    return kind in FOLLOWUP_KINDS and bool(transcript.strip())  # nothing said: nothing to deepen
+
+
+def _next(c: InterviewContext, cur: QuestionCursor, at: float) -> list[Effect]:
+    """After a question (and its follow-up): the next one, else the next phase or the end."""
+    if cur.question_index + 1 < len(questions_of(c, cur.phase_index)):
+        return ask(c, cur.phase_index, cur.question_index + 1, at)
+    return phases.enter_phase(c, cur.phase_index + 1, at)
+
+
 def close(c: InterviewContext, at: float, reason: AnswerEndReason) -> list[Effect]:
-    """Save the answer, then ask the next question (or move on / finish)."""
+    """Save the answer, then maybe ask the LLM for a follow-up, else ask the next question."""
     cur = c.cursor
     saved = SaveAnswer(
         question_id=cur.question_id, question_text=cur.question_text,
@@ -105,15 +144,62 @@ def close(c: InterviewContext, at: float, reason: AnswerEndReason) -> list[Effec
     )
     if reason == AnswerEndReason.disconnected:
         return [saved]  # re-asked on rejoin
-    if cur.question_index + 1 < len(questions_of(c, cur.phase_index)):
-        return [saved, *ask(c, cur.phase_index, cur.question_index + 1, at)]
-    return [saved, *phases.enter_phase(c, cur.phase_index + 1, at)]
+    if _wants_followup(c, cur, reason, saved.transcript):
+        # Wait for the LLM: the follow-up slot is open but empty until followup_ready.
+        c.cursor = QuestionCursor(
+            phase_index=cur.phase_index, question_index=cur.question_index,
+            question_id=cur.question_id + FOLLOWUP_SUFFIX, question_text="", t_question_start=at,
+            followup_of=cur.question_id, followup_pending=True,
+        )
+        return [saved, AskFollowup(question_id=cur.question_id, question=cur.question_text,
+                                   answer_text=saved.transcript, language=c.request.language)]
+    return [saved, *_next(c, cur, at)]
+
+
+def on_followup_ready(c: InterviewContext, text: str | None, at: float) -> list[Effect]:
+    """The LLM decided (the caller checked a follow-up is pending for this question):
+    read its question with live TTS, or go on without one."""
+    cur = c.cursor
+    question = " ".join((text or "").split())
+    if not question:
+        return _next(c, cur, at)
+    c.cursor = QuestionCursor(
+        phase_index=cur.phase_index, question_index=cur.question_index,
+        question_id=cur.question_id, question_text=question, t_question_start=at,
+        followup_of=cur.followup_of,
+    )
+    return [PlayQuestion(question_id=cur.question_id, text=question, audio_key=None)]
+
+
+def reask(c: InterviewContext, at: float) -> list[Effect]:
+    """Read the current question again — a base question, or its follow-up (live TTS).
+
+    A follow-up whose LLM decision never came (a drop or a pause in between)
+    is skipped: the session goes on with the next question.
+    """
+    cur = c.cursor
+    if cur.followup_of is None:
+        return ask(c, cur.phase_index, cur.question_index, at)
+    if cur.followup_pending:
+        return _next(c, cur, at)
+    c.state, c.phase_index, c.deadline = S.in_phase, cur.phase_index, None
+    c.cursor = QuestionCursor(
+        phase_index=cur.phase_index, question_index=cur.question_index,
+        question_id=cur.question_id, question_text=cur.question_text, t_question_start=at,
+        followup_of=cur.followup_of,
+    )
+    return [PlayQuestion(question_id=cur.question_id, text=cur.question_text, audio_key=None)]
+
+
+def _idle(cur: QuestionCursor | None) -> bool:
+    """No question to capture an answer for (none yet, or a follow-up decision awaited)."""
+    return cur is None or cur.followup_pending
 
 
 def on_playout(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     """The worker finished playing our last line: windows count from now."""
     cur = c.cursor
-    if cur is None:
+    if _idle(cur):
         return []
     if cur.t_question_end is None:
         cur.t_question_end = at
@@ -127,7 +213,7 @@ def on_playout(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
 
 def on_speech_started(c: InterviewContext, at: float) -> list[Effect]:
     cur = c.cursor
-    if cur is not None:
+    if not _idle(cur):
         if not cur.answer_open:
             cur.answer_open, cur.t_answer_start = True, at
         cur.due = None  # speaking: nothing is due until the segment ends
@@ -137,11 +223,11 @@ def on_speech_started(c: InterviewContext, at: float) -> list[Effect]:
 def on_speech(c: InterviewContext, text: str, ts_start: float, ts_end: float,
               r: TimingRules) -> list[Effect]:
     cur = c.cursor
-    if cur is None:
-        return []
+    if _idle(cur):
+        return []  # kept in the transcript by the caller; no answer is open to take it
     intent = reply_intent(text, cur.stage)
     if intent == "repeat":
-        return ask(c, cur.phase_index, cur.question_index, ts_end)
+        return reask(c, ts_end)
     if intent == "done" and (cur.answer_open or cur.stage > 0):
         if cur.t_answer_start is None:
             cur.t_answer_start = ts_start
@@ -157,8 +243,8 @@ def on_speech(c: InterviewContext, text: str, ts_start: float, ts_end: float,
 
 def on_answer_done(c: InterviewContext, at: float) -> list[Effect]:
     cur = c.cursor
-    if cur is None:
-        return []
+    if _idle(cur):
+        return []  # no double close while a follow-up decision is awaited
     if cur.t_answer_start is None:
         cur.t_answer_start = at
     return close(c, at, AnswerEndReason.button)
@@ -166,7 +252,7 @@ def on_answer_done(c: InterviewContext, at: float) -> list[Effect]:
 
 def on_mic_silent(c: InterviewContext, at: float) -> list[Effect]:
     cur = c.cursor
-    if cur is None or cur.still_there_asked:
+    if _idle(cur) or cur.still_there_asked:
         return []
     cur.still_there_asked = True
     return [_say(c, "still_there")]  # never closes or ends (SOW-03 §3.1)
@@ -174,7 +260,7 @@ def on_mic_silent(c: InterviewContext, at: float) -> list[Effect]:
 
 def on_tick(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
     cur = c.cursor
-    if cur is None or cur.due is None or now < cur.due:
+    if _idle(cur) or cur.due is None or now < cur.due:
         return []
     if not cur.answer_open:
         cur.reread_offered, cur.due = True, None
@@ -201,7 +287,7 @@ def on_resume(c: InterviewContext, at: float) -> list[Effect]:
     cur = c.cursor
     if cur is None:
         return phases.enter_phase(c, c.phase_index, at)
-    return ask(c, cur.phase_index, cur.question_index, at)
+    return reask(c, at)
 
 
 def on_rejoin(c: InterviewContext, at: float) -> list[Effect]:
@@ -209,4 +295,4 @@ def on_rejoin(c: InterviewContext, at: float) -> list[Effect]:
     if cur is None:
         return phases.enter_phase(c, c.phase_index, at)
     rejoin = SayLine(line_id="rejoin", text=line(c.request.language, "rejoin"))
-    return [rejoin, *ask(c, cur.phase_index, cur.question_index, at)]
+    return [rejoin, *reask(c, at)]

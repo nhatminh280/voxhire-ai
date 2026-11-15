@@ -8,6 +8,7 @@ crashes (docs/thiet-ke-bo-xuong.md §3, §4).
 
 from __future__ import annotations
 
+import logging
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -16,11 +17,13 @@ from typing import Any
 from app.contracts import (
     AgentFailed,
     AgentTurn,
+    AskFollowup,
     AssignmentReady,
     Effect,
     EpisodesDetected,
     EvaluationDone,
     Event,
+    FollowupReady,
     InterviewContext,
     InterviewState,
     LinkReady,
@@ -29,6 +32,8 @@ from app.contracts import (
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import CODING_TRIGGERS, QA_TRIGGERS, transition
 from app.orchestrator.ports import Ports, inspector_input
+
+logger = logging.getLogger(__name__)
 
 # Port results that, when refused by the FSM, mean the agent produced bad output.
 AGENT_OF_RESULT = {
@@ -94,9 +99,25 @@ class Runner:
                 return self._call("proctor", lambda: self._episodes(ctx, now), now)
             case "run_evaluation":
                 return self._call("inspector", lambda: self._evaluate(ctx, now), now)
+            case "ask_followup":
+                return [self._followup(ctx, effect, now)]
             case _:  # notify_hr, warn_candidate, part_intro, timer_warning, say
                 p.notifier.emit(ctx.interview_id, effect)
                 return []
+
+    def _followup(self, ctx: InterviewContext, effect: AskFollowup, now: float) -> FollowupReady:
+        """SOW-13 P5: one try (the role's own timeout bounds it), no retry, never ``AgentFailed``:
+        a follow-up is optional, so any failure is "no follow-up" and the session goes on."""
+        text: str | None = None
+        port = self.ports.followup
+        if port is not None:
+            try:
+                text = port.followup(effect.question, effect.answer_text, effect.language,
+                                     interview_id=ctx.interview_id)
+            except Exception as exc:  # noqa: BLE001 - timeout, provider error, bad output
+                logger.warning("follow-up skipped for %s: %s: %s", effect.question_id,
+                               type(exc).__name__, str(exc)[:200])
+        return FollowupReady(ts=now, question_id=effect.question_id, text=text)
 
     def _agent_turn(self, ctx: InterviewContext, trigger: str, now: float) -> AgentTurn:
         reply = self.ports.interview.next_turn(ctx, trigger)

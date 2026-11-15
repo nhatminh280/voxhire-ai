@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from app.agents.interview_core.agent import LiveInterview
 from app.agents.interview_core.moves import moves_for
 from app.agents.interview_core.scripted_llm import scripted_client, scripted_settings
+from app.orchestrator.adapters.live.followup import LlmFollowup
 from app.orchestrator.adapters.mock import mock_ports
 from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
@@ -37,4 +38,5 @@ def live_ports(notifier: NotifierPort | None = None, rules: InterviewRules | Non
                        CallLogger(settings.log_path, log_content=settings.log_content))
     ports = mock_ports(notifier)
     ports.interview = LiveInterview(client, rules)
+    ports.followup = LlmFollowup(client)  # SOW-13 P5: only used when the snapshot asks for it
     return ports

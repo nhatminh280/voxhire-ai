@@ -1040,6 +1040,18 @@ class InterviewerSpoke(_Event):
     text: str
 
 
+class FollowupReady(_Event):
+    """The follow-up LLM's answer to an ``ask_followup`` (SOW-13 P5; runner-produced).
+
+    ``text`` is the ONE follow-up question to read, or None: no follow-up (the
+    model said NONE, timed out or failed) and the session goes on.
+    """
+
+    type: Literal["followup_ready"] = "followup_ready"
+    question_id: str  # the base question the follow-up is about
+    text: str | None = None
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
@@ -1047,7 +1059,7 @@ Event = Annotated[
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, HrQuestionAdded,
         SpeechStarted, SpeechFragment, AnswerDone, MicSilent, TicketRaised, Resume, TtsFailed,
-        PhaseAdvance, ProblemPush, InterviewerSpoke,
+        PhaseAdvance, ProblemPush, InterviewerSpoke, FollowupReady,
     ],
     Field(discriminator="type"),
 ]
@@ -1200,11 +1212,25 @@ class SaveAnswer(BaseModel):
     end_reason: AnswerEndReason
 
 
+class AskFollowup(BaseModel):
+    """Ask the follow-up LLM whether ONE short question would clarify or deepen an answer.
+
+    SOW-13 P5 (overrides D3 for AI-led screening): the runner answers with
+    ``followup_ready``; the session waits for it and never fails over it.
+    """
+
+    type: Literal["ask_followup"] = "ask_followup"
+    question_id: str
+    question: str
+    answer_text: str
+    language: Literal["vi", "en"] = "vi"
+
+
 Effect = Annotated[
     Union[
         CallPlanning, CallAssignment, CreateLink, NotifyHr, WarnCandidate, PartIntro,
         TimerWarning, Say, RequestAgentTurn, ForwardSignal, RunEvaluation,
-        PlayQuestion, SayLine, ShowText, SaveAnswer, PhaseStarted,
+        PlayQuestion, SayLine, ShowText, SaveAnswer, PhaseStarted, AskFollowup,
     ],
     Field(discriminator="type"),
 ]
@@ -1228,6 +1254,10 @@ class QuestionCursor(BaseModel):
     reread_offered: bool = False
     still_there_asked: bool = False
     prompts_said: int = 0         # rotates the prompt wording
+    # SOW-13 P5: this cursor is the one follow-up of base question ``followup_of`` (its id is
+    # "<base id>#f1"); ``followup_pending`` while the LLM's decision is awaited (nothing is open).
+    followup_of: str | None = None
+    followup_pending: bool = False
 
 
 class InterviewContext(BaseModel):

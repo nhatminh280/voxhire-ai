@@ -60,6 +60,16 @@ class NotifierPort(Protocol):
     def emit(self, interview_id: str, effect: Effect) -> None: ...
 
 
+class FollowupPort(Protocol):
+    """SOW-13 P5: ONE short follow-up question about an AI-led answer, or None.
+
+    May raise (timeout, provider error): the runner treats any failure as "no follow-up".
+    """
+
+    def followup(self, question: str, answer: str, language: str, *,
+                 interview_id: str | None = None) -> str | None: ...
+
+
 @dataclass
 class Ports:
     planning: PlanningPort
@@ -69,6 +79,7 @@ class Ports:
     proctor: ProctorPort
     rooms: RoomPort
     notifier: NotifierPort
+    followup: FollowupPort | None = None  # None: never a follow-up (mocks, scenarios)
 
 
 @dataclass
