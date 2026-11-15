@@ -21,6 +21,7 @@ Layout:
 - ``tickets``    — a session's support tickets (SOW-05).
 - ``integrity``  — integrity frames, the integrity timeline and the recording
                    parts of a session (SOW-13 §5.3; /sessions/… paths only).
+- ``oa``         — the OA test page under /sessions/{id}/oa (SOW-13 §5.2).
 
 Include order preserves the pre-split registration order where it matters for
 path matching: ``/slots`` (generation) must be registered before the
@@ -43,6 +44,7 @@ from app.api.interviews import (
     generation,
     hr,
     integrity,
+    oa,
     people,
     reports,
     rounds,
@@ -64,6 +66,8 @@ router.include_router(tickets.router)
 router.include_router(people.router)
 # SOW-13 §5.3 (integrity slice): frames, the integrity timeline, recordings.
 router.include_router(integrity.router)
+# SOW-13 §5.2 (oa slice): the OA test under /sessions/{id}/oa.
+router.include_router(oa.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any

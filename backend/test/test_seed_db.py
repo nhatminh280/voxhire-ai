@@ -11,6 +11,7 @@ otherwise.
 """
 
 import importlib.util
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,10 +87,18 @@ async def seeded():
         await engine.dispose()
 
 
+def _bank_file(name: str) -> list[dict]:
+    path = REPO_ROOT / "data" / "bank" / name
+    return json.loads(path.read_text(encoding="utf-8"))["items"]
+
+
+# The fixture-based rubric + 2 problems, then the OA banks (SOW-13 oa).
+BANK_ITEMS = 3 + sum(len(_bank_file(n)) for n in ("quiz.json", "coding.json", "screening.json"))
+
 EXPECTED_COUNTS = {
     "users": 1,
     "interviews": 5,
-    "bank_items": 3,
+    "bank_items": BANK_ITEMS,
     "draft": 1,
     "completed": 1,
     "scheduled": 1,
@@ -175,3 +184,80 @@ async def test_seeded_rows_shape(seeded):
         assert draft.room_name is None
         assert draft.meeting_url is None
         assert draft.scheduled_at > datetime.now(timezone.utc)
+
+
+async def test_seeded_banks_are_approved_and_typed(seeded):
+    """The OA banks (data/bank/*.json): approved v1 items HR can pick."""
+    seed_db, _ = seeded
+    from sqlalchemy import select
+
+    from app.databases.session import SessionLocal
+    from app.models.bank import Problem, QuestionSet
+
+    async with SessionLocal() as session:
+        quiz = (await session.scalars(select(Problem).where(Problem.kind == "quiz"))).all()
+        coding = (await session.scalars(
+            select(Problem).where(Problem.kind == "dsa", Problem.tags.is_not(None))
+        )).all()
+        sets = (await session.scalars(select(QuestionSet))).all()
+
+    assert len(quiz) == len(_bank_file("quiz.json"))
+    assert all((q.status, q.version, q.created_by) == ("approved", 1, seed_db.HR_USER_ID)
+               for q in quiz)
+    assert sum(1 for q in quiz if q.content["language"] == "vi") >= 6
+    assert all(0 <= q.content["answer"] < len(q.content["options"]) for q in quiz)
+    oa_coding = [c for c in coding if "oa" in (c.tags or [])]
+    assert len(oa_coding) == len(_bank_file("coding.json"))
+    assert all(any(t.get("hidden") for t in c.content["test_cases"]) for c in oa_coding)
+    assert sorted(s.language for s in sets) == ["en", "en", "vi"]
+    assert {s.type for s in sets} == {"qa"}
+
+
+async def test_a_changed_seed_item_becomes_a_new_version(seeded, monkeypatch):
+    """Re-seeding on a live database never rewrites a version a session may
+    reference: the changed item gets version 2, version 1 stays resolvable."""
+    seed_db, _ = seeded
+    from app.databases.session import SessionLocal
+    from app.models.bank import Problem
+    from app.services import bank_service
+
+    real = seed_db.load_bank
+    first = _bank_file("quiz.json")[0]
+
+    def edited(name: str) -> list[dict]:
+        items = real(name)
+        if name == "quiz.json":
+            items = [{**items[0], "title": "Edited title"}, *items[1:]]
+        return items
+
+    monkeypatch.setattr(seed_db, "load_bank", edited)
+    result = await seed_db.seed_bank_only()
+    assert result == {"created": 0, "updated": 1, "unchanged": BANK_ITEMS - 1}
+
+    async with SessionLocal() as session:
+        row = await session.get(Problem, seed_db.uuid.UUID(first["id"]))
+        old = await bank_service.resolve_ref(session, "problems", f"{first['id']}@1")
+    assert (row.version, row.title, row.status) == (2, "Edited title", "approved")
+    assert old["title"] == first["title"]
+
+    again = await seed_db.seed_bank_only()  # converged: nothing changes a second time
+    assert again == {"created": 0, "updated": 0, "unchanged": BANK_ITEMS}
+
+
+async def test_bank_only_leaves_the_demo_rows_alone(seeded):
+    seed_db, _ = seeded
+    from app.common.enums import InterviewStatus
+    from app.databases.session import SessionLocal
+    from app.models.interview import Interview
+
+    async with SessionLocal() as session:
+        row = await session.get(Interview, seed_db.INTERVIEW_SCHEDULED_ID)
+        row.status = InterviewStatus.IN_PROGRESS  # a live database moved on
+        await session.commit()
+
+    result = await seed_db.seed_bank_only()
+
+    assert result == {"created": 0, "updated": 0, "unchanged": BANK_ITEMS}
+    async with SessionLocal() as session:
+        row = await session.get(Interview, seed_db.INTERVIEW_SCHEDULED_ID)
+        assert row.status == InterviewStatus.IN_PROGRESS
