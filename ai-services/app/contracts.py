@@ -19,6 +19,8 @@ Pydantic v2.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
@@ -341,6 +343,10 @@ class QaQuestion(BaseModel):
     # B11: an HR must-ask question. The clock never cuts it: the 2' warning does not announce the
     # last question while two or more are unasked, and Q&A time is extended until all are asked.
     required: bool = False
+    # v2: the BE's question id (quoted in session.answer_recorded) and the per-question follow-up cap
+    # (None = the global limit).
+    question_id: str | None = None
+    follow_up_max: int | None = Field(None, ge=0, le=3)
 
 
 class HrLiveQuestion(BaseModel):
@@ -698,6 +704,182 @@ class InterviewRequest(BaseModel):
     level: SeniorityLevel
     scheduled_at: float = Field(..., ge=0, description="Seconds on the session clock.")
     overrides: HrOverrides | None = None
+
+
+# ---------------------------------------------------------------------------
+# v2 session body  (Backend -> Orchestrator, POST /sessions; spec hop-dong-api-v2.md 3.1 and 4.1)
+# ---------------------------------------------------------------------------
+
+_SAFE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+_Weight = Annotated[float, Field(gt=0, le=100)]
+
+
+class SessionType(str, Enum):
+    """What kind of session this is (3.1)."""
+
+    oa = "oa"
+    screening = "screening"
+    human = "human"
+
+
+class SessionMode(str, Enum):
+    """Who runs the conversation: the AI, or an observing human interviewer."""
+
+    ai = "ai"
+    quan_sat = "quan_sat"
+
+
+# The four combinations 3.1 allows; any other pair is a 422 at creation.
+VALID_KINDS: frozenset[tuple[SessionType, SessionMode | None]] = frozenset(
+    {
+        (SessionType.oa, None),
+        (SessionType.screening, SessionMode.ai),
+        (SessionType.screening, SessionMode.quan_sat),
+        (SessionType.human, SessionMode.quan_sat),
+    }
+)
+
+
+class FollowUp(BaseModel):
+    """How far the AI may probe one question (only meaningful in ``mode: ai``)."""
+
+    enabled: bool = True
+    max: int = Field(2, ge=0, le=3)
+
+
+class SessionQuestion(BaseModel):
+    """One question HR wrote for a screening / human session."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    text: str = Field(..., min_length=1, max_length=1000)
+    competency: ScoreColumn
+    probe: str = Field("", max_length=1000)
+    required: bool = False
+    follow_up: FollowUp = Field(default_factory=FollowUp)
+
+
+class ClosingBlock(BaseModel):
+    """The candidate's-questions part at the end of a screening/ai session."""
+
+    minutes: int = Field(..., ge=1, le=30)
+    facts: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ScreeningBlock(BaseModel):
+    questions: list[SessionQuestion] = Field(..., max_length=40)
+    weights: dict[ScoreColumn, _Weight] | None = None
+    closing: ClosingBlock | None = None
+
+
+class OaQuizItem(BaseModel):
+    """A quiz item from the bank; ``options`` are in the order the candidate sees them."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    skill: str
+    prompt: str
+    options: list[str] = Field(..., min_length=4, max_length=4)
+    answer: str = Field(..., pattern="^[ABCD]$")
+
+
+class OaQuiz(BaseModel):
+    minutes: int = Field(..., ge=1, le=30)
+    items: list[OaQuizItem] = Field(..., min_length=1, max_length=20)
+
+
+class OaProblem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    title: str
+    statement: str
+    minutes: int = Field(..., ge=1, le=60)
+    languages: list[Literal["python", "javascript"]] = Field(..., min_length=1)
+
+
+class OaCoding(BaseModel):
+    problems: list[OaProblem] = Field(..., min_length=1, max_length=5)
+
+
+class OaBlock(BaseModel):
+    bank_version: str
+    quiz: OaQuiz | None = None
+    coding: OaCoding | None = None
+
+    @model_validator(mode="after")
+    def _needs_a_part(self) -> "OaBlock":
+        if self.quiz is None and self.coding is None:
+            raise ValueError("an oa session needs a quiz, a coding part, or both")
+        return self
+
+
+class HumanProblem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    title: str
+    statement: str
+
+
+class HumanBlock(BaseModel):
+    start_section: Literal["qa", "coding"] = "qa"
+    questions: list[SessionQuestion] = Field(default_factory=list, max_length=40)
+    weights: dict[ScoreColumn, _Weight] | None = None
+    problems: list[HumanProblem] = Field(default_factory=list, max_length=5)
+
+
+class CandidateInfo(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    cv_text: str = ""
+
+
+class JobInfo(BaseModel):
+    position: str = Field(..., min_length=1, max_length=200)
+    # Narrower than SeniorityLevel on purpose: v2 has no ``manager`` (spec 4.1).
+    level: Literal["intern", "junior", "mid", "senior"]
+    jd_text: str = Field(..., min_length=1)
+
+
+class SessionCreate(BaseModel):
+    """Body of ``POST /sessions`` in v2 (4.1): one session, one block that matches its type."""
+
+    session_id: str = Field(..., pattern=_SAFE_ID)
+    application_id: str = Field(..., pattern=_SAFE_ID)
+    session_type: SessionType
+    mode: SessionMode | None
+    language: Literal["vi", "en"]
+    # Epoch seconds; the bounds reject a milliseconds value.
+    scheduled_at: float = Field(..., ge=1e9, le=1e10)
+    duration_minutes: int | None = None
+    candidate: CandidateInfo
+    job: JobInfo
+    hr_notes: str = Field("", max_length=2000)
+    screening: ScreeningBlock | None = None
+    oa: OaBlock | None = None
+    human: HumanBlock | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "SessionCreate":
+        if (self.session_type, self.mode) not in VALID_KINDS:
+            raise ValueError(f"invalid session_type/mode: {self.session_type.value}/{self.mode}")
+        blocks = {"screening": self.screening, "oa": self.oa, "human": self.human}
+        present = sorted(name for name, block in blocks.items() if block is not None)
+        if present != [self.session_type.value]:
+            raise ValueError(f"exactly the {self.session_type.value!r} block is required, got {present}")
+        if self.session_type != SessionType.oa:
+            limit = 30 if self.mode == SessionMode.ai else 120
+            if self.duration_minutes is None or not 1 <= self.duration_minutes <= limit:
+                raise ValueError(f"duration_minutes must be 1-{limit} for {self.session_type.value}/{self.mode.value}")
+        if self.screening is not None:
+            if self.mode != SessionMode.ai and self.screening.closing is not None:
+                raise ValueError("closing is only valid in mode 'ai'")
+            if self.mode == SessionMode.ai and not self.screening.questions:
+                raise ValueError("a screening/ai session needs at least one question")
+        return self
+
+
+def session_body_hash(spec: SessionCreate) -> str:
+    """sha256 of the canonical body: independent of key order, equal for written-out defaults."""
+    canonical = json.dumps(spec.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class QuestionDraft(BaseModel):
@@ -1201,6 +1383,8 @@ class InterviewContext(BaseModel):
     variant: Variant = Variant.V3
     request: InterviewRequest
     directive: AssignmentDirective
+    spec: SessionCreate | None = None      # v2: the creation body (None = a v1 session)
+    create_hash: str | None = None         # v2: session_body_hash(spec), compared on a repeated create
     plan: PlanContract | None = None
     assignment: AssignmentContract | None = None
     link: str | None = None
