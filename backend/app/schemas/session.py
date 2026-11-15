@@ -30,6 +30,10 @@ class SessionStructure(BaseModel):
     version: int = 1
     phases: list[Phase] = Field(default_factory=list)
     context_refs: dict | None = None
+    # C3: does the candidate see the cheat counter? "counter" (default) shows
+    # it ("recorded for review, the interview continues"); "off" shows it to
+    # the HR observer only. Never a decision either way (SOW-04 D7).
+    integrity_notice: Literal["counter", "off"] = "counter"
 
 
 class SessionCreate(BaseModel):

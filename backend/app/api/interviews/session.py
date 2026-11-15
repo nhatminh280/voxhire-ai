@@ -183,6 +183,9 @@ async def _dispatch_candidate_agent(interview) -> dict | None:
             interview.room_name,
             interview.active_session.id,  # the worker drives this session
             interview.language,
+            integrity_notice=(interview.active_session.structure or {}).get(
+                "integrity_notice", "counter"
+            ),
         )
     except Exception as exc:
         raise HTTPException(

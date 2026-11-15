@@ -111,6 +111,7 @@ async def dispatch_interview_agent(
     room_name: str,
     interview_id: UUID,
     language: str,
+    integrity_notice: str = "counter",
 ) -> dict:
     """Ensure the configured LiveKit interview agent is dispatched to a room."""
     lkapi = api.LiveKitAPI(
@@ -122,7 +123,10 @@ async def dispatch_interview_agent(
         metadata = {
             "interview_id": str(interview_id),
             # The worker routes on this (vi -> Orchestrator): always en / vi.
-            "config": {"language": normalize_language(language)},
+            "config": {
+                "language": normalize_language(language),
+                "integrity_notice": integrity_notice,  # C3, task 3.16
+            },
         }
         dispatch = await lkapi.agent_dispatch.create_dispatch(
             api.CreateAgentDispatchRequest(

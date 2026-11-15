@@ -605,7 +605,7 @@ async def test_get_missing_interview_404(app_client):
 async def test_join_token_marks_in_progress(app_client, monkeypatch):
     dispatched = []
 
-    async def fake_dispatch(room_name, interview_id, language):
+    async def fake_dispatch(room_name, interview_id, language, **kwargs):
         dispatched.append(
             {
                 "room_name": room_name,
@@ -893,7 +893,7 @@ async def test_hr_join_token_observer_only_no_flip_no_dispatch(
     dispatched = []
     room_checks = []
 
-    async def fake_dispatch(room_name, interview_id, language):
+    async def fake_dispatch(room_name, interview_id, language, **kwargs):
         dispatched.append(room_name)
         return {"dispatched": True}
 
@@ -1001,7 +1001,7 @@ async def test_candidate_join_token_identity_is_server_chosen(
     half of the spoofing fix the role whitelist started)."""
     room_checks = []
 
-    async def fake_dispatch(room_name, interview_id, language):
+    async def fake_dispatch(room_name, interview_id, language, **kwargs):
         return {"dispatched": True}
 
     async def fake_agent_in_room(room_name):

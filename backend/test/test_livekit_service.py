@@ -96,7 +96,29 @@ async def test_dispatch_interview_agent_creates_livekit_dispatch(monkeypatch):
     assert request.agent_name == settings.livekit_agent_name
     assert metadata == {
         "interview_id": str(interview_id),
-        "config": {"language": "en"},
+        "config": {"language": "en", "integrity_notice": "counter"},
     }
     assert result == {"dispatched": True, "agent_name": settings.livekit_agent_name}
     assert created["closed"] is True
+
+
+async def test_dispatch_carries_the_integrity_notice(monkeypatch):
+    """C3 (task 3.16): the session's choice reaches the worker."""
+    created = {}
+
+    class FakeAgentDispatch:
+        async def create_dispatch(self, request):
+            created["request"] = request
+            return request
+
+    class FakeLiveKitAPI:
+        def __init__(self, **kwargs):
+            self.agent_dispatch = FakeAgentDispatch()
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(livekit_service.api, "LiveKitAPI", FakeLiveKitAPI)
+    await livekit_service.dispatch_interview_agent("room-1", uuid4(), "vi-VN", integrity_notice="off")
+    config = json.loads(created["request"].metadata)["config"]
+    assert config == {"language": "vi", "integrity_notice": "off"}
