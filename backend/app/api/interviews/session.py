@@ -60,6 +60,7 @@ from app.services import (
     orchestrator_client,
     problem_service,
     recording_service,
+    snapshot_service,
 )
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
@@ -339,6 +340,8 @@ async def join_token(
     dispatch_result = None
     is_active = interview.status in (InterviewStatus.SCHEDULED, InterviewStatus.IN_PROGRESS)
     if role == "candidate" and is_active:
+        # Session start: freeze the structure before the worker reads it (2.7).
+        await snapshot_service.ensure_snapshot(session, interview)
         dispatch_result = await _dispatch_candidate_agent(interview)
 
     # The SCHEDULED→IN_PROGRESS flip marks the CANDIDATE having joined — an

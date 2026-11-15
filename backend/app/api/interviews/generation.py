@@ -54,6 +54,7 @@ from app.services import (
     mail_service,
     planning_agent,
     slot_service,
+    snapshot_service,
 )
 from app.services.assignment_edit import AssignmentEditError, apply_assignment_edit
 from app.services.plan_edit import PlanEditError, apply_question_edits
@@ -531,6 +532,15 @@ async def approve_draft(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Confirm you reviewed: {', '.join(missing)}",
+        )
+
+    # Every bank reference of the session's structure must resolve (2.7):
+    # caught here, while HR can still fix it, not at the candidate's join.
+    missing = await snapshot_service.missing_refs(session, interview)
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Unknown bank references: {', '.join(missing)}",
         )
 
     parsed_scheduled_at = await _parse_scheduled_at(
