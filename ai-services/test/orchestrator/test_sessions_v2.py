@@ -1,16 +1,20 @@
 """SessionStore v2: create without any port, idempotent by body hash, the v2 view."""
 
 import asyncio
+import logging
+import os
+import uuid
 
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import session_body_hash
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.errors import Conflict
+from app.orchestrator.errors import BadRequest, Conflict
+from app.orchestrator.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView
 from test.orchestrator.factories import RULES, V2_T0, FakeClock, make_request, make_spec
-from test.orchestrator.test_sessions import _state
+from test.orchestrator.test_sessions import _candidate_lines, _state
 
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
@@ -174,3 +178,236 @@ async def test_hr_decision_is_none_once_canceled(store, clock):
     await _to_awaiting_hr(store, clock, "no_show")
     done = await store.send(SID, {"type": "hr_decision", "choice": "cancel", "actor": "hr:u1"})
     assert done.hr_decision is None
+
+
+# ----- event_id, caller, 422 by session type, no input in errors (Task 10) -----
+
+SPOKE = {"type": "candidate_spoke", "text": "em tra loi", "event_id": "w-1"}
+
+
+async def _in_qa(store):
+    """Create the default screening/ai session and walk it to the first question; the worker got it."""
+    await store.create_v2(SPEC)
+    await store.send(SID, {**JOINED, "event_id": "j-1"}, caller="worker")
+    await store.send(SID, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    view = await store.send(SID, TICK, caller="worker")
+    assert view.state == "in_qa" and any("say" in a for a in view.actions)
+
+
+async def test_event_id_resend_returns_same_reply(store):
+    await _in_qa(store)
+    first = await store.send(SID, SPOKE, caller="worker")
+    assert first.actions and not first.duplicate
+    again = await store.send(SID, SPOKE, caller="worker")
+    assert again.duplicate and again.actions == first.actions
+    assert (again.state, again.rejected, again.progress) == (first.state, first.rejected, first.progress)
+    assert (await _candidate_lines(store, SID)).count("em tra loi") == 1  # applied once
+    assert "w-1" in (await _state(store, SID)).applied_event_ids
+
+
+async def test_event_id_resend_after_backend_event_keeps_queued_and_outbox(store):
+    await store.create_v2(SPEC)
+    await store.send(SID, {**JOINED, "event_id": "j-1"}, caller="worker")
+    first = await store.send(SID, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    assert first.actions == [] and first.queued == 2
+    again = await store.send(SID, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    assert again.duplicate and again.queued == 2 and again.actions == []
+    assert len(store._outbox[SID]) == 2  # the resend queued nothing more
+    drained = await store.send(SID, TICK, caller="worker")
+    assert len([a for a in drained.actions if "say" in a]) == 2
+
+
+async def test_event_id_survives_restart_without_reply(saver, clock, tmp_path):
+    """The checkpoint holds the id, the registry (a new MemoryRegistry) lost the reply: current view, no actions."""
+    first_store = SessionStore(mock_ports, saver, clock, report_dir=tmp_path)
+    await _in_qa(first_store)
+    first = await first_store.send(SID, SPOKE, caller="worker")
+    assert first.actions
+    reborn = SessionStore(mock_ports, saver, clock, report_dir=tmp_path)  # same checkpoints, empty registry
+    again = await reborn.send(SID, SPOKE, caller="worker")
+    assert again.duplicate and again.actions == [] and again.state == first.state
+    assert (await _candidate_lines(reborn, SID)).count("em tra loi") == 1
+
+
+class _FailingReplies(MemoryRegistry):
+    def save_reply(self, session_id, event_id, reply):
+        raise OSError("db down")
+
+
+async def test_failed_reply_write_still_returns_view_then_resend_is_duplicate(saver, clock, tmp_path, caplog):
+    store = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=_FailingReplies())
+    await _in_qa(store)
+    with caplog.at_level(logging.WARNING):
+        first = await store.send(SID, SPOKE, caller="worker")
+    assert first.actions and not first.duplicate
+    assert any("w-1" in r.getMessage() for r in caplog.records)
+    assert "em tra loi" not in caplog.text  # ids only, never the candidate's words
+    again = await store.send(SID, SPOKE, caller="worker")
+    assert again.duplicate and again.actions == []
+    assert (await _candidate_lines(store, SID)).count("em tra loi") == 1
+
+
+async def test_rejected_event_id_is_deduped(store):
+    await store.create_v2(SPEC)
+    body = {**PRECHECK, "event_id": "b-1"}  # at ``scheduled`` nobody can pass the device check yet
+    first = await store.send(SID, body, caller="backend")
+    assert first.rejected and first.state == "scheduled"
+    assert "b-1" in (await _state(store, SID)).applied_event_ids  # a rejected event is recorded too
+    again = await store.send(SID, body, caller="backend")
+    assert again.duplicate and again.rejected == first.rejected and again.state == "scheduled"
+
+
+async def test_held_line_event_id_is_deduped(store):
+    await store.create_v2(SPEC)
+    await store.send(SID, {**JOINED, "event_id": "j-1"}, caller="worker")
+    await store.send(SID, {**PRECHECK, "event_id": "p-1"}, caller="backend")  # the first question waits in the outbox
+    held = await store.send(SID, {"type": "candidate_spoke", "text": "dong mot", "event_id": "w-h"}, caller="worker")
+    assert [a["say"] for a in held.actions if "say" in a] and store._held[SID] == ["dong mot"]
+    again = await store.send(SID, {"type": "candidate_spoke", "text": "dong mot", "event_id": "w-h"}, caller="worker")
+    assert again.duplicate and again.actions == held.actions
+    assert store._held[SID] == ["dong mot"]  # not held twice
+    await store.send(SID, {"type": "candidate_spoke", "text": "dong hai", "event_id": "w-2"}, caller="worker")
+    assert (await _candidate_lines(store, SID)) == ["dong mot dong hai"]
+
+
+async def test_reused_event_id_with_other_body_returns_old_reply(store):
+    """Same id, other body: the old reply wins, the new text is never applied (spec: a resend is not a new event).
+
+    F27: the body is validated before the lookup, so a reused id whose new body is invalid gets 422, not the old reply.
+    """
+    await _in_qa(store)
+    first = await store.send(SID, SPOKE, caller="worker")
+    other = await store.send(SID, {**SPOKE, "text": "noi dung khac"}, caller="worker")
+    assert other.duplicate and other.actions == first.actions
+    lines = await _candidate_lines(store, SID)
+    assert "em tra loi" in lines and "noi dung khac" not in lines
+    with pytest.raises(BadRequest):
+        await store.send(SID, {**SPOKE, "text": 5}, caller="worker")
+
+
+@pytest.mark.parametrize("session_type,event", [
+    ("screening", {"type": "quiz_answered", "index": 0, "choice": "A", "event_id": "b-1"}),
+    ("oa", {"type": "hr_question_added", "id": "q9", "text": "hoi them", "phase": "qa", "event_id": "b-1"}),
+])
+async def test_event_not_for_session_type_is_bad_request(store, session_type, event):
+    spec = make_spec(session_type)
+    await store.create_v2(spec)
+    before = await _state(store, spec.session_id)
+    with pytest.raises(BadRequest) as e:
+        await store.send(spec.session_id, event, caller="backend")
+    assert e.value.errors == [{"loc": ["type"], "type": "not_for_session_type"}]
+    after = await _state(store, spec.session_id)
+    assert "b-1" not in after.applied_event_ids and after == before  # nothing applied
+    assert store.registry.get_reply(spec.session_id, "b-1") is None
+
+
+async def test_event_for_the_right_session_type_is_applied(store):
+    spec = make_spec("oa")
+    await store.create_v2(spec)
+    await store.send(spec.session_id, {**JOINED, "event_id": "j-1"}, caller="worker")
+    view = await store.send(spec.session_id, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    assert view.state == "in_quiz"
+    ok = await store.send(spec.session_id, {"type": "quiz_answered", "index": 0, "choice": "A", "event_id": "q-1"},
+                          caller="backend")
+    assert ok.state == "in_quiz" and not ok.rejected
+
+
+async def test_caller_overrides_type_inference(store, clock):
+    await _in_qa(store)
+    clock.advance(30 * 60)  # past the Q&A deadline: a tick now has actions
+    queued = await store.send(SID, TICK, caller="backend")  # a tick is a worker event by type, here it is the sweeper's
+    assert queued.actions == [] and queued.queued >= 1
+    waiting = len(store._outbox[SID])
+    assert waiting == queued.queued
+    # the other way: a backend event by type, delivered by a worker call, takes the outbox
+    q = {"type": "hr_question_added", "id": "q9", "text": "hoi them ve docker", "phase": "qa", "event_id": "h-1"}
+    got = await store.send(SID, q, caller="worker")
+    assert got.queued == 0 and len(got.actions) >= waiting
+    assert SID not in store._outbox
+
+
+async def test_sweeper_caller_queues_for_the_worker(store, clock):
+    await _in_qa(store)
+    clock.advance(30 * 60)
+    swept = await store.send(SID, TICK, caller="sweeper")
+    assert swept.actions == [] and swept.queued >= 1
+    got = await store.send(SID, {**TICK, "event_id": "t-1"}, caller="worker")
+    assert len(got.actions) >= swept.queued
+
+
+async def test_caller_none_keeps_v1_rules(store):
+    await store.create("i1", make_request())
+    await store.send("i1", JOINED)
+    await store.send("i1", PRECHECK)
+    view = await store.send("i1", SUBMIT)  # a backend event by type: its actions are queued for the worker
+    assert view.actions == [] and view.queued >= 1
+    got = await store.send("i1", TICK)  # any other event by type: the worker takes the outbox
+    assert got.queued == 0 and len(got.actions) >= view.queued
+
+
+async def test_bad_event_errors_have_no_input(store):
+    await store.create_v2(SPEC)
+    for body in ({"type": "candidate_spoke", "text": 5, "merge": "BÍ MẬT"},
+                 {"type": "candidate_spoke", "text": {"x": "BÍ MẬT"}},
+                 {"type": "candidate_spoke", "text": "ok", "event_id": "BÍ MẬT"}):
+        with pytest.raises(BadRequest) as e:
+            await store.send(SID, body)
+        assert "BÍ MẬT" not in repr(e.value.errors) and "BÍ MẬT" not in str(e.value)
+        assert e.value.errors and all(set(x) == {"loc", "type"} for x in e.value.errors)
+
+
+async def test_internal_event_is_bad_request_and_still_a_value_error(store):
+    await store.create_v2(SPEC)
+    with pytest.raises(BadRequest) as e:
+        await store.send(SID, {"type": "agent_turn", "trigger": "qa_start"})
+    assert isinstance(e.value, ValueError) and e.value.errors == [{"loc": ["type"], "type": "value_error"}]
+
+
+@pytest.mark.parametrize("bad", ["nope", None, {"type": None}, {"type": ["candidate_spoke"]}, {"type": 5},
+                                 {"type": "candidate_spoke"}])
+async def test_malformed_event_is_bad_request_never_a_crash(store, bad):
+    await store.create_v2(SPEC)
+    with pytest.raises(BadRequest) as e:
+        await store.send(SID, bad, caller="worker")
+    assert e.value.errors and all(set(x) == {"loc", "type"} for x in e.value.errors)
+
+
+async def test_unknown_session_is_key_error_before_any_reply_lookup(store):
+    with pytest.raises(KeyError):
+        await store.send("nope", {**TICK, "event_id": "t-1"}, caller="worker")
+
+
+@pytest.fixture
+def postgres_registry():
+    dsn = os.environ.get("ORCHESTRATOR_TEST_DSN")
+    if not dsn:
+        pytest.skip("ORCHESTRATOR_TEST_DSN not set")
+    from app.orchestrator.serve import postgres_checkpointer
+    _, pool = postgres_checkpointer(dsn)
+    registry = PostgresRegistry(pool)
+    registry.setup()
+    prefix = f"pg-{uuid.uuid4().hex}-"
+    try:
+        yield registry, prefix
+    finally:
+        try:
+            with pool.connection() as conn:
+                conn.execute("DELETE FROM orchestrator.event_replies WHERE session_id LIKE %s", (prefix + "%",))
+        finally:
+            pool.close()
+
+
+@pytest.mark.postgres
+async def test_resend_with_postgres_registry_returns_the_same_reply(postgres_registry, saver, clock, tmp_path):
+    registry, prefix = postgres_registry
+    spec = make_spec(session_id=f"{prefix}s")
+    store = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, {**JOINED, "event_id": "j-1"}, caller="worker")
+    await store.send(sid, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    await store.send(sid, TICK, caller="worker")
+    first = await store.send(sid, SPOKE, caller="worker")
+    again = await store.send(sid, SPOKE, caller="worker")
+    assert first.actions and again.duplicate and again.actions == first.actions
+    assert again.progress == first.progress

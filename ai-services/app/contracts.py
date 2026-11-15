@@ -1093,8 +1093,13 @@ class InspectorInput(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+EVENT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+
+
 class _Event(BaseModel):
     ts: float = Field(..., ge=0, description="Seconds on the session clock.")
+    # v2 (spec 2): the caller's id for this event; a resend with the same id is answered, not applied again
+    event_id: str | None = Field(None, pattern=EVENT_ID_PATTERN)
 
 
 class Start(_Event):
@@ -1398,6 +1403,7 @@ class InterviewContext(BaseModel):
     directive: AssignmentDirective
     spec: SessionCreate | None = None      # v2: the creation body (None = a v1 session)
     create_hash: str | None = None         # v2: session_body_hash(spec), compared on a repeated create
+    applied_event_ids: list[str] = Field(default_factory=list)  # v2: ``event_id`` of every event the FSM took (even a rejected one)
     plan: PlanContract | None = None
     assignment: AssignmentContract | None = None
     link: str | None = None

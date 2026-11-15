@@ -28,6 +28,21 @@ class GraphState(TypedDict):
     trace: list[dict[str, Any]]    # what the last external event caused
 
 
+def record_event_ids(ctx: InterviewContext, events: list[Event]) -> InterviewContext:
+    """Add the ``event_id`` of each event (rejected ones too) to ``ctx.applied_event_ids``, once each, in order.
+
+    Called inside the ``step`` node, so the ids reach the same checkpoint as the state change: a crash cannot
+    leave one without the other.
+    """
+    seen = set(ctx.applied_event_ids)
+    new: list[str] = []
+    for event in events:
+        if event.event_id is not None and event.event_id not in seen:
+            seen.add(event.event_id)
+            new.append(event.event_id)
+    return ctx.model_copy(update={"applied_event_ids": [*ctx.applied_event_ids, *new]}) if new else ctx
+
+
 def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
     def wait(state: GraphState) -> dict[str, Any]:
         if state["pending"]:
@@ -39,6 +54,7 @@ def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
         ctx = InterviewContext.model_validate(state["ctx"])
         events = [EVENT_ADAPTER.validate_python(e) for e in state["pending"]]
         ctx, trace = runner.process(ctx, events)
+        ctx = record_event_ids(ctx, events)
         return {"ctx": ctx.model_dump(mode="json"), "pending": [], "trace": trace}
 
     graph = StateGraph(GraphState)

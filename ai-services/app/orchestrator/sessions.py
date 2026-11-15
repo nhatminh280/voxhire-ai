@@ -10,6 +10,7 @@ move a deadline. After a restart a session is re-opened from its checkpoints (R1
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -18,7 +19,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.asr_fix.vocab import build_vocabulary
 from app.contracts import (
@@ -37,13 +38,17 @@ from app.contracts import (
     session_body_hash,
 )
 from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
+from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
-from app.orchestrator.errors import Conflict
+from app.orchestrator.errors import BadRequest, Conflict, safe_errors
 from app.orchestrator.fsm import mic_line_due
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
+from app.orchestrator.registry import MemoryRegistry, Registry
 from app.orchestrator.v2_build import context_from_spec
+
+logger = logging.getLogger(__name__)
 
 PortsFactory = Callable[[], Ports]
 # Glue hooks (K3, K4); both run in the event loop, so they must not block.
@@ -138,13 +143,14 @@ class SessionStore:
     def __init__(self, ports_factory: PortsFactory, checkpointer: BaseCheckpointSaver,
                  clock: Callable[[], float] = time.time, rules: TimingRules | None = None,
                  report_dir: Path | None = Path("logs/orchestrator-reports"),
-                 skip_idle_ticks: bool = True) -> None:
+                 skip_idle_ticks: bool = True, registry: Registry | None = None) -> None:
         self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
         self._checkpointer = checkpointer
         self._clock = clock
         self._rules = rules or TimingRules()
         self._report_dir = report_dir
         self._skip_idle_ticks = skip_idle_ticks
+        self.registry: Registry = registry if registry is not None else MemoryRegistry()  # replies by event_id (F17)
         self._sessions: dict[str, Session] = {}  # open sessions; ended ones are dropped (R17)
         # Locks are made inside coroutines, never here, so they bind to the running loop.
         # One small lock per id ever seen (Claude chọn: no eviction, the server checks ids first).
@@ -211,19 +217,25 @@ class SessionStore:
             return await self._view(session, created=True)
 
     async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
-                   action_filter: ActionFilter | None = None) -> SessionView:
+                   action_filter: ActionFilter | None = None,
+                   caller: Literal["backend", "worker", "sweeper"] | None = None) -> SessionView:
         """Apply one external event (stamped with the server clock) and return the actions.
 
-        A backend event (``BACKEND_EVENTS``) returns ``actions == []`` and ``queued``: its actions go
-        to the outbox. Any other call returns the outbox first, then its own actions, and empties it.
+        ``caller`` says who sends. ``None`` is the v1 rule: a backend event (``BACKEND_EVENTS``) by its type.
+        ``"backend"`` and ``"sweeper"`` (v2) always put the actions in the outbox (``actions == []`` and ``queued``);
+        ``"worker"`` always takes the outbox first, then its own actions, and empties it. ``send`` trusts
+        ``caller``: who may send which event type and ``actor`` is checked by the HTTP layer (``auth``).
+        An event with an ``event_id`` already seen (reply stored, or id in the checkpoint after a crash) is
+        answered with ``duplicate=True`` and never applied again; an event the session type does not accept
+        is a ``BadRequest`` and is not applied. Replies are saved in ``self.registry`` (F17: not in the checkpoint).
         I1: in Q&A or the review window, a ``candidate_spoke`` that arrives while the outbox holds a
         ``say`` only gets the outbox; its text is held and becomes the start of the next
         ``candidate_spoke``, so it never answers a question not yet heard. A held line is applied on
         its own before any event that finds the deadline due (stamped just before the deadline) and
         before a ``candidate_left``. With an item open, the line is applied at once, after the outbox.
 
-        ``KeyError`` (no such session) and ``ValueError`` (bad id or event) come from the checks
-        before the event is applied. Anything that fails after that is a ``RuntimeError``: the
+        ``KeyError`` (no such session) and ``ValueError`` (bad id or event; ``BadRequest`` for an event) come
+        from the checks before the event is applied. Anything that fails after that is a ``RuntimeError``: the
         event is already in the checkpoint, so it is a server fault, not a bad request.
         """
         self._check_id(interview_id)
@@ -234,10 +246,17 @@ class SessionStore:
             now = self._clock()
             ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
-            backend = ev.type in BACKEND_EVENTS
+            ctx = await self._ctx(session)
+            if ev.event_id is not None:
+                seen = await self._seen(interview_id, ev.event_id, session, ctx)
+                if seen is not None:
+                    return seen
+            if ctx.spec is not None and not allowed_for_session(ev.type, ctx.spec):
+                raise BadRequest([{"loc": ["type"], "type": "not_for_session_type"}],
+                                 f"event {ev.type!r} is not for this session type")
+            backend = ev.type in BACKEND_EVENTS if caller is None else caller in ("backend", "sweeper")
             first: Event | None = None  # held lines applied on their own before this event
             if interview_id in self._held or ev.type == "candidate_spoke":
-                ctx = await self._ctx(session)
                 due = ctx.deadline is not None and now >= ctx.deadline
                 if interview_id in self._held and (due or ev.type == "candidate_left"):
                     # before the deadline fires (it may end the session) or the candidate leaves
@@ -257,7 +276,8 @@ class SessionStore:
                         held.extend(x.model_dump(mode="json") for x in ev.asr)
                         del held[ASR_MAX_SEGMENTS:]  # bounded: the first segments are kept (Claude chọn)
                     self._held_at[interview_id] = now
-                    return self._deliver(interview_id, await self._view(session), backend=False)
+                    return await self._reply(interview_id, await self._view(session), backend=False,
+                                             event_id=ev.event_id)
                 elif ev.type == "candidate_spoke" and interview_id in self._held:
                     self._held_at.pop(interview_id, None)
                     text, held_asr = self._take_held(interview_id, ev.text)
@@ -273,7 +293,8 @@ class SessionStore:
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
                     # same result as the FSM, minus a checkpoint; the outbox is still handed over
-                    return self._deliver(interview_id, await self._view(session), backend=False)
+                    return await self._reply(interview_id, await self._view(session), backend=False,
+                                             event_id=ev.event_id)
             try:
                 trace = await asyncio.to_thread(session.send, first) if first is not None else []
                 trace += await asyncio.to_thread(session.send, ev)
@@ -286,7 +307,7 @@ class SessionStore:
                         extra = extra.model_copy(update={"ts": self._clock()})
                         trace += await asyncio.to_thread(session.send, extra)
                 view = await self._view(session, trace=trace, action_filter=action_filter)
-                return self._deliver(interview_id, view, backend=backend)
+                return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
             except Exception as exc:
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
@@ -349,17 +370,47 @@ class SessionStore:
 
     def _stamp(self, event: dict) -> dict:
         """Copy of ``event`` with ``ts`` = server clock, whatever the body said."""
+        if not isinstance(event, dict):
+            raise BadRequest([{"loc": [], "type": "dict_type"}], "bad event: not an object")
         return {**event, "ts": self._clock()}
 
     @staticmethod
     def _parse(event: dict) -> Event:
         try:
             ev = EVENT_ADAPTER.validate_python(event)
-        except ValueError as exc:  # pydantic's ValidationError is a ValueError
-            raise ValueError(f"bad event: {exc}") from exc
+        except ValidationError as exc:  # a ValueError too; ``str(exc)`` would repeat the input, so it is not used
+            raise BadRequest(safe_errors(exc), "bad event") from exc
         if ev.type not in EXTERNAL_EVENTS:
-            raise ValueError(f"{ev.type!r} is produced by the runner, not sent from outside")
+            raise BadRequest([{"loc": ["type"], "type": "value_error"}],
+                             f"{ev.type!r} is produced by the runner, not sent from outside")
         return ev
+
+    async def _seen(self, interview_id: str, event_id: str, session: Session,
+                    ctx: InterviewContext) -> SessionView | None:
+        """The answer to a resent ``event_id``, or ``None`` when it is new (under the interview's lock).
+
+        The stored reply first: exactly what the first call returned, ``actions`` included. If the process died
+        between the checkpoint and the reply write, the id is in the checkpoint: the current view, no actions.
+        Neither touches the outbox or the held lines.
+        """
+        stored = await asyncio.to_thread(self.registry.get_reply, interview_id, event_id)
+        if stored is not None:
+            return SessionView.model_validate({**stored, "duplicate": True})
+        if event_id in ctx.applied_event_ids:
+            return (await self._view(session)).model_copy(update={"duplicate": True})
+        return None
+
+    async def _reply(self, interview_id: str, view: SessionView, *, backend: bool,
+                     event_id: str | None) -> SessionView:
+        """``_deliver``, then save the reply under ``event_id``; a failed save only logs (the id is in the checkpoint)."""
+        view = self._deliver(interview_id, view, backend=backend)
+        if event_id is not None:
+            try:  # plain JSON, so every registry stores the same thing
+                await asyncio.to_thread(self.registry.save_reply, interview_id, event_id, view.model_dump(mode="json"))
+            except Exception as exc:
+                logger.warning("session %s: reply of event %s not saved (%s)", interview_id, event_id,
+                               type(exc).__name__)
+        return view
 
     def _deliver(self, interview_id: str, view: SessionView, *, backend: bool) -> SessionView:
         """Outbox step of ``send``, under the interview's lock: queue (backend) or drain (worker)."""
