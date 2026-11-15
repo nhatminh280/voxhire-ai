@@ -121,7 +121,7 @@ LIVE_FIELDS = (
     "precheck_started_at", "consent_at", "quiz_draft", "quiz_result",
     "qa_last_question", "qa_last_asked", "qa_time_up", "problem_index", "problem_started_at",
     "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
-    "disconnected_at", "awaiting_hr_since", "question_log", "episodes", "signals", "complete",
+    "disconnected_at", "awaiting_hr_since", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log",
 )
@@ -377,9 +377,17 @@ def _maybe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]
 
 def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     """The current state's deadline passed at ``at``."""
+    if c.state == S.scheduled and is_v2(c):
+        if c.joined_early_at is not None:  # the candidate is waiting: the link opens now (spec 3.2)
+            c.state, c.precheck_started_at, c.joined_at = S.precheck, at, c.joined_early_at
+            c.deadline = at + r.precheck_limit_s
+            return []
+        return _to_awaiting_hr_v2(c, at, "no_show")
     if c.state == S.scheduled:
         return _cancel(c, EndReason.no_show,
                        f"Ứng viên không vào phòng trong {_minutes(r.late_window_s)} phút sau giờ hẹn (#19)")
+    if c.state == S.precheck and is_v2(c):
+        return _to_awaiting_hr_v2(c, at, "precheck_failed")
     if c.state == S.precheck:
         return _cancel(c, EndReason.precheck_failed,
                        f"Ứng viên không qua kiểm thiết bị sau {_minutes(r.precheck_limit_s)} phút (#23)")
@@ -395,6 +403,8 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
         return _submit_problem(c, at, r, early=False, auto=True)
     if c.state == S.in_closing:
         return _finish(c)
+    if c.state == S.disconnected and is_v2(c):
+        return _to_awaiting_hr_v2(c, at, "candidate_left")
     if c.state == S.disconnected:
         return _to_awaiting_hr(c, at, r)
     if c.state == S.awaiting_hr:
@@ -453,6 +463,8 @@ def _joined(c: InterviewContext, e: CandidateJoined, r: TimingRules) -> list[Eff
     _expect(c, S.scheduled)
     t0 = c.request.scheduled_at
     if e.ts < t0 - r.early_join_s:
+        if is_v2(c):
+            return _joined_early(c, e, r)
         raise Rejected(f"the link opens {_minutes(r.early_join_s)} minutes before the scheduled time (#28)")
     c.state, c.joined_at = S.precheck, e.ts
     c.late_join_s = e.ts - t0 if e.ts > t0 else None  # counted to the room join (#26)
@@ -460,6 +472,16 @@ def _joined(c: InterviewContext, e: CandidateJoined, r: TimingRules) -> list[Eff
     if c.late_join_s is None:
         return []
     return [NotifyHr(kind="late_join", message=f"Ứng viên vào trễ {c.late_join_s / 60:.0f} phút")]
+
+
+def _joined_early(c: InterviewContext, e: CandidateJoined, r: TimingRules) -> list[Effect]:
+    """v2: the candidate is in before the link opens; wait in ``scheduled`` until scheduled_at - 10' (spec 3.2)."""
+    if c.joined_early_at is not None:
+        return []  # a worker restart while waiting: keep the first time and deadline, say nothing twice
+    c.joined_early_at = e.ts
+    c.deadline = c.request.scheduled_at - r.early_join_s
+    return [NotifyHr(kind="joined_early",
+                     message=f"Ứng viên đã vào phòng chờ; kiểm thiết bị bắt đầu trước giờ hẹn {_minutes(r.early_join_s)} phút")]
 
 
 def _precheck(c: InterviewContext, e: PrecheckResult, r: TimingRules) -> list[Effect]:
@@ -649,6 +671,24 @@ def _to_awaiting_hr(c: InterviewContext, at: float, r: TimingRules) -> list[Effe
     return [NotifyHr(kind="needs_decision",
                      message=f"Quá {_minutes(r.rejoin_window_s)} phút chưa vào lại: "
                              "HR chọn chấm phần đã có / huỷ / hẹn lại (#6)")]
+
+
+_NEEDS_DECISION_V2 = {
+    "no_show": "Ứng viên không vào phòng sau giờ hẹn: HR chọn huỷ / hẹn lại",
+    "precheck_failed": "Ứng viên chưa qua kiểm thiết bị trong thời hạn: HR chọn huỷ / hẹn lại",
+    "candidate_left": "Ứng viên rời phòng và chưa vào lại: HR chọn chấm phần đã có / huỷ / hẹn lại",
+    "worker_lost": "Mất kết nối với phòng phỏng vấn: HR chọn chấm phần đã có / huỷ / hẹn lại",
+}
+
+
+def _to_awaiting_hr_v2(c: InterviewContext, at: float, reason: str) -> list[Effect]:
+    """v2: wait for HR with no deadline; nothing here scores or cancels by itself (spec 3.5).
+
+    ``resume_to`` / ``saved_deadline`` stay as they are: đợt 2 (§11 mục 5) uses them for the remaining
+    time, ``continue`` and the 24/48/72 h reminders.
+    """
+    c.state, c.awaiting_hr_since, c.hr_reason, c.deadline = S.awaiting_hr, at, reason, None
+    return [NotifyHr(kind="needs_decision", message=_NEEDS_DECISION_V2[reason])]
 
 
 def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list[Effect]:
@@ -1059,6 +1099,8 @@ def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
     if e.choice == HrChoice.score_partial:
         _expect(c, S.awaiting_hr)
         return _evaluate_partial(c, auto=False)
+    if is_v2(c):
+        raise Rejected("reschedule comes in wave 2")  # v1 would call the Assignment agent (an LLM)
     if e.new_scheduled_at is None or e.new_scheduled_at <= e.ts:
         raise Rejected("reschedule needs new_scheduled_at in the future")
     if c.state == S.canceled and c.end_reason in (EndReason.no_show, EndReason.precheck_failed):

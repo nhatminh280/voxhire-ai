@@ -1432,6 +1432,8 @@ class InterviewContext(BaseModel):
     resume_to: InterviewState | None = None
     disconnected_at: float | None = None
     awaiting_hr_since: float | None = None
+    joined_early_at: float | None = None  # v2: the candidate joined before the link opened; the precheck starts at scheduled_at - 10'
+    hr_reason: str | None = None          # v2: why the session waits for HR (no_show, precheck_failed, candidate_left, worker_lost)
     transcript: TranscriptContract | None = None
     question_log: list[QuestionLog] = Field(default_factory=list)
     episodes: list[ProctorEpisode] = Field(default_factory=list)
