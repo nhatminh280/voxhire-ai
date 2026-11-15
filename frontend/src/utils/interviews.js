@@ -6,6 +6,9 @@ import { authHeaders, getToken } from '@/utils/auth.js'
 import { candidateHeaders } from '@/utils/candidateAuth.js'
 import { toApiConfig } from '@/utils/interviewConfig.js'
 import { toApiSections } from '@/utils/interviewStructure.js'
+import { appendRecordingTiming } from '@/utils/recordingTiming.js'
+
+export { markRecordingStarted } from '@/utils/recordingTiming.js'
 
 function formatSchedule(date) {
   const label = date.toLocaleString('en-US', {
@@ -357,6 +360,7 @@ export async function fetchTranscript(interviewId, headers = authHeaders()) {
 export async function uploadChunk(interviewId, blob) {
   const fd = new FormData()
   fd.append('file', blob, 'chunk.webm')
+  appendRecordingTiming(fd, interviewId)
   const res = await apiFetch(`${API}/interviews/${interviewId}/recording/chunk`, {
     method: 'POST',
     headers: candidateHeaders(interviewId),
@@ -374,6 +378,7 @@ export async function uploadChunk(interviewId, blob) {
 export async function uploadRecording(interviewId, blob) {
   const fd = new FormData()
   fd.append('file', blob, 'recording.webm')
+  appendRecordingTiming(fd, interviewId)
   const res = await apiFetch(`${API}/interviews/${interviewId}/recording`, {
     method: 'POST',
     headers: candidateHeaders(interviewId),

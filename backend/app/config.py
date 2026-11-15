@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     tts_request_timeout: float = 60.0
     # One job's retry budget for a failing TTS server (SOW-08: ≤ 10').
     tts_presynth_budget_s: float = 600.0
+    # Batch STT (task 3.15): answers whose live transcript was lost are
+    # transcribed from the recording after the session.
+    stt_ranges_endpoint: str = "/api/v1/stt/ranges"
+    stt_batch_timeout: float = 600.0
     ai_request_timeout: float
     # The inspector runs a multi-turn tool loop on the LLM (each turn re-sends
     # the whole history) — a healthy run legitimately takes minutes, so it gets
@@ -232,6 +236,10 @@ class Settings(BaseSettings):
     @property
     def hr_assist_url(self) -> str:
         return f"{self.ai_service_url.rstrip('/')}{self.hr_assist_endpoint}"
+
+    @property
+    def stt_ranges_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.stt_ranges_endpoint}"
 
     @property
     def tts_url(self) -> str:

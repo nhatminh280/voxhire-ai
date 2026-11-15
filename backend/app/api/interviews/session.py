@@ -12,6 +12,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     Header,
     HTTPException,
     Request,
@@ -54,6 +55,7 @@ from app.schemas.interview import (
 from app.schemas.plan import InterviewPlan
 from app.services import (
     activity_log_service,
+    batch_stt,
     candidate_session,
     candidate_view,
     livekit_service,
@@ -668,9 +670,13 @@ async def sync_answers(
 async def upload_recording_chunk(
     interview_id: UUID,
     file: UploadFile = File(..., description="Raw webm chunk"),
+    started_at: float | None = Form(None, description="Recorder start, browser clock (epoch s)"),
+    client_now: float | None = Form(None, description="Browser clock when sent (epoch s)"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    await _get_or_404(session, interview_id)
+    interview = await _get_or_404(session, interview_id)
+    if _note_recording_start(interview, started_at, client_now):
+        await session.commit()
     data = await file.read()
     if not data:
         return {"ok": True, "bytes": 0}
@@ -690,9 +696,12 @@ async def upload_recording(
     request: Request,
     interview_id: UUID,
     file: UploadFile = File(..., description="Recorded session (webm/mp4)"),
+    started_at: float | None = Form(None, description="Recorder start, browser clock (epoch s)"),
+    client_now: float | None = Form(None, description="Browser clock when sent (epoch s)"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
+    _note_recording_start(interview, started_at, client_now)
 
     # Measure length without loading the file — UploadFile spools large bodies
     # to a temp file on disk, so this stays cheap.
@@ -740,7 +749,21 @@ async def upload_recording(
         ip_address=request.client.host if request.client else None,
     )
     await session.commit()
+    # Answers whose live transcript was lost are filled from it (task 3.15).
+    batch_stt.start(interview.active_session.id)
     return {"ok": True, "object_key": object_key}
+
+
+def _note_recording_start(
+    interview, started_at: float | None, client_now: float | None
+) -> bool:
+    """Keep when the recording started, on the server clock (answer times are
+    server times): the browser's start time shifted by its clock skew. Set once."""
+    target = interview.active_session
+    if started_at is None or client_now is None or target.recording_started_at is not None:
+        return False
+    target.recording_started_at = started_at + (time.time() - client_now)
+    return True
 
 
 @router.post(

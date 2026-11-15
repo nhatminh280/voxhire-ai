@@ -31,7 +31,13 @@ import {
   phasesFromOutline,
   restoreProblemState,
 } from '@/utils/roomMessages.js'
-import { fetchCandidateView, fetchTranscript, uploadRecording, uploadChunk } from '@/utils/interviews.js'
+import {
+  fetchCandidateView,
+  fetchTranscript,
+  markRecordingStarted,
+  uploadRecording,
+  uploadChunk,
+} from '@/utils/interviews.js'
 import { getToken } from '@/utils/auth.js'
 import { candidateHeaders } from '@/utils/candidateAuth.js'
 import '@/App.css'
@@ -525,6 +531,7 @@ export default function InterviewRoom({ interviewId }) {
       setErrMsg('Camera access is required to join the interview. Please allow your camera and microphone, then try again.')
       return
     }
+    markRecordingStarted(interviewId)  // answer times map onto the recording (task 3.15)
     setPhase('connecting')
   }
 
