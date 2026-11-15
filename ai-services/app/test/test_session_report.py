@@ -181,6 +181,15 @@ def test_a_long_transcript_keeps_its_start_and_end():
     assert len(user) < prompts.MAX_CONTENT + 2000
 
 
+def test_an_old_ai_led_session_is_judged_on_its_conversation():
+    lines = [TranscriptLine(speaker="interviewer", text="Tell me about Redis"),
+             TranscriptLine(speaker="candidate", text="I used it as a cache")]
+    req = SessionReportRequest(session_type="screening", mode="ai_led", transcript=lines)
+    system, user = (m["content"] for m in prompts.session_messages(req))
+    assert "Candidate: I used it as a cache" in user and "(none recorded)" not in user
+    assert "[transcript unavailable ...]" in system  # a lost STT answer is not held against them
+
+
 # --- fallbacks: never a failure ------------------------------------------------------------
 
 

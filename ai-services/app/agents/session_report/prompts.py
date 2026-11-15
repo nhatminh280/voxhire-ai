@@ -38,7 +38,8 @@ the wording. Write every text field in {language}.
 {phase_guide}
 
 Scoring scale (0-100): 85-100 excellent, 70-84 good (pass), 50-69 mixed (borderline), below 50 \
-weak (fail). An unanswered question counts as no evidence for it.
+weak (fail). An unanswered question counts as no evidence for it; an answer marked \
+"[transcript unavailable ...]" is a technical gap, not the candidate's: do not score it.
 
 {integrity_rules}
 
@@ -214,8 +215,12 @@ def session_messages(req: SessionReportRequest) -> list[dict[str, str]]:
         content = [_oa_block(req)]
     elif req.mode == "human_led" or req.session_type == "technical":
         content = _human_block(req)
+    elif req.qa:
+        content = [_qa_block(req)]
+    elif req.transcript:  # an AI-led session of the old single-session flow: its conversation
+        content = [_transcript_block(req.transcript)]
     else:
-        content = [_qa_block(req) if req.qa else "Questions and answers: (none recorded)"]
+        content = ["Questions and answers: (none recorded)"]
     user = "\n\n".join([
         "<candidate_data>",
         (f"Position: {req.position or '(not given)'}\nCandidate: {req.candidate_name}\n"
