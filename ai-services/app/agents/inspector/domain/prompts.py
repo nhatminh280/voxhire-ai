@@ -107,6 +107,11 @@ _SYSTEM_VERDICT_RULE = (
     " and summary must not state an overall number or a hire/no-hire verdict:"
     " describe the evidence per column instead."
 )
+_EMPTY_EVIDENCE_RULE = (
+    "\n7. **No quote, no score.** A column with no exact quote is scored 0"
+    " by the system; always quote the candidate's words or code for every"
+    " column you score."
+)
 _FREE_COUNT_RULE = "- Minimum 3 competencies, maximum 6."
 _FREE_BRIEF_RULE = "Derive competencies from it, not generic templates."
 
@@ -136,7 +141,7 @@ def build_instructions(
         .replace("{BRIEF_RULE}", brief_rule)
     )
     if score_columns is not None:
-        text += _SYSTEM_VERDICT_RULE
+        text += _SYSTEM_VERDICT_RULE + _EMPTY_EVIDENCE_RULE
     return text
 
 

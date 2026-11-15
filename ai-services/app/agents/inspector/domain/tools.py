@@ -35,6 +35,11 @@ from app.schemas.evaluation import (
     ScoreCard,
 )
 
+_EVIDENCE_DESC_ORCHESTRATOR = (
+    "Exact short quote from the candidate's words or code. A column with no"
+    " exact quote is scored 0 by the system, so always quote."
+)
+
 logger = logging.getLogger(__name__)
 
 # Tool results stay in the LLM context for the rest of the run, and the history
@@ -333,7 +338,6 @@ def make_inspector_tools(
 
     # ── 6. score_competency ──────────────────────────────────────────────────
 
-    @tool(approval_mode="never_require")
     def score_competency(
         name: Annotated[
             str,
@@ -398,6 +402,15 @@ def make_inspector_tools(
         result["scored"] = len(_competencies)
         logger.debug("inspector scored: %s = %.1f/5 (w=%.2f)", name, score, weight)
         return f"Recorded: '{name}' = {score}/5  weight={weight:.0%}  [{len(_competencies)} total]"
+
+    # Annotations are lazy strings (``from __future__ import annotations``),
+    # so the orchestrator-only ``evidence`` description is set on the real
+    # annotation before the function is wrapped as a tool.
+    if req.score_columns is not None:
+        score_competency.__annotations__["evidence"] = Annotated[
+            str, Field(description=_EVIDENCE_DESC_ORCHESTRATOR)
+        ]
+    score_competency = tool(approval_mode="never_require")(score_competency)
 
     # ── 7. finalize_scorecard ────────────────────────────────────────────────
 
