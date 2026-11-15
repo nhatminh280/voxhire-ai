@@ -138,12 +138,39 @@ async def test_vocabulary_v2_without_plan(store):
     assert {"Python", "SQL", "Docker"} <= set(vocab.terms)
 
 
-async def test_hr_decision_filled_when_waiting_for_hr(store, clock):
+LEFT = {"type": "candidate_left"}
+
+
+async def _to_awaiting_hr(store, clock, reason):
+    """Walk the default screening/ai session to ``awaiting_hr`` for ``reason``; return the last view."""
     await store.create_v2(SPEC)
-    clock.advance(10 * 60 + 1)  # past the late window: no show
-    view = await store.send(SID, TICK)
+    if reason == "no_show":
+        clock.advance(RULES.late_window_s + 1)
+        return await store.send(SID, TICK)
+    await store.send(SID, JOINED)
+    if reason == "precheck_failed":
+        clock.advance(RULES.precheck_limit_s + 1)  # the device check never passed
+        return await store.send(SID, TICK)
+    await store.send(SID, PRECHECK)
+    await store.send(SID, LEFT)
+    clock.advance(RULES.rejoin_window_s + 1)
+    return await store.send(SID, TICK)
+
+
+@pytest.mark.parametrize("reason,options", [
+    ("no_show", ["cancel"]),
+    ("precheck_failed", ["cancel"]),
+    ("candidate_left", ["score_partial", "cancel"]),
+])
+async def test_hr_decision_options_follow_the_reason(store, clock, reason, options):
+    view = await _to_awaiting_hr(store, clock, reason)
     assert view.state == "awaiting_hr"
-    assert view.hr_decision == {"reason": "no_show", "since": V2_T0 + RULES.late_window_s,
-                               "options": ["cancel", "score_partial"]}
+    ctx = await _state(store, SID)
+    assert view.hr_decision == {"reason": reason, "since": ctx.awaiting_hr_since, "options": options}
+    assert ctx.hr_reason == reason and ctx.awaiting_hr_since is not None
+
+
+async def test_hr_decision_is_none_once_canceled(store, clock):
+    await _to_awaiting_hr(store, clock, "no_show")
     done = await store.send(SID, {"type": "hr_decision", "choice": "cancel", "actor": "hr:u1"})
     assert done.hr_decision is None
