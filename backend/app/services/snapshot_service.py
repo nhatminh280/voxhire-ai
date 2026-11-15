@@ -10,8 +10,22 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.enums import SessionMode, SessionType
 from app.models.interview import Interview
+from app.models.session import InterviewSession
 from app.services import bank_service, case_sources, tts_cache
+
+
+def followups_enabled(session: InterviewSession) -> bool:
+    """SOW-13 P5: whether the Orchestrator may ask one LLM follow-up per question.
+
+    Only an AI-led screening asks any; there it is on unless HR switched
+    ``structure.followups`` off (a structure without the key counts as on).
+    The snapshot carries the resolved value, so the Orchestrator never guesses.
+    """
+    if session.type != SessionType.SCREENING or session.mode != SessionMode.AI_LED:
+        return False
+    return (session.structure or {}).get("followups") is not False
 
 
 def _refs_of(phase: dict) -> list[tuple[str, str, str]]:
@@ -68,6 +82,7 @@ async def build_snapshot(db: AsyncSession, interview: Interview) -> dict:
         "version": 1, "legacy": False, "taken_at": taken_at,
         "type": target.type, "mode": target.mode,
         "phases": phases, "context_refs": target.structure.get("context_refs"),
+        "followups": followups_enabled(target),  # SOW-13 P5, read by the Orchestrator FSM
     }
 
 
