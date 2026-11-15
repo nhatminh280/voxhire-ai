@@ -267,6 +267,114 @@ async def test_registry_failure_does_not_fail_the_event(store, monkeypatch, capl
     assert not any("db-password" in m for m in messages)
 
 
+async def test_failed_row_write_is_retried_by_the_next_sweep(store, clock, monkeypatch, caplog):
+    await _join(store)  # row: in_qa, nothing due
+    real_upsert = store.registry.upsert_open
+    down = {"on": True}
+
+    def flaky(*args, **kw):
+        if down["on"]:
+            raise OSError("db-down-secret")
+        return real_upsert(*args, **kw)
+
+    monkeypatch.setattr(store.registry, "upsert_open", flaky)
+    with caplog.at_level(logging.INFO):
+        assert (await store.send("i1", LEFT)).state == "disconnected"  # applied and answered; the row write failed
+    assert _row(store, "i1").state == "in_qa" and _row(store, "i1").next_due_at is None  # stale, as in C1
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "i1" in errors[0].getMessage() and "OSError" in errors[0].getMessage()
+    assert "db-down-secret" not in errors[0].getMessage()
+    await store.sweep_due()  # still down: nothing breaks, the id stays in the retry set
+    assert store._unindexed == {"i1"}
+    down["on"] = False  # the database is back
+    await store.sweep_due()  # re-indexes first
+    assert _row(store, "i1").state == "disconnected" and _row(store, "i1").next_due_at == clock() + 300
+    assert store._unindexed == set()
+    clock.advance(301)
+    assert (await store.sweep_due()).ticked == 1
+    assert (await store.get("i1")).state == "awaiting_hr"
+
+
+async def test_failed_row_write_heals_on_resent_event_id(store, clock, monkeypatch):
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, {**JOINED, "event_id": "j-1"}, caller="worker")
+    await store.send(sid, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    await store.send(sid, TICK, caller="worker")
+    real_upsert, real_save = store.registry.upsert_open, store.registry.save_reply
+
+    def broken(*_a, **_k):
+        raise OSError("down")
+
+    monkeypatch.setattr(store.registry, "upsert_open", broken)
+    monkeypatch.setattr(store.registry, "save_reply", broken)  # the database is down: no row, no stored reply
+    await store.send(sid, {**LEFT, "event_id": "l-1"}, caller="worker")
+    assert _row(store, sid).state == "in_qa"  # stale
+    monkeypatch.setattr(store.registry, "upsert_open", real_upsert)
+    monkeypatch.setattr(store.registry, "save_reply", real_save)
+    again = await store.send(sid, {**LEFT, "event_id": "l-1"}, caller="worker")  # the client retries: checkpoint path
+    assert again.duplicate and _row(store, sid).state == "disconnected"
+    assert _row(store, sid).next_due_at == clock() + 300
+
+
+async def test_report_write_failure_still_updates_the_row(store, clock, monkeypatch):
+    await _join(store)
+    await store.send("i1", LEFT)
+    clock.advance(301)
+    await store.sweep_due()
+    assert _row(store, "i1").state == "awaiting_hr"
+
+    def broken(_ctx):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "_write_report", broken)
+    with pytest.raises(RuntimeError):  # applied, but the call failed after it
+        await store.send("i1", {"type": "hr_decision", "choice": "score_partial", "actor": "hr-1"})
+    assert _row(store, "i1") is None  # completed: the row went before the report write was tried
+
+
+async def test_failing_session_logs_at_first_tenth_hundredth_failure(store, clock, monkeypatch, caplog):
+    await _left(store)
+    clock.advance(301)
+    real_send = store.send
+    failing = {"on": True}
+
+    async def flaky(interview_id, event, **kw):
+        if failing["on"]:
+            raise RuntimeError("boom")
+        return await real_send(interview_id, event, **kw)
+
+    monkeypatch.setattr(store, "send", flaky)
+    with caplog.at_level(logging.INFO):
+        for _ in range(101):
+            await store.sweep_due()
+    lines = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(lines) == 3 and [m.split(", ")[-1] for m in lines] == ["1 in a row", "10 in a row", "100 in a row"]
+    assert _row(store, "i1") is not None  # never dropped: that would recreate C1
+    failing["on"] = False
+    assert (await store.sweep_due()).ticked == 1  # the next healthy round works and resets the count
+    assert "i1" not in store._sweep_failures
+
+
+async def test_v2_candidate_left_without_worker_waits_for_hr_forever(store, clock):
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, {**JOINED, "event_id": "j-1"}, caller="worker")
+    await store.send(sid, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    await store.send(sid, TICK, caller="worker")
+    await store.send(sid, {**LEFT, "event_id": "l-1"}, caller="worker")  # then no more events at all
+    assert _row(store, sid).state == "disconnected"
+    clock.advance(301)
+    assert (await store.sweep_due()).ticked == 1
+    ctx = await _state(store, sid)
+    assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "candidate_left"
+    clock.advance(10 * 24 * 3600)
+    assert (await store.sweep_due()).ticked == 0  # HR decides: never auto-evaluated or canceled
+    assert (await _state(store, sid)).state.value == "awaiting_hr"
+
+
 # ----- restart --------------------------------------------------------------------------------------------
 
 

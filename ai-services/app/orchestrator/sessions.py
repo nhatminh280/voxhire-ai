@@ -59,6 +59,13 @@ _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
+
+
+def _log_failure_count(n: int) -> bool:
+    """Log the 1st, 10th, 100th... consecutive failure of a session, not one line per round forever."""
+    return n == 10 ** (len(str(n)) - 1)
+
+
 _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it (Claude chọn)
 # Events the backend sends (the worker never does): the backend cannot speak, so what they make the
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
@@ -197,6 +204,10 @@ class SessionStore:
         self._held_at: dict[str, float] = {}
         # ASR segments (dicts) of the held lines, flat in arrival order; present only when a held line had any.
         self._held_asr: dict[str, list[dict]] = {}
+        # C1: ids whose ``open_sessions`` row could not be written (the registry was down); ``sweep_due`` writes
+        # them again first, so one failed write cannot strand a session. In memory: a restart reads the registry.
+        self._unindexed: set[str] = set()
+        self._sweep_failures: dict[str, int] = {}  # consecutive failed sweeps per id (log rate only)
 
     # ----- public API ------------------------------------------------------------------
 
@@ -394,20 +405,40 @@ class SessionStore:
         ``send(caller="sweeper")``: the session's lock orders it with the worker's calls, and what it makes the FSM do
         waits in the outbox for the worker. A row whose checkpoint is gone is dropped (one log line); any other failure
         is logged with the id and the error's class only, and the round goes on with the next session.
+        A failing session is logged at its 1st, 10th, 100th... consecutive failure, never dropped from the registry.
+        Rows that failed to be written earlier (``_unindexed``) are written again before the round.
         """
+        await self._reindex_failed()
         ids = await asyncio.to_thread(self.registry.due, self._clock())
         ticked = 0
         for session_id in ids:
             try:
                 await self.send(session_id, {"type": "tick"}, caller="sweeper")
                 ticked += 1
+                self._sweep_failures.pop(session_id, None)
             except KeyError:  # no checkpoint any more: nothing to tick, and the row would be tried every round
                 await asyncio.to_thread(self.registry.drop_open, session_id)
                 logger.warning("sweep: session %s has no checkpoint, row dropped", session_id)
             except Exception as exc:  # one bad session must not stop the sweep
-                cause = exc.__cause__ if exc.__cause__ is not None else exc
-                logger.error("sweep: session %s failed (%s)", session_id, type(cause).__name__)
+                failures = self._sweep_failures[session_id] = self._sweep_failures.get(session_id, 0) + 1
+                if _log_failure_count(failures):
+                    cause = exc.__cause__ if exc.__cause__ is not None else exc
+                    logger.error("sweep: session %s failed (%s), %d in a row", session_id, type(cause).__name__,
+                                 failures)
         return SweepResult(ticked=ticked, worker_lost=0)
+
+    async def _reindex_failed(self) -> None:
+        """Write again the rows ``_index`` could not write; an id stays in ``_unindexed`` until its write works."""
+        for session_id in list(self._unindexed):
+            try:
+                async with self._lock(session_id):
+                    session = await self._open(session_id)
+                    await self._index(await self._ctx(session))
+            except KeyError:  # no checkpoint any more: there is no row to keep
+                self._unindexed.discard(session_id)
+                await asyncio.to_thread(self.registry.drop_open, session_id)
+            except Exception as exc:  # still down: tried again next round
+                logger.error("sweep: row of session %s not rewritten (%s)", session_id, type(exc).__name__)
 
     async def reopen(self) -> int:
         """At startup: read the open rows of the registry once; returns how many there are.
@@ -466,7 +497,7 @@ class SessionStore:
                                    f"failed again: {type(exc).__name__}: {exc}") from exc
             return (await self._view(session, index=True)).model_copy(update={"duplicate": True})
         if event_id in ctx.applied_event_ids:
-            return (await self._view(session)).model_copy(update={"duplicate": True})
+            return (await self._view(session, index=True)).model_copy(update={"duplicate": True})
         return None
 
     async def _reply(self, interview_id: str, view: SessionView, *, backend: bool,
@@ -571,12 +602,12 @@ class SessionStore:
                 extra["hr_decision"] = {"reason": ctx.hr_reason, "since": ctx.awaiting_hr_since,
                                         "options": list(_HR_OPTIONS_V2.get(ctx.hr_reason, ("cancel",)))}
         state = ctx.state.value
+        if index:  # before the report: a failing report write must not skip the row (C1)
+            await self._index(ctx)
         if state in _REPORT_STATES:
             await asyncio.to_thread(self._write_report, ctx)
         if state in END_STATES:
             self._sessions.pop(session.interview_id, None)  # next call attaches again
-        if index:
-            await self._index(ctx)
         return SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
                            rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
@@ -586,8 +617,8 @@ class SessionStore:
     async def _index(self, ctx: InterviewContext) -> None:
         """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).
 
-        A failing registry only logs (class name): the event is already in the checkpoint, and the next call that
-        changes the state writes the row again."""
+        A failing registry does not fail the call (the event is already in the checkpoint): the id goes into
+        ``_unindexed`` and is logged at ERROR (class name only); the next sweep round writes the row again."""
         sid = ctx.interview_id
         try:
             if ctx.state in (S.completed, S.canceled):
@@ -596,8 +627,10 @@ class SessionStore:
                 session_type = ctx.spec.session_type.value if ctx.spec is not None else None
                 await asyncio.to_thread(self.registry.upsert_open, sid, ctx.state.value,
                                         sweep_due_at(ctx, self._rules), session_type)
+            self._unindexed.discard(sid)
         except Exception as exc:
-            logger.warning("session %s: open_sessions row not updated (%s)", sid, type(exc).__name__)
+            self._unindexed.add(sid)
+            logger.error("session %s: open_sessions row not updated (%s)", sid, type(exc).__name__)
 
     def _write_report(self, ctx: InterviewContext) -> None:
         """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""

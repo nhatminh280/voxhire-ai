@@ -366,7 +366,7 @@ def test_lifespan_starts_and_cancels_sweeper(monkeypatch):
     after = calls["sweep"]
     time.sleep(0.1)
     assert calls["sweep"] == after  # cancelled: no sweep after shutdown
-    assert shutdown_saw  # on_shutdown still ran
+    assert shutdown_saw == {"sweeps": after}  # on_shutdown ran after the sweeper was cancelled and awaited
 
 
 def test_sweep_off_starts_nothing(monkeypatch):
