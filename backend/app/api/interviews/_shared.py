@@ -4,8 +4,9 @@ Split out of the historical single-module ``app/api/interviews.py`` (pure
 move, P5 of the refactor plan): the 404 lookup, the best-effort ClickHouse
 loggers, the SSE subscriber registry (ONE module-level singleton shared by
 the background evaluation/planning tasks and the ``/events`` stream), the
-background Inspector Agent run kicked off by ``/end``, and the background
-Planning/Assignment run kicked off by ``POST /draft`` (review-before-link).
+background post-session job (reports v2, ``services/post_session``) kicked
+off by ``/end``, and the background Planning/Assignment run kicked off by
+``POST /draft`` (review-before-link).
 
 This module must stay dependency-free of its sibling route modules — they
 all import from here, never the other way around.
@@ -30,9 +31,9 @@ from app.services import (
     activity_log_service,
     assignment_agent,
     clickhouse_log_service,
-    inspector_agent,
     livekit_service,
     planning_agent,
+    post_session,
 )
 
 logger = logging.getLogger(__name__)
@@ -187,37 +188,27 @@ def _kick_plan_background(interview_id: UUID) -> None:
 _evaluate_tasks: set[asyncio.Task] = set()
 
 
-async def _evaluate_background(
-    interview_id: UUID, proctor_events: list[dict]
-) -> None:
-    """Inspector Agent runs here; called via asyncio.create_task from /end."""
-    try:
-        async with SessionLocal() as session:
-            interview = await resolve_interview(session, interview_id)
-            if interview is None:
-                logger.error(
-                    "_evaluate_background: interview %s not found", interview_id
-                )
-                return
+async def _evaluate_background(session_id: UUID) -> None:
+    """Reports v2 (SOW-13 P10) for one ended session; scheduled by ``_end_session``.
 
-            report, report_path = await inspector_agent.generate_report(
-                interview, proctor_events=proctor_events
-            )
-            interview.report = report
-            interview.report_path = report_path
-            interview.status = InterviewStatus.COMPLETED
-            await session.commit()
+    ``post_session.run``: (human-led: transcript) → the AI evaluator → report
+    v2 → COMPLETED → ``report_ready``. It never raises: if ai-services or the
+    LLM is unavailable the session still completes, with a fallback report.
+    Reads through this module's ``SessionLocal`` (the integration suite
+    points it at its own database).
+    """
+    await post_session.run(session_id, session_factory=SessionLocal, notify=_notify_event)
 
-        await _notify_event(str(interview_id), "report_ready")
 
-    except Exception:  # noqa: BLE001
-        # NO mock report and NO FAILED status — stay in EVALUATING so the UI shows
-        # "scoring" (pending) and waits for the real Inspector. Call /end again to
-        # retry once the Inspector is available.
-        logger.exception(
-            "_evaluate_background failed for interview %s — staying EVALUATING "
-            "(pending, no mock)", interview_id
-        )
+def _kick_post_session(session_id: UUID) -> None:
+    """Schedule the post-session job of ``session_id`` on the running loop (strong ref kept).
+
+    ``_end_session`` uses it; so can any route that ends a session itself
+    (e.g. the OA submit) — the job is idempotent.
+    """
+    task = asyncio.create_task(_evaluate_background(session_id))
+    _evaluate_tasks.add(task)
+    task.add_done_callback(_evaluate_tasks.discard)
 
 
 _ENDED = (InterviewStatus.EVALUATING, InterviewStatus.COMPLETED, InterviewStatus.CANCELED)
@@ -234,9 +225,11 @@ async def _end_session(
 ) -> None:
     """Shared end flow (P12): candidate ``/end`` and HR ``hr/control end``.
 
-    Marks the interview EVALUATING, logs the end (with the acting side),
-    kicks off the background Inspector run, and broadcasts ``control:end`` so
-    the worker leaves and the candidate browser finalizes its recording.
+    Marks the session EVALUATING, logs the end (with the acting side),
+    kicks off the background post-session job (reports v2, SOW-13 P10: the
+    session's own integrity events, no longer every event of the case), and
+    broadcasts ``control:end`` so the worker leaves and the candidate browser
+    finalizes its recording.
 
     Applied once (SOW-08): a session already ended — evaluating, completed,
     or canceled by HR — is left as it is, so a resent or second end (the
@@ -245,11 +238,6 @@ async def _end_session(
     """
     if interview.status in _ENDED:
         return
-    proctor_logs = await activity_log_service.get_by_type(
-        session, interview.id, "proctor_violation"
-    )
-    proctor_events = [log.event_data for log in proctor_logs if log.event_data]
-
     interview.status = InterviewStatus.EVALUATING
 
     await activity_log_service.log(
@@ -263,14 +251,10 @@ async def _end_session(
     )
     await session.commit()
 
-    # Fire Inspector Agent in background — the caller returns immediately.
-    # Frontend subscribes to /{interview_id}/events for the report_ready signal.
-    # Strong ref (same reason as _plan_tasks): the loop only holds weak refs,
-    # so an unreferenced task can be garbage-collected mid-flight.
+    # The post-session job runs in the background — the caller returns at once.
+    # The frontend subscribes to /{id}/events for the report_ready signal.
     # the session that ended (= interview.id for the first session)
-    task = asyncio.create_task(_evaluate_background(interview.active_session.id, proctor_events))
-    _evaluate_tasks.add(task)
-    task.add_done_callback(_evaluate_tasks.discard)
+    _kick_post_session(interview.active_session.id)
 
     # Tell the room the interview is over. Best-effort.
     if interview.room_name:

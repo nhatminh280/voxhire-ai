@@ -6,8 +6,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from app.services import inspector_agent, livekit_service
-from app.services.inspector_agent import _to_backward_compatible
+from app.services import livekit_service, report_client
 
 # HR review confirmation the approve route requires.
 _REVIEWED = {"reviewed": ["questions", "assignment", "script"]}
@@ -20,40 +19,30 @@ CV_BYTES = (
     b"Experience\nBackend Engineer at FooCorp\n"
 )
 
-MOCK_REPORT = {
-    "candidate_name": "Test Candidate",
-    "position": "Backend Engineer",
-    "track": "tech",
-    "overall_score": 4.0,
-    "recommendation": "hire",
+# What the reports-v2 evaluator (ai-services /api/v1/reports/session) answers
+# under LLM_PROVIDER=mock — the shape post_session stores as report v2.
+MOCK_EVALUATION = {
+    "score": 72,
+    "verdict_hint": "pass",
     "summary": "Solid answers with concrete examples.",
-    "competencies": [
-        {
-            "name": "Technical depth",
-            "score": 4.2,
-            "weight": 0.6,
-            "rationale": "Explained trade-offs concretely.",
-        },
-        {
-            "name": "Communication",
-            "score": 3.8,
-            "weight": 0.4,
-            "rationale": "Clear, structured answers.",
-        },
-    ],
     "strengths": ["Concrete examples from real work."],
     "concerns": [],
-    "red_flags": [],
-    "coding_eval": None,
-    "integrity": {
-        "total_violations": 0,
-        "high_severity_count": 0,
-        "counts_by_kind": {},
-        "risk": "clean",
-        "note": "No anomalies detected during the session.",
-    },
-    "is_mock": True,
+    "items": [
+        {"label": "Technical depth", "score": 84, "comment": "Explained trade-offs concretely."},
+        {"label": "Communication", "score": 76, "comment": "Clear, structured answers."},
+    ],
+    "integrity_note": "No moments were flagged for review.",
+    "source": "mock",
 }
+
+
+def _fake_evaluator(monkeypatch) -> None:
+    """The ai-services evaluator answers MOCK_EVALUATION (the API tests never leave the process)."""
+
+    async def fake_session_report(payload: dict) -> dict:
+        return dict(MOCK_EVALUATION)
+
+    monkeypatch.setattr(report_client, "session_report", fake_session_report)
 
 
 def _assert_candidate_link(url: str, iid: str) -> None:
@@ -745,19 +734,12 @@ async def test_transcript_append_rejects_unknown_kind(app_client):
 async def test_end_evaluates_then_report_tolerates_missing_pdf(
     app_client, monkeypatch
 ):
-    """The P4 mock-report read path: /end → background scoring → COMPLETED
-    with a report that carries NO PDF — /report still serves it, /report.pdf
-    404s instead of crashing, and the is_mock marker survives storage."""
+    """The reports-v2 read path (SOW-13 P10): /end → background post-session
+    job → COMPLETED with a v2 report that carries NO PDF — /report still
+    serves it, /report.pdf 404s instead of crashing, the evaluator's source
+    marker survives storage and the keys old report views read are there."""
     iid = await _create(app_client)
-
-    async def fake_generate_report(interview, proctor_events=None):
-        # The real service applies the compat transform before returning;
-        # mirror that so the stored report has the frontend keys.
-        return _to_backward_compatible(dict(MOCK_REPORT)), None
-
-    monkeypatch.setattr(
-        inspector_agent, "generate_report", fake_generate_report
-    )
+    _fake_evaluator(monkeypatch)
 
     end = await app_client.post(f"/api/v1/interviews/{iid}/end")
     assert end.status_code == 200, end.text
@@ -766,15 +748,17 @@ async def test_end_evaluates_then_report_tolerates_missing_pdf(
     assert end.json()["report"] is None
 
     detail = await _wait_status(app_client, iid, "completed")
-    assert detail["report"]["is_mock"] is True  # marker preserved, not forced off
-    # backward-compat keys the frontend ReportBlock reads are present
-    assert detail["report"]["competency_scores"][0]["competency"] == "Technical depth"
-    assert detail["report"]["interview_summary"] == "Solid answers with concrete examples."
+    report = detail["report"]
+    assert report["version"] == 2 and report["source"] == "mock"  # marker preserved
+    assert report["items"][0]["label"] == "Technical depth"
+    # the keys the old list / report views read are present (P10)
+    assert (report["overall_score"], report["max_score"]) == (72, 100)
+    assert report["interview_summary"] == "Solid answers with concrete examples."
 
     fetched = await app_client.get(f"/api/v1/interviews/{iid}/report")
     assert fetched.status_code == 200
     body = fetched.json()
-    assert body["report"]["is_mock"] is True
+    assert body["report"]["source"] == "mock" and body["report"]["summary"]
     assert body["report_path"] is None
 
     # the PDF-less read path: no stored object → 404, not 500
@@ -790,12 +774,7 @@ async def test_report_before_end_is_404(app_client):
 
 
 async def test_join_token_conflict_after_completed(app_client, monkeypatch):
-    async def fake_generate_report(interview, proctor_events=None):
-        return _to_backward_compatible(dict(MOCK_REPORT)), None
-
-    monkeypatch.setattr(
-        inspector_agent, "generate_report", fake_generate_report
-    )
+    _fake_evaluator(monkeypatch)
 
     iid = await _create(app_client)
     await app_client.post(f"/api/v1/interviews/{iid}/end")
@@ -976,12 +955,7 @@ async def test_hr_join_token_status_gating(app_client, monkeypatch):
     )
     assert resp.status_code == 409
 
-    async def fake_generate_report(interview, proctor_events=None):
-        return _to_backward_compatible(dict(MOCK_REPORT)), None
-
-    monkeypatch.setattr(
-        inspector_agent, "generate_report", fake_generate_report
-    )
+    _fake_evaluator(monkeypatch)
     iid = await _create(app_client)
     await app_client.post(f"/api/v1/interviews/{iid}/end")
     await _wait_status(app_client, iid, "completed")
@@ -1074,12 +1048,7 @@ async def test_hr_control_end_runs_the_shared_end_flow(
 ):
     """P12: hr end and the candidate /end share _end_session — EVALUATING,
     a control:end broadcast to the room, background scoring to COMPLETED."""
-    async def fake_generate_report(interview, proctor_events=None):
-        return _to_backward_compatible(dict(MOCK_REPORT)), None
-
-    monkeypatch.setattr(
-        inspector_agent, "generate_report", fake_generate_report
-    )
+    _fake_evaluator(monkeypatch)
     sent = []
 
     async def fake_send_room_data(room_name, payload):
@@ -1096,7 +1065,7 @@ async def test_hr_control_end_runs_the_shared_end_flow(
     assert {"type": "control:end"} in sent
 
     detail = await _wait_status(app_client, iid, "completed")
-    assert detail["report"]["is_mock"] is True
+    assert detail["report"]["version"] == 2 and detail["report"]["source"] == "mock"
 
 
 async def test_hr_control_status_gates(app_client, monkeypatch):
@@ -1113,12 +1082,7 @@ async def test_hr_control_status_gates(app_client, monkeypatch):
     assert resp.status_code == 403
     assert resp.json()["detail"]["code"] == "draft_not_approved"
 
-    async def fake_generate_report(interview, proctor_events=None):
-        return _to_backward_compatible(dict(MOCK_REPORT)), None
-
-    monkeypatch.setattr(
-        inspector_agent, "generate_report", fake_generate_report
-    )
+    _fake_evaluator(monkeypatch)
     iid = await _create(app_client)
     await app_client.post(f"/api/v1/interviews/{iid}/end")
     await _wait_status(app_client, iid, "completed")

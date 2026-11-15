@@ -25,6 +25,7 @@ Layout:
 - ``live``       — the human-led call (SOW-13 §5.4): notepad, interviewer
                    notes, bank picker, the interviewer's end. Per session
                    only (``/sessions/{id}/…``).
+- ``reports_v2`` — the AI roll-up over a case's phases (SOW-13 §5.5).
 
 Include order preserves the pre-split registration order where it matters for
 path matching: ``/slots`` (generation) must be registered before the
@@ -51,6 +52,7 @@ from app.api.interviews import (
     oa,
     people,
     reports,
+    reports_v2,
     rounds,
     session,
     tickets,
@@ -75,6 +77,7 @@ router.include_router(oa.router)
 # Before the generated /sessions/{id}/… copies below: live's own
 # POST /sessions/{id}/end (interviewer or HR) must match first.
 router.include_router(live.router)
+router.include_router(reports_v2.router)  # POST /interviews/{id}/rollup (SOW-13 §5.5)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any

@@ -34,6 +34,10 @@ class SessionStructure(BaseModel):
     # it ("recorded for review, the interview continues"); "off" shows it to
     # the HR observer only. Never a decision either way (SOW-04 D7).
     integrity_notice: Literal["counter", "off"] = "counter"
+    # SOW-13 P5: an AI-led screening may ask ONE LLM follow-up per question.
+    # On by default; only an AI-led screening uses it (a structure stored
+    # without the key counts as on — see snapshot_service.followups_enabled).
+    followups: bool = True
 
 
 class SessionCreate(BaseModel):
