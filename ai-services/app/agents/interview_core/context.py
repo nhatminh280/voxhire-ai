@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewState, QuestionLog, SessionPhase, TranscriptTurn
 from app.agents.interview_core.detect import detect
-from app.agents.interview_core.policy import counted_followups
+from app.agents.interview_core.policy import counted_followups, followup_limit
 from app.agents.interview_core.scripted import qa_progress
 from app.orchestrator.fsm import planned_qa
 from app.orchestrator.config import InterviewRules
@@ -99,7 +99,7 @@ def _status(ctx: InterviewContext, trigger: str, rules: InterviewRules, p) -> st
     nudges = sum(1 for q in since if q.move == "nudge" or q.trigger == "qa_silence")
     redirects = sum(1 for q in since if q.move == "redirect")
     index = p.current_index if p.current_index is not None else p.asked_main
-    parts = [f"hỏi tiếp K{index + 1}: {len(counted)}/{rules.followups_per_main}"]
+    parts = [f"hỏi tiếp K{index + 1}: {len(counted)}/{followup_limit(p.current_main, rules)}"]
     if trigger == "qa_silence" or nudges > 0:
         parts.append(f"nhắc im lặng đã dùng: {nudges}/1")
     if redirects > 0:
