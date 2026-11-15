@@ -42,6 +42,7 @@ ANSWER = "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ
 def _no_backoff(monkeypatch):
     """Resends (SOW-08) do not wait out the real backoff in tests."""
     monkeypatch.setattr(op, "RETRY_BACKOFF_S", (0.0,))
+    monkeypatch.setattr(op, "SAVE_RETRY_S", (0.0, 0.0, 0.0))
 
 
 # ---------- fakes ----------
@@ -1492,3 +1493,29 @@ async def test_a_spoken_line_does_not_show_text():
     rig = Rig()
     await rig.driver.run([{"say_line": {"line_id": "are_you_done", "text": "Xong chưa?", "audio_key": None}}])
     assert not any(c[0] == "ui_command" for c in rig.calls)
+
+
+async def test_a_failed_answer_save_is_resent_and_a_missing_endpoint_is_not(caplog):
+    rig = Rig()
+    results = [False, False, True]
+    tries: list[str] = []
+
+    async def save(session_id, answer):
+        tries.append(answer["question_id"])
+        return results.pop(0) if results else None
+
+    rig.backend.save_answer = save
+    await rig.driver.run([{"save_answer": {"question_id": "q:0"}}])
+    assert tries == ["q:0"] * 3
+    await rig.driver.run([{"save_answer": {"question_id": "q:1"}}])  # None: no endpoint, once
+    assert tries == ["q:0"] * 3 + ["q:1"]
+
+    async def down(session_id, answer):
+        tries.append("down")
+        return False
+
+    rig.backend.save_answer = down
+    with caplog.at_level(logging.ERROR):
+        await rig.driver.run([{"save_answer": {"question_id": "q:2"}}])
+    assert tries.count("down") == 4
+    assert any("q:2" in r.getMessage() for r in caplog.records)

@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 # SOW-08 §4: pause before each resend, the last one repeated until the call closes.
 RETRY_BACKOFF_S: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0)
 PAUSE_REASON = "connection"  # ui:paused reason while the Orchestrator cannot be reached
+# SOW-08: a backend that is briefly down gets the answer again (one row per attempt, task 3.13).
+SAVE_RETRY_S: tuple[float, ...] = (0.5, 1.0, 2.0)
 END_RETRY_S = 1.0  # a backend end that returned False is retried once after this pause
 # I2: ui:problem is the backend's only sync point for current_problem_index, so a ui command that
 # failed (False: 5xx, timeout) is retried once after this pause; a 404 (None) is not.
@@ -448,7 +450,7 @@ class OrchestratorDriver:
                         await self._backend_end()
                     continue
                 if "save_answer" in action:  # never dropped: the answer is data (SOW-03)
-                    await self._backend.save_answer(self._id, self._with_status(action["save_answer"]))
+                    await self._save_answer(self._with_status(action["save_answer"]))
                     continue
                 if skip or self.ended or not speak:
                     continue
@@ -524,6 +526,17 @@ class OrchestratorDriver:
                                _REMINDING_MAX_S)
                 return
             await asyncio.sleep(_REMINDING_POLL_S)
+
+    async def _save_answer(self, answer: dict) -> None:
+        """Save one answer; a failed save (False) is resent, a missing endpoint (None) is not."""
+        for delay in (*SAVE_RETRY_S, None):
+            if await self._backend.save_answer(self._id, answer) is not False:
+                return
+            if delay is None:
+                break
+            await asyncio.sleep(delay)
+        logger.error("answer %s not saved after %d tries (interview %s)",
+                     answer.get("question_id"), len(SAVE_RETRY_S) + 1, self._id)
 
     def note_stt_error(self) -> None:
         """STT gave up on some speech (its retries are spent): the words are not in the

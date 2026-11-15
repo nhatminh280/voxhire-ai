@@ -1279,6 +1279,10 @@ class InterviewContext(BaseModel):
     cursor: QuestionCursor | None = None
     phase_started_at: float | None = None
     phase_results: list[PhaseResult] = Field(default_factory=list)
+    # SOW-08: HR moved a stopped snapshot session to a new time — after the device check it
+    # continues in its phase (the current question read again, an OA phase with the time left).
+    resume_phase: bool = False
+    phase_remaining_s: float | None = None
     awaiting_hr_since: float | None = None
     transcript: TranscriptContract | None = None
     question_log: list[QuestionLog] = Field(default_factory=list)

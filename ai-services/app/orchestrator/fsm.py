@@ -400,8 +400,21 @@ def _precheck(c: InterviewContext, e: PrecheckResult, r: TimingRules) -> list[Ef
         return []  # stay; the 15' limit keeps running (P9, #23). No consent, no recording, no session
     c.consent_at = e.ts
     if phases.snapshot_flow(c):  # AI-led / OA session from a snapshot (tasks 3.2, 3.4)
+        if c.resume_phase:  # rescheduled by HR mid-session: back where it stopped (SOW-08)
+            return _continue_phase(c, e.ts)
         return phases.enter_phase(c, 0, e.ts)
     return _enter_quiz(c, e.ts)
+
+
+def _continue_phase(c: InterviewContext, at: float) -> list[Effect]:
+    left, c.resume_phase, c.phase_remaining_s = c.phase_remaining_s, False, None
+    c.state = S.in_phase
+    if c.request.mode == "ai_led":
+        return answer.on_rejoin(c, at)  # the current question is read again
+    c.deadline = at + left if left is not None else None
+    if c.deadline is not None and c.deadline <= at:  # its time had run out: submit what was saved
+        return oa.submit(c, at, auto=True)
+    return oa.on_rejoin(c)
 
 
 def _enter_quiz(c: InterviewContext, at: float) -> list[Effect]:
@@ -824,6 +837,8 @@ def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
         return _evaluate_partial(c, auto=False)
     if e.new_scheduled_at is None or e.new_scheduled_at <= e.ts:
         raise Rejected("reschedule needs new_scheduled_at in the future")
+    if phases.snapshot_flow(c) and (c.resume_phase or c.consent_at is not None):
+        return _reschedule_in_place(c, e, r)
     saw_nothing = c.consent_at is None  # never passed the device check: no material seen
     if saw_nothing and (c.state in (S.scheduled, S.precheck) or (
             c.state == S.canceled and c.end_reason in (EndReason.no_show, EndReason.precheck_failed,
@@ -837,6 +852,33 @@ def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
     c.request.scheduled_at = e.new_scheduled_at
     c.assignment, c.link, c.state = None, None, S.planned
     return [NotifyHr(kind="rescheduled", message="Đã hẹn lại: ra đề mới"), CallAssignment()]
+
+
+def _reschedule_in_place(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
+    """SOW-08, a snapshot session that already started: at the new time it continues where it
+    stopped — answers so far kept, the current question read again, an OA phase with the time it
+    had left (frozen while paused; it kept running while the candidate was away, D13)."""
+    if c.state in (S.scheduled, S.precheck) and c.resume_phase:
+        pass  # moved again before the candidate came back: only the time changes
+    elif c.state == S.paused and c.paused_resume_to == S.in_phase:
+        if c.paused_deadline is not None:
+            c.phase_remaining_s = max(0.0, c.paused_deadline - (c.paused_since or e.ts))
+        c.paused_resume_to = c.paused_since = c.paused_reason = c.paused_deadline = None
+    elif c.state == S.disconnected and c.resume_to == S.in_phase:
+        if c.saved_deadline is not None:
+            c.phase_remaining_s = max(0.0, c.saved_deadline - e.ts)
+        c.resume_to = c.saved_deadline = c.disconnected_at = None
+    else:
+        raise Rejected(f"{c.state.value!r} cannot be rescheduled: only a session stopped inside "
+                       "a phase (paused or disconnected) continues at a new time")
+    if c.cursor is not None:
+        c.cursor.due = None
+    c.resume_phase = True
+    c.request.scheduled_at = e.new_scheduled_at
+    c.state, c.silence_due = S.scheduled, None
+    c.deadline = e.new_scheduled_at + r.late_window_s  # a no-show notice, never an ending
+    return [NotifyHr(kind="rescheduled",
+                     message=f"Đã hẹn lại; buổi tiếp tục từ chỗ đang dở, dùng link cũ: {c.link}")]
 
 
 def hr_question_refusal(c: InterviewContext, phase: SessionPhase) -> str | None:
