@@ -1,3 +1,4 @@
+import { apiFetch, newEventId } from '@/api/client.js'
 import { API } from '@/constants/api.js'
 import { STATUS_MAP } from '@/constants/result.js'
 import { authHeaders, getToken } from '@/utils/auth.js'
@@ -50,13 +51,13 @@ function normalize(r) {
 export async function fetchSlots(hoursAhead = 8, fromDate = null) {
   let url = `${API}/interviews/slots?hours_ahead=${hoursAhead}`
   if (fromDate) url += `&from_utc=${encodeURIComponent(fromDate.toISOString())}`
-  const res = await fetch(url)
+  const res = await apiFetch(url)
   if (!res.ok) throw new Error('Failed to load available slots')
   return res.json()
 }
 
 export async function loadInterviews() {
-  const res = await fetch(`${API}/interviews`, { headers: authHeaders() })
+  const res = await apiFetch(`${API}/interviews`, { headers: authHeaders() })
   if (!res.ok) throw new Error('Failed to load interviews')
   const list = await res.json()
   return list.map(normalize)
@@ -103,7 +104,7 @@ function interviewFormData(form) {
 // (and listens for the SSE plan_ready event), then refine → approve mints the
 // link. Returns the raw DraftResponse { interview_id, status: 'draft', … }.
 export async function createDraft(form) {
-  const res = await fetch(`${API}/interviews/draft`, {
+  const res = await apiFetch(`${API}/interviews/draft`, {
     method: 'POST',
     headers: authHeaders(),
     body: interviewFormData(form),
@@ -121,7 +122,7 @@ export async function createDraft(form) {
 // or `restarted` = true when the draft had lost its background planning and
 // it was re-kicked (go back to waiting for the plan).
 export async function refinePlan(interviewId, message) {
-  const res = await fetch(`${API}/interviews/${interviewId}/plan/refine`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/plan/refine`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ message }),
@@ -136,7 +137,7 @@ export async function refinePlan(interviewId, message) {
 // HR's hand edit of a draft's question set (issue 4B): `body` is
 // planEdit.toApiEdit's shape. Resolves to { interview_id, plan } (saved).
 export async function editPlanQuestions(interviewId, body) {
-  const res = await fetch(`${API}/interviews/${interviewId}/plan/questions`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/plan/questions`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
@@ -160,7 +161,7 @@ export async function editPlanQuestions(interviewId, body) {
 export async function approveInterview(interviewId, scheduledAt = null, reviewed = []) {
   const body = { reviewed }
   if (scheduledAt) body.scheduled_at = scheduledAt
-  const res = await fetch(`${API}/interviews/${interviewId}/approve`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
@@ -175,7 +176,7 @@ export async function approveInterview(interviewId, scheduledAt = null, reviewed
 // HR hand edit of a draft (review before approval): the whole test, and the
 // interview script (the three briefs). Draft only — 409 after approval.
 async function _putDraft(url, body, fallback) {
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
@@ -207,7 +208,7 @@ export async function regenerateAssignment(interviewId, hints = {}) {
   if (hints.track) body.track = hints.track
   if (hints.codingMode) body.coding_mode = hints.codingMode
   if (hints.level) body.level = hints.level
-  const res = await fetch(`${API}/interviews/${interviewId}/generate-assignment`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/generate-assignment`, {
     method: 'POST',
     ...(Object.keys(body).length
       ? {
@@ -228,11 +229,13 @@ export async function regenerateAssignment(interviewId, hints = {}) {
 // `event` is { kind, severity, detail?, ts }.
 export async function reportProctorEvent(interviewId, event) {
   try {
-    await fetch(`${API}/interviews/${interviewId}/proctor-event`, {
+    await apiFetch(`${API}/interviews/${interviewId}/proctor-event`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
       body: JSON.stringify(event),
       keepalive: true,
+      // One id per signal: retried on a blip, deduped by the server (SOW-08).
+      eventId: newEventId(),
     })
   } catch (e) {
     console.warn('[proctor] failed to report event:', e)
@@ -243,7 +246,7 @@ export async function reportProctorEvent(interviewId, event) {
 // unmute_candidate / end. All control goes through this authenticated route —
 // the observer's room token is subscribe-only and can publish nothing.
 export async function hrControl(interviewId, action) {
-  const res = await fetch(`${API}/interviews/${interviewId}/hr/control`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/hr/control`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ action }),
@@ -259,7 +262,7 @@ export async function hrControl(interviewId, action) {
 // the room and the live worker speaks it in the agent's voice — the turn
 // lands in the transcript through the normal voice pipeline.
 export async function speakAsInterviewer(interviewId, message) {
-  const res = await fetch(`${API}/interviews/${interviewId}/send-agent-message`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/send-agent-message`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ message }),
@@ -286,7 +289,7 @@ async function _hrQuestionError(res, fallback) {
 export async function transcribeHrQuestion(interviewId, blob) {
   const fd = new FormData()
   fd.append('file', blob, 'question.webm')
-  const res = await fetch(`${API}/interviews/${interviewId}/hr/questions/transcribe`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/hr/questions/transcribe`, {
     method: 'POST',
     headers: { ...authHeaders() },
     body: fd,
@@ -296,7 +299,7 @@ export async function transcribeHrQuestion(interviewId, blob) {
 }
 
 export async function polishHrQuestion(interviewId, body) {
-  const res = await fetch(`${API}/interviews/${interviewId}/hr/questions/polish`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/hr/questions/polish`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
@@ -306,7 +309,7 @@ export async function polishHrQuestion(interviewId, body) {
 }
 
 export async function queueHrQuestion(interviewId, body) {
-  const res = await fetch(`${API}/interviews/${interviewId}/hr/questions`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/hr/questions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
@@ -317,7 +320,7 @@ export async function queueHrQuestion(interviewId, body) {
 
 // HR detail (plan, briefs, report, CV fields) — owner JWT only.
 export async function fetchInterview(interviewId) {
-  const res = await fetch(`${API}/interviews/${interviewId}`, { headers: authHeaders() })
+  const res = await apiFetch(`${API}/interviews/${interviewId}`, { headers: authHeaders() })
   if (!res.ok) throw new Error('Interview not found')
   return res.json()
 }
@@ -326,7 +329,7 @@ export async function fetchInterview(interviewId) {
 // only after submission). Throws with .status so the room can tell an
 // invalid/expired link (401/403) from a missing interview.
 export async function fetchCandidateView(interviewId) {
-  const res = await fetch(`${API}/interviews/${interviewId}/candidate-view`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/candidate-view`, {
     headers: candidateHeaders(interviewId),
   })
   if (!res.ok) {
@@ -342,7 +345,7 @@ export async function fetchCandidateView(interviewId) {
 // `headers` = whose credential: HR pages pass authHeaders() (the default),
 // the candidate room passes candidateHeaders(id).
 export async function fetchTranscript(interviewId, headers = authHeaders()) {
-  const res = await fetch(`${API}/interviews/${interviewId}/transcript`, { headers })
+  const res = await apiFetch(`${API}/interviews/${interviewId}/transcript`, { headers })
   if (!res.ok) throw new Error('Transcript not available')
   return res.json()
 }
@@ -352,7 +355,7 @@ export async function fetchTranscript(interviewId, headers = authHeaders()) {
 export async function uploadChunk(interviewId, blob) {
   const fd = new FormData()
   fd.append('file', blob, 'chunk.webm')
-  const res = await fetch(`${API}/interviews/${interviewId}/recording/chunk`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/recording/chunk`, {
     method: 'POST',
     headers: candidateHeaders(interviewId),
     body: fd,
@@ -369,7 +372,7 @@ export async function uploadChunk(interviewId, blob) {
 export async function uploadRecording(interviewId, blob) {
   const fd = new FormData()
   fd.append('file', blob, 'recording.webm')
-  const res = await fetch(`${API}/interviews/${interviewId}/recording`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/recording`, {
     method: 'POST',
     headers: candidateHeaders(interviewId),
     body: fd,
@@ -384,7 +387,7 @@ export async function uploadRecording(interviewId, blob) {
 // HR-facing candidate dossier (keyed by interview id). Returns CV, evaluation
 // report, recording link, session info, and transcript.
 export async function fetchCandidate(candidateId) {
-  const res = await fetch(`${API}/candidate/${candidateId}`, { headers: authHeaders() })
+  const res = await apiFetch(`${API}/candidate/${candidateId}`, { headers: authHeaders() })
   if (!res.ok) throw new Error('Candidate not found')
   return res.json()
 }
@@ -410,7 +413,7 @@ export function subscribeToEvents(interviewId, onEvent) {
 // ([{ role: 'user' | 'assistant', content }]); `code` is the current editor
 // contents attached as context. Returns { reply }.
 export async function codeAssist(interviewId, messages, code) {
-  const res = await fetch(`${API}/interviews/${interviewId}/code-assist`, {
+  const res = await apiFetch(`${API}/interviews/${interviewId}/code-assist`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
     body: JSON.stringify({ messages, code, language: 'python' }),
