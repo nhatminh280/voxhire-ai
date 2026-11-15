@@ -6,9 +6,9 @@ import { authHeaders, getToken } from '@/utils/auth.js'
 import { candidateHeaders } from '@/utils/candidateAuth.js'
 import { toApiConfig } from '@/utils/interviewConfig.js'
 import { toApiSections } from '@/utils/interviewStructure.js'
-import { appendRecordingTiming } from '@/utils/recordingTiming.js'
+import { appendRecordingFields } from '@/utils/recordingTiming.js'
 
-export { markRecordingStarted } from '@/utils/recordingTiming.js'
+export { markRecordingStarted, newRecordingPart } from '@/utils/recordingTiming.js'
 
 function formatSchedule(date) {
   const label = date.toLocaleString('en-US', {
@@ -231,12 +231,15 @@ export async function regenerateAssignment(interviewId, hints = {}) {
   return res.json()
 }
 
-// Report an anti-cheat signal (secondary monitor, tab switch, gaze-away) to the
-// backend. Fire-and-forget: a failed report must never disrupt the interview.
-// `event` is { kind, severity, detail?, ts }.
+// Report an anti-cheat signal (secondary monitor, tab switch, gaze-away…) to
+// the backend. Fire-and-forget: a failed report must never disrupt the
+// interview; resolves true when the server stored it. `event` is
+// { kind, severity, detail?, ts, event_id?, started_ts?, ended_ts?,
+// client_now? } — times in epoch ms (SOW-13 §5.3): the start and the end
+// update of one event share `event_id`.
 export async function reportProctorEvent(interviewId, event) {
   try {
-    await apiFetch(`${API}/interviews/${interviewId}/proctor-event`, {
+    const res = await apiFetch(`${API}/interviews/${interviewId}/proctor-event`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...candidateHeaders(interviewId) },
       body: JSON.stringify(event),
@@ -244,8 +247,10 @@ export async function reportProctorEvent(interviewId, event) {
       // One id per signal: retried on a blip, deduped by the server (SOW-08).
       eventId: newEventId(),
     })
+    return res.ok
   } catch (e) {
     console.warn('[proctor] failed to report event:', e)
+    return false
   }
 }
 
@@ -357,15 +362,23 @@ export async function fetchTranscript(interviewId, headers = authHeaders()) {
   return res.json()
 }
 
+// Recording parts (SOW-13 P6). `part` (optional, see recordingTiming.js
+// newRecordingPart) = { recordingId, kind: 'video' | 'audio', speaker:
+// 'candidate' | 'interviewer', startedAt (epoch s), displayName?, identity?,
+// headers? }: each recorder start uploads as its own part. `part.headers` =
+// whose credential (default: the candidate link; an interviewer page passes
+// interviewerHeaders(sessionId) — the server then forces speaker
+// 'interviewer'). Without a part: the older single-file recording.
+
 // Upload one in-progress recording chunk. Fire-and-forget backup: if this fails,
 // the final uploadRecording() call still captures everything still in memory.
-export async function uploadChunk(interviewId, blob) {
+export async function uploadChunk(interviewId, blob, part = null) {
   const fd = new FormData()
   fd.append('file', blob, 'chunk.webm')
-  appendRecordingTiming(fd, interviewId)
+  appendRecordingFields(fd, interviewId, part)
   const res = await apiFetch(`${API}/interviews/${interviewId}/recording/chunk`, {
     method: 'POST',
-    headers: candidateHeaders(interviewId),
+    headers: part?.headers ?? candidateHeaders(interviewId),
     body: fd,
   })
   if (!res.ok) {
@@ -375,15 +388,16 @@ export async function uploadChunk(interviewId, blob) {
   return res.json()
 }
 
-// Upload a recorded session blob (webm) for an interview. Streamed into MinIO
-// by the backend.
-export async function uploadRecording(interviewId, blob) {
+// Upload a recorded session blob (webm) for an interview — with a `part`, the
+// last piece of that part (the server joins it to the part's chunks).
+// Streamed into MinIO by the backend.
+export async function uploadRecording(interviewId, blob, part = null) {
   const fd = new FormData()
-  fd.append('file', blob, 'recording.webm')
-  appendRecordingTiming(fd, interviewId)
+  fd.append('file', blob, part?.kind === 'audio' ? 'audio.webm' : 'recording.webm')
+  appendRecordingFields(fd, interviewId, part)
   const res = await apiFetch(`${API}/interviews/${interviewId}/recording`, {
     method: 'POST',
-    headers: candidateHeaders(interviewId),
+    headers: part?.headers ?? candidateHeaders(interviewId),
     body: fd,
   })
   if (!res.ok) {

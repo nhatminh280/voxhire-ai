@@ -6,10 +6,12 @@ import json
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -25,7 +27,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     CANDIDATE_OR_STAFF,
+    PARTICIPANT_OR_STAFF,
     STAFF_ONLY,
+    Principal,
     get_current_user_optional,
     interview_access,
     require_hr_or_service,
@@ -59,9 +63,12 @@ from app.services import (
     batch_stt,
     candidate_session,
     candidate_view,
+    integrity_service,
     livekit_service,
+    media_remux,
     orchestrator_client,
     problem_service,
+    recording_parts,
     recording_service,
     snapshot_service,
     ticket_service,
@@ -667,9 +674,71 @@ async def sync_answers(
     return {"ok": True}
 
 
+# Recording parts (SOW-13 P6): a recorder that names its run (recording_id)
+# gets its own session_recordings row; without one, the older single-file
+# recording of the session (one temp file, {id}/recording.webm) as before.
+_PartId = Annotated[UUID | None, Form(
+    description="This recorder run (one part per recorder start); omitted = the older single file",
+)]
+_PartKind = Annotated[Literal["video", "audio"], Form(
+    description="The part's track: the camera video (+ mixed audio) or one speaker's mic audio",
+)]
+_PartSpeaker = Annotated[Literal["candidate", "interviewer"], Form(
+    description="Whose part (forced by the caller's credential for a candidate / interviewer)",
+)]
+_PartName = Annotated[str | None, Form(max_length=255, description="Speaker's display name")]
+_PartIdentity = Annotated[str | None, Form(max_length=128, description="LiveKit identity")]
+# A candidate's or an interviewer's link credential decides the speaker.
+_SPEAKER_OF = {"candidate": "candidate", "interviewer": "interviewer"}
+
+
+def _require_part(principal: Principal, recording_id: UUID | None) -> None:
+    """An interviewer only uploads parts: the single-file recording is the candidate's."""
+    if recording_id is None and principal.kind == "interviewer":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="An interviewer's recording needs a recording_id",
+        )
+
+
+async def _open_part(
+    session: AsyncSession,
+    interview,
+    principal: Principal,
+    recording_id: UUID,
+    *,
+    kind: str,
+    speaker: str,
+    display_name: str | None,
+    identity: str | None,
+    started_at: float | None,
+    client_now: float | None,
+):
+    """The part's row (created on its first chunk / upload); 409 when it is stored already."""
+    speaker = _SPEAKER_OF.get(principal.kind, speaker)
+    if speaker == "candidate" and not display_name:
+        display_name = interview.candidate_name
+    try:
+        part = await recording_parts.open_part(
+            session, interview.active_session, recording_id,
+            kind=kind, speaker=speaker, identity=identity, display_name=display_name,
+            started_at=started_at, client_now=client_now,
+        )
+    except recording_parts.PartConflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This recording id belongs to another session",
+        ) from None
+    if part.status != "recording":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This recording part is already stored; a new recorder start is a new part",
+        )
+    return part
+
+
 @router.post(
     "/{interview_id}/recording/chunk",
-    dependencies=[CANDIDATE_OR_STAFF],
     summary="Append an in-progress recording chunk (incremental upload during interview)",
 )
 async def upload_recording_chunk(
@@ -677,9 +746,29 @@ async def upload_recording_chunk(
     file: UploadFile = File(..., description="Raw webm chunk"),
     started_at: float | None = Form(None, description="Recorder start, browser clock (epoch s)"),
     client_now: float | None = Form(None, description="Browser clock when sent (epoch s)"),
+    recording_id: _PartId = None,
+    kind: _PartKind = "video",
+    speaker: _PartSpeaker = "candidate",
+    display_name: _PartName = None,
+    identity: _PartIdentity = None,
+    principal: Principal = PARTICIPANT_OR_STAFF,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
+    _require_part(principal, recording_id)
+    if recording_id is not None:
+        part = await _open_part(
+            session, interview, principal, recording_id, kind=kind, speaker=speaker,
+            display_name=display_name, identity=identity,
+            started_at=started_at, client_now=client_now,
+        )
+        await session.commit()
+        data = await file.read()
+        written = (
+            await asyncio.to_thread(recording_service.append_part_chunk, part.id, data)
+            if data else 0
+        )
+        return {"ok": True, "bytes": written, "recording_id": str(part.id)}
     if _note_recording_start(interview, started_at, client_now):
         await session.commit()
     data = await file.read()
@@ -694,18 +783,31 @@ async def upload_recording_chunk(
 
 @router.post(
     "/{interview_id}/recording",
-    dependencies=[CANDIDATE_OR_STAFF],
     summary="Upload the candidate's camera recording (streamed into MinIO)",
 )
 async def upload_recording(
     request: Request,
+    background: BackgroundTasks,
     interview_id: UUID,
     file: UploadFile = File(..., description="Recorded session (webm/mp4)"),
     started_at: float | None = Form(None, description="Recorder start, browser clock (epoch s)"),
     client_now: float | None = Form(None, description="Browser clock when sent (epoch s)"),
+    recording_id: _PartId = None,
+    kind: _PartKind = "video",
+    speaker: _PartSpeaker = "candidate",
+    display_name: _PartName = None,
+    identity: _PartIdentity = None,
+    principal: Principal = PARTICIPANT_OR_STAFF,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     interview = await _get_or_404(session, interview_id)
+    _require_part(principal, recording_id)
+    if recording_id is not None:
+        return await _store_part(
+            request, background, session, interview, principal, file, recording_id,
+            kind=kind, speaker=speaker, display_name=display_name, identity=identity,
+            started_at=started_at, client_now=client_now,
+        )
     _note_recording_start(interview, started_at, client_now)
 
     # Measure length without loading the file — UploadFile spools large bodies
@@ -748,7 +850,9 @@ async def upload_recording(
     await activity_log_service.log(
         session,
         "recording_uploaded",
-        interview_id=interview_id,
+        # the case + the session (a later session's id is not an interview id)
+        interview_id=interview.id,
+        session_id=interview.active_session.id,
         actor_type="candidate",
         event_data={"bytes": length, "content_type": content_type},
         ip_address=request.client.host if request.client else None,
@@ -756,7 +860,75 @@ async def upload_recording(
     await session.commit()
     # Answers whose live transcript was lost are filled from it (task 3.15).
     batch_stt.start(interview.active_session.id)
+    # Seekable for the jump links (SOW-13 P6), after the response.
+    background.add_task(media_remux.remux_object, object_key)
     return {"ok": True, "object_key": object_key}
+
+
+async def _store_part(
+    request: Request,
+    background: BackgroundTasks,
+    session: AsyncSession,
+    interview,
+    principal: Principal,
+    file: UploadFile,
+    recording_id: UUID,
+    **fields,
+) -> dict:
+    """The final upload of one part: chunks + last blob → ``{sid}/rec/{id}.webm``.
+
+    Also stores the parts of pages that died meanwhile (``close_idle``);
+    every stored file is remuxed after the response (seekable).
+    """
+    target = interview.active_session
+    spooled = file.file
+    spooled.seek(0, os.SEEK_END)
+    length = spooled.tell()
+    spooled.seek(0)
+    if length == 0 and recording_service.part_chunk_mtime(recording_id) is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty recording")
+    part = await _open_part(session, interview, principal, recording_id, **fields)
+    content_type = file.content_type or recording_parts.content_type(part.kind)
+    try:
+        key, size = await asyncio.to_thread(
+            recording_service.store_part, target.id, part.id, spooled, length, content_type
+        )
+    except ValueError as exc:  # chunks and blob both empty
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:  # storage not initialised
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Recording storage unavailable: {exc}",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to store recording: {exc}",
+        ) from exc
+    ended_at = time.time()
+    # A dead page's part (older) first: the first candidate video part is
+    # the session's single recording for older consumers.
+    stored = [*await recording_parts.close_idle(session, target, exclude=part.id), part]
+    recording_parts.mark_ready(target, part, key=key, size=size, ended_at=ended_at)
+    await activity_log_service.log(
+        session,
+        "recording_uploaded",
+        interview_id=interview.id,
+        session_id=target.id,
+        actor_type=part.speaker,
+        event_data={
+            "bytes": size, "content_type": content_type, "recording_id": str(part.id),
+            "kind": part.kind, "speaker": part.speaker,
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+    await session.commit()
+    if any(p.kind == "video" and p.speaker == "candidate" for p in stored):
+        # Answers whose live transcript was lost are filled from it (task 3.15).
+        batch_stt.start(target.id)
+    for p in stored:
+        background.add_task(media_remux.remux_object, p.key)
+    return {"ok": True, "object_key": key, "recording_id": str(part.id), "bytes": size}
 
 
 def _note_recording_start(
@@ -1015,23 +1187,53 @@ async def proctor_event(
 ) -> dict:
     """Record an anti-cheat signal and forward it to the live interview agent.
 
-    The candidate's browser detects a secondary monitor, a tab switch, or the
-    candidate looking away, and POSTs it here. We persist it to the activity log
-    (so the Inspector can factor integrity into the report) and broadcast it to
-    the LiveKit room so the interview agent can react in real time.
+    The candidate's browser detects a secondary monitor, a tab switch, the
+    candidate looking away, a device plugged in or out, a shortcut, and POSTs
+    it here. The event is upserted into ``integrity_events`` by its
+    ``event_id`` on the server clock (SOW-13 P7). Its START is also written
+    to the activity log (so the Inspector can factor integrity into the
+    report) and broadcast to the LiveKit room so the interview agent counts
+    it live; the END update (same ``event_id`` + ``ended_ts``) only closes
+    the row.
     """
     interview = await _get_or_404(session, interview_id)
+    target = interview.active_session
+    try:
+        event, opened = await integrity_service.record(
+            session,
+            case_id=interview.id,
+            session_id=target.id,
+            kind=req.kind,
+            severity=req.severity,
+            detail=req.detail,
+            event_id=req.event_id,
+            ts=req.ts,
+            started_ts=req.started_ts,
+            ended_ts=req.ended_ts,
+            client_now=req.client_now,
+        )
+    except integrity_service.EventConflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This event id belongs to another session",
+        ) from None
+    if not opened:
+        await session.commit()
+        return {"ok": True, "event_id": str(event.id), "notified": False}
 
     event_data = {
         "kind": req.kind,
         "severity": req.severity,
         "detail": req.detail,
         "ts": req.ts,
+        "event_id": str(event.id),
+        "started_at": event.started_at,
     }
     await activity_log_service.log(
         session,
         "proctor_violation",
         interview_id=interview.id,
+        session_id=target.id,
         actor_type="candidate",
         event_data=event_data,
         ip_address=request.client.host if request.client else None,
@@ -1042,16 +1244,16 @@ async def proctor_event(
     # Notify the interview agent (also a room participant) so it can react live.
     # Broadcast is fine — the candidate UI ignores this message type.
     if not interview.room_name:
-        return {"ok": True, "notified": False}
+        return {"ok": True, "event_id": str(event.id), "notified": False}
     try:
         await livekit_service.send_room_data(
             interview.room_name,
             {"type": "proctor:violation", **event_data},
         )
     except Exception as exc:  # noqa: BLE001 - notification is best-effort
-        return {"ok": True, "notified": False, "error": str(exc)}
+        return {"ok": True, "event_id": str(event.id), "notified": False, "error": str(exc)}
 
-    return {"ok": True, "notified": True}
+    return {"ok": True, "event_id": str(event.id), "notified": True}
 
 
 @router.get(

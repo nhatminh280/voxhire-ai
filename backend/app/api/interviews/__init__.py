@@ -19,6 +19,8 @@ Layout:
 - ``reports``    — report fetch + PDF download.
 - ``control``    — AI-led answers; HR resume / reschedule / cancel (SOW-08).
 - ``tickets``    — a session's support tickets (SOW-05).
+- ``integrity``  — integrity frames, the integrity timeline and the recording
+                   parts of a session (SOW-13 §5.3; /sessions/… paths only).
 
 Include order preserves the pre-split registration order where it matters for
 path matching: ``/slots`` (generation) must be registered before the
@@ -40,6 +42,7 @@ from app.api.interviews import (
     control,
     generation,
     hr,
+    integrity,
     people,
     reports,
     rounds,
@@ -59,6 +62,8 @@ router.include_router(tickets.router)
 # SOW-13 §5.1/§5.6 (people slice): full paths under /candidates, /interviews
 # and /sessions; none of them is a _LIVE_SUFFIXES remount.
 router.include_router(people.router)
+# SOW-13 §5.3 (integrity slice): frames, the integrity timeline, recordings.
+router.include_router(integrity.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any

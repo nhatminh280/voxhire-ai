@@ -1,18 +1,50 @@
 import { useEffect, useRef } from 'react'
+import { newEventId } from '@/api/client.js'
+import { uploadFrames } from '@/api/integrity.js'
+import { candidateHeaders } from '@/utils/candidateAuth.js'
+import {
+  describeDevices,
+  describeDiff,
+  diffDevices,
+  hasChanges,
+  normalizeDevices,
+} from '@/utils/deviceDiff.js'
+import { createEpisode } from '@/utils/episode.js'
+import { createFrameBuffer } from '@/utils/frameBuffer.js'
 import { reportProctorEvent } from '@/utils/interviews.js'
+import {
+  ALLOW_SELECTOR,
+  SHORTCUT_DEBOUNCE_MS,
+  classifyClipboard,
+  classifyKey,
+  createDebouncer,
+} from '@/utils/keyShortcuts.js'
 
-// Anti-cheat proctoring for the live interview. Detects several things from the
-// candidate's browser and reports each to the backend (which logs it and
-// forwards it to the interview agent):
+// Anti-cheat proctoring for the live interview (v2, SOW-13 P7/P8). Detects
+// several things from the candidate's browser and reports each to the backend
+// (which stores it as an integrity event, logs it and forwards its start to
+// the interview agent):
 //   1. secondary_monitor   — an external/extended display is connected
 //   2. tab_switch          — the candidate left the interview tab/window
 //   3. gaze_away           — the candidate looked away from the screen too long
 //   4. multiple_faces      — a second person is visible in the camera frame
 //   5. phone_detected      — a phone is visible in the camera frame
+//   6. device_change       — the camera / mic / speaker inventory at the start
+//                            ("initial: …"), then every plug-in / unplug
+//   7. key_shortcut        — developer tools keys, PrintScreen, copy / cut /
+//                            paste outside an editor (data-proctor-allow)
+//
+// A condition that lasts (1-5) is ONE event per episode: a start report (with
+// started_ts = when the condition STARTED, not when its threshold fired) and
+// an end report with the same event_id when it clears. Every report carries
+// client_now, so the server moves the times onto its own clock. A look-away,
+// a second face or a phone also uploads 7 camera frames over
+// [start − 3 s, start + 3 s] (utils/frameBuffer.js).
 //
 // Detection that the browser cannot perform (e.g. no Window Management API on
 // Firefox/Safari/non-HTTPS) is reported once as `detection_unsupported` so the
-// Inspector knows it could not be checked, rather than silently passing.
+// report knows it could not be checked, rather than silently passing — and
+// "usb" always: a web page cannot list USB devices (decision P8).
 //
 // All reporting is fire-and-forget: proctoring never disrupts the interview.
 
@@ -24,11 +56,8 @@ const PROCTORING = typeof __PROCTORING__ !== 'undefined' ? __PROCTORING__ : {}
 // If config is missing, values will be undefined and cause errors
 const FLICKER_MS = PROCTORING.flicker_ms
 const BLUR_GRACE_MS = PROCTORING.blur_grace_ms
+// How often the display setup is re-checked (no event for screen.isExtended).
 const MONITOR_REPEAT_MS = PROCTORING.monitor_repeat_ms
-const GAZE_REPEAT_MS = PROCTORING.gaze_repeat_ms
-const TAB_REPEAT_MS = PROCTORING.tab_repeat_ms
-const FACE_REPEAT_MS = PROCTORING.face_repeat_ms
-const PHONE_REPEAT_MS = PROCTORING.phone_repeat_ms
 const MULTI_GRACE_MS = PROCTORING.multi_grace_ms
 const PHONE_GRACE_MS = PROCTORING.phone_grace_ms
 const MEDIAPIPE_VERSION = PROCTORING.medipipe_version
@@ -36,6 +65,23 @@ const WASM_BASE = `${PROCTORING.wasm_base}@${MEDIAPIPE_VERSION}/wasm`
 const MODEL_URL = PROCTORING.face_model_url
 const OBJECT_MODEL_URL = PROCTORING.object_model_url
 const MIN_FACE_DETECTION_CONFIDENCE = PROCTORING.min_face_detection_confidence
+
+// v2 keys (with defaults, so an older config still works)
+// A look back shorter than this does not end a look-away event.
+const GAZE_END_GRACE_MS = PROCTORING.gaze_end_grace_ms ?? 1000
+// One plug-in fires several devicechange events: settle before comparing.
+const DEVICE_SETTLE_MS = PROCTORING.device_settle_ms ?? 500
+const SHORTCUT_REPEAT_MS = PROCTORING.shortcut_debounce_ms ?? SHORTCUT_DEBOUNCE_MS
+const FRAME_OPTIONS = {
+  fps: PROCTORING.frame_fps ?? 2,
+  width: PROCTORING.frame_width ?? 320,
+  quality: PROCTORING.frame_quality ?? 0.6,
+  keepMs: PROCTORING.frame_keep_ms ?? 12_000,
+}
+// Kinds whose start uploads the camera frames around it.
+const FRAME_KINDS = new Set(['gaze_away', 'multiple_faces', 'phone_detected'])
+
+const seconds = (ms) => (Math.max(0, ms) / 1000).toFixed(1)
 
 export function useProctoring(
   interviewId,
@@ -61,6 +107,12 @@ export function useProctoring(
     phoneThresholdMs = PROCTORING.phone_threshold_ms,
     phoneIntervalMs = PROCTORING.phone_interval_ms,
     phoneScore = PROCTORING.phone_score_threshold,
+    // v2: evidence frames, the device watch and the shortcut watch.
+    enableFrames = PROCTORING.enable_frames ?? true,
+    enableDevices = PROCTORING.enable_devices ?? true,
+    enableShortcuts = PROCTORING.enable_shortcuts ?? true,
+    // Where copy / cut / paste is normal work (editors): not reported.
+    allowSelector = ALLOW_SELECTOR,
   } = {},
 ) {
   // Keep the latest stream without re-running the whole effect.
@@ -69,34 +121,47 @@ export function useProctoring(
     streamRef.current = stream
   }, [stream])
 
+  // Evidence frames: a short ring buffer of the camera while proctoring runs.
+  const framesRef = useRef(null)
+  useEffect(() => {
+    if (!active || !stream || !enableFrames) return undefined
+    const buffer = createFrameBuffer(stream, FRAME_OPTIONS)
+    framesRef.current = buffer
+    return () => {
+      buffer?.stop()
+      if (framesRef.current === buffer) framesRef.current = null
+    }
+  }, [active, stream, enableFrames])
+
   useEffect(() => {
     if (!active || !interviewId) return
 
     let disposed = false
     const cleanups = []
-    const report = (event) => {
-      if (disposed) return
-      reportProctorEvent(interviewId, { ts: Date.now() / 1000, ...event })
-    }
+    const events = createEventLog(interviewId, (ev) => {
+      if (enableFrames && FRAME_KINDS.has(ev.kind)) attachFrames(interviewId, ev, framesRef.current)
+    })
 
     // ── 1. Secondary monitor ────────────────────────────────────────────────
     // `screen.isExtended` is readable without permission in Chromium; the full
     // Window Management API (getScreenDetails) additionally gives a live
     // `screenschange` event and the screen count. Both are Chromium + secure
-    // context only — anything else is reported as unsupported once. We re-report
-    // periodically while a second screen stays connected, so the agent keeps
-    // reminding until the candidate unplugs it.
+    // context only — anything else is reported as unsupported once. The setup
+    // is re-checked every MONITOR_REPEAT_MS: one event while a second screen
+    // stays connected, ended when it is unplugged.
     let screenDetails = null
     const evaluateMonitor = () => {
       if (disposed) return
       const extended = window.screen?.isExtended === true
       const count = screenDetails?.screens?.length ?? (extended ? 2 : 1)
       if (extended || count > 1) {
-        report({
-          kind: 'secondary_monitor',
-          severity: 'high',
-          detail: `${count} display(s) connected (extended=${extended}).`,
-        })
+        events.start(
+          'secondary_monitor',
+          'high',
+          `${count} display(s) connected (extended=${extended}).`,
+        )
+      } else {
+        events.end('secondary_monitor')
       }
     }
     const monitorSupported =
@@ -117,11 +182,11 @@ export function useProctoring(
         .catch((e) => {
           // Permission denied — fall back to isExtended only (handled below).
           if (typeof window.screen?.isExtended !== 'boolean' && !disposed) {
-            report({
-              kind: 'detection_unsupported',
-              severity: 'info',
-              detail: `Window Management permission unavailable: ${e?.message || e}`,
-            })
+            events.once(
+              'detection_unsupported',
+              'info',
+              `Window Management permission unavailable: ${e?.message || e}`,
+            )
           }
         })
     } else {
@@ -131,23 +196,23 @@ export function useProctoring(
       const monitorTimer = setInterval(evaluateMonitor, MONITOR_REPEAT_MS)
       cleanups.push(() => clearInterval(monitorTimer))
     } else {
-      report({
-        kind: 'detection_unsupported',
-        severity: 'info',
-        detail:
-          'This browser cannot detect external monitors (Window Management API ' +
+      events.once(
+        'detection_unsupported',
+        'info',
+        'This browser cannot detect external monitors (Window Management API ' +
           'requires Chromium over HTTPS).',
-      })
+      )
     }
 
     // ── 2. Tab switch / window blur ──────────────────────────────────────────
-    // Report the MOMENT the candidate leaves (after a short grace to ignore
-    // focus blips), then keep re-reporting while they stay away, so the agent
-    // nudges them right away instead of only after they come back. Both Chromium
-    // events are used: `visibilitychange→hidden` fires when switching tabs or
-    // minimizing; `blur` fires when focus moves to another window/app (e.g.
-    // Edge → another Edge window or a different program).
+    // The event STARTS the moment the candidate leaves (after a short grace to
+    // ignore focus blips; started_ts = when they left) and ENDS when they come
+    // back ("left the page for N s"). Both Chromium events are used:
+    // `visibilitychange→hidden` fires when switching tabs or minimizing; `blur`
+    // fires when focus moves to another window/app (Alt+Tab never reaches the
+    // page — it shows up as this focus loss).
     let awaySince = 0
+    let awayHow = ''
     let awayTimer = null
     const clearAwayTimer = () => {
       if (awayTimer) {
@@ -162,9 +227,12 @@ export function useProctoring(
     // when the timer fires. A real tab switch / minimize comes through
     // `visibilitychange → hidden`, which still reports on the short flicker grace.
     const goAway = (viaBlur = false) => {
+      if (!viaBlur) awayHow = 'the tab was hidden'
       if (awaySince) return // already away — don't restart the timer
       awaySince = Date.now()
-      const tick = () => {
+      if (viaBlur) awayHow = 'the window lost focus, likely Alt+Tab'
+      awayTimer = setTimeout(() => {
+        awayTimer = null
         // Re-verify the candidate is genuinely away. A transient focus-steal
         // (e.g. connecting a Bluetooth headset pops an OS dialog) returns focus
         // quickly; if the window is visible and focused again it was not a real
@@ -173,24 +241,17 @@ export function useProctoring(
           comeBack()
           return
         }
-        const ms = Date.now() - awaySince
-        report({
-          kind: 'tab_switch',
-          severity: 'high',
-          detail: `Left the interview window for ${(ms / 1000).toFixed(1)}s.`,
-        })
-        // One report per away episode (issue #9): every high-severity signal
-        // adds to the worker's total_violations (max 5 ends the session), so
-        // re-reporting every few seconds turned ONE long absence into an
-        // ended interview. The next report needs a return first (comeBack
-        // resets awaySince). A positive tab_repeat_ms in
-        // configs/frontend-services.yml restores the old repeat-while-away.
-        awayTimer = TAB_REPEAT_MS > 0 ? setTimeout(tick, TAB_REPEAT_MS) : null
-      }
-      awayTimer = setTimeout(tick, viaBlur ? BLUR_GRACE_MS : FLICKER_MS)
+        events.start('tab_switch', 'high', `Left the page (${awayHow}).`, awaySince)
+      }, viaBlur ? BLUR_GRACE_MS : FLICKER_MS)
     }
     const comeBack = () => {
       clearAwayTimer()
+      if (awaySince) {
+        events.end(
+          'tab_switch',
+          `Left the page for ${seconds(Date.now() - awaySince)} s (${awayHow}).`,
+        )
+      }
       awaySince = 0
     }
     const onVisibility = () => {
@@ -210,30 +271,79 @@ export function useProctoring(
 
     // ── 3. Gaze + multiple faces (MediaPipe FaceLandmarker on the camera) ─────
     if (enableGaze || enableMultiFace) {
+      let faceCount = 0
+      const gaze = createEpisode({
+        thresholdMs: gazeThresholdMs,
+        endGraceMs: GAZE_END_GRACE_MS,
+        onStart: (since) => events.start(
+          'gaze_away',
+          'high',
+          `Candidate looked away / off-camera for over ${(gazeThresholdMs / 1000).toFixed(0)}s.`,
+          since,
+        ),
+        onEnd: (endedTs, since) => events.end(
+          'gaze_away', `Candidate looked away / off-camera for ${seconds(endedTs - since)} s.`, endedTs,
+        ),
+      })
+      const faces = createEpisode({
+        thresholdMs: multiFaceThresholdMs,
+        startGraceMs: MULTI_GRACE_MS,
+        endGraceMs: MULTI_GRACE_MS,
+        onStart: (since) => events.start(
+          'multiple_faces', 'high', `${faceCount} faces detected in the camera frame.`, since,
+        ),
+        onEnd: (endedTs, since) => events.end(
+          'multiple_faces', `More than one face in the camera frame for ${seconds(endedTs - since)} s.`,
+          endedTs,
+        ),
+      })
       cleanups.push(startGazeDetection({
         getStream: () => streamRef.current,
-        thresholdMs: gazeThresholdMs,
         intervalMs: gazeIntervalMs,
-        enableGaze,
         enableMultiFace,
-        multiFaceThresholdMs,
-        multiFaceMinSizeRatio,
-        report,
+        onSample: (result, now) => {
+          // Only count faces big enough to be a real person in the room; small
+          // background faces (posters, photos, reflections) are filtered out.
+          faceCount = significantFaceCount(result, multiFaceMinSizeRatio)
+          if (enableMultiFace) faces.update(faceCount >= 2, now)
+          if (enableGaze) gaze.update(isLookingAway(result), now)
+        },
+        report: (e) => events.once(e.kind, e.severity, e.detail),
         isDisposed: () => disposed,
       }))
     }
 
     // ── 4. Phone in frame (MediaPipe ObjectDetector on the camera) ────────────
     if (enablePhone) {
+      const phone = createEpisode({
+        thresholdMs: phoneThresholdMs,
+        startGraceMs: PHONE_GRACE_MS,
+        endGraceMs: PHONE_GRACE_MS,
+        onStart: (since) => events.start(
+          'phone_detected', 'high', 'A phone was detected in the camera frame.', since,
+        ),
+        onEnd: (endedTs, since) => events.end(
+          'phone_detected', `A phone was in the camera frame for ${seconds(endedTs - since)} s.`,
+          endedTs,
+        ),
+      })
       cleanups.push(startObjectDetection({
         getStream: () => streamRef.current,
-        thresholdMs: phoneThresholdMs,
         intervalMs: phoneIntervalMs,
         scoreThreshold: phoneScore,
-        report,
+        onSample: (hasPhone, now) => phone.update(hasPhone, now),
+        report: (e) => events.once(e.kind, e.severity, e.detail),
         isDisposed: () => disposed,
       }))
     }
+
+    // ── 5. Devices (camera / mic / speaker) + what cannot be checked ──────────
+    // A web page cannot list USB devices without a user prompt (decision P8).
+    events.once('detection_unsupported', 'info', 'usb')
+    if (enableDevices) cleanups.push(startDeviceWatch(events, () => disposed))
+
+    // ── 6. Shortcuts: devtools keys, PrintScreen, copy / cut / paste ─────────
+    if (enableShortcuts) cleanups.push(startShortcutWatch(events, allowSelector))
 
     return () => {
       disposed = true
@@ -244,6 +354,9 @@ export function useProctoring(
           /* noop */
         }
       })
+      // A condition still on when monitoring stops (the interview ended while
+      // the candidate looked away) ends now.
+      events.closeAll()
     }
   }, [
     interviewId,
@@ -258,33 +371,164 @@ export function useProctoring(
     phoneThresholdMs,
     phoneIntervalMs,
     phoneScore,
+    enableFrames,
+    enableDevices,
+    enableShortcuts,
+    allowSelector,
   ])
 }
 
-// Loads MediaPipe lazily, runs face-landmark detection on the camera stream, and
-// reports two signals: `gaze_away` (off-screen / turned away beyond a threshold
-// continuously) and `multiple_faces` (a second person in frame). Both ride the
-// SAME face model. Returns a cleanup function; degrades gracefully if MediaPipe
-// can't load.
+// The page's integrity events: at most one open event per kind.
+//   start(kind, severity, detail, startedTs) → the open event (sent once)
+//   end(kind, detail?, endedTs?)              → the end update (same event_id),
+//                                              sent after the start
+//   once(kind, severity, detail)              → an instant event (no end)
+// Every report is stamped with the browser's clock (client_now) when sent.
+function createEventLog(interviewId, onStart) {
+  const open = new Map()
+  const send = (body) =>
+    reportProctorEvent(interviewId, { ...body, ts: Date.now(), client_now: Date.now() })
+
+  const start = (kind, severity, detail, startedTs = Date.now()) => {
+    if (open.has(kind)) return open.get(kind)
+    const ev = { id: newEventId(), kind, severity, detail, startedTs }
+    ev.sent = send({ kind, severity, detail, event_id: ev.id, started_ts: startedTs })
+    open.set(kind, ev)
+    onStart?.(ev)
+    return ev
+  }
+
+  const end = (kind, detail, endedTs = Date.now()) => {
+    const ev = open.get(kind)
+    if (!ev) return
+    open.delete(kind)
+    // After the start, so the server has the event to close.
+    ev.sent.finally(() => send({
+      kind,
+      severity: ev.severity,
+      detail: detail || ev.detail,
+      event_id: ev.id,
+      started_ts: ev.startedTs,
+      ended_ts: Math.max(endedTs, ev.startedTs),
+    }))
+  }
+
+  const once = (kind, severity, detail) =>
+    send({ kind, severity, detail, event_id: newEventId(), started_ts: Date.now() })
+
+  return {
+    start,
+    end,
+    once,
+    closeAll: () => [...open.keys()].forEach((kind) => end(kind)),
+  }
+}
+
+// Upload the frames of [start − 3 s, start + 3 s] once the start is stored
+// and the +3 s frame exists. Best effort.
+function attachFrames(interviewId, ev, buffer) {
+  if (!buffer) return
+  Promise.all([ev.sent, buffer.evidence(ev.startedTs)])
+    .then(([stored, picks]) => {
+      if (!stored || !picks.length) return null
+      return uploadFrames(
+        interviewId,
+        ev.id,
+        picks.map((p) => p.frame.blob),
+        picks.map((p) => p.offsetMs),
+        candidateHeaders(interviewId),
+      )
+    })
+    .catch((e) => console.warn('[proctor] evidence frames not uploaded:', e))
+}
+
+// Cameras / microphones / speakers: the inventory once ("initial: …", low),
+// then every change (medium). Returns a cleanup function.
+function startDeviceWatch(events, isDisposed) {
+  const media = navigator.mediaDevices
+  if (typeof media?.enumerateDevices !== 'function') {
+    events.once(
+      'detection_unsupported',
+      'info',
+      'This browser cannot list cameras, microphones or speakers.',
+    )
+    return () => {}
+  }
+  let known = null
+  let timer = null
+  const list = () => media.enumerateDevices().then(normalizeDevices)
+  list()
+    .then((devices) => {
+      if (isDisposed()) return
+      known = devices
+      events.once('device_change', 'low', `initial: ${describeDevices(devices)}`)
+    })
+    .catch(() => {})
+  const onChange = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      list()
+        .then((devices) => {
+          if (isDisposed() || !known) return
+          const diff = diffDevices(known, devices)
+          known = devices
+          if (hasChanges(diff)) events.once('device_change', 'medium', describeDiff(diff))
+        })
+        .catch(() => {})
+    }, DEVICE_SETTLE_MS)
+  }
+  media.addEventListener?.('devicechange', onChange)
+  return () => {
+    clearTimeout(timer)
+    media.removeEventListener?.('devicechange', onChange)
+  }
+}
+
+// Developer tools keys, PrintScreen (keydown / keyup — Windows only sends a
+// keyup for it) and copy / cut / paste outside `allowSelector`; one report
+// per shortcut per SHORTCUT_REPEAT_MS. Capture phase: an editor that stops
+// propagation still lets the page see it. Returns a cleanup function.
+function startShortcutWatch(events, allowSelector) {
+  const due = createDebouncer(SHORTCUT_REPEAT_MS)
+  const report = (hit) => {
+    if (hit && due(hit.id, Date.now())) events.once('key_shortcut', 'low', hit.label)
+  }
+  const onKey = (e) => report(classifyKey(e))
+  const isAllowed = (node) => {
+    const el = node?.nodeType === 1 ? node : node?.parentElement
+    try {
+      return Boolean(el?.closest?.(allowSelector))
+    } catch {
+      return false // an invalid selector allows nothing
+    }
+  }
+  const onClipboard = (e) => report(classifyClipboard(e.type, isAllowed(e.target)))
+  const clipboardTypes = ['copy', 'cut', 'paste']
+  window.addEventListener('keydown', onKey, true)
+  window.addEventListener('keyup', onKey, true)
+  clipboardTypes.forEach((type) => document.addEventListener(type, onClipboard, true))
+  return () => {
+    window.removeEventListener('keydown', onKey, true)
+    window.removeEventListener('keyup', onKey, true)
+    clipboardTypes.forEach((type) => document.removeEventListener(type, onClipboard, true))
+  }
+}
+
+// Loads MediaPipe lazily and runs face-landmark detection on the camera
+// stream; every result goes to `onSample(result, now)` (the hook turns it
+// into gaze_away and multiple_faces episodes). Returns a cleanup function;
+// degrades gracefully if MediaPipe can't load (reported once via `report`).
 function startGazeDetection({
   getStream,
-  thresholdMs,
   intervalMs,
-  enableGaze = true,
   enableMultiFace = true,
-  multiFaceThresholdMs = 1500,
-  multiFaceMinSizeRatio = 0,
+  onSample,
   report,
   isDisposed,
 }) {
   let landmarker = null
   let video = null
   let timer = null
-  let awaySince = 0
-  let lastGazeReport = 0
-  let multiSince = 0
-  let multiLastSeen = 0
-  let lastMultiReport = 0
   let stopped = false
 
   const stop = () => {
@@ -372,88 +616,29 @@ function startGazeDetection({
       } catch {
         return
       }
-      const now = Date.now()
-      // Only count faces big enough to be a real person in the room; small
-      // background faces (posters, photos, reflections) are filtered out.
-      const faceCount = significantFaceCount(result, multiFaceMinSizeRatio)
-
-      // ── Multiple faces (another person in frame) ──────────────────────────
-      if (enableMultiFace) {
-        if (faceCount >= 2) multiLastSeen = now
-        const present = multiLastSeen && now - multiLastSeen <= MULTI_GRACE_MS
-        if (present) {
-          if (!multiSince) {
-            multiSince = now
-            lastMultiReport = 0
-          }
-          if (
-            now - multiSince >= multiFaceThresholdMs &&
-            now - lastMultiReport >= FACE_REPEAT_MS
-          ) {
-            lastMultiReport = now
-            report({
-              kind: 'multiple_faces',
-              severity: 'high',
-              detail: `${faceCount} faces detected in the camera frame.`,
-            })
-          }
-        } else {
-          multiSince = 0
-        }
-      }
-
-      // ── Gaze away ─────────────────────────────────────────────────────────
-      if (enableGaze) {
-        const away = isLookingAway(result)
-        if (away) {
-          if (!awaySince) {
-            awaySince = now
-            lastGazeReport = 0
-          }
-          // Once past the threshold, keep re-reporting every GAZE_REPEAT_MS while
-          // they stay away so the agent keeps reminding until they look back.
-          if (
-            now - awaySince >= thresholdMs &&
-            now - lastGazeReport >= GAZE_REPEAT_MS
-          ) {
-            lastGazeReport = now
-            report({
-              kind: 'gaze_away',
-              severity: 'high',
-              detail: `Candidate looked away / off-camera for over ${(
-                thresholdMs / 1000
-              ).toFixed(0)}s.`,
-            })
-          }
-        } else {
-          awaySince = 0
-        }
-      }
+      onSample(result, Date.now())
     }, intervalMs)
   })()
 
   return stop
 }
 
-// Loads a lightweight COCO object detector (EfficientDet-Lite0) lazily and runs
-// it on the camera stream, reporting a `phone_detected` event when a "cell
-// phone" stays in frame for longer than `thresholdMs` continuously. Separate
-// model/loop from the face detector. Returns a cleanup function; degrades
-// gracefully if MediaPipe / the model can't load.
+// Loads a lightweight COCO object detector lazily and runs it on the camera
+// stream; `onSample(hasPhone, now)` gets whether a "cell phone" is in frame
+// (the hook turns it into phone_detected episodes). Separate model/loop from
+// the face detector. Returns a cleanup function; degrades gracefully if
+// MediaPipe / the model can't load.
 function startObjectDetection({
   getStream,
-  thresholdMs,
   intervalMs,
   scoreThreshold,
+  onSample,
   report,
   isDisposed,
 }) {
   let detector = null
   let video = null
   let timer = null
-  let phoneSince = 0
-  let phoneLastSeen = 0
-  let lastReport = 0
   let stopped = false
 
   const stop = () => {
@@ -547,28 +732,7 @@ function startObjectDetection({
           (top.categoryName || '').toLowerCase().includes('phone')
         )
       })
-      const now = Date.now()
-      if (hasPhone) phoneLastSeen = now
-      const present = phoneLastSeen && now - phoneLastSeen <= PHONE_GRACE_MS
-      if (present) {
-        if (!phoneSince) {
-          phoneSince = now
-          lastReport = 0
-        }
-        if (
-          now - phoneSince >= thresholdMs &&
-          now - lastReport >= PHONE_REPEAT_MS
-        ) {
-          lastReport = now
-          report({
-            kind: 'phone_detected',
-            severity: 'high',
-            detail: 'A phone was detected in the camera frame.',
-          })
-        }
-      } else {
-        phoneSince = 0
-      }
+      onSample(hasPhone, Date.now())
     }, intervalMs)
   })()
 

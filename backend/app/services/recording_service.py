@@ -1,6 +1,7 @@
 import io
 import logging
 import os
+import shutil
 from typing import BinaryIO
 from uuid import UUID
 
@@ -104,6 +105,101 @@ def upload_recording(
         settings.minio_bucket_recordings, key, total_length,
     )
     return key
+
+
+# ── Recording parts (SOW-13 P6) ──────────────────────────────────────────────
+# One part per recorder start, keyed by the browser's recording id: its
+# periodic chunks pile up in their own temp file and the final upload stores
+# chunks + last blob as {session_id}/rec/{recording_id}.webm.
+
+_PARTS_DIR = "parts"
+
+
+def part_key(session_id: UUID, recording_id: UUID) -> str:
+    """The S3 key of one recording part in the recordings bucket."""
+    return f"{session_id}/rec/{recording_id}.webm"
+
+
+def part_chunk_path(recording_id: UUID) -> str:
+    """The temp file that accumulates one part's chunks until its final upload."""
+    directory = os.path.join(_CHUNK_TMP_DIR, _PARTS_DIR)
+    os.makedirs(directory, exist_ok=True)
+    return os.path.join(directory, f"{recording_id}.webm")
+
+
+def part_chunk_mtime(recording_id: UUID) -> float | None:
+    """When the part's last chunk arrived (server clock), or None without chunks."""
+    try:
+        return os.path.getmtime(part_chunk_path(recording_id))
+    except OSError:
+        return None
+
+
+def append_part_chunk(recording_id: UUID, data: bytes) -> int:
+    """Append one chunk to the part's temp file; return bytes written."""
+    with open(part_chunk_path(recording_id), "ab") as f:
+        f.write(data)
+    return len(data)
+
+
+def store_part(
+    session_id: UUID,
+    recording_id: UUID,
+    stream: BinaryIO | None,
+    length: int,
+    content_type: str,
+) -> tuple[str, int]:
+    """Upload a part (its chunks, then the final blob) to S3: ``(key, bytes)``.
+
+    The chunk file is deleted only once the object is stored: when the upload
+    fails it is put back as it was, so the final upload can be sent again.
+    Raises ``ValueError`` when there is nothing to store.
+    """
+    client = get_minio()
+    key = part_key(session_id, recording_id)
+    path = part_chunk_path(recording_id)
+    ct = content_type.split(";")[0].strip() or "application/octet-stream"
+    if not os.path.exists(path):
+        if length <= 0 or stream is None:
+            raise ValueError("empty recording")
+        client.put_object(
+            Bucket=settings.minio_bucket_recordings, Key=key, Body=stream,
+            ContentLength=length, ContentType=ct,
+        )
+        return key, length
+    before = os.path.getsize(path)
+    try:
+        if stream is not None and length > 0:
+            with open(path, "ab") as f:
+                shutil.copyfileobj(stream, f)
+        total = os.path.getsize(path)
+        if total == 0:
+            raise ValueError("empty recording")
+        with open(path, "rb") as body:
+            client.put_object(
+                Bucket=settings.minio_bucket_recordings, Key=key, Body=body,
+                ContentLength=total, ContentType=ct,
+            )
+    except Exception:
+        os.truncate(path, before)  # the final blob comes again with a retry
+        raise
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    logger.info(
+        "Recording part stored: %s/%s (%d bytes)",
+        settings.minio_bucket_recordings, key, total,
+    )
+    return key, total
+
+
+def put_bytes(key: str, data: bytes, content_type: str) -> None:
+    """Store a small object (an integrity evidence frame) in the recordings bucket."""
+    get_minio().put_object(
+        Bucket=settings.minio_bucket_recordings, Key=key, Body=data,
+        ContentLength=len(data), ContentType=content_type,
+    )
 
 
 def presigned_recording_url(object_key: str) -> str:

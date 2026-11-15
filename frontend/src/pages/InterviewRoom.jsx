@@ -290,8 +290,8 @@ export default function InterviewRoom({ interviewId }) {
   const problemIndexRef = useRef(null)
   const chatStartedRef = useRef(false)
 
-  const onChunk = useCallback(async (blob) => {
-    try { await uploadChunk(interviewId, blob) }
+  const onChunk = useCallback(async (blob, part) => {
+    try { await uploadChunk(interviewId, blob, part) }
     catch (e) { console.warn('[recording] periodic chunk upload failed:', e) }
   }, [interviewId])
 
@@ -317,7 +317,8 @@ export default function InterviewRoom({ interviewId }) {
     if (!rec) return
     try {
       const blob = await rec.stop()
-      if (blob) await uploadRecording(interviewId, blob)
+      // this recorder run's part (SOW-13 P6): a rejoin is a new part
+      if (blob) await uploadRecording(interviewId, blob, rec.getPart?.())
     } catch (e) {
       console.error('[recording] finalize/upload failed:', e)
     }

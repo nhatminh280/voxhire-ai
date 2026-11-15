@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     # transcribed from the recording after the session.
     stt_ranges_endpoint: str = "/api/v1/stt/ranges"
     stt_batch_timeout: float = 600.0
+    # Seekable recordings (SOW-13 P6): an uploaded part is remuxed by
+    # ai-services (Cues + Duration, stream copy). Empty endpoint = off.
+    media_remux_endpoint: str = "/api/v1/media/remux"
+    media_remux_timeout: float = 600.0
     ai_request_timeout: float
     # The inspector runs a multi-turn tool loop on the LLM (each turn re-sends
     # the whole history) — a healthy run legitimately takes minutes, so it gets
@@ -244,6 +248,10 @@ class Settings(BaseSettings):
     @property
     def tts_url(self) -> str:
         return f"{self.ai_service_url.rstrip('/')}{self.tts_endpoint}"
+
+    @property
+    def media_remux_url(self) -> str:
+        return f"{self.ai_service_url.rstrip('/')}{self.media_remux_endpoint}"
 
 
 @lru_cache
