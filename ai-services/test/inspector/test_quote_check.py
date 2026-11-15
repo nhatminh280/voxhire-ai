@@ -120,6 +120,21 @@ def test_agent_turn_is_not_a_valid_source(tools_with_transcript):
     assert comp.rationale.endswith(WARNING)
 
 
+def test_no_sources_drops_quote():
+    tools, result = _holder(EvaluationRequest(interview_id="iv-3"))
+    comp = _score_last(
+        tools,
+        result,
+        name="communication",
+        score=3,
+        weight=0.3,
+        rationale="x",
+        evidence="Tôi dùng Python",
+    )
+    assert comp.evidence is None
+    assert comp.rationale.endswith(" [cảnh báo: trích dẫn không khớp]")
+
+
 def test_silent_candidate_gives_zero_with_note(tools_with_silent_transcript):
     tools, result = tools_with_silent_transcript
     comp = _score_last(

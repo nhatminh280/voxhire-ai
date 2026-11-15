@@ -68,7 +68,6 @@ def _clip_code(code: str) -> str:
 
 
 _QUOTE_WARNING = " [cảnh báo: trích dẫn không khớp]"
-_CANDIDATE_ROLES = ("candidate", "user")
 
 
 def _quote_sources(req: EvaluationRequest) -> list[str]:
@@ -76,7 +75,7 @@ def _quote_sources(req: EvaluationRequest) -> list[str]:
     texts = [
         str(t.get("content", ""))
         for t in req.transcript or []
-        if isinstance(t, dict) and t.get("role") in _CANDIDATE_ROLES
+        if isinstance(t, dict) and t.get("role") == "candidate"
     ]
     res = req.assignment_result or {}
     entries = [res, *(e for e in res.get("problems") or [] if e)]
