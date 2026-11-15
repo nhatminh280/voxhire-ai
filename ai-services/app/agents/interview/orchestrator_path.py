@@ -111,6 +111,9 @@ class OrchestratorDriver:
         self._healed = False  # I2: one self-heal rejoin per fall into disconnected
         self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
         self._last_state: str | None = None  # the session state of the latest reply (task 3.10)
+        self._tts_error = False  # set by the session's error hook while a line plays (task 3.11)
+        self._tts_failed: list[str] = []  # line ids to report once run() released its lock
+        self._bg: set[asyncio.Task] = set()  # strong refs for those reports
         self._ui_off = False  # the backend has no ui-command endpoint (404): stop asking this session
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
@@ -424,8 +427,10 @@ class OrchestratorDriver:
                     continue
                 line = (action.get("say") or (action.get("play") or {}).get("text")
                         or (action.get("say_line") or {}).get("text"))
+                line_id = ((action.get("play") or {}).get("question_id")
+                           or (action.get("say_line") or {}).get("line_id"))
                 if line:  # a system line, a snapshot question or a scripted line
-                    played = await self._say(line, gen)
+                    played = await self._say(line, gen, line_id)
                     spoke = spoke or played
                     skip = not played
                 elif "switch_mode" in action:
@@ -434,6 +439,11 @@ class OrchestratorDriver:
                     await self._ui(action["ui"])
                 else:
                     logger.warning("unknown orchestrator action: %s", action)
+        while self._tts_failed:  # lock released: safe to send and handle the replies
+            task = asyncio.create_task(
+                self._send_and_handle({"type": "tts_failed", "line_id": self._tts_failed.pop(0)}))
+            self._bg.add(task)
+            task.add_done_callback(self._bg.discard)
         return spoke
 
     async def _ui(self, command: dict) -> None:
@@ -488,7 +498,19 @@ class OrchestratorDriver:
                 return
             await asyncio.sleep(_REMINDING_POLL_S)
 
-    async def _say(self, text: str, gen: int | None = None) -> bool:
+    def note_tts_error(self) -> None:
+        """TTS could not speak the line being played (its retries are spent)."""
+        self._tts_error = True
+
+    async def _show_instead(self, text: str, line_id: str | None) -> None:
+        """SOW-08 §3: the line goes on screen; the Orchestrator learns TTS failed."""
+        logger.warning("tts failed for a line (%d chars): shown as text", len(text))
+        await self._ui({"type": "ui:show_text", "payload": {"text": text}})
+        if line_id is not None:
+            # Reported after run() releases its lock: handling the reply runs actions too.
+            self._tts_failed.append(line_id)
+
+    async def _say(self, text: str, gen: int | None = None, line_id: str | None = None) -> bool:
         """Speak and wait until played out. False when the session is gone [Rv21].
 
         R8: a line a proctoring reminder cut off is played again once, after the reminder."""
@@ -502,11 +524,15 @@ class OrchestratorDriver:
             try:
                 if self.session is None:
                     raise RuntimeError("no session")
+                self._tts_error = False
                 handle = self.session.say(text, allow_interruptions=True)  # R7
                 await handle.wait_for_playout()
             except RuntimeError as exc:
                 logger.warning("say skipped (session closed): %s", exc)
                 return False
+            if self._tts_error:  # LiveKit already retried: show it instead, never end (SOW-08)
+                await self._show_instead(text, line_id)
+                return True
             if not handle.interrupted:
                 return True
             if not self._reminding.is_set():  # the candidate talked over it: their turn is next

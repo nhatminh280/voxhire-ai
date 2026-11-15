@@ -1399,3 +1399,29 @@ async def test_speech_started_and_done_are_sent_only_in_the_phase_flow():
     await rig.driver.on_speech_started()
     await rig.driver.on_answer_done()
     assert [e["type"] for e in rig.client.events] == ["speech_started", "answer_done"]
+
+
+# ---------- TTS failure → text on screen (task 3.11) ----------
+
+async def test_a_line_tts_cannot_speak_is_shown_and_reported_and_the_call_goes_on():
+    rig = Rig(default_state="in_phase")
+    real_say = rig.session.say
+
+    def failing_say(text, allow_interruptions=True):
+        handle = real_say(text, allow_interruptions)
+        rig.driver.note_tts_error()  # LiveKit's error hook fires while the line plays
+        return handle
+
+    rig.session.say = failing_say
+    spoke = await asyncio.wait_for(
+        rig.driver.run([{"play": {"question_id": "q:0", "text": "Q1?", "audio_key": None}}]), 2)
+    await asyncio.sleep(0.05)  # the report is sent once run() released its lock
+    assert spoke is True and not rig.driver.ended
+    assert ("ui_command", "iv-1", "ui:show_text", {"text": "Q1?"}) in rig.calls
+    assert {"type": "tts_failed", "line_id": "q:0"} in rig.client.events
+
+
+async def test_a_spoken_line_does_not_show_text():
+    rig = Rig()
+    await rig.driver.run([{"say_line": {"line_id": "are_you_done", "text": "Xong chưa?", "audio_key": None}}])
+    assert not any(c[0] == "ui_command" for c in rig.calls)

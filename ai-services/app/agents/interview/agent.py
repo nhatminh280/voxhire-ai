@@ -14,6 +14,7 @@ from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
+    APIConnectOptions,
     AutoSubscribe,
     JobContext,
     TurnHandlingOptions,
@@ -21,7 +22,9 @@ from livekit.agents import (
     cli,
     room_io,
     stt,
+    tts,
 )
+from livekit.agents.voice.agent_session import SessionConnectOptions
 from livekit.agents.cli import log as _lk_cli_log
 from livekit.agents.stt import SpeechEventType, StreamAdapter
 from livekit.agents.voice.room_io import RoomOptions
@@ -322,13 +325,22 @@ class OrchestratorVoiceAgent(Agent):
         task.add_done_callback(self._tasks.discard)
 
 
+_NEVER_CLOSE_ON_ERRORS = 1_000_000  # SOW-08: only a human ends a session
+
+
 def _build_orchestrator_session(config: SessionConfig) -> AgentSession:
-    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP."""
+    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP.
+
+    SOW-08: STT/TTS calls retry 3x at 0.5 s; repeated hard errors never close the session (the
+    LiveKit default closes it after 3) — a line TTS cannot speak is shown as text instead."""
+    retry = APIConnectOptions(max_retry=3, retry_interval=0.5, timeout=10.0)
     return AgentSession(
         stt=build_stt(settings, config.language),
         tts=build_tts(settings, config.language),
         vad=silero.VAD.load(min_speech_duration=settings.orchestrator_vad_min_speech_s),
         turn_handling=_build_turn_handling(config),
+        conn_options=SessionConnectOptions(stt_conn_options=retry, tts_conn_options=retry,
+                                           max_unrecoverable_errors=_NEVER_CLOSE_ON_ERRORS),
     )
 
 
@@ -438,6 +450,12 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     session = _build_orchestrator_session(config)
     driver.session = session
+
+    @session.on("error")
+    def _on_session_error(ev) -> None:
+        """A TTS failure LiveKit could not recover: the line is shown as text (SOW-08 §3)."""
+        if isinstance(ev.source, tts.TTS) and not getattr(ev.error, "recoverable", True):
+            driver.note_tts_error()
     user_busy.attach(session)
     agent_busy.attach(session)
     # The pacing clock is legacy-only: the Orchestrator owns timing. The session does not add
