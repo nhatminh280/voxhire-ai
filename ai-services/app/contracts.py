@@ -509,6 +509,7 @@ class CompetencyScore(BaseModel):
     weight: float = Field(0.0, ge=0, le=1)
     rationale: str = ""
     evidence: str | None = Field(None, description="Quote; must appear in transcript.")
+    assessed: bool = True
 
 
 class CodingEval(BaseModel):
@@ -569,6 +570,7 @@ class EvaluationContract(BaseModel):
     interview_id: str
     scorecard: ScoreCard
     source: str = "inspector-agent"
+    report_markdown: dict[str, str] = Field(default_factory=dict)  # {"vi": ..., "en": ...}
 
 
 class EvidenceFlag(BaseModel):
