@@ -729,6 +729,36 @@ async def test_entrypoint_vi_unavailable_without_fallback_ends_the_interview(mon
     assert _EntryBackend.instances[0].ended == ["iv-1"]
 
 
+def _legacy_records(caplog) -> list:
+    return [r for r in caplog.records if getattr(r, "event", None) == "legacy_path_used"]
+
+
+async def test_entrypoint_logs_legacy_use_for_english(monkeypatch, caplog):
+    """Task 1.3: every legacy run is logged, so it can be deleted once unused."""
+    caplog.set_level("INFO", logger=agent_mod.logger.name)
+    ctx, _calls = _entry(monkeypatch, "en", handled=True)
+    with pytest.raises(_Stop):
+        await agent_mod.entrypoint(ctx)
+    [rec] = _legacy_records(caplog)
+    assert rec.language == "en" and rec.reason == "language"
+
+
+async def test_entrypoint_logs_legacy_use_on_orchestrator_fallback(monkeypatch, caplog):
+    caplog.set_level("INFO", logger=agent_mod.logger.name)
+    ctx, _calls = _entry(monkeypatch, "vi", handled=False)
+    with pytest.raises(_Stop):
+        await agent_mod.entrypoint(ctx)
+    [rec] = _legacy_records(caplog)
+    assert rec.language == "vi" and rec.reason == "orchestrator_fallback"
+
+
+async def test_entrypoint_orchestrator_session_logs_no_legacy_use(monkeypatch, caplog):
+    caplog.set_level("INFO", logger=agent_mod.logger.name)
+    ctx, _calls = _entry(monkeypatch, "vi", handled=True)
+    await agent_mod.entrypoint(ctx)
+    assert _legacy_records(caplog) == []
+
+
 # ---------- the server-driven end survives a close mid-goodbye (R21) ----------
 
 class _ScriptedClient:

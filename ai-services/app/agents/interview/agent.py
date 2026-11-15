@@ -121,6 +121,7 @@ async def entrypoint(ctx: JobContext) -> None:
         # Language switch [Rv23]: before prepare_session, so a session the Orchestrator
         # runs never touches the legacy plan.
         language = (metadata.get("config") or {}).get("language")
+        legacy_reason = "language"
         if uses_orchestrator(language, settings.orchestrator_languages):
             handled = await _run_orchestrator_session(ctx, metadata, backend)
             if handled:
@@ -136,6 +137,14 @@ async def entrypoint(ctx: JobContext) -> None:
                 "orchestrator unavailable for interview %s; falling back to the legacy path",
                 metadata["interview_id"],
             )
+            legacy_reason = "orchestrator_fallback"
+        # Task 1.3 (SOW-12): the legacy path is deleted in M3 once these stop.
+        logger.info(
+            "legacy_path_used: interview %s runs the legacy LLM-driven path (%s)",
+            metadata["interview_id"],
+            legacy_reason,
+            extra={"event": "legacy_path_used", "language": language, "reason": legacy_reason},
+        )
         plan, config = await prepare_session(
             metadata, backend.fetch_interview_context
         )
