@@ -232,7 +232,10 @@ async def test_the_end_route_runs_the_post_session_job_for_that_session(app_clie
     _, oa_id, sid = await _ai_led_case()
     ai = FakeAi()
     monkeypatch.setattr(report_client, "session_report", ai)
-    resp = await app_client.post(f"/api/v1/sessions/{sid}/end")
+    # The end route (live slice) is PARTICIPANT_OR_STAFF, a guard the test
+    # client does not override: end it as the owning HR user.
+    resp = await app_client.post(f"/api/v1/sessions/{sid}/end",
+                                 headers={"Authorization": f"Bearer {app_client.hr_token}"})
     assert resp.status_code == 200 and resp.json()["status"] == "evaluating"
     done = await _wait_completed(sid)
     assert done.report["version"] == 2 and done.report["integrity"]["total"] == 2
