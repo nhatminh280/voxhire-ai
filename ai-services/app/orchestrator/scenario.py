@@ -266,6 +266,15 @@ def check_expectations(ctx: InterviewContext, expect: dict[str, Any],
             eq(key, ctx.quiz_result.submitted_at - t0 if ctx.quiz_result else None, wanted)
         elif key == "item_times":  # [started, submitted] of each coding item
             eq(key, [[p.started_at - t0, p.submitted_at - t0] for p in ctx.problem_results], wanted)
+        elif key == "phase_results":  # OA: [[phase_id, auto_submitted], ...] (task 3.4)
+            eq(key, [[r.phase_id, r.auto_submitted] for r in ctx.phase_results], wanted)
+        elif key == "answers_saved":  # AI-led: [[question_id, end_reason], ...] (task 3.2)
+            if trace is None:
+                problems.append(f"{key}: needs the trace")
+            else:
+                saved = [[f["question_id"], f["end_reason"]] for e in trace for f in e["effects"]
+                         if f["type"] == "save_answer"]
+                eq(key, saved, wanted)
         elif key in ("state_at", "hr_notices"):
             if trace is None:
                 problems.append(f"{key}: needs the trace")
