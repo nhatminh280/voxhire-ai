@@ -5,6 +5,7 @@ Pure functions only: no LLM, no I/O.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from app.contracts import CompetencyScore, Recommendation
@@ -44,12 +45,15 @@ def recommendation_for(overall: float) -> Recommendation:
 
 
 def verify_quote(quote: str, texts: Iterable[str]) -> bool:
-    """True if ``quote`` appears in any of ``texts``.
+    """True if ``quote`` appears in any of ``texts`` as whole words.
 
     Matching ignores case, repeated whitespace and punctuation, but keeps
-    Vietnamese diacritics. An empty quote never matches.
+    Vietnamese diacritics. The quote must be bounded by non-word characters,
+    so "java" does not match inside "javascript". An empty quote never
+    matches.
     """
     needle = _norm(quote)
     if not needle:
         return False
-    return any(needle in _norm(text) for text in texts)
+    pattern = re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)")
+    return any(pattern.search(_norm(text)) for text in texts)

@@ -25,6 +25,7 @@ from typing import Annotated
 from agent_framework import tool
 from pydantic import Field
 
+from app.agents.inspector.domain.rules import verify_quote
 from app.schemas.evaluation import (
     CompetencyScore,
     CoverageSummary,
@@ -64,6 +65,30 @@ def _clip_code(code: str) -> str:
         return code
     head = _CLIP_CODE - 800
     return code[:head] + "\n# … [middle clipped] …\n" + code[-800:]
+
+
+_QUOTE_WARNING = " [cảnh báo: trích dẫn không khớp]"
+_CANDIDATE_ROLES = ("candidate", "user")
+
+
+def _quote_sources(req: EvaluationRequest) -> list[str]:
+    """Texts a quote may come from: candidate turns, their code, run output."""
+    texts = [
+        str(t.get("content", ""))
+        for t in req.transcript or []
+        if isinstance(t, dict) and t.get("role") in _CANDIDATE_ROLES
+    ]
+    res = req.assignment_result or {}
+    entries = [res, *(e for e in res.get("problems") or [] if e)]
+    for entry in entries:
+        if entry.get("code"):
+            texts.append(str(entry["code"]))
+        texts.extend(str(c) for c in (entry.get("files") or {}).values())
+    for run in (req.last_run_result or {}, *(
+        e.get("last_run_result") or {} for e in res.get("problems") or [] if e
+    )):
+        texts.extend(str(run[k]) for k in ("stdout", "stderr") if run.get(k))
+    return texts
 
 
 def make_inspector_tools(
@@ -317,7 +342,10 @@ def make_inspector_tools(
         ],
         evidence: Annotated[
             str,
-            Field(description="Short quote or paraphrase from transcript or code (leave empty if none)"),
+            Field(
+                description="Exact short quote from the candidate's words"
+                " or code (leave empty if none)"
+            ),
         ] = "",
     ) -> str:
         """Record the score for ONE competency. Call once per competency, AFTER gathering evidence.
@@ -332,12 +360,19 @@ def make_inspector_tools(
                     f" columns, using the exact names: {', '.join(allowed)}."
                     " Nothing was recorded."
                 )
+        quote: str | None = evidence or None
+        if quote and not verify_quote(quote, _quote_sources(req)):
+            # Keep the score, drop the unverifiable quote, flag it in the
+            # rationale so the warning reaches the report.
+            quote = None
+            rationale = rationale + _QUOTE_WARNING
+            logger.warning("inspector quote not found for '%s'", name)
         comp = CompetencyScore(
             name=name,
             score=score,
             weight=weight,
             rationale=rationale,
-            evidence=evidence or None,
+            evidence=quote,
         )
         _competencies.append(comp)
         result["scored"] = len(_competencies)
