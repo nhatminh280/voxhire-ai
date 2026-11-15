@@ -28,6 +28,7 @@ from app.common.enums import InterviewStatus
 from app.config import settings
 from app.databases.session import get_session
 from app.models.interview import Interview
+from app.models.session import InterviewSession
 from app.models.user import User
 from app.schemas.interview import (
     HRControlRequest,
@@ -52,26 +53,26 @@ async def list_interviews(
 ) -> list[Interview]:
     now = datetime.now(timezone.utc)
     expire_window = timedelta(minutes=settings.session_window_minutes)
-    # Scheduled interviews expire session_window_minutes past their slot.
+    # Scheduled sessions expire session_window_minutes past their slot.
     await session.execute(
-        update(Interview)
+        update(InterviewSession)
         .where(
-            Interview.status == InterviewStatus.SCHEDULED,
-            Interview.scheduled_at.isnot(None),
-            Interview.scheduled_at + expire_window < now,
+            InterviewSession.status == InterviewStatus.SCHEDULED,
+            InterviewSession.scheduled_at.isnot(None),
+            InterviewSession.scheduled_at + expire_window < now,
         )
         .values(status=InterviewStatus.CANCELED)
     )
     # Instant links (no scheduled_at) expire session_window_minutes past creation;
     # a row with no creation timestamp is expired outright rather than immortal.
     await session.execute(
-        update(Interview)
+        update(InterviewSession)
         .where(
-            Interview.status == InterviewStatus.SCHEDULED,
-            Interview.scheduled_at.is_(None),
+            InterviewSession.status == InterviewStatus.SCHEDULED,
+            InterviewSession.scheduled_at.is_(None),
             or_(
-                Interview.created_at.is_(None),
-                Interview.created_at + expire_window < now,
+                InterviewSession.created_at.is_(None),
+                InterviewSession.created_at + expire_window < now,
             ),
         )
         .values(status=InterviewStatus.CANCELED)

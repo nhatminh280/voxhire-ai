@@ -92,8 +92,8 @@ async def test_database_refuses_a_disallowed_type_mode_pair(engine):
     async with engine.begin() as conn:
         await conn.run_sync(_migrate)
         await conn.execute(text(
-            "INSERT INTO interviews (id, jd_text, language, status, coding_assistant_enabled) "
-            "VALUES ('00000000-0000-0000-0000-000000000001', 'JD', 'en', 'CREATED', false)"
+            "INSERT INTO interviews (id, jd_text, language, coding_assistant_enabled) "
+            "VALUES ('00000000-0000-0000-0000-000000000001', 'JD', 'en', false)"
         ))
     insert = (
         "INSERT INTO interview_sessions (id, interview_id, \"order\", type, mode, status) "

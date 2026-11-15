@@ -6,7 +6,7 @@ baseline is dropped and re-created, never migrated in place.
 
 Revision ID: 0001
 Revises: 
-Create Date: 2026-11-15 13:24:41.286600
+Create Date: 2026-11-15 13:28:23.813923
 """
 from collections.abc import Sequence
 
@@ -21,7 +21,6 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-
     op.create_table('users',
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('username', sa.String(length=80), nullable=False),
@@ -49,27 +48,8 @@ def upgrade() -> None:
     sa.Column('cv_text', sa.Text(), nullable=True),
     sa.Column('cv_fields', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('plan', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('status', sa.Enum('DRAFT', 'CREATED', 'SCHEDULED', 'IN_PROGRESS', 'EVALUATING', 'COMPLETED', 'FAILED', 'CANCELED', name='interview_status', native_enum=False), nullable=False),
-    sa.Column('room_name', sa.String(length=255), nullable=True),
-    sa.Column('meeting_url', sa.String(length=1024), nullable=True),
-    sa.Column('recording_url', sa.String(length=1024), nullable=True),
-    sa.Column('scheduled_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('conversation_history', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('current_code', sa.Text(), nullable=True),
-    sa.Column('sandbox_files', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('last_run_result', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('coding_assistant_enabled', sa.Boolean(), nullable=False),
     sa.Column('assignment', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('assignment_result', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('cognitive_answers', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('assignment_finished', sa.Boolean(), server_default='false', nullable=False),
-    sa.Column('assistant_enabled', sa.Boolean(), server_default='true', nullable=False),
-    sa.Column('current_problem_index', sa.Integer(), nullable=True),
-    sa.Column('problem_deadline', sa.Float(), nullable=True),
-    sa.Column('candidate_session_id', sa.String(length=64), nullable=True),
-    sa.Column('candidate_session_seen_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('report', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('report_path', sa.String(length=1024), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['created_by'], ['users.id'], ondelete='SET NULL'),
@@ -212,9 +192,7 @@ def upgrade() -> None:
     op.create_index(op.f('ix_user_activity_logs_session_id'), 'user_activity_logs', ['session_id'], unique=False)
 
 
-
 def downgrade() -> None:
-
     op.drop_index(op.f('ix_user_activity_logs_session_id'), table_name='user_activity_logs')
     op.drop_index(op.f('ix_user_activity_logs_interview_id'), table_name='user_activity_logs')
     op.drop_index(op.f('ix_user_activity_logs_event_type'), table_name='user_activity_logs')
@@ -235,4 +213,3 @@ def downgrade() -> None:
     op.drop_table('interviews')
     op.drop_index(op.f('ix_users_email'), table_name='users')
     op.drop_table('users')
-

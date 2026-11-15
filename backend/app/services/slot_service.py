@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import InterviewStatus
 from app.config import settings
-from app.models.interview import Interview
+from app.models.session import InterviewSession
 
 _ACTIVE = [InterviewStatus.SCHEDULED, InterviewStatus.IN_PROGRESS]
 _GRID_STEP = 20  # minutes between displayed slot options
@@ -22,11 +22,11 @@ async def _count_overlapping(
     """
     window = timedelta(minutes=settings.session_window_minutes)
     result = await session.execute(
-        select(func.count(Interview.id)).where(
+        select(func.count(InterviewSession.id)).where(
             and_(
-                Interview.status.in_(_ACTIVE),
-                Interview.scheduled_at > slot_start - window,
-                Interview.scheduled_at < slot_start + window,
+                InterviewSession.status.in_(_ACTIVE),
+                InterviewSession.scheduled_at > slot_start - window,
+                InterviewSession.scheduled_at < slot_start + window,
             )
         )
     )
