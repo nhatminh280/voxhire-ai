@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Icon, Spinner } from '@/components/icons.jsx'
+import { badgeClass, statusLabel } from '@/utils/pipeline.js'
 
 // Compute the live display status for a row.
 // Scheduled → In Progress once the slot time arrives;
@@ -268,6 +269,7 @@ export default function Result({ interviews, loadError, loading, onNew, onRefres
           <thead>
             <tr>
               <th>Candidate</th>
+              <th>Pipeline</th>
               <th>Scheduled</th>
               <th>Meeting link</th>
               <th>Status</th>
@@ -277,7 +279,7 @@ export default function Result({ interviews, loadError, loading, onNew, onRefres
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={5}>
+                <td colSpan={6}>
                   <div className="empty" style={{ border: 'none' }}>
                     <div className="empty__icon">
                       {loading ? <Spinner size={28} /> : <Icon name="inbox" size={30} />}
@@ -308,6 +310,20 @@ export default function Result({ interviews, loadError, loading, onNew, onRefres
                           {r.seniority ? ` · ${r.seniority}` : ''}
                         </div>
                       </div>
+                    </a>
+                  </td>
+                  <td>
+                    {/* The case's rounds (SOW-10 F3.1) → the case page. */}
+                    <a
+                      href={`/interviews/${r.id}`}
+                      title="Open the case: every session, setup, live view, reports"
+                      style={{ display: 'flex', gap: 4, flexWrap: 'wrap', textDecoration: 'none' }}
+                    >
+                      {r.sessions.map((s) => (
+                        <span key={s.id} className={`badge ${badgeClass(s.status)}`} title={statusLabel(s.status)}>
+                          {s.label}
+                        </span>
+                      ))}
                     </a>
                   </td>
                   <td>{r.scheduledLabel}</td>

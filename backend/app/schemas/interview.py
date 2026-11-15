@@ -276,6 +276,18 @@ class CandidateInterviewView(BaseModel):
     server_now: float = Field(default_factory=time.time)
 
 
+class SessionBrief(BaseModel):
+    """One round in the case list's pipeline column (SOW-10 F3.1)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    order: int
+    type: str
+    mode: str
+    status: InterviewStatus
+
+
 class InterviewSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -288,6 +300,7 @@ class InterviewSummary(BaseModel):
     report: dict | None
     has_recording: bool = False
     created_at: datetime
+    sessions: list[SessionBrief] = []
 
 
 class ChatRequest(BaseModel):

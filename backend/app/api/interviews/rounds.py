@@ -108,6 +108,19 @@ async def add_session(
     return _out(created)
 
 
+@router.get(
+    "/sessions/{interview_id}",
+    response_model=SessionOut,
+    dependencies=[STAFF_ONLY],
+    summary="One session",
+)
+async def get_one_session(
+    interview_id: uuid.UUID, db: AsyncSession = Depends(get_session)
+) -> SessionOut:
+    interview = await _get_or_404(db, interview_id)
+    return _out(interview.active_session)
+
+
 @router.put(
     "/sessions/{interview_id}/structure",
     response_model=SessionOut,

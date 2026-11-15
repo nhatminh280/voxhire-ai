@@ -1,4 +1,5 @@
 import { apiFetch, newEventId } from '@/api/client.js'
+import { pipelineOf } from '@/utils/pipeline.js'
 import { API } from '@/constants/api.js'
 import { STATUS_MAP } from '@/constants/result.js'
 import { authHeaders, getToken } from '@/utils/auth.js'
@@ -45,6 +46,7 @@ function normalize(r) {
     reportUrl: r.status === 'completed' ? `${API}/interviews/${r.id}/report` : null,
     rawReport: r.report || null,
     hasRecording: Boolean(r.has_recording),
+    sessions: pipelineOf(r.sessions || []),
   }
 }
 
