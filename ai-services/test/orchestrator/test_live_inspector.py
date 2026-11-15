@@ -198,7 +198,12 @@ def test_live_inspector_sends_no_proctoring_to_agent(spy_agent, inspector_input_
     blob = req.model_dump_json(exclude={"proctor_events"}).lower()
     for word in ("proctor", "integrity", "risk", "episode", "signal"):
         assert word not in blob, word
-    assert req.score_columns == list(ScoreColumn)
+    # the fixture plan has three columns, in plan order
+    assert req.score_columns == [
+        ScoreColumn.technical_depth,
+        ScoreColumn.problem_solving,
+        ScoreColumn.communication,
+    ]
     assert req.phases is None
     assert req.language == "vi"
 
@@ -630,3 +635,42 @@ def test_live_inspector_through_the_real_metered_client(
     assert budget.spent_usd == pytest.approx(0.001)
     assert built["client"].client.is_closed()
     assert inner.closed is True
+
+
+def test_request_score_columns_follow_plan_order(inspector_input_fx):
+    plan = inspector_input_fx.plan
+    reordered = plan.model_copy(
+        update={"competencies": list(reversed(plan.competencies))}
+    )
+    inp = inspector_input_fx.model_copy(update={"plan": reordered})
+    req = live_inspector._request(inp, "vi")
+    assert req.score_columns == [c.name for c in reordered.competencies]
+
+
+def test_single_problem_statement_reaches_coding_context(inspector_input_fx):
+    from app.agents.inspector.domain.tools import make_inspector_tools
+
+    asg = inspector_input_fx.assignment
+    one = asg.problems[0].model_copy(
+        update={"title": "Đảo chuỗi", "statement": "Viết hàm đảo chuỗi."}
+    )
+    inp = inspector_input_fx.model_copy(
+        update={"assignment": asg.model_copy(update={"problems": [one]})}
+    )
+    req = live_inspector._request(inp, "vi")
+    tools, _ = make_inspector_tools(req, None, None)
+    ctx = {t.name: t.func for t in tools}["get_coding_context"]()
+    assert "Viết hàm đảo chuỗi." in ctx
+    assert "Đảo chuỗi" in ctx
+
+
+def test_first_mention_matches_whole_words_only(inspector_input_fx):
+    turns = [
+        TranscriptTurn(role="candidate", content="Em quen javascript hơn."),
+        TranscriptTurn(role="candidate", content="Em có học java ở trường."),
+    ]
+    inp = inspector_input_fx.model_copy(
+        update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)}
+    )
+    assert live_inspector._first_mention(inp, "java") == turns[1].content
+    assert live_inspector._first_mention(inp, "c") is None

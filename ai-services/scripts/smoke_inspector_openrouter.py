@@ -81,7 +81,7 @@ def _log_lines(path: Path, interview_id: str, since: float) -> list[dict]:
 
 
 def _synthetic_input(interview_id: str):
-    """Dữ liệu giả (cấp thực tập, 1 bài code), chữ hiển nhiên là giả."""
+    """Dữ liệu giả (cấp thực tập, 2 bài code), chữ hiển nhiên là giả."""
     from app.contracts import TranscriptContract, TranscriptTurn
     from app.orchestrator.ports import inspector_input
     from test.orchestrator.factories import S, at_state

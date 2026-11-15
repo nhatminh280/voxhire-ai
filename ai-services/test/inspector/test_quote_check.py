@@ -4,6 +4,7 @@ import pytest
 
 from app.agents.inspector.domain.rules import verify_quote
 from app.agents.inspector.domain.tools import make_inspector_tools
+from app.contracts import ScoreColumn
 from app.schemas.evaluation import EvaluationRequest, IntegritySummary
 
 WARNING = "[cảnh báo: trích dẫn không khớp]"
@@ -39,6 +40,7 @@ def _score_last(tools, result, **kwargs):
 def tools_with_transcript():
     req = EvaluationRequest(
         interview_id="iv-1",
+        language="vi",
         transcript=[
             {"role": "agent", "content": "Bạn dùng ngôn ngữ nào?"},
             {"role": "candidate", "content": "Tôi dùng Python và FastAPI."},
@@ -51,6 +53,7 @@ def tools_with_transcript():
 def tools_with_silent_transcript():
     req = EvaluationRequest(
         interview_id="iv-2",
+        language="vi",
         transcript=[{"role": "agent", "content": "Bạn dùng ngôn ngữ nào?"}],
     )
     return _holder(req)
@@ -121,7 +124,7 @@ def test_agent_turn_is_not_a_valid_source(tools_with_transcript):
 
 
 def test_no_sources_drops_quote():
-    tools, result = _holder(EvaluationRequest(interview_id="iv-3"))
+    tools, result = _holder(EvaluationRequest(interview_id="iv-3", language="vi"))
     comp = _score_last(
         tools,
         result,
@@ -135,23 +138,109 @@ def test_no_sources_drops_quote():
     assert comp.rationale.endswith(" [cảnh báo: trích dẫn không khớp]")
 
 
-def test_silent_candidate_gives_zero_with_note(tools_with_silent_transcript):
+def _five_column_holder(transcript):
+    req = EvaluationRequest(
+        interview_id="iv-5",
+        language="vi",
+        transcript=transcript,
+        score_columns=list(ScoreColumn),
+    )
+    return _holder(req)
+
+
+def test_orchestrator_no_evidence_forces_zero():
+    tools, result = _five_column_holder(
+        [{"role": "agent", "content": "Bạn dùng ngôn ngữ nào?"}]
+    )
+    tools["score_competency"](
+        name="communication", score=4, weight=0.3,
+        rationale="nói khá rõ", evidence="",
+    )
+    for filler in ("technical_depth", "problem_solving"):
+        tools["score_competency"](
+            name=filler, score=3, weight=0.3, rationale="f",
+            evidence="",
+        )
+    tools["finalize_scorecard"](
+        headline="h", summary="s", recommendation="hire",
+        strengths=[], concerns=[],
+    )
+    comp = next(
+        c for c in result["scorecard"].competencies if c.name == "communication"
+    )
+    assert comp.score == 0
+    assert comp.rationale.startswith("không có bằng chứng quan sát được")
+    assert "nói khá rõ" in comp.rationale
+    assert WARNING not in comp.rationale
+
+
+def test_orchestrator_dropped_quote_keeps_score():
+    tools, result = _five_column_holder(
+        [{"role": "candidate", "content": "Tôi dùng Python."}]
+    )
+    for filler in ("technical_depth", "problem_solving"):
+        tools["score_competency"](
+            name=filler, score=3, weight=0.3, rationale="f", evidence="Tôi dùng"
+        )
+    tools["score_competency"](
+        name="communication", score=4, weight=0.3,
+        rationale="x", evidence="tôi dùng java",
+    )
+    tools["finalize_scorecard"](
+        headline="h", summary="s", recommendation="hire",
+        strengths=[], concerns=[],
+    )
+    comp = result["scorecard"].competencies[-1]
+    assert comp.score == 4
+    assert comp.evidence is None
+
+
+def test_http_path_accepts_score_without_evidence(tools_with_silent_transcript):
     tools, result = tools_with_silent_transcript
     comp = _score_last(
         tools,
         result,
         name="communication",
-        score=0,
+        score=4,
         weight=0.3,
-        rationale="không có bằng chứng quan sát được",
+        rationale="nói khá rõ",
         evidence="",
     )
-    assert comp.score == 0
-    assert "không có bằng chứng" in comp.rationale
-    assert WARNING not in comp.rationale
+    assert comp.score == 4
+    assert comp.rationale == "nói khá rõ"
+
+
+def test_warning_is_localised_by_request_language():
+    from app.agents.inspector.domain.tools import _QUOTE_WARNING, quote_warning
+
+    assert quote_warning("vi") == _QUOTE_WARNING
+    assert quote_warning("en") == " [warning: quote not found in transcript]"
+    assert quote_warning(None) == quote_warning("en")
+    tools, result = _holder(
+        EvaluationRequest(
+            interview_id="iv-6",
+            language="en",
+            transcript=[{"role": "candidate", "content": "I use Python."}],
+        )
+    )
+    comp = _score_last(
+        tools, result, name="communication", score=3, weight=0.3,
+        rationale="x", evidence="I use Java",
+    )
+    assert comp.rationale == "x [warning: quote not found in transcript]"
 
 
 def test_verify_quote_matches_whole_words_only():
     assert not verify_quote("java", ["tôi dùng javascript"])
     assert verify_quote("java", ["tôi dùng java và python"])
     assert not verify_quote("", ["tôi dùng java"])
+
+
+def test_verify_quote_matches_nfd_against_nfc():
+    import unicodedata
+
+    nfc = "Tôi đã làm việc với cơ sở dữ liệu"
+    nfd = unicodedata.normalize("NFD", nfc)
+    assert nfd != nfc
+    assert verify_quote(nfd, [nfc])
+    assert verify_quote(nfc, [nfd])

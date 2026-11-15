@@ -22,7 +22,11 @@ from app.agents.inspector.domain.metered_client import (
     metered_chat_options,
 )
 from app.agents.inspector.domain.report import build_markdown
-from app.agents.inspector.domain.rules import overall_from, recommendation_for
+from app.agents.inspector.domain.rules import (
+    overall_from,
+    recommendation_for,
+    verify_quote,
+)
 from app.contracts import (
     CodeRunSummary,
     CompetencyScore,
@@ -81,7 +85,7 @@ def _interview_brief(inp: InspectorInput) -> str:
 
 def _assignment(inp: InspectorInput) -> dict:
     asg = inp.assignment
-    return {
+    out: dict = {
         "type": "coding",
         "summary": asg.summary,
         "problems": [
@@ -94,6 +98,12 @@ def _assignment(inp: InspectorInput) -> dict:
             for p in asg.problems
         ],
     }
+    if len(asg.problems) == 1:
+        # get_coding_context lists statements only for 2+ problems; with one
+        # it reads the single ``coding`` entry.
+        only = asg.problems[0]
+        out["coding"] = {"title": only.title, "statement": only.statement}
+    return out
 
 
 def _run_dict(run) -> dict:
@@ -140,7 +150,7 @@ def _request(inp: InspectorInput, language: str) -> EvaluationRequest:
         assignment_result=assignment_result,
         last_run_result=last_run,
         proctor_events=[],
-        score_columns=list(ScoreColumn),
+        score_columns=[c.name for c in inp.plan.competencies],
     )
 
 
@@ -236,9 +246,9 @@ async def _close_client(client: object) -> None:
 
 
 def _first_mention(inp: InspectorInput, skill: str) -> str | None:
-    """First candidate turn that names the skill, cut to 160 characters."""
+    """First candidate turn that names the skill as a whole word, cut to 160."""
     for turn in inp.transcript.turns:
-        if turn.role == "candidate" and skill.lower() in turn.content.lower():
+        if turn.role == "candidate" and verify_quote(skill, [turn.content]):
             return turn.content[:160]
     return None
 

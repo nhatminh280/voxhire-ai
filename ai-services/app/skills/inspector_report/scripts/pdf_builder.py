@@ -113,6 +113,7 @@ _L: dict[str, dict[str, str]] = {
         "th_score":      "Score",
         "th_weight":     "Weight",
         "th_assessment": "Assessment & Evidence",
+        "not_assessed":  "not assessed in this session",
         "risk_level":    "Risk Level:",
         "signals":       "Total signals:",
         "high_sev":      "High-severity:",
@@ -188,6 +189,7 @@ _L: dict[str, dict[str, str]] = {
         "th_score":      "Điểm",
         "th_weight":     "Trọng số",
         "th_assessment": "Nhận định & Bằng chứng",
+        "not_assessed":  "không được đánh giá trong buổi này",
         "risk_level":    "Mức rủi ro:",
         "signals":       "Tổng tín hiệu:",
         "high_sev":      "Số tín hiệu nghiêm trọng:",
@@ -854,6 +856,9 @@ def build_markdown(
         "| --- | --- | --- | --- |",
     ]
     for c in sc.competencies:
+        if not getattr(c, "assessed", True):
+            lines.append(f"| {c.name} | — | — | {t['not_assessed']} |")
+            continue
         body = c.rationale or ""
         if c.evidence:
             body += f'  _"{c.evidence}"_'

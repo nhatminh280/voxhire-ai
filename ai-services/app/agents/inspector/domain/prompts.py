@@ -100,6 +100,13 @@ def _norm_lang(language: str | None) -> str:
     return "vi" if str(language or "").lower().startswith("vi") else "en"
 
 
+_SYSTEM_VERDICT_RULE = (
+    "\n6. **The system computes the verdict.** The overall score and the"
+    " recommendation are computed by the system from your column scores and"
+    " fixed thresholds; whatever you pass for them is replaced. Your headline"
+    " and summary must not state an overall number or a hire/no-hire verdict:"
+    " describe the evidence per column instead."
+)
 _FREE_COUNT_RULE = "- Minimum 3 competencies, maximum 6."
 _FREE_BRIEF_RULE = "Derive competencies from it, not generic templates."
 
@@ -123,11 +130,14 @@ def build_instructions(
             "Use the brief as evidence for the fixed columns listed in"
             " Step 6; do not invent other competencies."
         )
-    return (
+    text = (
         _INSTRUCTIONS.replace("{LANG_NAME}", name)
         .replace("{COMPETENCY_COUNT_RULE}", count_rule)
         .replace("{BRIEF_RULE}", brief_rule)
     )
+    if score_columns is not None:
+        text += _SYSTEM_VERDICT_RULE
+    return text
 
 
 def build_user_prompt(req: EvaluationRequest, track: str) -> str:

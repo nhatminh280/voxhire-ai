@@ -6,6 +6,7 @@ Pure functions only: no LLM, no I/O.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 
 from app.contracts import CompetencyScore, Recommendation
@@ -48,12 +49,15 @@ def verify_quote(quote: str, texts: Iterable[str]) -> bool:
     """True if ``quote`` appears in any of ``texts`` as whole words.
 
     Matching ignores case, repeated whitespace and punctuation, but keeps
-    Vietnamese diacritics. The quote must be bounded by non-word characters,
-    so "java" does not match inside "javascript". An empty quote never
-    matches.
+    Vietnamese diacritics (NFC and NFD spellings compare equal). The quote
+    must be bounded by non-word characters, so "java" does not match inside
+    "javascript". An empty quote never matches.
     """
-    needle = _norm(quote)
+    needle = _norm(unicodedata.normalize("NFC", quote))
     if not needle:
         return False
     pattern = re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)")
-    return any(pattern.search(_norm(text)) for text in texts)
+    return any(
+        pattern.search(_norm(unicodedata.normalize("NFC", text)))
+        for text in texts
+    )

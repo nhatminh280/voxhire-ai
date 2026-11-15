@@ -66,3 +66,55 @@ def test_free_text_is_not_translated(card):
         md = build_markdown(card, None, lang)
         assert "Giải thích rõ ràng." in md
         assert "I would use a queue" in md
+
+
+def _card_with_unassessed():
+    """Built from the orchestrator contracts: only they carry ``assessed``."""
+    from app.contracts import CompetencyScore, Recommendation, ScoreCard, Track
+
+    return ScoreCard(
+        candidate_name="Nguyen Test",
+        position="Backend Engineer",
+        track=Track.tech,
+        overall_score=3.5,
+        recommendation=Recommendation.hire,
+        headline="Solid fundamentals.",
+        summary="Good.",
+        competencies=[
+            CompetencyScore(name="technical_depth", score=3.5, weight=0.6,
+                            rationale="Fine."),
+            CompetencyScore(name="communication", score=3.5, weight=0.4,
+                            rationale="Ok."),
+            CompetencyScore(
+                name="collaboration", score=0, assessed=False,
+                rationale="không được đánh giá trong buổi này",
+            ),
+        ],
+    )
+
+
+def _row(md: str, name: str) -> str:
+    return next(ln for ln in md.splitlines() if ln.startswith(f"| {name} |"))
+
+
+def test_unassessed_column_en_has_dashes_and_english_label():
+    md = build_markdown(_card_with_unassessed(), None, "en")
+    row = _row(md, "collaboration")
+    assert "0.0" not in row
+    assert "not assessed in this session" in row
+    assert row.count("—") == 2
+    assert "không" not in row and "buổi" not in row
+
+
+def test_unassessed_column_vi_has_dashes_and_vietnamese_label():
+    md = build_markdown(_card_with_unassessed(), None, "vi")
+    row = _row(md, "collaboration")
+    assert "0.0" not in row
+    assert "không được đánh giá trong buổi này" in row
+    assert row.count("—") == 2
+
+
+def test_assessed_row_unchanged():
+    row = _row(build_markdown(_card_with_unassessed(), None, "en"),
+               "technical_depth")
+    assert "| 3.5 | 60% | Fine. |" in row

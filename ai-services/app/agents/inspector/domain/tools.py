@@ -68,6 +68,20 @@ def _clip_code(code: str) -> str:
 
 
 _QUOTE_WARNING = " [cảnh báo: trích dẫn không khớp]"
+_QUOTE_WARNING_EN = " [warning: quote not found in transcript]"
+_NO_EVIDENCE = {
+    "vi": "không có bằng chứng quan sát được",
+    "en": "no observable evidence",
+}
+
+
+def _is_vi(language: str | None) -> bool:
+    return str(language or "").lower().startswith("vi")
+
+
+def quote_warning(language: str | None) -> str:
+    """Warning appended to a rationale whose quote was not found."""
+    return _QUOTE_WARNING if _is_vi(language) else _QUOTE_WARNING_EN
 
 
 def _quote_sources(req: EvaluationRequest) -> list[str]:
@@ -358,11 +372,20 @@ def make_inspector_tools(
                     " Nothing was recorded."
                 )
         quote: str | None = evidence or None
-        if quote and not verify_quote(quote, _quote_sources(req)):
+        if req.score_columns is not None and not (evidence or "").strip():
+            # Orchestrator path: a column the model gave no evidence for is
+            # scored 0 by code, whatever score it sent (spec 6.2). A quote
+            # that was given but is not found keeps its score instead.
+            quote = None
+            score = 0
+            prefix = _NO_EVIDENCE["vi" if _is_vi(req.language) else "en"]
+            rationale = f"{prefix}. {rationale}" if rationale else prefix
+            logger.warning("inspector no evidence for '%s', score forced to 0", name)
+        elif quote and not verify_quote(quote, _quote_sources(req)):
             # Keep the score, drop the unverifiable quote, flag it in the
             # rationale so the warning reaches the report.
             quote = None
-            rationale = rationale + _QUOTE_WARNING
+            rationale = rationale + quote_warning(req.language)
             logger.warning("inspector quote not found for '%s'", name)
         comp = CompetencyScore(
             name=name,

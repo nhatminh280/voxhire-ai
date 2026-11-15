@@ -197,3 +197,11 @@ def test_http_router_leaves_rendered_files_untouched(
     assert body["report_markdown"] == "as-rendered"
     assert base64.b64decode(body["pdf_base64"]) == b"as-rendered"
     assert body["report"]["integrity"]["total_violations"] == 3
+
+
+def test_orchestrator_prompt_says_system_computes_overall_and_verdict():
+    text = build_instructions("en", score_columns=list(ScoreColumn))
+    assert "computed by the system" in text
+    assert "overall number" in text and "hire/no-hire" in text
+    assert not any(w in text.lower() for w in _BANNED)
+    assert "computed by the system" not in build_instructions("en")
