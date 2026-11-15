@@ -38,6 +38,7 @@ from app.api.interviews import (
     generation,
     hr,
     reports,
+    rounds,
     session,
 )
 
@@ -47,6 +48,7 @@ router.include_router(hr.router)
 router.include_router(session.router)
 router.include_router(assignment.router)
 router.include_router(reports.router)
+router.include_router(rounds.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any
@@ -66,13 +68,15 @@ _LIVE_SUFFIXES = {
     "run-code", "code-assist", "set-assistant", "coding-assistant", "submit-assignment",
     # reports
     "report", "report.pdf",
+    # generation: approve / re-invite one session (task 2.6)
+    "approve", "resend-invite",
 }
 _CASE_PREFIX = "/interviews/{interview_id}/"
 
 
 def _session_routes() -> APIRouter:
     sessions = APIRouter(tags=["sessions"])
-    for module in (hr, session, assignment, reports):
+    for module in (generation, hr, session, assignment, reports):
         for route in module.router.routes:
             if not isinstance(route, APIRoute) or not route.path.startswith(_CASE_PREFIX):
                 continue

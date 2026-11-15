@@ -23,8 +23,10 @@ logger = logging.getLogger(__name__)
 def candidate_meeting_url(interview: Interview) -> str:
     """The candidate's link: the room URL + a candidate token bound to this
     interview and its slot (call after ``scheduled_at`` is final)."""
+    # The token grants the case (every session of it); the URL opens the
+    # session being approved (= interview.id for the first session).
     token = auth_service.create_candidate_token(interview.id, interview.scheduled_at)
-    return livekit_service.meeting_url_for(interview.id, token=token)
+    return livekit_service.meeting_url_for(interview.active_session.id, token=token)
 
 
 def _save_cv(interview_id: UUID, filename: str, data: bytes) -> str | None:
@@ -136,7 +138,7 @@ async def approve_draft(
             scheduled_at = held
 
     interview.scheduled_at = scheduled_at
-    interview.room_name = livekit_service.room_name_for(interview.id)
+    interview.room_name = livekit_service.room_name_for(interview.active_session.id)
     interview.meeting_url = candidate_meeting_url(interview)
     interview.status = InterviewStatus.SCHEDULED
 

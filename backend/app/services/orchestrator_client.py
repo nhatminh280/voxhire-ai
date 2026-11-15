@@ -54,7 +54,7 @@ def forward_event(interview: Interview, event: dict) -> None:
     """Fire-and-forget one event for ``interview`` (no-op when disabled)."""
     if not enabled_for(interview):
         return
-    iid = str(interview.id)
+    iid = str(interview.active_session.id)  # the Orchestrator keys by session
     prev = _last.get(iid)
     task = asyncio.create_task(_send_after(prev, iid, event))
     _tasks.add(task)

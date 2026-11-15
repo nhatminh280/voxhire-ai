@@ -177,7 +177,7 @@ async def _dispatch_candidate_agent(interview) -> dict | None:
     try:
         return await livekit_service.dispatch_interview_agent(
             interview.room_name,
-            interview.id,
+            interview.active_session.id,  # the worker drives this session
             interview.language,
         )
     except Exception as exc:
