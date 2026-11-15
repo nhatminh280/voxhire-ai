@@ -171,6 +171,13 @@ def test_build_settings_overrides_only_inspector(base_settings, gemma):
     assert gemma.id not in base_settings.prices
 
 
+def test_build_settings_deep_copies_extra_body(base_settings, gemma):
+    ov = AgentOverrides()
+    st = runner.build_settings(base_settings, gemma, ov)
+    st.agents["inspector"].extra_body["reasoning"]["enabled"] = True
+    assert ov.extra_body == {"reasoning": {"enabled": False}}
+
+
 def test_ok_run_numbers(fake, mid, gemma, base_settings):
     fake.script = [lambda inp: _contract(inp)]
     fake.log_rows = [(1000, 100, 0.002), (2000, 50, 0.003)]
@@ -283,6 +290,66 @@ def test_corrupt_log_lines_are_skipped(fake, mid, gemma, base_settings):
     assert (rec.n_calls, rec.tokens_in, rec.tokens_out) == (1, 10, 5)
 
 
+def test_log_read_tolerates_bad_bytes_and_non_int_tokens(
+    fake, mid, gemma, base_settings
+):
+    good = {"interview_id": None}
+    Path(base_settings.log_path).write_bytes(
+        b"\xff\xfe broken\n" + json.dumps(good).encode() + b"\n"
+    )
+    fake.script = [lambda inp: _contract(inp)]
+    fake.log_rows = [(10, 5, 0.001)]
+    real = fake.evaluate
+
+    def with_bad_rows(self, inp):
+        out = real(self, inp)
+        bad = {
+            "interview_id": inp.interview_id,
+            "input_tokens": "lots",
+            "output_tokens": 3,
+            "cost_usd": 0.5,
+            "cost_source": "provider",
+        }
+        with open(self.settings.log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(bad) + "\n")
+        return out
+
+    fake.evaluate = with_bad_rows
+    try:
+        rec = _run(mid, gemma, base_settings)
+    finally:
+        fake.evaluate = real
+    assert (rec.n_calls, rec.tokens_in, rec.tokens_out) == (1, 10, 5)
+    assert rec.cost_usd == pytest.approx(0.001)
+
+
+def test_refused_call_is_not_counted(fake, mid, gemma, base_settings):
+    fake.script = [lambda inp: _contract(inp)]
+    fake.log_rows = [(1000, 100, 0.002)]
+    real = fake.evaluate
+
+    def with_refused(self, inp):
+        out = real(self, inp)
+        refused = {
+            "interview_id": inp.interview_id,
+            "input_tokens": None,
+            "output_tokens": None,
+            "cost_usd": 0,
+            "cost_source": "none",
+        }
+        with open(self.settings.log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(refused) + "\n")
+        return out
+
+    fake.evaluate = with_refused
+    try:
+        rec = _run(mid, gemma, base_settings)
+    finally:
+        fake.evaluate = real
+    assert rec.n_calls == 1
+    assert rec.cost_usd == pytest.approx(0.002)
+
+
 def test_record_has_no_text(fake, mid, gemma, base_settings):
     fake.script = [
         lambda inp: _contract(
@@ -340,6 +407,86 @@ def test_model_without_price_is_config_error(
     assert [r.status for r in recs] == ["config"]
 
 
+def test_ceiling_model_runs_last_whatever_the_order(
+    fake, mid, gemma, other, base_settings, tmp_path, monkeypatch
+):
+    _patch_round(monkeypatch, base_settings, tmp_path)
+    top = ModelEntry(
+        id="vendor/top", input_per_m=2.0, output_per_m=10.0, ceiling=True
+    )
+    fake.script = [lambda inp: _contract(inp)] * 6
+    recs = runner.run_round(
+        1, [mid], [top, gemma, other], 2, 5.0, tmp_path / "o"
+    )
+    ids = [r.model_id for r in recs]
+    assert ids[-2:] == [top.id, top.id]
+    assert top.id not in ids[:-2]
+    used = [c[1].agents["inspector"].model for c in fake.calls]
+    assert used[-2:] == [top.id, top.id]
+
+
+class ValidationError(ValueError):
+    """Looks like pydantic's error: its text may carry model output."""
+
+
+def test_unexpected_error_aborts_with_type_name_only(
+    fake, mid, gemma, other, base_settings, tmp_path, monkeypatch, capsys
+):
+    _patch_round(monkeypatch, base_settings, tmp_path)
+    out = tmp_path / "out"
+    fake.script = [
+        lambda inp: _contract(inp),
+        ValidationError("input_value='SECRET-TRANSCRIPT-TEXT'"),
+        lambda inp: _contract(inp),
+    ]
+    with pytest.raises(SystemExit) as exc:
+        runner.run_round(0, [mid], [gemma, other], 1, 5.0, out)
+    assert exc.value.code == 1
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__
+    seen = capsys.readouterr()
+    text = seen.out + seen.err
+    assert "ValidationError" in text and "SECRET" not in text
+    assert f"round 0 aborted at be-mid {other.id} #0: ValidationError" in text
+    assert len(fake.calls) == 2
+    lines = (out / "runs.jsonl").read_text().splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["model_id"] == gemma.id
+
+
+def test_debug_reraises_with_traceback(
+    fake, mid, gemma, base_settings, tmp_path, monkeypatch
+):
+    _patch_round(monkeypatch, base_settings, tmp_path)
+    fake.script = [ValidationError("boom")]
+    with pytest.raises(ValidationError):
+        runner.run_round(
+            0, [mid], [gemma], 1, 5.0, tmp_path / "o", debug=True
+        )
+
+
+def test_mock_mode_is_refused(
+    fake, mid, gemma, base_settings, tmp_path, monkeypatch, capsys
+):
+    _patch_round(monkeypatch, base_settings, tmp_path)
+    monkeypatch.setattr(runner, "get_agent_runner", lambda agent: object())
+    fake.script = [lambda inp: _contract(inp)]
+    with pytest.raises(SystemExit) as exc:
+        runner.run_round(0, [mid], [gemma], 1, 5.0, tmp_path / "o")
+    assert exc.value.code == 1
+    assert "LLM_PROVIDER is mock: benchmark refused" in capsys.readouterr().out
+    assert fake.calls == []
+    assert not (tmp_path / "o" / "runs.jsonl").exists()
+
+
+def test_real_mode_is_not_refused(
+    fake, mid, gemma, base_settings, tmp_path, monkeypatch
+):
+    _patch_round(monkeypatch, base_settings, tmp_path)
+    monkeypatch.setattr(runner, "get_agent_runner", lambda agent: None)
+    fake.script = [lambda inp: _contract(inp)]
+    recs = runner.run_round(0, [mid], [gemma], 1, 5.0, tmp_path / "o")
+    assert [r.status for r in recs] == ["ok"]
+
+
 def test_estimate_values(gemma):
     est = runner.estimate(1, [gemma], 1, AgentOverrides())
     assert est["likely"] == pytest.approx(15 * (6000 * 0.2 + 300 * 0.4) / 1e6)
@@ -374,7 +521,7 @@ def test_load_models_file():
     assert ceilings[0].input_per_m <= 3.0
 
 
-def test_prices_not_below_llm_toml():
+def test_changed_price_vs_llm_toml_has_a_note():
     import tomllib
 
     cfg = Path(__file__).parents[3] / "configs" / "llm.toml"
@@ -392,17 +539,17 @@ def test_prices_not_below_llm_toml():
 
 
 def test_dry_run_builds_no_client(monkeypatch, capsys):
-    import app.agents.inspector.domain.metered_client as mc
+    import app.orchestrator.adapters.live.inspector as live
 
     def boom(*a, **k):
         raise AssertionError("client must not be built in dry-run")
 
-    monkeypatch.setattr(mc, "build_metered_chat_client", boom)
-    monkeypatch.setattr(runner, "LiveInspector", boom, raising=False)
+    monkeypatch.setattr(live, "build_metered_chat_client", boom)
+    monkeypatch.setattr(runner, "LiveInspector", boom)
     monkeypatch.setattr(runner, "load_settings", boom)
     monkeypatch.setattr(runner, "shared_call_logger", boom)
-    monkeypatch.setattr(runner, "run_round", boom)
     monkeypatch.setattr(runner, "run_one", boom)
+    monkeypatch.setattr(run, "run_round", boom)
     assert run.main(["--round", "0"]) == 0
     out = capsys.readouterr().out
     assert "likely" in out and "worst" in out and "0.50" in out
@@ -422,18 +569,32 @@ def test_dry_run_round1_output(capsys):
 
 def test_cli_run_calls_run_round(monkeypatch, capsys, tmp_path):
     seen = {}
+    custom = AgentOverrides(max_tokens=1234, timeout_s=7)
+    real_load = run.load_models
 
-    def fake_round(round_no, sessions, models, repeats, cap_usd, out_dir):
+    def load_custom(path):
+        models, _ = real_load(path)
+        return models, custom
+
+    def fake_round(
+        round_no, sessions, models, repeats, cap_usd, out_dir,
+        overrides=None, debug=False,
+    ):
         seen.update(
-            r=round_no, n=len(sessions), m=len(models), rep=repeats, cap=cap_usd
+            r=round_no, n=len(sessions), m=len(models), rep=repeats,
+            cap=cap_usd, ov=overrides, dbg=debug,
         )
         return []
 
+    monkeypatch.setattr(run, "load_models", load_custom)
     monkeypatch.setattr(run, "run_round", fake_round)
     monkeypatch.setattr(run, "OUT_ROOT", tmp_path)
     assert run.main(["--round", "0", "--run", "--cap", "0.25"]) == 0
     assert seen["r"] == 0 and seen["n"] == 1 and seen["rep"] == 1
     assert seen["cap"] == 0.25 and seen["m"] >= 6
+    assert seen["ov"] is custom and seen["dbg"] is False
+    assert run.main(["--round", "0", "--run", "--debug"]) == 0
+    assert seen["dbg"] is True
 
 
 def test_models_check_rows():

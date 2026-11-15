@@ -31,6 +31,11 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--run", action="store_true")
     p.add_argument("--models", help="comma-separated model ids to keep")
     p.add_argument("--cap", type=float, help="hard spending cap in USD")
+    p.add_argument(
+        "--debug",
+        action="store_true",
+        help="on an unexpected error, re-raise with the full traceback",
+    )
     return p
 
 
@@ -77,7 +82,14 @@ def main(argv: list[str] | None = None) -> int:
         print("dry-run: nothing was called")
         return 0
     run_round(
-        args.round, sessions, models, repeats, cap, OUT_ROOT / f"round-{args.round}"
+        args.round,
+        sessions,
+        models,
+        repeats,
+        cap,
+        OUT_ROOT / f"round-{args.round}",
+        overrides=overrides,
+        debug=args.debug,
     )
     return 0
 

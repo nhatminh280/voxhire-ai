@@ -5,6 +5,7 @@ transcript, the model's text or a key. Token counts and cost come from the
 LLM call log, not from the model's answer.
 """
 
+import copy
 import json
 import logging
 import re
@@ -14,7 +15,8 @@ import uuid
 from pathlib import Path
 
 from app.agents.inspector.domain.tools import quote_warning
-from app.contracts import EvaluationContract, ScoreColumn
+from app.contracts import EvaluationContract
+from app.infra.llm import get_agent_runner
 from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
 from app.llm.errors import (
@@ -69,7 +71,7 @@ def build_settings(
             "max_tokens": overrides.max_tokens,
             "timeout_s": overrides.timeout_s,
             "temperature": overrides.temperature,
-            "extra_body": dict(overrides.extra_body),
+            "extra_body": copy.deepcopy(overrides.extra_body),
         }
     )
     st.prices[model.id] = Price(
@@ -98,6 +100,14 @@ class _RetryProbe(logging.Handler):
             pass
 
 
+def _is_int(x: object) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _is_num(x: object) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
 def _usage(log_path: str, interview_id: str) -> tuple[int, int, int, float]:
     """(calls, tokens in, tokens out, cost) of one interview, from the log."""
     calls = tin = tout = 0
@@ -105,7 +115,7 @@ def _usage(log_path: str, interview_id: str) -> tuple[int, int, int, float]:
     path = Path(log_path)
     if not path.exists():
         return 0, 0, 0, 0.0
-    with path.open(encoding="utf-8") as f:
+    with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
                 row = json.loads(line)
@@ -115,10 +125,18 @@ def _usage(log_path: str, interview_id: str) -> tuple[int, int, int, float]:
                 continue
             if row.get("interview_id") != interview_id:
                 continue
+            # A budget-refused call never reached the network: not a call.
+            if row.get("cost_source") == "none":
+                continue
+            t_in = row.get("input_tokens") or 0
+            t_out = row.get("output_tokens") or 0
+            c = row.get("cost_usd") or 0.0
+            if not _is_int(t_in) or not _is_int(t_out) or not _is_num(c):
+                continue
             calls += 1
-            tin += row.get("input_tokens") or 0
-            tout += row.get("output_tokens") or 0
-            cost += row.get("cost_usd") or 0.0
+            tin += t_in
+            tout += t_out
+            cost += c
     return calls, tin, tout, cost
 
 
@@ -235,46 +253,72 @@ def run_round(
     cap_usd: float,
     out_dir: Path,
     overrides: AgentOverrides | None = None,
+    debug: bool = False,
 ) -> list[RunRecord]:
     """Run every (repeat, session, model); one shared budget for the round.
 
-    Each record is appended to ``out_dir/runs.jsonl`` as soon as it is done.
-    Once the budget is exhausted the remaining runs are recorded as
-    ``budget`` without any call.
+    The ceiling model always runs last, after every other model, whatever
+    the order of ``models``. Each record is appended to
+    ``out_dir/runs.jsonl`` as soon as it is done. Once the budget is
+    exhausted the remaining runs are recorded as ``budget`` without any
+    call. An unexpected error aborts the round with one line naming only
+    its type (its text may hold model or transcript text); ``debug``
+    re-raises it with the traceback instead.
     """
+    if get_agent_runner(AGENT) is not None:
+        print("LLM_PROVIDER is mock: benchmark refused")
+        raise SystemExit(1)
     overrides = overrides or AgentOverrides()
     base = load_settings()
     call_logger = shared_call_logger()
     budget = Budget(cap_usd)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(models, key=lambda m: m.ceiling)  # stable
+    groups = [
+        [m for m in ordered if not m.ceiling],
+        [m for m in ordered if m.ceiling],
+    ]
     records: list[RunRecord] = []
     exhausted = False
     with (out / "runs.jsonl").open("a", encoding="utf-8") as sink:
-        for run_idx in range(repeats):
-            for s in sessions:
-                for model in models:
-                    if exhausted:
-                        rec = _skipped(s, model, run_idx)
-                    else:
-                        rec = run_one(
-                            s,
-                            model,
-                            build_settings(base, model, overrides),
-                            budget,
-                            call_logger,
-                            run_idx,
+        for group in groups:
+            for run_idx in range(repeats):
+                for s in sessions:
+                    for model in group:
+                        if exhausted:
+                            rec = _skipped(s, model, run_idx)
+                        else:
+                            try:
+                                rec = run_one(
+                                    s,
+                                    model,
+                                    build_settings(base, model, overrides),
+                                    budget,
+                                    call_logger,
+                                    run_idx,
+                                )
+                            except Exception as exc:
+                                if debug:
+                                    raise
+                                print(
+                                    f"round {round_no} aborted at {s.id} "
+                                    f"{model.id} #{run_idx}: "
+                                    f"{type(exc).__name__}",
+                                    flush=True,
+                                )
+                                raise SystemExit(1) from None
+                            exhausted = rec.status == "budget"
+                        sink.write(rec.model_dump_json() + "\n")
+                        sink.flush()
+                        records.append(rec)
+                        print(
+                            f"round {round_no} {rec.session_id} "
+                            f"{rec.model_id} #{rec.run_idx} {rec.status} "
+                            f"cost={rec.cost_usd:.4f} "
+                            f"spent={budget.spent_usd:.4f}",
+                            flush=True,
                         )
-                        exhausted = rec.status == "budget"
-                    sink.write(rec.model_dump_json() + "\n")
-                    sink.flush()
-                    records.append(rec)
-                    print(
-                        f"round {round_no} {rec.session_id} {rec.model_id} "
-                        f"#{rec.run_idx} {rec.status} "
-                        f"cost={rec.cost_usd:.4f} spent={budget.spent_usd:.4f}",
-                        flush=True,
-                    )
     return records
 
 
