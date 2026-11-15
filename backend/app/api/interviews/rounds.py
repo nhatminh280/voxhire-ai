@@ -14,7 +14,9 @@ from app.api.deps import STAFF_ONLY
 from app.api.interviews._shared import _get_or_404
 from app.common.enums import InterviewStatus, SessionMode, is_allowed_session_mode
 from app.databases.session import get_session
+from app.models.bank import QuestionSet
 from app.models.session import InterviewSession
+from app.schemas.bank import QuestionSetOut, SaveQuestionSet
 from app.schemas.session import (
     UNTIMED_AI_KINDS,
     SessionCreate,
@@ -129,3 +131,34 @@ async def put_structure(
     await db.commit()
     await db.refresh(target)
     return _out(target)
+
+
+@router.post(
+    "/interviews/{interview_id}/plan/questions/save-as-set",
+    response_model=QuestionSetOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[STAFF_ONLY],
+    summary="Save the case's reviewed plan questions as a reusable question set",
+)
+async def save_plan_questions(
+    interview_id: uuid.UUID, req: SaveQuestionSet, db: AsyncSession = Depends(get_session)
+) -> QuestionSet:
+    interview = await _get_or_404(db, interview_id)
+    questions = [
+        {"text": q["text"], "must_ask": bool(q.get("required")), "skippable": False,
+         "rubric_ref": None}
+        for phase in (interview.plan or {}).get("phases") or []
+        for q in phase.get("questions") or []
+        if q.get("text")
+    ]
+    if not questions:
+        raise HTTPException(status.HTTP_409_CONFLICT, "the plan has no questions yet")
+    saved = QuestionSet(
+        name=req.name, type=req.type, language=interview.language or "en",
+        questions=questions, version=1, status="approved", history=[],
+        created_by=interview.created_by,
+    )
+    db.add(saved)
+    await db.commit()
+    await db.refresh(saved)
+    return saved

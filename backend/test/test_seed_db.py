@@ -89,6 +89,7 @@ async def seeded():
 EXPECTED_COUNTS = {
     "users": 1,
     "interviews": 5,
+    "bank_items": 3,
     "draft": 1,
     "completed": 1,
     "scheduled": 1,

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, candidates, health, interviews
+from app.api import auth, banks, candidates, health, interviews
 from app.common.log_setup import InterviewContextMiddleware, configure_logging
 from app.config import settings
 from app.databases.clickhouse import close_clickhouse, init_clickhouse
@@ -61,6 +61,7 @@ app.include_router(health.router, prefix=settings.api_prefix)
 app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(interviews.router, prefix=settings.api_prefix)
 app.include_router(candidates.router, prefix=settings.api_prefix)
+app.include_router(banks.router, prefix=settings.api_prefix)
 
 
 @app.get("/", include_in_schema=False)

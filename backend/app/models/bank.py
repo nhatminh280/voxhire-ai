@@ -31,12 +31,16 @@ class _BankItem:
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+    # Earlier versions [{version, ...content fields}], so a structure that
+    # still references id@<older version> resolves to what HR picked.
+    history: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
 
 
 class Problem(_BankItem, Base):
     """A coding / project / quiz problem."""
 
     __tablename__ = "problems"
+    CONTENT = ("title", "kind", "difficulty", "statement", "starter_code", "content", "tags")
 
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # dsa | project | quiz
@@ -52,6 +56,7 @@ class QuestionSet(_BankItem, Base):
     """An ordered list of spoken questions (QA / behavioral)."""
 
     __tablename__ = "question_sets"
+    CONTENT = ("name", "type", "language", "questions")
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     type: Mapped[str] = mapped_column(String(16), nullable=False)  # qa | behavioral | oa
@@ -62,6 +67,7 @@ class QuestionSet(_BankItem, Base):
 
 class Rubric(_BankItem, Base):
     __tablename__ = "rubrics"
+    CONTENT = ("name", "criteria")
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     # [{name, weight, anchors}]
