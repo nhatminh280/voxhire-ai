@@ -1,0 +1,43 @@
+# Models under test and the Inspector's shared LLM settings (spec 9b).
+# Prices are USD per 1M tokens; the ones already in configs/llm.toml [prices]
+# are copied from there.
+
+[agent]
+max_tokens = 4096
+timeout_s = 120
+temperature = 0.3
+extra_body = { reasoning = { enabled = false } }
+
+[[models]]
+id = "google/gemma-4-31b-it"
+input_per_m = 0.20
+output_per_m = 0.40
+
+[[models]]
+id = "qwen/qwen3.8-27b"
+input_per_m = 0.15
+output_per_m = 1.875
+note = "Giá theo OpenRouter /models ngày 2026-11-16 (chưa có trong configs/llm.toml)."
+
+[[models]]
+id = "minimax/minimax-m3"
+input_per_m = 0.30
+output_per_m = 1.20
+
+[[models]]
+id = "google/gemini-3.1-flash-lite"
+input_per_m = 0.25
+output_per_m = 1.50
+
+[[models]]
+id = "qwen/qwen3-30b-a3b-instruct-2507"
+input_per_m = 0.10
+output_per_m = 0.30
+note = "Không có tham số reasoning (bản instruct). Giá vào theo OpenRouter 2026-11-16: 0,10 (configs/llm.toml ghi 0,09)."
+
+[[models]]
+id = "anthropic/claude-sonnet-5.5"
+input_per_m = 2.00
+output_per_m = 10.00
+ceiling = true
+note = "Model trần: có tools, giá vào 2 USD/1M (<= 3), bản ổn định (không :batch), dòng Sonnet mạnh về gọi công cụ. Không vào top 2."
