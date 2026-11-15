@@ -190,7 +190,7 @@ def new_context(interview_id: str, request: InterviewRequest,
 
 
 def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
-    """Apply one event. Deadlines reached by ``event.ts`` fire first."""
+    """Apply one event. Deadlines reached by ``event.ts`` fire first, except for ``worker_lost`` (no clock event)."""
     new = ctx.model_copy(deep=True)
     start = (new.state, new.problem_index)
     # worker_lost is no clock event: in screening/ai only the worker (and its "do not talk over the candidate" rule)

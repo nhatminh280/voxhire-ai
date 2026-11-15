@@ -10,6 +10,7 @@ move a deadline. After a restart a session is re-opened from its checkpoints (R1
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import time
@@ -308,8 +309,8 @@ class SessionStore:
         its own before any event that finds the deadline due (stamped just before the deadline) and
         before a ``candidate_left``. With an item open, the line is applied at once, after the outbox.
 
-        v2 worker clock (spec 3.6): every call with ``caller="worker"`` restarts the session's silence time (an idle
-        tick too); ``worker_lost`` (``STORE_EVENTS``) is accepted from ``caller="sweeper"`` only, and is applied
+        v2 worker clock (spec 3.6): every call with ``caller="worker"`` restarts the session's silence time when it
+        starts and again when it ends (an idle tick too); ``worker_lost`` (``STORE_EVENTS``) is accepted from ``caller="sweeper"`` only, and is applied
         only if, under the session's lock, the silence is still long enough (the worker may have called first).
         An event not applied for that reason comes back with ``rejected`` set.
 
@@ -319,15 +320,15 @@ class SessionStore:
         """
         self._check_id(interview_id)
         ev = self._parse(self._stamp(event), store_ok=caller == "sweeper")  # validate before waiting for the lock
-        async with self._lock(interview_id):
+        async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
             # Stamp again: events queued on the lock must not carry a time older than the
             # follow-ups of the call ahead of them (ts must never go backwards).
             now = self._clock()
             ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
             ctx = await self._ctx(session)
-            if caller == "worker" and ctx.spec is not None:
-                self._watch[interview_id] = _Watch(last_at=now)  # alive; ``_index`` drops it if the state has no room
+            if caller == "worker" and ctx.spec is not None and (ctx.state in _ROOM_STATES or interview_id in self._watch):
+                self._watch[interview_id] = _Watch(last_at=now)  # alive (a call that fails early still shows it)
             if ev.event_id is not None:
                 seen = await self._seen(interview_id, ev.event_id, session, ctx)
                 if seen is not None:
@@ -562,6 +563,21 @@ class SessionStore:
             raise BadRequest([{"loc": ["type"], "type": "value_error"}],
                              f"{ev.type!r} is produced by the runner, not sent from outside")
         return ev
+
+    @contextlib.asynccontextmanager
+    async def _worker_call_ends(self, interview_id: str, caller: str | None):
+        """Around a locked ``send``: a worker call restarts its silence time when it ENDS, still under the lock.
+
+        A call can take long (a Q&A turn waits for the LLM): measured from its start, a sweeper ``worker_lost``
+        that queued on the lock would find the worker "silent" for the whole call. Only a watch that exists is
+        refreshed (``_index`` makes it when the state enters a room, and drops it when the state has none).
+        """
+        try:
+            yield
+        finally:
+            watch = self._watch.get(interview_id)
+            if caller == "worker" and watch is not None:
+                watch.last_at, watch.stage = self._clock(), 0
 
     def _check_worker_lost(self, interview_id: str, ctx: InterviewContext, ev: Event,
                            now: float) -> tuple[Event, int] | None:

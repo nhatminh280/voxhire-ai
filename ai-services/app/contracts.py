@@ -1292,7 +1292,10 @@ class WorkerDegraded(_Event):
 class WorkerLost(_Event):
     """v2, internal: the store saw no worker event for ``silent_s`` seconds in a room session (spec 3.6).
 
-    Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it.
+    Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it. Two steps, told apart by ``silent_s``:
+    below ``worker_lost_hr_s`` it is the notice (``NotifyHr worker_lost``, nothing else changes); from there a
+    screening/ai session goes to ``awaiting_hr``. The store sends the notice step with ``silent_s`` capped at
+    ``worker_lost_hr_s - 1``, so a late sweeper still tells HR first and escalates one round later.
     """
 
     type: Literal["worker_lost"] = "worker_lost"

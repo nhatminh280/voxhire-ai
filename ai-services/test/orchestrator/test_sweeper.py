@@ -13,7 +13,7 @@ from app.orchestrator.errors import BadRequest
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.sessions import SessionStore, SweepResult, sweep_due_at
 from test.orchestrator.factories import V2_T0, FakeClock, S, make_spec, v2_ctx
-from test.orchestrator.test_sessions import REQ, _complete, _join, _says, _state
+from test.orchestrator.test_sessions import REQ, _complete, _factory, _join, _says, _state
 
 RULES = TimingRules()
 JOINED = {"type": "candidate_joined"}
@@ -151,7 +151,9 @@ async def test_v2_quan_sat_cap_ends_without_worker(store, clock):
     assert ctx.state.value == "evaluating" and ctx.end_reason.value == "time_cap"
 
 
-async def test_v2_screening_ai_in_session_is_never_swept(store, clock):
+async def test_v2_screening_ai_in_session_is_never_ticked(store, clock):
+    """The sweeper never ticks a screening/ai room (only the worker's tick moves its part clocks). One round: the
+    ``worker_lost`` notice of a silent worker is sent, but it does not move the state (escalation: later rounds)."""
     spec = make_spec()
     sid = spec.session_id
     await store.create_v2(spec)
@@ -588,6 +590,47 @@ async def test_worker_lost_is_not_applied_when_the_worker_came_back_first(store,
     monkeypatch.undo()
     assert (await store.get(sid)).state == "in_qa"
     assert store._watch[sid].stage == 0 and store._watch[sid].last_at == clock()
+
+
+class _ClockMovingInterview:
+    """Mock interview whose turns take ``seconds`` on the fake clock once ``armed`` (an LLM that answers slowly)."""
+
+    def __init__(self, clock, seconds):
+        self._inner = mock_ports().interview
+        self._clock, self._seconds, self.armed = clock, seconds, False
+
+    def next_turn(self, ctx, trigger):
+        if self.armed:
+            self._clock.advance(self._seconds)
+        return self._inner.next_turn(ctx, trigger)
+
+
+async def test_slow_worker_call_counts_from_its_end(saver, clock, tmp_path):
+    slow = _ClockMovingInterview(clock, 130)  # one answer takes 130 s inside the store's lock
+    store = SessionStore(_factory(slow), saver, clock, report_dir=tmp_path)
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")
+    await store.send(sid, PRECHECK, caller="backend")
+    await store.send(sid, TICK, caller="worker")
+    slow.armed = True
+    await store.send(sid, {"type": "candidate_spoke", "text": "em tra loi", "event_id": "w-1"}, caller="worker")
+    assert store._watch[sid].last_at == clock()  # stamped when the call ended, not when it took the lock
+    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)  # no false notice or escalation
+    assert (await store.get(sid)).state == "in_qa"
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1  # a real silence is still found
+
+
+async def test_worker_call_that_fails_in_a_non_room_state_leaves_no_watch(store):
+    spec = make_spec("oa")
+    await store.create_v2(spec)
+    with pytest.raises(BadRequest):  # candidate_mic is for screening/ai only
+        await store.send(spec.session_id, {"type": "candidate_mic", "muted": True, "event_id": "m-1"}, caller="worker")
+    assert store._watch == {}
+    await store.send(spec.session_id, TICK, caller="worker")  # scheduled: not in a room either
+    assert store._watch == {}
 
 
 async def test_leaving_the_room_drops_the_watch(store, clock):
