@@ -346,6 +346,14 @@ def make_inspector_tools(
 
         Scores accumulate in session state and will all be included in finalize_scorecard().
         Ground every score in evidence — do NOT invent answers the candidate never gave."""
+        if req.score_columns is not None:
+            allowed = [c.value for c in req.score_columns]
+            if name not in allowed:
+                return (
+                    f"Error: '{name}' is not allowed. Score ONLY these"
+                    f" columns, using the exact names: {', '.join(allowed)}."
+                    " Nothing was recorded."
+                )
         comp = CompetencyScore(
             name=name,
             score=score,

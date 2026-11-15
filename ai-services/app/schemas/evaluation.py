@@ -11,6 +11,8 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
+from app.contracts import ScoreColumn
+
 
 class Track(str, Enum):
     """Role type → decides which charts the report contains."""
@@ -173,6 +175,14 @@ class EvaluationRequest(BaseModel):
     )
     proctor_events: list[dict] = Field(
         default_factory=list, description="Anti-cheating signals from the session"
+    )
+    score_columns: list[ScoreColumn] | None = Field(
+        default=None,
+        description=(
+            "Orchestrator path only: the fixed scoring columns. When set, "
+            "score_competency accepts only these names; None (HTTP path) "
+            "keeps free competency names."
+        ),
     )
 
 

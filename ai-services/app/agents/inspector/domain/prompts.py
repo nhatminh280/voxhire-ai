@@ -117,11 +117,19 @@ def build_user_prompt(req: EvaluationRequest, track: str) -> str:
     """Kick-off message: just enough for the agent to know who, which role, which track.
     Everything else (transcript, coding, criteria) the agent pulls through tools."""
     name = _LANG_NAME[_norm_lang(req.language)]
+    columns = ""
+    if req.score_columns is not None:
+        names = ", ".join(c.value for c in req.score_columns)
+        columns = (
+            f"Score columns: {names}. Call score_competency ONLY with these"
+            " exact names, once per column; any other name is rejected.\n"
+        )
     return (
         f"Evaluate the following candidate and produce a ScoreCard using your tools.\n\n"
         f"Candidate: {req.candidate_name}\n"
         f"Position: {req.position or 'Unspecified'}\n"
         f"Track: {track}\n"
+        f"{columns}"
         f"Report language: {name} — write ALL narrative fields in {name}.\n\n"
         f"Start by calling get_evaluation_brief(), then proceed through the workflow."
     )
