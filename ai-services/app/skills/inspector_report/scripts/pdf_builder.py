@@ -117,6 +117,9 @@ _L: dict[str, dict[str, str]] = {
         "high_sev":      "High-severity:",
         "breakdown":     "Breakdown",
         "tests_passed":  "Tests passed",
+        "code_runs":     "Tests passed: {passed}/{total} (source: {src})",
+        "src_judge":     "judge",
+        "src_raw_run":   "raw run",
         "sec_coverage":  "Question Coverage",
         "cov_planned":   "Planned questions",
         "cov_asked":     "Asked",
@@ -189,6 +192,9 @@ _L: dict[str, dict[str, str]] = {
         "high_sev":      "Mức nghiêm trọng:",
         "breakdown":     "Phân loại",
         "tests_passed":  "Số test đạt",
+        "code_runs":     "Số test đạt: {passed}/{total} (nguồn: {src})",
+        "src_judge":     "judge",
+        "src_raw_run":   "kết quả chạy thô",
         "sec_coverage":  "Độ phủ câu hỏi",
         "cov_planned":   "Câu hỏi theo kế hoạch",
         "cov_asked":     "Đã hỏi",
@@ -793,6 +799,17 @@ def _coverage_md_lines(cov: CoverageSummary, t: dict[str, str]) -> list[str]:
     return lines
 
 
+def _code_runs_line(runs: object, t: dict[str, str]) -> str:
+    """One bilingual line for ScoreCard.code_runs; '' when there is none."""
+    if runs is None:
+        return ""
+    return t["code_runs"].format(
+        passed=runs.passed,
+        total=runs.total,
+        src=t[f"src_{runs.source}"],
+    )
+
+
 def build_markdown(
     sc: ScoreCard,
     integ: IntegritySummary | None,
@@ -860,6 +877,16 @@ def build_markdown(
             )
         if ce.notes:
             lines.append(f"\n{ce.notes}")
+
+    # Code-filled run summary (B3): right under the coding section if present,
+    # otherwise right after the executive summary.
+    runs_line = _code_runs_line(getattr(sc, "code_runs", None), t)
+    if runs_line:
+        if sc.coding_eval:
+            lines += ["", runs_line]
+        else:
+            at = lines.index(f"## {t['sec_profile']}")
+            lines[at:at] = [runs_line, ""]
 
     if sc.strengths or sc.concerns or sc.red_flags:
         lines += ["", f"## {t['sec_strconc']}"]

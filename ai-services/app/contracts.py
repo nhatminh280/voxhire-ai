@@ -522,6 +522,24 @@ class CodingEval(BaseModel):
     notes: str = ""
 
 
+class CodeRunSummary(BaseModel):
+    """Tests passed/total from real run results, with where the number came from.
+
+    Filled by code only, never by the LLM (B3). Not named ``Test*`` so pytest
+    does not try to collect it.
+    """
+
+    passed: int = Field(..., ge=0)
+    total: int = Field(..., ge=0)
+    source: Literal["judge", "raw_run"]
+
+    @model_validator(mode="after")
+    def _passed_within_total(self) -> "CodeRunSummary":
+        if self.passed > self.total:
+            raise ValueError("passed cannot exceed total")
+        return self
+
+
 class SkillFinding(BaseModel):
     """Evidence for one JD skill, shown to HR under its score column (I3)."""
 
@@ -546,6 +564,7 @@ class ScoreCard(BaseModel):
     concerns: list[str] = Field(default_factory=list)
     red_flags: list[str] = Field(default_factory=list)
     coding_eval: CodingEval | None = None
+    code_runs: CodeRunSummary | None = None  # Code-filled only (B3), never LLM.
     skill_findings: list[SkillFinding] = Field(default_factory=list)
     next_steps: str | None = None
 
