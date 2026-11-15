@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import auth, banks, candidates, health, interviews
+from app.common.idempotency import IdempotencyMiddleware
 from app.common.log_setup import InterviewContextMiddleware, configure_logging
 from app.config import settings
 from app.databases.clickhouse import close_clickhouse, init_clickhouse
@@ -48,6 +49,9 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
+# Innermost: a resent mutation (X-Event-Id) is applied once (SOW-08); the
+# replayed answer still goes through the log context and CORS below.
+app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(InterviewContextMiddleware)
 app.add_middleware(
     CORSMiddleware,

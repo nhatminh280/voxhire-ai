@@ -1,6 +1,7 @@
 """Alembic migrations against a REAL Postgres (task 1.2).
 
 - A fresh database is built by the revisions and matches the models (no drift).
+- A database at the baseline is upgraded in place to the latest revision.
 - A pre-Alembic database (tables, no alembic_version) is refused untouched:
   its data is disposable, it is dropped and re-created instead.
 
@@ -13,6 +14,7 @@ import os
 
 import pytest
 import pytest_asyncio
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import inspect, text
@@ -27,7 +29,9 @@ if not TEST_DB_URL:
     )
 
 import app.models  # noqa: F401  (register every table)
-from app.databases.session import Base, _migrate
+from app.databases.session import Base, _alembic_config, _migrate
+
+HEAD = "0002"
 
 _BASE, _NAME = TEST_DB_URL.rsplit("/", 1)
 SCRATCH_URL = f"{_BASE}/{_NAME}_migrations"
@@ -63,7 +67,7 @@ async def test_fresh_database_is_built_by_the_revisions(engine):
     async with engine.begin() as conn:
         await conn.run_sync(_migrate)
     async with engine.connect() as conn:
-        assert await conn.run_sync(_version) == "0001"
+        assert await conn.run_sync(_version) == HEAD
         assert await conn.run_sync(_drift) == []
 
 
@@ -72,7 +76,19 @@ async def test_second_boot_is_a_no_op(engine):
         async with engine.begin() as conn:
             await conn.run_sync(_migrate)
     async with engine.connect() as conn:
-        assert await conn.run_sync(_version) == "0001"
+        assert await conn.run_sync(_version) == HEAD
+
+
+async def test_a_baseline_database_is_upgraded_in_place(engine):
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda c: command.upgrade(_alembic_config(c), "0001"))
+    async with engine.connect() as conn:
+        assert not await conn.run_sync(lambda c: inspect(c).has_table("answers"))
+    async with engine.begin() as conn:
+        await conn.run_sync(_migrate)
+    async with engine.connect() as conn:
+        assert await conn.run_sync(_version) == HEAD
+        assert await conn.run_sync(_drift) == []
 
 
 async def test_pre_alembic_database_is_refused_untouched(engine):

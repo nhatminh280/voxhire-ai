@@ -92,9 +92,21 @@ async def send_event_now(interview: Interview, event: dict) -> dict:
 
     Raises on transport/HTTP failure; ordering with the fire-and-forget
     forwards is not needed for the events sent this way (HR actions)."""
-    url = f"{settings.orchestrator_url.rstrip('/')}/sessions/{interview.id}/events"
+    return await _post_now(interview, "events", event)
+
+
+async def resume_now(interview: Interview, by: str) -> dict:
+    """``POST /sessions/{id}/resume {by}`` (SOW-08): leave ``paused``. Raises like
+    ``send_event_now``; a session that is not paused comes back ``rejected``."""
+    return await _post_now(interview, "resume", {"by": by})
+
+
+async def _post_now(interview: Interview, path: str, body: dict) -> dict:
+    # The Orchestrator keys by session (= the interview id for the first one).
+    sid = interview.active_session.id
+    url = f"{settings.orchestrator_url.rstrip('/')}/sessions/{sid}/{path}"
     async with httpx.AsyncClient(timeout=settings.orchestrator_event_timeout) as client:
-        resp = await client.post(url, json=event)
+        resp = await client.post(url, json=body)
         resp.raise_for_status()
         return resp.json()
 

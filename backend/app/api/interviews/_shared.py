@@ -220,6 +220,9 @@ async def _evaluate_background(
         )
 
 
+_ENDED = (InterviewStatus.EVALUATING, InterviewStatus.COMPLETED, InterviewStatus.CANCELED)
+
+
 async def _end_session(
     session: AsyncSession,
     interview: Interview,
@@ -234,7 +237,14 @@ async def _end_session(
     Marks the interview EVALUATING, logs the end (with the acting side),
     kicks off the background Inspector run, and broadcasts ``control:end`` so
     the worker leaves and the candidate browser finalizes its recording.
+
+    Applied once (SOW-08): a session already ended — evaluating, completed,
+    or canceled by HR — is left as it is, so a resent or second end (the
+    worker after an HR cancel, the candidate after HR's end) never scores it
+    again.
     """
+    if interview.status in _ENDED:
+        return
     proctor_logs = await activity_log_service.get_by_type(
         session, interview.id, "proctor_violation"
     )

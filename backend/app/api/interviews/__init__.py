@@ -17,6 +17,7 @@ Layout:
                    control, proctoring, end, SSE events.
 - ``assignment`` — run code, coding assistant, assignment generate/submit.
 - ``reports``    — report fetch + PDF download.
+- ``control``    — AI-led answers; HR resume / reschedule / cancel (SOW-08).
 
 Include order preserves the pre-split registration order where it matters for
 path matching: ``/slots`` (generation) must be registered before the
@@ -35,6 +36,7 @@ from fastapi.routing import APIRoute
 
 from app.api.interviews import (
     assignment,
+    control,
     generation,
     hr,
     reports,
@@ -49,6 +51,7 @@ router.include_router(session.router)
 router.include_router(assignment.router)
 router.include_router(reports.router)
 router.include_router(rounds.router)
+router.include_router(control.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any
@@ -70,13 +73,15 @@ _LIVE_SUFFIXES = {
     "report", "report.pdf",
     # generation: approve / re-invite one session (task 2.6)
     "approve", "resend-invite",
+    # control: answers + HR resume / reschedule / cancel (task 3.13)
+    "answers", "resume", "reschedule", "cancel",
 }
 _CASE_PREFIX = "/interviews/{interview_id}/"
 
 
 def _session_routes() -> APIRouter:
     sessions = APIRouter(tags=["sessions"])
-    for module in (generation, hr, session, assignment, reports):
+    for module in (generation, hr, session, assignment, reports, control):
         for route in module.router.routes:
             if not isinstance(route, APIRoute) or not route.path.startswith(_CASE_PREFIX):
                 continue
