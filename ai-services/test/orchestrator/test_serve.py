@@ -1,6 +1,8 @@
 """HTTP server: endpoints of the API contract, error mapping, Postgres checkpoints."""
 
+import logging
 import os
+import time
 import uuid
 
 import pytest
@@ -8,8 +10,10 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import SeniorityLevel
+from app.orchestrator import serve
 from app.orchestrator.config import TimingRules
 from app.orchestrator.adapters.mock import mock_ports
+from app.orchestrator.registry import MemoryRegistry
 from app.orchestrator.serve import _asr_log_route, _server_config, build_app, postgres_checkpointer
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore
 from test.orchestrator.factories import FakeClock, make_request
@@ -303,3 +307,130 @@ def test_v1_500_log_has_no_error_message(client, monkeypatch, caplog):
     assert r.status_code == 500
     assert "MARKER-CHU-UNG-VIEN" not in caplog.text and all(rec.exc_info is None for rec in caplog.records)
     assert any("ValueError" in rec.getMessage() for rec in caplog.records)
+
+
+# ----- C1: the background sweeper -----------------------------------------------------------------------
+
+
+def _wait_for(check, timeout=3.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _left_session(c):
+    """A session in Q&A whose candidate left: ``disconnected``, no worker around."""
+    c.post("/sessions", json=BODY)
+    for ev in (JOINED, {"type": "precheck_result", "passed": True, "consent": True}, {"type": "part_submitted"},
+               {"type": "tick"}):
+        assert c.post("/sessions/int-1/events", json=ev).status_code == 200
+    assert c.post("/sessions/int-1/events", json={"type": "candidate_left"}).json()["state"] == "disconnected"
+
+
+def _spy_store(monkeypatch, store, *, first_sweep_fails=False, reopen_fails=False):
+    calls = {"reopen": 0, "sweep": 0}
+    real_sweep = store.sweep_due
+
+    async def reopen():
+        calls["reopen"] += 1
+        if reopen_fails:
+            raise OSError("reopen-secret")
+        return 0
+
+    async def sweep():
+        calls["sweep"] += 1
+        if first_sweep_fails and calls["sweep"] == 1:
+            raise RuntimeError("sweep-secret")
+        return await real_sweep()
+
+    monkeypatch.setattr(store, "reopen", reopen)
+    monkeypatch.setattr(store, "sweep_due", sweep)
+    monkeypatch.setattr(serve, "SWEEP_S", 0.01)
+    return calls
+
+
+def test_sweep_interval_is_five_seconds():
+    assert serve.SWEEP_S == 5.0
+
+
+def test_lifespan_starts_and_cancels_sweeper(monkeypatch):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store)
+    shutdown_saw = {}
+    with TestClient(build_app(store, on_shutdown=lambda: shutdown_saw.update(sweeps=calls["sweep"]))):
+        assert _wait_for(lambda: calls["sweep"] >= 2)
+        assert calls["reopen"] == 1  # once, before the loop
+    after = calls["sweep"]
+    time.sleep(0.1)
+    assert calls["sweep"] == after  # cancelled: no sweep after shutdown
+    assert shutdown_saw  # on_shutdown still ran
+
+
+def test_sweep_off_starts_nothing(monkeypatch):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store)
+    with TestClient(build_app(store, sweep=False)):
+        time.sleep(0.15)
+    assert calls == {"reopen": 0, "sweep": 0}
+
+
+def test_sweeper_survives_a_failing_sweep(monkeypatch, caplog):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store, first_sweep_fails=True)
+    with caplog.at_level(logging.INFO), TestClient(build_app(store)):
+        assert _wait_for(lambda: calls["sweep"] >= 3)  # the loop kept going after the first one raised
+    failed = [r.getMessage() for r in caplog.records if "sweep failed" in r.getMessage()]
+    assert failed == ["sweep failed (RuntimeError)"]  # the class only, no message
+    assert not any("sweep-secret" in r.getMessage() or r.exc_info for r in caplog.records)
+
+
+def test_sweeper_survives_a_failing_reopen(monkeypatch, caplog):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store, reopen_fails=True)
+    with caplog.at_level(logging.INFO), TestClient(build_app(store)):
+        assert _wait_for(lambda: calls["sweep"] >= 2)
+    assert any("(OSError)" in r.getMessage() for r in caplog.records)
+    assert not any("reopen-secret" in r.getMessage() for r in caplog.records)
+
+
+def test_sweeper_logs_info_only_when_a_round_did_something(monkeypatch, caplog):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store)
+    with caplog.at_level(logging.INFO), TestClient(build_app(store)):
+        assert _wait_for(lambda: calls["sweep"] >= 5)  # many empty rounds
+    assert not [r for r in caplog.records if r.name == serve.logger.name and r.levelno == logging.INFO]
+
+
+def test_sweeper_ends_a_left_session_without_any_worker(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(serve, "SWEEP_S", 0.01)
+    with TestClient(build_app(SessionStore(mock_ports, MemorySaver(), clock))) as c:
+        _left_session(c)
+        clock.advance(301)
+        assert _wait_for(lambda: c.get("/sessions/int-1").json()["state"] == "awaiting_hr")
+
+
+def test_restart_reopens_a_stuck_session_and_sweeps_it(monkeypatch):
+    clock = FakeClock()
+    saver = MemorySaver()
+    registry = MemoryRegistry()  # the database both processes share
+    monkeypatch.setattr(serve, "SWEEP_S", 0.01)
+    with TestClient(build_app(SessionStore(mock_ports, saver, clock, registry=registry), sweep=False)) as c:
+        _left_session(c)  # the first process
+    clock.advance(301)
+    store = SessionStore(mock_ports, saver, clock, registry=registry)  # a restart: nothing open in memory
+    results = []
+    real_sweep = store.sweep_due
+
+    async def recording_sweep():
+        results.append(await real_sweep())
+        return results[-1]
+
+    monkeypatch.setattr(store, "sweep_due", recording_sweep)
+    with TestClient(build_app(store)) as c:
+        # no request touches the session: the registry row and the sweep alone must tick it
+        assert _wait_for(lambda: sum(r.ticked for r in results) == 1)
+        assert c.get("/sessions/int-1").json()["state"] == "awaiting_hr"

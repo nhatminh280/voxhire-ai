@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel, Field, ValidationError
@@ -41,7 +41,7 @@ from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, safe_errors
-from app.orchestrator.fsm import mic_line_due
+from app.orchestrator.fsm import mic_line_due, silent
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
@@ -137,6 +137,34 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     return min(due) if due else None
 
 
+def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
+    """When the sweeper must tick this session although no worker may be around, or ``None`` (C1, spec 3.6).
+
+    A session that waits for HR or is being evaluated has no due time here (waves 2 and 3 add the HR reminders and
+    the evidence deadline). A v1 session is swept only while ``disconnected``: its rejoin window must run out
+    even when the candidate closed the tab, and in-session states have a worker ticking them. A v2 ``screening``/``ai``
+    session is swept only at ``scheduled`` and ``disconnected`` (in the room the worker ticks; a sweeper tick would
+    ignore the worker's "do not talk over the candidate" rule). An ``oa`` or ``quan_sat`` session has no AI voice
+    and its clocks are the server's: every ``next_due`` moment counts.
+    """
+    if ctx.state.value in END_STATES:
+        return None
+    if ctx.spec is None:
+        return ctx.deadline if ctx.state == S.disconnected else None
+    if silent(ctx):
+        return next_due(ctx, rules)
+    if ctx.state in (S.scheduled, S.disconnected):
+        return next_due(ctx, rules)
+    return None
+
+
+class SweepResult(NamedTuple):
+    """One sweeper round: sessions ticked, and sessions whose worker was found lost (wave 1 task 13)."""
+
+    ticked: int
+    worker_lost: int
+
+
 class SessionStore:
     """Create, drive and re-open interview sessions; safe to call from many coroutines."""
 
@@ -179,7 +207,7 @@ class SessionStore:
         async with self._lock(interview_id):
             if interview_id in self._sessions or await self._has_checkpoint(interview_id):
                 session = await self._open(interview_id)
-                return await self._view(session, created=False)
+                return await self._view(session, created=False, index=True)
             request = request.model_copy(update={"scheduled_at": self._clock()})  # server time (#19)
 
             def make() -> tuple[Session, list[dict[str, Any]]]:  # one thread: factory, FSM, trace read
@@ -189,7 +217,7 @@ class SessionStore:
 
             session, trace = await asyncio.to_thread(make)
             self._sessions[interview_id] = session
-            return await self._view(session, created=True, trace=trace)
+            return await self._view(session, created=True, trace=trace, index=True)
 
     async def create_v2(self, spec: SessionCreate) -> SessionView:
         """Start a v2 session at ``scheduled``: no port is called (no plan, no link, no LLM).
@@ -205,7 +233,7 @@ class SessionStore:
                 session = await self._open(session_id)
                 if (await self._ctx(session)).create_hash != body_hash:
                     raise Conflict(f"session {session_id!r} exists with a different body")
-                return await self._view(session, created=False)
+                return await self._view(session, created=False, index=True)
             ctx = context_from_spec(spec, body_hash, self._rules)  # the body's scheduled_at stays (not the server's)
 
             def make() -> Session:  # one thread: factory and graph
@@ -214,7 +242,7 @@ class SessionStore:
 
             session = await asyncio.to_thread(make)
             self._sessions[session_id] = session
-            return await self._view(session, created=True)
+            return await self._view(session, created=True, index=True)
 
     async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
                    action_filter: ActionFilter | None = None,
@@ -277,7 +305,7 @@ class SessionStore:
                         held.extend(x.model_dump(mode="json") for x in ev.asr)
                         del held[ASR_MAX_SEGMENTS:]  # bounded: the first segments are kept (Claude chọn)
                     self._held_at[interview_id] = now
-                    return await self._reply(interview_id, await self._view(session), backend=False,
+                    return await self._reply(interview_id, await self._view(session, index=True), backend=False,
                                              event_id=ev.event_id)
                 elif ev.type == "candidate_spoke" and interview_id in self._held:
                     self._held_at.pop(interview_id, None)
@@ -294,7 +322,7 @@ class SessionStore:
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
                     # same result as the FSM, minus a checkpoint; the outbox is still handed over
-                    return await self._reply(interview_id, await self._view(session), backend=False,
+                    return await self._reply(interview_id, await self._view(session, index=True), backend=False,
                                              event_id=ev.event_id)
             try:
                 trace = await asyncio.to_thread(session.send, first) if first is not None else []
@@ -307,7 +335,7 @@ class SessionStore:
                     for extra in extras:
                         extra = extra.model_copy(update={"ts": self._clock()})
                         trace += await asyncio.to_thread(session.send, extra)
-                view = await self._view(session, trace=trace, action_filter=action_filter)
+                view = await self._view(session, trace=trace, action_filter=action_filter, index=True)
                 return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
             except Exception as exc:
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
@@ -358,6 +386,36 @@ class SessionStore:
                 "current": dump(ctx.asr_log, ctx.transcript.turns if ctx.transcript else []),
                 "history": [dump(a.asr_log, a.transcript.turns) for a in ctx.history]}
 
+    async def sweep_due(self) -> SweepResult:
+        """C1 / X3: send an internal ``tick`` to every open session whose row is due (spec 3.6).
+
+        Only the worker ticks in a room, and a candidate who closed the tab leaves no worker, so a deadline would never
+        be checked. The ids come from the registry (a session need not be in memory) and each tick goes through
+        ``send(caller="sweeper")``: the session's lock orders it with the worker's calls, and what it makes the FSM do
+        waits in the outbox for the worker. A row whose checkpoint is gone is dropped (one log line); any other failure
+        is logged with the id and the error's class only, and the round goes on with the next session.
+        """
+        ids = await asyncio.to_thread(self.registry.due, self._clock())
+        ticked = 0
+        for session_id in ids:
+            try:
+                await self.send(session_id, {"type": "tick"}, caller="sweeper")
+                ticked += 1
+            except KeyError:  # no checkpoint any more: nothing to tick, and the row would be tried every round
+                await asyncio.to_thread(self.registry.drop_open, session_id)
+                logger.warning("sweep: session %s has no checkpoint, row dropped", session_id)
+            except Exception as exc:  # one bad session must not stop the sweep
+                cause = exc.__cause__ if exc.__cause__ is not None else exc
+                logger.error("sweep: session %s failed (%s)", session_id, type(cause).__name__)
+        return SweepResult(ticked=ticked, worker_lost=0)
+
+    async def reopen(self) -> int:
+        """At startup: read the open rows of the registry once; returns how many there are.
+
+        A row needs no session in memory (``sweep_due`` opens it from its checkpoint when it is due), so nothing is
+        loaded here; wave 1 task 13 uses these rows to start the worker clocks."""
+        return len(await asyncio.to_thread(self.registry.open_rows))
+
     # ----- internals -------------------------------------------------------------------
 
     def _lock(self, interview_id: str) -> asyncio.Lock:
@@ -406,7 +464,7 @@ class SessionStore:
             except Exception as exc:
                 raise RuntimeError(f"session {interview_id!r}: event {event_id!r} is waiting in a step that "
                                    f"failed again: {type(exc).__name__}: {exc}") from exc
-            return (await self._view(session)).model_copy(update={"duplicate": True})
+            return (await self._view(session, index=True)).model_copy(update={"duplicate": True})
         if event_id in ctx.applied_event_ids:
             return (await self._view(session)).model_copy(update={"duplicate": True})
         return None
@@ -488,8 +546,11 @@ class SessionStore:
         return session.ctx, pending
 
     async def _view(self, session: Session, *, created: bool = False, trace: list[dict[str, Any]] | None = None,
-                    action_filter: ActionFilter | None = None) -> SessionView:
-        """Build the view from the final ctx, then write the report / drop an ended session."""
+                    action_filter: ActionFilter | None = None, index: bool = False) -> SessionView:
+        """Build the view from the final ctx, then write the report / drop an ended session.
+
+        ``index=True`` (calls that may change the state) also brings the session's row in the registry up to date:
+        dropped when the session is ``completed`` or ``canceled``, else its state and next sweep time."""
         ctx = await self._ctx(session)
         trace = trace or []
         problem = None  # the item on screen, for ui:problem (only while an item is open)
@@ -514,11 +575,29 @@ class SessionStore:
             await asyncio.to_thread(self._write_report, ctx)
         if state in END_STATES:
             self._sessions.pop(session.interview_id, None)  # next call attaches again
+        if index:
+            await self._index(ctx)
         return SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
                            rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
                                          if fx.get("type") == "reply_retracted"),
                            progress=progress, hr_questions=hr_questions_of(ctx), **extra)
+
+    async def _index(self, ctx: InterviewContext) -> None:
+        """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).
+
+        A failing registry only logs (class name): the event is already in the checkpoint, and the next call that
+        changes the state writes the row again."""
+        sid = ctx.interview_id
+        try:
+            if ctx.state in (S.completed, S.canceled):
+                await asyncio.to_thread(self.registry.drop_open, sid)
+            else:
+                session_type = ctx.spec.session_type.value if ctx.spec is not None else None
+                await asyncio.to_thread(self.registry.upsert_open, sid, ctx.state.value,
+                                        sweep_due_at(ctx, self._rules), session_type)
+        except Exception as exc:
+            logger.warning("session %s: open_sessions row not updated (%s)", sid, type(exc).__name__)
 
     def _write_report(self, ctx: InterviewContext) -> None:
         """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""

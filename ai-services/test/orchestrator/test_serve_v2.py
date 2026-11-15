@@ -294,3 +294,25 @@ def test_500_never_carries_the_error_message(client, monkeypatch, caplog):
     assert MARKER not in r.text
     assert MARKER not in caplog.text and all(rec.exc_info is None for rec in caplog.records)
     assert any("ValueError" in rec.getMessage() for rec in caplog.records)  # the class of the cause is logged
+
+
+def test_internal_sweep_needs_backend_key():
+    with TestClient(build_app(make_store(), contract="v2", keys=KEYS, sweep=False)) as c:
+        assert c.post("/internal/sweep", headers=HW).status_code == 403  # the worker may not
+        assert c.post("/internal/sweep", headers={**HB, "X-Service-Key": "wrong"}).status_code == 401
+        assert c.post("/internal/sweep", headers={"X-Contract-Version": "2.0"}).status_code == 401
+        assert c.post("/internal/sweep", headers={"X-Service-Key": "be-secret"}).status_code == 400
+        assert c.post("/internal/sweep", headers=HB).status_code == 200
+
+
+def test_internal_sweep_runs_one_round():
+    clock = FakeClock(V2_T0)
+    store = SessionStore(mock_ports, MemorySaver(), clock, rules=TimingRules())
+    with TestClient(build_app(store, contract="v2", keys=KEYS, sweep=False)) as c:
+        _create(c)
+        assert c.post("/internal/sweep", headers=HB).json() == {"ticked": 0, "worker_lost": 0}  # nothing due yet
+        clock.advance(TimingRules().late_window_s + 1)  # past the no-show deadline, nobody ticked
+        r = c.post("/internal/sweep", headers=HB)
+        assert r.status_code == 200 and r.json() == {"ticked": 1, "worker_lost": 0}
+        assert c.get(f"/sessions/{SID}", headers=HB).json()["state"] == "awaiting_hr"
+        assert c.post("/internal/sweep", headers=HB).json() == {"ticked": 0, "worker_lost": 0}

@@ -100,6 +100,12 @@ def add_v2_routes(app: FastAPI, store: SessionStore, keys: ServiceKeys, *, asr_l
         logger.info("vocabulary served: %d terms, phase %s", len(vocab.terms), vocab.phase)  # counts only
         return _vocabulary_json(vocab)
 
+    @app.post("/internal/sweep")
+    async def sweep_now(_: Caller = backend_only) -> dict[str, int]:
+        """Run one sweeper round now (tests, operations); the result is counts only."""
+        result = await call(store.sweep_due())
+        return {"ticked": result.ticked, "worker_lost": result.worker_lost}
+
     if asr_log_route:
         @app.get("/sessions/{session_id}/asr-log")
         async def get_asr_log(session_id: str, _: Caller = backend_only) -> dict[str, Any]:

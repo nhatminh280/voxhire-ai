@@ -25,6 +25,7 @@ from app.contracts import InterviewRequest
 from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, Forbidden, Unauthorized, safe_errors
+from app.orchestrator.registry import MemoryRegistry, PostgresRegistry, Registry
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 GLUE_OFF_MESSAGE = "voxhire_detail chỉ nhận khi ORCHESTRATOR_VOXHIRE_GLUE=1"
 _SCHEMA = "orchestrator"  # own schema in VoxHire's Postgres; backend tables stay untouched
+SWEEP_S = 5.0  # C1 / X3 (spec 3.6): how often the server ticks the sessions that are due, worker or not
 
 
 class CreateBody(BaseModel):
@@ -78,10 +80,33 @@ async def call(coro, *, fixed_500: bool = False) -> Any:
         raise HTTPException(500, FAILED_AFTER_APPLY if fixed_500 else str(exc)) from exc
 
 
+async def _sweeper(store: SessionStore) -> None:
+    """C1 / X3: read the open rows once, then tick what is due every ``SWEEP_S`` until cancelled.
+
+    A failing step is logged (class name only) and the loop goes on; INFO only when a round did something."""
+    try:
+        reopened = await store.reopen()
+        if reopened:
+            logger.info("sweep: %d open session(s) at startup", reopened)
+    except Exception as exc:  # the rounds below do not depend on it
+        logger.error("sweep: reading the open sessions failed (%s)", type(exc).__name__)
+    while True:
+        await asyncio.sleep(SWEEP_S)
+        try:
+            result = await store.sweep_due()
+            if result.ticked or result.worker_lost:
+                logger.info("sweep: ticked %d session(s), worker lost in %d", result.ticked, result.worker_lost)
+        except Exception as exc:
+            logger.error("sweep failed (%s)", type(exc).__name__)
+
+
 def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys: ServiceKeys | None = None,
               glue: bool = False, asr_log_route: bool = False,
-              on_shutdown: Callable[[], None] | None = None) -> FastAPI:
+              on_shutdown: Callable[[], None] | None = None, sweep: bool = True) -> FastAPI:
     """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown.
+
+    ``sweep`` runs the background sweeper (C1): it ticks the sessions that are due although no worker is left to tick
+    them. Cancelled at shutdown, before ``on_shutdown``.
 
     ``contract="v2"`` needs ``keys`` (else ``ValueError``) and serves the v2 routes (``serve_v2``); the glue is v1 only.
     ``asr_log_route`` registers the dev-only ``GET /sessions/{id}/asr-log`` (raw candidate text: off by default)."""
@@ -92,7 +117,13 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        yield
+        task = asyncio.create_task(_sweeper(store)) if sweep else None
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         if on_shutdown is not None:
             await asyncio.to_thread(on_shutdown)
 
@@ -257,14 +288,18 @@ def main() -> None:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
     on_shutdown: Callable[[], None] | None = None
     saver: BaseCheckpointSaver
+    registry: Registry
     if dsn:
         saver, pool = postgres_checkpointer(dsn)
         on_shutdown = pool.close
+        registry = PostgresRegistry(pool)
+        registry.setup()
     else:
         from langgraph.checkpoint.memory import MemorySaver
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
-    store = SessionStore(live_session_ports, saver, rules=rules)
+        registry = MemoryRegistry()
+    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry)
     app = build_app(store, contract=contract, keys=keys, glue=glue,
                     asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown)
     uvicorn.run(app, host=host, port=port)
