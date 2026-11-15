@@ -820,8 +820,11 @@ def build_markdown(
     """Markdown report for DB storage, preview, and full-text search.
 
     Section order: summary, competency profile, coding assessment (when
-    present), code-run line, strengths & concerns, integrity (when ``integ``
-    is given), question coverage (when ``coverage`` is given), next steps.
+    present), strengths & concerns, integrity (when ``integ`` is given),
+    question coverage (when ``coverage`` is given), next steps. The code-run
+    line, when ``sc.code_runs`` is set, sits right after the coding section
+    if ``sc.coding_eval`` is present, otherwise right before the competency
+    profile (after the summary).
     Single-language: ``language`` ('en' | 'vi') drives every heading and label.
     ``integ=None`` omits the Integrity section (no proctoring data).
     ``coverage`` (P13, optional) appends the Question Coverage section after

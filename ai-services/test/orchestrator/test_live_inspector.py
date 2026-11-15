@@ -491,6 +491,20 @@ def test_metered_client_is_closed_when_the_agent_fails(
     assert rec.closed_in_loop is not None
 
 
+def test_metered_client_is_closed_when_building_the_request_fails(
+    monkeypatch, metered_stub, spy_agent, inspector_input_fx
+):
+    rec = _recording_client(metered_stub)
+
+    def broken(inp, language):
+        raise ValueError("bad request")
+
+    monkeypatch.setattr(live_inspector, "_request", broken)
+    with pytest.raises(ValueError):
+        _live().evaluate(inspector_input_fx)
+    assert rec.closed_in_loop is not None
+
+
 def test_close_failure_does_not_mask_the_result(
     monkeypatch, metered_stub, spy_agent, inspector_input_fx
 ):
@@ -579,7 +593,13 @@ def test_live_inspector_through_the_real_metered_client(
         }],
         "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.001},
     }
-    inner = httpx.MockTransport(lambda request: httpx.Response(200, json=answer))
+    class Inner(httpx.MockTransport):
+        closed = False
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    inner = Inner(lambda request: httpx.Response(200, json=answer))
     built = {}
 
     def build(settings_, budget, call_logger, interview_id, **kw):
@@ -609,3 +629,4 @@ def test_live_inspector_through_the_real_metered_client(
     assert log.items[0].interview_id == inspector_input_fx.interview_id
     assert budget.spent_usd == pytest.approx(0.001)
     assert built["client"].client.is_closed()
+    assert inner.closed is True

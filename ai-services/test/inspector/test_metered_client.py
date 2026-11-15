@@ -354,3 +354,30 @@ async def test_unreadable_response_is_closed_and_charged_worst_case():
     assert stream.closed is True
     assert budget.spent_usd == pytest.approx(_worst())
     assert logger.items[-1].cost_source == "worst_case"
+
+
+class _ClosingInner(httpx.AsyncBaseTransport):
+    """Inner transport that records `aclose` (stands in for the real pool)."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def handle_async_request(self, request: httpx.Request):
+        return httpx.Response(200, json=_completion(None))
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+async def test_closing_the_chat_client_closes_the_inner_transport():
+    inner = _ClosingInner()
+    client = build_metered_chat_client(
+        _settings(),
+        Budget(1.0),
+        _ListLogger(),
+        "iv-1",
+        env={KEY_ENV: "sk-test-secret"},
+        inner=inner,
+    )
+    await client.client.close()
+    assert inner.closed is True

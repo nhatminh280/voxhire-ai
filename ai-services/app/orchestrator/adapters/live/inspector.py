@@ -39,7 +39,7 @@ from app.llm.calllog import CallLogger
 from app.llm.errors import LlmBudgetExceeded, LlmTransportError
 from app.llm.settings import LlmSettings, load_settings
 from app.orchestrator.adapters.mock.inspector import MockInspector
-from app.schemas.evaluation import EvaluationRequest
+from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +182,10 @@ def _mock_evaluation(inp: InspectorInput) -> EvaluationContract:
     """MockInspector's verdict in the real path's shape: five fixed columns.
 
     Columns outside the plan become unassessed; overall and recommendation
-    come from the same fixed rules as the real path.
+    come from the same fixed rules as the real path. Only the five-column
+    shape matches the real path: mock mode keeps MockInspector's
+    ``coding_eval`` test counts, has no ``code_runs`` and no
+    ``report_markdown``.
     """
     contract = MockInspector().evaluate(inp)
     card = contract.scorecard
@@ -200,14 +203,19 @@ def _mock_evaluation(inp: InspectorInput) -> EvaluationContract:
 
 
 async def _run_and_close(
-    request: EvaluationRequest,
+    inp: InspectorInput,
+    language: str,
     client: OpenAIChatCompletionClient,
     settings: LlmSettings,
-):
-    """Run the agent, then close the client's HTTP pool in the same loop."""
+) -> EvaluationResponse:
+    """Build the request and run the agent; always close the client's pool.
+
+    The request is built inside the ``try`` so that every exit path closes
+    the client, in the same event loop that opened its connections.
+    """
     try:
         return await run_inspector_agent(
-            request,
+            _request(inp, language),
             render=False,
             chat_client=client,
             chat_options=metered_chat_options(settings),
@@ -351,7 +359,7 @@ class LiveInspector:
         )
         try:
             response = asyncio.run(
-                _run_and_close(_request(inp, self._language), client, settings)
+                _run_and_close(inp, self._language, client, settings)
             )
         except ChatClientException as exc:
             err = _sanitized(exc)

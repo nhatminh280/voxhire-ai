@@ -108,6 +108,10 @@ class _MeteringTransport(httpx.AsyncBaseTransport):
         self._key = key
         self._inner = inner
 
+    async def aclose(self) -> None:
+        """Close the inner transport (httpx only calls this one)."""
+        await self._inner.aclose()
+
     async def handle_async_request(
         self, request: httpx.Request
     ) -> httpx.Response:
