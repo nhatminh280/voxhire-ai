@@ -1370,3 +1370,32 @@ async def test_play_and_say_line_are_spoken_and_answers_are_saved_even_offline()
     assert rig.said == ["Q1?", "Xong chưa?"]
     await rig.driver.run([{"save_answer": {"question_id": "q:0"}}], speak=False)  # nobody in the room
     assert ("save_answer", "iv-1", "q:0") in rig.calls
+
+
+# ---------- answer timing from the worker (task 3.10) ----------
+
+async def test_in_the_phase_flow_a_turn_is_a_timed_speech_fragment():
+    rig = Rig(default_state="in_phase")
+    await rig.driver._handle(view("in_phase"))  # the driver learns the session state
+    await rig.driver.on_candidate_turn("Em xem kế hoạch", ts_start=100.0, ts_end=104.5)
+    assert rig.client.events[-1] == {"type": "speech_fragment", "text": "Em xem kế hoạch",
+                                     "ts_start": 100.0, "ts_end": 104.5}
+
+
+async def test_outside_the_phase_flow_a_turn_stays_candidate_spoke():
+    rig = Rig(default_state="in_qa")
+    await rig.driver._handle(view("in_qa"))
+    await rig.driver.on_candidate_turn("hello", ts_start=1.0, ts_end=2.0)
+    assert rig.client.events[-1] == {"type": "candidate_spoke", "text": "hello"}
+
+
+async def test_speech_started_and_done_are_sent_only_in_the_phase_flow():
+    rig = Rig(default_state="in_phase")  # the fake Orchestrator answers in_phase
+    await rig.driver._handle(view("in_qa"))
+    await rig.driver.on_speech_started()
+    await rig.driver.on_answer_done()
+    assert rig.client.events == []
+    await rig.driver._handle(view("in_phase"))
+    await rig.driver.on_speech_started()
+    await rig.driver.on_answer_done()
+    assert [e["type"] for e in rig.client.events] == ["speech_started", "answer_done"]

@@ -110,6 +110,7 @@ class OrchestratorDriver:
         self._end_task: asyncio.Task | None = None  # the (shielded) backend end, kept to be awaited
         self._healed = False  # I2: one self-heal rejoin per fall into disconnected
         self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
+        self._last_state: str | None = None  # the session state of the latest reply (task 3.10)
         self._ui_off = False  # the backend has no ui-command endpoint (404): stop asking this session
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
         self._turn_failures = 0  # R6: consecutive candidate-turn failures
@@ -161,11 +162,12 @@ class OrchestratorDriver:
         the rejoin) is healed with one candidate_rejoined. ``heal=False`` for replies where
         ``disconnected`` is expected (the left of a drop or of a bootstrap)."""
         self._notify_view(resp)
+        self._last_state = resp.get("state") or self._last_state
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") in END_STATES:
             self._terminal_seen = True  # before the actions: a cancel mid-say must not lose the end
-        if any("say" in a for a in resp.get("actions") or []):
+        if any("say" in a or "play" in a or "say_line" in a for a in resp.get("actions") or []):
             self._responses += 1
         spoke = await self.run(resp.get("actions") or [], speak=speak, gen=self._responses)
         if spoke and self._report_playout and not self.ended:
@@ -296,15 +298,25 @@ class OrchestratorDriver:
             logger.warning("interview %s: still disconnected %.0f s after the rejoin window; "
                            "giving up", self._id, cap_s)
 
+    @property
+    def in_phase_flow(self) -> bool:
+        """The session runs the snapshot phase flow (SOW-11): answers carry their timing."""
+        return self._last_state == "in_phase"
+
     @_never_raise
-    async def on_candidate_turn(self, text: str) -> None:
+    async def on_candidate_turn(self, text: str, ts_start: float | None = None,
+                                ts_end: float | None = None) -> None:
         if self.ended or not text.strip():
             return
         await self._wait_ready()  # never drop the utterance: wait for bootstrap
         if self.ended:
             return
         logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
-        if await self._send_and_handle({"type": "candidate_spoke", "text": text}):
+        event: dict = {"type": "candidate_spoke", "text": text}
+        if self.in_phase_flow and ts_end is not None:  # exact answer boundaries (SOW-03 §3.3)
+            event = {"type": "speech_fragment", "text": text,
+                     "ts_start": ts_start if ts_start is not None else ts_end, "ts_end": ts_end}
+        if await self._send_and_handle(event):
             self._turn_failures = 0
             return
         if self.ended:  # candidate left meanwhile: no apology, no worker-decided end
@@ -314,6 +326,20 @@ class OrchestratorDriver:
             await self.run([{"say": APOLOGY}])
         else:
             await self.run([{"end": True}])
+
+    @_never_raise
+    async def on_speech_started(self) -> None:
+        """VAD heard the candidate start: the open answer stops its silence clock (SOW-03)."""
+        if self.ended or self.away or not self._ready.is_set() or not self.in_phase_flow:
+            return
+        await self._send_and_handle({"type": "speech_started"})
+
+    @_never_raise
+    async def on_answer_done(self) -> None:
+        """The candidate pressed "Done" (room data from their page)."""
+        if self.ended or not self._ready.is_set() or not self.in_phase_flow:
+            return
+        await self._send_and_handle({"type": "answer_done"})
 
     @_never_raise
     async def tick_once(self) -> None:

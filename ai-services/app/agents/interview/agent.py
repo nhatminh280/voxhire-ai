@@ -446,10 +446,32 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         session, backend, interview_id, TranscriptLog(), None, record_candidate=False
     )
 
+    speech = {"start": None}  # when the candidate's current utterance started (epoch s)
+
+    @session.on("user_state_changed")
+    def _on_user_state(ev) -> None:
+        if ev.new_state == "speaking" and ev.old_state != "speaking":
+            speech["start"] = time.time()
+            _spawn(driver.on_speech_started())
+
     async def on_turn(text: str) -> None:
         if text.strip():
             record("candidate", text)
-        await driver.on_candidate_turn(text)
+        ts_end = time.time()
+        await driver.on_candidate_turn(text, ts_start=speech["start"] or ts_end, ts_end=ts_end)
+        speech["start"] = None
+
+    @ctx.room.on("data_received")
+    def _on_candidate_data(packet) -> None:
+        """The candidate's "Done" button (SOW-03): {"type": "candidate:answer_done"}."""
+        if not _sender_trusted(packet, ("candidate-",)):
+            return
+        try:
+            msg = json.loads(bytes(packet.data).decode())
+        except Exception:  # noqa: BLE001 - not ours
+            return
+        if msg.get("type") == "candidate:answer_done":
+            _spawn(driver.on_answer_done())
 
     closed = asyncio.Event()
     _wire_proctoring(ctx, closed)
