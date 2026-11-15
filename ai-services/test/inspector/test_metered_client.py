@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from app.agents.inspector.domain.metered_client import (
+    _MeteringTransport,
     build_metered_chat_client,
     metered_chat_options,
 )
@@ -209,3 +210,147 @@ def test_usage_include_only_for_openrouter():
     assert opts["max_tokens"] == MAX_TOKENS
     other = metered_chat_options(_settings("https://vllm.example/v1"))
     assert "usage" not in other.get("extra_body", {})
+
+
+# -- worst-case estimate, failure paths (direct transport calls) ---------------
+
+
+def _transport(inner_transport, budget, logger):
+    """The metering transport itself, to send hand-made request bodies."""
+    cfg = _settings().for_agent("inspector")
+    return _MeteringTransport(
+        cfg, PRICE, budget, logger, "iv-1", "sk-test-secret", inner_transport
+    )
+
+
+async def _send(transport, body: dict[str, Any]) -> httpx.Response:
+    async with httpx.AsyncClient(transport=transport) as http:
+        return await http.post("https://openrouter.ai/api/v1/chat/completions",
+                               json=body)
+
+
+def _body(**extra: Any) -> dict[str, Any]:
+    return {
+        "model": MODEL,
+        "max_tokens": MAX_TOKENS,
+        "messages": [{"role": "user", "content": USER_TEXT}],
+        **extra,
+    }
+
+
+async def _reserved(body: dict[str, Any]) -> float:
+    """What the transport holds for `body`: no usage in the answer => worst."""
+    inner = _ok(None)
+    budget = Budget(1.0)
+    await _send(_transport(inner.transport, budget, _ListLogger()), body)
+    return budget.spent_usd
+
+
+async def test_tools_schema_raises_the_worst_case_estimate():
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "score_competency",
+                "description": "d" * 3000,
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    plain = await _reserved(_body())
+    with_tools = await _reserved(_body(tools=tools))
+    assert with_tools > plain
+    expected_chars = len(json.dumps(tools, ensure_ascii=False))
+    extra_tokens = estimate_input_tokens([{"content": "x" * expected_chars}])
+    assert with_tools - plain == pytest.approx(extra_tokens * 0.2e-6)
+
+
+async def test_assistant_tool_call_arguments_raise_the_estimate():
+    args = json.dumps({"name": "communication", "rationale": "r" * 900})
+    history = [
+        {"role": "user", "content": USER_TEXT},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "score_competency", "arguments": args},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "ok"},
+    ]
+    without_args = [dict(m) for m in history]
+    without_args[1] = {"role": "assistant", "content": None}
+    assert await _reserved(_body(messages=history)) > await _reserved(
+        _body(messages=without_args)
+    )
+
+
+async def test_streaming_request_is_refused():
+    inner = _ok(None)
+    transport = _transport(inner.transport, Budget(1.0), _ListLogger())
+    with pytest.raises(ValueError, match="streaming"):
+        await _send(transport, _body(stream=True))
+    assert inner.calls == 0
+
+
+async def test_inner_transport_error_stays_charged_at_worst_case():
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("net down")
+
+    budget, logger = Budget(1.0), _ListLogger()
+    transport = _transport(httpx.MockTransport(boom), budget, logger)
+    with pytest.raises(httpx.ConnectError):
+        await _send(transport, _body())
+
+    assert budget.spent_usd == pytest.approx(_worst())
+    log = logger.items[-1]
+    assert log.ok is False and log.cost_source == "worst_case"
+    assert log.cost_usd == pytest.approx(_worst())
+
+
+async def test_http_502_charges_worst_case_once_and_hides_provider_body():
+    provider_text = "UPSTREAM-SECRET-detail"
+    inner = _Inner(httpx.Response(502, json={"error": {"message": provider_text}}))
+    budget, logger = Budget(1.0), _ListLogger()
+    await _send(_transport(inner.transport, budget, logger), _body())
+
+    assert inner.calls == 1
+    assert budget.spent_usd == pytest.approx(_worst())
+    log = logger.items[-1]
+    assert (log.ok, log.cost_source) == (False, "worst_case")
+    assert provider_text not in (log.error or "")
+    assert "502" in (log.error or "")
+
+
+class _BrokenStream(httpx.AsyncByteStream):
+    """A response body that fails while being read; records `aclose`."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def __aiter__(self):
+        raise httpx.ReadError("connection reset")
+        yield b""  # pragma: no cover
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+async def test_unreadable_response_is_closed_and_charged_worst_case():
+    stream = _BrokenStream()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=stream)
+
+    budget, logger = Budget(1.0), _ListLogger()
+    transport = _transport(httpx.MockTransport(handler), budget, logger)
+    with pytest.raises(httpx.ReadError):
+        await _send(transport, _body())
+
+    assert stream.closed is True
+    assert budget.spent_usd == pytest.approx(_worst())
+    assert logger.items[-1].cost_source == "worst_case"

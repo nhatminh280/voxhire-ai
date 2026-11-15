@@ -1,8 +1,15 @@
 """LiveInspector: InspectorPort over the real Inspector agent (agent faked, no LLM)."""
 
+import asyncio
+from types import SimpleNamespace
+
+import httpx
 import pytest
+from agent_framework import Message
 from agent_framework.exceptions import ChatClientException
 
+from app.agents.inspector.domain.metered_client import build_metered_chat_client
+from app.agents.inspector.domain.rules import overall_from, recommendation_for
 from app.contracts import (
     CodeRunSummary,
     ProblemResult,
@@ -15,6 +22,7 @@ from app.contracts import (
 )
 from app.llm.budget import Budget
 from app.llm.errors import LlmBudgetExceeded, LlmTransportError
+from app.llm.settings import AgentLlmSettings, LlmSettings, Price
 from app.orchestrator.adapters.live import inspector as live_inspector
 from app.orchestrator.adapters.live.inspector import LiveInspector
 from app.orchestrator.ports import inspector_input
@@ -104,7 +112,7 @@ class _MeteredStub:
 
 
 def _live():
-    return LiveInspector(budget=Budget(1.0), logger=_ListLogger())
+    return LiveInspector(budget=Budget(1.0), call_logger=_ListLogger())
 
 
 @pytest.fixture(autouse=True)
@@ -350,7 +358,7 @@ def test_metered_client_is_passed_to_agent(
     spy_agent, metered_stub, inspector_input_fx
 ):
     budget, log = Budget(1.0), _ListLogger()
-    LiveInspector(budget=budget, logger=log).evaluate(inspector_input_fx)
+    LiveInspector(budget=budget, call_logger=log).evaluate(inspector_input_fx)
     assert spy_agent.last_kwargs["chat_client"] is metered_stub.client
     assert spy_agent.last_kwargs["chat_options"] == {"o": 1}
     assert spy_agent.last_kwargs["render"] is False
@@ -437,3 +445,167 @@ def test_other_cause_is_sanitized(monkeypatch, inspector_input_fx):
     assert secret not in str(info.value)
     assert info.value.__cause__ is None
     assert info.value.__suppress_context__
+
+
+# -- hardening: close the client, cause chain, mock shape, real metering -------
+
+
+class _CloseRecorder:
+    """Stands in for the AsyncOpenAI handle (``client.client``)."""
+
+    def __init__(self):
+        self.closed_in_loop = None
+        self.agent_loop = None
+
+    async def close(self):
+        self.closed_in_loop = asyncio.get_running_loop()
+
+
+def _recording_client(metered_stub):
+    rec = _CloseRecorder()
+    metered_stub.client = SimpleNamespace(client=rec)
+    return rec
+
+
+def test_metered_client_is_closed_in_the_agent_event_loop(
+    monkeypatch, metered_stub, inspector_input_fx
+):
+    rec = _recording_client(metered_stub)
+
+    async def agent(req, **kwargs):
+        rec.agent_loop = asyncio.get_running_loop()
+        return _response(THREE)
+
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", agent)
+    _live().evaluate(inspector_input_fx)
+    assert rec.closed_in_loop is not None
+    assert rec.closed_in_loop is rec.agent_loop
+
+
+def test_metered_client_is_closed_when_the_agent_fails(
+    monkeypatch, metered_stub, failing_agent, inspector_input_fx
+):
+    rec = _recording_client(metered_stub)
+    with pytest.raises(ValueError):
+        _live().evaluate(inspector_input_fx)
+    assert rec.closed_in_loop is not None
+
+
+def test_close_failure_does_not_mask_the_result(
+    monkeypatch, metered_stub, spy_agent, inspector_input_fx
+):
+    async def bad_close():
+        raise RuntimeError("close failed")
+
+    metered_stub.client = SimpleNamespace(client=SimpleNamespace(close=bad_close))
+    ev = _live().evaluate(inspector_input_fx)
+    assert len(ev.scorecard.competencies) == 5
+
+
+def test_budget_exceeded_found_two_levels_down_the_cause_chain(
+    monkeypatch, inspector_input_fx
+):
+    cause = LlmBudgetExceeded("cap reached")
+
+    async def boom(req, **kwargs):
+        try:
+            try:
+                raise cause
+            except LlmBudgetExceeded as inner:
+                raise RuntimeError("tool loop failed") from inner
+        except RuntimeError as mid:
+            raise ChatClientException("wrapped") from mid
+
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", boom)
+    with pytest.raises(LlmBudgetExceeded) as info:
+        _live().evaluate(inspector_input_fx)
+    assert info.value is cause
+
+
+def test_cyclic_cause_chain_terminates_and_is_sanitized(
+    monkeypatch, inspector_input_fx
+):
+    a, b = RuntimeError("a"), RuntimeError("b")
+    a.__cause__, b.__cause__ = b, a
+
+    async def boom(req, **kwargs):
+        raise ChatClientException("wrapped") from a
+
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", boom)
+    with pytest.raises(LlmTransportError):
+        _live().evaluate(inspector_input_fx)
+
+
+def test_mock_mode_returns_the_five_fixed_columns(
+    monkeypatch, inspector_input_fx
+):
+    monkeypatch.setattr(
+        live_inspector, "get_agent_runner", lambda name: object()
+    )
+    sc = LiveInspector().evaluate(inspector_input_fx).scorecard
+    assert [c.name for c in sc.competencies] == [c.value for c in ScoreColumn]
+    plan_cols = {c.name.value for c in inspector_input_fx.plan.competencies}
+    for c in sc.competencies:
+        if c.name not in plan_cols:
+            assert (c.assessed, c.score, c.rationale) == (
+                False, 0, NOT_ASSESSED,
+            )
+    assert sc.overall_score == overall_from(sc.competencies)
+    assert sc.recommendation == recommendation_for(sc.overall_score)
+
+
+def test_live_inspector_through_the_real_metered_client(
+    monkeypatch, inspector_input_fx
+):
+    """Real build_metered_chat_client + fake OpenRouter: one inspector log."""
+    key_env, model = "INSPECTOR_E2E_KEY", "test/inspector-model"
+    settings = LlmSettings(
+        agents={
+            "inspector": AgentLlmSettings(
+                base_url="https://openrouter.ai/api/v1",
+                api_key_env=key_env,
+                model=model,
+                max_tokens=64,
+            )
+        },
+        prices={model: Price(input_per_m=0.2, output_per_m=0.4)},
+        budget_usd=1.0,
+    )
+    answer = {
+        "id": "x", "object": "chat.completion", "created": 0, "model": model,
+        "choices": [{
+            "index": 0, "finish_reason": "stop",
+            "message": {"role": "assistant", "content": "ok"},
+        }],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.001},
+    }
+    inner = httpx.MockTransport(lambda request: httpx.Response(200, json=answer))
+    built = {}
+
+    def build(settings_, budget, call_logger, interview_id, **kw):
+        built["client"] = build_metered_chat_client(
+            settings_, budget, call_logger, interview_id,
+            env={key_env: "sk-test"}, inner=inner,
+        )
+        return built["client"]
+
+    async def agent(req, *, chat_client, chat_options, **kwargs):
+        await chat_client.get_response(
+            [Message("user", ["Chấm điểm."])], options={"max_tokens": 64}
+        )
+        return _response(THREE)
+
+    monkeypatch.setattr(live_inspector, "load_settings", lambda: settings)
+    monkeypatch.setattr(live_inspector, "build_metered_chat_client", build)
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", agent)
+    budget, log = Budget(1.0), _ListLogger()
+
+    ev = LiveInspector(budget=budget, call_logger=log).evaluate(
+        inspector_input_fx
+    )
+
+    assert len(ev.scorecard.competencies) == 5
+    assert [e.agent for e in log.items] == ["inspector"]
+    assert log.items[0].interview_id == inspector_input_fx.interview_id
+    assert budget.spent_usd == pytest.approx(0.001)
+    assert built["client"].client.is_closed()

@@ -13,6 +13,7 @@ import asyncio
 import logging
 
 from agent_framework.exceptions import ChatClientException
+from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import ValidationError
 
 from app.agents.inspector.agent import run_inspector_agent
@@ -177,6 +178,55 @@ def _five_columns(
     return columns
 
 
+def _mock_evaluation(inp: InspectorInput) -> EvaluationContract:
+    """MockInspector's verdict in the real path's shape: five fixed columns.
+
+    Columns outside the plan become unassessed; overall and recommendation
+    come from the same fixed rules as the real path.
+    """
+    contract = MockInspector().evaluate(inp)
+    card = contract.scorecard
+    report = {"competencies": [c.model_dump() for c in card.competencies]}
+    competencies = _five_columns(inp, report)
+    overall = overall_from(competencies)
+    card = card.model_copy(
+        update={
+            "competencies": competencies,
+            "overall_score": overall,
+            "recommendation": recommendation_for(overall),
+        }
+    )
+    return contract.model_copy(update={"scorecard": card})
+
+
+async def _run_and_close(
+    request: EvaluationRequest,
+    client: OpenAIChatCompletionClient,
+    settings: LlmSettings,
+):
+    """Run the agent, then close the client's HTTP pool in the same loop."""
+    try:
+        return await run_inspector_agent(
+            request,
+            render=False,
+            chat_client=client,
+            chat_options=metered_chat_options(settings),
+        )
+    finally:
+        await _close_client(client)
+
+
+async def _close_client(client: object) -> None:
+    """Close the AsyncOpenAI handle; a close failure never hides the result."""
+    close = getattr(getattr(client, "client", None), "close", None)
+    if close is None:
+        return
+    try:
+        await close()
+    except Exception:
+        logger.warning("inspector: closing the chat client failed", exc_info=True)
+
+
 def _first_mention(inp: InspectorInput, skill: str) -> str | None:
     """First candidate turn that names the skill, cut to 160 characters."""
     for turn in inp.transcript.turns:
@@ -235,11 +285,29 @@ def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
     )
 
 
+_MAX_CAUSE_DEPTH = 10
+
+
+def _budget_cause(exc: BaseException) -> LlmBudgetExceeded | None:
+    """The first LlmBudgetExceeded down the ``__cause__`` chain (bounded)."""
+    seen: set[int] = set()
+    cause = exc.__cause__
+    for _ in range(_MAX_CAUSE_DEPTH):
+        if cause is None or id(cause) in seen:
+            return None
+        if isinstance(cause, LlmBudgetExceeded):
+            return cause
+        seen.add(id(cause))
+        cause = cause.__cause__
+    return None
+
+
 def _sanitized(exc: ChatClientException) -> Exception:
     """Error safe to surface: never carries the provider's response body."""
+    budget_cause = _budget_cause(exc)
+    if budget_cause is not None:
+        return budget_cause
     cause = exc.__cause__
-    if isinstance(cause, LlmBudgetExceeded):
-        return cause
     name = type(cause).__name__ if cause is not None else type(exc).__name__
     return LlmTransportError(f"inspector LLM call failed: {name}")
 
@@ -256,12 +324,12 @@ class LiveInspector:
         self,
         *,
         budget: Budget | None = None,
-        logger: CallLogger | None = None,
+        call_logger: CallLogger | None = None,
         settings: LlmSettings | None = None,
         language: str = "vi",
     ) -> None:
         self._budget = budget
-        self._logger = logger
+        self._logger = call_logger
         self._settings = settings
         self._language = language
 
@@ -272,7 +340,7 @@ class LiveInspector:
         is safe here; do not call this from inside a running loop.
         """
         if get_agent_runner("inspector") is not None:
-            return MockInspector().evaluate(inp)
+            return _mock_evaluation(inp)
         if self._budget is None or self._logger is None:
             raise ValueError(
                 "LiveInspector needs the session Budget and CallLogger"
@@ -283,12 +351,7 @@ class LiveInspector:
         )
         try:
             response = asyncio.run(
-                run_inspector_agent(
-                    _request(inp, self._language),
-                    render=False,
-                    chat_client=client,
-                    chat_options=metered_chat_options(settings),
-                )
+                _run_and_close(_request(inp, self._language), client, settings)
             )
         except ChatClientException as exc:
             err = _sanitized(exc)

@@ -64,6 +64,29 @@ def _cost(usage: Any, price: Price, worst: float) -> tuple[float, str]:
     return cost, "price_table"
 
 
+def _request_tokens(body: dict[str, Any]) -> int:
+    """Input tokens of a request, tools included (worst-case reservation).
+
+    ``estimate_input_tokens`` counts message content only, but a tool-loop
+    request also carries the tools schema and the arguments of earlier
+    assistant tool calls. Both are fed through it as synthetic content
+    entries, so they use the same characters-per-token ratio.
+    """
+    messages = body.get("messages") or []
+    extra: list[dict[str, Any]] = []
+    tools = body.get("tools")
+    if tools:
+        extra.append({"content": json.dumps(tools, ensure_ascii=False)})
+    for message in messages:
+        calls = message.get("tool_calls") if isinstance(message, dict) else None
+        for call in calls if isinstance(calls, list) else []:
+            function = call.get("function") if isinstance(call, dict) else None
+            args = function.get("arguments") if isinstance(function, dict) else None
+            if args:
+                extra.append({"content": args})
+    return estimate_input_tokens([*messages, *extra])
+
+
 class _MeteringTransport(httpx.AsyncBaseTransport):
     """Charges and logs every request that goes through `inner`."""
 
@@ -99,7 +122,7 @@ class _MeteringTransport(httpx.AsyncBaseTransport):
         )
         worst = worst_case_usd(
             self._price,
-            estimate_input_tokens(body.get("messages") or []),
+            _request_tokens(body),
             max_out,
         )
         try:
@@ -110,7 +133,10 @@ class _MeteringTransport(httpx.AsyncBaseTransport):
         start = time.monotonic()
         try:
             response = await self._inner.handle_async_request(request)
-            content = await response.aread()
+            try:
+                content = await response.aread()
+            finally:
+                await response.aclose()
         except BaseException as exc:
             # The request may be out: it stays charged at the worst case.
             self._log(
@@ -221,7 +247,8 @@ def build_metered_chat_client(
         key,
         inner or httpx.AsyncHTTPTransport(),
     )
-    # trust_env=False: an env proxy mount would bypass the metering transport.
+    # An explicit `transport=` already makes httpx ignore env proxy settings
+    # (they only build default mounts); trust_env=False just states it.
     http_client = httpx.AsyncClient(
         transport=transport, timeout=cfg.timeout_s, trust_env=False
     )
