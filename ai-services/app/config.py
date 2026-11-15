@@ -205,9 +205,9 @@ class Settings(BaseSettings):
     orchestrator_url: str = "http://localhost:8002"
     orchestrator_languages: list[str] = ["vi"]  # language prefixes routed to the Orchestrator
     orchestrator_default_level: str = "junior"
-    orchestrator_max_failures: int = 3
+    # SOW-08: seconds the Orchestrator may stay unreachable before the candidate sees the pause
+    # screen; the worker keeps resending meanwhile and never ends the call for it.
     orchestrator_unreachable_s: int = 60
-    orchestrator_fallback_legacy: bool = True
     # (Claude chọn) A1: 0,4 s bỏ tiếng động 0,22-0,32 s; lượt thật ngắn nhất đo được 0,64 s
     orchestrator_vad_min_speech_s: float = 0.4
 

@@ -24,7 +24,6 @@ from app.agents.interview.agent import (
 )
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
-from app.agents.interview.orchestrator_path import OrchestratorUnavailable
 from app.config import Settings
 
 WAIT = 2.0  # bound for every wait in this file
@@ -134,6 +133,7 @@ class _Driver:
         self.kwargs = kwargs
         self.start_exc = start_exc
         self.view = view or {"state": "scheduled"}
+        self.start_hangs = False  # the Orchestrator never answers: start() waits until the close
         self.session = None
         self.ended = False
         self.ticks = 0
@@ -147,6 +147,8 @@ class _Driver:
         self.body = body
         if self.start_exc:
             raise self.start_exc
+        if self.start_hangs:
+            await asyncio.Event().wait()  # cancelled by the worker when the call closes
         return self.view
 
     async def bootstrap(self, view: dict) -> None:
@@ -164,9 +166,9 @@ class _Driver:
                 self.tick_cancelled = True
                 raise
 
-    async def on_window_expired(self) -> None:
+    async def on_away_timeout(self) -> None:
         self.log.append("expired")
-        if self.expire_delay:  # I3: the driver keeps ticking for a while
+        if self.expire_delay:  # the HR-notice tick takes a while
             await asyncio.sleep(self.expire_delay)
         self.log.append("expired.done")
 
@@ -184,10 +186,16 @@ class _Driver:
         self.log.append("mark_ended")
         self.ended = True
 
+    def note_stt_error(self) -> None:
+        self.log.append("stt_error")
+
+    def note_tts_error(self) -> None:
+        self.log.append("tts_error")
+
 
 class _Rig:
     def __init__(self, monkeypatch, *, start_exc=None, view=None, window: float = 5.0,
-                 client=None) -> None:
+                 client=None, start_hangs: bool = False) -> None:
         self.log: list = []
         self.ctx = _Ctx(self.log)
         self.backend = _Backend()
@@ -198,6 +206,7 @@ class _Rig:
 
         def make_driver(client, backend, interview_id, **kwargs):
             rig.driver = _Driver(rig.log, kwargs, start_exc=start_exc, view=view)
+            rig.driver.start_hangs = start_hangs
             return rig.driver
 
         def build_session(config):
@@ -211,8 +220,8 @@ class _Rig:
             monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: client)
         monkeypatch.setattr(agent_mod, "_build_orchestrator_session", build_session)
         monkeypatch.setattr(agent_mod, "_ORCH_TICK_S", 0.01)
-        monkeypatch.setattr(agent_mod, "_REJOIN_GRACE_S", 0.0)
-        monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: window)
+        monkeypatch.setattr(agent_mod, "_AWAY_GRACE_S", 0.0)
+        monkeypatch.setattr(agent_mod, "_away_leave_s", lambda: window)
         self.metadata = {"interview_id": "iv-1", "config": {"language": "vi"}}
 
     def run(self) -> asyncio.Task:
@@ -363,17 +372,57 @@ async def test_orchestrator_path_never_builds_pacing_clock(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True
+    await rig.finish(task)
 
 
-async def test_bootstrap_failure_falls_back_to_legacy(monkeypatch):
-    rig = _Rig(monkeypatch, start_exc=OrchestratorUnavailable("down"))
-    assert await rig.finish(rig.run()) is False  # R12
-    assert rig.built_sessions == 0  # no AgentSession built
-    assert rig.log == ["start"]  # no connect, no shutdown
+async def test_the_worker_joins_the_room_before_the_orchestrator_answers(monkeypatch):
+    """SOW-08 (X6): no fallback — the worker is in the room while it retries the Orchestrator."""
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    assert rig.log.index("connect") < rig.log.index("session.start") < rig.log.index("start")
     assert rig.driver.body["interview_id"] == "iv-1"
     assert rig.driver.body["voxhire_detail"] == {"id": "iv-1", "candidate": "x"}
     assert "default_level" in rig.driver.body
+    assert "max_failures" not in rig.driver.kwargs  # nothing counts failures towards an end
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_unrecoverable_speech_errors_reach_the_driver(monkeypatch):
+    """SOW-08 §3: TTS → the line is shown as text; STT → the answer is marked for batch STT."""
+    from livekit.agents import stt as lk_stt
+    from livekit.agents import tts as lk_tts
+
+    class _Stt(lk_stt.STT):
+        async def _recognize_impl(self, *a, **kw):
+            raise NotImplementedError
+
+    class _Tts(lk_tts.TTS):
+        def synthesize(self, *a, **kw):
+            raise NotImplementedError
+
+    rig = _Rig(monkeypatch)
+    task = rig.run()
+    await rig.until("bootstrap:scheduled")
+    fatal, passing = SimpleNamespace(recoverable=False), SimpleNamespace(recoverable=True)
+    rig.session.emit("error", SimpleNamespace(source=object.__new__(_Stt), error=fatal))
+    rig.session.emit("error", SimpleNamespace(source=object.__new__(_Tts), error=fatal))
+    rig.session.emit("error", SimpleNamespace(source=object.__new__(_Stt), error=passing))
+    assert rig.log.count("stt_error") == 1 and rig.log.count("tts_error") == 1
+    rig.session.emit("close", None)
+    await rig.finish(task)
+
+
+async def test_a_close_while_the_orchestrator_is_unreachable_just_leaves(monkeypatch):
+    rig = _Rig(monkeypatch, start_hangs=True)
+    task = rig.run()
+    await rig.until("start")
+    rig.session.emit("close", None)
+    await rig.finish(task)
+    assert not any(e.startswith("bootstrap") for e in rig.log)
+    assert rig.backend.ended == []  # never ended
+    assert rig.log.index("room.disconnect") < rig.log.index("closed") < rig.log.index("shutdown")
 
 
 async def test_bootstrap_is_called_even_when_the_view_is_precheck(monkeypatch):
@@ -403,7 +452,7 @@ async def test_close_leaves_room_then_sends_left(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)  # reload / leave
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     # R13a: leave the room, then left, then the job ends
     assert rig.log.index("room.disconnect") < rig.log.index("closed") < rig.log.index("shutdown")
 
@@ -415,7 +464,7 @@ async def test_clean_leave_is_left_by_the_close_path_only(monkeypatch):
     # LiveKit fires participant_disconnected BEFORE the session closes on a clean leave
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1", CLIENT_INITIATED))
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert "dropped" not in rig.log and rig.log.count("closed") == 1
     assert rig.log.index("room.disconnect") < rig.log.index("closed") < rig.log.index("shutdown")
 
@@ -444,7 +493,7 @@ async def test_leave_survives_a_failing_room_disconnect(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert "closed" in rig.log and "shutdown" in rig.log
 
 
@@ -455,7 +504,7 @@ async def test_slow_tick_does_not_delay_leaving(monkeypatch):
     rig.driver.tick_delay = 30.0  # the next tick hangs
     await asyncio.sleep(0.1)
     rig.session.emit("close", None)
-    assert await rig.finish(task) is True  # bounded by WAIT, not by the tick
+    await rig.finish(task)  # bounded by WAIT, not by the tick
     assert rig.driver.tick_cancelled
 
 
@@ -475,28 +524,29 @@ async def test_network_drop_keeps_job_and_rejoins(monkeypatch):
     assert rig.log.count("dropped") == 1 and rig.log.count("reconnected") == 1
 
 
-async def test_network_drop_window_expires_leaves(monkeypatch):
+async def test_candidate_away_too_long_leaves_without_ending(monkeypatch):
     rig = _Rig(monkeypatch, window=0.1)
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
-    assert await rig.finish(task) is True  # R13: the window ran out, no reconnect
+    await rig.finish(task)  # away too long: the worker leaves the room
+    assert rig.backend.ended == []  # SOW-08: the session stays open (disconnected)
     order = ["dropped", "expired", "room.disconnect", "closed", "shutdown"]
     assert [rig.log.index(e) for e in order] == sorted(rig.log.index(e) for e in order)
 
 
-async def test_worker_waits_for_window_expiry_to_finish_before_leaving(monkeypatch):
+async def test_worker_sends_the_away_tick_before_leaving(monkeypatch):
     rig = _Rig(monkeypatch, window=0.05)
     task = rig.run()
     await rig.until("bootstrap:scheduled")
-    rig.driver.expire_delay = 0.2  # I3: still ticking (server still disconnected)
+    rig.driver.expire_delay = 0.2  # the HR-notice tick is slow
     rig.ctx.room.emit("participant_disconnected", _participant("candidate-iv-1"))
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     order = ["dropped", "expired", "expired.done", "room.disconnect", "closed", "shutdown"]
     assert [rig.log.index(e) for e in order] == sorted(rig.log.index(e) for e in order)
 
 
-async def test_reconnect_in_window_cancels_the_timer(monkeypatch):
+async def test_reconnect_in_time_cancels_the_away_timer(monkeypatch):
     rig = _Rig(monkeypatch, window=0.2)
     task = rig.run()
     await rig.until("bootstrap:scheduled")
@@ -525,7 +575,7 @@ async def test_control_end_marks_driver_ended(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.ctx.room.emit("data_received", _data({"type": "control:end"}))
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert "mark_ended" in rig.log
     assert rig.log.index("mark_ended") < rig.log.index("shutdown")
 
@@ -660,9 +710,9 @@ def test_settings_defaults():
     assert s.orchestrator_url == "http://localhost:8002"
     assert s.orchestrator_languages == ["vi"]
     assert s.orchestrator_default_level == "junior"
-    assert s.orchestrator_max_failures == 3
     assert s.orchestrator_unreachable_s == 60
-    assert s.orchestrator_fallback_legacy is True
+    assert not hasattr(s, "orchestrator_fallback_legacy")  # X6: no legacy fallback
+    assert not hasattr(s, "orchestrator_max_failures")  # SOW-08: failures never end a session
 
 
 # ---------- entrypoint branches ----------
@@ -680,7 +730,7 @@ class _EntryBackend(_Backend):
         _EntryBackend.instances.append(self)
 
 
-def _entry(monkeypatch, language, *, handled=None, fallback=True):
+def _entry(monkeypatch, language):
     calls = {"prepare": 0, "run": 0}
 
     async def prepare(metadata, fetch):
@@ -689,13 +739,11 @@ def _entry(monkeypatch, language, *, handled=None, fallback=True):
 
     async def run(ctx, metadata, backend):
         calls["run"] += 1
-        return handled
 
     _EntryBackend.instances = []
     monkeypatch.setattr(agent_mod, "BackendClient", _EntryBackend)
     monkeypatch.setattr(agent_mod, "prepare_session", prepare)
     monkeypatch.setattr(agent_mod, "_run_orchestrator_session", run)
-    monkeypatch.setattr(agent_mod.settings, "orchestrator_fallback_legacy", fallback)
     config = {"language": language} if language else {}
     ctx = SimpleNamespace(job=SimpleNamespace(
         metadata=json.dumps({"interview_id": "iv-1", "config": config})))
@@ -703,30 +751,16 @@ def _entry(monkeypatch, language, *, handled=None, fallback=True):
 
 
 async def test_entrypoint_english_uses_the_legacy_path(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "en", handled=True)
+    ctx, calls = _entry(monkeypatch, "en")
     with pytest.raises(_Stop):
         await agent_mod.entrypoint(ctx)
     assert calls == {"prepare": 1, "run": 0}
 
 
 async def test_entrypoint_vi_handled_returns_without_legacy(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "vi", handled=True)
+    ctx, calls = _entry(monkeypatch, "vi")
     await agent_mod.entrypoint(ctx)
     assert calls == {"prepare": 0, "run": 1}
-
-
-async def test_entrypoint_vi_unavailable_falls_back_to_legacy(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "vi", handled=False)
-    with pytest.raises(_Stop):
-        await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 1, "run": 1}
-
-
-async def test_entrypoint_vi_unavailable_without_fallback_ends_the_interview(monkeypatch):
-    ctx, calls = _entry(monkeypatch, "vi", handled=False, fallback=False)
-    await agent_mod.entrypoint(ctx)
-    assert calls == {"prepare": 0, "run": 1}
-    assert _EntryBackend.instances[0].ended == ["iv-1"]
 
 
 def _legacy_records(caplog) -> list:
@@ -736,25 +770,16 @@ def _legacy_records(caplog) -> list:
 async def test_entrypoint_logs_legacy_use_for_english(monkeypatch, caplog):
     """Task 1.3: every legacy run is logged, so it can be deleted once unused."""
     caplog.set_level("INFO", logger=agent_mod.logger.name)
-    ctx, _calls = _entry(monkeypatch, "en", handled=True)
+    ctx, _calls = _entry(monkeypatch, "en")
     with pytest.raises(_Stop):
         await agent_mod.entrypoint(ctx)
     [rec] = _legacy_records(caplog)
     assert rec.language == "en" and rec.reason == "language"
 
 
-async def test_entrypoint_logs_legacy_use_on_orchestrator_fallback(monkeypatch, caplog):
-    caplog.set_level("INFO", logger=agent_mod.logger.name)
-    ctx, _calls = _entry(monkeypatch, "vi", handled=False)
-    with pytest.raises(_Stop):
-        await agent_mod.entrypoint(ctx)
-    [rec] = _legacy_records(caplog)
-    assert rec.language == "vi" and rec.reason == "orchestrator_fallback"
-
-
 async def test_entrypoint_orchestrator_session_logs_no_legacy_use(monkeypatch, caplog):
     caplog.set_level("INFO", logger=agent_mod.logger.name)
-    ctx, _calls = _entry(monkeypatch, "vi", handled=True)
+    ctx, _calls = _entry(monkeypatch, "vi")
     await agent_mod.entrypoint(ctx)
     assert _legacy_records(caplog) == []
 
@@ -787,7 +812,7 @@ async def test_close_mid_goodbye_ends_the_interview_once_without_left(monkeypatc
             await asyncio.sleep(0.005)
     await asyncio.wait_for(said(), WAIT)  # the tick's closing line is playing
     rig.session.emit("close", None)  # the candidate closes the tab during it
-    assert await rig.finish(task) is True
+    await rig.finish(task)
     assert rig.backend.ended == ["iv-1"]  # ended exactly once, by VoxHire
     assert "candidate_left" not in client.events
 

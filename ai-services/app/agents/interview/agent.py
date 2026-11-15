@@ -57,7 +57,6 @@ from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import (
     OrchestratorClient,
     OrchestratorDriver,
-    OrchestratorUnavailable,
 )
 from app.infra.backend_client import BackendClient
 from app.infra.llm import build_llm
@@ -82,7 +81,7 @@ _ORCH_USER_QUIET_S = 3.0  # R7: the candidate counts as busy this long after the
 _ORCH_CLOSE_TIMEOUT_S = 10.0  # R13: how long to wait for candidate_left after leaving the room
 _ORCH_DISCONNECT_TIMEOUT_S = 5.0  # bound for ctx.room.disconnect() when leaving
 _ORCH_BACKGROUND_WAIT_S = 5.0  # bound for in-flight drop/rejoin calls at cleanup
-_REJOIN_GRACE_S = 2.0  # the window timer fires this long after rejoin_window_s (server clock)
+_AWAY_GRACE_S = 2.0  # the away timer fires this long after the server's disconnect notice is due
 
 
 # The candidate publishes their camera for the HR observer; the worker only
@@ -124,29 +123,17 @@ async def entrypoint(ctx: JobContext) -> None:
         # Language switch [Rv23]: before prepare_session, so a session the Orchestrator
         # runs never touches the legacy plan.
         language = (metadata.get("config") or {}).get("language")
-        legacy_reason = "language"
         if uses_orchestrator(language, settings.orchestrator_languages):
-            handled = await _run_orchestrator_session(ctx, metadata, backend)
-            if handled:
-                return
-            if not settings.orchestrator_fallback_legacy:  # R12
-                logger.warning(
-                    "orchestrator unavailable for interview %s; fallback disabled — ending",
-                    metadata["interview_id"],
-                )
-                await backend.end_interview(metadata["interview_id"])
-                return
-            logger.warning(
-                "orchestrator unavailable for interview %s; falling back to the legacy path",
-                metadata["interview_id"],
-            )
-            legacy_reason = "orchestrator_fallback"
+            # SOW-08 (X6): an unreachable Orchestrator is retried, never swapped for the legacy
+            # interview and never a reason to end the session.
+            await _run_orchestrator_session(ctx, metadata, backend)
+            return
         # Task 1.3 (SOW-12): the legacy path is deleted in M3 once these stop.
         logger.info(
             "legacy_path_used: interview %s runs the legacy LLM-driven path (%s)",
             metadata["interview_id"],
-            legacy_reason,
-            extra={"event": "legacy_path_used", "language": language, "reason": legacy_reason},
+            "language",
+            extra={"event": "legacy_path_used", "language": language, "reason": "language"},
         )
         plan, config = await prepare_session(
             metadata, backend.fetch_interview_context
@@ -384,8 +371,10 @@ class _AgentBusy:
         return self._session is not None and self._session.agent_state == "speaking"
 
 
-def _rejoin_window_s() -> float:
-    return float(TimingRules().rejoin_window_s)
+def _away_leave_s() -> float:
+    """How long the worker stays in the room for a candidate who dropped (SOW-08): until the
+    server's "still disconnected" notice to HR is due. The session itself never times out."""
+    return float(TimingRules().notify_disconnect_s)
 
 
 def _is_candidate(participant) -> bool:  # noqa: ANN001 (livekit Participant)
@@ -413,9 +402,22 @@ async def _cancel(task: asyncio.Task) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
-async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: BackendClient) -> bool:
-    """Run one interview through the Orchestrator. False = it was unreachable at start (R12):
-    nothing of LiveKit was built, the caller decides (legacy fallback or end)."""
+async def _until_closed(coro, closed_wait: asyncio.Task):  # coro: any coroutine
+    """Await ``coro`` unless the call closes first: then it is cancelled and None returned."""
+    task = asyncio.ensure_future(coro)
+    await asyncio.wait({task, closed_wait}, return_when=asyncio.FIRST_COMPLETED)
+    if not task.done():
+        await _cancel(task)
+        return None
+    return task.result()
+
+
+async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: BackendClient) -> None:
+    """Run one interview through the Orchestrator.
+
+    SOW-08: the worker joins the room first, then creates (or re-opens) the session, retrying
+    while the Orchestrator is unreachable (the candidate sees the pause screen meanwhile); it
+    never falls back to another interview and never ends the session for it."""
     config = SessionConfig.from_metadata(metadata)
     interview_id = config.interview_id
     detail = await backend.fetch_interview_context(interview_id)
@@ -433,7 +435,6 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         OrchestratorClient(settings.orchestrator_url),
         backend,
         interview_id,
-        max_failures=settings.orchestrator_max_failures,
         unreachable_s=settings.orchestrator_unreachable_s,
         reminding=reminding,
         user_busy=user_busy,
@@ -442,20 +443,20 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     )
     mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))
     driver.on_view = mirror.on_view  # every Orchestrator reply: ui:progress + HR's queue
-    try:
-        view = await driver.start(body)
-    except OrchestratorUnavailable as exc:
-        logger.warning("orchestrator unavailable for interview %s: %s", interview_id, exc)
-        return False
 
     session = _build_orchestrator_session(config)
     driver.session = session
 
     @session.on("error")
     def _on_session_error(ev) -> None:
-        """A TTS failure LiveKit could not recover: the line is shown as text (SOW-08 §3)."""
-        if isinstance(ev.source, tts.TTS) and not getattr(ev.error, "recoverable", True):
+        """SOW-08 §3, after LiveKit's own retries: a line TTS cannot speak is shown as text; speech
+        STT could not transcribe marks the answer for batch STT (``pending_offline``)."""
+        if getattr(ev.error, "recoverable", True):
+            return
+        if isinstance(ev.source, tts.TTS):
             driver.note_tts_error()
+        elif isinstance(ev.source, stt.STT):
+            driver.note_stt_error()
     user_busy.attach(session)
     agent_busy.attach(session)
     # The pacing clock is legacy-only: the Orchestrator owns timing. The session does not add
@@ -504,12 +505,13 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     # RoomIO closes the session: that one belongs to the close path, so it is ignored here.
     # The frontend SDK reconnects with its old token without calling join-token, so no new agent
     # is dispatched: keep this job. driver.on_dropped sends candidate_left WITHOUT ending (ticks
-    # pause), and a rejoin_window_s timer starts. participant_connected inside the window
-    # cancels it and the driver sends candidate_rejoined (the server FSM repeats the open line);
-    # when the window runs out the server gets one tick (its deadline fires) and we leave.
+    # pause), and an away timer starts. participant_connected before it fires cancels it and the
+    # driver sends candidate_rejoined (the server FSM repeats the open line). SOW-08: when the
+    # timer fires the worker leaves the room but the session stays open (``disconnected``, no
+    # deadline): the server tells HR, and a later join dispatches a new worker that rejoins.
     away = False
     expiring = False  # the timer fired: too late for a rejoin, we are leaving
-    rejoin_timer: asyncio.Task | None = None
+    away_timer: asyncio.Task | None = None
     background: set[asyncio.Task] = set()
     presence_lock = asyncio.Lock()  # left / rejoined reach the driver in the order they happened
 
@@ -523,39 +525,40 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         async with presence_lock:
             await call()
 
-    async def _rejoin_expired() -> None:
+    async def _away_too_long() -> None:
         nonlocal expiring
-        await asyncio.sleep(_rejoin_window_s() + _REJOIN_GRACE_S)
+        await asyncio.sleep(_away_leave_s() + _AWAY_GRACE_S)
         expiring = True
-        logger.info("interview %s: candidate did not come back in time — leaving", interview_id)
-        await driver.on_window_expired()
+        logger.info("interview %s: candidate still away — leaving the room, the session stays open",
+                    interview_id)
+        await driver.on_away_timeout()
         closed.set()
 
     @ctx.room.on("participant_disconnected")
     def _on_participant_left(participant) -> None:  # noqa: ANN001 (livekit Participant)
-        nonlocal away, rejoin_timer
+        nonlocal away, away_timer
         if not _is_candidate(participant) or closed.is_set() or driver.ended or away:
             return
         if getattr(participant, "disconnect_reason", None) in DEFAULT_CLOSE_ON_DISCONNECT_REASONS:
             return  # clean leave: the session close that follows handles it
         away = True
         _spawn(_presence(driver.on_dropped))
-        rejoin_timer = asyncio.create_task(_rejoin_expired())
+        away_timer = asyncio.create_task(_away_too_long())
 
     @ctx.room.on("participant_connected")
     def _on_participant_back(participant) -> None:  # noqa: ANN001 (livekit Participant)
-        nonlocal away, rejoin_timer
+        nonlocal away, away_timer
         if not closed.is_set():
             mirror.republish()  # a reloaded page or a late HR observer gets the state again
         if not _is_candidate(participant) or closed.is_set() or not away or expiring:
             return
         away = False
-        if rejoin_timer is not None:
-            rejoin_timer.cancel()
-            rejoin_timer = None
+        if away_timer is not None:
+            away_timer.cancel()
+            away_timer = None
         _spawn(_presence(driver.on_reconnected))
 
-    closed_wait: asyncio.Task | None = None
+    closed_wait = asyncio.create_task(closed.wait())
     try:
         await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
@@ -565,11 +568,12 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
         )
-        # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
-        await driver.bootstrap(view)
-
-        closed_wait = asyncio.create_task(closed.wait())
-        while not closed.is_set() and not driver.ended:
+        # SOW-08: retried until the Orchestrator answers; a close meanwhile stops waiting.
+        view = await _until_closed(driver.start(body), closed_wait)
+        if view is not None:
+            # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
+            await _until_closed(driver.bootstrap(view), closed_wait)
+        while view is not None and not closed.is_set() and not driver.ended:
             tick = asyncio.create_task(driver.tick_once())
             # a slow tick must not delay leaving: race it against close
             await asyncio.wait({tick, closed_wait}, return_when=asyncio.FIRST_COMPLETED)
@@ -582,10 +586,9 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             except asyncio.TimeoutError:
                 pass
     finally:
-        if rejoin_timer is not None:
-            rejoin_timer.cancel()
-        if closed_wait is not None:
-            closed_wait.cancel()
+        if away_timer is not None:
+            away_timer.cancel()
+        closed_wait.cancel()
 
     # R13a: leave the room, tell the server, then end the job.
     await _leave_orchestrator_room(ctx, driver)
@@ -593,7 +596,6 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)
     for task in list(background):
         task.cancel()
-    return True
 
 
 def _build_turn_handling(config: SessionConfig) -> TurnHandlingOptions:

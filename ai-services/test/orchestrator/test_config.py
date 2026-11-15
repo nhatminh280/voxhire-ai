@@ -102,7 +102,7 @@ def test_manager_has_no_defaults():
 
 def test_timing_defaults_match_decisions():
     r = TimingRules()
-    assert (r.early_join_s, r.late_window_s, r.precheck_limit_s, r.rejoin_window_s) == (600, 300, 900, 300)
+    assert (r.early_join_s, r.late_window_s, r.precheck_limit_s, r.notify_disconnect_s) == (600, 300, 900, 600)
     assert (r.hr_timeout_s, r.warn_before_s, r.episode_gap_s) == (86_400, 120, 10.0)
 
 

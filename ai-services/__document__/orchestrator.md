@@ -114,16 +114,18 @@ trong hai stack, không chạy cùng lúc (trùng container name, cổng). Stack
 | `ORCHESTRATOR_URL` | worker | Địa chỉ Orchestrator; mặc định `http://localhost:8002` (compose đặt `http://orchestrator:8002`) |
 
 Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè bằng biến cùng tên viết hoa): `orchestrator_languages`,
-`orchestrator_default_level`, `orchestrator_max_failures`, `orchestrator_unreachable_s`, `orchestrator_fallback_legacy`.
+`orchestrator_default_level`, `orchestrator_unreachable_s`.
 
-### Công tắc ngôn ngữ và luồng cũ (R12)
+### Công tắc ngôn ngữ, mất kết nối (SOW-08)
 
 - `orchestrator_languages` (mặc định `["vi"]`) là danh sách **tiền tố** ngôn ngữ đi qua Orchestrator. Buổi có `language` bắt đầu bằng
-  tiền tố đó thì chạy luồng mới; các ngôn ngữ khác (mặc định: `en`) chạy luồng cũ như trước.
-- Orchestrator không gọi được lúc bắt đầu buổi: nếu `orchestrator_fallback_legacy: true` (mặc định) thì buổi `vi` đó tự chạy **luồng cũ**; đặt
-  `false` thì kết thúc buổi thay vì chạy luồng cũ. Đây là lý do `interview-agent` không `depends_on` Orchestrator.
-- Chỉ xét **lúc bắt đầu buổi**. Giữa buổi mà Orchestrator mất thì áp dụng `orchestrator_max_failures` và `orchestrator_unreachable_s`
-  (trả lời xin lỗi cho các lượt lỗi, rồi kết thúc buổi).
+  tiền tố đó thì chạy luồng mới; các ngôn ngữ khác (mặc định: `en`) chạy luồng cũ như trước (tới task 3.17).
+- Worker không bao giờ tự kết thúc buổi hay chuyển sang luồng cũ vì Orchestrator không gọi được (task 3.12). Worker vào phòng trước,
+  rồi tạo buổi; mọi sự kiện mang dữ liệu được gửi lại với backoff 0,5 s → 30 s, cùng `event_id` (server chỉ áp một lần), đúng thứ tự.
+  Mất kết nối quá `orchestrator_unreachable_s` (60 s) thì ứng viên thấy màn hình tạm dừng (`ui:paused {reason: connection}`); nối lại
+  được thì `ui:resumed`.
+- Ứng viên rớt mạng: worker ở lại phòng tới khi server nhắc HR (`notify_disconnect_s`, 10'), gửi một `tick` để nhắc đó đi, rồi rời phòng.
+  Buổi vẫn ở `disconnected`; ứng viên vào lại thì backend gọi worker mới.
 - Muốn tắt hẳn Orchestrator ở phía worker: đặt `orchestrator_languages: []` (mọi ngôn ngữ chạy luồng cũ).
 
 ### Keo K1-K4
@@ -146,8 +148,8 @@ Mỗi buổi tạo qua keo ghi một dòng log cảnh báo `glue_notes interview
 
 - **Im lặng đo từ lúc sinh câu hỏi (R7):** đồng hồ nhắc im lặng tính từ lúc Orchestrator sinh câu hỏi, không phải lúc agent đọc xong,
   nên câu hỏi dài hoặc TTS chậm làm ứng viên có ít thời gian hơn danh nghĩa.
-- **Ứng viên không quay lại (R8, đã thay bằng `on_window_expired`):** phía server buổi chỉ ở `disconnected` cho tới nhịp kiểm tra của
-  cửa sổ chờ ở worker; không có bộ đếm 5' độc lập trên server.
+- **Ứng viên không quay lại:** buổi ở `disconnected` không hạn; nhắc HR chỉ đi khi còn worker gửi `tick` (worker ở lại 10' rồi
+  gửi một `tick` trước khi rời phòng).
 - **Câu chưa ai nghe (R15):** nếu một lời gọi HTTP quá thời gian, FSM có thể đã ghi nhận một câu hỏi mà ứng viên chưa hề nghe.
 - **Proctoring ngắt lời agent (R19):** cảnh báo proctoring có thể cắt ngang câu agent đang nói.
 - **Worker sập (R20):** thời gian worker không chạy vẫn trôi theo đồng hồ FSM (tính là đã qua).
