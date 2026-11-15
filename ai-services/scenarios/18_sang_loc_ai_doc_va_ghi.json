@@ -1,0 +1,125 @@
+{
+  "name": "18_sang_loc_ai_doc_va_ghi",
+  "description": "Sàng lọc do AI: đọc đủ 3 câu của HR theo thứ tự, không giới hạn giờ; câu 1 xong bằng nút, câu 2 im lặng qua 2 lần hỏi, câu 3 nói 'xong rồi'",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600,
+    "mode": "ai_led",
+    "session_type": "screening",
+    "snapshot": {
+      "legacy": false,
+      "phases": [
+        {
+          "id": "tech",
+          "kind": "qa",
+          "resolved": {
+            "question_set": {
+              "questions": [
+                {
+                  "text": "Bạn tối ưu truy vấn chậm thế nào?"
+                },
+                {
+                  "text": "Bạn xử lý lỗi khi gọi API ngoài ra sao?"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "beh",
+          "kind": "behavioral",
+          "resolved": {
+            "question_set": {
+              "questions": [
+                {
+                  "text": "Kể về một lần bạn bất đồng với đồng đội."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "type": "agent_spoke",
+      "ts": 3664
+    },
+    {
+      "type": "speech_fragment",
+      "ts": 3670,
+      "text": "Em xem kế hoạch thực thi rồi thêm chỉ mục",
+      "ts_start": 3666,
+      "ts_end": 3670
+    },
+    {
+      "type": "answer_done",
+      "ts": 3672
+    },
+    {
+      "type": "speech_fragment",
+      "ts": 3684,
+      "text": "Em dùng thử lại có giới hạn và ngắt mạch",
+      "ts_start": 3680,
+      "ts_end": 3684
+    },
+    {
+      "type": "tick",
+      "ts": 3689
+    },
+    {
+      "type": "tick",
+      "ts": 3697
+    },
+    {
+      "type": "tick",
+      "ts": 3705
+    },
+    {
+      "type": "speech_fragment",
+      "ts": 7364,
+      "text": "Em đã lắng nghe và đưa số liệu để cả nhóm cùng chọn",
+      "ts_start": 7360,
+      "ts_end": 7364
+    },
+    {
+      "type": "speech_fragment",
+      "ts": 7371,
+      "text": "xong rồi",
+      "ts_start": 7370,
+      "ts_end": 7371
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "answers_saved": [
+      [
+        "tech:0",
+        "button"
+      ],
+      [
+        "tech:1",
+        "silence_confirmed"
+      ],
+      [
+        "beh:0",
+        "said_done"
+      ]
+    ]
+  }
+}

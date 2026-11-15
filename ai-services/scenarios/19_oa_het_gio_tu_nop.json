@@ -1,0 +1,78 @@
+{
+  "name": "19_oa_het_gio_tu_nop",
+  "description": "OA: trắc nghiệm 10' hết giờ thì tự nộp bài đã lưu; bài code nộp sớm; không có giọng nói",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600,
+    "mode": "proctored",
+    "session_type": "oa",
+    "snapshot": {
+      "legacy": false,
+      "phases": [
+        {
+          "id": "quiz",
+          "kind": "quiz",
+          "minutes": 10
+        },
+        {
+          "id": "code",
+          "kind": "coding",
+          "minutes": 20,
+          "refs": {
+            "problems": [
+              "p1@1"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "type": "quiz_answered",
+      "ts": 3690,
+      "index": 0,
+      "choice": "B"
+    },
+    {
+      "type": "tick",
+      "ts": 4260
+    },
+    {
+      "type": "code_snapshot",
+      "ts": 4360,
+      "code": "def f():\n    return 1\n"
+    },
+    {
+      "type": "part_submitted",
+      "ts": 4560
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "phase_results": [
+      [
+        "quiz",
+        true
+      ],
+      [
+        "code",
+        false
+      ]
+    ]
+  }
+}
