@@ -12,6 +12,7 @@ from app.api.assignment_router import router as assignment_router
 from app.api.coding_assistant_router import router as coding_assistant_router
 from app.api.hr_assist_router import router as hr_assist_router
 from app.api.inspector_router import router as inspector_router
+from app.api.media_router import router as media_router
 from app.api.planning_router import router as planning_router
 from app.api.stt_router import router as stt_router
 from app.api.tts_router import router as tts_router
@@ -44,6 +45,7 @@ app.include_router(inspector_router)
 app.include_router(hr_assist_router)
 app.include_router(tts_router)
 app.include_router(stt_router)
+app.include_router(media_router)
 
 # MCP server mount — the Interview Agent uses the SSE transport at /mcp/sse.
 # The child app is already mounted at /mcp, so keep FastMCP's internal mount
