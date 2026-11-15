@@ -2649,9 +2649,6 @@
   background: rgba(255, 80, 80, 0.12);
   animation: pc-flash 0.6s ease-in-out 4;
 }
-.pc--final {
-  animation: pc-flash 0.8s ease-in-out infinite;
-}
 .pc__detail {
   font-weight: 400;
   opacity: 0.85;
@@ -2661,7 +2658,7 @@
   50% { box-shadow: 0 0 0 4px rgba(255, 80, 80, 0.35); background: rgba(255, 80, 80, 0.38); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pc--hot, .pc--final { animation: none; }
+  .pc--hot { animation: none; }
 }
 
 /* ── Live progress: "now asking" chip + pulsing current part/question ─── */

@@ -1,21 +1,20 @@
 import { Icon } from '@/components/icons.jsx'
 
-// The proctoring warning counter (ui:proctor_count). Shown on purpose to the
-// candidate as a deterrent, and to the HR observer: the same number the
-// worker uses to end the session. Each new warning re-mounts the chip (key
-// = count), which replays the flash animation.
+// The proctoring violation counter (ui:proctor_count). Shown to the candidate
+// and to the HR observer; it never ends the session (SOW-04 D7). Each new
+// count re-mounts the chip (key = count), which replays the flash animation.
 //
-// `labels`: { warnings, warningsHint(max) } — the session language for the
+// `labels`: { warnings, warningsHint } — the session language for the
 // candidate, English for HR. `detail`: optional extra text (HR: last kind).
 export default function ProctorBadge({ state, labels, detail }) {
-  const { count = 0, max = null, ending = false } = state || {}
+  const { count = 0 } = state || {}
   const hot = count > 0
-  const text = max ? `${labels.warnings} ${count}/${max}` : `${labels.warnings} ${count}`
+  const text = `${labels.warnings} ${count}`
   return (
     <span
       key={count}
-      className={`pc ${hot ? 'pc--hot' : ''} ${ending ? 'pc--final' : ''}`}
-      title={labels.warningsHint(max)}
+      className={`pc ${hot ? 'pc--hot' : ''}`}
+      title={labels.warningsHint}
       role="status"
       aria-live="polite"
     >
