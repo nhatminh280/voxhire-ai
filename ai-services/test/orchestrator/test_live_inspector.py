@@ -2,8 +2,8 @@
 
 import pytest
 
-from app.agents.inspector.domain.rules import overall_from, recommendation_for
 from app.contracts import (
+    Recommendation,
     ProblemResult,
     QuizResult,
     RunResult,
@@ -137,6 +137,10 @@ def test_live_inspector_sends_no_proctoring_to_agent(spy_agent, inspector_input_
     LiveInspector().evaluate(inspector_input_fx)
     req = spy_agent.last_request
     assert req.proctor_events in (None, [])
+    # The empty proctor_events field name itself is excluded from the scan.
+    blob = req.model_dump_json(exclude={"proctor_events"}).lower()
+    for word in ("proctor", "integrity", "risk", "episode", "signal"):
+        assert word not in blob, word
     assert req.score_columns == list(ScoreColumn)
     assert req.phases is None
     assert req.language == "vi"
@@ -151,16 +155,87 @@ def test_live_inspector_fills_both_languages(
     assert "LLM markdown" not in ev.report_markdown.values()
     for md in ev.report_markdown.values():
         assert "Interview Integrity" not in md
+        assert "Liêm chính buổi thi" not in md
 
 
 def test_live_inspector_recommendation_follows_thresholds(
     fake_agent_three_columns, inspector_input_fx
 ):
-    ev = LiveInspector().evaluate(inspector_input_fx)
-    sc = ev.scorecard
-    assert sc.overall_score == overall_from(sc.competencies)
-    assert sc.recommendation == recommendation_for(sc.overall_score)
-    assert sc.recommendation.value != "strong_hire"  # LLM's value is ignored
+    sc = LiveInspector().evaluate(inspector_input_fx).scorecard
+    # Plan weights 40/40/20: 4.0*0.4 + 3.0*0.4 + 5.0*0.2 = 1.6 + 1.2 + 1.0
+    assert sc.overall_score == 3.8
+    assert sc.recommendation == Recommendation.hire  # LLM said strong_hire
+
+
+def test_plan_weights_override_llm_weights(monkeypatch, inspector_input_fx):
+    llm = [_comp(c["name"], c["score"], 0.2) for c in THREE]
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", Spy(llm))
+    sc = LiveInspector().evaluate(inspector_input_fx).scorecard
+    # LLM weights all 0.2 would give (4+3+5)/3 = 4.0; plan weights give
+    # 4.0*0.4 + 3.0*0.4 + 5.0*0.2 = 3.8 -> hire.
+    assert [c.weight for c in sc.competencies if c.assessed] == [0.4, 0.4, 0.2]
+    assert sc.overall_score == 3.8
+    assert sc.recommendation == Recommendation.hire
+
+
+def test_off_plan_column_is_unassessed_even_if_scored(
+    monkeypatch, inspector_input_fx
+):
+    extra = [*THREE, _comp("collaboration", 5.0, 0.3, rationale="llm")]
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", Spy(extra))
+    sc = LiveInspector().evaluate(inspector_input_fx).scorecard
+    collab = next(c for c in sc.competencies if c.name == "collaboration")
+    assert not collab.assessed
+    assert collab.score == 0
+    assert collab.rationale == NOT_ASSESSED
+    assert sc.overall_score == 3.8
+
+
+def test_zero_score_on_plan_column_stays_assessed(
+    monkeypatch, inspector_input_fx
+):
+    zero = [
+        _comp("technical_depth", 0, 0.4),
+        _comp("problem_solving", 3.0, 0.4),
+        _comp("communication", 5.0, 0.2),
+    ]
+    monkeypatch.setattr(live_inspector, "run_inspector_agent", Spy(zero))
+    sc = LiveInspector().evaluate(inspector_input_fx).scorecard
+    tech = next(c for c in sc.competencies if c.name == "technical_depth")
+    assert tech.assessed
+    assert tech.score == 0
+    # 0*0.4 + 3.0*0.4 + 5.0*0.2 = 2.2 -> no_hire (>= 1.8, < 2.8)
+    assert sc.overall_score == 2.2
+    assert sc.recommendation == Recommendation.no_hire
+
+
+def test_skill_findings_from_plan_jd_skills(
+    spy_agent, inspector_input_fx
+):
+    sc = LiveInspector().evaluate(inspector_input_fx).scorecard
+    by_skill = {f.skill: f for f in sc.skill_findings}
+    assert set(by_skill) == {"sql", "docker"}
+    assert by_skill["sql"].column == ScoreColumn.technical_depth
+    assert by_skill["docker"].column == ScoreColumn.technical_depth
+    assert by_skill["docker"].evidence is None  # never mentioned
+
+
+def test_skill_finding_evidence_is_first_candidate_mention_truncated(
+    spy_agent, inspector_input_fx
+):
+    long_text = "SQL " + "x" * 300
+    turns = [
+        TranscriptTurn(role="agent", content="Bạn biết SQL không?"),
+        TranscriptTurn(role="candidate", content=long_text),
+        TranscriptTurn(role="candidate", content="sql lần hai"),
+    ]
+    inp = inspector_input_fx.model_copy(
+        update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)}
+    )
+    sc = LiveInspector().evaluate(inp).scorecard
+    sql = next(f for f in sc.skill_findings if f.skill == "sql")
+    assert sql.evidence == long_text[:160]
+    assert len(sql.evidence) == 160
 
 
 def test_agent_failure_propagates_as_exception(failing_agent, inspector_input_fx):

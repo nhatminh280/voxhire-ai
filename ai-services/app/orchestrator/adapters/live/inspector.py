@@ -22,6 +22,7 @@ from app.contracts import (
     InspectorInput,
     ScoreCard,
     ScoreColumn,
+    SkillFinding,
     Track,
 )
 from app.schemas.evaluation import EvaluationRequest
@@ -129,15 +130,22 @@ def _request(inp: InspectorInput, language: str) -> EvaluationRequest:
     )
 
 
-def _five_columns(report: dict) -> list[CompetencyScore]:
-    """One entry per fixed column; the last score wins, missing => unassessed."""
+def _five_columns(
+    inp: InspectorInput, report: dict
+) -> list[CompetencyScore]:
+    """One entry per fixed column; the last score wins.
+
+    Weights come from the plan (weight / 100), never from the LLM. A column
+    missing from the report or absent from the plan is left unassessed.
+    """
+    plan_weights = {c.name.value: c.weight / 100 for c in inp.plan.competencies}
     scored: dict[str, dict] = {}
     for item in report.get("competencies") or []:
         scored[item.get("name")] = item  # later duplicates overwrite earlier
     columns: list[CompetencyScore] = []
     for col in ScoreColumn:
         item = scored.get(col.value)
-        if item is None:
+        if item is None or col.value not in plan_weights:
             columns.append(
                 CompetencyScore(
                     name=col.value, score=0, assessed=False, rationale=NOT_ASSESSED
@@ -148,7 +156,7 @@ def _five_columns(report: dict) -> list[CompetencyScore]:
             CompetencyScore(
                 name=col.value,
                 score=item["score"],
-                weight=item.get("weight") or 0.0,
+                weight=plan_weights[col.value],
                 rationale=item.get("rationale") or "",
                 evidence=item.get("evidence") or None,
             )
@@ -156,8 +164,25 @@ def _five_columns(report: dict) -> list[CompetencyScore]:
     return columns
 
 
+def _first_mention(inp: InspectorInput, skill: str) -> str | None:
+    """First candidate turn that names the skill, cut to 160 characters."""
+    for turn in inp.transcript.turns:
+        if turn.role == "candidate" and skill.lower() in turn.content.lower():
+            return turn.content[:160]
+    return None
+
+
+def _skill_findings(inp: InspectorInput) -> list[SkillFinding]:
+    return [
+        SkillFinding(
+            skill=s.name, column=s.column, evidence=_first_mention(inp, s.name)
+        )
+        for s in inp.plan.jd_skills
+    ]
+
+
 def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
-    competencies = _five_columns(report)
+    competencies = _five_columns(inp, report)
     overall = overall_from(competencies)
     coding = report.get("coding_eval")
     return ScoreCard(
@@ -173,6 +198,7 @@ def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
         concerns=list(report.get("concerns") or []),
         red_flags=list(report.get("red_flags") or []),
         coding_eval=CodingEval(**coding) if coding else None,
+        skill_findings=_skill_findings(inp),
         next_steps=report.get("next_steps") or None,
     )
 
