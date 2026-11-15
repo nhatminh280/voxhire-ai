@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from app.agents.inspector.domain.report import build_markdown
 from app.contracts import (
     CodeRunSummary,
+    CodingEval,
     CompetencyScore,
     Recommendation,
     ScoreCard,
@@ -76,3 +77,26 @@ def test_code_runs_rejects_negative():
 def test_code_runs_rejects_passed_over_total():
     with pytest.raises(ValidationError):
         CodeRunSummary(passed=4, total=3, source="raw_run")
+
+
+def test_code_runs_line_placed_after_coding_section_when_coding_eval():
+    card = _card(
+        code_runs=CodeRunSummary(passed=5, total=7, source="raw_run"),
+        coding_eval=CodingEval(
+            correctness=3.0,
+            code_quality=3.0,
+            problem_solving=3.0,
+            communication=3.0,
+        ),
+    )
+    md = build_markdown(card, None, "en")
+    line = "Tests passed: 5/7 (source: raw run)"
+    assert md.count(line) == 1
+    assert md.index("## Coding Assessment") < md.index(line)
+    # under the coding section, not above the competency profile
+    assert md.index("## Competency Profile") < md.index(line)
+
+
+def test_code_runs_line_before_profile_without_coding_eval(card_with_runs):
+    md = build_markdown(card_with_runs, None, "en")
+    assert md.index("Tests passed: 5/7") < md.index("## Competency Profile")

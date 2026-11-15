@@ -355,7 +355,7 @@ def test_coverage_junk_question_items_degrade():
 
 def test_get_coverage_report_tool_output_pinned():
     """The tool's output STRING is the guidance the LLM actually scores
-    against (prompt Step 6) — pin it (P13 review): counts, skip markers
+    against (prompt Step 5) — pin it (P13 review): counts, skip markers
     with the by-source, the union-based unaccounted note, and the honest
     no-phases message."""
     transcript = [

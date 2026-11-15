@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 
 from app.agents.inspector import agent as agent_mod
 from app.agents.inspector.domain.prompts import (
+    _FREE_BRIEF_RULE,
+    _FREE_COUNT_RULE,
     build_instructions,
     build_user_prompt,
 )
@@ -108,7 +110,8 @@ def test_free_competency_rules_kept_on_http_path():
     text = build_instructions("en")
     assert "Minimum 3 competencies, maximum 6" in text
     assert "Derive competencies from it, not generic templates" in text
-    assert build_instructions("en", score_columns=None) == text
+    assert _FREE_COUNT_RULE in text
+    assert _FREE_BRIEF_RULE in text
 
 
 def test_fixed_columns_rules_replace_free_competency_rules():

@@ -43,7 +43,7 @@ class CompetencyScore(BaseModel):
     )
     rationale: str = Field(description="1-2 sentence justification grounded in observed evidence")
     evidence: str | None = Field(
-        default=None, description="Short quote/paraphrase from the transcript or code"
+        default=None, description="Exact short quote from the candidate's words or code"
     )
 
 

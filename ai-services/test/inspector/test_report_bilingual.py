@@ -9,6 +9,7 @@ from app.schemas.evaluation import (
     Recommendation,
     ScoreCard,
 )
+from app.skills.inspector_report.scripts.pdf_builder import _L
 
 
 @pytest.fixture
@@ -41,9 +42,11 @@ def card() -> ScoreCard:
 def test_markdown_in_both_languages_has_localised_headings(card):
     vi = build_markdown(card, None, "vi")
     en = build_markdown(card, None, "en")
-    assert "Tổng quan" in vi or "Điểm" in vi
-    assert "Summary" in en or "Score" in en
-    assert vi != en
+    assert f"## {_L['vi']['sec_summary']}" in vi
+    assert f"## {_L['en']['sec_summary']}" in en
+    assert "## Executive Summary" in en
+    assert "## Executive Summary" not in vi
+    assert "## Tóm tắt điều hành" not in en
 
 
 def test_no_integrity_section_when_integrity_is_none(card):
@@ -51,8 +54,11 @@ def test_no_integrity_section_when_integrity_is_none(card):
         md = build_markdown(card, None, lang)
         assert "Interview Integrity" not in md
         assert "Giám sát" not in md and "Liêm chính" not in md
-    with_integ = build_markdown(card, IntegritySummary(), "en")
-    assert "Interview Integrity" in with_integ
+    headings = {"en": "Interview Integrity", "vi": "Liêm chính buổi thi"}
+    for lang, heading in headings.items():
+        with_integ = build_markdown(card, IntegritySummary(), lang)
+        assert f"## {heading}" in with_integ
+        assert f"## {_L[lang]['sec_integrity']}" in with_integ
 
 
 def test_free_text_is_not_translated(card):

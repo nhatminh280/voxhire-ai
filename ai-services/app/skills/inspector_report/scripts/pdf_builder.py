@@ -28,6 +28,7 @@ from pathlib import Path
 from fpdf import FPDF
 from PIL import Image
 
+from app.contracts import CodeRunSummary
 from app.schemas.evaluation import (
     CoverageSummary,
     IntegritySummary,
@@ -189,7 +190,7 @@ _L: dict[str, dict[str, str]] = {
         "th_assessment": "Nhận định & Bằng chứng",
         "risk_level":    "Mức rủi ro:",
         "signals":       "Tổng tín hiệu:",
-        "high_sev":      "Mức nghiêm trọng:",
+        "high_sev":      "Số tín hiệu nghiêm trọng:",
         "breakdown":     "Phân loại",
         "tests_passed":  "Số test đạt",
         "code_runs":     "Số test đạt: {passed}/{total} (nguồn: {src})",
@@ -799,7 +800,7 @@ def _coverage_md_lines(cov: CoverageSummary, t: dict[str, str]) -> list[str]:
     return lines
 
 
-def _code_runs_line(runs: object, t: dict[str, str]) -> str:
+def _code_runs_line(runs: CodeRunSummary | None, t: dict[str, str]) -> str:
     """One bilingual line for ScoreCard.code_runs; '' when there is none."""
     if runs is None:
         return ""
@@ -818,6 +819,9 @@ def build_markdown(
 ) -> str:
     """Markdown report for DB storage, preview, and full-text search.
 
+    Section order: summary, competency profile, coding assessment (when
+    present), code-run line, strengths & concerns, integrity (when ``integ``
+    is given), question coverage (when ``coverage`` is given), next steps.
     Single-language: ``language`` ('en' | 'vi') drives every heading and label.
     ``integ=None`` omits the Integrity section (no proctoring data).
     ``coverage`` (P13, optional) appends the Question Coverage section after
