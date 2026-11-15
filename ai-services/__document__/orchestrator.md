@@ -118,15 +118,15 @@ Phía worker còn các cài đặt trong `configs/ai-services.yml` (ghi đè b�
 
 ### Công tắc ngôn ngữ, mất kết nối (SOW-08)
 
-- `orchestrator_languages` (mặc định `["vi"]`) là danh sách **tiền tố** ngôn ngữ đi qua Orchestrator. Buổi có `language` bắt đầu bằng
-  tiền tố đó thì chạy luồng mới; các ngôn ngữ khác (mặc định: `en`) chạy luồng cũ như trước (tới task 3.17).
+- `orchestrator_languages` (mặc định `["vi", "en"]`, task 3.17) là danh sách **tiền tố** ngôn ngữ đi qua Orchestrator: mọi ngôn
+  ngữ của buổi. Câu thoại kịch bản có cả hai thứ tiếng; buổi AI-led đọc câu hỏi HR đã duyệt nên không cần LLM theo ngôn ngữ.
 - Worker không bao giờ tự kết thúc buổi hay chuyển sang luồng cũ vì Orchestrator không gọi được (task 3.12). Worker vào phòng trước,
   rồi tạo buổi; mọi sự kiện mang dữ liệu được gửi lại với backoff 0,5 s → 30 s, cùng `event_id` (server chỉ áp một lần), đúng thứ tự.
   Mất kết nối quá `orchestrator_unreachable_s` (60 s) thì ứng viên thấy màn hình tạm dừng (`ui:paused {reason: connection}`); nối lại
   được thì `ui:resumed`.
 - Ứng viên rớt mạng: worker ở lại phòng tới khi server nhắc HR (`notify_disconnect_s`, 10'), gửi một `tick` để nhắc đó đi, rồi rời phòng.
   Buổi vẫn ở `disconnected`; ứng viên vào lại thì backend gọi worker mới.
-- Muốn tắt hẳn Orchestrator ở phía worker: đặt `orchestrator_languages: []` (mọi ngôn ngữ chạy luồng cũ).
+- Ngôn ngữ nào bị bỏ khỏi danh sách sẽ chạy luồng cũ (một LLM dẫn buổi) — luồng này sẽ bị xoá ở task 3.18.
 
 ### Keo K1-K4
 

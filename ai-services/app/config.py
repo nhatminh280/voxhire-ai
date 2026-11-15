@@ -203,7 +203,9 @@ class Settings(BaseSettings):
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
     orchestrator_url: str = "http://localhost:8002"
-    orchestrator_languages: list[str] = ["vi"]  # language prefixes routed to the Orchestrator
+    # Language prefixes routed to the Orchestrator: every session language
+    # (task 3.17, SOW-03 §3.5 / D5 — one path for en and vi).
+    orchestrator_languages: list[str] = ["vi", "en"]
     orchestrator_default_level: str = "junior"
     # SOW-08: seconds the Orchestrator may stay unreachable before the candidate sees the pause
     # screen; the worker keeps resending meanwhile and never ends the call for it.
@@ -216,19 +218,6 @@ class Settings(BaseSettings):
     otel_otlp_endpoint: str = "http://localhost:6006/v1/traces"  # Phoenix OTLP HTTP
     otel_console: bool = False                            # in span ra console (debug)
     otel_sensitive: bool = True   # also log prompt/response content (dev only)
-
-    @field_validator("orchestrator_languages")
-    @classmethod
-    def _validate_orchestrator_languages(cls, value: list[str]) -> list[str]:
-        # The Orchestrator's spoken lines and prompts are Vietnamese only:
-        # routing an English session to it would mix the two languages.
-        bad = [lang for lang in value if not str(lang).lower().startswith("vi")]
-        if bad:
-            raise ValueError(
-                "orchestrator_languages may only list Vietnamese tags "
-                f"(the Orchestrator speaks Vietnamese only), got {bad!r}"
-            )
-        return value
 
     @field_validator("llm_provider")
     @classmethod

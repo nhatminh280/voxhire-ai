@@ -708,7 +708,7 @@ async def test_legacy_transcript_still_records_candidate_and_notes_activity():
 def test_settings_defaults():
     s = Settings()
     assert s.orchestrator_url == "http://localhost:8002"
-    assert s.orchestrator_languages == ["vi"]
+    assert s.orchestrator_languages == ["vi", "en"]  # task 3.17: every session language
     assert s.orchestrator_default_level == "junior"
     assert s.orchestrator_unreachable_s == 60
     assert not hasattr(s, "orchestrator_fallback_legacy")  # X6: no legacy fallback
@@ -750,7 +750,15 @@ def _entry(monkeypatch, language):
     return ctx, calls
 
 
-async def test_entrypoint_english_uses_the_legacy_path(monkeypatch):
+async def test_entrypoint_english_runs_through_the_orchestrator(monkeypatch):
+    """Task 3.17 (D5): one path for every language."""
+    ctx, calls = _entry(monkeypatch, "en")
+    await agent_mod.entrypoint(ctx)
+    assert calls == {"prepare": 0, "run": 1}
+
+
+async def test_a_language_left_out_of_the_list_still_runs_the_legacy_path(monkeypatch):
+    monkeypatch.setattr(agent_mod.settings, "orchestrator_languages", ["vi"])
     ctx, calls = _entry(monkeypatch, "en")
     with pytest.raises(_Stop):
         await agent_mod.entrypoint(ctx)
@@ -767,9 +775,10 @@ def _legacy_records(caplog) -> list:
     return [r for r in caplog.records if getattr(r, "event", None) == "legacy_path_used"]
 
 
-async def test_entrypoint_logs_legacy_use_for_english(monkeypatch, caplog):
+async def test_entrypoint_logs_legacy_use_for_a_language_left_out(monkeypatch, caplog):
     """Task 1.3: every legacy run is logged, so it can be deleted once unused."""
     caplog.set_level("INFO", logger=agent_mod.logger.name)
+    monkeypatch.setattr(agent_mod.settings, "orchestrator_languages", ["vi"])
     ctx, _calls = _entry(monkeypatch, "en")
     with pytest.raises(_Stop):
         await agent_mod.entrypoint(ctx)
@@ -777,9 +786,10 @@ async def test_entrypoint_logs_legacy_use_for_english(monkeypatch, caplog):
     assert rec.language == "en" and rec.reason == "language"
 
 
-async def test_entrypoint_orchestrator_session_logs_no_legacy_use(monkeypatch, caplog):
+@pytest.mark.parametrize("language", ["vi", "en"])
+async def test_entrypoint_orchestrator_session_logs_no_legacy_use(monkeypatch, caplog, language):
     caplog.set_level("INFO", logger=agent_mod.logger.name)
-    ctx, _calls = _entry(monkeypatch, "vi")
+    ctx, _calls = _entry(monkeypatch, language)
     await agent_mod.entrypoint(ctx)
     assert _legacy_records(caplog) == []
 
@@ -817,11 +827,11 @@ async def test_close_mid_goodbye_ends_the_interview_once_without_left(monkeypatc
     assert "candidate_left" not in client.events
 
 
-def test_settings_refuse_routing_a_non_vietnamese_language_to_the_orchestrator():
-    # The Orchestrator speaks Vietnamese only: an English session must never reach it.
-    with pytest.raises(ValueError, match="orchestrator_languages"):
-        Settings(orchestrator_languages=["vi", "en"])
-    assert Settings(orchestrator_languages=["vi", "vi-VN"]).orchestrator_languages == ["vi", "vi-VN"]
+def test_settings_route_any_language_to_the_orchestrator():
+    # Task 3.17: the vi-only guard is gone; the scripted lines exist in both languages.
+    assert Settings(orchestrator_languages=["vi", "en"]).orchestrator_languages == ["vi", "en"]
+    from app.orchestrator.session_lines import LINES
+    assert set(LINES["vi"]) == set(LINES["en"])
 
 
 # ---------- the room mirror (ui:progress to all, ui:hr_questions to HR only) ----------
