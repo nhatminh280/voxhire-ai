@@ -9,8 +9,8 @@ test('an Error gives its message, a string itself', () => {
 
 test('a DOM event gives its type (and what failed to load), never [object Event]', () => {
   assert.equal(errorText({ type: 'error' }), 'error event')
-  assert.equal(errorText({ type: 'error', target: { src: 'https://cdn/x.wasm' } }),
-    'error loading https://cdn/x.wasm')
+  assert.equal(errorText({ type: 'error', target: { src: 'https://cdn.example/npm/v/x.wasm?v=1' } }),
+    'error loading x.wasm')
   assert.equal(errorText({ toString: () => '[object Event]' }), 'unknown error')
   assert.equal(errorText(undefined), 'unknown error')
 })

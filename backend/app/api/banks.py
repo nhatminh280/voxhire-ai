@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -79,9 +79,15 @@ def _mount(
         where: Annotated[dict, Depends(filters)],
         status_: str | None = Query(None, alias="status"),
         db: AsyncSession = Depends(get_session),
-        _user: User = Depends(get_current_user),
+        user: User = Depends(get_current_user),
     ):
-        stmt = select(model).order_by(model.updated_at.desc())
+        # The bank is shared by every HR user, but a draft is its author's:
+        # a phase's own question set may hold a candidate's context (P11).
+        stmt = (
+            select(model)
+            .where(or_(model.status != "draft", model.created_by == user.id))
+            .order_by(model.updated_at.desc())
+        )
         if status_:
             stmt = stmt.where(model.status == status_)
         for column in ("kind", "type"):

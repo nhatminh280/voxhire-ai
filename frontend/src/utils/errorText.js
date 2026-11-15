@@ -6,7 +6,8 @@ export function errorText(e) {
   if (typeof e?.message === 'string' && e.message) return e.message
   if (typeof e?.type === 'string' && e.type) {
     const src = e.target?.src || e.target?.href
-    return src ? `${e.type} loading ${src}` : `${e.type} event`
+    const file = src ? String(src).split(/[?#]/)[0].split('/').filter(Boolean).pop() : null
+    return file ? `${e.type} loading ${file}` : `${e.type} event`
   }
   const text = String(e ?? '')
   return text && !text.startsWith('[object ') ? text : 'unknown error'

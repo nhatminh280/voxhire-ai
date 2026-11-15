@@ -43,7 +43,7 @@ export function roomCommand(msg, from) {
 }
 
 const KIND_LABELS = {
-  tab_switch: 'Left the tab',
+  tab_switch: 'Left the page',
   gaze_away: 'Looked away',
   multiple_faces: 'Another face',
   phone_detected: 'Phone in view',

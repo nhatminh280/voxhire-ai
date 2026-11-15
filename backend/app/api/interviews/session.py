@@ -23,6 +23,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -41,9 +42,10 @@ from app.api.interviews._shared import (
     _notify_event,
     _sse_queues,
 )
-from app.common.enums import InterviewStatus, SessionMode, SessionType
+from app.common.enums import InterviewStatus, ParticipantRole, SessionMode, SessionType
 from app.config import settings
 from app.databases.session import get_session
+from app.models.session import SessionParticipant
 from app.models.user import User
 from app.schemas.interview import (
     CandidateInterviewView,
@@ -251,6 +253,20 @@ async def _mint_observer_join(
     )
 
 
+async def _interviewer_waiting(session: AsyncSession, session_id: UUID) -> bool:
+    """Whether an interviewer has joined this session's call (SOW-13 P2)."""
+    joined = await session.scalar(
+        select(SessionParticipant.id)
+        .where(
+            SessionParticipant.session_id == session_id,
+            SessionParticipant.role == ParticipantRole.INTERVIEWER,
+            SessionParticipant.joined_at.is_not(None),
+        )
+        .limit(1)
+    )
+    return joined is not None
+
+
 def _guard_joinable_status(interview) -> None:
     """Shared join guards: COMPLETED → 409, DRAFT → 403 (review-before-link).
 
@@ -321,7 +337,14 @@ async def join_token(
     _guard_joinable_status(interview)
 
     # Time gate for interviews not yet in progress (see _enforce_session_window).
-    if interview.status == InterviewStatus.SCHEDULED:
+    # A human-led call whose interviewer is already in the room lets the
+    # candidate in whenever they arrive: the interviewer decides, the clock
+    # does not cancel (SOW-13, SOW-08 D12).
+    if interview.status == InterviewStatus.SCHEDULED and not (
+        role == "candidate"
+        and interview.session_mode == SessionMode.HUMAN_LED
+        and await _interviewer_waiting(session, interview.active_session.id)
+    ):
         await _enforce_session_window(interview, session, role)
 
     if role == "hr":
