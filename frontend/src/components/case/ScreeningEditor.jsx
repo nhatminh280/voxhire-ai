@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Spinner } from '@/components/icons.jsx'
-import { getCaseDetail, getQuestionSet, listQuestionSets } from '@/api/caseSetup.js'
+import { getCaseDetail, getQuestionSet, listQuestionSets, setSessionMode } from '@/api/caseSetup.js'
 import {
   QUESTION_TAGS, bankRef, errorText, moveItem, newQuestion, parseRef, planQuestions,
   questionsFromSet,
@@ -10,14 +10,18 @@ import {
 let lastKey = 0
 const keyed = (list) => list.map((q) => ({ ...q, key: `q${(lastKey += 1)}` }))
 
-const MODE_HINT = 'The interviewer mode is set when the phases are created. '
-  + 'Changing it is not available yet: the backend has no endpoint to change a session mode.'
+const MODE_HINT = 'AI: the AI greets the candidate, reads your questions and records the answers. '
+  + 'Human: an interviewer you invite asks the questions; the AI only listens and writes the transcript.'
+const MODE_LOCKED = 'The interviewer can only be changed before the invite is sent.'
 
 // Phase 2 content (SOW-13 B7): who runs it, HR's questions (QA + behavioural,
 // one type) and, in AI mode, whether the AI may ask one follow-up per
 // question (P5). Controlled: `value` from utils initialScreening, `setValue`
 // takes an updater.
-export default function ScreeningEditor({ caseId, mode, value, setValue, locked }) {
+export default function ScreeningEditor({
+  caseId, sessionId, mode, value, setValue, locked, onModeChanged,
+}) {
+  const [modeState, setModeState] = useState({ busy: false, error: null })
   const [suggested, setSuggested] = useState([])
   const [bank, setBank] = useState({ open: false, sets: null, pick: '', error: null })
   const savedRef = value.ref
@@ -82,15 +86,40 @@ export default function ScreeningEditor({ caseId, mode, value, setValue, locked 
     setBank((b) => ({ ...b, open: false }))
   }
 
+  function changeMode(next) {
+    setModeState({ busy: true, error: null })
+    setSessionMode(sessionId, next)
+      .then(() => {
+        setModeState({ busy: false, error: null })
+        onModeChanged?.()
+      })
+      .catch((err) => setModeState({ busy: false, error: errorText(err, 'Changing the interviewer') }))
+  }
+
   return (
     <div className="cs-screening">
       <div className="cs-field">
         <span className="cs-label">Interviewer</span>
-        <div className="cs-seg cs-seg--disabled" role="group" aria-label="Interviewer mode" title={MODE_HINT}>
-          <button type="button" className={mode === 'ai_led' ? 'is-on' : ''} disabled>AI interviewer</button>
-          <button type="button" className={mode === 'human_led' ? 'is-on' : ''} disabled>Human interviewer</button>
+        <div
+          className={`cs-seg${locked ? ' cs-seg--disabled' : ''}`}
+          role="group"
+          aria-label="Interviewer mode"
+          title={locked ? MODE_LOCKED : MODE_HINT}
+        >
+          {[['ai_led', 'AI interviewer'], ['human_led', 'Human interviewer']].map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              className={mode === m ? 'is-on' : ''}
+              disabled={locked || modeState.busy || mode === m}
+              onClick={() => changeMode(m)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        <span className="hint">{MODE_HINT}</span>
+        <span className="hint">{locked ? MODE_LOCKED : MODE_HINT}</span>
+        {modeState.error && <div className="cs-error">{modeState.error}</div>}
       </div>
 
       {mode === 'ai_led' && (

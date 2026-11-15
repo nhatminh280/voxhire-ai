@@ -123,10 +123,12 @@ export default function PhasePanel({ caseInfo, phase, previous, focusToken, onCh
         {kind === 'screening' && (
           <ScreeningEditor
             caseId={caseInfo.id}
+            sessionId={session.id}
             mode={session.mode}
             value={screening}
             setValue={setScreening}
             locked={!draft}
+            onModeChanged={onChanged}
           />
         )}
         {kind === 'interview' && (

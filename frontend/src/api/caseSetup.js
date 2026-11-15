@@ -110,6 +110,15 @@ export function saveStructure(sessionId, structure) {
   })
 }
 
+// Screening only, before the phase is scheduled: 'ai_led' | 'human_led' →
+// the session (409 once scheduled; 422 when the saved content cannot run in
+// that mode).
+export function setSessionMode(sessionId, mode) {
+  return request(`/sessions/${sessionId}/mode`, 'Changing the interviewer', {
+    method: 'PUT', body: { mode },
+  })
+}
+
 // Mints the links and mails the invites. scheduledAt: ISO-8601 (409 when the
 // slot is full).
 export function approveSession(sessionId, scheduledAt) {
