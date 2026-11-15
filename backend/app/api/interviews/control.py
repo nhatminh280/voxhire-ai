@@ -45,6 +45,7 @@ from app.services import (
     livekit_service,
     mail_service,
     orchestrator_client,
+    people_service,
     tts_cache,
 )
 
@@ -283,6 +284,8 @@ async def reschedule_session(
     )
     await session.commit()
     invite = await mail_service.send_interview_invite(interview)  # best-effort, the new time
+    # SOW-13 P2: the session's interviewers get the new time and a fresh link.
+    await people_service.mail_interviewers(session, interview, interview.active_session)
     return _response(interview, view, invite_email_sent=invite.sent)
 
 

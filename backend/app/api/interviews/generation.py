@@ -4,6 +4,7 @@ and the invite resend."""
 
 import logging
 from datetime import datetime, timezone
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import (
@@ -53,6 +54,7 @@ from app.services import (
     case_pipeline,
     interview_service,
     mail_service,
+    people_service,
     planning_agent,
     slot_service,
     snapshot_service,
@@ -106,6 +108,19 @@ def _parse_language(raw: str | None) -> str:
     app/common/language.py."""
     try:
         return parse_language(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+
+def _parse_phone(raw: str | None) -> str | None:
+    """The candidate's phone as normalised digits (SOW-13 B1); blank → None,
+    not a whole number → 422."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return people_service.parse_phone(raw)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
@@ -196,6 +211,7 @@ async def create_draft(
     special_requirements: str | None = Form(None),
     candidate_name: str | None = Form(None),
     candidate_email: str | None = Form(None),
+    candidate_phone: Annotated[str | None, Form(description="Phone, stored as digits (+84 → 0)")] = None,
     interview_language: str = Form("en", description="Interview language: 'en' or 'vi'"),
     scheduled_at: str | None = Form(None, description="ISO-8601 UTC datetime for the slot (optional)"),
     level: str | None = Form(None, description="Seniority: intern / junior / mid / senior (blank or 'auto' = infer)"),
@@ -215,6 +231,7 @@ async def create_draft(
     parsed_coding_mode = _parse_choice(coding_mode, _CODING_MODES, "coding_mode")
     parsed_config = _parse_config(config)
     parsed_language = _parse_language(interview_language)
+    parsed_phone = _parse_phone(candidate_phone)
     parsed_scheduled_at = await _parse_scheduled_at(session, scheduled_at)
 
     interview, cv_fields = await interview_service.create_draft(
@@ -226,6 +243,7 @@ async def create_draft(
         special_requirements=special_requirements,
         candidate_name=candidate_name,
         candidate_email=candidate_email,
+        candidate_phone=parsed_phone,
         language=parsed_language,
         scheduled_at=parsed_scheduled_at,
         created_by=current_user.id,
@@ -514,13 +532,17 @@ async def approve_draft(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only draft interviews can be approved",
         )
-    if not interview.plan:
+    # SOW-13: an OA, a technical interview or a screening on bank question
+    # sets reads neither the case's plan nor its test; only the old flow
+    # waits for them.
+    from_case = people_service.reads_case_plan(interview.active_session)
+    if from_case and not interview.plan:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Draft has no plan yet — wait for plan_ready or refine first",
         )
     has_test = assignment_agent.test_enabled(interview)
-    if has_test and not interview.assignment:
+    if from_case and has_test and not interview.assignment:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Draft has no assignment yet — wait for plan_ready or regenerate it",
@@ -594,6 +616,11 @@ async def approve_draft(
         event_data={"position": interview.position},
     )
 
+    # SOW-13 P2: the interviewers HR invited to this session get their link
+    # (best-effort). Before the audio job starts: the job then runs after
+    # this request, as it did before (test_session_audio relies on it).
+    await people_service.mail_interviewers(session, interview, approved)
+
     for sid in presynth:
         tts_cache.start(sid)
 
@@ -619,7 +646,7 @@ async def approve_draft(
         room_name=interview.room_name,
         scheduled_at=interview.scheduled_at,
         invite_email_sent=invite.sent,
-        plan=InterviewPlan.model_validate(interview.plan),
+        plan=InterviewPlan.model_validate(interview.plan) if interview.plan else None,
         assignment=interview.assignment,
         cv_fields=cv_fields,
     )

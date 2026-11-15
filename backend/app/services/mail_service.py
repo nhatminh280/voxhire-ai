@@ -2,7 +2,8 @@
 
 When an interview is created (or the invite is resent) and the candidate's
 address is known, send the meeting link and the scheduled date/time by
-email. Mail is a convenience, never a requirement: SMTP may be entirely
+email; the interviewers HR invited to a session get its interviewer link
+(SOW-13 P2). Mail is a convenience, never a requirement: SMTP may be entirely
 unconfigured (every invite is then skipped and logged), and no sending
 error is ever allowed to fail the API call that triggered it.
 """
@@ -18,6 +19,7 @@ import aiosmtplib
 from app.common.language import normalize_language
 from app.config import settings
 from app.models.interview import Interview
+from app.models.session import InterviewSession
 
 logger = logging.getLogger(__name__)
 
@@ -141,4 +143,123 @@ async def send_interview_invite(interview: Interview) -> InviteMailResult:
         interview.candidate_email,
         interview.id,
     )
+    return InviteMailResult(True)
+
+
+# ----- interviewer invites (SOW-13 P2) --------------------------------------
+
+# The round as the interviewer reads it: what it is and what they do in it.
+_ROUND_LABELS = {
+    "en": {
+        ("oa", "proctored"): "Online assessment",
+        ("screening", "ai_led"): "Screening: the AI asks the questions, you observe",
+        ("screening", "human_led"): "Screening: you lead the interview",
+        ("technical", "human_led"): "Technical interview: you lead the interview",
+    },
+    "vi": {
+        ("oa", "proctored"): "Bài kiểm tra trực tuyến",
+        ("screening", "ai_led"): "Vòng sàng lọc: AI đặt câu hỏi, bạn theo dõi",
+        ("screening", "human_led"): "Vòng sàng lọc: bạn trực tiếp phỏng vấn",
+        ("technical", "human_led"): "Phỏng vấn kỹ thuật: bạn trực tiếp phỏng vấn",
+    },
+}
+
+
+def _build_interviewer_invite(
+    interview: Interview, session: InterviewSession, *, to: str, url: str
+) -> EmailMessage:
+    """Compose the plain-text interviewer invitation in the case's language."""
+    language = normalize_language(interview.language)
+    slot = _format_slot(session.scheduled_at) if session.scheduled_at else None
+    position = (interview.position or "").strip()
+    round_label = _ROUND_LABELS[language].get(
+        (str(session.type), str(session.mode)), str(session.type)
+    )
+
+    if language == "vi":
+        candidate = interview.candidate_name or "ứng viên"
+        position_clause = f" cho vị trí {position}" if position else ""
+        subject = f"Mời phỏng vấn ứng viên {candidate}{position_clause} — VoxHire"
+        body = (
+            "Chào bạn,\n"
+            "\n"
+            f"Bạn được mời phỏng vấn ứng viên {candidate}{position_clause} trên VoxHire.\n"
+            "\n"
+            f"  Vòng: {round_label}\n"
+            f"  Thời gian: {slot or '(sẽ được thông báo sau)'}\n"
+            f"  Link cho người phỏng vấn: {url}\n"
+            "\n"
+            "Vui lòng mở link đúng giờ hẹn và nhập tên của bạn để tham gia.\n"
+            "Link này chỉ dành cho người phỏng vấn — không gửi cho ứng viên.\n"
+            "\n"
+            "Trân trọng,\n"
+            "VoxHire\n"
+        )
+    else:
+        candidate = interview.candidate_name or "the candidate"
+        position_clause = f" for the {position} role" if position else ""
+        subject = f"Interviewer invitation: {candidate}{position_clause} — VoxHire"
+        body = (
+            "Hello,\n"
+            "\n"
+            f"You are invited to interview {candidate}{position_clause} on VoxHire.\n"
+            "\n"
+            f"  Round: {round_label}\n"
+            f"  When: {slot or '(to be announced)'}\n"
+            f"  Interviewer link: {url}\n"
+            "\n"
+            "Please open the link at the scheduled time and enter your name to join.\n"
+            "The link is for interviewers only — do not share it with the candidate.\n"
+            "\n"
+            "Best regards,\n"
+            "VoxHire\n"
+        )
+
+    message = EmailMessage()
+    message["From"] = settings.mail_from
+    message["To"] = to
+    message["Subject"] = subject
+    message["Message-ID"] = make_msgid(domain="voxhire.local")
+    message.set_content(body)
+    return message
+
+
+async def _deliver(message: EmailMessage) -> bool:
+    """Send one message over SMTP; False (logged) on any failure. Never raises."""
+    use_tls = settings.smtp_port == 465
+    try:
+        await aiosmtplib.send(
+            message,
+            hostname=settings.smtp_host,
+            port=settings.smtp_port,
+            username=settings.smtp_user or None,
+            password=settings.smtp_password or None,
+            use_tls=use_tls,
+            start_tls=settings.smtp_starttls and not use_tls,
+            timeout=_SMTP_TIMEOUT_SECONDS,
+        )
+    except Exception:  # mail is best-effort, never fatal
+        logger.warning("email to %s failed", message["To"], exc_info=True)
+        return False
+    return True
+
+
+async def send_interviewer_invite(
+    interview: Interview, session: InterviewSession, *, to: str, url: str
+) -> InviteMailResult:
+    """Email one interviewer the session's interviewer link + slot. Never raises.
+
+    ``url`` is the interviewer link (people_service.interviewer_url). Skips
+    with a machine-readable reason when there is no address or SMTP is not
+    configured; a sending failure is logged and swallowed.
+    """
+    if not to:
+        return InviteMailResult(False, "no_email")
+    if not is_configured():
+        logger.info("interviewer invite skipped: SMTP not configured")
+        return InviteMailResult(False, "smtp_not_configured")
+    message = _build_interviewer_invite(interview, session, to=to, url=url)
+    if not await _deliver(message):
+        return InviteMailResult(False, "send_failed")
+    logger.info("interviewer invite sent to %s for session %s", to, session.id)
     return InviteMailResult(True)

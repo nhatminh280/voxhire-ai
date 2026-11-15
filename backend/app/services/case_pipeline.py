@@ -46,10 +46,14 @@ class Split:
 
 
 def needs_split(interview: Interview) -> bool:
-    """The case's first session, approved with no structure, from a plan with phases."""
+    """The case's first session, approved with no structure, from a plan with phases.
+
+    Never a case that already has an OA session: a three-phase case (SOW-13
+    P1, people_service.ensure_phases) would get a second OA + screening."""
     target = interview.active_session
     return (target.id == interview.id and not target.structure
-            and bool((interview.plan or {}).get("phases")))
+            and bool((interview.plan or {}).get("phases"))
+            and not any(s.type == SessionType.OA for s in interview.sessions))
 
 
 def screening_structure(interview: Interview) -> dict | None:

@@ -24,7 +24,8 @@ class GenerateLinkResponse(BaseModel):
     # Whether the invite email went out (best-effort: False when the candidate
     # has no address or SMTP is not configured — the interview is still fine).
     invite_email_sent: bool = False
-    plan: InterviewPlan
+    # None: a SOW-13 phase session approved before (or without) the case plan.
+    plan: InterviewPlan | None = None
     assignment: dict | None = None
     cv_fields: CVFields
 
