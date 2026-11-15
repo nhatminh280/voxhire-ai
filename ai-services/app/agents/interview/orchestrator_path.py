@@ -391,10 +391,15 @@ class OrchestratorDriver:
                         self._end_sent = self.ended = True
                         await self._backend_end()
                     continue
+                if "save_answer" in action:  # never dropped: the answer is data (SOW-03)
+                    await self._backend.save_answer(self._id, action["save_answer"])
+                    continue
                 if skip or self.ended or not speak:
                     continue
-                if "say" in action:
-                    played = await self._say(action["say"], gen)
+                line = (action.get("say") or (action.get("play") or {}).get("text")
+                        or (action.get("say_line") or {}).get("text"))
+                if line:  # a system line, a snapshot question or a scripted line
+                    played = await self._say(line, gen)
                     spoke = spoke or played
                     skip = not played
                 elif "switch_mode" in action:

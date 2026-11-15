@@ -251,3 +251,38 @@ def test_entering_coding_with_problem_start_emits_one_ui_problem():
              _turn("in_coding", "in_coding", "Bài 1: ...")]
     acts = actions_from_trace(trace, problem=PROBLEM)
     assert acts.count(UI_PROBLEM) == 1 and acts[:2] == [{"switch_mode": "code"}, UI_PROBLEM]
+
+
+# ---------- session flow effects (task 3.6) ----------
+
+def test_session_flow_effects_become_worker_actions():
+    trace = [_e("in_phase", "in_phase", {"type": "tick"}, [
+        {"type": "phase_started", "phase_id": "quiz", "kind": "quiz", "deadline": 99.0, "problem_refs": []},
+        {"type": "play_question", "question_id": "q:0", "text": "Q1?", "audio_key": None},
+        {"type": "say_line", "line_id": "are_you_done", "text": "Xong chưa?", "audio_key": "tts/a.wav"},
+        {"type": "show_text", "text": "Q1?"},
+        {"type": "save_answer", "question_id": "q:0", "question_text": "Q1?", "t_question_start": 1,
+         "t_question_end": 2, "t_answer_start": 3, "t_answer_end": 9, "transcript": "x",
+         "end_reason": "button"},
+    ])]
+    assert actions_from_trace(trace) == [
+        {"ui": {"type": "ui:phase", "payload": {"phase_id": "quiz", "kind": "quiz", "deadline": 99.0,
+                                                 "problem_refs": []}}},
+        {"play": {"question_id": "q:0", "text": "Q1?", "audio_key": None}},
+        {"say_line": {"line_id": "are_you_done", "text": "Xong chưa?", "audio_key": "tts/a.wav"}},
+        {"ui": {"type": "ui:show_text", "payload": {"text": "Q1?"}}},
+        {"save_answer": {"question_id": "q:0", "question_text": "Q1?", "t_question_start": 1,
+                         "t_question_end": 2, "t_answer_start": 3, "t_answer_end": 9,
+                         "transcript": "x", "end_reason": "button"}},
+    ]
+
+
+def test_pause_and_resume_reach_the_screen_and_never_end():
+    trace = [_e("in_phase", "paused", {"type": "agent_failed"},
+                [{"type": "notify_hr", "kind": "paused", "message": "Buổi tạm dừng: x"}]),
+             _e("paused", "in_phase", {"type": "resume"},
+                [{"type": "notify_hr", "kind": "resumed", "message": "Buổi tiếp tục"}])]
+    assert actions_from_trace(trace) == [
+        {"ui": {"type": "ui:paused", "payload": {"reason": "Buổi tạm dừng: x"}}},
+        {"ui": {"type": "ui:resumed", "payload": {}}},
+    ]

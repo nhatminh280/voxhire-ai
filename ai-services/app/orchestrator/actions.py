@@ -28,7 +28,8 @@ def _ui(type_: str, payload: dict) -> dict:
 
 def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[dict]:
     """Ordered worker actions: ``{"say": str}``, ``{"switch_mode": "code"}``, ``{"ui": {...}}``,
-    ``{"end": True}``.
+    ``{"end": True}``; the session flow adds ``{"play": {...}}``, ``{"say_line": {...}}`` and
+    ``{"save_answer": {...}}``.
 
     ``problem`` = ``{"index", "total", "deadline"}`` of the item now open (None outside coding or
     while no item is open): a step with a ``problem_start`` request, or a step that enters coding
@@ -57,6 +58,22 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
                     out.append({"say": line})
             elif fx.get("type") == "timer_warning":
                 out.append(_ui("ui:timer_warning", {"phase": fx.get("phase")}))
+            # SOW-11 session flow (task 3.6): scripted lines by id, answers, phases, pause.
+            elif fx.get("type") == "play_question":
+                out.append({"play": {k: fx[k] for k in ("question_id", "text", "audio_key")}})
+            elif fx.get("type") == "say_line":
+                out.append({"say_line": {k: fx.get(k) for k in ("line_id", "text", "audio_key")}})
+            elif fx.get("type") == "show_text":
+                out.append(_ui("ui:show_text", {"text": fx["text"]}))
+            elif fx.get("type") == "phase_started":
+                out.append(_ui("ui:phase", {k: fx.get(k) for k in ("phase_id", "kind", "deadline",
+                                                                     "problem_refs")}))
+            elif fx.get("type") == "save_answer":
+                out.append({"save_answer": {k: v for k, v in fx.items() if k != "type"}})
+            elif fx.get("type") == "notify_hr" and fx.get("kind") == "paused":
+                out.append(_ui("ui:paused", {"reason": fx.get("message")}))
+            elif fx.get("type") == "notify_hr" and fx.get("kind") == "resumed":
+                out.append(_ui("ui:resumed", {}))
         if to == "failed" and frm != "failed":
             out.append({"say": FAILED_LINE})
         if to in END_STATES and frm not in END_STATES:

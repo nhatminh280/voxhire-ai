@@ -143,6 +143,11 @@ class FakeBackend:
         self.log.append("end")
         return True
 
+    async def save_answer(self, session_id: str, answer: dict) -> bool:
+        self.calls.append(("save_answer", session_id, answer["question_id"]))
+        self.log.append("save_answer")
+        return True
+
 
 class FakeClock:
     def __init__(self) -> None:
@@ -1353,3 +1358,15 @@ async def test_a_failing_on_view_never_breaks_the_call():
     rig.driver.on_view = boom
     await rig.driver.bootstrap(view("scheduled"))
     assert rig.client.events == [{"type": "candidate_joined"}]
+
+
+
+# ---------- session flow actions (task 3.6) ----------
+
+async def test_play_and_say_line_are_spoken_and_answers_are_saved_even_offline():
+    rig = Rig()
+    await rig.driver.run([{"play": {"question_id": "q:0", "text": "Q1?", "audio_key": None}},
+                          {"say_line": {"line_id": "are_you_done", "text": "Xong chưa?", "audio_key": None}}])
+    assert rig.said == ["Q1?", "Xong chưa?"]
+    await rig.driver.run([{"save_answer": {"question_id": "q:0"}}], speak=False)  # nobody in the room
+    assert ("save_answer", "iv-1", "q:0") in rig.calls

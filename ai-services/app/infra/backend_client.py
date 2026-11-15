@@ -51,6 +51,20 @@ class BackendClient:
             logger.warning("end interview failed: %s", exc)
             return False
 
+    async def save_answer(self, session_id: str, answer: dict) -> bool | None:
+        """Persist one AI-led answer (SOW-03 §3.3). None: no endpoint yet (404). Best-effort."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                r = await client.post(f"{self._base}/{session_id}/answers", json=answer,
+                                      headers=self._headers)
+                if r.status_code == 404:
+                    return None
+                r.raise_for_status()
+            return True
+        except Exception as exc:  # noqa: BLE001 - the transcript still has the words
+            logger.warning("save answer failed: %s", exc)
+            return False
+
     async def switch_mode(self, interview_id: str, mode: str) -> bool:
         """Switch the candidate's screen (e.g. ``code``). Best-effort."""
         try:
