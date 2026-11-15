@@ -226,7 +226,8 @@ class SessionStore:
         ``"worker"`` always takes the outbox first, then its own actions, and empties it. ``send`` trusts
         ``caller``: who may send which event type and ``actor`` is checked by the HTTP layer (``auth``).
         An event with an ``event_id`` already seen (reply stored, or id in the checkpoint after a crash) is
-        answered with ``duplicate=True`` and never applied again; an event the session type does not accept
+        answered with ``duplicate=True`` and never applied twice, also after a 500 or a crash between the two
+        checkpoint writes of one event (the actions of that first attempt are then lost: ``actions == []``); an event the session type does not accept
         is a ``BadRequest`` and is not applied. Replies are saved in ``self.registry`` (F17: not in the checkpoint).
         I1: in Q&A or the review window, a ``candidate_spoke`` that arrives while the outbox holds a
         ``say`` only gets the outbox; its text is held and becomes the start of the next
@@ -389,13 +390,23 @@ class SessionStore:
                     ctx: InterviewContext) -> SessionView | None:
         """The answer to a resent ``event_id``, or ``None`` when it is new (under the interview's lock).
 
-        The stored reply first: exactly what the first call returned, ``actions`` included. If the process died
-        between the checkpoint and the reply write, the id is in the checkpoint: the current view, no actions.
-        Neither touches the outbox or the held lines.
+        The stored reply first: exactly what the first call returned, ``actions`` included. Else the id is in the
+        checkpoint (the reply write was lost) or in a half-done step (the step failed with a 500 or the process
+        died before it ran): that step is finished first, then the current view with no actions. None of these
+        touches the outbox or the held lines.
         """
         stored = await asyncio.to_thread(self.registry.get_reply, interview_id, event_id)
         if stored is not None:
             return SessionView.model_validate({**stored, "duplicate": True})
+        if event_id in await asyncio.to_thread(session.pending_event_ids):
+            # The event reached the checkpoint but its step failed or the process died before it ran: finish
+            # that step once (as ``Session.send`` does), so the event is applied once and the view is current.
+            try:
+                await asyncio.to_thread(session.finish_pending)
+            except Exception as exc:
+                raise RuntimeError(f"session {interview_id!r}: event {event_id!r} is waiting in a step that "
+                                   f"failed again: {type(exc).__name__}: {exc}") from exc
+            return (await self._view(session)).model_copy(update={"duplicate": True})
         if event_id in ctx.applied_event_ids:
             return (await self._view(session)).model_copy(update={"duplicate": True})
         return None

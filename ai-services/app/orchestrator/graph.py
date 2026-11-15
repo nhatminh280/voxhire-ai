@@ -111,13 +111,23 @@ class Session:
     def send(self, event: Event) -> list[dict[str, Any]]:
         if event.type not in EXTERNAL_EVENTS:
             raise ValueError(f"{event.type!r} is produced by the runner, not sent from outside")
-        recovered: list[dict[str, Any]] = []
-        if self._graph.get_state(self._config).next == ("step",):
-            # Finish the step a crash left half done (#30); raises if it fails again.
-            self._graph.invoke(None, self._config)
-            recovered = self.last_trace
+        recovered = self.finish_pending()
         self._graph.invoke(Command(resume=event.model_dump(mode="json")), self._config)
         return recovered + self.last_trace  # the recovered step stays visible in traces and logs
+
+    def finish_pending(self) -> list[dict[str, Any]]:
+        """Finish the step a crash (or a failed step) left half done (#30); its trace, ``[]`` if none. Raises if it fails again."""
+        if self._graph.get_state(self._config).next != ("step",):
+            return []
+        self._graph.invoke(None, self._config)
+        return self.last_trace
+
+    def pending_event_ids(self) -> set[str]:
+        """``event_id`` of the events waiting in a half-done step (in the checkpoint, not applied yet)."""
+        state = self._graph.get_state(self._config)
+        if state.next != ("step",):
+            return set()
+        return {e["event_id"] for e in state.values["pending"] if e.get("event_id") is not None}
 
     @property
     def ctx(self) -> InterviewContext:

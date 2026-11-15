@@ -12,6 +12,7 @@ from app.contracts import session_body_hash
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.errors import BadRequest, Conflict
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry
+from app.orchestrator.runner import Runner
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView
 from test.orchestrator.factories import RULES, V2_T0, FakeClock, make_request, make_spec
 from test.orchestrator.test_sessions import _candidate_lines, _state
@@ -245,6 +246,56 @@ async def test_failed_reply_write_still_returns_view_then_resend_is_duplicate(sa
     again = await store.send(SID, SPOKE, caller="worker")
     assert again.duplicate and again.actions == []
     assert (await _candidate_lines(store, SID)).count("em tra loi") == 1
+
+
+def _fail_once_on(monkeypatch, event_id):
+    """Make ``Runner.process`` raise the first time it sees ``event_id`` (the event is already in the checkpoint)."""
+    real, hits = Runner.process, []
+
+    def process(self, ctx, events):
+        if any(e.event_id == event_id for e in events) and not hits:
+            hits.append(1)
+            raise OSError("boom")
+        return real(self, ctx, events)
+
+    monkeypatch.setattr(Runner, "process", process)
+    return hits
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_resend_after_a_failed_step_is_applied_once(store, saver, clock, tmp_path, monkeypatch, restart):
+    """A 500 (or a crash) between the ``wait`` and ``step`` checkpoints: the resend finishes the step once."""
+    await _in_qa(store)
+    hits = _fail_once_on(monkeypatch, "w-1")
+    with pytest.raises(RuntimeError):
+        await store.send(SID, SPOKE, caller="worker")
+    assert hits and "em tra loi" not in await _candidate_lines(store, SID)  # the step did not run
+    if restart:  # the process died: a new store reads the half-done step from the checkpoints
+        store = SessionStore(mock_ports, saver, clock, report_dir=tmp_path)
+    again = await store.send(SID, SPOKE, caller="worker")
+    assert again.duplicate and again.actions == [] and again.state == "in_qa"
+    assert (await _candidate_lines(store, SID)).count("em tra loi") == 1
+    assert (await _state(store, SID)).applied_event_ids.count("w-1") == 1
+    third = await store.send(SID, SPOKE, caller="worker")  # and the next resend is an ordinary duplicate
+    assert third.duplicate and (await _candidate_lines(store, SID)).count("em tra loi") == 1
+
+
+async def test_resend_whose_step_fails_again_is_a_server_error_not_applied_twice(store, monkeypatch):
+    await _in_qa(store)
+    real = Runner.process
+
+    def process(self, ctx, events):
+        if any(e.event_id == "w-1" for e in events):
+            raise OSError("boom")
+        return real(self, ctx, events)
+
+    monkeypatch.setattr(Runner, "process", process)
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            await store.send(SID, SPOKE, caller="worker")
+    monkeypatch.setattr(Runner, "process", real)
+    again = await store.send(SID, SPOKE, caller="worker")
+    assert again.duplicate and (await _candidate_lines(store, SID)).count("em tra loi") == 1
 
 
 async def test_rejected_event_id_is_deduped(store):
