@@ -179,3 +179,16 @@ def test_without_a_snapshot_the_per_part_flow_is_unchanged():
     assert ctx.state == S.in_quiz
     ctx, _ = started(snapshot={"legacy": True, "plan": {}})
     assert ctx.state == S.in_quiz
+
+
+def test_a_question_with_cached_audio_is_played_from_it():
+    """Task 3.14: the snapshot carries each question's pre-synthesised audio key."""
+    snap = {"version": 1, "legacy": False, "phases": [
+        {"id": "tech", "kind": "qa", "resolved": {"question_set": {"questions": [
+            {"text": "Q1?", "audio_key": "tts/vi/abc.wav"}, {"text": ""}, {"text": "Q2?"}]}}}]}
+    ctx, fx = started(snapshot=snap)
+    [play] = [e for e in fx if e["type"] == "play_question"]
+    assert (play["text"], play["audio_key"]) == ("Q1?", "tts/vi/abc.wav")
+    ctx, fx = _step(ctx, AnswerDone(ts=START + 30))
+    [play] = [e for e in fx if e["type"] == "play_question"]
+    assert (play["text"], play["audio_key"]) == ("Q2?", None)  # empty texts are skipped

@@ -68,6 +68,14 @@ def questions_of(c: InterviewContext, phase_index: int) -> list[tuple[str, str]]
     return [(f"{phase.get('id')}:{i}", t) for i, t in enumerate(texts)]
 
 
+def audio_key_of(c: InterviewContext, phase_index: int, q_index: int) -> str | None:
+    """The question's pre-synthesised audio (task 3.14), when the snapshot has one."""
+    phases = (c.request.snapshot or {}).get("phases") or []
+    qset = (phases[phase_index].get("resolved") or {}).get("question_set") or {}
+    asked = [q for q in qset.get("questions") or [] if q.get("text")]
+    return asked[q_index].get("audio_key") if q_index < len(asked) else None
+
+
 def _say(c: InterviewContext, line_id: str) -> SayLine:
     cur = c.cursor
     n = cur.prompts_said if cur else 0
@@ -82,7 +90,8 @@ def ask(c: InterviewContext, phase_index: int, q_index: int, at: float) -> list[
     c.state, c.phase_index, c.deadline = S.in_phase, phase_index, None
     c.cursor = QuestionCursor(phase_index=phase_index, question_index=q_index, question_id=qid,
                               question_text=text, t_question_start=at)
-    return [PlayQuestion(question_id=qid, text=text)]
+    return [PlayQuestion(question_id=qid, text=text,
+                         audio_key=audio_key_of(c, phase_index, q_index))]
 
 
 def close(c: InterviewContext, at: float, reason: AnswerEndReason) -> list[Effect]:

@@ -18,6 +18,7 @@ from collections.abc import Callable
 
 import httpx
 
+from app.infra.tts import wav
 from app.orchestrator.actions import END_STATES
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ RETRY_BACKOFF_S: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0)
 PAUSE_REASON = "connection"  # ui:paused reason while the Orchestrator cannot be reached
 # SOW-08: a backend that is briefly down gets the answer again (one row per attempt, task 3.13).
 SAVE_RETRY_S: tuple[float, ...] = (0.5, 1.0, 2.0)
+# SOW-08 §3: a cached question's audio is fetched again after these pauses, then live TTS.
+AUDIO_FETCH_RETRY_S: tuple[float, ...] = (0.2, 0.5, 1.0)
 END_RETRY_S = 1.0  # a backend end that returned False is retried once after this pause
 # I2: ui:problem is the backend's only sync point for current_problem_index, so a ui command that
 # failed (False: 5xx, timeout) is retried once after this pause; a 404 (None) is not.
@@ -458,8 +461,11 @@ class OrchestratorDriver:
                         or (action.get("say_line") or {}).get("text"))
                 line_id = ((action.get("play") or {}).get("question_id")
                            or (action.get("say_line") or {}).get("line_id"))
+                audio_key = ((action.get("play") or {}).get("audio_key")
+                             or (action.get("say_line") or {}).get("audio_key"))
                 if line:  # a system line, a snapshot question or a scripted line
-                    played = await self._say(line, gen, line_id)
+                    audio = await self._cached_audio(audio_key) if audio_key else None
+                    played = await self._say(line, gen, line_id, audio=audio)
                     spoke = spoke or played
                     skip = not played
                 elif "switch_mode" in action:
@@ -562,7 +568,25 @@ class OrchestratorDriver:
             # Reported after run() releases its lock: handling the reply runs actions too.
             self._tts_failed.append(line_id)
 
-    async def _say(self, text: str, gen: int | None = None, line_id: str | None = None) -> bool:
+    async def _cached_audio(self, key: str) -> bytes | None:
+        """The pre-synthesised file of a line, fetched with retries; None → live TTS (SOW-08)."""
+        for delay in (*AUDIO_FETCH_RETRY_S, None):
+            data = await self._backend.fetch_audio(self._id, key)
+            if data:
+                try:
+                    wav.pcm_of(data)
+                except ValueError as exc:
+                    logger.warning("cached audio %s unusable (%s): live TTS instead", key, exc)
+                    return None
+                return data
+            if delay is None or self.ended:
+                break
+            await asyncio.sleep(delay)
+        logger.warning("cached audio %s unavailable: live TTS instead", key)
+        return None
+
+    async def _say(self, text: str, gen: int | None = None, line_id: str | None = None,
+                   audio: bytes | None = None) -> bool:
         """Speak and wait until played out. False when the session is gone [Rv21].
 
         R8: a line a proctoring reminder cut off is played again once, after the reminder."""
@@ -577,7 +601,8 @@ class OrchestratorDriver:
                 if self.session is None:
                     raise RuntimeError("no session")
                 self._tts_error = False
-                handle = self.session.say(text, allow_interruptions=True)  # R7
+                cached = {"audio": wav.frames(audio)} if audio else {}  # task 3.14: no TTS call
+                handle = self.session.say(text, allow_interruptions=True, **cached)  # R7
                 await handle.wait_for_playout()
             except RuntimeError as exc:
                 logger.warning("say skipped (session closed): %s", exc)

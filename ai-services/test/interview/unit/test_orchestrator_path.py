@@ -43,6 +43,7 @@ def _no_backoff(monkeypatch):
     """Resends (SOW-08) do not wait out the real backoff in tests."""
     monkeypatch.setattr(op, "RETRY_BACKOFF_S", (0.0,))
     monkeypatch.setattr(op, "SAVE_RETRY_S", (0.0, 0.0, 0.0))
+    monkeypatch.setattr(op, "AUDIO_FETCH_RETRY_S", (0.0, 0.0, 0.0))
 
 
 # ---------- fakes ----------
@@ -93,6 +94,7 @@ class FakeSession:
     def __init__(self, log: list[str], reminding: asyncio.Event | None = None) -> None:
         self.log = log
         self.said: list[str] = []
+        self.audio: list = []
         self.interruptions: list[bool] = []
         self.closed = False
         self.cut: list[bool] = []  # per say, in order: was it cut off (Handle.interrupted)? default no
@@ -102,10 +104,11 @@ class FakeSession:
         self.reminding = reminding
         self.playout_s = 0.0  # how long each say takes to play out
 
-    def say(self, text: str, allow_interruptions: bool = True):
+    def say(self, text: str, allow_interruptions: bool = True, audio=None):
         if self.closed:
             raise RuntimeError("AgentSession isn't running")
         self.said.append(text)
+        self.audio.append(audio)  # task 3.14: cached frames, or None for live TTS
         self.interruptions.append(allow_interruptions)
         self.log.append(f"say:{text}")
         log = self.log
@@ -135,6 +138,7 @@ class FakeBackend:
         self.calls: list[tuple] = []
         self.ui_result = True  # what ui_command answers: True / None (404) / False
         self.ui_results: list = []  # when non-empty, answers in order (then ui_result)
+        self.audio_results: list = []  # fetch_audio answers in order (then None)
 
     async def switch_mode(self, interview_id: str, mode: str) -> bool:
         self.calls.append(("switch_mode", mode))
@@ -150,6 +154,10 @@ class FakeBackend:
         self.calls.append(("end",))
         self.log.append("end")
         return True
+
+    async def fetch_audio(self, session_id: str, key: str):
+        self.calls.append(("fetch_audio", key))
+        return self.audio_results.pop(0) if self.audio_results else None
 
     async def save_answer(self, session_id: str, answer: dict) -> bool:
         self.calls.append(("save_answer", session_id, answer["question_id"]))
@@ -1519,3 +1527,48 @@ async def test_a_failed_answer_save_is_resent_and_a_missing_endpoint_is_not(capl
         await rig.driver.run([{"save_answer": {"question_id": "q:2"}}])
     assert tries.count("down") == 4
     assert any("q:2" in r.getMessage() for r in caplog.records)
+
+
+
+# ---------- cached question audio (task 3.14) ----------
+
+def _wav(seconds: float = 0.1, rate: int = 24000) -> bytes:
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x01" * int(rate * seconds))
+    return buf.getvalue()
+
+
+async def test_a_question_with_cached_audio_is_played_from_it_without_tts():
+    rig = Rig()
+    rig.backend.audio_results = [_wav()]
+    await rig.driver.run([{"play": {"question_id": "q:0", "text": "Q1?", "audio_key": "tts/vi/a.wav"}}])
+    assert rig.said == ["Q1?"] and rig.session.audio[0] is not None
+    frames = [f async for f in rig.session.audio[0]]
+    assert sum(f.samples_per_channel for f in frames) == 2400 and frames[0].sample_rate == 24000
+
+
+async def test_cached_audio_is_fetched_again_then_live_tts_takes_over():
+    rig = Rig()
+    await rig.driver.run([{"play": {"question_id": "q:0", "text": "Q1?", "audio_key": "tts/vi/a.wav"}}])
+    assert [c for c in rig.calls if c[0] == "fetch_audio"] == [("fetch_audio", "tts/vi/a.wav")] * 4
+    assert rig.said == ["Q1?"] and rig.session.audio == [None]  # live TTS
+
+
+async def test_unusable_cached_audio_goes_to_live_tts_at_once():
+    rig = Rig()
+    rig.backend.audio_results = [b"ID3 not a wav"]
+    await rig.driver.run([{"play": {"question_id": "q:0", "text": "Q1?", "audio_key": "tts/vi/a.wav"}}])
+    assert len([c for c in rig.calls if c[0] == "fetch_audio"]) == 1
+    assert rig.session.audio == [None]
+
+
+async def test_a_line_without_audio_is_never_fetched():
+    rig = Rig()
+    await rig.driver.run([{"play": {"question_id": "q:0", "text": "Q1?", "audio_key": None}}])
+    assert not [c for c in rig.calls if c[0] == "fetch_audio"] and rig.session.audio == [None]

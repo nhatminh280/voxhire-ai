@@ -65,6 +65,18 @@ class BackendClient:
             logger.warning("save answer failed: %s", exc)
             return False
 
+    async def fetch_audio(self, session_id: str, key: str) -> bytes | None:
+        """One pre-synthesised question (task 3.14); None when it cannot be fetched."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                r = await client.get(f"{self._base}/{session_id}/audio-file",
+                                     params={"key": key}, headers=self._headers)
+                r.raise_for_status()
+            return r.content
+        except Exception as exc:  # noqa: BLE001 - the worker falls back to live TTS
+            logger.warning("cached audio fetch failed: %s", exc)
+            return None
+
     async def switch_mode(self, interview_id: str, mode: str) -> bool:
         """Switch the candidate's screen (e.g. ``code``). Best-effort."""
         try:
