@@ -16,13 +16,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.contracts import (
-    AnswerDone,
-    MicSilent,
-    SpeechFragment,
-    SpeechStarted,
+    QA_SIDE_MOVES,
     AgentFailed,
     AgentSpoke,
     AgentTurn,
+    AnswerDone,
     AssignmentReady,
     Attempt,
     CallAssignment,
@@ -50,6 +48,7 @@ from app.contracts import (
     InterviewRequest,
     InterviewState,
     LinkReady,
+    MicSilent,
     NotifyHr,
     PartIntro,
     PartSubmitted,
@@ -58,13 +57,13 @@ from app.contracts import (
     ProblemResult,
     ProctorContext,
     ProctorEpisode,
-    QA_SIDE_MOVES,
     QaQuestion,
     QuestionLog,
     QuestionSource,
     QuizAnswered,
     QuizResult,
     RequestAgentTurn,
+    Resume,
     ReviewSubmitted,
     RunEvaluation,
     RunResult,
@@ -72,7 +71,10 @@ from app.contracts import (
     SessionPhase,
     SignalReceived,
     SignalRecord,
+    SpeechFragment,
+    SpeechStarted,
     Start,
+    TicketRaised,
     TimerWarning,
     TranscriptContract,
     TranscriptTurn,
@@ -119,6 +121,7 @@ LIVE_FIELDS = (
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "hr_questions",
 )
+_SEEN_EVENT_IDS = 200  # ids remembered for dedupe (SOW-08)
 MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
 _BEFORE_QA = frozenset({S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz})
@@ -154,7 +157,11 @@ def new_context(interview_id: str, request: InterviewRequest,
 
 def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     """Apply one event. Deadlines reached by ``event.ts`` fire first."""
+    if event.event_id is not None and event.event_id in ctx.seen_event_ids:
+        return Step(ctx=ctx, effects=[], rejected=f"duplicate event {event.event_id}")  # SOW-08
     new = ctx.model_copy(deep=True)
+    if event.event_id is not None:
+        new.seen_event_ids = [*new.seen_event_ids, event.event_id][-_SEEN_EVENT_IDS:]
     start = (new.state, new.problem_index)
     effects = _advance(new, event.ts, rules)
     if event.type == "tick":
@@ -291,12 +298,17 @@ def _maybe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]
 
 def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     """The current state's deadline passed at ``at``."""
+    # SOW-08: nothing here ends a session — HR is told and decides.
     if c.state == S.scheduled:
-        return _cancel(c, EndReason.no_show,
-                       f"Ứng viên không vào phòng trong {_minutes(r.late_window_s)} phút sau giờ hẹn (#19)")
+        c.deadline = None
+        return [NotifyHr(kind="no_show",
+                         message=f"Ứng viên chưa vào phòng sau {_minutes(r.late_window_s)} phút; "
+                                 "link vẫn mở — HR chọn chờ / hẹn lại / huỷ")]
     if c.state == S.precheck:
-        return _cancel(c, EndReason.precheck_failed,
-                       f"Ứng viên không qua kiểm thiết bị sau {_minutes(r.precheck_limit_s)} phút (#23)")
+        c.deadline = None
+        return [NotifyHr(kind="precheck_slow",
+                         message=f"Ứng viên chưa qua kiểm thiết bị sau {_minutes(r.precheck_limit_s)} phút; "
+                                 "vẫn cho thử lại — HR chọn chờ / hẹn lại / huỷ")]
     if c.state == S.in_quiz:
         return _finish_quiz(c, at, r, early=False)
     if c.state == S.in_qa:
@@ -308,9 +320,13 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
     if c.state == S.in_closing:
         return _finish(c)
     if c.state == S.disconnected:
-        return _to_awaiting_hr(c, at, r)
+        c.deadline = None  # told once; the session keeps waiting (SOW-08)
+        return [NotifyHr(kind="still_disconnected",
+                         message=f"Ứng viên rời phòng đã {_minutes(r.notify_disconnect_s)} phút; buổi vẫn chờ — "
+                                 "HR chọn chờ / chấm phần đã có / hẹn lại / huỷ")]
     if c.state == S.awaiting_hr:
-        return _evaluate_partial(c, auto=True)
+        c.deadline = None  # no automatic decision (SOW-08)
+        return []
     raise RuntimeError(f"no deadline rule for state {c.state.value!r}")
 
 
@@ -406,9 +422,9 @@ def _left(c: InterviewContext, e: CandidateLeft, r: TimingRules) -> list[Effect]
     c.resume_to, c.saved_deadline = c.state, c.deadline
     c.state, c.disconnected_at = S.disconnected, e.ts
     c.silence_due = None
-    c.deadline = e.ts + r.rejoin_window_s  # #5
+    c.deadline = e.ts + r.notify_disconnect_s  # a notice to HR, never an ending (SOW-08)
     return kept + [NotifyHr(kind="disconnected",
-                            message=f"Ứng viên rời phòng; chờ vào lại tối đa {_minutes(r.rejoin_window_s)} phút (#5)")]
+                            message="Ứng viên rời phòng; buổi vẫn chờ ứng viên vào lại")]
 
 
 def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list[Effect]:
@@ -515,15 +531,6 @@ def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bo
         if t.phase == phase:
             return t.content
     return None
-
-
-def _to_awaiting_hr(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
-    c.state, c.awaiting_hr_since = S.awaiting_hr, at
-    c.resume_to = c.saved_deadline = None
-    c.deadline = at + r.hr_timeout_s  # #20
-    return [NotifyHr(kind="needs_decision",
-                     message=f"Quá {_minutes(r.rejoin_window_s)} phút chưa vào lại: "
-                             "HR chọn chấm phần đã có / huỷ / hẹn lại (#6)")]
 
 
 def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list[Effect]:
@@ -790,20 +797,24 @@ def _episodes(c: InterviewContext, e: EpisodesDetected, r: TimingRules) -> list[
 
 
 def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
+    # Only a human ends a session (SOW-08): HR may cancel / score while it waits.
     if e.choice == HrChoice.cancel:
-        _expect(c, *PRE_SESSION, S.awaiting_hr)  # never during the session (#24)
+        _expect(c, *PRE_SESSION, S.precheck, S.awaiting_hr, S.paused, S.disconnected)
         return _cancel(c, EndReason.hr_canceled, "HR đã huỷ buổi")
     if e.choice == HrChoice.score_partial:
-        _expect(c, S.awaiting_hr)
+        _expect(c, S.awaiting_hr, S.paused, S.disconnected)
         return _evaluate_partial(c, auto=False)
     if e.new_scheduled_at is None or e.new_scheduled_at <= e.ts:
         raise Rejected("reschedule needs new_scheduled_at in the future")
-    if c.state == S.canceled and c.end_reason in (EndReason.no_show, EndReason.precheck_failed):
+    saw_nothing = c.consent_at is None  # never passed the device check: no material seen
+    if saw_nothing and (c.state in (S.scheduled, S.precheck) or (
+            c.state == S.canceled and c.end_reason in (EndReason.no_show, EndReason.precheck_failed,
+                                                       EndReason.hr_canceled))):
         _reset_live(c)  # the candidate saw no material: reuse plan + assignment (#19, #23)
         c.request.scheduled_at = e.new_scheduled_at
         c.state, c.deadline = S.scheduled, e.new_scheduled_at + r.late_window_s
         return [NotifyHr(kind="rescheduled", message=f"Đã hẹn lại, dùng link cũ: {c.link}")]
-    _expect(c, S.awaiting_hr)
+    _expect(c, S.awaiting_hr, S.paused, S.disconnected)
     _archive_attempt(c, e.ts)  # keep the CV/JD analysis, build new material (#27)
     c.request.scheduled_at = e.new_scheduled_at
     c.assignment, c.link, c.state = None, None, S.planned
@@ -881,8 +892,50 @@ def _agent_failed(c: InterviewContext, e: AgentFailed, r: TimingRules) -> list[E
         raise Rejected("the session has already ended")
     if c.state == S.awaiting_review:
         raise Rejected("scoring is done; only the human review is left")  # no agent runs here
-    c.state, c.end_reason, c.deadline = S.failed, EndReason.agent_failed, None
-    return [NotifyHr(kind="agent_failed", message=f"{e.agent} lỗi: {e.error}")]
+    return _pause(c, e.ts, f"{e.agent} lỗi: {e.error}")  # retried already; HR / recovery resumes (SOW-08)
+
+
+def _pause(c: InterviewContext, at: float, reason: str) -> list[Effect]:
+    """Keep the exact place; freeze any running timer (SOW-08, D13)."""
+    if c.state == S.paused:
+        return []
+    c.paused_resume_to, c.paused_since, c.paused_reason = c.state, at, reason
+    c.paused_deadline, c.deadline, c.silence_due = c.deadline, None, None
+    if c.cursor is not None:
+        c.cursor.due = None
+    c.state = S.paused
+    return [NotifyHr(kind="paused", message=f"Buổi tạm dừng: {reason}")]
+
+
+# What was in flight when a pre-session / evaluation step paused: redo it on resume.
+_REDO_ON_RESUME = {
+    S.created: CallPlanning, S.planned: CallAssignment, S.assigned: CreateLink,
+    S.evaluating: RunEvaluation,
+}
+
+
+def _resume_paused(c: InterviewContext, e: Resume, r: TimingRules) -> list[Effect]:
+    _expect(c, S.paused)
+    away = max(0.0, e.ts - (c.paused_since or e.ts))
+    c.state = c.paused_resume_to
+    c.deadline = c.paused_deadline + away if c.paused_deadline is not None else None
+    c.paused_resume_to = c.paused_since = c.paused_reason = c.paused_deadline = None
+    effects: list[Effect] = [NotifyHr(kind="resumed", message="Buổi tiếp tục")]
+    if c.state in _REDO_ON_RESUME:
+        effects.append(_REDO_ON_RESUME[c.state]())
+    elif c.state == S.in_phase:
+        effects += answer.on_resume(c, e.ts)
+    elif c.state in (S.in_qa, S.in_coding):
+        effects += _resume(c, e, r, [])  # re-ask the pending line (I32)
+    return effects
+
+
+def _ticket(c: InterviewContext, e: TicketRaised, r: TimingRules) -> list[Effect]:
+    """A blocking ticket in the session pauses it until resumed (SOW-05)."""
+    notice = NotifyHr(kind="ticket", message=f"Ứng viên báo lỗi ({e.category})")
+    if e.blocking and c.state in (S.precheck, *IN_SESSION):
+        return [notice, *_pause(c, e.ts, f"ticket {e.ticket_id}: {e.category}")]
+    return [notice]
 
 
 def _evaluation_done(c: InterviewContext, e: EvaluationDone, r: TimingRules) -> list[Effect]:
@@ -961,4 +1014,6 @@ _HANDLERS: dict[str, Handler] = {
     "speech_fragment": _speech_fragment,
     "answer_done": _answer_done,
     "mic_silent": _mic_silent,
+    "resume": _resume_paused,
+    "ticket_raised": _ticket,
 }

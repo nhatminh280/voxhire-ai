@@ -6,6 +6,7 @@ coding starts T0+121 (first item deadline T0+1021).
 """
 
 from app.contracts import (
+    Resume,
     AgentFailed,
     AgentSpoke,
     AgentTurn,
@@ -191,16 +192,21 @@ def test_code_run_asks_the_agent():
     assert step.effects[0].trigger == "code_run" and step.ctx.last_run.passed == 2
 
 
-def test_agent_failure_during_coding():
-    ctx = apply(at_state(S.in_coding), AgentFailed(ts=T0 + 200, agent="interview", error="boom"))
-    assert ctx.state == S.failed and ctx.end_reason == EndReason.agent_failed
+def test_agent_failure_during_coding_pauses_and_freezes_the_item_clock():
+    """SOW-08 / D13: paused keeps the place; the item timer does not run while paused."""
+    coding = at_state(S.in_coding)
+    ctx = apply(coding, AgentFailed(ts=T0 + 200, agent="interview", error="boom"))
+    assert ctx.state == S.paused and ctx.end_reason is None and ctx.deadline is None
+    back = apply(ctx, Resume(ts=T0 + 500))
+    assert back.state == S.in_coding and back.deadline == coding.deadline + 300
 
 
 # --- disconnects and HR -------------------------------------------------------
 
 def test_disconnect_keeps_the_clock_running():
     ctx = apply(at_state(S.in_coding), CandidateLeft(ts=T0 + 200))
-    assert ctx.state == S.disconnected and ctx.deadline == T0 + 500 and ctx.saved_deadline == T0 + 1021
+    # the deadline while away is only HR's 10' notice; the item clock is saved and keeps running
+    assert ctx.state == S.disconnected and ctx.deadline == T0 + 800 and ctx.saved_deadline == T0 + 1021
     back = apply(ctx, CandidateRejoined(ts=T0 + 320))
     assert back.state == S.in_coding and back.deadline == T0 + 1021
 
@@ -223,47 +229,50 @@ def test_repeated_disconnects_do_not_reset_the_clock():
 
 
 def _away_too_long():
-    return apply(at_state(S.in_coding), CandidateLeft(ts=T0 + 200), Tick(ts=T0 + 500))
+    return apply(at_state(S.in_coding), CandidateLeft(ts=T0 + 200), Tick(ts=T0 + 800))
 
 
-def test_away_more_than_5_minutes_waits_for_hr():
-    ctx = _away_too_long()
-    assert ctx.state == S.awaiting_hr and ctx.deadline == T0 + 500 + 86_400
-    assert transition(ctx, CandidateRejoined(ts=T0 + 510), RULES).rejected
+def test_away_long_tells_hr_once_and_keeps_waiting():
+    """SOW-08: no rejoin window — HR is told after 10', the candidate may still come back."""
+    step = transition(apply(at_state(S.in_coding), CandidateLeft(ts=T0 + 200)), Tick(ts=T0 + 800), RULES)
+    assert step.ctx.state == S.disconnected and [e.kind for e in step.effects] == ["still_disconnected"]
+    assert step.ctx.deadline is None
+    back = apply(step.ctx, CandidateRejoined(ts=T0 + 3600))
+    assert back.state != S.disconnected
 
 
 def test_hr_scores_what_exists():
-    ctx = apply(_away_too_long(), HrDecision(ts=T0 + 600, choice=HrChoice.score_partial, actor="hr"))
+    ctx = apply(_away_too_long(), HrDecision(ts=T0 + 900, choice=HrChoice.score_partial, actor="hr"))
     assert ctx.state == S.evaluating and ctx.complete is False and ctx.hr_auto_decided is False
 
 
-def test_hr_silent_for_24_hours_the_system_scores():
-    step = transition(_away_too_long(), Tick(ts=T0 + 500 + 86_400), RULES)
-    assert step.ctx.state == S.evaluating and step.ctx.hr_auto_decided and step.ctx.complete is False
-    assert _types(step) == ["notify_hr", "run_evaluation"]
+def test_hr_silent_for_24_hours_nothing_is_decided_for_them():
+    """SOW-08: no automatic scoring — the session waits for a human."""
+    step = transition(_away_too_long(), Tick(ts=T0 + 800 + 86_400), RULES)
+    assert step.ctx.state == S.disconnected and _types(step) == [] and not step.ctx.hr_auto_decided
 
 
 def test_hr_reschedule_after_partial_keeps_the_plan_and_archives_the_attempt():
     step = transition(_away_too_long(),
-                      HrDecision(ts=T0 + 600, choice=HrChoice.reschedule, actor="hr", new_scheduled_at=T0 + 90_000), RULES)
+                      HrDecision(ts=T0 + 900, choice=HrChoice.reschedule, actor="hr", new_scheduled_at=T0 + 90_000), RULES)
     ctx = step.ctx
     assert ctx.state == S.planned and _types(step) == ["notify_hr", "call_assignment"]
     assert ctx.assignment is None and ctx.plan is not None
     assert len(ctx.history) == 1 and ctx.history[0].quiz_result is not None
     assert ctx.quiz_result is None and ctx.problem_results == [] and ctx.transcript.turns == []
-    ctx = apply(ctx, AssignmentReady(ts=T0 + 700, assignment=make_assignment(ctx.directive)),
-                LinkReady(ts=T0 + 701, link="mock://t-1b"))
+    ctx = apply(ctx, AssignmentReady(ts=T0 + 1000, assignment=make_assignment(ctx.directive)),
+                LinkReady(ts=T0 + 1001, link="mock://t-1b"))
     assert ctx.state == S.scheduled and ctx.deadline == T0 + 90_000 + 300
 
 
 def test_hr_can_cancel_while_waiting():
-    ctx = apply(_away_too_long(), HrDecision(ts=T0 + 600, choice=HrChoice.cancel, actor="hr"))
+    ctx = apply(_away_too_long(), HrDecision(ts=T0 + 900, choice=HrChoice.cancel, actor="hr"))
     assert ctx.state == S.canceled and ctx.end_reason == EndReason.hr_canceled
 
 
 def test_reschedule_after_a_failed_device_check_reuses_material():
     gone = apply(at_state(S.precheck), PrecheckResult(ts=T0 + 60, passed=False), Tick(ts=T0 + 900))
-    assert gone.end_reason == EndReason.precheck_failed
+    assert gone.state == S.precheck  # still trying; HR decides (SOW-08)
     ctx = apply(gone, HrDecision(ts=T0 + 1000, choice=HrChoice.reschedule, actor="hr", new_scheduled_at=T0 + 7200))
     assert ctx.state == S.scheduled and ctx.assignment == gone.assignment  # nothing was seen (#23)
 

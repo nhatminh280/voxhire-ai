@@ -63,25 +63,26 @@ def test_join_earlier_than_10_minutes_is_refused():
     assert step.rejected and step.ctx.state == S.scheduled
 
 
-def test_no_show_after_5_minutes():
+def test_no_show_tells_hr_and_keeps_the_link_open():
+    """SOW-08: 5' late is a notice to HR, not a cancellation."""
     ctx = at_state(S.scheduled)
-    assert apply(ctx, Tick(ts=T0 + 299)).state == S.scheduled
-    gone = apply(ctx, Tick(ts=T0 + 300))
-    assert gone.state == S.canceled and gone.end_reason == EndReason.no_show
+    step = transition(ctx, Tick(ts=T0 + 300), RULES)
+    assert step.ctx.state == S.scheduled and step.ctx.deadline is None
+    assert [e.kind for e in step.effects] == ["no_show"]
 
 
-def test_join_after_the_window_finds_the_session_closed():
-    step = transition(at_state(S.scheduled), CandidateJoined(ts=T0 + 301), RULES)
-    assert step.rejected and step.ctx.state == S.canceled  # time fired first (#19)
+def test_a_late_candidate_can_still_join():
+    ctx = apply(at_state(S.scheduled), Tick(ts=T0 + 300), CandidateJoined(ts=T0 + 1800))
+    assert ctx.state == S.precheck
 
 
-def test_failed_check_stays_then_times_out_15_minutes_after_join():
+def test_a_failed_device_check_may_be_retried_and_hr_is_told_once():
     ctx = apply(at_state(S.scheduled), CandidateJoined(ts=T0 + 120),
                 PrecheckResult(ts=T0 + 200, passed=False, detail="2 màn hình"))
-    assert ctx.state == S.precheck
-    assert apply(ctx, Tick(ts=T0 + 120 + 899)).state == S.precheck
-    gone = apply(ctx, Tick(ts=T0 + 120 + 900))
-    assert gone.state == S.canceled and gone.end_reason == EndReason.precheck_failed
+    step = transition(ctx, Tick(ts=T0 + 120 + 900), RULES)
+    assert step.ctx.state == S.precheck and [e.kind for e in step.effects] == ["precheck_slow"]
+    retried = apply(step.ctx, PrecheckResult(ts=T0 + 2000, passed=True, consent=True))
+    assert retried.state == S.in_quiz
 
 
 def test_no_recording_consent_no_session():
@@ -105,9 +106,9 @@ def test_reschedule_after_no_show_reuses_material():
 
 
 def test_reschedule_needs_future_time():
-    gone = apply(at_state(S.scheduled), Tick(ts=T0 + 300))
-    step = transition(gone, HrDecision(ts=T0 + 400, choice=HrChoice.reschedule, actor="hr", new_scheduled_at=T0 + 100), RULES)
-    assert step.rejected and step.ctx.state == S.canceled
+    late = apply(at_state(S.scheduled), Tick(ts=T0 + 300))
+    step = transition(late, HrDecision(ts=T0 + 400, choice=HrChoice.reschedule, actor="hr", new_scheduled_at=T0 + 100), RULES)
+    assert step.rejected and step.ctx.state == S.scheduled
 
 
 def test_hr_can_cancel_before_session_not_during():
@@ -118,13 +119,14 @@ def test_hr_can_cancel_before_session_not_during():
 
 
 @pytest.mark.parametrize("state", [S.created, S.scheduled, S.precheck, S.in_quiz])
-def test_agent_failure_ends_an_open_session(state):
+def test_agent_failure_pauses_at_the_same_place(state):
+    """SOW-08: a failing agent pauses the session; nothing ends it."""
     ctx = apply(at_state(state), AgentFailed(ts=T0 + 200, agent="planning", error="boom"))
-    assert ctx.state == S.failed and ctx.end_reason == EndReason.agent_failed
+    assert ctx.state == S.paused and ctx.paused_resume_to == state and ctx.end_reason is None
 
 
 def test_failure_after_the_end_is_refused():
-    gone = apply(at_state(S.scheduled), Tick(ts=T0 + 300))
+    gone = apply(at_state(S.scheduled), HrDecision(ts=T0 + 10, choice=HrChoice.cancel, actor="hr"))
     assert transition(gone, AgentFailed(ts=T0 + 400, agent="x", error="y"), RULES).rejected
 
 
@@ -137,7 +139,7 @@ def test_illegal_event_keeps_context():
 def test_messages_read_the_minutes_from_config():
     rules = RULES.model_copy(update={"late_window_s": 600})  # HR text must follow config, not a typed "5"
     step = transition(at_state(S.scheduled), Tick(ts=T0 + 601), rules)
-    assert step.ctx.state == S.canceled and "10 phút" in step.effects[-1].message
+    assert step.ctx.state == S.scheduled and "10 phút" in step.effects[-1].message
 
 
 def test_rejection_lists_allowed_states_in_a_fixed_order():

@@ -3,6 +3,8 @@
 import pytest
 
 from app.contracts import (
+    HrChoice,
+    HrDecision,
     AgentTurn,
     CandidateLeft,
     CompetencyScore,
@@ -115,10 +117,11 @@ def test_the_review_must_decide_every_episode():
     assert step.rejected and step.ctx.state == S.awaiting_review
 
 
-def test_the_report_carries_partial_and_auto_decision_flags():
-    ctx = apply(at_state(S.in_coding), CandidateLeft(ts=T0 + 200), Tick(ts=T0 + 500), Tick(ts=T0 + 500 + 86_400))
+def test_the_report_carries_the_partial_flag_of_an_hr_decision():
+    ctx = apply(at_state(S.in_coding), CandidateLeft(ts=T0 + 200), Tick(ts=T0 + 800),
+                HrDecision(ts=T0 + 900, choice=HrChoice.score_partial, actor="hr"))
     ctx = apply(ctx, _done(ctx, []))
-    assert ctx.report.complete is False and ctx.report.hr_auto_decided is True
+    assert ctx.report.complete is False and ctx.report.hr_auto_decided is False
 
 
 def test_an_evaluation_result_outside_evaluating_is_refused():

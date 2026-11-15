@@ -81,7 +81,8 @@ class TimingRules(BaseModel):
     early_join_s: int = 600        # #28 the link opens 10' early
     late_window_s: int = 300       # #19 no-show after 5'
     precheck_limit_s: int = 900    # #23
-    rejoin_window_s: int = 300     # #5
+    rejoin_window_s: int = 300     # #5 (read by the voice worker until task 3.12)
+    notify_disconnect_s: int = 600 # SOW-08: tell HR after 10' away; the session keeps waiting
     hr_timeout_s: int = 86_400     # #20
     warn_before_s: int = 120       # #9
     qa_answer_grace_s: int = 120   # #9 let the last answer finish, capped (Claude chọn)

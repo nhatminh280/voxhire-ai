@@ -1248,6 +1248,7 @@ class InterviewContext(BaseModel):
     paused_reason: str | None = None
     paused_since: float | None = None
     paused_resume_to: InterviewState | None = None
+    paused_deadline: float | None = None  # the running deadline, frozen while paused (D13)
     # SOW-08: ids of events already applied (newest last, capped) — a resend is dropped.
     seen_event_ids: list[str] = Field(default_factory=list)
     # SOW-11: generic phases + the AI-led answer being captured (filled from task 3.2).

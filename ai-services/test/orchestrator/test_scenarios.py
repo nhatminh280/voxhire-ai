@@ -48,5 +48,6 @@ def test_unknown_expectation_is_reported():
 
 def test_trace_keys_need_the_trace():
     d = run_scenario(load_scenario(SCENARIOS[3]))  # no-show: shortest run
-    assert check_expectations(d.ctx, {"hr_notices": ["scheduled", "canceled"]}) == ["hr_notices: needs the trace"]
-    assert check_expectations(d.ctx, {"hr_notices": ["scheduled", "canceled"]}, d.trace) == []
+    notices = ["scheduled", "no_show", "canceled"]  # HR told at 5', then HR cancels (SOW-08)
+    assert check_expectations(d.ctx, {"hr_notices": notices}) == ["hr_notices: needs the trace"]
+    assert check_expectations(d.ctx, {"hr_notices": notices}, d.trace) == []

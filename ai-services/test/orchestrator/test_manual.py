@@ -35,10 +35,10 @@ def test_bad_arguments_and_unknown_commands_do_not_crash():
     assert d.ctx.state == S.scheduled and len(d.sent) == 0
 
 
-def test_fast_forward_fires_the_no_show_rule():
+def test_fast_forward_fires_the_no_show_notice():
     console, d, _ = _console()
     console.handle("tua 6")
-    assert d.ctx.state == S.canceled
+    assert d.ctx.state == S.scheduled and d.ctx.deadline is None  # HR told, link still open
 
 
 def test_quit_returns_false():

@@ -220,12 +220,13 @@ async def test_rejoin_uses_fsm_rule(store, clock):
     assert view.state == "in_qa" and view.actions == [{"say": REJOIN}, {"say": q0}]
 
 
-async def test_rejoin_after_window_ends(store, clock):
+async def test_a_late_rejoin_continues_the_session(store, clock):
+    """SOW-08: no rejoin window — the session waits and the candidate continues."""
     await _join(store)
     await store.send("i1", {"type": "candidate_left"})
     clock.advance(301)
     view = await store.send("i1", {"type": "candidate_rejoined"})
-    assert view.state == "awaiting_hr" and view.actions == [{"end": True}]
+    assert view.state == "in_qa" and {"end": True} not in view.actions
 
 
 async def test_unknown_session_raises_key_error(store):
@@ -250,9 +251,9 @@ async def test_idle_tick_is_skipped(store, saver, clock):
     view = await store.send("i1", TICK)
     assert view.actions == [] and view.state == "scheduled"
     assert _checkpoints(saver, "i1") == before
-    clock.advance(400)  # past the no-show deadline: the tick reaches the FSM
+    clock.advance(400)  # past the no-show notice: the tick reaches the FSM (HR told, still open)
     view = await store.send("i1", TICK)
-    assert view.state == "canceled" and _checkpoints(saver, "i1") > before
+    assert view.state == "scheduled" and _checkpoints(saver, "i1") > before
 
 
 async def test_review_window_ticks_are_skipped(store, saver, clock):
@@ -283,9 +284,9 @@ TIMELINES = {
         **_JOIN_FLOW, 5: [_SPOKE], 100: [{"type": "candidate_left"}], 150: [{"type": "candidate_rejoined"}],
         170: [{"type": "candidate_spoke", "text": "Dạ em dùng Docker trong đồ án"}],
         500: [{"type": "candidate_spoke", "text": "Em nghĩ vậy"}]}, 900, "in_coding"),
-    # left and never came back: the rejoin window runs out on a tick, then HR waits
-    "no_rejoin_awaiting_hr": (REQ, {**_JOIN_FLOW, 5: [_SPOKE], 100: [{"type": "candidate_left"}]}, 520,
-                              "awaiting_hr"),
+    # left and never came back: HR is told after 10' on a tick, the session keeps waiting
+    "no_rejoin_hr_notified": (REQ, {**_JOIN_FLOW, 5: [_SPOKE], 100: [{"type": "candidate_left"}]}, 720,
+                              "disconnected"),
     # Q&A time-up, both coding items run to their deadline and their review window, then evaluation
     "coding_to_deadline_and_cap": (_FAST, {
         **_JOIN_FLOW, 10: [_SPOKE], 200: [{"type": "code_snapshot", "code": "def f():\n    return 1\n"}],
@@ -359,11 +360,10 @@ async def test_follow_up_and_filter_hooks(store, clock):
 
 
 async def _complete(store, clock, iid="i1"):
-    """Walk to awaiting_hr (no rejoin) then ask for a partial score: ends as completed."""
+    """The candidate leaves and does not return; HR asks for a partial score: ends as completed."""
     await _join(store, iid)
     await store.send(iid, {"type": "candidate_left"})
     clock.advance(301)
-    await store.send(iid, {"type": "candidate_rejoined"})
     return await store.send(iid, {"type": "hr_decision", "choice": "score_partial", "actor": "hr-1"})
 
 

@@ -1,12 +1,56 @@
 {
   "name": "14_khong_qua_kiem_thiet_bi",
-  "description": "Vào lúc T+2', kiểm thiết bị không đạt (2 màn hình): 15' tính từ lúc vào, nên T+16:59 vẫn đang kiểm, đúng T+17' tự đóng, báo HR",
-  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "description": "Vào lúc T+2', kiểm thiết bị không đạt (2 màn hình): T+17' báo HR, vẫn cho thử lại (không tự huỷ); thử lại đạt thì vào làm bài",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
   "steps": [
-    {"type": "candidate_joined", "ts": 3720},
-    {"type": "precheck_result", "ts": 3780, "passed": false, "detail": "2 màn hình"},
-    {"type": "tick", "ts": 4619},
-    {"type": "tick", "ts": 4620}
+    {
+      "type": "candidate_joined",
+      "ts": 3720
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3780,
+      "passed": false,
+      "detail": "2 màn hình"
+    },
+    {
+      "type": "tick",
+      "ts": 4619
+    },
+    {
+      "type": "tick",
+      "ts": 4620
+    },
+    {
+      "type": "precheck_result",
+      "ts": 4700,
+      "passed": true,
+      "consent": true
+    }
   ],
-  "expect": {"state": "canceled", "end_reason": "precheck_failed", "state_at": [[1019, "precheck"], [1020, "canceled"]], "hr_notices": ["scheduled", "late_join", "canceled"]}
+  "expect": {
+    "state": "in_quiz",
+    "state_at": [
+      [
+        1019,
+        "precheck"
+      ],
+      [
+        1020,
+        "precheck"
+      ]
+    ],
+    "hr_notices": [
+      "scheduled",
+      "late_join",
+      "precheck_slow"
+    ]
+  }
 }

@@ -82,7 +82,7 @@ def test_a_failing_agent_is_retried_then_the_session_fails():
     ports = mock_ports()
     ports.planning = Broken()
     s = Session.create("s-3", make_request(), Variant.V3, ports)
-    assert s.ctx.state == S.failed and s.ctx.end_reason == EndReason.agent_failed
+    assert s.ctx.state == S.paused and s.ctx.paused_resume_to == S.created  # SOW-08
     assert Broken.calls == 3  # 1 try + 2 retries
 
 
@@ -95,7 +95,7 @@ def test_bad_agent_output_fails_the_session():
 
     ports = mock_ports()
     ports.assignment = Short()
-    assert Session.create("s-4", make_request(), Variant.V3, ports).ctx.state == S.failed
+    assert Session.create("s-4", make_request(), Variant.V3, ports).ctx.state == S.paused
 
 
 def test_stale_agent_requests_are_skipped_on_a_long_fast_forward():

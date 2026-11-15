@@ -156,12 +156,13 @@ def test_rejoin_during_qa_grace_keeps_silence_due():
     assert s.ctx.silence_due is None
 
 
-def test_rejoin_too_late_has_no_rejoin_line():
+def test_a_late_rejoin_still_resumes_with_the_rejoin_line():
+    """SOW-08: no rejoin window — 6' away the candidate still continues."""
     s, _ = _to_qa()
     s.send(CandidateLeft(ts=T0 + 10))
     trace = s.send(CandidateRejoined(ts=T0 + 400))
-    assert s.ctx.state == S.awaiting_hr
-    assert REJOIN not in says(trace)
+    assert s.ctx.state != S.awaiting_hr
+    assert REJOIN in says(trace)
 
 
 def test_silence_nudge_fires_after_rejoin():

@@ -199,8 +199,8 @@ def test_runner_turns_llm_errors_into_agent_failed(tmp_path):
     for i in range(8):
         s.send(QuizAnswered(ts=T0 + 70 + i, index=i, choice="A"))
     s.send(PartSubmitted(ts=T0 + 120))  # enters Q&A: the first turn fails
-    assert s.ctx.state == S.failed
-    assert s.ctx.end_reason == EndReason.agent_failed
+    assert s.ctx.state == S.paused  # SOW-08: retried, then paused — never failed
+    assert s.ctx.paused_resume_to == S.in_qa and s.ctx.end_reason is None
     assert len(calls) == 3
 
 

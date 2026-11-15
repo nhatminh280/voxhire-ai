@@ -209,6 +209,14 @@ def on_left(c: InterviewContext, at: float) -> list[Effect]:
     return close(c, at, AnswerEndReason.disconnected)
 
 
+def on_resume(c: InterviewContext, at: float) -> list[Effect]:
+    """After a pause: read the current question again (its answer starts over)."""
+    cur = c.cursor
+    if cur is None:
+        return enter_phase(c, c.phase_index, at)
+    return _ask(c, cur.phase_index, cur.question_index, at)
+
+
 def on_rejoin(c: InterviewContext, at: float) -> list[Effect]:
     cur = c.cursor
     if cur is None:

@@ -314,15 +314,12 @@ async def test_reconnect_sends_rejoined():
     assert rig.said == [REJOIN, q0]
 
 
-async def test_rejoin_too_late_ends():
+async def test_a_late_rejoin_continues():
+    """SOW-08: 13' away the candidate still continues; nothing ends the session."""
     s, _ = _qa_session()
     s.send(CandidateLeft(ts=T0 + 130))
-    late = _real_view(s, CandidateRejoined(ts=T0 + 900))  # past the 5' window: rejected, session ends
-    assert late["rejected"] and late["actions"] == [{"end": True}]
-    rig = Rig({"candidate_rejoined": [late]})
-    await rig.driver.bootstrap(view("disconnected"))
-    assert rig.said == []
-    assert rig.calls == [("end",)]
+    late = _real_view(s, CandidateRejoined(ts=T0 + 900))
+    assert not late["rejected"] and {"end": True} not in late["actions"]
 
 
 async def test_end_state_without_end_action_still_ends():

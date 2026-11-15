@@ -14,7 +14,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.orchestrator.adapters.mock import mock_ports
 from app.contracts import (
     EVENT_ADAPTER,
     AgentFailed,
@@ -34,12 +33,14 @@ from app.contracts import (
     ProctorSignal,
     QuestionSource,
     QuizAnswered,
+    Resume,
     ReviewSubmitted,
     Severity,
     SignalReceived,
     Tick,
     Variant,
 )
+from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.graph import Session
 from app.orchestrator.logs import SessionLogger
@@ -125,7 +126,9 @@ def run_scenario(scn: Scenario, variant: Variant | None = None, ports: Ports | N
     if ports is None:
         ports = mock_ports(gap_s=(rules or TimingRules()).episode_gap_s)
         if scn.live_interview is not None:
-            from app.orchestrator.adapters.live import scripted_live_interview  # same layer as adapters.mock
+            from app.orchestrator.adapters.live import (
+                scripted_live_interview,  # same layer as adapters.mock
+            )
 
             ports.interview = scripted_live_interview(scn.live_interview)
     session = Session.create(f"{scn.name}-{v.value}", scn.request, v, ports, rules)
@@ -182,6 +185,8 @@ def run_macro(d: Driver, step: dict[str, Any]) -> None:
         review = IntegrityReview(reviewer=step.get("reviewer", "author"),
                                  confirmed=episodes if confirm else [], dismissed=[] if confirm else episodes)
         d.send(ReviewSubmitted(ts=d.clock + step.get("after_s", 60), review=review))
+    elif kind == "resume":  # SOW-08: leave `paused` (recovery, candidate or HR)
+        d.send(Resume(ts=d.clock + step.get("after_s", 30), by=step.get("by", "system")))
     elif kind == "fail":
         d.send(AgentFailed(ts=d.clock + 1, agent=step.get("agent", "interview"),
                            error=step.get("error", "giả lập lỗi")))

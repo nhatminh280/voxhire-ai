@@ -1,10 +1,46 @@
 {
   "name": "04_khong_den",
-  "description": "Không đến: T+4:59 vẫn chờ, đúng T+5' thì tự đóng, báo HR",
-  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "description": "Không đến: đúng T+5' báo HR, link vẫn mở (không tự huỷ); HR huỷ",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
   "steps": [
-    {"type": "tick", "ts": 3899},
-    {"type": "tick", "ts": 3900}
+    {
+      "type": "tick",
+      "ts": 3899
+    },
+    {
+      "type": "tick",
+      "ts": 3900
+    },
+    {
+      "do": "hr",
+      "choice": "cancel",
+      "after_s": 60
+    }
   ],
-  "expect": {"state": "canceled", "end_reason": "no_show", "state_at": [[299, "scheduled"], [300, "canceled"]], "hr_notices": ["scheduled", "canceled"]}
+  "expect": {
+    "state": "canceled",
+    "end_reason": "hr_canceled",
+    "state_at": [
+      [
+        299,
+        "scheduled"
+      ],
+      [
+        300,
+        "scheduled"
+      ]
+    ],
+    "hr_notices": [
+      "scheduled",
+      "no_show",
+      "canceled"
+    ]
+  }
 }
