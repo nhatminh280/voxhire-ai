@@ -401,6 +401,8 @@ def _plan_ready(c: InterviewContext, e: PlanReady, r: TimingRules) -> list[Effec
 def _assignment_ready(c: InterviewContext, e: AssignmentReady, r: TimingRules) -> list[Effect]:
     _expect(c, S.planned)
     d, a = c.directive, e.assignment
+    if not a.qa_questions:  # v1 keeps the old minimum; v2 sessions never come through here
+        raise Rejected("the assignment has no Q&A question")
     if len(a.quiz) != d.quiz_count:
         raise Rejected(f"quiz has {len(a.quiz)} questions, the directive asks {d.quiz_count}")
     if [p.difficulty for p in a.problems] != [p.difficulty for p in d.problems]:

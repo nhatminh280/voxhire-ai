@@ -25,11 +25,29 @@ from app.contracts import (
     Start,
     Variant,
 )
+from app.contracts import (
+    HumanBlock,
+    HumanProblem,
+    InterviewContext,
+    OaBlock,
+    OaCoding,
+    OaProblem,
+    OaQuiz,
+    OaQuizItem,
+    ScreeningBlock,
+    SessionCreate,
+    SessionQuestion,
+    session_body_hash,
+)
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context, transition
+from app.orchestrator.v2_build import context_from_spec
 
 RULES = TimingRules()
 T0 = 3600.0  # scheduled time: 1 h after creation at ts=0
+# v2 scheduled time (epoch seconds, inside the body's 1e9..1e10 range). A v2 test that runs a store with a
+# clock must use FakeClock(V2_T0) or an offset of it, or a join looks early and the session stays scheduled.
+V2_T0 = 1_794_600_000.0
 S = InterviewState
 
 
@@ -123,3 +141,63 @@ class FakeClock:
     def advance(self, s: float) -> float:
         self.t += s
         return self.t
+
+
+def _v2_questions(*columns: str) -> list[SessionQuestion]:
+    return [
+        SessionQuestion(id=f"q{i}", text=f"Cau hoi {i}: ban da xu ly viec nay the nao?", competency=column,
+                        probe="hoi them ve ket qua")
+        for i, column in enumerate(columns, start=1)
+    ]
+
+
+def make_spec(session_type: str = "screening", mode: str | None = "ai", **over) -> SessionCreate:
+    """A valid v2 body of the given kind; ``over`` replaces top-level fields (``duration_minutes=``, ``screening=``...).
+
+    oa (mode None): quiz of 2 items (answer ``A``, 2'), 2 problems of 20'.
+    screening: q1 problem_solving, q2 communication, ``duration_minutes=25``, never a ``closing``
+    (a test that needs one passes ``screening=ScreeningBlock(..., closing=...)``).
+    human (quan_sat): 1 question, 1 problem, ``duration_minutes=60``.
+    ``mode`` is ignored for oa (always None) and human (always quan_sat).
+    """
+    body: dict = {
+        "session_id": f"s-{session_type}",
+        "application_id": "app-1",
+        "session_type": session_type,
+        "mode": None if session_type == "oa" else "quan_sat" if session_type == "human" else mode,
+        "language": "vi",
+        "scheduled_at": V2_T0,
+        "candidate": {"name": "Nguyen Van A", "cv_text": "3 nam Python, SQL, Docker"},
+        "job": {"position": "Backend Developer", "level": "junior", "jd_text": "Python, SQL, Docker"},
+    }
+    if session_type == "oa":
+        body["oa"] = OaBlock(
+            bank_version="bank-1",
+            quiz=OaQuiz(minutes=2, items=[
+                OaQuizItem(id=f"qz{i}", version=1, skill="sql" if i % 2 else "docker", prompt=f"quiz {i}",
+                           options=["a", "b", "c", "d"], answer="A")
+                for i in (1, 2)
+            ]),
+            coding=OaCoding(problems=[
+                OaProblem(id=f"p{i}", version=1, title=f"Bai {i}", statement=f"De bai {i}", minutes=20,
+                          languages=["python"])
+                for i in (1, 2)
+            ]),
+        )
+    elif session_type == "human":
+        body["duration_minutes"] = 60
+        body["human"] = HumanBlock(
+            questions=_v2_questions("problem_solving"),
+            problems=[HumanProblem(id="h1", version=1, title="Bai 1", statement="De bai 1")],
+        )
+    else:
+        body["duration_minutes"] = 25
+        body["screening"] = ScreeningBlock(questions=_v2_questions("problem_solving", "communication"))
+    return SessionCreate.model_validate({**body, **over})
+
+
+def v2_ctx(spec: SessionCreate | None = None, **over) -> InterviewContext:
+    """The ``scheduled`` context of a v2 body (default: ``make_spec()``); ``over`` sets context fields on the result."""
+    spec = spec or make_spec()
+    ctx = context_from_spec(spec, session_body_hash(spec), RULES)
+    return ctx.model_copy(update=over) if over else ctx

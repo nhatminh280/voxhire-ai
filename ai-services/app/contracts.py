@@ -279,10 +279,11 @@ class AssignmentDirective(BaseModel):
 
     coding_mode: CodingMode  # dsa = coding interview (intern/junior), project = mid/senior (I7)
     ai_assistant_enabled: bool
-    quiz_count: int = Field(..., ge=1, le=20)
-    quiz_minutes: int = Field(..., ge=1, le=30)
-    qa_minutes: int = Field(..., ge=1, le=30)
-    problems: list[ProblemSpec] = Field(..., min_length=1, max_length=5)
+    # v2 sessions may leave a part out (0 = none); v1 stays strict through ``directive_for`` and ``_assignment_ready``.
+    quiz_count: int = Field(..., ge=0, le=20)
+    quiz_minutes: int = Field(..., ge=0, le=30)
+    qa_minutes: int = Field(..., ge=0, le=30)
+    problems: list[ProblemSpec] = Field(..., min_length=0, max_length=5)
 
     @model_validator(mode="after")
     def _consistent(self) -> "AssignmentDirective":
@@ -378,9 +379,9 @@ class AssignmentContract(BaseModel):
     analysis (#27).
     """
 
-    quiz: list[QuizQuestion] = Field(..., min_length=1)
-    qa_questions: list[QaQuestion] = Field(..., min_length=1)
-    problems: list[CodingProblem] = Field(..., min_length=1)
+    quiz: list[QuizQuestion] = Field(..., min_length=0)
+    qa_questions: list[QaQuestion] = Field(..., min_length=0)
+    problems: list[CodingProblem] = Field(..., min_length=0)
     summary: str = ""
     source: str = "assignment-agent"
 
