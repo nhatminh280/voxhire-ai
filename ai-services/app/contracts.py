@@ -112,6 +112,11 @@ class InterviewState(str, Enum):
     in_coding = "in_coding"        # coding interview or project, one clock per item (I11)
     in_closing = "in_closing"      # the candidate's questions (structure v2), after coding
     disconnected = "disconnected"  # 5' to rejoin, clock keeps running (#5)
+    # SOW-11: one generic in-session state walking snapshot.phases, and a
+    # pause that keeps the exact place on any failure (SOW-08). Added beside
+    # the per-part states, which stay until the FSM moves over (M3).
+    in_phase = "in_phase"
+    paused = "paused"
     awaiting_hr = "awaiting_hr"    # HR decides, system decides after 24 h (#6, #20)
     evaluating = "evaluating"
     awaiting_review = "awaiting_review"  # a human reviews flagged episodes on video (#21)
@@ -178,6 +183,23 @@ class HrChoice(str, Enum):
     score_partial = "score_partial"
     cancel = "cancel"
     reschedule = "reschedule"
+
+
+class Drive(str, Enum):
+    """Who moves the session forward (SOW-02 §3)."""
+
+    auto = "auto"      # the FSM (proctored OA, AI-led screening)
+    manual = "manual"  # the human interviewer (human-led)
+
+
+class AnswerEndReason(str, Enum):
+    """How an AI-led answer was closed (SOW-03 §3.3)."""
+
+    button = "button"                        # the candidate pressed "Done"
+    said_done = "said_done"                  # "xong" / "I'm done" after a prompt or unprompted
+    silence_confirmed = "silence_confirmed"  # silent after the confirm prompts
+    skipped = "skipped"                      # an HR-skippable question the candidate skipped
+    disconnected = "disconnected"            # closed by a drop, re-asked on rejoin
 
 
 class EndReason(str, Enum):
@@ -637,6 +659,12 @@ class InterviewRequest(BaseModel):
     level: SeniorityLevel
     scheduled_at: float = Field(..., ge=0, description="Seconds on the session clock.")
     overrides: HrOverrides | None = None
+    # One session of a case (SOW-01/11). Absent on the single-session flow.
+    session_id: str | None = None
+    session_type: Literal["oa", "screening", "technical"] | None = None
+    mode: Literal["proctored", "ai_led", "human_led"] | None = None
+    drive: Drive = Drive.auto
+    snapshot: dict | None = None  # frozen phases + bank items (backend task 2.7)
 
 
 class QuestionDraft(BaseModel):
@@ -775,6 +803,8 @@ class InspectorInput(BaseModel):
 
 class _Event(BaseModel):
     ts: float = Field(..., ge=0, description="Seconds on the session clock.")
+    # Set by a client that may resend (SOW-08): a repeat is dropped, not applied twice.
+    event_id: str | None = Field(default=None, max_length=64)
 
 
 class Start(_Event):
@@ -936,12 +966,87 @@ class HrQuestionAdded(_Event):
     phase: SessionPhase
 
 
+class SpeechStarted(_Event):
+    """VAD heard the candidate start speaking (SOW-03 §3.2)."""
+
+    type: Literal["speech_started"] = "speech_started"
+
+
+class SpeechFragment(_Event):
+    """One final STT segment; an answer is many fragments (SOW-03)."""
+
+    type: Literal["speech_fragment"] = "speech_fragment"
+    text: str
+    ts_start: float = Field(..., ge=0)
+    ts_end: float = Field(..., ge=0)
+
+
+class AnswerDone(_Event):
+    """The candidate pressed "Done" (or the hotkey)."""
+
+    type: Literal["answer_done"] = "answer_done"
+    by: Literal["button", "hotkey"] = "button"
+
+
+class MicSilent(_Event):
+    """No audio at all from the candidate's mic since ``since`` (SOW-03 §3.1)."""
+
+    type: Literal["mic_silent"] = "mic_silent"
+    since: float = Field(..., ge=0)
+
+
+class TicketRaised(_Event):
+    """A support ticket (SOW-05); ``blocking`` ones pause the session."""
+
+    type: Literal["ticket_raised"] = "ticket_raised"
+    ticket_id: str = Field(..., min_length=1, max_length=64)
+    category: Literal["audio", "video", "editor", "ai_not_responding", "connection", "other"]
+    blocking: bool = False
+
+
+class Resume(_Event):
+    """Leave ``paused``: the failure recovered, the candidate clicked continue, or HR resumed."""
+
+    type: Literal["resume"] = "resume"
+    by: Literal["system", "candidate", "hr"] = "system"
+
+
+class TtsFailed(_Event):
+    """Every TTS fallback failed for a line; it was shown as text instead (SOW-08 §3)."""
+
+    type: Literal["tts_failed"] = "tts_failed"
+    line_id: str
+
+
+class PhaseAdvance(_Event):
+    """Human-led: the interviewer moves on (to ``phase_id``, or the next phase)."""
+
+    type: Literal["phase_advance"] = "phase_advance"
+    phase_id: str | None = None
+
+
+class ProblemPush(_Event):
+    """Human-led: the interviewer shows a problem from the snapshot / bank."""
+
+    type: Literal["problem_push"] = "problem_push"
+    problem_ref: str = Field(..., min_length=1)
+
+
+class InterviewerSpoke(_Event):
+    """Human-led: a final STT segment from the interviewer's track."""
+
+    type: Literal["interviewer_spoke"] = "interviewer_spoke"
+    text: str
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, HrQuestionAdded,
+        SpeechStarted, SpeechFragment, AnswerDone, MicSilent, TicketRaised, Resume, TtsFailed,
+        PhaseAdvance, ProblemPush, InterviewerSpoke,
     ],
     Field(discriminator="type"),
 ]
@@ -954,6 +1059,9 @@ EXTERNAL_EVENTS = frozenset({
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
     "hr_question_added",
+    # SOW-03/05/08/11 (task 3.1)
+    "speech_started", "speech_fragment", "answer_done", "mic_silent", "ticket_raised", "resume",
+    "tts_failed", "phase_advance", "problem_push", "interviewer_spoke",
 })
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
@@ -1029,10 +1137,50 @@ class RunEvaluation(BaseModel):
     type: Literal["run_evaluation"] = "run_evaluation"
 
 
+class PlayQuestion(BaseModel):
+    """Read a snapshot question: cached audio when ready, live TTS otherwise (SOW-09 D17)."""
+
+    type: Literal["play_question"] = "play_question"
+    question_id: str
+    text: str
+    audio_key: str | None = None
+
+
+class SayLine(BaseModel):
+    """A scripted line by id (are_you_done, reread_offer, closing, …), cached when possible."""
+
+    type: Literal["say_line"] = "say_line"
+    line_id: str
+    text: str
+    audio_key: str | None = None
+
+
+class ShowText(BaseModel):
+    """Show a line on screen (the TTS fallback, SOW-08 §3)."""
+
+    type: Literal["show_text"] = "show_text"
+    text: str
+
+
+class SaveAnswer(BaseModel):
+    """Persist one closed answer with its exact boundaries (SOW-03 §3.3)."""
+
+    type: Literal["save_answer"] = "save_answer"
+    question_id: str
+    question_text: str
+    t_question_start: float
+    t_question_end: float | None = None
+    t_answer_start: float | None = None
+    t_answer_end: float
+    transcript: str
+    end_reason: AnswerEndReason
+
+
 Effect = Annotated[
     Union[
         CallPlanning, CallAssignment, CreateLink, NotifyHr, WarnCandidate, PartIntro,
         TimerWarning, Say, RequestAgentTurn, ForwardSignal, RunEvaluation,
+        PlayQuestion, SayLine, ShowText, SaveAnswer,
     ],
     Field(discriminator="type"),
 ]
@@ -1075,6 +1223,15 @@ class InterviewContext(BaseModel):
     turn_requested_at: float | None = None  # when the pending agent turn was requested
     resume_to: InterviewState | None = None
     disconnected_at: float | None = None
+    # SOW-08: why and since when the session is paused; where it resumes.
+    paused_reason: str | None = None
+    paused_since: float | None = None
+    paused_resume_to: InterviewState | None = None
+    # SOW-08: ids of events already applied (newest last, capped) — a resend is dropped.
+    seen_event_ids: list[str] = Field(default_factory=list)
+    # SOW-11: generic phases + the AI-led answer being captured (filled from task 3.2).
+    phase_index: int = 0
+    cursor: dict | None = None
     awaiting_hr_since: float | None = None
     transcript: TranscriptContract | None = None
     question_log: list[QuestionLog] = Field(default_factory=list)

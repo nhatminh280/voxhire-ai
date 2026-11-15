@@ -39,12 +39,13 @@ def _plan(**kw):
     return PlanContract(**base)
 
 
-def test_sixteen_states():
+def test_states():
     # in_closing: the candidate's questions after coding (structure v2, 2026-11-08)
+    # in_phase / paused: generic phases + pause on failure (SOW-11, task 3.1)
     assert {s.value for s in InterviewState} == {
         "created", "planned", "assigned", "scheduled", "precheck", "in_quiz", "in_qa",
         "in_coding", "in_closing", "disconnected", "awaiting_hr", "evaluating", "awaiting_review",
-        "completed", "failed", "canceled",
+        "completed", "failed", "canceled", "in_phase", "paused",
     }
 
 
