@@ -172,6 +172,9 @@ export function useLiveKit(
         )
         if (!res.ok || cancelled) {
           if (!cancelled) {
+            // The reason tells two 409s apart (another tab vs audio not ready).
+            const body = await res.json().catch(() => ({}))
+            setErrorDetail(body?.detail ?? null)
             setErrorStatus(res.status)
             setStatus('failed')
           }
@@ -365,5 +368,19 @@ export function useLiveKit(
     setAudioBlocked(!room.canPlaybackAudio)
   }, [status])
 
-  return { status, errorDetail, errorStatus, muted, speaking, audioBlocked, agentJoined, forcedMicLocked, reconnects, remoteVideoTrack, toggleMute, enableAudio }
+  // A data message from this participant (e.g. the candidate's "Done" button,
+  // task 3.17b). Best-effort: false when not connected or the publish failed.
+  const sendData = useCallback(async (payload) => {
+    const room = roomRef.current
+    if (!room || status !== 'connected') return false
+    try {
+      await room.localParticipant.publishData(
+        new TextEncoder().encode(JSON.stringify(payload)), { reliable: true })
+      return true
+    } catch {
+      return false
+    }
+  }, [status])
+
+  return { status, errorDetail, errorStatus, muted, speaking, audioBlocked, agentJoined, forcedMicLocked, reconnects, remoteVideoTrack, toggleMute, enableAudio, sendData }
 }

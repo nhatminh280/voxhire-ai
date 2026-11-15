@@ -84,4 +84,6 @@ def build(interview: Interview) -> CandidateInterviewView:
         ),
         current_problem_index=interview.current_problem_index,
         problem_deadline=interview.problem_deadline,
+        session_type=interview.active_session.type,
+        session_mode=interview.active_session.mode,
     )

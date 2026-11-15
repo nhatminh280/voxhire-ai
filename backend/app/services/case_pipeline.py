@@ -72,11 +72,25 @@ def oa_structure(interview: Interview) -> dict | None:
         kind = "project"
     else:
         kind = "coding"
-    minutes = assignment_agent.test_spec(interview).get("minutes") or OA_DEFAULT_MINUTES
-    return {"version": 1, "phases": [
-        {"id": "test", "kind": kind, "minutes": int(minutes),
-         "refs": {"from_case": case_sources.ASSIGNMENT}},
-    ]}
+    minutes = int(assignment_agent.test_spec(interview).get("minutes") or OA_DEFAULT_MINUTES)
+    problems = assignment.get("problems") or []
+    if kind == "coding" and len(problems) > 1:
+        # One timed phase per problem (the time split evenly): submitting or
+        # running out on one opens the next, as the coding screen expects.
+        each = max(1, minutes // len(problems))
+        return {"version": 1, "phases": [
+            {"id": f"test-{i + 1}", "kind": "coding", "minutes": each,
+             "refs": {"from_case": case_sources.ASSIGNMENT, "problem_index": i}}
+            for i in range(len(problems))
+        ]}
+    refs: dict = {"from_case": case_sources.ASSIGNMENT}
+    if kind in ("coding", "project"):
+        refs["problem_index"] = 0
+    return {"version": 1, "phases": [{"id": "test", "kind": kind, "minutes": minutes, "refs": refs}]}
+
+
+def oa_minutes(structure: dict) -> int:
+    return sum(int(p.get("minutes") or 0) for p in structure.get("phases") or [])
 
 
 async def split(db: AsyncSession, interview: Interview) -> Split:
@@ -98,8 +112,7 @@ async def split(db: AsyncSession, interview: Interview) -> Split:
         id=uuid.uuid4(), interview_id=interview.id, order=first.order + 1,
         type=SessionType.SCREENING, mode=SessionMode.AI_LED, structure=screening,
         status=InterviewStatus.SCHEDULED,
-        scheduled_at=first.scheduled_at + timedelta(
-            minutes=oa["phases"][0]["minutes"] + GAP_MINUTES),
+        scheduled_at=first.scheduled_at + timedelta(minutes=oa_minutes(oa) + GAP_MINUTES),
     )
     second.room_name = livekit_service.room_name_for(second.id)
     db.add(second)

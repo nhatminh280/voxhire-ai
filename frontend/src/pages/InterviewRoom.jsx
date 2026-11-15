@@ -15,6 +15,20 @@ import PhaseSidebar from '@/components/PhaseSidebar.jsx'
 import LiveTranscript from '@/components/LiveTranscript.jsx'
 import { useLiveKit } from '@/hooks/useLiveKit.js'
 import { useCameraRecorder } from '@/hooks/useCameraRecorder.js'
+import {
+  AnswerDoneButton,
+  PausedOverlay,
+  ShownText,
+  TestTimer,
+} from '@/components/SessionFlowLayer.jsx'
+import {
+  ANSWER_DONE,
+  applySessionEvent,
+  dismissShownText,
+  initialSessionFlow,
+  isAiLed,
+  joinConflict,
+} from '@/utils/sessionFlow.js'
 import { useProctoring } from '@/hooks/useProctoring.js'
 import {
   applyProctorCount,
@@ -213,6 +227,8 @@ function RoomSideRail({ interview, phaseProgress, progress, mode, transcript, in
   )
 }
 
+const TEST_KINDS = new Set(['quiz', 'coding', 'project'])  // OA phases shown on screen
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function InterviewRoom({ interviewId }) {
@@ -223,6 +239,9 @@ export default function InterviewRoom({ interviewId }) {
   // the observer room instead of silently joining as the candidate.
   const [hrChoice, setHrChoice] = useState(() => Boolean(getToken()))
   const [agentReady, setAgentReady] = useState(false)
+  // Snapshot sessions (task 3.17b): pause screen, text instead of failed
+  // audio, the OA phase timer (ui:paused / ui:resumed / ui:show_text / ui:phase).
+  const [flow, setFlow] = useState(initialSessionFlow)
   // Question-engine progress from ui:phase_changed (P11): drives the Q n/total
   // indicator (previously a dead useState(0)) and the phase sidebar. Stays at
   // its initial value with the engine flag off — inert by design.
@@ -314,6 +333,21 @@ export default function InterviewRoom({ interviewId }) {
   }, [])
 
   const handleDataMessage = useCallback((msg) => {
+    if (msg.type === 'ui:paused' || msg.type === 'ui:resumed' || msg.type === 'ui:show_text') {
+      setFlow((f) => applySessionEvent(f, msg))
+      return
+    }
+    if (msg.type === 'ui:phase') {
+      // An OA phase on screen: the test screen with the phase's server timer.
+      // (A multi-problem test arrives as ui:problem instead: the backend
+      // translates it, and the problem frame keeps its own timer.)
+      setFlow((f) => applySessionEvent(f, msg))
+      if (TEST_KINDS.has(msg.kind)) {
+        setMode('code')
+        setRailOpen(false)
+      }
+      return
+    }
     if (msg.type === 'ui:switch_mode') {
       setMode(msg.mode)
       // Code mode needs the full width — the rail overlays the editor.
@@ -384,6 +418,11 @@ export default function InterviewRoom({ interviewId }) {
   const roomPhase = phase === 'connecting' && livekit.status === 'connected' && (agentReady || livekit.agentJoined)
     ? 'chatting'
     : phase
+
+  const sendLiveData = livekit.sendData
+  const sendAnswerDone = useCallback(() => { sendLiveData(ANSWER_DONE) }, [sendLiveData])
+  // The OA quiz ran out: the server submits it; the screen locks (D13).
+  const onTestTimeUp = useCallback(() => setAssignmentFinished(true), [])
 
   // Safety net: if the room drops after having connected (agent auto-ended, the
   // worker tore the room down, or a network drop), flush the recording before
@@ -552,7 +591,23 @@ export default function InterviewRoom({ interviewId }) {
   // ── One session at a time ────────────────────────────────────────────────────
 
   const lockText = roomText(interview?.language)
-  if (phase === 'locked' || (phase === 'connecting' && livekit.status === 'failed' && livekit.errorStatus === 409)) {
+  const joinFailed409 = phase === 'connecting' && livekit.status === 'failed' && livekit.errorStatus === 409
+  if (joinFailed409 && joinConflict(livekit.errorDetail) === 'preparing') {
+    return (
+      <Shell interview={null}>
+        <div style={{ ...centeredStyle, flexDirection: 'column', gap: 18, padding: '0 24px' }}>
+          <div style={{ textAlign: 'center', maxWidth: 380 }}>
+            <p style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 600 }}>{lockText.preparingTitle}</p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--color-muted)', lineHeight: 1.6 }}>{lockText.preparingBody}</p>
+          </div>
+          <button className="btn btn--primary" onClick={() => window.location.reload()}>
+            {lockText.retry}
+          </button>
+        </div>
+      </Shell>
+    )
+  }
+  if (phase === 'locked' || joinFailed409) {
     return (
       <Shell interview={null}>
         <div style={{ ...centeredStyle, flexDirection: 'column', gap: 18, padding: '0 24px' }}>
@@ -726,6 +781,29 @@ export default function InterviewRoom({ interviewId }) {
   // welcome/end screens keep the full viewport. Covers both voice and code
   // mode (code mode keeps roomPhase 'chatting').
   const railVisible = roomPhase === 'connecting' || roomPhase === 'chatting'
+  const flowText = roomText(interview?.language)
+  const flowLayer = (
+    <>
+      {TEST_KINDS.has(flow.test?.kind) && !problemState && (
+        <TestTimer
+          test={flow.test}
+          label={flowText.timeLeft}
+          timeUpText={flowText.timeUp}
+          onTimeUp={onTestTimeUp}
+        />
+      )}
+      {flow.shownText && (
+        <ShownText
+          title={flowText.shownTextTitle}
+          text={flow.shownText}
+          dismissLabel={flowText.dismiss}
+          onDismiss={() => setFlow(dismissShownText)}
+        />
+      )}
+      {flow.paused && <PausedOverlay title={flowText.pausedTitle} body={flowText.pausedBody} />}
+    </>
+  )
+
   const sideRail = railVisible ? (
     <RoomSideRail
       interview={interview}
@@ -777,6 +855,7 @@ export default function InterviewRoom({ interviewId }) {
           onProblemSubmitted={handleProblemSubmitted}
         />
         {sideRail}
+        {flowLayer}
       </Shell>
     )
   }
@@ -848,6 +927,15 @@ export default function InterviewRoom({ interviewId }) {
                 onEnableAudio={livekit.enableAudio}
               />
             )}
+
+            {!waitingForAgent && roomPhase === 'chatting' && isAiLed(interview) && (
+              <AnswerDoneButton
+                label={flowText.answerDone}
+                hint={flowText.answerDoneHint}
+                onDone={sendAnswerDone}
+                disabled={flow.paused}
+              />
+            )}
           </>
         )}
       </div>
@@ -857,6 +945,7 @@ export default function InterviewRoom({ interviewId }) {
           position would remount it on every ui:switch_mode toggle and reset
           the transcript scroll. */}
       {sideRail}
+      {flowLayer}
 
       {phase === 'ready' && !rulesAccepted && (
         <RulesModal

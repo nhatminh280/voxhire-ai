@@ -861,6 +861,15 @@ async def ui_command(
             )
         interview.problem_deadline = float(deadline) if deadline is not None else None
         await session.commit()
+        message["server_now"] = time.time()  # the countdown follows the server clock
+        problem = _case_problem_of_phase(interview, req.payload.get("phase_id"))
+        if problem is not None:
+            # An OA phase on one of the case's problems (task 3.17a): the coding
+            # screen opens it exactly as a per-part ui:problem does.
+            index, total = problem
+            req = UiCommandRequest(type="ui:problem", payload={
+                "index": index, "total": total, "deadline": deadline})
+            message = {**req.payload, "type": req.type}
     if req.type == "ui:problem":
         index = req.payload.get("index")
         deadline = req.payload.get("deadline")
@@ -899,6 +908,24 @@ async def ui_command(
             detail=f"LiveKit relay failed: {exc}",
         ) from exc
     return {"ok": True, "type": req.type}
+
+
+def _case_problem_of_phase(interview, phase_id) -> tuple[int, int] | None:
+    """(problem index, problem count) when ``phase_id`` is an OA phase on one of
+    the case's own coding problems (``refs.from_case = assignment``)."""
+    snapshot = interview.active_session.snapshot or {}
+    for phase in snapshot.get("phases") or []:
+        refs = phase.get("refs") or {}
+        if phase.get("id") != phase_id or refs.get("from_case") != "assignment":
+            continue
+        index = refs.get("problem_index")
+        problems = problem_service.problems_of(interview)
+        if not isinstance(index, int) or phase.get("kind") not in ("coding", "project"):
+            return None
+        if not problems:  # a single-problem test: the plain test screen + the phase timer
+            return None
+        return index, len(problems)
+    return None
 
 
 @router.post(

@@ -279,6 +279,10 @@ class CandidateInterviewView(BaseModel):
     assistant_enabled: bool = True
     current_problem_index: int | None = None
     problem_deadline: float | None = None
+    # The round this link opens (SOW-10): the room shows an OA (proctored, on
+    # screen) or an AI-led screening (Done button) accordingly (task 3.17b).
+    session_type: str | None = None
+    session_mode: str | None = None
     server_now: float = Field(default_factory=time.time)
 
 
