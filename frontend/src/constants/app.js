@@ -1,5 +1,8 @@
 // App shell: top navigation tabs and live-refresh cadence.
 
+// Each HR tab has its own URL (SOW-10 F1); `?tab=<id>` on / still works.
+export const TAB_PATHS = { home: '/', interview: '/interviews/new', result: '/interviews' }
+
 export const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'interview', label: 'Interview', icon: 'video' },

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import './App.css'
 import { Icon } from './components/icons.jsx'
 import Home from './pages/Home.jsx'
@@ -8,7 +9,7 @@ import LoginPage from './pages/LoginPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
 import { loadInterviews } from './utils/interviews.js'
 import { fetchMe, logout } from './utils/auth.js'
-import { POLL_MS, TABS } from './constants/app.js'
+import { POLL_MS, TAB_PATHS, TABS } from './constants/app.js'
 
 const PROTECTED = new Set(['interview', 'result'])
 
@@ -107,10 +108,14 @@ function NavTabs({ activeTab, authView, setAuthView, setPendingTab, setTab, onSe
 }
 
 export default function App() {
-  const [tab, setTab] = useState(() => {
-    const p = new URLSearchParams(window.location.search).get('tab')
-    return p || 'home'
-  })
+  // The active tab is the URL (SOW-10 F1); `/?tab=result` links keep working.
+  const location = useLocation()
+  const navigate = useNavigate()
+  const legacyTab = new URLSearchParams(location.search).get('tab')
+  const tab = (location.pathname === '/' && legacyTab in TAB_PATHS)
+    ? legacyTab
+    : (Object.keys(TAB_PATHS).find((id) => TAB_PATHS[id] === location.pathname) ?? 'home')
+  const setTab = useCallback((id) => navigate(TAB_PATHS[id] ?? '/'), [navigate])
   const [interviews, setInterviews] = useState([])
   const [loadError, setLoadError] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -172,7 +177,7 @@ export default function App() {
       setTab(id)
       if (id === 'result') refresh()
     },
-    [user, refresh],
+    [user, refresh, setTab],
   )
 
   async function handleAuthSuccess() {
