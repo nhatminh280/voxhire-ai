@@ -120,6 +120,18 @@ class Interview(Base):
         self.__dict__["_bound_session"] = target
 
     @property
+    def session_id(self) -> uuid.UUID:
+        return self.active_session.id
+
+    @property
+    def session_type(self) -> str:
+        return self.active_session.type
+
+    @property
+    def session_mode(self) -> str:
+        return self.active_session.mode
+
+    @property
     def has_recording(self) -> bool:
         """Whether a session recording was uploaded (the HR list shows a
         "Recording" shortcut; the presigned link itself is minted per view)."""
@@ -144,7 +156,7 @@ LIVE_FIELDS = (
     "conversation_history", "current_code", "sandbox_files", "last_run_result",
     "assignment_result", "cognitive_answers", "assignment_finished",
     "assistant_enabled", "current_problem_index", "problem_deadline",
-    "candidate_session_id", "candidate_session_seen_at", "report", "report_path",
+    "candidate_session_id", "candidate_session_seen_at", "report", "report_path", "snapshot",
 )
 for _name in LIVE_FIELDS:
     setattr(Interview, _name, _live(_name))

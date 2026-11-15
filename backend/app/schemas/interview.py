@@ -229,6 +229,12 @@ class InterviewDetail(BaseModel):
     # room (mic toggle + mic-publishing join token). Not a DB column —
     # injected from backend settings, mirroring the worker-side sidecar flag.
     hr_voice_enabled: bool = False
+    # The session this detail is bound to (the first one unless a session id
+    # was asked for) — the voice worker builds the Orchestrator request from it.
+    session_id: UUID | None = None
+    session_type: str | None = None
+    session_mode: str | None = None
+    snapshot: dict | None = None
     room_name: str | None
     meeting_url: str | None
     scheduled_at: datetime | None
