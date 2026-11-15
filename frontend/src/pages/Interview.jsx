@@ -1,33 +1,44 @@
 import { useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Icon, Spinner } from '../components/icons.jsx'
 import SchedulerModal from '../components/SchedulerModal.jsx'
 import StructureEditor from '../components/StructureEditor.jsx'
 import StructureModal from '../components/StructureModal.jsx'
 import { EMPTY } from '../constants/interview.js'
+import CandidateDuplicateModal from '../hr/CandidateDuplicateModal.jsx'
+import { useCandidateLookup } from '../hooks/useCandidateLookup.js'
+import { hasMatches, isValidPhoneInput } from '../utils/candidateLookup.js'
 import { createDraft } from '../utils/interviews.js'
 import { defaultStructure, structureErrors } from '../utils/interviewStructure.js'
 
 export default function Interview() {
-  const [form, setForm] = useState(() => ({ ...EMPTY, structure: defaultStructure() }))
+  const navigate = useNavigate()
+  const [form, setForm] = useState(() => ({ ...EMPTY, phone: '', structure: defaultStructure() }))
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [showStructure, setShowStructure] = useState(false)
   const [showScheduler, setShowScheduler] = useState(false)
+  // SOW-13 B1: earlier cases of the same person. The warning opens once per
+  // distinct email / phone with matches; "Continue anyway" dismisses it.
+  const lookup = useCandidateLookup(form.email, form.phone)
+  const [dismissed, setDismissed] = useState(() => new Set())
+  const seenBefore = hasMatches(lookup.result)
+  const showDuplicate = seenBefore && !dismissed.has(lookup.key)
   const fileRef = useRef(null)
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
-  const valid = form.candidateName.trim() && form.email.trim() && form.role.trim() && form.jd.trim() && form.cvFile
+  const phoneOk = isValidPhoneInput(form.phone)
+  const valid = form.candidateName.trim() && form.email.trim() && form.role.trim() && form.jd.trim() && form.cvFile && phoneOk
 
   async function submitWithSlot(scheduledAt) {
     setShowScheduler(false)
     setError(null)
     setLoading(true)
     try {
-      // Every interview goes draft → HR review → approve: the AI-drafted
-      // question set, test and script are read (and edited) by HR before any
-      // link exists. "Instant" only means the slot is "now" at approval.
+      // The case is created as a draft; its setup screen (/interviews/:id,
+      // SOW-13 B11) then plans the three phases. "Instant" = no held slot.
       const instant = scheduledAt === 'instant'
       const draft = await createDraft({ ...form, scheduledAt: instant ? null : scheduledAt })
-      window.location.assign(`/plan/${draft.interview_id}${instant ? '?instant=1' : ''}`)
+      navigate(`/interviews/${draft.interview_id}`)
     } catch (err) {
       setError(err.message)
       setLoading(false)
@@ -58,6 +69,13 @@ export default function Interview() {
         <SchedulerModal
           onConfirm={submitWithSlot}
           onCancel={() => setShowScheduler(false)}
+        />
+      )}
+      {showDuplicate && (
+        <CandidateDuplicateModal
+          result={lookup.result}
+          onContinue={() => setDismissed((d) => new Set(d).add(lookup.key))}
+          onCancel={() => navigate('/interviews')}
         />
       )}
 
@@ -131,6 +149,37 @@ export default function Interview() {
           </div>
 
           <div className="grid-2">
+            <div className="field">
+              <label>Candidate phone</label>
+              <input
+                className="input"
+                type="tel"
+                placeholder="e.g. 0912 345 678"
+                value={form.phone}
+                onChange={set('phone')}
+                aria-invalid={!phoneOk}
+              />
+              <span className="hint" style={phoneOk ? undefined : { color: '#ff6b6b' }}>
+                {phoneOk
+                  ? 'Optional. With the email, it finds earlier interviews of the same person.'
+                  : 'Enter the whole number (9–15 digits, +84 allowed).'}
+              </span>
+              {lookup.loading && <span className="hint">Checking earlier interviews…</span>}
+              {seenBefore && !showDuplicate && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  style={{ alignSelf: 'flex-start' }}
+                  onClick={() => setDismissed((d) => {
+                    const next = new Set(d)
+                    next.delete(lookup.key)
+                    return next
+                  })}
+                >
+                  {lookup.result.flagged ? 'Flagged before' : 'Interviewed before'} — review
+                </button>
+              )}
+            </div>
             <div className="field">
               <label>Interview language</label>
               <select
@@ -229,7 +278,9 @@ export default function Interview() {
               )}
             </button>
             <span className="hint">
-              {!valid
+              {!phoneOk
+                ? 'Fix the phone number (or leave it empty).'
+                : !valid
                 ? 'All fields marked * are required.'
                 : problems.length
                   ? 'Fix the interview structure above first.'
@@ -246,16 +297,16 @@ export default function Interview() {
           {loading ? (
             <div className="empty">
               <Spinner size={24} />
-              Creating the draft — the review page opens next…
+              Creating the case — its setup screen opens next…
             </div>
           ) : (
             <div className="empty">
               <div className="empty__icon">
                 <Icon name="link" size={30} />
               </div>
-              After you submit, review the question set, the test and the
-              interview script (edit anything you like). The link exists only
-              once you approve.
+              After you submit, the case opens on its setup screen: design each
+              phase (OA, screening, interview), invite the interviewers, then
+              send the invites. No link exists before you approve a phase.
             </div>
           )}
         </aside>
