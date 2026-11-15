@@ -11,7 +11,7 @@ from app.contracts import SeniorityLevel
 from app.orchestrator.config import TimingRules
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.serve import _asr_log_route, _server_config, build_app, postgres_checkpointer
-from app.orchestrator.sessions import SessionStore
+from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore
 from test.orchestrator.factories import FakeClock, make_request
 
 # Contract body: the server sets scheduled_at, so the client never sends it.
@@ -244,3 +244,44 @@ def test_serve_backend_event_returns_queued(client):
     assert r.status_code == 200
     assert r.json()["actions"] == [] and r.json()["queued"] >= 0
     assert client.post("/sessions/int-1/events", json=JOINED).json()["queued"] == 0  # worker event
+
+
+def test_v1_view_fields_unchanged(client):
+    """v1 wire responses carry exactly the v1 keys: the v2 fields of the view are never served on v1."""
+    created = client.post("/sessions", json=BODY)
+    sent = client.post("/sessions/int-1/events", json=JOINED)
+    got = client.get("/sessions/int-1")
+    for r in (created, sent, got):
+        assert r.status_code == 200
+        assert set(r.json()) == V1_VIEW_FIELDS
+    assert created.json()["interview_id"] == "int-1"
+
+
+def test_v1_422_never_echoes_input(client):
+    body = {"interview_id": "int-1", "request": {**{k: v for k, v in REQUEST.items() if k != "jd"},
+                                                 "cv": "CV-BÍ-MẬT"}}  # jd missing: the body is invalid
+    r = client.post("/sessions", json=body)
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    assert r.json()["detail"] and all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+    # a malformed request inside the contract body (pydantic error raised in the handler) and a malformed event
+    r = client.post("/sessions", json={"interview_id": "int-1", "request": {**REQUEST, "cv": ["CV-BÍ-MẬT"]}})
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    assert all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+    client.post("/sessions", json=BODY)
+    r = client.post("/sessions/int-1/events", json={"type": "quiz_answered", "index": "CV-BÍ-MẬT"})
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    assert all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+
+
+def test_v1_fixed_message_422_stays_a_string(client):
+    r = client.post("/sessions", json={"interview_id": "../x", "request": REQUEST})
+    assert r.status_code == 422 and isinstance(r.json()["detail"], str)  # no input in it: unchanged
+    r = client.post("/sessions", json={"interview_id": "int-1"})
+    assert r.status_code == 422 and r.json()["detail"] == "send exactly one of 'request' or 'voxhire_detail'"
+
+
+def test_v1_is_the_default_contract(client):
+    """No header and no key: the v1 routes answer as before; there is no v2 behaviour unless asked for."""
+    assert client.post("/sessions", json=BODY).status_code == 200
+    assert client.get("/sessions/int-1", headers={"X-Contract-Version": "9"}).status_code == 200
+    assert client.get("/openapi.json").status_code == 200

@@ -2,7 +2,8 @@
 
 ``build_app`` wraps a ``SessionStore`` in FastAPI; ``main`` wires the real pieces from env vars.
 Nothing is opened at import time. Errors: unknown session -> 404, bad body / bad or internal
-event -> 422, a failure after an event was applied -> 500.
+event -> 422, a failure after an event was applied -> 500. With ``contract="v2"`` the routes of
+``serve_v2`` replace the v1 ones (service keys, ``X-Contract-Version``, 400/401/403/409 too).
 """
 
 from __future__ import annotations
@@ -14,13 +15,17 @@ from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
+from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.sessions import SessionStore, SessionView, SessionVocabulary
+from app.orchestrator.errors import BadRequest, Conflict, Forbidden, Unauthorized, safe_errors
+from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -41,11 +46,42 @@ class CreateBody(BaseModel):
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
-def build_app(store: SessionStore, *, glue: bool = False, asr_log_route: bool = False,
+async def call(coro) -> Any:
+    """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault).
+
+    Validation errors (``BadRequest``, pydantic's ``ValidationError``) answer ``loc`` + ``type`` only, never the input."""
+    try:
+        return await coro
+    except KeyError as exc:
+        raise HTTPException(404, f"unknown session: {exc.args[0] if exc.args else ''}") from exc
+    except BadRequest as exc:
+        raise HTTPException(422, exc.errors) from exc
+    except ValidationError as exc:
+        raise HTTPException(422, safe_errors(exc)) from exc
+    except ValueError as exc:  # a fixed message that carries no input (bad id, ...)
+        raise HTTPException(422, str(exc)) from exc
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except Unauthorized as exc:
+        raise HTTPException(401, str(exc)) from exc
+    except Forbidden as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except RuntimeError as exc:
+        logger.error("%s", exc, exc_info=exc)
+        raise HTTPException(500, str(exc)) from exc
+
+
+def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys: ServiceKeys | None = None,
+              glue: bool = False, asr_log_route: bool = False,
               on_shutdown: Callable[[], None] | None = None) -> FastAPI:
     """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown.
 
+    ``contract="v2"`` needs ``keys`` (else ``ValueError``) and serves the v2 routes (``serve_v2``); the glue is v1 only.
     ``asr_log_route`` registers the dev-only ``GET /sessions/{id}/asr-log`` (raw candidate text: off by default)."""
+    if contract not in ("v1", "v2"):
+        raise ValueError(f"contract must be 'v1' or 'v2', got {contract!r}")
+    if contract == "v2" and keys is None:
+        raise ValueError("contract v2 needs the service keys")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -53,32 +89,37 @@ def build_app(store: SessionStore, *, glue: bool = False, asr_log_route: bool = 
         if on_shutdown is not None:
             await asyncio.to_thread(on_shutdown)
 
-    app = FastAPI(title="Orchestrator", lifespan=lifespan)
+    # v2 serves no interactive docs: the schema is for the callers' team, not for whoever finds the port.
+    docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if contract == "v2" else {}
+    app = FastAPI(title="Orchestrator", lifespan=lifespan, **docs)
     app.state.store = store
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse({"detail": safe_errors(exc)}, status_code=422)  # never the ``input``
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "service": "orchestrator"}
+
+    if contract == "v2":
+        from app.orchestrator.serve_v2 import add_v2_routes  # imports ``call`` from here: not at the top
+        assert keys is not None
+        add_v2_routes(app, store, keys, asr_log_route=asr_log_route)
+        return app
+
     voxhire: Any = None  # the glue module, only with glue=True
     hooks: dict[str, Any] = {}
     if glue:
         from app.orchestrator.adapters import voxhire  # temporary glue: imported only here (K1-K4)
         hooks = {"follow_up": voxhire.follow_up, "action_filter": voxhire.action_filter}
 
-    async def call(coro) -> Any:
-        """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault)."""
-        try:
-            return await coro
-        except KeyError as exc:
-            raise HTTPException(404, f"unknown session: {exc.args[0] if exc.args else ''}") from exc
-        except ValueError as exc:  # includes pydantic's ValidationError
-            raise HTTPException(422, str(exc)) from exc
-        except RuntimeError as exc:
-            logger.error("%s", exc, exc_info=exc)
-            raise HTTPException(500, str(exc)) from exc
+    def v1_json(view: SessionView) -> dict[str, Any]:
+        """A v1 caller gets the v1 fields only (the view also carries the v2 ones)."""
+        return view.model_dump(include=V1_VIEW_FIELDS)
 
-    @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "service": "orchestrator"}
-
-    @app.post("/sessions")
-    async def create_session(body: CreateBody) -> SessionView:
+    @app.post("/sessions", response_model=None)
+    async def create_session(body: CreateBody) -> dict[str, Any]:
         if (body.request is None) == (body.voxhire_detail is None):
             raise HTTPException(422, "send exactly one of 'request' or 'voxhire_detail'")
 
@@ -93,15 +134,15 @@ def build_app(store: SessionStore, *, glue: bool = False, asr_log_route: bool = 
                 request = InterviewRequest(**{**body.request, "scheduled_at": 0})
             return await store.create(body.interview_id, request)
 
-        return await call(create())
+        return v1_json(await call(create()))
 
-    @app.post("/sessions/{interview_id}/events")
-    async def send_event(interview_id: str, event: dict[str, Any] = Body(...)) -> SessionView:
-        return await call(store.send(interview_id, event, **hooks))
+    @app.post("/sessions/{interview_id}/events", response_model=None)
+    async def send_event(interview_id: str, event: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return v1_json(await call(store.send(interview_id, event, **hooks)))
 
-    @app.get("/sessions/{interview_id}")
-    async def get_session(interview_id: str) -> SessionView:
-        return await call(store.get(interview_id))
+    @app.get("/sessions/{interview_id}", response_model=None)
+    async def get_session(interview_id: str) -> dict[str, Any]:
+        return v1_json(await call(store.get(interview_id)))
 
     @app.get("/sessions/{interview_id}/vocabulary")
     async def get_vocabulary(interview_id: str) -> SessionVocabulary:
@@ -175,6 +216,25 @@ def _asr_log_route(env: Mapping[str, str]) -> bool:
     return env.get("ORCHESTRATOR_ASR_LOG_ROUTE", "").strip() == "1"
 
 
+def _contract_config(env: Mapping[str, str]) -> tuple[Literal["v1", "v2"], ServiceKeys | None]:
+    """(contract, keys) from env. ``ORCHESTRATOR_CONTRACT`` empty means v1 (no keys). v2 needs ``ORCH_KEY_BACKEND``
+    and ``ORCH_KEY_WORKER``: both non-empty and different after ``strip()``, else ``ValueError``.
+    The messages name the variables only, never a value."""
+    raw = env.get("ORCHESTRATOR_CONTRACT", "").strip()
+    if raw in ("", "v1"):
+        return "v1", None
+    if raw != "v2":
+        raise ValueError("ORCHESTRATOR_CONTRACT must be 'v1' or 'v2'")
+    backend = env.get("ORCH_KEY_BACKEND", "").strip()
+    worker = env.get("ORCH_KEY_WORKER", "").strip()
+    for name, key in (("ORCH_KEY_BACKEND", backend), ("ORCH_KEY_WORKER", worker)):
+        if not key:
+            raise ValueError(f"{name} must be set when ORCHESTRATOR_CONTRACT=v2")
+    if backend == worker:
+        raise ValueError("ORCH_KEY_BACKEND and ORCH_KEY_WORKER must be different")
+    return "v2", ServiceKeys(backend=backend, worker=worker)
+
+
 def main() -> None:
     """Run the server; settings come from ORCHESTRATOR_* env vars (the DSN is never logged)."""
     import uvicorn
@@ -185,6 +245,9 @@ def main() -> None:
     load_dotenv()  # DSN or LLM key may live in .env (git-ignored)
     logging.basicConfig(level=logging.INFO)
     host, port, dsn, glue, rules = _server_config(os.environ)
+    contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
+    if contract == "v2" and glue:
+        logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
     on_shutdown: Callable[[], None] | None = None
     saver: BaseCheckpointSaver
     if dsn:
@@ -195,7 +258,8 @@ def main() -> None:
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
     store = SessionStore(live_session_ports, saver, rules=rules)
-    app = build_app(store, glue=glue, asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown)
+    app = build_app(store, contract=contract, keys=keys, glue=glue,
+                    asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown)
     uvicorn.run(app, host=host, port=port)
 
 
