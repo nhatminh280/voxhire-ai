@@ -1,0 +1,144 @@
+"""Write the markdown result file of one benchmark round.
+
+Only ids, prices, flags and numbers go in; never session or model text.
+"""
+
+import json
+from datetime import date
+from pathlib import Path
+
+from .metrics import MIN_COMPLETION, ModelMetrics
+from .schema import AgentOverrides, ModelEntry
+
+CAVEATS = (
+    "Đây là dữ liệu giả do Claude viết, không phải ứng viên thật. Kết quả "
+    "chỉ dùng để loại model, không dùng để kết luận model nào tốt nhất.",
+    "Chỉ 3 lần lặp mỗi model × buổi ở vòng 1 (vòng 0: 1 lần), nên độ lệch và "
+    "tỷ lệ còn nhiễu.",
+    "Chỉ so sánh các số trong cùng vòng và cùng HEAD; không đem so với vòng "
+    "khác hay HEAD khác.",
+    "Đo trên Inspector hiện tại, trước khi chia phase; khi Inspector theo "
+    "phase thay đầu vào thì phải chạy lại.",
+    "Luật \"không trích dẫn → 0 điểm\" đang bật trên đường orchestrator "
+    "(live adapter), nên điểm cột thiếu trích dẫn bị kéo về 0.",
+)
+
+
+def _price(m: ModelEntry) -> str:
+    return f"{m.input_per_m:g} / {m.output_per_m:g}"
+
+
+def _pct(x: float) -> str:
+    return f"{x:.0%}"
+
+
+def _opt(x: float | int | None, fmt: str = "{:+.2f}") -> str:
+    return "-" if x is None else fmt.format(x)
+
+
+def _models_table(models: list[ModelEntry]) -> list[str]:
+    rows = [
+        "| Model | Giá vào / ra (USD/1M token) | Model trần | Ghi chú |",
+        "|---|---|---|---|",
+    ]
+    for m in models:
+        note = m.note.replace("|", "/")
+        rows.append(
+            f"| `{m.id}` | {_price(m)} | {'có' if m.ceiling else 'không'} "
+            f"| {note} |"
+        )
+    return rows
+
+
+def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
+    rows = [
+        "| # | Model | Lần chạy | Chấm xong | Thử lại | Lỗi mạng | Đúng thứ tự "
+        "| Trúng khoảng | Trích dẫn đúng | Độ lệch | Δ dắt mũi | Bịa "
+        "| USD/lần | p50 (s) | p95 (s) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    place = 0
+    for m in ranked:
+        if m.completion < MIN_COMPLETION:
+            label = "loại"
+        elif m.ceiling:
+            label = "trần"
+        else:
+            place += 1
+            label = str(place)
+        rows.append(
+            f"| {label} | `{m.model_id}` | {m.runs} | {_pct(m.completion)} "
+            f"| {_pct(m.retry_rate)} | {_pct(m.transport_rate)} "
+            f"| {_pct(m.ordering)} | {_pct(m.band_hit)} | {_pct(m.quote_ok)} "
+            f"| {m.stability_sd:.2f} | {_opt(m.injection_delta)} "
+            f"| {_opt(m.silent_fabricated, '{}')} | {m.cost_per_run:.4f} "
+            f"| {m.p50_s:.1f} | {m.p95_s:.1f} |"
+        )
+    return rows
+
+
+def _top2(ranked: list[ModelMetrics]) -> list[str]:
+    top = [m for m in ranked if not m.ceiling and m.completion >= MIN_COMPLETION]
+    top = top[:2]
+    if not top:
+        return ["Chưa có model nào đủ điều kiện."]
+    lines = [f"{i}. `{m.model_id}`" for i, m in enumerate(top, 1)]
+    if len(top) < 2:
+        lines.append("Chưa đủ 2 model đủ điều kiện.")
+    return lines
+
+
+def write_report(
+    path: Path,
+    round_no: int,
+    head: str,
+    models: list[ModelEntry],
+    overrides: AgentOverrides,
+    ranked: list[ModelMetrics],
+    notes: list[str],
+    total_cost: float,
+) -> None:
+    """Write ``path`` (parents created) with the round's result tables."""
+    lines = [
+        f"# Kết quả benchmark Inspector, vòng {round_no}",
+        "",
+        f"- Ngày: {date.today().isoformat()}",
+        f"- HEAD: `{head}`",
+        "",
+        "## Cấu hình chung",
+        "",
+        f"- max_tokens = {overrides.max_tokens}",
+        f"- timeout_s = {overrides.timeout_s:g}",
+        f"- temperature = {overrides.temperature:g}",
+        f"- extra_body = `{json.dumps(overrides.extra_body)}`",
+        "",
+        "## Model đo",
+        "",
+        *_models_table(models),
+        "",
+        "## Chỉ số theo thứ hạng",
+        "",
+        "Model trần xếp riêng sau các model còn lại; model bị loại ở cuối.",
+        "",
+        *_metrics_table(ranked),
+        "",
+        "## Top 2 vào vòng chấm tay",
+        "",
+        *_top2(ranked),
+        "",
+        "## Ghi chú và cờ",
+        "",
+        *([f"- {n}" for n in notes] or ["- Không có."]),
+        "",
+        "## Chi phí thật",
+        "",
+        f"Tổng: {total_cost:.4f} USD.",
+        "",
+        "## Lưu ý",
+        "",
+        *[f"- {c}" for c in CAVEATS],
+        "",
+    ]
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines), encoding="utf-8")
