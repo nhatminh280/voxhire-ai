@@ -1,5 +1,6 @@
 """The sweeper (C1, spec 3.6): ticks sessions that are due although no worker is there, from the open_sessions registry."""
 
+import asyncio
 import logging
 import os
 import uuid
@@ -208,6 +209,35 @@ async def test_sweeper_tick_actions_wait_for_worker(store, clock):
     assert again.actions == []  # handed over once
 
 
+async def test_idle_sweeper_tick_leaves_the_worker_outbox_alone(store, clock):
+    """I1: the BE ends the session at the deadline, then a (late) sweeper tick finds nothing to do: the worker still
+    gets the ``end`` that waits for it."""
+    sid = await _oa_in_coding(store, problems_done=1)  # the last problem
+    clock.advance(20 * 60 + 1)
+    assert (await store.send(sid, SUBMIT, caller="backend")).queued == 1  # ends the session; end waits in the outbox
+    assert (await _state(store, sid)).state.value == "evaluating"
+    swept = await store.send(sid, TICK, caller="sweeper")
+    assert swept.actions == [] and swept.queued == 0  # an idle sweeper tick queues nothing and takes nothing
+    got = await store.send(sid, TICK, caller="worker")
+    assert got.actions == [{"end": True}]
+
+
+async def test_concurrent_sweeps_do_not_lose_the_end(store, clock):
+    """I1: two sweep rounds read the same due row (the 5 s loop and ``/internal/sweep``); the second tick is idle."""
+    sid = await _oa_in_coding(store, problems_done=1)
+    clock.advance(20 * 60 + 1)
+    first, second = await asyncio.gather(store.sweep_due(), store.sweep_due())
+    assert first.ticked + second.ticked == 1  # one applied the deadline; the idle tick is not counted
+    got = await store.send(sid, TICK, caller="worker")
+    assert got.state == "evaluating" and got.actions == [{"end": True}]
+
+
+async def test_idle_sweeper_tick_is_not_counted(store, clock, monkeypatch):
+    await _join(store)  # v1 in_qa: nothing due
+    monkeypatch.setattr(store.registry, "due", lambda now: ["i1"])  # a stale row: the session is not due
+    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)
+
+
 # ----- the registry row ----------------------------------------------------------------------------------
 
 
@@ -319,6 +349,95 @@ async def test_failed_row_write_heals_on_resent_event_id(store, clock, monkeypat
     again = await store.send(sid, {**LEFT, "event_id": "l-1"}, caller="worker")  # the client retries: checkpoint path
     assert again.duplicate and _row(store, sid).state == "disconnected"
     assert _row(store, sid).next_due_at == clock() + 300
+
+
+async def test_failure_after_the_event_is_applied_is_repaired_by_the_sweeper(store, clock):
+    """I2: ``candidate_left`` is in the checkpoint, the glue hook fails before the row is written (500)."""
+    await _join(store)
+
+    def boom(ctx, event):
+        raise RuntimeError("hook-secret")
+
+    with pytest.raises(RuntimeError):
+        await store.send("i1", LEFT, follow_up=boom)
+    assert (await _state(store)).state.value == "disconnected"
+    assert _row(store, "i1").state == "in_qa"  # the row is stale
+    assert store._unindexed == {"i1"}
+    clock.advance(301)
+    assert (await store.sweep_due()).ticked == 1  # the sweep rewrites the row from the checkpoint, then ticks it
+    assert (await store.get("i1")).state == "awaiting_hr"
+
+
+async def test_restart_reindexes_every_open_row_from_its_checkpoint(saver, clock, tmp_path):
+    """I2: ``_unindexed`` is memory only: after a restart a stale row (row says in_qa, checkpoint says disconnected)
+    is rewritten by the first sweep."""
+    registry = MemoryRegistry()
+    first = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
+    await _left(first, "i1")
+    registry.upsert_open("i1", "in_qa", None, None)  # what a crash between the event and the row write leaves
+    second = SessionStore(mock_ports, saver, clock, report_dir=tmp_path, registry=registry)
+    assert await second.reopen() == 1
+    assert second._unindexed == {"i1"}
+    clock.advance(301)
+    assert (await second.sweep_due()).ticked == 1
+    assert (await second.get("i1")).state == "awaiting_hr"
+    assert second._unindexed == set()
+
+
+async def test_reindex_failures_log_at_first_tenth_hundredth(store, clock, monkeypatch, caplog):
+    await _join(store)
+    real_upsert = store.registry.upsert_open
+
+    def broken(*_a, **_k):
+        raise OSError("down")
+
+    monkeypatch.setattr(store.registry, "upsert_open", broken)
+    with caplog.at_level(logging.INFO):
+        await store.send("i1", LEFT)  # failure 1, logged by the event call
+        for _ in range(100):  # failures 2..101, one per round
+            await store.sweep_due()
+    lines = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(lines) == 3 and [m.split(", ")[-1] for m in lines] == ["1 in a row", "10 in a row", "100 in a row"]
+    assert all("i1" in m and "OSError" in m for m in lines)
+    monkeypatch.setattr(store.registry, "upsert_open", real_upsert)
+    await store.sweep_due()
+    assert store._unindexed == set() and not any(k.endswith("i1") for k in store._sweep_failures)
+    assert _row(store, "i1").state == "disconnected"
+
+
+async def test_reindex_that_cannot_open_the_session_is_throttled_too(store, monkeypatch, caplog):
+    await _join(store)
+    store._unindexed.add("i1")
+
+    async def broken(_iid):
+        raise OSError("db-down")
+
+    monkeypatch.setattr(store, "_open", broken)
+    with caplog.at_level(logging.INFO):
+        for _ in range(101):
+            await store.sweep_due()
+    lines = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(lines) == 3 and [m.split(", ")[-1] for m in lines] == ["1 in a row", "10 in a row", "100 in a row"]
+    monkeypatch.undo()
+    await store.sweep_due()
+    assert store._unindexed == set() and not any(k.endswith("i1") for k in store._sweep_failures)
+
+
+async def test_reindex_does_not_cache_an_ended_session(store, monkeypatch):
+    await store.create("i1", REQ)
+    real_drop = store.registry.drop_open
+
+    def broken(*_a, **_k):
+        raise OSError("down")
+
+    monkeypatch.setattr(store.registry, "drop_open", broken)
+    await store.send("i1", {"type": "hr_decision", "choice": "cancel", "actor": "hr-1"})  # canceled; row not dropped
+    assert store._unindexed == {"i1"} and "i1" not in store._sessions
+    await store.sweep_due()  # still down: the id stays, the session is not kept in memory
+    assert store._unindexed == {"i1"} and "i1" not in store._sessions
+    monkeypatch.setattr(store.registry, "drop_open", real_drop)
+    await store.sweep_due()
+    assert store._unindexed == set() and "i1" not in store._sessions and _row(store, "i1") is None
 
 
 async def test_report_write_failure_still_updates_the_row(store, clock, monkeypatch):

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ValidationError
 from app.contracts import InterviewRequest
 from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.errors import BadRequest, Conflict, Forbidden, Unauthorized, safe_errors
+from app.orchestrator.errors import BadRequest, Conflict, Forbidden, Unauthorized, UnsafeId, safe_errors
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry, Registry
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
 
@@ -66,6 +66,9 @@ async def call(coro, *, fixed_500: bool = False) -> Any:
         raise HTTPException(422, exc.errors) from exc
     except ValidationError as exc:
         raise HTTPException(422, safe_errors(exc)) from exc
+    except UnsafeId as exc:  # v2 never repeats the id: loc + type, like every other v2 422
+        raise HTTPException(422, [{"loc": ["path", "session_id"], "type": "string_pattern_mismatch"}]
+                            if fixed_500 else str(exc)) from exc
     except ValueError as exc:  # a fixed message that carries no input (bad id, ...)
         raise HTTPException(422, str(exc)) from exc
     except Conflict as exc:

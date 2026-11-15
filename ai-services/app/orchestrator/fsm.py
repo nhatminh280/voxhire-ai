@@ -1106,6 +1106,8 @@ def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
         return _cancel(c, EndReason.hr_canceled, "HR đã huỷ buổi")
     if e.choice == HrChoice.score_partial:
         _expect(c, S.awaiting_hr)
+        if is_v2(c) and c.hr_reason in ("no_show", "precheck_failed"):
+            raise Rejected(f"nothing to score after {c.hr_reason}: cancel")  # the candidate saw nothing (spec 5.1)
         return _evaluate_partial(c, auto=False)
     if is_v2(c):
         raise Rejected("reschedule comes in wave 2")  # v1 would call the Assignment agent (an LLM)

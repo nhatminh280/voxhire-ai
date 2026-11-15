@@ -43,7 +43,7 @@ from app.contracts import (
 from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
-from app.orchestrator.errors import BadRequest, Conflict, safe_errors
+from app.orchestrator.errors import BadRequest, Conflict, UnsafeId, safe_errors
 from app.orchestrator.fsm import ai_speaks, mic_line_due, silent
 from app.orchestrator.graph import Session
 from app.orchestrator.ports import Ports
@@ -99,6 +99,7 @@ class SessionView(BaseModel):
     duplicate: bool = False
     last_seq: int = 0  # wave 1: no webhook yet
     hr_decision: dict | None = None  # {"reason", "since", "options"} while the session waits for HR
+    idle: bool = Field(default=False, exclude=True)  # a tick that changed nothing; never on the wire (sweep count)
 
 
 # What a v1 caller has always got from a view: the v1 route returns only these.
@@ -381,9 +382,11 @@ class SessionStore:
             if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
                 ctx, pending = await asyncio.to_thread(self._snapshot, session)
                 if not pending and self._is_idle(ctx, now):
-                    # same result as the FSM, minus a checkpoint; the outbox is still handed over
-                    return await self._reply(interview_id, await self._view(session, index=True), backend=False,
+                    # same result as the FSM, minus a checkpoint; a worker's tick still takes the outbox, while a
+                    # sweeper's or the backend's leaves it for the worker (I1)
+                    idle = await self._reply(interview_id, await self._view(session, index=True), backend=backend,
                                              event_id=ev.event_id)
+                    return idle.model_copy(update={"idle": True})
             try:
                 trace = await asyncio.to_thread(session.send, first) if first is not None else []
                 trace += await asyncio.to_thread(session.send, ev)
@@ -400,6 +403,7 @@ class SessionStore:
                 view = await self._view(session, trace=trace, action_filter=action_filter, index=True)
                 return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
             except Exception as exc:
+                self._unindexed.add(interview_id)  # the event may be in the checkpoint: the sweep rewrites the row
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
 
@@ -465,8 +469,8 @@ class SessionStore:
         ticked = 0
         for session_id in ids:
             try:
-                await self.send(session_id, {"type": "tick"}, caller="sweeper")
-                ticked += 1
+                view = await self.send(session_id, {"type": "tick"}, caller="sweeper")
+                ticked += 0 if view.idle else 1  # a stale row (the session was not due after all) is not a tick
                 self._sweep_failures.pop(session_id, None)
             except KeyError:  # no checkpoint any more: nothing to tick, and the row would be tried every round
                 await asyncio.to_thread(self.registry.drop_open, session_id)
@@ -510,26 +514,42 @@ class SessionStore:
         return lost
 
     async def _reindex_failed(self) -> None:
-        """Write again the rows ``_index`` could not write; an id stays in ``_unindexed`` until its write works."""
+        """Write again the rows ``_index`` could not write; an id stays in ``_unindexed`` until its write works.
+
+        A session that ended is not kept in memory (as in ``_view``). A failure is logged like a failed tick: the
+        1st, 10th, 100th... in a row, then the count starts again."""
         for session_id in list(self._unindexed):
+            key = f"reindex:{session_id}"  # ids have no ':', so this never meets a tick's count
             try:
                 async with self._lock(session_id):
                     session = await self._open(session_id)
-                    await self._index(await self._ctx(session))
+                    ctx = await self._ctx(session)
+                    if ctx.state.value in END_STATES:
+                        self._sessions.pop(session_id, None)
+                    await self._index(ctx)
+                self._sweep_failures.pop(key, None)
             except KeyError:  # no checkpoint any more: there is no row to keep
                 self._unindexed.discard(session_id)
+                self._sweep_failures.pop(key, None)
+                self._sweep_failures.pop(f"index:{session_id}", None)
                 await asyncio.to_thread(self.registry.drop_open, session_id)
             except Exception as exc:  # still down: tried again next round
-                logger.error("sweep: row of session %s not rewritten (%s)", session_id, type(exc).__name__)
+                failures = self._sweep_failures[key] = self._sweep_failures.get(key, 0) + 1
+                if _log_failure_count(failures):
+                    logger.error("sweep: row of session %s not rewritten (%s), %d in a row", session_id,
+                                 type(exc).__name__, failures)
 
     async def reopen(self) -> int:
         """At startup: read the open rows of the registry once; returns how many there are.
 
         A row needs no session in memory (``sweep_due`` opens it from its checkpoint when it is due), so nothing is
-        loaded here. A v2 row (it has a ``session_type``) in a room state starts its worker clock now: whatever the
+        loaded here. Every row is also put in ``_unindexed``: a crash between an event and its row write
+        leaves a stale row that nothing remembers, so the first sweep rewrites them all. A v2 row (it has a
+        ``session_type``) in a room state starts its worker clock now: whatever the
         worker did before the restart is unknown, so it gets the full ``worker_lost_notice_s`` (spec 3.6)."""
         rows = await asyncio.to_thread(self.registry.open_rows)
         now = self._clock()
+        self._unindexed.update(row.session_id for row in rows)  # the first sweep rewrites each row from its checkpoint
         for row in rows:
             if row.session_type is not None and row.state in _ROOM_VALUES:
                 self._watch[row.session_id] = _Watch(last_at=now)
@@ -544,7 +564,7 @@ class SessionStore:
     def _check_id(interview_id: str) -> None:
         """Ids name report files and lock entries: refuse odd ones before they reach either."""
         if not _SAFE_ID.fullmatch(interview_id):
-            raise ValueError(f"unsafe interview id: {interview_id!r}")
+            raise UnsafeId(f"unsafe interview id: {interview_id!r}")
 
     def _stamp(self, event: dict) -> dict:
         """Copy of ``event`` with ``ts`` = server clock, whatever the body said."""
@@ -741,7 +761,7 @@ class SessionStore:
         """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).
 
         A failing registry does not fail the call (the event is already in the checkpoint): the id goes into
-        ``_unindexed`` and is logged at ERROR (class name only); the next sweep round writes the row again."""
+        ``_unindexed`` and is logged at ERROR (class name only, throttled); the next sweep round writes the row again."""
         sid = ctx.interview_id
         if ctx.spec is not None and ctx.state in _ROOM_STATES:
             self._watch.setdefault(sid, _Watch(last_at=self._clock()))  # entered the room: the worker has 15 s to show
@@ -755,9 +775,13 @@ class SessionStore:
                 await asyncio.to_thread(self.registry.upsert_open, sid, ctx.state.value,
                                         sweep_due_at(ctx, self._rules), session_type)
             self._unindexed.discard(sid)
+            self._sweep_failures.pop(f"index:{sid}", None)
         except Exception as exc:
             self._unindexed.add(sid)
-            logger.error("session %s: open_sessions row not updated (%s)", sid, type(exc).__name__)
+            failures = self._sweep_failures[f"index:{sid}"] = self._sweep_failures.get(f"index:{sid}", 0) + 1
+            if _log_failure_count(failures):  # the 1st, 10th, 100th... in a row: a sweep round tries again every 5 s
+                logger.error("session %s: open_sessions row not updated (%s), %d in a row", sid,
+                             type(exc).__name__, failures)
 
     def _write_report(self, ctx: InterviewContext) -> None:
         """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""

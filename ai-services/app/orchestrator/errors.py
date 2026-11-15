@@ -20,6 +20,10 @@ class BadRequest(ValueError):
         self.errors = errors
 
 
+class UnsafeId(ValueError):
+    """A session id that is not safe as a file or lock name (422). Its message repeats the id (v1 keeps it)."""
+
+
 class Unauthorized(Exception):
     """Missing or wrong service key (401)."""
 

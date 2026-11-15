@@ -67,6 +67,19 @@ def test_v2_score_partial_goes_evaluating_without_inspector():
     assert effects == []  # v2: no RunEvaluation, no auto_decided notice (đợt 3 starts the Inspector)
 
 
+@pytest.mark.parametrize("events", [
+    [Tick(ts=V2_T0 + 300)],  # no_show
+    [JOIN, Tick(ts=V2_T0 + 900)],  # precheck_failed
+])
+def test_v2_score_partial_is_rejected_when_hr_may_only_cancel(events):
+    c, _ = _run(v2_ctx(), *events)
+    assert c.state == S.awaiting_hr and c.hr_reason in ("no_show", "precheck_failed")
+    step = transition(c, HrDecision(ts=V2_T0 + 1000, choice=HrChoice.score_partial, actor="hr-1"), RULES)
+    assert step.rejected is not None and step.ctx.state == S.awaiting_hr and step.effects == []
+    c, _ = _run(c, HrDecision(ts=V2_T0 + 1100, choice=HrChoice.cancel, actor="hr-1"))  # cancel still works
+    assert c.state == S.canceled
+
+
 def test_v2_cancel_from_awaiting_hr_still_cancels():
     c, _ = _run(v2_ctx(), Tick(ts=V2_T0 + 300))
     c, effects = _run(c, HrDecision(ts=V2_T0 + 400, choice=HrChoice.cancel, actor="hr-1"))

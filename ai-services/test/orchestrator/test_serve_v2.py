@@ -194,6 +194,16 @@ def test_unsafe_session_id_is_422(client):
     assert client.get("/sessions/a%20b", headers=HB).status_code == 422
 
 
+def test_unsafe_session_id_422_is_loc_and_type_without_the_id(client):
+    _create(client)
+    for r in (client.get("/sessions/a%20b", headers=HB),
+              client.get("/sessions/a%20b/vocabulary", headers=HW),
+              client.post("/sessions/a%20b/events", json={"type": "tick"}, headers=HW)):
+        assert r.status_code == 422
+        assert r.json()["detail"] == [{"loc": ["path", "session_id"], "type": "string_pattern_mismatch"}]
+        assert "a b" not in r.text and "a%20b" not in r.text
+
+
 def test_422_never_echoes_input(client):
     r = client.post("/sessions", json={**BODY, "candidate": {"name": "", "cv_text": "CV-BÍ-MẬT"}}, headers=HB)
     assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text and all(set(e) == {"loc", "type"} for e in r.json()["detail"])
