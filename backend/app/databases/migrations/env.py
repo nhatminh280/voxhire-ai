@@ -20,7 +20,9 @@ from app.models import (  # noqa: F401  (register tables)
     activity_log,
     bank,
     conversation_log,
+    integrity,
     interview,
+    recording,
     session,
     user,
 )

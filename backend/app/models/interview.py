@@ -28,9 +28,11 @@ class Interview(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
-    # Candidate / role inputs
+    # Candidate / role inputs. Email (lower/trimmed) and phone (digits) are
+    # indexed: a new case is checked against earlier ones (SOW-13 B1).
     candidate_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    candidate_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    candidate_email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    candidate_phone: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     position: Mapped[str | None] = mapped_column(String(255), nullable=True)
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
     special_requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -65,6 +67,13 @@ class Interview(Base):
     coding_assistant_enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
     # The generated Assignment (structured output of the Code Assignment Agent).
     assignment: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    # HR's final call over all phases (SOW-13 B10): hire | reject | hold,
+    # and the AI roll-up report it was made with.
+    final_decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    final_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rollup_report: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

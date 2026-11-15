@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from jose import JWTError, jwt
@@ -15,7 +15,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 def create_access_token(user_id: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.jwt_expire_minutes)
+    expire = datetime.now(UTC) + timedelta(minutes=settings.jwt_expire_minutes)
     payload = {"sub": user_id, "exp": expire}
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
@@ -50,10 +50,10 @@ _CANDIDATE_TOKEN_GRACE = timedelta(days=1)
 
 def create_candidate_token(interview_id, scheduled_at: datetime | None) -> str:
     """Sign the token embedded in the candidate's meeting link."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = scheduled_at or now
     if start.tzinfo is None:
-        start = start.replace(tzinfo=timezone.utc)
+        start = start.replace(tzinfo=UTC)
     expire = (
         max(start, now)
         + timedelta(minutes=settings.session_window_minutes)
@@ -65,9 +65,40 @@ def create_candidate_token(interview_id, scheduled_at: datetime | None) -> str:
 
 def decode_candidate_token(token: str) -> str:
     """Return the interview id a candidate token grants, or raise JWTError."""
+    return _decode_scoped(token, CANDIDATE_SCOPE)
+
+
+# Interviewer link token (SOW-13 P2): the link HR mails to the people who
+# interview the candidate. Interviewers have no account; the token grants ONE
+# session (``sub`` = the session id), and the holder types a display name when
+# joining. Same lifetime as the candidate link.
+INTERVIEWER_SCOPE = "interviewer"
+
+
+def create_interviewer_token(session_id, scheduled_at: datetime | None) -> str:
+    """Sign the token embedded in a session's interviewer link."""
+    now = datetime.now(UTC)
+    start = scheduled_at or now
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    expire = (
+        max(start, now)
+        + timedelta(minutes=settings.session_window_minutes)
+        + _CANDIDATE_TOKEN_GRACE
+    )
+    payload = {"sub": str(session_id), "scope": INTERVIEWER_SCOPE, "exp": expire}
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def decode_interviewer_token(token: str) -> str:
+    """Return the session id an interviewer token grants, or raise JWTError."""
+    return _decode_scoped(token, INTERVIEWER_SCOPE)
+
+
+def _decode_scoped(token: str, scope: str) -> str:
     payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-    if payload.get("scope") != CANDIDATE_SCOPE:
-        raise JWTError("Not a candidate token")
+    if payload.get("scope") != scope:
+        raise JWTError(f"Not a {scope} token")
     sub = payload.get("sub")
     if sub is None:
         raise JWTError("Missing subject in token")

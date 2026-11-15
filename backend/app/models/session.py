@@ -103,6 +103,23 @@ class InterviewSession(Base):
     report: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     report_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
 
+    # SOW-13 (three-phase POC).
+    # HR's evaluation of this phase (B8): free text + pass | fail | hold.
+    hr_evaluation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hr_decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    hr_evaluated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # OA test run (B4, no Orchestrator): {started_at, deadline, answers, code,
+    # runs, result, submitted_at, auto}, times in epoch seconds.
+    oa_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Phase-3 shared notepad (B9): {text, mode, problem, updated_at}.
+    notepad: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    interviewer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Speaker-labelled transcript of a human-led session, built after it from
+    # the per-speaker audio tracks: [{speaker, name, t, start_s, end_s, text}].
+    transcript: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -131,6 +148,11 @@ class SessionParticipant(Base):
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     livekit_identity: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Interviewers have no account (SOW-13 P2): HR invites them by email and
+    # they type a display name when they open the interviewer link.
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

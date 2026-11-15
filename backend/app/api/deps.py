@@ -13,7 +13,11 @@ from app.databases.session import get_session
 from app.models.interview import Interview
 from app.models.user import User
 from app.services import candidate_session
-from app.services.auth_service import decode_candidate_token, decode_token
+from app.services.auth_service import (
+    decode_candidate_token,
+    decode_interviewer_token,
+    decode_token,
+)
 from app.services.session_service import case_id_of, resolve_interview
 
 _bearer = HTTPBearer()
@@ -75,9 +79,10 @@ async def get_current_user_optional(
 @dataclass(frozen=True)
 class Principal:
     """Who is calling an interview route: the internal services, the owning
-    HR user, or the holder of that interview's candidate link token."""
+    HR user, the holder of that interview's candidate link token, or the
+    holder of one session's interviewer link token (SOW-13 P2)."""
 
-    kind: str  # "service" | "hr" | "candidate"
+    kind: str  # "service" | "hr" | "candidate" | "interviewer"
     user: Optional[User] = None
 
 
@@ -90,14 +95,18 @@ async def _hr_user(token: str, session: AsyncSession) -> Optional[User]:
         return None
 
 
-def interview_access(*, candidate: bool, check_session: bool = True) -> Callable:
+def interview_access(
+    *, candidate: bool, interviewer: bool = False, check_session: bool = True
+) -> Callable:
     """Dependency factory guarding one interview's routes.
 
     Accepts, in order: the internal service key (``X-Service-Key``), the HR
     user who owns the interview (Bearer JWT, or ``access_token`` query for
-    EventSource, which cannot send headers), and — only when ``candidate``
-    is True — the candidate link token for THIS interview
-    (``X-Candidate-Token`` header, or ``ct`` query for EventSource).
+    EventSource, which cannot send headers), — only when ``candidate`` is
+    True — the candidate link token for THIS interview (``X-Candidate-Token``
+    header, or ``ct`` query for EventSource), and — only when ``interviewer``
+    is True — the interviewer link token for THIS session
+    (``X-Interviewer-Token`` header, or ``it`` query; SOW-13 P2).
     Anything else is 401; a valid credential for the wrong interview or a
     staff-only route is 403.
 
@@ -113,8 +122,10 @@ def interview_access(*, candidate: bool, check_session: bool = True) -> Callable
         x_service_key: Optional[str] = Header(None, alias="X-Service-Key"),
         x_candidate_token: Optional[str] = Header(None, alias="X-Candidate-Token"),
         x_candidate_session: Optional[str] = Header(None, alias="X-Candidate-Session"),
+        x_interviewer_token: Optional[str] = Header(None, alias="X-Interviewer-Token"),
         access_token: Optional[str] = Query(None),
         ct: Optional[str] = Query(None),
+        it: Optional[str] = Query(None),
         creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
         session: AsyncSession = Depends(get_session),
     ) -> Principal:
@@ -132,6 +143,9 @@ def interview_access(*, candidate: bool, check_session: bool = True) -> Callable
             if check_session and request.method not in ("GET", "HEAD", "OPTIONS"):
                 await _check_candidate_session(interview_id, x_candidate_session, session)
             return principal
+        iv = x_interviewer_token or it
+        if iv:
+            return _interviewer_principal(iv, interview_id, allowed=interviewer)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
@@ -199,9 +213,31 @@ def _candidate_principal(
     return Principal("candidate")
 
 
+def _interviewer_principal(
+    token: str, session_id: uuid.UUID, *, allowed: bool
+) -> Principal:
+    """The interviewer link grants exactly one session (its ``sub``)."""
+    try:
+        granted = decode_interviewer_token(token)
+    except JWTError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired interviewer link",
+        )
+    if not allowed or granted != str(session_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This interviewer link does not grant access here",
+        )
+    return Principal("interviewer")
+
+
 # Route guards (attach via ``dependencies=[...]`` or as a parameter).
 CANDIDATE_OR_STAFF = Depends(interview_access(candidate=True))
 STAFF_ONLY = Depends(interview_access(candidate=False))
+# SOW-13: routes an interviewer (link token for this session) may call too.
+INTERVIEWER_OR_STAFF = Depends(interview_access(candidate=False, interviewer=True))
+PARTICIPANT_OR_STAFF = Depends(interview_access(candidate=True, interviewer=True))
 
 
 async def require_hr_or_service(
