@@ -41,14 +41,15 @@ def shared_call_logger() -> CallLogger:
 def live_session_ports() -> Ports:
     """Fresh ports for one session: own LiveInterview, client and Budget; prompt v7 (R1).
 
-    The inspector is a LiveInspector; it does not use this session's Budget or call log.
+    The inspector is a LiveInspector sharing this session's Budget and the shared call log.
 
     Needs no API key until the first LLM call. Wrap ``ports.assignment`` after calling
     this if a different assignment is wanted.
     """
     settings = load_settings()
-    client = LlmClient(settings, Budget(settings.budget_usd), shared_call_logger())
+    budget, call_log = Budget(settings.budget_usd), shared_call_logger()
+    client = LlmClient(settings, budget, call_log)
     ports = mock_ports(LoggingNotifier())
     ports.interview = LiveInterview(client, InterviewRules(prompt_version="v7"))
-    ports.inspector = LiveInspector()
+    ports.inspector = LiveInspector(budget=budget, logger=call_log, settings=settings)
     return ports

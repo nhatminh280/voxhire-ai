@@ -12,11 +12,18 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from agent_framework.exceptions import ChatClientException
+from pydantic import ValidationError
+
 from app.agents.inspector.agent import run_inspector_agent
+from app.agents.inspector.domain.metered_client import (
+    build_metered_chat_client,
+    metered_chat_options,
+)
 from app.agents.inspector.domain.report import build_markdown
 from app.agents.inspector.domain.rules import overall_from, recommendation_for
 from app.contracts import (
-    CodingEval,
+    CodeRunSummary,
     CompetencyScore,
     EvaluationContract,
     InspectorInput,
@@ -25,6 +32,12 @@ from app.contracts import (
     SkillFinding,
     Track,
 )
+from app.infra.llm import get_agent_runner
+from app.llm.budget import Budget
+from app.llm.calllog import CallLogger
+from app.llm.errors import LlmBudgetExceeded, LlmTransportError
+from app.llm.settings import LlmSettings, load_settings
+from app.orchestrator.adapters.mock.inspector import MockInspector
 from app.schemas.evaluation import EvaluationRequest
 
 logger = logging.getLogger(__name__)
@@ -181,10 +194,28 @@ def _skill_findings(inp: InspectorInput) -> list[SkillFinding]:
     ]
 
 
+def _code_runs(inp: InspectorInput) -> CodeRunSummary | None:
+    """Sum of the last run of each problem; None if no run or inconsistent."""
+    runs = [r.last_run for r in inp.problem_results if r.last_run is not None]
+    if not runs:
+        return None
+    try:
+        return CodeRunSummary(
+            passed=sum(r.passed for r in runs),
+            total=sum(r.total for r in runs),
+            source="raw_run",
+        )
+    except ValidationError:
+        logger.warning(
+            "inspector %s: inconsistent run counts, code_runs dropped",
+            inp.interview_id,
+        )
+        return None
+
+
 def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
     competencies = _five_columns(inp, report)
     overall = overall_from(competencies)
-    coding = report.get("coding_eval")
     return ScoreCard(
         candidate_name=inp.candidate_name,
         position=inp.position,
@@ -197,16 +228,41 @@ def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
         strengths=list(report.get("strengths") or []),
         concerns=list(report.get("concerns") or []),
         red_flags=list(report.get("red_flags") or []),
-        coding_eval=CodingEval(**coding) if coding else None,
+        coding_eval=None,  # test counts come from real runs, never the LLM
+        code_runs=_code_runs(inp),
         skill_findings=_skill_findings(inp),
         next_steps=report.get("next_steps") or None,
     )
 
 
-class LiveInspector:
-    """``InspectorPort`` backed by the real Inspector agent."""
+def _sanitized(exc: ChatClientException) -> Exception:
+    """Error safe to surface: never carries the provider's response body."""
+    cause = exc.__cause__
+    if isinstance(cause, LlmBudgetExceeded):
+        return cause
+    name = type(cause).__name__ if cause is not None else type(exc).__name__
+    return LlmTransportError(f"inspector LLM call failed: {name}")
 
-    def __init__(self, language: str = "vi") -> None:
+
+class LiveInspector:
+    """``InspectorPort`` backed by the real Inspector agent.
+
+    On the real path every LLM call goes through the session ``Budget`` and
+    ``CallLogger`` (metered client). In mock mode it delegates to
+    ``MockInspector`` and needs neither.
+    """
+
+    def __init__(
+        self,
+        *,
+        budget: Budget | None = None,
+        logger: CallLogger | None = None,
+        settings: LlmSettings | None = None,
+        language: str = "vi",
+    ) -> None:
+        self._budget = budget
+        self._logger = logger
+        self._settings = settings
         self._language = language
 
     def evaluate(self, inp: InspectorInput) -> EvaluationContract:
@@ -215,7 +271,30 @@ class LiveInspector:
         Runs from a worker thread without an event loop, so ``asyncio.run``
         is safe here; do not call this from inside a running loop.
         """
-        response = asyncio.run(run_inspector_agent(_request(inp, self._language)))
+        if get_agent_runner("inspector") is not None:
+            return MockInspector().evaluate(inp)
+        if self._budget is None or self._logger is None:
+            raise ValueError(
+                "LiveInspector needs the session Budget and CallLogger"
+            )
+        settings = self._settings or load_settings()
+        client = build_metered_chat_client(
+            settings, self._budget, self._logger, inp.interview_id
+        )
+        try:
+            response = asyncio.run(
+                run_inspector_agent(
+                    _request(inp, self._language),
+                    render=False,
+                    chat_client=client,
+                    chat_options=metered_chat_options(settings),
+                )
+            )
+        except ChatClientException as exc:
+            err = _sanitized(exc)
+            if err is exc.__cause__:
+                raise err
+            raise err from None
         sc = _scorecard(inp, response.report)
         # The agent's own PDF/markdown carry a placeholder integrity section,
         # so only the markdown rebuilt here (integrity=None) is returned.

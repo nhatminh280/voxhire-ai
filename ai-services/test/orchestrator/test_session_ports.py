@@ -39,6 +39,12 @@ def test_each_session_gets_own_budget_and_client_but_one_logger():
     assert a.interview._client._logger is shared_call_logger()
 
 
+def test_live_inspector_shares_session_budget_and_logger():
+    ports = live_session_ports()
+    assert ports.inspector._budget is ports.interview._client._budget
+    assert ports.inspector._logger is shared_call_logger()
+
+
 def test_shared_logger_is_created_once():
     assert shared_call_logger() is shared_call_logger()
 
