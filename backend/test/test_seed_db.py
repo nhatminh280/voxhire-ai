@@ -1,7 +1,7 @@
 """The demo-database seed (scripts/seed_db.py) against a REAL Postgres.
 
 P4's seed contract: idempotent (run twice → identical counts), schema from
-the real init_db (create_all + additive ALTERs — not a bare create_all), rows
+the real init_db (Alembic migrations — not a bare create_all), rows
 in every demo-relevant status, content from the mock fixtures, and the
 completed row's report stored exactly as the live mock flow would store it
 (compat keys, is_mock True, NO PDF).
@@ -69,6 +69,9 @@ async def seeded():
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+        # init_db is Alembic-driven: without this the stale version row makes
+        # it skip the (now dropped) tables.
+        await conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
 
     counts = await seed_db.seed()
     try:
