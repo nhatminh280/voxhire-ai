@@ -2,14 +2,16 @@
 
 Flow (tool-based, agentic):
   1. Infer ``track`` (tech/nontech) from the assignment.
-  2. Compute integrity DETERMINISTICALLY from proctor_events (never LLM-invented)
-     and question coverage from ``plan.phases`` + the transcript's P10/P12 tags.
-  3. Build the tools via ``make_inspector_tools(req, integrity, coverage)``; the
+  2. Compute question coverage from ``plan.phases`` + the transcript's P10/P12
+     tags. Proctor data is NOT read here: the model never sees it, and the
+     HTTP router attaches the integrity section after the run.
+  3. Build the tools via ``make_inspector_tools(req, None, coverage)``; the
      agent pulls data (transcript, coding, briefs...) through tools, records each
      competency with ``score_competency()``, and finally calls ``finalize_scorecard()``.
   4. Overwrite identity fields + backfill test counts from last_run_result.
   5. Render charts theo track → build PDF + markdown (coverage section when
-     the plan carried phases).
+     the plan carried phases; a neutral integrity placeholder that the router
+     replaces).
 
 ai-services keeps no database/disk → the PDF goes back base64-encoded in the
 EvaluationResponse; the backend stores the file and the record.
@@ -192,10 +194,15 @@ def _final_turn_signature(resp: object) -> str | None:
     return None
 
 
-def _build_agent(tools: list, language: str) -> Agent:
+def _build_agent(
+    tools: list, language: str, score_columns: list | None = None
+) -> Agent:
     client = get_chat_client("inspector")
     return Agent(
-        client, build_instructions(language), name="InspectorAgent", tools=tools
+        client,
+        build_instructions(language, score_columns),
+        name="InspectorAgent",
+        tools=tools,
     )
 
 
@@ -214,7 +221,6 @@ def _backfill(sc: ScoreCard, req: EvaluationRequest, track: str) -> ScoreCard:
 async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
     """Score + render the report. Raises if the agent never calls finalize_scorecard()."""
     track = _derive_track(req)
-    integrity = _summarize_integrity(req.proctor_events)
     coverage = _summarize_coverage(req)
 
     # One retry with a firmer instruction: small local models sometimes answer in
@@ -223,8 +229,8 @@ async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
     sc: ScoreCard | None = None
     scored = 0
     for attempt in (1, 2):
-        tools, result = make_inspector_tools(req, integrity, coverage)
-        agent = _build_agent(tools, req.language)
+        tools, result = make_inspector_tools(req, None, coverage)
+        agent = _build_agent(tools, req.language, req.score_columns)
         prompt = build_user_prompt(req, track)
         if attempt == 2:
             prompt += (
@@ -261,6 +267,8 @@ async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
     sc = _backfill(sc, req, track)
 
     # Agent should have called generate_report(); fallback if it skipped the step.
+    # Integrity is a neutral placeholder: the router re-renders with the real one.
+    integrity = IntegritySummary()
     pdf_bytes: bytes = result.get("pdf_bytes") or report_builder.build_pdf(
         sc, integrity, req.language, coverage=coverage
     )
@@ -269,7 +277,6 @@ async def run_inspector_agent(req: EvaluationRequest) -> EvaluationResponse:
     )
 
     report_dict = sc.model_dump(mode="json")
-    report_dict["integrity"] = integrity.model_dump(mode="json")
     if coverage is not None:
         report_dict["coverage"] = coverage.model_dump(mode="json")
     report_dict["is_mock"] = False

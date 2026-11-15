@@ -1,15 +1,17 @@
-"""Tools cho Inspector (Judge) Agent — 9 tools, stateful via closure.
+"""Tools cho Inspector (Judge) Agent — 8 tools, stateful via closure.
 
 Order in which the agent calls the tools:
   1. get_evaluation_brief()     ← scoring criteria from the Planning Agent
   2. get_candidate_context()    ← candidate info + context
   3. search_transcript(query)   ← find evidence for each competency
   4. get_coding_context()       ← problem + code + test results (tech track)
-  5. get_integrity_report()     ← integrity summary (deterministic)
-  6. get_coverage_report()      ← planned-vs-delivered questions (deterministic)
-  7. score_competency(...)  × N ← record each competency score (accumulated)
-  8. finalize_scorecard(...)    ← lock in the ScoreCard (ends the agent run)
-  9. generate_report()          ← build the PDF + markdown (LAST tool call)
+  5. get_coverage_report()      ← planned-vs-delivered questions (deterministic)
+  6. score_competency(...)  × N ← record each competency score (accumulated)
+  7. finalize_scorecard(...)    ← lock in the ScoreCard (ends the agent run)
+  8. generate_report()          ← build the PDF + markdown (LAST tool call)
+
+No tool exposes proctor/integrity data: the model never sees it. The
+``integrity`` argument is only used to render the PDF/markdown files.
 
 Factory ``make_inspector_tools(req, integrity, coverage)`` returns
 (tool_list, result_container). result_container["scorecard"] is populated when
@@ -33,13 +35,6 @@ from app.schemas.evaluation import (
 )
 
 logger = logging.getLogger(__name__)
-
-_RISK_LABEL = {
-    "clean": "CLEAN — no anomalies detected",
-    "low": "LOW — minor signals, low concern",
-    "medium": "MEDIUM — notable signals, worth flagging",
-    "high": "HIGH — multiple signals / high severity, review required",
-}
 
 # Tool results stay in the LLM context for the rest of the run, and the history
 # is resent every turn — uncapped outputs (long transcript turns, the full
@@ -73,7 +68,7 @@ def _clip_code(code: str) -> str:
 
 def make_inspector_tools(
     req: EvaluationRequest,
-    integrity: IntegritySummary,
+    integrity: IntegritySummary | None = None,
     coverage: CoverageSummary | None = None,
 ) -> tuple[list, dict]:
     """Build the tool set for one inspector run.
@@ -81,8 +76,13 @@ def make_inspector_tools(
     ``coverage`` is the deterministic planned-vs-delivered rollup (None on
     requests without phases — get_coverage_report then says so).
 
+    ``integrity`` only feeds the rendered PDF/markdown (None → a neutral
+    placeholder; the HTTP router re-renders with the real one). No tool
+    exposes it to the model.
+
     Returns (tool_list, result) — result["scorecard"] is set by finalize_scorecard().
     """
+    _integrity = integrity if integrity is not None else IntegritySummary()
     _competencies: list[CompetencyScore] = []
     result: dict = {}
 
@@ -259,29 +259,7 @@ def make_inspector_tools(
 
         return "\n\n".join(parts) if parts else "(the candidate has no coding/assignment part)"
 
-    # ── 5. get_integrity_report ──────────────────────────────────────────────
-
-    @tool(approval_mode="never_require")
-    def get_integrity_report() -> str:
-        """Read the deterministic session integrity summary from proctoring signals.
-
-        Use this to decide if any red_flags should be added and to inform the
-        integrity narrative in the final report. Computed without LLM."""
-        lines = [
-            f"Risk: {_RISK_LABEL.get(integrity.risk, integrity.risk)}",
-            f"Total violations: {integrity.total_violations}",
-            f"High-severity: {integrity.high_severity_count}",
-        ]
-        if integrity.counts_by_kind:
-            breakdown = ", ".join(
-                f"{k}={v}" for k, v in integrity.counts_by_kind.items()
-            )
-            lines.append(f"Breakdown: {breakdown}")
-        if integrity.note:
-            lines.append(f"Note: {integrity.note}")
-        return "\n".join(lines)
-
-    # ── 6. get_coverage_report ───────────────────────────────────────────────
+    # ── 5. get_coverage_report ───────────────────────────────────────────────
 
     @tool(approval_mode="never_require")
     def get_coverage_report() -> str:
@@ -317,7 +295,7 @@ def make_inspector_tools(
             )
         return "\n".join(lines)
 
-    # ── 7. score_competency ──────────────────────────────────────────────────
+    # ── 6. score_competency ──────────────────────────────────────────────────
 
     @tool(approval_mode="never_require")
     def score_competency(
@@ -366,7 +344,7 @@ def make_inspector_tools(
         logger.debug("inspector scored: %s = %.1f/5 (w=%.2f)", name, score, weight)
         return f"Recorded: '{name}' = {score}/5  weight={weight:.0%}  [{len(_competencies)} total]"
 
-    # ── 8. finalize_scorecard ────────────────────────────────────────────────
+    # ── 7. finalize_scorecard ────────────────────────────────────────────────
 
     @tool(approval_mode="never_require")
     def finalize_scorecard(
@@ -450,7 +428,7 @@ def make_inspector_tools(
             f"rec={recommendation}  competencies={len(_competencies)}"
         )
 
-    # ── 9. generate_report ───────────────────────────────────────────────────
+    # ── 8. generate_report ───────────────────────────────────────────────────
 
     @tool(approval_mode="never_require")
     def generate_report() -> str:
@@ -466,10 +444,10 @@ def make_inspector_tools(
 
         try:
             pdf_bytes = report_builder.build_pdf(
-                sc, integrity, req.language, coverage=coverage
+                sc, _integrity, req.language, coverage=coverage
             )
             markdown = report_builder.build_markdown(
-                sc, integrity, req.language, coverage=coverage
+                sc, _integrity, req.language, coverage=coverage
             )
             result["pdf_bytes"] = pdf_bytes
             result["markdown"] = markdown
@@ -493,7 +471,6 @@ def make_inspector_tools(
         get_candidate_context,
         search_transcript,
         get_coding_context,
-        get_integrity_report,
         get_coverage_report,
         score_competency,
         finalize_scorecard,
