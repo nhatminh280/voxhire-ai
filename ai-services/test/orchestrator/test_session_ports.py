@@ -6,10 +6,13 @@ import pytest
 
 from app.agents.interview_core.agent import LiveInterview
 from app.orchestrator.adapters.live import session_ports
+from app.orchestrator.adapters.live.inspector import LiveInspector
 from app.orchestrator.adapters.live.session_ports import (
     LoggingNotifier, live_session_ports, shared_call_logger,
 )
-from app.orchestrator.ports import Ports
+from app.orchestrator.adapters.mock import mock_ports
+from app.orchestrator.adapters.mock.inspector import MockInspector
+from app.orchestrator.ports import ListNotifier, Ports
 
 
 @pytest.fixture(autouse=True)
@@ -51,3 +54,12 @@ def test_notifier_logs_effect_json(caplog):
     with caplog.at_level(logging.INFO, logger=session_ports.logger.name):
         ports.notifier.emit("iv-1", _Effect())
     assert 'iv-1 {"kind": "x"}' in caplog.text
+
+
+def test_live_session_ports_uses_live_inspector():
+    ports = live_session_ports()
+    assert isinstance(ports.inspector, LiveInspector)
+
+
+def test_mock_ports_still_use_mock_inspector():
+    assert isinstance(mock_ports(ListNotifier()).inspector, MockInspector)
