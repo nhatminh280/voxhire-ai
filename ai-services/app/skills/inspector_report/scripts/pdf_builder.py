@@ -795,13 +795,14 @@ def _coverage_md_lines(cov: CoverageSummary, t: dict[str, str]) -> list[str]:
 
 def build_markdown(
     sc: ScoreCard,
-    integ: IntegritySummary,
+    integ: IntegritySummary | None,
     language: str = "en",
     coverage: CoverageSummary | None = None,
 ) -> str:
     """Markdown report for DB storage, preview, and full-text search.
 
     Single-language: ``language`` ('en' | 'vi') drives every heading and label.
+    ``integ=None`` omits the Integrity section (no proctoring data).
     ``coverage`` (P13, optional) appends the Question Coverage section after
     Integrity — absent on requests without phases.
     """
@@ -810,7 +811,6 @@ def build_markdown(
     idx  = 1 if lang == "vi" else 0
     rec_lbl   = _REC.get(sc.recommendation.value, ("—", "—", None))[idx]
     track_lbl = _TRACK.get(_track_val(sc), ("Technical", "Kỹ thuật"))[idx]
-    risk_lbl  = _RISK.get(integ.risk, ("—", "—", None))[idx]
 
     lines = [
         f"# {t['md_title']}  —  {sc.candidate_name}",
@@ -870,19 +870,23 @@ def build_markdown(
         if sc.red_flags:
             lines += ["", f"**{t['sub_redflags']}:**", *[f"- {s}" for s in sc.red_flags]]
 
-    lines += [
-        "",
-        f"## {t['sec_integrity']}",
-        "",
-        f"- **{t['risk_level']}** {risk_lbl}",
-        f"- **{t['signals']}** {integ.total_violations}  "
-        f"·  **{t['high_sev']}** {integ.high_severity_count}",
-    ]
-    if integ.counts_by_kind:
-        kinds = ",  ".join(f"{k}: {v}" for k, v in integ.counts_by_kind.items())
-        lines.append(f"- {t['breakdown']} — {kinds}")
-    if integ.note:
-        lines.append(f"- _{integ.note}_")
+    if integ is not None:
+        risk_lbl = _RISK.get(integ.risk, ("—", "—", None))[idx]
+        lines += [
+            "",
+            f"## {t['sec_integrity']}",
+            "",
+            f"- **{t['risk_level']}** {risk_lbl}",
+            f"- **{t['signals']}** {integ.total_violations}  "
+            f"·  **{t['high_sev']}** {integ.high_severity_count}",
+        ]
+        if integ.counts_by_kind:
+            kinds = ",  ".join(
+                f"{k}: {v}" for k, v in integ.counts_by_kind.items()
+            )
+            lines.append(f"- {t['breakdown']} — {kinds}")
+        if integ.note:
+            lines.append(f"- _{integ.note}_")
 
     if coverage is not None:
         lines += _coverage_md_lines(coverage, t)
