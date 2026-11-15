@@ -38,6 +38,7 @@ from app.contracts import (
     EpisodesDetected,
     EvaluationDone,
     Event,
+    FollowupReady,
     ForwardSignal,
     GuardResult,
     HrChoice,
@@ -1047,6 +1048,17 @@ def _mic_silent(c: InterviewContext, e: MicSilent, r: TimingRules) -> list[Effec
     return answer.on_mic_silent(c, e.ts)
 
 
+def _followup_ready(c: InterviewContext, e: FollowupReady, r: TimingRules) -> list[Effect]:
+    """SOW-13 P5: the follow-up LLM answered. A late or stale answer (the candidate dropped,
+    the session paused, another question is open) is refused; a rejoin / resume then goes on
+    with the next question."""
+    _expect(c, S.in_phase)
+    cur = c.cursor
+    if cur is None or not cur.followup_pending or cur.followup_of != e.question_id:
+        raise Rejected(f"no follow-up is awaited for {e.question_id!r}")
+    return answer.on_followup_ready(c, e.text, e.ts)
+
+
 _HANDLERS: dict[str, Handler] = {
     "start": _start,
     "plan_ready": _plan_ready,
@@ -1076,4 +1088,5 @@ _HANDLERS: dict[str, Handler] = {
     "mic_silent": _mic_silent,
     "resume": _resume_paused,
     "ticket_raised": _ticket,
+    "followup_ready": _followup_ready,
 }

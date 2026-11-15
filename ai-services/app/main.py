@@ -14,6 +14,7 @@ from app.api.hr_assist_router import router as hr_assist_router
 from app.api.inspector_router import router as inspector_router
 from app.api.media_router import router as media_router
 from app.api.planning_router import router as planning_router
+from app.api.report_router import router as report_router
 from app.api.stt_router import router as stt_router
 from app.api.tts_router import router as tts_router
 from app.config import settings
@@ -42,6 +43,7 @@ app.include_router(planning_router)
 app.include_router(assignment_router)
 app.include_router(coding_assistant_router)
 app.include_router(inspector_router)
+app.include_router(report_router)  # reports v2: /api/v1/reports/session, /rollup (SOW-13)
 app.include_router(hr_assist_router)
 app.include_router(tts_router)
 app.include_router(stt_router)

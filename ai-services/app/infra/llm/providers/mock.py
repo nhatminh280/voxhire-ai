@@ -51,7 +51,9 @@ _MOCK_DIR = Path(__file__).resolve().parents[4] / "mock"
 
 # Agents the mock provider can answer for. Anything else → None → the router
 # falls through to the real agent (which then fails fast at client building).
-MOCK_AGENTS = ("planning", "planning_refine", "assignment", "inspector")
+# session_report / report_rollup: reports v2 (SOW-13 P10).
+MOCK_AGENTS = ("planning", "planning_refine", "assignment", "inspector",
+               "session_report", "report_rollup")
 
 _NO_CLIENTS_MSG = (
     "the mock provider serves canned agent runners (planning/assignment/"
@@ -204,6 +206,19 @@ async def _inspector_runner(req: EvaluationRequest) -> EvaluationResponse:
     )
 
 
+async def _session_report_runner(req: Any) -> Any:
+    # Lazy import (like the inspector runner): providers stay importable alone.
+    from app.agents.session_report.agent import mock_session_report
+
+    return await mock_session_report(req)
+
+
+async def _report_rollup_runner(req: Any) -> Any:
+    from app.agents.session_report.agent import mock_rollup
+
+    return await mock_rollup(req)
+
+
 # ── the spec ────────────────────────────────────────────────────────────────
 
 
@@ -231,4 +246,6 @@ class MockProviderSpec(ProviderSpec):
             "planning_refine": _planning_refine_runner,
             "assignment": _assignment_runner,
             "inspector": _inspector_runner,
+            "session_report": _session_report_runner,
+            "report_rollup": _report_rollup_runner,
         }[agent]

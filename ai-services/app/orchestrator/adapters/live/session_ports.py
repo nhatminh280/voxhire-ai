@@ -10,6 +10,7 @@ from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
 from app.llm.client import LlmClient
 from app.llm.settings import load_settings
+from app.orchestrator.adapters.live.followup import LlmFollowup
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import InterviewRules
 from app.orchestrator.ports import Ports
@@ -43,11 +44,13 @@ def shared_call_logger() -> CallLogger:
 def live_session_ports() -> Ports:
     """Fresh ports for one session: own LiveInterview, client and Budget; prompt v7 (R1).
 
-    Needs no API key until the first LLM call. Wrap ``ports.assignment`` after calling
-    this if a different assignment is wanted.
+    The follow-up port (SOW-13 P5) shares the session's client and budget; it is only
+    called when the snapshot turned follow-ups on. Needs no API key until the first LLM
+    call. Wrap ``ports.assignment`` after calling this if a different assignment is wanted.
     """
     settings = load_settings()
     client = LlmClient(settings, Budget(settings.budget_usd), shared_call_logger())
     ports = mock_ports(LoggingNotifier())
     ports.interview = LiveInterview(client, InterviewRules(prompt_version="v7"))
+    ports.followup = LlmFollowup(client)
     return ports
