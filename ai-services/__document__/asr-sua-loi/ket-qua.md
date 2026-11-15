@@ -83,3 +83,13 @@ Sổ 0,1585 = tiền LLM phỏng vấn của 4 lượt 0,1289 (0,0268 + 0,0263 +
 - Buổi thật với mặc định mới (Task 12 Step 11) do người dùng chạy; kết quả sẽ ghi bổ sung vào file này.
 - **Giới hạn request Groq**: lớp 1 gửi 2 request mỗi đoạn, nên ngoài tiền gấp đôi, số request/phút lên Groq cũng gấp đôi (gần giới hạn 20 request/phút của gói hiện tại hơn khi nhiều buổi chạy cùng lúc).
 - **Đo lại cờ tắt**: từ `d4c09d2` mặc định là bật, nên `docker compose up -d` thường cũng là cờ bật. Muốn chạy đường gốc để so thì dùng file chồng `evaluation/asr_fix/compose-asr-off.yml`; lượt cờ tắt hợp lệ phải có `asr fix lines / turn lines` = 0 / 0.
+
+## Buổi thật sau khi bật (Task 12 Step 11, người dùng chạy 14/11/2026 ~00:46–01:00)
+
+Một buổi tiếng Việt do người dùng tự nói (JD/CV `evaluation/live_session/fixtures`, Kỹ sư AI Junior), cờ mặc định (lớp 1 + 2). Số đọc
+từ log worker (chỉ số đếm):
+- 29 lượt ứng viên gửi / 29 lượt được trả lời; 0 dòng ERROR/WARNING; không mất lượt.
+- Lớp 1 (gọi 2 lần): 20/25 đoạn đầu dùng bản có prompt; 5 đoạn dùng bản thường (2 `short` — bộ chặn câu hỏng, 3 `prompted_late`).
+- Lớp 2: 0 thay thế; mỗi đoạn có 0–8 cụm nghi sai (không đủ ngưỡng thay); `asr fix` 4–60 ms.
+- Người dùng xác nhận đã test trực tiếp và không báo lỗi chép sai thuật ngữ hay hỏi lạc đề (chưa gửi danh sách câu sai).
+Kết luận: giữ mặc định bật (lớp 1 + 2). Điều kiện Task 13 (chia đoạn nhỏ) không thoả: `asr fix` p95 ≪ 1 s.
