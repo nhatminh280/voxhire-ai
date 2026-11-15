@@ -14,6 +14,7 @@ from app.services import (
     cv_extractor,
     cv_storage,
     livekit_service,
+    people_service,
     slot_service,
 )
 
@@ -60,6 +61,7 @@ async def create_draft(
     level: str | None = None,
     coding_mode: str | None = None,
     config: dict | None = None,
+    candidate_phone: str | None = None,
 ) -> tuple[Interview, CVFields]:
     """Persist a DRAFT interview row (review-before-link) — no plan, no link.
 
@@ -69,6 +71,10 @@ async def create_draft(
     meeting link is only minted at approval (approve_draft below). The row
     stays DRAFT until then, so the SCHEDULED-only expiry sweep never touches
     it and the slot can be re-validated at approve time.
+
+    The email is stored lower-cased and trimmed, the phone (HR's input only,
+    never the CV's guess) as normalised digits: an earlier case of the same
+    person is found by an exact match (SOW-13 B1, people_service.lookup).
     """
     interview_id = uuid4()
 
@@ -87,7 +93,8 @@ async def create_draft(
     interview = Interview(
         id=interview_id,
         candidate_name=candidate_name or cv_fields.name,
-        candidate_email=candidate_email or cv_fields.email,
+        candidate_email=people_service.normalize_email(candidate_email or cv_fields.email),
+        candidate_phone=people_service.normalize_phone(candidate_phone),
         position=position,
         jd_text=jd_text,
         special_requirements=special_requirements,

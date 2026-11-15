@@ -40,6 +40,7 @@ from app.api.interviews import (
     control,
     generation,
     hr,
+    people,
     reports,
     rounds,
     session,
@@ -55,6 +56,9 @@ router.include_router(reports.router)
 router.include_router(rounds.router)
 router.include_router(control.router)
 router.include_router(tickets.router)
+# SOW-13 §5.1/§5.6 (people slice): full paths under /candidates, /interviews
+# and /sessions; none of them is a _LIVE_SUFFIXES remount.
+router.include_router(people.router)
 
 
 # /sessions/{id}/... (SOW-01 §6, task 2.5): the LIVE routes again, for any

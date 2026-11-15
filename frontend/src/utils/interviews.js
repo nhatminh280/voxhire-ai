@@ -75,6 +75,8 @@ function interviewFormData(form) {
   const fd = new FormData()
   fd.append('candidate_name', form.candidateName.trim())
   if (form.email) fd.append('candidate_email', form.email.trim())
+  // SOW-13 B1: stored as digits (+84 → 0) for the duplicate-candidate check.
+  if (form.phone?.trim()) fd.append('candidate_phone', form.phone.trim())
   fd.append('position', form.role.trim())
   fd.append('jd_text', form.jd.trim())
   if (form.requests?.trim()) fd.append('special_requirements', form.requests.trim())
