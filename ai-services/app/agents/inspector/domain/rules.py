@@ -48,7 +48,8 @@ def recommendation_for(overall: float) -> Recommendation:
 _BRACKETS = re.compile(r"\[[^\]]*\]")
 _FRAGMENT_SPLIT = re.compile(r"\s/\s|\.{3,}|\u2026")
 _MIN_FRAGMENT_WORDS = 3
-_MAX_BRACKET_WORDS = 6
+_MAX_BRACKET_WORDS = 10
+_MAX_BRACKET_RATIO = 0.25
 
 
 def _contains_whole_words(needle: str, haystacks: list[str]) -> bool:
@@ -79,9 +80,9 @@ def verify_quote(quote: str, texts: Iterable[str]) -> bool:
        each fragment must be at least three words and match some text
        (possibly different texts); order is not checked.
 
-    Steps 2 and 3 only apply when the bracketed notes total at most six
-    words and no more words than the text that was actually matched, so a
-    note cannot smuggle in unchecked claims.
+    Steps 2 and 3 only apply when the bracketed notes total at most
+    ``min(10, 25% of the words outside the brackets)``, so a note cannot
+    smuggle in unchecked claims.
     """
     quote = unicodedata.normalize("NFC", quote)
     normalised = [_norm(unicodedata.normalize("NFC", t)) for t in texts]
@@ -90,11 +91,10 @@ def verify_quote(quote: str, texts: Iterable[str]) -> bool:
         return False
     if _contains_whole_words(whole, normalised):
         return True
-    bracket_words = _bracket_words(quote)
-    if bracket_words > _MAX_BRACKET_WORDS:
-        return False
     cleaned = _BRACKETS.sub(" ", quote)
-    if bracket_words > len(_norm(cleaned).split()):
+    verified_words = len(_norm(cleaned).split())
+    cap = min(_MAX_BRACKET_WORDS, _MAX_BRACKET_RATIO * verified_words)
+    if _bracket_words(quote) > cap:
         return False
     stripped = _norm(cleaned)
     if stripped and _contains_whole_words(stripped, normalised):

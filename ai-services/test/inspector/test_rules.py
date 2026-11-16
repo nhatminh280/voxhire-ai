@@ -66,8 +66,20 @@ _MULTI = (
 )
 
 
+_REAL = (
+    '"Nếu gọi requests trong async def thì nó sẽ bị chặn, chương trình chạy '
+    "chậm hơn... Cụ thể bên trong FastAPI xử lý thế nào thì em chưa tìm hiểu "
+    'kỹ." / "index giống như mục lục của cuốn sách... em chưa rõ lý do cụ thể '
+    '[tại sao index nhiều quá không tốt]."'
+)
+
+
 def test_verify_quote_accepts_fragments_from_two_turns():
     assert verify_quote(_MULTI, [_SRC_ASYNC, _SRC_INDEX])
+
+
+def test_verify_quote_accepts_real_quote_with_seven_word_bracket():
+    assert verify_quote(_REAL, [_SRC_ASYNC, _SRC_INDEX])
 
 
 def test_verify_quote_rejects_when_one_fragment_is_altered():
@@ -78,7 +90,7 @@ def test_verify_quote_rejects_when_one_fragment_is_altered():
 
 def test_verify_quote_ignores_bracketed_insertion():
     text = "em chưa rõ lý do cụ thể tại sao index nhiều quá không tốt"
-    quote = "em chưa rõ lý do cụ thể [giải thích thêm của người chấm]"
+    quote = "em chưa rõ lý do cụ thể tại sao index nhiều quá [giải thích thêm]"
     assert verify_quote(quote, [text])
     assert verify_quote("em chưa rõ [x] lý do cụ thể", ["em chưa rõ lý do cụ thể"])
 
@@ -135,11 +147,20 @@ def test_verify_quote_rejects_unchecked_short_fragment():
     assert not verify_quote("tôi đã dùng Kafka ... trong production", [_KAFKA])
 
 
-def test_verify_quote_bracket_cap_is_six_words():
-    text = "em chưa rõ lý do cụ thể của việc này vì em ít khi tự đo"
-    head = "em chưa rõ lý do cụ thể của việc này"
-    assert verify_quote(f"{head} [một hai ba bốn năm sáu]", [text])
-    assert not verify_quote(f"{head} [một hai ba bốn năm sáu bảy]", [text])
+def test_verify_quote_bracket_cap_is_a_quarter_of_verified_words():
+    text = " ".join(f"w{i}" for i in range(20))
+    head = " ".join(f"w{i}" for i in range(12))
+    assert verify_quote(f"{head} [một hai ba]", [text])
+    assert not verify_quote(f"{head} [một hai ba bốn]", [text])
+
+
+def test_verify_quote_bracket_cap_has_absolute_limit_of_ten_words():
+    words = [f"w{i}" for i in range(60)]
+    head = " ".join(words)
+    ten = " ".join(f"n{i}" for i in range(10))
+    eleven = " ".join(f"n{i}" for i in range(11))
+    assert verify_quote(f"{head} [{ten}]", [head])
+    assert not verify_quote(f"{head} [{eleven}]", [head])
 
 
 def test_verify_quote_keeps_verbatim_quotes_with_separators():
