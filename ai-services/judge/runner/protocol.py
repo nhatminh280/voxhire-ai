@@ -2,47 +2,116 @@
 
 Yêu cầu: job (xem `Job` trong plan) hoặc `{"op": "ping"}` → `{"ok": true, "workers": n, "busy": k}`.
 Trả lời job: `JobResult`; hoặc `{"error": "..."}` khi job không hợp lệ / runner gặp lỗi. Khung sai (độ dài 0, quá `MAX_JOB_BYTES`, không phải
-JSON object UTF-8, đứt giữa chừng) thì server đóng kết nối mà không trả lời. Chỉ stdlib.
+JSON object UTF-8, đứt giữa chừng) thì server đóng kết nối mà không trả lời. Client không đóng nửa chiều sau khi gửi. Chỉ stdlib.
+
+Mã hoá theo luồng: khung không bao giờ được dựng thành một chuỗi / bytes lớn. `iter_encoded` sinh JSON từng mảnh (chuỗi dài được cắt mỗi
+`SLICE_CHARS` ký tự), `frame_length` cộng độ dài các mảnh (lượt 1) và `send_frame` gửi lại các mảnh đó (lượt 2). Lý do: một byte điều khiển
+thành `\\u00XX` (6 byte) nên khung có thể gấp 6 lần dữ liệu; dựng nguyên khối thì đỉnh bộ nhớ là ~3 lần khung.
 """
 import json
 import socket
 import time
+from typing import Iterator
 
 MAX_JOB_BYTES = 128 * 1024 * 1024  # trần khung yêu cầu
-MAX_RESULT_BYTES = 512 * 1024 * 1024  # trần khung trả lời (JOB_OUTPUT_BUDGET của một job là 256 MB output)
+RESULT_BUDGET_BYTES = 256 * 1024 * 1024  # ngân sách byte đã mã hoá của một trả lời job (server tính từng test, test vượt → output_limit)
+MAX_RESULT_BYTES = 512 * 1024 * 1024  # trần khung trả lời mà client chịu nhận (RESULT_BUDGET_BYTES + dư)
+SLICE_CHARS = 1 << 20  # chuỗi dài được mã hoá từng lát chừng này ký tự
+FLUSH_BYTES = 64 * 1024  # gộp các mảnh nhỏ thành một lần gửi
 _RECV_CHUNK = 1024 * 1024
 
 
 class RunnerUnavailable(Exception):
-    """Không tới được runner (không có socket, bị từ chối, không đủ quyền), runner đóng kết nối không trả lời / trả lỗi, hoặc quá hạn
-    `timeout_s`. API đổi thành HTTP 503 để BE gửi `judge_error`."""
+    """Không tới được runner (không có socket, bị từ chối, không đủ quyền), runner đóng kết nối không trả lời, hoặc quá hạn `timeout_s`.
+    API đổi thành HTTP 503 để BE gửi `judge_error`."""
+
+
+class RunnerRejected(RunnerUnavailable):
+    """Runner trả `{"error": ...}`: job không hợp lệ hoặc runner gặp lỗi khi chạy nó. Là con của RunnerUnavailable (mặc định cũng là 503), nhưng
+    phân biệt được với "runner sập" để log / báo lỗi cho đúng."""
 
 
 class FrameError(Exception):
     """Khung sai: độ dài 0 hoặc quá trần, đứt giữa chừng, không phải JSON object UTF-8."""
 
 
-def encode(obj: object) -> bytes:
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+def _string_body(s: str) -> bytes:
+    return json.dumps(s, ensure_ascii=False)[1:-1].encode("utf-8", "replace")  # chuỗi lẻ surrogate → '?' (không phát sinh từ output đã decode)
 
 
-def _send_body(sock: socket.socket, body: bytes) -> None:
-    sock.sendall(len(body).to_bytes(4, "big"))
-    sock.sendall(body)  # hai lần gửi: không sao chép khung lớn
+def iter_encoded(obj: object) -> Iterator[bytes]:
+    """JSON gọn (không khoảng trắng, không escape ký tự không phải ASCII) của `obj`, từng mảnh. Nối lại bằng đúng
+    `json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")`."""
+    if isinstance(obj, str):
+        yield b'"'
+        for i in range(0, len(obj), SLICE_CHARS):
+            yield _string_body(obj[i : i + SLICE_CHARS])
+        yield b'"'
+    elif isinstance(obj, dict):
+        yield b"{"
+        for i, (k, v) in enumerate(obj.items()):
+            if i:
+                yield b","
+            yield from iter_encoded(k if isinstance(k, str) else str(k))
+            yield b":"
+            yield from iter_encoded(v)
+        yield b"}"
+    elif isinstance(obj, (list, tuple)):
+        yield b"["
+        for i, v in enumerate(obj):
+            if i:
+                yield b","
+            yield from iter_encoded(v)
+        yield b"]"
+    else:  # số, bool, None
+        yield json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def send_frame(sock: socket.socket, obj: object, max_bytes: int | None = None) -> None:
-    body = encode(obj)
+def frame_length(obj: object) -> int:
+    """Độ dài (byte) của phần JSON của khung, không giữ gì trong bộ nhớ ngoài một mảnh."""
+    return sum(len(c) for c in iter_encoded(obj))
+
+
+def _send_obj(sock: socket.socket, obj: object, n: int) -> None:
+    sock.sendall(n.to_bytes(4, "big"))
+    sent, buf = 0, bytearray()
+    for c in iter_encoded(obj):
+        if len(c) >= FLUSH_BYTES:
+            if buf:
+                sock.sendall(buf)
+                sent += len(buf)
+                buf.clear()
+            sock.sendall(c)
+            sent += len(c)
+        else:
+            buf += c
+            if len(buf) >= FLUSH_BYTES:
+                sock.sendall(buf)
+                sent += len(buf)
+                buf.clear()
+    if buf:
+        sock.sendall(buf)
+        sent += len(buf)
+    if sent != n:  # đối tượng bị sửa giữa hai lượt: khung đã hỏng, không để bên kia đợi tiếp
+        raise RuntimeError(f"frame length changed while sending ({sent} != {n})")
+
+
+def send_frame(sock: socket.socket, obj: object, max_bytes: "int | None" = None) -> None:
+    n = frame_length(obj)
     limit = MAX_JOB_BYTES if max_bytes is None else max_bytes
-    if len(body) > limit:
-        raise ValueError(f"frame of {len(body)} bytes exceeds the {limit} byte limit")
-    _send_body(sock, body)
+    if n > limit:
+        raise ValueError(f"frame of {n} bytes exceeds the {limit} byte limit")
+    _send_obj(sock, obj, n)
+
+
+def encode(obj: object) -> bytes:
+    return b"".join(iter_encoded(obj))
 
 
 def _recv_exact(sock: socket.socket, n: int, deadline: "float | None", idle_s: "float | None") -> bytearray:
-    buf = bytearray(n)
-    view, got = memoryview(buf), 0
-    while got < n:
+    """Nhận đúng n byte. Bộ đệm lớn dần theo dữ liệu thật đến, không cấp phát theo độ dài do bên kia khai trong header."""
+    buf = bytearray()
+    while len(buf) < n:
         timeout = idle_s
         if deadline is not None:
             remaining = deadline - time.monotonic()
@@ -50,10 +119,10 @@ def _recv_exact(sock: socket.socket, n: int, deadline: "float | None", idle_s: "
                 raise socket.timeout("frame read deadline exceeded")
             timeout = remaining if idle_s is None else min(remaining, idle_s)
         sock.settimeout(timeout)
-        k = sock.recv_into(view[got : got + min(_RECV_CHUNK, n - got)])
-        if k == 0:
-            raise FrameError(f"connection closed after {got} of {n} bytes")
-        got += k
+        chunk = sock.recv(min(_RECV_CHUNK, n - len(buf)))
+        if not chunk:
+            raise FrameError(f"connection closed after {len(buf)} of {n} bytes")
+        buf += chunk
     return buf
 
 
@@ -76,19 +145,19 @@ def recv_frame(sock: socket.socket, max_bytes: int, deadline: "float | None" = N
 def send_job(sock_path: str, job: dict, timeout_s: float) -> dict:
     """Gửi một job (hoặc `{"op": "ping"}`) tới runner và đợi trả lời, tổng thời gian không quá `timeout_s`.
 
-    Ném RunnerUnavailable khi không kết nối được, runner đóng kết nối không trả lời, runner trả `{"error": ...}`, hoặc quá hạn.
-    Job quá `MAX_JOB_BYTES` thì ném ValueError (lỗi của người gọi, trước khi kết nối).
+    Ném RunnerRejected khi runner trả `{"error": ...}` (job không hợp lệ / lỗi khi chạy), và RunnerUnavailable (lớp cha) khi không kết nối được,
+    runner đóng kết nối không trả lời hoặc quá hạn. Job quá `MAX_JOB_BYTES` thì ném ValueError (lỗi của người gọi, trước khi kết nối).
     """
-    body = encode(job)
-    if len(body) > MAX_JOB_BYTES:
-        raise ValueError(f"job of {len(body)} bytes exceeds the {MAX_JOB_BYTES} byte limit")
+    n = frame_length(job)
+    if n > MAX_JOB_BYTES:
+        raise ValueError(f"job of {n} bytes exceeds the {MAX_JOB_BYTES} byte limit")
     deadline = time.monotonic() + timeout_s
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.settimeout(max(timeout_s, 0.001))
         try:
             s.connect(sock_path)
-            _send_body(s, body)
+            _send_obj(s, job, n)
             reply = recv_frame(s, MAX_RESULT_BYTES, deadline)
         except socket.timeout:
             raise RunnerUnavailable(f"runner did not answer within {timeout_s:g}s") from None
@@ -97,5 +166,5 @@ def send_job(sock_path: str, job: dict, timeout_s: float) -> dict:
     finally:
         s.close()
     if "error" in reply:
-        raise RunnerUnavailable(f"runner rejected the job: {str(reply['error'])[:300]}")
+        raise RunnerRejected(f"runner rejected the job: {str(reply['error'])[:300]}")
     return reply

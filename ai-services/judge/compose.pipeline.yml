@@ -1,7 +1,7 @@
 # Overlay cho dây chuyền kiểm định kho đề (dùng cùng compose.judge.yml qua scripts/up.sh pipeline): ảnh pipeline (g++, JDK 17),
 # 4 worker song song và 4 CPU. Song song được vì dây chuyền chỉ chạy mã trong bộ dữ liệu / lời giải do Claude viết, không chạy bài nộp
 # của người dùng; /work thêm `exec` để chạy file biên dịch (C++).
-# Task 4 thêm vào đây `judge-api: JUDGE_STDIN=1` (bật POST /run_stdin).
+# Cần Docker Compose >= 2.24.4 (thẻ `!override`). Task 4 thêm vào đây `judge-api: JUDGE_STDIN=1` (bật POST /run_stdin).
 services:
   judge-runner:
     image: voxhire-judge:pipeline

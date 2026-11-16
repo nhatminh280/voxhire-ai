@@ -28,7 +28,7 @@ from . import protocol
 from .execute import _sweep as sweep_work
 from .execute import harden_runner, run_tests
 from .languages import spec_for
-from .protocol import MAX_JOB_BYTES, MAX_RESULT_BYTES, FrameError
+from .protocol import MAX_JOB_BYTES, MAX_RESULT_BYTES, RESULT_BUDGET_BYTES, FrameError, frame_length
 
 DEFAULT_SOCKET = "/run/judge/runner.sock"
 SOCKET_DIR_OPEN = 0o750  # chỉ trong lúc khởi động: gỡ socket cũ và bind
@@ -50,6 +50,7 @@ SWEEP_ROUNDS = 200
 SWEEP_POLL_S = 0.005
 
 _PR_SET_CHILD_SUBREAPER = 36
+YAMA_PTRACE_SCOPE = "/proc/sys/kernel/yama/ptrace_scope"
 
 
 def log(msg: str) -> None:
@@ -105,6 +106,39 @@ def validate_job(job: dict) -> "str | None":
     for i, t in enumerate(tests):
         if not isinstance(t, dict) or not isinstance(t.get("id"), str) or not isinstance(t.get("stdin"), str):
             return f"bad job: tests[{i}] must be an object with string id and stdin"
+    return None
+
+
+def fit_reply_budget(result: dict, budget: int = RESULT_BUDGET_BYTES) -> dict:
+    """Giữ khung trả lời trong `budget` byte ĐÃ MÃ HOÁ JSON. Mỗi test bị tính theo độ dài mã hoá của chính nó (một byte điều khiển thành `\\u00XX`,
+    6 byte, nên đếm ký tự như `JOB_OUTPUT_BUDGET` của execute.py là chưa đủ), lần lượt từng test: test không còn vừa thì `output` bị bỏ và trạng thái
+    thành `output_limit` (như quy ước của Task 2) TRƯỚC khi dựng khung. Sửa tại chỗ và trả lại `result`."""
+    results = result.get("results")
+    if not isinstance(results, list):
+        return result
+    left = budget - frame_length({k: v for k, v in result.items() if k != "results"})
+    for r in results:
+        size = frame_length(r) + 1  # + dấu phẩy
+        if size > left and r.get("output"):
+            r["status"], r["output"] = "output_limit", ""
+            size = frame_length(r) + 1
+        if size > left:  # ngân sách đã cạn: bỏ cả đuôi stdout / stderr (không đổi trạng thái của test không có output)
+            r["stdout"] = r["stderr"] = ""
+            size = frame_length(r) + 1
+        left -= size
+    return result
+
+
+def ptrace_scope_warning(path: str = YAMA_PTRACE_SCOPE) -> "str | None":
+    """Cảnh báo (không từ chối) khi Yama ptrace_scope là 0 hoặc không có: seccomp đã chặn ptrace của ứng viên, nhưng ghi /proc/<pid>/mem của
+    tiến trình dumpable cùng uid chỉ còn được Yama chặn ở các nhánh khác."""
+    try:
+        with open(path) as f:
+            scope = f.read().strip()
+    except OSError:
+        return f"{path} is missing: no Yama LSM, so nothing but seccomp stops same-uid /proc/<pid>/mem writes"
+    if scope == "0":
+        return "ptrace_scope is 0 on this host: same-uid /proc/<pid>/mem writes are only stopped by seccomp; set kernel.yama.ptrace_scope>=1"
     return None
 
 
@@ -335,8 +369,8 @@ class Server:
 
     def _execute(self, job: dict) -> dict:
         try:
-            return self._run(job)
-        except Exception as e:
+            return fit_reply_budget(self._run(job))
+        except BaseException as e:  # kể cả SystemExit / KeyboardInterrupt từ `run`: worker không được chết, future phải được giải phóng
             return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
 
     @staticmethod
@@ -371,6 +405,8 @@ def main() -> int:
         return 2
     harden_runner()
     become_subreaper()
+    if (warning := ptrace_scope_warning()) is not None:
+        log(f"WARNING: {warning}")
     try:
         sweep_work()  # thứ còn lại của lần chạy trước
     except Exception as e:

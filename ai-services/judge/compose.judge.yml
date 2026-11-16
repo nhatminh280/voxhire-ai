@@ -4,7 +4,10 @@
 # judge-runner chạy mã không tin cậy cùng uid với chính nó (10001): mọi cờ dưới đây là hàng rào, đừng bỏ cờ nào.
 #   - network_mode none, ipc none, rootfs chỉ đọc, cap_drop ALL, no-new-privileges, pids / mem / cpu có trần;
 #   - /work là tmpfs thuộc uid runner mode 0750 (run_tests từ chối chạy nếu không đúng thế) và KHÔNG chứa gì khác (không có socket ở đây);
-#   - không env_file, không khoá: runner không cần bí mật nào.
+#   - không env_file, không khoá: runner không cần bí mật nào;
+#   - KHÔNG có healthcheck: nó chạy như `docker exec` dưới uid 10001, ngoài sandbox và dumpable (ứng viên cùng uid đọc được /proc/<pid>/{mem,environ,maps}
+#     của nó, ghi được khi ptrace_scope = 0). Task 4: `/health` của judge-api ping socket; judge-api dùng `depends_on: condition: service_started`.
+#     Người vận hành cần `docker exec` vào runner thì chỉ dùng `-u 10002` (xem README).
 name: voxhire-judge
 
 services:
@@ -32,16 +35,6 @@ services:
       - judge-sock:/run/judge
     environment:
       JUDGE_WORKERS: "1" # chấm thật phải tuần tự (xem server.py); chỉ overlay pipeline được nâng lên
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import sys; from judge.runner.protocol import send_job; sys.exit(0 if send_job('/run/judge/runner.sock', {'op': 'ping'}, 3).get('ok') else 1)"
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: "3"}

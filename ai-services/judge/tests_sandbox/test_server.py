@@ -18,13 +18,14 @@ import tempfile
 import textwrap
 import threading
 import time
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from judge.runner import protocol
 from judge.runner import server as runner_server
-from judge.runner.protocol import MAX_JOB_BYTES, RunnerUnavailable, send_job
+from judge.runner.protocol import MAX_JOB_BYTES, RunnerRejected, RunnerUnavailable, send_job
 
 RUN_DIR = "/run/judge"
 DEFAULT_SOCK = "/run/judge/runner.sock"
@@ -266,8 +267,9 @@ def test_send_job_raises_runner_unavailable():
     held = []
     try:
         t0 = time.monotonic()
-        with pytest.raises(RunnerUnavailable):  # không có socket
+        with pytest.raises(RunnerUnavailable) as exc:  # không có socket
             send_job(d + "/missing.sock", {"op": "ping"}, 5)
+        assert not isinstance(exc.value, RunnerRejected)
         assert time.monotonic() - t0 < 1.0
 
         stale = d + "/stale.sock"  # có file socket nhưng không ai nghe
@@ -418,8 +420,9 @@ def test_invalid_job_gets_error_reply_and_worker_survives(server):
         finally:
             s.close()
         assert set(reply) == {"error"} and isinstance(reply["error"], str) and reply["error"], (job.get("op"), reply)
-    with pytest.raises(RunnerUnavailable, match="runner"):
+    with pytest.raises(RunnerRejected, match="runner"):  # M2: "job không hợp lệ" tách được khỏi "runner sập"
         server.job(make_job("x", language="ruby"))
+    assert issubclass(RunnerRejected, RunnerUnavailable)
     # WORKERS=1: nếu worker đã chết vì ngoại lệ ở trên thì job sau này sẽ treo
     res = server.job(make_job("def solution():\n    return 7\n"), timeout=20)
     assert value(res["results"][0]) == 7
@@ -777,3 +780,214 @@ def test_descendants_of_and_sweep_helpers():
     finally:
         root.kill()
         root.wait()
+
+
+# ---------------------------------------------------------------- fix round 1: byte budget của trả lời (C1), bộ đệm nhận (M3), BaseException (M5)
+
+CONTROL_SAMPLE = "".join(chr(i) for i in range(0x20)) + '"\\/\x7f é ✓ 😀 plain'
+
+
+@pytest.mark.parametrize("slice_chars", [1, 7, 1 << 20])
+def test_streamed_encoding_is_identical_to_json_dumps(monkeypatch, slice_chars):
+    monkeypatch.setattr(protocol, "SLICE_CHARS", slice_chars)
+    objs = [
+        {},
+        {"ok": True, "workers": 4, "busy": 0},
+        {"compile_error": None, "results": [{"id": "t0", "status": "ok", "time_ms": 3, "output": CONTROL_SAMPLE * 3, "x": [1, 2.5, None, False, {"k": "v"}]}]},
+        {"error": "Tiếng Việt ✓ \u0001"},
+        {"results": []},
+    ]
+    for obj in objs:
+        want = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        assert b"".join(protocol.iter_encoded(obj)) == want
+        assert protocol.frame_length(obj) == len(want)
+    a, b = socket.socketpair()  # và khung stream qua socket đọc lại đúng
+    try:
+        obj = objs[2]
+        t = threading.Thread(target=protocol.send_frame, args=(a, obj, MAX_JOB_BYTES))
+        t.start()
+        assert protocol.recv_frame(b, MAX_JOB_BYTES, time.monotonic() + 10) == obj
+        t.join()
+    finally:
+        a.close()
+        b.close()
+
+
+def test_fit_reply_budget_charges_encoded_bytes():
+    n = 1 << 16  # 64 KiB ký tự điều khiển -> 384 KiB sau khi mã hoá JSON (6 byte mỗi ký tự)
+    def test(i, output):
+        return {"id": f"t{i}", "status": "ok", "time_ms": 1, "max_rss_kb": 1, "exit_code": 0, "signal": None, "output": output, "stdout": "", "stderr": ""}
+    result = {"compile_error": None, "results": [test(0, "\x01" * n), test(1, "\x01" * n), test(2, "\x01" * n), test(3, "ok"), test(4, "")]}
+    result["results"][4]["status"] = "runtime_error"
+    budget = 1 << 20  # 1 MiB: chứa được hai test 384 KiB, không chứa ba
+    out = runner_server.fit_reply_budget(result, budget)
+    assert [r["status"] for r in out["results"]] == ["ok", "ok", "output_limit", "ok", "runtime_error"], out["results"]
+    assert [len(r["output"]) for r in out["results"]] == [n, n, 0, 2, 0]
+    assert protocol.frame_length(out) <= budget
+    assert protocol.frame_length({"a": "\x01" * n}) > 6 * n  # tính theo byte đã mã hoá, không theo số ký tự
+    # đã hết ngân sách: test không còn output không bị đổi trạng thái; chỉ đuôi stdout/stderr bị bỏ
+    tight = {"compile_error": None, "results": [test(0, "\x01" * n), {**test(1, ""), "status": "runtime_error", "stderr": "e" * 4000}]}
+    out = runner_server.fit_reply_budget(tight, 6 * n + 200)
+    assert [r["status"] for r in out["results"]] == ["ok", "runtime_error"] and out["results"][1]["stderr"] == ""
+
+
+def read_frame_stats(sock_path: str, job: dict, count: tuple) -> tuple:
+    """Gửi job, đọc khung trả lời theo luồng (không giữ trong bộ nhớ), trả (độ dài khung, số lần xuất hiện của từng mẫu)."""
+    s = raw_connect(sock_path)
+    s.settimeout(120)
+    try:
+        s.sendall(frame(json.dumps(job).encode()))
+        hdr = b""
+        while len(hdr) < 4:
+            hdr += s.recv(4 - len(hdr))
+        total = int.from_bytes(hdr, "big")
+        counts, got, tail = [0] * len(count), 0, b""
+        keep = max(len(c) for c in count) - 1
+        while got < total:
+            chunk = s.recv(min(1 << 20, total - got))
+            assert chunk, f"connection closed after {got} of {total} bytes"
+            got += len(chunk)
+            data = tail + chunk
+            for i, pat in enumerate(count):
+                counts[i] += data.count(pat)
+            tail = data[-keep:]
+        return total, counts
+    finally:
+        s.close()
+
+
+def vm_hwm_mb(pid: int) -> float:
+    for line in open(f"/proc/{pid}/status"):
+        if line.startswith("VmHWM:"):
+            return int(line.split()[1]) / 1024
+    raise AssertionError("no VmHWM")
+
+
+def test_reply_budget_bounds_frame_and_server_memory(server):
+    # C1: ứng viên ghi 16 MiB ký tự điều khiển vào fd 3 rồi _exit(0): mỗi byte thành \u00XX (6 byte) trong JSON. Khung phải bị chặn ở
+    # RESULT_BUDGET_BYTES tính theo byte đã mã hoá, test vượt ngân sách thành output_limit, server không phình bộ nhớ.
+    n = 16 << 20
+    code = f"import os\ndef solution():\n    os.write(3, b'\\x01' * {n})\n    os._exit(0)\n"
+    tests = 8
+    job = make_job(code, [fn_stdin() for _ in range(tests)], tl=10000)
+    total, (ok, limited) = read_frame_stats(server.sock, job, (b'"status":"ok"', b'"status":"output_limit"'))
+    assert total <= protocol.RESULT_BUDGET_BYTES + (1 << 20), total
+    assert (ok, limited) == (2, tests - 2), (ok, limited)  # mỗi test ~96 MiB mã hoá: hai test vào ngân sách 256 MiB, còn lại bị bỏ output
+    assert server.proc.poll() is None
+    assert vm_hwm_mb(server.proc.pid) < 700, vm_hwm_mb(server.proc.pid)  # trước khi sửa: mã hoá ba bản (chunks, nối, bytes) của khung > 1 GiB
+    assert server.ping()["ok"]
+    assert value(server.job(make_job("def solution():\n    return 5\n"))["results"][0]) == 5
+
+
+def test_recv_frame_does_not_preallocate_from_header():
+    # M3: header khai 100 MiB mà chỉ gửi 1 KiB: bộ đệm phải lớn dần theo dữ liệu thật
+    a, b = socket.socketpair()
+    try:
+        a.sendall(struct.pack(">I", 100 << 20) + b"x" * 1024)
+        tracemalloc.start()
+        try:
+            with pytest.raises(socket.timeout):
+                protocol.recv_frame(b, MAX_JOB_BYTES, None, 0.2)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < 8 << 20, peak
+    finally:
+        a.close()
+        b.close()
+
+
+def test_worker_survives_baseexception_from_run():
+    # M5: SystemExit / KeyboardInterrupt trong `run` không được làm worker chết (WORKERS=1: job sau sẽ treo, kết nối hiện tại treo mãi)
+    d = make_sock_dir()
+
+    def fake_run(job: dict) -> dict:
+        if job["code"] == "boom":
+            raise SystemExit(3)
+        if job["code"] == "interrupt":
+            raise KeyboardInterrupt
+        return {"compile_error": None, "results": []}
+
+    srv = runner_server.Server(d + "/runner.sock", workers=1, run=fake_run)
+    srv.bind()
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        for code in ("boom", "interrupt"):
+            with pytest.raises(RunnerRejected, match="SystemExit|KeyboardInterrupt"):
+                send_job(d + "/runner.sock", make_job(code), 10)
+        assert send_job(d + "/runner.sock", make_job("fine"), 10) == {"compile_error": None, "results": []}
+        assert send_job(d + "/runner.sock", {"op": "ping"}, 5) == {"ok": True, "workers": 1, "busy": 0}
+    finally:
+        srv.shutdown()
+        t.join(10)
+        remove_sock_dir(d)
+
+
+# ---------------------------------------------------------------- fix round 1: không có tiến trình dumpable nào khác ngoài ứng viên (I1)
+
+SCAN_CODE = dd(
+    """
+    import os
+    def state(pid):
+        try:
+            return open("/proc/%d/stat" % pid, "rb").read().decode("ascii", "replace").rpartition(")")[2].split()[0]
+        except OSError:
+            return None
+    def solution(server_pid):
+        me, jail = os.getpid(), os.getppid()
+        dumpable = []
+        for d in os.listdir("/proc"):
+            if d.isdigit() and state(int(d)) not in (None, "Z", "X"):
+                try:
+                    if os.stat("/proc/%s/environ" % d).st_uid != 0:  # dumpable: file trong /proc/<pid> thuộc uid của nó; không dumpable: root
+                        dumpable.append(int(d))
+                except OSError:
+                    pass
+        return {"me": me, "dumpable": sorted(dumpable), "server_owner": os.stat("/proc/%d/environ" % server_pid).st_uid,
+                "jail_owner": os.stat("/proc/%d/environ" % jail).st_uid}
+    """
+)
+
+
+def test_no_dumpable_runner_process_besides_the_candidate(server):
+    # I1: ứng viên cùng uid chỉ được thấy (và đọc /proc/<pid>/{mem,environ,maps}) của chính nó. Server và jail đều không dumpable; pid 1 ở đây là
+    # pytest (khung test, không có trong container runner thật nơi pid 1 là server). Một tiến trình phụ như `docker exec` dưới uid runner sẽ hiện ở
+    # đây là dumpable (xem README: chỉ `docker exec -u 10002`, và compose không có healthcheck cho runner).
+    v = value(server.job(make_job(SCAN_CODE, [fn_stdin(server.proc.pid)]))["results"][0])
+    assert v["server_owner"] == 0 and v["jail_owner"] == 0, v
+    assert set(v["dumpable"]) - {1, v["me"]} == set(), v
+    # đối chứng: một tiến trình phụ cùng uid (như `docker exec` dưới uid runner) hiện ra trong lần quét, tức là lần quét trên đủ nhạy
+    helper = subprocess.Popen(["sleep", "30"])
+    try:
+        v2 = value(server.job(make_job(SCAN_CODE, [fn_stdin(server.proc.pid)]))["results"][0])
+        assert helper.pid in v2["dumpable"], v2
+    finally:
+        helper.kill()
+        helper.wait()
+
+
+# ---------------------------------------------------------------- fix round 1: cảnh báo Yama ptrace_scope (I1)
+
+
+def test_ptrace_scope_warning():
+    d = make_sock_dir()
+    try:
+        path = d + "/ptrace_scope"
+        assert "ptrace_scope" in runner_server.ptrace_scope_warning(path)  # thiếu file (không có Yama)
+        for text, warns in (("0\n", True), ("1\n", False), ("2\n", False), ("3\n", False)):
+            with open(path, "w") as f:
+                f.write(text)
+            w = runner_server.ptrace_scope_warning(path)
+            assert (w is not None) == warns, (text, w)
+    finally:
+        remove_sock_dir(d)
+
+
+def test_server_logs_ptrace_scope_warning_only_when_unsafe():
+    try:
+        unsafe = open("/proc/sys/kernel/yama/ptrace_scope").read().strip() == "0"
+    except OSError:
+        unsafe = True
+    with running_server() as srv:
+        assert ("ptrace_scope" in srv.log_text()) == unsafe, srv.log_text()

@@ -31,6 +31,7 @@ judge/scripts/test-sandbox.sh             # toàn bộ tests_sandbox; thêm mộ
 
 ```bash
 judge/scripts/up.sh pipeline    # build.sh pipeline + docker compose -p voxhire-judge -f compose.judge.yml -f compose.pipeline.yml up -d
+                                # (overlay dùng thẻ `!override`: cần Docker Compose >= 2.24.4)
 judge/scripts/up.sh down        # tắt stack (volume judge-sock giữ lại)
 ```
 
@@ -39,8 +40,13 @@ judge/scripts/up.sh down        # tắt stack (volume judge-sock giữ lại)
 - Khung: 4 byte độ dài big-endian + JSON UTF-8, một yêu cầu và một trả lời mỗi kết nối. Khung sai (độ dài 0, quá 128 MB, không phải JSON object,
   đứt giữa chừng, im lặng quá 30 s) thì server đóng kết nối không trả lời; job đúng khung nhưng sai nội dung thì trả `{"error": "..."}`.
   `{"op": "ping"}` → `{"ok": true, "workers": n, "busy": k}` (trả lời ngay cả khi mọi worker đang bận).
-- `send_job` ném `RunnerUnavailable` khi không kết nối được (không có socket, từ chối, thiếu quyền), runner đóng kết nối không trả lời / trả lỗi,
-  hoặc quá `timeout_s`. Job bị client bỏ rơi (đóng kết nối) khi còn xếp hàng thì không được chạy.
+- `send_job` ném `RunnerUnavailable` khi không kết nối được (không có socket, từ chối, thiếu quyền), runner đóng kết nối không trả lời hoặc quá
+  `timeout_s`; khi runner trả `{"error": ...}` (job không hợp lệ / lỗi lúc chạy) thì ném `RunnerRejected`, lớp con của `RunnerUnavailable`, để API phân biệt
+  "job sai" với "runner sập". Job bị client bỏ rơi (đóng kết nối) khi còn xếp hàng thì không được chạy.
+- **Trần byte của trả lời.** Mỗi trả lời job có ngân sách 256 MiB tính theo byte ĐÃ MÃ HOÁ JSON (`RESULT_BUDGET_BYTES`): một byte điều khiển thành `\u00XX`
+  (6 byte), nên đếm ký tự như `JOB_OUTPUT_BUDGET` của Task 2 chưa đủ. Server tính từng test theo độ dài mã hoá của nó; test nào không còn vừa thì bỏ `output` và đổi
+  thành `output_limit` trước khi dựng khung. Khung được mã hoá và gửi theo luồng (chuỗi cắt lát 1 Mi ký tự), không bao giờ dựng nguyên khối, nên đỉnh bộ nhớ
+  không nhân ba theo cỡ khung. Bộ đệm nhận lớn dần theo dữ liệu thật đến, không cấp phát theo độ dài khai trong header.
 - **Tuần tự theo mặc định.** Ứng viên của hai job chạy song song cùng uid 10001 nên không cô lập được nhau (thấy file, pipe, tiến trình của nhau);
   chấm thật phải tuần tự. Server từ chối khởi động với `JUDGE_WORKERS>1` trừ khi `JUDGE_ALLOW_PARALLEL=1` (chỉ overlay pipeline đặt, `JUDGE_WORKERS=4`:
   dây chuyền chạy mã trong bộ dữ liệu, không phải bài nộp). Nếu sau này cần chấm thật song song thì mỗi worker phải có uid riêng.
@@ -49,6 +55,11 @@ judge/scripts/up.sh down        # tắt stack (volume judge-sock giữ lại)
 - Sau mỗi job, khi không còn job nào chạy (nghĩa là ngay sau job nếu một worker), server SIGKILL mọi hậu duệ còn sót (quét `/proc/*/stat` theo chuỗi ppid),
   thu xác zombie và dọn `/work`, **rồi mới** trả kết quả. Với nhiều worker việc quét chờ lúc rảnh hoàn toàn để không giết job đang chạy.
 - `run_tests` chạy trong luồng worker sống suốt đời server (jail dùng `PR_SET_PDEATHSIG`, gắn với luồng đã spawn nó).
+- Khởi động ghi cảnh báo (không từ chối) nếu `/proc/sys/kernel/yama/ptrace_scope` là 0 hoặc không có.
+- **Không `docker exec` vào runner dưới uid 10001, và compose không có healthcheck cho runner.** Một tiến trình `docker exec` chạy ngoài sandbox, cùng uid với ứng viên
+  và dumpable: ứng viên đọc được `/proc/<pid>/{mem,environ,maps}` của nó và, khi `ptrace_scope = 0`, ghi đè được để chạy mã không bị seccomp. Server và `jail` đặt
+  `PR_SET_DUMPABLE=0` nên không bị lộ như vậy. Cần vào runner thì dùng `docker exec -u 10002` (uid của API: nối được socket nhờ nhóm 10000, không cùng uid ứng viên).
+  `GET /health` của `judge-api` (Task 4) ping qua socket thay cho healthcheck; `judge-api` nên `depends_on: condition: service_started`.
 - Chỉ đọc `JUDGE_SOCKET` (mặc định `/run/judge/runner.sock`), `JUDGE_WORKERS`, `JUDGE_ALLOW_PARALLEL`; container runner không có `env_file` và không giữ khoá nào.
 
 ## Mô hình bảo vệ (tóm tắt)

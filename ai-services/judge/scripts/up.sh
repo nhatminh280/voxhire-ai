@@ -2,7 +2,7 @@
 # Dựng ảnh và bật stack judge (project compose riêng `voxhire-judge`):
 #   scripts/up.sh prod        ảnh runtime, 1 worker (chấm thật)
 #   scripts/up.sh pipeline    ảnh pipeline + overlay compose.pipeline.yml (g++, JDK, 4 worker song song, /run_stdin)
-#   scripts/up.sh down        tắt stack (giữ volume judge-sock)
+#   scripts/up.sh down        tắt stack, prod hay pipeline đều được (giữ volume judge-sock)
 # Không đụng container / ảnh / volume nào ngoài project này.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +12,7 @@ usage() { echo "usage: $0 prod|pipeline|down" >&2; exit 2; }
 case "$1" in
   prod) target=runtime; files=(-f "$here/compose.judge.yml") ;;
   pipeline) target=pipeline; files=(-f "$here/compose.judge.yml" -f "$here/compose.pipeline.yml") ;;
-  down) exec docker compose -p "$project" down ;;
+  down) exec docker compose -p "$project" -f "$here/compose.judge.yml" -f "$here/compose.pipeline.yml" down ;;
   *) usage ;;
 esac
 "$here/scripts/build.sh" "$target"
