@@ -143,7 +143,7 @@ def test_postgres_checkpointer_round_trips_the_webhook_channel():
         saver, pool = postgres_checkpointer(dsn)  # "restart"
         again = Session.attach(sid, mock_ports(), saver, RULES)
         assert [w["seq"] for w in again.webhooks_since(0)] == list(range(1, n + 1))
-        assert again.last_webhooks and again.ctx.webhook_seq == n
+        assert again.ctx.webhook_seq == n and again.last_webhooks == []  # the last tick changed nothing
     finally:
         try:
             saver.delete_thread(sid)
