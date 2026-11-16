@@ -45,6 +45,7 @@ from app.contracts import (
     HrDecision,
     HrLiveQuestion,
     HrQuestionAdded,
+    HrReminder,
     InterviewContext,
     InterviewRequest,
     InterviewState,
@@ -124,7 +125,7 @@ LIVE_FIELDS = (
     "precheck_started_at", "consent_at", "quiz_draft", "quiz_result",
     "qa_last_question", "qa_last_asked", "qa_time_up", "problem_index", "problem_started_at",
     "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
-    "disconnected_at", "rejoin_hold_until", "awaiting_hr_since", "failed_at", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
+    "disconnected_at", "rejoin_hold_until", "awaiting_hr_since", "hr_reminders_sent", "failed_at", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log",
 )
@@ -199,6 +200,7 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did
     effects = [] if event.type == "worker_lost" else _advance(new, event.ts, rules)
     if event.type == "tick":
+        effects += _hr_reminder(new, event.ts, rules)
         effects += _end_last_answer_wait(new, event.ts, rules, start)
         effects += _silence_nudge(new, event.ts, rules, effects, start)
         effects += _mic_nudge(new, event.ts, rules, effects, start)
@@ -226,6 +228,28 @@ def _stamp_request(c: InterviewContext, effects: list[Effect], at: float) -> Non
     """Remember when an agent turn was last requested (the Interview port reads it)."""
     if any(e.type == "request_agent_turn" for e in effects):
         c.turn_requested_at = at
+
+
+def hr_reminder_due(c: InterviewContext, r: TimingRules) -> float | None:
+    """v2 ``awaiting_hr``: when the next 24 / 48 / 72 h reminder is due, or ``None`` (v1, other states, all sent)."""
+    if not is_v2(c) or c.state != S.awaiting_hr or c.awaiting_hr_since is None \
+            or c.hr_reminders_sent >= len(r.hr_reminder_hours):
+        return None
+    return c.awaiting_hr_since + r.hr_reminder_hours[c.hr_reminders_sent] * 3600
+
+
+def _hr_reminder(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
+    """A tick found the session still waiting for HR past one or more marks: one reminder, for the latest mark.
+
+    The marks passed while the server was down are not sent late one by one (Claude chọn). Never scores or ends anything.
+    """
+    if hr_reminder_due(c, r) is None:
+        return []
+    passed = sum(1 for h in r.hr_reminder_hours if now >= c.awaiting_hr_since + h * 3600)
+    if passed <= c.hr_reminders_sent:
+        return []
+    c.hr_reminders_sent = passed
+    return [HrReminder(since=c.awaiting_hr_since, hours=r.hr_reminder_hours[passed - 1])]
 
 
 def _end_last_answer_wait(c: InterviewContext, now: float, r: TimingRules,
@@ -579,6 +603,7 @@ def _continue(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     c.saved_deadline = None if left is None else at + left
     c.rejoin_hold_until = None  # a new window starts clean
     c.hr_reason = c.awaiting_hr_since = None
+    c.hr_reminders_sent = 0  # a later awaiting_hr episode starts its reminders from zero
     return []
 
 
@@ -753,6 +778,7 @@ def _to_awaiting_hr_v2(c: InterviewContext, at: float, reason: str) -> list[Effe
     time, ``continue`` and the 24/48/72 h reminders.
     """
     c.state, c.awaiting_hr_since, c.hr_reason, c.deadline = S.awaiting_hr, at, reason, None
+    c.hr_reminders_sent = 0
     return [NotifyHr(kind="needs_decision", message=_NEEDS_DECISION_V2[reason])]
 
 

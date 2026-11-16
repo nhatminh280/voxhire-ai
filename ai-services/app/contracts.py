@@ -1368,6 +1368,14 @@ class NotifyHr(BaseModel):
     message: str
 
 
+class HrReminder(BaseModel):
+    """v2: a session has waited ``hours`` h for HR in ``awaiting_hr`` (24 / 48 / 72); the webhook is ``session.hr_reminder``."""
+
+    type: Literal["hr_reminder"] = "hr_reminder"
+    since: float  # when the session reached awaiting_hr
+    hours: int
+
+
 class PartIntro(BaseModel):
     """Told before each part: how many items and how long (#9)."""
 
@@ -1416,7 +1424,7 @@ class RunEvaluation(BaseModel):
 
 Effect = Annotated[
     Union[
-        CallPlanning, CallAssignment, CreateLink, NotifyHr, PartIntro,
+        CallPlanning, CallAssignment, CreateLink, NotifyHr, HrReminder, PartIntro,
         TimerWarning, Say, ReplyRetracted, RequestAgentTurn, ForwardSignal, RunEvaluation,
     ],
     Field(discriminator="type"),
@@ -1469,6 +1477,7 @@ class InterviewContext(BaseModel):
     disconnected_at: float | None = None
     rejoin_hold_until: float | None = None  # v2: BE said the candidate is joining again; the window stands still until here
     awaiting_hr_since: float | None = None
+    hr_reminders_sent: int = 0            # v2: how many of the 24 / 48 / 72 h reminders this awaiting_hr episode has had
     failed_at: float | None = None        # v2: when the session went to ``failed`` (the ``since`` of its hr_decision)
     joined_early_at: float | None = None  # v2: the candidate joined before the link opened; the precheck starts at scheduled_at - 10'
     hr_reason: str | None = None          # v2: why the session waits for HR (no_show, precheck_failed, candidate_left, worker_lost)

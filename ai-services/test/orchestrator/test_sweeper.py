@@ -11,6 +11,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest
+from app.orchestrator.ports import ListNotifier
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.sessions import SessionStore, SweepResult, sweep_due_at
 from test.orchestrator.factories import V2_T0, FakeClock, S, make_spec, v2_ctx
@@ -179,7 +180,52 @@ async def test_v2_no_show_by_sweeper_goes_awaiting_hr(store, clock):
     assert (await store.sweep_due()).ticked == 1
     ctx = await _state(store, sid)
     assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "no_show" and ctx.deadline is None
-    assert _row(store, sid).next_due_at is None  # v2 awaiting_hr has no deadline: never swept again
+    assert _row(store, sid).next_due_at == ctx.awaiting_hr_since + 24 * 3600  # no deadline; only the HR reminders are due
+
+
+async def test_sweeper_ticks_awaiting_hr_at_each_reminder(saver, clock, tmp_path):
+    notifier = ListNotifier()
+    store = SessionStore(lambda: mock_ports(notifier), saver, clock, report_dir=tmp_path)
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    clock.advance(RULES.late_window_s)
+    assert (await store.sweep_due()).ticked == 1  # no_show -> awaiting_hr
+    since = (await _state(store, sid)).awaiting_hr_since
+    assert since == V2_T0 + RULES.late_window_s and _row(store, sid).next_due_at == since + 24 * 3600
+    for n, hours in enumerate((24, 48, 72), start=1):
+        clock.advance(since + hours * 3600 - clock())  # exactly at the mark
+        assert (await store.sweep_due()).ticked == 1
+        assert (await _state(store, sid)).hr_reminders_sent == n
+        row = _row(store, sid)
+        assert row.state == "awaiting_hr"
+        assert row.next_due_at == (since + (hours + 24) * 3600 if n < 3 else None)
+    reminders = [e for _, e in notifier.items if e.type == "hr_reminder"]
+    assert [(e.since, e.hours) for e in reminders] == [(since, 24), (since, 48), (since, 72)]
+    clock.advance(1000 * 3600)  # nothing more, and nothing scores or ends by itself
+    assert (await store.sweep_due()).ticked == 0
+    assert (await _state(store, sid)).state.value == "awaiting_hr"
+
+
+async def test_sweeper_late_tick_after_a_restart_sends_one_reminder(saver, clock, tmp_path):
+    notifier = ListNotifier()
+    store = SessionStore(lambda: mock_ports(notifier), saver, clock, report_dir=tmp_path)
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    clock.advance(RULES.late_window_s)
+    await store.sweep_due()
+    since = (await _state(store, sid)).awaiting_hr_since
+    clock.advance(since + 50 * 3600 - clock())  # the server was down over the 24 h mark and part of the 48 h one
+    assert (await store.sweep_due()).ticked == 1
+    assert [e.hours for _, e in notifier.items if e.type == "hr_reminder"] == [48]
+    assert _row(store, sid).next_due_at == since + 72 * 3600
+
+
+def test_sweep_due_at_of_a_v2_awaiting_hr_is_the_next_reminder():
+    ctx = v2_ctx(state=S.awaiting_hr, awaiting_hr_since=V2_T0, hr_reason="no_show")
+    assert sweep_due_at(ctx, RULES) == V2_T0 + 24 * 3600
+    assert sweep_due_at(ctx.model_copy(update={"hr_reminders_sent": 3}), RULES) is None
 
 
 async def test_v2_early_join_moves_to_precheck_at_minus_10(saver, tmp_path):
@@ -493,8 +539,9 @@ async def test_v2_candidate_left_without_worker_waits_for_hr_forever(store, cloc
     ctx = await _state(store, sid)
     assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "candidate_left"
     clock.advance(10 * 24 * 3600)
-    assert (await store.sweep_due()).ticked == 0  # HR decides: never auto-evaluated or canceled
+    assert (await store.sweep_due()).ticked == 1  # one reminder (the 72 h mark), never an auto-evaluation or cancel
     assert (await _state(store, sid)).state.value == "awaiting_hr"
+    assert (await store.sweep_due()).ticked == 0 and _row(store, sid).next_due_at is None
 
 
 # ----- restart --------------------------------------------------------------------------------------------
@@ -629,9 +676,10 @@ async def test_screening_ai_awaiting_hr_after_120s(store, clock):
     ctx = await _state(store, sid)
     assert ctx.hr_reason == "worker_lost" and ctx.resume_to.value == "in_qa" and ctx.deadline is None
     assert sid not in store._watch  # out of the room: nobody to watch
-    assert _row(store, sid).state == "awaiting_hr" and _row(store, sid).next_due_at is None
+    assert _row(store, sid).state == "awaiting_hr" and _row(store, sid).next_due_at == clock() + 24 * 3600
     clock.advance(10 * 24 * 3600)
-    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)  # HR decides; never auto-evaluated
+    assert await store.sweep_due() == SweepResult(ticked=1, worker_lost=0)  # the 72 h reminder; never auto-evaluated
+    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)
     assert (await store.get(sid)).state == "awaiting_hr"
 
 

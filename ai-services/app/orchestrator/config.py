@@ -96,6 +96,7 @@ class TimingRules(BaseModel):
     quan_sat_cap_extra_s: int = 900  # v2 §3.4: a quan_sat session ends by itself at duration_minutes + 15'
     worker_lost_notice_s: int = 15  # v2 §3.6: no worker event this long in a room -> HR is told once
     worker_lost_hr_s: int = 120    # v2 §3.6: screening/ai: this long -> awaiting_hr (a system fault)
+    hr_reminder_hours: tuple[int, ...] = (24, 48, 72)  # v2 §3.2: HR is reminded this long after awaiting_hr began, then left alone
     mic_muted_s: int = 5           # S2: own mic muted this long while an answer is awaited -> one fixed line
 
 
