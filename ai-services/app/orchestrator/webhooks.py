@@ -5,14 +5,17 @@ in send order. It stores and delivers nothing (the outbox does), and it never pu
 candidate text, CV/JD, recording URLs or keys into a message: the only free text is the fixed ``NotifyHr`` message.
 Per call the order is: for each trace step ``state_changed``, ``notice``, ``hr_reminder``, ``timer_warning``; then
 ``progress`` when it changed and no warning carried it; then, diffed from the two contexts, ``part_closed`` for each
-newly closed quiz / problem; then ``checkpoint`` for each proctor mark that is new or changed (diffed by id).
+newly closed quiz / problem; then ``answer_recorded`` for each main question whose answer is newly finished
+(``screening``/``ai`` only; ids and times, never candidate or question text); then ``checkpoint`` for each proctor
+mark that is new or changed (diffed by id).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from app.contracts import ClosedPart, EndReason, InterviewContext, InterviewState as S
+from app.contracts import ClosedPart, EndReason, InterviewContext, InterviewState as S, SessionPhase
+from app.orchestrator.fsm import _side_turns, ai_speaks, planned_qa
 from app.orchestrator.hr_decision import hr_decision_of
 from app.orchestrator.progress import progress_v2
 
@@ -84,6 +87,75 @@ def _part_closed(after: InterviewContext, closed: ClosedPart) -> dict[str, Any]:
             "reason": closed.reason, "closed_at": closed.closed_at}
 
 
+def _asked_main(ctx: InterviewContext) -> int:
+    """How many main Q&A questions have been asked: the highest ``main_index`` seen, plus one."""
+    return max((q.main_index + 1 for q in ctx.question_log
+                if q.phase == SessionPhase.qa and q.main_index is not None), default=0)
+
+
+def answers_finished(ctx: InterviewContext) -> int:
+    """Main questions whose answer is finished (``screening``/``ai`` only, else 0). Question ``k`` is finished once a
+    main question after it was asked, or once the Q&A part is over: the state is not ``in_qa`` and not ``disconnected``
+    / ``awaiting_hr`` on the way back to it (``resume_to``). The count only grows, so ``range(before, after)`` is
+    the set of newly finished questions."""
+    if not ai_speaks(ctx):
+        return 0
+    asked = _asked_main(ctx)
+    away = ctx.state in (S.disconnected, S.awaiting_hr) and ctx.resume_to == S.in_qa
+    return asked if ctx.state != S.in_qa and not away else max(asked - 1, 0)
+
+
+def _secs(ctx: InterviewContext, ts: float) -> float:
+    return round(ts - t0_of(ctx), 1)
+
+
+def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
+    """``data`` of ``session.answer_recorded`` for main question ``k``: ids and times only, no candidate text.
+
+    ``asked_at_s`` is the AI turn that asked it; ``answer_start_s`` / ``answer_end_s`` are the first and last
+    candidate turn between it and the next main question (or the end of the part), ``None`` when there is none.
+    They are an approximation (F26): the worker sends no per-segment ASR times, so the start is the first ASR
+    fragment's arrival time when the turn has one, else the turn's own time, and a merged turn (S4) is restamped
+    to its last fragment. Follow-ups are the AI's non-main, non-side lines in that span.
+    """
+    planned = planned_qa(ctx)
+    live = [h for h in ctx.hr_questions if h.phase == SessionPhase.qa]
+    base = len(planned) - len(live)
+    if k >= base and k - base < len(live):
+        question_id, source = live[k - base].id, "hr_live"
+    else:
+        question_id, source = (planned[k].question_id if k < len(planned) else None), "hr"
+    mains = [q for q in ctx.question_log if q.phase == SessionPhase.qa and q.main_index is not None]
+    asked = next((q for q in mains if q.main_index == k), None)
+    turns = ctx.transcript.turns
+    record: dict[str, Any] = {"question_id": question_id, "source": source, "asked_at_s": None,
+                              "answer_start_s": None, "answer_end_s": None, "follow_ups": []}
+    if asked is None:
+        return record
+    ask_turn = turns[asked.turn_index] if asked.turn_index is not None and asked.turn_index < len(turns) else None
+    record["asked_at_s"] = _secs(ctx, ask_turn.ts if ask_turn is not None and ask_turn.ts is not None else asked.ts)
+    if asked.turn_index is None:
+        return record
+    later = [q.turn_index for q in mains if q.main_index > k and q.turn_index is not None]
+    stop = min(later, default=len(turns))
+    side = _side_turns(ctx)
+    answers = [i for i in range(asked.turn_index + 1, stop)
+               if turns[i].role == "candidate" and turns[i].phase == SessionPhase.qa and turns[i].ts is not None]
+    if answers:
+        first = answers[0]
+        fragments = [e.ts for e in ctx.asr_log if e.turn_index == first]
+        record["answer_start_s"] = _secs(ctx, min([turns[first].ts, *fragments]))
+        record["answer_end_s"] = _secs(ctx, turns[answers[-1]].ts)
+    main_turns = {q.turn_index for q in mains}
+    record["follow_ups"] = [
+        {"text": turns[i].content, "asked_at_s": _secs(ctx, turns[i].ts)}
+        for i in range(asked.turn_index + 1, stop)
+        if turns[i].role == "agent" and turns[i].phase == SessionPhase.qa and turns[i].ts is not None
+        and i not in side and i not in main_turns
+    ]
+    return record
+
+
 def build_webhooks(before: InterviewContext, after: InterviewContext, trace: list[dict[str, Any]], *,
                    start_seq: int, ts: float) -> list[dict[str, Any]]:
     """The webhooks of one call, ``seq`` = ``start_seq + 1, + 2...``; a v1 context (``before.spec is None``) makes none."""
@@ -112,6 +184,8 @@ def build_webhooks(before: InterviewContext, after: InterviewContext, trace: lis
         items.append(("session.progress", {"progress": progress, "timer_warning": None}))
     for closed in after.closed_parts[len(before.closed_parts):]:
         items.append(("session.part_closed", _part_closed(after, closed)))
+    for k in range(answers_finished(before), answers_finished(after)):
+        items.append(("session.answer_recorded", answer_record(after, k)))
     seen = {cp.checkpoint_id: cp for cp in before.proctor_checkpoints}
     for cp in after.proctor_checkpoints:  # silent marks, HR only; the mark holds counts, kind and times, never speech
         if seen.get(cp.checkpoint_id) != cp:
