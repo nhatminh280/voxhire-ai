@@ -577,14 +577,61 @@ async def test_observed_turn_after_the_end_is_dropped():
     assert rig.client.events == []
 
 
-async def test_observed_turn_waits_for_bootstrap():
+async def test_observed_turn_before_bootstrap_is_dropped_without_waiting(caplog):
+    """M1: a line heard before the bootstrap never holds the speaker's STT loop (it used to wait up to 200 s)."""
+    caplog.set_level(logging.DEBUG)
+    rig = V2Rig(silent=True, ready=False)
+    await asyncio.wait_for(rig.driver.on_observed_turn("candidate", "Mật khẩu-ứng-viên"), 0.5)
+    await asyncio.wait_for(rig.driver.on_observed_turn("interviewer", "xin chào", participant_id="iv-s-1-1"), 0.5)
+    assert rig.client.events == []
+    assert "Mật khẩu-ứng-viên" not in caplog.text and "xin chào" not in caplog.text  # counts only
+    assert "(2 so far)" in caplog.text
+    rig.driver._ready.set()
+    await rig.driver.on_observed_turn("candidate", "sau bootstrap")
+    assert rig.types == ["candidate_spoke"]  # after the bootstrap lines go out as before
+
+
+async def test_observed_turn_does_not_wait_for_a_bootstrap_that_never_ends():
     rig = V2Rig(silent=True, ready=False)
     task = asyncio.create_task(rig.driver.on_observed_turn("candidate", "xin chào"))
     await asyncio.sleep(0)
-    assert rig.client.events == []
-    rig.driver._ready.set()
-    await task
-    assert rig.types == ["candidate_spoke"]
+    assert task.done()  # returned at once: the STT consume loop stays free
+
+
+# ---------- I1: candidate_left for a candidate who never comes ----------
+
+async def test_on_candidate_absent_sends_candidate_left_once_with_an_event_id():
+    rig = V2Rig(silent=False, backend=False, ready=False, default_state="disconnected")
+    assert await rig.driver.on_candidate_absent() is True
+    assert await rig.driver.on_candidate_absent() is True  # again: nothing more is sent
+    assert rig.types == ["candidate_left"] and rig.client.events[0]["event_id"]
+    assert rig.driver.away is False  # not a drop: nothing else changes in the driver
+
+
+async def test_on_candidate_absent_is_false_when_the_send_fails_and_can_be_retried():
+    rig = V2Rig(silent=True, ready=False, script={"candidate_left": [httpx.ConnectError("x")]})
+    assert await rig.driver.on_candidate_absent() is False
+    assert await rig.driver.on_candidate_absent() is True
+    assert rig.types == ["candidate_left", "candidate_left"]
+
+
+async def test_on_candidate_absent_is_a_no_op_for_v1_and_after_the_end():
+    rig = V2Rig(contract="v1", backend=False)
+    assert await rig.driver.on_candidate_absent() is False
+    rig2 = V2Rig(silent=True)
+    rig2.driver.ended = True
+    assert await rig2.driver.on_candidate_absent() is False
+    assert rig.client.events == [] and rig2.client.events == []
+
+
+async def test_bootstrap_after_an_absent_left_rejoins_and_a_later_close_tells_again():
+    rig = V2Rig(silent=True, ready=False, default_state="disconnected")
+    await rig.driver.on_candidate_absent()
+    await rig.driver.bootstrap(view("disconnected"))
+    assert rig.types[:2] == ["candidate_left", "candidate_rejoined"]  # (the fake server keeps answering disconnected)
+    n = len(rig.types)
+    await rig.driver.on_session_closed()
+    assert rig.types[n:] == ["candidate_left"]  # _left_sent was reset by the bootstrap
 
 
 # ---------- send_event ----------

@@ -58,6 +58,10 @@ FETCH_RETRY_S = 1.0  # the first ``GET /sessions/{id}``: pause before the second
 # ``shutdown_process_timeout`` (10 s) when the worker process is closed gracefully. The leave sequence of the entrypoint is
 # the room disconnect (5 s, agent.py) + ``candidate_left`` (this bound): 9 s, inside the 15 s.
 CLOSE_TIMEOUT_S = 4.0
+# I1: a job that waits for the candidate in a part (the states below) and still sees nobody after this long tells the server
+# once (``candidate_left``); the server's rejoin window then decides (-> awaiting_hr) instead of the part running on for ever
+ABSENT_GRACE_S = 30.0
+_PART_STATES = frozenset({"in_quiz", "in_qa", "in_coding", "in_closing"})
 _BACKGROUND_WAIT_S = 3.0  # bound for in-flight drop / rejoin calls at cleanup
 _JOB_ID_FALLBACK = "job"
 
@@ -112,12 +116,24 @@ async def _first_view(client: Any, sid: str) -> dict:
 
 
 async def wait_for_candidate(
-    room: Any, sid: str, poll: Callable[[], Awaitable[dict]], every_s: float
+    room: Any,
+    sid: str,
+    poll: Callable[[], Awaitable[dict]],
+    every_s: float,
+    on_absent: Callable[[], Awaitable[bool]] | None = None,
+    grace_s: float | None = None,
 ) -> bool:
     """Wait until ``candidate-<sid>`` is in the room (True). Every ``every_s`` the session is read with ``poll``; a view in
-    an end state means nobody is coming (False). A failed poll is logged and tried again. Cancelling stops the wait."""
+    an end state means nobody is coming (False). A failed poll is logged and tried again. Cancelling stops the wait.
+
+    I1: with ``on_absent``, once ``grace_s`` (default ``ABSENT_GRACE_S``) passed without the candidate and the polled view
+    is in a part (``in_*``), ``on_absent`` runs (returns True when done; a False is tried again at the next poll) and the
+    wait goes on: the server's rejoin window ends the session, the poll then sees it."""
     identity = candidate_identity(sid)
     arrived = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    absent_at = loop.time() + (ABSENT_GRACE_S if grace_s is None else grace_s)
+    told = on_absent is None
 
     def _check(*_: Any) -> None:
         if identity in room.remote_participants:
@@ -127,8 +143,9 @@ async def wait_for_candidate(
     try:
         _check()
         while not arrived.is_set():
+            wait_s = every_s if told else min(every_s, max(0.0, absent_at - loop.time()))
             with suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(arrived.wait(), every_s)
+                await asyncio.wait_for(arrived.wait(), wait_s)
             if arrived.is_set():
                 break
             try:
@@ -138,6 +155,10 @@ async def wait_for_candidate(
                 continue
             if view.get("state") in END_STATES:
                 return False
+            if not told and loop.time() >= absent_at and view.get("state") in _PART_STATES and not arrived.is_set():
+                told = bool(await on_absent())
+                logger.info("v2 job %s: candidate absent in %s: candidate_left %s", sid, view.get("state"),
+                            "sent" if told else "failed")
         return True
     finally:
         off = getattr(room, "off", None)
@@ -147,18 +168,23 @@ async def wait_for_candidate(
 
 
 async def await_candidate_view(
-    room: Any, sid: str, view: dict, fetch: Callable[[], Awaitable[dict]], closed: asyncio.Event
+    room: Any,
+    sid: str,
+    view: dict,
+    fetch: Callable[[], Awaitable[dict]],
+    closed: asyncio.Event,
+    on_absent: Callable[[], Awaitable[bool]] | None = None,
 ) -> dict | None:
     """``wait_for_candidate`` that also stops when ``closed`` is set; returns the freshest view for the bootstrap (read once
     more after the wait: the state may have moved while the candidate was coming), or None when the session ended / the job
-    closed meanwhile."""
+    closed meanwhile. ``on_absent``: see ``wait_for_candidate`` (I1)."""
     latest = {"view": view}
 
     async def poll() -> dict:
         latest["view"] = await fetch()
         return latest["view"]
 
-    waiter = asyncio.create_task(wait_for_candidate(room, sid, poll, WAIT_POLL_S))
+    waiter = asyncio.create_task(wait_for_candidate(room, sid, poll, WAIT_POLL_S, on_absent))
     gate = asyncio.create_task(closed.wait())
     try:
         await asyncio.wait({waiter, gate}, return_when=asyncio.FIRST_COMPLETED)
@@ -358,7 +384,7 @@ async def _run_silent(
                 ctx.room, sid, lambda: adapter.stream(), on_final, closed, lambda code: reporter.report("stt", code)
             ).start()
         gone = not candidate_present(ctx.room, sid)
-        fresh = await await_candidate_view(ctx.room, sid, view, driver.fetch_view, closed)
+        fresh = await await_candidate_view(ctx.room, sid, view, driver.fetch_view, closed, driver.on_candidate_absent)
         if fresh is None:  # the session ended (or the job closed) before the candidate came: nothing to tell the server
             gone = False
         else:

@@ -763,9 +763,8 @@ async def _run_orchestrator_session(
         **({"contract": "v2", "event_ids": v2.event_ids, "t0": lambda: t0_box[0](),
             "candidate_in_room": lambda: candidate_present(ctx.room, interview_id)} if v2 is not None else {}),
     )
-    if v2 is not None:  # F1: the keepalive starts now, so a wait for the candidate is covered too
+    if v2 is not None:
         driver.set_mode(v2.view)
-        driver.start_keepalive()
     mirror = _RoomMirror(ctx.room, _hr_identity(interview_id)) if v2 is None else HrMirrorV2(ctx.room, interview_id)
     driver.on_view = mirror.on_view  # every Orchestrator reply: ui:progress + HR's queue
     try:
@@ -909,13 +908,16 @@ async def _run_orchestrator_session(
 
     @ctx.room.on("participant_connected")
     def _on_participant_back(participant) -> None:  # noqa: ANN001 (livekit Participant)
-        nonlocal away, rejoin_timer, candidate_out
+        nonlocal away, rejoin_timer, candidate_out, expiring
         if v2 is not None and _is_candidate(participant):
             candidate_out = False
         if not closed.is_set():
             mirror.republish()  # a reloaded page or a late HR observer gets the state again
-        if not _is_candidate(participant) or closed.is_set() or not away or expiring:
+        # v1: after the local window ran out the return is ignored. v2 (M2): the server's rejoin hold may still accept
+        # them, so it decides: candidate_rejoined goes out and its reply says if it is too late (an end state ends the job)
+        if not _is_candidate(participant) or closed.is_set() or not away or (expiring and v2 is None):
             return
+        expiring = False
         away = False
         if rejoin_timer is not None:
             rejoin_timer.cancel()
@@ -942,6 +944,10 @@ async def _run_orchestrator_session(
             _mic_event(participant, publication, True)
 
     closed_wait: asyncio.Task | None = None
+    if v2 is not None:
+        # F1: the keepalive starts here, before the connect and the wait for the candidate, so both are covered (nothing
+        # awaits between the driver and here). M3: it stops on any exit of the try below (``except``) or of the leave.
+        driver.start_keepalive()
     try:
         await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
         if v2 is not None:  # interviewers / HR joining or leaving, told to the Orchestrator (spec 5.2)
@@ -962,7 +968,9 @@ async def _run_orchestrator_session(
         )
         if v2 is not None:
             # F4: the Q&A resumes only once the candidate is in the room; the view is read again after the wait
-            view = await await_candidate_view(ctx.room, interview_id, view, driver.fetch_view, closed)
+            view = await await_candidate_view(
+                ctx.room, interview_id, view, driver.fetch_view, closed, driver.on_candidate_absent
+            )
             if view is None:  # the session ended (or the job closed) while nobody was there: nothing to tell the server
                 candidate_out = False
                 closed.set()
@@ -984,6 +992,10 @@ async def _run_orchestrator_session(
                 await asyncio.wait_for(asyncio.shield(closed_wait), timeout=_ORCH_TICK_S)
             except asyncio.TimeoutError:
                 pass
+    except BaseException:
+        if v2 is not None:  # M3: the job failed before the leave: nothing else would stop the keepalive
+            driver.mark_ended()
+        raise
     finally:
         if rejoin_timer is not None:
             rejoin_timer.cancel()
@@ -999,6 +1011,7 @@ async def _run_orchestrator_session(
                 ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S
             )
         finally:
+            driver.mark_ended()  # M3: also when the leave itself was cut short: the keepalive must not outlive the job
             proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
     if background:  # let an in-flight drop/rejoin finish before cancelling what is left
         await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)

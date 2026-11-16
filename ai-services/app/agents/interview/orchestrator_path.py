@@ -294,6 +294,7 @@ class OrchestratorDriver:
         self.ended = False  # stop forwarding events / speaking
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
         self._left_sent = False  # candidate_left reached the server and no rejoin since
+        self._observed_dropped = 0  # quan_sat lines heard before the bootstrap (dropped, M1)
         self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
         self._end_task: asyncio.Task | None = None  # the (shielded) backend end, kept to be awaited
         self._healed = False  # I2: one self-heal rejoin per fall into disconnected
@@ -681,6 +682,8 @@ class OrchestratorDriver:
         if self._v2 and "session_type" in view:
             self.set_mode(view)
         self.start_keepalive()  # before the bootstrap: its own replay (R20) can play for longer than 15 s
+        if self._v2:
+            self._left_sent = False  # I1: a candidate_left sent while waiting for them is answered by this bootstrap
         try:
             await self._bootstrap(view)
         finally:
@@ -797,6 +800,29 @@ class OrchestratorDriver:
             logger.warning("orchestrator candidate_left failed: %s", self._why(exc))
             return
         await self._handle(resp, heal=False)  # R21: a terminal reply still ends
+
+    @_never_raise
+    async def on_candidate_absent(self) -> bool:
+        """v2 (I1): the candidate has not shown up for a re-dispatched job that waits for them in a part: tell the server
+        once (``candidate_left``, through the one driver) so its rejoin window takes over instead of the session sitting
+        in the part for ever. Not a drop: ``away`` stays as it is and ticks are not paused (nothing runs before the
+        bootstrap, which answers with ``candidate_rejoined`` if they come). True when done (or already told), False when
+        the send failed (the caller may try again)."""
+        if not self._v2 or self.ended:
+            return False
+        if self._left_sent:
+            return True
+        try:
+            async with self._send_lock:
+                if self._left_sent or self.ended:
+                    return self._left_sent
+                resp = await self._post({"type": "candidate_left"})
+                self._left_sent = not resp.get("rejected")  # inside the lock: a close in flight must not send it twice
+        except Exception as exc:  # noqa: BLE001 - the wait tries again at its next poll
+            logger.warning("orchestrator candidate_left (absent) failed: %s", self._why(exc))
+            return False
+        await self._handle(resp, speak=False, heal=False)  # a terminal reply still ends
+        return True
 
     @_never_raise
     async def on_window_expired(self, *, retry_s: float = EXPIRY_RETRY_S,
@@ -1118,7 +1144,12 @@ class OrchestratorDriver:
             parts = [text[i:i + OBSERVED_TEXT_MAX] for i in range(0, len(text), OBSERVED_TEXT_MAX)]
             events = [{"type": "interviewer_spoke", "participant_id": participant_id, "name": name[:OBSERVED_NAME_MAX],
                        "text": part, **(_asr_body(asr) if i == 0 else {})} for i, part in enumerate(parts)]
-        await self._wait_ready()
+        if not self._ready.is_set():
+            # M1: never hold the speaker's STT loop on the bootstrap (it can take minutes, the server would refuse the
+            # line anyway): a line heard before it is dropped, counts only
+            self._observed_dropped += 1
+            logger.info("observed %s line before the bootstrap dropped (%d so far)", role, self._observed_dropped)
+            return
         for event in events:
             if self.ended:
                 return

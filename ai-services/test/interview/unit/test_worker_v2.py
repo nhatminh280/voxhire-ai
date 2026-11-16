@@ -565,6 +565,7 @@ async def test_quan_sat_finals_go_to_the_orchestrator_per_speaker(monkeypatch):
     task = run(ctx)
     await until(lambda: FakeTranscriber.instances)
     (tr,) = FakeTranscriber.instances
+    await until(lambda: "tick" in types(client))  # the bootstrap ran (a line heard before it is dropped, M1)
     await tr.on_final(Speaker("candidate", CAND, "An"), "em xin chào")
     await tr.on_final(Speaker("interviewer", "iv-s1-1", "Bình"), "mời bạn giới thiệu")
     spoke = [e for e in client.events if e["type"] in ("candidate_spoke", "interviewer_spoke")]
@@ -953,3 +954,205 @@ async def test_the_leave_sequences_own_room_disconnect_does_not_start_the_procto
     await finish(run(ctx))
     await until(lambda: "worker_closed" in order)
     assert order.index("on_session_closed:done") < order.index("worker_closed")
+
+
+# ---------- final fix wave: I1 (absent candidate), M1, M2, M3 ----------
+
+@pytest.fixture
+def short_grace(monkeypatch):
+    monkeypatch.setattr(worker_v2, "ABSENT_GRACE_S", 0.1)
+
+
+async def test_wait_for_candidate_tells_absent_once_after_the_grace_in_a_part(short_grace):
+    room = FakeRoom()
+    told: list[int] = []
+
+    async def poll():
+        return {"state": "in_qa"}
+
+    async def on_absent():
+        told.append(1)
+        return True
+
+    waiter = asyncio.create_task(wait_for_candidate(room, SID, poll, 0.02, on_absent))
+    await asyncio.sleep(0.05)
+    assert told == []  # inside the grace
+    await until(lambda: told)
+    await asyncio.sleep(0.15)
+    assert told == [1] and not waiter.done()  # once, and the wait goes on
+    room.remote_participants[CAND] = person(CAND)
+    room.emit("participant_connected", person(CAND))
+    assert await asyncio.wait_for(waiter, WAIT) is True
+
+
+@pytest.mark.parametrize("state", ["scheduled", "precheck", "disconnected", "awaiting_hr"])
+async def test_wait_for_candidate_tells_nothing_outside_a_part(short_grace, state):
+    room = FakeRoom()
+    polls = iter([{"state": state}] * 12 + [{"state": "canceled"}])
+
+    async def poll():
+        return next(polls)
+
+    async def on_absent():
+        pytest.fail("the server already handles this state")
+
+    assert await asyncio.wait_for(wait_for_candidate(room, SID, poll, 0.02, on_absent), WAIT) is False
+
+
+async def test_wait_for_candidate_does_not_tell_when_the_candidate_comes_inside_the_grace(monkeypatch):
+    monkeypatch.setattr(worker_v2, "ABSENT_GRACE_S", 0.3)
+    room = FakeRoom()
+
+    async def poll():
+        return {"state": "in_qa"}
+
+    async def on_absent():
+        pytest.fail("the candidate came in time")
+
+    waiter = asyncio.create_task(wait_for_candidate(room, SID, poll, 0.02, on_absent))
+    await asyncio.sleep(0.05)
+    room.remote_participants[CAND] = person(CAND)
+    room.emit("participant_connected", person(CAND))
+    assert await asyncio.wait_for(waiter, WAIT) is True
+
+
+async def test_wait_for_candidate_tries_again_when_the_tell_failed(short_grace):
+    room = FakeRoom()
+    answers = iter([False, True])
+    calls: list[int] = []
+
+    async def poll():
+        return {"state": "in_coding"}
+
+    async def on_absent():
+        calls.append(1)
+        return next(answers)
+
+    waiter = asyncio.create_task(wait_for_candidate(room, SID, poll, 0.02, on_absent))
+    await until(lambda: len(calls) == 2)
+    await asyncio.sleep(0.15)
+    assert len(calls) == 2  # told: no third
+    waiter.cancel()
+    await asyncio.gather(waiter, return_exceptions=True)
+
+
+@pytest.mark.parametrize("session_type,mode,state", [
+    ("oa", None, "in_quiz"), ("screening", "quan_sat", "in_qa"), ("screening", "ai", "in_qa")])
+async def test_absent_candidate_in_a_part_gets_candidate_left_once_in_every_mode(monkeypatch, short_grace,
+                                                                                  session_type, mode, state):
+    """I1: a re-dispatched worker finds the part running and nobody in the room."""
+    if session_type == "screening" and mode == "ai":
+        client, ctx, session = ai_setup(monkeypatch, state, script={
+            "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")], "tick": [view("in_qa")]})
+    else:
+        if mode == "quan_sat":
+            client, _ = quan_sat_setup(monkeypatch, state)
+        else:
+            forbid_voice(monkeypatch)
+            client = SessionClient(session_type, mode, state)
+            use_client(monkeypatch, client)
+        session = None
+        ctx = FakeCtx()
+    task = run(ctx)
+    await until(lambda: "candidate_left" in types(client))
+    left = next(e for e in client.events if e["type"] == "candidate_left")
+    assert left["event_id"]
+    await asyncio.sleep(0.2)
+    assert types(client).count("candidate_left") == 1  # once
+    assert set(types(client)) == {"candidate_left"}  # and nothing else: nobody is there to bootstrap with
+    # the server's rejoin window ran out: the poll sees the end state and the job leaves without a word more
+    client.state = "awaiting_hr"
+    await finish(task)
+    await until(lambda: "worker_closed" in types(client))
+    assert types(client).count("candidate_left") == 1
+
+
+async def test_absent_then_arriving_candidate_is_rejoined_by_the_bootstrap(monkeypatch, short_grace):
+    forbid_voice(monkeypatch)
+    client = SessionClient("oa", None, "in_quiz", script={"candidate_rejoined": [view("in_quiz")]})
+    use_client(monkeypatch, client)
+    ctx = FakeCtx()
+    task = run(ctx)
+    await until(lambda: "candidate_left" in types(client))
+    client.state = "disconnected"  # what GET answers now
+    ctx.room.remote_participants[CAND] = person(CAND)
+    ctx.room.emit("participant_connected", person(CAND))
+    await until(lambda: "candidate_rejoined" in types(client))
+    assert types(client)[:2] == ["candidate_left", "candidate_rejoined"]
+    client.script["tick"] = [view("awaiting_hr")]
+    await finish(task)
+
+
+async def test_no_candidate_left_while_the_state_is_not_a_part(monkeypatch, short_grace):
+    forbid_voice(monkeypatch)
+    client = SessionClient("oa", None, "precheck")
+    use_client(monkeypatch, client)
+    ctx = FakeCtx()
+    task = run(ctx)
+    await asyncio.sleep(0.3)
+    assert client.events == []
+    client.state = "canceled"
+    await finish(task)
+
+
+async def test_ai_mode_candidate_back_after_the_local_window_is_still_rejoined(monkeypatch):  # M2
+    """The server's 60 s hold may still accept a return the worker's own window already gave up on."""
+    client, ctx, session = ai_setup(monkeypatch, "in_qa", script={
+        "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")]})
+    monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: 0.05)
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client))
+    del ctx.room.remote_participants[CAND]
+    ctx.room.emit("participant_disconnected", person(CAND, reason=NETWORK_DROP))
+    await until(lambda: types(client).count("candidate_left") == 2)
+    client.script["tick"] = [view("disconnected")] * 500  # the server's own deadline is not due yet
+    ticks = types(client).count("tick")
+    await until(lambda: types(client).count("tick") > ticks)  # the local timer fired: it is ticking out
+    ctx.room.remote_participants[CAND] = person(CAND)
+    ctx.room.emit("participant_connected", person(CAND))
+    await until(lambda: types(client).count("candidate_rejoined") == 2)  # the server decides, not the worker
+    session.emit("close", None)
+    await finish(task)
+
+
+async def test_ai_mode_the_server_can_still_refuse_a_late_return(monkeypatch):  # M2
+    client, ctx, session = ai_setup(monkeypatch, "in_qa", script={
+        "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa"), view("awaiting_hr")]})
+    monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: 0.05)
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client))
+    del ctx.room.remote_participants[CAND]
+    ctx.room.emit("participant_disconnected", person(CAND, reason=NETWORK_DROP))
+    await until(lambda: types(client).count("candidate_left") == 2)
+    client.script["tick"] = [view("disconnected")] * 500  # the server's own deadline is not due yet
+    ticks = types(client).count("tick")
+    await until(lambda: types(client).count("tick") > ticks)
+    ctx.room.remote_participants[CAND] = person(CAND)
+    ctx.room.emit("participant_connected", person(CAND))
+    await finish(task)  # the reply is an end state: the job ends by itself
+    assert types(client).count("candidate_rejoined") == 2
+
+
+async def test_ai_mode_keepalive_is_stopped_when_the_path_raises_before_the_leave(monkeypatch):  # M3
+    client, ctx, session = ai_setup(monkeypatch, "in_qa")
+    drivers: list[OrchestratorDriver] = []
+    orig_init = OrchestratorDriver.__init__
+
+    def init(self, *a, **k):
+        orig_init(self, *a, **k)
+        drivers.append(self)
+
+    monkeypatch.setattr(OrchestratorDriver, "__init__", init)
+
+    async def boom(**kw):
+        raise RuntimeError("connect failed")
+
+    monkeypatch.setattr(ctx, "connect", boom)
+    ctx.room.remote_participants[CAND] = person(CAND)
+    await finish(run(ctx))  # run_v2_session ends the job instead of raising
+    (driver,) = drivers
+    await asyncio.sleep(0)
+    assert driver._keepalive_task is None and driver.ended
+    assert len(ctx.shutdowns) == 1
