@@ -1,7 +1,7 @@
 # judge (bản nháp Task 2)
 
-Judge chạy mã không tin cậy (lời giải ứng viên và lời giải trong bộ dữ liệu) mà **không cần container đặc quyền**. Bản này mới có lõi cô lập:
-`jail` + `run_tests`. API, socket server và compose do Task 3–4 thêm; README sẽ viết đủ ở Task 4.
+Judge chạy mã không tin cậy (lời giải ứng viên và lời giải trong bộ dữ liệu) mà **không cần container đặc quyền**. Bản này có lõi cô lập
+(`jail` + `run_tests`), runner server qua unix socket và compose của runner. API (`judge-api`) do Task 4 thêm; README sẽ viết đủ ở Task 4.
 
 ## Cấu trúc đã có
 
@@ -12,8 +12,11 @@ Judge chạy mã không tin cậy (lời giải ứng viên và lời giải tro
 | `runner/execute.py` | `run_process` (một tiến trình, đọc pipe có trần, kill nhóm) và `run_tests(job)` (một job, tuần tự từng test) |
 | `runner/languages.py` | `LANGS`: Python / JavaScript (function), Python 3 / C++17 / Java 17 (stdin), checker |
 | `harness/` | `py_function.py`, `js_function.js`, `py_checker.py` (chạy trong jail, chỉ stdlib) |
+| `runner/protocol.py` | khung 4 byte độ dài + JSON UTF-8; `send_job(sock, job, timeout_s)`; `RunnerUnavailable` (API đổi thành HTTP 503) |
+| `runner/server.py` | `python -m judge.runner.server`: nghe `/run/judge/runner.sock` (0660), worker chạy `run_tests`, `ping`, dọn hậu duệ còn sót |
 | `Dockerfile` | target `runtime` (python + node + jail) và `pipeline` (+ g++, JDK 17, pytest) |
-| `scripts/build.sh`, `scripts/test-sandbox.sh` | dựng ảnh; chạy `tests_sandbox` trong container cứng hoá |
+| `compose.judge.yml`, `compose.pipeline.yml` | project `voxhire-judge`: `judge-runner` cứng hoá; overlay pipeline (4 worker, `exec`, ảnh pipeline) |
+| `scripts/build.sh`, `scripts/up.sh`, `scripts/test-sandbox.sh` | dựng ảnh; bật / tắt stack (`up.sh prod\|pipeline\|down`); chạy `tests_sandbox` trong container cứng hoá |
 
 ```bash
 judge/scripts/build.sh pipeline           # voxhire-judge:pipeline (runtime: voxhire-judge:runtime)
@@ -21,9 +24,32 @@ judge/scripts/test-sandbox.sh             # toàn bộ tests_sandbox; thêm mộ
 ```
 
 `test-sandbox.sh` chạy với cờ cứng hoá của runner: `--network none --ipc none --read-only --user 10001:10000 --cap-drop ALL
---security-opt no-new-privileges --pids-limit 256 --memory 2g --tmpfs /work:rw,exec,nosuid,size=512m,uid=10001,gid=10000,mode=0750`.
-Compose của runner (Task 3) phải mang đúng các cờ này: `ipc: none` (không có /dev/shm, SysV IPC riêng) và `/work` là tmpfs thuộc uid runner mode 0750
-(`run_tests` từ chối chạy nếu `/work` không thuộc uid của nó, vì nó phải khoá `/work` chỉ đọc trong lúc ứng viên chạy).
+--security-opt no-new-privileges --pids-limit 256 --memory 2g --tmpfs /work:rw,exec,nosuid,size=512m,uid=10001,gid=10000,mode=0750`
+(thêm tmpfs `/run/judge` thuộc uid runner cho socket tạm của `test_server.py`; `tests_sandbox/conftest.py` khoá nó 0550 như production).
+`compose.judge.yml` mang đúng các cờ này: `ipc: none` (không có /dev/shm, SysV IPC riêng) và `/work` là tmpfs thuộc uid runner mode 0750
+(`run_tests` từ chối chạy nếu `/work` không thuộc uid của nó, vì nó phải khoá `/work` chỉ đọc trong lúc ứng viên chạy). Socket **không** nằm trong `/work`.
+
+```bash
+judge/scripts/up.sh pipeline    # build.sh pipeline + docker compose -p voxhire-judge -f compose.judge.yml -f compose.pipeline.yml up -d
+judge/scripts/up.sh down        # tắt stack (volume judge-sock giữ lại)
+```
+
+## Runner server
+
+- Khung: 4 byte độ dài big-endian + JSON UTF-8, một yêu cầu và một trả lời mỗi kết nối. Khung sai (độ dài 0, quá 128 MB, không phải JSON object,
+  đứt giữa chừng, im lặng quá 30 s) thì server đóng kết nối không trả lời; job đúng khung nhưng sai nội dung thì trả `{"error": "..."}`.
+  `{"op": "ping"}` → `{"ok": true, "workers": n, "busy": k}` (trả lời ngay cả khi mọi worker đang bận).
+- `send_job` ném `RunnerUnavailable` khi không kết nối được (không có socket, từ chối, thiếu quyền), runner đóng kết nối không trả lời / trả lỗi,
+  hoặc quá `timeout_s`. Job bị client bỏ rơi (đóng kết nối) khi còn xếp hàng thì không được chạy.
+- **Tuần tự theo mặc định.** Ứng viên của hai job chạy song song cùng uid 10001 nên không cô lập được nhau (thấy file, pipe, tiến trình của nhau);
+  chấm thật phải tuần tự. Server từ chối khởi động với `JUDGE_WORKERS>1` trừ khi `JUDGE_ALLOW_PARALLEL=1` (chỉ overlay pipeline đặt, `JUDGE_WORKERS=4`:
+  dây chuyền chạy mã trong bộ dữ liệu, không phải bài nộp). Nếu sau này cần chấm thật song song thì mỗi worker phải có uid riêng.
+- Khởi động: `PR_SET_DUMPABLE=0`, `PR_SET_CHILD_SUBREAPER`, dọn `/work`, rồi `chmod 0750 /run/judge`, gỡ socket cũ, bind, socket 0660 (nhóm judge 10000
+  để uid 10002 của API kết nối được), `chmod 0550 /run/judge`. Ứng viên cùng uid nhưng không chmod được (seccomp) nên không xoá / đổi tên / thay socket được.
+- Sau mỗi job, khi không còn job nào chạy (nghĩa là ngay sau job nếu một worker), server SIGKILL mọi hậu duệ còn sót (quét `/proc/*/stat` theo chuỗi ppid),
+  thu xác zombie và dọn `/work`, **rồi mới** trả kết quả. Với nhiều worker việc quét chờ lúc rảnh hoàn toàn để không giết job đang chạy.
+- `run_tests` chạy trong luồng worker sống suốt đời server (jail dùng `PR_SET_PDEATHSIG`, gắn với luồng đã spawn nó).
+- Chỉ đọc `JUDGE_SOCKET` (mặc định `/run/judge/runner.sock`), `JUDGE_WORKERS`, `JUDGE_ALLOW_PARALLEL`; container runner không có `env_file` và không giữ khoá nào.
 
 ## Mô hình bảo vệ (tóm tắt)
 
@@ -59,12 +85,12 @@ Harness Python tự đọc JSON bằng module C `_json` và tự ghi cho các ki
 
 ## Giới hạn đã biết
 
-- Cùng uid: không còn đường ghi ra ngoài thư mục của test trong `/work`, nhưng `/run/judge` (socket của runner, cùng uid) chỉ an toàn khi Task 3
-  đặt nó 0550 sau khi bind; chmod / chown / xattr / mount bị seccomp chặn nên ứng viên không tự mở khoá được.
+- Cùng uid: không còn đường ghi ra ngoài thư mục của test trong `/work`; `/run/judge` (socket của runner) được server đặt 0550 sau khi bind,
+  chmod / chown / xattr / mount bị seccomp chặn nên ứng viên không tự mở khoá được.
 - Khoá `/work` có hiệu lực trong một tiến trình runner; nhiều job song song trong cùng tiến trình (`JUDGE_ALLOW_PARALLEL`) chỉ còn một khe ngắn lúc
   tạo / xoá thư mục và không dọn dư thừa khi còn job khác chạy.
 - Thread mặc định của glibc dùng `RLIMIT_STACK` (256 MB) làm kích thước stack, nên Python / C++ (có `RLIMIT_AS = memory_mb + 128`) không
   tạo được thread nếu không đặt stack nhỏ (`threading.stack_size`).
 - Node dùng stack mặc định của V8 (~10 800 khung đệ quy), không theo `RLIMIT_STACK`.
 - Node và JVM không có `RLIMIT_AS`: giới hạn bộ nhớ là cờ runtime + luật `rss > memory_mb` + OOM killer của container (ứng viên có `oom_score_adj=1000`).
-- `PR_SET_PDEATHSIG` gắn với *thread* đã spawn: gọi `run_tests` từ thread chờ kết quả (Task 3 đã phải làm vậy).
+- `PR_SET_PDEATHSIG` gắn với *thread* đã spawn: server gọi `run_tests` từ luồng worker sống suốt đời, không từ luồng dùng một lần.

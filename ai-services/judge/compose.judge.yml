@@ -1,0 +1,51 @@
+# Stack judge (project riêng `voxhire-judge`, không chung gì với docker-compose.yml của team). Chạy qua scripts/up.sh prod|pipeline.
+# Task 3: judge-runner. Task 4 thêm judge-api (uid 10002, cổng 127.0.0.1) dùng chung volume judge-sock.
+#
+# judge-runner chạy mã không tin cậy cùng uid với chính nó (10001): mọi cờ dưới đây là hàng rào, đừng bỏ cờ nào.
+#   - network_mode none, ipc none, rootfs chỉ đọc, cap_drop ALL, no-new-privileges, pids / mem / cpu có trần;
+#   - /work là tmpfs thuộc uid runner mode 0750 (run_tests từ chối chạy nếu không đúng thế) và KHÔNG chứa gì khác (không có socket ở đây);
+#   - không env_file, không khoá: runner không cần bí mật nào.
+name: voxhire-judge
+
+services:
+  judge-runner:
+    image: voxhire-judge:runtime
+    pull_policy: never # ảnh do scripts/build.sh dựng (gắn JUDGE_BUILD_ID); up.sh gọi nó trước khi `up`
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    command: ["python", "-m", "judge.runner.server"]
+    user: "10001:10000"
+    network_mode: none
+    ipc: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: "2"
+    tmpfs:
+      - /work:rw,nosuid,size=512m,uid=10001,gid=10000,mode=0750
+    volumes:
+      - judge-sock:/run/judge
+    environment:
+      JUDGE_WORKERS: "1" # chấm thật phải tuần tự (xem server.py); chỉ overlay pipeline được nâng lên
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys; from judge.runner.protocol import send_job; sys.exit(0 if send_job('/run/judge/runner.sock', {'op': 'ping'}, 3).get('ok') else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    restart: unless-stopped
+
+volumes:
+  judge-sock:
