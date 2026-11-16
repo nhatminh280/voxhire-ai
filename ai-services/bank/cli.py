@@ -1,6 +1,6 @@
 """CLI de dây chuyền kho đề. Chạy từ ai-services/:  .venv/bin/python -I bank/cli.py <lệnh> [tuỳ chọn]
 
-Lệnh hiện có: fetch, candidates, extract, verify, build, calibrate, report. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới.
+Lệnh hiện có: fetch, candidates, extract, verify, approve, build, calibrate, report. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới.
 Tuỳ chọn chung (đứng trước hoặc sau tên lệnh đều được): --problems-root, --data-dir, --judge-url, --judge-key-file.
 """
 import argparse
@@ -174,7 +174,21 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 @command(
-    "build", "dựng gói kho bank/dist/bank-<version>.json từ các bài đã kiểm định (pass, báo cáo còn mới, đã duyệt); bài chưa duyệt chỉ vào được với --allow-unreviewed (gói nháp)",
+    "approve", "ghi `approved` (người duyệt + digest nội dung đã kiểm định) vào problem.json của một bài pass có báo cáo còn mới; không sửa gì khác; sửa bài rồi kiểm định lại thì phải duyệt lại",
+    arg("problem", help="mã bài (p-0001) hoặc tên thư mục trong --problems-root"),
+    arg("--by", required=True, help="tên người duyệt"),
+)  # fmt: skip
+def cmd_approve(args: argparse.Namespace) -> int:
+    from bank import build as bank_build
+
+    problem_dir = _problem_dir(args.problems_root, args.problem)
+    approved = bank_build.approve_problem(problem_dir, args.by)
+    print(f"{bank_build.problem_label(problem_dir)} approved by {approved['by']} at {approved['at']} (package {approved['package_digest'][:12]})")
+    return 0
+
+
+@command(
+    "build", "dựng gói kho bank/dist/bank-<version>.json từ các bài đã kiểm định (pass, báo cáo còn mới, đã duyệt bằng `approve`); bài chưa duyệt chỉ vào được với --allow-unreviewed (gói nháp)",
     arg("--version", dest="bank_version", required=True, help="phiên bản gói, ví dụ 1 hoặc 2026.11 (tên file bank-<version>.json)"),
     arg("--allow-unreviewed", action="store_true", help="cho bài chưa `approved` vào gói; gói có draft: true"),
     arg("--out", type=Path, default=None, help="thư mục ghi (mặc định bank/dist/)"),
@@ -200,7 +214,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 
 @command(
-    "calibrate", "đo ref_a của gói kho trên judge của máy này để đặt giới hạn thời gian theo máy chấm; ghi <bank>.calibrate.json (hoặc --out); thoát 2 khi lỗi môi trường",
+    "calibrate", "đo ref_a của gói kho trên judge của máy này để đặt giới hạn thời gian theo máy chấm; ghi <bank>.calibrate.json (hoặc --out); thoát 0 khi mọi bài / ngôn ngữ đều đo được, 3 khi có mục unsupported (kết quả vẫn được ghi), 2 khi lỗi môi trường",
     arg("--bank", type=Path, required=True, help="gói kho bank-<version>.json (do build ghi)"),
     arg("--out", type=Path, default=None, help="file kết quả (mặc định cạnh gói: bank-<version>.calibrate.json)"),
 )  # fmt: skip
@@ -225,7 +239,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     print(f"calibrate {result['bank_version']}: {len(result['problems'])} measured, {len(result['unsupported'])} unsupported -> {out}")
     for u in result["unsupported"]:
         print(f"  unsupported {u['id']} {u['language']}: {u['reason']}")
-    return 0
+    return 3 if result["unsupported"] else 0  # 0 chỉ khi mọi bài / ngôn ngữ đều đo được
 
 
 @command("report", "tổng hợp report.json của mọi bài thành bank/BAO-CAO.md (kill rate vòng 0 / cuối so với baseline, loại nhầm, caveat)", arg("--out", type=Path, default=None, help="file ghi (mặc định bank/BAO-CAO.md)"))

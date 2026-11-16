@@ -262,7 +262,7 @@ def cli_run(tmp_path, monkeypatch):
 def test_cli_calibrate_writes_the_result_and_prints_only_counts(cli_run, tmp_path, capsys):
     bank = write_bank(tmp_path, bank_problem("p-8001"), bank_problem("p-8002", large=[[9, 9, 9]]), version="t7")
     out = tmp_path / "limits.json"
-    assert cli_run("--bank", str(bank), "--out", str(out)) == 0
+    assert cli_run("--bank", str(bank), "--out", str(out)) == 3  # M5: có mục unsupported → 3, kết quả vẫn được ghi
     text = capsys.readouterr()
     result = json.loads(out.read_text(encoding="utf-8"))
     assert [p["id"] for p in result["problems"]] == ["p-8001"] and [u["id"] for u in result["unsupported"]] == ["p-8002"]
@@ -270,6 +270,17 @@ def test_cli_calibrate_writes_the_result_and_prints_only_counts(cli_run, tmp_pat
     assert _FakeClient.seen == {"url": "http://judge.invalid:1", "key": "super-secret-key"}
     assert "super-secret-key" not in text.out + text.err + out.read_text(encoding="utf-8") and "def solution" not in text.out + out.read_text(encoding="utf-8")
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_cli_calibrate_exits_0_only_when_everything_was_measured(cli_run, tmp_path):
+    ok = write_bank(tmp_path, bank_problem("p-8001"), bank_problem("p-8002"), version="ok")
+    assert cli_run("--bank", str(ok)) == 0 and json.loads((tmp_path / "bank-ok.calibrate.json").read_text(encoding="utf-8"))["unsupported"] == []
+    mixed = write_bank(tmp_path, bank_problem("p-8001"), bank_problem("p-8002", large=[[9, 9, 9]]), version="mixed")
+    assert cli_run("--bank", str(mixed)) == 3
+    result = json.loads((tmp_path / "bank-mixed.calibrate.json").read_text(encoding="utf-8"))
+    assert [p["id"] for p in result["problems"]] == ["p-8001"] and [u["id"] for u in result["unsupported"]] == ["p-8002"]
+    nothing = write_bank(tmp_path, bank_problem("p-8002", large=[[9, 9, 9]]), version="none")
+    assert cli_run("--bank", str(nothing)) == 3 and json.loads((tmp_path / "bank-none.calibrate.json").read_text(encoding="utf-8"))["problems"] == []
 
 
 def test_cli_calibrate_default_output_is_next_to_the_bank(cli_run, tmp_path):

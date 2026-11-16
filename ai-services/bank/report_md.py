@@ -18,7 +18,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from bank.build import BuildError, problem_label, read_report, stale_files
+from bank.build import BuildError, approval_state, problem_label, read_report, stale_files
 from bank.schema import ProblemMeta, Report
 from bank.verify.pipeline import _atomic_write
 from bank.verify.steps import GROUPS
@@ -40,6 +40,7 @@ class _Row:
     status: str  # ô trạng thái
     outcome: str  # pass | fail | none (chưa có báo cáo dùng được)
     stale: list[str] = field(default_factory=list)
+    approval: str = "none"  # approved | outdated | none (`build.approval_state`)
 
 
 def _cell(text: object) -> str:
@@ -68,14 +69,15 @@ def _load(child: Path) -> "_Row | None":
     try:
         report = read_report(child)
     except BuildError:
-        return _Row(pid, meta, None, BAD_REPORT, "none")
+        return _Row(pid, meta, None, BAD_REPORT, "none", approval=approval_state(meta, None) if meta else "none")
     if meta is None:
         return _Row(pid, None, report, BAD_PROBLEM, "none")
+    approval = approval_state(meta, report)
     if report is None:
-        return _Row(pid, meta, None, NOT_VERIFIED, "none")
+        return _Row(pid, meta, None, NOT_VERIFIED, "none", approval=approval)
     stale = stale_files(child, report)
     shown = ", ".join(stale[:SHOW_FILES]) + (f" (+{len(stale) - SHOW_FILES})" if len(stale) > SHOW_FILES else "")
-    return _Row(pid, meta, report, report.status + (f" (báo cáo cũ: {shown})" if stale else ""), report.status, stale)
+    return _Row(pid, meta, report, report.status + (f" (báo cáo cũ: {shown})" if stale else ""), report.status, stale, approval)
 
 
 def _table(headers: list[str], rows: list[list[str]], total: "list[str] | None") -> str:
@@ -259,7 +261,7 @@ def write_bao_cao(problems_root: Path, out: Path) -> int:
         "# Báo cáo kiểm định kho đề\n\n"
         "Sinh bởi `bank/cli.py report` từ `report.json` của từng bài (không sửa tay). Chỉ có số đếm và mã bài / mã lời giải / mã test; không có code hay dữ liệu test.\n\n"
         f"- Số bài: {len(rows)} (pass {sum(r.outcome == 'pass' for r in rows)}, fail {sum(r.outcome == 'fail' for r in rows)}, chưa kiểm định {sum(r.outcome == 'none' for r in rows)}); "
-        f"đã duyệt {sum(bool(r.meta and r.meta.approved) for r in rows)}.\n"
+        f"đã duyệt {sum(r.approval == 'approved' for r in rows)}" + (f", duyệt cũ {n_old}" if (n_old := sum(r.approval == "outdated" for r in rows)) else "") + ".\n"
         f"- Judge: {'; '.join(judges) or DASH}. Lần kiểm định mới nhất: {verified}.\n"
     )  # fmt: skip
     text = "\n".join(

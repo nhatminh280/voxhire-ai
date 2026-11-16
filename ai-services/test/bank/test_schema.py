@@ -55,8 +55,8 @@ def test_problem_meta_accepts_valid_and_roundtrips():
     m = schema.ProblemMeta.model_validate(valid_meta())
     assert m.id == "p-0001" and m.memory_mb == 256 and m.approved is None
     assert schema.ProblemMeta.model_validate(json.loads(m.model_dump_json())) == m
-    m2 = schema.ProblemMeta.model_validate(valid_meta(approved={"by": "minh", "at": "2026-11-20"}))
-    assert m2.approved.by == "minh"
+    m2 = schema.ProblemMeta.model_validate(valid_meta(approved={"by": "minh", "at": "2026-11-20", "package_digest": "a" * 64}))
+    assert m2.approved.by == "minh" and m2.approved.package_digest == "a" * 64
 
 
 def test_problem_meta_rejects_unknown_topic_and_bad_id():
@@ -77,7 +77,7 @@ def test_problem_meta_field_limits():
         {"version": 0}, {"level": "principal"}, {"difficulty": "extreme"}, {"memory_mb": 512},
         {"languages": []}, {"languages": ["ruby"]}, {"languages": ["python", "python"]},
         {"skills": ["Not A Slug"]}, {"examples": [valid_meta()["examples"][0]]},
-        {"title": {"vi": "chỉ có vi"}}, {"approved": {"by": "x"}},
+        {"title": {"vi": "chỉ có vi"}}, {"approved": {"by": "x"}}, {"approved": {"by": "x", "at": "y"}}, {"approved": {"by": "x", "at": "y", "package_digest": "zz"}},
         {"limits": [{"name": "a", "min": 5, "max": 1}]},
         {"extra_field": 1},
     ]  # fmt: skip

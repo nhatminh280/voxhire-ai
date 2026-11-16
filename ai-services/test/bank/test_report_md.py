@@ -237,10 +237,25 @@ def test_bao_cao_headline_counts_and_judge(verified_env, tmp_path):
     assert report["judge"]["version"] in head and report["judge"]["build_id"] in head and report["verified_at"] in head
 
 
-def test_bao_cao_counts_approved_problems(verified_env, tmp_path):
-    edit_json(verified_env.dir / "problem.json", approved={"by": "reviewer", "at": "2026-11-17"})
-    head = render(verified_env, tmp_path).split("\n## ", 1)[0]
-    assert "đã duyệt 1" in head
+def test_bao_cao_counts_only_approvals_that_match_the_verified_content(verified_env, tmp_path):
+    from bank.build import approve_problem
+
+    env = verified_env
+    assert "duyệt cũ" not in render(env, tmp_path).split("\n## ", 1)[0]
+    approve_problem(env.dir, "reviewer")
+    head = render(env, tmp_path).split("\n## ", 1)[0]
+    assert "đã duyệt 1" in head and "duyệt cũ" not in head
+    edit_json(env.dir / "problem.json", statement={"vi": "đã sửa", "en": "edited"})  # sửa bài rồi kiểm định lại (giả lập): duyệt cũ không còn đúng nội dung
+    manifest = read_json(env.dir / "tests" / "manifest.json")
+    edit_json(env.dir / "report.json", package_files=pipeline.package_files(env.dir), tests_digest=pipeline.manifest_digest(manifest))
+    head = render(env, tmp_path).split("\n## ", 1)[0]
+    assert "đã duyệt 0" in head and "duyệt cũ 1" in head
+
+
+def test_bao_cao_marks_a_manifest_changed_after_verification_as_stale(verified_env, tmp_path):
+    (verified_env.dir / "tests" / "manifest.json").write_text("{}", encoding="utf-8")
+    over = by_id(table(section(render(verified_env, tmp_path), "Tổng quan từng bài")))
+    assert over[TOY_ID][col(list(over.values()), "Trạng thái")] == "pass (báo cáo cũ: tests/manifest.json)"
 
 
 def test_bao_cao_of_an_empty_root_is_an_error(tmp_path):

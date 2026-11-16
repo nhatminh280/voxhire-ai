@@ -4,12 +4,13 @@
 
 Bài nào vào gói:
   * `report.json` có `status == "pass"`. Bài `fail` hoặc chưa có report.json bị BỎ QUA (ghi một dòng qua `log`); thư mục không có problem.json không phải bài.
-  * `report.package_files` khớp các file hiện tại (gói không đổi từ lần kiểm định; problem.json không tính `approved`), nếu không báo cáo CŨ → lỗi nêu bài và file lệch:
-    kết luận "pass" không còn nói về gói này nữa.
-  * `approved` có trong problem.json (người duyệt ghi sau kiểm định); chưa thì lỗi, trừ `allow_unreviewed` — khi đó gói có `draft: true` (nếu có bài chưa duyệt).
+  * `report.package_files` khớp các file hiện tại (gói không đổi từ lần kiểm định; problem.json không tính `approved`) và `report.tests_digest` khớp tests/manifest.json (test không đổi),
+    nếu không báo cáo CŨ → lỗi nêu bài và file lệch: kết luận "pass" không còn nói về gói này nữa.
+  * `approved` trong problem.json do lệnh `approve` ghi SAU kiểm định, kèm `package_digest` của nội dung đã kiểm định. Chưa có, hoặc digest không còn khớp (bài đã sửa và kiểm định lại) thì lỗi,
+    trừ `allow_unreviewed` — khi đó gói có `draft: true` (nếu có bài chưa duyệt).
 Lỗi của từng bài được gom lại và báo một lần (mỗi bài một dòng).
 
-Nội dung mỗi bài: trường của hợp đồng 7.2 + `languages`, `skills`, `time_limit_ms` (theo máy kiểm định, dùng công thức của `measure_time`) và `hidden.ref_code` (lời giải tham chiếu theo
+Nội dung mỗi bài: trường của hợp đồng 7.2 + `constraints` (vi / en: ứng viên cần thấy ràng buộc; `limits` của problem.json thì không), `languages`, `skills`, `time_limit_ms` (theo máy kiểm định, dùng công thức của `measure_time`) và `hidden.ref_code` (lời giải tham chiếu theo
 ngôn ngữ, cho `calibrate` chạy trên máy chấm; KHÔNG BAO GIỜ tới ứng viên: BE phải loại `hidden` cùng `tests[*].expected` của nhóm ẩn, `interviewer_notes`...). Ngôn ngữ lấy từ `languages`
 CỦA BÁO CÁO (kiểm định có thể đã bỏ javascript mà không sửa problem.json), không từ problem.json. `checker.code` chỉ có khi `custom` (từ checker.py).
 
@@ -34,8 +35,8 @@ from pydantic import ValidationError
 
 from bank import paths
 from bank.package import PackageError, Problem, load_problem
-from bank.schema import Report, TestEntry
-from bank.verify.pipeline import _atomic_write, canonical_json, inputs_digest, package_files
+from bank.schema import ProblemMeta, Report, TestEntry
+from bank.verify.pipeline import _atomic_write, canonical_json, inputs_digest, manifest_digest, package_digest, package_files
 from bank.verify.steps import GROUPS
 from judge.types import starter_code
 
@@ -88,12 +89,75 @@ def read_report(problem_dir: Path) -> "Report | None":
         raise BuildError(f"{problem_label(problem_dir)}: report.json is not valid; run verify again") from None
 
 
+def _manifest_digest_on_disk(problem_dir: Path) -> "str | None":
+    """`manifest_digest` của tests/manifest.json hiện có; None nếu chưa có file; chuỗi "unreadable" nếu không đọc được (không bao giờ khớp một digest thật)."""
+    path = Path(problem_dir) / "tests" / "manifest.json"
+    if not path.is_file():
+        return None
+    try:
+        return manifest_digest(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return "unreadable"
+
+
 def stale_files(problem_dir: Path, report: Report) -> list[str]:
-    """Tên các file của gói khác với lúc kiểm định (thêm / xoá / sửa), theo `report.package_files`. Rỗng = báo cáo còn mới. Báo cáo không ghi `package_files` thì không biết: coi là cũ."""
+    """Tên các file của gói khác với lúc kiểm định (thêm / xoá / sửa), theo `report.package_files`, và `tests/manifest.json` nếu khác `report.tests_digest` (manifest mang hash của từng test).
+    Rỗng = báo cáo còn mới. Báo cáo không ghi `package_files` thì không biết: coi là cũ; báo cáo cũ không có `tests_digest` mà gói đã có manifest cũng là cũ."""
     if report.package_files is None:
         return ["package_files (not recorded)"]
     recorded, current = report.package_files, package_files(Path(problem_dir))
-    return sorted(k for k in set(recorded) | set(current) if recorded.get(k) != current.get(k))
+    stale = [k for k in set(recorded) | set(current) if recorded.get(k) != current.get(k)]
+    if report.tests_digest != _manifest_digest_on_disk(problem_dir):
+        stale.append("tests/manifest.json")
+    return sorted(stale)
+
+
+def approval_state(meta: ProblemMeta, report: "Report | None") -> str:
+    """"approved": `approved.package_digest` bằng dấu vân tay của lần kiểm định trong báo cáo; "outdated": có `approved` nhưng nội dung đã khác (hoặc chưa có báo cáo); "none": chưa duyệt."""
+    if meta.approved is None:
+        return "none"
+    if report is None or report.package_files is None:
+        return "outdated"
+    return "approved" if meta.approved.package_digest == package_digest(report.package_files, report.tests_digest) else "outdated"
+
+
+_APPROVED = re.compile(r'"approved"\s*:\s*(?:null|\{[^{}]*\})')
+
+
+def approve_problem(problem_dir: Path, by: "str | None", at: "str | None" = None) -> dict:
+    """Ghi `approved {by, at, package_digest}` vào problem.json của một bài: chỉ khi `report.json` là `pass` và còn mới (`stale_files` rỗng). Không sửa gì khác của problem.json:
+    thay `"approved": null` (hoặc mục cũ) tại chỗ, không định dạng lại phần còn lại (không có mục đó thì ghi lại cả file). Ghi qua file tạm + đổi tên. Trả mục đã ghi.
+    Hash của problem.json trong `package_files` không tính `approved` nên báo cáo không cũ đi."""
+    d = Path(problem_dir)
+    pid = problem_label(d)
+    if not isinstance(by, str) or not by.strip():
+        raise BuildError(f"{pid}: approve needs --by <name> (who reviewed it)")
+    report = read_report(d)
+    if report is None:
+        raise BuildError(f"{pid}: no report.json: run verify first")
+    if report.status != "pass":
+        raise BuildError(f"{pid}: report.json says {report.status}: only a problem that passed can be approved (fix it and run verify again)")
+    stale = stale_files(d, report)
+    if stale or report.tests_digest is None:
+        raise BuildError(f"{pid}: report.json is stale: {', '.join(stale[:SHOW]) or 'tests_digest (not recorded)'} changed since the verification; run verify again before approving")
+    path = d / "problem.json"
+    try:
+        text = path.read_text(encoding="utf-8")
+        before = json.loads(text)
+        ProblemMeta.model_validate(before | {"approved": None})
+    except (OSError, ValueError):
+        raise BuildError(f"{pid}: problem.json is not valid") from None
+    approved = {"by": by.strip(), "at": at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "package_digest": package_digest(report.package_files or {}, report.tests_digest)}
+    found = list(_APPROVED.finditer(text))
+    if len(found) == 1:
+        new = text[: found[0].start()] + '"approved": ' + json.dumps(approved, ensure_ascii=False) + text[found[0].end() :]
+    else:
+        new = json.dumps({**before, "approved": approved}, indent=2, ensure_ascii=False) + "\n"
+    after = json.loads(new)
+    if {k: v for k, v in after.items() if k != "approved"} != {k: v for k, v in before.items() if k != "approved"} or after.get("approved") != approved:
+        raise BuildError(f"{pid}: could not write `approved` without changing other fields of problem.json")
+    _atomic_write(path, new)
+    return approved
 
 
 # ---------------------------------------------------------------- test
@@ -254,9 +318,13 @@ def _bundle_problem(child: Path, data_dir: Path, allow_unreviewed: bool, log: Ca
         raise BuildError(f"{pid}: report.json is for {report.problem_id} version {report.version}, not {meta.id} version {meta.version}; run verify again")
     if report.judge is None:
         raise BuildError(f"{pid}: report.json has no judge version; run verify again")
-    approved = meta.approved is not None
+    state = approval_state(meta, report)
+    approved = state == "approved"
     if not approved and not allow_unreviewed:
-        raise BuildError(f"{pid}: not approved (`approved` is empty in problem.json): review it and set `approved`, or pass --allow-unreviewed for a draft bundle")
+        how = f"review it and run `approve {pid} --by <name>`, or pass --allow-unreviewed for a draft bundle"
+        if state == "outdated":
+            raise BuildError(f"{pid}: approved but out of date (the package or its tests changed after the approval): {how}")
+        raise BuildError(f"{pid}: not approved (`approved` is empty in problem.json): {how}")
     langs = _languages(report, problem, pid)
     timing = report.timing
     tests = _collect_tests(problem, report, data_dir)
@@ -268,7 +336,7 @@ def _bundle_problem(child: Path, data_dir: Path, allow_unreviewed: bool, log: Ca
         refs[lang] = ref.read_text(encoding="utf-8")
     entry = {
         "id": pid, "version": meta.version,
-        "title": meta.title.model_dump(), "statement": meta.statement.model_dump(),
+        "title": meta.title.model_dump(), "statement": meta.statement.model_dump(), "constraints": meta.constraints.model_dump(),
         "level": meta.level, "difficulty": meta.difficulty, "topics": list(meta.topics), "skills": list(meta.skills),
         "languages": langs,
         "signature": meta.signature.model_dump(mode="json"),

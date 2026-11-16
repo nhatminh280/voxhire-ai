@@ -75,8 +75,12 @@ class ProblemSource(_Strict):
 
 
 class Approved(_Strict):
+    """Duyệt của người, GẮN với nội dung đã kiểm định: `package_digest` = `pipeline.package_digest(report.package_files, report.tests_digest)` lúc duyệt (lệnh `approve` ghi).
+    Sửa bài rồi kiểm định lại thì digest đổi và `build` không coi bài là đã duyệt nữa."""
+
     by: NonEmpty
     at: NonEmpty
+    package_digest: Sha256
 
 
 class Step6Exclusion(_Strict):
@@ -447,6 +451,7 @@ class Report(BaseModel):
     languages: list[str] | None = None  # ngôn ngữ còn mở (meta.languages trừ ngôn ngữ bị bỏ lúc đo giờ / ở bước 5); `build` dùng danh sách này
     languages_dropped: dict[str, str] | None = None  # ngôn ngữ bị bỏ → lý do
     package_files: dict[str, str] | None = None  # sha256 của mọi file của gói đã được kiểm định (problem.json, adapter, refs, gen, checker, wrong, extra_correct, variant, source.lock.json)
+    tests_digest: Sha256 | None = None  # sha256 của JSON chuẩn tắc của tests/manifest.json (qua nó ghim hash của từng test); không có khi không ghi test nào. `build` / `approve` kiểm lại
     judge: JudgeInfo | None = None
     dataset: DatasetInfo | None = None
     verified_at: str | None = None  # ISO-8601 UTC

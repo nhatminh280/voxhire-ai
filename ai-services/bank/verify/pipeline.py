@@ -8,7 +8,7 @@ report.json, không xoá test đã commit. Mọi file ghi qua file tạm + đổ
 
 File ghi ra (mọi thứ chỉ gồm số đếm, mã bài, mã lời giải, mã test; không có code hay input):
   <problem_dir>/report.json                  status, fail_reasons, `languages` (ngôn ngữ còn mở: `build` dùng) + `languages_dropped`, judge {version, build_id}, dataset,
-                                             verified_at, số lần gọi judge, giây theo bước, sha256 mọi file của gói (`package_files`) và mọi khối của bước
+                                             verified_at, số lần gọi judge, giây theo bước, sha256 mọi file của gói (`package_files`), sha256 của manifest test (`tests_digest`: ghim mọi test) và mọi khối của bước
   <problem_dir>/tests/manifest.json          {"problem_id", "version", "tests": [TestEntry]}: mã, nhóm, sha256, inputs_sha256, bytes, covers, origin, stored của MỌI test cuối cùng
   <problem_dir>/tests/<nhóm>/NNN.json        test `stored`: commit vào repo. Sinh lại được (origin generator, hoặc có `regen` từ luồng stress) thì chỉ lưu khi bytes <= stored_max_bytes;
                                              còn lại (ví dụ của đề, test có mục tiêu sinh từ ca gốc) LUÔN lưu
@@ -43,6 +43,16 @@ def digest_of(inputs: object, expected: object) -> "tuple[str, int]":
     """(sha256 hex, số byte) của JSON chuẩn tắc của một test."""
     data = canonical_json(inputs, expected).encode("utf-8")
     return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def manifest_digest(manifest: object) -> str:
+    """sha256 hex của JSON chuẩn tắc của tests/manifest.json (khoá sắp xếp, gọn, không phụ thuộc định dạng file). `report.tests_digest`: manifest mang sha256 của từng test nên ghim nó là ghim mọi test."""
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def package_digest(files: "dict[str, str]", tests_digest: "str | None") -> str:
+    """Dấu vân tay của MỘT lần kiểm định: các file của gói (`report.package_files`) và manifest test (`report.tests_digest`). `Approved.package_digest` ghi giá trị này lúc duyệt."""
+    return hashlib.sha256(json.dumps({"package_files": files, "tests_digest": tests_digest}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def inputs_digest(inputs: object) -> str:
@@ -123,8 +133,9 @@ def package_files(problem_dir: Path) -> dict[str, str]:
     return out
 
 
-def _write_tests(problem_dir: Path, data_dir: Path, problem_id: str, tests: "list[Test] | None", version: int, config: VerifyConfig) -> None:
-    """Xoá file test cũ rồi ghi manifest + test `stored` vào gói bài và MỌI test vào <data_dir>/built/<id>/tests/. `tests=None`: chỉ xoá (không có test nào đáng tin)."""
+def _write_tests(problem_dir: Path, data_dir: Path, problem_id: str, tests: "list[Test] | None", version: int, config: VerifyConfig) -> "str | None":
+    """Xoá file test cũ rồi ghi manifest + test `stored` vào gói bài và MỌI test vào <data_dir>/built/<id>/tests/. `tests=None`: chỉ xoá (không có test nào đáng tin).
+    Trả `manifest_digest` của manifest vừa ghi (None nếu không ghi manifest)."""
     tests_dir = problem_dir / "tests"
     for group in GROUPS:
         d = tests_dir / group
@@ -139,7 +150,7 @@ def _write_tests(problem_dir: Path, data_dir: Path, problem_id: str, tests: "lis
     built = Path(data_dir) / "built" / problem_id / "tests"
     shutil.rmtree(built, ignore_errors=True)
     if tests is None:
-        return
+        return None
     entries = []
     for t in tests:
         entry = _entry(t, config)
@@ -151,6 +162,7 @@ def _write_tests(problem_dir: Path, data_dir: Path, problem_id: str, tests: "lis
             _atomic_write(path, text)
     manifest = {"problem_id": problem_id, "version": version, "stored": STORED_NOTE, "tests": [e.model_dump(mode="json") for e in entries]}
     _atomic_write(tests_dir / "manifest.json", json.dumps(manifest, indent=1, ensure_ascii=False) + "\n")
+    return manifest_digest(manifest)
 
 
 def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | None" = None) -> Report:
@@ -229,6 +241,6 @@ def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | Non
         targeted=sum(1 for t in tests if t["origin"] == "targeted") if tests else None,
         **blocks,
     )  # fmt: skip
-    _write_tests(problem_dir, data_dir, report.problem_id, tests, report.version, config)  # chỉ tới đây khi gói đã nạp được: kết luận về bài (pass hoặc fail) mới được ghi
+    report.tests_digest = _write_tests(problem_dir, data_dir, report.problem_id, tests, report.version, config)  # chỉ tới đây khi gói đã nạp được: kết luận về bài (pass hoặc fail) mới được ghi
     _atomic_write(problem_dir / "report.json", json.dumps(report.model_dump(mode="json", exclude_none=True), indent=1, ensure_ascii=False) + "\n")
     return report

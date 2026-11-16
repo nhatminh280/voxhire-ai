@@ -80,6 +80,7 @@ def test_verify_writes_report_and_manifest(toy_env, js):
     assert on_disk["false_reject"]["slow_only"] == ["solutions/correct/003.py"] and on_disk["fairness"]["requests"] == 1
 
     manifest = json.loads((toy_env.dir / "tests" / "manifest.json").read_text(encoding="utf-8"))
+    assert on_disk["tests_digest"] == pipeline.manifest_digest(manifest)  # M3: báo cáo ghim manifest (và qua nó hash của từng test)
     entries = [TestEntry.model_validate(e) for e in manifest["tests"]]
     assert manifest["problem_id"] == TOY_ID and len(entries) == 30 and len({e.id for e in entries}) == 30 and all(e.regen is None for e in entries)
     built = toy_env.data_dir / "built" / TOY_ID / "tests"
@@ -171,6 +172,7 @@ def test_failure_in_step3_writes_what_is_known_and_clears_stale_tests(toy_env):
     assert on_disk["status"] == "fail" and on_disk["step1"]["ref_a_cases"] == 25 and "step3" not in on_disk and "kill" not in on_disk
     assert on_disk["languages"] == ["python"] and on_disk["judge"]["version"] == "1.0.0" and "tests" not in on_disk
     assert not (toy_env.dir / "tests" / "manifest.json").exists() and not (toy_env.dir / "tests" / "basic" / "001.json").exists()  # không để test cũ mâu thuẫn với báo cáo
+    assert "tests_digest" not in on_disk  # không có manifest thì không có gì để ghim
 
 
 def test_failure_in_step5_keeps_the_kill_block_and_the_tests(toy_env):
