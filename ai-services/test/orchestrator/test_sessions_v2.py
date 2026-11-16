@@ -163,9 +163,9 @@ async def _to_awaiting_hr(store, clock, reason):
 
 
 @pytest.mark.parametrize("reason,options", [
-    ("no_show", ["cancel"]),
-    ("precheck_failed", ["cancel"]),
-    ("candidate_left", ["score_partial", "cancel"]),
+    ("no_show", ["reschedule", "cancel"]),
+    ("precheck_failed", ["reschedule", "cancel"]),
+    ("candidate_left", ["continue", "score_partial", "cancel"]),
 ])
 async def test_hr_decision_options_follow_the_reason(store, clock, reason, options):
     view = await _to_awaiting_hr(store, clock, reason)
@@ -173,6 +173,27 @@ async def test_hr_decision_options_follow_the_reason(store, clock, reason, optio
     ctx = await _state(store, SID)
     assert view.hr_decision == {"reason": reason, "since": ctx.awaiting_hr_since, "options": options}
     assert ctx.hr_reason == reason and ctx.awaiting_hr_since is not None
+
+
+async def test_hr_decision_at_failed(saver, clock, tmp_path):
+    """M3: a v2 session that failed shows why and what HR can do; the interview port blows up on the first turn."""
+
+    def failing_interview():
+        ports = mock_ports()
+        ports.interview = _Boom()
+        return ports
+
+    store = SessionStore(failing_interview, saver, clock, report_dir=tmp_path)
+    await store.create_v2(SPEC)
+    await store.send(SID, JOINED)
+    view = await store.send(SID, PRECHECK)
+    assert view.state == "failed"
+    assert view.hr_decision == {"reason": "agent_failed", "since": clock(), "options": ["rescore", "cancel"]}
+    assert (await _state(store, SID)).failed_at == clock()
+    again = await store.get(SID)
+    assert again.hr_decision == view.hr_decision
+    done = await store.send(SID, {"type": "hr_decision", "choice": "cancel", "actor": "hr:u1"})
+    assert done.state == "canceled" and done.hr_decision is None
 
 
 async def test_hr_decision_is_none_once_canceled(store, clock):

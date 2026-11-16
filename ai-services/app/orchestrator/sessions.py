@@ -13,9 +13,8 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Literal
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -44,6 +43,7 @@ from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, UnsafeId, safe_errors
 from app.orchestrator.fsm import mic_line_due, silent
 from app.orchestrator.graph import Session
+from app.orchestrator.hr_decision import hr_decision_of
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
 from app.orchestrator.registry import MemoryRegistry, Registry
@@ -94,14 +94,6 @@ class SessionView(BaseModel):
 # What a v1 caller has always got from a view: the v1 route returns only these.
 V1_VIEW_FIELDS = frozenset({"interview_id", "state", "created", "actions", "rejected", "queued", "retracted",
                             "progress", "hr_questions"})
-# What HR can choose at ``awaiting_hr``, per reason (spec 5.1), limited to what wave 1 accepts: a candidate who
-# never started has nothing to score; reschedule and continue come in wave 2. ``cancel`` is always accepted.
-_HR_OPTIONS_V2: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "no_show": ("cancel",),
-    "precheck_failed": ("cancel",),
-    "candidate_left": ("score_partial", "cancel"),
-    "worker_lost": ("score_partial", "cancel"),
-})
 
 
 class SessionVocabulary(BaseModel):
@@ -559,10 +551,8 @@ class SessionStore(SweepMixin):
             actions = v2_actions(ctx.spec, actions)
             progress = progress_v2(ctx)
             extra = {"session_type": ctx.spec.session_type.value,
-                     "mode": ctx.spec.mode.value if ctx.spec.mode is not None else None}
-            if ctx.state == S.awaiting_hr:
-                extra["hr_decision"] = {"reason": ctx.hr_reason, "since": ctx.awaiting_hr_since,
-                                        "options": list(_HR_OPTIONS_V2.get(ctx.hr_reason, ("cancel",)))}
+                     "mode": ctx.spec.mode.value if ctx.spec.mode is not None else None,
+                     "hr_decision": hr_decision_of(ctx)}
         state = ctx.state.value
         if index:  # before the report: a failing report write must not skip the row (C1)
             await self._index(ctx)

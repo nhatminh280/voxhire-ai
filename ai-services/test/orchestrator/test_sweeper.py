@@ -624,7 +624,7 @@ async def test_screening_ai_awaiting_hr_after_120s(store, clock):
     assert (await store.sweep_due()).worker_lost == 1
     view = await store.get(sid)
     assert view.state == "awaiting_hr"
-    assert view.hr_decision["reason"] == "worker_lost" and view.hr_decision["options"] == ["score_partial", "cancel"]
+    assert view.hr_decision["reason"] == "worker_lost" and view.hr_decision["options"] == ["continue", "score_partial", "cancel"]
     assert view.hr_decision["since"] == clock()
     ctx = await _state(store, sid)
     assert ctx.hr_reason == "worker_lost" and ctx.resume_to.value == "in_qa" and ctx.deadline is None
@@ -644,13 +644,14 @@ async def test_screening_ai_late_sweeper_still_tells_hr_first(store, clock):
     assert (await store.get(sid)).state == "awaiting_hr"
 
 
-@pytest.mark.parametrize("choice, state", [("cancel", "canceled"), ("score_partial", "evaluating")])
+@pytest.mark.parametrize("choice, state", [("cancel", "canceled"), ("score_partial", "evaluating"),
+                                          ("continue", "disconnected")])
 async def test_worker_lost_hr_options_are_accepted(store, clock, choice, state):
     sid = await _screening_ai_with_worker(store)
     clock.advance(150)
     await store.sweep_due()
     await store.sweep_due()
-    assert (await store.get(sid)).hr_decision["options"] == ["score_partial", "cancel"]
+    assert (await store.get(sid)).hr_decision["options"] == ["continue", "score_partial", "cancel"]
     done = await store.send(sid, {"type": "hr_decision", "choice": choice, "actor": "hr:u1"}, caller="backend")
     assert done.state == state
 

@@ -87,16 +87,6 @@ def test_v2_cancel_from_awaiting_hr_still_cancels():
     assert len(_notices(effects, "canceled")) == 1
 
 
-def test_v2_reschedule_is_rejected_in_wave_1():
-    c, _ = _run(v2_ctx(), Tick(ts=V2_T0 + 300))
-    step = transition(c, HrDecision(ts=V2_T0 + 400, choice=HrChoice.reschedule, actor="hr-1",
-                                    new_scheduled_at=V2_T0 + HOUR), RULES)
-    assert step.rejected == "reschedule comes in wave 2"
-    assert step.ctx.state == S.awaiting_hr and step.ctx.assignment == c.assignment
-    assert step.ctx.request.scheduled_at == V2_T0 and step.ctx.history == []
-    assert "call_assignment" not in _types(step.effects)
-
-
 def test_v2_early_join_waits_until_minus_10():
     c = v2_apply(v2_ctx(), CandidateJoined(ts=V2_T0 - 3600))
     assert c.state == S.scheduled and c.joined_early_at == V2_T0 - 3600 and c.deadline == V2_T0 - 600

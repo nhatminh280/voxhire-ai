@@ -183,6 +183,8 @@ class HrChoice(str, Enum):
     score_partial = "score_partial"
     cancel = "cancel"
     reschedule = "reschedule"
+    continue_ = "continue"  # v2: back to the part the candidate left (spec 3.5); ``continue`` is a keyword
+    rescore = "rescore"     # v2: score again what exists, after ``failed`` (spec 5.1)
 
 
 class EndReason(str, Enum):
@@ -1460,6 +1462,7 @@ class InterviewContext(BaseModel):
     resume_to: InterviewState | None = None
     disconnected_at: float | None = None
     awaiting_hr_since: float | None = None
+    failed_at: float | None = None        # v2: when the session went to ``failed`` (the ``since`` of its hr_decision)
     joined_early_at: float | None = None  # v2: the candidate joined before the link opened; the precheck starts at scheduled_at - 10'
     hr_reason: str | None = None          # v2: why the session waits for HR (no_show, precheck_failed, candidate_left, worker_lost)
     transcript: TranscriptContract | None = None
