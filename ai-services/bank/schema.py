@@ -330,6 +330,7 @@ class KillReport(_Strict):
     not_run: list[str]
     equivalent: list[str]  # "có thể tương đương": giống brute (input nhỏ) và ref_a (input lớn) ở mọi input, qua mọi test VÀ mọi ca gốc đã chuyển, không thiếu bằng chứng nào
     unverified: list[str]  # sống sót nhưng không đủ bằng chứng để gọi là tương đương (input / test không gửi được, không có stress): ở lại mẫu số
+    original_killers_unresolved: list[str]  # còn sống dù một ca gốc đã chuyển diệt được nó (hết `max_rounds` trước khi ca đó thành test có mục tiêu giết được nó): báo cáo, ở lại mẫu số
     denominator: int  # w_runnable − len(equivalent)
     killed: int
     survivors: list[str]

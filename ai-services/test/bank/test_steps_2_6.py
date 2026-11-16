@@ -596,31 +596,76 @@ def test_baseline_uses_same_denominator(toy_env):
     assert report.kill_rate > report.baseline_original.rate  # test của mình mạnh hơn test gốc: 15/15 so với 12/15
 
 
-def test_original_case_killer_stays_in_the_denominator_even_when_the_threshold_is_met(toy_env):
+def test_original_case_killer_becomes_a_targeted_test_even_when_the_threshold_is_met(toy_env):
+    """m1: ca gốc diệt được một lời giải sống sót LUÔN thành test có mục tiêu, kể cả khi vòng 0 đã đạt ngưỡng (một vòng thêm chỉ cho các ca đó)."""
     sid = orig_killer(toy_env)
     ctx, tests = prepare(toy_env, config=small_config(kill_threshold=0.9))
-    _, report = steps.step5_kill(ctx, tests)  # 14/15 = 93,3 % đã đạt 90 %: không sinh test, nhưng nó vẫn là lời giải sống sót trong mẫu số
-    assert report.rounds == 0 and report.targeted_tests == [] and report.equivalent == ["solutions/incorrect/002.py"]
-    assert report.denominator == 15 and report.survivors == [sid] and {s.id: s for s in report.solutions}[sid].outcome == "survived"
-    assert report.kill_rate == pytest.approx(14 / 15) and report.baseline_original.killed == 12
+    _, report = steps.step5_kill(ctx, tests)  # 14/15 = 93,3 % đã đạt 90 %, nhưng ca gốc [10, -3, 10, -3, 10] diệt được 010
+    assert report.kill_rate_round0 == pytest.approx(14 / 15) and report.rounds == 1 and report.kill_rate == 1.0 and report.survivors == []
+    assert [(h.round, h.new_tests, h.killed) for h in report.round_history] == [(0, 0, 14), (1, 1, 15)]
+    assert report.equivalent == ["solutions/incorrect/002.py"] and report.denominator == 15 and report.original_killers_unresolved == []
+    by_id = {s.id: s for s in report.solutions}
+    assert by_id[sid].outcome == "killed" and by_id[sid].round == 1 and by_id[sid].targeted == ["edge/013"] and report.targeted_tests == ["edge/013"]
+    assert tests[-1]["covers"] == f"targeted:orig:{sid}" and tests[-1]["inputs"] == [[10, -3, 10, -3, 10]]
 
 
-def test_original_case_larger_than_every_stress_small_input_becomes_a_large_test(toy_env):
-    a = [((i * 37) % 21) - 10 for i in range(60)]
+def test_original_case_killers_are_bounded_by_max_rounds_and_reported(toy_env):
+    sid = orig_killer(toy_env)
+    ctx, tests = prepare(toy_env, config=small_config(kill_threshold=0.9, max_rounds=0))
+    _, report = steps.step5_kill(ctx, tests)  # hết vòng: không thêm test, nhưng báo lời giải còn bị ca gốc diệt
+    assert report.rounds == 0 and report.survivors == [sid] and report.original_killers_unresolved == [sid] and report.targeted_tests == []
+
+
+def test_above_the_threshold_only_original_cases_are_added(toy_env):
+    """Đã đạt ngưỡng thì vòng thêm CHỈ có ca gốc diệt được lời giải: input stress lệch của cùng lời giải không sinh thêm test."""
+    add_incorrect(toy_env, "010.py", stdin_code(KADANE_STDIN + "    print(best + (1 if a == [10, -3, 10, -3, 10] or (len(a) == 6 and a[0] == a[5]) else 0))\n"))
+    ctx, tests = prepare(toy_env, config=small_config(stress_small=600, kill_threshold=0.9))
+    before = len(tests)
+    _, report = steps.step5_kill(ctx, tests)
+    sol = {s.id: s for s in report.solutions}["solutions/incorrect/010.py"]
+    assert sol.stress_differences > 3 and sol.original_differences == 1 and report.kill_rate_round0 == pytest.approx(14 / 15)  # có cả input stress lệch lẫn ca gốc
+    assert [(t["inputs"], t["covers"]) for t in tests[before:]] == [([[10, -3, 10, -3, 10]], "targeted:orig:solutions/incorrect/010.py")] and sol.outcome == "killed"
+
+
+def test_at_most_three_smallest_original_cases_become_targeted_tests(toy_env):
+    cases = [[2, 2], [-1, 3, -1], [-4, -2, -9, -1], [10, -3, 10, -3, 10], [-4, -4, -1, -9, -3, -6]]  # 5 ca gốc, cỡ tăng dần
+    add_incorrect(toy_env, "010.py", stdin_code(KADANE_STDIN + f"    print(best + (1 if a in {cases!r} else 0))\n"))
+    ctx, tests = prepare(toy_env, config=small_config(kill_threshold=0.5))
+    assert not any(t["inputs"][0] in cases for t in tests)  # bộ test ban đầu không chạm
+    before = len(tests)
+    _, report = steps.step5_kill(ctx, tests)
+    assert [t["inputs"][0] for t in tests[before:]] == cases[:3] and [t["id"] for t in tests[before:]] == ["edge/013", "edge/014", "edge/015"]  # ≤ 3, nhỏ trước
+    assert {t["covers"] for t in tests[before:]} == {"targeted:orig:solutions/incorrect/010.py"} and report.survivors == []
+
+
+def _array_of_json_size(size: int) -> list[int]:
+    """Mảng n = 2000 phần tử mà `_key([a])` dài ĐÚNG `size` ký tự (1 chữ số = 1 ký tự, 3 chữ số = 3 ký tự)."""
+    extra = size - (4 + 2000 + 1999)  # 4 ký tự ngoặc + chữ số + dấu phẩy
+    assert 0 <= extra <= 4000
+    three, two = extra // 2, extra % 2
+    return [100] * three + [10] * two + [1] * (2000 - three - two)
+
+
+@pytest.mark.parametrize("delta, group", [(0, "large"), (-1, "edge")])
+def test_original_case_goes_to_large_iff_it_is_as_big_as_the_smallest_large_test(toy_env, delta, group):
+    """m3: ca gốc → `large` khi cỡ JSON của input >= cỡ của test large nhỏ nhất, ngược lại `edge` (cả hai bên của biên)."""
+    probe, probe_tests = prepare(toy_env)
+    floor = min(len(steps._key(t["inputs"])) for t in probe_tests if t["group"] == "large")
+    a = _array_of_json_size(floor + delta)
+    assert len(steps._key([a])) == floor + delta and len(steps._key([a])) > max(len(steps._key(x)) for x in steps._ensure_stress(probe).small)  # lớn hơn mọi input stress nhỏ
     best = cur = a[0]
     for x in a[1:]:
         cur = max(x, cur + x)
         best = max(best, cur)
-    put_test(toy_env, "private", "003", f"1\n60\n{' '.join(map(str, a))}\n", f"{best}\n")
-    sid = f"solutions/incorrect/{'010.py'}"
+    put_test(toy_env, "private", "003", f"1\n2000\n{' '.join(map(str, a))}\n", f"{best}\n")
+    sid = "solutions/incorrect/010.py"
     add_incorrect(toy_env, "010.py", stdin_code(KADANE_STDIN + f"    print(best + (1 if a == {a!r} else 0))\n"))
-    ctx, tests = prepare(toy_env)
+    ctx, tests = prepare(_copy_env(toy_env))
     before = len(tests)
     _, report = steps.step5_kill(ctx, tests)
     new = tests[before:]
-    assert [(t["id"], t["group"], t["covers"], t["expected"]) for t in new] == [("large/006", "large", f"targeted:orig:{sid}", best)]  # lớn hơn mọi input stress nhỏ → large
-    assert len(steps._key(new[0]["inputs"])) > max(len(steps._key(x)) for x in ctx.stress.small) and "regen" not in new[0]
-    assert report.survivors == [] and {s.id: s for s in report.solutions}[sid].round == 1
+    assert [(t["group"], t["covers"], t["expected"]) for t in new] == [(group, f"targeted:orig:{sid}", best)] and new[0]["id"] == ("large/006" if group == "large" else "edge/013")
+    assert "regen" not in new[0] and report.survivors == [] and {s.id: s for s in report.solutions}[sid].round == 1
 
 
 def test_baseline_generated_adds_the_generated_tests(toy_env):
@@ -740,11 +785,23 @@ def test_false_reject_classification(toy_env):
     assert [(f.label, f.evidence.test, f.evidence.rule) if f.evidence else (f.label, None, None) for f in report.false_reject] == [
         ("truly_wrong", nine7, "brute"), ("truly_wrong", peak, "corpus-majority"), (None, None, None),
     ]  # fmt: skip
-    assert report.false_reject[1].evidence.detail == "5 of 7 correct solutions agree with ref_a on this test" and report.truly_wrong == cs(4, 5)
+    assert report.false_reject[1].evidence.detail.startswith("5 of 7 correct solutions agree with ref_a on this test") and report.truly_wrong == cs(4, 5)
     assert [(f.id, f.tests, f.failing) for f in report.false_reject][2] == (cs(6)[0], [zero8], 1)
     assert (report.corpus, report.source, report.extra_correct, report.evaluated, report.not_run, report.exclusions) == (7, 7, 0, 6, [], [])
     assert report.false_reject_rate == 0.5 and report.min_correct == 3 and report.false_reject_max == 0.6 and report.not_run_tests == 0
     assert (report.baseline_rejected, report.baseline_total, report.baseline_rate, report.baseline_reasons) == (0, 7, 0.0, {})  # I7: test gốc không loại ai
+
+
+def test_truly_wrong_label_states_its_weakness_in_the_text_itself(toy_env):
+    """m4: ai đọc report.json thấy ngay nhãn `truly_wrong` KHÔNG phải bằng chứng lời giải sai và cách loại trừ hợp lệ duy nhất."""
+    _break_corpus(toy_env)
+    ctx, tests = prepare(toy_env, config=small_config(min_correct=3, false_reject_max=0.6), run24=True)
+    report = steps.step6_false_reject(ctx, tests)
+    details = {f.evidence.rule: f.evidence.detail for f in report.false_reject if f.evidence}
+    assert set(details) == {"brute", "corpus-majority"}
+    for rule, text in details.items():
+        assert "nhãn tham khảo" in text and "KHÔNG phải bằng chứng lời giải sai" in text and "chỉ loại trừ bằng step6_exclusions có lý do" in text, rule
+    assert "brute ≡ ref_a theo cách dựng" in details["brute"] and "5 of 7 correct solutions agree" in details["corpus-majority"]
 
 
 def test_every_non_pass_verdict_on_a_small_test_is_a_false_rejection(toy_env):
@@ -924,6 +981,24 @@ def test_fairness_skips_javascript_when_it_was_dropped(toy_env):
     ctx, tests = prepare(toy_env, run24=True)
     steps.step5_kill(ctx, tests)
     assert [(i.id, i.language) for i in steps.fn_fairness(ctx, tests).items] == [("refs/ref_a.py", "python"), ("variant/solution_check.py", "python")]
+
+
+@needs_node
+def test_fairness_drops_javascript_when_ref_a_js_fails_the_exam_path(toy_env):
+    """m2: ref_a.js sai ở đường chấm thi (ở đây chỉ nhóm `sample`: đo giờ không chạy nhóm đó nên qua được) → bỏ javascript kèm lý do, KHÔNG làm hỏng bài; Python vẫn phải đạt."""
+    (toy_env.dir / "refs" / "ref_a.js").write_text("function solution(a) { if (a.length === 1 && a[0] === 5) return 6;\n let b = a[0], c = a[0]; for (let i = 1; i < a.length; i++) { c = Math.max(a[i], c + a[i]); b = Math.max(b, c); } return b; }\n", encoding="utf-8")
+    ctx, tests = prepare(toy_env, js=True, run24=True)
+    _, report5 = steps.step5_kill(ctx, tests)
+    assert ctx.open_languages == ["python", "javascript"]
+    report = steps.fn_fairness(ctx, tests)
+    assert [(i.id, i.language, i.score, i.failing_groups) for i in report.items] == [
+        ("refs/ref_a.py", "python", 100, []), ("refs/ref_a.js", "javascript", 100, ["sample"]), ("variant/solution_check.py", "python", 100, []),
+    ]  # fmt: skip
+    assert ctx.open_languages == ["python"] and "refs/ref_a.js" in ctx.languages_dropped["javascript"] and "exam path" in ctx.languages_dropped["javascript"]
+    assert "failing groups: sample" in ctx.languages_dropped["javascript"]
+    (toy_env.dir / "variant" / "solution_check.py").write_text(KADANE.format(tail="    if len(a) > 1500:\n        best -= 1\n"), encoding="utf-8")
+    with pytest.raises(StepFailed, match=r"variant/solution_check\.py scores 75"):  # Python hỏng đường chấm thi vẫn làm hỏng bài
+        steps.fn_fairness(ctx, tests)
 
 
 def test_fairness_fails_with_the_solution_id_and_the_failing_groups(toy_env):

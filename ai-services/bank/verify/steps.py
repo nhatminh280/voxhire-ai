@@ -1056,17 +1056,22 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
     rate0 = _rate(killed_now(), denominator)
     history = [RoundInfo(round=0, new_tests=0, killed=killed_now(), denominator=denominator, rate=rate0)]
     existing = {_key(t["inputs"]) for t in tests}
-    max_small = max((len(_key(x)) for x in sd.small), default=0)
+    large_floor = min((len(_key(t["inputs"])) for t in tests if t["group"] == "large"), default=0)  # m3: ca gốc cỡ này trở lên đi vào nhóm large
     next_n = {g: 1 + max((int(t["id"].split("/")[1]) for t in tests if t["group"] == g), default=0) for g in ("edge", "large")}
     ref_a = _ref_a(ctx, "python")
     targeted_ids: list[str] = []
     rounds = 0
-    while _rate(killed_now(), denominator) < cfg.kill_threshold and rounds < cfg.max_rounds:
+    while rounds < cfg.max_rounds:
+        below = _rate(killed_now(), denominator) < cfg.kill_threshold
+        # m1: ca gốc diệt được một lời giải sống sót LUÔN thành test có mục tiêu (kể cả khi đã đạt ngưỡng: vòng đó chỉ có các ca gốc); input stress lệch chỉ khi còn dưới ngưỡng
+        pending = [c for c in runnable if c.state == "alive" and (c.orig_diffs or (below and c.diffs))]
+        if not pending:
+            break
         fresh: dict[str, Test] = {}
-        pending = [c for c in runnable if c.state == "alive" and (c.diffs or c.orig_diffs)]
         for cand in pending:
             picked = 0
-            for size, kind, k, _status in sorted(cand.diffs + cand.orig_diffs, key=lambda d: (d[0], KIND_ORDER[d[1]], d[2])):  # nhỏ trước
+            pool = sorted(cand.orig_diffs, key=lambda d: (d[0], d[2])) + (sorted(cand.diffs, key=lambda d: (d[0], KIND_ORDER[d[1]], d[2])) if below else [])  # ca gốc trước, mỗi loại nhỏ trước
+            for size, kind, k, _status in pool:
                 point = {"small": sd.small, "large": sd.large, "orig": original_all}[kind][k]
                 key = _key(point)
                 if key in existing:
@@ -1078,7 +1083,7 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
                         value = copy.deepcopy(sd.small_ref_a[k] if kind == "small" else sd.large_ref_a[k])
                     if _case_problem(ctx, params, ret, point, value):
                         continue
-                    group = "edge" if kind == "small" else ("large" if kind == "large" or size > max_small else "edge")
+                    group = {"small": "edge", "large": "large"}.get(kind) or ("large" if size >= large_floor else "edge")
                     test = Test(
                         id=f"{group}/{next_n[group]:03d}", group=group, inputs=copy.deepcopy(point), expected=value, origin="targeted",
                         covers=f"targeted:orig:{cand.sol.id}" if kind == "orig" else f"targeted:{cand.sol.id}",
@@ -1172,6 +1177,7 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
         threshold=cfg.kill_threshold, max_rounds=cfg.max_rounds, w_total=len(cands), w_runnable=len(runnable),
         compile_failed=[c.sol.id for c in cands if c.state == "compile_failed"], not_run=[c.sol.id for c in cands if c.state == "not_run"],
         equivalent=[c.sol.id for c in equivalent], unverified=[c.sol.id for c in counted if c.state == "alive" and not c.diffs and not c.orig_diffs],
+        original_killers_unresolved=[c.sol.id for c in counted if c.state == "alive" and c.orig_diffs],
         denominator=denominator, killed=killed, survivors=[c.sol.id for c in counted if c.state == "alive"],
         kill_rate_round0=rate0, kill_rate=rate, rounds=rounds, round_history=history, targeted_tests=targeted_ids, n_wrong=n_wrong, min_wrong=cfg.min_wrong,
         by_origin=by_origin, baseline_original=baseline(False), baseline_generated=baseline(True),
@@ -1198,10 +1204,23 @@ def _check_extra(ctx: VerifyContext, extras: list[Solution]) -> int:
     return len(sd.small)
 
 
+WEAK_LABEL = "KHÔNG phải bằng chứng lời giải sai — chỉ loại trừ bằng step6_exclusions có lý do"  # chữ cố định trong báo cáo cho nhãn `truly_wrong`
+
+
 def _lock_name(file: str) -> str:
     """"solutions/correct/004.cpp" → "correct/004": cách `problem.json` `step6_exclusions` gọi một lời giải của kho."""
     path = PurePosixPath(file)
     return f"{path.parent.name}/{path.stem}"
+
+
+def check_step6_exclusions(ctx: VerifyContext) -> dict[str, str]:
+    """`step6_exclusions` của problem.json → {mã lời giải trong lock: lý do}. Tên không có trong kho lời giải đúng của lock → StepFailed (kết luận mức bài).
+    `pipeline.verify` gọi ngay sau khi nạp gói để hỏng nhanh, trước các bước tốn kém; `step6_false_reject` kiểm lại."""
+    known = {_lock_name(e.file): e.file for e in ctx.lock.correct}
+    for ex in ctx.problem.meta.step6_exclusions:
+        if ex.solution not in known:
+            raise StepFailed(f"step6_exclusions: unknown solution {ex.solution} (the lock has {', '.join(sorted(known)) or 'no correct solutions'})")
+    return {known[ex.solution]: ex.reason for ex in ctx.problem.meta.step6_exclusions}
 
 
 def step6_false_reject(ctx: VerifyContext, tests: "list[Test]") -> FalseRejectReport:
@@ -1219,11 +1238,7 @@ def step6_false_reject(ctx: VerifyContext, tests: "list[Test]") -> FalseRejectRe
     brute lấy bằng chứng từ `ctx.brute_values` (bước 2/4 và 5 điền; thiếu thì tính lại cho test sample|basic|edge không phải test có mục tiêu)."""
     cfg, problem = ctx.config, ctx.problem
     _need_timing(ctx)
-    known = {_lock_name(e.file): e.file for e in ctx.lock.correct}
-    for ex in problem.meta.step6_exclusions:
-        if ex.solution not in known:
-            raise StepFailed(f"step6_exclusions: unknown solution {ex.solution} (the lock has {', '.join(sorted(known)) or 'no correct solutions'})")
-    excluded = {known[ex.solution]: ex.reason for ex in problem.meta.step6_exclusions}
+    excluded = check_step6_exclusions(ctx)
     _brute_on_tests(ctx, tests)
     source = list(ctx.correct)
     extras = [s for s in _fn_solutions(ctx) if s.label == "extra_correct"]
@@ -1258,9 +1273,9 @@ def step6_false_reject(ctx: VerifyContext, tests: "list[Test]") -> FalseRejectRe
                 if row[j] == "timeout" and large[j]:
                     continue  # chậm ở large là "đúng nhưng chậm", không phải bằng chứng sai
                 if t["id"] in ctx.brute_values and runs.same(problem, t["inputs"], t["expected"], ctx.brute_values[t["id"]]):
-                    proof = TrulyWrong(id=sol.id, test=t["id"], rule="brute", detail="brute agrees with ref_a on this test")
+                    proof = TrulyWrong(id=sol.id, test=t["id"], rule="brute", detail=f"nhãn tham khảo: brute ≡ ref_a theo cách dựng (bước 2/4 buộc như vậy), {WEAK_LABEL}")
                 elif large[j] and pass_at[j] * 2 > ran_at[j]:
-                    proof = TrulyWrong(id=sol.id, test=t["id"], rule="corpus-majority", detail=f"{pass_at[j]} of {ran_at[j]} correct solutions agree with ref_a on this test")
+                    proof = TrulyWrong(id=sol.id, test=t["id"], rule="corpus-majority", detail=f"{pass_at[j]} of {ran_at[j]} correct solutions agree with ref_a on this test; nhãn tham khảo (đa số kho cũng có thể cùng sai), {WEAK_LABEL}")
                 if proof:
                     break
             false_rej.append(FalseRejectItem(id=sol.id, tests=[tests[j]["id"] for j in fails[:10]], failing=len(fails), label="truly_wrong" if proof else None, evidence=proof))
@@ -1292,10 +1307,16 @@ def step6_false_reject(ctx: VerifyContext, tests: "list[Test]") -> FalseRejectRe
 
 # ---------------------------------------------------------------- fairness: đường chấm thi
 
+def _drop_javascript(ctx: VerifyContext, reason: str) -> None:
+    ctx.languages = [lang for lang in ctx.open_languages if lang != "javascript"]
+    ctx.languages_dropped["javascript"] = reason
+
+
 def fn_fairness(ctx: VerifyContext, tests: "list[Test]") -> FairnessReport:
     """`ref_a.py`, `ref_a.js` (nếu javascript còn mở), `variant/solution_check.py`, `extra_correct/*.py` chạy qua `/run` CÓ `expected` (nhóm như lưu, `reveal: []`, hạn thời gian và bộ
     nhớ của bài): phải được `score == 100` và không nhóm nào trượt (kể cả `sample`, nhóm không tính điểm). Thân request vượt `batch_bytes` của judge đang chạy (pipeline 8 MiB,
-    nhỏ hơn trần BE 12 MiB) thì chia thành nhiều request và tính điểm bằng chính `judge.scoring`. Không đạt → StepFailed kèm mã lời giải và nhóm trượt."""
+    nhỏ hơn trần BE 12 MiB) thì chia thành nhiều request và tính điểm bằng chính `judge.scoring`. Python không đạt → StepFailed kèm mã lời giải và nhóm trượt; `ref_a.js`
+    không đạt (hoặc judge từ chối request JS ở mức bài) → bỏ javascript khỏi `ctx.languages` kèm lý do, không làm hỏng bài."""
     timing = _need_timing(ctx)
     cfg = ctx.config
     languages = ctx.open_languages
@@ -1325,6 +1346,7 @@ def fn_fairness(ctx: VerifyContext, tests: "list[Test]") -> FairnessReport:
     failed: list[str] = []
     requests = 1
     for sol in sols:
+        js = sol.language == "javascript"  # m2: JavaScript hỏng ở đường chấm thi chỉ bỏ javascript (như `measure_time`), Python hỏng thì làm hỏng bài
         try:
             limit = timing.time_limit_ms[sol.language]
         except KeyError:
@@ -1335,7 +1357,11 @@ def fn_fairness(ctx: VerifyContext, tests: "list[Test]") -> FairnessReport:
         try:
             replies = [runs.send_run(ctx.judge, {**frame, "tests": chunk}, ctx.limits, ctx.stats) for chunk in chunks]
         except runs.RunError as e:
-            raise _failure(sol.id, e) from None
+            err = _failure(sol.id, e)
+            if js and not isinstance(err, EnvFailure):
+                _drop_javascript(ctx, f"exam path: {err.reason}")
+                continue
+            raise err from None
         if len(replies) == 1:
             groups, score = replies[0].get("groups") or {}, replies[0].get("score")
         else:
@@ -1344,7 +1370,11 @@ def fn_fairness(ctx: VerifyContext, tests: "list[Test]") -> FairnessReport:
         failing = sorted(g for g, c in groups.items() if c["passed"] < c["total"])
         items.append(FairnessItem(id=sol.id, language=sol.language, score=score, failing_groups=failing))
         if score != 100 or failing:
-            failed.append(f"{sol.id} scores {score} (failing groups: {', '.join(failing) or 'none'})")
+            message = f"{sol.id} scores {score} (failing groups: {', '.join(failing) or 'none'})"
+            if js:
+                _drop_javascript(ctx, f"exam path: {message}")
+            else:
+                failed.append(message)
     report = FairnessReport(items=items, requests=requests)
     if failed:
         raise StepFailed("exam path: " + "; ".join(failed), partial=report)

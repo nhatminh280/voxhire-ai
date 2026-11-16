@@ -65,7 +65,7 @@ def test_verify_writes_report_and_manifest(toy_env, js):
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", on_disk["verified_at"])
     assert on_disk["judge_calls"] == {"run": len(judge.calls_to("/run")), "run_stdin": len(judge.calls_to("/run_stdin")), "total": len(judge.calls)}
     assert on_disk["judge_calls"]["run"] > 0 and on_disk["judge_calls"]["run_stdin"] > 0 and on_disk["wall_seconds"] >= 0
-    assert list(on_disk["steps"]) == ["load", "step1", "corpus", "step3", "capacity", "timing", "step24", "step5", "capacity_final", "step6", "fairness"]
+    assert list(on_disk["steps"]) == ["load", "exclusions", "step1", "corpus", "step3", "capacity", "timing", "step24", "step5", "capacity_final", "step6", "fairness"]
     assert all(set(v) == {"seconds", "judge_calls"} for v in on_disk["steps"].values()) and sum(v["judge_calls"] for v in on_disk["steps"].values()) == on_disk["judge_calls"]["total"]
     pf = on_disk["package_files"]  # M7: sha256 của mọi file của gói đã được kiểm định
     for rel in ("problem.json", "adapter.py", "source.lock.json", "refs/ref_a.py", "refs/brute.py", "gen/generator.py", "gen/validator.py", "wrong/slow.py", "variant/solution_check.py"):
@@ -279,6 +279,27 @@ def test_a_problem_level_failure_still_writes_a_fail_report(toy_env):
     (toy_env.dir / "wrong" / "slow.py").unlink()  # lỗi của bài (không có lời giải đúng-nhưng-chậm), không phải của môi trường
     report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config())
     assert report.status == "fail" and report.fail_reasons[0].startswith("step5: ") and read_report(toy_env)["status"] == "fail"
+
+
+def test_unknown_step6_exclusion_fails_fast_before_the_expensive_steps(toy_env):
+    """m5a: `step6_exclusions` trỏ vào lời giải không có trong lock → kết luận mức bài NGAY sau khi nạp (không tốn lượt gọi judge), có ghi báo cáo fail."""
+    python_only(toy_env)
+    meta = json.loads((toy_env.dir / "problem.json").read_text(encoding="utf-8"))
+    meta["step6_exclusions"] = [{"solution": "correct/099", "reason": "typo"}]
+    (toy_env.dir / "problem.json").write_text(json.dumps(meta), encoding="utf-8")
+    judge = judge_for(toy_env)
+    n = len(judge.calls)
+    report = pipeline.verify(toy_env.dir, judge, toy_env.data_dir, config())
+    assert report.status == "fail" and report.fail_reasons[0].startswith("exclusions: step6_exclusions: unknown solution correct/099")
+    assert len(judge.calls) == n and list(read_report(toy_env)["steps"]) == ["load", "exclusions"] and "step1" not in read_report(toy_env)
+
+
+@needs_node
+def test_a_failing_ref_a_js_in_the_exam_path_drops_javascript_from_the_report(toy_env):
+    (toy_env.dir / "refs" / "ref_a.js").write_text("function solution(a) { if (a.length === 1 && a[0] === 5) return 6;\n let b = a[0], c = a[0]; for (let i = 1; i < a.length; i++) { c = Math.max(a[i], c + a[i]); b = Math.max(b, c); } return b; }\n", encoding="utf-8")
+    report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config())
+    assert report.status == "pass", report.fail_reasons
+    assert report.languages == ["python"] and "refs/ref_a.js" in report.languages_dropped["javascript"] and read_report(toy_env)["languages"] == ["python"]
 
 
 def test_files_are_written_atomically(tmp_path, monkeypatch):

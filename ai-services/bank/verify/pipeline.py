@@ -182,6 +182,7 @@ def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | Non
             raise EnvFailure(e.reason) from None
         state["ctx"] = ctx
         files = package_files(problem_dir)
+        step("exclusions", None, lambda: steps.check_step6_exclusions(ctx))  # m5a: `step6_exclusions` sai tên → hỏng nhanh, trước các bước tốn kém
         step1 = blocks["step1"] = step("step1", "step1", lambda: steps.step1_convert(ctx))
         step("corpus", None, lambda: steps.gate_corpus(ctx, step1))
         tests, blocks["step3"] = step("step3", "step3", lambda: steps.step3_generate(ctx))
