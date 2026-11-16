@@ -19,12 +19,12 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from app.contracts import InterviewRequest
 from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.errors import BadRequest, Conflict, Forbidden, Unauthorized, UnsafeId, safe_errors
+from app.orchestrator.errors import FAILED_AFTER_APPLY, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry, Registry
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
 
@@ -46,41 +46,6 @@ class CreateBody(BaseModel):
     request: dict[str, Any] | None = None
     voxhire_detail: dict[str, Any] | None = None
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
-
-
-FAILED_AFTER_APPLY = "event applied, call failed: resend the same event_id"
-
-
-async def call(coro, *, fixed_500: bool = False) -> Any:
-    """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault).
-
-    The log line of a 500 names the cause's class only, never its message (it can quote candidate text or row values).
-    ``fixed_500`` (v2) answers a fixed text too; v1 keeps the message of the error (pinned by its tests).
-
-    Validation errors (``BadRequest``, pydantic's ``ValidationError``) answer ``loc`` + ``type`` only, never the input."""
-    try:
-        return await coro
-    except KeyError as exc:
-        raise HTTPException(404, f"unknown session: {exc.args[0] if exc.args else ''}") from exc
-    except BadRequest as exc:
-        raise HTTPException(422, exc.errors) from exc
-    except ValidationError as exc:
-        raise HTTPException(422, safe_errors(exc)) from exc
-    except UnsafeId as exc:  # v2 never repeats the id: loc + type, like every other v2 422
-        raise HTTPException(422, [{"loc": ["path", "session_id"], "type": "string_pattern_mismatch"}]
-                            if fixed_500 else str(exc)) from exc
-    except ValueError as exc:  # a fixed message that carries no input (bad id, ...)
-        raise HTTPException(422, str(exc)) from exc
-    except Conflict as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except Unauthorized as exc:
-        raise HTTPException(401, str(exc)) from exc
-    except Forbidden as exc:
-        raise HTTPException(403, str(exc)) from exc
-    except RuntimeError as exc:
-        cause = exc.__cause__ if exc.__cause__ is not None else exc
-        logger.error("event applied, call failed: cause %s", type(cause).__name__)  # no message, no traceback
-        raise HTTPException(500, FAILED_AFTER_APPLY if fixed_500 else str(exc)) from exc
 
 
 async def _sweeper(store: SessionStore) -> None:
@@ -144,7 +109,7 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
         return {"status": "ok", "service": "orchestrator"}
 
     if contract == "v2":
-        from app.orchestrator.serve_v2 import add_v2_routes  # imports ``call`` from here: not at the top
+        from app.orchestrator.serve_v2 import add_v2_routes  # only the v2 contract needs it
         assert keys is not None
         add_v2_routes(app, store, keys, asr_log_route=asr_log_route)
         return app

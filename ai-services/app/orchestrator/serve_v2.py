@@ -15,8 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
 from app.contracts import SessionCreate
 from app.orchestrator.auth import Caller, ServiceKeys, caller_for, check_actor, check_event_type
-from app.orchestrator.errors import BadRequest, Unauthorized
-from app.orchestrator.serve import call as _call
+from app.orchestrator.errors import BadRequest, Unauthorized, call as _call
 from app.orchestrator.sessions import SessionStore, SessionView, SessionVocabulary
 
 logger = logging.getLogger(__name__)
@@ -25,7 +24,7 @@ CONTRACT_VERSION = "2.0"
 
 
 async def call(coro) -> Any:
-    """``serve.call`` with the fixed 500 text: a v2 500 never carries the error's message."""
+    """``errors.call`` with the fixed 500 text: a v2 500 never carries the error's message."""
     return await _call(coro, fixed_500=True)
 
 
