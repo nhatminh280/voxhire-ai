@@ -149,19 +149,39 @@ static void close_fds(const struct cfg *c) {
 
 /* ---- seccomp ----------------------------------------------------------------------------------------------------- */
 
-static int resolve(const char *name, int optional) {
-    int nr = seccomp_syscall_resolve_name(name);
-    if (nr == __NR_SCMP_ERROR) {
-        if (optional) return -1;
-        die("jail: seccomp: unknown syscall %s", name);
-    }
-    return nr;
+/*
+ * Một mục của danh sách chặn. `fallback`: số syscall (asm-generic, giống nhau trên mọi kiến trúc) dùng khi libseccomp quá cũ chưa
+ * biết tên nhưng kernel có; -1 = tên chỉ có trên vài kiến trúc (fork, chmod... của x86), bỏ qua nếu kiến trúc này không có; 0 = bắt buộc
+ * phải resolve được, nếu không jail không chạy. Không bao giờ bỏ im lặng một tên mà kernel có.
+ */
+struct sc {
+    const char *name;
+    int fallback;
+};
+
+static int resolve_sc(const struct sc *e) {
+    int nr = seccomp_syscall_resolve_name(e->name);
+    if (nr != __NR_SCMP_ERROR) return nr;
+    if (e->fallback > 0) return e->fallback;
+    if (e->fallback < 0) return -1;
+    die("jail: seccomp: unknown syscall %s", e->name);
+    return -1;
 }
 
-static void deny(scmp_filter_ctx ctx, const char *name, int optional, int err) {
-    int nr = resolve(name, optional);
-    if (nr < 0) return; /* không có trên kiến trúc này (ví dụ fork/vfork trên arm64) */
-    if (seccomp_rule_add(ctx, SCMP_ACT_ERRNO(err), nr, 0) < 0) die("jail: seccomp: rule %s failed", name);
+static int resolve(const char *name) {
+    struct sc e = {name, 0};
+    return resolve_sc(&e);
+}
+
+static void deny_sc(scmp_filter_ctx ctx, const struct sc *e, int err) {
+    int nr = resolve_sc(e);
+    if (nr < 0) return; /* không có trên kiến trúc này */
+    if (seccomp_rule_add(ctx, SCMP_ACT_ERRNO(err), nr, 0) < 0) die("jail: seccomp: rule %s failed", e->name);
+}
+
+static void deny(scmp_filter_ctx ctx, const char *name, int err) {
+    struct sc e = {name, 0};
+    deny_sc(ctx, &e, err);
 }
 
 static void deny_if(scmp_filter_ctx ctx, int nr, const struct scmp_arg_cmp cmp, const char *name) {
@@ -186,35 +206,59 @@ static void deny_unless_low32(scmp_filter_ctx ctx, const char *name, unsigned ar
         for (i = 0; i < ncur; i++)
             if (((cur[i] >> bit) & 1u) == (uint32_t)b) sub[ns++] = cur[i];
         if (ns == 0)
-            deny_if(ctx, resolve(name, 0),
+            deny_if(ctx, resolve(name),
                     SCMP_CMP(arg, SCMP_CMP_MASKED_EQ, (uint64_t)(0xFFFFFFFFu << bit), (uint64_t)cp), name);
         else
             deny_unless_low32(ctx, name, arg, sub, ns, cp, depth + 1);
     }
 }
 
+/* Chặn các giá trị `cmd` (đối số `arg`, so 32 bit thấp) của một syscall đa năng như fcntl / ioctl. */
+static void deny_cmds(scmp_filter_ctx ctx, const char *name, unsigned arg, const uint32_t *cmds, size_t n) {
+    size_t i;
+    for (i = 0; i < n; i++) deny_if(ctx, resolve(name), SCMP_CMP(arg, SCMP_CMP_MASKED_EQ, 0xFFFFFFFFu, cmds[i]), name);
+}
+
 static void load_seccomp(const struct cfg *c) {
-    static const char *const always[] = {
+    /* Chặn trong mọi policy. */
+    static const struct sc always[] = {
         /* mạng và IPC (socketpair chỉ mở cho AF_UNIX, xem dưới) */
-        "socket",
+        {"socket", 0},
         /* đọc/ghi bộ nhớ hay gắn vào tiến trình khác */
-        "ptrace", "process_vm_readv", "process_vm_writev", "kcmp",
+        {"ptrace", 0}, {"process_vm_readv", 0}, {"process_vm_writev", 0}, {"kcmp", 0},
         /* thoát nhóm / phiên của runner */
-        "setsid", "setpgid",
-        /* filesystem và namespace */
-        "mount", "umount2", "unshare", "setns", "pivot_root", "chroot",
+        {"setsid", 0}, {"setpgid", 0},
+        /* filesystem và namespace (API mount mới và open_by_handle_at cũng cần cap, chặn cho chắc) */
+        {"mount", 0}, {"umount2", 0}, {"unshare", 0}, {"setns", 0}, {"pivot_root", 0}, {"chroot", 0},
+        {"open_tree", 428}, {"move_mount", 429}, {"fsopen", 430}, {"fsconfig", 431}, {"fsmount", 432}, {"fspick", 433},
+        {"mount_setattr", 442}, {"open_by_handle_at", 0},
         /* mặt tấn công kernel */
-        "keyctl", "add_key", "request_key", "bpf", "perf_event_open", "userfaultfd",
-        "io_uring_setup", "io_uring_enter", "io_uring_register",
+        {"keyctl", 0}, {"add_key", 0}, {"request_key", 0}, {"bpf", 0}, {"perf_event_open", 0}, {"userfaultfd", 0},
+        {"io_uring_setup", 425}, {"io_uring_enter", 426}, {"io_uring_register", 427},
         /* tín hiệu tới tiến trình khác qua pidfd; tkill không kiểm tgid được */
-        "pidfd_open", "pidfd_send_signal", "pidfd_getfd", "tkill",
+        {"pidfd_open", 434}, {"pidfd_send_signal", 424}, {"pidfd_getfd", 438}, {"tkill", 0},
+        /* trạng thái sống lâu hơn job và nối các bài nộp với nhau: SysV IPC, hàng đợi POSIX (không cần /dev/mqueue) */
+        {"shmget", 0}, {"msgget", 0}, {"semget", 0}, {"mq_open", 0},
+        /* mức ưu tiên I/O của tiến trình khác cùng uid */
+        {"ioprio_set", 0},
     };
+    /* Chỉ policy exec: đổi quyền / chủ / xattr. g++, ld, javac cần chmod file đầu ra nên policy compile giữ. */
+    static const struct sc exec_only[] = {
+        {"chmod", -1}, {"fchmod", 0}, {"fchmodat", 0}, {"fchmodat2", 452}, {"chown", -1}, {"fchown", 0}, {"fchownat", 0},
+        {"lchown", -1}, {"setxattr", 0}, {"lsetxattr", 0}, {"fsetxattr", 0}, {"removexattr", 0}, {"lremovexattr", 0},
+        {"fremovexattr", 0}, {"setxattrat", 463}, {"removexattrat", 466},
+    };
+    /* fcntl: F_SETOWN=8, F_SETSIG=10, F_SETOWN_EX=15 (chủ sở hữu và tín hiệu của SIGIO/SIGURG). */
+    static const uint32_t fcntl_bad[] = {8, 10, 15};
+    /* ioctl: FIOSETOWN=0x8901, SIOCSPGRP=0x8902 (cùng việc với F_SETOWN), FIOASYNC=0x5452 (bật SIGIO). */
+    static const uint32_t ioctl_bad[] = {0x8901, 0x8902, 0x5452};
     static const unsigned long newflags[] = {CLONE_NEWNS,  CLONE_NEWCGROUP, CLONE_NEWUTS, CLONE_NEWIPC,
                                              CLONE_NEWUSER, CLONE_NEWPID,    CLONE_NEWNET};
     uint32_t self = (uint32_t)getpid();
     uint32_t kill_ok[3] = {0, self, (uint32_t)(-(int32_t)self)};
     uint32_t self_only[1] = {self};
-    uint32_t prlimit_ok[2] = {0, self};
+    uint32_t pid_ok[2] = {0, self};
+    uint32_t prio_process[1] = {0}; /* PRIO_PROCESS */
     uint32_t af_unix[1] = {AF_UNIX};
     scmp_filter_ctx ctx;
     size_t i;
@@ -223,8 +267,7 @@ static void load_seccomp(const struct cfg *c) {
     if (!ctx) die("jail: seccomp_init failed");
     if (seccomp_attr_set(ctx, SCMP_FLTATR_ACT_BADARCH, SCMP_ACT_KILL_PROCESS) < 0) die("jail: seccomp: set badarch action failed");
 
-    /* Tên lạ với libseccomp → jail không chạy (đóng an toàn), trừ fork/vfork không có trên mọi kiến trúc. */
-    for (i = 0; i < sizeof always / sizeof always[0]; i++) deny(ctx, always[i], 0, EPERM);
+    for (i = 0; i < sizeof always / sizeof always[0]; i++) deny_sc(ctx, &always[i], EPERM);
 
     /*
      * Mở đúng một chỗ: socketpair(AF_UNIX, ...). JDK 17 (sun.nio.ch.FileDispatcherImpl.<clinit>) tạo một cặp AF_UNIX để làm
@@ -239,20 +282,47 @@ static void load_seccomp(const struct cfg *c) {
     deny_unless_low32(ctx, "tgkill", 0, self_only, 1, 0, 0);
     deny_unless_low32(ctx, "rt_sigqueueinfo", 0, self_only, 1, 0, 0);
     deny_unless_low32(ctx, "rt_tgsigqueueinfo", 0, self_only, 1, 0, 0);
-    /* prlimit64 lên tiến trình khác (cùng uid) có thể hạ giới hạn của runner; setrlimit/getrlimit của glibc dùng pid 0. */
-    deny_unless_low32(ctx, "prlimit64", 0, prlimit_ok, 2, 0, 0);
+
+    /*
+     * SIGIO / SIGURG / F_SETSIG: kernel gửi tín hiệu cho chủ sở hữu của fd chỉ kiểm uid (sigio_perm), không qua bộ lọc kill, nên
+     * `F_SETOWN <pid runner>` + O_ASYNC + ghi vào pipe là giết được runner (F_SETSIG còn chọn được SIGKILL). Chặn việc đặt chủ sở hữu
+     * và tín hiệu; O_ASYNC / FIOASYNC chặn thêm cho chắc (không có chủ sở hữu thì SIGIO không đi đâu).
+     */
+    deny_cmds(ctx, "fcntl", 1, fcntl_bad, sizeof fcntl_bad / sizeof fcntl_bad[0]);
+    deny_cmds(ctx, "ioctl", 1, ioctl_bad, sizeof ioctl_bad / sizeof ioctl_bad[0]);
+    if (seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), resolve("fcntl"), 2, SCMP_CMP(1, SCMP_CMP_MASKED_EQ, 0xFFFFFFFFu, F_SETFL),
+                         SCMP_CMP(2, SCMP_CMP_MASKED_EQ, O_ASYNC, O_ASYNC)) < 0)
+        die("jail: seccomp: rule fcntl(F_SETFL, O_ASYNC) failed");
+
+    /*
+     * Tác động lên tiến trình khác CÙNG UID (runner, J, ứng viên khác) mà không cần capability và không hoàn tác được: hạ giới hạn
+     * (prlimit64), đổi nice / lịch / affinity. Chỉ cho lên chính mình (pid 0 hoặc self); setpriority chỉ PRIO_PROCESS
+     * (PRIO_PGRP / PRIO_USER chạm cả nhóm / mọi tiến trình của uid).
+     */
+    deny_unless_low32(ctx, "prlimit64", 0, pid_ok, 2, 0, 0);
+    deny_unless_low32(ctx, "sched_setaffinity", 0, pid_ok, 2, 0, 0);
+    deny_unless_low32(ctx, "sched_setscheduler", 0, pid_ok, 2, 0, 0);
+    deny_unless_low32(ctx, "sched_setparam", 0, pid_ok, 2, 0, 0);
+    deny_unless_low32(ctx, "sched_setattr", 0, pid_ok, 2, 0, 0);
+    deny_unless_low32(ctx, "setpriority", 0, prio_process, 1, 0, 0);
+    deny_unless_low32(ctx, "setpriority", 1, pid_ok, 2, 0, 0);
+
+    /* Ứng viên không được tắt PDEATHSIG của chính nó (không có con để dùng, nhưng không để lại cửa). */
+    deny_if(ctx, resolve("prctl"), SCMP_CMP(0, SCMP_CMP_MASKED_EQ, 0xFFFFFFFFu, 1 /* PR_SET_PDEATHSIG */), "prctl");
 
     /* glibc lùi về clone khi clone3 trả ENOSYS (cờ của clone3 nằm trong struct, seccomp không đọc được). */
-    deny(ctx, "clone3", 0, ENOSYS);
+    deny(ctx, "clone3", ENOSYS);
     if (c->compile) {
         /* g++/javac cần tạo tiến trình, nhưng không cho namespace mới. */
         for (i = 0; i < sizeof newflags / sizeof newflags[0]; i++)
-            deny_if(ctx, resolve("clone", 0), SCMP_CMP(0, SCMP_CMP_MASKED_EQ, newflags[i], newflags[i]), "clone");
+            deny_if(ctx, resolve("clone"), SCMP_CMP(0, SCMP_CMP_MASKED_EQ, newflags[i], newflags[i]), "clone");
     } else {
-        deny(ctx, "fork", 1, EPERM);
-        deny(ctx, "vfork", 1, EPERM);
+        struct sc fork_ = {"fork", -1}, vfork_ = {"vfork", -1};
+        deny_sc(ctx, &fork_, EPERM);
+        deny_sc(ctx, &vfork_, EPERM);
         /* clone chỉ để tạo thread: bắt buộc có CLONE_THREAD */
-        deny_if(ctx, resolve("clone", 0), SCMP_CMP(0, SCMP_CMP_MASKED_EQ, CLONE_THREAD, 0), "clone");
+        deny_if(ctx, resolve("clone"), SCMP_CMP(0, SCMP_CMP_MASKED_EQ, CLONE_THREAD, 0), "clone");
+        for (i = 0; i < sizeof exec_only / sizeof exec_only[0]; i++) deny_sc(ctx, &exec_only[i], EPERM);
     }
 
     if (seccomp_load(ctx) < 0) die("jail: seccomp_load failed");

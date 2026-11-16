@@ -9,7 +9,9 @@ from .limits import compile_limits
 HARNESS_DIR = Path(__file__).resolve().parent.parent / "harness"
 COMPILE_MSG_MAX = 4000
 
-_PY = ["python3", "-I", "-S", "-B"]
+# Không dùng `-I`: nó ngầm bật `-E` nên PYTHONHASHSEED bị bỏ qua và băm chuỗi ngẫu nhiên giữa các lần chạy. `-s -S -P -B` cô lập tương đương
+# (không site / user site, không thêm thư mục script vào sys.path, không ghi .pyc) vì môi trường con đã sạch chỉ còn 4 khoá.
+_PY = ["python3", "-s", "-S", "-P", "-B"]
 _RE_IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 _RE_PUBLIC_CLASS = re.compile(r"\bpublic\s+(?:(?:final|abstract|strictfp)\s+)*(?:class|interface|enum|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)")
 _RE_CLASS = re.compile(r"\b(?:class|interface|enum|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)")

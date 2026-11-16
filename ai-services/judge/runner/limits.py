@@ -20,6 +20,7 @@ STDOUT_TOTAL_CAP = 64 * MiB  # chế độ function: stdout chỉ giữ đuôi, 
 STDOUT_TAIL = 2 * 1024
 STDERR_TAIL = 8 * 1024
 STDERR_TOTAL_CAP = 64 * MiB
+JOB_OUTPUT_BUDGET = 256 * MiB  # tổng `output` runner giữ lại cho một job (chỉ tính test `ok`); vượt thì test đó là `output_limit`
 
 
 @dataclass(frozen=True)

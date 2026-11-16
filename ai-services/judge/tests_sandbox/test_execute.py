@@ -440,6 +440,53 @@ def test_seccomp_denies_direct_syscalls():
                 "vfork": sc(58),
                 "clone_no_thread": sc(56, 17, 0, 0, 0, 0),
                 "clone3": sc(435, 0, 0),
+                # round 1: chữ ký tín hiệu qua fd, lập lịch, IPC, chmod, mount API mới
+                "fcntl_setown": sc(72, 0, 8, ppid),
+                "fcntl_setsig": sc(72, 0, 10, 9),
+                "fcntl_setown_ex": sc(72, 0, 15, 0),
+                "fcntl_setfl_async": sc(72, 0, 4, 0x2000),
+                "fcntl_setfl_nonblock": sc(72, 0, 4, 0x800),
+                "ioctl_fiosetown": sc(16, 0, 0x8901, 0),
+                "ioctl_siocspgrp": sc(16, 0, 0x8902, 0),
+                "ioctl_fioasync": sc(16, 0, 0x5452, 0),
+                "setpriority_user": sc(141, 2, 0, 19),
+                "setpriority_other": sc(141, 0, ppid, 19),
+                "setpriority_self": sc(141, 0, 0, 0),
+                "sched_setaffinity_other": sc(203, ppid, 0, 0),
+                "sched_setscheduler_other": sc(144, ppid, 5, 0),
+                "sched_setparam_other": sc(142, ppid, 0),
+                "sched_setattr_other": sc(314, ppid, 0, 0),
+                "ioprio_set": sc(251, 1, 0, 3 << 13),
+                "shmget": sc(29, 0, 4096, 0o1600),
+                "msgget": sc(68, 0, 0o1600),
+                "semget": sc(64, 0, 1, 0o1600),
+                "mq_open": sc(240, 0, 0, 0),
+                "prctl_pdeathsig": sc(157, 1, 0),
+                "prctl_get_dumpable": sc(157, 3),
+                "chmod": sc(90, 0, 0o777),
+                "fchmod": sc(91, 0, 0o777),
+                "fchmodat": sc(268, -100, 0, 0o777),
+                "fchmodat2": sc(452, -100, 0, 0o777, 0),
+                "chown": sc(92, 0, 0, 0),
+                "fchown": sc(93, 0, 0, 0),
+                "lchown": sc(94, 0, 0, 0),
+                "fchownat": sc(260, -100, 0, 0, 0, 0),
+                "setxattr": sc(188, 0, 0, 0, 0, 0),
+                "lsetxattr": sc(189, 0, 0, 0, 0, 0),
+                "fsetxattr": sc(190, 0, 0, 0, 0, 0),
+                "removexattr": sc(197, 0, 0),
+                "lremovexattr": sc(198, 0, 0),
+                "fremovexattr": sc(199, 0, 0),
+                "setxattrat": sc(463, -100, 0, 0, 0, 0, 0),
+                "removexattrat": sc(466, -100, 0, 0, 0),
+                "open_tree": sc(428, -100, 0, 0),
+                "move_mount": sc(429, -100, 0, -100, 0, 0),
+                "fsopen": sc(430, 0, 0),
+                "fsconfig": sc(431, 0, 0, 0, 0, 0),
+                "fsmount": sc(432, 0, 0, 0),
+                "fspick": sc(433, -100, 0, 0),
+                "mount_setattr": sc(442, -100, 0, 0, 0, 0),
+                "open_by_handle_at": sc(304, 0, 0, 0),
             }
         """
     )
@@ -453,6 +500,17 @@ def test_seccomp_denies_direct_syscalls():
         assert v[k] == eperm, (k, v[k])
     assert v["clone3"] == -errno.ENOSYS
     assert v["socketpair_unix"] != eperm  # AF_UNIX được qua filter (JDK cần); lỗi còn lại là con trỏ sv NULL
+    for k in (
+        "fcntl_setown", "fcntl_setsig", "fcntl_setown_ex", "fcntl_setfl_async", "ioctl_fiosetown", "ioctl_siocspgrp", "ioctl_fioasync",
+        "setpriority_user", "setpriority_other", "sched_setaffinity_other", "sched_setscheduler_other", "sched_setparam_other",
+        "sched_setattr_other", "ioprio_set", "shmget", "msgget", "semget", "mq_open",
+        "prctl_pdeathsig", "chmod", "fchmod", "fchmodat", "fchmodat2", "chown", "fchown", "lchown", "fchownat", "setxattr", "lsetxattr",
+        "fsetxattr", "removexattr", "lremovexattr", "fremovexattr", "setxattrat", "removexattrat", "open_tree", "move_mount", "fsopen",
+        "fsconfig", "fsmount", "fspick", "mount_setattr", "open_by_handle_at",
+    ):
+        assert v[k] == eperm, (k, v[k])
+    for k in ("fcntl_setfl_nonblock", "setpriority_self", "prctl_get_dumpable"):  # phần hợp lệ của cùng syscall vẫn qua filter
+        assert v[k] != eperm, (k, v[k])
     for k in ("tgkill_self", "kill_self", "kill_zero", "kill_own_group"):
         assert v[k] == 0, (k, v[k])  # chỉ tín hiệu 0 tới chính mình / nhóm của mình
 
@@ -528,7 +586,7 @@ def test_write_outside_workdir_blocked():
         """
         def solution():
             out = []
-            for p in ["/etc/x", "/opt/judge/x", "/x", "/app/judge/x"]:
+            for p in ["/etc/x", "/opt/judge/x", "/x", "/app/judge/x", "/dev/shm/x", "/work/leak", "/run/judge/x"]:
                 try:
                     open(p, "w").close()
                     out.append(0)
@@ -538,7 +596,7 @@ def test_write_outside_workdir_blocked():
         """
     )
     errs = value(run_fn("python", code))
-    assert len(errs) == 4 and all(e != 0 for e in errs), errs
+    assert len(errs) == 7 and all(e != 0 for e in errs), errs
 
 
 def test_workdir_is_fresh_per_test():
@@ -854,6 +912,9 @@ def test_compile_policy_allows_processes_but_not_sockets_and_group_is_killed():
             print("socket ok")
         except OSError as e:
             print("socket blocked", e.errno)
+        open("tool-output", "w").close()
+        os.chmod("tool-output", 0o755)  # g++ / ld chmod file đầu ra: policy compile vẫn cho
+        print("chmod ok")
         sys.stdout.flush()
         time.sleep(100)
         """
@@ -862,7 +923,7 @@ def test_compile_policy_allows_processes_but_not_sockets_and_group_is_killed():
     lim = Limits(time_ms=1500, memory_mb=256, as_mb=None, fsize_mb=16, nofile=64, stack_mb=256, policy="compile")
     with tempfile.TemporaryDirectory(dir="/work") as d:
         r = run_process(["python3", "-I", "-S", "-B", "-c", code], b"", lim, __import__("pathlib").Path(d), False)
-    assert r["status"] == "timeout" and "socket blocked 1" in r["output"], r
+    assert r["status"] == "timeout" and "socket blocked 1" in r["output"] and "chmod ok" in r["output"], r
     time.sleep(0.2)
     assert nprocs() == before  # cả nhóm tiến trình (kể cả con đã fork) bị kill
 
@@ -918,3 +979,296 @@ def test_js_starter_code_parses():
         p = subprocess.run(["node", "--check", path], capture_output=True, timeout=20)
         assert p.returncode == 0, p.stderr
     compile(starter_code(sig, "python"), "starter.py", "exec")
+
+
+# ---------------------------------------------------------------- vòng sửa 1 (review bảo mật của 1a2471c)
+
+ATTEMPT = dd(
+    """
+    import ctypes, os, sys
+    def attempt(f):
+        try:
+            f()
+            return 0
+        except OSError as e:
+            return e.errno
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    def raw(nr, *args):
+        r = libc.syscall(ctypes.c_long(nr), *[ctypes.c_long(a) for a in args])
+        return -1 * ctypes.get_errno() if r == -1 else r
+    """
+)
+
+
+@pytest.fixture
+def victim():
+    """Một tiến trình khác cùng uid với ứng viên (và runner): nạn nhân của các cuộc tấn công cùng uid."""
+    p = subprocess.Popen(["sleep", "100"])
+    try:
+        yield p
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_sigio_cannot_be_aimed_at_other_processes(victim):
+    # C1: F_SETOWN + O_ASYNC (hay FIOSETOWN + FIOASYNC) khiến kernel gửi SIGIO (F_SETSIG: tín hiệu tuỳ chọn, kể cả SIGKILL) tới tiến trình
+    # cùng uid mà không qua bộ lọc kill: phải chặn từ gốc.
+    code = ATTEMPT + dd(
+        """
+        import fcntl, socket, struct
+        def solution(pid):
+            r, w = os.pipe()
+            a, b = socket.socketpair()
+            out = {
+                "f_setown": attempt(lambda: fcntl.fcntl(r, fcntl.F_SETOWN, pid)),
+                "f_setsig": attempt(lambda: fcntl.fcntl(r, 10, 9)),
+                "f_setown_ex": attempt(lambda: fcntl.fcntl(r, 15, struct.pack("ii", 1, pid))),
+                "o_async": attempt(lambda: fcntl.fcntl(r, fcntl.F_SETFL, fcntl.fcntl(r, fcntl.F_GETFL) | os.O_ASYNC)),
+                "fiosetown": attempt(lambda: fcntl.ioctl(a, 0x8901, struct.pack("i", pid))),
+                "siocspgrp": attempt(lambda: fcntl.ioctl(a, 0x8902, struct.pack("i", pid))),
+                "fioasync": attempt(lambda: fcntl.ioctl(a, 0x5452, struct.pack("i", 1))),
+                "nonblock_still_ok": attempt(lambda: fcntl.fcntl(r, fcntl.F_SETFL, os.O_NONBLOCK)),
+                "fionbio_still_ok": attempt(lambda: fcntl.ioctl(a, 0x5421, struct.pack("i", 1))),
+            }
+            os.write(w, b"x")  # nếu có chủ sở hữu + O_ASYNC thì SIGIO bay ra ở đây
+            b.send(b"x")
+            return out
+        """
+    )
+    v = value(run_fn("python", code, victim.pid))
+    for k in ("f_setown", "f_setsig", "f_setown_ex", "o_async", "fiosetown", "siocspgrp", "fioasync"):
+        assert v[k] == errno.EPERM, (k, v)
+    assert v["nonblock_still_ok"] == 0 and v["fionbio_still_ok"] == 0, v
+    time.sleep(0.3)
+    assert victim.poll() is None, f"nạn nhân chết: returncode {victim.returncode}"
+
+
+def test_scheduler_and_priority_calls_denied_on_other_processes(victim):
+    # I2: setpriority / sched_* lên tiến trình cùng uid là vĩnh viễn (không có CAP_SYS_NICE để hoàn tác) và lây sang các ứng viên sau
+    nice0 = os.getpriority(os.PRIO_PROCESS, victim.pid)
+    policy0 = os.sched_getscheduler(victim.pid)
+    affinity0 = os.sched_getaffinity(victim.pid)
+    code = ATTEMPT + dd(
+        """
+        import struct
+        def solution(pid):
+            attr = ctypes.create_string_buffer(struct.pack("<II", 56, 5) + bytes(48))  # sched_attr: SCHED_IDLE
+            return {
+                "setpriority_victim": attempt(lambda: os.setpriority(os.PRIO_PROCESS, pid, 19)),
+                "setpriority_user": attempt(lambda: os.setpriority(os.PRIO_USER, 0, 19)),
+                "setpriority_pgrp": attempt(lambda: os.setpriority(os.PRIO_PGRP, 0, 19)),
+                "affinity_victim": attempt(lambda: os.sched_setaffinity(pid, {0})),
+                "scheduler_victim": attempt(lambda: os.sched_setscheduler(pid, os.SCHED_IDLE, os.sched_param(0))),
+                "param_victim": attempt(lambda: os.sched_setparam(pid, os.sched_param(0))),
+                "setattr_victim": raw(314, pid, ctypes.addressof(attr), 0),
+                "ioprio_victim": raw(251, 1, pid, 3 << 13),
+                "setpriority_self": attempt(lambda: os.setpriority(os.PRIO_PROCESS, 0, 5)),
+                "affinity_self": attempt(lambda: os.sched_setaffinity(0, os.sched_getaffinity(0))),
+            }
+        """
+    )
+    v = value(run_fn("python", code, victim.pid))
+    for k in v:
+        if k.endswith("_self"):
+            assert v[k] == 0, (k, v)
+        else:
+            assert v[k] in (errno.EPERM, -errno.EPERM), (k, v)
+    assert os.getpriority(os.PRIO_PROCESS, victim.pid) == nice0
+    assert os.sched_getscheduler(victim.pid) == policy0
+    assert os.sched_getaffinity(victim.pid) == affinity0
+    assert os.getpriority(os.PRIO_PROCESS, 0) == 0  # ngay cả runner không bị hạ nice qua PRIO_USER
+    assert victim.poll() is None
+
+
+def test_ipc_and_shared_state_do_not_persist():
+    # I3: SysV IPC / POSIX mqueue / /dev/shm / anh em của /work sống lâu hơn job là kênh giữa các bài nộp và DoS bộ nhớ
+    assert not any(" /dev/shm " in line for line in open("/proc/self/mounts")), "chạy container thiếu --ipc none"
+    code = ATTEMPT + dd(
+        """
+        def solution():
+            out = {"shmget": raw(29, 0, 1 << 20, 0o1600), "msgget": raw(68, 0, 0o1600), "semget": raw(64, 0, 1, 0o1600),
+                   "mq_open": raw(240, 0, 0o102, 0o600)}
+            for p in ("/dev/shm/leak", "/work/leak", "/tmp/leak", "/var/tmp/leak", "/run/judge/leak"):
+                out[p] = attempt(lambda: open(p, "w").write("persist"))
+            return out
+        """
+    )
+    before = sorted(os.listdir("/work"))
+    v = value(run_fn("python", code))
+    for k in ("shmget", "msgget", "semget", "mq_open"):
+        assert v[k] == -errno.EPERM, (k, v)
+    assert all(v[p] != 0 for p in v if p.startswith("/")), v
+    assert sorted(os.listdir("/work")) == before
+    assert not os.path.exists("/dev/shm/leak")
+    for table in ("shm", "msg", "sem"):
+        assert len(open(f"/proc/sysvipc/{table}").read().strip().splitlines()) <= 1, table
+
+
+def test_stale_entries_in_work_are_swept_before_a_job():
+    for d in ("/work/stale-a/sub/deep", "/work/stale-b/inner"):
+        os.makedirs(d)
+    with open("/work/stale-a/sub/deep/f", "w") as f:
+        f.write("x")
+    with open("/work/stale-b/inner/f", "w") as f:
+        f.write("x")
+    os.chmod("/work/stale-b/inner", 0)  # thư mục ứng viên khoá kín: runner (cùng uid) vẫn phải xoá được
+    open("/work/stale-file", "w").close()
+    code = "import os\ndef solution():\n    return sorted(os.listdir('/work'))\n"
+    names = value(run_fn("python", code))
+    assert not [n for n in names if n.startswith("stale")], names
+    assert not [n for n in os.listdir("/work") if n.startswith("stale")]
+
+
+def test_candidate_cannot_chmod_or_reshape_work():
+    # R1: ứng viên cùng uid với runner: không đổi quyền / chủ / xattr, không tạo / đổi tên / xoá gì ngoài thư mục của nó
+    code = ATTEMPT + dd(
+        """
+        def solution():
+            wd = sys.argv[1]
+            cwd = os.getcwd()
+            fd = os.open("ok.txt", os.O_CREAT | os.O_WRONLY, 0o600)
+            out = {
+                "work_mode": oct(os.stat("/work").st_mode & 0o777),
+                "job_mode": oct(os.stat(wd).st_mode & 0o777),
+                "code_mode": oct(os.stat(wd + "/solution.py").st_mode & 0o777),
+                "cwd_mode": oct(os.stat(cwd).st_mode & 0o777),
+                "cwd_parent": os.path.dirname(cwd),
+                "write_cwd": attempt(lambda: open("more.txt", "w").close()),
+                "mkdir_in_cwd": attempt(lambda: os.mkdir("sub", 0o700)),
+                "mkdir_sibling": attempt(lambda: os.mkdir("/work/sibling")),
+                "create_sibling": attempt(lambda: open("/work/sibling.txt", "w")),
+                "unlink_code": attempt(lambda: os.unlink(wd + "/solution.py")),
+                "rename_code": attempt(lambda: os.rename(wd + "/solution.py", wd + "/moved.py")),
+                "rewrite_code": attempt(lambda: open(wd + "/solution.py", "w")),
+                "new_file_in_job": attempt(lambda: open(wd + "/new.py", "w")),
+                "rename_cwd": attempt(lambda: os.rename(cwd, "/work/renamed")),
+                "rmdir_cwd": attempt(lambda: os.rmdir(cwd)),
+                "chmod_cwd": attempt(lambda: os.chmod(cwd, 0o777)),
+                "chmod_file": attempt(lambda: os.chmod("ok.txt", 0o777)),
+                "chmod_code": attempt(lambda: os.chmod(wd + "/solution.py", 0o600)),
+                "chmod_work": attempt(lambda: os.chmod("/work", 0o777)),
+                "fchmod": attempt(lambda: os.fchmod(fd, 0o777)),
+                "chown": attempt(lambda: os.chown("ok.txt", os.getuid(), os.getgid())),
+                "lchown": attempt(lambda: os.lchown("ok.txt", os.getuid(), os.getgid())),
+                "fchown": attempt(lambda: os.chown(fd, os.getuid(), os.getgid())),
+                "setxattr": attempt(lambda: os.setxattr("ok.txt", "user.x", b"1")),
+                "removexattr": attempt(lambda: os.removexattr("ok.txt", "user.x")),
+            }
+            return out
+        """
+    )
+    v = value(run_fn("python", code))
+    assert v["work_mode"] == "0o550" and v["job_mode"] == "0o500" and v["code_mode"] == "0o400" and v["cwd_mode"] == "0o700", v
+    assert v["cwd_parent"] == "/work"
+    assert v["write_cwd"] == 0 and v["mkdir_in_cwd"] == 0, v  # thư mục của chính nó thì ghi được
+    for k in ("mkdir_sibling", "create_sibling", "unlink_code", "rename_code", "rewrite_code", "new_file_in_job", "rename_cwd", "rmdir_cwd"):
+        assert v[k] == errno.EACCES, (k, v)
+    for k in ("chmod_cwd", "chmod_file", "chmod_code", "chmod_work", "fchmod", "chown", "lchown", "fchown", "setxattr", "removexattr"):
+        assert v[k] == errno.EPERM, (k, v)
+    assert stat_mode("/work") == 0o750  # runner mở lại /work giữa các test
+
+
+def stat_mode(path: str) -> int:
+    return os.stat(path).st_mode & 0o777
+
+
+def test_work_is_locked_for_the_whole_compile_and_run_of_a_stdin_job():
+    code = dd(
+        """
+        #include <cstdio>
+        #include <sys/stat.h>
+        #include <fcntl.h>
+        #include <cerrno>
+        int main() {
+            struct stat st;
+            stat("/work", &st);
+            int fd = open("/work/sibling", O_CREAT | O_WRONLY, 0600);
+            printf("%o %d\\n", st.st_mode & 0777, fd < 0 ? errno : 0);
+        }
+        """
+    )
+    r = run_stdin("cpp17", code)
+    assert r["status"] == "ok" and r["output"] == "550 13\n", r  # 13 = EACCES
+
+
+def test_python_hash_seed_fixed():
+    # R2: `python3 -I` bỏ qua PYTHONHASHSEED; chạy bằng -s -S -P -B thì băm chuỗi cố định giữa các lần chạy và giữa hai chế độ
+    fn = run_fn("python", "def solution():\n    return hash('abc')\n")
+    fn2 = run_fn("python", "def solution():\n    return hash('abc')\n")
+    st = run_stdin("python3", "print(hash('abc'))\n")
+    st2 = run_stdin("python3", "print(hash('abc'))\n")
+    assert value(fn) == value(fn2) == int(st["output"]) == int(st2["output"]), (fn["output"], st["output"])
+
+
+def test_python_flags_do_not_expose_judge_package_or_cwd():
+    # đổi -I sang -s -P: vẫn không có site-packages và thư mục script / cwd không nằm trên sys.path
+    code = "import sys\ndef solution():\n    return [sys.flags.no_site, sys.flags.safe_path, sys.flags.no_user_site, sys.path, sys.flags.dont_write_bytecode]\n"
+    flags_site, safe_path, user_site, path, nobyte = value(run_fn("python", code))
+    assert (flags_site, safe_path, user_site, nobyte) == (1, 1, 1, 1)
+    assert not any("site-packages" in p or p in ("", ".") or p.startswith("/work") or p.startswith("/app") for p in path), path
+
+
+def test_output_kept_only_for_ok(monkeypatch):
+    # I4: output của test không `ok` bị bỏ (stderr vẫn giữ); mọi trạng thái khác không nuôi bộ nhớ của runner
+    r = run_stdin("python3", "import sys\nprint('partial')\nsys.stderr.write('boom')\nsys.exit(3)\n")
+    assert r["status"] == "runtime_error" and r["output"] == "" and "boom" in r["stderr"], r
+    r = run_stdin("python3", "import time, sys\nprint('partial')\nsys.stdout.flush()\ntime.sleep(100)\n", tl=1000)
+    assert r["status"] == "timeout" and r["output"] == "", r
+    r = run_fn("python", 'import os\ndef solution():\n    os.write(3, b\'{"value": 42}\')\n    os._exit(1)\n')
+    assert r["status"] == "runtime_error" and r["output"] == "", r
+    r = run_fn("python", "def solution():\n    return 5\n")
+    assert r["status"] == "ok" and r["output"] == '{"value": 5}'
+
+
+def test_job_output_budget(monkeypatch):
+    from judge.runner import execute
+
+    assert execute.JOB_OUTPUT_BUDGET == 256 * 1024 * 1024
+    monkeypatch.setattr(execute, "JOB_OUTPUT_BUDGET", 3_000_000)
+    code = "import sys\nsys.stdout.write('x' * 1_000_000)\n"
+    rs = run_job("stdin", "python3", code, [""] * 5, tl=10000)
+    assert [r["status"] for r in rs] == ["ok", "ok", "ok", "output_limit", "output_limit"], [r["status"] for r in rs]
+    assert [len(r["output"]) for r in rs] == [1_000_000] * 3 + [0, 0]
+    # test không in gì vẫn được dù ngân sách đã cạn
+    rs = run_job("stdin", "python3", "import sys\nn = int(input())\nsys.stdout.write('x' * n)\n", ["3000000\n", "0\n", "5\n"])
+    assert [r["status"] for r in rs] == ["ok", "ok", "output_limit"], [r["status"] for r in rs]
+
+
+def test_memory_marker_in_stderr_ignored_on_clean_exit():
+    # M6: chương trình tự bắt MemoryError rồi thoát 0 với đáp án đúng thì không phải `memory`
+    r = run_stdin("python3", "import sys\nprint('fine')\nsys.stderr.write('handled MemoryError\\n')\n")
+    assert r["status"] == "ok" and r["output"] == "fine\n", r
+
+
+def test_run_process_cleans_up_when_the_runner_loop_raises():
+    # M7: ngoại lệ sau khi Popen (ở đây memoryview(str) ném TypeError) không được để lại jail / ứng viên / fd
+    from pathlib import Path
+
+    before, fds_before = nprocs(), len(os.listdir("/proc/self/fd"))
+    lim = Limits(time_ms=5000, memory_mb=256, as_mb=None, fsize_mb=16, nofile=64, stack_mb=256, policy="exec")
+    with tempfile.TemporaryDirectory(dir="/work") as d:
+        with pytest.raises(TypeError):
+            run_process(["python3", "-c", "import time; time.sleep(100)"], "không phải bytes", lim, Path(d), True)
+    deadline = time.monotonic() + 3
+    while nprocs() > before and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert nprocs() == before
+    assert len(os.listdir("/proc/self/fd")) == fds_before
+
+
+def test_java_runs_with_chmod_and_perfdata_denied():
+    # exec policy chặn chmod / xattr; JVM vẫn chạy (UsePerfData tắt nên không tạo /tmp/hsperfdata)
+    code = "public class Main { public static void main(String[] a) { System.out.println(java.nio.file.Files.exists(java.nio.file.Path.of(\"/tmp/hsperfdata_runner\"))); } }\n"
+    r = run_stdin("java17", code, tl=20000)
+    assert r["status"] == "ok" and r["output"] == "false\n", r
+
+
+def test_run_tests_refuses_a_work_root_not_owned_by_the_runner(monkeypatch):
+    # nếu compose quên `uid=` cho tmpfs /work thì runner không khoá được /work: từ chối chạy thay vì chạy yếu đi một cách im lặng
+    from judge.runner import execute
+
+    monkeypatch.setattr(execute, "WORK_ROOT", "/opt/judge")  # thuộc root
+    with pytest.raises(RuntimeError, match="uid"):
+        run_job("function", "python", "def solution():\n    return 1\n", [fn_stdin()])

@@ -37,7 +37,7 @@ RUN apt-get update \
  && useradd --uid 10002 --gid 10000 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin api \
  && mkdir -p /run/judge /work /opt/judge/bin /app \
  && chown 10001:10000 /run/judge && chmod 0770 /run/judge \
- && chmod 0777 /work
+ && chown 10001:10000 /work && chmod 0750 /work
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=jailbuild /out/jail /opt/judge/bin/jail
 COPY requirements.txt /tmp/requirements.txt

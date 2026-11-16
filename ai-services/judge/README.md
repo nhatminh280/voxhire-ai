@@ -20,15 +20,21 @@ judge/scripts/build.sh pipeline           # voxhire-judge:pipeline (runtime: vox
 judge/scripts/test-sandbox.sh             # toàn bộ tests_sandbox; thêm một biểu thức -k làm đối số để lọc
 ```
 
-`test-sandbox.sh` chạy với đúng cờ cứng hoá của runner: `--network none --read-only --user 10001:10000 --cap-drop ALL
---security-opt no-new-privileges --pids-limit 256 --memory 2g --tmpfs /work:rw,exec,nosuid,size=512m`.
+`test-sandbox.sh` chạy với cờ cứng hoá của runner: `--network none --ipc none --read-only --user 10001:10000 --cap-drop ALL
+--security-opt no-new-privileges --pids-limit 256 --memory 2g --tmpfs /work:rw,exec,nosuid,size=512m,uid=10001,gid=10000,mode=0750`.
+Compose của runner (Task 3) phải mang đúng các cờ này: `ipc: none` (không có /dev/shm, SysV IPC riêng) và `/work` là tmpfs thuộc uid runner mode 0750
+(`run_tests` từ chối chạy nếu `/work` không thuộc uid của nó, vì nó phải khoá `/work` chỉ đọc trong lúc ứng viên chạy).
 
 ## Mô hình bảo vệ (tóm tắt)
 
 Ứng viên chạy cùng uid với runner, nên mọi đường chạm tới runner phải bị chặn ở seccomp (không `socket`, `ptrace`, `pidfd_*`,
-`kill` chỉ tới chính mình, không `fork`...), và runner đặt `PR_SET_DUMPABLE=0` để `/proc/<runner>/{mem,fd,environ}` thuộc root.
-Mỗi test một tiến trình `jail` trong nhóm tiến trình riêng và một thư mục làm việc mới (`/work/t-*`, 0700, xoá sau test). Môi trường con chỉ
-có `PATH`, `LANG`, `PYTHONHASHSEED`, `HOME`. Hết giờ thì runner kill cả nhóm bằng `SIGKILL`.
+`kill` chỉ tới chính mình, không `fork`; không đặt chủ sở hữu SIGIO của fd (`F_SETOWN`, `FIOSETOWN`...); `setpriority` / `sched_*` / `prlimit64`
+chỉ lên chính mình; không SysV IPC / mqueue; không `chmod` / `chown` / xattr), và runner đặt `PR_SET_DUMPABLE=0` để `/proc/<runner>/{mem,fd,environ}` thuộc root.
+Mỗi test một tiến trình `jail` trong nhóm tiến trình riêng và một thư mục làm việc mới (`/work/t-*`, 0700, xoá sau test). Trong lúc ứng viên chạy
+`/work` là 0550 (không tạo / đổi tên / xoá được gì ngoài thư mục của nó), thư mục job và file mã là chỉ đọc; giữa các test runner mở lại `/work` (0750)
+và xoá mọi thứ không thuộc job đang chạy. Môi trường con chỉ có `PATH`, `LANG`, `PYTHONHASHSEED`, `HOME`. Hết giờ thì runner kill cả nhóm bằng `SIGKILL`.
+Runner chỉ giữ `output` của test `ok`, tối đa 256 MB cho cả job (quá thì test đó là `output_limit`). Python chạy bằng `-s -S -P -B` (không dùng `-I`
+vì nó bỏ qua `PYTHONHASHSEED`).
 
 ## Thời gian khởi động (đo Task 2)
 
@@ -37,23 +43,26 @@ có `PATH`, `LANG`, `PYTHONHASHSEED`, `HOME`. Hết giờ thì runner kill cả 
 
 | Ngôn ngữ | Chạy một test (median, min–max) | Biên dịch (một lần / job) | RSS nền |
 |---|---|---|---|
-| Python function (`python3 -I -S -B` + harness) | 14 ms (12–18) | không | 10 MB |
-| JavaScript function (`node` + harness) | 17 ms (14–21) | không | 40 MB |
-| Python 3 stdin | 12 ms (10–21) | không | 9 MB |
-| C++17 stdin (`g++ -O2`) | 2 ms (2–3) | ~35 ms | 1 MB |
-| Java 17 stdin (`java -Xss64m -XX:+UseSerialGC`) | 24 ms (21–34) | ~245 ms (`javac`) | 36 MB |
+| Python function (`python3 -s -S -P -B` + harness) | 17 ms (13–19) | không | 10 MB |
+| JavaScript function (`node` + harness) | 21 ms (17–24) | không | 40 MB |
+| Python 3 stdin | 16 ms (13–19) | không | 9 MB |
+| C++17 stdin (`g++ -O2`) | 5 ms (3–6) | ~40 ms | 2 MB |
+| Java 17 stdin (`java -Xss64m -XX:+UseSerialGC`) | 28 ms (23–37) | ~285 ms (`javac`) | 36 MB |
 
-Tham chiếu không qua jail: `python3 -I -S -B -c pass` 10 ms, `node -e 0` 15 ms, `java -version` 24 ms. Jail thêm vài ms (một lần fork + nạp
-~300 lệnh BPF). Harness Python tự đọc JSON bằng module C `_json` và tự ghi cho các kiểu API cho phép vì `import json` kéo theo `re` + `enum`
-(~35 ms): bỏ nó đưa một test function Python từ 58 ms xuống 14 ms.
+Tham chiếu không qua jail: `python3 -c pass` 11 ms, `node -e 0` 17 ms, `java -version` 25 ms. Jail + nạp seccomp thêm khoảng 4 ms mỗi lần chạy
+(fork + ~600 rule libseccomp, phần lớn là các rule "chỉ lên chính mình" cho `kill` / `sched_*` / `prlimit64` / `setpriority`); `true` chạy qua jail mất 4 ms,
+chạy trực tiếp 0.3 ms. Số đo ở vòng 1 (Task 2) trước khi thêm các rule này là 2 ms cho C++ hello; máy đo dùng chung với các phiên khác nên dao động vài ms.
+Harness Python tự đọc JSON bằng module C `_json` và tự ghi cho các kiểu API cho phép vì `import json` kéo theo `re` + `enum`
+(~35 ms): bỏ nó đưa một test function Python từ 58 ms xuống ~17 ms.
 
 Ảnh: `voxhire-judge:runtime` 284 MB, `voxhire-judge:pipeline` 837 MB.
 
 ## Giới hạn đã biết
 
-- Cùng uid: ứng viên của test này không được chạm tới runner, nhưng `/work` là tmpfs ghi được cho cả hai; thứ nó để lại ngoài thư mục của nó
-  (ví dụ `/work/x`) còn tới khi container khởi động lại. Cách chặn triệt để là Landlock (việc sau).
-- `PYTHONHASHSEED=0` không có tác dụng dưới `python3 -I` (đã đo: băm chuỗi vẫn ngẫu nhiên giữa các lần chạy).
+- Cùng uid: không còn đường ghi ra ngoài thư mục của test trong `/work`, nhưng `/run/judge` (socket của runner, cùng uid) chỉ an toàn khi Task 3
+  đặt nó 0550 sau khi bind; chmod / chown / xattr / mount bị seccomp chặn nên ứng viên không tự mở khoá được.
+- Khoá `/work` có hiệu lực trong một tiến trình runner; nhiều job song song trong cùng tiến trình (`JUDGE_ALLOW_PARALLEL`) chỉ còn một khe ngắn lúc
+  tạo / xoá thư mục và không dọn dư thừa khi còn job khác chạy.
 - Thread mặc định của glibc dùng `RLIMIT_STACK` (256 MB) làm kích thước stack, nên Python / C++ (có `RLIMIT_AS = memory_mb + 128`) không
   tạo được thread nếu không đặt stack nhỏ (`threading.stack_size`).
 - Node dùng stack mặc định của V8 (~10 800 khung đệ quy), không theo `RLIMIT_STACK`.
