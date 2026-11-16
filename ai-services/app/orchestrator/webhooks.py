@@ -23,6 +23,12 @@ NOTICE_KINDS = frozenset({
     "interviewer_left", "worker_lost", "ai_degraded", "rescore_failed",
 })
 
+def t0_of(ctx: InterviewContext) -> float:
+    """The session's time origin, epoch seconds (spec 6.3): the room's ``proctor_t0`` when the worker sent it, else
+    the candidate's join time, else the scheduled time. Transcript and checkpoint times (``*_s``) count from here."""
+    return ctx.t0 or ctx.joined_at or ctx.request.scheduled_at
+
+
 _DEFAULT_WARNING = "2m_left"  # a trace entry with no ``kind`` (hand-built in tests) is the 2' warning
 
 

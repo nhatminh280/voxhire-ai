@@ -396,8 +396,9 @@ class AssignmentContract(BaseModel):
 
 
 class TranscriptTurn(BaseModel):
-    role: str = Field(..., pattern="^(agent|candidate)$")
+    role: str = Field(..., pattern="^(agent|candidate|interviewer)$")  # interviewer: v2 quan_sat (spec 8.1)
     content: str
+    name: str | None = None  # who spoke, only for an interviewer turn (the name they typed at the door)
     ts: float | None = None
     # Which competency this turn was probing (set by the adaptive orchestrator).
     competency: str | None = None
@@ -1178,6 +1179,8 @@ class LinkReady(_Event):
 
 class CandidateJoined(_Event):
     type: Literal["candidate_joined"] = "candidate_joined"
+    # v2 (spec 5.2, 6.3): ``proctor_t0`` of the room, epoch seconds; the one time origin of transcript and checkpoints
+    t0: float | None = Field(None, ge=1e9, le=1e10)
 
 
 class CandidateLeft(_Event):
@@ -1242,6 +1245,38 @@ class CandidateSpoke(_Event):
     @classmethod
     def _clean_asr(cls, value: Any) -> Any:
         return clean_asr(value)  # oversize asr is trimmed, malformed asr dropped: never a reason to refuse the turn
+
+
+INTERVIEWER_ID_PATTERN = r"^(iv|hr)-[A-Za-z0-9_.-]{1,160}$"  # spec 6.2: the interviewer's LiveKit identity
+
+
+class InterviewerJoined(_Event):
+    """Worker (v2, spec 5.2): the interviewer (or an HR observer) joined the room. HR is told in ``quan_sat``, without the name."""
+
+    type: Literal["interviewer_joined"] = "interviewer_joined"
+    participant_id: str = Field(..., pattern=INTERVIEWER_ID_PATTERN)
+    name: str = Field("", max_length=200)
+
+
+class InterviewerLeft(_Event):
+    type: Literal["interviewer_left"] = "interviewer_left"
+    participant_id: str = Field(..., pattern=INTERVIEWER_ID_PATTERN)
+    name: str = Field("", max_length=200)
+
+
+class InterviewerSpoke(_Event):
+    """Worker (v2, spec 5.2): one line the interviewer said in a ``quan_sat`` session; it goes to the transcript only."""
+
+    type: Literal["interviewer_spoke"] = "interviewer_spoke"
+    participant_id: str = Field(..., pattern=INTERVIEWER_ID_PATTERN)
+    name: str = Field("", max_length=200)
+    text: str = Field(..., min_length=1, max_length=4000)
+    asr: list[AsrSegment] | None = Field(None, max_length=ASR_MAX_SEGMENTS)
+
+    @field_validator("asr", mode="before")
+    @classmethod
+    def _clean_asr(cls, value: Any) -> Any:
+        return clean_asr(value)
 
 
 class AgentTurn(_Event):
@@ -1394,7 +1429,7 @@ Event = Annotated[
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
         HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted, JudgeResult,
-        EndRequested, SectionSwitched,
+        EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
     ],
     Field(discriminator="type"),
 ]
@@ -1407,7 +1442,7 @@ EXTERNAL_EVENTS = frozenset({
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
     "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started", "judge_result",
-    "end_requested", "section_switched",
+    "end_requested", "section_switched", "interviewer_joined", "interviewer_left", "interviewer_spoke",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost"})
@@ -1530,6 +1565,7 @@ class InterviewContext(BaseModel):
     duration_warned: bool = False        # v2 quan_sat: ``duration_reached`` was sent (once per session)
     cap_warned: bool = False             # v2 quan_sat: ``cap_in_5m`` was sent (once per session)
     joined_at: float | None = None
+    t0: float | None = None              # v2: ``proctor_t0`` of the room (epoch s), from the first ``candidate_joined`` that has one
     late_join_s: float | None = None     # #19, #26
     precheck_started_at: float | None = None
     consent_at: float | None = None      # recording consent given (identity, rủi ro #17)

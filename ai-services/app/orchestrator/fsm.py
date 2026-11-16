@@ -52,6 +52,9 @@ from app.contracts import (
     InterviewContext,
     InterviewRequest,
     InterviewState,
+    InterviewerJoined,
+    InterviewerLeft,
+    InterviewerSpoke,
     JudgeRecord,
     JudgeResult,
     LinkReady,
@@ -127,7 +130,7 @@ MIC_BACK = "Micro của bạn bật lại rồi, mình nhắc lại câu hỏi n
 
 # Fields of a live session, reset when HR reschedules (#19, #23, #27).
 LIVE_FIELDS = (
-    "deadline", "saved_deadline", "warned", "duration_warned", "cap_warned", "joined_at", "late_join_s",
+    "deadline", "saved_deadline", "warned", "duration_warned", "cap_warned", "joined_at", "t0", "late_join_s",
     "precheck_started_at", "consent_at", "quiz_draft", "quiz_result",
     "qa_last_question", "qa_last_asked", "qa_time_up", "problem_index", "problem_started_at",
     "latest_code", "last_run", "problem_results", "closed_parts", "post_problem_open", "resume_to",
@@ -531,8 +534,15 @@ def _link_ready(c: InterviewContext, e: LinkReady, r: TimingRules) -> list[Effec
     return [NotifyHr(kind="scheduled", message=f"Đã xếp lịch, link: {e.link}")]
 
 
+def _keep_first_t0(c: InterviewContext, e: CandidateJoined) -> None:
+    """The room's time origin is the first one the worker reported (a restarted worker joins again with its own)."""
+    if c.t0 is None and e.t0 is not None:
+        c.t0 = e.t0
+
+
 def _joined(c: InterviewContext, e: CandidateJoined, r: TimingRules) -> list[Effect]:
     _expect(c, S.scheduled)
+    _keep_first_t0(c, e)
     t0 = c.request.scheduled_at
     if e.ts < t0 - r.early_join_s:
         if is_v2(c):
@@ -588,8 +598,8 @@ def _enter_quiz(c: InterviewContext, at: float) -> list[Effect]:
 # ---------------------------------------------------------------------------
 
 
-def _append_turn(c: InterviewContext, role: str, text: str, ts: float) -> int:
-    c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c)))
+def _append_turn(c: InterviewContext, role: str, text: str, ts: float, name: str | None = None) -> int:
+    c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c), name=name))
     return len(c.transcript.turns) - 1
 
 
@@ -1001,7 +1011,7 @@ def _merge_into_last(c: InterviewContext, e: CandidateSpoke) -> int | None:
     return n
 
 
-def _log_asr(c: InterviewContext, e: CandidateSpoke) -> None:
+def _log_asr(c: InterviewContext, e: CandidateSpoke | InterviewerSpoke) -> None:
     """File the raw STT segments of ``e`` under the candidate turn it just joined (the last one); a merge adds
     one more entry under the same turn, nothing older is rewritten (Claude chọn)."""
     if e.asr:
@@ -1515,6 +1525,34 @@ def _agent_failed(c: InterviewContext, e: AgentFailed, r: TimingRules) -> list[E
     return [NotifyHr(kind="agent_failed", message=f"{e.agent} lỗi: {e.error}")]
 
 
+_INTERVIEWER_NOTICES = {
+    "interviewer_joined": "Người phỏng vấn đã vào phòng",
+    "interviewer_left": "Người phỏng vấn đã rời phòng",
+}  # fixed wording: the interviewer's name is never in a notice
+
+
+def _interviewer_presence(c: InterviewContext, e: InterviewerJoined | InterviewerLeft, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.2): the interviewer came or went. Never changes the state; HR is told only in ``quan_sat``
+    (in ``oa`` and ``screening``/``ai`` nobody is meant to be there: the worker's log is enough)."""
+    if not is_v2(c):
+        raise Rejected(f"{e.type} is for v2 sessions")
+    if not observe(c):
+        return []
+    return [NotifyHr(kind=e.type, message=_INTERVIEWER_NOTICES[e.type])]
+
+
+def _interviewer_spoke(c: InterviewContext, e: InterviewerSpoke, r: TimingRules) -> list[Effect]:
+    """v2 quan_sat: a line of the interviewer goes to the transcript; the AI never answers it."""
+    if not is_v2(c):
+        raise Rejected("interviewer_spoke is for v2 sessions")
+    if not observe(c):
+        raise Rejected("interviewer_spoke is for quan_sat sessions")
+    _expect(c, S.in_qa, S.in_coding)
+    _append_turn(c, "interviewer", e.text, e.ts, name=e.name or None)
+    _log_asr(c, e)
+    return []
+
+
 def _worker_degraded(c: InterviewContext, e: WorkerDegraded, r: TimingRules) -> list[Effect]:
     """v2: a fault of the worker's own pipeline never changes the state; HR is told once per report."""
     return [NotifyHr(kind=AI_DEGRADED, message=f"Worker báo lỗi {e.component} ({e.error_code}); buổi chạy tiếp")]
@@ -1597,6 +1635,9 @@ _HANDLERS: dict[str, Handler] = {
     "review_submitted": _review_submitted,
     "agent_failed": _agent_failed,
     "worker_degraded": _worker_degraded,
+    "interviewer_joined": _interviewer_presence,
+    "interviewer_left": _interviewer_presence,
+    "interviewer_spoke": _interviewer_spoke,
     "worker_lost": _worker_lost,
     "candidate_rejoin_started": _rejoin_started,
 }

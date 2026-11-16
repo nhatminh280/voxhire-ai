@@ -14,6 +14,8 @@ from app.contracts import (
     EndRequested,
     HrChoice,
     HrDecision,
+    InterviewerJoined,
+    InterviewerSpoke,
     PartSubmitted,
     PrecheckResult,
     Tick,
@@ -250,6 +252,21 @@ def test_needs_decision_notify_is_not_a_notice():
     assert after.state == S.awaiting_hr
     assert hooks[0]["type"] == "session.state_changed" and hooks[0]["data"]["reason"] == "no_show"
     assert "session.notice" not in _types(hooks)
+
+
+def test_interviewer_joined_in_quan_sat_is_a_notice_webhook():
+    before = v2_apply(v2_ctx(make_spec("screening", "quan_sat")), JOIN, PRECHECK)
+    ev = InterviewerJoined(ts=V2_T0 + 70, participant_id="iv-s-1-1", name="Tran Thi Bich")
+    after, hooks = _hooks(before, ev)
+    assert after.state == before.state and _types(hooks) == ["session.notice"]
+    assert hooks[0]["data"] == {"kind": "interviewer_joined", "message": "Người phỏng vấn đã vào phòng"}
+    assert "Tran" not in json.dumps(hooks) and "iv-s-1-1" not in json.dumps(hooks)
+
+
+def test_interviewer_speech_makes_no_webhook():
+    before = v2_apply(v2_ctx(make_spec("screening", "quan_sat")), JOIN, PRECHECK)
+    after, hooks = _hooks(before, InterviewerSpoke(ts=V2_T0 + 80, participant_id="iv-s-1-1", name="B", text="lời của người hỏi"))
+    assert after.transcript.turns[-1].role == "interviewer" and hooks == []
 
 
 def test_hr_reminder_webhook():
