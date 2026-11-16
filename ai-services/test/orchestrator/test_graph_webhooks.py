@@ -48,6 +48,21 @@ def test_webhooks_since_walks_back_over_several_steps():
     assert s.webhooks_since(s.ctx.webhook_seq) == []
 
 
+def test_webhooks_since_crosses_history_pages():
+    from app.orchestrator import graph as graph_module
+
+    s = _session()
+    s.send(JOIN)
+    s.send(PRECHECK)
+    t = V2_T0 + 70
+    for i in range(graph_module._HISTORY_PAGE * 2):  # each event writes several checkpoints: well over one page
+        s.send(Tick(ts=t + i * 400))
+    newest = s.ctx.webhook_seq
+    assert len(list(s._graph.get_state_history(s._config))) > 2 * graph_module._HISTORY_PAGE
+    assert [w["seq"] for w in s.webhooks_since(0)] == list(range(1, newest + 1))
+    assert [w["seq"] for w in s.webhooks_since(newest - 1)] == [newest]
+
+
 def test_finish_pending_step_keeps_its_webhooks(monkeypatch):
     saver = MemorySaver()
     s = _session(saver)
@@ -120,6 +135,8 @@ def test_postgres_checkpointer_round_trips_the_webhook_channel():
         s = Session.create_from_context(sid, v2_ctx(), mock_ports(), RULES, saver)
         s.send(JOIN)
         s.send(PRECHECK)
+        for i in range(10):  # more checkpoints than one history page
+            s.send(Tick(ts=V2_T0 + 70 + i * 400))
         n = s.ctx.webhook_seq
         assert n >= 2
         pool.close()
@@ -132,3 +149,23 @@ def test_postgres_checkpointer_round_trips_the_webhook_channel():
             saver.delete_thread(sid)
         finally:
             pool.close()
+
+
+def test_webhooks_since_reads_history_in_bounded_pages(monkeypatch):
+    from app.orchestrator import graph as graph_module
+
+    s = _session()
+    s.send(JOIN)
+    s.send(PRECHECK)
+    for i in range(graph_module._HISTORY_PAGE * 2):
+        s.send(Tick(ts=V2_T0 + 70 + i * 400))
+    limits = []
+    real = s._graph.get_state_history
+
+    def spy(config, **kw):
+        limits.append(kw.get("limit"))
+        return real(config, **kw)
+
+    monkeypatch.setattr(s._graph, "get_state_history", spy)
+    s.webhooks_since(0)
+    assert len(limits) > 1 and set(limits) == {graph_module._HISTORY_PAGE}

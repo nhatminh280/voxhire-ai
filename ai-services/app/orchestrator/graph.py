@@ -23,6 +23,9 @@ from app.orchestrator.runner import Runner
 from app.orchestrator.webhooks import build_webhooks
 
 
+_HISTORY_PAGE = 8  # checkpoints read per call of ``Session.webhooks_since``
+
+
 class GraphState(TypedDict):
     ctx: dict[str, Any]            # InterviewContext as JSON
     pending: list[dict[str, Any]]  # events not applied yet
@@ -155,14 +158,23 @@ class Session:
         """
         newest = self.ctx.webhook_seq
         found: dict[int, dict[str, Any]] = {}
-        if newest > seq:
-            for snapshot in self._graph.get_state_history(self._config):
+        before: Any = None
+        done = newest <= seq
+        while not done:
+            # a page at a time: the Postgres saver reads the whole list at once, every row with the full ctx blob
+            page = list(self._graph.get_state_history(self._config, before=before, limit=_HISTORY_PAGE))
+            for snapshot in page:
                 values = snapshot.values
                 for hook in values.get("webhooks", []):
                     if hook["seq"] > seq:
                         found.setdefault(hook["seq"], hook)
                 if values.get("ctx", {}).get("webhook_seq", 0) <= seq:
+                    done = True
                     break
+            if len(page) < _HISTORY_PAGE:
+                done = True
+            else:
+                before = page[-1].config
         if any(n not in found for n in range(seq + 1, newest + 1)):
             raise RuntimeError("webhook history has a gap")
         return [found[n] for n in range(seq + 1, newest + 1)]
