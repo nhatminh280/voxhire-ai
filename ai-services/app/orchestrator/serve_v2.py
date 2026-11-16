@@ -93,8 +93,8 @@ def add_v2_routes(app: FastAPI, store: SessionStore, keys: ServiceKeys, *, asr_l
         return view_json_v2(await call(send()))
 
     @app.get("/sessions/{session_id}")
-    async def get_session(session_id: str, _: Caller = Depends(any_caller)) -> dict[str, Any]:
-        return view_json_v2(await call(store.get(session_id)))
+    async def get_session(session_id: str, caller: Caller = Depends(any_caller)) -> dict[str, Any]:
+        return view_json_v2(await call(store.get(session_id, caller=caller)))  # a worker GET is a keepalive (3.6)
 
     @app.get("/sessions/{session_id}/vocabulary")
     async def get_vocabulary(session_id: str, _: Caller = Depends(any_caller)) -> dict[str, Any]:
