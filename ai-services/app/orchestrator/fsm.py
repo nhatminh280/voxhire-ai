@@ -38,6 +38,7 @@ from app.contracts import (
     CreateLink,
     Effect,
     EndReason,
+    EndRequested,
     EpisodesDetected,
     EvaluationDone,
     Event,
@@ -74,6 +75,7 @@ from app.contracts import (
     RunEvaluation,
     RunResult,
     Say,
+    SectionSwitched,
     SessionMode,
     SessionPhase,
     SessionType,
@@ -281,7 +283,7 @@ def _silence_nudge(c: InterviewContext, now: float, r: TimingRules, so_far: list
         if c.silence_due is not None and now >= c.silence_due:
             if mic_line_due(c, r) is not None:
                 return []  # M1: muted and the "mic is off" line not said yet: it comes first (mic_muted_s at most)
-            return _finish(c)  # silent after the invitation / an answer: nothing more to ask
+            return _finish(c, now)  # silent after the invitation / an answer: nothing more to ask
         return []
     if (c.state, c.problem_index) != start or c.state not in (S.in_qa, S.in_coding):
         return []
@@ -430,7 +432,7 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
         return _cancel(c, EndReason.precheck_failed,
                        f"Ứng viên không qua kiểm thiết bị sau {_minutes(r.precheck_limit_s)} phút (#23)")
     if observe(c) and c.state in (S.in_qa, S.in_coding):
-        return _finish(c, EndReason.time_cap)  # v2: the quan_sat ceiling (the interviewer never pressed end)
+        return _finish(c, at, EndReason.time_cap)  # v2: the quan_sat ceiling (the interviewer never pressed end)
     if c.state == S.in_quiz:
         return _finish_quiz(c, at, r, early=False)
     if c.state == S.in_qa:
@@ -440,13 +442,13 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
             return _next_problem_or_finish(c, at, r)
         return _submit_problem(c, at, r, early=False, auto=True)
     if c.state == S.in_closing:
-        return _finish(c)
+        return _finish(c, at)
     if c.state == S.disconnected and is_v2(c):
         return _to_awaiting_hr_v2(c, at, "candidate_left")
     if c.state == S.disconnected:
         return _to_awaiting_hr(c, at, r)
     if c.state == S.awaiting_hr:
-        return _evaluate_partial(c, auto=True)
+        return _evaluate_partial(c, at, auto=True)
     raise RuntimeError(f"no deadline rule for state {c.state.value!r}")
 
 
@@ -990,7 +992,7 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
         c.last_candidate_at, c.silence_due = e.ts, None
         head: list[Effect] = [ReplyRetracted(lines=retracted)] if retracted else []
         if is_done_asking(c.transcript.turns[-1].content):
-            return head + _finish(c)
+            return head + _finish(c, e.ts)
         return head + [RequestAgentTurn(trigger="closing_answer")]
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
     retracted = _merge_into_last(c, e) if e.merge else None
@@ -1041,12 +1043,12 @@ def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effec
         if e.trigger not in CLOSING_TRIGGERS:
             raise Rejected(f"trigger {e.trigger!r} does not belong to in_closing")
         if e.text is None:
-            return _finish(c)
+            return _finish(c, e.ts)
         _append_turn(c, "agent", e.text, e.ts)
         if e.log is not None:
             _log_question(c, e, len(c.transcript.turns) - 1)
         if e.end_qa:  # the agent closed the part (the candidate has no more questions)
-            return _finish(c)
+            return _finish(c, e.ts)
         c.silence_due = e.ts + r.qa_silence_s
         return []
     allowed = QA_TRIGGERS if c.state == S.in_qa else CODING_TRIGGERS
@@ -1163,7 +1165,45 @@ def _evaluation_effects(c: InterviewContext) -> list[Effect]:
     return [] if is_v2(c) else [RunEvaluation()]
 
 
-def _finish(c: InterviewContext, reason: EndReason | None = None) -> list[Effect]:
+def _open_part(c: InterviewContext) -> tuple[str, int | None] | None:
+    """v2: the quiz or coding problem still open as the session leaves its part; ``None`` when none is.
+
+    The part is the state's, or ``resume_to`` while the candidate is away. The quiz is open until it has a result;
+    a problem is open until the oa clock moves on (it keeps a ``ProblemResult``). A human problem never has one: the
+    interviewer closes it by switching away or by ending the session.
+    """
+    part = c.resume_to if c.state in (S.disconnected, S.awaiting_hr) else c.state
+    if part == S.in_quiz and c.quiz_result is None:
+        return "quiz", None
+    if part == S.in_coding and not c.post_problem_open \
+            and not any(p.index == c.problem_index for p in c.problem_results):
+        return "coding", c.problem_index
+    return None
+
+
+def _close_open_part(c: InterviewContext, at: float, reason: str = "ended") -> None:
+    """v2 (spec 8.1(1)): a session that ends with a quiz / problem open closes it first (``session.part_closed``).
+
+    ``at`` is when the session ended. While the candidate is away on a clock that keeps running (oa) the part
+    really closed at its own deadline, so that is the time when it is earlier.
+    """
+    if not is_v2(c):
+        return
+    open_part = _open_part(c)
+    if open_part is None:
+        return
+    away = c.state in (S.disconnected, S.awaiting_hr)
+    closed_at = at
+    if away and c.saved_deadline is not None and not _pauses_while_away(c):
+        closed_at = min(at, c.saved_deadline)
+    part, index = open_part
+    if part == "quiz":
+        c.quiz_result = _score_quiz(c, closed_at, early=False)  # the draft answers count, as at a time-up
+    _close_part(c, part, index, reason, closed_at)
+
+
+def _finish(c: InterviewContext, at: float, reason: EndReason | None = None) -> list[Effect]:
+    _close_open_part(c, at)
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
     if reason is not None:
         c.end_reason = reason
@@ -1175,7 +1215,7 @@ def _after_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect
     """After the test: the candidate's questions when HR set that part, else the end."""
     minutes = c.request.overrides.closing_minutes if c.request.overrides else None
     if not minutes:
-        return _finish(c)
+        return _finish(c, at)
     c.state, c.deadline, c.warned = S.in_closing, at + minutes * 60, False
     c.post_problem_open, c.silence_due = False, None
     c.mic_line_said = False  # M8: still muted from an earlier part -> this part says its own line once
@@ -1200,6 +1240,42 @@ def _code_run(c: InterviewContext, e: CodeRun, r: TimingRules) -> list[Effect]:
         raise Rejected(f"problem {e.problem_index} is not open")
     c.last_run = RunResult(passed=e.passed, total=e.total, ts=e.ts, failures=list(e.failures))
     return [] if silent(c) else [RequestAgentTurn(trigger="code_run")]
+
+
+def _end_requested(c: InterviewContext, e: EndRequested, r: TimingRules) -> list[Effect]:
+    """v2 quan_sat (spec 3.4, 5.1): the interviewer / HR ends the session; nobody else ends it before the cap."""
+    if not observe(c):
+        raise Rejected("only a quan_sat session has an end button")
+    _expect(c, S.precheck, S.in_qa, S.in_coding, S.disconnected)  # awaiting_hr: HR uses hr_decision
+    if c.state == S.precheck:
+        return _cancel(c, EndReason.end_requested, "Buổi bị kết thúc trước khi bắt đầu")
+    if c.state == S.disconnected:  # the candidate is away: HR decides what is left (continue / score_partial / cancel)
+        return _to_awaiting_hr_v2(c, e.ts, "candidate_left")
+    return _finish(c, e.ts, EndReason.end_requested)  # closes the open problem as ``ended``; ``complete`` stays True
+
+
+def _section_switched(c: InterviewContext, e: SectionSwitched, r: TimingRules) -> list[Effect]:
+    """v2 human (spec 5.1): the interviewer moves between Q&A and coding; leaving a problem closes it (``section_end``).
+
+    The cap (``deadline``) does not move. Opening another problem while in coding closes the old one first.
+    """
+    if not is_v2(c) or c.spec.session_type != SessionType.human:
+        raise Rejected("section_switched is for human sessions")
+    _expect(c, S.in_qa, S.in_coding)
+    if e.section == "qa":
+        if c.state == S.in_qa:
+            raise Rejected("the session is already in qa")
+        _close_part(c, "coding", c.problem_index, "section_end", e.ts)
+        c.state, c.problem_started_at = S.in_qa, None
+        return []
+    if e.problem_index is None or e.problem_index >= len(c.spec.human.problems):
+        raise Rejected(f"problem_index {e.problem_index} is not a problem of this session")
+    if c.state == S.in_coding:
+        if e.problem_index == c.problem_index:
+            raise Rejected(f"problem {e.problem_index} is already open")
+        _close_part(c, "coding", c.problem_index, "section_end", e.ts)
+    c.state, c.problem_index, c.problem_started_at = S.in_coding, e.problem_index, e.ts
+    return []
 
 
 _JUDGE_STATES = IN_SESSION | {S.disconnected, S.awaiting_hr, S.failed, S.evaluating, S.completed}
@@ -1266,7 +1342,7 @@ def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
         return _cancel(c, EndReason.hr_canceled, "HR đã huỷ buổi")
     if e.choice == HrChoice.score_partial:
         _expect(c, S.awaiting_hr)
-        return _evaluate_partial(c, auto=False)
+        return _evaluate_partial(c, e.ts, auto=False)
     if e.new_scheduled_at is None or e.new_scheduled_at <= e.ts:
         raise Rejected("reschedule needs new_scheduled_at in the future")
     if c.state == S.canceled and c.end_reason in (EndReason.no_show, EndReason.precheck_failed):
@@ -1301,7 +1377,7 @@ def _hr_v2(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
     if choice.value not in HR_OPTIONS_V2.get(c.hr_reason, ("cancel",)):
         raise Rejected(f"{choice.value} is not an option after {c.hr_reason}")  # the candidate saw nothing, or left
     if choice == HrChoice.score_partial:
-        return _evaluate_partial(c, auto=False)
+        return _evaluate_partial(c, e.ts, auto=False)
     if choice == HrChoice.reschedule:
         return _reschedule_v2(c, e, r)
     if c.resume_to is None:
@@ -1360,8 +1436,9 @@ def _hr_question(c: InterviewContext, e: HrQuestionAdded, r: TimingRules) -> lis
     return []
 
 
-def _evaluate_partial(c: InterviewContext, auto: bool) -> list[Effect]:
+def _evaluate_partial(c: InterviewContext, at: float, auto: bool) -> list[Effect]:
     """Score what exists: chosen by HR, or by the system after 24 h (#6, #20)."""
+    _close_open_part(c, at)
     c.complete, c.hr_auto_decided = False, auto
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
     effects: list[Effect] = _evaluation_effects(c)
@@ -1477,6 +1554,8 @@ _HANDLERS: dict[str, Handler] = {
     "code_snapshot": _snapshot,
     "code_run": _code_run,
     "judge_result": _judge_result,
+    "end_requested": _end_requested,
+    "section_switched": _section_switched,
     "signal_received": _signal,
     "episodes_detected": _episodes,
     "hr_decision": _hr,

@@ -194,6 +194,7 @@ class EndReason(str, Enum):
     hr_canceled = "hr_canceled"
     agent_failed = "agent_failed"
     time_cap = "time_cap"                # v2: the quan_sat ceiling (duration + 15') ended the session
+    end_requested = "end_requested"      # v2: the interviewer / HR pressed the end button of a quan_sat session
 
 
 # ---------------------------------------------------------------------------
@@ -1193,6 +1194,20 @@ class CandidateRejoinStarted(_Event):
     type: Literal["candidate_rejoin_started"] = "candidate_rejoin_started"
 
 
+class EndRequested(_Event):
+    """BE: the interviewer / HR ends a ``quan_sat`` session (v2, spec 3.4). ``actor`` is checked at the door, not kept."""
+
+    type: Literal["end_requested"] = "end_requested"
+
+
+class SectionSwitched(_Event):
+    """BE: the interviewer of a ``human`` session switches between Q&A and coding (v2, spec 5.1)."""
+
+    type: Literal["section_switched"] = "section_switched"
+    section: Literal["qa", "coding"]
+    problem_index: int | None = Field(None, ge=0)  # the problem to open, when ``section`` is ``coding``
+
+
 class PrecheckResult(_Event):
     type: Literal["precheck_result"] = "precheck_result"
     passed: bool
@@ -1379,6 +1394,7 @@ Event = Annotated[
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
         HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted, JudgeResult,
+        EndRequested, SectionSwitched,
     ],
     Field(discriminator="type"),
 ]
@@ -1391,6 +1407,7 @@ EXTERNAL_EVENTS = frozenset({
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
     "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started", "judge_result",
+    "end_requested", "section_switched",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost"})

@@ -11,6 +11,7 @@ from app.contracts import (
     CandidateRejoined,
     CandidateSpoke,
     EndReason,
+    EndRequested,
     HrChoice,
     HrDecision,
     PartSubmitted,
@@ -303,3 +304,17 @@ def test_part_closed_at_is_the_deadline_when_the_candidate_was_away():
     part_closed = [h for h in hooks if h["type"] == "session.part_closed"]
     assert [h["data"]["closed_at"] for h in part_closed] == [deadline]
     assert part_closed[0]["data"]["reason"] == "time_up" and part_closed[0]["ts"] == deadline + 200
+
+
+def test_end_requested_state_change_reason():
+    spec = make_spec("human")
+    spec = spec.model_copy(update={"human": spec.human.model_copy(update={"start_section": "coding"})})
+    before = v2_apply(v2_ctx(spec), JOIN, PRECHECK)
+    after, hooks = _hooks(before, EndRequested(ts=V2_T0 + 400), start_seq=0)
+    assert after.state == S.evaluating and after.end_reason == EndReason.end_requested
+    assert _types(hooks) == ["session.state_changed", "session.progress", "session.part_closed"]
+    assert hooks[0]["data"]["from"] == "in_coding" and hooks[0]["data"]["to"] == "evaluating"
+    assert hooks[0]["data"]["reason"] == "end_requested" and "error_code" not in hooks[0]["data"]
+    assert hooks[2]["data"] == {"part": "coding", "problem_index": 0, "problem_id": "h1", "version": 1,
+                                "reason": "ended", "closed_at": V2_T0 + 400}
+    assert [h["seq"] for h in hooks] == [1, 2, 3]
