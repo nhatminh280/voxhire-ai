@@ -21,6 +21,7 @@ _DOTENV_SECRET_FIELDS = {
     "kokoro_api_key",
     "tts_vi_api_key",
     "internal_service_key",
+    "orch_key_worker",
 }
 
 
@@ -223,6 +224,10 @@ class Settings(BaseSettings):
     orchestrator_max_failures: int = 3
     orchestrator_unreachable_s: int = 60
     orchestrator_fallback_legacy: bool = True
+    # Contract the worker speaks to the Orchestrator: "" / "v1" = the old one (no headers, no event_id), "v2" = the
+    # v2 contract (needs ORCH_KEY_WORKER). Set it in the process env; ORCH_KEY_WORKER is read from .env like other keys.
+    orchestrator_contract: Literal["", "v1", "v2"] = ""
+    orch_key_worker: str = Field("", repr=False)
     # (Claude chọn) S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
     orchestrator_vad_min_speech_s: float = 0.25
     # Bật từ Task 12 (cổng live qua 13/11, người dùng duyệt "lớp 1 + lớp 2, không lớp 3"): sửa lỗi ASR (thuật ngữ tiếng Anh)

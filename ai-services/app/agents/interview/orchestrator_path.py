@@ -9,8 +9,10 @@ import asyncio
 import functools
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
+from typing import Literal
 
 import httpx
 
@@ -128,28 +130,64 @@ def _never_raise(fn):
     return wrapper
 
 
+CONTRACT_VERSION_HEADER = "2.0"  # value of ``X-Contract-Version`` on every v2 request (== server CONTRACT_VERSION)
+_EVENT_ID_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
+_EVENT_ID_JOB_MAX = 80  # job id part of an event id; keeps ``w-<job>-<n>`` far below the 128-char limit
+
+
+class EventIds:
+    """Event ids ``w-<job>-<n>`` for the v2 contract: one instance per job (the server dedupes per session)."""
+
+    def __init__(self, job_id: str) -> None:
+        self._safe = _EVENT_ID_UNSAFE.sub("", job_id or "")[:_EVENT_ID_JOB_MAX] or "job"
+        self._n = 0
+
+    def next(self) -> str:
+        self._n += 1
+        return f"w-{self._safe}-{self._n}"
+
+
 class OrchestratorClient:
-    """HTTP client of the Orchestrator service (``POST /sessions``, ``POST /sessions/{id}/events``)."""
+    """HTTP client of the Orchestrator service (``POST /sessions``, ``POST /sessions/{id}/events``).
+
+    ``contract="v2"`` adds ``X-Contract-Version`` and the worker key ``X-Service-Key`` to every request.
+    """
 
     def __init__(self, base_url: str, timeout: float = 75.0, *,
-                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+                 transport: httpx.AsyncBaseTransport | None = None,
+                 contract: Literal["v1", "v2"] = "v1", service_key: str = "") -> None:
         self._base = base_url.rstrip("/")
         # R15: one event can take up to 3 x 15 s (agent turn retries) plus the wait for the
         # session lock when another event is running.
         self._timeout = timeout
         self._transport = transport  # (Claude chọn) injected by tests
+        self._headers: dict[str, str] = {}
+        if contract == "v2":
+            key = service_key.strip()  # as the server strips ORCH_KEY_WORKER: a trailing newline must not 401
+            if not key:
+                raise ValueError("ORCH_KEY_WORKER must be set when ORCHESTRATOR_CONTRACT=v2")
+            self._headers = {"X-Contract-Version": CONTRACT_VERSION_HEADER, "X-Service-Key": key}
+
+    def __repr__(self) -> str:
+        return f"OrchestratorClient(base_url={self._base!r}, v2={bool(self._headers)})"
 
     async def _post(self, path: str, body: dict) -> dict:
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport,
+                                     headers=self._headers) as client:
             r = await client.post(f"{self._base}{path}", json=body)
             r.raise_for_status()
             return r.json()
 
     async def _get(self, path: str, *, timeout: float | None = None) -> dict:
-        async with httpx.AsyncClient(timeout=self._timeout if timeout is None else timeout, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=self._timeout if timeout is None else timeout,
+                                     transport=self._transport, headers=self._headers) as client:
             r = await client.get(f"{self._base}{path}")
             r.raise_for_status()
             return r.json()
+
+    async def get_session(self, session_id: str) -> dict:
+        """``GET /sessions/{id}``: the session view; raises on any failure."""
+        return await self._get(f"/sessions/{session_id}")
 
     async def vocabulary(self, interview_id: str) -> dict:
         """``GET /sessions/{id}/vocabulary``: ``{"interview_id", "phase", "terms"}``; raises on any failure."""
@@ -175,8 +213,12 @@ class OrchestratorDriver:
                  clock: Callable[[], float] = time.monotonic, report_playout: bool = False,
                  on_vocabulary: Callable[[list[str]], Awaitable[None]] | None = None,
                  asr_in_flight: Callable[[], int] | None = None,
-                 undelivered_finals: Callable[[], int] | None = None) -> None:
+                 undelivered_finals: Callable[[], int] | None = None,
+                 contract: Literal["v1", "v2"] = "v1", event_ids: EventIds | None = None) -> None:
         self._client = client
+        # v2: every event but ``tick`` carries an ``event_id`` (one EventIds per job, shared by all senders)
+        self._v2 = contract == "v2"
+        self._event_ids = (event_ids or EventIds(interview_id)) if self._v2 else None
         self._backend = backend
         self._id = interview_id
         self._max_failures = max_failures
@@ -447,8 +489,14 @@ class OrchestratorDriver:
 
     # ----- events -----
 
+    def _stamp(self, event: dict) -> None:
+        """v2: give a non-tick event its ``event_id`` once; a resend of the same dict keeps it (server dedupes)."""
+        if self._v2 and event.get("type") != "tick" and not event.get("event_id"):
+            event["event_id"] = self._event_ids.next()
+
     async def _post(self, event: dict) -> dict:
         """Send without the lock (caller holds it). Any answer proves the server is reachable."""
+        self._stamp(event)
         resp = await self._client.send(self._id, event)
         self._tick_down_since = None  # R6: an outage is "failing continuously"
         return resp
@@ -459,6 +507,7 @@ class OrchestratorDriver:
 
     async def _post_retry(self, event: dict) -> dict:
         """Bootstrap send: one retry after a pause; raises if it fails twice."""
+        self._stamp(event)  # before the first attempt: the retry carries the same id
         try:
             return await self._post(event)
         except Exception as exc:  # noqa: BLE001
