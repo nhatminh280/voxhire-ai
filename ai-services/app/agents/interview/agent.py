@@ -31,6 +31,7 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.mic_watch import MicWatch
+from app.agents.interview.room_v2 import accept_job
 from app.agents.interview.room_counter import persist_value, read_float
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
@@ -2456,5 +2457,9 @@ if __name__ == "__main__":
     _bridge_livekit_env()
     _start_health_server()
     cli.run_app(
-        WorkerOptions(entrypoint_fnc=entrypoint, agent_name=settings.agent_name)
+        WorkerOptions(
+            entrypoint_fnc=entrypoint,
+            request_fnc=accept_job,
+            agent_name=settings.agent_name,
+        )
     )
