@@ -292,85 +292,163 @@ async def test_silent_tick_failure_for_long_enough_leaves_the_room():
     assert rig.driver.ended
 
 
-# ---------- F1: the keepalive of screening/ai ----------
+# ---------- F1: the keepalive of screening/ai (a loop of its own, not part of the tick) ----------
 
-async def test_blocked_tick_keepalive_every_5s_and_never_a_tick():
-    rig = V2Rig(silent=False, busy=True)  # a 30 s answer
-    for _ in range(31):
-        await rig.driver.tick_once()
-        rig.clock.t += 1
+POLL = 0.005  # real seconds between two looks of the loop in these tests; the fake clock is moved by hand
+
+
+@pytest.fixture(autouse=True)
+async def _stop_keepalive_loops(monkeypatch):
+    """A loop a test left running must not outlive it."""
+    monkeypatch.setattr(op, "KEEPALIVE_POLL_S", POLL)
+    _RIGS.clear()
+    yield
+    for rig in _RIGS:
+        rig.driver._stop_keepalive()
+    await asyncio.sleep(0)
+    _RIGS.clear()
+
+
+_RIGS: list = []
+
+
+async def run_fake_clock(rig, seconds: int, step: float = 1.0) -> None:
+    """Move the fake clock ``seconds`` forward in ``step`` s, giving the loop a real moment after each step."""
+    for _ in range(int(seconds / step)):
+        rig.clock.t += step
+        await asyncio.sleep(POLL * 3)
+
+
+def started(rig):
+    _RIGS.append(rig)
+    rig.driver.start_keepalive()
+    return rig
+
+
+async def test_keepalive_loop_beats_every_5s_while_a_tick_is_held_back_and_never_ticks():
+    rig = started(V2Rig(silent=False, busy=True))  # a 30 s answer
+    await run_fake_clock(rig, 30)
     assert rig.types == []  # never a tick: it could nudge the candidate over their answer
-    assert len(rig.client.gets) == 7  # at 0, 5, 10, ... 30 s
+    assert len(rig.client.gets) == 6  # at 5, 10, ... 30 s
     assert rig.client.gets[0] == "s-1"
 
 
+async def test_keepalive_covers_a_30s_say_played_from_a_tick_reply():
+    rig = started(V2Rig(silent=False, script={"tick": [view("in_qa", [{"say": "Phần mới bắt đầu..."}])]}))
+    rig.session.playout_s = 0.6  # the line plays while the clock below runs 30 s
+    mover = asyncio.create_task(run_fake_clock(rig, 30))
+    await rig.driver.tick_once()  # awaits the playout inside the tick, as the tick loop does
+    await mover
+    assert rig.said == ["Phần mới bắt đầu..."] and rig.types == ["tick"]
+    assert len(rig.client.gets) >= 5
+
+
+async def test_keepalive_covers_a_30s_replay_during_a_rejoin_bootstrap():
+    rig = V2Rig(silent=False, ready=False, script={"candidate_rejoined": [view("in_qa", [{"say": "Câu hỏi đang dở..."}])]})
+    _RIGS.append(rig)
+    rig.session.playout_s = 0.6
+    mover = asyncio.create_task(run_fake_clock(rig, 30))
+    await rig.driver.bootstrap({**view("in_qa"), "session_type": "screening", "mode": "ai"})  # starts the loop itself
+    await mover
+    assert rig.said == ["Câu hỏi đang dở..."] and rig.types == ["candidate_left", "candidate_rejoined"]
+    assert len(rig.client.gets) >= 5
+
+
 async def test_keepalive_waits_for_5s_since_the_last_call_to_the_orchestrator():
-    rig = V2Rig(silent=False, busy=False)
-    await rig.driver.tick_once()  # a real tick: the last call is now
-    assert rig.types == ["tick"]
-    rig.busy = True
-    rig.clock.t = 4.9
-    await rig.driver.tick_once()
+    rig = started(V2Rig(silent=False))
+    rig.clock.t = 4.0
+    await rig.driver.tick_once()  # a real tick at 4 s: the last call is now
+    await run_fake_clock(rig, 4)  # 8 s
     assert rig.client.gets == []
-    rig.clock.t = 5.0
-    await rig.driver.tick_once()
+    await run_fake_clock(rig, 1)  # 9 s: 5 s after the tick
     assert len(rig.client.gets) == 1
 
 
-@pytest.mark.parametrize("guard", ["busy", "agent_busy", "run_lock"])
-async def test_every_v1_guard_triggers_the_keepalive(guard):
-    rig = V2Rig(silent=False, report_playout=True)
-    if guard == "busy":
-        rig.busy = True
-    elif guard == "agent_busy":
-        rig.agent_is_busy = True
-    else:
-        await rig.driver._run_lock.acquire()
-    await rig.driver.tick_once()
-    assert len(rig.client.gets) == 1 and rig.types == []
-
-
 async def test_keepalive_failure_is_swallowed_and_retried_5s_later():
-    rig = V2Rig(silent=False, busy=True)
+    rig = started(V2Rig(silent=False))
     rig.client.get_results = [http_error(503, "wk-secret")]
-    await rig.driver.tick_once()
+    await run_fake_clock(rig, 5)
     assert len(rig.client.gets) == 1 and not rig.driver.ended
-    rig.clock.t = 4
-    await rig.driver.tick_once()
+    await run_fake_clock(rig, 4)
     assert len(rig.client.gets) == 1  # the failed attempt counts: no hammering
-    rig.clock.t = 5
-    await rig.driver.tick_once()
+    await run_fake_clock(rig, 1)
     assert len(rig.client.gets) == 2
 
 
 async def test_keepalive_skipped_while_a_send_is_in_flight():
-    rig = V2Rig(silent=False, busy=True)
+    rig = started(V2Rig(silent=False))
     async with rig.driver._send_lock:
-        await rig.driver.tick_once()
+        await run_fake_clock(rig, 12)
     assert rig.client.gets == []
 
 
 async def test_keepalive_is_not_an_event_and_does_not_change_state_or_speak():
-    rig = V2Rig(silent=False, busy=True)
+    rig = started(V2Rig(silent=False))
     rig.client.get_results = [view("in_qa", [{"say": "never played"}])]
-    await rig.driver.tick_once()
+    await run_fake_clock(rig, 5)
     assert rig.said == [] and rig.client.events == [] and rig.driver._server_state is None
+
+
+async def test_keepalive_does_not_wait_for_bootstrap():
+    rig = started(V2Rig(silent=False, ready=False))
+    await run_fake_clock(rig, 5)
+    assert len(rig.client.gets) == 1 and not rig.driver._ready.is_set()
 
 
 async def test_silent_mode_needs_no_keepalive():
     rig = V2Rig(silent=True, busy=True)
+    started(rig)
+    assert rig.driver._keepalive_task is None
     for _ in range(10):
         await rig.driver.tick_once()
         rig.clock.t += 1
+    await run_fake_clock(rig, 10)
     assert rig.client.gets == [] and rig.types == ["tick"] * 10
 
 
+async def test_a_silent_bootstrap_starts_no_loop():
+    rig = V2Rig(ready=False)
+    _RIGS.append(rig)
+    await rig.driver.bootstrap({**view("in_qa"), "session_type": "oa", "mode": None})
+    assert rig.driver._keepalive_task is None
+
+
 async def test_v1_driver_never_sends_a_keepalive():
-    rig = V2Rig(contract="v1", busy=True)
+    rig = V2Rig(contract="v1", busy=True, ready=False)
+    started(rig)
+    await rig.driver.bootstrap(view("in_qa"))
+    assert rig.driver._keepalive_task is None
     for _ in range(10):
         await rig.driver.tick_once()
         rig.clock.t += 1
-    assert rig.client.gets == [] and rig.client.events == []
+    await run_fake_clock(rig, 10)
+    assert rig.client.gets == [] and rig.types == ["candidate_left", "candidate_rejoined"]
+
+
+async def test_start_keepalive_twice_makes_one_loop():
+    rig = started(V2Rig(silent=False))
+    first = rig.driver._keepalive_task
+    rig.driver.start_keepalive()
+    assert rig.driver._keepalive_task is first
+
+
+@pytest.mark.parametrize("how", ["end_action", "session_closed", "mark_ended", "ended_flag"])
+async def test_the_loop_stops_at_the_end_and_leaves_no_task(how):
+    rig = started(V2Rig(silent=False, backend=False))
+    task = rig.driver._keepalive_task
+    if how == "end_action":
+        await rig.driver.run([{"end": True}])
+    elif how == "session_closed":
+        await rig.driver.on_session_closed(candidate_gone=False)
+    elif how == "mark_ended":
+        rig.driver.mark_ended()
+    else:
+        rig.driver.ended = True  # the loop also leaves by itself
+    await asyncio.sleep(POLL * 5)
+    assert task.done()
+    gets = len(rig.client.gets)
+    await run_fake_clock(rig, 12)
+    assert len(rig.client.gets) == gets
 
 
 def test_keepalive_interval_is_5_seconds():

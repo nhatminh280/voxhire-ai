@@ -61,6 +61,7 @@ NO_BACKEND_END = frozenset({"awaiting_hr"})
 # for tens of seconds, and the server reads that as a lost worker (spec 3.6, 15 s). After this long without any call
 # it reads the session with the worker key instead: a sighting of the worker, no event, no FSM effect.
 KEEPALIVE_S = 5.0  # (Claude chọn)
+KEEPALIVE_POLL_S = 1.0  # how often the keepalive loop looks at the clock (Claude chọn)
 OBSERVED_TEXT_MAX = 4000  # InterviewerSpoke.text
 OBSERVED_NAME_MAX = 200  # InterviewerSpoke.name
 _INTERVIEWER_ID = re.compile(INTERVIEWER_ID_PATTERN)
@@ -264,6 +265,7 @@ class OrchestratorDriver:
         # oa / quan_sat (``set_mode``): the worker never speaks and keeps ticking whatever anyone does (spec 3.1)
         self.silent = False
         self._last_call_at: float | None = None  # when the worker last called the Orchestrator (F1 keepalive)
+        self._keepalive_task: asyncio.Task | None = None
         self._backend = backend
         self._id = interview_id
         self._max_failures = max_failures
@@ -669,6 +671,7 @@ class OrchestratorDriver:
         self._notify_view(view)
         if self._v2 and "session_type" in view:
             self.set_mode(view)
+        self.start_keepalive()  # before the bootstrap: its own replay (R20) can play for longer than 15 s
         try:
             await self._bootstrap(view)
         finally:
@@ -993,9 +996,7 @@ class OrchestratorDriver:
             return
         # R7 / I1 / M2 only mean something when the AI talks: a silent session ticks whatever anyone does
         if not self.silent and self._tick_blocked():
-            if self._v2:
-                await self._keepalive()
-            return
+            return  # v2 screening/ai: the keepalive loop tells the server the worker is alive meanwhile
         if await self._send_and_handle({"type": "tick"}, speak=not self.silent):
             return
         if self.ended:  # the candidate left meanwhile: no worker-decided end
@@ -1012,8 +1013,34 @@ class OrchestratorDriver:
             return True
         return bool(self._user_busy() or self._agent_busy())
 
+    def start_keepalive(self) -> None:
+        """F1, v2 screening/ai only (no-op otherwise, and when already running): a background loop that keeps the
+        server's worker-lost watch fed while the worker has nothing to send because a line plays (bootstrap replay,
+        a tick's reply) or the candidate speaks. Independent of the tick loop and of ``_ready``. Started by
+        ``bootstrap``; call it earlier to cover a wait before bootstrap. Stopped by the end / close."""
+        if not self._v2 or self.silent or self.ended:
+            return
+        if self._keepalive_task is not None and not self._keepalive_task.done():
+            return
+        if self._last_call_at is None:
+            self._last_call_at = self._clock()  # the first beat comes one interval from now, not at once
+        try:
+            self._keepalive_task = asyncio.get_running_loop().create_task(self._keepalive_loop())
+        except RuntimeError:  # no loop (a sync caller): nothing to schedule on
+            return
+
+    def _stop_keepalive(self) -> None:
+        task, self._keepalive_task = self._keepalive_task, None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    async def _keepalive_loop(self) -> None:
+        while not self.ended:
+            await self._keepalive()
+            await asyncio.sleep(KEEPALIVE_POLL_S)
+
     async def _keepalive(self) -> None:
-        """F1: a tick is held back; if the Orchestrator has heard nothing from this worker for ``KEEPALIVE_S`` read the
+        """F1: if the Orchestrator has heard nothing from this worker for ``KEEPALIVE_S`` read the
         session with the worker key. The server counts that as seeing the worker (spec 3.6); it is no event and
         changes nothing, so the reply is not acted on. Not while a send is running (that call is the sign of life)."""
         if self._send_lock.locked():
@@ -1036,6 +1063,7 @@ class OrchestratorDriver:
         nothing, the candidate is still there."""
         was_ended = self.ended
         self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
+        self._stop_keepalive()
         self._ready.set()
         self._clear_cut(force=True)
         if was_ended:
@@ -1091,6 +1119,7 @@ class OrchestratorDriver:
         """VoxHire ended the session itself (R14): stop forwarding, call nothing."""
         self.ended = True
         self._end_sent = True
+        self._stop_keepalive()
         self._ready.set()
         self._clear_cut(force=True)
 
@@ -1118,6 +1147,7 @@ class OrchestratorDriver:
                 if action.get("end"):
                     if not self._end_sent:
                         self._end_sent = self.ended = True
+                        self._stop_keepalive()
                         await self._backend_end()  # v2: nothing to call, the worker only leaves the room
                     continue
                 if self._v2 and ("switch_mode" in action or "ui" in action):
