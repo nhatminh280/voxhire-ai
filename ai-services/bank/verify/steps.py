@@ -22,14 +22,14 @@ import statistics
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from pydantic import ValidationError
 
 from bank import paths
 from bank.package import PackageError, Problem, load_problem
 from bank.schema import (
-    BaselineKill, CapacityReport, FairnessItem, FairnessReport, FalseRejectItem, FalseRejectReport, KillReport, KillSolution, OriginCount, RoundInfo, SlowResult,
+    BaselineKill, CapacityReport, ExclusionEntry, FairnessItem, FairnessReport, FalseRejectItem, FalseRejectReport, KillReport, KillSolution, OriginCount, RoundInfo, SlowResult,
     Solution, SourceLock, Step1Report, Step3Report, StressReport, TimingReport, TrulyWrong,
 )
 from bank.verify import runs
@@ -54,6 +54,11 @@ class StepFailed(Exception):
         self.partial = partial  # khối báo cáo (bank.schema) đã tính được trước khi thấy bước không đạt, hoặc None
 
 
+class EnvFailure(StepFailed):
+    """Lỗi của MÔI TRƯỜNG, không phải kết luận về bài: judge không tới được (503 sau khi thử lại, /version), hoặc gói / dữ liệu nguồn không nạp được (thiếu file, lệch sha256).
+    `pipeline.verify` ném nó ra ngoài mà KHÔNG ghi gì (không report.json, không xoá test đã commit); CLI thoát mã 2."""
+
+
 class Test(TypedDict):
     id: str
     group: str
@@ -61,6 +66,7 @@ class Test(TypedDict):
     expected: object
     covers: str
     origin: Literal["example", "generator", "targeted"]
+    regen: NotRequired[dict]  # chỉ test có mục tiêu sinh từ luồng stress: {"stream": "stress-small" | "stress-large", "index": k}
 
 
 Test.__test__ = False  # không phải lớp test của pytest
@@ -107,11 +113,13 @@ class VerifyContext:
     source_memory_mb: int = 0
     valid_orig: dict[str, list[tuple[str, str]]] = field(default_factory=dict)  # như orig_tests nhưng chỉ test hợp lệ (bước 1 đặt)
     stats: RunStats = field(default_factory=RunStats)
-    languages: "list[str] | None" = None  # ngôn ngữ còn mở (bước 5 có thể bỏ javascript); None = chưa quyết = meta.languages
+    languages: "list[str] | None" = None  # ngôn ngữ còn mở (đo giờ / bước 5 có thể bỏ javascript); None = chưa quyết = meta.languages
+    languages_dropped: dict[str, str] = field(default_factory=dict)  # ngôn ngữ bị bỏ → lý do
+    step1: "Step1Report | None" = None  # `step1_convert` đặt: bước 6 lấy baseline loại nhầm (test gốc vs kho trước khi lọc) từ đây
+    stress_inputs: "tuple[list, list] | None" = None  # (input stress nhỏ, input stress lớn): sinh + kiểm validator MỘT lần, dùng cho đo giờ, bước 2/4, 5
     stress: "StressData | None" = None  # input stress + đáp án tham chiếu: tính MỘT lần mỗi lần verify, dùng chung bước 2/4, 5, 6
     brute_values: dict[str, object] = field(default_factory=dict)  # mã test → giá trị brute (đã ≡ ref_a lúc tính): bằng chứng "brute đồng ý" của bước 6
     brute_skipped: set[str] = field(default_factory=set)  # mã test brute quá hạn
-    large_targeted: set[str] = field(default_factory=set)  # mã test có mục tiêu sinh từ input stress LỚN (nhóm edge nhưng cỡ large: bước 6 coi như large)
 
     @property
     def open_languages(self) -> list[str]:
@@ -229,7 +237,12 @@ def _run_each(ctx: VerifyContext, sol: Solution, tests: list[list], time_limit_m
             limits=ctx.limits, stats=ctx.stats,
         )  # fmt: skip
     except runs.RunError as e:
-        raise StepFailed(f"{sol.id}: {e}") from None
+        raise _failure(sol.id, e) from None
+
+
+def _failure(who: str, e: runs.RunError) -> StepFailed:
+    """Judge không tới được sau mọi lần thử lại → `EnvFailure` (môi trường); mọi lỗi chạy khác (HTTP khác 200, adapter hỏng) là lỗi mức bài."""
+    return (EnvFailure if isinstance(e, runs.JudgeUnavailableFailure) else StepFailed)(f"{who}: {e}")
 
 
 def _run(ctx: VerifyContext, sol: Solution, tests: list[list], time_limit_ms: int, *, expected: "list | None" = None, ids: "list[str] | None" = None) -> list[Outcome]:
@@ -246,7 +259,7 @@ def _run_text(ctx: VerifyContext, sol: Solution, stdins: list[str], time_limit_m
     try:
         return runs.run_stdin_text(ctx.judge, ctx.problem, sol, stdins, time_limit_ms, expected=expected, memory_mb=ctx.stdin_memory_mb, limits=ctx.limits, stats=ctx.stats)
     except runs.RunError as e:
-        raise StepFailed(f"{sol.id}: {e}") from None
+        raise _failure(sol.id, e) from None
 
 
 def _fn_solutions(ctx: VerifyContext) -> list[Solution]:
@@ -447,7 +460,7 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
     _require_all_match(ctx, "ref_b", ctx.ref_b, outs_b, flat, expected_all, ", stdin via the adapter")
 
     reasons = Counter(bad.values())
-    return Step1Report(
+    ctx.step1 = report = Step1Report(
         tests={g: len(ctx.orig_tests.get(g, [])) for g in ORIGINAL_GROUPS},
         cases={g: sum(len(c.cases) for c in converted if c.group == g) for g in ORIGINAL_GROUPS},
         generated_invalid=invalid, generated_unparsable=unparsable,
@@ -455,6 +468,7 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
         source_correct_total=total_correct, source_correct_kept=len(ctx.correct), source_correct_bad=len(bad),
         source_correct_bad_ids=list(bad), source_correct_bad_reasons=dict(sorted(reasons.items())), oversized_tests=ctx.stats.oversized,
     )  # fmt: skip
+    return report
 
 
 # ---------------------------------------------------------------- bước 3: sinh test
@@ -529,45 +543,64 @@ def step3_generate(ctx: VerifyContext) -> "tuple[list[Test], Step3Report]":
 # ---------------------------------------------------------------- đo giới hạn thời gian
 
 def measure_time(ctx: VerifyContext, tests: "list[Test]") -> TimingReport:
-    """Đo `ref_a.py` (và `ref_a.js` nếu `javascript` ∈ languages) trên nhóm `large`: `measure_reps` lần mỗi test, trung vị mỗi test rồi max →
-    `ref_time_ms[lang]`; `time_limit_ms[lang] = max(1000, ceil(3 × ref))`; `stdin_time_limit_ms = max(2000, 2 × giới hạn gốc, time_limit_ms["python"])`.
+    """Đo `ref_a.py` (và `ref_a.js` nếu `javascript` ∈ languages) trên nhóm `large` CỘNG mọi input `stress_large` (siêu tập: test có mục tiêu sinh từ input stress lớn vào nhóm
+    large nên giới hạn phải đúng cho chúng): `measure_reps` lần mỗi input, trung vị mỗi input rồi max → `ref_time_ms[lang]`; `time_limit_ms[lang] = max(1000, ceil(3 × ref))`;
+    `stdin_time_limit_ms = max(2000, 2 × giới hạn gốc, time_limit_ms["python"])`.
 
-    Chạy TUẦN TỰ, không có việc nào khác của dây chuyền chạy song song (đo giờ cần judge rảnh), với hạn dư dả `gen_time_limit_ms`. Đặt `ctx.timing`."""
+    Chạy TUẦN TỰ, không có việc nào khác của dây chuyền chạy song song (đo giờ cần judge rảnh), với hạn dư dả `gen_time_limit_ms`. Đặt `ctx.timing`, `ctx.languages`.
+    Python hỏng (ref_a sai / quá hạn / giới hạn > 20 000 ms) → StepFailed. JavaScript hỏng (thiếu / sai ref_a.js, giới hạn > 20 000 ms) KHÔNG làm hỏng bài: bỏ `javascript` khỏi
+    `ctx.languages` và ghi lý do vào `ctx.languages_dropped`."""
     large = [t for t in tests if t["group"] == "large"]
     if not large:
         raise StepFailed("no large tests to measure the reference time on")
+    stress_large = _gen_stress_inputs(ctx)[1]
     languages = ["python"] + (["javascript"] if "javascript" in ctx.problem.meta.languages else [])
     reps = max(1, ctx.config.measure_reps)
-    inputs = [t["inputs"] for t in large]
-    expected = [t["expected"] for t in large]
+    inputs = [t["inputs"] for t in large] + stress_large
+    names = [t["id"] for t in large] + [_stress_name("large", k) for k in range(len(stress_large))]
+    sizing = [t["expected"] for t in large] + stress_large  # cỡ output ước: expected của test; input stress chưa có đáp án nên ước theo cỡ input
     ref_ms: dict[str, int] = {}
     limit_ms: dict[str, int] = {}
-    for language in languages:
+
+    def measure(language: str) -> "tuple[int, int]":
         sol = _ref_a(ctx, language)
-        samples: list[list[int]] = [[] for _ in large]
+        samples: list[list[int]] = [[] for _ in inputs]
         for _ in range(reps):
-            outs = _run(ctx, sol, inputs, ctx.config.gen_time_limit_ms, expected=expected, ids=[t["id"] for t in large])
-            for k, (t, o) in enumerate(zip(large, outs)):
+            outs = _run(ctx, sol, inputs, ctx.config.gen_time_limit_ms, expected=sizing, ids=names)
+            for k, (name, o) in enumerate(zip(names, outs)):
                 if o.status != "ok":
-                    raise StepFailed(f"ref_a ({sol.id}) {o.status} on {t['id']} while measuring the time")
+                    raise StepFailed(f"ref_a ({sol.id}) {o.status} on {name} while measuring the time")
                 samples[k].append(o.time_ms)
-            wrong = [t["id"] for t, o, ok in zip(large, outs, runs.same_all(ctx.problem, [(t["inputs"], t["expected"], o.value) for t, o in zip(large, outs)])) if not ok]
+            verdicts = runs.same_all(ctx.problem, [(t["inputs"], t["expected"], o.value) for t, o in zip(large, outs)])
+            wrong = [t["id"] for t, ok in zip(large, verdicts) if not ok]
             if wrong:
                 raise StepFailed(f"ref_a ({sol.id}) gives a wrong answer on {wrong[0]} ({len(wrong)} large tests) while measuring the time")
-        slowest = max(statistics.median(s) for s in samples)  # trung vị mỗi test rồi max qua test
+        slowest = max(statistics.median(s) for s in samples)  # trung vị mỗi input rồi max qua input
         limit = max(1000, math.ceil(3 * slowest))
         if limit > MAX_TIME_LIMIT_MS:  # không bao giờ kẹp âm thầm: giới hạn thật sẽ ngắn hơn công thức → loại nhầm lời giải đúng
             raise StepFailed(
                 f"time limit vượt 20 000 ms: the {language} reference needs {math.ceil(slowest)} ms on large, so the limit would be {limit} ms "
                 "(API maximum 20 000 ms); make the large tests smaller or the reference faster"
             )
-        ref_ms[language] = math.ceil(slowest)
-        limit_ms[language] = limit
+        return math.ceil(slowest), limit
+
+    kept = list(ctx.problem.meta.languages)
+    for language in languages:
+        try:
+            ref_ms[language], limit_ms[language] = measure(language)
+        except EnvFailure:
+            raise
+        except StepFailed as e:
+            if language == "python":
+                raise
+            kept.remove(language)
+            ctx.languages_dropped[language] = e.reason
     report = TimingReport(
         ref_time_ms=ref_ms, time_limit_ms=limit_ms, stdin_time_limit_ms=_stdin_limit(ctx.source_time_limit_ms, limit_ms["python"]),
-        source_time_limit_ms=ctx.source_time_limit_ms, reps=reps, large_tests=len(large),
+        source_time_limit_ms=ctx.source_time_limit_ms, reps=reps, large_tests=len(large), stress_large_inputs=len(stress_large),
     )  # fmt: skip
     ctx.timing = report
+    ctx.languages = kept
     return report
 
 
@@ -752,10 +785,11 @@ def _brute_on_tests(ctx: VerifyContext, tests: "list[Test]") -> "tuple[int, int]
     return len(ids & ctx.brute_values.keys()), len(ids & ctx.brute_skipped)
 
 
-def _ensure_stress(ctx: VerifyContext) -> StressData:
-    """Sinh (validator trên MỌI input), chạy ref_a (nhỏ + lớn) và brute (nhỏ), kiểm brute ≡ ref_a trên input nhỏ; lưu `ctx.stress` để bước 2/4, 5, 6 dùng lại."""
-    if ctx.stress is not None:
-        return ctx.stress
+def _gen_stress_inputs(ctx: VerifyContext) -> "tuple[list, list]":
+    """Sinh `stress_small` input nhỏ (seed `<id>:stress-small`, MỘT rng cho mọi lần gọi) và `stress_large` input lớn (`<id>:stress-large`); validator + chữ ký trên MỌI input.
+    Cache trong `ctx.stress_inputs` (đo giờ, bước 2/4 và bước 5 dùng chung)."""
+    if ctx.stress_inputs is not None:
+        return ctx.stress_inputs
     cfg, problem = ctx.config, ctx.problem
     pid = problem.meta.id
     params = [parse_type(p.type) for p in problem.meta.signature.params]
@@ -776,26 +810,40 @@ def _ensure_stress(ctx: VerifyContext) -> StressData:
             out.append(inputs)
         return out
 
-    small, large = generate("small", cfg.stress_small), generate("large", cfg.stress_large)
+    ctx.stress_inputs = (generate("small", cfg.stress_small), generate("large", cfg.stress_large))
+    return ctx.stress_inputs
+
+
+def _ensure_stress(ctx: VerifyContext) -> StressData:
+    """Sinh (xem `_gen_stress_inputs`), chạy ref_a (nhỏ + lớn) và brute (nhỏ), kiểm brute ≡ ref_a trên input nhỏ; lưu `ctx.stress` để bước 2/4, 5, 6 dùng lại.
+    brute quá hạn ở BẤT KỲ input stress nhỏ nào → StepFailed ("stress_small phải đủ nhỏ cho brute"): bỏ input đó thì chân lý chỉ còn ref_a, không còn là bằng chứng độc lập."""
+    if ctx.stress is not None:
+        return ctx.stress
+    cfg, problem = ctx.config, ctx.problem
+    small, large = _gen_stress_inputs(ctx)
     small_names = [_stress_name("small", k) for k in range(len(small))]
     large_names = [_stress_name("large", k) for k in range(len(large))]
     ref_a = _ref_a(ctx, "python")
     small_a = _ok_values(ctx, ref_a, "ref_a", small, small_names, cfg.gen_time_limit_ms) if small else []
     large_a = _ok_values(ctx, ref_a, "ref_a", large, large_names, cfg.gen_time_limit_ms) if large else []
 
-    truth, ran = list(small_a), [False] * len(small)
+    truth, ran = list(small_a), [True] * len(small)
     if small:
         brute = _brute(ctx)
         outs = _run(ctx, brute, small, cfg.brute_time_limit_ms, expected=small_a, ids=small_names)
-        hard = [i for i, o in enumerate(outs) if o.status not in ("ok", "timeout")]
+        slow = [i for i, o in enumerate(outs) if o.status == "timeout"]
+        if slow:
+            raise StepFailed(
+                f"stress_small phải đủ nhỏ cho brute: brute ({brute.id}) timed out on {len(slow)} of {len(small)} stress inputs (first: {small_names[slow[0]]}); "
+                f"make the stress_small inputs smaller (limit {cfg.brute_time_limit_ms} ms)"
+            )  # fmt: skip
+        hard = [i for i, o in enumerate(outs) if o.status != "ok"]
         if hard:
             raise StepFailed(f"brute ({brute.id}) {outs[hard[0]].status} on {len(hard)} of {len(small)} stress inputs (first: {small_names[hard[0]]})")
-        at = [i for i, o in enumerate(outs) if o.status == "ok"]
-        bad = _differs(ctx, [small[i] for i in at], [small_a[i] for i in at], [outs[i] for i in at])
+        bad = _differs(ctx, small, small_a, outs)
         if bad:
-            raise StepFailed(_diff_reason("brute", brute, "ref_a", [small_names[i] for i in at], bad, len(at), "stress inputs"))
-        for i in at:
-            truth[i], ran[i] = outs[i].value, True
+            raise StepFailed(_diff_reason("brute", brute, "ref_a", small_names, bad, len(small), "stress inputs"))
+        truth = [o.value for o in outs]
     ctx.stress = StressData(small=small, small_ref_a=small_a, small_truth=truth, small_brute_ran=ran, large=large, large_ref_a=large_a)
     return ctx.stress
 
@@ -836,11 +884,12 @@ def step24_cross_check(ctx: VerifyContext, tests: "list[Test]") -> StressReport:
 # ---------------------------------------------------------------- bước 5: kill rate
 
 TARGETS_PER_ROUND = 3  # tối đa 3 input phân biệt cho mỗi lời giải sống sót mỗi vòng
+KIND_ORDER = {"small": 0, "orig": 1, "large": 2}  # cùng cỡ thì ưu tiên input stress nhỏ, rồi ca gốc, rồi input stress lớn
 
 
 @dataclass
 class _Cand:
-    """Một lời giải của W (hoặc đang được xét) và trạng thái của nó trong bước 5."""
+    """Một lời giải của W và trạng thái của nó trong bước 5."""
 
     sol: Solution
     origin: str  # source | claude
@@ -851,7 +900,8 @@ class _Cand:
     not_run_tests: int = 0
     stress_compared: int = 0
     stress_not_run: int = 0
-    diffs: list = field(default_factory=list)  # (cỡ JSON của input, "small" | "large", chỉ số, trạng thái) mỗi input stress cho đáp án khác / không chạy ok
+    diffs: list = field(default_factory=list)  # (cỡ JSON của input, "small" | "large", chỉ số, trạng thái): mỗi input stress cho đáp án khác / không chạy ok
+    orig_diffs: list = field(default_factory=list)  # (cỡ JSON của ca, "orig", chỉ số trong public + private + generated hợp lệ, trạng thái): mỗi ca gốc đã chuyển nó trượt
     equivalent: bool = False
     targeted: list[str] = field(default_factory=list)
     base_orig: "bool | None" = None
@@ -886,7 +936,7 @@ def _apply_verdicts(cand: _Cand, names: list[str], verdicts: list[str], rnd: int
 
 
 def _stress_diffs(ctx: VerifyContext, cand: _Cand, sd: StressData) -> None:
-    """Lời giải còn sống chạy trên input stress: so với brute (nhỏ; nơi brute quá hạn thì ref_a) và ref_a (lớn). Input quá cỡ không gửi được: đếm, không so."""
+    """Lời giải còn sống chạy trên input stress: so với brute (nhỏ) và ref_a (lớn). Input quá cỡ không gửi được: đếm (`stress_not_run`), không so."""
     limit = _time_limit(ctx, cand.sol)
     for kind, inputs, truth in (("small", sd.small, sd.small_truth), ("large", sd.large, sd.large_ref_a)):
         if not inputs:
@@ -898,7 +948,6 @@ def _stress_diffs(ctx: VerifyContext, cand: _Cand, sd: StressData) -> None:
             cand.stress_compared += 1
             if v != "pass":
                 cand.diffs.append((len(_key(inputs[k])), kind, k, v))
-    cand.equivalent = cand.stress_compared > 0 and not cand.diffs
 
 
 def _original_cases(ctx: VerifyContext) -> "dict[str, tuple[list, list]]":
@@ -920,7 +969,10 @@ def _original_cases(ctx: VerifyContext) -> "dict[str, tuple[list, list]]":
 
 
 def _baseline(ctx: VerifyContext, cand: _Cand, original: "dict[str, tuple[list, list]]") -> None:
+    """Chạy lời giải trên MỌI ca gốc đã chuyển (public + private, rồi generated): `base_orig` / `base_gen` cho baseline, `orig_diffs` cho C1 (ca gốc diệt được nó là bằng chứng
+    nó không tương đương và là input phân biệt cho test có mục tiêu). Chỉ số trong `orig_diffs` đánh theo public + private + generated nối nhau."""
     limit = _time_limit(ctx, cand.sol)
+    offset = 0
     for attr, groups in (("base_orig", ("public", "private")), ("base_gen", ("generated",))):
         cases = [c for g in groups for c in original[g][0]]
         expected = [e for g in groups for e in original[g][1]]
@@ -929,11 +981,14 @@ def _baseline(ctx: VerifyContext, cand: _Cand, original: "dict[str, tuple[list, 
             continue
         verdicts = _verdicts_on(ctx, cand.sol, cases, expected, limit)
         cand.base_not_run += verdicts.count("not_run")
-        setattr(cand, attr, any(v not in ("pass", "not_run") for v in verdicts))
+        failing = [(i, v) for i, v in enumerate(verdicts) if v not in ("pass", "not_run")]
+        setattr(cand, attr, bool(failing))
+        cand.orig_diffs += [(len(_key(cases[i])), "orig", offset + i, v) for i, v in failing]
+        offset += len(cases)
 
 
 def _slow_results(ctx: VerifyContext, tests: "list[Test]", language: str) -> "tuple[list[SlowResult], list[str]]":
-    """Lời giải `slow` (đúng nhưng chậm) của một ngôn ngữ trên MỌI test: chỉ được `pass` hoặc `timeout`; phải `timeout` ở ít nhất một test `large`."""
+    """Lời giải `slow` (đúng nhưng chậm) của một ngôn ngữ trên MỌI test: chỉ được `pass` hoặc `timeout`; phải `timeout` ở >= 1 test `large`."""
     inputs, expected = [t["inputs"] for t in tests], [t["expected"] for t in tests]
     results: list[SlowResult] = []
     problems: list[str] = []
@@ -957,10 +1012,14 @@ def _rate(killed: int, denominator: int) -> float:
 
 def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], KillReport]":
     """Bước 5. W = lời giải sai của nguồn chạy được (biên dịch được; lỗi biên dịch đếm và bỏ) ∪ `wrong/*.py` của Claude trừ `slow`. Bị diệt = có test KHÔNG `ok` hoặc sai theo checker.
-    Sống sót thì so với brute trên input stress nhỏ và với ref_a trên input stress lớn: khớp hết → "có thể tương đương" (loại khỏi mẫu số, ghi mã); lệch → tối đa 3 input phân biệt
-    (ưu tiên nhỏ), thành test `edge` `origin="targeted"` `covers="targeted:<mã lời giải>"` với expected từ ref_a, tối đa `max_rounds` vòng tới khi kill rate >= `kill_threshold`.
+    "Có thể tương đương" (loại khỏi mẫu số, ghi mã) CHỈ khi còn sống sau bộ test VÀ khớp brute ở mọi input stress nhỏ VÀ khớp ref_a ở mọi input stress lớn VÀ qua mọi ca gốc đã chuyển
+    (public + private + generated hợp lệ) VÀ không thiếu bằng chứng nào (không input stress / test / ca gốc nào quá cỡ, có ít nhất một input stress so được); thiếu bằng chứng thì ở lại
+    mẫu số (`unverified`). Sống sót mà có input phân biệt (input stress lệch hoặc ca gốc trượt): tối đa 3 input (ưu tiên nhỏ) thành test `targeted`, validator + chữ ký, expected từ ref_a,
+    `covers = "targeted:<mã>"` (stress) hoặc `"targeted:orig:<mã>"` (ca gốc). Nhóm theo cỡ: input stress nhỏ / ca gốc không lớn hơn input stress nhỏ lớn nhất → `edge`; input stress lớn / ca gốc
+    lớn hơn → `large`. Test từ luồng stress mang `regen` (stream, index). Lặp tới `max_rounds` vòng cho đến khi kill rate >= `kill_threshold`.
     `kill_rate = killed / (|W chạy được| − tương đương)`, báo cả `kill_rate_round0`. Baseline: cùng W / cùng loại trừ / cùng mẫu số trên test gốc đã chuyển. `slow.py` phải `timeout`
-    ở một test `large` (không thì "test large chưa đủ lớn"), không được sai ở đâu; `slow.js` không bị loại ở large → bỏ javascript khỏi `languages` (không sửa problem.json).
+    ở một test `large` (không thì "test large chưa đủ lớn"), không được sai ở đâu. JavaScript bị bỏ khỏi `languages` (không sửa problem.json, lý do ghi lại) khi: không có `slow.js`,
+    `slow.js` sai, hoặc `slow.js` không bị loại ở large.
 
     Thêm test có mục tiêu vào CHÍNH `tests` (tại chỗ) rồi trả nó cùng báo cáo. Không đạt → StepFailed (`partial` = báo cáo)."""
     cfg, problem = ctx.config, ctx.problem
@@ -979,10 +1038,16 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
         if cand.state == "alive":
             _stress_diffs(ctx, cand, sd)
     original = _original_cases(ctx)
+    original_all = [c for g in ORIGINAL_GROUPS for c in original[g][0]]  # cùng thứ tự với chỉ số `orig_diffs`
     for cand in runnable:
         _baseline(ctx, cand, original)
+    for cand in runnable:  # C1 + I2: tương đương cần bằng chứng ĐỦ và không một input / ca nào diệt được
+        cand.equivalent = (
+            cand.state == "alive" and cand.stress_compared > 0 and not cand.diffs and not cand.orig_diffs
+            and cand.stress_not_run == 0 and cand.not_run_tests == 0 and cand.base_not_run == 0
+        )  # fmt: skip
 
-    equivalent = [c for c in runnable if c.state == "alive" and c.equivalent]
+    equivalent = [c for c in runnable if c.equivalent]
     denominator = len(runnable) - len(equivalent)
 
     def killed_now() -> int:
@@ -991,29 +1056,38 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
     rate0 = _rate(killed_now(), denominator)
     history = [RoundInfo(round=0, new_tests=0, killed=killed_now(), denominator=denominator, rate=rate0)]
     existing = {_key(t["inputs"]) for t in tests}
-    next_n = 1 + max((int(t["id"].split("/")[1]) for t in tests if t["group"] == "edge"), default=0)
+    max_small = max((len(_key(x)) for x in sd.small), default=0)
+    next_n = {g: 1 + max((int(t["id"].split("/")[1]) for t in tests if t["group"] == g), default=0) for g in ("edge", "large")}
+    ref_a = _ref_a(ctx, "python")
     targeted_ids: list[str] = []
     rounds = 0
     while _rate(killed_now(), denominator) < cfg.kill_threshold and rounds < cfg.max_rounds:
         fresh: dict[str, Test] = {}
-        pending = [c for c in runnable if c.state == "alive" and c.diffs]
+        pending = [c for c in runnable if c.state == "alive" and (c.diffs or c.orig_diffs)]
         for cand in pending:
             picked = 0
-            for _, kind, k, _status in sorted(cand.diffs, key=lambda d: (d[0], d[1] == "large", d[2])):  # nhỏ trước
-                point = sd.small[k] if kind == "small" else sd.large[k]
+            for size, kind, k, _status in sorted(cand.diffs + cand.orig_diffs, key=lambda d: (d[0], KIND_ORDER[d[1]], d[2])):  # nhỏ trước
+                point = {"small": sd.small, "large": sd.large, "orig": original_all}[kind][k]
                 key = _key(point)
                 if key in existing:
                     continue
                 if key not in fresh:
-                    value = copy.deepcopy(sd.small_ref_a[k] if kind == "small" else sd.large_ref_a[k])
+                    if kind == "orig":  # expected luôn từ ref_a (step 1 đã buộc ref_a khớp output gốc theo checker)
+                        value = _ok_values(ctx, ref_a, "ref_a", [point], [f"original case {k}"], cfg.gen_time_limit_ms)[0]
+                    else:
+                        value = copy.deepcopy(sd.small_ref_a[k] if kind == "small" else sd.large_ref_a[k])
                     if _case_problem(ctx, params, ret, point, value):
                         continue
-                    test = Test(id=f"edge/{next_n:03d}", group="edge", inputs=copy.deepcopy(point), expected=value, covers=f"targeted:{cand.sol.id}", origin="targeted")
-                    next_n += 1
-                    if kind == "small" and sd.small_brute_ran[k]:
-                        ctx.brute_values[test["id"]] = sd.small_truth[k]  # brute đã chạy trên đúng input này (bước 2/4 kiểm ≡ ref_a)
-                    elif kind == "large":
-                        ctx.large_targeted.add(test["id"])
+                    group = "edge" if kind == "small" else ("large" if kind == "large" or size > max_small else "edge")
+                    test = Test(
+                        id=f"{group}/{next_n[group]:03d}", group=group, inputs=copy.deepcopy(point), expected=value, origin="targeted",
+                        covers=f"targeted:orig:{cand.sol.id}" if kind == "orig" else f"targeted:{cand.sol.id}",
+                    )  # fmt: skip
+                    next_n[group] += 1
+                    if kind != "orig":
+                        test["regen"] = {"stream": f"stress-{kind}", "index": k}
+                    if kind == "small":
+                        ctx.brute_values[test["id"]] = sd.small_truth[k]  # brute đã chạy trên đúng input này (bước 2/4 kiểm ≡ ref_a): bằng chứng cho nhãn của bước 6
                     fresh[key] = test
                 cand.targeted.append(fresh[key]["id"])
                 picked += 1
@@ -1033,7 +1107,7 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
 
     killed = killed_now()
     rate = _rate(killed, denominator)
-    counted = [c for c in runnable if not (c.state == "alive" and c.equivalent)]  # mẫu số
+    counted = [c for c in runnable if not c.equivalent]  # mẫu số
 
     def outcome(c: _Cand) -> str:
         if c.state != "alive":
@@ -1063,16 +1137,22 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
         problems.append("wrong/slow.py: no correct-but-slow python solution in the package (kind: slow)")
     elif not all(r.died_in_large for r in slow_py):
         problems.append("test large chưa đủ lớn: " + ", ".join(r.id for r in slow_py if not r.died_in_large) + f" does not time out on any large test (limit {slow_py[0].time_limit_ms} ms)")
-    languages = list(problem.meta.languages)
-    dropped: dict[str, str] = {}
+    languages = ctx.open_languages
+    dropped = dict(ctx.languages_dropped)
     slow_js: list[SlowResult] = []
-    if "javascript" in languages:
-        slow_js, bad = _slow_results(ctx, tests, "javascript")
-        problems += bad
-        if slow_js and not all(r.died_in_large for r in slow_js):
+    if "javascript" in languages:  # M4 / I4: mọi vấn đề của JS chỉ bỏ javascript (bài vẫn mở cho Python), không làm hỏng bài
+        slow_js, bad_js = _slow_results(ctx, tests, "javascript")
+        reason = None
+        if not slow_js:
+            reason = "no wrong/slow.js: nothing proves the large tests are big enough for JavaScript"
+        elif bad_js:
+            reason = "; ".join(bad_js)
+        elif not all(r.died_in_large for r in slow_js):
+            reason = "test large chưa đủ lớn cho JavaScript: " + ", ".join(r.id for r in slow_js if not r.died_in_large) + " does not time out on any large test"
+        if reason:
             languages.remove("javascript")
-            dropped["javascript"] = "test large chưa đủ lớn cho JavaScript: " + ", ".join(r.id for r in slow_js if not r.died_in_large) + " does not time out on any large test"
-    ctx.languages = languages
+            dropped["javascript"] = reason
+    ctx.languages, ctx.languages_dropped = languages, dropped
 
     n_wrong = denominator + sum(r.died_in_large for r in slow_py)
     if n_wrong < cfg.min_wrong:
@@ -1083,7 +1163,7 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
     solutions = [
         KillSolution(
             id=c.sol.id, origin=c.origin, label=c.sol.label, outcome=outcome(c), round=c.round, test=c.test, status=c.status, not_run_tests=c.not_run_tests,
-            stress_compared=c.stress_compared, stress_not_run=c.stress_not_run, stress_differences=len(c.diffs), targeted=c.targeted,
+            stress_compared=c.stress_compared, stress_not_run=c.stress_not_run, stress_differences=len(c.diffs), original_differences=len(c.orig_diffs), targeted=c.targeted,
             baseline_original=c.base_orig, baseline_generated=c.base_gen, baseline_not_run=c.base_not_run,
         )
         for c in cands
@@ -1091,11 +1171,13 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
     report = KillReport(
         threshold=cfg.kill_threshold, max_rounds=cfg.max_rounds, w_total=len(cands), w_runnable=len(runnable),
         compile_failed=[c.sol.id for c in cands if c.state == "compile_failed"], not_run=[c.sol.id for c in cands if c.state == "not_run"],
-        equivalent=[c.sol.id for c in equivalent], denominator=denominator, killed=killed, survivors=[c.sol.id for c in counted if c.state == "alive"],
+        equivalent=[c.sol.id for c in equivalent], unverified=[c.sol.id for c in counted if c.state == "alive" and not c.diffs and not c.orig_diffs],
+        denominator=denominator, killed=killed, survivors=[c.sol.id for c in counted if c.state == "alive"],
         kill_rate_round0=rate0, kill_rate=rate, rounds=rounds, round_history=history, targeted_tests=targeted_ids, n_wrong=n_wrong, min_wrong=cfg.min_wrong,
         by_origin=by_origin, baseline_original=baseline(False), baseline_generated=baseline(True),
         equivalent_killed_by_original=[c.sol.id for c in equivalent if c.base_orig or c.base_gen], slow=slow_py + slow_js,
-        languages=languages, languages_dropped=dropped, solutions=solutions,
+        languages=languages, languages_dropped=dropped, excluded_javascript=sorted(s.id for s in _fn_solutions(ctx) if s.label.startswith("wrong:") and s.language == "javascript"),
+        solutions=solutions,
     )  # fmt: skip
     if problems:
         raise StepFailed("; ".join(problems), partial=report)
@@ -1116,20 +1198,32 @@ def _check_extra(ctx: VerifyContext, extras: list[Solution]) -> int:
     return len(sd.small)
 
 
+def _lock_name(file: str) -> str:
+    """"solutions/correct/004.cpp" → "correct/004": cách `problem.json` `step6_exclusions` gọi một lời giải của kho."""
+    path = PurePosixPath(file)
+    return f"{path.parent.name}/{path.stem}"
+
+
 def step6_false_reject(ctx: VerifyContext, tests: "list[Test]") -> FalseRejectReport:
-    """Bước 6. C = kho lời giải đúng còn lại sau bước 1 (+ `extra_correct/*.py` khi kho < `min_correct`). Mỗi lời giải chạy trên mọi test (stdin: giới hạn stdin của TimingReport;
-    hàm: `time_limit_ms[ngôn ngữ]`); test quá cỡ là "chưa chạy" của lời giải đó (đếm, bỏ khỏi phép tính).
-      pass        mọi test `ok`.
-      slow_only   mọi lần trượt đều là `timeout` ở test cỡ large (đúng nhưng chậm: không tính vào ngưỡng). "Cỡ large" = nhóm `large`, hoặc test có mục tiêu sinh từ input
-                  stress lớn (`ctx.large_targeted`: nhóm `edge` theo quy ước nhưng input cỡ large, nếu không mọi lời giải đúng-nhưng-chậm của nguồn đều thành false_reject).
-      truly_wrong có MỘT test trượt (không tính `timeout` ở test cỡ large: đó là "chậm", không phải bằng chứng sai) mà (a) brute chạy xong ở test đó và ≡ ref_a ("brute"),
-                  hoặc (b) test cỡ large mà quá nửa số lời giải của C (chạy được ở test đó) khớp ref_a ("corpus-majority"): test của mình đúng, lời giải thật sự sai (test
-                  gốc bỏ sót). Bằng chứng (mã test + quy tắc) được lưu.
-      false_reject mọi trường hợp còn lại: nghi test sai / checker quá cứng / giới hạn thời gian quá chặt.
-    Đạt khi `|C| − slow_only − truly_wrong >= min_correct` và `false_reject / (|C| − slow_only − truly_wrong) <= false_reject_max`; không thì StepFailed (`partial` = báo cáo).
-    brute lấy bằng chứng từ `ctx.brute_values` (bước 2/4 điền; thiếu thì tính lại cho test sample|basic|edge không phải test có mục tiêu)."""
+    """Bước 6 (spec 12b ý 2). C = kho lời giải đúng còn lại sau bước 1 (+ `extra_correct/*.py` khi kho < `min_correct`). Mỗi lời giải chạy trên mọi test (stdin: giới hạn stdin của
+    TimingReport; hàm: `time_limit_ms[ngôn ngữ]`); test quá cỡ là "chưa chạy" của lời giải đó (đếm, bỏ khỏi phép tính).
+      pass         mọi test `ok`.
+      slow_only    mọi lần trượt đều là `timeout` ở test nhóm `large` (đúng nhưng chậm: không tính vào tỉ lệ).
+      false_reject MỌI trường hợp còn lại, kể cả timeout / runtime_error / memory ở test KHÔNG phải large: bộ test của mình loại một lời giải mà nguồn gán nhãn đúng.
+    Chỉ một cách loại một lời giải khỏi phép tính: mục đã duyệt tay `step6_exclusions` trong problem.json (kèm lý do); tên không có trong lock → lỗi.
+    Nhãn `truly_wrong` là NHÃN trên loại nhầm (không loại khỏi tỉ lệ): có một test trượt (không tính timeout ở large) mà (a) brute chạy xong ở test đó và ≡ ref_a ("brute"), hoặc
+    (b) test large mà quá nửa số lời giải chạy được của C khớp ref_a ("corpus-majority"); bằng chứng (mã test + quy tắc) được lưu. Brute ≡ ref_a ở mọi test sample|basic|edge do bước 2/4
+    đã kiểm, nên bằng chứng này KHÔNG phân biệt lời giải sai với lời giải đúng cho một đáp án khác: người duyệt phải đọc.
+    Đạt khi `evaluated = |C| − slow_only − |loại trừ| >= min_correct` và `false_reject / evaluated <= false_reject_max`; không thì StepFailed (`partial` = báo cáo).
+    Baseline (spec 9) = số lời giải đúng của nguồn bị TEST GỐC loại ở bước 1 / tổng kho trước khi lọc (`ctx.step1`).
+    brute lấy bằng chứng từ `ctx.brute_values` (bước 2/4 và 5 điền; thiếu thì tính lại cho test sample|basic|edge không phải test có mục tiêu)."""
     cfg, problem = ctx.config, ctx.problem
     _need_timing(ctx)
+    known = {_lock_name(e.file): e.file for e in ctx.lock.correct}
+    for ex in problem.meta.step6_exclusions:
+        if ex.solution not in known:
+            raise StepFailed(f"step6_exclusions: unknown solution {ex.solution} (the lock has {', '.join(sorted(known)) or 'no correct solutions'})")
+    excluded = {known[ex.solution]: ex.reason for ex in problem.meta.step6_exclusions}
     _brute_on_tests(ctx, tests)
     source = list(ctx.correct)
     extras = [s for s in _fn_solutions(ctx) if s.label == "extra_correct"]
@@ -1139,47 +1233,53 @@ def step6_false_reject(ctx: VerifyContext, tests: "list[Test]") -> FalseRejectRe
     inputs, expected = [t["inputs"] for t in tests], [t["expected"] for t in tests]
     matrix = [_verdicts_on(ctx, sol, inputs, expected, _time_limit(ctx, sol)) for sol in corpus]
     ran = [i for i, row in enumerate(matrix) if not all(v == "not_run" for v in row)]
-    large_like = [t["group"] == "large" or t["id"] in ctx.large_targeted for t in tests]
+    large = [t["group"] == "large" for t in tests]
     ran_at = [sum(matrix[i][j] != "not_run" for i in ran) for j in range(len(tests))]  # số lời giải của C chạy được ở test j
     pass_at = [sum(matrix[i][j] == "pass" for i in ran) for j in range(len(tests))]
 
     passed: list[str] = []
     slow_only: list[str] = []
-    truly: list[TrulyWrong] = []
     false_rej: list[FalseRejectItem] = []
+    applied = 0
     for i in ran:
         sol, row = corpus[i], matrix[i]
+        if sol.id in excluded:
+            applied += 1
+            continue
         fails = [j for j, v in enumerate(row) if v not in ("pass", "not_run")]
         if not fails:
             passed.append(sol.id)
-        elif all(row[j] == "timeout" and large_like[j] for j in fails):
+        elif all(row[j] == "timeout" and large[j] for j in fails):
             slow_only.append(sol.id)
         else:
             proof = None
             for j in fails:
                 t = tests[j]
-                if row[j] == "timeout" and large_like[j]:
-                    continue  # chậm ở large là "đúng nhưng chậm" (slow_only), không phải bằng chứng sai: chỉ các lần trượt khác mới được xét
+                if row[j] == "timeout" and large[j]:
+                    continue  # chậm ở large là "đúng nhưng chậm", không phải bằng chứng sai
                 if t["id"] in ctx.brute_values and runs.same(problem, t["inputs"], t["expected"], ctx.brute_values[t["id"]]):
                     proof = TrulyWrong(id=sol.id, test=t["id"], rule="brute", detail="brute agrees with ref_a on this test")
-                elif large_like[j] and pass_at[j] * 2 > ran_at[j]:
+                elif large[j] and pass_at[j] * 2 > ran_at[j]:
                     proof = TrulyWrong(id=sol.id, test=t["id"], rule="corpus-majority", detail=f"{pass_at[j]} of {ran_at[j]} correct solutions agree with ref_a on this test")
                 if proof:
                     break
-            if proof:
-                truly.append(proof)
-            else:
-                false_rej.append(FalseRejectItem(id=sol.id, tests=[tests[j]["id"] for j in fails[:10]], failing=len(fails)))
-    evaluated = len(ran) - len(slow_only) - len(truly)
+            false_rej.append(FalseRejectItem(id=sol.id, tests=[tests[j]["id"] for j in fails[:10]], failing=len(fails), label="truly_wrong" if proof else None, evidence=proof))
+    evaluated = len(ran) - len(slow_only) - applied
     fr_rate = len(false_rej) / evaluated if evaluated else (1.0 if false_rej else 0.0)
+    step1 = ctx.step1
+    base_total = step1.source_correct_total if step1 else 0
+    base_bad = step1.source_correct_bad if step1 else 0
     report = FalseRejectReport(
         corpus=len(ran), source=len(source), extra_correct=len(extras) if use_extra else 0, not_run=[corpus[i].id for i in range(len(corpus)) if i not in ran],
-        passed=passed, slow_only=slow_only, truly_wrong=truly, false_reject=false_rej, evaluated=evaluated, false_reject_rate=fr_rate,
+        passed=passed, slow_only=slow_only, false_reject=false_rej, truly_wrong=[f.id for f in false_rej if f.label], evaluated=evaluated, false_reject_rate=fr_rate,
+        exclusions=[ExclusionEntry(solution=sid, reason=reason, applied=any(corpus[i].id == sid for i in ran)) for sid, reason in excluded.items()],
+        baseline_rejected=base_bad, baseline_total=base_total, baseline_rate=base_bad / base_total if base_total else 0.0,
+        baseline_reasons=dict(step1.source_correct_bad_reasons) if step1 else {},
         min_correct=cfg.min_correct, false_reject_max=cfg.false_reject_max, not_run_tests=sum(row.count("not_run") for row in matrix), extra_stress_inputs=extra_inputs,
     )  # fmt: skip
     problems = []
     if evaluated < cfg.min_correct:
-        problems.append(f"only {evaluated} usable correct solutions after dropping {len(slow_only)} slow_only and {len(truly)} truly_wrong from {len(ran)} (need at least {cfg.min_correct})")
+        problems.append(f"only {evaluated} usable correct solutions after dropping {len(slow_only)} slow_only and {applied} excluded from {len(ran)} (need at least {cfg.min_correct})")
     if fr_rate > cfg.false_reject_max:
         problems.append(
             f"{len(false_rej)} of {evaluated} correct solutions are falsely rejected ({fr_rate:.1%} > {cfg.false_reject_max:.0%}; the tests, the checker or the time limit may be wrong): "
@@ -1235,7 +1335,7 @@ def fn_fairness(ctx: VerifyContext, tests: "list[Test]") -> FairnessReport:
         try:
             replies = [runs.send_run(ctx.judge, {**frame, "tests": chunk}, ctx.limits, ctx.stats) for chunk in chunks]
         except runs.RunError as e:
-            raise StepFailed(f"{sol.id}: {e}") from None
+            raise _failure(sol.id, e) from None
         if len(replies) == 1:
             groups, score = replies[0].get("groups") or {}, replies[0].get("score")
         else:

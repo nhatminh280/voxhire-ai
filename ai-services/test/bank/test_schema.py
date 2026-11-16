@@ -118,6 +118,28 @@ def test_test_entry_validation():
             schema.TestEntry.model_validate({**ok, **over})
 
 
+def test_test_entry_regen_describes_a_stress_stream_input():
+    ok = {"id": "edge/013", "group": "edge", "sha256": "a" * 64, "bytes": 12, "covers": "targeted:x", "origin": "targeted", "stored": False}
+    assert schema.TestEntry.model_validate(ok).regen is None
+    entry = schema.TestEntry.model_validate({**ok, "regen": {"stream": "stress-large", "index": 7}})
+    assert (entry.regen.stream, entry.regen.index) == ("stress-large", 7)
+    for bad in ({"stream": "random", "index": 1}, {"stream": "stress-small", "index": -1}, {"stream": "stress-small"}):
+        with pytest.raises(ValidationError):
+            schema.TestEntry.model_validate({**ok, "regen": bad})
+
+
+def test_problem_meta_step6_exclusions_are_reviewed_entries():
+    assert schema.ProblemMeta.model_validate(valid_meta()).step6_exclusions == []
+    m = schema.ProblemMeta.model_validate(valid_meta(step6_exclusions=[{"solution": "correct/004", "reason": "prints the wrong sign on case 12 of the source judge: reviewed"}]))
+    assert (m.step6_exclusions[0].solution, m.step6_exclusions[0].reason.startswith("prints")) == ("correct/004", True)
+    for bad in (
+        [{"solution": "correct/004", "reason": ""}], [{"solution": "correct/004"}], [{"solution": "incorrect/004", "reason": "x"}], [{"solution": "../correct/004", "reason": "x"}],
+        [{"solution": "correct/004", "reason": "x"}, {"solution": "correct/004", "reason": "y"}], [{"solution": "correct/004", "reason": "x", "extra": 1}],
+    ):  # fmt: skip
+        with pytest.raises(ValidationError):
+            schema.ProblemMeta.model_validate(valid_meta(step6_exclusions=bad))
+
+
 def test_source_lock_roundtrip_and_strictness():
     lock = {
         "dataset": "deepmind/code_contests", "revision": "r" * 40, "license": "cc-by-4.0", "split": "valid", "file": "v.parquet",

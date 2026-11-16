@@ -1,21 +1,26 @@
 """Dây chuyền kiểm định MỘT bài, từ đầu tới cuối: `verify(problem_dir, judge, data_dir, config)` → `Report` (đồng thời ghi file).
 
 Thứ tự: bước 1 (chuyển đề) → cổng kho lời giải đúng → bước 3 (sinh test) → cổng sức chứa của judge → đo giờ → bước 2/4 (so chéo + stress) → bước 5 (kill rate,
-thêm test có mục tiêu) → cổng sức chứa lần cuối (bộ test đầy đủ) → bước 6 (không loại nhầm) → fairness (đường chấm thi). Bước đầu tiên `StepFailed` dừng dây chuyền:
-`status: fail` + lý do, và vẫn ghi mọi thứ đã biết (các khối đã tính, test đã sinh).
+thêm test có mục tiêu) → cổng sức chứa lần cuối (bộ test đầy đủ) → bước 6 (không loại nhầm) → fairness (đường chấm thi). Bước đầu tiên `StepFailed` (kết luận về BÀI) dừng
+dây chuyền: `status: fail` + lý do, và vẫn ghi mọi thứ đã biết (các khối đã tính, test đã sinh).
+Lỗi của MÔI TRƯỜNG (`EnvFailure`: gói / dữ liệu nguồn không nạp được, judge không tới được ở `/version` hoặc giữa chừng) thì `verify` ném nó ra ngoài và KHÔNG ghi gì: không
+report.json, không xoá test đã commit. Mọi file ghi qua file tạm + đổi tên (hỏng giữa chừng thì file cũ còn nguyên).
 
 File ghi ra (mọi thứ chỉ gồm số đếm, mã bài, mã lời giải, mã test; không có code hay input):
-  <problem_dir>/report.json                  status, fail_reasons, `languages` (ngôn ngữ còn mở: `build` dùng), judge {version, build_id}, dataset, verified_at, số lần gọi
-                                             judge, giây theo bước và mọi khối của bước
+  <problem_dir>/report.json                  status, fail_reasons, `languages` (ngôn ngữ còn mở: `build` dùng) + `languages_dropped`, judge {version, build_id}, dataset,
+                                             verified_at, số lần gọi judge, giây theo bước, sha256 mọi file của gói (`package_files`) và mọi khối của bước
   <problem_dir>/tests/manifest.json          {"problem_id", "version", "tests": [TestEntry]}: mã, nhóm, sha256, bytes, covers, origin, stored của MỌI test cuối cùng
-  <problem_dir>/tests/<nhóm>/NNN.json        test `stored` (origin != generator HOẶC bytes <= stored_max_bytes): commit vào repo
+  <problem_dir>/tests/<nhóm>/NNN.json        test `stored`: commit vào repo. Sinh lại được (origin generator, hoặc có `regen` từ luồng stress) thì chỉ lưu khi bytes <= stored_max_bytes;
+                                             còn lại (ví dụ của đề, test có mục tiêu sinh từ ca gốc) LUÔN lưu
   <data_dir>/built/<id>/tests/<nhóm>/NNN.json  MỌI test (cho `build`)
 Nội dung mỗi file test là JSON chuẩn tắc của {"inputs", "expected"} (sort_keys, dấu phân cách gọn, UTF-8, không xuống dòng cuối) nên sha256 của file == `sha256` trong manifest.
 File test cũ của lần chạy trước (không còn trong bộ test mới) bị xoá.
 """
 import hashlib
 import json
+import os
 import shutil
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,10 +28,10 @@ from pathlib import Path
 from bank.package import PackageError
 from bank.schema import DatasetInfo, JudgeInfo, Report, StepTiming, TestEntry
 from bank.verify import steps
-from bank.verify.steps import GROUPS, StepFailed, Test, VerifyConfig
+from bank.verify.steps import GROUPS, EnvFailure, StepFailed, Test, VerifyConfig
 from judge.client import JudgeError
 
-STORED_NOTE = "stored: nội dung nằm trong tests/<nhóm>/NNN.json (commit); không thì `build` sinh lại bằng generator và so sha256"
+STORED_NOTE = "stored: nội dung nằm trong tests/<nhóm>/NNN.json (commit); không thì `build` sinh lại (generator, hoặc `regen`: input thứ `index` của luồng stress) và so sha256"
 
 
 def canonical_json(inputs: object, expected: object) -> str:
@@ -61,12 +66,47 @@ class _CountingJudge:
         return self.inner.run_stdin(req)
 
 
+def _atomic_write(path: Path, text: str) -> None:
+    """Ghi qua file tạm cùng thư mục rồi `os.replace`: hỏng giữa chừng thì file cũ còn nguyên và không sót file tạm."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def _entry(t: Test, config: VerifyConfig) -> TestEntry:
     sha, nbytes = digest_of(t["inputs"], t["expected"])
-    return TestEntry(id=t["id"], group=t["group"], sha256=sha, bytes=nbytes, covers=t["covers"], origin=t["origin"], stored=t["origin"] != "generator" or nbytes <= config.stored_max_bytes)
+    regenerable = t["origin"] == "generator" or t.get("regen") is not None  # build sinh lại được (generator / luồng stress) thì chỉ lưu khi nhỏ
+    return TestEntry(
+        id=t["id"], group=t["group"], sha256=sha, bytes=nbytes, covers=t["covers"], origin=t["origin"], regen=t.get("regen"),
+        stored=not regenerable or nbytes <= config.stored_max_bytes,
+    )  # fmt: skip
 
 
-def _write_tests(problem_dir: Path, data_dir: Path, problem_id: "str | None", tests: "list[Test] | None", version: "int | None", config: VerifyConfig) -> None:
+PACKAGE_FILES = ("problem.json", "adapter.py", "checker.py", "source.lock.json")
+PACKAGE_DIRS = ("refs", "gen", "wrong", "extra_correct", "variant")
+
+
+def package_files(problem_dir: Path) -> dict[str, str]:
+    """sha256 của mọi file của gói đã kiểm định (không gồm tests/ và report.json là đầu ra)."""
+    out: dict[str, str] = {}
+    for name in PACKAGE_FILES:
+        path = problem_dir / name
+        if path.is_file():
+            out[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    for d in PACKAGE_DIRS:
+        for path in sorted((problem_dir / d).rglob("*")) if (problem_dir / d).is_dir() else []:
+            if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
+                out[path.relative_to(problem_dir).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def _write_tests(problem_dir: Path, data_dir: Path, problem_id: str, tests: "list[Test] | None", version: int, config: VerifyConfig) -> None:
     """Xoá file test cũ rồi ghi manifest + test `stored` vào gói bài và MỌI test vào <data_dir>/built/<id>/tests/. `tests=None`: chỉ xoá (không có test nào đáng tin)."""
     tests_dir = problem_dir / "tests"
     for group in GROUPS:
@@ -79,10 +119,9 @@ def _write_tests(problem_dir: Path, data_dir: Path, problem_id: "str | None", te
             except OSError:
                 pass  # còn file lạ trong thư mục: để nguyên
     (tests_dir / "manifest.json").unlink(missing_ok=True)
-    built = Path(data_dir) / "built" / problem_id / "tests" if problem_id else None
-    if built is not None:
-        shutil.rmtree(built, ignore_errors=True)
-    if tests is None or problem_id is None:
+    built = Path(data_dir) / "built" / problem_id / "tests"
+    shutil.rmtree(built, ignore_errors=True)
+    if tests is None:
         return
     entries = []
     for t in tests:
@@ -92,11 +131,9 @@ def _write_tests(problem_dir: Path, data_dir: Path, problem_id: "str | None", te
         text = canonical_json(t["inputs"], t["expected"])
         targets = [built / group / f"{name}.json"] + ([tests_dir / group / f"{name}.json"] if entry.stored else [])
         for path in targets:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-    tests_dir.mkdir(parents=True, exist_ok=True)
+            _atomic_write(path, text)
     manifest = {"problem_id": problem_id, "version": version, "stored": STORED_NOTE, "tests": [e.model_dump(mode="json") for e in entries]}
-    (tests_dir / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    _atomic_write(tests_dir / "manifest.json", json.dumps(manifest, indent=1, ensure_ascii=False) + "\n")
 
 
 def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | None" = None) -> Report:
@@ -125,21 +162,26 @@ def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | Non
         return result
 
     try:
-        state["step"] = "judge"
+        # môi trường trước: lỗi ở đây KHÔNG phải kết luận về bài → EnvFailure ném ra ngoài, không ghi gì
         version = getattr(judge, "version", None)
         if version is not None:
             try:
                 info = version()
             except JudgeError as e:
-                raise StepFailed(f"GET /version failed (HTTP {e.status or 'no answer'})") from None
+                raise EnvFailure(f"GET /version failed (HTTP {e.status or 'no answer'})") from None
             judge_info = JudgeInfo(version=str(info.get("judge_version", "unknown")), build_id=str(info.get("build_id", "unknown")))
         else:
             judge_info = JudgeInfo(version="unknown", build_id="unknown")
         try:
             ctx = step("load", None, lambda: steps.load_context(problem_dir, counting, data_dir, config))
+        except EnvFailure:
+            raise
         except PackageError as e:
-            raise StepFailed(f"package: {e}") from None
+            raise EnvFailure(f"package: {e}") from None
+        except StepFailed as e:  # thiếu lock / work dir, lệch sha256 của dữ liệu nguồn: môi trường dữ liệu, không phải lỗi của bài
+            raise EnvFailure(e.reason) from None
         state["ctx"] = ctx
+        files = package_files(problem_dir)
         step1 = blocks["step1"] = step("step1", "step1", lambda: steps.step1_convert(ctx))
         step("corpus", None, lambda: steps.gate_corpus(ctx, step1))
         tests, blocks["step3"] = step("step3", "step3", lambda: steps.step3_generate(ctx))
@@ -151,6 +193,8 @@ def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | Non
         blocks["capacity"] = step("capacity_final", "capacity", lambda: steps.capacity_check(ctx, tests))
         blocks["false_reject"] = step("step6", "false_reject", lambda: steps.step6_false_reject(ctx, tests))
         blocks["fairness"] = step("fairness", "fairness", lambda: steps.fn_fairness(ctx, tests))
+    except EnvFailure:
+        raise
     except StepFailed as e:
         reasons.append(f"{state['step']}: {e.reason}")
 
@@ -158,17 +202,15 @@ def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | Non
     tests = state["tests"]
     counts = {g: sum(1 for t in tests if t["group"] == g) for g in GROUPS} if tests else None
     report = Report(
-        status="fail" if reasons else "pass", fail_reasons=reasons,
-        problem_id=ctx.problem.meta.id if ctx else None, version=ctx.problem.meta.version if ctx else None,
-        languages=ctx.open_languages if ctx else None, judge=judge_info,
-        dataset=DatasetInfo(name=ctx.lock.dataset, revision=ctx.lock.revision, license=ctx.lock.license, split=ctx.lock.split, file_sha256=ctx.lock.file_sha256) if ctx else None,
+        status="fail" if reasons else "pass", fail_reasons=reasons, problem_id=ctx.problem.meta.id, version=ctx.problem.meta.version,
+        languages=ctx.open_languages, languages_dropped=dict(ctx.languages_dropped) or None, judge=judge_info, package_files=files,
+        dataset=DatasetInfo(name=ctx.lock.dataset, revision=ctx.lock.revision, license=ctx.lock.license, split=ctx.lock.split, file_sha256=ctx.lock.file_sha256),
         verified_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         judge_calls={"run": counting.run_calls, "run_stdin": counting.stdin_calls, "total": counting.total},
         steps=timings, wall_seconds=round(time.monotonic() - started, 3), tests=counts,
         targeted=sum(1 for t in tests if t["origin"] == "targeted") if tests else None,
         **blocks,
     )  # fmt: skip
-    if problem_dir.is_dir():
-        _write_tests(problem_dir, data_dir, report.problem_id, tests, report.version, config)
-        (problem_dir / "report.json").write_text(json.dumps(report.model_dump(mode="json", exclude_none=True), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_tests(problem_dir, data_dir, report.problem_id, tests, report.version, config)  # chỉ tới đây khi gói đã nạp được: kết luận về bài (pass hoặc fail) mới được ghi
+    _atomic_write(problem_dir / "report.json", json.dumps(report.model_dump(mode="json", exclude_none=True), indent=1, ensure_ascii=False) + "\n")
     return report

@@ -116,7 +116,9 @@ def cmd_extract(args: argparse.Namespace) -> int:
 
 
 def _problem_dir(root: Path, name: str) -> Path:
-    """`name` là tên thư mục trong `root` hoặc mã bài (`id` trong problem.json của một thư mục con)."""
+    """`name` là tên thư mục trong `root` hoặc mã bài (`id` trong problem.json của một thư mục con). Tên chứa dấu phân cách đường dẫn hoặc `..` bị từ chối (không thoát khỏi `root`)."""
+    if not name or "/" in name or "\\" in name or ".." in name or name.startswith("."):
+        raise ValueError(f"invalid problem name {name!r}: use a problem id (p-0001) or a directory name inside the problems root")
     direct = Path(root) / name
     if direct.is_dir():
         return direct
@@ -132,18 +134,24 @@ def _problem_dir(root: Path, name: str) -> Path:
     raise ValueError(f"no problem {name!r} in {root} (a directory name or a problem id)")
 
 
-@command("verify", "kiểm định một bài từ đầu tới cuối (bước 1-6 + fairness); ghi report.json và tests/; thoát 0 khi đạt, 1 khi không", arg("problem", help="mã bài (p-0001) hoặc tên thư mục trong --problems-root"))
+@command("verify", "kiểm định một bài từ đầu tới cuối (bước 1-6 + fairness); ghi report.json và tests/; thoát 0 khi đạt, 1 khi bài không đạt, 2 khi lỗi môi trường (không ghi gì)", arg("problem", help="mã bài (p-0001) hoặc tên thư mục trong --problems-root"))
 def cmd_verify(args: argparse.Namespace) -> int:
     from bank.verify import pipeline
+    from bank.verify.steps import EnvFailure
     from judge.client import JudgeClient, load_key
 
     problem_dir = _problem_dir(args.problems_root, args.problem)
     try:
         key = load_key(args.judge_key_file)
-    except OSError:
-        raise ValueError(f"cannot read the judge key file {args.judge_key_file}") from None  # không bao giờ in nội dung file
-    with JudgeClient(args.judge_url, key) as judge:
-        report = pipeline.verify(problem_dir, judge, args.data_dir)  # mặc định đúng spec; CLI không cho hạ ngưỡng
+    except (OSError, ValueError):
+        print(f"error: cannot read the judge key file {args.judge_key_file}", file=sys.stderr)  # không bao giờ in nội dung file
+        return 2
+    try:
+        with JudgeClient(args.judge_url, key) as judge:
+            report = pipeline.verify(problem_dir, judge, args.data_dir)  # mặc định đúng spec; CLI không cho hạ ngưỡng
+    except EnvFailure as e:
+        print("error: " + " ".join(e.reason.split()), file=sys.stderr)  # một dòng; môi trường hỏng không phải kết luận về bài: không ghi gì
+        return 2
     pid = report.problem_id or problem_dir.name
     if report.tests:
         print(f"{pid}: tests " + " ".join(f"{g}={n}" for g, n in report.tests.items()) + f" (targeted {report.targeted or 0})")
@@ -151,11 +159,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
         k = report.kill
         print(
             f"{pid}: kill rate {k.kill_rate:.1%} (round 0 {k.kill_rate_round0:.1%}, {k.rounds} rounds), baseline original {k.baseline_original.rate:.1%} / +generated {k.baseline_generated.rate:.1%}, "
-            f"W {k.w_runnable} runnable of {k.w_total}, equivalent {len(k.equivalent)}, survivors {len(k.survivors)}"
+            f"W {k.w_runnable} runnable of {k.w_total}, equivalent {len(k.equivalent)}, unverified {len(k.unverified)}, survivors {len(k.survivors)}"
         )  # fmt: skip
     if report.false_reject:
         f = report.false_reject
-        print(f"{pid}: correct corpus {f.corpus}: pass {len(f.passed)}, slow_only {len(f.slow_only)}, truly_wrong {len(f.truly_wrong)}, false_reject {len(f.false_reject)}")
+        print(
+            f"{pid}: correct corpus {f.corpus}: pass {len(f.passed)}, slow_only {len(f.slow_only)}, excluded {sum(e.applied for e in f.exclusions)}, "
+            f"false_reject {len(f.false_reject)} of {f.evaluated} ({f.false_reject_rate:.1%}; {len(f.truly_wrong)} labelled truly_wrong), original tests rejected {f.baseline_rejected} of {f.baseline_total}"
+        )  # fmt: skip
     if report.judge_calls:
         print(f"{pid}: judge calls run={report.judge_calls['run']} run_stdin={report.judge_calls['run_stdin']}, {report.wall_seconds}s")
     print(f"{pid}: {report.status}" + ("" if report.status == "pass" else " - " + "; ".join(report.fail_reasons)))

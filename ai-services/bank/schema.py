@@ -79,6 +79,13 @@ class Approved(_Strict):
     at: NonEmpty
 
 
+class Step6Exclusion(_Strict):
+    """Loại trừ một lời giải đúng của nguồn khỏi bước 6: CHỈ qua mục đã duyệt này (kèm lý do và bằng chứng), không bao giờ tự động."""
+
+    solution: Annotated[str, StringConstraints(pattern=r"^correct/[0-9]+$")]  # "correct/NNN": tên thư mục + tên file không đuôi của lời giải trong lock
+    reason: NonEmpty
+
+
 class ProblemMeta(_Strict):
     id: ProblemId
     version: int = Field(ge=1)
@@ -99,12 +106,20 @@ class ProblemMeta(_Strict):
     source: ProblemSource
     provenance: dict[str, str] = Field(default_factory=dict)  # file → ai viết file đó (opus-main, sonnet-clean, ...)
     approved: Approved | None = None
+    step6_exclusions: list[Step6Exclusion] = Field(default_factory=list)  # lời giải đúng đã duyệt tay là KHÔNG đúng (nhãn nguồn sai): duy nhất cách loại khỏi bước 6
 
     @field_validator("topics", "languages")
     @classmethod
     def _unique(cls, v: list) -> list:
         if len(set(v)) != len(v):
             raise ValueError("duplicate entries")
+        return v
+
+    @field_validator("step6_exclusions")
+    @classmethod
+    def _unique_exclusions(cls, v: list) -> list:
+        if len({e.solution for e in v}) != len(v):
+            raise ValueError("duplicate step6_exclusions entries")
         return v
 
     @model_validator(mode="after")
@@ -124,6 +139,13 @@ class ProblemMeta(_Strict):
 
 # ---------------------------------------------------------------- tests/manifest.json
 
+class Regen(_Strict):
+    """Test có mục tiêu lấy từ luồng stress: sinh lại bằng `Random(f"<id>:<stream>")` rồi gọi `generator.stress_small` / `stress_large` đủ `index + 1` lần, lấy phần tử `index`."""
+
+    stream: Literal["stress-small", "stress-large"]
+    index: int = Field(ge=0)
+
+
 class TestEntry(_Strict):
     __test__ = False  # không phải lớp test của pytest
 
@@ -133,7 +155,8 @@ class TestEntry(_Strict):
     bytes: int = Field(ge=0)
     covers: str
     origin: Literal["example", "generator", "targeted"]
-    stored: bool  # True: nội dung nằm trong tests/<nhóm>/NNN.json (commit); False: build sinh lại từ generator và so sha256
+    stored: bool  # True: nội dung nằm trong tests/<nhóm>/NNN.json (commit); False: build sinh lại (generator, hoặc `regen` từ luồng stress) và so sha256
+    regen: Regen | None = None  # chỉ test có mục tiêu sinh từ luồng stress; test có mục tiêu sinh từ ca gốc KHÔNG sinh lại được nên luôn `stored`
 
 
 # ---------------------------------------------------------------- source.lock.json
@@ -205,6 +228,7 @@ class TimingReport(_Strict):
     source_time_limit_ms: int
     reps: int
     large_tests: int
+    stress_large_inputs: int = 0  # số input stress lớn đo cùng nhóm large (siêu tập: giữ giới hạn đúng cho test có mục tiêu sinh từ chúng)
 
 
 class StressReport(_Strict):
@@ -250,6 +274,7 @@ class KillSolution(_Strict):
     stress_compared: int = 0  # số input stress đã so (nhỏ + lớn)
     stress_not_run: int = 0  # input stress quá cỡ, không gửi được
     stress_differences: int = 0  # số input stress cho đáp án khác brute / ref_a (hoặc không chạy được)
+    original_differences: int = 0  # số ca gốc đã chuyển (public + private + generated hợp lệ) mà nó trượt
     targeted: list[str] = Field(default_factory=list)  # mã các test có mục tiêu sinh cho nó
     baseline_original: bool | None = None  # bị diệt bởi test gốc public + private (đường adapter)
     baseline_generated: bool | None = None  # bị diệt bởi test gốc generated hợp lệ (riêng)
@@ -303,7 +328,8 @@ class KillReport(_Strict):
     w_runnable: int
     compile_failed: list[str]
     not_run: list[str]
-    equivalent: list[str]  # "có thể tương đương": giống brute (2 000 input nhỏ) và ref_a (50 input lớn) ở mọi input, qua mọi test
+    equivalent: list[str]  # "có thể tương đương": giống brute (input nhỏ) và ref_a (input lớn) ở mọi input, qua mọi test VÀ mọi ca gốc đã chuyển, không thiếu bằng chứng nào
+    unverified: list[str]  # sống sót nhưng không đủ bằng chứng để gọi là tương đương (input / test không gửi được, không có stress): ở lại mẫu số
     denominator: int  # w_runnable − len(equivalent)
     killed: int
     survivors: list[str]
@@ -321,24 +347,38 @@ class KillReport(_Strict):
     slow: list[SlowResult]
     languages: list[str]  # ngôn ngữ còn mở cho bài sau bước này
     languages_dropped: dict[str, str]  # ngôn ngữ bị bỏ → lý do
+    excluded_javascript: list[str]  # `wrong/*.js` không `slow`: không tính kill rate (spec 12b ý 3)
     solutions: list[KillSolution]
 
 
 class TrulyWrong(_Strict):
+    """Bằng chứng cho NHÃN `truly_wrong` (chỉ để người duyệt đọc; không loại ai khỏi tỉ lệ)."""
+
     id: str
     test: str  # test trượt đầu tiên có bằng chứng
     rule: Literal["brute", "corpus-majority"]  # brute ≡ ref_a trên test đó | đa số kho khớp ref_a trên test large đó
-    detail: str  # ví dụ "5/6 solutions agree with ref_a"
+    detail: str  # ví dụ "5 of 7 correct solutions agree with ref_a on this test"
 
 
 class FalseRejectItem(_Strict):
+    """Một lời giải đúng của nguồn bị bộ test của mình loại (loại nhầm): MỌI verdict khác `pass` / slow_only đều vào đây."""
+
     id: str
     tests: list[str]  # các test trượt (tối đa 10)
     failing: int  # tổng số test trượt
+    label: Literal["truly_wrong"] | None = None  # nhãn duyệt: có bằng chứng lời giải thật sự sai (test gốc bỏ sót); KHÔNG đổi việc nó tính là loại nhầm
+    evidence: TrulyWrong | None = None
+
+
+class ExclusionEntry(_Strict):
+    solution: str  # mã lời giải (file trong lock)
+    reason: str
+    applied: bool  # False: lời giải không còn trong kho ở bước 6 (bị bước 1 loại hoặc không chạy được)
 
 
 class FalseRejectReport(_Strict):
-    """Bước 6. C = kho lời giải đúng còn lại sau bước 1 (+ `extra_correct/*` khi kho < `min_correct`)."""
+    """Bước 6. C = kho lời giải đúng còn lại sau bước 1 (+ `extra_correct/*` khi kho < `min_correct`).
+    `false_reject_rate = len(false_reject) / evaluated`, `evaluated = corpus − slow_only − (loại trừ đã duyệt áp dụng)`."""
 
     corpus: int  # |C| tính vào phép toán
     source: int  # lời giải đúng của nguồn
@@ -346,10 +386,15 @@ class FalseRejectReport(_Strict):
     not_run: list[str]  # lời giải không test nào gửi được: bỏ khỏi |C|
     passed: list[str]
     slow_only: list[str]  # chỉ `timeout`, chỉ ở nhóm large
-    truly_wrong: list[TrulyWrong]
     false_reject: list[FalseRejectItem]
-    evaluated: int  # |C| − slow_only − truly_wrong
-    false_reject_rate: float  # false_reject / evaluated
+    truly_wrong: list[str]  # nhãn: mã các lời giải loại nhầm có bằng chứng thật sự sai
+    exclusions: list[ExclusionEntry]  # `step6_exclusions` của problem.json (đã duyệt tay)
+    evaluated: int
+    false_reject_rate: float
+    baseline_rejected: int  # baseline (spec 9): số lời giải đúng của nguồn bị TEST GỐC loại (bước 1, mọi lý do)
+    baseline_total: int  # tổng kho lời giải đúng của nguồn trước khi lọc
+    baseline_rate: float
+    baseline_reasons: dict[str, int]
     min_correct: int
     false_reject_max: float
     not_run_tests: int  # tổng (lời giải, test) không gửi được
@@ -397,7 +442,9 @@ class Report(BaseModel):
     fail_reasons: list[str]
     problem_id: str | None = None
     version: int | None = None
-    languages: list[str] | None = None  # ngôn ngữ còn mở (meta.languages trừ ngôn ngữ bị bỏ ở bước 5); `build` dùng danh sách này
+    languages: list[str] | None = None  # ngôn ngữ còn mở (meta.languages trừ ngôn ngữ bị bỏ lúc đo giờ / ở bước 5); `build` dùng danh sách này
+    languages_dropped: dict[str, str] | None = None  # ngôn ngữ bị bỏ → lý do
+    package_files: dict[str, str] | None = None  # sha256 của mọi file của gói đã được kiểm định (problem.json, adapter, refs, gen, checker, wrong, extra_correct, variant, source.lock.json)
     judge: JudgeInfo | None = None
     dataset: DatasetInfo | None = None
     verified_at: str | None = None  # ISO-8601 UTC

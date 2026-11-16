@@ -440,17 +440,27 @@ def test_time_limit_uses_the_median_of_the_reps_then_the_max_over_tests(toy_test
     assert report.ref_time_ms["python"] == 600 and report.time_limit_ms["python"] == 1800 and report.large_tests == 5
 
 
-def test_measure_time_runs_reps_sequentially_on_large_only_with_a_generous_limit(toy_tests):
+def test_measure_time_runs_reps_sequentially_on_large_and_stress_large_with_a_generous_limit(toy_tests):
     ctx, tests = toy_tests
     before = len(ctx.judge.calls)
     steps.measure_time(ctx, tests)
     new = ctx.judge.calls[before:]
-    assert [(c.path, c.language, c.tests) for c in new] == [("/run", "python", 5)] * 3 + [("/run", "javascript", 5)] * 3
+    # I1: 5 test large + 50 input stress_large (cùng một lô 55), mỗi ngôn ngữ `measure_reps` lần
+    assert [(c.path, c.language, c.tests) for c in new] == [("/run", "python", 55)] * 3 + [("/run", "javascript", 55)] * 3
     assert {c.time_limit_ms for c in new} == {20_000}
     ctx.config.measure_reps = 5
     n = len(ctx.judge.calls)
     steps.measure_time(ctx, tests)
     assert [c.language for c in ctx.judge.calls[n:]] == ["python"] * 5 + ["javascript"] * 5
+
+
+def test_measure_time_covers_the_stress_large_inputs(toy_tests):
+    """I1: giới hạn thời gian phải đúng với mọi input stress lớn (siêu tập của nhóm large) vì test có mục tiêu sinh từ chúng đi vào nhóm large."""
+    ctx, tests = toy_tests
+    ctx.judge.time_ms["ref_a"] = lambda inputs: 800 if 1900 <= len(inputs[0]) < 2000 else 5  # chỉ input stress (n < 2000) chậm; test large n = 2000 nhanh
+    report = steps.measure_time(ctx, tests)
+    assert report.ref_time_ms == {"python": 800, "javascript": 800} and report.time_limit_ms == {"python": 2400, "javascript": 2400}
+    assert report.large_tests == 5 and report.stress_large_inputs == 50
 
 
 def test_measure_time_skips_javascript_when_the_problem_has_none(toy_env):
@@ -510,11 +520,20 @@ def test_measure_time_fails_when_a_reference_fails_on_large(toy_tests):
         steps.measure_time(ctx, tests)
 
 
-def test_measure_time_fails_when_the_js_reference_is_wrong(toy_tests):
+def test_measure_time_drops_javascript_when_the_js_reference_is_wrong(toy_tests):
+    """M4: ref_a.js sai không làm hỏng bài (Python vẫn dùng được): bỏ javascript, ghi lý do."""
     ctx, tests = toy_tests
     (ctx.problem.dir / "refs" / "ref_a.js").write_text("function solution(a) { return Math.max(...a.slice(0, 5)); }\n", encoding="utf-8")  # fn_solutions đọc lại file mỗi lần gọi
-    with pytest.raises(StepFailed, match=r"ref_a\.js"):
-        steps.measure_time(ctx, tests)
+    report = steps.measure_time(ctx, tests)
+    assert set(report.ref_time_ms) == {"python"} and set(report.time_limit_ms) == {"python"} and ctx.languages == ["python"] and ctx.timing is report
+    assert "refs/ref_a.js" in ctx.languages_dropped["javascript"] and "wrong answer" in ctx.languages_dropped["javascript"]
+
+
+def test_measure_time_drops_javascript_when_ref_a_js_is_missing(toy_tests):
+    ctx, tests = toy_tests
+    (ctx.problem.dir / "refs" / "ref_a.js").unlink()
+    report = steps.measure_time(ctx, tests)
+    assert set(report.ref_time_ms) == {"python"} and ctx.languages == ["python"] and "refs/ref_a.js" in ctx.languages_dropped["javascript"]
 
 
 def test_measure_time_judge_failure_becomes_step_failed(toy_tests):

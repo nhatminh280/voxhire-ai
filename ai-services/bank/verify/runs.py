@@ -56,6 +56,10 @@ class JudgeFailure(RunError):
     """Judge lỗi: HTTP khác 200, 503 sau khi thử lại, hoặc trả lời không khớp request."""
 
 
+class JudgeUnavailableFailure(JudgeFailure):
+    """Judge không tới được (503 / không kết nối / quá hạn) sau mọi lần thử lại: lỗi của MÔI TRƯỜNG, không phải của bài (bước kiểm định đổi thành `EnvFailure`)."""
+
+
 class AdapterError(RunError):
     """`adapter.to_stdin` ném ngoại lệ (lỗi của gói bài, không phải của lời giải)."""
 
@@ -164,7 +168,7 @@ def _call(fn: Callable[[dict], dict], req: dict, limits: BatchLimits, stats: Run
             return fn(req)
         except JudgeUnavailable as e:
             if attempt >= len(limits.retry_delays_s):
-                raise JudgeFailure(f"judge unavailable (HTTP {e.status or 'no answer'}) after {attempt} retries") from None
+                raise JudgeUnavailableFailure(f"judge unavailable (HTTP {e.status or 'no answer'}) after {attempt} retries") from None
             stats.retries += 1
             limits.sleep(limits.retry_delays_s[attempt])
             attempt += 1

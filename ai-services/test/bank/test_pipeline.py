@@ -1,18 +1,20 @@
 """`pipeline.verify` (bước 1 → fairness, ghi report.json / manifest / test) và lệnh `verify` của CLI. Judge là FakeJudge."""
 import hashlib
 import json
+import random
 import re
 
 import pytest
 
 from bank import cli
+from bank.package import load_problem
 from bank.schema import Report, TestEntry
 from bank.verify import pipeline
-from bank.verify.steps import VerifyConfig
+from bank.verify.steps import EnvFailure, VerifyConfig
 
 from .fake_judge import HAS_NODE
-from .test_steps_2_6 import KADANE, add_wrong, python_only, slow_corpus
-from .toy import MULTI_ID, TOY_ID, copy_multi, make_ctx, make_judge, put_test
+from .test_steps_2_6 import KADANE, add_wrong, orig_killer, python_only, slow_corpus
+from .toy import MULTI_ID, TOY_ID, copy_multi, make_ctx, make_judge, put_test, relock
 
 needs_node = pytest.mark.skipif(not HAS_NODE, reason="node is not installed (JavaScript fake)")
 
@@ -40,6 +42,11 @@ def sha_file(path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def snapshot(*roots) -> dict:
+    """Mọi file dưới các thư mục (đường dẫn tuyệt đối → byte): để chứng minh một lần chạy KHÔNG đụng vào đâu."""
+    return {str(p): p.read_bytes() for root in roots if root.exists() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
 @pytest.mark.parametrize("js", [False, pytest.param(True, marks=needs_node)])
 def test_verify_writes_report_and_manifest(toy_env, js):
     if not js:
@@ -60,13 +67,18 @@ def test_verify_writes_report_and_manifest(toy_env, js):
     assert on_disk["judge_calls"]["run"] > 0 and on_disk["judge_calls"]["run_stdin"] > 0 and on_disk["wall_seconds"] >= 0
     assert list(on_disk["steps"]) == ["load", "step1", "corpus", "step3", "capacity", "timing", "step24", "step5", "capacity_final", "step6", "fairness"]
     assert all(set(v) == {"seconds", "judge_calls"} for v in on_disk["steps"].values()) and sum(v["judge_calls"] for v in on_disk["steps"].values()) == on_disk["judge_calls"]["total"]
+    pf = on_disk["package_files"]  # M7: sha256 của mọi file của gói đã được kiểm định
+    for rel in ("problem.json", "adapter.py", "source.lock.json", "refs/ref_a.py", "refs/brute.py", "gen/generator.py", "gen/validator.py", "wrong/slow.py", "variant/solution_check.py"):
+        assert pf[rel] == sha_file(toy_env.dir / rel), rel
+    assert sorted(k for k in pf if k.startswith("wrong/")) == sorted(f"wrong/{p.name}" for p in (toy_env.dir / "wrong").iterdir()) and "report.json" not in pf and not any(k.startswith("tests/") for k in pf)
+    assert not list(toy_env.dir.rglob("*.tmp*")) and not list(toy_env.data_dir.rglob("*.tmp*"))  # M3: không sót file tạm
     assert on_disk["tests"] == {"sample": 3, "basic": 10, "edge": 12, "large": 5} and on_disk["targeted"] == 0
     assert on_disk["kill"]["kill_rate"] == 1.0 and on_disk["kill"]["equivalent"] == ["solutions/incorrect/002.py"]
     assert on_disk["false_reject"]["slow_only"] == ["solutions/correct/003.py"] and on_disk["fairness"]["requests"] == 1
 
     manifest = json.loads((toy_env.dir / "tests" / "manifest.json").read_text(encoding="utf-8"))
     entries = [TestEntry.model_validate(e) for e in manifest["tests"]]
-    assert manifest["problem_id"] == TOY_ID and len(entries) == 30 and len({e.id for e in entries}) == 30
+    assert manifest["problem_id"] == TOY_ID and len(entries) == 30 and len({e.id for e in entries}) == 30 and all(e.regen is None for e in entries)
     built = toy_env.data_dir / "built" / TOY_ID / "tests"
     for e in entries:
         group, name = e.id.split("/")
@@ -113,17 +125,32 @@ def test_verify_removes_stale_stored_tests_of_a_previous_run(toy_env):
     assert (toy_env.dir / "tests" / "edge" / "notes.txt").read_text(encoding="utf-8") == "keep"
 
 
-def test_targeted_tests_are_always_stored_even_when_large(toy_env):
+def test_targeted_tests_follow_the_regen_and_stored_rules(toy_env):
+    """I6: test có mục tiêu sinh từ luồng stress có `regen` và theo quy tắc lưu theo cỡ như test của generator; test sinh từ ca gốc không sinh lại được nên LUÔN được lưu."""
     python_only(toy_env)
-    add_wrong(toy_env, "big_only.py", "# kind: overflow\n" + KADANE.format(tail="    if 1500 < len(a) < 2000:\n        best -= 1\n"))
-    report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config(stored_max_bytes=10_000))
-    assert report.status == "pass" and report.targeted >= 1 and report.kill.rounds == 1
+    add_wrong(toy_env, "big_only.py", "# kind: overflow\n" + KADANE.format(tail="    if 1500 < len(a) < 2000:\n        best -= 1\n"))  # chỉ stress lớn chạm
+    add_wrong(toy_env, "rare.py", "# kind: misread\n" + KADANE.format(tail="    if len(a) == 6 and a[0] == a[5]:\n        best += 1\n"))  # chỉ stress nhỏ chạm
+    orig_killer(toy_env)  # chỉ một ca gốc chạm
+    report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config(stress_small=600, stored_max_bytes=10))
+    assert report.status == "pass", report.fail_reasons
+    assert report.kill.rounds == 1 and report.kill.kill_rate == 1.0 and report.kill.equivalent == ["solutions/incorrect/002.py"] and report.kill.denominator == 17
     manifest = json.loads((toy_env.dir / "tests" / "manifest.json").read_text(encoding="utf-8"))
     targeted = [TestEntry.model_validate(e) for e in manifest["tests"] if e["origin"] == "targeted"]
-    assert targeted and all(e.bytes > 10_000 and e.stored and e.covers == "targeted:wrong/big_only.py" for e in targeted)  # test lớn nhưng không do generator sinh → luôn commit
-    assert all((toy_env.dir / "tests" / "edge" / f"{e.id.split('/')[1]}.json").is_file() for e in targeted)
-    assert report.false_reject.slow_only == ["solutions/correct/003.py"] and report.false_reject.false_reject == []  # timeout ở test có mục tiêu cỡ large vẫn là "chậm"
-    assert len(manifest["tests"]) == 30 + len(targeted) and report.tests["edge"] == 12 + len(targeted)
+    assert len(targeted) == report.targeted and {e.covers.split(":")[1] for e in targeted} == {"wrong/big_only.py", "wrong/rare.py", "orig"}
+    gen = load_problem(toy_env.dir).generator
+    rng = random.Random(f"{TOY_ID}:stress-small")
+    streams = {"stress-small": [gen.stress_small(rng) for _ in range(600)]}
+    rng = random.Random(f"{TOY_ID}:stress-large")
+    streams["stress-large"] = [gen.stress_large(rng) for _ in range(6)]
+    for e in targeted:
+        body = json.loads((toy_env.data_dir / "built" / TOY_ID / "tests" / e.id.split("/")[0] / f"{e.id.split('/')[1]}.json").read_text(encoding="utf-8"))
+        stored = toy_env.dir / "tests" / e.id.split("/")[0] / f"{e.id.split('/')[1]}.json"
+        if e.covers.startswith("targeted:orig:"):
+            assert e.regen is None and e.stored and stored.is_file() and e.group == "edge"  # không sinh lại được → luôn lưu (dù > stored_max_bytes)
+        else:
+            assert e.regen is not None and body["inputs"] == streams[e.regen.stream][e.regen.index]  # sinh lại đúng từ luồng seed
+            assert e.group == ("large" if e.regen.stream == "stress-large" else "edge") and e.bytes > 10 and not e.stored and not stored.exists()  # lưu theo cỡ như test của generator
+    assert report.false_reject.slow_only == ["solutions/correct/003.py"] and report.false_reject.false_reject == []
 
 
 def test_failure_in_step3_writes_what_is_known_and_clears_stale_tests(toy_env):
@@ -175,10 +202,12 @@ def test_strict_checker_on_multi_answer_problem_fails_step6(tmp_path):
     env = copy_multi(tmp_path)
     report = pipeline.verify(env.dir, judge_for(env), env.data_dir, config())  # checker `exact` trong problem.json
     assert report.status == "fail" and len(report.fail_reasons) == 1
-    assert report.fail_reasons[0].startswith("step6: only 2 usable correct solutions after dropping 0 slow_only and 5 truly_wrong from 7 (need at least 5)")
+    assert report.fail_reasons[0].startswith("step6: 5 of 7 correct solutions are falsely rejected (71.4% > 1%")
     fr = read_report(env)["false_reject"]
-    assert [t["id"] for t in fr["truly_wrong"]] == [f"solutions/correct/00{i}.py" for i in range(2, 7)] and {t["rule"] for t in fr["truly_wrong"]} == {"brute"}
-    assert fr["passed"] == ["solutions/correct/000.py", "solutions/correct/001.py"] and fr["false_reject"] == [] and "fairness" not in read_report(env)
+    bad = [f"solutions/correct/00{i}.py" for i in range(2, 7)]
+    assert [f["id"] for f in fr["false_reject"]] == bad and fr["passed"] == ["solutions/correct/000.py", "solutions/correct/001.py"]  # 5 lời giải đúng (trả chỉ số cuối) bị loại nhầm
+    assert fr["truly_wrong"] == bad and {f["evidence"]["rule"] for f in fr["false_reject"]} == {"brute"}  # chỉ là NHÃN: không loại khỏi tỉ lệ
+    assert (fr["evaluated"], fr["false_reject_rate"], fr["slow_only"], fr["exclusions"]) == (7, pytest.approx(5 / 7), [], []) and "fairness" not in read_report(env)
     assert read_report(env)["kill"]["kill_rate"] == 1.0  # đến được bước 6: các bước trước đạt
 
     # đổi `custom` (checker.py: a[got] == max(a)) → mọi lời giải đúng đều đạt
@@ -187,26 +216,85 @@ def test_strict_checker_on_multi_answer_problem_fails_step6(tmp_path):
     (env.dir / "problem.json").write_text(json.dumps(meta), encoding="utf-8")
     report = pipeline.verify(env.dir, judge_for(env), env.data_dir, config())
     assert report.status == "pass", report.fail_reasons
-    assert report.false_reject.evaluated == 7 and len(report.false_reject.passed) == 7 and report.false_reject.truly_wrong == []
+    assert report.false_reject.evaluated == 7 and len(report.false_reject.passed) == 7 and report.false_reject.false_reject == [] and report.false_reject.truly_wrong == []
     assert report.kill.equivalent == ["solutions/incorrect/003.py"] and report.kill.kill_rate == 1.0 and report.problem_id == MULTI_ID
     assert [(i.id, i.score) for i in report.fairness.items] == [("refs/ref_a.py", 100)]  # gói này không có variant/solution_check.py
 
 
-def test_judge_unreachable_for_version_is_a_failed_report_not_a_crash(toy_env):
+def test_exact_checker_with_many_first_index_solutions_still_fails(tmp_path):
+    """C2 (thí nghiệm của reviewer): kho lớn có thêm 5 lời giải đúng trả chỉ số ĐẦU (khớp ref_a) + 5 lời giải đúng trả chỉ số cuối: chấm `exact` phải vẫn hỏng."""
+    env = copy_multi(tmp_path)
+    base = (env.work / "solutions" / "correct" / "000.py").read_text(encoding="utf-8")
+    lock = env.lock()
+    for k in range(7, 12):
+        (env.work / "solutions" / "correct" / f"0{k:02d}.py").write_text(f"# variant {k}\n" + base, encoding="utf-8")
+        lock["correct"].append({"file": f"solutions/correct/0{k:02d}.py", "index": 100 + k, "language": "python3", "sha256": "0" * 64})
+    env.write_lock(lock)
+    relock(env)
+    report = pipeline.verify(env.dir, judge_for(env), env.data_dir, config())
+    assert report.status == "fail" and report.fail_reasons[0].startswith("step6: 5 of 12 correct solutions are falsely rejected (41.7% > 1%")
+    assert len(report.false_reject.passed) == 7 and len(report.false_reject.false_reject) == 5 and report.false_reject.false_reject_rate == pytest.approx(5 / 12)
+
+
+def _env_scenarios():
+    return ["version_unreachable", "broken_package", "sha_drift", "missing_work_dir", "judge_down_mid_run"]
+
+
+@pytest.mark.parametrize("scenario", _env_scenarios())
+def test_environment_failures_touch_nothing(toy_env, scenario):
+    """I5: môi trường hỏng (judge không tới được, gói / dữ liệu nguồn không nạp được) KHÔNG phải kết luận về bài: không ghi report.json, không xoá test đã commit."""
     from judge.client import JudgeUnavailable
 
     python_only(toy_env)
     judge = judge_for(toy_env)
-    judge.version = lambda: (_ for _ in ()).throw(JudgeUnavailable(None, "ConnectError"))
-    report = pipeline.verify(toy_env.dir, judge, toy_env.data_dir, config())
-    assert report.status == "fail" and report.fail_reasons == ["judge: GET /version failed (HTTP no answer)"] and report.judge is None
+    if scenario == "version_unreachable":
+        judge.version = lambda: (_ for _ in ()).throw(JudgeUnavailable(None, "ConnectError"))
+        match = r"GET /version failed"
+    elif scenario == "broken_package":
+        (toy_env.dir / "adapter.py").unlink()
+        match = r"package: adapter\.py: file not found"
+    elif scenario == "sha_drift":
+        (toy_env.work / "tests" / "private" / "000.out").write_text("999\n", encoding="utf-8")
+        match = r"sha256"
+    elif scenario == "missing_work_dir":
+        import shutil
+
+        shutil.rmtree(toy_env.work)
+        match = r"work directory"
+    else:
+        judge.fail_always(JudgeUnavailable(503, "runner down"))
+        match = r"unavailable"
+    (toy_env.dir / "tests" / "basic").mkdir(parents=True)
+    (toy_env.dir / "tests" / "basic" / "001.json").write_text('{"committed": true}', encoding="utf-8")
+    (toy_env.dir / "tests" / "manifest.json").write_text("{}", encoding="utf-8")
+    (toy_env.dir / "report.json").write_text('{"status": "pass", "fail_reasons": []}', encoding="utf-8")
+    before = snapshot(toy_env.dir, toy_env.data_dir)
+    with pytest.raises(EnvFailure, match=match):
+        pipeline.verify(toy_env.dir, judge, toy_env.data_dir, config())
+    assert snapshot(toy_env.dir, toy_env.data_dir) == before and not (toy_env.data_dir / "built").exists()
 
 
-def test_a_broken_package_is_a_failed_report(toy_env):
-    (toy_env.dir / "adapter.py").unlink()
-    report = pipeline.verify(toy_env.dir, make_judge(), toy_env.data_dir, config())
-    assert report.status == "fail" and report.fail_reasons == ["load: package: adapter.py: file not found"] and report.problem_id is None
-    assert read_report(toy_env)["status"] == "fail"
+def test_a_problem_level_failure_still_writes_a_fail_report(toy_env):
+    python_only(toy_env)
+    (toy_env.dir / "wrong" / "slow.py").unlink()  # lỗi của bài (không có lời giải đúng-nhưng-chậm), không phải của môi trường
+    report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config())
+    assert report.status == "fail" and report.fail_reasons[0].startswith("step5: ") and read_report(toy_env)["status"] == "fail"
+
+
+def test_files_are_written_atomically(tmp_path, monkeypatch):
+    """M3: ghi qua file tạm + đổi tên; hỏng giữa chừng thì file cũ còn nguyên và không sót file tạm."""
+    target = tmp_path / "report.json"
+    target.write_text("old", encoding="utf-8")
+    pipeline._atomic_write(target, "new")
+    assert target.read_text(encoding="utf-8") == "new" and [p.name for p in tmp_path.iterdir()] == ["report.json"]
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.os, "replace", boom)
+    with pytest.raises(OSError):
+        pipeline._atomic_write(target, "newer")
+    assert target.read_text(encoding="utf-8") == "new" and [p.name for p in tmp_path.iterdir()] == ["report.json"]
 
 
 def test_canonical_digest_is_independent_of_key_order():
@@ -282,5 +370,26 @@ def test_cli_verify_accepts_the_directory_name_and_rejects_unknown_problems(cli_
 
 def test_cli_verify_never_prints_the_key_when_the_key_file_is_unreadable(cli_env, capsys, tmp_path):
     env, run = cli_env
+    before = snapshot(env.dir)
     code = cli.main(["--problems-root", str(env.problems_root), "--data-dir", str(env.data_dir), "--judge-key-file", str(tmp_path / "missing"), "verify", "p-9001"])
-    assert code == 1 and "cannot read the judge key file" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert code == 2 and err == f"error: cannot read the judge key file {tmp_path / 'missing'}\n" and snapshot(env.dir) == before  # môi trường: exit 2, không đụng gói
+
+
+def test_cli_verify_exits_2_on_an_environment_failure_with_a_one_line_reason(cli_env, capsys):
+    from judge.client import JudgeUnavailable
+
+    env, run = cli_env
+    _FakeClient.judge.fail_always(JudgeUnavailable(503, "runner down"))
+    before = snapshot(env.dir, env.data_dir)
+    assert run() == 2
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.count("\n") == 1 and out.err.startswith("error: ") and "unavailable" in out.err
+    assert snapshot(env.dir, env.data_dir) == before
+
+
+@pytest.mark.parametrize("name", ["../toy", "toy/../toy", "a/b", "..", "toy\\x", ""])
+def test_cli_verify_rejects_path_like_problem_names(cli_env, capsys, name):
+    env, run = cli_env
+    assert run(problem=name) == 1
+    assert capsys.readouterr().err.startswith("error: invalid problem name")
