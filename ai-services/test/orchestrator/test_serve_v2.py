@@ -454,6 +454,65 @@ async def test_deliverer_loops_while_it_is_sending_then_waits(monkeypatch):
         await asyncio.gather(task, return_exceptions=True)
 
 
+async def test_deliverer_makes_a_fresh_wake_event_at_every_start(monkeypatch):
+    """T10(2): a store reused across two lifespans must not keep an Event that belongs to the first loop."""
+    from app.orchestrator import serve
+    monkeypatch.setattr(serve, "DELIVER_S", 30.0)
+    store = make_store()
+    events = []
+    for _ in range(2):
+        sender = _ScriptedSender([DeliveryResult(1, 0, 0)])
+        task = asyncio.create_task(serve._deliverer(sender, store))
+        try:
+            await _until(lambda: store.webhook_wake is not None and store.webhook_wake not in events)
+            events.append(store.webhook_wake)
+            store.webhook_wake.set()
+            await _until(lambda: sender.calls == 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert events[0] is not events[1]
+
+
+async def test_sweeper_retries_reopen_until_it_works_once(monkeypatch, caplog):
+    """T10(3): one failing ``reopen`` at startup is tried again in the next round; once it works it is not repeated."""
+    from app.orchestrator import serve
+    monkeypatch.setattr(serve, "SWEEP_S", 0.01)
+    store = make_store()
+    spec = make_spec()
+    await store.create_v2(spec)
+    store._unsynced.clear()
+    store._unindexed.clear()
+    store._watch.clear()
+
+    async def no_repair() -> None:  # keep the seeded sets visible: the repair pass would empty them
+        return None
+
+    monkeypatch.setattr(store, "_reindex_failed", no_repair)
+    calls = []
+    real_open_rows = store.registry.open_rows
+
+    def flaky_open_rows():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionError("db down")
+        return real_open_rows()
+
+    monkeypatch.setattr(store.registry, "open_rows", flaky_open_rows)
+    task = asyncio.create_task(serve._sweeper(store))
+    try:
+        with caplog.at_level(logging.INFO):
+            await _until(lambda: len(calls) >= 2)
+        await asyncio.sleep(0.1)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert len(calls) == 2  # failed once, worked once, then never again
+    assert any("ConnectionError" in r.getMessage() and "db down" not in r.getMessage()
+               for r in caplog.records if r.levelno >= logging.ERROR)
+    assert spec.session_id in store._unsynced and spec.session_id in store._unindexed  # seeded by the 2nd try
+
+
 async def test_deliverer_survives_a_failing_pass_and_logs_only_the_class(monkeypatch, caplog):
     from app.orchestrator import serve
     monkeypatch.setattr(serve, "DELIVER_S", 0.01)

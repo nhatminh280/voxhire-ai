@@ -41,7 +41,7 @@ from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, UnsafeId, safe_errors
-from app.orchestrator.fsm import hr_reminder_due, mic_line_due, observe_marks, silent
+from app.orchestrator.fsm import ai_speaks, hr_reminder_due, mic_line_due, observe_marks, silent
 from app.orchestrator.graph import Session
 from app.orchestrator.hr_decision import hr_decision_of
 from app.orchestrator.outbox import MemoryOutbox, Outbox
@@ -643,7 +643,11 @@ class SessionStore(SweepMixin):
         remembered write is updated only after the registry took it, and ``_watch`` is kept up to date regardless."""
         sid = ctx.interview_id
         if ctx.spec is not None and ctx.state in _ROOM_STATES:
-            self._watch.setdefault(sid, Watch(last_at=self._clock()))  # entered the room: the worker has 15 s to show
+            watch = self._watch.setdefault(sid, Watch(last_at=self._clock()))  # entered the room: 15 s to show
+            if watch.stage == 2 and ctx.state in _IN_SESSION and ai_speaks(ctx):
+                # precheck already spent the 2' step without escalating (F17); in a part nothing else ticks a
+                # screening/ai session, so the watch starts over at the notice stage and escalates from ``last_at``
+                watch.stage = 1
         else:
             self._watch.pop(sid, None)
         drop = ctx.state in (S.completed, S.canceled) and sid not in self._unsynced

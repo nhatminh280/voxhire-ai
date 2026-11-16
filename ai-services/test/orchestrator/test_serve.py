@@ -139,6 +139,15 @@ def test_bad_request_body_422(client):
     assert r.status_code == 422  # jd and level missing
 
 
+def test_bad_request_body_422_names_the_field_not_the_input(client):
+    """I2: the v1 422 keeps the declared field name in ``loc`` (not ``"[key]"``) and never echoes the input."""
+    r = client.post("/sessions", json={"interview_id": "int-1", "request": {"position": "secret-position"}})
+    errors = r.json()["detail"]
+    assert {"loc": ["jd"], "type": "missing"} in errors
+    assert all(set(e) == {"loc", "type"} for e in errors)
+    assert "secret-position" not in r.text
+
+
 def test_unknown_session_404(client):
     assert client.get("/sessions/nope").status_code == 404
     assert client.post("/sessions/nope/events", json=JOINED).status_code == 404

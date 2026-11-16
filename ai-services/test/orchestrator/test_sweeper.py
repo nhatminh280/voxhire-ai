@@ -779,6 +779,29 @@ async def test_screening_ai_precheck_worker_lost_is_one_notice_then_the_limit(st
     assert (await _state(store, sid)).hr_reason == "precheck_failed"
 
 
+async def test_worker_lost_in_precheck_then_in_qa_escalates_to_awaiting_hr(store, clock, monkeypatch):
+    """I1: the worker died in precheck (one notice, stage 2). The BE's precheck_result moves the session into in_qa,
+    where the watch must escalate again: the 2' step then ends in ``awaiting_hr worker_lost`` (spec 3.6)."""
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")
+    sent = _spy_lost(monkeypatch, store)
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1  # the one HR notice
+    clock.advance(110)
+    assert (await store.sweep_due()).worker_lost == 0  # the 2' step is not for precheck
+    assert store._watch[sid].stage == 2
+    assert (await store.send(sid, PRECHECK)).state == "in_qa"
+    assert store._watch[sid].stage == 1  # back to the notice stage; ``last_at`` is the last worker sighting
+    clock.advance(5)
+    assert (await store.sweep_due()).worker_lost == 1
+    ctx = await _state(store, sid)
+    assert ctx.state == S.awaiting_hr and ctx.hr_reason == "worker_lost"
+    assert sid not in store._watch
+    assert len(sent) == 3  # the 15 s notice, the no-op in precheck, the escalation
+
+
 async def test_rejoin_started_holds_the_window_and_moves_the_row(store, clock):
     sid = await _screening_ai_with_worker(store)
     await store.send(sid, LEFT, caller="worker")

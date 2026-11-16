@@ -19,15 +19,16 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.errors import FAILED_AFTER_APPLY, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
+from app.orchestrator.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
 from app.orchestrator.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry, Registry
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
+from app.orchestrator.sweeper import log_failure_count
 from app.orchestrator.webhook_sender import WebhookConfig, WebhookSender
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
@@ -52,16 +53,25 @@ class CreateBody(BaseModel):
 
 
 async def _sweeper(store: SessionStore) -> None:
-    """C1 / X3: read the open rows once, then tick what is due every ``SWEEP_S`` until cancelled.
+    """C1 / X3: read the open rows (``reopen``), then tick what is due every ``SWEEP_S`` until cancelled.
 
+    ``reopen`` seeds the repair sets and the room watches, so it is tried again every round until it works once
+    (T10): one failure at startup must not leave a restarted session without a watch or its webhooks uncopied.
     A failing step is logged (class name only) and the loop goes on; INFO only when a round did something."""
-    try:
-        reopened = await store.reopen()
-        if reopened:
-            logger.info("sweep: %d open session(s) at startup", reopened)
-    except Exception as exc:  # the rounds below do not depend on it
-        logger.error("sweep: reading the open sessions failed (%s)", type(exc).__name__)
+    opened = False
+    failures = 0
     while True:
+        if not opened:
+            try:
+                reopened = await store.reopen()
+                opened = True
+                if reopened:
+                    logger.info("sweep: %d open session(s) at startup", reopened)
+            except Exception as exc:  # tried again next round; the ticks below still run for what is known
+                failures += 1
+                if log_failure_count(failures):
+                    logger.error("sweep: reading the open sessions failed (%s), %d in a row", type(exc).__name__,
+                                 failures)
         await asyncio.sleep(SWEEP_S)
         try:
             result = await store.sweep_due()
@@ -76,9 +86,7 @@ async def _deliverer(sender: WebhookSender, store: SessionStore) -> None:
     ``deliver_once`` again and again while a pass sent or dead-lettered something (F20), then wait again.
 
     A failing pass is logged (class name only) and the loop goes on; the wait keeps it from spinning."""
-    if store.webhook_wake is None:
-        store.webhook_wake = asyncio.Event()  # made here: it binds to the running loop
-    wake = store.webhook_wake
+    wake = store.webhook_wake = asyncio.Event()  # fresh at every start: an Event binds to the loop that runs it
     while True:
         try:
             await asyncio.wait_for(wake.wait(), DELIVER_S)
@@ -169,7 +177,10 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
                                                         body.default_level)
             else:
                 # scheduled_at is the server's: store.create overwrites it with the clock (#19).
-                request = InterviewRequest(**{**body.request, "scheduled_at": 0})
+                try:
+                    request = InterviewRequest(**{**body.request, "scheduled_at": 0})
+                except ValidationError as exc:  # root = the v1 model, so the declared field names stay in ``loc``
+                    raise BadRequest(safe_errors(exc, InterviewRequest)) from exc
             return await store.create(body.interview_id, request)
 
         return v1_json(await call(create()))
