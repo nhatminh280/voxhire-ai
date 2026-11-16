@@ -45,19 +45,43 @@ def recommendation_for(overall: float) -> Recommendation:
     return Recommendation.strong_no_hire
 
 
+_BRACKETS = re.compile(r"\[[^\]]*\]")
+_FRAGMENT_SPLIT = re.compile(r"\s/\s|\.{3,}|\u2026")
+_MIN_FRAGMENT_WORDS = 3
+
+
+def _contains_whole_words(needle: str, haystacks: list[str]) -> bool:
+    """True if normalised ``needle`` is a whole-word span of any haystack."""
+    pattern = re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)")
+    return any(pattern.search(text) for text in haystacks)
+
+
 def verify_quote(quote: str, texts: Iterable[str]) -> bool:
-    """True if ``quote`` appears in any of ``texts`` as whole words.
+    """True if ``quote`` is backed by ``texts`` as whole-word spans.
 
     Matching ignores case, repeated whitespace and punctuation, but keeps
-    Vietnamese diacritics (NFC and NFD spellings compare equal). The quote
-    must be bounded by non-word characters, so "java" does not match inside
+    Vietnamese diacritics (NFC and NFD spellings compare equal). Spans must
+    be bounded by non-word characters, so "java" does not match inside
     "javascript". An empty quote never matches.
+
+    The quote may be several fragments, joined by " / ", "..." or an
+    ellipsis character, and may carry bracketed editorial notes ``[...]``,
+    which are dropped. A single fragment must match as a whole. With several
+    fragments, each one of at least three words must match some text
+    (possibly different texts); shorter ones are ignored, and at least one
+    long fragment is required.
     """
-    needle = _norm(unicodedata.normalize("NFC", quote))
-    if not needle:
+    cleaned = _BRACKETS.sub(" ", unicodedata.normalize("NFC", quote))
+    fragments = [_norm(part) for part in _FRAGMENT_SPLIT.split(cleaned)]
+    fragments = [part for part in fragments if part]
+    if not fragments:
         return False
-    pattern = re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)")
-    return any(
-        pattern.search(_norm(unicodedata.normalize("NFC", text)))
-        for text in texts
+    normalised = [_norm(unicodedata.normalize("NFC", t)) for t in texts]
+    if len(fragments) == 1:
+        return _contains_whole_words(fragments[0], normalised)
+    long_fragments = [
+        part for part in fragments if len(part.split()) >= _MIN_FRAGMENT_WORDS
+    ]
+    return bool(long_fragments) and all(
+        _contains_whole_words(part, normalised) for part in long_fragments
     )

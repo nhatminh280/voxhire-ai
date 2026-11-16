@@ -47,3 +47,65 @@ def test_verify_quote_ignores_case_spacing_and_punctuation():
 
 def test_verify_quote_rejects_other_text():
     assert not verify_quote("tôi dùng java", ["tôi dùng python"])
+
+
+_SRC_ASYNC = (
+    "Nếu gọi requests trong async def thì nó sẽ bị chặn, chương trình chạy "
+    "chậm hơn... Cụ thể bên trong FastAPI xử lý thế nào thì em chưa tìm "
+    "hiểu kỹ."
+)
+_SRC_INDEX = (
+    "Index giống như mục lục của cuốn sách... em chưa rõ lý do cụ thể, "
+    "vì em ít khi tự đo."
+)
+_MULTI = (
+    '"Nếu gọi requests trong async def thì nó sẽ bị chặn, chương trình chạy '
+    "chậm hơn... Cụ thể bên trong FastAPI xử lý thế nào thì em chưa tìm hiểu "
+    'kỹ." / "index giống như mục lục của cuốn sách... em chưa rõ lý do cụ thể '
+    '[tại sao index nhiều quá không tốt]."'
+)
+
+
+def test_verify_quote_accepts_fragments_from_two_turns():
+    assert verify_quote(_MULTI, [_SRC_ASYNC, _SRC_INDEX])
+
+
+def test_verify_quote_rejects_when_one_fragment_is_altered():
+    altered = _MULTI.replace("bên trong FastAPI", "bên ngoài FastAPI")
+    assert altered != _MULTI
+    assert not verify_quote(altered, [_SRC_ASYNC, _SRC_INDEX])
+
+
+def test_verify_quote_ignores_bracketed_insertion():
+    text = "em chưa rõ lý do cụ thể tại sao index nhiều quá không tốt"
+    quote = "em chưa rõ lý do cụ thể [giải thích thêm của người chấm]"
+    assert verify_quote(quote, [text])
+    assert verify_quote("em chưa rõ [x] lý do cụ thể", ["em chưa rõ lý do cụ thể"])
+
+
+def test_verify_quote_ellipsis_joins_parts_of_same_sentence():
+    text = "Em dùng FastAPI để viết API cho dự án thanh toán của công ty cũ"
+    assert verify_quote("Em dùng FastAPI... dự án thanh toán", [text])
+    assert verify_quote("Em dùng FastAPI … công ty cũ", [text])
+    assert not verify_quote("Em dùng FastAPI... dự án bán hàng", [text])
+
+
+def test_verify_quote_slash_requires_spaces():
+    texts = ["em dùng fastapi viết api", "dự án thanh toán của công ty"]
+    assert verify_quote("em dùng fastapi / dự án thanh toán", texts)
+    assert not verify_quote("em dùng fastapi/dự án thanh toán", texts)
+
+
+def test_verify_quote_all_short_fragments_rejected():
+    text = "em dùng fastapi để viết api cho dự án thanh toán"
+    assert not verify_quote("em dùng... dự án", [text])
+    assert not verify_quote("em dùng / dự án", [text])
+
+
+def test_verify_quote_short_fragment_is_ignored_not_checked():
+    text = "em dùng fastapi để viết api"
+    assert verify_quote("em dùng fastapi / và rồi", [text])
+
+
+def test_verify_quote_single_short_quote_still_matches():
+    assert verify_quote("java...", ["tôi dùng java và python"])
