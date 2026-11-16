@@ -1,0 +1,881 @@
+"""Bước 2/4 (so chéo + stress), 5 (kill rate), 6 (không loại nhầm), fairness và hai cổng (kho lời giải đúng, sức chứa của judge). Judge là FakeJudge chạy code của bài đồ chơi."""
+import json
+import random
+
+import pytest
+
+from bank.schema import CapacityReport, FairnessReport, FalseRejectReport, KillReport, StressReport
+from bank.verify import runs, steps
+from bank.verify.steps import StepFailed, VerifyConfig
+
+from .fake_judge import HAS_NODE
+from .toy import TOY_ID, make_ctx, put_solution
+
+BIG = 10**9
+needs_node = pytest.mark.skipif(not HAS_NODE, reason="node is not installed (JavaScript fake)")
+
+KADANE = "def solution(a: list[int]) -> int:\n    best = cur = a[0]\n    for x in a[1:]:\n        cur = max(x, cur + x)\n        best = max(best, cur)\n{tail}    return best\n"
+
+
+def small_config(**kw) -> VerifyConfig:
+    base = dict(retry_delays_s=(), stress_small=300, stress_large=6, min_wrong=5)
+    base.update(kw)
+    return VerifyConfig(**base)
+
+
+def python_only(env) -> None:
+    path = env.dir / "problem.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["languages"] = ["python"]
+    path.write_text(json.dumps(meta), encoding="utf-8")
+
+
+def slow_corpus(ctx) -> None:
+    """`correct/003.py` của bài đồ chơi là O(n³): chạy thật trên n = 2000 mất cả chục giây. Mô phỏng nó chậm (không chạy khi quá hạn)."""
+    ctx.judge.labels[ctx.correct[3].code] = "slow_correct"
+    ctx.judge.time_ms["slow_correct"] = lambda text: 2 * int(text.split("\n", 2)[1])  # n = 2000 → 4 000 ms > 2 000 ms (giới hạn stdin); test nhỏ vài chục ms
+
+
+def prepare(env, *, config=None, judge=None, js=False, run24=False):
+    """ctx + tests sau bước 1, 3 và đo giờ (mặc định chỉ Python: không cần node)."""
+    if not js:
+        python_only(env)
+    ctx = make_ctx(env, judge, config or small_config())
+    slow_corpus(ctx)
+    steps.step1_convert(ctx)
+    tests, _ = steps.step3_generate(ctx)
+    steps.measure_time(ctx, tests)
+    if run24:
+        steps.step24_cross_check(ctx, tests)
+    return ctx, tests
+
+
+def fast_slow(env) -> None:
+    """Thay `wrong/slow.py` / `slow.js` (O(n³) thật) bằng bản nhanh: các test đổi thời gian mô phỏng của chúng sẽ phải CHẠY code trên n = 2000."""
+    (env.dir / "wrong" / "slow.py").write_text("# kind: slow\n" + KADANE.format(tail=""), encoding="utf-8")
+    (env.dir / "wrong" / "slow.js").write_text("// kind: slow\nfunction solution(a) { let b = a[0], c = a[0]; for (let i = 1; i < a.length; i++) { c = Math.max(a[i], c + a[i]); b = Math.max(b, c); } return b; }\n", encoding="utf-8")
+
+
+def add_wrong(env, name: str, code: str) -> None:
+    (env.dir / "wrong" / name).write_text(code, encoding="utf-8")
+
+
+def add_incorrect(env, name: str, code: str) -> None:
+    """Thêm một lời giải sai của NGUỒN: một mục mới trong lock rồi `put_solution` (tính lại sha256)."""
+    lock = env.lock()
+    lock["incorrect"].append({"file": f"solutions/incorrect/{name}", "index": 100 + len(lock["incorrect"]), "language": "python3", "sha256": "0" * 64})
+    env.write_lock(lock)
+    put_solution(env, "incorrect", name, code)
+
+
+def stdin_code(body: str) -> str:
+    return f"import sys\n\ndata = sys.stdin.read().split()\nt = int(data[0])\npos = 1\nfor _ in range(t):\n    n = int(data[pos])\n    a = [int(x) for x in data[pos + 1 : pos + 1 + n]]\n    pos += 1 + n\n{body}"
+
+
+KADANE_STDIN = "    best = cur = a[0]\n    for x in a[1:]:\n        cur = max(x, cur + x)\n        best = max(best, cur)\n"
+
+
+def reregister(ctx) -> None:
+    ctx.judge.register(ctx.problem.fn_solutions())
+    ctx.judge.register(ctx.incorrect)
+
+
+# ---------------------------------------------------------------------------------------------------------------- bước 2/4: stress
+
+def test_step24_passes_and_counts_everything(toy_env):
+    ctx, tests = prepare(toy_env)
+    report = steps.step24_cross_check(ctx, tests)
+    assert isinstance(report, StressReport)
+    assert (report.tests_cross_checked, report.brute_tests, report.brute_tests_skipped) == (30, 25, 0)  # brute: sample 3 + basic 10 + edge 12
+    assert (report.stress_small, report.stress_large, report.stress_small_brute_skipped, report.mismatches) == (300, 6, 0, 0)
+    assert report.seeds == {"small": f"{TOY_ID}:stress-small", "large": f"{TOY_ID}:stress-large"}
+    sd = ctx.stress
+    rng = random.Random(f"{TOY_ID}:stress-small")  # seed đúng như spec; MỘT rng cho mọi input
+    assert sd.small == [ctx.problem.generator.stress_small(rng) for _ in range(300)]
+    rng = random.Random(f"{TOY_ID}:stress-large")
+    assert sd.large == [ctx.problem.generator.stress_large(rng) for _ in range(6)]
+    assert len(sd.small_ref_a) == 300 and sd.small_truth == sd.small_ref_a and all(sd.small_brute_ran) and len(sd.large_ref_a) == 6
+    assert len(ctx.brute_values) == 25
+    json.dumps(report.model_dump())
+
+
+def test_stress_inputs_are_computed_once_per_run(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    first = ctx.stress
+    n = len(ctx.judge.calls)
+    assert steps._ensure_stress(ctx) is first and len(ctx.judge.calls) == n  # dùng lại, không chạy lại
+    steps.step5_kill(ctx, tests)
+    assert ctx.stress is first
+
+
+def _unique_stress_small(ctx, tests) -> int:
+    """Chỉ số của một input stress nhỏ độ dài 8 xuất hiện đúng một lần và không phải test nào."""
+    small = steps._ensure_stress(ctx).small
+    keys = [steps._key(x) for x in small]
+    in_tests = {steps._key(t["inputs"]) for t in tests}
+    return next(k for k, x in enumerate(small) if len(x[0]) == 8 and keys.count(keys[k]) == 1 and keys[k] not in in_tests)
+
+
+def test_stress_mismatch_fails_with_input_id(toy_env):
+    ctx, tests = prepare(toy_env)
+    k = _unique_stress_small(ctx, tests)
+    target = ctx.stress.small[k][0]
+    ref_b = toy_env.work / "solutions" / "correct" / "000.py"  # ref_b: sai đúng ở input stress đó (test gốc và test của mình không chạm)
+    code = ref_b.read_text(encoding="utf-8").replace("        out.append(str(best))", f"        out.append(str(best + (1 if [int(x) for x in data[pos - n : pos]] == {target!r} else 0)))")
+    put_solution(toy_env, "correct", "000.py", code)
+    ctx2 = make_ctx(toy_env, config=small_config())
+    ctx2.timing = ctx.timing
+    with pytest.raises(StepFailed, match=r"ref_b .*differs from ref_a on 1 of 300 stress inputs \(wrong_answer: 1; first: stress-small/%04d\)" % (k + 1)):
+        steps.step24_cross_check(ctx2, tests)
+
+
+def test_stress_mismatch_on_a_test_names_the_test(toy_env):
+    ctx, tests = prepare(toy_env)
+    ref_b = toy_env.work / "solutions" / "correct" / "000.py"
+    ref_b.write_text(ref_b.read_text(encoding="utf-8").replace("        out.append(str(best))", "        out.append(str(best + (1 if n == 50 else 0)))"), encoding="utf-8")
+    put_solution(toy_env, "correct", "000.py", ref_b.read_text(encoding="utf-8"))
+    ctx2 = make_ctx(toy_env, config=small_config())
+    ctx2.timing = ctx.timing
+    with pytest.raises(StepFailed, match=r"ref_b .*differs from ref_a on 2 of 30 tests") as e:
+        steps.step24_cross_check(ctx2, tests)
+    assert "edge/008" in e.value.reason  # [BIG] * 50
+
+
+def test_stress_large_mismatch_fails_with_input_id(toy_env):
+    ctx, tests = prepare(toy_env)
+    ref_b = toy_env.work / "solutions" / "correct" / "000.py"
+    ref_b.write_text(ref_b.read_text(encoding="utf-8").replace("        out.append(str(best))", "        out.append(str(best + (1 if 1900 <= n < 2000 else 0)))"), encoding="utf-8")
+    put_solution(toy_env, "correct", "000.py", ref_b.read_text(encoding="utf-8"))
+    ctx2 = make_ctx(toy_env, config=small_config())
+    ctx2.timing = ctx.timing
+    with pytest.raises(StepFailed, match=r"ref_b .*differs from ref_a on \d+ of 6 stress inputs") as e:
+        steps.step24_cross_check(ctx2, tests)
+    assert "stress-large/" in e.value.reason and "stress-small" not in e.value.reason
+
+
+def test_brute_mismatch_on_stress_fails_with_input_id(toy_env):
+    ctx, tests = prepare(toy_env)
+    k = _unique_stress_small(ctx, tests)
+    target = ctx.stress.small[k][0]
+    brute = toy_env.dir / "refs" / "brute.py"
+    brute.write_text(brute.read_text(encoding="utf-8") + f"\n_real = solution\n\n\ndef solution(a):\n    return _real(a) + (1 if a == {target!r} else 0)\n", encoding="utf-8")
+    ctx2 = make_ctx(toy_env, config=small_config())
+    ctx2.timing = ctx.timing
+    with pytest.raises(StepFailed, match=r"brute .*differs from ref_a on 1 of 300 stress inputs \(wrong_answer: 1; first: stress-small/%04d\)" % (k + 1)):
+        steps.step24_cross_check(ctx2, tests)
+
+
+def test_brute_timeout_skips_the_test_and_the_input_and_counts(toy_env):
+    ctx, tests = prepare(toy_env)
+    ctx.judge.time_ms["brute"] = lambda inputs: 20_000 if len(inputs[0]) == 8 else 5  # quá 10 000 ms
+    ctx.stress = None
+    report = steps.step24_cross_check(ctx, tests)
+    n_tests = sum(1 for t in tests if t["group"] in ("sample", "basic", "edge") and len(t["inputs"][0]) == 8)
+    n_stress = sum(1 for x in ctx.stress.small if len(x[0]) == 8)
+    assert n_tests >= 2 and n_stress > 10  # edge [0] * 8 và [3, 3, 3, -1, ...]
+    assert report.brute_tests_skipped == n_tests and report.brute_tests == 25 - n_tests
+    assert report.stress_small_brute_skipped == n_stress and ctx.stress.small_brute_ran.count(False) == n_stress
+    assert not any(t["id"] in ctx.brute_values for t in tests if t["group"] in ("sample", "basic", "edge") and len(t["inputs"][0]) == 8)
+    assert {c.time_limit_ms for c in ctx.judge.calls if c.path == "/run" and c.language == "python" and c.tests >= 1}  # đã có lần gọi brute
+    assert 10_000 in {c.time_limit_ms for c in ctx.judge.calls}
+
+
+def test_brute_runtime_error_is_not_a_skip(toy_env):
+    ctx, tests = prepare(toy_env)
+    brute = toy_env.dir / "refs" / "brute.py"
+    brute.write_text("def solution(a):\n    raise RuntimeError('x')\n", encoding="utf-8")
+    ctx2 = make_ctx(toy_env, config=small_config())
+    ctx2.timing = ctx.timing
+    with pytest.raises(StepFailed, match=r"brute .*runtime_error on 25 of 25 tests"):
+        steps.step24_cross_check(ctx2, tests)
+
+
+def test_stress_input_failing_the_validator_fails_with_its_id(toy_env, monkeypatch):
+    ctx, tests = prepare(toy_env)
+    real = ctx.problem.generator.stress_small
+
+    def bad(rng):
+        inputs = real(rng)
+        return [inputs[0] + [2 * BIG]] if rng.random() < 0.05 else inputs
+
+    monkeypatch.setattr(ctx.problem.generator, "stress_small", bad)
+    with pytest.raises(StepFailed, match=r"stress-small/\d{4}: stress input .*validator"):
+        steps.step24_cross_check(ctx, tests)
+
+
+def test_oversized_stress_input_fails_instead_of_blaming_ref_a(toy_env):
+    ctx, tests = prepare(toy_env)
+    ctx.config.batch_bytes = 10_000  # input stress lớn (~22 KB) không gửi được; bỏ nhóm large để chỉ còn input stress hỏng
+    with pytest.raises(StepFailed, match=r"refs/ref_a\.py: oversized test stress-large/0001"):
+        steps.step24_cross_check(ctx, [t for t in tests if t["group"] != "large"])
+
+
+# ---------------------------------------------------------------------------------------------------------------- cổng kho lời giải đúng
+
+def _step1(ctx):
+    return steps.step1_convert(ctx)
+
+
+def test_gate_corpus_passes_on_clean_corpus(toy_ctx):
+    steps.gate_corpus(toy_ctx, _step1(toy_ctx))
+
+
+@pytest.mark.parametrize(
+    "total, reasons, fails",
+    [
+        (10, {"wrong_answer": 1}, False),  # đúng 10 % không vượt
+        (10, {"wrong_answer": 1, "bad_output": 1}, True),  # 20 %
+        (7, {"wrong_answer": 1}, True),  # 14,3 %
+        (7, {"bad_output": 1}, True),
+        (7, {"timeout": 3, "runtime_error": 2, "memory": 1}, False),  # chậm / lỗi chạy KHÔNG tính
+        (0, {}, False),
+    ],
+)
+def test_gate_corpus_threshold(toy_ctx, total, reasons, fails):
+    report = _step1(toy_ctx).model_copy(update={"source_correct_total": total, "source_correct_bad_reasons": reasons})
+    if fails:
+        with pytest.raises(StepFailed, match="kho lời giải đúng nghi sai nhãn hoặc adapter/checker sai"):
+            steps.gate_corpus(toy_ctx, report)
+    else:
+        steps.gate_corpus(toy_ctx, report)
+
+
+def test_gate_corpus_fails_when_no_public_private_case_was_checked(toy_ctx):
+    report = _step1(toy_ctx).model_copy(update={"cases": {"public": 0, "private": 0, "generated": 11}})
+    with pytest.raises(StepFailed, match=r"kho lời giải đúng nghi sai nhãn.*no public/private test case"):
+        steps.gate_corpus(toy_ctx, report)
+
+
+# ---------------------------------------------------------------------------------------------------------------- cổng sức chứa
+
+def test_capacity_check_counts_the_exam_request(toy_env):
+    ctx, tests = prepare(toy_env)
+    report = steps.capacity_check(ctx, tests)
+    assert isinstance(report, CapacityReport)
+    assert report.tests == 30 and report.expected_values == sum(steps.count_json_values(json.dumps(t["expected"])) for t in tests) == 0  # expected là số vô hướng
+    req = steps._exam_frame(ctx, "x" * runs.MAX_FN_CODE_BYTES, "python", 1000)
+    req["tests"] = [steps._exam_test(t) for t in tests]
+    body = json.dumps(req, ensure_ascii=False, separators=(",", ":"))
+    assert report.body_bytes == len(body.encode()) > 150_000 and report.body_values == steps.count_json_values(body)
+    assert (report.max_tests, report.max_expected_values, report.max_body_bytes, report.max_body_values) == (300, 3_000_000, 12 * 1024 * 1024, 3_000_000)
+    assert req["reveal"] == [] and all(set(t) == {"id", "group", "inputs", "expected"} for t in req["tests"])
+
+
+@pytest.mark.parametrize(
+    "field, value, text",
+    [("exam_max_tests", 29, "30 tests"), ("exam_max_body_bytes", 100_000, "body is"), ("exam_max_values", 5_000, "body holds")],
+)
+def test_capacity_check_fails_with_the_documented_message(toy_env, field, value, text):
+    ctx, tests = prepare(toy_env)
+    setattr(ctx.config, field, value)
+    with pytest.raises(StepFailed, match="test large quá lớn cho judge") as e:
+        steps.capacity_check(ctx, tests)
+    assert text in e.value.reason and isinstance(e.value.partial, CapacityReport)
+
+
+def test_capacity_check_counts_expected_values_of_list_answers(toy_env):
+    ctx, tests = prepare(toy_env)
+    for t in tests:
+        t["expected"] = [0] * 1000  # 1 000 giá trị + 1 dấu [ → 1 000 (dấu phẩy 999 + `[`)
+    ctx.config.exam_max_values = 29_999
+    with pytest.raises(StepFailed, match=r"expected outputs hold 30000 JSON values"):
+        steps.capacity_check(ctx, tests)
+    ctx.config.exam_max_values = 30_000
+    ctx.config.exam_max_body_bytes = 10**9
+    with pytest.raises(StepFailed, match="body holds"):  # thân request thi còn chứa cả inputs
+        steps.capacity_check(ctx, tests)
+    ctx.config.exam_max_values = 10**9
+    assert steps.capacity_check(ctx, tests).expected_values == 30_000
+
+
+# ---------------------------------------------------------------------------------------------------------------- bước 5: kill rate
+
+def test_kill_rate_math_excludes_equivalent(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    tests, report = steps.step5_kill(ctx, tests)
+    assert isinstance(report, KillReport)
+    # W = 10 lời giải sai của nguồn + 5 `wrong/*.py` (slow không tính) = 15; incorrect/002 lặp `range(1)` nên qua đường adapter (t = 1) nó ĐÚNG ở mọi input
+    assert report.w_total == 15 and report.w_runnable == 15 and report.compile_failed == [] and report.not_run == []
+    assert report.equivalent == ["solutions/incorrect/002.py"]
+    assert report.denominator == 14 and report.killed == 14 and report.survivors == []
+    assert report.kill_rate == report.kill_rate_round0 == 1.0 and report.rounds == 0 and report.targeted_tests == []
+    assert report.by_origin["source"].model_dump() == dict(w=10, runnable=10, compile_failed=0, not_run=0, equivalent=1, killed=9, survivors=0)
+    assert report.by_origin["claude"].model_dump() == dict(w=5, runnable=5, compile_failed=0, not_run=0, equivalent=0, killed=5, survivors=0)
+    assert [r.model_dump() for r in report.round_history] == [dict(round=0, new_tests=0, killed=14, denominator=14, rate=1.0)]
+    assert report.n_wrong == 14 + 1 and report.min_wrong == 5
+    by_id = {s.id: s for s in report.solutions}
+    assert by_id["solutions/incorrect/002.py"].outcome == "equivalent" and by_id["solutions/incorrect/002.py"].stress_differences == 0
+    assert by_id["solutions/incorrect/002.py"].stress_compared == 306 and by_id["solutions/incorrect/002.py"].round is None
+    assert by_id["wrong/overflow.py"].outcome == "killed" and by_id["wrong/overflow.py"].test == "edge/008" and by_id["wrong/overflow.py"].status == "wrong_answer"
+    assert by_id["solutions/incorrect/006.py"].status == "runtime_error"  # IndexError ở n = 1
+    assert "wrong/slow.py" not in by_id and report.languages == ["python"] and ctx.languages == ["python"]
+    assert report.slow[0].id == "wrong/slow.py" and report.slow[0].died_in_large and report.slow[0].large_timeouts == 5
+    assert len(tests) == 30
+
+
+def test_kill_rate_denominator_with_extra_equivalent_and_survivor(toy_env):
+    """Số học cụ thể: thêm một lời giải đúng nhưng viết khác (tương đương) và một lời giải sống sót không tương đương."""
+    add_wrong(toy_env, "same_as_ref.py", "# kind: edge\n" + KADANE.format(tail=""))
+    add_wrong(toy_env, "rare.py", "# kind: misread\n" + KADANE.format(tail="    if len(a) == 6 and a[0] == a[5]:\n        best += 1\n"))
+    ctx, tests = prepare(toy_env, config=small_config(stress_small=600, kill_threshold=1.0, max_rounds=0))
+    tests, report = _step5_allow_fail(ctx, tests)
+    assert report.w_total == 17 and report.equivalent == ["solutions/incorrect/002.py", "wrong/same_as_ref.py"]
+    assert report.denominator == 15 and report.killed == 14 and report.survivors == ["wrong/rare.py"]
+    assert report.kill_rate == report.kill_rate_round0 == pytest.approx(14 / 15) and report.rounds == 0
+
+
+def _step5_allow_fail(ctx, tests):
+    try:
+        return steps.step5_kill(ctx, tests)
+    except StepFailed as e:
+        return tests, e.partial
+
+
+def test_survivor_gets_targeted_test_and_dies_next_round(toy_env):
+    add_wrong(toy_env, "rare.py", "# kind: misread\n" + KADANE.format(tail="    if len(a) == 6 and a[0] == a[5]:\n        best += 1\n"))
+    ctx, tests = prepare(toy_env, config=small_config(stress_small=600))
+    before = len(tests)
+    assert not any(len(t["inputs"][0]) == 6 and t["inputs"][0][0] == t["inputs"][0][5] for t in tests)  # bộ test ban đầu không chạm lỗi
+    out, report = steps.step5_kill(ctx, tests)
+    assert out is tests and len(tests) > before  # thêm tại chỗ
+    assert report.kill_rate_round0 == pytest.approx(14 / 15) and report.kill_rate == 1.0 and report.rounds == 1 and report.survivors == []
+    assert [(h.round, h.new_tests, h.killed) for h in report.round_history] == [(0, 0, 14), (1, len(tests) - before, 15)]
+    new = tests[before:]
+    assert 1 <= len(new) <= 3 and report.targeted_tests == [t["id"] for t in new]
+    for t in new:
+        assert t["group"] == "edge" and t["origin"] == "targeted" and t["covers"] == "targeted:wrong/rare.py" and t["id"].startswith("edge/")
+        a = t["inputs"][0]
+        assert len(a) == 6 and a[0] == a[5] and t["expected"] == ctx.stress.small_ref_a[ctx.stress.small.index(t["inputs"])]  # expected từ ref_a
+        assert steps._case_problem(ctx, *_sig(ctx), t["inputs"], t["expected"]) is None  # đã qua validator và đúng chữ ký
+    assert [t["id"] for t in new][0] == "edge/013"  # nối tiếp 12 test edge
+    solution = {s.id: s for s in report.solutions}["wrong/rare.py"]
+    assert solution.outcome == "killed" and solution.round == 1 and solution.test == new[0]["id"] and solution.targeted == [t["id"] for t in new]
+    assert all(ctx.brute_values[t["id"]] == t["expected"] for t in new)  # brute đã chạy đúng input đó: bằng chứng cho bước 6
+
+
+def _sig(ctx):
+    from judge.types import parse_type
+
+    return [parse_type(p.type) for p in ctx.problem.meta.signature.params], parse_type(ctx.problem.meta.signature.returns)
+
+
+def test_targeted_tests_are_the_smallest_distinguishing_inputs(toy_env):
+    add_wrong(toy_env, "rare.py", "# kind: misread\n" + KADANE.format(tail="    if len(a) == 6 and a[0] == a[5]:\n        best += 1\n"))
+    ctx, tests = prepare(toy_env, config=small_config(stress_small=2000))
+    before = len(tests)
+    _, report = steps.step5_kill(ctx, tests)
+    new = tests[before:]
+    assert len(new) == 3 and report.rounds == 1  # tối đa 3 input phân biệt mỗi vòng
+    hits = sorted({steps._key(x) for x in ctx.stress.small if len(x[0]) == 6 and x[0][0] == x[0][5]}, key=lambda k: (len(k), k))
+    assert len(hits) > 6  # nhiều input phân biệt hơn số được chọn
+    assert [steps._key(t["inputs"]) for t in new] == hits[:3] or sorted(len(steps._key(t["inputs"])) for t in new) == [len(k) for k in hits[:3]]  # ưu tiên input nhỏ
+
+
+def test_large_only_bug_not_marked_equivalent(toy_env):
+    add_wrong(toy_env, "big_only.py", "# kind: overflow\n" + KADANE.format(tail="    if 1500 < len(a) < 2000:\n        best -= 1\n"))
+    # bộ test ban đầu (large n = 2000 đúng) không chạm lỗi; chỉ stress_large (n ∈ [1900, 2000]) chạm
+    ctx, tests = prepare(toy_env, config=small_config(kill_threshold=1.0))
+    tests, report = steps.step5_kill(ctx, tests)
+    sol = {s.id: s for s in report.solutions}["wrong/big_only.py"]
+    assert "wrong/big_only.py" not in report.equivalent and sol.stress_differences > 0 and sol.outcome == "killed" and sol.round == 1
+    assert report.kill_rate_round0 == pytest.approx(14 / 15) and report.kill_rate == 1.0
+    targeted = [t for t in tests if t["origin"] == "targeted"]
+    assert targeted and all(len(t["inputs"][0]) >= 1900 for t in targeted)  # chỉ input lớn mới phân biệt được
+    assert not any(t["id"] in ctx.brute_values for t in targeted)  # brute không chạy trên input lớn
+    # không có stress_large thì lời giải này bị coi nhầm là tương đương: chính stress lớn mới bắt được
+    ctx2, tests2 = prepare(_copy_env(toy_env), config=small_config(stress_large=0, kill_threshold=1.0))
+    _, report2 = steps.step5_kill(ctx2, tests2)
+    assert "wrong/big_only.py" in report2.equivalent and report2.denominator == 14
+
+
+def _copy_env(env):
+    import shutil
+
+    from .toy import ToyEnv
+
+    root, data = env.problems_root.parent / "p2", env.data_dir.parent / "d2"
+    shutil.copytree(env.problems_root, root)
+    shutil.copytree(env.data_dir, data)
+    return ToyEnv(root, data)
+
+
+def _flaky_env(toy_env, rounds_cfg: int):
+    """Lời giải sai ở lần đầu thấy mỗi input stress (timeout) nhưng đúng khi gặp lại: test có mục tiêu không bao giờ diệt được nó."""
+    add_wrong(toy_env, "flaky.py", "# kind: misread\n" + KADANE.format(tail=""))
+    ctx, tests = prepare(toy_env, config=small_config(max_rounds=rounds_cfg))
+    code = (toy_env.dir / "wrong" / "flaky.py").read_text(encoding="utf-8")
+    reregister(ctx)
+    ctx.judge.labels[code] = "flaky"
+    keys = {tuple(t["inputs"][0]) for t in tests}
+    seen: set = set()
+
+    def flaky(inputs):
+        key = tuple(inputs[0])
+        if key in keys or key in seen:
+            return 5
+        seen.add(key)
+        return 9999
+
+    ctx.judge.time_ms["flaky"] = flaky
+    return ctx, tests
+
+
+def test_kill_stops_after_3_rounds(toy_env):
+    """Mặc định đúng spec: tối đa 3 vòng sinh test có mục tiêu; lời giải sống sót mà test có mục tiêu không bao giờ diệt được → bỏ bài sau vòng 3."""
+    assert VerifyConfig().max_rounds == 3
+    ctx, tests = _flaky_env(toy_env, VerifyConfig().max_rounds)
+    before = len(tests)
+    with pytest.raises(StepFailed, match=r"kill rate 93\.3% \(14/15\) is below 95% after 3 targeted rounds") as e:
+        steps.step5_kill(ctx, tests)
+    assert e.value.partial.rounds == 3 and len(tests) - before == 9 and e.value.partial.survivors == ["wrong/flaky.py"]
+
+
+@pytest.mark.parametrize("max_rounds, rounds", [(1, 1), (2, 2), (5, 5)])
+def test_kill_stops_after_max_rounds(toy_env, max_rounds, rounds):
+    ctx, tests = _flaky_env(toy_env, max_rounds)
+    before = len(tests)
+    with pytest.raises(StepFailed, match=rf"kill rate 93\.3% \(14/15\) is below 95% after {rounds} targeted rounds") as e:
+        steps.step5_kill(ctx, tests)
+    report = e.value.partial
+    assert report.rounds == rounds and report.kill_rate == pytest.approx(14 / 15) == report.kill_rate_round0 and report.survivors == ["wrong/flaky.py"]
+    assert len(tests) - before == 3 * rounds and len(report.targeted_tests) == 3 * rounds and len(report.round_history) == rounds + 1
+    assert [h.new_tests for h in report.round_history] == [0] + [3] * rounds
+
+
+def test_kill_stops_early_when_the_threshold_is_met(toy_env):
+    add_wrong(toy_env, "rare.py", "# kind: misread\n" + KADANE.format(tail="    if len(a) == 6 and a[0] == a[5]:\n        best += 1\n"))
+    ctx, tests = prepare(toy_env, config=small_config(stress_small=600, kill_threshold=14 / 15, max_rounds=3))
+    _, report = steps.step5_kill(ctx, tests)  # 14/15 đã đạt ngưỡng ở vòng 0: không sinh test có mục tiêu
+    assert report.rounds == 0 and report.targeted_tests == [] and report.survivors == ["wrong/rare.py"] and report.kill_rate == pytest.approx(14 / 15)
+
+
+def test_kill_fails_below_the_threshold_with_rounds_disabled(toy_env):
+    add_wrong(toy_env, "rare.py", "# kind: misread\n" + KADANE.format(tail="    if len(a) == 6 and a[0] == a[5]:\n        best += 1\n"))
+    ctx, tests = prepare(toy_env, config=small_config(stress_small=600, max_rounds=0))
+    with pytest.raises(StepFailed, match=r"kill rate 93\.3% .* after 0 targeted rounds"):
+        steps.step5_kill(ctx, tests)
+
+
+def test_slow_python_must_die_in_large(toy_env):
+    ctx, tests = prepare(toy_env)
+    _, report = steps.step5_kill(ctx, tests)  # slow.py thật (O(n³)) + giờ mô phỏng 2n ms: timeout ở cả 5 test large
+    assert report.slow[0].died_in_large and report.slow[0].large_timeouts == 5
+    fast_slow(toy_env)  # từ đây slow.py chạy THẬT trên n = 2000: dùng bản nhanh
+    ctx, tests = prepare(_copy_env(toy_env))
+    ctx.judge.time_ms["slow"] = 5  # không bao giờ quá hạn: test large chưa đủ lớn
+    with pytest.raises(StepFailed, match=r"test large chưa đủ lớn: wrong/slow\.py does not time out on any large test") as e:
+        steps.step5_kill(ctx, tests)
+    assert e.value.partial.slow[0].large_timeouts == 0 and not e.value.partial.slow[0].died_in_large and e.value.partial.kill_rate == 1.0
+    # chỉ timeout ở nhóm KHÁC large cũng không đủ
+    ctx.judge.time_ms["slow"] = lambda inputs: 5000 if len(inputs[0]) < 100 else 5
+    with pytest.raises(StepFailed, match="test large chưa đủ lớn") as e:
+        steps.step5_kill(ctx, tests)
+    assert e.value.partial.slow[0].timeout_tests > 0 and e.value.partial.slow[0].large_timeouts == 0
+
+
+def test_slow_python_must_not_be_wrong_anywhere(toy_env):
+    (toy_env.dir / "wrong" / "slow.py").write_text("# kind: slow\ndef solution(a):\n    return max(a)\n", encoding="utf-8")
+    ctx, tests = prepare(toy_env)
+    with pytest.raises(StepFailed, match=r"wrong/slow\.py must be correct but slow, yet it gives wrong_answer on \d+ tests \(first: sample/001\)"):
+        steps.step5_kill(ctx, tests)
+
+
+def test_a_slow_python_solution_is_required(toy_env):
+    (toy_env.dir / "wrong" / "slow.py").unlink()
+    ctx, tests = prepare(toy_env)
+    with pytest.raises(StepFailed, match="no correct-but-slow python solution"):
+        steps.step5_kill(ctx, tests)
+
+
+def test_slow_counts_toward_the_wrong_minimum(toy_env):
+    ctx, tests = prepare(toy_env, config=small_config(min_wrong=16))  # 14 + slow = 15
+    with pytest.raises(StepFailed, match=r"only 15 usable wrong solutions \(need at least 16"):
+        steps.step5_kill(ctx, tests)
+    ctx.config.min_wrong = 15
+    assert steps.step5_kill(ctx, tests)[1].n_wrong == 15
+
+
+@needs_node
+def test_slow_js_survivor_disables_js(toy_env):
+    ctx, tests = prepare(toy_env, js=True)
+    _, report = steps.step5_kill(ctx, tests)  # slow.js bị timeout ở large: JS giữ
+    assert report.languages == ["python", "javascript"] and report.languages_dropped == {} and ctx.open_languages == ["python", "javascript"]
+    assert [(r.id, r.language, r.died_in_large) for r in report.slow] == [("wrong/slow.py", "python", True), ("wrong/slow.js", "javascript", True)]
+    fast_slow(toy_env)  # từ đây slow.js chạy THẬT trên n = 2000: dùng bản nhanh
+    reregister(ctx)
+    ctx.judge.time_ms["slow:javascript"] = 5  # slow.js sống sót ở large
+    tests_before = json.loads(json.dumps(tests))
+    _, report = steps.step5_kill(ctx, tests)  # không fail: chỉ bỏ JS, ghi lý do
+    assert report.languages == ["python"] and set(report.languages_dropped) == {"javascript"} and "wrong/slow.js" in report.languages_dropped["javascript"]
+    assert ctx.languages == ["python"] and ctx.open_languages == ["python"] and tests == tests_before
+    assert json.loads((toy_env.dir / "problem.json").read_text())["languages"] == ["python", "javascript"]  # problem.json KHÔNG bị sửa
+
+
+@needs_node
+def test_slow_js_wrong_answer_fails_the_problem(toy_env):
+    (toy_env.dir / "wrong" / "slow.js").write_text("// kind: slow\nfunction solution(a) { return 1; }\n", encoding="utf-8")
+    ctx, tests = prepare(toy_env, js=True)
+    with pytest.raises(StepFailed, match=r"wrong/slow\.js must be correct but slow"):
+        steps.step5_kill(ctx, tests)
+
+
+@needs_node
+def test_javascript_without_a_slow_js_stays_open(toy_env):
+    (toy_env.dir / "wrong" / "slow.js").unlink()
+    ctx, tests = prepare(toy_env, js=True)
+    _, report = steps.step5_kill(ctx, tests)
+    assert report.languages == ["python", "javascript"] and [r.language for r in report.slow] == ["python"]
+
+
+def test_baseline_uses_same_denominator(toy_env):
+    # incorrect/010 chỉ sai ở đúng một ca của test gốc (private/001): test của mình và stress không sinh ra input đó nên nó "tương đương" ở mọi test và stress của mình,
+    # nhưng test gốc diệt được nó → nằm trong `equivalent_killed_by_original` (kiểm toán), KHÔNG làm baseline vượt mẫu số
+    add_incorrect(toy_env, "010.py", stdin_code(KADANE_STDIN.replace("    best = cur", "    best = cur") + "    print(best + (1 if a == [10, -3, 10, -3, 10] else 0))\n"))
+    ctx, tests = prepare(toy_env)
+    _, report = steps.step5_kill(ctx, tests)
+    assert "solutions/incorrect/010.py" in report.equivalent and "solutions/incorrect/010.py" in report.equivalent_killed_by_original
+    assert report.equivalent_killed_by_original == ["solutions/incorrect/010.py"]
+    assert report.denominator == 14 and report.baseline_original.denominator == report.baseline_generated.denominator == report.denominator
+    by_id = {s.id: s for s in report.solutions}
+    counted = [s for s in report.solutions if s.outcome != "equivalent"]
+    orig = [s for s in counted if s.baseline_original]
+    assert report.baseline_original.killed == len(orig) == 11 and report.baseline_original.rate == pytest.approx(11 / 14)
+    assert report.baseline_generated.killed == len([s for s in counted if s.baseline_original or s.baseline_generated]) == 11
+    assert report.baseline_original.by_origin == {"source": 7, "claude": 4} and sum(report.baseline_generated.by_origin.values()) == 11
+    assert by_id["solutions/incorrect/010.py"].baseline_original is True  # bị test gốc diệt nhưng không vào tử số
+    assert report.baseline_original.cases == 14 and report.baseline_generated.cases == 25
+    assert report.kill_rate == 1.0 > report.baseline_original.rate  # test của mình mạnh hơn test gốc
+    assert report.baseline_original.killed <= report.baseline_original.denominator
+
+
+def test_baseline_generated_adds_the_generated_tests(toy_env):
+    # incorrect/010: sai ở đúng một ca generated hợp lệ (generated/001, ca 4) VÀ ở [BIG] * 50 (test của mình bắt được): không tương đương
+    add_incorrect(toy_env, "010.py", stdin_code(KADANE_STDIN + "    print(best + (1 if a == [0, 2, 2, -2] or sum(a) == 50 * 10**9 else 0))\n"))
+    ctx, tests = prepare(toy_env)
+    _, report = steps.step5_kill(ctx, tests)
+    by_id = {s.id: s for s in report.solutions}
+    assert report.denominator == 15 and by_id["solutions/incorrect/010.py"].outcome == "killed"
+    assert (by_id["solutions/incorrect/010.py"].baseline_original, by_id["solutions/incorrect/010.py"].baseline_generated) == (False, True)
+    assert report.baseline_original.killed == 11 and report.baseline_generated.killed == 12  # chỉ baseline `+generated` thấy nó
+    assert report.baseline_generated.rate == pytest.approx(12 / 15) and report.baseline_generated.by_origin == {"source": 8, "claude": 4}
+    assert report.baseline_generated.cases > report.baseline_original.cases
+
+
+def test_compile_failed_solutions_are_counted_and_excluded(toy_env):
+    add_incorrect(toy_env, "010.py", "def broken(:\n")
+    add_wrong(toy_env, "broken.py", "# kind: edge\ndef solution(a)\n    return 1\n")
+    ctx, tests = prepare(toy_env)
+    _, report = steps.step5_kill(ctx, tests)
+    assert report.w_total == 17 and report.w_runnable == 15 and sorted(report.compile_failed) == ["solutions/incorrect/010.py", "wrong/broken.py"]
+    assert report.denominator == 14 and report.killed == 14 and report.by_origin["source"].compile_failed == 1 and report.by_origin["claude"].compile_failed == 1
+    by_id = {s.id: s for s in report.solutions}
+    assert by_id["wrong/broken.py"].outcome == "compile_failed" and by_id["wrong/broken.py"].baseline_original is None
+
+
+def test_oversized_tests_are_not_run_and_counted_per_solution(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    ctx.config.batch_bytes = 10_000  # large/001-004 (22 KB) không gửi được: "chưa chạy" cho từng lời giải, KHÔNG làm hỏng bước
+    _, report = steps.step5_kill(ctx, tests)
+    by_id = {s.id: s for s in report.solutions}
+    assert report.killed == 14 and report.denominator == 14  # vẫn bị diệt ở test khác
+    assert all(s.not_run_tests == 4 for s in report.solutions)
+    assert by_id["solutions/incorrect/002.py"].outcome == "equivalent" and by_id["solutions/incorrect/002.py"].stress_not_run == 6  # 6 input stress lớn (22 KB) không gửi được
+    assert by_id["solutions/incorrect/002.py"].stress_compared == 300
+    assert report.slow[0].not_run_tests == 4 and report.slow[0].large_timeouts == 1  # chỉ large/005 (6 KB) gửi được và timeout
+    assert ctx.stats.oversized > 0
+
+
+def test_a_solution_that_can_never_be_sent_is_not_run_and_excluded(toy_env):
+    add_incorrect(toy_env, "010.py", "x = 1\n" * 50_000 + "print(0)\n")  # mã > 256 KiB: không gửi được
+    ctx, tests = prepare(toy_env)
+    _, report = steps.step5_kill(ctx, tests)
+    assert report.not_run == ["solutions/incorrect/010.py"] and report.w_total == 16 and report.w_runnable == 15 and report.denominator == 14
+    assert {s.id: s for s in report.solutions}["solutions/incorrect/010.py"].outcome == "not_run" and report.by_origin["source"].not_run == 1
+
+
+def test_judge_failure_in_step5_is_step_failed_not_a_kill(toy_env):
+    from judge.client import JudgeError
+
+    ctx, tests = prepare(toy_env, run24=True)
+    ctx.judge.fail_always(JudgeError(500, "checker exploded"))
+    with pytest.raises(StepFailed, match="judge answered HTTP 500"):
+        steps.step5_kill(ctx, tests)
+
+
+def test_step5_needs_the_time_limits(toy_env):
+    python_only(toy_env)
+    ctx = make_ctx(toy_env, config=small_config())
+    tests, _ = steps.step3_generate(ctx)
+    with pytest.raises(StepFailed, match="measure_time must run"):
+        steps.step5_kill(ctx, tests)
+
+
+def test_step5_uses_the_stdin_limit_for_source_solutions_and_the_measured_limit_for_functions(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    n = len(ctx.judge.calls)
+    steps.step5_kill(ctx, tests)
+    new = ctx.judge.calls[n:]
+    assert {c.time_limit_ms for c in new if c.path == "/run_stdin"} == {ctx.timing.stdin_time_limit_ms}
+    assert {c.time_limit_ms for c in new if c.path == "/run"} == {ctx.timing.time_limit_ms["python"]}
+
+
+# ---------------------------------------------------------------------------------------------------------------- bước 6
+
+def _break_corpus(env) -> None:
+    """Sửa kho lời giải đúng của nguồn: 003 chậm (O(n³): mô phỏng ở `slow_corpus`), 004 sai ở `[7] * 9`, 005 sai ở đúng một test large, 006 sai ở `[0] * 8`. Test gốc không chạm các lỗi này."""
+    base = env.work / "solutions" / "correct"
+    put_solution(env, "correct", "004.py", (base / "004.py").read_text(encoding="utf-8").replace("    print(max(dp))", "    print(max(dp) + (1 if n == 9 and sum(a) == 63 else 0))"))
+    put_solution(env, "correct", "005.py", (base / "005.py").read_text(encoding="utf-8").replace("    print(max(ends_here))", "    print(max(ends_here) - (1 if n == 2000 and a[0] == 10**9 and a[1] == 10**9 else 0))"))
+    put_solution(env, "correct", "006.py", (base / "006.py").read_text(encoding="utf-8").replace("    print(best)", "    print(best + (1 if n == 8 and sum(a) == 0 and a[0] == 0 else 0))"))
+
+
+def test_false_reject_classification(toy_env):
+    _break_corpus(toy_env)
+    config = small_config(min_correct=3, false_reject_max=0.5)
+    ctx, tests = prepare(toy_env, config=config, run24=False)
+    ctx.judge.time_ms["brute"] = lambda inputs: 20_000 if len(inputs[0]) == 8 and not any(inputs[0]) else 5  # brute bỏ qua đúng test `[0] * 8`
+    steps.step24_cross_check(ctx, tests)
+    zero8 = next(t["id"] for t in tests if t["inputs"] == [[0] * 8])
+    nine7 = next(t["id"] for t in tests if t["inputs"] == [[7] * 9])
+    peak = next(t["id"] for t in tests if t["inputs"] == [[BIG] * 2000])
+    assert zero8 in ctx.brute_skipped and nine7 in ctx.brute_values
+    report = steps.step6_false_reject(ctx, tests)
+    assert isinstance(report, FalseRejectReport)
+    cs = lambda *n: [f"solutions/correct/00{i}.py" for i in n]  # noqa: E731
+    assert report.passed == cs(0, 1, 2) and report.slow_only == cs(3)
+    assert [(t.id, t.test, t.rule) for t in report.truly_wrong] == [(cs(4)[0], nine7, "brute"), (cs(5)[0], peak, "corpus-majority")]
+    assert report.truly_wrong[1].detail == "5 of 7 correct solutions agree with ref_a on this test"
+    assert [(f.id, f.tests, f.failing) for f in report.false_reject] == [(cs(6)[0], [zero8], 1)]
+    assert (report.corpus, report.source, report.extra_correct, report.evaluated, report.not_run) == (7, 7, 0, 4, [])
+    assert report.false_reject_rate == 0.25 and report.min_correct == 3 and report.false_reject_max == 0.5 and report.not_run_tests == 0
+
+
+def test_false_reject_fails_on_the_rate_and_on_the_minimum(toy_env):
+    _break_corpus(toy_env)
+    ctx, tests = prepare(toy_env, config=small_config(min_correct=3, false_reject_max=0.1))
+    ctx.judge.time_ms["brute"] = lambda inputs: 20_000 if len(inputs[0]) == 8 and not any(inputs[0]) else 5
+    steps.step24_cross_check(ctx, tests)
+    with pytest.raises(StepFailed, match=r"1 of 4 correct solutions are falsely rejected \(25\.0% > 10%.*solutions/correct/006\.py on edge/") as e:
+        steps.step6_false_reject(ctx, tests)
+    assert len(e.value.partial.false_reject) == 1 and e.value.partial.evaluated == 4
+    ctx.config.false_reject_max, ctx.config.min_correct = 0.5, 5  # |C| − slow_only − truly_wrong = 4 < 5
+    with pytest.raises(StepFailed, match=r"only 4 usable correct solutions after dropping 1 slow_only and 2 truly_wrong from 7 \(need at least 5\)"):
+        steps.step6_false_reject(ctx, tests)
+
+
+def test_false_reject_clean_corpus_passes(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    report = steps.step6_false_reject(ctx, tests)
+    assert len(report.passed) == 6 and report.slow_only == ["solutions/correct/003.py"] and report.truly_wrong == [] and report.false_reject == []
+    assert report.evaluated == 6 and report.false_reject_rate == 0.0 and report.corpus == 7
+
+
+def test_timeout_on_a_targeted_test_from_a_large_stress_input_is_still_slow_only(toy_env):
+    """Test có mục tiêu sinh từ input stress LỚN nằm ở nhóm `edge` (quy ước) nhưng cỡ large: lời giải đúng-nhưng-chậm timeout ở đó vẫn là slow_only, không phải false_reject."""
+    add_wrong(toy_env, "big_only.py", "# kind: overflow\n" + KADANE.format(tail="    if 1500 < len(a) < 2000:\n        best -= 1\n"))
+    ctx, tests = prepare(toy_env, run24=True)
+    steps.step5_kill(ctx, tests)
+    targeted = [t["id"] for t in tests if t["origin"] == "targeted"]
+    assert targeted and ctx.large_targeted == set(targeted) and all(t["group"] == "edge" for t in tests if t["origin"] == "targeted")
+    report = steps.step6_false_reject(ctx, tests)
+    assert report.slow_only == ["solutions/correct/003.py"] and report.false_reject == [] and report.truly_wrong == []
+    ctx.large_targeted.clear()  # nếu coi chúng là edge thường thì 003 trượt ngoài large: false_reject (và bài hỏng)
+    with pytest.raises(StepFailed, match=r"1 of 7 correct solutions are falsely rejected") as e:
+        steps.step6_false_reject(ctx, tests)
+    assert [(f.id, f.tests[-1]) for f in e.value.partial.false_reject] == [("solutions/correct/003.py", targeted[-1])]
+
+
+def test_a_slow_solution_that_is_also_wrong_is_not_slow_only(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    # 003 chậm nhưng ở test `edge/008` ([BIG] * 50) còn trả sai → trượt ngoài `large`
+    ctx.correct[3].code = ctx.correct[3].code.replace("print(max(", "print((1 if n == 50 else 0) + max(")
+    reregister(ctx)
+    ctx.judge.labels[ctx.correct[3].code] = "slow_correct"
+    report = steps.step6_false_reject(ctx, tests)
+    assert "solutions/correct/003.py" not in report.slow_only
+    assert [t.id for t in report.truly_wrong] == ["solutions/correct/003.py"] and report.truly_wrong[0].rule == "brute"
+
+
+def test_step6_needs_5_correct(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    full = list(ctx.correct)
+    ctx.correct = [full[i] for i in (0, 1, 2, 4)]  # 4 lời giải đúng, không có extra_correct
+    with pytest.raises(StepFailed, match=r"only 4 usable correct solutions after dropping 0 slow_only and 0 truly_wrong from 4 \(need at least 5\)"):
+        steps.step6_false_reject(ctx, tests)
+    # thêm `extra_correct/*.py` (LLM viết, đã qua stress với brute) → đủ 5
+    (toy_env.dir / "extra_correct").mkdir()
+    (toy_env.dir / "extra_correct" / "e1.py").write_text(KADANE.format(tail=""), encoding="utf-8")
+    reregister(ctx)
+    report = steps.step6_false_reject(ctx, tests)
+    assert (report.corpus, report.source, report.extra_correct, report.evaluated, report.extra_stress_inputs) == (5, 4, 1, 5, 300)
+    assert report.passed[-1] == "extra_correct/e1.py"
+    ctx.correct = full[:5] + [full[6]]  # nguồn đủ 5: extra_correct bị bỏ qua (và không bị chạy stress)
+    assert steps.step6_false_reject(ctx, tests).extra_correct == 0
+
+
+def test_extra_correct_is_ignored_when_the_source_has_enough(toy_env):
+    (toy_env.dir / "extra_correct").mkdir()
+    (toy_env.dir / "extra_correct" / "e1.py").write_text(KADANE.format(tail=""), encoding="utf-8")
+    ctx, tests = prepare(toy_env, run24=True)
+    report = steps.step6_false_reject(ctx, tests)
+    assert report.extra_correct == 0 and report.corpus == 7 and report.extra_stress_inputs == 0
+
+
+def test_extra_correct_must_agree_with_brute_on_stress(toy_env):
+    (toy_env.dir / "extra_correct").mkdir()
+    (toy_env.dir / "extra_correct" / "e1.py").write_text(KADANE.format(tail="    if len(a) == 5 and a[0] == 3:\n        best += 1\n"), encoding="utf-8")
+    ctx, tests = prepare(toy_env, run24=True)
+    ctx.correct = ctx.correct[:4]
+    with pytest.raises(StepFailed, match=r"extra_correct \(extra_correct/e1\.py\) differs from brute on \d+ of 300 stress inputs"):
+        steps.step6_false_reject(ctx, tests)
+
+
+def test_step6_counts_not_run_tests_and_skips_unsendable_solutions(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    ctx.config.batch_bytes = 10_000
+    report = steps.step6_false_reject(ctx, tests)
+    assert report.not_run_tests == 7 * 4 and len(report.passed) == 6 and report.slow_only == ["solutions/correct/003.py"]  # large/001-004 (22 KB) không gửi được; large/005 (6 KB) gửi được và 003 timeout ở đó
+    ctx.correct[0].code = "x = 1\n" * 50_000  # mã > 256 KiB
+    report = steps.step6_false_reject(ctx, tests)
+    assert report.not_run == ["solutions/correct/000.py"] and report.corpus == 6
+
+
+def test_step6_marks_truly_wrong_only_with_evidence_from_the_test_itself(toy_env):
+    """Nếu `expected` của test sai (brute không còn đồng ý), mọi lời giải đúng trượt ở đó là false_reject, không phải truly_wrong."""
+    ctx, tests = prepare(toy_env, config=small_config(false_reject_max=1.0, min_correct=1), run24=True)
+    bad = next(t for t in tests if t["group"] == "basic")
+    bad["expected"] = bad["expected"] + 7  # test hỏng sau khi bước 2/4 đã ghi nhận brute ≡ ref_a
+    report = steps.step6_false_reject(ctx, tests)
+    # cả 003 (chậm ở large NHƯNG còn trượt basic): timeout ở large không phải bằng chứng sai, nên nó cũng là false_reject chứ không phải truly_wrong / slow_only
+    assert report.passed == [] and report.truly_wrong == [] and len(report.false_reject) == 7 and report.slow_only == []
+    assert {f.tests[0] for f in report.false_reject} == {bad["id"]}
+
+
+def test_step6_majority_rule_needs_a_majority_of_the_corpus(toy_env):
+    """Test large mà ĐA SỐ kho không khớp ref_a (expected hỏng): các lời giải trượt ở đó là false_reject, không phải truly_wrong."""
+    ctx, tests = prepare(toy_env, config=small_config(false_reject_max=1.0, min_correct=1), run24=True)
+    bad = next(t for t in tests if t["id"] == "large/002")
+    bad["expected"] += 1
+    report = steps.step6_false_reject(ctx, tests)
+    assert report.truly_wrong == [] and report.passed == [] and len(report.false_reject) == 6 and {f.tests[0] for f in report.false_reject} == {"large/002"}
+    assert report.slow_only == ["solutions/correct/003.py"]  # 003 chỉ timeout ở large (kể cả test hỏng): vẫn "chậm"
+    assert report.false_reject_rate == 1.0
+
+
+# ---------------------------------------------------------------------------------------------------------------- fairness
+
+@needs_node
+def test_fairness_runs_every_correct_reference_through_the_exam_path(toy_env):
+    (toy_env.dir / "extra_correct").mkdir()
+    (toy_env.dir / "extra_correct" / "e1.py").write_text(KADANE.format(tail=""), encoding="utf-8")
+    ctx, tests = prepare(toy_env, js=True, run24=True)
+    steps.step5_kill(ctx, tests)
+    ctx.judge.record_requests = True
+    n = len(ctx.judge.calls)
+    report = steps.fn_fairness(ctx, tests)
+    assert isinstance(report, FairnessReport) and report.requests == 1
+    assert [(i.id, i.language, i.score, i.failing_groups) for i in report.items] == [
+        ("refs/ref_a.py", "python", 100, []), ("refs/ref_a.js", "javascript", 100, []), ("extra_correct/e1.py", "python", 100, []), ("variant/solution_check.py", "python", 100, []),
+    ]  # fmt: skip
+    new = ctx.judge.calls[n:]
+    assert len(new) == 4 and {c.path for c in new} == {"/run"} and {c.tests for c in new} == {30}
+    for call in new:
+        req = call.request
+        assert req["reveal"] == [] and req["memory_mb"] == 256 and all("expected" in t and t["expected"] is not None for t in req["tests"])
+        assert req["time_limit_ms"] == ctx.timing.time_limit_ms[req["language"]]
+        assert {t["group"] for t in req["tests"]} == {"sample", "basic", "edge", "large"} and req["checker"] == {"type": "exact", "rel_tol": 1e-06, "abs_tol": 1e-06}
+
+
+def test_fairness_skips_javascript_when_it_was_dropped(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    steps.step5_kill(ctx, tests)
+    assert [(i.id, i.language) for i in steps.fn_fairness(ctx, tests).items] == [("refs/ref_a.py", "python"), ("variant/solution_check.py", "python")]
+
+
+def test_fairness_fails_with_the_solution_id_and_the_failing_groups(toy_env):
+    (toy_env.dir / "variant" / "solution_check.py").write_text(KADANE.format(tail="    if len(a) > 1500:\n        best -= 1\n"), encoding="utf-8")
+    ctx, tests = prepare(toy_env, run24=True)
+    steps.step5_kill(ctx, tests)
+    with pytest.raises(StepFailed, match=r"exam path: variant/solution_check\.py scores 75 \(failing groups: large\)") as e:
+        steps.fn_fairness(ctx, tests)
+    assert [(i.id, i.score) for i in e.value.partial.items] == [("refs/ref_a.py", 100), ("variant/solution_check.py", 75)]
+
+
+def test_fairness_fails_when_only_the_sample_group_fails(toy_env):
+    (toy_env.dir / "variant" / "solution_check.py").write_text(KADANE.format(tail="    if a == [5]:\n        best += 1\n"), encoding="utf-8")
+    ctx, tests = prepare(toy_env, run24=True)
+    steps.step5_kill(ctx, tests)
+    with pytest.raises(StepFailed, match=r"scores 100 \(failing groups: sample\)"):  # `sample` không có trọng số điểm nhưng ứng viên thấy nó
+        steps.fn_fairness(ctx, tests)
+
+
+def test_fairness_checks_a_custom_checker_through_the_judge(toy_env):
+    path = toy_env.dir / "problem.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["checker"] = {"type": "custom"}
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    (toy_env.dir / "checker.py").write_text("def check(inputs, expected, got):\n    return got == expected\n", encoding="utf-8")
+    ctx, tests = prepare(toy_env, run24=True)
+    ctx.judge.record_requests = True
+    assert [i.score for i in steps.fn_fairness(ctx, tests).items] == [100, 100]
+    assert ctx.judge.calls[-1].request["checker"]["type"] == "custom" and "def check" in ctx.judge.calls[-1].request["checker"]["code"]
+
+
+def test_fairness_splits_a_body_that_exceeds_the_running_judge_and_scores_locally(toy_env):
+    ctx, tests = prepare(toy_env, run24=True)
+    steps.step5_kill(ctx, tests)
+    ctx.config.batch_bytes = 60_000  # thân request thi ~165 KB: chia nhiều request, tính điểm bằng judge.scoring
+    report = steps.fn_fairness(ctx, tests)
+    assert report.requests > 1 and [i.score for i in report.items] == [100, 100]
+    (toy_env.dir / "variant" / "solution_check.py").write_text(KADANE.format(tail="    if len(a) > 1500:\n        best -= 1\n"), encoding="utf-8")
+    with pytest.raises(StepFailed, match=r"variant/solution_check\.py scores 75 \(failing groups: large\)"):
+        steps.fn_fairness(ctx, tests)
+    ctx.config.batch_bytes = 10_000  # large/001 (22 KB) một mình không vừa
+    with pytest.raises(StepFailed, match=r"oversized test large/001"):
+        steps.fn_fairness(ctx, tests)
+
+
+def test_fairness_judge_error_becomes_step_failed(toy_env):
+    from judge.client import JudgeError
+
+    ctx, tests = prepare(toy_env, run24=True)
+    steps.step5_kill(ctx, tests)
+    ctx.judge.inject(JudgeError(422, [{"loc": ["body"], "type": "x"}]))
+    with pytest.raises(StepFailed, match="refs/ref_a.py: judge answered HTTP 422"):
+        steps.fn_fairness(ctx, tests)
+
+
+def test_send_run_retries_and_maps_errors():
+    from judge.client import JudgeError, JudgeUnavailable
+
+    class J:
+        def __init__(self, *errs):
+            self.errs, self.calls = list(errs), 0
+
+        def run(self, req):
+            self.calls += 1
+            if self.errs:
+                raise self.errs.pop(0)
+            return {"ok": True}
+
+    limits = runs.BatchLimits(retry_delays_s=(0.0, 0.0), sleep=lambda s: None)
+    stats = runs.RunStats()
+    j = J(JudgeUnavailable(503, "x"))
+    assert runs.send_run(j, {}, limits, stats) == {"ok": True} and j.calls == 2 and stats.retries == 1
+    with pytest.raises(runs.JudgeFailure, match="HTTP 422"):
+        runs.send_run(J(JudgeError(422, [])), {}, limits, stats)
+    with pytest.raises(runs.JudgeFailure, match="unavailable"):
+        runs.send_run(J(*[JudgeUnavailable(503, "x")] * 3), {}, limits, stats)
+
+
+def test_outcome_note_distinguishes_compile_errors(toy_env):
+    from bank.schema import Solution
+
+    ctx, tests = prepare(toy_env)
+    stdin = Solution(id="s", kind="stdin", language="python3", code="def broken(:\n", origin="source", label="x")
+    fn = Solution(id="f", kind="fn", language="python", code="def broken(:\n", origin="claude", label="y")
+    for sol in (stdin, fn):
+        outs = runs.run_solution(ctx.judge, ctx.problem, sol, [t["inputs"] for t in tests[:3]], 1000)
+        assert [(o.status, o.note) for o in outs] == [("runtime_error", "compile_error")] * 3
+    ok = runs.run_solution(ctx.judge, ctx.problem, ctx.correct[1], [tests[0]["inputs"]], 2000)
+    assert (ok[0].status, ok[0].note) == ("ok", "")

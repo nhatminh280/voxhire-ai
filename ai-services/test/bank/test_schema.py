@@ -137,8 +137,8 @@ def test_source_lock_roundtrip_and_strictness():
 
 
 def test_report_is_minimal_and_open():
-    r = schema.Report.model_validate({"status": "pass", "fail_reasons": [], "stress": {"n": 2000}})
-    assert r.status == "pass" and r.model_extra == {"stress": {"n": 2000}}
+    r = schema.Report.model_validate({"status": "pass", "fail_reasons": [], "later_block": {"n": 2000}})
+    assert r.status == "pass" and r.model_extra == {"later_block": {"n": 2000}} and r.stress is None and r.kill is None  # khối của Task 7 có kiểu, mặc định vắng
     assert schema.Report(status="fail", fail_reasons=["kill_rate"]).fail_reasons == ["kill_rate"]
     with pytest.raises(ValidationError):
         schema.Report.model_validate({"status": "maybe", "fail_reasons": []})

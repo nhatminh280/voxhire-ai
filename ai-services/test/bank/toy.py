@@ -15,20 +15,25 @@ FIXTURES = Path(__file__).parent / "fixtures"
 TOY_DIR = FIXTURES / "toy"
 TOY_DATA = FIXTURES / "toy_data"
 TOY_ID = "p-9001"
+MULTI_DIR = FIXTURES / "toy_multi"
+MULTI_DATA = FIXTURES / "toy_multi_data"
+MULTI_ID = "p-9002"
 
 
 @dataclass
 class ToyEnv:
     problems_root: Path
     data_dir: Path
+    name: str = "toy"  # thư mục của gói trong problems_root
+    pid: str = TOY_ID
 
     @property
     def dir(self) -> Path:
-        return self.problems_root / "toy"
+        return self.problems_root / self.name
 
     @property
     def work(self) -> Path:
-        return self.data_dir / "work" / TOY_ID
+        return self.data_dir / "work" / self.pid
 
     @property
     def lock_path(self) -> Path:
@@ -46,6 +51,14 @@ def copy_toy(tmp_path: Path) -> ToyEnv:
     shutil.copytree(TOY_DIR, root / "toy", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(TOY_DATA, data)
     return ToyEnv(root, data)
+
+
+def copy_multi(tmp_path: Path) -> ToyEnv:
+    """Bài nhiều đáp án đúng `toy_multi` (chỉ số của phần tử lớn nhất; chỉ Python; `checker` = exact: test đổi sang custom) + dữ liệu nguồn giả."""
+    root, data = tmp_path / "problems", tmp_path / "data"
+    shutil.copytree(MULTI_DIR, root / "toy_multi", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(MULTI_DATA, data)
+    return ToyEnv(root, data, name="toy_multi", pid=MULTI_ID)
 
 
 def _sha(path: Path) -> str:

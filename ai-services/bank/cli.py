@@ -1,9 +1,10 @@
 """CLI de dây chuyền kho đề. Chạy từ ai-services/:  .venv/bin/python -I bank/cli.py <lệnh> [tuỳ chọn]
 
-Lệnh hiện có: fetch, candidates, extract. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới (Task 6–8: verify,
-build, calibrate, report). Tuỳ chọn chung (đứng trước hoặc sau tên lệnh đều được): --problems-root, --data-dir, --judge-url, --judge-key-file.
+Lệnh hiện có: fetch, candidates, extract, verify. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới (Task 8: build,
+calibrate, report). Tuỳ chọn chung (đứng trước hoặc sau tên lệnh đều được): --problems-root, --data-dir, --judge-url, --judge-key-file.
 """
 import argparse
+import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -112,6 +113,53 @@ def cmd_extract(args: argparse.Namespace) -> int:
     work = cc.extract(args.name, args.problem_id, args.data_dir, problems_root=args.problems_root)
     print(f"extracted {args.problem_id}: {work} (lock: {Path(args.problems_root) / args.problem_id / 'source.lock.json'})")
     return 0
+
+
+def _problem_dir(root: Path, name: str) -> Path:
+    """`name` là tên thư mục trong `root` hoặc mã bài (`id` trong problem.json của một thư mục con)."""
+    direct = Path(root) / name
+    if direct.is_dir():
+        return direct
+    if Path(root).is_dir():
+        for child in sorted(Path(root).iterdir()):
+            meta = child / "problem.json"
+            if meta.is_file():
+                try:
+                    if json.loads(meta.read_text(encoding="utf-8")).get("id") == name:
+                        return child
+                except (OSError, ValueError, AttributeError):
+                    continue
+    raise ValueError(f"no problem {name!r} in {root} (a directory name or a problem id)")
+
+
+@command("verify", "kiểm định một bài từ đầu tới cuối (bước 1-6 + fairness); ghi report.json và tests/; thoát 0 khi đạt, 1 khi không", arg("problem", help="mã bài (p-0001) hoặc tên thư mục trong --problems-root"))
+def cmd_verify(args: argparse.Namespace) -> int:
+    from bank.verify import pipeline
+    from judge.client import JudgeClient, load_key
+
+    problem_dir = _problem_dir(args.problems_root, args.problem)
+    try:
+        key = load_key(args.judge_key_file)
+    except OSError:
+        raise ValueError(f"cannot read the judge key file {args.judge_key_file}") from None  # không bao giờ in nội dung file
+    with JudgeClient(args.judge_url, key) as judge:
+        report = pipeline.verify(problem_dir, judge, args.data_dir)  # mặc định đúng spec; CLI không cho hạ ngưỡng
+    pid = report.problem_id or problem_dir.name
+    if report.tests:
+        print(f"{pid}: tests " + " ".join(f"{g}={n}" for g, n in report.tests.items()) + f" (targeted {report.targeted or 0})")
+    if report.kill:
+        k = report.kill
+        print(
+            f"{pid}: kill rate {k.kill_rate:.1%} (round 0 {k.kill_rate_round0:.1%}, {k.rounds} rounds), baseline original {k.baseline_original.rate:.1%} / +generated {k.baseline_generated.rate:.1%}, "
+            f"W {k.w_runnable} runnable of {k.w_total}, equivalent {len(k.equivalent)}, survivors {len(k.survivors)}"
+        )  # fmt: skip
+    if report.false_reject:
+        f = report.false_reject
+        print(f"{pid}: correct corpus {f.corpus}: pass {len(f.passed)}, slow_only {len(f.slow_only)}, truly_wrong {len(f.truly_wrong)}, false_reject {len(f.false_reject)}")
+    if report.judge_calls:
+        print(f"{pid}: judge calls run={report.judge_calls['run']} run_stdin={report.judge_calls['run_stdin']}, {report.wall_seconds}s")
+    print(f"{pid}: {report.status}" + ("" if report.status == "pass" else " - " + "; ".join(report.fail_reasons)))
+    return 0 if report.status == "pass" else 1
 
 
 if __name__ == "__main__":

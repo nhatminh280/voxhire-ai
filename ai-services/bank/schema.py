@@ -1,7 +1,7 @@
 """Schema của gói bài (bank/problems/<id>/), khoá nguồn, mục test, báo cáo kiểm định và `Solution`.
 
 `bank/` chỉ import `judge.types` / `judge.checker` (không bao giờ `app/`). Task 6–7 thêm model khối của `Report` vào đây
-(Task 6: `Step1Report`, `Step3Report`, `TimingReport`).
+(Task 6: `Step1Report`, `Step3Report`, `TimingReport`; Task 7: `StressReport`, `CapacityReport`, `KillReport`, `FalseRejectReport`, `FairnessReport`).
 """
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, get_args
@@ -167,14 +167,7 @@ class SourceLock(_Strict):
     tests: dict[str, Sha256]  # tests/<public|private|generated>/NNN.{in,out} → sha256 của file đã trích
 
 
-# ---------------------------------------------------------------- report.json (tối thiểu; Task 6–7 thêm khối)
-
-class Report(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    status: Literal["pass", "fail"]
-    fail_reasons: list[str]
-
+# ---------------------------------------------------------------- report.json: các khối (Task 6–7); `Report` đứng cuối khối
 
 class Step1Report(_Strict):
     """Bước 1 (chuyển đề). Chỉ số đếm và mã lời giải, không có code / input."""
@@ -212,6 +205,215 @@ class TimingReport(_Strict):
     source_time_limit_ms: int
     reps: int
     large_tests: int
+
+
+class StressReport(_Strict):
+    """Bước 2 + 4: `ref_a` ≡ `ref_b` trên mọi test, `brute` ≡ `ref_a` trên test nhóm sample|basic|edge, rồi trên các input stress."""
+
+    tests_cross_checked: int  # số test đã so ref_a ≡ ref_b
+    brute_tests: int  # số test nhóm sample|basic|edge mà brute chạy xong và ≡ ref_a
+    brute_tests_skipped: int  # số test brute quá hạn (10 000 ms) nên bị bỏ cho brute
+    stress_small: int  # số input nhỏ (ba lời giải không lệch)
+    stress_small_brute_skipped: int  # số input nhỏ brute quá hạn (so bằng ref_a ≡ ref_b thay)
+    stress_large: int  # số input lớn (ref_a ≡ ref_b)
+    seeds: dict[str, str]  # {"small": "<id>:stress-small", "large": "<id>:stress-large"}
+    mismatches: int  # luôn 0 khi bước đạt (lệch thì StepFailed kèm mã input)
+
+
+class CapacityReport(_Strict):
+    """Cổng sức chứa của judge: bộ test ĐẦY ĐỦ như BE sẽ gửi trong một `/run`."""
+
+    tests: int
+    expected_values: int  # Σ count_json_values(json.dumps(expected))
+    body_bytes: int  # thân request thi (mã giữ chỗ 64 KiB + mọi test kèm expected)
+    body_values: int
+    max_tests: int
+    max_expected_values: int
+    max_body_bytes: int
+    max_body_values: int
+
+
+KillOutcome = Literal["killed", "survived", "equivalent", "compile_failed", "not_run"]
+
+
+class KillSolution(_Strict):
+    """Một lời giải trong W và số phận của nó."""
+
+    id: str
+    origin: Literal["source", "claude"]
+    label: str
+    outcome: KillOutcome
+    round: int | None = None  # vòng diệt: 0 = bộ test ban đầu, k = vòng test có mục tiêu thứ k
+    test: str | None = None  # test đầu tiên diệt nó
+    status: str | None = None  # wrong_answer | timeout | runtime_error | memory | bad_output
+    not_run_tests: int = 0  # test KHÔNG gửi được (quá cỡ) trong bộ test: bỏ khỏi phép tính cho lời giải này
+    stress_compared: int = 0  # số input stress đã so (nhỏ + lớn)
+    stress_not_run: int = 0  # input stress quá cỡ, không gửi được
+    stress_differences: int = 0  # số input stress cho đáp án khác brute / ref_a (hoặc không chạy được)
+    targeted: list[str] = Field(default_factory=list)  # mã các test có mục tiêu sinh cho nó
+    baseline_original: bool | None = None  # bị diệt bởi test gốc public + private (đường adapter)
+    baseline_generated: bool | None = None  # bị diệt bởi test gốc generated hợp lệ (riêng)
+    baseline_not_run: int = 0  # ca gốc không gửi được
+
+
+class OriginCount(_Strict):
+    w: int = 0  # số lời giải thu thập
+    runnable: int = 0  # biên dịch được và chạy được ít nhất một test
+    compile_failed: int = 0
+    not_run: int = 0  # không test nào gửi được
+    equivalent: int = 0
+    killed: int = 0
+    survivors: int = 0  # còn sống, không tương đương (mẫu số − bị diệt)
+
+
+class BaselineKill(_Strict):
+    """Cùng W, cùng loại trừ "tương đương", cùng mẫu số, nhưng chỉ trên test gốc của nguồn (đã chuyển)."""
+
+    cases: int  # số ca gốc đã chuyển dùng làm test
+    killed: int
+    denominator: int
+    rate: float
+    by_origin: dict[str, int]  # origin → số bị diệt
+
+
+class SlowResult(_Strict):
+    id: str
+    language: Literal["python", "javascript"]
+    time_limit_ms: int
+    large_timeouts: int  # số test `large` bị timeout
+    timeout_tests: int  # số test (mọi nhóm) bị timeout
+    not_run_tests: int = 0
+    died_in_large: bool
+
+
+class RoundInfo(_Strict):
+    round: int  # 0 = trước mọi test có mục tiêu
+    new_tests: int
+    killed: int
+    denominator: int
+    rate: float
+
+
+class KillReport(_Strict):
+    """Bước 5. Mẫu số = W chạy được − "có thể tương đương"; W = lời giải sai của nguồn (biên dịch được) + `wrong/*.py` của Claude trừ `slow`."""
+
+    threshold: float
+    max_rounds: int
+    w_total: int  # số lời giải thu thập (trước loại biên dịch lỗi)
+    w_runnable: int
+    compile_failed: list[str]
+    not_run: list[str]
+    equivalent: list[str]  # "có thể tương đương": giống brute (2 000 input nhỏ) và ref_a (50 input lớn) ở mọi input, qua mọi test
+    denominator: int  # w_runnable − len(equivalent)
+    killed: int
+    survivors: list[str]
+    kill_rate_round0: float  # trước mọi test có mục tiêu
+    kill_rate: float  # cuối cùng
+    rounds: int  # số vòng sinh test có mục tiêu đã chạy
+    round_history: list[RoundInfo]
+    targeted_tests: list[str]
+    n_wrong: int  # mẫu số + số lời giải slow đã bị loại ở large: so với `min_wrong`
+    min_wrong: int
+    by_origin: dict[str, OriginCount]
+    baseline_original: BaselineKill  # public + private
+    baseline_generated: BaselineKill  # public + private + generated hợp lệ
+    equivalent_killed_by_original: list[str]  # kiểm toán: "tương đương" nhưng test gốc diệt được (test của mình sót)
+    slow: list[SlowResult]
+    languages: list[str]  # ngôn ngữ còn mở cho bài sau bước này
+    languages_dropped: dict[str, str]  # ngôn ngữ bị bỏ → lý do
+    solutions: list[KillSolution]
+
+
+class TrulyWrong(_Strict):
+    id: str
+    test: str  # test trượt đầu tiên có bằng chứng
+    rule: Literal["brute", "corpus-majority"]  # brute ≡ ref_a trên test đó | đa số kho khớp ref_a trên test large đó
+    detail: str  # ví dụ "5/6 solutions agree with ref_a"
+
+
+class FalseRejectItem(_Strict):
+    id: str
+    tests: list[str]  # các test trượt (tối đa 10)
+    failing: int  # tổng số test trượt
+
+
+class FalseRejectReport(_Strict):
+    """Bước 6. C = kho lời giải đúng còn lại sau bước 1 (+ `extra_correct/*` khi kho < `min_correct`)."""
+
+    corpus: int  # |C| tính vào phép toán
+    source: int  # lời giải đúng của nguồn
+    extra_correct: int  # số lời giải `extra_correct` đã thêm (nguồn thiếu)
+    not_run: list[str]  # lời giải không test nào gửi được: bỏ khỏi |C|
+    passed: list[str]
+    slow_only: list[str]  # chỉ `timeout`, chỉ ở nhóm large
+    truly_wrong: list[TrulyWrong]
+    false_reject: list[FalseRejectItem]
+    evaluated: int  # |C| − slow_only − truly_wrong
+    false_reject_rate: float  # false_reject / evaluated
+    min_correct: int
+    false_reject_max: float
+    not_run_tests: int  # tổng (lời giải, test) không gửi được
+    extra_stress_inputs: int = 0  # số input stress mỗi lời giải extra_correct đã so với brute
+
+
+class FairnessItem(_Strict):
+    id: str
+    language: Literal["python", "javascript"]
+    score: int | None
+    failing_groups: list[str]
+
+
+class FairnessReport(_Strict):
+    """Đường chấm thi: lời giải đúng chạy qua `/run` CÓ `expected` (nhóm đúng như lưu, `reveal: []`) phải được 100 điểm."""
+
+    items: list[FairnessItem]
+    requests: int  # số request cho mỗi lời giải (> 1 khi thân vượt trần body của judge đang chạy)
+
+
+class JudgeInfo(_Strict):
+    version: str
+    build_id: str
+
+
+class DatasetInfo(_Strict):
+    name: str
+    revision: str
+    license: str
+    split: str
+    file_sha256: Sha256
+
+
+class StepTiming(_Strict):
+    seconds: float
+    judge_calls: int
+
+
+class Report(BaseModel):
+    """`report.json`. `status` + `fail_reasons` bắt buộc; mọi khối chỉ có khi bước đó đã chạy (bước hỏng giữa chừng: các khối trước nó vẫn được ghi)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    status: Literal["pass", "fail"]
+    fail_reasons: list[str]
+    problem_id: str | None = None
+    version: int | None = None
+    languages: list[str] | None = None  # ngôn ngữ còn mở (meta.languages trừ ngôn ngữ bị bỏ ở bước 5); `build` dùng danh sách này
+    judge: JudgeInfo | None = None
+    dataset: DatasetInfo | None = None
+    verified_at: str | None = None  # ISO-8601 UTC
+    judge_calls: dict[str, int] | None = None  # run | run_stdin | total
+    steps: dict[str, StepTiming] | None = None  # giây chạy và số lần gọi judge theo bước
+    wall_seconds: float | None = None
+    step1: Step1Report | None = None
+    step3: Step3Report | None = None
+    timing: TimingReport | None = None
+    capacity: CapacityReport | None = None
+    stress: StressReport | None = None
+    kill: KillReport | None = None
+    false_reject: FalseRejectReport | None = None
+    fairness: FairnessReport | None = None
+    tests: dict[str, int] | None = None  # số test cuối cùng theo nhóm
+    targeted: int | None = None  # số test có mục tiêu
 
 
 # ---------------------------------------------------------------- lời giải chạy trong dây chuyền

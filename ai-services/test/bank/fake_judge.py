@@ -109,6 +109,9 @@ class FakeJudge:
     def calls_to(self, path: str) -> list[Call]:
         return [c for c in self.calls if c.path == path]
 
+    def version(self) -> dict:
+        return {"judge_version": "1.0.0", "build_id": "fake-judge", "toolchains": {}}
+
     # ---- API -------------------------------------------------------------------------------------------------------------------
     def run(self, req: dict) -> dict:
         obj = self._receive("/run", req, check_values=True)
@@ -186,17 +189,20 @@ class FakeJudge:
 
     def _function(self, job: dict) -> list:
         language = job["language"]
-        results: list = []
+        times = [self._simulated_ms(job["code"], language, json.loads(t["stdin"])["inputs"], t["stdin"]) for t in job["tests"]]
+        run = [i for i, ms in enumerate(times) if ms <= job["time_limit_ms"]]  # quá hạn mô phỏng: KHÔNG chạy code (lời giải chậm thật sẽ chạy hàng chục giây)
         if language == "javascript":
             if not HAS_NODE:
                 raise RuntimeError("node is not available for the JavaScript fake")
-            raw = self._node(job)
+            raw = dict(zip(run, self._node({**job, "tests": [job["tests"][i] for i in run]}) if run else []))
         else:
-            raw = [self._python_function(job, t["stdin"]) for t in job["tests"]]
-        for t, r in zip(job["tests"], raw):
-            if r["status"] == "ok":
-                ms = self._simulated_ms(job["code"], language, json.loads(t["stdin"])["inputs"], t["stdin"])
-                r = _raw("timeout", time_ms=job["time_limit_ms"]) if ms > job["time_limit_ms"] else {**r, "time_ms": ms}
+            raw = {i: self._python_function(job, job["tests"][i]["stdin"]) for i in run}
+        results: list = []
+        for i, t in enumerate(job["tests"]):
+            if i not in raw:
+                r = _raw("timeout", time_ms=job["time_limit_ms"])
+            else:
+                r = {**raw[i], "time_ms": times[i]} if raw[i]["status"] == "ok" else raw[i]
             results.append({"id": t["id"], **r})
         return results
 

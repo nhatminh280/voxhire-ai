@@ -65,7 +65,7 @@ class Outcome:
     status: Status
     value: object  # fn: giá trị trả về; stdin: giá trị từ_stdout (run_stdin_text: stdout thô); lỗi: None
     time_ms: int
-    note: str = ""  # "oversized": test (hoặc mã) quá cỡ nên KHÔNG được gửi — khác với `bad_output` do lời giải trả sai kiểu
+    note: str = ""  # "oversized": test (hoặc mã) quá cỡ nên KHÔNG được gửi — khác với `bad_output` do lời giải trả sai kiểu; "compile_error": mã không biên dịch / nạp được (mọi test cùng một lô)
 
 
 @dataclass
@@ -172,6 +172,11 @@ def _call(fn: Callable[[dict], dict], req: dict, limits: BatchLimits, stats: Run
             raise JudgeFailure(f"judge answered HTTP {e.status}: {str(e.detail)[:200]}") from None
 
 
+def send_run(judge: JudgeLike, req: dict, limits: "BatchLimits | None" = None, stats: "RunStats | None" = None) -> dict:
+    """POST /run NGUYÊN request (kể cả `expected`) với cùng cách thử lại / đổi lỗi thành `JudgeFailure` như `run_solution`: dùng cho đường chấm thi (fairness)."""
+    return _call(judge.run, req, limits or BatchLimits(), stats if stats is not None else RunStats())
+
+
 def _clamp(value: int, bounds: tuple[int, int]) -> int:
     return max(bounds[0], min(bounds[1], int(value)))
 
@@ -233,7 +238,7 @@ def _run_fn(judge: JudgeLike, problem, sol: Solution, tests: list, expected: "Se
         reply = _call(judge.run, {**frame, "tests": [items[i].obj for i in batch]}, limits, stats)
         if reply.get("compile_error"):  # code không nạp được: mọi test runtime_error
             for i in batch:
-                outcomes[i] = Outcome("runtime_error", None, 0)
+                outcomes[i] = Outcome("runtime_error", None, 0, "compile_error")
             continue
         for i, r in zip(batch, _check_ids(reply.get("results"), [str(i) for i in batch])):
             outcomes[i] = _fn_outcome(r)
@@ -272,7 +277,7 @@ def _run_stdin(judge: JudgeLike, sol: Solution, stdins: "Sequence[str]", out_siz
         reply = _call(judge.run_stdin, {**frame, "tests": [items[i].obj for i in batch]}, limits, stats)
         if reply.get("compile_error"):
             for i in batch:
-                outcomes[i] = Outcome("runtime_error", None, 0)
+                outcomes[i] = Outcome("runtime_error", None, 0, "compile_error")
             continue
         for i, r in zip(batch, _check_ids(reply.get("results"), [str(i) for i in batch])):
             outcomes[i] = _stdin_outcome(r)

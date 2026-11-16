@@ -1,0 +1,111 @@
+{
+  "id": "p-9002",
+  "version": 1,
+  "title": {
+    "vi": "Chỉ số của phần tử lớn nhất",
+    "en": "Index of a maximum element"
+  },
+  "statement": {
+    "vi": "Cho mảng số nguyên `a`. Trả về một chỉ số `i` (từ 0) sao cho `a[i]` bằng giá trị lớn nhất của mảng. Nếu có nhiều chỉ số, trả về chỉ số nào cũng được.",
+    "en": "Given an integer array `a`, return an index `i` (0-based) such that `a[i]` equals the largest value of the array. If several indices qualify, any of them is accepted."
+  },
+  "interviewer_notes": {
+    "vi": "Một lượt duyệt O(n). Bài có NHIỀU đáp án đúng: bắt buộc checker custom (hoặc kiểm a[i] == max(a)); chấm exact sẽ loại nhầm lời giải trả chỉ số cuối.",
+    "en": "A single O(n) scan. The problem has SEVERAL valid answers: it needs a custom checker (a[i] == max(a)); an exact checker rejects correct solutions that return the last index."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": [
+    "array-string"
+  ],
+  "skills": [
+    "arrays"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "a",
+        "type": "list[int]"
+      }
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 <= n <= 2000, |a[i]| <= 10^9.",
+    "en": "1 <= n <= 2000, |a[i]| <= 10^9."
+  },
+  "limits": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 2000
+    },
+    {
+      "name": "a[i]",
+      "min": -1000000000,
+      "max": 1000000000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          3,
+          1,
+          4,
+          1,
+          5
+        ]
+      ],
+      "output": 4,
+      "explanation": {
+        "vi": "Giá trị lớn nhất 5 ở chỉ số 4.",
+        "en": "The maximum 5 sits at index 4."
+      }
+    },
+    {
+      "inputs": [
+        [
+          2,
+          7,
+          1
+        ]
+      ],
+      "output": 1,
+      "explanation": {
+        "vi": "Giá trị lớn nhất 7 ở chỉ số 1.",
+        "en": "The maximum 7 sits at index 1."
+      }
+    },
+    {
+      "inputs": [
+        [
+          9
+        ]
+      ],
+      "output": 0,
+      "explanation": {
+        "vi": "Một phần tử.",
+        "en": "A single element."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "9002_B. Index of a Maximum",
+    "url": "https://example.invalid/toy",
+    "license": "cc-by-4.0",
+    "attribution": "Toy fixture (test only)"
+  },
+  "provenance": {},
+  "approved": null
+}

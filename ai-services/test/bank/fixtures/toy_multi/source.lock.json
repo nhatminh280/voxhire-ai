@@ -1,0 +1,106 @@
+{
+  "dataset": "deepmind/code_contests",
+  "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+  "license": "cc-by-4.0",
+  "split": "valid",
+  "file": "toy.parquet",
+  "file_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "name": "9002_B. Index of a Maximum",
+  "problem_id": "p-9002",
+  "selection": {
+    "seed": "p-9002",
+    "max_correct": 40,
+    "max_incorrect": 30
+  },
+  "correct": [
+    {
+      "file": "solutions/correct/000.py",
+      "index": 1,
+      "language": "python3",
+      "sha256": "7e2d7baf86b36e12ae9e2b44f4835d757b3a4cc896b570e85cbcbd4d115b5b80"
+    },
+    {
+      "file": "solutions/correct/001.py",
+      "index": 4,
+      "language": "python3",
+      "sha256": "a524d99ac8bd52ecee69e6bbd5981de3983be40da33db4c44126714c3207cbde"
+    },
+    {
+      "file": "solutions/correct/002.py",
+      "index": 7,
+      "language": "python3",
+      "sha256": "d0dc5712e046d1d9281c27d5243c21b689c9cb664860295e2945635eaf863946"
+    },
+    {
+      "file": "solutions/correct/003.py",
+      "index": 10,
+      "language": "python3",
+      "sha256": "891b0e9fe7ef0a5bc24711f628c381831ecf218c7427ec2b9d3b5f4c6ad9e587"
+    },
+    {
+      "file": "solutions/correct/004.py",
+      "index": 13,
+      "language": "python3",
+      "sha256": "1b6e20536504675b726d6ad8a1ba0fa6d44ccc85f0c55ba9cce42b6666635f2f"
+    },
+    {
+      "file": "solutions/correct/005.py",
+      "index": 16,
+      "language": "python3",
+      "sha256": "ad803338ff868e08100aca4bb5d534bf2adb210f4710ce2aef80073162036920"
+    },
+    {
+      "file": "solutions/correct/006.py",
+      "index": 19,
+      "language": "python3",
+      "sha256": "0d775646b11b9a711bd0ee77e4e2a8ac2530f38137715edddc81949db8f2983b"
+    }
+  ],
+  "incorrect": [
+    {
+      "file": "solutions/incorrect/000.py",
+      "index": 1,
+      "language": "python3",
+      "sha256": "b9612235a7ea256aa274b93856b8cabf4218acd6945867e0f8bed5a1fbeceb9e"
+    },
+    {
+      "file": "solutions/incorrect/001.py",
+      "index": 4,
+      "language": "python3",
+      "sha256": "58fe60c236edbaa0db7c7637da6d60fda4717d1b43dc07754683f64129f87c68"
+    },
+    {
+      "file": "solutions/incorrect/002.py",
+      "index": 7,
+      "language": "python3",
+      "sha256": "3e6cdc8783df67945f5c583375b08beb970aa96f99c727344b16ef609d956383"
+    },
+    {
+      "file": "solutions/incorrect/003.py",
+      "index": 10,
+      "language": "python3",
+      "sha256": "42559edc56150e218d6509b24e8da8cb5a5f6781377f18c394788ef5192b8300"
+    }
+  ],
+  "ref_b": "solutions/correct/000.py",
+  "tests": {
+    "tests/generated/000.in": "d82e8d961ef370b98a2de5ea0413d3f609404efcd82bca6086e9bb12687122ca",
+    "tests/generated/000.out": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2",
+    "tests/generated/001.in": "4cf854804b3f24904275d6f001baded88b7c181e261534623ee006f31fe5987a",
+    "tests/generated/001.out": "ef2720113758ccbceadaff55c6435d2bfe37ee81337621cc222471dc831356b5",
+    "tests/generated/002.in": "2e5591fecda7e7e5979b6c125a255e5458bab87f49c1e8a17ee208f6fd0a17e2",
+    "tests/generated/002.out": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2",
+    "tests/generated/003.in": "950410cc6fc9d5632349621f7ad4974a6d1f367d554cb75a250ddbf2c6b46655",
+    "tests/generated/003.out": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+    "tests/private/000.in": "41dd018a295aaa44a0d560d31aa5559bf916fccf498738031f4fcc11a207450d",
+    "tests/private/000.out": "929518d880d303db46ed5727b3cfb3326bbbcce50a97586a6a23b10d8ccc4885",
+    "tests/private/001.in": "7a75c25c0580768a08487de8ae3ad7fbb0d4033a425a6fffa784c517bcb2ebc3",
+    "tests/private/001.out": "82c1315e6c757f33c4a77ca58b2a184f5a88614470c05ec77f3d28918db6b8ae",
+    "tests/private/002.in": "9f163839d7a88f2c43a63ee9cac33f2fb3fc2b754b1b064edfb78e1f2a0cfcc2",
+    "tests/private/002.out": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2",
+    "tests/public/000.in": "d8598ef34f0c7370c14e562af38e6d5488e3d64fa6b509eb6501b4ee26d463b8",
+    "tests/public/000.out": "63e50714f29bc440e10a9357e84829c1dcc3ee954e0cd7b211bfa513daacbd1a",
+    "tests/public/001.in": "3e3e50b234839e1cb44929ac3174f228546e882c789f89b4345831ba71f2be6f",
+    "tests/public/001.out": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+  }
+}
