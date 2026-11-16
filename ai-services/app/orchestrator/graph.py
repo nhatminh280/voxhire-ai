@@ -26,6 +26,14 @@ from app.orchestrator.webhooks import build_webhooks
 _HISTORY_PAGE = 8  # checkpoints read per call of ``Session.webhooks_since``
 
 
+class WebhookHistoryGap(RuntimeError):
+    """``Session.webhooks_since`` could not find every webhook above ``seq``; ``found`` is what it did find."""
+
+    def __init__(self, found: list[dict[str, Any]]) -> None:
+        super().__init__("webhook history has a gap")
+        self.found = found
+
+
 class GraphState(TypedDict):
     ctx: dict[str, Any]            # InterviewContext as JSON
     pending: list[dict[str, Any]]  # events not applied yet
@@ -154,7 +162,8 @@ class Session:
         """Every webhook with ``seq`` above the given one, oldest first, read from the checkpoint history.
 
         Walks the history newest to oldest and stops once a checkpoint's ``webhook_seq`` is at or below ``seq``.
-        ``RuntimeError`` if a ``seq`` in ``seq+1 .. webhook_seq`` is missing (the checkpointer dropped history).
+        ``WebhookHistoryGap`` (a ``RuntimeError``) if a ``seq`` in ``seq+1 .. webhook_seq`` is missing (the
+        checkpointer dropped history); it carries what was found.
         """
         newest = self.ctx.webhook_seq
         found: dict[int, dict[str, Any]] = {}
@@ -176,5 +185,5 @@ class Session:
             else:
                 before = page[-1].config
         if any(n not in found for n in range(seq + 1, newest + 1)):
-            raise RuntimeError("webhook history has a gap")
+            raise WebhookHistoryGap([found[n] for n in sorted(found) if n <= newest])
         return [found[n] for n in range(seq + 1, newest + 1)]

@@ -198,3 +198,13 @@ def test_v2_hr_question_cannot_reuse_a_session_question_id():
     step = transition(ctx, _added(V2_T0 + 5, qid=ids[0]), RULES)
     assert step.rejected == "question id is already used by the session"
     assert step.ctx.hr_questions == []
+
+
+def test_v1_hr_question_may_reuse_a_planned_question_id():
+    """M2: the id check is v2 only; a v1 live question whose id equals a planned ``question_id`` is queued as before."""
+    ctx = at_state(S.in_qa)
+    planned = planned_qa(ctx)
+    assert planned
+    planned[0].question_id = "q-1"  # v1 plans normally leave it None; set one to hit the old collision
+    step = transition(ctx, _added(T0 + 170, qid="q-1"), RULES)
+    assert step.rejected is None and [h.id for h in step.ctx.hr_questions] == ["q-1"]

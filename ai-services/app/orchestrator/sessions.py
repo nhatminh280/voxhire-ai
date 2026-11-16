@@ -42,7 +42,7 @@ from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, UnsafeId, safe_errors
 from app.orchestrator.fsm import ai_speaks, hr_reminder_due, mic_line_due, observe_marks, silent
-from app.orchestrator.graph import Session
+from app.orchestrator.graph import Session, WebhookHistoryGap
 from app.orchestrator.hr_decision import hr_decision_of
 from app.orchestrator.outbox import MemoryOutbox, Outbox
 from app.orchestrator.ports import Ports
@@ -89,7 +89,7 @@ class SessionView(BaseModel):
     session_type: str | None = None
     mode: str | None = None
     duplicate: bool = False
-    last_seq: int = 0  # seq of the newest webhook (0 = none yet)
+    last_seq: int = 0  # seq of the newest webhook BUILT (0 = none yet, F19); the BE may see it ahead of delivery
     hr_decision: dict | None = None  # {"reason", "since", "options"} while the session waits for HR
     idle: bool = Field(default=False, exclude=True)  # a tick that changed nothing; never on the wire (sweep count)
 
@@ -611,13 +611,21 @@ class SessionStore(SweepMixin):
             if ctx.webhook_seq > hw:
                 now = self._clock()
 
-                def copy_hooks() -> int:  # one thread: the checkpoint read and the write
+                def copy_hooks() -> bool:  # one thread: the checkpoint read and the write; True = history had a gap
+                    gap = False
                     hooks = session.last_webhooks
                     if not (hooks and hooks[0]["seq"] == hw + 1 and hooks[-1]["seq"] == ctx.webhook_seq):
-                        hooks = session.webhooks_since(hw)
-                    return self.webhook_outbox.enqueue(hooks, now)
+                        try:
+                            hooks = session.webhooks_since(hw)
+                        except WebhookHistoryGap as lost:  # the saver dropped history: queue what is left (T10)
+                            hooks, gap = lost.found, True
+                    self.webhook_outbox.enqueue(hooks, now)
+                    return gap
 
-                await asyncio.to_thread(copy_hooks)
+                if await asyncio.to_thread(copy_hooks):
+                    # a seq hole the BE already handles (it reads the state by GET, spec 5.3); retrying would stall the
+                    # session's stream for good, so the mark moves on and the id leaves ``_unsynced``
+                    logger.error("session %s: webhook history has a gap (WebhookHistoryGap), stream skips ahead", sid)
                 hw = ctx.webhook_seq
                 if self.webhook_wake is not None:
                     self.webhook_wake.set()

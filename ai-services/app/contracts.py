@@ -1417,8 +1417,10 @@ class WorkerLost(_Event):
 
     Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it. Two steps, told apart by ``silent_s``:
     below ``worker_lost_hr_s`` it is the notice (``NotifyHr worker_lost``, nothing else changes); from there a
-    screening/ai session goes to ``awaiting_hr``. The store sends the notice step with ``silent_s`` capped at
-    ``worker_lost_hr_s - 1``, so a late sweeper still tells HR first and escalates one round later.
+    screening/ai session in a part (``in_*``) goes to ``awaiting_hr``. In ``precheck`` that second step does not
+    escalate: HR hears once (the notice) and the 15' limit ends the session as ``precheck_failed``. The store sends
+    the notice step with ``silent_s`` capped at ``worker_lost_hr_s - 1``, so a late sweeper still tells HR first and
+    escalates one round later.
     """
 
     type: Literal["worker_lost"] = "worker_lost"

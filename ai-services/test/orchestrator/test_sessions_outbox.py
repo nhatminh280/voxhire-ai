@@ -108,6 +108,38 @@ async def test_enqueue_failure_is_repaired_from_history(store, clock, outbox, mo
     assert store._unsynced == set()
 
 
+async def test_a_history_gap_queues_what_is_left_and_moves_the_mark_on(store, outbox, monkeypatch, caplog):
+    """T10(1): the saver lost a step. The copy queues the rest, moves the high-water to the newest seq, logs one ERROR
+    and leaves ``_unsynced``; the next event is copied from there (the BE sees the seq hole and reads by GET)."""
+    from app.orchestrator.graph import Session, WebhookHistoryGap
+    await store.create_v2(SPEC)
+    _failing(monkeypatch, outbox, 2)
+    await store.send(SID, JOINED)
+    await store.send(SID, PRECHECK)
+    assert _seqs(outbox) == [] and store._unsynced == {SID}
+    real = Session.webhooks_since
+
+    def with_a_hole(self, seq):
+        hooks = real(self, seq)
+        raise WebhookHistoryGap([h for h in hooks if h["seq"] != 2])
+
+    monkeypatch.setattr(Session, "webhooks_since", with_a_hole)
+    with caplog.at_level("INFO"):
+        await store.sweep_due()
+        await store.sweep_due()  # nothing left to repair: no second line
+    ctx = await _state(store, SID)
+    assert ctx.webhook_seq > 2
+    assert _seqs(outbox) == [n for n in range(1, ctx.webhook_seq + 1) if n != 2]
+    assert outbox.high_water(SID) == store._webhook_hw[SID] == ctx.webhook_seq
+    assert store._unsynced == set()
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= 40 and "gap" in r.getMessage()]
+    assert len(errors) == 1 and "WebhookHistoryGap" in errors[0] and SID in errors[0]
+    monkeypatch.undo()
+    await store.send(SID, {"type": "tick"})
+    after = await _state(store, SID)
+    assert max(_seqs(outbox)) == after.webhook_seq and 2 not in _seqs(outbox)
+
+
 async def test_the_next_good_call_copies_what_the_failed_ones_missed(store, outbox, monkeypatch):
     await store.create_v2(SPEC)
     _failing(monkeypatch, outbox, 1)

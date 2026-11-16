@@ -902,8 +902,9 @@ def _submitted(c: InterviewContext, e: PartSubmitted, r: TimingRules) -> list[Ef
 
 def _closed_at(c: InterviewContext, at: float, early: bool) -> float:
     """When a part closed: a time-up close is anchored at the part's own deadline, even when a rejoin / a later event
-    only notices it now (spec 5.1: BE saves up to ``closed_at`` + 3 s); an early submit closes at ``at``."""
-    return at if early or c.deadline is None else min(at, c.deadline)
+    only notices it now (spec 5.1: BE saves up to ``closed_at`` + 3 s); an early submit closes at ``at``. v1 keeps
+    ``at`` (its ``submitted_at`` is the event time, as before)."""
+    return at if early or c.deadline is None or not is_v2(c) else min(at, c.deadline)
 
 
 def _close_part(c: InterviewContext, part: str, index: int | None, reason: str, at: float) -> None:
@@ -1498,7 +1499,7 @@ def _hr_question(c: InterviewContext, e: HrQuestionAdded, r: TimingRules) -> lis
         raise Rejected(reason)
     if any(h.id == e.id for h in c.hr_questions):
         raise Rejected(f"question {e.id!r} is already queued")
-    if any(q.question_id == e.id for q in planned_qa(c)):
+    if is_v2(c) and any(q.question_id == e.id for q in planned_qa(c)):  # v1 ids are free text: not checked
         raise Rejected("question id is already used by the session")
     if len(c.hr_questions) >= MAX_HR_LIVE_QUESTIONS:
         raise Rejected(f"at most {MAX_HR_LIVE_QUESTIONS} HR questions per session")
