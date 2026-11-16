@@ -238,7 +238,8 @@ def wire_proctoring_v2(
     Only ``proctor:violation`` messages relayed by the backend (server SDK send, no participant: P12) count; they
     carry the backend's ``server_ts`` (the signal time) and the browser's ``ts``. Each accepted high-severity signal
     goes to a ``StableCheckpointBook``; HR sees it live (``ui:proctor_count``; ``ui:proctor_checkpoint`` when a mark
-    opens; ``ui:proctor_checkpoints`` when a merge changed the marks and when an HR tab joins), through
+    opens; ``ui:proctor_checkpoints`` with every mark, superseded ones and their pointer included, when a merge changed
+    the marks and when an HR tab joins), through
     ``publish_to_hr`` only. The marks go to the Orchestrator with ``send_event({"type": "proctor_checkpoints", ...})``
     (the driver's send, behind its send lock); a rejection in a 200 reply (cap of 1000 marks per session) is logged
     as a count and not retried (F15). When the session closes (``closed`` or the job shutting down) ONE last push
@@ -288,7 +289,8 @@ def wire_proctoring_v2(
     def _publish_marks() -> None:
         _to_hr({
             "type": "ui:proctor_checkpoints",
-            "checkpoints": [c.model_dump(mode="json") for c in book.all() if c.superseded_by is None],
+            # superseded marks too, with their pointer: the HR page merges by id and only learns a mark is gone from it
+            "checkpoints": [c.model_dump(mode="json") for c in book.all()],
         })
 
     async def _push(cps: list[ProctorCheckpoint]) -> bool:

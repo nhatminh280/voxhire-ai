@@ -464,7 +464,10 @@ async def test_a_merge_tells_hr_the_marks_again_and_the_count_drops():
     rig.signal("gaze_away", server_ts=t + 7)
     await _until(lambda: rig.room.of_type("ui:proctor_checkpoints"))
     snapshot = rig.room.of_type("ui:proctor_checkpoints")[-1][0]["checkpoints"]
-    assert len(snapshot) == 1 and snapshot[0]["superseded_by"] is None
+    assert len(snapshot) == 2  # the merged-away mark is there too, so HR's page can drop it
+    keeper = [c for c in snapshot if c["superseded_by"] is None]
+    gone = [c for c in snapshot if c["superseded_by"] is not None]
+    assert len(keeper) == 1 and len(gone) == 1 and gone[0]["superseded_by"] == keeper[0]["checkpoint_id"]
     assert rig.room.of_type("ui:proctor_count")[-1][0]["count"] == 1
 
 
@@ -480,6 +483,20 @@ async def test_an_hr_tab_that_joins_late_gets_the_marks():
     await _until(lambda: rig.room.of_type("ui:proctor_checkpoints"))
     assert len(rig.room.of_type("ui:proctor_checkpoints")) == 1
     assert len(rig.room.of_type("ui:proctor_checkpoints")[0][0]["checkpoints"]) == 1
+
+
+async def test_an_hr_tab_that_joins_after_a_merge_gets_the_superseded_mark_with_its_pointer():
+    rig = Rig()
+    t = time.time()
+    for ts in (t, t + 15, t + 7):
+        rig.signal("gaze_away", server_ts=ts)
+    await _until(lambda: rig.room.of_type("ui:proctor_checkpoints"))
+    before = len(rig.room.of_type("ui:proctor_checkpoints"))
+    rig.room.emit("participant_connected", SimpleNamespace(identity="hr-s1-2"))
+    await _until(lambda: len(rig.room.of_type("ui:proctor_checkpoints")) > before)
+    snapshot = rig.room.of_type("ui:proctor_checkpoints")[-1][0]["checkpoints"]
+    assert sorted(c["superseded_by"] is None for c in snapshot) == [False, True]
+    assert rig.room.of_type("ui:proctor_count")[-1][0]["count"] == 1
 
 
 async def test_final_push_sends_all_then_worker_closed():
