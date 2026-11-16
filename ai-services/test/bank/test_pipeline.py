@@ -209,6 +209,23 @@ def test_js_unsafe_integer_in_a_non_large_test_drops_javascript_not_the_problem(
     assert not [c for c in judge.calls if c.language == "javascript" and c.path == "/run"], "không một lần chạy JS nào được gửi sau khi đã biết có số không an toàn"
 
 
+def test_atomic_write_creates_files_with_the_users_umask_not_mkstemp_0600(tmp_path):
+    # I2 (chạy thật): `build` ghi bank-<v>.json qua mkstemp nên file ra 0600; gói kho phải đọc được bởi tài khoản khác (BE) như mọi file tạo bình thường
+    import os
+    import stat
+
+    old = os.umask(0o022)
+    try:
+        pipeline._atomic_write(tmp_path / "x" / "a.json", "{}\n")
+        os.umask(0o077)
+        pipeline._atomic_write(tmp_path / "b.json", "{}\n")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((tmp_path / "x" / "a.json").stat().st_mode) == 0o644
+    assert stat.S_IMODE((tmp_path / "b.json").stat().st_mode) == 0o600  # umask chặt thì file chặt
+    assert not list(tmp_path.rglob(".*.tmp*"))
+
+
 def test_capacity_gate_fails_right_after_step3(toy_env):
     python_only(toy_env)
     judge = judge_for(toy_env)

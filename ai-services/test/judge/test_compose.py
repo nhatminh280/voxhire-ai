@@ -201,3 +201,17 @@ def test_render_services_failure_message_has_only_stderr_tail(monkeypatch):
     with pytest.raises(AssertionError) as e:
         render_services([BASE])
     assert "boom" in str(e.value) and FAKE_KEY not in str(e.value)
+
+
+def test_docker_tests_skip_with_a_clear_reason_when_the_cli_is_missing(tmp_path):
+    """#14: không có docker CLI thì các test `docker compose config` skip với lý do rõ (không lỗi, không chạy gì)."""
+    import sys
+
+    root = Path(__file__).resolve().parents[2]
+    env = {"PATH": str(tmp_path), "HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"}  # thư mục rỗng: không có `docker`
+    out = subprocess.run(
+        [sys.executable, "-m", "pytest", "test/judge/test_compose.py", "-k", "rendered_config", "-rs", "-q", "-p", "no:cacheprovider"],
+        cwd=root, env=env, capture_output=True, text=True, timeout=120,
+    )  # fmt: skip
+    assert out.returncode == 0, out.stdout[-800:] + out.stderr[-300:]
+    assert "4 skipped" in out.stdout and "docker CLI not installed" in out.stdout and "failed" not in out.stdout
