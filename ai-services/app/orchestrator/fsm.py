@@ -12,6 +12,7 @@ own time, so one long fast-forward crosses several deadlines correctly.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -50,6 +51,8 @@ from app.contracts import (
     InterviewContext,
     InterviewRequest,
     InterviewState,
+    JudgeRecord,
+    JudgeResult,
     LinkReady,
     NotifyHr,
     PartIntro,
@@ -1199,6 +1202,32 @@ def _code_run(c: InterviewContext, e: CodeRun, r: TimingRules) -> list[Effect]:
     return [] if silent(c) else [RequestAgentTurn(trigger="code_run")]
 
 
+_JUDGE_STATES = IN_SESSION | {S.disconnected, S.awaiting_hr, S.failed, S.evaluating, S.completed}
+
+
+def _judge_result(c: InterviewContext, e: JudgeResult, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.1): keep the newest judge result of a problem that has closed. No effect, no webhook.
+
+    The result must name the problem the session holds (id + version) and its ``code_sha256`` must match ``code``.
+    In ``completed`` it is only stored: đợt 3 rebuilds the code part (``report.updated`` ``cause=judge_late``).
+    """
+    if not is_v2(c):
+        raise Rejected("judge_result is a v2 event")
+    _expect(c, *_JUDGE_STATES)
+    if not any(p.part == "coding" and p.problem_index == e.problem_index for p in c.closed_parts):
+        raise Rejected(f"problem {e.problem_index} is not closed")
+    block = c.spec.oa.coding if c.spec.oa is not None else c.spec.human
+    problems = block.problems if block is not None else []
+    if e.problem_index >= len(problems) or (problems[e.problem_index].id, problems[e.problem_index].version) \
+            != (e.problem_id, e.version):
+        raise Rejected("problem id / version does not match the session's problem")
+    if hashlib.sha256(e.code.encode("utf-8")).hexdigest() != e.code_sha256:  # pydantic already refused a lone surrogate
+        raise Rejected("code_sha256 does not match the code")
+    data = e.model_dump(exclude={"type", "ts", "event_id"})
+    c.judge_results[str(e.problem_index)] = JudgeRecord(**data, received_at=e.ts)
+    return []
+
+
 def _signal(c: InterviewContext, e: SignalReceived, r: TimingRules) -> list[Effect]:
     _expect(c, *IN_SESSION)
     c.signals.append(SignalRecord(signal=e.signal, phase=phase_of(c)))  # kept for a stateless Proctor
@@ -1447,6 +1476,7 @@ _HANDLERS: dict[str, Handler] = {
     "candidate_mic": _mic,
     "code_snapshot": _snapshot,
     "code_run": _code_run,
+    "judge_result": _judge_result,
     "signal_received": _signal,
     "episodes_detected": _episodes,
     "hr_decision": _hr,

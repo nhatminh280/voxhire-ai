@@ -228,6 +228,16 @@ def test_event_for_the_wrong_session_type_is_422(client):
     assert r.json()["detail"] == [{"loc": ["type"], "type": "not_for_session_type"}]
 
 
+def test_judge_result_over_http_on_screening_is_422(client):
+    _create(client)
+    body = {"type": "judge_result", "event_id": "e1", "ts": 1, "problem_index": 0, "problem_id": "p1", "version": 1,
+            "language": "python", "trigger": "submit", "status": "ok", "code": "x", "groups": {}, "score": None,
+            "code_sha256": "0" * 64, "judge_version": "1.0.0"}
+    r = client.post(EVENTS, json=body, headers=HB)
+    assert r.status_code == 422
+    assert r.json()["detail"] == [{"loc": ["type"], "type": "not_for_session_type"}]
+
+
 def test_worker_reads_view_and_vocabulary_but_not_asr_log(client_asr):
     _create(client_asr)
     assert client_asr.get(f"/sessions/{SID}", headers=HW).status_code == 200

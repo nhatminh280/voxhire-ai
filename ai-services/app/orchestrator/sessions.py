@@ -68,7 +68,7 @@ _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before
 # the glue adds inside a worker's call stays worker-delivered.
 BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
                             "code_run", "signal_received", "hr_decision", "review_submitted",
-                            "hr_question_added", "candidate_rejoin_started"})
+                            "hr_question_added", "candidate_rejoin_started", "judge_result"})
 
 
 class SessionView(BaseModel):

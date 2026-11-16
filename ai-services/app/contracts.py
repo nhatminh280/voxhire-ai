@@ -25,7 +25,7 @@ import logging
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -1006,6 +1006,42 @@ class ClosedPart(BaseModel):
     closed_at: float
 
 
+class JudgeGroup(BaseModel):
+    """v2: passed / total of one test group (``sample`` / ``basic`` / ``edge`` / ``large``) in a judge result (spec 7.1)."""
+
+    passed: int = Field(..., ge=0)
+    total: int = Field(..., ge=0)
+
+    @model_validator(mode="after")
+    def _counts(self) -> "JudgeGroup":
+        if self.passed > self.total:
+            raise ValueError("passed must be <= total")
+        return self
+
+
+class _JudgeData(BaseModel):
+    """What the judge said about one closed coding problem (spec 5.1 ``judge_result``). Bounds are Claude chọn."""
+
+    problem_index: int = Field(..., ge=0)
+    problem_id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    language: Literal["python", "javascript"]
+    trigger: Literal["submit", "time_up", "section_end", "ended"]
+    status: Literal["ok", "judge_error", "timeout"]
+    code: str = Field(..., max_length=100_000)  # the code the judge ran: the BE is the source of code (spec 5.1)
+    code_sha256: str = Field(..., pattern="^[0-9a-f]{64}$")
+    groups: dict[Annotated[str, StringConstraints(min_length=1, max_length=32)], JudgeGroup] = Field(
+        default_factory=dict, max_length=10)
+    score: int | None = Field(None, ge=0, le=100)  # computed at the judge; None when it failed or nothing hidden ran
+    judge_version: str = Field(..., min_length=1, max_length=32)
+
+
+class JudgeRecord(_JudgeData):
+    """v2: the newest judge result kept for a problem (``InterviewContext.judge_results``; Wave 3's Inspector reads it)."""
+
+    received_at: float
+
+
 class AsrReplacement(BaseModel):
     """One change the ASR fixer made to the raw STT text (counts toward the audit trail, never scored)."""
 
@@ -1235,6 +1271,12 @@ class CodeRun(_Event):
         return self
 
 
+class JudgeResult(_Event, _JudgeData):
+    """v2 (spec 5.1): the BE sends the judge's result of a closed coding problem; the newest one per problem is kept."""
+
+    type: Literal["judge_result"] = "judge_result"
+
+
 class SignalReceived(_Event):
     type: Literal["signal_received"] = "signal_received"
     signal: ProctorSignal
@@ -1336,7 +1378,7 @@ Event = Annotated[
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted,
+        HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted, JudgeResult,
     ],
     Field(discriminator="type"),
 ]
@@ -1348,7 +1390,7 @@ EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
-    "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started",
+    "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started", "judge_result",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost"})
@@ -1481,6 +1523,7 @@ class InterviewContext(BaseModel):
     last_run: RunResult | None = None
     problem_results: list[ProblemResult] = Field(default_factory=list)
     closed_parts: list[ClosedPart] = Field(default_factory=list)  # v2: every quiz / problem that closed, with its reason
+    judge_results: dict[str, JudgeRecord] = Field(default_factory=dict)  # v2: newest judge result per closed problem (key = index as str); not a live field
     post_problem_open: bool = False  # waiting for the complexity answer (I14.6)
     silence_due: float | None = None        # when the next silence nudge is due (I21.4)
     last_candidate_at: float | None = None  # last time the candidate spoke
