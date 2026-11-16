@@ -483,3 +483,13 @@ async def test_resend_with_postgres_registry_returns_the_same_reply(postgres_reg
     again = await store.send(sid, SPOKE, caller="worker")
     assert first.actions and again.duplicate and again.actions == first.actions
     assert again.progress == first.progress
+
+
+async def test_view_last_seq_is_the_newest_webhook_seq(store):
+    view = await store.create_v2(SPEC)
+    assert view.last_seq == 0
+    view = await store.send(SID, JOINED)
+    assert view.last_seq > 0
+    assert (await store.get(SID)).last_seq == view.last_seq
+    again = await store.send(SID, PRECHECK)
+    assert again.last_seq >= view.last_seq

@@ -86,7 +86,7 @@ class SessionView(BaseModel):
     session_type: str | None = None
     mode: str | None = None
     duplicate: bool = False
-    last_seq: int = 0  # wave 1: no webhook yet
+    last_seq: int = 0  # seq of the newest webhook (0 = none yet)
     hr_decision: dict | None = None  # {"reason", "since", "options"} while the session waits for HR
     idle: bool = Field(default=False, exclude=True)  # a tick that changed nothing; never on the wire (sweep count)
 
@@ -570,7 +570,7 @@ class SessionStore(SweepMixin):
                            rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
                                          if fx.get("type") == "reply_retracted"),
-                           progress=progress, hr_questions=hr_questions_of(ctx), **extra)
+                           progress=progress, hr_questions=hr_questions_of(ctx), last_seq=ctx.webhook_seq, **extra)
 
     async def _index(self, ctx: InterviewContext) -> None:
         """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).

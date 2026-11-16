@@ -1442,6 +1442,7 @@ class InterviewContext(BaseModel):
     spec: SessionCreate | None = None      # v2: the creation body (None = a v1 session)
     create_hash: str | None = None         # v2: session_body_hash(spec), compared on a repeated create
     applied_event_ids: list[str] = Field(default_factory=list)  # v2: ``event_id`` of every event the FSM took (even a rejected one)
+    webhook_seq: int = 0                   # v2: ``seq`` of the newest webhook built (not a live field: survives a reschedule)
     plan: PlanContract | None = None
     assignment: AssignmentContract | None = None
     link: str | None = None
