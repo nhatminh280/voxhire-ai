@@ -817,12 +817,21 @@ async def _run_orchestrator_session(
                                    # candidate speaking / an STT request running: the tracked FINALs do not expire
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0)
     closed = asyncio.Event()
+    # v2: the proctoring close push (+ worker_closed) starts on its own event, set only AFTER the leave sequence has sent
+    # (or skipped) candidate_left: both use the driver's send lock and candidate_left waits for it only 0.5 s
+    proctor_closed = asyncio.Event()
     mic = MicWatch()  # S2: the candidate's own mic mute state
     if v2 is None:
         _wire_proctoring(ctx, closed, backend, interview_id)
     else:  # marks go only to the Orchestrator; the reader of the room's t0 feeds candidate_joined
-        t0_box[0] = wire_proctoring_v2(ctx, closed, interview_id, driver.send_event, v2.job_id)
+        t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, interview_id, driver.send_event, v2.job_id)
         wire_voice_reports(session, driver, closed)
+
+        @ctx.room.on("disconnected")
+        def _on_room_gone(*_) -> None:  # noqa: ANN002
+            # The worker's own disconnect (kicked by a newer job, room closed): RoomIO does not close the session for
+            # it, so stop the loop here. candidate_out is left alone: nothing is said about the candidate.
+            closed.set()
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
     @session.on("close")
@@ -985,7 +994,12 @@ async def _run_orchestrator_session(
     if v2 is None:
         await _leave_orchestrator_room(ctx, driver)
     else:  # F6: candidate_left only if the candidate is the one who left, not when this worker was kicked
-        await _leave_orchestrator_room(ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S)
+        try:
+            await _leave_orchestrator_room(
+                ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S
+            )
+        finally:
+            proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
     if background:  # let an in-flight drop/rejoin finish before cancelling what is left
         await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)
     for task in list(background):

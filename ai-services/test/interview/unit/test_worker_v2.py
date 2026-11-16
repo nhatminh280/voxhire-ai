@@ -70,6 +70,7 @@ class FakeRoom:
 
     async def disconnect(self) -> None:
         self.disconnected = True
+        self.emit("disconnected", "client_initiated")  # like the real ``Room.disconnect()``
 
     def of_type(self, kind: str) -> list[tuple[dict, list[str] | None]]:
         return [(m, to) for m, to in self.sent if m.get("type") == kind]
@@ -710,7 +711,7 @@ async def test_ai_mode_worker_kick_after_a_candidate_drop_and_return_says_nothin
     ctx.room.emit("participant_connected", person(CAND))  # ...and the candidate is back
     await until(lambda: types(client).count("candidate_rejoined") == 2)
     n = types(client).count("candidate_left")
-    session.emit("close", None)  # a newer job took agent-<sid>: the worker is kicked
+    ctx.room.emit("disconnected", "duplicate_identity")  # a newer job took agent-<sid>: the worker is kicked
     await finish(task)
     assert closed_calls == [{"candidate_gone": False}]
     assert types(client).count("candidate_left") == n
@@ -834,3 +835,121 @@ async def test_a_view_that_is_not_an_object_counts_as_unreachable(monkeypatch):
     ctx = FakeCtx()
     await finish(run(ctx))
     assert ctx.log == [] and len(ctx.shutdowns) == 1 and client.events == []
+
+
+# ---------- fix round 1: the worker's own room disconnect, and the order at close ----------
+
+def violation_msg(kind: str = "gaze_away") -> SimpleNamespace:
+    return SimpleNamespace(
+        data=json.dumps({"type": "proctor:violation", "kind": kind, "severity": "high",
+                         "server_ts": time.time()}).encode(), participant=None)
+
+
+async def test_ai_mode_room_disconnect_closes_the_job_without_candidate_left(monkeypatch):
+    """A kick (DUPLICATE_IDENTITY / ``lk kick``) disconnects the worker's room; RoomIO does not close the AgentSession for it."""
+    client, ctx, session = ai_setup(monkeypatch, "in_qa", script={
+        "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")], "tick": [view("in_qa")]})
+    ctx.room.remote_participants[CAND] = person(CAND)
+    closed_calls = spy_session_closed(monkeypatch)
+    task = run(ctx)
+    await until(lambda: "tick" in types(client))
+    left = types(client).count("candidate_left")
+    ctx.room.emit("disconnected", "duplicate_identity")  # the room goes; the session is NOT closed
+    await finish(task)
+    ticks = types(client).count("tick")
+    await asyncio.sleep(0.1)
+    assert types(client).count("tick") == ticks  # the old worker no longer ticks beside the new one
+    assert closed_calls == [{"candidate_gone": False}]
+    assert types(client).count("candidate_left") == left
+    await until(lambda: "worker_closed" in types(client))  # prompt: the leave skipped candidate_left
+    assert "worker_degraded" not in types(client) and "agent_spoke" not in types(client)
+
+
+async def test_say_failure_reports_nothing_once_the_job_is_closing():
+    rig = V2Rig(silent=False)
+    closed = asyncio.Event()
+    worker_v2.wire_voice_reports(FakeSession([]), rig.driver, closed)
+    closed.set()
+    rig.driver.on_say_failed()
+    await asyncio.sleep(0.05)
+    assert "worker_degraded" not in rig.types
+    live = V2Rig(silent=False)
+    worker_v2.wire_voice_reports(FakeSession([]), live.driver, asyncio.Event())
+    live.driver.on_say_failed()
+    await until(lambda: "worker_degraded" in live.types)
+
+
+def _before(events: list[str], first: str, later: str) -> bool:
+    """The last ``first`` comes before the last ``later``."""
+    last = lambda name: max(i for i, t in enumerate(events) if t == name)  # noqa: E731
+    return last(first) < last(later)
+
+
+async def test_ai_clean_leave_sends_candidate_left_before_the_final_push_and_worker_closed(monkeypatch):
+    client, ctx, session = ai_setup(monkeypatch, "in_qa", script={
+        "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")], "tick": [view("in_qa")]})
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client))
+    ctx.room.emit("data_received", violation_msg())
+    await until(lambda: "proctor_checkpoints" in types(client))
+    client.delay = 0.05  # a slow server widens the race for the driver's send lock
+    del ctx.room.remote_participants[CAND]
+    ctx.room.emit("participant_disconnected", person(CAND, reason=CLIENT_INITIATED))
+    session.emit("close", None)
+    await finish(task)
+    await until(lambda: "worker_closed" in types(client))
+    events = types(client)
+    assert events.count("proctor_checkpoints") == 2  # the live push and the final one
+    assert _before(events, "candidate_left", "proctor_checkpoints") and _before(events, "candidate_left", "worker_closed")
+
+
+async def test_oa_clean_leave_sends_candidate_left_before_the_final_push_and_worker_closed(monkeypatch):
+    forbid_voice(monkeypatch)
+    client = SessionClient("oa", None, "in_quiz")
+    use_client(monkeypatch, client)
+    ctx = FakeCtx()
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: "tick" in types(client))
+    ctx.room.emit("data_received", violation_msg())
+    await until(lambda: "proctor_checkpoints" in types(client))
+    client.delay = 0.05
+    del ctx.room.remote_participants[CAND]
+    ctx.room.emit("participant_disconnected", person(CAND, reason=CLIENT_INITIATED))
+    await until(lambda: "candidate_left" in types(client))
+    client.script["tick"] = [view("awaiting_hr")]  # the server ends it
+    await finish(task)
+    await until(lambda: "worker_closed" in types(client))
+    events = types(client)
+    assert events.count("proctor_checkpoints") == 2
+    assert _before(events, "candidate_left", "proctor_checkpoints") and _before(events, "candidate_left", "worker_closed")
+
+
+async def test_the_leave_sequences_own_room_disconnect_does_not_start_the_proctor_close(monkeypatch):
+    """``Room.disconnect()`` emits ``disconnected`` in the middle of the leave: the close push must wait for the leave."""
+    forbid_voice(monkeypatch)
+    client = SessionClient("oa", None, "in_quiz", script={"tick": [view("awaiting_hr")]})
+    use_client(monkeypatch, client)
+    ctx = FakeCtx()
+    ctx.room.remote_participants[CAND] = person(CAND)
+    order: list[str] = []
+    orig = OrchestratorDriver.on_session_closed
+
+    async def spy(self, **kw):
+        order.append("on_session_closed:start")
+        await orig(self, **kw)
+        order.append("on_session_closed:done")
+
+    monkeypatch.setattr(OrchestratorDriver, "on_session_closed", spy)
+    real_send = client.send
+
+    async def send(sid, event):
+        if event["type"] == "worker_closed":
+            order.append("worker_closed")
+        return await real_send(sid, event)
+
+    client.send = send
+    await finish(run(ctx))
+    await until(lambda: "worker_closed" in order)
+    assert order.index("on_session_closed:done") < order.index("worker_closed")

@@ -269,6 +269,9 @@ async def _run_silent(
     from app.agents.interview import agent as agent_mod  # lazy: agent.py imports this module
 
     closed = asyncio.Event()
+    # the proctoring close push (+ worker_closed) waits for the leave sequence: it shares the driver's send lock with
+    # candidate_left, which waits for that lock only 0.5 s
+    proctor_closed = asyncio.Event()
     t0_box: list[Callable[[], float | None]] = [lambda: None]  # the proctor t0 exists only after the wiring below
     driver = OrchestratorDriver(
         client,
@@ -285,7 +288,7 @@ async def _run_silent(
     driver.set_mode(view)
     mirror = HrMirrorV2(ctx.room, sid)
     driver.on_view = mirror.on_view
-    t0_box[0] = wire_proctoring_v2(ctx, closed, sid, driver.send_event, job_id)
+    t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, sid, driver.send_event, job_id)
 
     gone = False  # the candidate is out of the room right now (F6: the only reason to send candidate_left on close)
     away = False
@@ -367,10 +370,12 @@ async def _run_silent(
             await _tick_loop(driver, closed)
         # the leave sequence of v1 (R13): disconnect, tell the server (F6: only if the candidate is gone), end the job
         await agent_mod._leave_orchestrator_room(ctx, driver, candidate_gone=gone, close_timeout_s=CLOSE_TIMEOUT_S)
+        proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
         if background:  # let an in-flight drop / rejoin finish before cancelling what is left
             await asyncio.wait(set(background), timeout=_BACKGROUND_WAIT_S)
     finally:
-        closed.set()  # stops the transcriber and starts the proctoring close push
+        closed.set()  # stops the transcriber
+        proctor_closed.set()  # (a job that failed before the leave still closes its marks)
         for task in list(background):
             task.cancel()
 
