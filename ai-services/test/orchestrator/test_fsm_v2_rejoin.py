@@ -51,12 +51,21 @@ def test_second_start_during_the_hold_changes_nothing():
     assert step.ctx.deadline == c.deadline and step.ctx.rejoin_hold_until == c.rejoin_hold_until
 
 
-def test_start_after_the_hold_ended_holds_again():
+def test_second_start_in_the_same_window_does_not_hold_again():
     c = v2_apply(_left(), CandidateRejoinStarted(ts=L + 100))  # hold to L + 160, deadline L + 360
-    c = v2_apply(c, CandidateRejoinStarted(ts=L + 200))  # window ran on: 160 s left of it
-    left = (L + 100 + HOLD + 200) - (L + 200)
-    assert c.rejoin_hold_until == L + 200 + HOLD and c.deadline == L + 200 + HOLD + left
-    assert c.deadline == L + 360 + 60
+    step = transition(c, CandidateRejoinStarted(ts=L + 200), RULES)  # the hold has ended
+    assert step.rejected is None and step.effects == []
+    assert step.ctx.deadline == L + 360 and step.ctx.rejoin_hold_until == L + 160
+    c = v2_apply(c, CandidateRejoinStarted(ts=L + 261), CandidateRejoinStarted(ts=L + 322))  # a start every ~61 s
+    assert c.deadline == L + 360
+    c = v2_apply(c, Tick(ts=L + 360))
+    assert c.state == S.awaiting_hr and c.hr_reason == "candidate_left"
+
+
+def test_a_new_window_after_rejoin_holds_again():
+    c = v2_apply(_left(), CandidateRejoinStarted(ts=L + 100), CandidateRejoined(ts=L + 120))
+    c = v2_apply(c, CandidateLeft(ts=L + 500), CandidateRejoinStarted(ts=L + 550))
+    assert c.rejoin_hold_until == L + 550 + HOLD and c.deadline == L + 550 + HOLD + (WINDOW - 50)
 
 
 def test_hold_pushes_the_expiry_out():

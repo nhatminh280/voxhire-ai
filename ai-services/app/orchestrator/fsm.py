@@ -585,14 +585,15 @@ def _continue(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
 def _rejoin_started(c: InterviewContext, e: CandidateRejoinStarted, r: TimingRules) -> list[Effect]:
     """v2 (spec 3.5): the BE handed the candidate a join token. The time from the token to the worker's
     ``candidate_rejoined`` is the BE's dispatch delay, not the candidate's, so the rejoin window stands still
-    for ``rejoin_hold_s`` and then runs on with what was left. A second start inside a hold changes nothing.
+    for ``rejoin_hold_s`` and then runs on with what was left. One hold per window: a later start in the same
+    window changes nothing, so the BE cannot keep a window alive for ever (``_rejoined`` / ``_continue`` start a new one).
     In ``awaiting_hr`` only HR is told; every other state ignores it (the candidate is not away).
     """
     if not is_v2(c):
         raise Rejected("candidate_rejoin_started is for v2 sessions")
     if c.state == S.awaiting_hr:
         return [NotifyHr(kind="candidate_back", message="Ứng viên mở lại link; buổi vẫn chờ HR quyết")]
-    if c.state != S.disconnected or (c.rejoin_hold_until is not None and c.rejoin_hold_until > e.ts):
+    if c.state != S.disconnected or c.rejoin_hold_until is not None:
         return []
     left = max(0.0, c.deadline - e.ts)
     c.rejoin_hold_until = e.ts + r.rejoin_hold_s
