@@ -101,21 +101,6 @@ def test_stdin_memory_is_max_of_problem_and_source_capped(toy_env):
         assert make_ctx(toy_env).stdin_memory_mb == want
 
 
-# ---------------------------------------------------------------------------------------------------------------- token compare
-
-@pytest.mark.parametrize(
-    "got, want, ok",
-    [
-        ("7\n", "7", True), ("1  2\n3", "1 2 3\n", True), ("7.0", "7", True), ("1.0000001", "1", True), ("1e-7", "0", True),
-        ("0.5", "0.50000000", True), ("2", "3", False), ("1 2", "1 2 3", False), ("", "", True), ("", "0", False),
-        ("abc", "abd", False), ("YES", "yes", False), ("1.01", "1", False), ("9" * 400, "8" * 400, False), ("9" * 400, "9" * 400, True),
-        ("-0", "0", True), ("1_0", "10", False), ("nan", "nan", True), ("inf", "1", False), ("+5", "5", True),
-    ],
-)  # fmt: skip
-def test_tokens_match(got, want, ok):
-    assert steps.tokens_match(got, want) is ok
-
-
 # ---------------------------------------------------------------------------------------------------------------- bước 1
 
 def test_step1_passes_on_toy(toy_ctx):
@@ -180,14 +165,15 @@ def test_step1_fails_when_output_lines_do_not_match_cases(toy_env):
 
 
 def test_step1_flags_bad_source_correct(toy_env):
-    put_solution(toy_env, "correct", "003.py", "print(0)\n")  # sai
+    put_solution(toy_env, "correct", "003.py", "import sys\nd = sys.stdin.read().split()\nprint('\\n'.join(['0'] * int(d[0])))\n")  # đúng số dòng, sai giá trị
     put_solution(toy_env, "correct", "004.py", "import sys\nsys.exit(2)\n")  # lỗi chạy
+    put_solution(toy_env, "correct", "005.py", "print(0)\n")  # một dòng cho nhiều ca: adapter không tách được output
     ctx = make_ctx(toy_env)
     report = step1_convert(ctx)
-    assert report.source_correct_total == 7 and report.source_correct_bad == 2 and report.source_correct_kept == 5
-    assert report.source_correct_bad_ids == ["solutions/correct/003.py", "solutions/correct/004.py"]
-    assert report.source_correct_bad_reasons == {"wrong_answer": 1, "runtime_error": 1}
-    assert [s.id for s in ctx.correct] == [f"solutions/correct/00{i}.py" for i in (0, 1, 2, 5, 6)]  # khỏi kho
+    assert report.source_correct_total == 7 and report.source_correct_bad == 3 and report.source_correct_kept == 4
+    assert report.source_correct_bad_ids == ["solutions/correct/003.py", "solutions/correct/004.py", "solutions/correct/005.py"]
+    assert report.source_correct_bad_reasons == {"bad_output": 1, "runtime_error": 1, "wrong_answer": 1}
+    assert [s.id for s in ctx.correct] == [f"solutions/correct/00{i}.py" for i in (0, 1, 2, 6)]  # khỏi kho
     assert ctx.ref_b in ctx.correct
 
 
@@ -198,12 +184,6 @@ def test_step1_flags_source_correct_that_time_out(toy_env):
     report = step1_convert(ctx)
     assert report.source_correct_bad == 6 and report.source_correct_bad_reasons == {"timeout": 6}
     assert [s.id for s in ctx.correct] == ["solutions/correct/000.py"] and ctx.ref_b is ctx.correct[0]
-
-
-def test_step1_float_output_within_tolerance_is_accepted(toy_env):
-    put_solution(toy_env, "correct", "001.py", "import sys\nd=sys.stdin.read().split()\nt=int(d[0]);p=1\nfor _ in range(t):\n    n=int(d[p]);a=list(map(int,d[p+1:p+1+n]));p+=1+n\n    b=c=a[0]\n    for x in a[1:]:\n        c=max(x,c+x);b=max(b,c)\n    print(f'{b}.0')\n")
-    ctx = make_ctx(toy_env)
-    assert step1_convert(ctx).source_correct_bad == 0
 
 
 def test_step1_fails_when_ref_b_fails_the_original_tests(toy_env):
@@ -492,8 +472,21 @@ def test_stdin_time_limit_formula(toy_tests):
     assert steps.measure_time(ctx, tests).stdin_time_limit_ms == 3000
     ctx.source_time_limit_ms = 4000  # 2 × 4000
     assert steps.measure_time(ctx, tests).stdin_time_limit_ms == 8000
-    ctx.judge.time_ms["ref_a:python"] = 9000  # python limit 27 000 → trần của API
+    ctx.judge.time_ms["ref_a:python"] = 6000  # python limit 18 000
+    assert steps.measure_time(ctx, tests).stdin_time_limit_ms == 18_000
+    ctx.source_time_limit_ms = 11_000  # 2 × 11 000 > trần của API: giới hạn của lời giải nguồn (chỉ để so baseline) bị kẹp ở 20 000
     assert steps.measure_time(ctx, tests).stdin_time_limit_ms == 20_000
+
+
+def test_measure_time_fails_when_the_limit_would_exceed_the_api_maximum(toy_tests):
+    ctx, tests = toy_tests
+    ctx.judge.time_ms["ref_a:python"] = 6667  # 3 × 6667 = 20 001 > 20 000
+    with pytest.raises(StepFailed, match=r"vượt 20 000 ms") as e:
+        steps.measure_time(ctx, tests)
+    assert "python" in e.value.reason and "20001 ms" in e.value.reason
+    assert ctx.timing is None  # không đặt một giới hạn bị kẹp
+    ctx.judge.time_ms["ref_a:python"] = 6666  # 19 998: còn nằm trong miền
+    assert steps.measure_time(ctx, tests).time_limit_ms["python"] == 19_998
 
 
 def test_stdin_time_limit_before_timing_uses_the_source_limit(toy_ctx):
@@ -531,3 +524,64 @@ def test_measure_time_judge_failure_becomes_step_failed(toy_tests):
     ctx.judge.fail_always(JudgeUnavailable(503, "runner down"))
     with pytest.raises(StepFailed, match="unavailable"):
         steps.measure_time(ctx, tests)
+
+
+# ---------------------------------------------------------------------------------------------------------------- M3: test quá cỡ không được nuốt thành bad_output
+
+def test_step3_fails_on_an_oversized_test_instead_of_blaming_ref_a(toy_env):
+    config = VerifyConfig(retry_delays_s=(), batch_bytes=10_000)  # test large (22 KB) không vừa một request
+    ctx = make_ctx(toy_env, config=config)
+    with pytest.raises(StepFailed, match=r"oversized test large/001") as e:
+        step3_generate(ctx)
+    assert ctx.stats.oversized == 4 and "bad_output" not in e.value.reason  # large/001-004 (22 KB); large/005 (6 KB) vừa
+
+
+def test_measure_time_fails_on_an_oversized_test(toy_tests):
+    ctx, tests = toy_tests
+    ctx.config.batch_bytes = 10_000
+    with pytest.raises(StepFailed, match=r"oversized test large/001"):
+        steps.measure_time(ctx, tests)
+
+
+def test_step1_fails_on_an_oversized_converted_case_and_reports_the_counter(toy_env):
+    big = " ".join(str(i % 50) for i in range(400))
+    put_test(toy_env, "generated", "004", f"1\n400\n{big}\n", "49\n")
+    ctx = make_ctx(toy_env, config=VerifyConfig(retry_delays_s=(), batch_bytes=1500))
+    with pytest.raises(StepFailed, match=r"oversized test generated/004 case 1"):
+        step1_convert(ctx)
+    assert ctx.stats.oversized >= 1
+
+
+def test_step1_report_counts_oversized_source_runs(toy_env):
+    ctx = make_ctx(toy_env)
+    assert step1_convert(ctx).oversized_tests == 0
+    huge = "x = 1\n" * 50_000 + "print(0)\n"  # mã > 256 KiB: không gửi được → bad_output, không sập
+    put_solution(toy_env, "correct", "003.py", huge)
+    ctx = make_ctx(toy_env)
+    report = step1_convert(ctx)
+    assert report.source_correct_bad_ids == ["solutions/correct/003.py"] and report.source_correct_bad_reasons == {"bad_output": 1}
+    assert report.oversized_tests >= 1
+
+
+# ---------------------------------------------------------------------------------------------------------------- M6: vòng đi-về chặt theo kiểu
+
+def test_step1_roundtrip_is_type_strict(toy_ctx, monkeypatch):
+    ad = toy_ctx.problem.adapter
+    real = ad.parse_original
+    originals = {t for g in toy_ctx.orig_tests.values() for t, _ in g}
+
+    def floaty(text):
+        cases = real(text)
+        return cases if text in originals else [[[float(x) for x in c[0]]] for c in cases]  # to_stdin → 1.0 thay vì 1: bằng nhau về giá trị
+
+    monkeypatch.setattr(ad, "parse_original", floaty)
+    with pytest.raises(StepFailed, match="round-trip"):
+        step1_convert(toy_ctx)
+
+    def boolish(text):
+        cases = real(text)
+        return cases if text in originals else [[[True if x == 1 else x for x in c[0]]] for c in cases]
+
+    monkeypatch.setattr(ad, "parse_original", boolish)
+    with pytest.raises(StepFailed, match="round-trip"):
+        step1_convert(toy_ctx)

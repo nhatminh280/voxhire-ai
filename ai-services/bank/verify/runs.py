@@ -65,6 +65,7 @@ class Outcome:
     status: Status
     value: object  # fn: giá trị trả về; stdin: giá trị từ_stdout (run_stdin_text: stdout thô); lỗi: None
     time_ms: int
+    note: str = ""  # "oversized": test (hoặc mã) quá cỡ nên KHÔNG được gửi — khác với `bad_output` do lời giải trả sai kiểu
 
 
 @dataclass
@@ -187,7 +188,7 @@ def _time(r: dict) -> int:
 
 def _oversize(stats: RunStats, outcomes: list, indices: list[int]) -> None:
     for i in indices:
-        outcomes[i] = Outcome("bad_output", None, 0)
+        outcomes[i] = Outcome("bad_output", None, 0, "oversized")
     stats.oversized += len(indices)
 
 

@@ -150,11 +150,21 @@ def test_toy_source_corpus_matches_what_the_pipeline_tests_assume(toy_env):
     ctx = make_ctx(toy_env)
     texts = [i for g in ("public", "private", "generated") for i, _ in ctx.orig_tests[g]]
     wants = [o for g in ("public", "private", "generated") for _, o in ctx.orig_tests[g]]
-    from bank.verify import steps
+    ad = ctx.problem.adapter
 
     def passes(sol):
         outs = runs.run_stdin_text(ctx.judge, ctx.problem, sol, texts, 2000)
-        return all(o.status == "ok" and steps.tokens_match(o.value, w) for o, w in zip(outs, wants))
+        for o, w, text in zip(outs, wants, texts):
+            if o.status != "ok":
+                return False
+            cases = ad.parse_original(text)
+            try:
+                got = [ad.from_stdout(p) for p in ad.split_original_output(o.value, cases)]
+            except ValueError:
+                return False
+            if got != [ad.from_stdout(p) for p in ad.split_original_output(w, cases)]:
+                return False
+        return True
 
     assert all(passes(s) for s in ctx.correct)
     survivors = [s.id for s in ctx.incorrect if passes(s)]

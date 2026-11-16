@@ -190,7 +190,8 @@ class Step1Report(_Strict):
     source_correct_kept: int
     source_correct_bad: int  # trượt test public / private gốc → loại khỏi kho (= baseline loại nhầm)
     source_correct_bad_ids: list[str]
-    source_correct_bad_reasons: dict[str, int]  # wrong_answer | timeout | runtime_error | memory
+    source_correct_bad_reasons: dict[str, int]  # wrong_answer | bad_output (adapter không tách / đọc được stdout) | timeout | runtime_error | memory
+    oversized_tests: int  # số test / lời giải quá cỡ không gửi được (ctx.stats.oversized): với ref_a / ref_b thì bước hỏng, với lời giải nguồn thì bad_output
 
 
 class Step3Report(_Strict):

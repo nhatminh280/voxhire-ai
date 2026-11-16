@@ -24,17 +24,14 @@ from bank.package import PackageError, Problem, load_problem
 from bank.schema import Solution, SourceLock, Step1Report, Step3Report, TimingReport
 from bank.verify import runs
 from bank.verify.runs import BatchLimits, JudgeLike, Outcome, RunStats
-from judge.types import check_value, parse_type
+from judge.types import check_value, coerce, parse_type
 
 MIN_TESTS = {"sample": 2, "basic": 5, "edge": 8, "large": 3}  # số test tối thiểu mỗi nhóm (spec 4.5)
 GROUPS = ("sample", "basic", "edge", "large")
 ORIGINAL_GROUPS = ("public", "private", "generated")
 MAX_TIME_LIMIT_MS = runs.TIME_LIMIT_RANGE_MS[1]  # trần của API
 MAX_STDIN_MEMORY_MB = 1024
-TOKEN_TOLERANCE = 1e-6
 
-_INT = re.compile(r"[+-]?[0-9]+")
-_FLOAT = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
 _TEST_PATH = re.compile(r"tests/(public|private|generated)/([^/]+)\.(in|out)")
 
 
@@ -197,15 +194,20 @@ def _stdin_limit(source_ms: int, python_limit_ms: int) -> int:
     return min(MAX_TIME_LIMIT_MS, max(2000, 2 * source_ms, python_limit_ms))
 
 
-def _run(ctx: VerifyContext, sol: Solution, tests: list[list], time_limit_ms: int, *, expected: "list | None" = None) -> list[Outcome]:
-    """`runs.run_solution` với cấu hình của ctx; lỗi judge / adapter → StepFailed."""
+def _run(ctx: VerifyContext, sol: Solution, tests: list[list], time_limit_ms: int, *, expected: "list | None" = None, ids: "list[str] | None" = None) -> list[Outcome]:
+    """`runs.run_solution` với cấu hình của ctx; lỗi judge / adapter → StepFailed. Test quá cỡ (không gửi được) cũng → StepFailed nêu mã test: không bao giờ để nó
+    lọt thành "lời giải trả sai" (`ids`: mã của từng test, mặc định là chỉ số)."""
     try:
-        return runs.run_solution(
+        outs = runs.run_solution(
             ctx.judge, ctx.problem, sol, tests, time_limit_ms, expected=expected, memory_mb=ctx.stdin_memory_mb if sol.kind == "stdin" else None,
             limits=ctx.limits, stats=ctx.stats,
         )  # fmt: skip
     except runs.RunError as e:
         raise StepFailed(f"{sol.id}: {e}") from None
+    for i, o in enumerate(outs):
+        if o.note == "oversized":
+            raise StepFailed(f"{sol.id}: oversized test {ids[i] if ids else i} cannot be sent to the judge (alone it exceeds a request limit; {ctx.stats.oversized} oversized in this run)")
+    return outs
 
 
 def _run_text(ctx: VerifyContext, sol: Solution, stdins: list[str], time_limit_ms: int, expected: "list[str] | None" = None) -> list[Outcome]:
@@ -231,25 +233,6 @@ def _ref_a(ctx: VerifyContext, language: str) -> Solution:
 
 def _first_line(msg: object, limit: int = 160) -> str:
     return " ".join(str(msg).split())[:limit]
-
-
-def tokens_match(got: str, want: str, tol: float = TOKEN_TOLERANCE) -> bool:
-    """So hai output theo token (tách theo khoảng trắng): token bằng nhau, hoặc cả hai là số và gần nhau (abs / rel <= tol). Hai số nguyên so chính xác."""
-    a, b = got.split(), want.split()
-    if len(a) != len(b):
-        return False
-    for x, y in zip(a, b):
-        if x == y:
-            continue
-        if _INT.fullmatch(x) and _INT.fullmatch(y):
-            if int(x) != int(y):
-                return False
-        elif _FLOAT.fullmatch(x) and _FLOAT.fullmatch(y):
-            if not math.isclose(float(x), float(y), rel_tol=tol, abs_tol=tol):
-                return False
-        else:
-            return False
-    return True
 
 
 # ---------------------------------------------------------------- bước 1: chuyển đề
@@ -321,16 +304,29 @@ def _convert_original(ctx: VerifyContext, group: str, k: int, text_in: str, text
     return _Converted(group, name, text_in, text_out, cases, expected)
 
 
-def _matches_original(ctx: VerifyContext, conv: _Converted, got: str) -> bool:
-    """Output đầy đủ của một lời giải nguồn có khớp output gốc không? So theo token; bài `custom` (nhiều đáp án hợp lệ) so từng ca bằng checker của bài."""
-    if ctx.problem.meta.checker.type != "custom":
-        return tokens_match(got, conv.text_out)
+def _same_typed(a: object, b: object) -> bool:
+    """Bằng nhau VÀ cùng kiểu (1 ≠ 1.0 ≠ True), đệ quy qua list. `judge.checker` `exact` coi 1 == 1.0, nên vòng đi-về cần chặt hơn."""
+    if isinstance(a, list) or isinstance(b, list):
+        return isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and all(map(_same_typed, a, b))
+    return type(a) is type(b) and a == b
+
+
+def _source_verdict(ctx: VerifyContext, conv: _Converted, ret, stdout: str) -> "str | None":
+    """Output đầy đủ của một lời giải nguồn trên một test gốc: None nếu đúng; `bad_output` nếu adapter không tách / đọc được stdout (hoặc giá trị sai kiểu
+    trả về); `wrong_answer` nếu có ca sai. LUÔN so từng ca bằng checker của bài (`same(problem, inputs, expected_gốc, got)`), không bao giờ so token: bài `unordered` /
+    `float` / `custom` / không phân biệt hoa thường (adapter chuẩn hoá) chấp nhận đáp án khác chữ nhưng đúng nghĩa."""
     ad = ctx.problem.adapter
     try:
-        values = [ad.from_stdout(p) for p in ad.split_original_output(got, conv.cases)]
+        parts = ad.split_original_output(stdout, conv.cases)
+        if not isinstance(parts, list) or len(parts) != len(conv.cases):
+            return "bad_output"
+        values = [ad.from_stdout(p) for p in parts]
     except Exception:
-        return False
-    return len(values) == len(conv.cases) and all(runs.same_all(ctx.problem, [(c, e, v) for c, e, v in zip(conv.cases, conv.expected, values)]))
+        return "bad_output"
+    if not all(check_value(ret, v) for v in values):
+        return "bad_output"
+    verdicts = runs.same_all(ctx.problem, [(c, e, coerce(ret, v)) for c, e, v in zip(conv.cases, conv.expected, values)])
+    return None if all(verdicts) else "wrong_answer"
 
 
 def _require_all_match(ctx: VerifyContext, label: str, sol: Solution, outs: list[Outcome], flat: "list[tuple[_Converted, int]]", expected: list, how: str) -> None:
@@ -388,7 +384,7 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
             back = _adapter("parse_original", ad.parse_original, _adapter("to_stdin", ad.to_stdin, c.cases[j]))
         except _Fault as f:
             raise StepFailed(f"adapter.{f.fn} failed in the round-trip check on {c.name} case {j + 1} ({f.kind})") from None
-        if back != [c.cases[j]]:
+        if not _same_typed(back, [c.cases[j]]):
             raise StepFailed(f"adapter round-trip mismatch on {c.name} case {j + 1}: parse_original(to_stdin(case)) != [case]")
 
     # lời giải đúng của nguồn trên input gốc nguyên khối (public + private)
@@ -401,11 +397,9 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
         for sol in ctx.correct:
             outs = _run_text(ctx, sol, stdins, limit, wants)
             for c, o in zip(scored, outs):
-                if o.status != "ok":
-                    bad[sol.id] = o.status if o.status != "bad_output" else "runtime_error"
-                    break
-                if not _matches_original(ctx, c, o.value):
-                    bad[sol.id] = "wrong_answer"
+                reason = o.status if o.status != "ok" else _source_verdict(ctx, c, ret, o.value)
+                if reason:  # trạng thái của judge (timeout / runtime_error / memory / bad_output nếu không gửi được) hoặc kết luận so từng ca
+                    bad[sol.id] = reason
                     break
         if ctx.ref_b.id in bad:
             raise StepFailed(f"ref_b ({ctx.ref_b.id}) fails the original tests ({bad[ctx.ref_b.id]})")
@@ -414,10 +408,11 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
 
     # ref_a (fn) và ref_b (stdin qua adapter) khớp 100 % các ca đã chuyển
     ref_a = _ref_a(ctx, "python")
-    _require_all_match(ctx, "ref_a", ref_a, _run(ctx, ref_a, inputs_all, ctx.config.gen_time_limit_ms, expected=expected_all), flat, expected_all, "")
-    _require_all_match(
-        ctx, "ref_b", ctx.ref_b, _run(ctx, ctx.ref_b, inputs_all, stdin_time_limit_ms(ctx), expected=expected_all), flat, expected_all, ", stdin via the adapter",
-    )  # fmt: skip
+    names = [f"{c.name} case {j + 1}" for c, j in flat]
+    outs_a = _run(ctx, ref_a, inputs_all, ctx.config.gen_time_limit_ms, expected=expected_all, ids=names)
+    _require_all_match(ctx, "ref_a", ref_a, outs_a, flat, expected_all, "")
+    outs_b = _run(ctx, ctx.ref_b, inputs_all, stdin_time_limit_ms(ctx), expected=expected_all, ids=names)
+    _require_all_match(ctx, "ref_b", ctx.ref_b, outs_b, flat, expected_all, ", stdin via the adapter")
 
     reasons = Counter(bad.values())
     return Step1Report(
@@ -426,7 +421,7 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
         generated_invalid=invalid, generated_unparsable=unparsable,
         roundtrip_cases=len(flat), ref_a_cases=len(flat), ref_b_cases=len(flat),
         source_correct_total=total_correct, source_correct_kept=len(ctx.correct), source_correct_bad=len(bad),
-        source_correct_bad_ids=list(bad), source_correct_bad_reasons=dict(sorted(reasons.items())),
+        source_correct_bad_ids=list(bad), source_correct_bad_reasons=dict(sorted(reasons.items())), oversized_tests=ctx.stats.oversized,
     )  # fmt: skip
 
 
@@ -477,7 +472,7 @@ def step3_generate(ctx: VerifyContext) -> "tuple[list[Test], Step3Report]":
             raise StepFailed(f"group {group} has {counts[group]} tests, needs at least {MIN_TESTS[group]}")
 
     ref_a = _ref_a(ctx, "python")
-    outs = _run(ctx, ref_a, [t["inputs"] for t in tests], ctx.config.gen_time_limit_ms)
+    outs = _run(ctx, ref_a, [t["inputs"] for t in tests], ctx.config.gen_time_limit_ms, ids=[t["id"] for t in tests])
     failed = Counter(o.status for o in outs if o.status != "ok")
     if failed:
         status, n_bad = failed.most_common(1)[0]
@@ -519,7 +514,7 @@ def measure_time(ctx: VerifyContext, tests: "list[Test]") -> TimingReport:
         sol = _ref_a(ctx, language)
         samples: list[list[int]] = [[] for _ in large]
         for _ in range(reps):
-            outs = _run(ctx, sol, inputs, ctx.config.gen_time_limit_ms, expected=expected)
+            outs = _run(ctx, sol, inputs, ctx.config.gen_time_limit_ms, expected=expected, ids=[t["id"] for t in large])
             for k, (t, o) in enumerate(zip(large, outs)):
                 if o.status != "ok":
                     raise StepFailed(f"ref_a ({sol.id}) {o.status} on {t['id']} while measuring the time")
@@ -528,8 +523,14 @@ def measure_time(ctx: VerifyContext, tests: "list[Test]") -> TimingReport:
             if wrong:
                 raise StepFailed(f"ref_a ({sol.id}) gives a wrong answer on {wrong[0]} ({len(wrong)} large tests) while measuring the time")
         slowest = max(statistics.median(s) for s in samples)  # trung vị mỗi test rồi max qua test
+        limit = max(1000, math.ceil(3 * slowest))
+        if limit > MAX_TIME_LIMIT_MS:  # không bao giờ kẹp âm thầm: giới hạn thật sẽ ngắn hơn công thức → loại nhầm lời giải đúng
+            raise StepFailed(
+                f"time limit vượt 20 000 ms: the {language} reference needs {math.ceil(slowest)} ms on large, so the limit would be {limit} ms "
+                "(API maximum 20 000 ms); make the large tests smaller or the reference faster"
+            )
         ref_ms[language] = math.ceil(slowest)
-        limit_ms[language] = max(1000, math.ceil(3 * slowest))
+        limit_ms[language] = limit
     report = TimingReport(
         ref_time_ms=ref_ms, time_limit_ms=limit_ms, stdin_time_limit_ms=_stdin_limit(ctx.source_time_limit_ms, limit_ms["python"]),
         source_time_limit_ms=ctx.source_time_limit_ms, reps=reps, large_tests=len(large),

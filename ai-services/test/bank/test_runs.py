@@ -97,7 +97,7 @@ def test_run_solution_bad_output(problem):
     )
     outs = run_solution(FakeJudge(), problem, fn_sol(code), CASES, 1000)
     assert [o.status for o in outs] == ["ok", "ok", "bad_output", "bad_output", "bad_output"]
-    assert outs[2].value is None and outs[0].value == 4
+    assert outs[2].value is None and outs[0].value == 4 and {o.note for o in outs} == {""}  # không phải test quá cỡ
     # stdin: stdout không đọc được thành giá trị (adapter.from_stdout lỗi) → bad_output
     garbage = stdin_sol("print('not a number')\n")
     extra = stdin_sol("print(1, 2)\n")
@@ -222,6 +222,7 @@ def test_run_solution_oversized_test_is_bad_output_and_counted(problem):
     outs = run_solution(fake, problem, ref_a(problem), cases, 1000, limits=BatchLimits(batch_bytes=1500), stats=stats)
     assert [o.status for o in outs] == ["ok", "bad_output", "ok", "bad_output", "ok"]
     assert [o.value for o in outs if o.status == "ok"] == [7, -1, 5] and stats.oversized == 2
+    assert [o.note for o in outs] == ["", "oversized", "", "oversized", ""]  # phân biệt được với kiểu trả về sai
     assert sum(c.tests for c in fake.calls) == 3  # test quá cỡ không bao giờ được gửi
     # quá số giá trị JSON / quá ngân sách output cũng vậy
     outs = run_solution(FakeJudge(), problem, ref_a(problem), [[[1] * 100], CASES[0]], 1000, limits=BatchLimits(body_values=60), stats=stats)
@@ -234,7 +235,7 @@ def test_run_solution_oversized_code_is_bad_output(problem):
     fake = FakeJudge()
     stats = RunStats()
     outs = run_solution(fake, problem, fn_sol("x = 1\n" * 20_000 + "def solution(a): return 0\n"), CASES, 1000, stats=stats)  # > 64 KiB
-    assert [o.status for o in outs] == ["bad_output"] * 5 and fake.calls == [] and stats.oversized == 5
+    assert [o.status for o in outs] == ["bad_output"] * 5 and fake.calls == [] and stats.oversized == 5 and {o.note for o in outs} == {"oversized"}
 
 
 # ---------------------------------------------------------------------------------------------------------------- lỗi của judge
