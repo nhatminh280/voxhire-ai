@@ -12,6 +12,7 @@ own time, so one long fast-forward crosses several deadlines correctly.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -28,13 +29,16 @@ from app.contracts import (
     CandidateLeft,
     CandidateMic,
     CandidateRejoined,
+    CandidateRejoinStarted,
     CandidateSpoke,
+    ClosedPart,
     CodeRun,
     CodeSnapshot,
     CodingMode,
     CreateLink,
     Effect,
     EndReason,
+    EndRequested,
     EpisodesDetected,
     EvaluationDone,
     Event,
@@ -44,9 +48,15 @@ from app.contracts import (
     HrDecision,
     HrLiveQuestion,
     HrQuestionAdded,
+    HrReminder,
     InterviewContext,
     InterviewRequest,
     InterviewState,
+    InterviewerJoined,
+    InterviewerLeft,
+    InterviewerSpoke,
+    JudgeRecord,
+    JudgeResult,
     LinkReady,
     NotifyHr,
     PartIntro,
@@ -54,6 +64,7 @@ from app.contracts import (
     PlanReady,
     PrecheckResult,
     ProblemResult,
+    ProctorCheckpoints,
     ProctorContext,
     ProctorEpisode,
     QA_SIDE_MOVES,
@@ -62,12 +73,15 @@ from app.contracts import (
     QuestionSource,
     QuizAnswered,
     QuizResult,
+    RecordingReady,
+    RecordingReadyRecord,
     ReplyRetracted,
     RequestAgentTurn,
     ReviewSubmitted,
     RunEvaluation,
     RunResult,
     Say,
+    SectionSwitched,
     SessionMode,
     SessionPhase,
     SessionType,
@@ -78,12 +92,15 @@ from app.contracts import (
     TranscriptContract,
     TranscriptTurn,
     Variant,
+    WorkerClosed,
+    WorkerClosedRecord,
     WorkerDegraded,
     WorkerLost,
     flatten_files,
 )
 from app.orchestrator.config import TimingRules, directive_for
 from app.orchestrator.evidence import evidence_flags
+from app.orchestrator.hr_decision import HR_OPTIONS_V2
 from app.orchestrator.report import build_report
 from app.orchestrator.utterance import is_unclear
 
@@ -118,14 +135,16 @@ MIC_BACK = "Micro của bạn bật lại rồi, mình nhắc lại câu hỏi n
 
 # Fields of a live session, reset when HR reschedules (#19, #23, #27).
 LIVE_FIELDS = (
-    "deadline", "saved_deadline", "warned", "joined_at", "late_join_s",
+    "deadline", "saved_deadline", "warned", "duration_warned", "cap_warned", "joined_at", "t0", "late_join_s",
     "precheck_started_at", "consent_at", "quiz_draft", "quiz_result",
     "qa_last_question", "qa_last_asked", "qa_time_up", "problem_index", "problem_started_at",
-    "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
-    "disconnected_at", "awaiting_hr_since", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
+    "latest_code", "last_run", "problem_results", "closed_parts", "post_problem_open", "resume_to",
+    "disconnected_at", "rejoin_hold_until", "awaiting_hr_since", "hr_reminders_sent", "failed_at", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log",
 )
+MAX_CHECKPOINTS = 1000  # per session (Claude chọn); a worker pushes at most 100 per event
+MAX_WORKER_CLOSED = 50  # newest jobs kept (Claude chọn)
 MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
 _BEFORE_QA = frozenset({S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz})
@@ -197,6 +216,7 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did
     effects = [] if event.type == "worker_lost" else _advance(new, event.ts, rules)
     if event.type == "tick":
+        effects += _hr_reminder(new, event.ts, rules)
         effects += _end_last_answer_wait(new, event.ts, rules, start)
         effects += _silence_nudge(new, event.ts, rules, effects, start)
         effects += _mic_nudge(new, event.ts, rules, effects, start)
@@ -226,6 +246,28 @@ def _stamp_request(c: InterviewContext, effects: list[Effect], at: float) -> Non
         c.turn_requested_at = at
 
 
+def hr_reminder_due(c: InterviewContext, r: TimingRules) -> float | None:
+    """v2 ``awaiting_hr``: when the next 24 / 48 / 72 h reminder is due, or ``None`` (v1, other states, all sent)."""
+    if not is_v2(c) or c.state != S.awaiting_hr or c.awaiting_hr_since is None \
+            or c.hr_reminders_sent >= len(r.hr_reminder_hours):
+        return None
+    return c.awaiting_hr_since + r.hr_reminder_hours[c.hr_reminders_sent] * 3600
+
+
+def _hr_reminder(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
+    """A tick found the session still waiting for HR past one or more marks: one reminder, for the latest mark.
+
+    The marks passed while the server was down are not sent late one by one (Claude chọn). Never scores or ends anything.
+    """
+    if hr_reminder_due(c, r) is None:
+        return []
+    passed = sum(1 for h in r.hr_reminder_hours if now >= c.awaiting_hr_since + h * 3600)
+    if passed <= c.hr_reminders_sent:
+        return []
+    c.hr_reminders_sent = passed
+    return [HrReminder(since=c.awaiting_hr_since, hours=r.hr_reminder_hours[passed - 1])]
+
+
 def _end_last_answer_wait(c: InterviewContext, now: float, r: TimingRules,
                           start: tuple[InterviewState, int]) -> list[Effect]:
     """R5: the first tick at or after ``qa_end_due`` opens the coding part; the candidate has been quiet
@@ -251,7 +293,7 @@ def _silence_nudge(c: InterviewContext, now: float, r: TimingRules, so_far: list
         if c.silence_due is not None and now >= c.silence_due:
             if mic_line_due(c, r) is not None:
                 return []  # M1: muted and the "mic is off" line not said yet: it comes first (mic_muted_s at most)
-            return _finish(c)  # silent after the invitation / an answer: nothing more to ask
+            return _finish(c, now)  # silent after the invitation / an answer: nothing more to ask
         return []
     if (c.state, c.problem_index) != start or c.state not in (S.in_qa, S.in_coding):
         return []
@@ -361,6 +403,7 @@ def _advance(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
     effects: list[Effect] = []
     for _ in range(1000):  # a real session settles in fewer than 20 rounds
         effects += _maybe_warn(c, now, r)
+        effects += _observe_warn(c, now, r)
         if c.deadline is None or now < c.deadline:
             return effects
         effects += _on_deadline(c, c.deadline, r)
@@ -383,6 +426,37 @@ def _maybe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]
     return [TimerWarning(phase=phase_of(c), remaining_s=c.deadline - now)]
 
 
+def observe_marks(c: InterviewContext, r: TimingRules) -> list[tuple[str, float]]:
+    """The quan_sat warnings still to come, as ``(kind, time)`` (spec 3.4, 3.6).
+
+    ``duration_reached`` is ``duration_minutes`` after the first part opened (the cap less its 15'); ``cap_in_5m`` is
+    ``cap_warn_before_s`` before the cap. Both ride on ``deadline``, which stops while the candidate is away, so they
+    move with it. Each is sent once per session. Nothing at or after the cap: the end comes alone (F22).
+    """
+    if not observe(c) or c.state not in (S.in_qa, S.in_coding) or c.deadline is None:
+        return []
+    marks = [] if c.duration_warned else [("duration_reached", c.deadline - r.quan_sat_cap_extra_s)]
+    if not c.cap_warned:
+        marks.append(("cap_in_5m", c.deadline - r.cap_warn_before_s))
+    return marks
+
+
+def _observe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
+    """Send each quan_sat warning whose time has come (HR only, nobody speaks); none once the cap itself is due."""
+    if c.deadline is None or now >= c.deadline:
+        return []
+    effects: list[Effect] = []
+    for kind, at in observe_marks(c, r):
+        if at > now:
+            continue
+        if kind == "duration_reached":
+            c.duration_warned = True
+        else:
+            c.cap_warned = True
+        effects.append(TimerWarning(kind=kind, phase=phase_of(c), remaining_s=c.deadline - now))
+    return effects
+
+
 def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     """The current state's deadline passed at ``at``."""
     if c.state == S.scheduled and is_v2(c):
@@ -400,7 +474,7 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
         return _cancel(c, EndReason.precheck_failed,
                        f"Ứng viên không qua kiểm thiết bị sau {_minutes(r.precheck_limit_s)} phút (#23)")
     if observe(c) and c.state in (S.in_qa, S.in_coding):
-        return _finish(c, EndReason.time_cap)  # v2: the quan_sat ceiling (the interviewer never pressed end)
+        return _finish(c, at, EndReason.time_cap)  # v2: the quan_sat ceiling (the interviewer never pressed end)
     if c.state == S.in_quiz:
         return _finish_quiz(c, at, r, early=False)
     if c.state == S.in_qa:
@@ -410,13 +484,13 @@ def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]
             return _next_problem_or_finish(c, at, r)
         return _submit_problem(c, at, r, early=False, auto=True)
     if c.state == S.in_closing:
-        return _finish(c)
+        return _finish(c, at)
     if c.state == S.disconnected and is_v2(c):
         return _to_awaiting_hr_v2(c, at, "candidate_left")
     if c.state == S.disconnected:
         return _to_awaiting_hr(c, at, r)
     if c.state == S.awaiting_hr:
-        return _evaluate_partial(c, auto=True)
+        return _evaluate_partial(c, at, auto=True)
     raise RuntimeError(f"no deadline rule for state {c.state.value!r}")
 
 
@@ -467,8 +541,15 @@ def _link_ready(c: InterviewContext, e: LinkReady, r: TimingRules) -> list[Effec
     return [NotifyHr(kind="scheduled", message=f"Đã xếp lịch, link: {e.link}")]
 
 
+def _keep_first_t0(c: InterviewContext, e: CandidateJoined) -> None:
+    """The room's time origin is the first one the worker reported (a restarted worker joins again with its own)."""
+    if c.t0 is None and e.t0 is not None:
+        c.t0 = e.t0
+
+
 def _joined(c: InterviewContext, e: CandidateJoined, r: TimingRules) -> list[Effect]:
     _expect(c, S.scheduled)
+    _keep_first_t0(c, e)
     t0 = c.request.scheduled_at
     if e.ts < t0 - r.early_join_s:
         if is_v2(c):
@@ -524,8 +605,8 @@ def _enter_quiz(c: InterviewContext, at: float) -> list[Effect]:
 # ---------------------------------------------------------------------------
 
 
-def _append_turn(c: InterviewContext, role: str, text: str, ts: float) -> int:
-    c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c)))
+def _append_turn(c: InterviewContext, role: str, text: str, ts: float, name: str | None = None) -> int:
+    c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c), name=name))
     return len(c.transcript.turns) - 1
 
 
@@ -542,16 +623,75 @@ def _left(c: InterviewContext, e: CandidateLeft, r: TimingRules) -> list[Effect]
                      message=f"Ứng viên rời phòng; chờ vào lại tối đa {_minutes(r.rejoin_window_s)} phút (#5)")]
 
 
+def _pauses_while_away(c: InterviewContext) -> bool:
+    """Does the clock of the part the candidate left stop while they are away?
+
+    The Q&A clock does, grace included (R5, Claude chọn); so does the quan_sat cap in any of its parts (spec 3.4).
+    The oa clocks keep running (spec 3.2). While ``disconnected`` / ``awaiting_hr`` the part is ``resume_to``.
+    """
+    part = c.resume_to if c.state in (S.disconnected, S.awaiting_hr) else c.state
+    return part == S.in_qa or observe(c)
+
+
+def remaining_s(c: InterviewContext) -> float | None:
+    """Time left of the part HR may ``continue``, as the session reached ``awaiting_hr``; ``None`` if none was open.
+
+    Same stop rule as ``_rejoined``: a clock that pauses while away ran until the candidate left
+    (``disconnected_at``); one that does not (oa, closing, a ``worker_lost`` that never disconnected) ran until
+    ``awaiting_hr_since``. May be 0 or negative: the part ran out while HR was deciding.
+    """
+    if c.saved_deadline is None:
+        return None
+    if _pauses_while_away(c) and c.disconnected_at is not None:
+        return c.saved_deadline - c.disconnected_at
+    return c.saved_deadline - c.awaiting_hr_since
+
+
+def _continue(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    """HR chose ``continue`` at ``awaiting_hr``: back to ``disconnected`` with a fresh rejoin window (spec 3.5).
+
+    The part's remaining time rides in ``saved_deadline`` and ``_rejoined`` restores it, so the rejoin treats this
+    like any other return. ``resume_to`` stays; nobody speaks (BE dispatches the worker).
+    """
+    left = remaining_s(c)
+    c.state, c.disconnected_at, c.deadline = S.disconnected, at, at + r.rejoin_window_s
+    if left is not None and left <= 0 and not _pauses_while_away(c):
+        pass  # a running clock (oa) that ran out while HR decided keeps its real deadline: the rejoin closes it there
+    else:
+        c.saved_deadline = None if left is None else at + left
+    c.rejoin_hold_until = None  # a new window starts clean
+    c.hr_reason = c.awaiting_hr_since = None
+    c.hr_reminders_sent = 0  # a later awaiting_hr episode starts its reminders from zero
+    return []
+
+
+def _rejoin_started(c: InterviewContext, e: CandidateRejoinStarted, r: TimingRules) -> list[Effect]:
+    """v2 (spec 3.5): the BE handed the candidate a join token. The time from the token to the worker's
+    ``candidate_rejoined`` is the BE's dispatch delay, not the candidate's, so the rejoin window stands still
+    for ``rejoin_hold_s`` and then runs on with what was left. One hold per window: a later start in the same
+    window changes nothing, so the BE cannot keep a window alive for ever (``_rejoined`` / ``_continue`` start a new one).
+    In ``awaiting_hr`` only HR is told; every other state ignores it (the candidate is not away).
+    """
+    if not is_v2(c):
+        raise Rejected("candidate_rejoin_started is for v2 sessions")
+    if c.state == S.awaiting_hr:
+        return [NotifyHr(kind="candidate_back", message="Ứng viên mở lại link; buổi vẫn chờ HR quyết")]
+    if c.state != S.disconnected or c.rejoin_hold_until is not None:
+        return []
+    left = max(0.0, c.deadline - e.ts)
+    c.rejoin_hold_until = e.ts + r.rejoin_hold_s
+    c.deadline = c.rejoin_hold_until + left
+    return []
+
+
 def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list[Effect]:
     _expect(c, S.disconnected, S.precheck)
     if c.state == S.precheck:
         return []
     c.state, c.deadline = c.resume_to, c.saved_deadline
-    if (c.state == S.in_qa or observe(c)) and c.deadline is not None and c.disconnected_at is not None:
-        # the Q&A clock pauses while away, grace included (R5, Claude chọn); so does the quan_sat cap in any
-        # of its parts (spec 3.4). The oa clocks keep running (spec 3.2).
+    if _pauses_while_away(c) and c.deadline is not None and c.disconnected_at is not None:
         c.deadline += max(0.0, e.ts - c.disconnected_at)
-    c.resume_to = c.saved_deadline = c.disconnected_at = None
+    c.resume_to = c.saved_deadline = c.disconnected_at = c.rejoin_hold_until = None
     effects: list[Effect] = [NotifyHr(kind="rejoined", message="Ứng viên đã vào lại")]
     # A part that ran out while away is handled now, at rejoin time, so the next
     # part or item starts its own clock with the candidate present (§3.3).
@@ -651,6 +791,29 @@ def _log_reask(c: InterviewContext, text: str, ts: float, trigger: str) -> None:
 
 
 REFUSAL_MOVES = frozenset({"hint_request", "refer_hr", "redirect", "redirect_trick"})  # lines that only turn the candidate back
+# Lines that repeat the planned main question (one source of truth: the Interview agent context builder imports it from here).
+RE_ASK_MOVES = ("reask", "answer_reask", "ask_back_reask")
+# Q&A lines that are no follow-up question: side lines, refusals, re-asks, and ``rephrase`` (an LLM restatement
+# of the planned main question): none says anything the planned question did not.
+NON_FOLLOW_UP_MOVES = QA_SIDE_MOVES | REFUSAL_MOVES | frozenset(RE_ASK_MOVES) | {"rephrase"}
+
+
+def follow_up_turns(c: InterviewContext, lo: int, hi: int) -> list[int]:
+    """Transcript indexes in ``(lo, hi)`` of the AI's genuine follow-up questions in the Q&A part: logged lines that
+    are not a main question, a side line, a refusal or a re-ask (those repeat the planned question or say nothing
+    new). A line with no log entry is never one."""
+    side = _side_turns(c)
+    by_turn: dict[int, list[QuestionLog]] = {}
+    for q in c.question_log:
+        if q.turn_index is not None:
+            by_turn.setdefault(q.turn_index, []).append(q)
+    out = []
+    for i in range(lo + 1, min(hi, len(c.transcript.turns))):
+        t, logs = c.transcript.turns[i], by_turn.get(i, [])
+        if (t.role == "agent" and t.phase == SessionPhase.qa and i not in side and logs
+                and all(q.main_index is None and q.move not in NON_FOLLOW_UP_MOVES for q in logs)):
+            out.append(i)
+    return out
 
 
 def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bool) -> str | None:
@@ -696,14 +859,26 @@ def _to_awaiting_hr_v2(c: InterviewContext, at: float, reason: str) -> list[Effe
     time, ``continue`` and the 24/48/72 h reminders.
     """
     c.state, c.awaiting_hr_since, c.hr_reason, c.deadline = S.awaiting_hr, at, reason, None
+    c.hr_reminders_sent = 0
     return [NotifyHr(kind="needs_decision", message=_NEEDS_DECISION_V2[reason])]
 
 
+def _quiz_timed_out_within_grace(c: InterviewContext, at: float, r: TimingRules) -> bool:
+    """v2 (spec 5.1): the quiz has closed (submitted or timed out) and ``at`` is inside ``quiz_grace_s`` of that close."""
+    if not is_v2(c) or c.quiz_result is None or c.state in ENDED:
+        return False
+    return any(p.part == "quiz" and at <= p.closed_at + r.quiz_grace_s for p in c.closed_parts)
+
+
 def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list[Effect]:
-    _expect(c, S.in_quiz)
+    grace = c.state != S.in_quiz and _quiz_timed_out_within_grace(c, e.ts, r)
+    if not grace:
+        _expect(c, S.in_quiz)
     if e.index >= len(c.assignment.quiz):
         raise Rejected(f"the quiz has {len(c.assignment.quiz)} questions")
     c.quiz_draft[e.index] = e.choice
+    if grace:  # the answer reached us just after the clock: the result counts it, the close time stays
+        c.quiz_result = _score_quiz(c, c.quiz_result.submitted_at, c.quiz_result.early)
     return []
 
 
@@ -711,6 +886,13 @@ def _submitted(c: InterviewContext, e: PartSubmitted, r: TimingRules) -> list[Ef
     _expect(c, S.in_quiz, S.in_coding)
     if observe(c):
         raise Rejected("a quan_sat session has no part to submit: the interviewer runs it")
+    if is_v2(c):  # v2 names what is submitted, so a late message cannot close the next item (spec 5.1)
+        if e.part is None:
+            raise Rejected("v2 needs part")
+        if e.part != ("quiz" if c.state == S.in_quiz else "coding"):
+            raise Rejected(f"part {e.part!r} does not match the open part")
+        if e.part == "coding" and e.problem_index != c.problem_index:
+            raise Rejected(f"problem {e.problem_index} is not open")
     if c.state == S.in_quiz:
         return _finish_quiz(c, e.ts, r, early=True)
     if c.post_problem_open:
@@ -718,13 +900,33 @@ def _submitted(c: InterviewContext, e: PartSubmitted, r: TimingRules) -> list[Ef
     return _submit_problem(c, e.ts, r, early=True, auto=False)
 
 
-def _finish_quiz(c: InterviewContext, at: float, r: TimingRules, early: bool) -> list[Effect]:
+def _closed_at(c: InterviewContext, at: float, early: bool) -> float:
+    """When a part closed: a time-up close is anchored at the part's own deadline, even when a rejoin / a later event
+    only notices it now (spec 5.1: BE saves up to ``closed_at`` + 3 s); an early submit closes at ``at``. v1 keeps
+    ``at`` (its ``submitted_at`` is the event time, as before)."""
+    return at if early or c.deadline is None or not is_v2(c) else min(at, c.deadline)
+
+
+def _close_part(c: InterviewContext, part: str, index: int | None, reason: str, at: float) -> None:
+    """v2: record that the quiz / a problem closed (the ``session.part_closed`` webhook is built from the new records)."""
+    if is_v2(c):
+        c.closed_parts.append(ClosedPart(part=part, problem_index=index, reason=reason, closed_at=at))
+
+
+def _score_quiz(c: InterviewContext, at: float, early: bool) -> QuizResult:
+    """The quiz result of the draft answers as they stand at ``at``."""
     quiz = c.assignment.quiz
     wrong = [q.skill for i, q in enumerate(quiz) if c.quiz_draft.get(i) != q.answer]
-    c.quiz_result = QuizResult(
+    return QuizResult(
         correct=len(quiz) - len(wrong), total=len(quiz),
         wrong_skills=list(dict.fromkeys(wrong)), submitted_at=at, early=early,
     )
+
+
+def _finish_quiz(c: InterviewContext, at: float, r: TimingRules, early: bool) -> list[Effect]:
+    closed_at = _closed_at(c, at, early)
+    c.quiz_result = _score_quiz(c, closed_at, early)
+    _close_part(c, "quiz", None, "submitted" if early else "time_up", closed_at)
     if is_v2(c):  # only oa has a quiz: its coding follows, or the session ends
         return _enter_coding(c, at, r)
     return _enter_qa(c, at, r)
@@ -748,6 +950,7 @@ def _enter_observe(c: InterviewContext, at: float, r: TimingRules, state: Interv
     """quan_sat part: the human runs it. Only the ceiling runs, nothing is said, no item has its own clock."""
     c.state, c.deadline = state, at + observe_cap_s(c, r)
     c.warned = True  # the candidate sees no countdown to the ceiling (spec 3.4)
+    c.duration_warned = c.cap_warned = False
     c.qa_last_question = c.qa_last_asked = c.qa_time_up = False
     c.qa_end_due = c.qa_answer_started_at = None
     c.silence_due, c.post_problem_open = None, False
@@ -839,7 +1042,7 @@ def _merge_into_last(c: InterviewContext, e: CandidateSpoke) -> int | None:
     return n
 
 
-def _log_asr(c: InterviewContext, e: CandidateSpoke) -> None:
+def _log_asr(c: InterviewContext, e: CandidateSpoke | InterviewerSpoke) -> None:
     """File the raw STT segments of ``e`` under the candidate turn it just joined (the last one); a merge adds
     one more entry under the same turn, nothing older is rewritten (Claude chọn)."""
     if e.asr:
@@ -863,7 +1066,7 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
         c.last_candidate_at, c.silence_due = e.ts, None
         head: list[Effect] = [ReplyRetracted(lines=retracted)] if retracted else []
         if is_done_asking(c.transcript.turns[-1].content):
-            return head + _finish(c)
+            return head + _finish(c, e.ts)
         return head + [RequestAgentTurn(trigger="closing_answer")]
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
     retracted = _merge_into_last(c, e) if e.merge else None
@@ -914,12 +1117,12 @@ def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effec
         if e.trigger not in CLOSING_TRIGGERS:
             raise Rejected(f"trigger {e.trigger!r} does not belong to in_closing")
         if e.text is None:
-            return _finish(c)
+            return _finish(c, e.ts)
         _append_turn(c, "agent", e.text, e.ts)
         if e.log is not None:
             _log_question(c, e, len(c.transcript.turns) - 1)
         if e.end_qa:  # the agent closed the part (the candidate has no more questions)
-            return _finish(c)
+            return _finish(c, e.ts)
         c.silence_due = e.ts + r.qa_silence_s
         return []
     allowed = QA_TRIGGERS if c.state == S.in_qa else CODING_TRIGGERS
@@ -999,6 +1202,7 @@ def _submit_problem(c: InterviewContext, at: float, r: TimingRules,
         index=c.problem_index, started_at=c.problem_started_at, submitted_at=at,
         early=early, auto_submitted=auto, code=c.latest_code, last_run=c.last_run,
     ))
+    _close_part(c, "coding", c.problem_index, "submitted" if early else "time_up", _closed_at(c, at, early))
     if silent(c):  # no review window, no TIME_UP: the next problem (or the end) follows at once
         return _next_problem_or_finish(c, at, r)
     # Ask about complexity / further optimisation before the next item starts (I14.6).
@@ -1035,7 +1239,45 @@ def _evaluation_effects(c: InterviewContext) -> list[Effect]:
     return [] if is_v2(c) else [RunEvaluation()]
 
 
-def _finish(c: InterviewContext, reason: EndReason | None = None) -> list[Effect]:
+def _open_part(c: InterviewContext) -> tuple[str, int | None] | None:
+    """v2: the quiz or coding problem still open as the session leaves its part; ``None`` when none is.
+
+    The part is the state's, or ``resume_to`` while the candidate is away. The quiz is open until it has a result;
+    a problem is open until the oa clock moves on (it keeps a ``ProblemResult``). A human problem never has one: the
+    interviewer closes it by switching away or by ending the session.
+    """
+    part = c.resume_to if c.state in (S.disconnected, S.awaiting_hr) else c.state
+    if part == S.in_quiz and c.quiz_result is None:
+        return "quiz", None
+    if part == S.in_coding and not c.post_problem_open \
+            and not any(p.index == c.problem_index for p in c.problem_results):
+        return "coding", c.problem_index
+    return None
+
+
+def _close_open_part(c: InterviewContext, at: float, reason: str = "ended") -> None:
+    """v2 (spec 8.1(1)): a session that ends with a quiz / problem open closes it first (``session.part_closed``).
+
+    ``at`` is when the session ended. While the candidate is away on a clock that keeps running (oa) the part
+    really closed at its own deadline, so that is the time when it is earlier.
+    """
+    if not is_v2(c):
+        return
+    open_part = _open_part(c)
+    if open_part is None:
+        return
+    away = c.state in (S.disconnected, S.awaiting_hr)
+    closed_at = at
+    if away and c.saved_deadline is not None and not _pauses_while_away(c):
+        closed_at = min(at, c.saved_deadline)
+    part, index = open_part
+    if part == "quiz":
+        c.quiz_result = _score_quiz(c, closed_at, early=False)  # the draft answers count, as at a time-up
+    _close_part(c, part, index, reason, closed_at)
+
+
+def _finish(c: InterviewContext, at: float, reason: EndReason | None = None) -> list[Effect]:
+    _close_open_part(c, at)
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
     if reason is not None:
         c.end_reason = reason
@@ -1047,7 +1289,7 @@ def _after_coding(c: InterviewContext, at: float, r: TimingRules) -> list[Effect
     """After the test: the candidate's questions when HR set that part, else the end."""
     minutes = c.request.overrides.closing_minutes if c.request.overrides else None
     if not minutes:
-        return _finish(c)
+        return _finish(c, at)
     c.state, c.deadline, c.warned = S.in_closing, at + minutes * 60, False
     c.post_problem_open, c.silence_due = False, None
     c.mic_line_said = False  # M8: still muted from an earlier part -> this part says its own line once
@@ -1068,8 +1310,72 @@ def _code_run(c: InterviewContext, e: CodeRun, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_coding)
     if c.post_problem_open:
         raise Rejected("this item is already submitted")
+    if is_v2(c) and e.problem_index != c.problem_index:
+        raise Rejected(f"problem {e.problem_index} is not open")
     c.last_run = RunResult(passed=e.passed, total=e.total, ts=e.ts, failures=list(e.failures))
     return [] if silent(c) else [RequestAgentTurn(trigger="code_run")]
+
+
+def _end_requested(c: InterviewContext, e: EndRequested, r: TimingRules) -> list[Effect]:
+    """v2 quan_sat (spec 3.4, 5.1): the interviewer / HR ends the session; nobody else ends it before the cap."""
+    if not observe(c):
+        raise Rejected("only a quan_sat session has an end button")
+    _expect(c, S.precheck, S.in_qa, S.in_coding, S.disconnected)  # awaiting_hr: HR uses hr_decision
+    if c.state == S.precheck:
+        return _cancel(c, EndReason.end_requested, "Buổi bị kết thúc trước khi bắt đầu")
+    if c.state == S.disconnected:  # the candidate is away: HR decides what is left (continue / score_partial / cancel)
+        return _to_awaiting_hr_v2(c, e.ts, "candidate_left")
+    return _finish(c, e.ts, EndReason.end_requested)  # closes the open problem as ``ended``; ``complete`` stays True
+
+
+def _section_switched(c: InterviewContext, e: SectionSwitched, r: TimingRules) -> list[Effect]:
+    """v2 human (spec 5.1): the interviewer moves between Q&A and coding; leaving a problem closes it (``section_end``).
+
+    The cap (``deadline``) does not move. Opening another problem while in coding closes the old one first.
+    """
+    if not is_v2(c) or c.spec.session_type != SessionType.human:
+        raise Rejected("section_switched is for human sessions")
+    _expect(c, S.in_qa, S.in_coding)
+    if e.section == "qa":
+        if c.state == S.in_qa:
+            raise Rejected("the session is already in qa")
+        _close_part(c, "coding", c.problem_index, "section_end", e.ts)
+        c.state, c.problem_started_at = S.in_qa, None
+        return []
+    if e.problem_index is None or e.problem_index >= len(c.spec.human.problems):
+        raise Rejected(f"problem_index {e.problem_index} is not a problem of this session")
+    if c.state == S.in_coding:
+        if e.problem_index == c.problem_index:
+            raise Rejected(f"problem {e.problem_index} is already open")
+        _close_part(c, "coding", c.problem_index, "section_end", e.ts)
+    c.state, c.problem_index, c.problem_started_at = S.in_coding, e.problem_index, e.ts
+    return []
+
+
+_JUDGE_STATES = IN_SESSION | {S.disconnected, S.awaiting_hr, S.failed, S.evaluating, S.completed}
+
+
+def _judge_result(c: InterviewContext, e: JudgeResult, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.1): keep the newest judge result of a problem that has closed. No effect, no webhook.
+
+    The result must name the problem the session holds (id + version) and its ``code_sha256`` must match ``code``.
+    In ``completed`` it is only stored: đợt 3 rebuilds the code part (``report.updated`` ``cause=judge_late``).
+    """
+    if not is_v2(c):
+        raise Rejected("judge_result is a v2 event")
+    _expect(c, *_JUDGE_STATES)
+    if not any(p.part == "coding" and p.problem_index == e.problem_index for p in c.closed_parts):
+        raise Rejected(f"problem {e.problem_index} is not closed")
+    block = c.spec.oa.coding if c.spec.oa is not None else c.spec.human
+    problems = block.problems if block is not None else []
+    if e.problem_index >= len(problems) or (problems[e.problem_index].id, problems[e.problem_index].version) \
+            != (e.problem_id, e.version):
+        raise Rejected("problem id / version does not match the session's problem")
+    if hashlib.sha256(e.code.encode("utf-8")).hexdigest() != e.code_sha256:  # pydantic already refused a lone surrogate
+        raise Rejected("code_sha256 does not match the code")
+    data = e.model_dump(exclude={"type", "ts", "event_id"})
+    c.judge_results[str(e.problem_index)] = JudgeRecord(**data, received_at=e.ts)
+    return []
 
 
 def _signal(c: InterviewContext, e: SignalReceived, r: TimingRules) -> list[Effect]:
@@ -1101,28 +1407,71 @@ def _episodes(c: InterviewContext, e: EpisodesDetected, r: TimingRules) -> list[
 
 
 def _hr(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
+    if is_v2(c):
+        return _hr_v2(c, e, r)
+    if e.choice in (HrChoice.continue_, HrChoice.rescore):
+        raise Rejected("v2 only")
     if e.choice == HrChoice.cancel:
         _expect(c, *PRE_SESSION, S.awaiting_hr)  # never during the session (#24)
         return _cancel(c, EndReason.hr_canceled, "HR đã huỷ buổi")
     if e.choice == HrChoice.score_partial:
         _expect(c, S.awaiting_hr)
-        if is_v2(c) and c.hr_reason in ("no_show", "precheck_failed"):
-            raise Rejected(f"nothing to score after {c.hr_reason}: cancel")  # the candidate saw nothing (spec 5.1)
-        return _evaluate_partial(c, auto=False)
-    if is_v2(c):
-        raise Rejected("reschedule comes in wave 2")  # v1 would call the Assignment agent (an LLM)
+        return _evaluate_partial(c, e.ts, auto=False)
     if e.new_scheduled_at is None or e.new_scheduled_at <= e.ts:
         raise Rejected("reschedule needs new_scheduled_at in the future")
     if c.state == S.canceled and c.end_reason in (EndReason.no_show, EndReason.precheck_failed):
-        _reset_live(c)  # the candidate saw no material: reuse plan + assignment (#19, #23)
-        c.request.scheduled_at = e.new_scheduled_at
-        c.state, c.deadline = S.scheduled, e.new_scheduled_at + r.late_window_s
+        _reschedule_same_material(c, e.new_scheduled_at, r)  # the candidate saw no material (#19, #23)
         return [NotifyHr(kind="rescheduled", message=f"Đã hẹn lại, dùng link cũ: {c.link}")]
     _expect(c, S.awaiting_hr)
     _archive_attempt(c, e.ts)  # keep the CV/JD analysis, build new material (#27)
     c.request.scheduled_at = e.new_scheduled_at
     c.assignment, c.link, c.state = None, None, S.planned
     return [NotifyHr(kind="rescheduled", message="Đã hẹn lại: ra đề mới"), CallAssignment()]
+
+
+# What a rescheduled time must be: seconds since the epoch, the same range as ``SessionCreate.scheduled_at``.
+_EPOCH_S = (1e9, 1e10)
+
+
+def _hr_v2(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.1): the choices by state and reason; ``hr_decision.HR_OPTIONS_V2`` is the table the view shows."""
+    choice = e.choice
+    if choice == HrChoice.cancel:
+        _expect(c, S.scheduled, S.awaiting_hr, S.failed)  # never during the session (#24)
+        return _cancel(c, EndReason.hr_canceled, "HR đã huỷ buổi")
+    if choice == HrChoice.rescore:
+        _expect(c, S.failed, S.completed)
+        if c.state == S.completed:
+            raise Rejected("rescore of a report comes with the Inspector (wave 3)")
+        c.state, c.deadline, c.silence_due = S.evaluating, None, None  # keeps ``complete``: score what exists
+        return _evaluation_effects(c)
+    if choice == HrChoice.reschedule and c.state == S.scheduled:
+        return _reschedule_v2(c, e, r)
+    _expect(c, S.awaiting_hr)
+    if choice.value not in HR_OPTIONS_V2.get(c.hr_reason, ("cancel",)):
+        raise Rejected(f"{choice.value} is not an option after {c.hr_reason}")  # the candidate saw nothing, or left
+    if choice == HrChoice.score_partial:
+        return _evaluate_partial(c, e.ts, auto=False)
+    if choice == HrChoice.reschedule:
+        return _reschedule_v2(c, e, r)
+    if c.resume_to is None:
+        raise Rejected("no part to continue")
+    return _continue(c, e.ts, r)
+
+
+def _reschedule_v2(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
+    new = e.new_scheduled_at
+    if new is None or new <= e.ts or not _EPOCH_S[0] <= new <= _EPOCH_S[1]:
+        raise Rejected("reschedule needs new_scheduled_at in the future, in seconds")
+    _reschedule_same_material(c, new, r)
+    return [NotifyHr(kind="rescheduled", message="Đã hẹn lại, giữ đề cũ")]
+
+
+def _reschedule_same_material(c: InterviewContext, new: float, r: TimingRules) -> None:
+    """The candidate saw no material: reset the live fields, keep plan / assignment / spec, wait for ``new``."""
+    _reset_live(c)
+    c.request.scheduled_at = new
+    c.state, c.deadline = S.scheduled, new + r.late_window_s
 
 
 def hr_question_refusal(c: InterviewContext, phase: SessionPhase) -> str | None:
@@ -1150,6 +1499,8 @@ def _hr_question(c: InterviewContext, e: HrQuestionAdded, r: TimingRules) -> lis
         raise Rejected(reason)
     if any(h.id == e.id for h in c.hr_questions):
         raise Rejected(f"question {e.id!r} is already queued")
+    if is_v2(c) and any(q.question_id == e.id for q in planned_qa(c)):  # v1 ids are free text: not checked
+        raise Rejected("question id is already used by the session")
     if len(c.hr_questions) >= MAX_HR_LIVE_QUESTIONS:
         raise Rejected(f"at most {MAX_HR_LIVE_QUESTIONS} HR questions per session")
     text = " ".join(e.text.split())
@@ -1159,8 +1510,9 @@ def _hr_question(c: InterviewContext, e: HrQuestionAdded, r: TimingRules) -> lis
     return []
 
 
-def _evaluate_partial(c: InterviewContext, auto: bool) -> list[Effect]:
+def _evaluate_partial(c: InterviewContext, at: float, auto: bool) -> list[Effect]:
     """Score what exists: chosen by HR, or by the system after 24 h (#6, #20)."""
+    _close_open_part(c, at)
     c.complete, c.hr_auto_decided = False, auto
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
     effects: list[Effect] = _evaluation_effects(c)
@@ -1200,13 +1552,89 @@ def _agent_failed(c: InterviewContext, e: AgentFailed, r: TimingRules) -> list[E
         raise Rejected("scoring is done; only the human review is left")  # no agent runs here
     if silent(c) and c.state != S.evaluating:  # the session goes on; HR is told (spec 3.1)
         return [NotifyHr(kind=AI_DEGRADED, message=f"Agent {e.agent} báo lỗi; buổi chạy tiếp")]
-    c.state, c.end_reason, c.deadline = S.failed, EndReason.agent_failed, None
+    c.state, c.end_reason, c.deadline, c.failed_at = S.failed, EndReason.agent_failed, None, e.ts
     return [NotifyHr(kind="agent_failed", message=f"{e.agent} lỗi: {e.error}")]
+
+
+_INTERVIEWER_NOTICES = {
+    "interviewer_joined": "Người phỏng vấn đã vào phòng",
+    "interviewer_left": "Người phỏng vấn đã rời phòng",
+}  # fixed wording: the interviewer's name is never in a notice
+
+
+def _interviewer_presence(c: InterviewContext, e: InterviewerJoined | InterviewerLeft, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.2): the interviewer came or went. Never changes the state; HR is told only in ``quan_sat``
+    (in ``oa`` and ``screening``/``ai`` nobody is meant to be there: the worker's log is enough)."""
+    if not is_v2(c):
+        raise Rejected(f"{e.type} is for v2 sessions")
+    if not observe(c):
+        return []
+    return [NotifyHr(kind=e.type, message=_INTERVIEWER_NOTICES[e.type])]
+
+
+def _interviewer_spoke(c: InterviewContext, e: InterviewerSpoke, r: TimingRules) -> list[Effect]:
+    """v2 quan_sat: a line of the interviewer goes to the transcript; the AI never answers it."""
+    if not is_v2(c):
+        raise Rejected("interviewer_spoke is for v2 sessions")
+    if not observe(c):
+        raise Rejected("interviewer_spoke is for quan_sat sessions")
+    _expect(c, S.in_qa, S.in_coding)
+    _append_turn(c, "interviewer", e.text, e.ts, name=e.name or None)
+    _log_asr(c, e)
+    return []
 
 
 def _worker_degraded(c: InterviewContext, e: WorkerDegraded, r: TimingRules) -> list[Effect]:
     """v2: a fault of the worker's own pipeline never changes the state; HR is told once per report."""
     return [NotifyHr(kind=AI_DEGRADED, message=f"Worker báo lỗi {e.component} ({e.error_code}); buổi chạy tiếp")]
+
+
+def _proctor_checkpoints(c: InterviewContext, e: ProctorCheckpoints, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.2, 6.3): silent marks from the worker, upserted by ``checkpoint_id`` (first-seen order kept).
+
+    Accepted in every state (a mark for the first minutes must not be lost, and one may come after the end). Never
+    changes the state and never makes the AI speak: the AI never stops a session for cheating, only HR sees marks.
+    One foreign id (not ``f"{session_id}:..."``, or another ``session_id``) rejects the whole event.
+    """
+    if not is_v2(c):
+        raise Rejected("proctor_checkpoints is for v2 sessions")
+    sid = c.spec.session_id
+    for cp in e.checkpoints:
+        if not cp.checkpoint_id.startswith(f"{sid}:") or (cp.session_id is not None and cp.session_id != sid):
+            raise Rejected("checkpoint of another session")
+    latest = {cp.checkpoint_id: cp for cp in e.checkpoints}  # the last copy of an id in one event wins
+    index = {cp.checkpoint_id: i for i, cp in enumerate(c.proctor_checkpoints)}
+    if len(c.proctor_checkpoints) + sum(1 for i in latest if i not in index) > MAX_CHECKPOINTS:
+        raise Rejected("too many checkpoints")
+    for cid, cp in latest.items():
+        if cid in index:
+            c.proctor_checkpoints[index[cid]] = cp
+        else:
+            c.proctor_checkpoints.append(cp)
+    # wave 3: in ``completed`` a new mark sets ``integrity.review = pending`` + ``report.updated cause=checkpoint_late``
+    return []
+
+
+def _worker_closed(c: InterviewContext, e: WorkerClosed, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.2): the job pushed its marks for the last time. Kept once per job, newest 50; no effect
+    (wave 3 waits for it, or 10 s, before packing the evidence: ``evidence_due``)."""
+    if not is_v2(c):
+        raise Rejected("worker_closed is for v2 sessions")
+    if all(w.job_id != e.job_id for w in c.worker_closed):
+        c.worker_closed.append(WorkerClosedRecord(job_id=e.job_id, at=e.ts))
+        del c.worker_closed[:-MAX_WORKER_CLOSED]
+    return []
+
+
+def _recording_ready(c: InterviewContext, e: RecordingReady, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.1): the egress finished. Only while ``evaluating`` / ``completed``; the newest one is kept.
+    The URLs are secrets: nothing here logs them, and the rejection text carries no value.
+    wave 3: fetch each track, transcribe it with Groq, delete the files, then ``report.updated``."""
+    if not is_v2(c):
+        raise Rejected("recording_ready is for v2 sessions")
+    _expect(c, S.evaluating, S.completed)
+    c.recording = RecordingReadyRecord(composite=e.composite, tracks=e.tracks, received_at=e.ts)
+    return []
 
 
 WORKER_LOST = "worker_lost"  # kind of the NotifyHr (and the hr_reason) for a room with no worker
@@ -1216,13 +1644,14 @@ def _worker_lost(c: InterviewContext, e: WorkerLost, r: TimingRules) -> list[Eff
     """v2 (spec 3.6): the store saw no worker event for ``e.silent_s`` s in a room session.
 
     Only a notice, except in screening/ai after ``worker_lost_hr_s``: there nobody can interview, so HR decides
-    (a system fault, not the candidate's). The way back (``resume_to``, ``saved_deadline``) is kept as in ``_left``,
-    also from ``precheck``, for the wave-2 ``continue``.
+    (a system fault, not the candidate's). The way back (``resume_to``, ``saved_deadline``) is kept as in ``_left``
+    for ``continue``. Not in ``precheck`` (M2): nobody has started the interview, the notice is all, and the 15'
+    limit ends it as ``precheck_failed``.
     """
     if not is_v2(c):
         raise Rejected("worker_lost is for v2 sessions")
     _expect(c, S.precheck, *IN_SESSION)
-    if ai_speaks(c) and e.silent_s >= r.worker_lost_hr_s:
+    if ai_speaks(c) and c.state != S.precheck and e.silent_s >= r.worker_lost_hr_s:
         c.resume_to, c.saved_deadline = c.state, c.deadline
         c.silence_due = None
         return _to_awaiting_hr_v2(c, e.ts, WORKER_LOST)
@@ -1274,6 +1703,9 @@ _HANDLERS: dict[str, Handler] = {
     "candidate_mic": _mic,
     "code_snapshot": _snapshot,
     "code_run": _code_run,
+    "judge_result": _judge_result,
+    "end_requested": _end_requested,
+    "section_switched": _section_switched,
     "signal_received": _signal,
     "episodes_detected": _episodes,
     "hr_decision": _hr,
@@ -1282,5 +1714,12 @@ _HANDLERS: dict[str, Handler] = {
     "review_submitted": _review_submitted,
     "agent_failed": _agent_failed,
     "worker_degraded": _worker_degraded,
+    "interviewer_joined": _interviewer_presence,
+    "interviewer_left": _interviewer_presence,
+    "interviewer_spoke": _interviewer_spoke,
     "worker_lost": _worker_lost,
+    "proctor_checkpoints": _proctor_checkpoints,
+    "worker_closed": _worker_closed,
+    "recording_ready": _recording_ready,
+    "candidate_rejoin_started": _rejoin_started,
 }

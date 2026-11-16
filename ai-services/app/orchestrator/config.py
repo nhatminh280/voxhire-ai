@@ -83,6 +83,7 @@ class TimingRules(BaseModel):
     late_window_s: int = 300       # #19 no-show after 5'
     precheck_limit_s: int = 900    # #23
     rejoin_window_s: int = 300     # #5
+    rejoin_hold_s: int = 60        # v2 §3.5: the window stands still this long after the BE hands out a join token (Claude chọn)
     hr_timeout_s: int = 86_400     # #20
     warn_before_s: int = 120       # #9
     qa_answer_grace_s: int = 120   # #9 let the last answer finish, capped (Claude chọn)
@@ -93,8 +94,11 @@ class TimingRules(BaseModel):
     qa_silence_s: int = 20         # I21.4 silence in Q&A before the agent nudges
     coding_silence_s: int = 60     # silence in coding before a nudge (Claude chọn, tune after pilot)
     quan_sat_cap_extra_s: int = 900  # v2 §3.4: a quan_sat session ends by itself at duration_minutes + 15'
+    cap_warn_before_s: int = 300   # v2 §3.4: a quan_sat session's ``cap_in_5m`` warning comes this long before the cap
     worker_lost_notice_s: int = 15  # v2 §3.6: no worker event this long in a room -> HR is told once
     worker_lost_hr_s: int = 120    # v2 §3.6: screening/ai: this long -> awaiting_hr (a system fault)
+    hr_reminder_hours: tuple[int, ...] = (24, 48, 72)  # v2 §3.2: HR is reminded this long after awaiting_hr began, then left alone
+    quiz_grace_s: int = 3          # v2 §5.1: an answer sent this long after the quiz timed out still counts
     mic_muted_s: int = 5           # S2: own mic muted this long while an answer is awaited -> one fixed line
 
 

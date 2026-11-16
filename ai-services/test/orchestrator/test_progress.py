@@ -87,7 +87,7 @@ def test_progress_v2_oa_parts_and_deadline():
     assert quiz["parts"] == [{"phase": "quiz", "status": "current", "index": None, "total": 2},
                              {"phase": "coding", "status": "upcoming", "index": None, "total": 2}]
     assert quiz["accepts_hr_questions"] is False
-    ctx = v2_apply(ctx, PartSubmitted(ts=V2_T0 + 90))
+    ctx = v2_apply(ctx, PartSubmitted(ts=V2_T0 + 90, part="quiz"))
     coding = progress_v2(ctx)
     assert coding["parts"][0]["status"] == "done"
     assert coding["parts"][1] == {"phase": "coding", "status": "current", "index": 1, "total": 2}

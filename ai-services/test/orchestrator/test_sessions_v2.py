@@ -19,7 +19,14 @@ from test.orchestrator.test_sessions import _candidate_lines, _state
 
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
-SUBMIT = {"type": "part_submitted"}
+SUBMIT = {"type": "part_submitted"}  # a v1 session
+QUIZ_SUBMIT = {"type": "part_submitted", "part": "quiz"}
+
+
+def code_submit(index: int) -> dict:
+    return {"type": "part_submitted", "part": "coding", "problem_index": index}
+
+
 TICK = {"type": "tick"}
 SPEC = make_spec()  # screening / ai, session_id "s-screening"
 SID = SPEC.session_id
@@ -128,7 +135,7 @@ async def test_v2_silent_session_never_returns_say(store):
     spec = make_spec("oa")
     sid = spec.session_id
     await store.create_v2(spec)
-    views = [await store.send(sid, e) for e in (JOINED, PRECHECK, SUBMIT, SUBMIT, SUBMIT, TICK)]
+    views = [await store.send(sid, e) for e in (JOINED, PRECHECK, QUIZ_SUBMIT, code_submit(0), code_submit(1), TICK)]
     assert [v.state for v in views] == ["precheck", "in_quiz", "in_coding", "in_coding", "evaluating", "evaluating"]
     kinds = {k for v in views for a in v.actions for k in a}
     assert kinds <= {"end"}  # no say / ui / switch_mode
@@ -163,9 +170,9 @@ async def _to_awaiting_hr(store, clock, reason):
 
 
 @pytest.mark.parametrize("reason,options", [
-    ("no_show", ["cancel"]),
-    ("precheck_failed", ["cancel"]),
-    ("candidate_left", ["score_partial", "cancel"]),
+    ("no_show", ["reschedule", "cancel"]),
+    ("precheck_failed", ["reschedule", "cancel"]),
+    ("candidate_left", ["continue", "score_partial", "cancel"]),
 ])
 async def test_hr_decision_options_follow_the_reason(store, clock, reason, options):
     view = await _to_awaiting_hr(store, clock, reason)
@@ -173,6 +180,27 @@ async def test_hr_decision_options_follow_the_reason(store, clock, reason, optio
     ctx = await _state(store, SID)
     assert view.hr_decision == {"reason": reason, "since": ctx.awaiting_hr_since, "options": options}
     assert ctx.hr_reason == reason and ctx.awaiting_hr_since is not None
+
+
+async def test_hr_decision_at_failed(saver, clock, tmp_path):
+    """M3: a v2 session that failed shows why and what HR can do; the interview port blows up on the first turn."""
+
+    def failing_interview():
+        ports = mock_ports()
+        ports.interview = _Boom()
+        return ports
+
+    store = SessionStore(failing_interview, saver, clock, report_dir=tmp_path)
+    await store.create_v2(SPEC)
+    await store.send(SID, JOINED)
+    view = await store.send(SID, PRECHECK)
+    assert view.state == "failed"
+    assert view.hr_decision == {"reason": "agent_failed", "since": clock(), "options": ["rescore", "cancel"]}
+    assert (await _state(store, SID)).failed_at == clock()
+    again = await store.get(SID)
+    assert again.hr_decision == view.hr_decision
+    done = await store.send(SID, {"type": "hr_decision", "choice": "cancel", "actor": "hr:u1"})
+    assert done.state == "canceled" and done.hr_decision is None
 
 
 async def test_hr_decision_is_none_once_canceled(store, clock):
@@ -462,3 +490,13 @@ async def test_resend_with_postgres_registry_returns_the_same_reply(postgres_reg
     again = await store.send(sid, SPOKE, caller="worker")
     assert first.actions and again.duplicate and again.actions == first.actions
     assert again.progress == first.progress
+
+
+async def test_view_last_seq_is_the_newest_webhook_seq(store):
+    view = await store.create_v2(SPEC)
+    assert view.last_seq == 0
+    view = await store.send(SID, JOINED)
+    assert view.last_seq > 0
+    assert (await store.get(SID)).last_seq == view.last_seq
+    again = await store.send(SID, PRECHECK)
+    assert again.last_seq >= view.last_seq

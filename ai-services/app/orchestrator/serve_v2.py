@@ -12,11 +12,11 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from pydantic import ValidationError
 
 from app.contracts import SessionCreate
 from app.orchestrator.auth import Caller, ServiceKeys, caller_for, check_actor, check_event_type
-from app.orchestrator.errors import BadRequest, Unauthorized
-from app.orchestrator.serve import call as _call
+from app.orchestrator.errors import BadRequest, Unauthorized, call as _call, safe_errors
 from app.orchestrator.sessions import SessionStore, SessionView, SessionVocabulary
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ CONTRACT_VERSION = "2.0"
 
 
 async def call(coro) -> Any:
-    """``serve.call`` with the fixed 500 text: a v2 500 never carries the error's message."""
+    """``errors.call`` with the fixed 500 text: a v2 500 never carries the error's message."""
     return await _call(coro, fixed_500=True)
 
 
@@ -69,7 +69,10 @@ def add_v2_routes(app: FastAPI, store: SessionStore, keys: ServiceKeys, *, asr_l
     @app.post("/sessions")
     async def create_session(request: Request, _: Caller = backend_only) -> dict[str, Any]:
         async def create() -> SessionView:
-            spec = SessionCreate.model_validate(await _json_body(request))  # ValidationError -> 422 loc + type
+            try:
+                spec = SessionCreate.model_validate(await _json_body(request))
+            except ValidationError as exc:  # 422: loc + type, a client dict key shown as "[key]"
+                raise BadRequest(safe_errors(exc, SessionCreate), "bad body") from exc
             return await store.create_v2(spec)  # a different body for a known session_id -> Conflict -> 409
 
         return view_json_v2(await call(create()))

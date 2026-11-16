@@ -20,12 +20,25 @@ from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context
 from app.orchestrator.ports import Ports
 from app.orchestrator.runner import Runner
+from app.orchestrator.webhooks import build_webhooks
+
+
+_HISTORY_PAGE = 8  # checkpoints read per call of ``Session.webhooks_since``
+
+
+class WebhookHistoryGap(RuntimeError):
+    """``Session.webhooks_since`` could not find every webhook above ``seq``; ``found`` is what it did find."""
+
+    def __init__(self, found: list[dict[str, Any]]) -> None:
+        super().__init__("webhook history has a gap")
+        self.found = found
 
 
 class GraphState(TypedDict):
     ctx: dict[str, Any]            # InterviewContext as JSON
     pending: list[dict[str, Any]]  # events not applied yet
     trace: list[dict[str, Any]]    # what the last external event caused
+    webhooks: list[dict[str, Any]]  # v2: the webhooks of the last step (same checkpoint as ctx; old checkpoints lack it)
 
 
 def record_event_ids(ctx: InterviewContext, events: list[Event]) -> InterviewContext:
@@ -48,14 +61,17 @@ def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
         if state["pending"]:
             return {}
         event = interrupt({"state": state["ctx"]["state"]})  # resumed with Command(resume=event)
-        return {"pending": [event], "trace": []}
+        return {"pending": [event], "trace": [], "webhooks": []}
 
     def step(state: GraphState) -> dict[str, Any]:
         ctx = InterviewContext.model_validate(state["ctx"])
         events = [EVENT_ADAPTER.validate_python(e) for e in state["pending"]]
+        before = ctx
         ctx, trace = runner.process(ctx, events)
         ctx = record_event_ids(ctx, events)
-        return {"ctx": ctx.model_dump(mode="json"), "pending": [], "trace": trace}
+        hooks = build_webhooks(before, ctx, trace, start_seq=before.webhook_seq, ts=events[0].ts)
+        ctx = ctx.model_copy(update={"webhook_seq": before.webhook_seq + len(hooks)})
+        return {"ctx": ctx.model_dump(mode="json"), "pending": [], "trace": trace, "webhooks": hooks}
 
     graph = StateGraph(GraphState)
     graph.add_node("wait", wait)
@@ -136,3 +152,38 @@ class Session:
     @property
     def last_trace(self) -> list[dict[str, Any]]:
         return self._graph.get_state(self._config).values["trace"]
+
+    @property
+    def last_webhooks(self) -> list[dict[str, Any]]:
+        """The webhooks of the last step (``[]`` for a checkpoint written before the channel existed)."""
+        return self._graph.get_state(self._config).values.get("webhooks", [])
+
+    def webhooks_since(self, seq: int) -> list[dict[str, Any]]:
+        """Every webhook with ``seq`` above the given one, oldest first, read from the checkpoint history.
+
+        Walks the history newest to oldest and stops once a checkpoint's ``webhook_seq`` is at or below ``seq``.
+        ``WebhookHistoryGap`` (a ``RuntimeError``) if a ``seq`` in ``seq+1 .. webhook_seq`` is missing (the
+        checkpointer dropped history); it carries what was found.
+        """
+        newest = self.ctx.webhook_seq
+        found: dict[int, dict[str, Any]] = {}
+        before: Any = None
+        done = newest <= seq
+        while not done:
+            # a page at a time: the Postgres saver reads the whole list at once, every row with the full ctx blob
+            page = list(self._graph.get_state_history(self._config, before=before, limit=_HISTORY_PAGE))
+            for snapshot in page:
+                values = snapshot.values
+                for hook in values.get("webhooks", []):
+                    if hook["seq"] > seq:
+                        found.setdefault(hook["seq"], hook)
+                if values.get("ctx", {}).get("webhook_seq", 0) <= seq:
+                    done = True
+                    break
+            if len(page) < _HISTORY_PAGE:
+                done = True
+            else:
+                before = page[-1].config
+        if any(n not in found for n in range(seq + 1, newest + 1)):
+            raise WebhookHistoryGap([found[n] for n in sorted(found) if n <= newest])
+        return [found[n] for n in range(seq + 1, newest + 1)]

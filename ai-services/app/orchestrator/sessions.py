@@ -10,15 +10,12 @@ move a deadline. After a restart a session is re-opened from its checkpoints (R1
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
-from types import MappingProxyType
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel, Field, ValidationError
@@ -44,11 +41,15 @@ from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, UnsafeId, safe_errors
-from app.orchestrator.fsm import ai_speaks, mic_line_due, silent
-from app.orchestrator.graph import Session
+from app.orchestrator.fsm import ai_speaks, hr_reminder_due, mic_line_due, observe_marks, silent
+from app.orchestrator.graph import Session, WebhookHistoryGap
+from app.orchestrator.hr_decision import hr_decision_of
+from app.orchestrator.outbox import MemoryOutbox, Outbox
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
 from app.orchestrator.registry import MemoryRegistry, Registry
+from app.orchestrator.sweeper import (  # noqa: F401  (SweepResult: re-exported, tests import it from here)
+    _IN_SESSION, _ROOM_STATES, SweepMixin, SweepResult, Watch, log_failure_count)
 from app.orchestrator.v2_build import context_from_spec
 
 logger = logging.getLogger(__name__)
@@ -58,27 +59,18 @@ PortsFactory = Callable[[], Ports]
 EventHook = Callable[[InterviewContext, dict], list[dict]]  # ctx after the event, the event -> next events
 ActionFilter = Callable[[InterviewContext, list[dict]], list[dict]]  # final ctx, all actions -> kept actions
 
-_IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report file (Claude chọn)
-# States with a room, where a worker should be sending events (spec 3.6): the device check and the parts.
-_ROOM_STATES = _IN_SESSION | {S.precheck}
-_ROOM_VALUES = frozenset(state.value for state in _ROOM_STATES)
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
-
-
-def _log_failure_count(n: int) -> bool:
-    """Log the 1st, 10th, 100th... consecutive failure of a session, not one line per round forever."""
-    return n == 10 ** (len(str(n)) - 1)
-
-
 _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it (Claude chọn)
 # Events the backend sends (the worker never does): the backend cannot speak, so what they make the
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
 # the glue adds inside a worker's call stays worker-delivered.
 BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
                             "code_run", "signal_received", "hr_decision", "review_submitted",
-                            "hr_question_added"})
+                            "hr_question_added", "candidate_rejoin_started", "judge_result", "end_requested",
+                            "section_switched",
+                            "recording_ready"})
 
 
 class SessionView(BaseModel):
@@ -97,7 +89,7 @@ class SessionView(BaseModel):
     session_type: str | None = None
     mode: str | None = None
     duplicate: bool = False
-    last_seq: int = 0  # wave 1: no webhook yet
+    last_seq: int = 0  # seq of the newest webhook BUILT (0 = none yet, F19); the BE may see it ahead of delivery
     hr_decision: dict | None = None  # {"reason", "since", "options"} while the session waits for HR
     idle: bool = Field(default=False, exclude=True)  # a tick that changed nothing; never on the wire (sweep count)
 
@@ -105,14 +97,6 @@ class SessionView(BaseModel):
 # What a v1 caller has always got from a view: the v1 route returns only these.
 V1_VIEW_FIELDS = frozenset({"interview_id", "state", "created", "actions", "rejected", "queued", "retracted",
                             "progress", "hr_questions"})
-# What HR can choose at ``awaiting_hr``, per reason (spec 5.1), limited to what wave 1 accepts: a candidate who
-# never started has nothing to score; reschedule and continue come in wave 2. ``cancel`` is always accepted.
-_HR_OPTIONS_V2: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "no_show": ("cancel",),
-    "precheck_failed": ("cancel",),
-    "candidate_left": ("score_partial", "cancel"),
-    "worker_lost": ("score_partial", "cancel"),
-})
 
 
 class SessionVocabulary(BaseModel):
@@ -127,8 +111,8 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """Earliest moment a tick can change anything; ``None`` when no tick can (R16).
 
     Mirrors what a tick does in the FSM: fire the deadline, send a silence nudge (``silence_due``),
-    show the 2' warning, say the "mic is off" line (S2) and open coding once the last Q&A answer is heard
-    (``qa_end_due``, R5). The warning and the nudge stop in a review window (``post_problem_open``) and after
+    show the 2' warning, send the quan_sat cap warnings (``observe_marks``), say the "mic is off" line (S2), remind HR of a session that waits for them (v2, 24 / 48 / 72 h)
+    and open coding once the last Q&A answer is heard (``qa_end_due``, R5). The warning and the nudge stop in a review window (``post_problem_open``) and after
     the Q&A ran out (``qa_time_up``); the nudge also while the candidate's mic is muted.
     """
     due: list[float] = []
@@ -146,72 +130,47 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     mic_line = mic_line_due(ctx, rules)
     if mic_line is not None:
         due.append(mic_line)
+    reminder = hr_reminder_due(ctx, rules)
+    if reminder is not None:
+        due.append(reminder)  # v2 awaiting_hr: the next 24 / 48 / 72 h reminder
     if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
         due.append(ctx.deadline - rules.warn_before_s)
+    due += [at for _, at in observe_marks(ctx, rules)]  # v2 quan_sat: the 15' / 5' before the cap
     return min(due) if due else None
 
 
 def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """When the sweeper must tick this session although no worker may be around, or ``None`` (C1, spec 3.6).
 
-    A session that waits for HR or is being evaluated has no due time here (waves 2 and 3 add the HR reminders and
-    the evidence deadline). A v1 session is swept only while ``disconnected``: its rejoin window must run out
+    A session that is being evaluated has no due time here (wave 3 adds the evidence deadline); a v2 session that waits
+    for HR is due at its next 24 / 48 / 72 h reminder and never scores by itself. A v1 session is swept only while ``disconnected``: its rejoin window must run out
     even when the candidate closed the tab, and in-session states have a worker ticking them. A v2 ``screening``/``ai``
-    session is swept only at ``scheduled`` and ``disconnected`` (in the room the worker ticks; a sweeper tick would
-    ignore the worker's "do not talk over the candidate" rule). An ``oa`` or ``quan_sat`` session has no AI voice
+    session is swept at ``scheduled``, ``precheck`` and ``disconnected`` (in a part the worker ticks; a sweeper tick
+    would ignore its "do not talk over the candidate" rule, but the AI says nothing in ``precheck``, so a candidate
+    who left there still reaches the 15' ``precheck_failed``, M2). An ``oa`` or ``quan_sat`` session has no AI voice
     and its clocks are the server's: every ``next_due`` moment counts.
     """
+    if ctx.state == S.awaiting_hr and ctx.spec is not None:
+        return hr_reminder_due(ctx, rules)
     if ctx.state.value in END_STATES:
         return None
     if ctx.spec is None:
         return ctx.deadline if ctx.state == S.disconnected else None
     if silent(ctx):
         return next_due(ctx, rules)
-    if ctx.state in (S.scheduled, S.disconnected):
+    if ctx.state in (S.scheduled, S.precheck, S.disconnected):
         return next_due(ctx, rules)
     return None
 
 
-@dataclass
-class _Watch:
-    """The worker clock of one v2 session in a room: when its last event came, and how far the check went.
-
-    ``stage``: 0 nothing said, 1 HR told that the worker is missing, 2 nothing more to do (the 2' step ran, or the
-    session is not screening/ai). Kept in memory only (Claude chọn): an idle tick writes no checkpoint, so the
-    time cannot live in the ctx, and after a restart ``reopen`` gives every room a fresh 15 s.
-    """
-
-    last_at: float
-    stage: int = 0
-
-
-def _next_lost_stage(stage: int, silent_s: float, rules: TimingRules) -> int | None:
-    """The stage a worker-lost check moves to after ``silent_s`` s without a worker event, or ``None`` (not yet).
-
-    Stage 0 -> 1 at ``worker_lost_notice_s`` (the event tells HR, or in screening/ai past ``worker_lost_hr_s`` it
-    already goes to ``awaiting_hr``); stage 1 -> 2 at ``worker_lost_hr_s`` (what that does depends on the type).
-    """
-    if stage == 0 and silent_s >= rules.worker_lost_notice_s:
-        return 1
-    if stage == 1 and silent_s >= rules.worker_lost_hr_s:
-        return 2
-    return None
-
-
-class SweepResult(NamedTuple):
-    """One sweeper round: sessions ticked, and sessions whose worker was found lost (wave 1 task 13)."""
-
-    ticked: int
-    worker_lost: int
-
-
-class SessionStore:
+class SessionStore(SweepMixin):
     """Create, drive and re-open interview sessions; safe to call from many coroutines."""
 
     def __init__(self, ports_factory: PortsFactory, checkpointer: BaseCheckpointSaver,
                  clock: Callable[[], float] = time.time, rules: TimingRules | None = None,
                  report_dir: Path | None = Path("logs/orchestrator-reports"),
-                 skip_idle_ticks: bool = True, registry: Registry | None = None) -> None:
+                 skip_idle_ticks: bool = True, registry: Registry | None = None,
+                 outbox: Outbox | None = None) -> None:
         self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
         self._checkpointer = checkpointer
         self._clock = clock
@@ -243,7 +202,19 @@ class SessionStore:
         self._sweep_failures: dict[str, int] = {}  # consecutive failed sweeps per id (log rate only)
         # Spec 3.6: v2 sessions in a room, with the time of their worker's last event. Only the worker's own
         # calls move ``last_at``; read and written in the event loop, the checks that act on it under the session lock.
-        self._watch: dict[str, _Watch] = {}
+        self._watch: dict[str, Watch] = {}
+        # Webhook queue (spec 5.3; not ``_outbox``, the worker's mailbox). The graph step builds each step's
+        # webhooks into the checkpoint; ``_sync_outbox`` copies them here after the step (F19). ``_webhook_hw``: the
+        # highest seq known to be in the queue per session, read lazily from it. ``_unsynced``: ids whose copy
+        # failed (or that a restart has not checked yet); its own set, because a good row write clears
+        # ``_unindexed`` and would erase the repair hook (F2). ``webhook_wake``: set by the copy, awaited by the
+        # delivery loop; made inside the running loop (``None`` until then).
+        self.webhook_outbox: Outbox = outbox if outbox is not None else MemoryOutbox()
+        self._webhook_hw: dict[str, int] = {}
+        self._unsynced: set[str] = set()
+        self.webhook_wake: asyncio.Event | None = None
+        # What ``_index`` wrote last per id, so an unchanged row is not written again (F28): ``None`` = dropped.
+        self._indexed: dict[str, tuple[str, float | None, str | None] | None] = {}
 
     # ----- public API ------------------------------------------------------------------
 
@@ -329,7 +300,7 @@ class SessionStore:
             session = await self._open(interview_id)
             ctx = await self._ctx(session)
             if caller == "worker" and ctx.spec is not None and (ctx.state in _ROOM_STATES or interview_id in self._watch):
-                self._watch[interview_id] = _Watch(last_at=now)  # alive (a call that fails early still shows it)
+                self._watch[interview_id] = Watch(last_at=now)  # alive (a call that fails early still shows it)
             if ev.event_id is not None:
                 seen = await self._seen(interview_id, ev.event_id, session, ctx)
                 if seen is not None:
@@ -404,6 +375,7 @@ class SessionStore:
                 return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
             except Exception as exc:
                 self._unindexed.add(interview_id)  # the event may be in the checkpoint: the sweep rewrites the row
+                self._unsynced.add(interview_id)  # ... and copies its webhooks
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
 
@@ -452,109 +424,6 @@ class SessionStore:
                 "current": dump(ctx.asr_log, ctx.transcript.turns if ctx.transcript else []),
                 "history": [dump(a.asr_log, a.transcript.turns) for a in ctx.history]}
 
-    async def sweep_due(self) -> SweepResult:
-        """C1 / X3: send an internal ``tick`` to every open session whose row is due (spec 3.6).
-
-        Only the worker ticks in a room, and a candidate who closed the tab leaves no worker, so a deadline would never
-        be checked. The ids come from the registry (a session need not be in memory) and each tick goes through
-        ``send(caller="sweeper")``: the session's lock orders it with the worker's calls, and what it makes the FSM do
-        waits in the outbox for the worker. A row whose checkpoint is gone is dropped (one log line); any other failure
-        is logged with the id and the error's class only, and the round goes on with the next session.
-        A failing session is logged at its 1st, 10th, 100th... consecutive failure, never dropped from the registry.
-        Rows that failed to be written earlier (``_unindexed``) are written again before the round.
-        After the ticks, ``_sweep_worker_lost`` looks at the sessions whose worker went quiet (spec 3.6).
-        """
-        await self._reindex_failed()
-        ids = await asyncio.to_thread(self.registry.due, self._clock())
-        ticked = 0
-        for session_id in ids:
-            try:
-                view = await self.send(session_id, {"type": "tick"}, caller="sweeper")
-                ticked += 0 if view.idle else 1  # a stale row (the session was not due after all) is not a tick
-                self._sweep_failures.pop(session_id, None)
-            except KeyError:  # no checkpoint any more: nothing to tick, and the row would be tried every round
-                await asyncio.to_thread(self.registry.drop_open, session_id)
-                logger.warning("sweep: session %s has no checkpoint, row dropped", session_id)
-            except Exception as exc:  # one bad session must not stop the sweep
-                failures = self._sweep_failures[session_id] = self._sweep_failures.get(session_id, 0) + 1
-                if _log_failure_count(failures):
-                    cause = exc.__cause__ if exc.__cause__ is not None else exc
-                    logger.error("sweep: session %s failed (%s), %d in a row", session_id, type(cause).__name__,
-                                 failures)
-        return SweepResult(ticked=ticked, worker_lost=await self._sweep_worker_lost())
-
-    async def _sweep_worker_lost(self) -> int:
-        """Send ``worker_lost`` to each watched session whose worker has been quiet long enough; how many were applied.
-
-        Logged like a failed tick (id and the cause's class, 1st / 10th / 100th failure), and the stage stays, so
-        the next round tries again. A session with no checkpoint any more is dropped, as in ``sweep_due``.
-        """
-        now = self._clock()
-        lost = 0
-        for session_id, watch in list(self._watch.items()):
-            silent_s = now - watch.last_at
-            if _next_lost_stage(watch.stage, silent_s, self._rules) is None:
-                continue
-            key = f"worker:{session_id}"  # ids have no ':', so this never meets a tick's count
-            try:
-                view = await self.send(session_id, {"type": "worker_lost", "silent_s": silent_s}, caller="sweeper")
-                if not view.rejected:  # a no-op (the worker called first) is not a lost worker
-                    lost += 1
-                self._sweep_failures.pop(key, None)
-            except KeyError:
-                self._watch.pop(session_id, None)
-                await asyncio.to_thread(self.registry.drop_open, session_id)
-                logger.warning("sweep: session %s has no checkpoint, row dropped", session_id)
-            except Exception as exc:  # one bad session must not stop the round
-                failures = self._sweep_failures[key] = self._sweep_failures.get(key, 0) + 1
-                if _log_failure_count(failures):
-                    cause = exc.__cause__ if exc.__cause__ is not None else exc
-                    logger.error("sweep: worker_lost of session %s failed (%s), %d in a row", session_id,
-                                 type(cause).__name__, failures)
-        return lost
-
-    async def _reindex_failed(self) -> None:
-        """Write again the rows ``_index`` could not write; an id stays in ``_unindexed`` until its write works.
-
-        A session that ended is not kept in memory (as in ``_view``). A failure is logged like a failed tick: the
-        1st, 10th, 100th... in a row, then the count starts again."""
-        for session_id in list(self._unindexed):
-            key = f"reindex:{session_id}"  # ids have no ':', so this never meets a tick's count
-            try:
-                async with self._lock(session_id):
-                    session = await self._open(session_id)
-                    ctx = await self._ctx(session)
-                    if ctx.state.value in END_STATES:
-                        self._sessions.pop(session_id, None)
-                    await self._index(ctx)
-                self._sweep_failures.pop(key, None)
-            except KeyError:  # no checkpoint any more: there is no row to keep
-                self._unindexed.discard(session_id)
-                self._sweep_failures.pop(key, None)
-                self._sweep_failures.pop(f"index:{session_id}", None)
-                await asyncio.to_thread(self.registry.drop_open, session_id)
-            except Exception as exc:  # still down: tried again next round
-                failures = self._sweep_failures[key] = self._sweep_failures.get(key, 0) + 1
-                if _log_failure_count(failures):
-                    logger.error("sweep: row of session %s not rewritten (%s), %d in a row", session_id,
-                                 type(exc).__name__, failures)
-
-    async def reopen(self) -> int:
-        """At startup: read the open rows of the registry once; returns how many there are.
-
-        A row needs no session in memory (``sweep_due`` opens it from its checkpoint when it is due), so nothing is
-        loaded here. Every row is also put in ``_unindexed``: a crash between an event and its row write
-        leaves a stale row that nothing remembers, so the first sweep rewrites them all. A v2 row (it has a
-        ``session_type``) in a room state starts its worker clock now: whatever the
-        worker did before the restart is unknown, so it gets the full ``worker_lost_notice_s`` (spec 3.6)."""
-        rows = await asyncio.to_thread(self.registry.open_rows)
-        now = self._clock()
-        self._unindexed.update(row.session_id for row in rows)  # the first sweep rewrites each row from its checkpoint
-        for row in rows:
-            if row.session_type is not None and row.state in _ROOM_VALUES:
-                self._watch[row.session_id] = _Watch(last_at=now)
-        return len(rows)
-
     # ----- internals -------------------------------------------------------------------
 
     def _lock(self, interview_id: str) -> asyncio.Lock:
@@ -578,45 +447,11 @@ class SessionStore:
         try:
             ev = EVENT_ADAPTER.validate_python(event)
         except ValidationError as exc:  # a ValueError too; ``str(exc)`` would repeat the input, so it is not used
-            raise BadRequest(safe_errors(exc), "bad event") from exc
+            raise BadRequest(safe_errors(exc, Event), "bad event") from exc
         if ev.type not in (EXTERNAL_EVENTS | STORE_EVENTS if store_ok else EXTERNAL_EVENTS):
             raise BadRequest([{"loc": ["type"], "type": "value_error"}],
                              f"{ev.type!r} is produced by the runner, not sent from outside")
         return ev
-
-    @contextlib.asynccontextmanager
-    async def _worker_call_ends(self, interview_id: str, caller: str | None):
-        """Around a locked ``send``: a worker call restarts its silence time when it ENDS, still under the lock.
-
-        A call can take long (a Q&A turn waits for the LLM): measured from its start, a sweeper ``worker_lost``
-        that queued on the lock would find the worker "silent" for the whole call. Only a watch that exists is
-        refreshed (``_index`` makes it when the state enters a room, and drops it when the state has none).
-        """
-        try:
-            yield
-        finally:
-            watch = self._watch.get(interview_id)
-            if caller == "worker" and watch is not None:
-                watch.last_at, watch.stage = self._clock(), 0
-
-    def _check_worker_lost(self, interview_id: str, ctx: InterviewContext, ev: Event,
-                           now: float) -> tuple[Event, int] | None:
-        """Under the session's lock: the ``worker_lost`` event to apply with the silence as the store sees it now, and
-        the stage to move to afterwards; ``None`` when there is nothing to say (the worker called since the sweeper
-        looked, the stage went by, or the 2' step is not for this session type: that one only ends the watch)."""
-        watch = self._watch.get(interview_id)
-        if watch is None:
-            return None
-        silent_s = now - watch.last_at
-        stage = _next_lost_stage(watch.stage, silent_s, self._rules)
-        if stage is None:
-            return None
-        if stage == 2 and not ai_speaks(ctx):  # oa / quan_sat: HR was told at stage 1, the clocks go on
-            watch.stage = 2
-            return None
-        if stage == 1:  # the notice step never escalates, even for a late sweeper: HR is told first, the 2' step follows
-            silent_s = min(silent_s, self._rules.worker_lost_hr_s - 1)
-        return ev.model_copy(update={"silent_s": silent_s}), stage
 
     async def _seen(self, interview_id: str, event_id: str, session: Session,
                     ctx: InterviewContext) -> SessionView | None:
@@ -740,12 +575,11 @@ class SessionStore:
             actions = v2_actions(ctx.spec, actions)
             progress = progress_v2(ctx)
             extra = {"session_type": ctx.spec.session_type.value,
-                     "mode": ctx.spec.mode.value if ctx.spec.mode is not None else None}
-            if ctx.state == S.awaiting_hr:
-                extra["hr_decision"] = {"reason": ctx.hr_reason, "since": ctx.awaiting_hr_since,
-                                        "options": list(_HR_OPTIONS_V2.get(ctx.hr_reason, ("cancel",)))}
+                     "mode": ctx.spec.mode.value if ctx.spec.mode is not None else None,
+                     "hr_decision": hr_decision_of(ctx)}
         state = ctx.state.value
         if index:  # before the report: a failing report write must not skip the row (C1)
+            await self._sync_outbox(session, ctx)  # first: a row is dropped only once its webhooks are queued
             await self._index(ctx)
         if state in _REPORT_STATES:
             await asyncio.to_thread(self._write_report, ctx)
@@ -755,31 +589,95 @@ class SessionStore:
                            rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
                                          if fx.get("type") == "reply_retracted"),
-                           progress=progress, hr_questions=hr_questions_of(ctx), **extra)
+                           progress=progress, hr_questions=hr_questions_of(ctx), last_seq=ctx.webhook_seq, **extra)
+
+    async def _sync_outbox(self, session: Session, ctx: InterviewContext) -> bool:
+        """Copy the webhooks the checkpoint holds and the queue does not into ``webhook_outbox``; ``False`` on failure.
+
+        Everything above the queue's high-water mark is copied: the last step's list (``last_webhooks``) when it starts
+        exactly at ``hw + 1`` and ends at ``ctx.webhook_seq``, else the history walk ``webhooks_since(hw)`` (a call can
+        run several steps, and a crash can leave a gap). ``enqueue`` skips what is already there, so a copy is safe to
+        repeat. A failure never fails the call (the event is in the checkpoint): the id goes into ``_unsynced``, which
+        keeps its row open and makes the next sweep copy again; logged at ERROR with the class name only, throttled.
+        A v1 session has no webhooks.
+        """
+        if ctx.spec is None:
+            return True
+        sid = ctx.interview_id
+        try:
+            hw = self._webhook_hw.get(sid)
+            if hw is None:
+                hw = await asyncio.to_thread(self.webhook_outbox.high_water, sid)
+            if ctx.webhook_seq > hw:
+                now = self._clock()
+
+                def copy_hooks() -> bool:  # one thread: the checkpoint read and the write; True = history had a gap
+                    gap = False
+                    hooks = session.last_webhooks
+                    if not (hooks and hooks[0]["seq"] == hw + 1 and hooks[-1]["seq"] == ctx.webhook_seq):
+                        try:
+                            hooks = session.webhooks_since(hw)
+                        except WebhookHistoryGap as lost:  # the saver dropped history: queue what is left (T10)
+                            hooks, gap = lost.found, True
+                    self.webhook_outbox.enqueue(hooks, now)
+                    return gap
+
+                if await asyncio.to_thread(copy_hooks):
+                    # a seq hole the BE already handles (it reads the state by GET, spec 5.3); retrying would stall the
+                    # session's stream for good, so the mark moves on and the id leaves ``_unsynced``
+                    logger.error("session %s: webhook history has a gap (WebhookHistoryGap), stream skips ahead", sid)
+                hw = ctx.webhook_seq
+                if self.webhook_wake is not None:
+                    self.webhook_wake.set()
+            self._webhook_hw[sid] = max(hw, self._webhook_hw.get(sid, 0))
+            self._unsynced.discard(sid)
+            self._sweep_failures.pop(f"sync:{sid}", None)
+            return True
+        except Exception as exc:
+            self._unsynced.add(sid)
+            failures = self._sweep_failures[f"sync:{sid}"] = self._sweep_failures.get(f"sync:{sid}", 0) + 1
+            if log_failure_count(failures):
+                logger.error("session %s: webhooks not copied to the outbox (%s), %d in a row", sid,
+                             type(exc).__name__, failures)
+            return False
 
     async def _index(self, ctx: InterviewContext) -> None:
         """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).
 
         A failing registry does not fail the call (the event is already in the checkpoint): the id goes into
-        ``_unindexed`` and is logged at ERROR (class name only, throttled); the next sweep round writes the row again."""
+        ``_unindexed`` and is logged at ERROR (class name only, throttled); the next sweep round writes the row again.
+        A session whose webhooks are not all queued yet (``_unsynced``) keeps its row, written as an open one, so a
+        restart or the next sweep can still find it. A row equal to the last one written is not written again; the
+        remembered write is updated only after the registry took it, and ``_watch`` is kept up to date regardless."""
         sid = ctx.interview_id
         if ctx.spec is not None and ctx.state in _ROOM_STATES:
-            self._watch.setdefault(sid, _Watch(last_at=self._clock()))  # entered the room: the worker has 15 s to show
+            watch = self._watch.setdefault(sid, Watch(last_at=self._clock()))  # entered the room: 15 s to show
+            if watch.stage == 2 and ctx.state in _IN_SESSION and ai_speaks(ctx):
+                # precheck already spent the 2' step without escalating (F17); in a part nothing else ticks a
+                # screening/ai session, so the watch starts over at the notice stage and escalates from ``last_at``
+                watch.stage = 1
         else:
             self._watch.pop(sid, None)
+        drop = ctx.state in (S.completed, S.canceled) and sid not in self._unsynced
+        if drop:
+            wanted = None
+        else:
+            wanted = (ctx.state.value, sweep_due_at(ctx, self._rules),
+                      ctx.spec.session_type.value if ctx.spec is not None else None)
+        if sid in self._indexed and self._indexed[sid] == wanted and sid not in self._unindexed:
+            return
         try:
-            if ctx.state in (S.completed, S.canceled):
+            if wanted is None:
                 await asyncio.to_thread(self.registry.drop_open, sid)
             else:
-                session_type = ctx.spec.session_type.value if ctx.spec is not None else None
-                await asyncio.to_thread(self.registry.upsert_open, sid, ctx.state.value,
-                                        sweep_due_at(ctx, self._rules), session_type)
+                await asyncio.to_thread(self.registry.upsert_open, sid, *wanted)
+            self._indexed[sid] = wanted
             self._unindexed.discard(sid)
             self._sweep_failures.pop(f"index:{sid}", None)
         except Exception as exc:
             self._unindexed.add(sid)
             failures = self._sweep_failures[f"index:{sid}"] = self._sweep_failures.get(f"index:{sid}", 0) + 1
-            if _log_failure_count(failures):  # the 1st, 10th, 100th... in a row: a sweep round tries again every 5 s
+            if log_failure_count(failures):  # the 1st, 10th, 100th... in a row: a sweep round tries again every 5 s
                 logger.error("session %s: open_sessions row not updated (%s), %d in a row", sid,
                              type(exc).__name__, failures)
 

@@ -25,7 +25,7 @@ import logging
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +183,8 @@ class HrChoice(str, Enum):
     score_partial = "score_partial"
     cancel = "cancel"
     reschedule = "reschedule"
+    continue_ = "continue"  # v2: back to the part the candidate left (spec 3.5); ``continue`` is a keyword
+    rescore = "rescore"     # v2: score again what exists, after ``failed`` (spec 5.1)
 
 
 class EndReason(str, Enum):
@@ -192,6 +194,7 @@ class EndReason(str, Enum):
     hr_canceled = "hr_canceled"
     agent_failed = "agent_failed"
     time_cap = "time_cap"                # v2: the quan_sat ceiling (duration + 15') ended the session
+    end_requested = "end_requested"      # v2: the interviewer / HR pressed the end button of a quan_sat session
 
 
 # ---------------------------------------------------------------------------
@@ -393,8 +396,9 @@ class AssignmentContract(BaseModel):
 
 
 class TranscriptTurn(BaseModel):
-    role: str = Field(..., pattern="^(agent|candidate)$")
+    role: str = Field(..., pattern="^(agent|candidate|interviewer)$")  # interviewer: v2 quan_sat (spec 8.1)
     content: str
+    name: str | None = None  # who spoke, only for an interviewer turn (the name they typed at the door)
     ts: float | None = None
     # Which competency this turn was probing (set by the adaptive orchestrator).
     competency: str | None = None
@@ -474,6 +478,9 @@ class ProctorCheckpoint(BaseModel):
     end_s: float
     n_signals: int = Field(1, ge=1)
     note: str = ""
+    # v2 (spec 6.3), optional so the v1 shape and the Inspector side keep working
+    session_id: str | None = None      # the session the mark belongs to; ``checkpoint_id`` starts with ``f"{session_id}:"``
+    superseded_by: str | None = None   # id of the mark this one was merged into; the BE and the report skip such a mark
 
 
 class SignalRecord(BaseModel):
@@ -875,6 +882,13 @@ class SessionCreate(BaseModel):
                 raise ValueError("closing is only valid in mode 'ai'")
             if self.mode == SessionMode.ai and not self.screening.questions:
                 raise ValueError("a screening/ai session needs at least one question")
+        block = self.screening or self.human
+        if block is not None:
+            ids = [q.id for q in block.questions]
+            if len(ids) != len(set(ids)):
+                raise ValueError("question ids must be unique")
+        if self.human is not None and self.human.start_section == "coding" and not self.human.problems:
+            raise ValueError("a human session that starts in coding needs at least one problem")
         return self
 
 
@@ -986,6 +1000,51 @@ class ProblemResult(BaseModel):
     auto_submitted: bool  # time ran out: the latest saved code was submitted (#18)
     code: str
     last_run: RunResult | None = None
+
+
+class ClosedPart(BaseModel):
+    """v2: a quiz or one coding problem that has closed, and why (the ``session.part_closed`` webhook, spec 5.3)."""
+
+    part: Literal["quiz", "coding"]
+    problem_index: int | None = Field(None, ge=0)  # None for the quiz
+    reason: Literal["submitted", "time_up", "section_end", "ended"]
+    closed_at: float
+
+
+class JudgeGroup(BaseModel):
+    """v2: passed / total of one test group (``sample`` / ``basic`` / ``edge`` / ``large``) in a judge result (spec 7.1)."""
+
+    passed: int = Field(..., ge=0)
+    total: int = Field(..., ge=0)
+
+    @model_validator(mode="after")
+    def _counts(self) -> "JudgeGroup":
+        if self.passed > self.total:
+            raise ValueError("passed must be <= total")
+        return self
+
+
+class _JudgeData(BaseModel):
+    """What the judge said about one closed coding problem (spec 5.1 ``judge_result``). Bounds are Claude chọn."""
+
+    problem_index: int = Field(..., ge=0)
+    problem_id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    language: Literal["python", "javascript"]
+    trigger: Literal["submit", "time_up", "section_end", "ended"]
+    status: Literal["ok", "judge_error", "timeout"]
+    code: str = Field(..., max_length=100_000)  # the code the judge ran: the BE is the source of code (spec 5.1)
+    code_sha256: str = Field(..., pattern="^[0-9a-f]{64}$")
+    groups: dict[Annotated[str, StringConstraints(min_length=1, max_length=32)], JudgeGroup] = Field(
+        default_factory=dict, max_length=10)
+    score: int | None = Field(None, ge=0, le=100)  # computed at the judge; None when it failed or nothing hidden ran
+    judge_version: str = Field(..., min_length=1, max_length=32)
+
+
+class JudgeRecord(_JudgeData):
+    """v2: the newest judge result kept for a problem (``InterviewContext.judge_results``; Wave 3's Inspector reads it)."""
+
+    received_at: float
 
 
 class AsrReplacement(BaseModel):
@@ -1123,6 +1182,8 @@ class LinkReady(_Event):
 
 class CandidateJoined(_Event):
     type: Literal["candidate_joined"] = "candidate_joined"
+    # v2 (spec 5.2, 6.3): ``proctor_t0`` of the room, epoch seconds; the one time origin of transcript and checkpoints
+    t0: float | None = Field(None, ge=1e9, le=1e10)
 
 
 class CandidateLeft(_Event):
@@ -1131,6 +1192,26 @@ class CandidateLeft(_Event):
 
 class CandidateRejoined(_Event):
     type: Literal["candidate_rejoined"] = "candidate_rejoined"
+
+
+class CandidateRejoinStarted(_Event):
+    """BE: the candidate asked for a join token again (v2, spec 3.5); holds the rejoin window, no field of its own."""
+
+    type: Literal["candidate_rejoin_started"] = "candidate_rejoin_started"
+
+
+class EndRequested(_Event):
+    """BE: the interviewer / HR ends a ``quan_sat`` session (v2, spec 3.4). ``actor`` is checked at the door, not kept."""
+
+    type: Literal["end_requested"] = "end_requested"
+
+
+class SectionSwitched(_Event):
+    """BE: the interviewer of a ``human`` session switches between Q&A and coding (v2, spec 5.1)."""
+
+    type: Literal["section_switched"] = "section_switched"
+    section: Literal["qa", "coding"]
+    problem_index: int | None = Field(None, ge=0)  # the problem to open, when ``section`` is ``coding``
 
 
 class PrecheckResult(_Event):
@@ -1150,6 +1231,9 @@ class PartSubmitted(_Event):
     """The candidate submits the quiz or the current coding item early (#22)."""
 
     type: Literal["part_submitted"] = "part_submitted"
+    # v2 names what is submitted (spec 5.1); a v1 session ignores both
+    part: Literal["quiz", "coding"] | None = None
+    problem_index: int | None = Field(None, ge=0)
 
 
 class CandidateSpoke(_Event):
@@ -1164,6 +1248,38 @@ class CandidateSpoke(_Event):
     @classmethod
     def _clean_asr(cls, value: Any) -> Any:
         return clean_asr(value)  # oversize asr is trimmed, malformed asr dropped: never a reason to refuse the turn
+
+
+INTERVIEWER_ID_PATTERN = r"^(iv|hr)-[A-Za-z0-9_.-]{1,160}$"  # spec 6.2: the interviewer's LiveKit identity
+
+
+class InterviewerJoined(_Event):
+    """Worker (v2, spec 5.2): the interviewer (or an HR observer) joined the room. HR is told in ``quan_sat``, without the name."""
+
+    type: Literal["interviewer_joined"] = "interviewer_joined"
+    participant_id: str = Field(..., pattern=INTERVIEWER_ID_PATTERN)
+    name: str = Field("", max_length=200)
+
+
+class InterviewerLeft(_Event):
+    type: Literal["interviewer_left"] = "interviewer_left"
+    participant_id: str = Field(..., pattern=INTERVIEWER_ID_PATTERN)
+    name: str = Field("", max_length=200)
+
+
+class InterviewerSpoke(_Event):
+    """Worker (v2, spec 5.2): one line the interviewer said in a ``quan_sat`` session; it goes to the transcript only."""
+
+    type: Literal["interviewer_spoke"] = "interviewer_spoke"
+    participant_id: str = Field(..., pattern=INTERVIEWER_ID_PATTERN)
+    name: str = Field("", max_length=200)
+    text: str = Field(..., min_length=1, max_length=4000)
+    asr: list[AsrSegment] | None = Field(None, max_length=ASR_MAX_SEGMENTS)
+
+    @field_validator("asr", mode="before")
+    @classmethod
+    def _clean_asr(cls, value: Any) -> Any:
+        return clean_asr(value)
 
 
 class AgentTurn(_Event):
@@ -1196,6 +1312,7 @@ class CodeSnapshot(_Event):
 
 class CodeRun(_Event):
     type: Literal["code_run"] = "code_run"
+    problem_index: int | None = Field(None, ge=0)  # v2 names the problem that was run; a v1 session ignores it
     passed: int = Field(..., ge=0)
     total: int = Field(..., ge=0)
     failures: list[TestFailure] = Field(default_factory=list)
@@ -1205,6 +1322,12 @@ class CodeRun(_Event):
         if self.passed > self.total:
             raise ValueError("passed must be <= total")
         return self
+
+
+class JudgeResult(_Event, _JudgeData):
+    """v2 (spec 5.1): the BE sends the judge's result of a closed coding problem; the newest one per problem is kept."""
+
+    type: Literal["judge_result"] = "judge_result"
 
 
 class SignalReceived(_Event):
@@ -1294,12 +1417,72 @@ class WorkerLost(_Event):
 
     Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it. Two steps, told apart by ``silent_s``:
     below ``worker_lost_hr_s`` it is the notice (``NotifyHr worker_lost``, nothing else changes); from there a
-    screening/ai session goes to ``awaiting_hr``. The store sends the notice step with ``silent_s`` capped at
-    ``worker_lost_hr_s - 1``, so a late sweeper still tells HR first and escalates one round later.
+    screening/ai session in a part (``in_*``) goes to ``awaiting_hr``. In ``precheck`` that second step does not
+    escalate: HR hears once (the notice) and the 15' limit ends the session as ``precheck_failed``. The store sends
+    the notice step with ``silent_s`` capped at ``worker_lost_hr_s - 1``, so a late sweeper still tells HR first and
+    escalates one round later.
     """
 
     type: Literal["worker_lost"] = "worker_lost"
     silent_s: float = Field(..., ge=0)
+
+
+class ProctorCheckpoints(_Event):
+    """Worker (v2, spec 5.2, 6.3): silent proctoring marks, new or grown. Upserted by ``checkpoint_id``; never changes
+    the state and never makes the AI speak (the AI never stops a session for cheating; only HR sees marks)."""
+
+    type: Literal["proctor_checkpoints"] = "proctor_checkpoints"
+    checkpoints: list[ProctorCheckpoint] = Field(..., min_length=1, max_length=100)
+
+
+class WorkerClosed(_Event):
+    """Worker (v2, spec 5.2): this job pushed its marks for the last time (wave 3 waits for it before packing evidence)."""
+
+    type: Literal["worker_closed"] = "worker_closed"
+    job_id: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+RecordingUrl = Annotated[str, StringConstraints(pattern=r"^https?://", max_length=2048)]
+
+
+class RecordingComposite(BaseModel):
+    """The one watchable recording of the room. The URL is a secret (expiring link): never logged, never in a webhook."""
+
+    url: RecordingUrl = Field(..., repr=False)
+    started_at: float
+
+
+class RecordingTrack(BaseModel):
+    """One audio track of the recording (the candidate, or one interviewer)."""
+
+    role: Literal["candidate", "interviewer"]
+    identity: str = Field(..., max_length=200)
+    name: str = Field("", max_length=200)
+    url: RecordingUrl = Field(..., repr=False)
+    started_at: float
+
+
+class RecordingReady(_Event):
+    """BE (v2, spec 5.1): the egress finished. Stored for wave 3 (transcribe each track, delete the files)."""
+
+    type: Literal["recording_ready"] = "recording_ready"
+    composite: RecordingComposite
+    tracks: list[RecordingTrack] = Field(default_factory=list, max_length=20)
+
+
+class WorkerClosedRecord(BaseModel):
+    """v2: a job that said it is done (``InterviewContext.worker_closed``)."""
+
+    job_id: str
+    at: float
+
+
+class RecordingReadyRecord(BaseModel):
+    """v2: the newest ``recording_ready`` kept on the context (``InterviewContext.recording``); not a live field."""
+
+    composite: RecordingComposite
+    tracks: list[RecordingTrack] = Field(default_factory=list)
+    received_at: float
 
 
 Event = Annotated[
@@ -1308,7 +1491,9 @@ Event = Annotated[
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded, WorkerDegraded, WorkerLost,
+        HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted, JudgeResult,
+        EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
+        ProctorCheckpoints, WorkerClosed, RecordingReady,
     ],
     Field(discriminator="type"),
 ]
@@ -1320,7 +1505,9 @@ EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
-    "candidate_mic", "hr_question_added", "worker_degraded",
+    "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started", "judge_result",
+    "end_requested", "section_switched", "interviewer_joined", "interviewer_left", "interviewer_spoke",
+    "proctor_checkpoints", "worker_closed", "recording_ready",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost"})
@@ -1353,6 +1540,14 @@ class NotifyHr(BaseModel):
     message: str
 
 
+class HrReminder(BaseModel):
+    """v2: a session has waited ``hours`` h for HR in ``awaiting_hr`` (24 / 48 / 72); the webhook is ``session.hr_reminder``."""
+
+    type: Literal["hr_reminder"] = "hr_reminder"
+    since: float  # when the session reached awaiting_hr
+    hours: int
+
+
 class PartIntro(BaseModel):
     """Told before each part: how many items and how long (#9)."""
 
@@ -1363,11 +1558,15 @@ class PartIntro(BaseModel):
 
 
 class TimerWarning(BaseModel):
-    """2' left: the on-screen clock changes colour; no sound, no popup (#9)."""
+    """2' left: the on-screen clock changes colour; no sound, no popup (#9).
+
+    quan_sat (spec 3.4): ``duration_reached`` and ``cap_in_5m`` are for HR / the interviewer only.
+    """
 
     type: Literal["timer_warning"] = "timer_warning"
     phase: SessionPhase
     remaining_s: float
+    kind: Literal["2m_left", "duration_reached", "cap_in_5m"] = "2m_left"
 
 
 class Say(BaseModel):
@@ -1401,7 +1600,7 @@ class RunEvaluation(BaseModel):
 
 Effect = Annotated[
     Union[
-        CallPlanning, CallAssignment, CreateLink, NotifyHr, PartIntro,
+        CallPlanning, CallAssignment, CreateLink, NotifyHr, HrReminder, PartIntro,
         TimerWarning, Say, ReplyRetracted, RequestAgentTurn, ForwardSignal, RunEvaluation,
     ],
     Field(discriminator="type"),
@@ -1419,6 +1618,7 @@ class InterviewContext(BaseModel):
     spec: SessionCreate | None = None      # v2: the creation body (None = a v1 session)
     create_hash: str | None = None         # v2: session_body_hash(spec), compared on a repeated create
     applied_event_ids: list[str] = Field(default_factory=list)  # v2: ``event_id`` of every event the FSM took (even a rejected one)
+    webhook_seq: int = 0                   # v2: ``seq`` of the newest webhook built (not a live field: survives a reschedule)
     plan: PlanContract | None = None
     assignment: AssignmentContract | None = None
     link: str | None = None
@@ -1427,7 +1627,10 @@ class InterviewContext(BaseModel):
     deadline: float | None = None        # the single deadline of the current state
     saved_deadline: float | None = None  # part deadline kept while disconnected (#5)
     warned: bool = False                 # 2' warning already shown for this part (#9)
+    duration_warned: bool = False        # v2 quan_sat: ``duration_reached`` was sent (once per session)
+    cap_warned: bool = False             # v2 quan_sat: ``cap_in_5m`` was sent (once per session)
     joined_at: float | None = None
+    t0: float | None = None              # v2: ``proctor_t0`` of the room (epoch s), from the first ``candidate_joined`` that has one
     late_join_s: float | None = None     # #19, #26
     precheck_started_at: float | None = None
     consent_at: float | None = None      # recording consent given (identity, rủi ro #17)
@@ -1443,6 +1646,11 @@ class InterviewContext(BaseModel):
     latest_code: str = ""
     last_run: RunResult | None = None
     problem_results: list[ProblemResult] = Field(default_factory=list)
+    closed_parts: list[ClosedPart] = Field(default_factory=list)  # v2: every quiz / problem that closed, with its reason
+    judge_results: dict[str, JudgeRecord] = Field(default_factory=dict)  # v2: newest judge result per closed problem (key = index as str); not a live field
+    proctor_checkpoints: list[ProctorCheckpoint] = Field(default_factory=list)  # v2: silent marks by ``checkpoint_id``, first-seen order; not a live field
+    worker_closed: list[WorkerClosedRecord] = Field(default_factory=list)  # v2: jobs that closed, newest 50; not a live field
+    recording: RecordingReadyRecord | None = None  # v2: newest ``recording_ready`` (URLs, never logged or sent on); not a live field
     post_problem_open: bool = False  # waiting for the complexity answer (I14.6)
     silence_due: float | None = None        # when the next silence nudge is due (I21.4)
     last_candidate_at: float | None = None  # last time the candidate spoke
@@ -1452,7 +1660,10 @@ class InterviewContext(BaseModel):
     mic_line_said: bool = False             # S2: the "mic is off" line was said for this mute
     resume_to: InterviewState | None = None
     disconnected_at: float | None = None
+    rejoin_hold_until: float | None = None  # v2: BE said the candidate is joining again; the window stands still until here
     awaiting_hr_since: float | None = None
+    hr_reminders_sent: int = 0            # v2: how many of the 24 / 48 / 72 h reminders this awaiting_hr episode has had
+    failed_at: float | None = None        # v2: when the session went to ``failed`` (the ``since`` of its hr_decision)
     joined_early_at: float | None = None  # v2: the candidate joined before the link opened; the precheck starts at scheduled_at - 10'
     hr_reason: str | None = None          # v2: why the session waits for HR (no_show, precheck_failed, candidate_left, worker_lost)
     transcript: TranscriptContract | None = None

@@ -329,3 +329,45 @@ def test_hash_ignores_key_order_and_defaults():
     c = session_body_hash(SessionCreate(**{**base, "hr_notes": ""}))  # default written out
     assert a == b == c and len(a) == 64
     assert session_body_hash(SessionCreate(**{**base, "hr_notes": "khác"})) != a
+
+
+def test_duplicate_question_ids_are_rejected():
+    q = BASE["screening"]["questions"][0]
+    with pytest.raises(ValidationError, match="question ids must be unique"):
+        SessionCreate(**screening(questions=[{**q, "id": "q1"}, {**q, "id": "q1"}]))
+    first = HUMAN_BODY["questions"][0]
+    human = {**HUMAN_BODY, "questions": [first, {**first, "text": "u"}]}
+    with pytest.raises(ValidationError, match="question ids must be unique"):
+        SessionCreate(**make(session_type="human", mode="quan_sat", duration_minutes=60, screening=None, human=human))
+
+
+def test_human_start_coding_needs_a_problem():
+    human = {**HUMAN_BODY, "start_section": "coding", "problems": []}
+    body = make(session_type="human", mode="quan_sat", duration_minutes=60, screening=None, human=human)
+    with pytest.raises(ValidationError):
+        SessionCreate(**body)
+    ok = {**human, "problems": HUMAN_BODY["problems"]}
+    assert SessionCreate(**{**body, "human": ok}).human.start_section == "coding"
+
+
+def test_safe_errors_never_returns_a_client_dict_key():
+    from app.contracts import CodeSnapshot
+    from app.orchestrator.errors import safe_errors
+
+    both = screening(weights={"KHOA-BI-MAT": "abc"})
+    with pytest.raises(ValidationError) as exc:
+        SessionCreate(**both)
+    errors = safe_errors(exc.value, SessionCreate)
+    assert "KHOA-BI-MAT" not in repr(errors)
+    assert errors == [
+        {"loc": ["screening", "weights", "[key]"], "type": "enum"},
+        {"loc": ["screening", "weights", "[key]"], "type": "float_parsing"},
+    ]
+    with pytest.raises(ValidationError) as exc:
+        SessionCreate(**screening(weights={"problem_solving": "abc"}))
+    assert safe_errors(exc.value, SessionCreate) == [{"loc": ["screening", "weights", "[key]"], "type": "float_parsing"}]
+    with pytest.raises(ValidationError) as exc:
+        CodeSnapshot(ts=1, files={"SECRET/path.py": 5})
+    assert safe_errors(exc.value, CodeSnapshot) == [{"loc": ["files", "[key]"], "type": "string_type"}]
+    # without a root nothing the client could have chosen survives (only FastAPI's own first part does)
+    assert safe_errors(exc.value) == [{"loc": ["[key]", "[key]"], "type": "string_type"}]

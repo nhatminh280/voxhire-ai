@@ -87,16 +87,6 @@ def test_v2_cancel_from_awaiting_hr_still_cancels():
     assert len(_notices(effects, "canceled")) == 1
 
 
-def test_v2_reschedule_is_rejected_in_wave_1():
-    c, _ = _run(v2_ctx(), Tick(ts=V2_T0 + 300))
-    step = transition(c, HrDecision(ts=V2_T0 + 400, choice=HrChoice.reschedule, actor="hr-1",
-                                    new_scheduled_at=V2_T0 + HOUR), RULES)
-    assert step.rejected == "reschedule comes in wave 2"
-    assert step.ctx.state == S.awaiting_hr and step.ctx.assignment == c.assignment
-    assert step.ctx.request.scheduled_at == V2_T0 and step.ctx.history == []
-    assert "call_assignment" not in _types(step.effects)
-
-
 def test_v2_early_join_waits_until_minus_10():
     c = v2_apply(v2_ctx(), CandidateJoined(ts=V2_T0 - 3600))
     assert c.state == S.scheduled and c.joined_early_at == V2_T0 - 3600 and c.deadline == V2_T0 - 600
@@ -186,7 +176,7 @@ def test_to_awaiting_hr_v2_messages_differ_per_reason():
 
 
 def _oa_in_coding():
-    return v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, PartSubmitted(ts=V2_T0 + 70))
+    return v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, PartSubmitted(ts=V2_T0 + 70, part="quiz"))
 
 
 def test_worker_lost_in_oa_only_notifies():
@@ -226,13 +216,22 @@ def test_worker_lost_screening_ai_before_2m_only_notifies():
     assert [(e.type, e.kind) for e in step.effects] == [("notify_hr", "worker_lost")]
 
 
-def test_worker_lost_in_precheck_screening_ai_keeps_the_way_back():
+def test_worker_lost_in_precheck_never_goes_awaiting_hr():
+    """M2: nobody has joined the interview yet; the 15' precheck limit ends it as precheck_failed, not worker_lost."""
     c = v2_apply(v2_ctx(), JOIN)
     assert c.state == S.precheck
-    step = transition(c, WorkerLost(ts=V2_T0 + 100, silent_s=130), RULES)
-    assert step.ctx.state == S.awaiting_hr and step.ctx.hr_reason == "worker_lost"
-    assert step.ctx.resume_to == S.precheck and step.ctx.saved_deadline == c.deadline  # F29
-    assert step.ctx.deadline is None
+    step = transition(c, WorkerLost(ts=V2_T0 + 100, silent_s=600), RULES)
+    assert step.rejected is None and step.ctx.state == S.precheck and step.ctx.hr_reason is None
+    assert step.ctx.deadline == c.deadline and step.ctx.resume_to is None and step.ctx.saved_deadline is None
+    assert [(e.type, e.kind) for e in step.effects] == [("notify_hr", "worker_lost")]
+
+
+@pytest.mark.parametrize("session_type, mode", [("screening", "ai"), ("oa", None), ("human", "quan_sat")])
+def test_worker_lost_in_precheck_is_a_notice_for_every_type(session_type, mode):
+    c = v2_apply(v2_ctx(make_spec(session_type, mode)), JOIN)
+    assert c.state == S.precheck
+    step = transition(c, WorkerLost(ts=V2_T0 + 100, silent_s=600), RULES)
+    assert step.ctx.state == S.precheck and [e.kind for e in step.effects] == ["worker_lost"]
 
 
 def test_worker_lost_does_not_fire_part_deadlines():

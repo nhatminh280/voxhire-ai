@@ -24,9 +24,12 @@ from pydantic import BaseModel, ValidationError
 from app.contracts import InterviewRequest
 from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.errors import BadRequest, Conflict, Forbidden, Unauthorized, UnsafeId, safe_errors
+from app.orchestrator.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
+from app.orchestrator.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry, Registry
 from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
+from app.orchestrator.sweeper import log_failure_count
+from app.orchestrator.webhook_sender import WebhookConfig, WebhookSender
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -37,6 +40,7 @@ logger = logging.getLogger(__name__)
 GLUE_OFF_MESSAGE = "voxhire_detail chỉ nhận khi ORCHESTRATOR_VOXHIRE_GLUE=1"
 _SCHEMA = "orchestrator"  # own schema in VoxHire's Postgres; backend tables stay untouched
 SWEEP_S = 5.0  # C1 / X3 (spec 3.6): how often the server ticks the sessions that are due, worker or not
+DELIVER_S = 1.0  # spec 5.3: the longest the webhook sender waits before it looks at the outbox (a copy wakes it sooner)
 
 
 class CreateBody(BaseModel):
@@ -48,52 +52,26 @@ class CreateBody(BaseModel):
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
-FAILED_AFTER_APPLY = "event applied, call failed: resend the same event_id"
-
-
-async def call(coro, *, fixed_500: bool = False) -> Any:
-    """Map store errors to HTTP codes (RuntimeError = event applied, then failed: not the caller's fault).
-
-    The log line of a 500 names the cause's class only, never its message (it can quote candidate text or row values).
-    ``fixed_500`` (v2) answers a fixed text too; v1 keeps the message of the error (pinned by its tests).
-
-    Validation errors (``BadRequest``, pydantic's ``ValidationError``) answer ``loc`` + ``type`` only, never the input."""
-    try:
-        return await coro
-    except KeyError as exc:
-        raise HTTPException(404, f"unknown session: {exc.args[0] if exc.args else ''}") from exc
-    except BadRequest as exc:
-        raise HTTPException(422, exc.errors) from exc
-    except ValidationError as exc:
-        raise HTTPException(422, safe_errors(exc)) from exc
-    except UnsafeId as exc:  # v2 never repeats the id: loc + type, like every other v2 422
-        raise HTTPException(422, [{"loc": ["path", "session_id"], "type": "string_pattern_mismatch"}]
-                            if fixed_500 else str(exc)) from exc
-    except ValueError as exc:  # a fixed message that carries no input (bad id, ...)
-        raise HTTPException(422, str(exc)) from exc
-    except Conflict as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except Unauthorized as exc:
-        raise HTTPException(401, str(exc)) from exc
-    except Forbidden as exc:
-        raise HTTPException(403, str(exc)) from exc
-    except RuntimeError as exc:
-        cause = exc.__cause__ if exc.__cause__ is not None else exc
-        logger.error("event applied, call failed: cause %s", type(cause).__name__)  # no message, no traceback
-        raise HTTPException(500, FAILED_AFTER_APPLY if fixed_500 else str(exc)) from exc
-
-
 async def _sweeper(store: SessionStore) -> None:
-    """C1 / X3: read the open rows once, then tick what is due every ``SWEEP_S`` until cancelled.
+    """C1 / X3: read the open rows (``reopen``), then tick what is due every ``SWEEP_S`` until cancelled.
 
+    ``reopen`` seeds the repair sets and the room watches, so it is tried again every round until it works once
+    (T10): one failure at startup must not leave a restarted session without a watch or its webhooks uncopied.
     A failing step is logged (class name only) and the loop goes on; INFO only when a round did something."""
-    try:
-        reopened = await store.reopen()
-        if reopened:
-            logger.info("sweep: %d open session(s) at startup", reopened)
-    except Exception as exc:  # the rounds below do not depend on it
-        logger.error("sweep: reading the open sessions failed (%s)", type(exc).__name__)
+    opened = False
+    failures = 0
     while True:
+        if not opened:
+            try:
+                reopened = await store.reopen()
+                opened = True
+                if reopened:
+                    logger.info("sweep: %d open session(s) at startup", reopened)
+            except Exception as exc:  # tried again next round; the ticks below still run for what is known
+                failures += 1
+                if log_failure_count(failures):
+                    logger.error("sweep: reading the open sessions failed (%s), %d in a row", type(exc).__name__,
+                                 failures)
         await asyncio.sleep(SWEEP_S)
         try:
             result = await store.sweep_due()
@@ -103,13 +81,36 @@ async def _sweeper(store: SessionStore) -> None:
             logger.error("sweep failed (%s)", type(exc).__name__)
 
 
+async def _deliverer(sender: WebhookSender, store: SessionStore) -> None:
+    """Send the due webhooks until cancelled: wait for ``store.webhook_wake`` (at most ``DELIVER_S``), then run
+    ``deliver_once`` again and again while a pass sent or dead-lettered something (F20), then wait again.
+
+    A failing pass is logged (class name only) and the loop goes on; the wait keeps it from spinning."""
+    wake = store.webhook_wake = asyncio.Event()  # fresh at every start: an Event binds to the loop that runs it
+    while True:
+        try:
+            await asyncio.wait_for(wake.wait(), DELIVER_S)
+        except asyncio.TimeoutError:
+            pass
+        wake.clear()
+        try:
+            while True:
+                result = await sender.deliver_once()
+                if not (result.sent or result.dead):
+                    break
+        except Exception as exc:
+            logger.error("webhook delivery failed (%s)", type(exc).__name__)
+
+
 def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys: ServiceKeys | None = None,
               glue: bool = False, asr_log_route: bool = False,
-              on_shutdown: Callable[[], None] | None = None, sweep: bool = True) -> FastAPI:
+              on_shutdown: Callable[[], None] | None = None, sweep: bool = True,
+              sender: WebhookSender | None = None) -> FastAPI:
     """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown.
 
     ``sweep`` runs the background sweeper (C1): it ticks the sessions that are due although no worker is left to tick
-    them. Cancelled at shutdown, before ``on_shutdown``.
+    them. Cancelled at shutdown, before ``on_shutdown``. ``sender`` (v2) runs the webhook delivery loop (``_deliverer``)
+    the same way; without it webhooks are queued and not sent.
 
     ``contract="v2"`` needs ``keys`` (else ``ValueError``) and serves the v2 routes (``serve_v2``); the glue is v1 only.
     ``asr_log_route`` registers the dev-only ``GET /sessions/{id}/asr-log`` (raw candidate text: off by default)."""
@@ -120,13 +121,15 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        task = asyncio.create_task(_sweeper(store)) if sweep else None
+        tasks = [asyncio.create_task(_sweeper(store))] if sweep else []
+        if sender is not None:
+            tasks.append(asyncio.create_task(_deliverer(sender, store)))
         try:
             yield
         finally:
-            if task is not None:
+            for task in tasks:
                 task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
         if on_shutdown is not None:
             await asyncio.to_thread(on_shutdown)
 
@@ -136,15 +139,17 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
     app.state.store = store
 
     @app.exception_handler(RequestValidationError)
-    async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return JSONResponse({"detail": safe_errors(exc)}, status_code=422)  # never the ``input``
+    async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+        body_field = getattr(request.scope.get("route"), "body_field", None)  # the model the route validates
+        root = getattr(getattr(body_field, "field_info", None), "annotation", None)
+        return JSONResponse({"detail": safe_errors(exc, root)}, status_code=422)  # never the ``input``
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": "orchestrator"}
 
     if contract == "v2":
-        from app.orchestrator.serve_v2 import add_v2_routes  # imports ``call`` from here: not at the top
+        from app.orchestrator.serve_v2 import add_v2_routes  # only the v2 contract needs it
         assert keys is not None
         add_v2_routes(app, store, keys, asr_log_route=asr_log_route)
         return app
@@ -172,7 +177,10 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
                                                         body.default_level)
             else:
                 # scheduled_at is the server's: store.create overwrites it with the clock (#19).
-                request = InterviewRequest(**{**body.request, "scheduled_at": 0})
+                try:
+                    request = InterviewRequest(**{**body.request, "scheduled_at": 0})
+                except ValidationError as exc:  # root = the v1 model, so the declared field names stay in ``loc``
+                    raise BadRequest(safe_errors(exc, InterviewRequest)) from exc
             return await store.create(body.interview_id, request)
 
         return v1_json(await call(create()))
@@ -276,6 +284,20 @@ def _contract_config(env: Mapping[str, str]) -> tuple[Literal["v1", "v2"], Servi
     return "v2", ServiceKeys(backend=backend, worker=worker)
 
 
+def _webhook_config(env: Mapping[str, str]) -> WebhookConfig | None:
+    """Where the webhooks go, from ``BACKEND_WEBHOOK_URL`` / ``BACKEND_WEBHOOK_KEY`` (spec 5.3).
+
+    No URL means ``None``: webhooks are queued and not sent. A URL with no key (blank after ``strip()``) is a
+    ``ValueError`` that names the variable only, never a value."""
+    url = env.get("BACKEND_WEBHOOK_URL", "").strip()
+    if not url:
+        return None
+    key = env.get("BACKEND_WEBHOOK_KEY", "").strip()
+    if not key:
+        raise ValueError("BACKEND_WEBHOOK_KEY must be set when BACKEND_WEBHOOK_URL is")
+    return WebhookConfig(url=url, key=key)
+
+
 def main() -> None:
     """Run the server; settings come from ORCHESTRATOR_* env vars (the DSN is never logged)."""
     import uvicorn
@@ -285,26 +307,39 @@ def main() -> None:
 
     load_dotenv()  # DSN or LLM key may live in .env (git-ignored)
     logging.basicConfig(level=logging.INFO)
+    for name in ("httpx", "httpcore"):  # they log "POST <url>" at INFO; the webhook URL must not reach the logs
+        logging.getLogger(name).setLevel(logging.WARNING)
     host, port, dsn, glue, rules = _server_config(os.environ)
     contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
+    webhook_config = _webhook_config(os.environ) if contract == "v2" else None  # a URL without a key: refuse too
     if contract == "v2" and glue:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
     on_shutdown: Callable[[], None] | None = None
     saver: BaseCheckpointSaver
     registry: Registry
+    outbox: Outbox
     if dsn:
         saver, pool = postgres_checkpointer(dsn)
         on_shutdown = pool.close
         registry = PostgresRegistry(pool)
         registry.setup()
+        outbox = PostgresOutbox(pool)
+        outbox.setup()
     else:
         from langgraph.checkpoint.memory import MemorySaver
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
         registry = MemoryRegistry()
-    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry)
+        outbox = MemoryOutbox()
+    sender: WebhookSender | None = None
+    if contract == "v2":
+        if webhook_config is None:
+            logging.warning("BACKEND_WEBHOOK_URL is empty: webhooks are queued, not sent")
+        else:
+            sender = WebhookSender(outbox, webhook_config)
+    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox)
     app = build_app(store, contract=contract, keys=keys, glue=glue,
-                    asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown)
+                    asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown, sender=sender)
     uvicorn.run(app, host=host, port=port)
 
 

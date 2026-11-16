@@ -279,6 +279,14 @@ def test_long_fast_forward_crosses_deadlines_in_order():
     assert ctx.problem_started_at == T0 + 1140 and ctx.deadline == T0 + 1140 + 900
 
 
+def test_v1_quiz_that_ran_out_while_away_is_submitted_at_the_rejoin_time():
+    """M1: only v2 anchors a time-up close at the part's real deadline; a v1 quiz keeps the event time."""
+    ctx = apply(at_state(S.in_quiz), CandidateLeft(ts=T0 + 500), CandidateRejoined(ts=T0 + 560))
+    assert ctx.state == S.in_qa and ctx.quiz_result.early is False
+    assert ctx.quiz_result.submitted_at == T0 + 560  # not the deadline, T0 + 540
+    assert ctx.closed_parts == []  # v1 records no closed parts
+
+
 # --- device check, signals, wrong events --------------------------------------
 
 def test_leaving_during_the_device_check_keeps_the_15_minute_limit():

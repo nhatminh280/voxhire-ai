@@ -11,6 +11,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest
+from app.orchestrator.ports import ListNotifier
 from app.orchestrator.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.sessions import SessionStore, SweepResult, sweep_due_at
 from test.orchestrator.factories import V2_T0, FakeClock, S, make_spec, v2_ctx
@@ -20,6 +21,12 @@ RULES = TimingRules()
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
 SUBMIT = {"type": "part_submitted"}
+QUIZ_SUBMIT = {"type": "part_submitted", "part": "quiz"}
+
+
+def code_submit(index: int) -> dict:
+    return {"type": "part_submitted", "part": "coding", "problem_index": index}
+
 TICK = {"type": "tick"}
 LEFT = {"type": "candidate_left"}
 
@@ -55,10 +62,10 @@ async def _oa_in_coding(store, problems_done=0):
     spec = make_spec("oa")
     sid = spec.session_id
     await store.create_v2(spec)
-    for event in (JOINED, PRECHECK, SUBMIT):  # join, device check, quiz submitted
+    for event in (JOINED, PRECHECK, QUIZ_SUBMIT):  # join, device check, quiz submitted
         await store.send(sid, event)
-    for _ in range(problems_done):
-        await store.send(sid, SUBMIT)
+    for i in range(problems_done):
+        await store.send(sid, code_submit(i))
     assert (await _state(store, sid)).problem_index == problems_done
     return sid
 
@@ -144,12 +151,42 @@ async def test_v2_quan_sat_cap_ends_without_worker(store, clock):
     await store.send(sid, JOINED)
     await store.send(sid, PRECHECK)
     assert (await store.get(sid)).state == "in_qa"
-    clock.advance(60 * 60 + 15 * 60 - 1)
+    clock.advance(60 * 60 - 1)
+    assert (await store.sweep_due()).ticked == 0  # one second before the first warning
+    clock.advance(1)
+    assert (await store.sweep_due()).ticked == 1  # duration_reached: a warning, not an end (the sweeper ticks it)
+    assert (await _state(store, sid)).state.value == "in_qa"
+    clock.advance(10 * 60)
+    assert (await store.sweep_due()).ticked == 1  # cap_in_5m
+    clock.advance(5 * 60 - 1)
     assert (await store.sweep_due()).ticked == 0  # one second before the ceiling
-    clock.advance(2)
+    clock.advance(1)
     assert (await store.sweep_due()).ticked == 1
     ctx = await _state(store, sid)
     assert ctx.state.value == "evaluating" and ctx.end_reason.value == "time_cap"
+
+
+async def test_sweeper_ticks_quan_sat_at_duration_reached(store, clock):
+    spec = make_spec("screening", "quan_sat", duration_minutes=40)
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED)
+    await store.send(sid, PRECHECK)  # the first part opens now: cap = 40' + 15'
+    opened = clock()
+    duration, five_left, cap = opened + 40 * 60, opened + 50 * 60, opened + 55 * 60
+    assert _row(store, sid).next_due_at == duration  # the 15'-before-cap mark is the next thing due
+    clock.advance(40 * 60 - 1)
+    assert (await store.sweep_due()).ticked == 0
+    clock.advance(1)
+    assert (await store.sweep_due()).ticked == 1
+    ctx = await _state(store, sid)
+    assert ctx.state.value == "in_qa" and ctx.duration_warned and not ctx.cap_warned
+    assert _row(store, sid).next_due_at == five_left
+    clock.advance(10 * 60)
+    assert (await store.sweep_due()).ticked == 1
+    ctx = await _state(store, sid)
+    assert ctx.cap_warned and ctx.state.value == "in_qa"
+    assert _row(store, sid).next_due_at == cap  # only the cap itself is left
 
 
 async def test_v2_screening_ai_in_session_is_never_ticked(store, clock):
@@ -179,7 +216,52 @@ async def test_v2_no_show_by_sweeper_goes_awaiting_hr(store, clock):
     assert (await store.sweep_due()).ticked == 1
     ctx = await _state(store, sid)
     assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "no_show" and ctx.deadline is None
-    assert _row(store, sid).next_due_at is None  # v2 awaiting_hr has no deadline: never swept again
+    assert _row(store, sid).next_due_at == ctx.awaiting_hr_since + 24 * 3600  # no deadline; only the HR reminders are due
+
+
+async def test_sweeper_ticks_awaiting_hr_at_each_reminder(saver, clock, tmp_path):
+    notifier = ListNotifier()
+    store = SessionStore(lambda: mock_ports(notifier), saver, clock, report_dir=tmp_path)
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    clock.advance(RULES.late_window_s)
+    assert (await store.sweep_due()).ticked == 1  # no_show -> awaiting_hr
+    since = (await _state(store, sid)).awaiting_hr_since
+    assert since == V2_T0 + RULES.late_window_s and _row(store, sid).next_due_at == since + 24 * 3600
+    for n, hours in enumerate((24, 48, 72), start=1):
+        clock.advance(since + hours * 3600 - clock())  # exactly at the mark
+        assert (await store.sweep_due()).ticked == 1
+        assert (await _state(store, sid)).hr_reminders_sent == n
+        row = _row(store, sid)
+        assert row.state == "awaiting_hr"
+        assert row.next_due_at == (since + (hours + 24) * 3600 if n < 3 else None)
+    reminders = [e for _, e in notifier.items if e.type == "hr_reminder"]
+    assert [(e.since, e.hours) for e in reminders] == [(since, 24), (since, 48), (since, 72)]
+    clock.advance(1000 * 3600)  # nothing more, and nothing scores or ends by itself
+    assert (await store.sweep_due()).ticked == 0
+    assert (await _state(store, sid)).state.value == "awaiting_hr"
+
+
+async def test_sweeper_late_tick_after_a_restart_sends_one_reminder(saver, clock, tmp_path):
+    notifier = ListNotifier()
+    store = SessionStore(lambda: mock_ports(notifier), saver, clock, report_dir=tmp_path)
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    clock.advance(RULES.late_window_s)
+    await store.sweep_due()
+    since = (await _state(store, sid)).awaiting_hr_since
+    clock.advance(since + 50 * 3600 - clock())  # the server was down over the 24 h mark and part of the 48 h one
+    assert (await store.sweep_due()).ticked == 1
+    assert [e.hours for _, e in notifier.items if e.type == "hr_reminder"] == [48]
+    assert _row(store, sid).next_due_at == since + 72 * 3600
+
+
+def test_sweep_due_at_of_a_v2_awaiting_hr_is_the_next_reminder():
+    ctx = v2_ctx(state=S.awaiting_hr, awaiting_hr_since=V2_T0, hr_reason="no_show")
+    assert sweep_due_at(ctx, RULES) == V2_T0 + 24 * 3600
+    assert sweep_due_at(ctx.model_copy(update={"hr_reminders_sent": 3}), RULES) is None
 
 
 async def test_v2_early_join_moves_to_precheck_at_minus_10(saver, tmp_path):
@@ -214,7 +296,7 @@ async def test_idle_sweeper_tick_leaves_the_worker_outbox_alone(store, clock):
     gets the ``end`` that waits for it."""
     sid = await _oa_in_coding(store, problems_done=1)  # the last problem
     clock.advance(20 * 60 + 1)
-    assert (await store.send(sid, SUBMIT, caller="backend")).queued == 1  # ends the session; end waits in the outbox
+    assert (await store.send(sid, code_submit(1), caller="backend")).queued == 1  # ends the session; end waits in the outbox
     assert (await _state(store, sid)).state.value == "evaluating"
     swept = await store.send(sid, TICK, caller="sweeper")
     assert swept.actions == [] and swept.queued == 0  # an idle sweeper tick queues nothing and takes nothing
@@ -493,8 +575,9 @@ async def test_v2_candidate_left_without_worker_waits_for_hr_forever(store, cloc
     ctx = await _state(store, sid)
     assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "candidate_left"
     clock.advance(10 * 24 * 3600)
-    assert (await store.sweep_due()).ticked == 0  # HR decides: never auto-evaluated or canceled
+    assert (await store.sweep_due()).ticked == 1  # one reminder (the 72 h mark), never an auto-evaluation or cancel
     assert (await _state(store, sid)).state.value == "awaiting_hr"
+    assert (await store.sweep_due()).ticked == 0 and _row(store, sid).next_due_at is None
 
 
 # ----- restart --------------------------------------------------------------------------------------------
@@ -530,7 +613,7 @@ async def _oa_with_worker(store, sid_spec=None):
     await store.create_v2(spec)
     await store.send(sid, JOINED, caller="worker")
     await store.send(sid, PRECHECK, caller="backend")
-    await store.send(sid, SUBMIT, caller="backend")
+    await store.send(sid, QUIZ_SUBMIT, caller="backend")
     await store.send(sid, TICK, caller="worker")
     assert (await store.get(sid)).state == "in_coding"
     return sid
@@ -624,14 +707,15 @@ async def test_screening_ai_awaiting_hr_after_120s(store, clock):
     assert (await store.sweep_due()).worker_lost == 1
     view = await store.get(sid)
     assert view.state == "awaiting_hr"
-    assert view.hr_decision["reason"] == "worker_lost" and view.hr_decision["options"] == ["score_partial", "cancel"]
+    assert view.hr_decision["reason"] == "worker_lost" and view.hr_decision["options"] == ["continue", "score_partial", "cancel"]
     assert view.hr_decision["since"] == clock()
     ctx = await _state(store, sid)
     assert ctx.hr_reason == "worker_lost" and ctx.resume_to.value == "in_qa" and ctx.deadline is None
     assert sid not in store._watch  # out of the room: nobody to watch
-    assert _row(store, sid).state == "awaiting_hr" and _row(store, sid).next_due_at is None
+    assert _row(store, sid).state == "awaiting_hr" and _row(store, sid).next_due_at == clock() + 24 * 3600
     clock.advance(10 * 24 * 3600)
-    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)  # HR decides; never auto-evaluated
+    assert await store.sweep_due() == SweepResult(ticked=1, worker_lost=0)  # the 72 h reminder; never auto-evaluated
+    assert await store.sweep_due() == SweepResult(ticked=0, worker_lost=0)
     assert (await store.get(sid)).state == "awaiting_hr"
 
 
@@ -644,29 +728,95 @@ async def test_screening_ai_late_sweeper_still_tells_hr_first(store, clock):
     assert (await store.get(sid)).state == "awaiting_hr"
 
 
-@pytest.mark.parametrize("choice, state", [("cancel", "canceled"), ("score_partial", "evaluating")])
+@pytest.mark.parametrize("choice, state", [("cancel", "canceled"), ("score_partial", "evaluating"),
+                                          ("continue", "disconnected")])
 async def test_worker_lost_hr_options_are_accepted(store, clock, choice, state):
     sid = await _screening_ai_with_worker(store)
     clock.advance(150)
     await store.sweep_due()
     await store.sweep_due()
-    assert (await store.get(sid)).hr_decision["options"] == ["score_partial", "cancel"]
+    assert (await store.get(sid)).hr_decision["options"] == ["continue", "score_partial", "cancel"]
     done = await store.send(sid, {"type": "hr_decision", "choice": choice, "actor": "hr:u1"}, caller="backend")
     assert done.state == state
 
 
-async def test_worker_lost_in_precheck_of_screening_ai(store, clock):
+async def test_screening_ai_left_in_precheck_ends_as_precheck_failed(store, clock):
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")  # joined, then the worker is gone
+    assert (await store.get(sid)).state == "precheck" and sid in store._watch
+    clock.advance(901)  # past the 15' limit
+    for _ in range(3):
+        await store.sweep_due()
+    view = await store.get(sid)
+    assert view.state == "awaiting_hr"
+    assert view.hr_decision["reason"] == "precheck_failed" and view.hr_decision["options"] == ["reschedule", "cancel"]
+    ctx = await _state(store, sid)
+    assert ctx.hr_reason == "precheck_failed" and ctx.resume_to is None
+    assert sid not in store._watch
+
+
+async def test_screening_ai_precheck_worker_lost_is_one_notice_then_the_limit(store, clock, monkeypatch):
+    """The 15 s notice goes out; the 2' step does not escalate in precheck (F17), so HR hears exactly once."""
     spec = make_spec()
     sid = spec.session_id
     await store.create_v2(spec)
     await store.send(sid, JOINED, caller="worker")
-    assert (await store.get(sid)).state == "precheck" and sid in store._watch
-    clock.advance(121)
+    sent = _spy_lost(monkeypatch, store)
+    clock.advance(16)
     assert (await store.sweep_due()).worker_lost == 1  # the notice
-    assert (await store.sweep_due()).worker_lost == 1  # the 2' step
+    clock.advance(110)  # 126 s: the 2' step is due, but it is not for precheck
+    assert (await store.sweep_due()).worker_lost == 0
+    assert [s[1]["silent_s"] for s in sent] == [16.0, 126.0]  # the second one is a no-op: "not due", nothing sent to HR
+    assert store._watch[sid].stage == 2
+    clock.advance(30)
+    assert (await store.sweep_due()).worker_lost == 0 and len(sent) == 2  # the watch is done: no more sends
+    assert (await store.get(sid)).state == "precheck"
+    assert (await _state(store, sid)).hr_reason is None
+    clock.advance(800)  # 926 s since the join
+    await store.sweep_due()
+    assert (await _state(store, sid)).hr_reason == "precheck_failed"
+
+
+async def test_worker_lost_in_precheck_then_in_qa_escalates_to_awaiting_hr(store, clock, monkeypatch):
+    """I1: the worker died in precheck (one notice, stage 2). The BE's precheck_result moves the session into in_qa,
+    where the watch must escalate again: the 2' step then ends in ``awaiting_hr worker_lost`` (spec 3.6)."""
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")
+    sent = _spy_lost(monkeypatch, store)
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1  # the one HR notice
+    clock.advance(110)
+    assert (await store.sweep_due()).worker_lost == 0  # the 2' step is not for precheck
+    assert store._watch[sid].stage == 2
+    assert (await store.send(sid, PRECHECK)).state == "in_qa"
+    assert store._watch[sid].stage == 1  # back to the notice stage; ``last_at`` is the last worker sighting
+    clock.advance(5)
+    assert (await store.sweep_due()).worker_lost == 1
     ctx = await _state(store, sid)
-    assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "worker_lost"
-    assert ctx.resume_to.value == "precheck" and ctx.saved_deadline == V2_T0 + RULES.precheck_limit_s  # F29
+    assert ctx.state == S.awaiting_hr and ctx.hr_reason == "worker_lost"
+    assert sid not in store._watch
+    assert len(sent) == 3  # the 15 s notice, the no-op in precheck, the escalation
+
+
+async def test_rejoin_started_holds_the_window_and_moves_the_row(store, clock):
+    sid = await _screening_ai_with_worker(store)
+    await store.send(sid, LEFT, caller="worker")
+    left_at = clock()
+    clock.advance(100)
+    done = await store.send(sid, {"type": "candidate_rejoin_started"}, caller="backend")
+    assert done.state == "disconnected" and done.actions == []  # a BE event: nothing for the worker
+    due = left_at + 100 + RULES.rejoin_hold_s + (RULES.rejoin_window_s - 100)
+    assert _row(store, sid).next_due_at == due
+    clock.advance(RULES.rejoin_window_s - 100 + 1)  # past the plain 5': still held
+    await store.sweep_due()
+    assert (await store.get(sid)).state == "disconnected"
+    clock.advance(due - clock())
+    await store.sweep_due()
+    assert (await store.get(sid)).state == "awaiting_hr"
 
 
 async def test_backend_events_do_not_count_as_worker(store, clock, monkeypatch):
@@ -674,7 +824,7 @@ async def test_backend_events_do_not_count_as_worker(store, clock, monkeypatch):
     sent = _spy_lost(monkeypatch, store)
     for _ in range(2):  # a backend event every 5 s, no worker call
         clock.advance(5)
-        await store.send(sid, {"type": "code_run", "passed": 1, "total": 2}, caller="backend")
+        await store.send(sid, {"type": "code_run", "problem_index": 0, "passed": 1, "total": 2}, caller="backend")
         await store.send(sid, TICK, caller="backend")
         assert (await store.sweep_due()).worker_lost == 0
     clock.advance(5)  # 15 s since the worker's last call, backend events or not
@@ -765,8 +915,8 @@ async def test_leaving_the_room_drops_the_watch(store, clock):
 
 async def test_session_that_goes_to_evaluation_drops_the_watch(store, clock):
     sid = await _oa_with_worker(store)
-    await store.send(sid, SUBMIT, caller="backend")  # the last problem handed in
-    await store.send(sid, SUBMIT, caller="backend")
+    await store.send(sid, code_submit(0), caller="backend")
+    await store.send(sid, code_submit(1), caller="backend")  # the last problem handed in
     assert (await store.get(sid)).state == "evaluating" and sid not in store._watch
     clock.advance(1000)
     assert (await store.sweep_due()).worker_lost == 0
@@ -868,8 +1018,9 @@ def test_sweep_due_at_is_none_in_end_states(state):
     assert sweep_due_at(ctx, RULES) is None
 
 
-def test_sweep_due_at_v2_screening_ai_only_scheduled_and_disconnected():
-    for state, expected in (("scheduled", V2_T0 + 5), ("disconnected", V2_T0 + 5), ("precheck", None),
+def test_sweep_due_at_v2_screening_ai_only_scheduled_precheck_and_disconnected():
+    # precheck is swept too (M2): the AI says nothing there, and a candidate who left must still reach precheck_failed
+    for state, expected in (("scheduled", V2_T0 + 5), ("disconnected", V2_T0 + 5), ("precheck", V2_T0 + 5),
                             ("in_qa", None), ("in_closing", None)):
         ctx = v2_ctx(state=S(state), deadline=V2_T0 + 5)
         assert sweep_due_at(ctx, RULES) == expected, state
