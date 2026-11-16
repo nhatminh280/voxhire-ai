@@ -656,18 +656,60 @@ async def test_worker_lost_hr_options_are_accepted(store, clock, choice, state):
     assert done.state == state
 
 
-async def test_worker_lost_in_precheck_of_screening_ai(store, clock):
+async def test_screening_ai_left_in_precheck_ends_as_precheck_failed(store, clock):
+    spec = make_spec()
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED, caller="worker")  # joined, then the worker is gone
+    assert (await store.get(sid)).state == "precheck" and sid in store._watch
+    clock.advance(901)  # past the 15' limit
+    for _ in range(3):
+        await store.sweep_due()
+    view = await store.get(sid)
+    assert view.state == "awaiting_hr"
+    assert view.hr_decision["reason"] == "precheck_failed" and view.hr_decision["options"] == ["reschedule", "cancel"]
+    ctx = await _state(store, sid)
+    assert ctx.hr_reason == "precheck_failed" and ctx.resume_to is None
+    assert sid not in store._watch
+
+
+async def test_screening_ai_precheck_worker_lost_is_one_notice_then_the_limit(store, clock, monkeypatch):
+    """The 15 s notice goes out; the 2' step does not escalate in precheck (F17), so HR hears exactly once."""
     spec = make_spec()
     sid = spec.session_id
     await store.create_v2(spec)
     await store.send(sid, JOINED, caller="worker")
-    assert (await store.get(sid)).state == "precheck" and sid in store._watch
-    clock.advance(121)
+    sent = _spy_lost(monkeypatch, store)
+    clock.advance(16)
     assert (await store.sweep_due()).worker_lost == 1  # the notice
-    assert (await store.sweep_due()).worker_lost == 1  # the 2' step
-    ctx = await _state(store, sid)
-    assert ctx.state.value == "awaiting_hr" and ctx.hr_reason == "worker_lost"
-    assert ctx.resume_to.value == "precheck" and ctx.saved_deadline == V2_T0 + RULES.precheck_limit_s  # F29
+    clock.advance(110)  # 126 s: the 2' step is due, but it is not for precheck
+    assert (await store.sweep_due()).worker_lost == 0
+    assert [s[1]["silent_s"] for s in sent] == [16.0, 126.0]  # the second one is a no-op: "not due", nothing sent to HR
+    assert store._watch[sid].stage == 2
+    clock.advance(30)
+    assert (await store.sweep_due()).worker_lost == 0 and len(sent) == 2  # the watch is done: no more sends
+    assert (await store.get(sid)).state == "precheck"
+    assert (await _state(store, sid)).hr_reason is None
+    clock.advance(800)  # 926 s since the join
+    await store.sweep_due()
+    assert (await _state(store, sid)).hr_reason == "precheck_failed"
+
+
+async def test_rejoin_started_holds_the_window_and_moves_the_row(store, clock):
+    sid = await _screening_ai_with_worker(store)
+    await store.send(sid, LEFT, caller="worker")
+    left_at = clock()
+    clock.advance(100)
+    done = await store.send(sid, {"type": "candidate_rejoin_started"}, caller="backend")
+    assert done.state == "disconnected" and done.actions == []  # a BE event: nothing for the worker
+    due = left_at + 100 + RULES.rejoin_hold_s + (RULES.rejoin_window_s - 100)
+    assert _row(store, sid).next_due_at == due
+    clock.advance(RULES.rejoin_window_s - 100 + 1)  # past the plain 5': still held
+    await store.sweep_due()
+    assert (await store.get(sid)).state == "disconnected"
+    clock.advance(due - clock())
+    await store.sweep_due()
+    assert (await store.get(sid)).state == "awaiting_hr"
 
 
 async def test_backend_events_do_not_count_as_worker(store, clock, monkeypatch):
@@ -869,8 +911,9 @@ def test_sweep_due_at_is_none_in_end_states(state):
     assert sweep_due_at(ctx, RULES) is None
 
 
-def test_sweep_due_at_v2_screening_ai_only_scheduled_and_disconnected():
-    for state, expected in (("scheduled", V2_T0 + 5), ("disconnected", V2_T0 + 5), ("precheck", None),
+def test_sweep_due_at_v2_screening_ai_only_scheduled_precheck_and_disconnected():
+    # precheck is swept too (M2): the AI says nothing there, and a candidate who left must still reach precheck_failed
+    for state, expected in (("scheduled", V2_T0 + 5), ("disconnected", V2_T0 + 5), ("precheck", V2_T0 + 5),
                             ("in_qa", None), ("in_closing", None)):
         ctx = v2_ctx(state=S(state), deadline=V2_T0 + 5)
         assert sweep_due_at(ctx, RULES) == expected, state

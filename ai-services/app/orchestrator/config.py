@@ -83,6 +83,7 @@ class TimingRules(BaseModel):
     late_window_s: int = 300       # #19 no-show after 5'
     precheck_limit_s: int = 900    # #23
     rejoin_window_s: int = 300     # #5
+    rejoin_hold_s: int = 60        # v2 §3.5: the window stands still this long after the BE hands out a join token (Claude chọn)
     hr_timeout_s: int = 86_400     # #20
     warn_before_s: int = 120       # #9
     qa_answer_grace_s: int = 120   # #9 let the last answer finish, capped (Claude chọn)

@@ -67,7 +67,7 @@ _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before
 # the glue adds inside a worker's call stays worker-delivered.
 BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
                             "code_run", "signal_received", "hr_decision", "review_submitted",
-                            "hr_question_added"})
+                            "hr_question_added", "candidate_rejoin_started"})
 
 
 class SessionView(BaseModel):
@@ -138,8 +138,9 @@ def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     A session that waits for HR or is being evaluated has no due time here (waves 2 and 3 add the HR reminders and
     the evidence deadline). A v1 session is swept only while ``disconnected``: its rejoin window must run out
     even when the candidate closed the tab, and in-session states have a worker ticking them. A v2 ``screening``/``ai``
-    session is swept only at ``scheduled`` and ``disconnected`` (in the room the worker ticks; a sweeper tick would
-    ignore the worker's "do not talk over the candidate" rule). An ``oa`` or ``quan_sat`` session has no AI voice
+    session is swept at ``scheduled``, ``precheck`` and ``disconnected`` (in a part the worker ticks; a sweeper tick
+    would ignore its "do not talk over the candidate" rule, but the AI says nothing in ``precheck``, so a candidate
+    who left there still reaches the 15' ``precheck_failed``, M2). An ``oa`` or ``quan_sat`` session has no AI voice
     and its clocks are the server's: every ``next_due`` moment counts.
     """
     if ctx.state.value in END_STATES:
@@ -148,7 +149,7 @@ def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
         return ctx.deadline if ctx.state == S.disconnected else None
     if silent(ctx):
         return next_due(ctx, rules)
-    if ctx.state in (S.scheduled, S.disconnected):
+    if ctx.state in (S.scheduled, S.precheck, S.disconnected):
         return next_due(ctx, rules)
     return None
 

@@ -28,6 +28,7 @@ from app.contracts import (
     CandidateLeft,
     CandidateMic,
     CandidateRejoined,
+    CandidateRejoinStarted,
     CandidateSpoke,
     CodeRun,
     CodeSnapshot,
@@ -123,7 +124,7 @@ LIVE_FIELDS = (
     "precheck_started_at", "consent_at", "quiz_draft", "quiz_result",
     "qa_last_question", "qa_last_asked", "qa_time_up", "problem_index", "problem_started_at",
     "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
-    "disconnected_at", "awaiting_hr_since", "failed_at", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
+    "disconnected_at", "rejoin_hold_until", "awaiting_hr_since", "failed_at", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log",
 )
@@ -576,7 +577,26 @@ def _continue(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     left = remaining_s(c)
     c.state, c.disconnected_at, c.deadline = S.disconnected, at, at + r.rejoin_window_s
     c.saved_deadline = None if left is None else at + left
+    c.rejoin_hold_until = None  # a new window starts clean
     c.hr_reason = c.awaiting_hr_since = None
+    return []
+
+
+def _rejoin_started(c: InterviewContext, e: CandidateRejoinStarted, r: TimingRules) -> list[Effect]:
+    """v2 (spec 3.5): the BE handed the candidate a join token. The time from the token to the worker's
+    ``candidate_rejoined`` is the BE's dispatch delay, not the candidate's, so the rejoin window stands still
+    for ``rejoin_hold_s`` and then runs on with what was left. A second start inside a hold changes nothing.
+    In ``awaiting_hr`` only HR is told; every other state ignores it (the candidate is not away).
+    """
+    if not is_v2(c):
+        raise Rejected("candidate_rejoin_started is for v2 sessions")
+    if c.state == S.awaiting_hr:
+        return [NotifyHr(kind="candidate_back", message="Ứng viên mở lại link; buổi vẫn chờ HR quyết")]
+    if c.state != S.disconnected or (c.rejoin_hold_until is not None and c.rejoin_hold_until > e.ts):
+        return []
+    left = max(0.0, c.deadline - e.ts)
+    c.rejoin_hold_until = e.ts + r.rejoin_hold_s
+    c.deadline = c.rejoin_hold_until + left
     return []
 
 
@@ -587,7 +607,7 @@ def _rejoined(c: InterviewContext, e: CandidateRejoined, r: TimingRules) -> list
     c.state, c.deadline = c.resume_to, c.saved_deadline
     if _pauses_while_away(c) and c.deadline is not None and c.disconnected_at is not None:
         c.deadline += max(0.0, e.ts - c.disconnected_at)
-    c.resume_to = c.saved_deadline = c.disconnected_at = None
+    c.resume_to = c.saved_deadline = c.disconnected_at = c.rejoin_hold_until = None
     effects: list[Effect] = [NotifyHr(kind="rejoined", message="Ứng viên đã vào lại")]
     # A part that ran out while away is handled now, at rejoin time, so the next
     # part or item starts its own clock with the candidate present (§3.3).
@@ -1302,13 +1322,14 @@ def _worker_lost(c: InterviewContext, e: WorkerLost, r: TimingRules) -> list[Eff
     """v2 (spec 3.6): the store saw no worker event for ``e.silent_s`` s in a room session.
 
     Only a notice, except in screening/ai after ``worker_lost_hr_s``: there nobody can interview, so HR decides
-    (a system fault, not the candidate's). The way back (``resume_to``, ``saved_deadline``) is kept as in ``_left``,
-    also from ``precheck``, for the wave-2 ``continue``.
+    (a system fault, not the candidate's). The way back (``resume_to``, ``saved_deadline``) is kept as in ``_left``
+    for ``continue``. Not in ``precheck`` (M2): nobody has started the interview, the notice is all, and the 15'
+    limit ends it as ``precheck_failed``.
     """
     if not is_v2(c):
         raise Rejected("worker_lost is for v2 sessions")
     _expect(c, S.precheck, *IN_SESSION)
-    if ai_speaks(c) and e.silent_s >= r.worker_lost_hr_s:
+    if ai_speaks(c) and c.state != S.precheck and e.silent_s >= r.worker_lost_hr_s:
         c.resume_to, c.saved_deadline = c.state, c.deadline
         c.silence_due = None
         return _to_awaiting_hr_v2(c, e.ts, WORKER_LOST)
@@ -1369,4 +1390,5 @@ _HANDLERS: dict[str, Handler] = {
     "agent_failed": _agent_failed,
     "worker_degraded": _worker_degraded,
     "worker_lost": _worker_lost,
+    "candidate_rejoin_started": _rejoin_started,
 }

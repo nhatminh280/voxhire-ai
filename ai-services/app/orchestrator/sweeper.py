@@ -197,7 +197,9 @@ class SweepMixin:
         stage = next_lost_stage(watch.stage, silent_s, self._rules)
         if stage is None:
             return None
-        if stage == 2 and not ai_speaks(ctx):  # oa / quan_sat: HR was told at stage 1, the clocks go on
+        if stage == 2 and (not ai_speaks(ctx) or ctx.state == S.precheck):
+            # oa / quan_sat: HR was told at stage 1, the clocks go on. precheck: nobody is in the interview yet, so no
+            # worker_lost escalation; the 15' limit ends it as precheck_failed (M2, F17)
             watch.stage = 2
             return None
         if stage == 1:  # the notice step never escalates, even for a late sweeper: HR is told first, the 2' step follows

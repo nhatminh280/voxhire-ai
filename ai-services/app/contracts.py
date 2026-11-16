@@ -1142,6 +1142,12 @@ class CandidateRejoined(_Event):
     type: Literal["candidate_rejoined"] = "candidate_rejoined"
 
 
+class CandidateRejoinStarted(_Event):
+    """BE: the candidate asked for a join token again (v2, spec 3.5); holds the rejoin window, no field of its own."""
+
+    type: Literal["candidate_rejoin_started"] = "candidate_rejoin_started"
+
+
 class PrecheckResult(_Event):
     type: Literal["precheck_result"] = "precheck_result"
     passed: bool
@@ -1317,7 +1323,7 @@ Event = Annotated[
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded, WorkerDegraded, WorkerLost,
+        HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted,
     ],
     Field(discriminator="type"),
 ]
@@ -1329,7 +1335,7 @@ EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
-    "candidate_mic", "hr_question_added", "worker_degraded",
+    "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost"})
@@ -1461,6 +1467,7 @@ class InterviewContext(BaseModel):
     mic_line_said: bool = False             # S2: the "mic is off" line was said for this mute
     resume_to: InterviewState | None = None
     disconnected_at: float | None = None
+    rejoin_hold_until: float | None = None  # v2: BE said the candidate is joining again; the window stands still until here
     awaiting_hr_since: float | None = None
     failed_at: float | None = None        # v2: when the session went to ``failed`` (the ``since`` of its hr_decision)
     joined_early_at: float | None = None  # v2: the candidate joined before the link opened; the precheck starts at scheduled_at - 10'
