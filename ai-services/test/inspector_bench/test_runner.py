@@ -733,3 +733,57 @@ def test_models_check_sends_no_key(monkeypatch):
     assert "headers" not in seen["kw"] or not any(
         "auth" in k.lower() for k in seen["kw"]["headers"]
     )
+
+
+def test_foreign_letters_counts_other_scripts_only(mid):
+    inp = runner.to_inspector_input(mid)
+    clean = _contract(inp, rationale="Ứng viên hiểu rõ đặc điểm của FastAPI.")
+    assert runner.foreign_letters(clean) == 0
+    mixed = _contract(inp, rationale="Ứng viênแสดง hiểu 达 демо")
+    n = len(inp.plan.competencies)
+    assert runner.foreign_letters(mixed) == n * (4 + 1 + 4)
+
+
+def test_foreign_letters_ignores_candidate_quotes(mid):
+    inp = runner.to_inspector_input(mid)
+    c = _contract(inp, rationale="ok", evidence="达")
+    assert runner.foreign_letters(c) == 0
+
+
+def test_run_records_foreign_chars(fake, mid, gemma, base_settings):
+    fake.script = [lambda inp: _contract(inp, rationale="xin chào 概念")]
+    rec = _run(mid, gemma, base_settings)
+    assert rec.foreign_chars == 2 * len(mid.plan.competencies)
+
+
+def test_failed_run_has_no_foreign_count(fake, mid, gemma, base_settings):
+    fake.script = [LlmConfigError("no key")]
+    assert _run(mid, gemma, base_settings).foreign_chars is None
+
+
+def test_foreign_letters_cover_every_model_written_field(mid):
+    inp = runner.to_inspector_input(mid)
+    c = _contract(inp, rationale="a概", evidence="漢字")
+    sc = c.scorecard.model_copy(
+        update={
+            "headline": "д",
+            "summary": "แ",
+            "strengths": ["한"],
+            "concerns": ["ア"],
+            "red_flags": ["ث"],
+            "next_steps": "ש",
+        }
+    )
+    c = c.model_copy(update={"scorecard": sc})
+    n = len(inp.plan.competencies)
+    assert runner.foreign_letters(c) == 6 + n
+
+
+def test_foreign_letters_ignore_nfd_vietnamese_and_symbols(mid):
+    import unicodedata
+
+    inp = runner.to_inspector_input(mid)
+    nfd = unicodedata.normalize("NFD", "Ứng viên trả lời đúng, rõ ràng.")
+    harmless = "độ trễ 5µs, lần thứ 2º, Δ = π·r², α/β, ＡＢ, ʼ, ⁿ, ℓ"
+    for text in (nfd, harmless):
+        assert runner.foreign_letters(_contract(inp, rationale=text)) == 0

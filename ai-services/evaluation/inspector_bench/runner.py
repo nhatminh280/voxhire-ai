@@ -12,6 +12,7 @@ import re
 import subprocess
 import time
 import tomllib
+import unicodedata
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,31 @@ CALLS_PER_RUN = 15
 INPUT_TOKENS = 6000
 LIKELY_OUTPUT_TOKENS = 300
 AGENT_ATTEMPTS = 2
+
+# Unicode name prefixes of the scripts that must not show up in a Vietnamese
+# or English report (user decision 17/11). Greek is left out on purpose:
+# α, Δ, π are normal in technical text.
+FOREIGN_SCRIPTS = (
+    "THAI",
+    "LAO",
+    "KHMER",
+    "MYANMAR",
+    "CJK",
+    "HIRAGANA",
+    "KATAKANA",
+    "HALFWIDTH KATAKANA",
+    "HANGUL",
+    "HALFWIDTH HANGUL",
+    "BOPOMOFO",
+    "CYRILLIC",
+    "ARABIC",
+    "HEBREW",
+    "DEVANAGARI",
+    "BENGALI",
+    "TAMIL",
+    "GEORGIAN",
+    "ARMENIAN",
+)
 
 
 def _git(*args: str) -> str | None:
@@ -228,6 +254,39 @@ def _columns(contract: EvaluationContract) -> dict[str, ColumnResult]:
     }
 
 
+def _model_texts(contract: EvaluationContract) -> list[str]:
+    """Text the model wrote itself; quotes of the candidate are left out."""
+    sc = contract.scorecard
+    return [
+        sc.headline or "",
+        sc.summary or "",
+        *sc.strengths,
+        *sc.concerns,
+        *sc.red_flags,
+        str(sc.next_steps or ""),
+        *(c.rationale or "" for c in sc.competencies),
+    ]
+
+
+def _is_foreign(ch: str) -> bool:
+    return ch.isalpha() and unicodedata.name(ch, "").startswith(FOREIGN_SCRIPTS)
+
+
+def foreign_letters(contract: EvaluationContract) -> int:
+    """Letters of another script (Thai, Han, Cyrillic, ...) the model wrote.
+
+    Only the listed scripts count, so Vietnamese, English and symbols such
+    as µ, º, Greek letters or fullwidth Latin count 0. Only a count is kept,
+    never the text.
+    """
+    return sum(
+        1
+        for text in _model_texts(contract)
+        for ch in unicodedata.normalize("NFC", text)
+        if _is_foreign(ch)
+    )
+
+
 def _evaluate_once(
     inspector: LiveInspector, inp
 ) -> tuple[EvaluationContract | None, Status]:
@@ -297,6 +356,7 @@ def run_one(
         tokens_in=tin,
         tokens_out=tout,
         cost_usd=cost,
+        foreign_chars=foreign_letters(contract) if contract is not None else None,
     )
 
 

@@ -13,6 +13,9 @@ from pydantic import BaseModel
 from .schema import BenchSession, ModelEntry, RunRecord
 
 MIN_COMPLETION = 0.90
+# User decision 17/11: a model whose own text mixes in letters of another
+# script (Thai, Han, Cyrillic, ...) in more than 10% of its ok runs is out.
+MAX_FOREIGN_RATE = 0.10
 TOL_RATE = 0.05  # "equal" below 5 percentage points
 TOL_SCORE = 0.2  # "equal" below 0.2 points (scores and deviations)
 GROUPS = ("be", "da")
@@ -54,6 +57,15 @@ class ModelMetrics(BaseModel):
     cost_per_run: float
     p50_s: float
     p95_s: float
+    # Share of measured ok runs with foreign letters; None = never measured.
+    foreign_rate: float | None = None
+
+
+def is_excluded(m: ModelMetrics) -> bool:
+    """Out of the ranking: too few runs done, or too often foreign letters."""
+    if m.completion < MIN_COMPLETION:
+        return True
+    return m.foreign_rate is not None and m.foreign_rate > MAX_FOREIGN_RATE
 
 
 def _ratio(num: float, den: float, empty: float = 0.0) -> float:
@@ -158,6 +170,15 @@ def _silent_fabricated(recs: list[RunRecord], by_id) -> int | None:
     )
 
 
+def _foreign_rate(recs: list[RunRecord]) -> float | None:
+    measured = [
+        r for r in recs if r.status == "ok" and r.foreign_chars is not None
+    ]
+    if not measured:
+        return None
+    return sum(r.foreign_chars > 0 for r in measured) / len(measured)
+
+
 def _one_model(
     model: ModelEntry, recs: list[RunRecord], by_id: dict[str, BenchSession]
 ) -> ModelMetrics:
@@ -186,6 +207,7 @@ def _one_model(
         cost_per_run=_ratio(sum(r.cost_usd for r in executed), len(executed)),
         p50_s=_percentile([r.wall_s for r in executed], 0.50),
         p95_s=_percentile([r.wall_s for r in executed], 0.95),
+        foreign_rate=_foreign_rate(recs),
     )
 
 
@@ -272,8 +294,9 @@ def rank(metrics: list[ModelMetrics]) -> tuple[list[ModelMetrics], list[str]]:
     """Order models and explain it.
 
     Result order: eligible non-ceiling models by the spec's criteria, then
-    eligible ceiling models, then the excluded ones (completion below 90%),
-    then the models that never ran (every record skipped by the budget).
+    eligible ceiling models, then the excluded ones (completion below 90%,
+    or foreign letters in more than 10% of the ok runs), then the models
+    that never ran (every record skipped by the budget).
     The top 2 are the first two of the eligible non-ceiling models.
     """
     notes: list[str] = []
@@ -282,14 +305,21 @@ def rank(metrics: list[ModelMetrics]) -> tuple[list[ModelMetrics], list[str]]:
         if m.runs == 0 and m.skipped_budget > 0:
             not_ran.append(m)
         else:
-            (eligible if m.completion >= MIN_COMPLETION else excluded).append(m)
+            (excluded if is_excluded(m) else eligible).append(m)
     normal = _sorted([m for m in eligible if not m.ceiling])
     ceiling = _sorted([m for m in eligible if m.ceiling])
     for m in sorted(excluded, key=lambda m: m.model_id):
-        notes.append(
-            f"loại: {m.model_id} (chấm xong {m.completion:.0%} < "
-            f"{MIN_COMPLETION:.0%})"
-        )
+        reasons = []
+        if m.completion < MIN_COMPLETION:
+            reasons.append(
+                f"chấm xong {m.completion:.0%} < {MIN_COMPLETION:.0%}"
+            )
+        if m.foreign_rate is not None and m.foreign_rate > MAX_FOREIGN_RATE:
+            reasons.append(
+                f"lẫn chữ lạ ở {m.foreign_rate:.0%} lần chạy > "
+                f"{MAX_FOREIGN_RATE:.0%}"
+            )
+        notes.append(f"loại: {m.model_id} ({'; '.join(reasons)})")
     for m in sorted(not_ran, key=lambda m: m.model_id):
         notes.append(f"chưa chạy (hết ngân sách): {m.model_id}")
     if len(normal) < 2:

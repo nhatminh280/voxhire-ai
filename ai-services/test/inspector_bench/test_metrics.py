@@ -606,7 +606,7 @@ def test_report_caveats_cover_verifier_ordering_and_zero_rule(tmp_path):
     )
     text = path.read_text(encoding="utf-8")
     assert "dưới 3 từ" in text and "Trích dẫn đúng" in text
-    assert "Đúng thứ tự" in text and "quá dễ" in text
+    assert "Đúng thứ tự" in text and "ít giúp phân biệt" in text
     assert "chỉ áp dụng khi evidence rỗng" in text
     assert "trích dẫn sai bị bỏ nhưng điểm giữ nguyên" in text
 
@@ -620,3 +620,109 @@ def test_report_notes_fabrication_in_silent_sessions(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "a: bịa 3 cột ở buổi im lặng (không phải tiêu chí xếp hạng)" in text
     assert "b: bịa" not in text
+
+
+def test_foreign_rate_counts_ok_runs_with_foreign_letters():
+    recs = [
+        _rec("be-mid").model_copy(update={"foreign_chars": 4}),
+        _rec("be-good").model_copy(update={"foreign_chars": 0}),
+        _rec("be-weak").model_copy(update={"foreign_chars": 0}),
+        _rec("da-mid").model_copy(update={"foreign_chars": 0}),
+        _rec("da-good", status="transport"),
+    ]
+    assert _one(recs).foreign_rate == pytest.approx(1 / 4)
+
+
+def test_foreign_rate_is_none_for_old_records():
+    assert _one([_rec("be-mid"), _rec("be-good")]).foreign_rate is None
+
+
+def test_foreign_letters_above_ten_percent_exclude_the_model():
+    best = _mm("a", band_hit_verified=0.9, foreign_rate=0.75)
+    edge = _mm("b", band_hit_verified=0.6, foreign_rate=0.10)
+    clean = _mm("c", band_hit_verified=0.5, foreign_rate=0.0)
+    old = _mm("d", band_hit_verified=0.4, foreign_rate=None)
+    ranked, notes = rank([best, edge, clean, old])
+    assert [m.model_id for m in ranked] == ["b", "c", "d", "a"]
+    assert "loại: a (lẫn chữ lạ ở 75% lần chạy > 10%)" in notes
+
+
+def test_exclusion_note_lists_both_reasons():
+    _, notes = rank([_mm("a", completion=0.5, foreign_rate=0.5), _mm("b")])
+    assert "loại: a (chấm xong 50% < 90%; lẫn chữ lạ ở 50% lần chạy > 10%)" in notes
+
+
+def test_report_shows_foreign_column_and_excluded_label(tmp_path):
+    ranked, notes = rank(
+        [_mm("a", foreign_rate=0.5), _mm("b", foreign_rate=0.0), _mm("c")]
+    )
+    path = tmp_path / "r.md"
+    write_report(
+        path, 1, "abc1234", _models("a", "b", "c"), AgentOverrides(), ranked,
+        notes, 0.0,
+    )
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    header = next(x for x in lines if x.startswith("| # |"))
+    cols = [c.strip() for c in header.split("|")[1:-1]]
+    i = cols.index("Lẫn chữ lạ")
+    assert cols[i - 1] == "Trích dẫn đúng"
+    rows = {
+        r.split("|")[2].strip(): [c.strip() for c in r.split("|")[1:-1]]
+        for r in lines
+        if r.startswith("| ") and "`" in r.split("|")[2]
+        and r.split("|")[1].strip() in ("1", "2", "loại")
+    }
+    assert rows["`a`"][0] == "loại" and rows["`a`"][i] == "50%"
+    assert rows["`b`"][i] == "0%" and rows["`c`"][i] == "-"
+    assert all(len(r) == len(cols) for r in rows.values())
+    top = text.split("## Top 2 vào vòng chấm tay")[1].split("##")[0]
+    assert "`a`" not in top
+    assert "Lẫn chữ lạ" in text.split("## Lưu ý")[1]
+
+
+def test_ceiling_model_with_foreign_letters_is_excluded_not_flagged(tmp_path):
+    top = _mm("a", band_hit_verified=0.5)
+    ceil = _mm(
+        "c", ceiling=True, completion=1.0, ordering=1.0,
+        band_hit_verified=0.95, foreign_rate=0.5,
+    )
+    ranked, notes = rank([ceil, top])
+    assert [m.model_id for m in ranked] == ["a", "c"]
+    assert not any("cờ" in n.lower() for n in notes)
+    path = tmp_path / "r.md"
+    write_report(
+        path, 1, "abc1234", _models("a", "c", ceiling=("c",)),
+        AgentOverrides(), ranked, notes, 0.0,
+    )
+    row = next(
+        x for x in path.read_text(encoding="utf-8").splitlines()
+        if x.startswith("|") and x.split("|")[2].strip() == "`c`"
+    )
+    assert row.split("|")[1].strip() == "loại"
+
+
+def test_report_rows_all_have_header_width(tmp_path):
+    ranked, notes = rank(
+        [
+            _mm("a"),
+            _mm("b", foreign_rate=0.5),
+            _mm("n", runs=0, skipped_budget=24),
+        ]
+    )
+    path = tmp_path / "r.md"
+    write_report(
+        path, 1, "abc1234", _models("a", "b", "n"), AgentOverrides(), ranked,
+        notes, 0.0,
+    )
+    lines = path.read_text(encoding="utf-8").splitlines()
+    i = next(k for k, x in enumerate(lines) if x.startswith("| # |"))
+    width = len(lines[i].split("|")) - 2
+    table = []
+    for x in lines[i + 1:]:
+        if not x.startswith("|"):
+            break
+        table.append(x)
+    assert len(table) == 4  # separator + 3 models
+    assert all(len(x.split("|")) - 2 == width for x in table)
+    assert any(x.startswith("| chưa chạy |") for x in table)

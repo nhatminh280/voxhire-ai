@@ -115,3 +115,6 @@ class RunRecord(BaseModel):
     tokens_in: int
     tokens_out: int
     cost_usd: float
+    # Letters outside the Latin script in the model's own text (user decision
+    # 17/11); None = not measured (no contract, or a record from before).
+    foreign_chars: int | None = None

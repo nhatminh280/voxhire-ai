@@ -129,6 +129,13 @@ Chi phí:
 - **Xếp hạng theo "Trúng khoảng có trích dẫn khớp"** (`band_hit_verified`) thay cho "Trúng khoảng". Một mục chỉ tính là trúng khi điểm nằm trong khoảng **và** có trích dẫn đã kiểm khớp. Lý do: chấm điểm phải dựa trên bằng chứng (RQ1), và HR cần thấy trích dẫn. "Trúng khoảng" cũ vẫn hiện trong bảng để tham khảo. Cờ của model trần cũng xét theo chỉ số mới.
 - **Đo lại vòng 1 cho 5 model rẻ** bằng bộ so khớp trích dẫn mới, trên một phiên bản code duy nhất, trần 3 USD. Không chạy lại Sonnet. Kết quả vòng 1 cũ được lưu riêng để đối chiếu.
 
+## 9d. Thêm model mở trọng số và chỉ số lẫn chữ lạ (người dùng chốt 16–17/11)
+
+- **Thêm 5 model mở trọng số** (người dùng sẽ tự host; chưa biết phần cứng): qwen3.6-35b-a3b, nemotron-3-super-120b-a12b, qwen3.5-122b-a10b, deepseek-v4.1-flash, glm-5.3. Kết quả ghép vào vòng 1. GLM-5.3 hỏng 24/24 lần; người dùng chọn bỏ qua.
+- **Xem chấm** (`show.py`, `xem-cham.md`): 3 model đầu × 4 buổi × 1 lần, giữ nguyên văn vì buổi là giả. Phát hiện: nemotron viết lẫn chữ Thái, Hán, Nga vào báo cáo tiếng Việt ở 3/4 buổi.
+- **Chỉ số "Lẫn chữ lạ"**: mỗi lần chạy đếm số chữ cái ngoài bảng chữ Latin trong phần chữ model tự viết (nhận định, tóm tắt, điểm mạnh/yếu, cờ đỏ, bước tiếp theo, lý do từng mục; không tính trích dẫn). Chỉ lưu số đếm. Tỷ lệ lần chạy có chữ lạ **trên 10% → loại**, như luật chấm xong < 90%.
+- **Đo lại vòng 1 cho top 5 sạch về luật cũ** (nemotron-120b, gemma-31b, qwen3-30b, qwen3.6-35b, deepseek-v4.1-flash) để có chỉ số mới trên cùng một HEAD. Bảng 10 model cũ được lưu riêng (`ket-qua-vong-1-10-model.md`, `out/round-1-10-model/`).
+
 ## 10. Còn để người xây dựng quyết
 
 - Chọn model trần tham chiếu cụ thể (mục 5).

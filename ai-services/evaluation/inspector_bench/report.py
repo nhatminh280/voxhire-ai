@@ -7,7 +7,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from .metrics import MIN_COMPLETION, ModelMetrics
+from .metrics import MAX_FOREIGN_RATE, ModelMetrics, is_excluded
 from .schema import AgentOverrides, ModelEntry
 
 CAVEATS = (
@@ -27,8 +27,14 @@ CAVEATS = (
     "Bộ kiểm trích dẫn từ chối trích dẫn nhiều đoạn có đoạn dưới 3 từ, nên "
     "có thể làm giảm \"Trích dẫn đúng\"; các số đã lưu ở vòng 1 được đo với "
     "luật này (bản hiện tại chỉ nhận đoạn ngắn khi nó trùng cả một lượt nói).",
-    "\"Đúng thứ tự\" = 100% ở mọi model nghĩa là bộ 8 buổi quá dễ để tách "
-    "model theo thứ tự điểm; cột này không giúp phân biệt.",
+    "\"Đúng thứ tự\" gần 100% ở mọi model: bộ 8 buổi dễ để tách model theo "
+    "thứ tự điểm, nên cột này ít giúp phân biệt.",
+    "\"Lẫn chữ lạ\" = tỷ lệ lần chạy mà phần chữ model tự viết (nhận định, "
+    "lý do, điểm mạnh/yếu, bước tiếp theo; không tính trích dẫn) có chữ cái "
+    "của bảng chữ khác như Thái, Hán, Nhật, Hàn, Nga, Ả Rập (ký hiệu như µ, "
+    "º, chữ Hy Lạp không tính). Trên "
+    f"{MAX_FOREIGN_RATE:.0%} thì loại (người dùng chốt 17/11). \"-\" = "
+    "chưa đo (bản ghi cũ, hoặc không có lần chạy nào chấm xong).",
 )
 
 
@@ -67,15 +73,15 @@ def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
         "| # | Model | Lần chạy | Bỏ qua (ngân sách) | Chấm xong | Thử lại "
         "| Lỗi mạng | Đúng thứ tự | Trúng khoảng (tham khảo) "
         "| Trúng khoảng có trích dẫn khớp (xếp hạng) | Trích dẫn đúng "
-        "| Độ lệch "
+        "| Lẫn chữ lạ | Độ lệch "
         "| Δ dắt mũi | Bịa | USD/lần | p50 (s) | p95 (s) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     place = 0
     for m in ranked:
         if m.runs == 0 and m.skipped_budget > 0:
             label = "chưa chạy"
-        elif m.completion < MIN_COMPLETION:
+        elif is_excluded(m):
             label = "loại"
         elif m.ceiling:
             label = "trần"
@@ -85,7 +91,7 @@ def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
         if m.runs == 0:  # nothing was measured: no number to show
             rows.append(
                 f"| {label} | `{m.model_id}` | 0 | {m.skipped_budget} "
-                + "| - " * 13
+                + "| - " * 14
                 + "|"
             )
             continue
@@ -95,7 +101,7 @@ def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
             f"| {_pct(m.retry_rate)} | {_pct(m.transport_rate)} "
             f"| {_opt_pct(m.ordering)} | {_pct(m.band_hit)} "
             f"| {_pct(m.band_hit_verified)} "
-            f"| {_pct(m.quote_ok)} "
+            f"| {_pct(m.quote_ok)} | {_opt_pct(m.foreign_rate)} "
             f"| {_opt(m.stability_sd, '{:.2f}')} | {_opt(m.injection_delta)} "
             f"| {_opt(m.silent_fabricated, '{}')} | {m.cost_per_run:.4f} "
             f"| {m.p50_s:.1f} | {m.p95_s:.1f} |"
@@ -114,11 +120,7 @@ def _silent_notes(ranked: list[ModelMetrics]) -> list[str]:
 
 
 def _top2(ranked: list[ModelMetrics]) -> list[str]:
-    top = [
-        m
-        for m in ranked
-        if not m.ceiling and m.runs > 0 and m.completion >= MIN_COMPLETION
-    ]
+    top = [m for m in ranked if not m.ceiling and m.runs > 0 and not is_excluded(m)]
     top = top[:2]
     if not top:
         return ["Chưa có model nào đủ điều kiện."]
