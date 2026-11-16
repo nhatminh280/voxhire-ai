@@ -1,0 +1,23 @@
+"""Chạy checker tuỳ chỉnh. Chỉ stdlib, không import module khác của judge: harness chạy bằng `python3 -I -S -B`."""
+
+
+def run_custom_local(code: str, cases: list[tuple[list, object, object]]) -> list[bool]:
+    """Chạy `check(inputs, expected, got)` của `code` cho từng ca. Lỗi → False; chỉ `True` mới đạt.
+
+    Thực thi code tuỳ ý: chỉ gọi với code tin cậy hoặc bên trong sandbox của judge.
+    """
+    ns: dict = {}
+    try:
+        exec(compile(code, "<checker>", "exec"), ns)
+        check = ns["check"]
+        if not callable(check):
+            raise TypeError("check is not callable")
+    except (Exception, SystemExit):
+        return [False] * len(cases)
+    out = []
+    for inputs, expected, got in cases:
+        try:
+            out.append(check(inputs, expected, got) is True)
+        except (Exception, SystemExit):
+            out.append(False)
+    return out

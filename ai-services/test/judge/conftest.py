@@ -12,5 +12,5 @@ def pytest_collection_modifyitems(config, items):
         return
     skip = pytest.mark.skip(reason="JUDGE_URL not set")
     for item in items:
-        if "judge_docker" in item.keywords:
+        if item.get_closest_marker("judge_docker"):
             item.add_marker(skip)

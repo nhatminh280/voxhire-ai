@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from judge.custom_check import run_custom_local  # noqa: F401  (re-export; stdlib-only để harness -I -S nạp được)
+
 
 class CheckerSpec(BaseModel):
     type: Literal["exact", "float", "unordered", "custom"]
@@ -69,25 +71,3 @@ def compare(spec: CheckerSpec, expected: object, got: object) -> bool:
     if spec.type == "unordered":
         return _unordered(expected, got)
     raise ValueError("custom checker runs via run_custom_local / a check job, not compare")
-
-
-def run_custom_local(code: str, cases: list[tuple[list, object, object]]) -> list[bool]:
-    """Chạy `check(inputs, expected, got)` của `code` cho từng ca. Lỗi → False; chỉ `True` mới đạt.
-
-    Thực thi code tuỳ ý: chỉ gọi với code tin cậy hoặc bên trong sandbox của judge.
-    """
-    ns: dict = {}
-    try:
-        exec(compile(code, "<checker>", "exec"), ns)
-        check = ns["check"]
-        if not callable(check):
-            raise TypeError("check is not callable")
-    except (Exception, SystemExit):
-        return [False] * len(cases)
-    out = []
-    for inputs, expected, got in cases:
-        try:
-            out.append(check(inputs, expected, got) is True)
-        except (Exception, SystemExit):
-            out.append(False)
-    return out

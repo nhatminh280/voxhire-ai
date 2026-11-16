@@ -1,3 +1,7 @@
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -103,3 +107,26 @@ def test_run_custom_local_fresh_namespace():
     code = "COUNT = globals().get('COUNT', 0) + 1\ndef check(i, e, g):\n    return COUNT == 1\n"
     assert run_custom_local(code, [([], 0, 0)]) == [True]
     assert run_custom_local(code, [([], 0, 0)]) == [True]
+
+
+def test_custom_check_is_stdlib_only():
+    # py_checker.py chạy bằng `python3 -I -S -B` (không site-packages): module phải nạp được không cần pydantic
+    root = Path(__file__).resolve().parents[2]
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1])\n"
+        "from judge.custom_check import run_custom_local\n"
+        "src = 'def check(inputs, expected, got):\\n    return sum(got) == inputs[1]\\n'\n"
+        "res = run_custom_local(src, [([[1, 2], 3], 0, [1, 2]), ([[1, 2], 3], 0, [1, 1])])\n"
+        "print(res, 'pydantic' in sys.modules, 'judge.checker' in sys.modules, 'judge.types' in sys.modules)\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "-c", code, str(root)], capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "[True, False] False False False"
+
+
+def test_checker_reexports_run_custom_local():
+    from judge import custom_check
+
+    assert run_custom_local is custom_check.run_custom_local
