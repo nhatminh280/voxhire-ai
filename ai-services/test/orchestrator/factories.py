@@ -39,8 +39,10 @@ from app.contracts import (
     SessionQuestion,
     session_body_hash,
 )
+from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context, transition
+from app.orchestrator.runner import Runner
 from app.orchestrator.v2_build import context_from_spec
 
 RULES = TimingRules()
@@ -206,3 +208,15 @@ def v2_ctx(spec: SessionCreate | None = None, **over) -> InterviewContext:
     spec = spec or make_spec()
     ctx = context_from_spec(spec, session_body_hash(spec), RULES)
     return ctx.model_copy(update=over) if over else ctx
+
+
+def run_event(ctx: InterviewContext, event) -> tuple[InterviewContext, list[dict]]:
+    """One event through the real runner with mock ports (follow-up events included): ``(ctx, trace)``."""
+    return Runner(mock_ports(), RULES).process(ctx, [event])
+
+
+def oa_in_coding() -> InterviewContext:
+    """An oa session without a quiz, in ``in_coding`` (join at ``V2_T0``, device check at ``V2_T0 + 60``)."""
+    spec = make_spec("oa")
+    spec = spec.model_copy(update={"oa": spec.oa.model_copy(update={"quiz": None})})
+    return v2_apply(v2_ctx(spec), CandidateJoined(ts=V2_T0), PrecheckResult(ts=V2_T0 + 60, passed=True, consent=True))

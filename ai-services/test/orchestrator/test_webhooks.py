@@ -1,0 +1,256 @@
+"""build_webhooks: one FSM step (before / after ctx + trace) -> the Orchestrator -> BE webhooks (spec 5.3)."""
+
+import json
+
+import pytest
+
+from app.contracts import (
+    AgentFailed,
+    CandidateJoined,
+    CandidateLeft,
+    CandidateSpoke,
+    EndReason,
+    HrChoice,
+    HrDecision,
+    PartSubmitted,
+    PrecheckResult,
+    Tick,
+)
+from app.orchestrator.webhooks import NOTICE_KINDS, build_webhooks, state_reason
+from test.orchestrator.factories import RULES, S, T0, V2_T0, at_state, make_spec, oa_in_coding, run_event, v2_apply, v2_ctx
+
+JOIN = CandidateJoined(ts=V2_T0)
+PRECHECK = PrecheckResult(ts=V2_T0 + 60, passed=True, consent=True)
+SID = "s-screening"
+LEFT = V2_T0 + 100
+HR = "hr:u1"
+
+
+def _screening_in_qa():
+    return v2_apply(v2_ctx(), JOIN, PRECHECK)
+
+
+def _hooks(before, event, *, start_seq=4):
+    after, trace = run_event(before, event)
+    return after, build_webhooks(before, after, trace, start_seq=start_seq, ts=event.ts)
+
+
+def _types(hooks):
+    return [h["type"] for h in hooks]
+
+
+def test_v1_context_makes_no_webhook():
+    before = at_state(S.in_qa)
+    assert before.spec is None
+    after, trace = run_event(before, CandidateLeft(ts=T0 + 200))
+    assert build_webhooks(before, after, trace, start_seq=0, ts=T0 + 200) == []
+
+
+def test_candidate_left_makes_state_change_and_notice():
+    before = _screening_in_qa()
+    after, hooks = _hooks(before, CandidateLeft(ts=LEFT))
+    assert after.state == S.disconnected
+    assert _types(hooks) == ["session.state_changed", "session.notice"]  # progress is unchanged: no progress hook
+    assert [h["seq"] for h in hooks] == [5, 6] and hooks[0]["event_id"] == f"{SID}:5"
+    assert hooks[0]["data"]["reason"] == "candidate_left" and hooks[1]["data"]["kind"] == "disconnected"
+    assert hooks[0]["data"]["from"] == "in_qa" and hooks[0]["data"]["to"] == "disconnected"
+    assert "hr_decision" not in hooks[0]["data"] and "error_code" not in hooks[0]["data"]
+
+
+def test_awaiting_hr_carries_hr_decision():
+    before = v2_apply(_screening_in_qa(), CandidateLeft(ts=LEFT))
+    after, hooks = _hooks(before, Tick(ts=LEFT + RULES.rejoin_window_s))
+    assert after.state == S.awaiting_hr
+    changed = hooks[0]["data"]
+    assert changed["to"] == "awaiting_hr" and changed["reason"] == "candidate_left"
+    assert changed["hr_decision"] == {"reason": "candidate_left", "since": after.awaiting_hr_since,
+                                      "options": ["continue", "score_partial", "cancel"]}
+    assert "error_code" not in changed
+    assert "session.notice" not in _types(hooks)  # needs_decision is not a spec notice kind
+
+
+def test_failed_carries_error_code_and_hr_decision():
+    before = _screening_in_qa()
+    after, hooks = _hooks(before, AgentFailed(ts=LEFT, agent="interview", error="boom"))
+    assert after.state == S.failed
+    data = hooks[0]["data"]
+    assert data["reason"] == "agent_failed" and data["error_code"] == "agent_failed"
+    assert data["hr_decision"]["options"] == ["rescore", "cancel"]
+    assert "session.notice" not in _types(hooks)  # NotifyHr agent_failed is not a notice
+
+
+def _step(event_type, was, to, **event):
+    return {"event": {"type": event_type, **event}, "from": was, "to": to, "rejected": None, "effects": []}
+
+
+def _after(**fields):
+    return v2_ctx().model_copy(update=fields)
+
+
+# (step, fields of the final ctx, reason): one row of the spec table (rows above win)
+REASON_CASES = [
+    (_step("tick", "scheduled", "awaiting_hr"), {"hr_reason": "no_show"}, "no_show"),
+    (_step("worker_lost", "in_qa", "awaiting_hr"), {"hr_reason": "worker_lost"}, "worker_lost"),
+    (_step("hr_decision", "awaiting_hr", "awaiting_hr", choice="cancel"), {"hr_reason": "x"}, "x"),  # awaiting_hr wins
+    (_step("agent_failed", "in_qa", "failed"), {"end_reason": EndReason.agent_failed}, "agent_failed"),
+    (_step("hr_decision", "awaiting_hr", "in_qa", choice="continue"), {}, "hr_continue"),
+    (_step("hr_decision", "awaiting_hr", "evaluating", choice="score_partial"), {}, "hr_score_partial"),
+    (_step("hr_decision", "awaiting_hr", "scheduled", choice="reschedule"), {}, "hr_reschedule"),
+    (_step("hr_decision", "awaiting_hr", "canceled", choice="cancel"), {}, "hr_cancel"),
+    (_step("hr_decision", "failed", "evaluating", choice="rescore"), {}, "hr_rescore"),
+    (_step("end_requested", "in_qa", "evaluating"), {}, "end_requested"),
+    (_step("tick", "in_qa", "evaluating"), {"end_reason": EndReason.time_cap}, "time_cap"),
+    (_step("candidate_joined", "scheduled", "precheck"), {}, "candidate_joined"),
+    (_step("tick", "scheduled", "precheck"), {}, "candidate_joined"),  # joined 10' early, the tick opens precheck
+    (_step("precheck_result", "precheck", "in_qa"), {}, "precheck_passed"),
+    (_step("candidate_left", "in_qa", "disconnected"), {}, "candidate_left"),
+    (_step("candidate_rejoined", "disconnected", "in_qa"), {}, "rejoined"),
+    (_step("evaluation_done", "evaluating", "awaiting_review"), {}, "evaluation_done"),
+    (_step("tick", "in_qa", "evaluating"), {}, "time_up"),
+    (_step("part_submitted", "in_quiz", "in_coding", part="quiz", problem_index=0), {}, "part_done"),
+    (_step("agent_turn", "in_qa", "in_closing"), {}, "part_done"),
+    (_step("candidate_spoke", "in_qa", "evaluating"), {}, "part_done"),
+    (_step("section_switched", "in_qa", "in_coding"), {}, "part_done"),
+]
+
+
+@pytest.mark.parametrize("step,fields,reason", REASON_CASES)
+def test_state_reason_table(step, fields, reason):
+    assert state_reason(step, _after(**fields)) == reason
+
+
+def test_state_reason_matches_hr_choice_values():
+    step = _step("hr_decision", "awaiting_hr", "in_qa", choice=HrChoice.continue_.value)
+    assert state_reason(step, _after()) == "hr_continue"
+
+
+def test_real_hr_continue_and_cancel_reasons():
+    before = v2_apply(_screening_in_qa(), CandidateLeft(ts=LEFT), Tick(ts=LEFT + RULES.rejoin_window_s))
+    after, hooks = _hooks(before, HrDecision(ts=LEFT + 1000, choice=HrChoice.continue_, actor=HR))
+    assert after.state == S.disconnected and hooks[0]["data"]["reason"] == "hr_continue"  # back to the left part, rejoin window open
+    assert "hr_decision" not in hooks[0]["data"]
+    after, hooks = _hooks(before, HrDecision(ts=LEFT + 1000, choice=HrChoice.cancel, actor=HR))
+    assert after.state == S.canceled and hooks[0]["data"]["reason"] == "hr_cancel"
+    assert "session.notice" not in _types(hooks)  # NotifyHr canceled is not a spec notice kind
+
+
+def test_reschedule_makes_state_change_but_no_rescheduled_notice():
+    before = v2_apply(v2_ctx(), Tick(ts=V2_T0 + 300))
+    assert before.hr_reason == "no_show"
+    event = HrDecision(ts=V2_T0 + 400, choice=HrChoice.reschedule, actor=HR, new_scheduled_at=V2_T0 + 86400)
+    after, hooks = _hooks(before, event)
+    assert after.state == S.scheduled
+    assert hooks[0]["type"] == "session.state_changed" and hooks[0]["data"]["reason"] == "hr_reschedule"
+    assert "session.notice" not in _types(hooks)
+
+
+def test_reschedule_while_scheduled_makes_no_webhook():
+    before = v2_ctx()
+    event = HrDecision(ts=V2_T0 - 3600, choice=HrChoice.reschedule, actor=HR, new_scheduled_at=V2_T0 + 86400)
+    after, trace = run_event(before, event)
+    assert trace[0]["from"] == trace[0]["to"] == "scheduled"
+    assert any(e["type"] == "notify_hr" and e["kind"] == "rescheduled" for e in trace[0]["effects"])
+    assert build_webhooks(before, after, trace, start_seq=0, ts=event.ts) == []
+
+
+def test_notice_kinds_are_the_spec_list_and_other_notify_hr_are_dropped():
+    assert NOTICE_KINDS == {"late_join", "joined_early", "disconnected", "rejoined", "candidate_back",
+                            "interviewer_joined", "interviewer_left", "worker_lost", "ai_degraded", "rescore_failed"}
+    before = _screening_in_qa()
+    trace = [{"event": {"type": "tick"}, "from": "in_qa", "to": "in_qa", "rejected": None, "effects": [
+        {"type": "notify_hr", "kind": kind, "message": "m"}
+        for kind in ("needs_decision", "canceled", "rescheduled", "scheduled", "report_ready", "episode",
+                     "needs_review", "agent_failed", "ai_degraded")]}]
+    hooks = build_webhooks(before, before, trace, start_seq=0, ts=1.0)
+    assert [h["data"]["kind"] for h in hooks] == ["ai_degraded"]
+
+
+def test_progress_hook_when_progress_changes():
+    before = v2_ctx(make_spec("oa"))
+    after, hooks = _hooks(before, JOIN)  # precheck: nothing opened yet, progress stays the same
+    assert _types(hooks) == ["session.state_changed"]
+    after, hooks = _hooks(after, PRECHECK)  # the quiz opens: phase and deadline change
+    assert _types(hooks) == ["session.state_changed", "session.progress"]
+    progress = hooks[1]["data"]
+    assert progress["timer_warning"] is None and progress["progress"]["phase"] == "quiz"
+    assert hooks[0]["data"]["progress"] == progress["progress"]
+
+
+def test_next_problem_changes_progress_without_a_state_change():
+    before = oa_in_coding()
+    assert before.state == S.in_coding and before.problem_index == 0
+    after, hooks = _hooks(before, Tick(ts=before.deadline))
+    assert after.state == S.in_coding and after.problem_index == 1
+    assert _types(hooks) == ["session.progress"]
+    assert hooks[0]["data"]["progress"]["parts"][0]["index"] == 2
+
+
+def test_timer_warning_becomes_progress_with_2m_left():
+    before = _screening_in_qa()
+    ts = before.deadline - RULES.warn_before_s + 1
+    after, hooks = _hooks(before, Tick(ts=ts))
+    assert after.state == S.in_qa
+    assert _types(hooks) == ["session.progress"]
+    assert hooks[0]["data"]["timer_warning"] == "2m_left"
+    assert hooks[0]["data"]["progress"]["deadline"] == before.deadline
+
+
+def test_state_changed_notice_warning_then_progress_order():
+    before = _screening_in_qa()
+    trace = [
+        {"event": {"type": "tick"}, "from": "in_qa", "to": "disconnected", "rejected": None, "effects": [
+            {"type": "timer_warning", "phase": "qa", "remaining_s": 100.0},
+            {"type": "hr_reminder", "since": 5.0, "hours": 24},
+            {"type": "notify_hr", "kind": "disconnected", "message": "m"}]}]
+    hooks = build_webhooks(before, before, trace, start_seq=0, ts=1.0)
+    assert _types(hooks) == ["session.state_changed", "session.notice", "session.hr_reminder", "session.progress"]
+    assert [h["seq"] for h in hooks] == [1, 2, 3, 4]
+
+
+def test_needs_decision_notify_is_not_a_notice():
+    before = v2_ctx()
+    after, hooks = _hooks(before, Tick(ts=V2_T0 + 300))
+    assert after.state == S.awaiting_hr
+    assert hooks[0]["type"] == "session.state_changed" and hooks[0]["data"]["reason"] == "no_show"
+    assert "session.notice" not in _types(hooks)
+
+
+def test_hr_reminder_webhook():
+    before = v2_apply(v2_ctx(), Tick(ts=V2_T0 + 300))
+    after, hooks = _hooks(before, Tick(ts=V2_T0 + 300 + 24 * 3600))
+    assert _types(hooks) == ["session.hr_reminder"]
+    assert hooks[0]["data"] == {"since": V2_T0 + 300, "hours": 24}
+
+
+def test_body_shape():
+    before = _screening_in_qa()
+    after, hooks = _hooks(before, CandidateLeft(ts=LEFT), start_seq=9)
+    for h in hooks:
+        assert set(h) == {"event_id", "seq", "type", "session_id", "application_id", "ts", "data"}
+        assert h["session_id"] == SID and h["application_id"] == "app-1" and h["ts"] == LEFT
+        assert h["event_id"] == f"{SID}:{h['seq']}"
+    assert [h["seq"] for h in hooks] == [10, 11]
+
+
+def _all_hooks(ctx, events):
+    hooks = []
+    for event in events:
+        after, trace = run_event(ctx, event)
+        hooks += build_webhooks(ctx, after, trace, start_seq=len(hooks), ts=event.ts)
+        ctx = after
+    return ctx, hooks
+
+
+def test_no_webhook_carries_candidate_text_or_quiz_answer():
+    oa = v2_ctx(make_spec("oa"))
+    quiz_ctx_events = [JOIN, PRECHECK, PartSubmitted(ts=V2_T0 + 70, part="quiz", problem_index=0)]
+    oa, hooks = _all_hooks(oa, quiz_ctx_events)
+    oa, more = _all_hooks(oa, [Tick(ts=oa.deadline), Tick(ts=oa.deadline + 20 * 60 + 5)])
+    hooks += more
+    ai = v2_ctx(make_spec("screening", "ai"))
+    ai, more = _all_hooks(ai, [JOIN, PRECHECK, CandidateSpoke(ts=V2_T0 + 90, text="CHU-UNG-VIEN toi lam backend"),
+                              CandidateLeft(ts=V2_T0 + 120)])
+    hooks += more
+    assert len(hooks) >= 5
+    blob = json.dumps(hooks)
+    assert "CHU-UNG-VIEN" not in blob and '"answer"' not in blob and "cv_text" not in blob
