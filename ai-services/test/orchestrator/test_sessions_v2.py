@@ -19,7 +19,14 @@ from test.orchestrator.test_sessions import _candidate_lines, _state
 
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
-SUBMIT = {"type": "part_submitted"}
+SUBMIT = {"type": "part_submitted"}  # a v1 session
+QUIZ_SUBMIT = {"type": "part_submitted", "part": "quiz"}
+
+
+def code_submit(index: int) -> dict:
+    return {"type": "part_submitted", "part": "coding", "problem_index": index}
+
+
 TICK = {"type": "tick"}
 SPEC = make_spec()  # screening / ai, session_id "s-screening"
 SID = SPEC.session_id
@@ -128,7 +135,7 @@ async def test_v2_silent_session_never_returns_say(store):
     spec = make_spec("oa")
     sid = spec.session_id
     await store.create_v2(spec)
-    views = [await store.send(sid, e) for e in (JOINED, PRECHECK, SUBMIT, SUBMIT, SUBMIT, TICK)]
+    views = [await store.send(sid, e) for e in (JOINED, PRECHECK, QUIZ_SUBMIT, code_submit(0), code_submit(1), TICK)]
     assert [v.state for v in views] == ["precheck", "in_quiz", "in_coding", "in_coding", "evaluating", "evaluating"]
     kinds = {k for v in views for a in v.actions for k in a}
     assert kinds <= {"end"}  # no say / ui / switch_mode

@@ -32,6 +32,13 @@ IN_PARTS = V2_T0 + 60
 VOICE = ("say", "request_agent_turn", "part_intro")
 
 
+def _submit(ctx, ts: float) -> PartSubmitted:
+    """The v2 ``part_submitted`` of the part that is open in ``ctx``."""
+    if ctx.state == S.in_quiz:
+        return PartSubmitted(ts=ts, part="quiz")
+    return PartSubmitted(ts=ts, part="coding", problem_index=ctx.problem_index)
+
+
 def voice(effects) -> list:
     return [e for e in effects if e.type in VOICE]
 
@@ -45,7 +52,7 @@ def _running(kind):
     """A silent session in the part where it spends its time (oa: the first problem, after its quiz)."""
     ctx, _ = _run(v2_ctx(make_spec(*kind)), JOIN, PRECHECK)
     if kind[0] == "oa":
-        ctx, _ = _run(ctx, PartSubmitted(ts=IN_PARTS + 30))
+        ctx, _ = _run(ctx, PartSubmitted(ts=IN_PARTS + 30, part="quiz"))
         assert ctx.state == S.in_coding
     return ctx
 
@@ -56,7 +63,7 @@ def test_no_voice_from_precheck_to_end(kind):
     for _ in range(10):
         if ctx.state == S.evaluating:
             break
-        end = PartSubmitted(ts=ctx.deadline - 5) if kind[0] == "oa" else Tick(ts=ctx.deadline)
+        end = _submit(ctx, ctx.deadline - 5) if kind[0] == "oa" else Tick(ts=ctx.deadline)
         ctx, more = _run(ctx, end)
         effects += more
     assert ctx.state == S.evaluating
@@ -74,14 +81,14 @@ def test_oa_auto_submit_has_no_time_up_and_no_review_window():
 
 def test_oa_code_run_asks_no_agent_turn():
     ctx = _running(("oa", None))
-    ctx, effects = _run(ctx, CodeRun(ts=IN_PARTS + 100, passed=1, total=3))
+    ctx, effects = _run(ctx, CodeRun(ts=IN_PARTS + 100, problem_index=0, passed=1, total=3))
     assert effects == []
     assert (ctx.last_run.passed, ctx.last_run.total) == (1, 3)
 
 
 def test_observe_code_run_only_records_the_run():
     ctx, _ = _run(v2_ctx(_human_coding_spec()), JOIN, PRECHECK)
-    ctx, effects = _run(ctx, CodeRun(ts=IN_PARTS + 100, passed=2, total=2))
+    ctx, effects = _run(ctx, CodeRun(ts=IN_PARTS + 100, problem_index=0, passed=2, total=2))
     assert effects == [] and ctx.last_run.passed == 2
 
 
@@ -122,7 +129,7 @@ def test_quan_sat_cap_pauses_while_disconnected(which):
 def test_oa_clock_keeps_running_while_disconnected(stage):
     ctx, _ = _run(v2_ctx(make_spec("oa")), JOIN, PRECHECK)
     if stage == "coding":
-        ctx, _ = _run(ctx, PartSubmitted(ts=IN_PARTS + 10))
+        ctx, _ = _run(ctx, PartSubmitted(ts=IN_PARTS + 10, part="quiz"))
     deadline, state = ctx.deadline, ctx.state
     ctx, _ = _run(ctx, CandidateLeft(ts=IN_PARTS + 30), CandidateRejoined(ts=IN_PARTS + 90))
     assert ctx.state == state and ctx.deadline == deadline
@@ -187,8 +194,9 @@ def test_agent_failed_in_session_only_notifies(kind):
 @pytest.mark.parametrize("kind", SILENT, ids=IDS)
 def test_agent_failed_while_evaluating_still_fails(kind):
     ctx = _running(kind)
-    ctx, _ = _run(ctx, Tick(ts=ctx.deadline)) if kind[0] != "oa" else _run(ctx, PartSubmitted(ts=IN_PARTS + 40),
-                                                                         PartSubmitted(ts=IN_PARTS + 50))
+    ctx, _ = _run(ctx, Tick(ts=ctx.deadline)) if kind[0] != "oa" else _run(
+        ctx, PartSubmitted(ts=IN_PARTS + 50, part="coding", problem_index=0),
+        PartSubmitted(ts=IN_PARTS + 60, part="coding", problem_index=1))
     assert ctx.state == S.evaluating
     ctx, effects = _run(ctx, AgentFailed(ts=IN_PARTS + 900, agent="inspector", error="boom"))
     assert ctx.state == S.failed and ctx.end_reason == EndReason.agent_failed

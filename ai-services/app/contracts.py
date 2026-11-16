@@ -997,6 +997,15 @@ class ProblemResult(BaseModel):
     last_run: RunResult | None = None
 
 
+class ClosedPart(BaseModel):
+    """v2: a quiz or one coding problem that has closed, and why (the ``session.part_closed`` webhook, spec 5.3)."""
+
+    part: Literal["quiz", "coding"]
+    problem_index: int | None = Field(None, ge=0)  # None for the quiz
+    reason: Literal["submitted", "time_up", "section_end", "ended"]
+    closed_at: float
+
+
 class AsrReplacement(BaseModel):
     """One change the ASR fixer made to the raw STT text (counts toward the audit trail, never scored)."""
 
@@ -1165,6 +1174,9 @@ class PartSubmitted(_Event):
     """The candidate submits the quiz or the current coding item early (#22)."""
 
     type: Literal["part_submitted"] = "part_submitted"
+    # v2 names what is submitted (spec 5.1); a v1 session ignores both
+    part: Literal["quiz", "coding"] | None = None
+    problem_index: int | None = Field(None, ge=0)
 
 
 class CandidateSpoke(_Event):
@@ -1211,6 +1223,7 @@ class CodeSnapshot(_Event):
 
 class CodeRun(_Event):
     type: Literal["code_run"] = "code_run"
+    problem_index: int | None = Field(None, ge=0)  # v2 names the problem that was run; a v1 session ignores it
     passed: int = Field(..., ge=0)
     total: int = Field(..., ge=0)
     failures: list[TestFailure] = Field(default_factory=list)
@@ -1467,6 +1480,7 @@ class InterviewContext(BaseModel):
     latest_code: str = ""
     last_run: RunResult | None = None
     problem_results: list[ProblemResult] = Field(default_factory=list)
+    closed_parts: list[ClosedPart] = Field(default_factory=list)  # v2: every quiz / problem that closed, with its reason
     post_problem_open: bool = False  # waiting for the complexity answer (I14.6)
     silence_due: float | None = None        # when the next silence nudge is due (I21.4)
     last_candidate_at: float | None = None  # last time the candidate spoke

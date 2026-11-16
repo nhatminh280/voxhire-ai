@@ -70,16 +70,16 @@ def test_oa_quiz_then_each_problem_then_evaluating():
     assert c.state == S.in_quiz and c.deadline == IN_PARTS + 2 * 60
     t1 = IN_PARTS + 30
     c, _ = _run(c, QuizAnswered(ts=t1 - 2, index=0, choice="A"), QuizAnswered(ts=t1 - 1, index=1, choice="B"),
-                PartSubmitted(ts=t1))
+                PartSubmitted(ts=t1, part="quiz"))
     assert c.state == S.in_coding and c.problem_index == 0
     assert c.deadline == t1 + 20 * 60
     assert (c.quiz_result.correct, c.quiz_result.total) == (1, 2)
     t2 = t1 + 300
-    c, _ = _run(c, PartSubmitted(ts=t2))
+    c, _ = _run(c, PartSubmitted(ts=t2, part="coding", problem_index=0))
     assert c.state == S.in_coding and c.problem_index == 1 and not c.post_problem_open
     assert c.deadline == t2 + 20 * 60
     t3 = t2 + 300
-    c, effects = _run(c, PartSubmitted(ts=t3))
+    c, effects = _run(c, PartSubmitted(ts=t3, part="coding", problem_index=1))
     assert c.state == S.evaluating
     assert [(p.index, p.early, p.auto_submitted) for p in c.problem_results] == [(0, True, False), (1, True, False)]
     assert "run_evaluation" not in _types(effects)
@@ -96,13 +96,13 @@ def test_oa_without_quiz_starts_coding():
 def test_oa_without_coding_finishes_after_quiz():
     spec = make_spec("oa")
     c = v2_ctx(spec.model_copy(update={"oa": spec.oa.model_copy(update={"coding": None})}))
-    c, effects = _run(c, JOIN, PRECHECK, PartSubmitted(ts=IN_PARTS + 10))
+    c, effects = _run(c, JOIN, PRECHECK, PartSubmitted(ts=IN_PARTS + 10, part="quiz"))
     assert c.state == S.evaluating and c.problem_results == []
     assert "run_evaluation" not in _types(effects)
 
 
 def test_oa_problem_deadline_moves_to_next_problem():
-    c = v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, PartSubmitted(ts=IN_PARTS + 10))
+    c = v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, PartSubmitted(ts=IN_PARTS + 10, part="quiz"))
     first_deadline = c.deadline
     c = v2_apply(c, Tick(ts=first_deadline))
     assert c.state == S.in_coding and c.problem_index == 1

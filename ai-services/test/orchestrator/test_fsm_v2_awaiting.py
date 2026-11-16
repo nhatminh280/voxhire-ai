@@ -176,7 +176,7 @@ def test_to_awaiting_hr_v2_messages_differ_per_reason():
 
 
 def _oa_in_coding():
-    return v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, PartSubmitted(ts=V2_T0 + 70))
+    return v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, PartSubmitted(ts=V2_T0 + 70, part="quiz"))
 
 
 def test_worker_lost_in_oa_only_notifies():

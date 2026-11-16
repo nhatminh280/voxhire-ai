@@ -35,7 +35,7 @@ def _in_qa():
 
 
 def _oa_in_coding():
-    quiz = PartSubmitted(ts=V2_T0 + 70, part="quiz", problem_index=0)  # extra fields: ignored until Task 11
+    quiz = PartSubmitted(ts=V2_T0 + 70, part="quiz")
     return v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK, quiz)
 
 

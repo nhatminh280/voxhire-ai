@@ -65,6 +65,9 @@ async def test_oa_session_end_to_end_webhooks(clock, tmp_path):
     path = [b["data"]["to"] for b in backend.bodies if b["type"] == "session.state_changed"]
     assert path == ["precheck", "in_quiz", "in_coding", "evaluating"]
     assert [b["data"]["from"] for b in backend.bodies if b["type"] == "session.state_changed"][0] == "scheduled"
+    closed = [(b["data"]["part"], b["data"]["problem_index"], b["data"]["problem_id"], b["data"]["reason"])
+              for b in backend.bodies if b["type"] == "session.part_closed"]
+    assert closed == [("quiz", None, None, "submitted"), ("coding", 0, "p1", "submitted"), ("coding", 1, "p2", "time_up")]
     assert await sender.deliver_once() == (0, 0, 0)  # nothing is sent again
 
 

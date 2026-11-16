@@ -181,7 +181,7 @@ def test_next_problem_changes_progress_without_a_state_change():
     assert before.state == S.in_coding and before.problem_index == 0
     after, hooks = _hooks(before, Tick(ts=before.deadline))
     assert after.state == S.in_coding and after.problem_index == 1
-    assert _types(hooks) == ["session.progress"]
+    assert _types(hooks) == ["session.progress", "session.part_closed"]  # the closed problem is told after progress
     assert hooks[0]["data"]["progress"]["parts"][0]["index"] == 2
 
 
@@ -254,3 +254,41 @@ def test_no_webhook_carries_candidate_text_or_quiz_answer():
     assert len(hooks) >= 5
     blob = json.dumps(hooks)
     assert "CHU-UNG-VIEN" not in blob and '"answer"' not in blob and "cv_text" not in blob
+
+
+def test_part_closed_webhook_has_bank_ids_and_reason():
+    before = v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK)
+    after, hooks = _hooks(before, PartSubmitted(ts=V2_T0 + 70, part="quiz"), start_seq=0)
+    assert _types(hooks) == ["session.state_changed", "session.progress", "session.part_closed"]
+    assert hooks[2]["data"] == {"part": "quiz", "problem_index": None, "problem_id": None, "version": None,
+                                "reason": "submitted", "closed_at": V2_T0 + 70}
+    assert [h["seq"] for h in hooks] == [1, 2, 3]
+    problem_deadline = after.deadline
+    after, hooks = _hooks(after, Tick(ts=problem_deadline), start_seq=3)  # problem 0 times out, problem 1 opens
+    assert _types(hooks) == ["session.progress", "session.part_closed"]
+    assert hooks[1]["data"] == {"part": "coding", "problem_index": 0, "problem_id": "p1", "version": 1,
+                                "reason": "time_up", "closed_at": problem_deadline}
+    after, hooks = _hooks(after, PartSubmitted(ts=after.deadline - 5, part="coding", problem_index=1), start_seq=5)
+    assert _types(hooks) == ["session.state_changed", "session.progress", "session.part_closed"]
+    assert hooks[2]["data"]["problem_id"] == "p2" and hooks[2]["data"]["reason"] == "submitted"
+
+
+def test_part_closed_webhook_is_one_per_new_closed_part_and_has_no_answers():
+    before = v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK)
+    after, trace = run_event(before, PartSubmitted(ts=V2_T0 + 70, part="quiz"))
+    assert len(build_webhooks(before, after, trace, start_seq=0, ts=1.0)) == 3
+    again = build_webhooks(after, after, [], start_seq=0, ts=1.0)  # nothing new closed: no part_closed
+    assert again == []
+    blob = json.dumps([h for h in build_webhooks(before, after, trace, start_seq=0, ts=1.0)])
+    assert '"answer"' not in blob and "quiz 1" not in blob
+
+
+def test_part_closed_comes_after_every_per_step_type():
+    before = oa_in_coding()
+    after, trace = run_event(before, PartSubmitted(ts=V2_T0 + 100, part="coding", problem_index=0))
+    trace[0]["effects"] += [{"type": "hr_reminder", "since": 5.0, "hours": 24},
+                            {"type": "notify_hr", "kind": "disconnected", "message": "m"},
+                            {"type": "timer_warning", "phase": "coding", "remaining_s": 100.0}]
+    hooks = build_webhooks(before, after, trace, start_seq=0, ts=1.0)
+    assert _types(hooks)[-1] == "session.part_closed"
+    assert _types(hooks)[:-1] == ["session.notice", "session.hr_reminder", "session.progress"]

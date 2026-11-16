@@ -21,6 +21,12 @@ RULES = TimingRules()
 JOINED = {"type": "candidate_joined"}
 PRECHECK = {"type": "precheck_result", "passed": True, "consent": True}
 SUBMIT = {"type": "part_submitted"}
+QUIZ_SUBMIT = {"type": "part_submitted", "part": "quiz"}
+
+
+def code_submit(index: int) -> dict:
+    return {"type": "part_submitted", "part": "coding", "problem_index": index}
+
 TICK = {"type": "tick"}
 LEFT = {"type": "candidate_left"}
 
@@ -56,10 +62,10 @@ async def _oa_in_coding(store, problems_done=0):
     spec = make_spec("oa")
     sid = spec.session_id
     await store.create_v2(spec)
-    for event in (JOINED, PRECHECK, SUBMIT):  # join, device check, quiz submitted
+    for event in (JOINED, PRECHECK, QUIZ_SUBMIT):  # join, device check, quiz submitted
         await store.send(sid, event)
-    for _ in range(problems_done):
-        await store.send(sid, SUBMIT)
+    for i in range(problems_done):
+        await store.send(sid, code_submit(i))
     assert (await _state(store, sid)).problem_index == problems_done
     return sid
 
@@ -260,7 +266,7 @@ async def test_idle_sweeper_tick_leaves_the_worker_outbox_alone(store, clock):
     gets the ``end`` that waits for it."""
     sid = await _oa_in_coding(store, problems_done=1)  # the last problem
     clock.advance(20 * 60 + 1)
-    assert (await store.send(sid, SUBMIT, caller="backend")).queued == 1  # ends the session; end waits in the outbox
+    assert (await store.send(sid, code_submit(1), caller="backend")).queued == 1  # ends the session; end waits in the outbox
     assert (await _state(store, sid)).state.value == "evaluating"
     swept = await store.send(sid, TICK, caller="sweeper")
     assert swept.actions == [] and swept.queued == 0  # an idle sweeper tick queues nothing and takes nothing
@@ -577,7 +583,7 @@ async def _oa_with_worker(store, sid_spec=None):
     await store.create_v2(spec)
     await store.send(sid, JOINED, caller="worker")
     await store.send(sid, PRECHECK, caller="backend")
-    await store.send(sid, SUBMIT, caller="backend")
+    await store.send(sid, QUIZ_SUBMIT, caller="backend")
     await store.send(sid, TICK, caller="worker")
     assert (await store.get(sid)).state == "in_coding"
     return sid
@@ -765,7 +771,7 @@ async def test_backend_events_do_not_count_as_worker(store, clock, monkeypatch):
     sent = _spy_lost(monkeypatch, store)
     for _ in range(2):  # a backend event every 5 s, no worker call
         clock.advance(5)
-        await store.send(sid, {"type": "code_run", "passed": 1, "total": 2}, caller="backend")
+        await store.send(sid, {"type": "code_run", "problem_index": 0, "passed": 1, "total": 2}, caller="backend")
         await store.send(sid, TICK, caller="backend")
         assert (await store.sweep_due()).worker_lost == 0
     clock.advance(5)  # 15 s since the worker's last call, backend events or not
@@ -856,8 +862,8 @@ async def test_leaving_the_room_drops_the_watch(store, clock):
 
 async def test_session_that_goes_to_evaluation_drops_the_watch(store, clock):
     sid = await _oa_with_worker(store)
-    await store.send(sid, SUBMIT, caller="backend")  # the last problem handed in
-    await store.send(sid, SUBMIT, caller="backend")
+    await store.send(sid, code_submit(0), caller="backend")
+    await store.send(sid, code_submit(1), caller="backend")  # the last problem handed in
     assert (await store.get(sid)).state == "evaluating" and sid not in store._watch
     clock.advance(1000)
     assert (await store.sweep_due()).worker_lost == 0

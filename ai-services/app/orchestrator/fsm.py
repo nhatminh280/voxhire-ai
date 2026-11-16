@@ -30,6 +30,7 @@ from app.contracts import (
     CandidateRejoined,
     CandidateRejoinStarted,
     CandidateSpoke,
+    ClosedPart,
     CodeRun,
     CodeSnapshot,
     CodingMode,
@@ -124,7 +125,7 @@ LIVE_FIELDS = (
     "deadline", "saved_deadline", "warned", "joined_at", "late_join_s",
     "precheck_started_at", "consent_at", "quiz_draft", "quiz_result",
     "qa_last_question", "qa_last_asked", "qa_time_up", "problem_index", "problem_started_at",
-    "latest_code", "last_run", "problem_results", "post_problem_open", "resume_to",
+    "latest_code", "last_run", "problem_results", "closed_parts", "post_problem_open", "resume_to",
     "disconnected_at", "rejoin_hold_until", "awaiting_hr_since", "hr_reminders_sent", "failed_at", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log",
@@ -782,11 +783,24 @@ def _to_awaiting_hr_v2(c: InterviewContext, at: float, reason: str) -> list[Effe
     return [NotifyHr(kind="needs_decision", message=_NEEDS_DECISION_V2[reason])]
 
 
+def _quiz_timed_out_within_grace(c: InterviewContext, at: float, r: TimingRules) -> bool:
+    """v2 (spec 5.1): the quiz closed because time ran out and ``at`` is still inside its ``quiz_grace_s``."""
+    result = c.quiz_result
+    if not is_v2(c) or result is None or c.state in ENDED:
+        return False
+    timed_out = any(p.part == "quiz" and p.reason == "time_up" for p in c.closed_parts)
+    return timed_out and at <= result.submitted_at + r.quiz_grace_s
+
+
 def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list[Effect]:
-    _expect(c, S.in_quiz)
+    grace = c.state != S.in_quiz and _quiz_timed_out_within_grace(c, e.ts, r)
+    if not grace:
+        _expect(c, S.in_quiz)
     if e.index >= len(c.assignment.quiz):
         raise Rejected(f"the quiz has {len(c.assignment.quiz)} questions")
     c.quiz_draft[e.index] = e.choice
+    if grace:  # the answer reached us just after the clock: the result counts it, the close time stays
+        c.quiz_result = _score_quiz(c, c.quiz_result.submitted_at, c.quiz_result.early)
     return []
 
 
@@ -794,11 +808,24 @@ def _submitted(c: InterviewContext, e: PartSubmitted, r: TimingRules) -> list[Ef
     _expect(c, S.in_quiz, S.in_coding)
     if observe(c):
         raise Rejected("a quan_sat session has no part to submit: the interviewer runs it")
+    if is_v2(c):  # v2 names what is submitted, so a late message cannot close the next item (spec 5.1)
+        if e.part is None:
+            raise Rejected("v2 needs part")
+        if e.part != ("quiz" if c.state == S.in_quiz else "coding"):
+            raise Rejected(f"part {e.part!r} does not match the open part")
+        if e.part == "coding" and e.problem_index != c.problem_index:
+            raise Rejected(f"problem {e.problem_index} is not open")
     if c.state == S.in_quiz:
         return _finish_quiz(c, e.ts, r, early=True)
     if c.post_problem_open:
         raise Rejected("this item is already submitted")
     return _submit_problem(c, e.ts, r, early=True, auto=False)
+
+
+def _close_part(c: InterviewContext, part: str, index: int | None, reason: str, at: float) -> None:
+    """v2: record that the quiz / a problem closed (the ``session.part_closed`` webhook is built from the new records)."""
+    if is_v2(c):
+        c.closed_parts.append(ClosedPart(part=part, problem_index=index, reason=reason, closed_at=at))
 
 
 def _score_quiz(c: InterviewContext, at: float, early: bool) -> QuizResult:
@@ -813,6 +840,7 @@ def _score_quiz(c: InterviewContext, at: float, early: bool) -> QuizResult:
 
 def _finish_quiz(c: InterviewContext, at: float, r: TimingRules, early: bool) -> list[Effect]:
     c.quiz_result = _score_quiz(c, at, early)
+    _close_part(c, "quiz", None, "submitted" if early else "time_up", at)
     if is_v2(c):  # only oa has a quiz: its coding follows, or the session ends
         return _enter_coding(c, at, r)
     return _enter_qa(c, at, r)
@@ -1087,6 +1115,7 @@ def _submit_problem(c: InterviewContext, at: float, r: TimingRules,
         index=c.problem_index, started_at=c.problem_started_at, submitted_at=at,
         early=early, auto_submitted=auto, code=c.latest_code, last_run=c.last_run,
     ))
+    _close_part(c, "coding", c.problem_index, "submitted" if early else "time_up", at)
     if silent(c):  # no review window, no TIME_UP: the next problem (or the end) follows at once
         return _next_problem_or_finish(c, at, r)
     # Ask about complexity / further optimisation before the next item starts (I14.6).
@@ -1156,6 +1185,8 @@ def _code_run(c: InterviewContext, e: CodeRun, r: TimingRules) -> list[Effect]:
     _expect(c, S.in_coding)
     if c.post_problem_open:
         raise Rejected("this item is already submitted")
+    if is_v2(c) and e.problem_index != c.problem_index:
+        raise Rejected(f"problem {e.problem_index} is not open")
     c.last_run = RunResult(passed=e.passed, total=e.total, ts=e.ts, failures=list(e.failures))
     return [] if silent(c) else [RequestAgentTurn(trigger="code_run")]
 

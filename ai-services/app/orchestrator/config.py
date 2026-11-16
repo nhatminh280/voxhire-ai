@@ -97,6 +97,7 @@ class TimingRules(BaseModel):
     worker_lost_notice_s: int = 15  # v2 §3.6: no worker event this long in a room -> HR is told once
     worker_lost_hr_s: int = 120    # v2 §3.6: screening/ai: this long -> awaiting_hr (a system fault)
     hr_reminder_hours: tuple[int, ...] = (24, 48, 72)  # v2 §3.2: HR is reminded this long after awaiting_hr began, then left alone
+    quiz_grace_s: int = 3          # v2 §5.1: an answer sent this long after the quiz timed out still counts
     mic_muted_s: int = 5           # S2: own mic muted this long while an answer is awaited -> one fixed line
 
 
