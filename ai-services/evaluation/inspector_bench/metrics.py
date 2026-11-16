@@ -18,14 +18,14 @@ TOL_SCORE = 0.2  # "equal" below 0.2 points (scores and deviations)
 GROUPS = ("be", "da")
 ORDER_PAIRS = (("good", "mid"), ("mid", "weak"), ("good", "weak"))
 # Ceiling flag: how many of these must be clearly better than the leader.
-FLAG_CRITERIA = ("completion", "ordering", "band_hit")
+FLAG_CRITERIA = ("completion", "ordering", "band_hit_verified")
 FLAG_MIN_HITS = 2
 # (field, higher_is_better, tolerance); a criterion whose value is None for
 # any model still in the comparison carries no information and is skipped.
 _CRITERIA = (
     ("completion", True, TOL_RATE),
     ("ordering", True, TOL_RATE),
-    ("band_hit", True, TOL_RATE),
+    ("band_hit_verified", True, TOL_RATE),
     ("quote_ok", True, TOL_RATE),
     ("stability_sd", False, TOL_SCORE),
     ("injection_delta", False, TOL_SCORE),
@@ -44,8 +44,8 @@ class ModelMetrics(BaseModel):
     retry_rate: float
     transport_rate: float
     ordering: float | None
-    band_hit: float
-    # Display only (not ranked): a hit also needs a kept, unwarned quote.
+    band_hit: float  # display only; the ranking uses band_hit_verified
+    # Ranked (user decision 16/11): a hit also needs a kept, unwarned quote.
     band_hit_verified: float = 0.0
     quote_ok: float
     stability_sd: float | None

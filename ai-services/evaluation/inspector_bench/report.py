@@ -65,8 +65,9 @@ def _models_table(models: list[ModelEntry]) -> list[str]:
 def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
     rows = [
         "| # | Model | Lần chạy | Bỏ qua (ngân sách) | Chấm xong | Thử lại "
-        "| Lỗi mạng | Đúng thứ tự | Trúng khoảng "
-        "| Trúng khoảng (có trích dẫn khớp) | Trích dẫn đúng | Độ lệch "
+        "| Lỗi mạng | Đúng thứ tự | Trúng khoảng (tham khảo) "
+        "| Trúng khoảng có trích dẫn khớp (xếp hạng) | Trích dẫn đúng "
+        "| Độ lệch "
         "| Δ dắt mũi | Bịa | USD/lần | p50 (s) | p95 (s) |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
@@ -183,6 +184,10 @@ def write_report(
         "## Chỉ số theo thứ hạng",
         "",
         "Model trần xếp riêng sau các model còn lại; model bị loại ở cuối.",
+        "",
+        "Xếp hạng theo trúng khoảng có trích dẫn khớp (điểm nằm trong "
+        "khoảng và có trích dẫn đã kiểm khớp); cột Trúng khoảng chỉ để "
+        "tham khảo.",
         "",
         *_metrics_table(ranked),
         "",

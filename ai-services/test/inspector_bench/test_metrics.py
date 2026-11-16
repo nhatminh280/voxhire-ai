@@ -235,8 +235,8 @@ def test_ceiling_flag_and_unknown_records_ignored():
 
 def test_rank_excludes_below_90_and_ties_use_next_criterion():
     a = _mm("a", completion=0.89, ordering=1.0)
-    b = _mm("b", ordering=0.90, band_hit=0.78, cost_per_run=0.01)
-    c = _mm("c", ordering=0.92, band_hit=0.80, cost_per_run=0.05)  # ties b
+    b = _mm("b", ordering=0.90, band_hit_verified=0.78, cost_per_run=0.01)
+    c = _mm("c", ordering=0.92, band_hit_verified=0.80, cost_per_run=0.05)  # ties b
     d = _mm("d", ordering=0.60)  # clearly worse on ordering
     ranked, notes = rank([a, b, c, d])
     assert [m.model_id for m in ranked] == ["b", "c", "d", "a"]
@@ -256,15 +256,17 @@ def test_rank_tolerance_edge_and_lower_is_better():
 
 
 def test_ceiling_never_in_top2_but_flagged():
-    best = _mm("c1", ceiling=True, completion=1.0, ordering=1.0, band_hit=0.95)
-    a = _mm("a", ordering=0.80, band_hit=0.60)
-    b = _mm("b", ordering=0.70, band_hit=0.55)
+    best = _mm(
+        "c1", ceiling=True, completion=1.0, ordering=1.0, band_hit_verified=0.95
+    )
+    a = _mm("a", ordering=0.80, band_hit_verified=0.60)
+    b = _mm("b", ordering=0.70, band_hit_verified=0.55)
     ranked, notes = rank([best, a, b])
     assert [m.model_id for m in ranked][:2] == ["a", "b"]
     assert ranked[-1].model_id == "c1"
     assert any("c1" in n and "cờ" in n.lower() for n in notes)
     # Not clearly better on 2 of 3: no flag.
-    close = _mm("c1", ceiling=True, ordering=0.82, band_hit=0.9)
+    close = _mm("c1", ceiling=True, ordering=0.82, band_hit_verified=0.9)
     _, notes = rank([close, a, b])
     assert not any("cờ" in n.lower() for n in notes)
 
@@ -347,7 +349,7 @@ def test_rank_chain_is_independent_of_input_order():
 
 def test_rank_four_models_independent_of_input_order():
     a, b, c = _chain()
-    d = _mm("D", completion=1.0, ordering=0.88, band_hit=0.5)
+    d = _mm("D", completion=1.0, ordering=0.88, band_hit_verified=0.5)
     for perm in itertools.permutations([a, b, c, d]):
         ranked, _ = rank(list(perm))
         assert [m.model_id for m in ranked] == ["B", "D", "A", "C"]
@@ -355,8 +357,8 @@ def test_rank_four_models_independent_of_input_order():
 
 def test_rank_none_criterion_is_skipped_for_everyone():
     # ordering unknown for one model: the criterion carries no information.
-    a = _mm("a", ordering=None, band_hit=0.9)
-    b = _mm("b", ordering=0.2, band_hit=0.5)
+    a = _mm("a", ordering=None, band_hit_verified=0.9)
+    b = _mm("b", ordering=0.2, band_hit_verified=0.5)
     for perm in itertools.permutations([a, b]):
         assert [m.model_id for m in rank(list(perm))[0]] == ["a", "b"]
 
@@ -536,11 +538,37 @@ def test_band_hit_verified_out_of_band_column_is_not_a_hit():
     assert m.band_hit_verified == pytest.approx((n - 1) / n)
 
 
-def test_band_hit_verified_is_not_a_ranking_criterion():
-    a = _mm("a", band_hit_verified=0.1)
-    b = _mm("b", band_hit_verified=0.9)
-    ranked, _ = rank([b, a])
-    assert [m.model_id for m in ranked] == ["a", "b"]  # tie -> model id
+def test_rank_uses_band_hit_verified_not_band_hit():
+    # x is higher on band_hit but lower on band_hit_verified: y wins.
+    x = _mm("x", band_hit=0.95, band_hit_verified=0.60)
+    y = _mm("y", band_hit=0.70, band_hit_verified=0.90)
+    for perm in itertools.permutations([x, y]):
+        assert [m.model_id for m in rank(list(perm))[0]] == ["y", "x"]
+
+
+def test_band_hit_alone_does_not_break_a_tie():
+    # Same verified value: a tie, so band_hit is ignored and the id decides.
+    a = _mm("a", band_hit=0.50, band_hit_verified=0.80)
+    b = _mm("b", band_hit=0.99, band_hit_verified=0.80)
+    assert [m.model_id for m in rank([b, a])[0]] == ["a", "b"]
+
+
+def test_ceiling_flag_uses_band_hit_verified():
+    a = _mm("a", ordering=0.80, band_hit=0.90, band_hit_verified=0.60)
+    # Ceiling is better on ordering and verified hits (2 of 3): flagged,
+    # even though its plain band_hit is below the leader's.
+    c = _mm(
+        "c1", ceiling=True, ordering=1.0, band_hit=0.50, band_hit_verified=0.95
+    )
+    _, notes = rank([c, a])
+    flag = next(n for n in notes if "cờ" in n.lower())
+    assert "band_hit_verified" in flag
+    # Better only on plain band_hit and ordering: not flagged.
+    c2 = _mm(
+        "c1", ceiling=True, ordering=0.82, band_hit=0.99, band_hit_verified=0.60
+    )
+    _, notes = rank([c2, a])
+    assert not any("cờ" in n.lower() for n in notes)
 
 
 def test_report_shows_band_hit_verified_column_after_band_hit(tmp_path):
@@ -552,12 +580,22 @@ def test_report_shows_band_hit_verified_column_after_band_hit(tmp_path):
     lines = path.read_text(encoding="utf-8").splitlines()
     header = next(x for x in lines if x.startswith("| # |"))
     cols = [c.strip() for c in header.split("|")[1:-1]]
-    i = cols.index("Trúng khoảng")
-    assert cols[i + 1] == "Trúng khoảng (có trích dẫn khớp)"
+    i = cols.index("Trúng khoảng (tham khảo)")
+    assert cols[i + 1] == "Trúng khoảng có trích dẫn khớp (xếp hạng)"
     row = next(x for x in lines if x.startswith("| 1 |"))
     cells = [c.strip() for c in row.split("|")[1:-1]]
     assert cells[i] == "80%" and cells[i + 1] == "50%"
     assert len(cells) == len(cols)
+
+
+def test_report_intro_says_ranking_uses_evidence_backed_band_hits(tmp_path):
+    ranked, notes = rank([_mm("a")])
+    path = tmp_path / "r.md"
+    write_report(
+        path, 1, "abc1234", _models("a"), AgentOverrides(), ranked, notes, 0.0
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "xếp hạng theo trúng khoảng có trích dẫn khớp" in text.lower()
 
 
 def test_report_caveats_cover_verifier_ordering_and_zero_rule(tmp_path):
