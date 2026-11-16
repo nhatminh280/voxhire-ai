@@ -25,7 +25,7 @@ from typing import Annotated
 from agent_framework import tool
 from pydantic import Field
 
-from app.agents.inspector.domain.rules import verify_quote
+from app.agents.inspector.domain.rules import verified_quote
 from app.schemas.evaluation import (
     CompetencyScore,
     CoverageSummary,
@@ -37,7 +37,7 @@ from app.schemas.evaluation import (
 
 _EVIDENCE_DESC_ORCHESTRATOR = (
     "Exact short quote from the candidate's words or code. A column with no"
-    " exact quote is scored 0 by the system, so always quote."
+    " quote is scored 0 by the system, so always quote."
 )
 
 logger = logging.getLogger(__name__)
@@ -385,12 +385,16 @@ def make_inspector_tools(
             prefix = _NO_EVIDENCE["vi" if _is_vi(req.language) else "en"]
             rationale = f"{prefix}. {rationale}" if rationale else prefix
             logger.warning("inspector no evidence for '%s', score forced to 0", name)
-        elif quote and not verify_quote(quote, _quote_sources(req)):
-            # Keep the score, drop the unverifiable quote, flag it in the
-            # rationale so the warning reaches the report.
-            quote = None
-            rationale = rationale + quote_warning(req.language)
-            logger.warning("inspector quote not found for '%s'", name)
+        elif quote:
+            # Store the verified text, never the raw quote: a quote that only
+            # passed after dropping [notes] must not carry them to HR.
+            checked = verified_quote(quote, _quote_sources(req))
+            if checked is None:
+                # Keep the score, drop the unverifiable quote, flag it in the
+                # rationale so the warning reaches the report.
+                rationale = rationale + quote_warning(req.language)
+                logger.warning("inspector quote not found for '%s'", name)
+            quote = checked
         comp = CompetencyScore(
             name=name,
             score=score,

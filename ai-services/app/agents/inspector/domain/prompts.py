@@ -108,7 +108,7 @@ _SYSTEM_VERDICT_RULE = (
     " describe the evidence per column instead."
 )
 _EMPTY_EVIDENCE_RULE = (
-    "\n7. **No quote, no score.** A column with no exact quote is scored 0"
+    "\n7. **No quote, no score.** A column with no quote is scored 0"
     " by the system; always quote the candidate's words or code for every"
     " column you score."
 )

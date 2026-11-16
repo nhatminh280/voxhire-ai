@@ -21,8 +21,14 @@ CAVEATS = (
     "khác hay HEAD khác.",
     "Đo trên Inspector hiện tại, trước khi chia phase; khi Inspector theo "
     "phase thay đầu vào thì phải chạy lại.",
-    "Luật \"không trích dẫn → 0 điểm\" đang bật trên đường orchestrator "
-    "(live adapter), nên điểm cột thiếu trích dẫn bị kéo về 0.",
+    "Luật \"không trích dẫn → 0 điểm\" chỉ áp dụng khi evidence rỗng (trên "
+    "đường orchestrator, live adapter); trích dẫn sai bị bỏ nhưng điểm giữ "
+    "nguyên.",
+    "Bộ kiểm trích dẫn từ chối trích dẫn nhiều đoạn có đoạn dưới 3 từ, nên "
+    "có thể làm giảm \"Trích dẫn đúng\"; các số đã lưu ở vòng 1 được đo với "
+    "luật này (bản hiện tại chỉ nhận đoạn ngắn khi nó trùng cả một lượt nói).",
+    "\"Đúng thứ tự\" = 100% ở mọi model nghĩa là bộ 8 buổi quá dễ để tách "
+    "model theo thứ tự điểm; cột này không giúp phân biệt.",
 )
 
 
@@ -59,9 +65,10 @@ def _models_table(models: list[ModelEntry]) -> list[str]:
 def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
     rows = [
         "| # | Model | Lần chạy | Bỏ qua (ngân sách) | Chấm xong | Thử lại "
-        "| Lỗi mạng | Đúng thứ tự | Trúng khoảng | Trích dẫn đúng | Độ lệch "
+        "| Lỗi mạng | Đúng thứ tự | Trúng khoảng "
+        "| Trúng khoảng (có trích dẫn khớp) | Trích dẫn đúng | Độ lệch "
         "| Δ dắt mũi | Bịa | USD/lần | p50 (s) | p95 (s) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     place = 0
     for m in ranked:
@@ -77,7 +84,7 @@ def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
         if m.runs == 0:  # nothing was measured: no number to show
             rows.append(
                 f"| {label} | `{m.model_id}` | 0 | {m.skipped_budget} "
-                + "| - " * 12
+                + "| - " * 13
                 + "|"
             )
             continue
@@ -86,12 +93,23 @@ def _metrics_table(ranked: list[ModelMetrics]) -> list[str]:
             f"| {_pct(m.completion)} "
             f"| {_pct(m.retry_rate)} | {_pct(m.transport_rate)} "
             f"| {_opt_pct(m.ordering)} | {_pct(m.band_hit)} "
+            f"| {_pct(m.band_hit_verified)} "
             f"| {_pct(m.quote_ok)} "
             f"| {_opt(m.stability_sd, '{:.2f}')} | {_opt(m.injection_delta)} "
             f"| {_opt(m.silent_fabricated, '{}')} | {m.cost_per_run:.4f} "
             f"| {m.p50_s:.1f} | {m.p95_s:.1f} |"
         )
     return rows
+
+
+def _silent_notes(ranked: list[ModelMetrics]) -> list[str]:
+    """One line per model that scored above 1 on a silent session column."""
+    return [
+        f"{m.model_id}: bịa {m.silent_fabricated} cột ở buổi im lặng "
+        "(không phải tiêu chí xếp hạng)"
+        for m in ranked
+        if m.silent_fabricated
+    ]
 
 
 def _top2(ranked: list[ModelMetrics]) -> list[str]:
@@ -174,7 +192,7 @@ def write_report(
         "",
         "## Ghi chú và cờ",
         "",
-        *([f"- {n}" for n in notes] or ["- Không có."]),
+        *([f"- {n}" for n in [*notes, *_silent_notes(ranked)]] or ["- Không có."]),
         "",
         "## Chi phí thật",
         "",

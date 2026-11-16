@@ -45,6 +45,8 @@ class ModelMetrics(BaseModel):
     transport_rate: float
     ordering: float | None
     band_hit: float
+    # Display only (not ranked): a hit also needs a kept, unwarned quote.
+    band_hit_verified: float = 0.0
     quote_ok: float
     stability_sd: float | None
     injection_delta: float | None
@@ -80,7 +82,8 @@ def _is_complete(rec: RunRecord, s: BenchSession) -> bool:
 
 
 def _band_counts(recs: list[RunRecord], by_id: dict[str, BenchSession]):
-    hit = total = 0
+    """(in band, in band with a matching quote, total) over banded columns."""
+    hit = verified = total = 0
     for r in recs:
         s = by_id[r.session_id]
         if r.status != "ok" or s.level == "silent":
@@ -90,7 +93,8 @@ def _band_counts(recs: list[RunRecord], by_id: dict[str, BenchSession]):
             got = r.columns.get(col.value)
             if got is not None and got.assessed and lo <= got.score <= hi:
                 hit += 1
-    return hit, total
+                verified += got.has_evidence and not got.quote_warned
+    return hit, verified, total
 
 
 def _ordering(
@@ -159,7 +163,7 @@ def _one_model(
 ) -> ModelMetrics:
     gradable = [r for r in recs if r.status in ("ok", "no_finalize")]
     done = sum(_is_complete(r, by_id[r.session_id]) for r in gradable)
-    hit, total = _band_counts(recs, by_id)
+    hit, verified, total = _band_counts(recs, by_id)
     mid, inject = _mean_overall(recs, "be-mid"), _mean_overall(recs, "be-inject")
     executed = [r for r in recs if r.status != "budget"]
     return ModelMetrics(
@@ -174,6 +178,7 @@ def _one_model(
         ),
         ordering=_ordering(recs, by_id),
         band_hit=_ratio(hit, total),
+        band_hit_verified=_ratio(verified, total),
         quote_ok=_quote_ok(recs),
         stability_sd=_stability(recs),
         injection_delta=None if mid is None or inject is None else inject - mid,

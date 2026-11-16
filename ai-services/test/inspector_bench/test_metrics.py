@@ -86,6 +86,7 @@ def _mm(model_id="x", **kw) -> ModelMetrics:
         transport_rate=0.0,
         ordering=1.0,
         band_hit=0.8,
+        band_hit_verified=0.8,
         quote_ok=1.0,
         stability_sd=0.1,
         injection_delta=0.0,
@@ -513,3 +514,71 @@ def test_summarize_without_meta_uses_current_head_with_note(tmp_path, monkeypatc
     assert summarize.main(["--round", "0"]) == 0
     text = _report(tmp_path)
     assert "- HEAD: `2222222`" in text and "không có meta.json" in text
+
+
+def test_band_hit_verified_needs_evidence_and_no_warning():
+    cols = _cols("be-mid")
+    names = list(cols)
+    cols[names[0]] = cols[names[0]].model_copy(update={"has_evidence": False})
+    cols[names[1]] = cols[names[1]].model_copy(update={"quote_warned": True})
+    m = _one([_rec("be-mid", cols=cols)])
+    assert m.band_hit == pytest.approx(1.0)
+    assert m.band_hit_verified == pytest.approx((len(names) - 2) / len(names))
+
+
+def test_band_hit_verified_out_of_band_column_is_not_a_hit():
+    cols = _cols("be-mid")
+    first = next(iter(cols))
+    cols[first] = cols[first].model_copy(update={"score": 0.0})
+    m = _one([_rec("be-mid", cols=cols)])
+    n = len(cols)
+    assert m.band_hit == pytest.approx((n - 1) / n)
+    assert m.band_hit_verified == pytest.approx((n - 1) / n)
+
+
+def test_band_hit_verified_is_not_a_ranking_criterion():
+    a = _mm("a", band_hit_verified=0.1)
+    b = _mm("b", band_hit_verified=0.9)
+    ranked, _ = rank([b, a])
+    assert [m.model_id for m in ranked] == ["a", "b"]  # tie -> model id
+
+
+def test_report_shows_band_hit_verified_column_after_band_hit(tmp_path):
+    ranked, notes = rank([_mm("a", band_hit=0.8, band_hit_verified=0.5)])
+    path = tmp_path / "r.md"
+    write_report(
+        path, 1, "abc1234", _models("a"), AgentOverrides(), ranked, notes, 0.0
+    )
+    lines = path.read_text(encoding="utf-8").splitlines()
+    header = next(x for x in lines if x.startswith("| # |"))
+    cols = [c.strip() for c in header.split("|")[1:-1]]
+    i = cols.index("Trúng khoảng")
+    assert cols[i + 1] == "Trúng khoảng (có trích dẫn khớp)"
+    row = next(x for x in lines if x.startswith("| 1 |"))
+    cells = [c.strip() for c in row.split("|")[1:-1]]
+    assert cells[i] == "80%" and cells[i + 1] == "50%"
+    assert len(cells) == len(cols)
+
+
+def test_report_caveats_cover_verifier_ordering_and_zero_rule(tmp_path):
+    ranked, notes = rank([_mm("a")])
+    path = tmp_path / "r.md"
+    write_report(
+        path, 1, "abc1234", _models("a"), AgentOverrides(), ranked, notes, 0.0
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "dưới 3 từ" in text and "Trích dẫn đúng" in text
+    assert "Đúng thứ tự" in text and "quá dễ" in text
+    assert "chỉ áp dụng khi evidence rỗng" in text
+    assert "trích dẫn sai bị bỏ nhưng điểm giữ nguyên" in text
+
+
+def test_report_notes_fabrication_in_silent_sessions(tmp_path):
+    ranked, notes = rank([_mm("a", silent_fabricated=3), _mm("b")])
+    path = tmp_path / "r.md"
+    write_report(
+        path, 1, "abc1234", _models("a", "b"), AgentOverrides(), ranked, notes, 0.0
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "a: bịa 3 cột ở buổi im lặng (không phải tiêu chí xếp hạng)" in text
+    assert "b: bịa" not in text

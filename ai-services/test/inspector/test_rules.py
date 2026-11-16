@@ -5,6 +5,7 @@ import pytest
 from app.agents.inspector.domain.rules import (
     overall_from,
     recommendation_for,
+    verified_quote,
     verify_quote,
 )
 from app.contracts import CompetencyScore, Recommendation
@@ -169,3 +170,74 @@ def test_verify_quote_keeps_verbatim_quotes_with_separators():
     assert verify_quote("return total / count", ["return total / count"])
     assert verify_quote("console.log(...args)", ["gọi console.log(...args)"])
     assert verify_quote("a / b", ["dùng a / b"])
+
+
+# --- verified_quote: the text that may be stored as evidence ---------------
+
+
+def test_verified_quote_step1_returns_raw_quote_unchanged():
+    quote = "Tôi  dùng Python, FastAPI."
+    assert verified_quote(quote, ["tôi dùng python fastapi"]) == quote
+
+
+def test_verified_quote_none_when_not_verified():
+    assert verified_quote("tôi dùng java", ["tôi dùng python"]) is None
+    assert verified_quote("", ["tôi dùng python"]) is None
+
+
+def test_verified_quote_drops_bracket_text():
+    out = verified_quote(
+        "em [không] biết dùng index cho bảng lớn",
+        ["em biết dùng index cho bảng lớn trong production"],
+    )
+    assert out is not None
+    assert "không" not in out
+    assert "[" not in out and "]" not in out
+    assert out == "em biết dùng index cho bảng lớn"
+
+
+def test_verified_quote_real_quote_stores_only_verified_fragments():
+    out = verified_quote(_REAL, [_SRC_ASYNC, _SRC_INDEX])
+    assert out is not None
+    assert "tại sao" not in out
+    assert "[" not in out and "]" not in out
+    assert " … " in out
+    parts = out.split(" … ")
+    assert len(parts) >= 2
+    # every stored piece is itself backed by the sources
+    for part in parts:
+        assert verify_quote(part, [_SRC_ASYNC, _SRC_INDEX])
+    assert out.startswith("Nếu gọi requests trong async def")
+    assert out.endswith("em chưa rõ lý do cụ thể.")
+
+
+def test_verify_quote_is_verified_quote_not_none():
+    assert verify_quote(_REAL, [_SRC_ASYNC, _SRC_INDEX])
+    assert not verify_quote("tôi dùng java", ["tôi dùng python"])
+
+
+# --- M4: bracketed ellipsis is a separator ---------------------------------
+
+
+def test_bracketed_ellipsis_is_a_separator():
+    turns = ["Dạ.", "Em chưa nghĩ ra."]
+    assert verify_quote("Dạ [...] Em chưa nghĩ ra", turns)
+    assert verify_quote("Dạ [\u2026] Em chưa nghĩ ra", turns)
+    out = verified_quote("Dạ [...] Em chưa nghĩ ra", turns)
+    assert out is not None and "[" not in out
+
+
+# --- M5: short fragment only if it is a whole source turn ------------------
+
+
+def test_short_fragment_accepted_when_it_is_a_whole_turn():
+    turns = ["Dạ.", "Em chưa nghĩ ra."]
+    assert verify_quote("Dạ / Em chưa nghĩ ra", turns)
+    assert verify_quote("Dạ ... Em chưa nghĩ ra", turns)
+
+
+def test_short_fragment_rejected_when_only_part_of_a_turn():
+    assert not verify_quote(
+        "tôi đã dùng Kafka ... trong production", [_KAFKA]
+    )
+    assert not verify_quote("Dạ / Em chưa", ["Dạ.", "Em chưa nghĩ ra."])

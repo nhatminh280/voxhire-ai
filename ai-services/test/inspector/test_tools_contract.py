@@ -50,7 +50,7 @@ def test_prompt_unchanged_without_score_columns(http_request):
 
 
 _EMPTY_EVIDENCE_RULE = (
-    "A column with no exact quote is scored 0 by the system; always quote"
+    "A column with no quote is scored 0 by the system; always quote"
     " the candidate's words or code for every column you score."
 )
 

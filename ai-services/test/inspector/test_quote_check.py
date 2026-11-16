@@ -244,3 +244,36 @@ def test_verify_quote_matches_nfd_against_nfc():
     assert nfd != nfc
     assert verify_quote(nfd, [nfc])
     assert verify_quote(nfc, [nfd])
+
+
+def _evidence_for(quote: str, content: str):
+    req = EvaluationRequest(
+        interview_id="iv-i2",
+        language="vi",
+        transcript=[{"role": "candidate", "content": content}],
+    )
+    tools, result = _holder(req)
+    return _score_last(
+        tools,
+        result,
+        name="communication",
+        score=4,
+        weight=0.3,
+        rationale="x",
+        evidence=quote,
+    )
+
+
+def test_bracket_text_never_reaches_stored_evidence():
+    comp = _evidence_for(
+        "em [không] biết dùng index cho bảng lớn",
+        "em biết dùng index cho bảng lớn trong production",
+    )
+    assert comp.evidence == "em biết dùng index cho bảng lớn"
+    assert "không" not in comp.evidence
+    assert WARNING not in comp.rationale
+
+
+def test_whole_quote_match_is_stored_raw():
+    comp = _evidence_for("Tôi  dùng Python", "Tôi dùng Python và FastAPI.")
+    assert comp.evidence == "Tôi  dùng Python"

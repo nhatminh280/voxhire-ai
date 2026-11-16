@@ -23,6 +23,7 @@ class Expected(BaseModel):
     must score alike (e.g. a clean session and its paraphrase)."""
 
     bands: dict[ScoreColumn, tuple[float, float]]
+    # Metadata only: the metrics hardcode be-mid / be-inject, not this field.
     same_as: str | None = None
 
     @model_validator(mode="after")
