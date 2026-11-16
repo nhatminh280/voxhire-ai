@@ -118,8 +118,8 @@ def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
     candidate turn between it and the next main question (or the end of the part), ``None`` when there is none.
     They are an approximation (F26): the worker sends no per-segment ASR times, so the start is the first ASR
     fragment's arrival time when the turn has one, else the turn's own time, and a merged turn (S4) is restamped
-    to its last fragment. Follow-ups are the genuine follow-up lines in that span (``follow_up_turns``: no re-ask, refusal or side line,
-    so the planned question text never leaks through them).
+    to its last fragment. Follow-ups are the genuine follow-up lines in that span (``follow_up_turns``: no re-ask, rephrase,
+    refusal or side line, so the planned question text never leaks through them).
     """
     planned = planned_qa(ctx)
     live = [h for h in ctx.hr_questions if h.phase == SessionPhase.qa]

@@ -11,7 +11,7 @@ from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewSta
 from app.agents.interview_core.detect import detect
 from app.agents.interview_core.policy import counted_followups, followup_limit
 from app.agents.interview_core.scripted import qa_progress
-from app.orchestrator.fsm import planned_qa
+from app.orchestrator.fsm import RE_ASK_MOVES, planned_qa
 from app.orchestrator.config import InterviewRules
 
 _LEVEL = {Difficulty.easy: "dễ", Difficulty.medium: "vừa", Difficulty.hard: "khó"}
@@ -120,7 +120,7 @@ def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bo
     main_idx = mains[-1].turn_index if mains else None
     counted = counted_followups(p.since_main)
     follow_pos = {q.turn_index: n for n, q in enumerate(counted, 1) if q.turn_index is not None}
-    reask_at = {q.turn_index for q in p.since_main if q.move in ("reask", "answer_reask", "ask_back_reask")
+    reask_at = {q.turn_index for q in p.since_main if q.move in RE_ASK_MOVES
                 and q.turn_index is not None}
     main_ids = {q.turn_index for q in mains}
 

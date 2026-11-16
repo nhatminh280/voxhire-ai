@@ -791,8 +791,11 @@ def _log_reask(c: InterviewContext, text: str, ts: float, trigger: str) -> None:
 
 
 REFUSAL_MOVES = frozenset({"hint_request", "refer_hr", "redirect", "redirect_trick"})  # lines that only turn the candidate back
-# Q&A lines that are no follow-up question: side lines, refusals, and re-asks (they repeat a planned question).
-NON_FOLLOW_UP_MOVES = QA_SIDE_MOVES | REFUSAL_MOVES | {"reask"}
+# Lines that repeat the planned main question (one source of truth: the Interview agent context builder imports it from here).
+RE_ASK_MOVES = ("reask", "answer_reask", "ask_back_reask")
+# Q&A lines that are no follow-up question: side lines, refusals, re-asks, and ``rephrase`` (an LLM restatement
+# of the planned main question): none says anything the planned question did not.
+NON_FOLLOW_UP_MOVES = QA_SIDE_MOVES | REFUSAL_MOVES | frozenset(RE_ASK_MOVES) | {"rephrase"}
 
 
 def follow_up_turns(c: InterviewContext, lo: int, hi: int) -> list[int]:

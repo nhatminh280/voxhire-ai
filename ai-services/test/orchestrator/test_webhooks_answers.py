@@ -212,12 +212,14 @@ def test_rejoin_reask_and_refusal_lines_are_not_follow_ups():
     assert reasks and reasks[-1].text.endswith("Cau hoi 1 la gi?")  # the re-ask carries the planned question text
     _agent(back, "Minh nhac lai cau hoi nhe: Cau hoi 1 la gi?", 45, move="answer_reask")
     _agent(back, "Cau hoi nay HR se tra loi sau, minh tiep tuc nhe", 50, move="refer_hr")
+    _agent(back, "Minh nhac lai cau hoi nhe: Cau hoi 1 la gi?", 52, move="ask_back_reask")
+    _agent(back, "Noi cach khac: Cau hoi 1 la gi vay ban?", 53, move="rephrase")
     _agent(back, "Ban co the noi ro hon ve index khong?", 55, move="probe")  # the only genuine follow-up
     _cand(back, "tra loi", 60)
     _agent(back, "Cau hoi 2?", 70, main=1)
     record = answer_record(back, 0)
     assert record["follow_ups"] == [{"text": "Ban co the noi ro hon ve index khong?", "asked_at_s": 55.0}]
-    assert "Cau hoi 1 la gi?" not in json.dumps(record)
+    assert "Cau hoi 1 la gi" not in json.dumps(record)
 
 
 def test_merge_retracting_the_next_main_question_resends_the_answer_with_later_end():
