@@ -74,6 +74,8 @@ class _Stream:
 
     def end_input(self) -> None:
         self.ended = True
+        if getattr(self, "tail", None):  # the buffered tail is committed by end_input
+            self.say(self.tail)
         self.q.put_nowait(("end", None))
 
     async def aclose(self) -> None:
@@ -106,7 +108,9 @@ class Rig:
         self.failures: list[str] = []
         self.closed = asyncio.Event()
         self.frames_of: dict[str, list] = {}  # track sid -> frames its audio yields
-        self.t = SpeakerTranscriber(self.room, SID, self._factory, self._on_final, self.closed, self.failures.append)
+        self.sleep = _Sleep()
+        self.t = SpeakerTranscriber(self.room, SID, self._factory, self._on_final, self.closed, self.failures.append,
+                                    sleep=self.sleep)
 
     def _factory(self):
         stream = _Stream()
@@ -120,13 +124,47 @@ class Rig:
         self.room.emit("track_subscribed", t, publication(t), who)
 
 
+class _Audio:
+    """A fake ``rtc.AudioStream``: yields the track's frames, then stays live until the track is gone or it is closed."""
+
+    def __init__(self, t) -> None:
+        self.t = t
+        self.t.gone = getattr(t, "gone", None) or asyncio.Event()
+        self.t.audio_closed = 0
+
+    def __aiter__(self):
+        return self._gen()
+
+    async def _gen(self):
+        for frame in getattr(self.t, "frames", ()):
+            yield SimpleNamespace(frame=frame)
+        await self.t.gone.wait()  # a live mic: the audio goes on until the track is gone
+
+    async def aclose(self) -> None:
+        self.t.audio_closed += 1
+        self.t.gone.set()
+
+
 @pytest.fixture(autouse=True)
 def _fake_audio(monkeypatch):
-    async def frames(t):
-        for frame in getattr(t, "frames", ()):
-            yield SimpleNamespace(frame=frame)
-        await getattr(t, "gone", asyncio.Event()).wait()  # a live mic: the audio goes on until the track is gone
-    monkeypatch.setattr(speakers_v2, "_audio_frames", frames)
+    monkeypatch.setattr(speakers_v2, "_audio_frames", _Audio)
+
+
+class _Sleep:
+    """A fake back-off sleep: records the delay and waits until the test releases it."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+        self.waiting: list[asyncio.Future] = []
+
+    async def __call__(self, delay: float) -> None:
+        self.delays.append(delay)
+        fut = asyncio.get_running_loop().create_future()
+        self.waiting.append(fut)
+        await fut
+
+    def release(self) -> None:
+        self.waiting.pop(0).set_result(None)
 
 
 @pytest.fixture
@@ -254,28 +292,134 @@ async def test_end_input_when_the_audio_ends(rigs):
     await _until(lambda: r.streams[0].ended)
 
 
-async def test_stream_failure_reports_stt_once_and_other_streams_keep_going(rigs, caplog):
+async def test_stream_failure_is_re_armed_after_5s_on_the_same_track_and_reported_once(rigs, caplog):
     caplog.set_level(logging.DEBUG)
     r = rig(rigs)
     r.t.start()
-    r.subscribe(person("candidate-s1", "An"), track("TR_c"))
-    r.subscribe(person("iv-s1-1", "Ivy"), track("TR_i"))
+    t_c, t_i = track("TR_c"), track("TR_i")
+    r.subscribe(person("candidate-s1", "An"), t_c)
+    r.subscribe(person("iv-s1-1", "Ivy"), t_i)
     await _until(lambda: len(r.streams) == 2)
     r.streams[0].fail()
-    await _until(lambda: r.failures)
-    r.streams[1].say("still here")
+    await _until(lambda: r.failures and r.sleep.delays)
+    assert r.streams[0].closed  # the dead STT stream is closed
+    assert r.sleep.delays == [5.0] and len(r.streams) == 2  # not re-armed before the back-off is over
+    r.streams[1].say("still here")  # the other speaker is untouched
     await _until(lambda: r.landed)
-    assert r.failures == ["stt_stream_failed"]
-    assert r.landed == [(Speaker("interviewer", "iv-s1-1", "Ivy"), "still here")]
-    assert "secret speech text" not in caplog.text and "Ivy" not in caplog.text
-    # the dropped stream is not revived by the same track; a new publication starts a fresh one
-    r.subscribe(person("candidate-s1", "An"), track("TR_c2"))
+    r.sleep.release()
     await _until(lambda: len(r.streams) == 3)
     r.streams[2].say("back")
     await _until(lambda: len(r.landed) == 2)
+    assert r.landed[1] == (Speaker("candidate", "candidate-s1", "An"), "back")
+    assert r.failures == ["stt_stream_failed"]
+    assert t_c.audio_closed == 0  # the same audio stream stays open across the re-arm
+    assert "secret speech text" not in caplog.text and "Ivy" not in caplog.text
 
 
-async def test_a_factory_that_raises_reports_and_does_not_break_other_tracks(rigs):
+async def test_audio_during_the_back_off_is_dropped_and_resumes_on_the_new_stream(rigs):
+    r = rig(rigs)
+    r.t.start()
+    t = track("TR_c")
+    t.frames = ["a"]
+    r.subscribe(person("candidate-s1", "An"), t)
+    await _until(lambda: r.streams and r.streams[0].frames == ["a"])
+    r.streams[0].fail()
+    await _until(lambda: r.sleep.waiting)
+    r.sleep.release()
+    await _until(lambda: len(r.streams) == 2)
+    assert r.streams[0].frames == ["a"]  # nothing was pushed into the dead stream
+
+
+async def test_repeated_failures_back_off_5_10_20_60_and_report_once(rigs):
+    r = rig(rigs)
+    r.t.start()
+    r.subscribe(person("candidate-s1", "An"), track("TR_c"))
+    for n in range(5):
+        await _until(lambda: len(r.streams) == n + 1)
+        r.streams[n].fail()
+        await _until(lambda: len(r.sleep.delays) == n + 1)
+        r.sleep.release()
+    assert r.sleep.delays == [5.0, 10.0, 20.0, 60.0, 60.0]
+    assert r.failures == ["stt_stream_failed"]  # one outage: no flood of worker_degraded
+    await _until(lambda: len(r.streams) == 6)
+
+
+async def test_a_final_from_a_re_armed_stream_resets_the_back_off_and_the_outage(rigs):
+    r = rig(rigs)
+    r.t.start()
+    r.subscribe(person("candidate-s1", "An"), track("TR_c"))
+    await _until(lambda: r.streams)
+    for n in range(2):
+        r.streams[n].fail()
+        await _until(lambda: len(r.sleep.delays) == n + 1)
+        r.sleep.release()
+        await _until(lambda: len(r.streams) == n + 2)
+    r.streams[2].say("recovered")
+    await _until(lambda: r.landed)
+    r.streams[2].fail()
+    await _until(lambda: len(r.sleep.delays) == 3)
+    assert r.sleep.delays == [5.0, 10.0, 5.0]  # restarted from 5 s
+    assert r.failures == ["stt_stream_failed", "stt_stream_failed"]  # a new outage is a new report
+
+
+async def test_a_stream_that_ends_by_itself_while_the_mic_is_live_is_re_armed(rigs):
+    r = rig(rigs)
+    r.t.start()
+    r.subscribe(person("candidate-s1", "An"), track("TR_c"))
+    await _until(lambda: r.streams)
+    r.streams[0].q.put_nowait(("end", None))
+    await _until(lambda: r.sleep.waiting)
+    r.sleep.release()
+    await _until(lambda: len(r.streams) == 2)
+    assert r.failures == ["stt_stream_failed"]
+
+
+async def test_unsubscribe_while_waiting_stops_re_arming_and_closes_the_audio(rigs):
+    r = rig(rigs)
+    r.t.start()
+    who, t = person("candidate-s1", "An"), track("TR_c")
+    r.subscribe(who, t)
+    await _until(lambda: r.streams)
+    r.streams[0].fail()
+    await _until(lambda: r.sleep.waiting)
+    r.room.emit("track_unsubscribed", t, publication(t), who)
+    await _until(lambda: t.audio_closed == 1)
+    await asyncio.sleep(0.03)
+    assert len(r.streams) == 1 and r.streams[0].closed
+
+
+async def test_unsubscribe_of_a_live_track_closes_both_streams_and_the_tail_still_lands(rigs):
+    r = rig(rigs)
+    r.t.start()
+    who, t = person("candidate-s1", "An"), track("TR_c")
+    r.subscribe(who, t)
+    await _until(lambda: r.streams)
+    r.streams[0].tail = "the tail"
+    r.room.emit("track_unsubscribed", t, publication(t), who)
+    await _until(lambda: r.streams[0].ended)
+    await _until(lambda: r.streams[0].closed and t.audio_closed == 1)
+    assert [x for _, x in r.landed] == ["the tail"]
+    await asyncio.sleep(0.03)
+    assert len(r.streams) == 1 and r.sleep.delays == [] and r.failures == []
+
+
+async def test_close_stops_re_arming_and_closes_every_stream(rigs):
+    r = rig(rigs)
+    r.t.start()
+    t_c, t_i = track("TR_c"), track("TR_i")
+    r.subscribe(person("candidate-s1", "An"), t_c)
+    r.subscribe(person("iv-s1-1", "Ivy"), t_i)
+    await _until(lambda: len(r.streams) == 2)
+    r.streams[0].fail()
+    await _until(lambda: r.sleep.waiting)
+    r.closed.set()
+    await _until(lambda: t_c.audio_closed == 1 and t_i.audio_closed == 1 and r.streams[1].closed)
+    assert r.streams[0].closed
+    await asyncio.sleep(0.03)
+    assert len(r.streams) == 2
+
+
+async def test_a_factory_that_raises_reports_once_retries_after_the_back_off_and_spares_other_tracks(rigs):
     r = rig(rigs)
     calls = {"n": 0}
     good = r._factory
@@ -286,11 +430,14 @@ async def test_a_factory_that_raises_reports_and_does_not_break_other_tracks(rig
             raise RuntimeError("no stt")
         return good()
 
-    r.t = SpeakerTranscriber(r.room, SID, factory, r._on_final, r.closed, r.failures.append)
+    r.t = SpeakerTranscriber(r.room, SID, factory, r._on_final, r.closed, r.failures.append, sleep=r.sleep)
     r.t.start()
     r.subscribe(person("candidate-s1"), track("TR_c"))
     r.subscribe(person("iv-s1-1"), track("TR_i"))
     await _until(lambda: r.streams)
+    assert r.failures == ["stt_stream_failed"] and r.sleep.delays == [5.0]
+    r.sleep.release()
+    await _until(lambda: len(r.streams) == 2)
     assert r.failures == ["stt_stream_failed"]
 
 
@@ -303,7 +450,7 @@ async def test_a_failing_on_final_does_not_kill_the_stream(rigs):
         if text == "one":
             raise RuntimeError("driver blew up")
 
-    r.t = SpeakerTranscriber(r.room, SID, r._factory, on_final, r.closed, r.failures.append)
+    r.t = SpeakerTranscriber(r.room, SID, r._factory, on_final, r.closed, r.failures.append, sleep=r.sleep)
     r.t.start()
     r.subscribe(person("candidate-s1"), track("TR_c"))
     await _until(lambda: r.streams)

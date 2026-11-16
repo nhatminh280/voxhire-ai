@@ -31,6 +31,7 @@ logger = logging.getLogger("interview-agent")
 
 NAME_MAX = 200  # ``InterviewerJoined`` / ``InterviewerLeft`` / ``InterviewerSpoke`` ``name`` (F14)
 STT_FAILED = "stt_stream_failed"
+STT_BACKOFF_S = (5.0, 10.0, 20.0, 60.0)  # re-arm delays after an STT stream dies; the last one repeats
 DEGRADED_MIN_GAP_S = 60.0
 _INTERVIEWER_ID = re.compile(INTERVIEWER_ID_PATTERN)
 _ERROR_CODE = re.compile(r"^[a-z0-9_.-]{1,64}$")  # ``WorkerDegraded.error_code``; exception text never goes in it
@@ -57,26 +58,61 @@ def _audio_frames(track: Any) -> AsyncIterator[Any]:
     return rtc.AudioStream.from_track(track=track, sample_rate=24000, num_channels=1, frame_size_ms=50)
 
 
+async def _aclose(obj: Any) -> None:
+    """Close a stream quietly and to the end, even when the calling task is being cancelled (shielded)."""
+    close = getattr(obj, "aclose", None)
+    if close is None:
+        return
+    try:
+        await asyncio.shield(asyncio.ensure_future(close()))
+    except (Exception, asyncio.CancelledError):  # noqa: BLE001 - closing is best effort
+        pass
+
+
+class _Wire:
+    """One microphone track being transcribed: its audio, the current STT stream and the re-arm state."""
+
+    def __init__(self, track: Any, speaker: Speaker) -> None:
+        self.track = track
+        self.speaker = speaker
+        self.audio: Any = None
+        self.stream: Any = None  # None while the STT stream is being re-armed: audio is dropped meanwhile
+        self.pump: asyncio.Task | None = None
+        self.runner: asyncio.Task | None = None
+        self.stopped = False  # the track was unsubscribed: no re-arming
+        self.audio_done = False
+        self.attempt = 0  # index into the back-off table
+        self.reported = False  # worker_degraded already asked for in this outage
+
+
 class SpeakerTranscriber:
     """One STT stream per microphone track of the candidate and of every interviewer; finals go to ``on_final``.
 
-    ``stt_factory()`` returns a fresh STT stream (``push_frame`` / ``end_input`` / async iterator of speech events; in
-    the worker ``StreamAdapter(stt, vad=...).stream()``), called once per track. ``on_final(speaker, text)`` gets only
-    non-empty ``FINAL_TRANSCRIPT`` text, one at a time per stream, and never after ``closed`` is set. A stream that
-    fails calls ``on_failure("stt_stream_failed")`` once and is dropped until that person publishes again (a new
-    ``track.sid``, or the same track re-subscribed); other streams are not touched.
+    ``stt_factory()`` returns a fresh STT stream (``push_frame`` / ``end_input`` / ``aclose`` / async iterator of
+    speech events; in the worker ``StreamAdapter(stt, vad=...).stream()``), called once per (re-)arming. ``on_final(
+    speaker, text)`` gets only non-empty ``FINAL_TRANSCRIPT`` text, one at a time per stream, and never after
+    ``closed`` is set.
+
+    A stream that dies (``StreamAdapter`` has no retries: one failed ``recognize()`` kills it) is closed and
+    re-armed on the SAME track and audio after a back-off of ``backoff_s`` (5, 10, 20, then 60 s); the back-off
+    restarts once a re-armed stream produces a final. ``on_failure("stt_stream_failed")`` is called once per outage
+    (until the next final). Audio during the back-off is dropped. Re-arming stops when ``closed`` is set or the track
+    is unsubscribed; the audio and STT streams are then closed.
     """
 
     def __init__(self, room: Any, sid: str, stt_factory: Callable[[], Any],
                  on_final: Callable[[Speaker, str], Awaitable[None]], closed: asyncio.Event,
-                 on_failure: Callable[[str], None]) -> None:
+                 on_failure: Callable[[str], None], *, backoff_s: tuple[float, ...] = STT_BACKOFF_S,
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
         self._room = room
         self._sid = sid
         self._stt_factory = stt_factory
         self._on_final = on_final
         self._closed = closed
         self._on_failure = on_failure
-        self._wired: set[str] = set()
+        self._backoff_s = backoff_s
+        self._sleep = sleep
+        self._wires: dict[str, _Wire] = {}
         self._tasks: set[asyncio.Task] = set()
 
     def start(self) -> None:
@@ -103,61 +139,109 @@ class SpeakerTranscriber:
         if getattr(publication, "source", None) != rtc.TrackSource.SOURCE_MICROPHONE:
             return
         speaker = self._speaker_of(participant)
-        if speaker is None or track.sid in self._wired:
+        if speaker is None or track.sid in self._wires:
             return
+        wire = _Wire(track, speaker)
         try:
-            stream = self._stt_factory()
-        except Exception as exc:  # noqa: BLE001 - one speaker's STT must not stop the others
-            logger.warning("speaker stt stream could not start: %s", type(exc).__name__)
-            self._fail()
+            wire.audio = _audio_frames(track)
+        except Exception as exc:  # noqa: BLE001 - a disposed track: nothing to transcribe
+            logger.warning("speaker audio could not open: %s", type(exc).__name__)
             return
-        self._wired.add(track.sid)
-        pump = self._spawn(self._pump(stream, track))
-        self._spawn(self._consume(stream, speaker, pump))
+        self._wires[track.sid] = wire
+        # the runner first: it arms the first STT stream before the pump's first frame
+        wire.runner = self._spawn(self._run(wire))
+        wire.pump = self._spawn(self._pump(wire))
 
     def _on_track_gone(self, track: Any, publication: Any, participant: Any) -> None:
         # A dropped subscription re-fires track_subscribed with the SAME sid once it comes back: forget the sid so
         # the re-subscribe wires a fresh stream (the permanent-dedupe trap v1's sidecar also avoids).
-        if getattr(publication, "source", None) == rtc.TrackSource.SOURCE_MICROPHONE:
-            self._wired.discard(track.sid)
+        if getattr(publication, "source", None) != rtc.TrackSource.SOURCE_MICROPHONE:
+            return
+        wire = self._wires.pop(track.sid, None)
+        if wire is None:
+            return
+        wire.stopped = True
+        if wire.stream is None and wire.runner is not None:  # waiting to re-arm: nothing to drain
+            wire.runner.cancel()
+        if wire.pump is not None:  # its ``finally`` ends the input (the tail still lands) and closes the audio
+            wire.pump.cancel()
 
-    async def _pump(self, stream: Any, track: Any) -> None:
+    async def _pump(self, wire: _Wire) -> None:
         try:
-            async for event in _audio_frames(track):
-                stream.push_frame(event.frame)
+            async for event in wire.audio:
+                stream = wire.stream
+                if stream is None:
+                    continue  # re-arming: drop (and keep draining, so the audio queue never grows)
+                with suppress(Exception):  # a dying stream is replaced by the runner
+                    stream.push_frame(event.frame)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - a disposed track / closed stream ends this speaker's audio only
+        except Exception as exc:  # noqa: BLE001 - a disposed track ends this speaker's audio only
             logger.warning("speaker audio pump stopped: %s", type(exc).__name__)
         finally:
-            # Track gone: commit the buffered tail so the last utterance is not lost.
-            with suppress(Exception):
-                stream.end_input()
+            wire.audio_done = True
+            # Track gone: commit the buffered tail so the last utterance is not lost, then free the audio stream
+            # (``rtc.AudioStream`` keeps queueing frames until closed).
+            if wire.stream is not None:
+                with suppress(Exception):
+                    wire.stream.end_input()
+            await _aclose(wire.audio)
 
-    async def _consume(self, stream: Any, speaker: Speaker, pump: asyncio.Task) -> None:
-        try:
-            async for event in stream:
-                if getattr(event, "type", None) != SpeechEventType.FINAL_TRANSCRIPT:
-                    continue
-                alternatives = getattr(event, "alternatives", None) or []
-                text = str(getattr(alternatives[0], "text", "") or "").strip() if alternatives else ""
-                if not text or self._closed.is_set():
-                    continue
+    async def _run(self, wire: _Wire) -> None:
+        """Keep one STT stream alive on this track: arm, consume, and re-arm after a back-off when it dies."""
+        while not self._over(wire):
+            try:
+                stream = self._stt_factory()
+            except Exception as exc:  # noqa: BLE001 - one speaker's STT must not stop the others
+                logger.warning("speaker stt stream could not start: %s", type(exc).__name__)
+                self._fail_once(wire)
+            else:
+                wire.stream = stream
+                failed = False
                 try:
-                    await self._on_final(speaker, text)
-                except Exception as exc:  # noqa: BLE001 - the consumer of finals is not this stream's failure
-                    logger.warning("speaker final not delivered (%s): %s", speaker.role, type(exc).__name__)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - never kill the job; drop this stream
-            logger.warning("speaker stt stream failed (%s): %s; dropped until that person publishes again",
-                           speaker.role, type(exc).__name__)
-            pump.cancel()
-            with suppress(Exception):
-                await stream.aclose()
-            self._fail()
+                    await self._consume(stream, wire)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - never kill the job
+                    failed = True
+                    logger.warning("speaker stt stream failed (%s): %s", wire.speaker.role, type(exc).__name__)
+                finally:
+                    wire.stream = None
+                    await _aclose(stream)
+                if self._over(wire) and not failed:
+                    return
+                if failed or not wire.audio_done:
+                    self._fail_once(wire)
+                if wire.audio_done:
+                    return
+            if self._over(wire):
+                return
+            delay = self._backoff_s[min(wire.attempt, len(self._backoff_s) - 1)]
+            wire.attempt += 1
+            logger.info("speaker stt re-arming in %.0fs (%s)", delay, wire.speaker.role)
+            await self._sleep(delay)
 
-    def _fail(self) -> None:
+    def _over(self, wire: _Wire) -> bool:
+        return wire.stopped or self._closed.is_set()
+
+    async def _consume(self, stream: Any, wire: _Wire) -> None:
+        async for event in stream:
+            if getattr(event, "type", None) != SpeechEventType.FINAL_TRANSCRIPT:
+                continue
+            alternatives = getattr(event, "alternatives", None) or []
+            text = str(getattr(alternatives[0], "text", "") or "").strip() if alternatives else ""
+            if not text or self._closed.is_set():
+                continue
+            wire.attempt, wire.reported = 0, False  # a working stream: the outage is over
+            try:
+                await self._on_final(wire.speaker, text)
+            except Exception as exc:  # noqa: BLE001 - the consumer of finals is not this stream's failure
+                logger.warning("speaker final not delivered (%s): %s", wire.speaker.role, type(exc).__name__)
+
+    def _fail_once(self, wire: _Wire) -> None:
+        if wire.reported or self._closed.is_set():
+            return
+        wire.reported = True
         try:
             self._on_failure(STT_FAILED)
         except Exception as exc:  # noqa: BLE001 - a reporting hint, never a failure of its own
@@ -165,7 +249,7 @@ class SpeakerTranscriber:
 
     async def _stop_on_close(self) -> None:
         await self._closed.wait()
-        for task in list(self._tasks):
+        for task in list(self._tasks):  # their ``finally`` closes the audio and STT streams
             if task is not asyncio.current_task():
                 task.cancel()
 
