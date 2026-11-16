@@ -36,7 +36,9 @@ from app.orchestrator.fsm import (
     required_left,
     transition,
 )
-from test.orchestrator.factories import RULES, T0, apply, at_state, make_assignment, make_plan, make_request
+from test.orchestrator.factories import (
+    RULES, T0, V2_T0, apply, at_state, make_assignment, make_plan, make_request, v2_ctx,
+)
 
 MUST_1 = QaQuestion(skill="HR", text="Vì sao bạn muốn đổi việc?", required=True)
 MUST_2 = QaQuestion(skill="HR", text="Bạn có thể đi làm từ khi nào?", required=True)
@@ -187,3 +189,12 @@ def test_hr_question_is_refused_while_the_last_answer_is_heard_out():
     assert hr_question_refusal(step.ctx, SessionPhase.qa) is not None
     refused = transition(step.ctx, _added(T0 + 171), RULES)
     assert refused.rejected and refused.ctx.hr_questions == []
+
+
+def test_v2_hr_question_cannot_reuse_a_session_question_id():
+    ctx = v2_ctx()
+    ids = [q.question_id for q in planned_qa(ctx)]
+    assert ids and ids[0] is not None
+    step = transition(ctx, _added(V2_T0 + 5, qid=ids[0]), RULES)
+    assert step.rejected == "question id is already used by the session"
+    assert step.ctx.hr_questions == []

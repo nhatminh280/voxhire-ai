@@ -42,9 +42,22 @@ class Conflict(Exception):
     """The ``session_id`` exists and the body is not the same one (409)."""
 
 
+def _safe_loc(loc: tuple | list) -> list:
+    """``loc`` without a client-chosen dict key: pydantic marks a bad key with a trailing ``"[key]"``
+    segment, and the segment before it is the key itself, so that one becomes ``"[key]"`` and the marker goes."""
+    out: list = []
+    for part in loc:
+        if part == "[key]" and out:
+            out[-1] = "[key]"
+        else:
+            out.append(part)
+    return out
+
+
 def safe_errors(exc: _HasErrors) -> list[dict]:
-    """``[{"loc": [...], "type": "..."}]`` of a pydantic or FastAPI validation error; never the ``input``."""
-    return [{"loc": list(e["loc"]), "type": e["type"]} for e in exc.errors()]
+    """``[{"loc": [...], "type": "..."}]`` of a pydantic or FastAPI validation error; never the ``input``
+    and never a dict key the client sent (``loc`` shows ``"[key]"`` in its place)."""
+    return [{"loc": _safe_loc(e["loc"]), "type": e["type"]} for e in exc.errors()]
 
 
 FAILED_AFTER_APPLY = "event applied, call failed: resend the same event_id"

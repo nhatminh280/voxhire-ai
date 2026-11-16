@@ -335,3 +335,9 @@ def test_worker_lost_over_http_is_422(client):
         assert r.status_code == 422
         assert r.json()["detail"] == [{"loc": ["type"], "type": "value_error"}]
     assert client.get(f"/sessions/{SID}", headers=HB).json()["state"] == "scheduled"
+
+
+def test_422_never_echoes_client_dict_keys(client):
+    body = {**BODY, "screening": {**BODY["screening"], "weights": {"KHOA-BI-MAT": 1}}}
+    r = client.post("/sessions", json=body, headers=HB)
+    assert r.status_code == 422 and "KHOA-BI-MAT" not in r.text

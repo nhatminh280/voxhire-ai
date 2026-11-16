@@ -137,3 +137,10 @@ def test_allowed_for_session_table():
         assert [allowed_for_session(etype, s) for s in (oa, ai, obs, human)] == [False, False, True, True]
     for etype in ("tick", "precheck_result", "interviewer_joined", "interviewer_left", "candidate_joined", "hr_decision", "proctor_checkpoints"):
         assert all(allowed_for_session(etype, s) for s in (oa, ai, obs, human))
+
+
+def test_actor_extra_key_is_not_echoed():
+    with pytest.raises(BadRequest) as exc:
+        check_actor({"type": "end_requested", "actor": {**HR, "KHOA-LA": 1}})
+    assert exc.value.errors == [{"loc": ["actor", "[key]"], "type": "extra_forbidden"}]
+    assert "KHOA-LA" not in repr(exc.value.errors)

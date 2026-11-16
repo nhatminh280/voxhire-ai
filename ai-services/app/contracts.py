@@ -875,6 +875,13 @@ class SessionCreate(BaseModel):
                 raise ValueError("closing is only valid in mode 'ai'")
             if self.mode == SessionMode.ai and not self.screening.questions:
                 raise ValueError("a screening/ai session needs at least one question")
+        block = self.screening or self.human
+        if block is not None:
+            ids = [q.id for q in block.questions]
+            if len(ids) != len(set(ids)):
+                raise ValueError("question ids must be unique")
+        if self.human is not None and self.human.start_section == "coding" and not self.human.problems:
+            raise ValueError("a human session that starts in coding needs at least one problem")
         return self
 
 

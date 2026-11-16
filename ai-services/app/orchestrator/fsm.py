@@ -1150,6 +1150,8 @@ def _hr_question(c: InterviewContext, e: HrQuestionAdded, r: TimingRules) -> lis
         raise Rejected(reason)
     if any(h.id == e.id for h in c.hr_questions):
         raise Rejected(f"question {e.id!r} is already queued")
+    if any(q.question_id == e.id for q in planned_qa(c)):
+        raise Rejected("question id is already used by the session")
     if len(c.hr_questions) >= MAX_HR_LIVE_QUESTIONS:
         raise Rejected(f"at most {MAX_HR_LIVE_QUESTIONS} HR questions per session")
     text = " ".join(e.text.split())

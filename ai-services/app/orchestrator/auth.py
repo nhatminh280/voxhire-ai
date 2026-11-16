@@ -97,8 +97,8 @@ def _actor_errors(actor: Any) -> list[dict]:
     if not isinstance(actor, dict):
         return [{"loc": ["actor"], "type": "dict_type"}]
     errors: list[dict] = []
-    for extra in sorted(str(k) for k in actor if k not in _ACTOR_FIELDS):
-        errors.append({"loc": ["actor", extra], "type": "extra_forbidden"})
+    extras = sum(1 for k in actor if k not in _ACTOR_FIELDS)  # one entry per extra key, never its name
+    errors.extend({"loc": ["actor", "[key]"], "type": "extra_forbidden"} for _ in range(extras))
     for name in sorted(_ACTOR_FIELDS - actor.keys()):
         errors.append({"loc": ["actor", name], "type": "missing"})
     kind, ident, name = actor.get("kind"), actor.get("id"), actor.get("name")
