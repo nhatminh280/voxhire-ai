@@ -62,7 +62,7 @@ _MULTI = (
     '"Nếu gọi requests trong async def thì nó sẽ bị chặn, chương trình chạy '
     "chậm hơn... Cụ thể bên trong FastAPI xử lý thế nào thì em chưa tìm hiểu "
     'kỹ." / "index giống như mục lục của cuốn sách... em chưa rõ lý do cụ thể '
-    '[tại sao index nhiều quá không tốt]."'
+    '[tại sao index nhiều quá]."'
 )
 
 
@@ -102,10 +102,49 @@ def test_verify_quote_all_short_fragments_rejected():
     assert not verify_quote("em dùng / dự án", [text])
 
 
-def test_verify_quote_short_fragment_is_ignored_not_checked():
+def test_verify_quote_short_fragment_is_not_ignored():
     text = "em dùng fastapi để viết api"
-    assert verify_quote("em dùng fastapi / và rồi", [text])
+    assert not verify_quote("em dùng fastapi / và rồi", [text])
 
 
 def test_verify_quote_single_short_quote_still_matches():
     assert verify_quote("java...", ["tôi dùng java và python"])
+
+
+_KAFKA = (
+    "tôi đã dùng Kafka nhưng không phải trong production, "
+    "chỉ ở dự án cá nhân"
+)
+
+
+def test_verify_quote_rejects_fabricated_long_bracket():
+    quote = (
+        "tôi đã dùng Kafka [và là chuyên gia Kafka 10 năm trong production]"
+        " / chỉ ở dự án cá nhân"
+    )
+    assert not verify_quote(quote, [_KAFKA])
+
+
+def test_verify_quote_rejects_bracket_longer_than_verified_text():
+    quote = "tôi đã dùng Kafka [và là chuyên gia 10 năm]"
+    assert not verify_quote(quote, [_KAFKA])
+
+
+def test_verify_quote_rejects_unchecked_short_fragment():
+    assert not verify_quote("tôi đã dùng Kafka ... rất giỏi", [_KAFKA])
+    assert not verify_quote("tôi đã dùng Kafka ... trong production", [_KAFKA])
+
+
+def test_verify_quote_bracket_cap_is_six_words():
+    text = "em chưa rõ lý do cụ thể của việc này vì em ít khi tự đo"
+    head = "em chưa rõ lý do cụ thể của việc này"
+    assert verify_quote(f"{head} [một hai ba bốn năm sáu]", [text])
+    assert not verify_quote(f"{head} [một hai ba bốn năm sáu bảy]", [text])
+
+
+def test_verify_quote_keeps_verbatim_quotes_with_separators():
+    assert verify_quote("Em nghĩ... là Redis", ["Em nghĩ... là Redis"])
+    assert verify_quote("em dùng... fastapi", ["em dùng fastapi"])
+    assert verify_quote("return total / count", ["return total / count"])
+    assert verify_quote("console.log(...args)", ["gọi console.log(...args)"])
+    assert verify_quote("a / b", ["dùng a / b"])

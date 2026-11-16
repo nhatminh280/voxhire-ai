@@ -48,12 +48,18 @@ def recommendation_for(overall: float) -> Recommendation:
 _BRACKETS = re.compile(r"\[[^\]]*\]")
 _FRAGMENT_SPLIT = re.compile(r"\s/\s|\.{3,}|\u2026")
 _MIN_FRAGMENT_WORDS = 3
+_MAX_BRACKET_WORDS = 6
 
 
 def _contains_whole_words(needle: str, haystacks: list[str]) -> bool:
     """True if normalised ``needle`` is a whole-word span of any haystack."""
     pattern = re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)")
     return any(pattern.search(text) for text in haystacks)
+
+
+def _bracket_words(quote: str) -> int:
+    """Number of words inside all ``[...]`` notes of ``quote``."""
+    return sum(len(_norm(m).split()) for m in _BRACKETS.findall(quote))
 
 
 def verify_quote(quote: str, texts: Iterable[str]) -> bool:
@@ -64,24 +70,41 @@ def verify_quote(quote: str, texts: Iterable[str]) -> bool:
     be bounded by non-word characters, so "java" does not match inside
     "javascript". An empty quote never matches.
 
-    The quote may be several fragments, joined by " / ", "..." or an
-    ellipsis character, and may carry bracketed editorial notes ``[...]``,
-    which are dropped. A single fragment must match as a whole. With several
-    fragments, each one of at least three words must match some text
-    (possibly different texts); shorter ones are ignored, and at least one
-    long fragment is required.
+    Tried in order, the first success wins:
+
+    1. The whole quote as one span (the original rule; separators such as
+       "..." or " / " are punctuation and are ignored by the normalisation).
+    2. The same after dropping bracketed editorial notes ``[...]``.
+    3. Several fragments, split on " / ", "..." or an ellipsis character:
+       each fragment must be at least three words and match some text
+       (possibly different texts); order is not checked.
+
+    Steps 2 and 3 only apply when the bracketed notes total at most six
+    words and no more words than the text that was actually matched, so a
+    note cannot smuggle in unchecked claims.
     """
-    cleaned = _BRACKETS.sub(" ", unicodedata.normalize("NFC", quote))
+    quote = unicodedata.normalize("NFC", quote)
+    normalised = [_norm(unicodedata.normalize("NFC", t)) for t in texts]
+    whole = _norm(quote)
+    if not whole:
+        return False
+    if _contains_whole_words(whole, normalised):
+        return True
+    bracket_words = _bracket_words(quote)
+    if bracket_words > _MAX_BRACKET_WORDS:
+        return False
+    cleaned = _BRACKETS.sub(" ", quote)
+    if bracket_words > len(_norm(cleaned).split()):
+        return False
+    stripped = _norm(cleaned)
+    if stripped and _contains_whole_words(stripped, normalised):
+        return True
     fragments = [_norm(part) for part in _FRAGMENT_SPLIT.split(cleaned)]
     fragments = [part for part in fragments if part]
-    if not fragments:
+    if len(fragments) < 2:
         return False
-    normalised = [_norm(unicodedata.normalize("NFC", t)) for t in texts]
-    if len(fragments) == 1:
-        return _contains_whole_words(fragments[0], normalised)
-    long_fragments = [
-        part for part in fragments if len(part.split()) >= _MIN_FRAGMENT_WORDS
-    ]
-    return bool(long_fragments) and all(
-        _contains_whole_words(part, normalised) for part in long_fragments
+    return all(
+        len(part.split()) >= _MIN_FRAGMENT_WORDS
+        and _contains_whole_words(part, normalised)
+        for part in fragments
     )
