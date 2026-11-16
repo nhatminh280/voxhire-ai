@@ -132,10 +132,12 @@ def test_quan_sat_cap_ends_with_time_cap():
     assert "say" not in _types(effects)  # a silent session ends without THANKS
 
 
-def test_quan_sat_gives_no_timer_warning_before_the_cap():
+def test_quan_sat_gives_no_candidate_countdown_before_the_cap():
+    """No ``2m_left``: the candidate sees no countdown. The HR-only cap warnings are in test_fsm_v2_observe_warn."""
     c = v2_apply(v2_ctx(make_spec("screening", "quan_sat", duration_minutes=40)), JOIN, PRECHECK)
     c, effects = _run(c, Tick(ts=c.deadline - 60))
-    assert c.state == S.in_qa and "timer_warning" not in _types(effects)
+    assert c.state == S.in_qa
+    assert [e.kind for e in effects if e.type == "timer_warning"] == ["duration_reached", "cap_in_5m"]
 
 
 def test_human_start_section_qa_has_cap():

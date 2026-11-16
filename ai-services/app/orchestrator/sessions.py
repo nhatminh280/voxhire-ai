@@ -41,7 +41,7 @@ from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.auth import allowed_for_session
 from app.orchestrator.config import TimingRules
 from app.orchestrator.errors import BadRequest, Conflict, UnsafeId, safe_errors
-from app.orchestrator.fsm import hr_reminder_due, mic_line_due, silent
+from app.orchestrator.fsm import hr_reminder_due, mic_line_due, observe_marks, silent
 from app.orchestrator.graph import Session
 from app.orchestrator.hr_decision import hr_decision_of
 from app.orchestrator.outbox import MemoryOutbox, Outbox
@@ -110,7 +110,7 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """Earliest moment a tick can change anything; ``None`` when no tick can (R16).
 
     Mirrors what a tick does in the FSM: fire the deadline, send a silence nudge (``silence_due``),
-    show the 2' warning, say the "mic is off" line (S2), remind HR of a session that waits for them (v2, 24 / 48 / 72 h)
+    show the 2' warning, send the quan_sat cap warnings (``observe_marks``), say the "mic is off" line (S2), remind HR of a session that waits for them (v2, 24 / 48 / 72 h)
     and open coding once the last Q&A answer is heard (``qa_end_due``, R5). The warning and the nudge stop in a review window (``post_problem_open``) and after
     the Q&A ran out (``qa_time_up``); the nudge also while the candidate's mic is muted.
     """
@@ -134,6 +134,7 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
         due.append(reminder)  # v2 awaiting_hr: the next 24 / 48 / 72 h reminder
     if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
         due.append(ctx.deadline - rules.warn_before_s)
+    due += [at for _, at in observe_marks(ctx, rules)]  # v2 quan_sat: the 15' / 5' before the cap
     return min(due) if due else None
 
 

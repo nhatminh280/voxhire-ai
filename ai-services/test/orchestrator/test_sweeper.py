@@ -151,12 +151,42 @@ async def test_v2_quan_sat_cap_ends_without_worker(store, clock):
     await store.send(sid, JOINED)
     await store.send(sid, PRECHECK)
     assert (await store.get(sid)).state == "in_qa"
-    clock.advance(60 * 60 + 15 * 60 - 1)
+    clock.advance(60 * 60 - 1)
+    assert (await store.sweep_due()).ticked == 0  # one second before the first warning
+    clock.advance(1)
+    assert (await store.sweep_due()).ticked == 1  # duration_reached: a warning, not an end (the sweeper ticks it)
+    assert (await _state(store, sid)).state.value == "in_qa"
+    clock.advance(10 * 60)
+    assert (await store.sweep_due()).ticked == 1  # cap_in_5m
+    clock.advance(5 * 60 - 1)
     assert (await store.sweep_due()).ticked == 0  # one second before the ceiling
-    clock.advance(2)
+    clock.advance(1)
     assert (await store.sweep_due()).ticked == 1
     ctx = await _state(store, sid)
     assert ctx.state.value == "evaluating" and ctx.end_reason.value == "time_cap"
+
+
+async def test_sweeper_ticks_quan_sat_at_duration_reached(store, clock):
+    spec = make_spec("screening", "quan_sat", duration_minutes=40)
+    sid = spec.session_id
+    await store.create_v2(spec)
+    await store.send(sid, JOINED)
+    await store.send(sid, PRECHECK)  # the first part opens now: cap = 40' + 15'
+    opened = clock()
+    duration, five_left, cap = opened + 40 * 60, opened + 50 * 60, opened + 55 * 60
+    assert _row(store, sid).next_due_at == duration  # the 15'-before-cap mark is the next thing due
+    clock.advance(40 * 60 - 1)
+    assert (await store.sweep_due()).ticked == 0
+    clock.advance(1)
+    assert (await store.sweep_due()).ticked == 1
+    ctx = await _state(store, sid)
+    assert ctx.state.value == "in_qa" and ctx.duration_warned and not ctx.cap_warned
+    assert _row(store, sid).next_due_at == five_left
+    clock.advance(10 * 60)
+    assert (await store.sweep_due()).ticked == 1
+    ctx = await _state(store, sid)
+    assert ctx.cap_warned and ctx.state.value == "in_qa"
+    assert _row(store, sid).next_due_at == cap  # only the cap itself is left
 
 
 async def test_v2_screening_ai_in_session_is_never_ticked(store, clock):

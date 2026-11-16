@@ -127,7 +127,7 @@ MIC_BACK = "Micro của bạn bật lại rồi, mình nhắc lại câu hỏi n
 
 # Fields of a live session, reset when HR reschedules (#19, #23, #27).
 LIVE_FIELDS = (
-    "deadline", "saved_deadline", "warned", "joined_at", "late_join_s",
+    "deadline", "saved_deadline", "warned", "duration_warned", "cap_warned", "joined_at", "late_join_s",
     "precheck_started_at", "consent_at", "quiz_draft", "quiz_result",
     "qa_last_question", "qa_last_asked", "qa_time_up", "problem_index", "problem_started_at",
     "latest_code", "last_run", "problem_results", "closed_parts", "post_problem_open", "resume_to",
@@ -393,6 +393,7 @@ def _advance(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
     effects: list[Effect] = []
     for _ in range(1000):  # a real session settles in fewer than 20 rounds
         effects += _maybe_warn(c, now, r)
+        effects += _observe_warn(c, now, r)
         if c.deadline is None or now < c.deadline:
             return effects
         effects += _on_deadline(c, c.deadline, r)
@@ -413,6 +414,37 @@ def _maybe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]
         # questions are unasked (they come first, so the next one is the last only when one is left)
         c.qa_last_question = required_left(c) <= 1
     return [TimerWarning(phase=phase_of(c), remaining_s=c.deadline - now)]
+
+
+def observe_marks(c: InterviewContext, r: TimingRules) -> list[tuple[str, float]]:
+    """The quan_sat warnings still to come, as ``(kind, time)`` (spec 3.4, 3.6).
+
+    ``duration_reached`` is ``duration_minutes`` after the first part opened (the cap less its 15'); ``cap_in_5m`` is
+    ``cap_warn_before_s`` before the cap. Both ride on ``deadline``, which stops while the candidate is away, so they
+    move with it. Each is sent once per session. Nothing at or after the cap: the end comes alone (F22).
+    """
+    if not observe(c) or c.state not in (S.in_qa, S.in_coding) or c.deadline is None:
+        return []
+    marks = [] if c.duration_warned else [("duration_reached", c.deadline - r.quan_sat_cap_extra_s)]
+    if not c.cap_warned:
+        marks.append(("cap_in_5m", c.deadline - r.cap_warn_before_s))
+    return marks
+
+
+def _observe_warn(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
+    """Send each quan_sat warning whose time has come (HR only, nobody speaks); none once the cap itself is due."""
+    if c.deadline is None or now >= c.deadline:
+        return []
+    effects: list[Effect] = []
+    for kind, at in observe_marks(c, r):
+        if at > now:
+            continue
+        if kind == "duration_reached":
+            c.duration_warned = True
+        else:
+            c.cap_warned = True
+        effects.append(TimerWarning(kind=kind, phase=phase_of(c), remaining_s=c.deadline - now))
+    return effects
 
 
 def _on_deadline(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
@@ -877,6 +909,7 @@ def _enter_observe(c: InterviewContext, at: float, r: TimingRules, state: Interv
     """quan_sat part: the human runs it. Only the ceiling runs, nothing is said, no item has its own clock."""
     c.state, c.deadline = state, at + observe_cap_s(c, r)
     c.warned = True  # the candidate sees no countdown to the ceiling (spec 3.4)
+    c.duration_warned = c.cap_warned = False
     c.qa_last_question = c.qa_last_asked = c.qa_time_up = False
     c.qa_end_due = c.qa_answer_started_at = None
     c.silence_due, c.post_problem_open = None, False

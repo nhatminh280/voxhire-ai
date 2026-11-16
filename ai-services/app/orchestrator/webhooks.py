@@ -23,7 +23,7 @@ NOTICE_KINDS = frozenset({
     "interviewer_left", "worker_lost", "ai_degraded", "rescore_failed",
 })
 
-_DEFAULT_WARNING = "2m_left"  # until the FSM's TimerWarning carries its own ``kind``
+_DEFAULT_WARNING = "2m_left"  # a trace entry with no ``kind`` (hand-built in tests) is the 2' warning
 
 
 def state_reason(step: dict[str, Any], after: InterviewContext) -> str:

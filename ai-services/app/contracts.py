@@ -1458,11 +1458,15 @@ class PartIntro(BaseModel):
 
 
 class TimerWarning(BaseModel):
-    """2' left: the on-screen clock changes colour; no sound, no popup (#9)."""
+    """2' left: the on-screen clock changes colour; no sound, no popup (#9).
+
+    quan_sat (spec 3.4): ``duration_reached`` and ``cap_in_5m`` are for HR / the interviewer only.
+    """
 
     type: Literal["timer_warning"] = "timer_warning"
     phase: SessionPhase
     remaining_s: float
+    kind: Literal["2m_left", "duration_reached", "cap_in_5m"] = "2m_left"
 
 
 class Say(BaseModel):
@@ -1523,6 +1527,8 @@ class InterviewContext(BaseModel):
     deadline: float | None = None        # the single deadline of the current state
     saved_deadline: float | None = None  # part deadline kept while disconnected (#5)
     warned: bool = False                 # 2' warning already shown for this part (#9)
+    duration_warned: bool = False        # v2 quan_sat: ``duration_reached`` was sent (once per session)
+    cap_warned: bool = False             # v2 quan_sat: ``cap_in_5m`` was sent (once per session)
     joined_at: float | None = None
     late_join_s: float | None = None     # #19, #26
     precheck_started_at: float | None = None

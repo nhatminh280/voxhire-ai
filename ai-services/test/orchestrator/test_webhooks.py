@@ -209,6 +209,41 @@ def test_state_changed_notice_warning_then_progress_order():
     assert [h["seq"] for h in hooks] == [1, 2, 3, 4]
 
 
+def _quan_sat_in_qa():
+    return v2_apply(v2_ctx(make_spec("screening", "quan_sat", duration_minutes=40)), JOIN, PRECHECK)
+
+
+@pytest.mark.parametrize("kind, offset", [("duration_reached", 15 * 60), ("cap_in_5m", 5 * 60)])
+def test_observe_warning_becomes_progress_timer_warning(kind, offset):
+    before = _quan_sat_in_qa()
+    if kind == "cap_in_5m":
+        before = run_event(before, Tick(ts=before.deadline - 15 * 60))[0]
+    after, hooks = _hooks(before, Tick(ts=before.deadline - offset))
+    assert after.state == S.in_qa
+    assert _types(hooks) == ["session.progress"]
+    assert hooks[0]["data"]["timer_warning"] == kind
+    assert hooks[0]["data"]["progress"]["deadline"] == before.deadline  # a warning moves nothing
+    assert hooks[0]["seq"] == 5
+
+
+def test_late_tick_sends_both_observe_warnings_in_order():
+    before = _quan_sat_in_qa()
+    after, hooks = _hooks(before, Tick(ts=before.deadline - 100))
+    assert _types(hooks) == ["session.progress", "session.progress"]
+    assert [h["data"]["timer_warning"] for h in hooks] == ["duration_reached", "cap_in_5m"]
+    assert [h["seq"] for h in hooks] == [5, 6]
+
+
+def test_a_warning_suppresses_the_plain_progress_hook():
+    """When a step has a warning, its ``session.progress`` carries it; no second, plain one for the same change."""
+    before = _screening_in_qa()
+    after = before.model_copy(update={"deadline": before.deadline + 60})  # progress_v2(after) differs
+    trace = [{"event": {"type": "tick"}, "from": "in_qa", "to": "in_qa", "rejected": None,
+              "effects": [{"type": "timer_warning", "kind": "cap_in_5m", "phase": "qa", "remaining_s": 300.0}]}]
+    hooks = build_webhooks(before, after, trace, start_seq=0, ts=1.0)
+    assert [(h["type"], h["data"]["timer_warning"]) for h in hooks] == [("session.progress", "cap_in_5m")]
+
+
 def test_needs_decision_notify_is_not_a_notice():
     before = v2_ctx()
     after, hooks = _hooks(before, Tick(ts=V2_T0 + 300))
