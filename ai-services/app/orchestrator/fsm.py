@@ -601,7 +601,10 @@ def _continue(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
     """
     left = remaining_s(c)
     c.state, c.disconnected_at, c.deadline = S.disconnected, at, at + r.rejoin_window_s
-    c.saved_deadline = None if left is None else at + left
+    if left is not None and left <= 0 and not _pauses_while_away(c):
+        pass  # a running clock (oa) that ran out while HR decided keeps its real deadline: the rejoin closes it there
+    else:
+        c.saved_deadline = None if left is None else at + left
     c.rejoin_hold_until = None  # a new window starts clean
     c.hr_reason = c.awaiting_hr_since = None
     c.hr_reminders_sent = 0  # a later awaiting_hr episode starts its reminders from zero

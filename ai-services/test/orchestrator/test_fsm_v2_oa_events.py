@@ -8,6 +8,8 @@ from app.contracts import (
     CandidateRejoined,
     ClosedPart,
     CodeRun,
+    HrChoice,
+    HrDecision,
     PartSubmitted,
     PrecheckResult,
     QuizAnswered,
@@ -174,3 +176,41 @@ def test_human_code_run_needs_the_open_problem(kind):
     assert c.state == S.in_coding
     assert "is not open" in _rejected(c, CodeRun(ts=V2_T0 + 70, passed=0, total=1))
     assert v2_apply(c, CodeRun(ts=V2_T0 + 70, problem_index=0, passed=0, total=1)).last_run.total == 1
+
+
+def _continued_after_waiting(c, deadline):
+    """The candidate left at ``deadline - 30``, the rejoin window lapsed, HR continues 2 h later: ``(ctx, continue_ts)``."""
+    c = v2_apply(c, CandidateLeft(ts=deadline - 30), Tick(ts=deadline - 30 + RULES.rejoin_window_s))
+    assert c.state == S.awaiting_hr and c.deadline is None
+    t = deadline + 2 * 3600
+    return v2_apply(c, HrDecision(ts=t, choice=HrChoice.continue_, actor="hr:u1")), t
+
+
+def test_part_expired_before_hr_continue_closes_at_its_real_deadline():
+    c = _in_quiz()
+    deadline = c.deadline
+    c, t = _continued_after_waiting(c, deadline)
+    c = v2_apply(c, CandidateRejoined(ts=t + 10))
+    assert c.state == S.in_coding
+    assert _closed(c) == [("quiz", None, "time_up", deadline)]
+    assert c.quiz_result.submitted_at == deadline
+    assert "does not accept" in _rejected(c, QuizAnswered(ts=t + 10, index=0, choice="A"))
+
+
+def test_coding_expired_before_hr_continue_closes_at_its_real_deadline():
+    c = oa_in_coding()
+    deadline = c.deadline
+    c, t = _continued_after_waiting(c, deadline)
+    c = v2_apply(c, CandidateRejoined(ts=t + 10))
+    assert c.problem_index == 1
+    assert _closed(c) == [("coding", 0, "time_up", deadline)]
+
+
+def test_part_with_time_left_before_hr_continue_keeps_its_remaining_time():
+    c = oa_in_coding()
+    deadline = c.deadline
+    c = v2_apply(c, CandidateLeft(ts=V2_T0 + 100), Tick(ts=V2_T0 + 100 + RULES.rejoin_window_s))
+    t = V2_T0 + 5000
+    c = v2_apply(c, HrDecision(ts=t, choice=HrChoice.continue_, actor="hr:u1"), CandidateRejoined(ts=t + 10))
+    assert c.state == S.in_coding and c.problem_index == 0 and c.closed_parts == []
+    assert c.deadline == t + (deadline - (V2_T0 + 100 + RULES.rejoin_window_s))

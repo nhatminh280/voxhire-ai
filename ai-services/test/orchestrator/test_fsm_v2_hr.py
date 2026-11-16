@@ -92,6 +92,8 @@ def test_continue_oa_with_no_time_left_closes_the_problem_on_rejoin():
     assert c.problem_results[-1].auto_submitted and c.problem_results[-1].index == 0
     assert c.problem_index == 1 and c.state == S.in_coding
     assert c.deadline == t + 10 + 20 * 60  # the next problem starts its own clock at the rejoin
+    assert [(p.part, p.problem_index, p.reason, p.closed_at) for p in c.closed_parts][1:] == [
+        ("coding", 0, "time_up", left_at + 100)]  # [0] is the quiz  # closed at its real deadline, not after HR's wait
 
 
 def test_continue_after_worker_lost_uses_awaiting_hr_since():
