@@ -21,3 +21,4 @@ services:
     environment:
       JUDGE_STDIN: "1"
       JUDGE_API_CONCURRENCY: "4"
+      JUDGE_MAX_BODY_BYTES: "8388608" # 8 MiB: 4 yêu cầu cùng lúc trong 1536m

@@ -8,6 +8,7 @@ from judge.checker import CheckerSpec
 from judge.types import Signature
 
 GROUPS = ("sample", "basic", "edge", "large", "custom")
+SCORED_GROUPS = ("sample", "basic", "edge", "large")  # bắt buộc có `expected`; "custom" (input tự nhập) thì không
 Group = Literal["sample", "basic", "edge", "large", "custom"]
 
 MAX_TESTS = 300
@@ -25,7 +26,7 @@ class RunTest(_Strict):
     id: str = Field(min_length=1, max_length=MAX_ID_CHARS)
     group: Group
     inputs: list[Any]
-    expected: Any = None  # có hay không: `"expected" in model_fields_set` (null tường minh là sai kiểu, không phải "không có")
+    expected: Any = None  # null = vắng (BE Python phát "expected": null mặc định). Nhóm chấm điểm bắt buộc có (service.validate_run); chỉ `custom` được vắng
 
 
 class RunRequest(_Strict):

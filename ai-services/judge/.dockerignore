@@ -1,6 +1,6 @@
 **/__pycache__
 **/*.pyc
-.env.judge
+.env.judge*
 .gitignore
 .dockerignore
 README.md

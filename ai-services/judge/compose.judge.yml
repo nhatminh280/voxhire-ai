@@ -75,6 +75,7 @@ services:
         required: false
     environment:
       JUDGE_API_CONCURRENCY: "1" # số yêu cầu chấm cùng lúc; chấm thật nối tiếp (runner một worker)
+      JUDGE_MAX_BODY_BYTES: "16777216" # 16 MiB; body vào khuếch đại tới ~70 lần khi parse (xem README "Bộ nhớ của API"); quá thì 413
     ports:
       - "127.0.0.1:8765:8000"
     volumes:

@@ -4,6 +4,7 @@
     JUDGE_URL=http://127.0.0.1:8765 (ulimit -v 4000000; timeout 900 .venv/bin/python -m pytest test/judge -m judge_docker -q)
 
 Không có JUDGE_URL thì conftest bỏ qua cả file. Khoá lấy từ judge/.env.judge (hoặc JUDGE_KEY_FILE), không in ra."""
+import json
 import random
 import re
 
@@ -144,14 +145,89 @@ def test_e2e_statuses(judge_client):
 
 
 def test_e2e_compile_errors_do_not_run_the_rest(judge_client):
-    tests = two_sum_tests()
-    out = judge_client.run({"language": "python", "code": "def solution(nums, target):\n    return [\n", "signature": TWO_SUM, "tests": tests, "time_limit_ms": 1000, "memory_mb": 128})
-    assert out["compile_error"] and "SyntaxError" in out["compile_error"], out["compile_error"]
+    tests = two_sum_tests()  # tests[0] thuộc nhóm sample
+    body = {"signature": TWO_SUM, "tests": tests, "time_limit_ms": 1000, "memory_mb": 128, "reveal": ["sample"]}
+    out = judge_client.run({**body, "language": "python", "code": "def solution(nums, target):\n    return [\n"})
+    assert out["compile_error"] and "SyntaxError" in out["compile_error"], out["compile_error"]  # test thăm dò thuộc nhóm reveal: thông điệp thật
     assert {r["status"] for r in out["results"]} == {"runtime_error"} and out["score"] == 0 and len(out["results"]) == len(tests)
-    out = judge_client.run({"language": "javascript", "code": "function other() { return 1; }", "signature": TWO_SUM, "tests": tests, "time_limit_ms": 1000, "memory_mb": 128})
+    out = judge_client.run({**body, "language": "javascript", "code": "function other() { return 1; }"})
     assert out["compile_error"] and {r["status"] for r in out["results"]} == {"runtime_error"} and out["score"] == 0
-    out = judge_client.run({"language": "python", "code": "x = 1\n", "signature": TWO_SUM, "tests": tests, "time_limit_ms": 1000, "memory_mb": 128})
+    out = judge_client.run({**body, "language": "python", "code": "x = 1\n"})
     assert out["compile_error"] and "solution" in out["compile_error"]
+    # không nhóm nào được reveal: thông điệp hằng (thông điệp thật có thể do ứng viên viết)
+    out = judge_client.run({**body, "reveal": [], "language": "python", "code": "def solution(nums, target):\n    return [\n"})
+    assert out["compile_error"] == "không nạp được code (lỗi cú pháp hoặc thiếu hàm solution)" and "SyntaxError" not in out["compile_error"]
+    assert {r["status"] for r in out["results"]} == {"runtime_error"}
+
+
+def test_e2e_compile_error_cannot_leak_hidden_inputs(judge_client):
+    # I1: `os._exit(4)` sau khi in input ra stderr là một `load_error` thật của runner. Test ẩn nằm trước: thông điệp không được chứa input của nó.
+    canary = 31415926
+    leak = (
+        "import os, sys\n"
+        "def solution(nums, target):\n"
+        "    sys.stderr.write('LEAK ' + repr((nums, target)))\n"
+        "    sys.stderr.flush()\n"
+        "    os._exit(4)\n"
+    )
+    tests = [
+        {"id": "basic/001", "group": "basic", "inputs": [[canary, 27182818], canary + 27182818], "expected": [0, 1]},
+        {"id": "sample/001", "group": "sample", "inputs": [[2, 7, 11, 15], 9], "expected": [0, 1]},
+        {"id": "edge/001", "group": "edge", "inputs": [[canary, 5], canary + 5], "expected": [0, 1]},
+    ]
+    js_leak = "function solution(nums, target) { process.stderr.write('LEAK ' + JSON.stringify([nums, target])); process.exit(4); }"
+    for language, code in (("python", leak), ("javascript", js_leak)):
+        for reveal in (["sample"], []):
+            out = judge_client.run({"language": language, "code": code, "signature": TWO_SUM, "tests": tests, "time_limit_ms": 2000, "memory_mb": 128, "reveal": reveal})
+            text = json.dumps(out)
+            assert str(canary) not in text, (language, reveal, text[:300])
+            assert out["compile_error"] and {r["status"] for r in out["results"]} == {"runtime_error"}, (language, reveal)
+            if reveal:
+                assert out["compile_error"].startswith("LEAK") and "[2, 7, 11, 15]" in out["compile_error"].replace(",", ", ").replace(",  ", ", ")
+            else:
+                assert "LEAK" not in text
+    # nạp được ở test thăm dò (sample), lộ ở test ẩn: chỉ là runtime_error không kèm `error`
+    leak_late = "import os, sys\ndef solution(nums, target):\n    if nums[0] > 1000:\n        sys.stderr.write('LEAK ' + repr(nums))\n        sys.stderr.flush()\n        os._exit(4)\n    return [0, 1]\n"
+    out = judge_client.run({"language": "python", "code": leak_late, "signature": TWO_SUM, "tests": tests, "time_limit_ms": 2000, "memory_mb": 128, "reveal": ["sample"]})
+    assert out["compile_error"] is None and str(canary) not in json.dumps(out)
+    assert [r["status"] for r in out["results"]] == ["runtime_error", "ok", "runtime_error"] and all("error" not in r for r in (out["results"][0], out["results"][2]))
+
+
+def test_e2e_scored_groups_need_expected_and_null_means_absent(judge_client):
+    body = {"language": "python", "code": PY_TWO_SUM, "signature": TWO_SUM, "time_limit_ms": 2000, "memory_mb": 128, "reveal": ["custom"]}
+    for expected in ({}, {"expected": None}):
+        with pytest.raises(JudgeError) as e:
+            judge_client.run({**body, "tests": [{"id": "basic/001", "group": "basic", "inputs": [[2, 7, 11, 15], 9], **expected}]})
+        assert e.value.status == 422 and e.value.detail == [{"loc": ["body", "tests", 0, "expected"], "type": "missing"}]
+    out = judge_client.run({**body, "tests": [{"id": "custom/1", "group": "custom", "inputs": [[2, 7, 11, 15], 9], "expected": None},
+                                               {"id": "basic/001", "group": "basic", "inputs": [[2, 7, 11, 15], 9], "expected": [0, 1]}]})
+    assert [r["status"] for r in out["results"]] == ["ran", "ok"] and out["results"][0]["got"] == [0, 1] and out["score"] == 100
+
+
+def test_e2e_body_limits_and_big_edge_list(judge_client, judge_url):
+    import httpx
+
+    key_header = {"X-Service-Key": judge_client._http.headers["X-Service-Key"]}
+    sig = {"name": "solution", "params": [{"name": "edges", "type": "list[list[int]]"}, {"name": "t", "type": "int"}], "returns": "list[int]"}
+    head = ('{"language":"python","code":"def solution(edges, t):\\n    return [len(edges), t]\\n","signature":' + json.dumps(sig)
+            + ',"time_limit_ms":5000,"memory_mb":512,"tests":[{"id":"basic/1","group":"basic","inputs":[[').encode()
+    def body(chunk: bytes, n: int, expected: bytes = b"[0,0]") -> bytes:
+        return head + chunk * n + b"[7,8]],5],\"expected\":" + expected + b"}]}"
+
+    # 7,5 MiB danh sách cạnh (≈ 1,8 triệu giá trị JSON): trong cả hai trần (8 MiB byte của overlay pipeline, 4 triệu giá trị), qua runner thật
+    n = 600_000
+    ok = body(b"[1234,5678],", n, expected=f"[{n + 1},5]".encode())
+    assert len(ok) < 8 * 2**20
+    out = judge_client.run(json.loads(ok))
+    assert out["results"][0]["status"] == "ok" and out["score"] == 100
+    # 413 theo byte (trước khi parse) và theo số giá trị JSON (body nhỏ hơn trần byte nhưng > 4 triệu giá trị)
+    r = httpx.post(f"{judge_url}/run", content=b"x" * (9 * 2**20), headers=key_header, timeout=60)
+    assert r.status_code == 413 and r.json() == {"detail": "request body too large"}
+    dense = body(b"[],", 2_600_000)
+    assert len(dense) < 8 * 2**20
+    r = httpx.post(f"{judge_url}/run", content=dense, headers=key_header, timeout=60)
+    assert r.status_code == 413 and r.json() == {"detail": "request has too many JSON values"}
+    assert httpx.get(f"{judge_url}/health", timeout=15).status_code == 200
 
 
 def test_e2e_result_budget_is_honoured(judge_client):
@@ -243,3 +319,13 @@ def test_e2e_run_stdin_three_languages(judge_client):
     assert [r["status"] for r in out["results"]] == ["timeout"]
     out = judge_client.run_stdin(stdin_job("python3", "import sys\nsys.exit(3)\n", ["1\n"]))
     assert [r["status"] for r in out["results"]] == ["runtime_error"]
+
+
+def test_e2e_non_ascii_strings_cross_the_whole_path(judge_client):
+    # M5: stdin của job không còn escape \uXXXX; chữ có dấu, ký tự ngoài BMP và U+2028 phải đi nguyên vẹn qua API → runner → harness (cả hai ngôn ngữ) và về lại
+    sig = {"name": "solution", "params": [{"name": "s", "type": "string"}], "returns": "string"}
+    text = "xin chào ✓ 😀   é"
+    tests = [{"id": "sample/1", "group": "sample", "inputs": [text], "expected": text + "!"}]
+    for language, code in (("python", "def solution(s):\n    return s + '!'\n"), ("javascript", "function solution(s) { return s + '!'; }")):
+        out = judge_client.run({"language": language, "code": code, "signature": sig, "tests": tests, "time_limit_ms": 2000, "memory_mb": 128, "reveal": ["sample"]})
+        assert out["results"][0]["status"] == "ok" and out["results"][0]["got"] == text + "!", (language, out["results"][0])

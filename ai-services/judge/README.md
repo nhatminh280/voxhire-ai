@@ -32,7 +32,7 @@ Khoá dịch vụ chỉ có ở `judge-api`, không có trong container runner; 
 | `jail` (C, mỗi test một tiến trình) | rlimit (`CPU`, `AS` = bộ nhớ + 128 MB cho Python / C++, `FSIZE` 16 MB, `NOFILE` 64, `STACK`), `oom_score_adj=1000`, `no_new_privs`, nhóm tiến trình riêng, đóng mọi fd thừa, thư mục làm việc mới (0700) xoá sau test, môi trường con chỉ `PATH LANG PYTHONHASHSEED HOME`, hết giờ thì `SIGKILL` cả nhóm | treo / vòng lặp vô hạn, ăn bộ nhớ, ghi file lớn, rò rỉ biến môi trường, thứ còn sót giữa các test |
 | seccomp (`jail.c`) | mặc định cho phép, chặn trả `EPERM`: `socket` (chỉ `socketpair(AF_UNIX)` cho JDK), `ptrace`, `process_vm_*`, `kcmp`, `pidfd_*`, `kill`/`tgkill`/`sched_*`/`prlimit64`/`setpriority` chỉ tới chính mình, `setsid`, `mount`/namespace/`pivot_root`/API mount mới, `bpf`, `perf_event_open`, `io_uring`, `userfaultfd`, `keyctl`, SysV IPC / mqueue, `F_SETOWN`/`F_SETSIG`/`O_ASYNC` (SIGIO tới tiến trình khác), `chmod`/`chown`/xattr (policy exec), `fork`/`vfork` và `clone` không phải thread (policy exec); kiến trúc lạ → kill | mạng, đọc / ghi bộ nhớ hay gửi tín hiệu tới runner và job khác, thoát sandbox qua namespace / mount, mở khoá `/work` hay `/run/judge` |
 | runner (`execute.py`, `server.py`) | `PR_SET_DUMPABLE=0` (`/proc/<runner>/{mem,fd,environ}` thuộc root), `PR_SET_CHILD_SUBREAPER` + quét hậu duệ sau mỗi job, `/work` 0550 trong lúc ứng viên chạy (không tạo / đổi tên / xoá được gì ngoài thư mục của nó), mã và file biên dịch chỉ đọc, thư mục socket 0550 sau khi bind, đọc pipe có trần (`output` 16 MB, stdout đuôi 2 KB, stderr đuôi 8 KB), ngân sách byte của trả lời, một worker (chấm thật tuần tự) | ứng viên ghi giả kết quả (chỉ được coi là đáp án của chính nó), flood stdout, tiến trình mồ côi, job này nhìn thấy job kia |
-| `judge-api` | khoá `X-Service-Key` (`hmac.compare_digest`) kiểm trước khi đọc body; body <= 64 MB; pydantic strict + kiểm theo chữ ký; 422 chỉ có `loc` + `type`; so đáp án luôn ở API (không tin runner / ứng viên về đúng sai); `ok` chỉ khi giá trị trả về đúng kiểu và đúng đáp án | ứng viên tự khai `ok`, kiểu trả về lạ (`3.0` cho `int`, `True`, `NaN`, `set`), dữ liệu người dùng lọt vào thông báo lỗi |
+| `judge-api` | khoá `X-Service-Key` (`hmac.compare_digest`) kiểm trước khi đọc body; body <= 16 MiB (prod; trần hợp đồng 64 MB) và <= 4 triệu giá trị JSON, cả hai kiểm TRƯỚC khi parse; `json.loads` chặt + pydantic strict + kiểm theo chữ ký; 422 chỉ có `loc` + `type`; so đáp án luôn ở API (không tin runner / ứng viên về đúng sai); `ok` chỉ khi giá trị trả về đúng kiểu và đúng đáp án | ứng viên tự khai `ok`, kiểu trả về lạ (`3.0` cho `int`, `True`, `NaN`, `set`), dữ liệu người dùng lọt vào thông báo lỗi |
 
 Chi tiết từng lớp: xem "Chi tiết các lớp chặn của runner / jail" bên dưới và `jail/jail.c`.
 
@@ -51,7 +51,7 @@ rồi `up.sh` lại. Không bao giờ `cat` / in `.env.judge`; code đọc khoá
 
 ```python
 from judge.client import JudgeClient, load_key
-judge = JudgeClient("http://127.0.0.1:8765", load_key("judge/.env.judge"))     # timeout_s mặc định 1800
+judge = JudgeClient("http://127.0.0.1:8765", load_key("judge/.env.judge"))     # timeout_s=None: hạn chờ tính theo từng yêu cầu (cùng công thức với hạn job của server); đặt số để ghi đè
 out = judge.run({"language": "python", "code": "...", "signature": {...}, "tests": [...], "time_limit_ms": 1500, "memory_mb": 256, "reveal": ["sample"]})
 judge.run_stdin({...}); judge.version()          # JudgeUnavailable (503 / không nối được / quá hạn) và JudgeError (mã khác 200: .status, .detail)
 ```
@@ -77,29 +77,34 @@ Request như hợp đồng 7.1: `language` (`python` | `javascript`), `code`, `s
 
 Kiểm request (sai → 422, thân `{"detail": [{"loc": [...], "type": "..."}]}`, **không** có `input` / `msg`, tối đa 50 lỗi): `code` <= 64 KB (byte UTF-8);
 1-300 test; `id` 1-64 ký tự và không trùng; `group` thuộc `sample|basic|edge|large|custom`; số input bằng số tham số và đúng kiểu từng tham số (`bool` không phải `int`, `3.0`
-không phải `int`, `int` nhận cho `float`, NaN / Infinity không hợp lệ); `expected` (nếu có) đúng kiểu `returns`; `time_limit_ms` 100-20 000; `memory_mb` 32-1 024;
+không phải `int`, `int` nhận cho `float`, NaN / Infinity không hợp lệ); `expected` đúng kiểu `returns`, và **bắt buộc** với nhóm `sample|basic|edge|large` (thiếu / `null` → 422 `type: missing`, `loc: ["body","tests",i,"expected"]`; chỉ `custom` được vắng); `time_limit_ms` 100-20 000; `memory_mb` 32-1 024;
 `reveal` chỉ chứa tên nhóm hợp lệ; `checker.type = custom` phải kèm `code` <= 64 KB; JavaScript: mọi số nguyên trong `inputs` / `expected` trong ±(2^53 − 1) (`judge.types.js_safe`).
-Surrogate lẻ trong JSON làm cả body bị từ chối (`json_invalid`). `expected: null` là **sai kiểu** (422), không phải "không có expected": thiếu khoá mới là "không có".
+Parse chặt (`json.loads` + `model_validate`, không phải `model_validate_json`): NaN / Infinity / -Infinity, surrogate lẻ (`"\ud800"` hay byte CESU-8), UTF-8 hỏng, số nguyên > 4300 chữ số làm cả body bị từ chối (`json_invalid`, `loc: ["body"]`).
+`expected: null` **là** "không có expected" (BE Python phát `null` mặc định). Vì thiếu `expected` ở nhóm chấm điểm sẽ cho `ran`, rơi khỏi `groups` và làm `score` chuẩn hoá lại (một nhóm ẩn biến mất trong im lặng) nên chỉ
+`custom` (input tự nhập) được vắng; dây chuyền muốn lấy giá trị thô thì gửi test nhóm `custom` và `custom` trong `reveal`.
 Loại lỗi `type`: các mã của pydantic (`missing`, `int_type`, `literal_error`, `too_short`, `too_long`, `json_invalid`...) và `type_mismatch`, `wrong_arity`,
 `unsafe_integer`, `duplicate_id`, `too_long` (mã quá cỡ). Khoá thừa trong body bị bỏ qua.
 
-Luồng: khoá → body (> 64 MB: 413) → kiểm request → `coerce` (int → float ở vị trí `float`) → job `function` → runner → với mỗi test:
+Luồng: khoá → body (> `JUDGE_MAX_BODY_BYTES`: 413) → số giá trị JSON (> 4 triệu: 413, chưa parse) → parse + kiểm request → `coerce` (int → float ở vị trí `float`) → job `function` → runner → với mỗi test:
 
 | Runner | `status` của API |
 |---|---|
 | `ok` + `{"value": v}` đúng kiểu `returns`, test không có `expected` | `ran` (chỉ trả `got`) |
-| `ok` + đúng kiểu + có `expected` | `ok` / `wrong` theo `checker` (custom: **một** job `check` cho cả lô các test đã chạy `ok` và có `expected`, dùng `checker.code`; checker lỗi / quá hạn / trả sai hình thì các ca đó `wrong`) |
+| `ok` + đúng kiểu + có `expected` | `ok` / `wrong` theo `checker` (custom: **một** job `check` cho cả lô các test đã chạy `ok` và có `expected`, dùng `checker.code`, hạn 10 s + 50 ms mỗi ca (tối đa 60 s); checker ném ngoại lệ ở một ca thì ca đó `wrong`; **job check hỏng** (quá hạn, hết bộ nhớ, lỗi nạp, trả sai hình) là lỗi của judge / gói kho: ghi một dòng đếm và trả **500** để BE báo `judge_error`) |
 | `ok` nhưng không giải mã được `value`, thiếu `value`, sai kiểu (`3.0` cho `int`, `True` cho `int`, `NaN`, list lồng sai...) | `wrong`; nhóm trong `reveal` có `error: "kiểu trả về không khớp: cần <kiểu>"` |
 | `timeout`, `memory`, `runtime_error` | giữ nguyên |
 | `output_limit` (output quá trần hoặc hết ngân sách trả lời) | `runtime_error` |
-| `load_error` ở **test đầu** | `compile_error` = thông điệp (<= 2 KB), **mọi** test `runtime_error`, các test còn lại không chạy |
+| `load_error` ở **test thăm dò** | `compile_error`, **mọi** test `runtime_error`, các test còn lại không chạy. Thông điệp thật (<= 2 KB) chỉ khi test thăm dò thuộc nhóm trong `reveal`; không thì thông điệp hằng "không nạp được code (lỗi cú pháp hoặc thiếu hàm solution)" |
+| `load_error` ở test khác | `runtime_error`; stderr của nó chỉ xuất hiện ở `error` khi test thuộc nhóm trong `reveal` |
 
-"Không chạy tiếp" nhờ lượt thăm dò: test đầu chạy một mình trong một job, nếu nạp được thì các test còn lại chạy trong job thứ hai (cùng một khe, ngân sách byte của trả lời là của
-cả request). `groups` đếm theo `judge.scoring.group_counts` (không tính `ran`), `score` theo `judge.scoring.score` (công thức một chỗ; ví dụ hợp đồng `88` là sai số học, công thức cho `87`;
+"Không chạy tiếp" nhờ lượt thăm dò: **test đầu tiên thuộc nhóm trong `reveal`** (không có thì test 0) chạy một mình trong một job; nếu nạp được thì các test còn lại chạy trong job thứ hai (cùng một khe, ngân sách byte của
+trả lời là của cả request). Chọn test revealed làm thăm dò vì mã ứng viên tự viết được thông điệp lỗi nạp (`print(repr(inputs), file=sys.stderr); os._exit(4)` là một `load_error` hợp lệ của runner): thăm dò là test ẩn thì
+input ẩn lọt ra `compile_error`; với test revealed thì ứng viên chỉ nhận lại input mình đã thấy. `groups` đếm theo `judge.scoring.group_counts` trên các test **có `expected`** (không tính `ran`, cũng không tính test `custom`
+không có expected dù nó trả sai kiểu), `score` theo `judge.scoring.score` (công thức một chỗ; ví dụ hợp đồng `88` là sai số học, công thức cho `87`;
 `null` khi không có nhóm ẩn). Chỉ nhóm trong `reveal` mới có `got` / `expected`.
 
 **Bổ sung so với hợp đồng 7.1 (đã duyệt, cần báo cho phiên chính):** với test trong nhóm `reveal`, và chỉ khi có: `error` (<= 2 KB đuôi stderr, hoặc câu "kiểu trả về không khớp...",
-hoặc "output vượt giới hạn") và `stdout` (<= 2 KB đuôi stdout của ứng viên); `compile_error` là thông điệp nạp lỗi (cú pháp / thiếu hàm) thay vì luôn `null`.
+hoặc "output vượt giới hạn") và `stdout` (<= 2 KB đuôi stdout của ứng viên); `compile_error` là thông điệp nạp lỗi (cú pháp / thiếu hàm; chỉ khi thăm dò thuộc nhóm revealed, không thì thông điệp hằng) thay vì luôn `null`; `expected: null` = vắng, và nhóm chấm điểm bắt buộc có `expected`.
 
 ### `POST /run_stdin`: chấm chương trình stdin (chỉ dây chuyền kiểm định)
 
@@ -119,10 +124,10 @@ Chỉ có khi `JUDGE_STDIN=1` (overlay pipeline); tắt thì route không tồn 
 | 401 | thiếu / sai `X-Service-Key` (kiểm trước khi đọc body) |
 | 404 | `/run_stdin` khi `JUDGE_STDIN` không bật |
 | 408 / 400 | body không nhận đủ trong 120 s / client bỏ giữa chừng |
-| 413 | `Content-Length` hoặc số byte thực nhận > 64 MB |
+| 413 | `Content-Length` hoặc số byte thực nhận > `JUDGE_MAX_BODY_BYTES` (mặc định 16 MiB, tối đa 64 MB); `/run` có > 4 triệu giá trị JSON (`,` + `[` + `{`), kiểm trước khi parse; khung job quá 128 MiB (`request too large for the runner`) |
 | 422 | request sai (chỉ `loc` + `type`) |
 | 503 | runner không tới được (không có socket, từ chối, hàng đợi đầy, đóng không trả lời) hoặc quá hạn job; tới trong vài ms với runner sập (connect unix socket thất bại ngay), không phải đợi hạn job |
-| 500 | job do API dựng bị runner từ chối (lỗi của API), runner trả sai hình, hoặc lỗi nội bộ; thân chỉ `{"detail": "judge internal error"}` |
+| 500 | job do API dựng bị runner từ chối (lỗi của API), runner trả sai hình, job `check` của checker custom hỏng, hoặc lỗi nội bộ; thân chỉ `{"detail": "judge internal error"}` |
 
 Hạn job gửi runner = Σ theo test (`time_limit_ms` + 1 s) + 20 s (biên dịch / nạp) + 30 s: runner **không** huỷ job đang chạy khi API bỏ đi, nên API không bỏ sớm hơn.
 
@@ -134,6 +139,7 @@ Hạn job gửi runner = Σ theo test (`time_limit_ms` + 1 s) + 20 s (biên dị
 | `JUDGE_SOCKET` | api, runner | mặc định `/run/judge/runner.sock` |
 | `JUDGE_STDIN` | api | `1` bật `/run_stdin` (chỉ overlay pipeline) |
 | `JUDGE_API_CONCURRENCY` | api | số yêu cầu chấm cùng lúc (1-32): prod 1, pipeline 4. API chạy **một** tiến trình uvicorn (semaphore nằm trong tiến trình) |
+| `JUDGE_MAX_BODY_BYTES` | api | trần byte của body: mặc định 16 MiB (prod, đặt tường minh trong compose); overlay pipeline 8 MiB (4 yêu cầu cùng lúc trong 1536m); tối đa 64 MiB (trần hợp đồng) |
 | `JUDGE_WORKERS`, `JUDGE_ALLOW_PARALLEL` | runner | prod 1 (chấm thật tuần tự); pipeline 4 + `JUDGE_ALLOW_PARALLEL=1` |
 
 Khe `JUDGE_API_CONCURRENCY` được xin **trước** khi đọc body: tối đa N body (+ bản parse) tồn tại cùng lúc; hàng chờ chỉ là coroutine rỗng. Mỗi yêu cầu `/run` đã có khoá và đã qua khe thì parse /
@@ -142,11 +148,25 @@ chấm trong luồng riêng (event loop không bị chặn, `/health` luôn tr�
 ## Bộ nhớ của API
 
 Mọi job mang `result_budget_bytes` (32 MiB cho `/run`, 64 MiB cho `/run_stdin`, 1 MiB cho job `check`): runner cắt trả lời theo byte đã mã hoá, test không còn vừa thì `output_limit`
-(→ `runtime_error`), nên API không nhận khung trả lời lớn hơn thế. Phần đắt là **body vào**: JSON số nguyên dày được parse thành đối tượng Python, đỉnh bộ nhớ đo trên stack pipeline
-(`memory.peak` của container, 1 test, ~4 byte mỗi số): body 20 MiB → 320 MiB, body 40 MiB → 606 MiB, tức khoảng **15 × cỡ body** (body + cây JSON + đối tượng Python). API thả bản đã parse
-trước khi chờ runner (trừ khi dùng checker custom, cần `inputs` cho job `check`). `/run_stdin` với stdout 40 MB: đỉnh 150 MiB.
-Hệ quả: prod (768m, 1 khe) an toàn tới body ~45 MiB số dày; pipeline (1536m, 4 khe) chỉ ~25 MiB mỗi yêu cầu khi cả 4 khe cùng bận, nên dây chuyền gom lô **<= 16 MiB** (không
-phải 32 MiB) hoặc hạ `JUDGE_API_CONCURRENCY`. Vượt thì cgroup giết `judge-api` (restart tự động, mọi yêu cầu đang bay nhận 503 / đứt kết nối). Trần cứng 64 MB (413) giữ đúng hợp đồng.
+(→ `runtime_error`), nên API không nhận khung trả lời lớn hơn thế. Phần đắt là **body vào**: JSON được parse thành đối tượng Python và mức khuếch đại **phụ thuộc hình dạng**, không chỉ cỡ body.
+Đỉnh RSS tăng thêm của toàn đường `POST /run` (một test, runner giả, gồm cả bản sao của TestClient), body 6 MiB:
+
+| Hình dạng input | Trước (`model_validate_json`) | Sau (`json.loads` + `model_validate`, thả bản parse trước khi chờ runner) |
+|---|---|---|
+| cạnh `[1234,5678],` (`list[list[int]]`) | 258 MiB (43x) | 102 MiB (17x) |
+| `[7],` | 666 MiB (111x) | 176 MiB (29x) |
+| `[1,2],` | 446 MiB (74x) | 123 MiB (21x) |
+| chuỗi `"ab",` | 115 MiB (19x) | 86 MiB (14x) |
+| float `1.5,` | 118 MiB (20x) | 92 MiB (15x) |
+| số nguyên rời | 60 MiB (10x) | 48 MiB (8x) |
+
+Body danh sách cạnh 15,6 MiB (sát trần prod 16 MiB, 3,9 triệu giá trị): trước +641 MiB (vượt 768m: cgroup giết `judge-api`), sau +256 MiB (test hồi quy
+`test_edge_list_body_at_the_cap_stays_within_the_memory_budget` chặn ở 400 MiB). Mức khuếch đại tính theo **số giá trị JSON** chứ không theo byte, nên `/run` có thêm chặn độc lập hình dạng:
+`body.count(b",") + body.count(b"[") + body.count(b"{")` <= `MAX_JSON_VALUES` = **4 000 000**, kiểm trước khi parse (413). Số này suy ra từ phép đo: tối đa ~72 byte mỗi giá trị trên toàn đường
+(cạnh 66-68, `[7]` 58, chuỗi 2 ký tự 72, float 61), 4 triệu x 72 B ≈ 290 MiB mỗi yêu cầu. Cộng nền ~60 MiB: prod 1 khe ≈ 350 MiB trong 768m; pipeline 4 khe x 290 + 60 ≈ 1,2 GiB trong 1536m.
+Đo thật trong container (`memory.peak` của cgroup, gồm nền ~35 MiB): prod (16 MiB) cạnh 14,9 MiB / 3,9 triệu giá trị → 286 MiB; pipeline (8 MiB) `[7],` 7,2 MiB / 3,8 triệu giá trị → 238 MiB.
+Trần byte: `JUDGE_MAX_BODY_BYTES` 16 MiB ở prod, 8 MiB ở overlay pipeline (T6 gom lô theo cỡ đó). `/run_stdin` không đếm giá trị (không có trường `Any`; dấu phẩy trong `stdin` / `code` là văn bản) mà chỉ
+chặn theo byte; với stdout 40 MB đỉnh của API là 150 MiB.
 
 ## Cấu trúc đã có
 
@@ -246,11 +266,13 @@ Harness Python tự đọc JSON bằng module C `_json` và tự ghi cho các ki
 - **Cùng uid giữa các worker (chỉ stack pipeline).** Ứng viên của hai job chạy song song cùng uid 10001 nên thấy được file, pipe, tiến trình của nhau. Vì vậy chấm thật chạy
   `JUDGE_WORKERS=1` (runner từ chối khởi động với nhiều worker trừ khi `JUDGE_ALLOW_PARALLEL=1`, chỉ overlay pipeline đặt; dây chuyền chỉ chạy mã trong bộ dữ liệu / lời giải do Claude viết).
   Chấm thật song song sau này cần uid riêng cho mỗi worker.
-- **Bộ nhớ của API.** Ngân sách trả lời được chặn (32 / 64 MiB) nhưng body vào thì khuếch đại ~15 lần khi parse (xem "Bộ nhớ của API"): prod 768m an toàn tới body ~45 MiB, pipeline
-  1536m với 4 khe chỉ ~25 MiB mỗi yêu cầu khi 4 khe cùng bận; vượt thì cgroup giết `judge-api` chứ không phải trả 413.
+- **Bộ nhớ của API.** Ngân sách trả lời được chặn (32 / 64 MiB); body vào bị chặn theo byte (16 MiB prod, 8 MiB pipeline) và theo số giá trị JSON (4 triệu), nên một yêu cầu tốn tối đa ~290 MiB
+  (xem "Bộ nhớ của API"). Trần hợp đồng 64 MB là trần cứng; `JUDGE_MAX_BODY_BYTES` chỉ hạ được thấp hơn. Một body hợp lệ nhưng lớn hơn trần mới (vd. 20 MiB) nhận 413, không phải chấm.
 - Một lần chấm giữ một khe cho tới khi job xong: runner không huỷ job khi API / client bỏ đi, nên yêu cầu bị client bỏ vẫn chiếm khe tới hạn của nó (Σ thời gian + 50 s).
-- Checker custom chạy cả lô trong một job `check` (hạn 10 s): một checker treo làm mọi ca của lô đó `wrong`. Checker là mã trong gói kho, vẫn chạy trong jail, không có quyền gì hơn ứng viên.
-- `expected: null` bị từ chối (422) chứ không coi là "không có expected", để một lỗi của BE không biến test ẩn thành `ran` rồi bị bỏ khỏi điểm trong im lặng.
+- Checker custom chạy cả lô trong một job `check` (hạn 10 s + 50 ms mỗi ca, tối đa 60 s): checker treo / hết bộ nhớ / lỗi nạp là lỗi của judge → 500 (BE báo `judge_error`), không phải `wrong`. Hệ quả: một `got` do ứng viên
+  tạo ra làm checker quá hạn cũng thành 500 thay vì `wrong` (bài toán nhiều đáp án với checker O(n^2) nên giữ checker nhanh). Checker là mã trong gói kho, vẫn chạy trong jail, không có quyền gì hơn ứng viên.
+- `expected: null` = vắng; nhóm `sample|basic|edge|large` bắt buộc có `expected` (422), để một lỗi của BE không biến test ẩn thành `ran` rồi bị bỏ khỏi điểm trong im lặng. Thông điệp lỗi nạp do ứng viên tự viết được nên
+  chỉ tin ở test revealed (xem trên).
 - API không có TLS và xác thực chỉ bằng khoá dùng chung; cổng chỉ publish ở `127.0.0.1`. Đưa ra ngoài host thì phải đặt sau mạng nội bộ / proxy.
 - `judge-api` ở mạng mặc định của compose (cần để publish cổng) nên container có đường ra ngoài; nó không chạy mã của ai và là nơi duy nhất giữ khoá. Runner mới là `network_mode: none`.
 - Ứng viên cùng uid với runner nhưng không còn đường ghi ra ngoài thư mục của test trong `/work`; `/run/judge` (socket của runner) được server đặt 0550 sau khi bind,

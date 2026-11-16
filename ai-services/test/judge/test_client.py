@@ -8,7 +8,8 @@ import uvicorn
 
 from judge import JUDGE_VERSION
 from judge.api.app import create_app
-from judge.client import JudgeClient, JudgeError, JudgeUnavailable, load_key
+from judge.api import service
+from judge.client import JudgeClient, JudgeError, JudgeUnavailable, load_key, request_timeout_s
 from judge.runner.protocol import RunnerUnavailable
 from test.judge.fakes import KEY, LocalRunner, case, req
 
@@ -61,7 +62,7 @@ def test_client_errors_are_typed_and_never_carry_the_key():
     with live(LocalRunner()) as url:
         bad = JudgeClient(url, "not-the-key", timeout_s=30)
         with pytest.raises(JudgeError) as e:
-            bad.run(req([case(1)]))
+            bad.run(req([case(1, expected=[0, 1])]))
         assert e.value.status == 401 and not isinstance(e.value, JudgeUnavailable)
         assert "not-the-key" not in str(e.value) and KEY not in str(e.value) and "not-the-key" not in repr(bad)
         good = JudgeClient(url, KEY, timeout_s=30)
@@ -78,10 +79,10 @@ def test_client_raises_unavailable_for_503_and_for_no_server():
 
     with live(down) as url:
         with pytest.raises(JudgeUnavailable) as e:
-            JudgeClient(url, KEY, timeout_s=30).run(req([case(1)]))
+            JudgeClient(url, KEY, timeout_s=30).run(req([case(1, expected=[0, 1])]))
         assert e.value.status == 503
     with pytest.raises(JudgeUnavailable):  # không có ai nghe
-        JudgeClient(url, KEY, timeout_s=5).run(req([case(1)]))
+        JudgeClient(url, KEY, timeout_s=5).run(req([case(1, expected=[0, 1])]))
     assert issubclass(JudgeUnavailable, JudgeError)
 
 
@@ -112,3 +113,35 @@ def test_load_key_rejects_missing_or_empty_without_echoing_the_file(tmp_path, co
     assert "do-not-print" not in str(e.value) and str(p) in str(e.value)
     with pytest.raises(FileNotFoundError):
         load_key(tmp_path / "nope")
+
+
+def test_client_timeout_follows_the_servers_job_deadline():
+    # M8: mặc định 1800 s thấp hơn hạn tối đa của server (300 test x 21 s + hai job...): hạn phải tính theo từng yêu cầu bằng cùng công thức
+    tests = [{"id": f"basic/{i}", "group": "basic", "inputs": [[1], 1], "expected": [0, 0]} for i in range(300)]
+    big = req(tests, time_limit_ms=20_000)
+    big_custom = req(tests, time_limit_ms=20_000, checker={"type": "custom", "code": "def check(i, e, g):\n    return True\n"})
+    server_worst = 2 * service.job_timeout_s({"time_limit_ms": 20_000, "tests": [None] * 150})  # hai job, mỗi job một nửa test
+    probe = service.job_timeout_s({"time_limit_ms": 20_000, "tests": [None]})
+    rest = service.job_timeout_s({"time_limit_ms": 20_000, "tests": [None] * 299})
+    check = service.job_timeout_s({"time_limit_ms": service.check_time_limit_ms(300), "tests": [None]})
+    assert request_timeout_s("/run", big) >= probe + rest and request_timeout_s("/run", big) > 1800 - 1
+    assert request_timeout_s("/run", big_custom) >= probe + rest + check
+    assert request_timeout_s("/run", big_custom) > request_timeout_s("/run", big)
+    assert request_timeout_s("/run", req([case(1)], time_limit_ms=1000)) < 300  # yêu cầu nhỏ không phải đợi cả nửa giờ
+    stdin = {"language": "python3", "code": "", "tests": [{"id": str(i), "stdin": ""} for i in range(2000)], "time_limit_ms": 2000, "memory_mb": 64}
+    assert request_timeout_s("/run_stdin", stdin) >= service.job_timeout_s({"time_limit_ms": 2000, "tests": [None] * 2000})
+    assert server_worst > 0
+    assert request_timeout_s("/run", {"nonsense": 1}) == 1800.0  # request hỏng: server trả 422 ngay
+    # client dùng nó khi không đặt timeout_s, và `timeout_s` số thì ghi đè
+    seen = []
+    c = JudgeClient("http://127.0.0.1:1", KEY)
+    c._http.request = lambda method, path, **kw: seen.append(kw["timeout"]) or (_ for _ in ()).throw(__import__("httpx").ConnectError("x"))
+    for body in (req([case(1)], time_limit_ms=1000), big):
+        with pytest.raises(JudgeUnavailable):
+            c.run(body)
+    assert seen[0].read == request_timeout_s("/run", req([case(1)], time_limit_ms=1000)) and seen[1].read == request_timeout_s("/run", big)
+    c2 = JudgeClient("http://127.0.0.1:1", KEY, timeout_s=12.5)
+    c2._http.request = c._http.request
+    with pytest.raises(JudgeUnavailable):
+        c2.run(big)
+    assert seen[2].read == 12.5

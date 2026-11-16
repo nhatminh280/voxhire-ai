@@ -6,7 +6,7 @@ target="${1:-runtime}"
 case "$target" in runtime | pipeline) ;; *) echo "usage: $0 [runtime|pipeline]" >&2; exit 2 ;; esac
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build_id="$(cd "$here" && find . -type f \
-  ! -path './tests_sandbox/*' ! -path './scripts/*' ! -name README.md ! -name 'compose*.yml' ! -name .env.judge \
+  ! -path './tests_sandbox/*' ! -path './scripts/*' ! -name README.md ! -name 'compose*.yml' ! -name '.env.judge*' \
   ! -name .gitignore ! -name .dockerignore ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 \
   | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
 echo "building voxhire-judge:${target} (build id ${build_id})" >&2

@@ -29,4 +29,4 @@ def judge_client(judge_url):
     from judge.client import JudgeClient, load_key
 
     default = Path(__file__).resolve().parents[2] / "judge" / ".env.judge"
-    return JudgeClient(judge_url, load_key(os.environ.get("JUDGE_KEY_FILE") or default), timeout_s=300)
+    return JudgeClient(judge_url, load_key(os.environ.get("JUDGE_KEY_FILE") or default))  # timeout theo từng yêu cầu

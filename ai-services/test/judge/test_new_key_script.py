@@ -60,6 +60,12 @@ def test_rejects_unknown_arguments_and_leaves_no_temp_files(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [".env.judge"]
 
 
-def test_key_file_is_git_ignored():
-    ignore = (JUDGE / ".gitignore").read_text().splitlines()
-    assert ".env.judge" in ignore
+def test_key_file_and_its_temp_names_are_git_and_docker_ignored():
+    # M6: mktemp tạo `.env.judge.XXXXXX` trong lúc ghi; nếu tiến trình chết giữa chừng, file tạm chứa khoá không được lọt vào git / ảnh
+    for name in (".gitignore", ".dockerignore"):
+        lines = (JUDGE / name).read_text().splitlines()
+        assert ".env.judge*" in lines, name
+    import fnmatch
+
+    assert fnmatch.fnmatch(".env.judge.a1B2c3", ".env.judge*") and fnmatch.fnmatch(".env.judge", ".env.judge*")
+    assert "! -name '.env.judge*'" in (JUDGE / "scripts" / "build.sh").read_text()

@@ -18,7 +18,7 @@ from judge.runner.protocol import frame_length, send_job
 from judge.scoring import group_counts, score
 from judge.types import check_value, coerce, js_safe, parse_type
 
-from .models import RunRequest, StdinRequest
+from .models import SCORED_GROUPS, RunRequest, StdinRequest
 
 Runner = Callable[[dict], dict]
 
@@ -32,18 +32,30 @@ MiB = 1024 * 1024
 RUN_BUDGET = 32 * MiB  # ngân sách byte của trả lời runner cho /run
 STDIN_BUDGET = 64 * MiB  # cho /run_stdin (stdout của chương trình stdin có thể lớn hơn)
 CHECK_BUDGET = 1 * MiB  # job check chỉ trả một danh sách bool
-CHECK_TIME_LIMIT_MS = 10_000
+CHECK_TIME_LIMIT_MS = 10_000  # cộng 50 ms mỗi ca, tối đa 60 s (xem check_time_limit_ms)
+CHECK_PER_CASE_MS = 50
+CHECK_MAX_TIME_LIMIT_MS = 60_000
 CHECK_MEMORY_MB = 1024
+
+# Lỗi nạp code chỉ được kèm thông điệp thật khi test thăm dò thuộc nhóm trong `reveal` (ứng viên đã thấy input của test đó). Thông điệp của runner
+# do chính ứng viên viết được (`os._exit(4)` sau khi in `repr(inputs)` ra stderr là một `load_error`), nên không bao giờ tin / trả nó cho test ẩn.
+COMPILE_ERROR_HIDDEN = "không nạp được code (lỗi cú pháp hoặc thiếu hàm solution)"
 
 PING_TIMEOUT_S = 3.0
 COMPILE_ALLOWANCE_S = 20.0  # bước biên dịch / nạp tối đa (COMPILE_TIME_MS của runner)
 SLACK_S = 30.0  # runner không huỷ job đang chạy khi client bỏ đi: API đợi tới hạn này rồi mới báo 503
 
 _LOC_OK = re.compile(r"[a-z_]{1,32}")
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}")  # \ud800-\udfff trong văn bản JSON (cặp hợp lệ cũng khớp: xem has_lone_surrogate)
+_SURROGATE_CHAR = re.compile("[\ud800-\udfff]")
 
 
 class JudgeInternalError(Exception):
-    """Runner trả thứ không đúng hình (số kết quả không khớp số test...). → 500."""
+    """Runner trả thứ không đúng hình (số kết quả không khớp số test...), hoặc job check hỏng. → 500."""
+
+
+class JobTooLarge(Exception):
+    """Khung job vượt trần của runner (128 MiB). → 413."""
 
 
 def log(msg: str) -> None:
@@ -65,7 +77,10 @@ def socket_runner(sock_path: str, send: Callable[[str, dict, float], dict] = sen
     """Runner thật. Connect tới unix socket thất bại ngay (không có file, bị từ chối, hàng đợi đầy) nên 503 tới trong vài ms, không phải chờ hạn job."""
 
     def run(job: dict) -> dict:
-        return send(sock_path, job, job_timeout_s(job))
+        try:
+            return send(sock_path, job, job_timeout_s(job))
+        except ValueError as e:  # send_job: khung job quá trần, trước khi kết nối
+            raise JobTooLarge(str(e)) from None
 
     return run
 
@@ -108,11 +123,13 @@ def validate_run(req: RunRequest) -> list[dict]:
                     typed = False
             if typed and js and not js_safe(t.inputs):
                 _add(errors, ("tests", i, "inputs"), "unsafe_integer")
-        if "expected" in t.model_fields_set:
-            if not check_value(ret, t.expected):
-                _add(errors, ("tests", i, "expected"), "type_mismatch")
-            elif js and not js_safe(t.expected):
-                _add(errors, ("tests", i, "expected"), "unsafe_integer")
+        if t.expected is None:  # null = vắng
+            if t.group in SCORED_GROUPS:  # vắng ở nhóm chấm điểm → `ran` → rơi khỏi `groups`, `score` chuẩn hoá lại: một nhóm ẩn biến mất trong im lặng
+                _add(errors, ("tests", i, "expected"), "missing")
+        elif not check_value(ret, t.expected):
+            _add(errors, ("tests", i, "expected"), "type_mismatch")
+        elif js and not js_safe(t.expected):
+            _add(errors, ("tests", i, "expected"), "unsafe_integer")
     return errors
 
 
@@ -125,6 +142,36 @@ def validate_stdin(req: StdinRequest) -> list[dict]:
             _add(errors, ("tests", i, "id"), "duplicate_id")
         seen.add(t.id)
     return errors
+
+
+def has_lone_surrogate(obj: object) -> bool:
+    """Có chuỗi (hoặc khoá) nào trong cây JSON chứa surrogate lẻ không? `json.loads` để lọt `"\\ud800"`; chuỗi đó không mã hoá được sang UTF-8 nên sẽ làm hỏng
+    khung gửi runner. Cặp hợp lệ (`\\ud83d\\ude00`) đã được ghép thành một ký tự nên không tính."""
+    stack = [obj]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, str):
+            if not x.isascii() and _SURROGATE_CHAR.search(x):
+                return True
+        elif isinstance(x, list):
+            stack.extend(x)
+        elif isinstance(x, dict):
+            stack.extend(x.keys())
+            stack.extend(x.values())
+    return False
+
+
+def parse_text(text: str) -> object:
+    """JSON → đối tượng Python, chặt hơn `json.loads` mặc định: NaN / Infinity / -Infinity là lỗi, surrogate lẻ là lỗi, số nguyên > 4300 chữ số là lỗi
+    (của json.loads). Ném ValueError / RecursionError khi sai."""
+
+    def reject(name: str):
+        raise ValueError(f"unexpected constant {name}")
+
+    obj = json.loads(text, parse_constant=reject)
+    if _SURROGATE_ESCAPE.search(text) and has_lone_surrogate(obj):  # tìm trên văn bản trước (rẻ); chỉ khi có mới duyệt cây
+        raise ValueError("lone surrogate")
+    return obj
 
 
 def safe_loc(loc: tuple) -> list:
@@ -165,7 +212,7 @@ def _has_float(t) -> bool:
 def _decode_value(output: str, t) -> "tuple[bool, object]":
     """`{"value": ...}` của fd 3 → (đúng kiểu `returns`?, giá trị đã coerce). Mọi thứ khác (không phải JSON, thiếu value, sai kiểu, NaN) là sai kiểu."""
     try:
-        obj = json.loads(output)
+        obj = parse_text(output)
     except (ValueError, RecursionError):
         return False, None
     if not isinstance(obj, dict) or "value" not in obj:
@@ -207,21 +254,32 @@ def _results_of(reply: dict, n: int) -> list:
     return results
 
 
-def _function_job(req: RunRequest, stdins: list, offset: int, budget: int = RUN_BUDGET) -> dict:
+def _function_job(req: RunRequest, items: list, budget: int = RUN_BUDGET) -> dict:
+    """`items`: [(vị trí test trong request, stdin)]; id của test trong job là `t<vị trí>`."""
     return {
         "mode": "function",
         "language": req.language,
         "code": req.code,
         "function_name": req.signature.name,
-        "tests": [{"id": f"t{offset + k}", "stdin": s} for k, s in enumerate(stdins)],
+        "tests": [{"id": f"t{i}", "stdin": s} for i, s in items],
         "time_limit_ms": req.time_limit_ms,
         "memory_mb": req.memory_mb,
         "result_budget_bytes": budget,
     }
 
 
+def probe_index(req: RunRequest) -> int:
+    """Test chạy một mình trước tiên để biết code có nạp được không: test đầu tiên thuộc nhóm trong `reveal` (ứng viên đã thấy input của nó nên
+    thông điệp lỗi của nó không lộ gì thêm), không có thì test 0 (thông điệp bị thay bằng hằng)."""
+    revealed = set(req.reveal)
+    for i, t in enumerate(req.tests):
+        if t.group in revealed:
+            return i
+    return 0
+
+
 def _load_message(reply: dict, first: dict) -> "str | None":
-    """Thông điệp nếu code không nạp được (runner báo lỗi biên dịch / nạp, hoặc test đầu `load_error`); không thì None."""
+    """Thông điệp nếu code không nạp được (runner báo lỗi biên dịch / nạp, hoặc test thăm dò `load_error`); không thì None."""
     ce = reply.get("compile_error")
     if ce:
         return str(ce)
@@ -230,23 +288,26 @@ def _load_message(reply: dict, first: dict) -> "str | None":
     return None
 
 
-def _run_function_tests(req: RunRequest, stdins: list, runner: Runner) -> "tuple[str | None, list]":
-    """(thông điệp nạp lỗi | None, kết quả thô từng test). Test đầu chạy một mình như "thăm dò": code không nạp được thì các test còn lại không chạy."""
-    reply = runner(_function_job(req, stdins[:1], 0))
+def _run_function_tests(req: RunRequest, stdins: list, probe: int, runner: Runner) -> "tuple[str | None, list]":
+    """(thông điệp nạp lỗi | None, kết quả thô theo đúng thứ tự test). Test thăm dò chạy một mình: code không nạp được thì các test còn lại không chạy."""
+    reply = runner(_function_job(req, [(probe, stdins[probe])]))
     if reply.get("compile_error"):
         return str(reply["compile_error"]), []
     first = _results_of(reply, 1)
     msg = _load_message(reply, first[0])
     if msg is not None:
         return msg, []
-    results = list(first)
-    if len(stdins) > 1:
+    results: list = [None] * len(stdins)
+    results[probe] = first[0]
+    rest = [i for i in range(len(stdins)) if i != probe]
+    if rest:
         # ngân sách là của CẢ request: phần còn lại sau khi trừ trả lời của lượt thăm dò (đo theo byte đã mã hoá, như runner)
         left = max(RUN_BUDGET - frame_length(first[0]), 1)
-        reply = runner(_function_job(req, stdins[1:], 1, left))
+        reply = runner(_function_job(req, [(i, stdins[i]) for i in rest], left))
         if reply.get("compile_error"):
             return str(reply["compile_error"]), []
-        results += _results_of(reply, len(stdins) - 1)
+        for i, r in zip(rest, _results_of(reply, len(rest))):
+            results[i] = r
     return None, results
 
 
@@ -260,28 +321,40 @@ def _parse_bools(output: str, n: int) -> "list[bool] | None":
     return None
 
 
+def check_time_limit_ms(cases: int) -> int:
+    return min(CHECK_MAX_TIME_LIMIT_MS, CHECK_TIME_LIMIT_MS + CHECK_PER_CASE_MS * cases)
+
+
 def _run_check(req: RunRequest, runner: Runner, cases: list) -> list:
-    """Một job `check` cho cả lô: danh sách bool theo `cases`. Checker lỗi / quá hạn / trả sai hình → mọi ca `False` (không ai được `ok` oan)."""
-    stdin = json.dumps([{"inputs": i, "expected": e, "got": g} for i, e, g in cases])
+    """Một job `check` cho cả lô: danh sách bool theo `cases`. Checker ném ngoại lệ ở một ca → ca đó False (harness lo). Job hỏng (quá hạn, hết bộ nhớ,
+    lỗi nạp, trả sai hình) là lỗi của judge / gói kho chứ không phải của ứng viên: ghi một dòng đếm (không có dữ liệu ứng viên) và ném lỗi → 500
+    để BE báo `judge_error`, thay vì lặng lẽ chấm `wrong` cả lô."""
+    stdin = json.dumps([{"inputs": i, "expected": e, "got": g} for i, e, g in cases], ensure_ascii=False)
     job = {
         "mode": "check",
         "language": "python",
         "code": req.checker.code,
         "function_name": None,
         "tests": [{"id": "check", "stdin": stdin}],
-        "time_limit_ms": CHECK_TIME_LIMIT_MS,
+        "time_limit_ms": check_time_limit_ms(len(cases)),
         "memory_mb": CHECK_MEMORY_MB,
         "result_budget_bytes": CHECK_BUDGET,
     }
     reply = runner(job)
+    status, verdicts = "bad_reply", None
+    results = reply.get("results")
     if reply.get("compile_error"):
-        return [False] * len(cases)
-    (r,) = _results_of(reply, 1)
-    if r.get("status") == "ok":
-        verdicts = _parse_bools(r.get("output") or "", len(cases))
-        if verdicts is not None:
-            return verdicts
-    return [False] * len(cases)
+        status = "compile_error"
+    elif isinstance(results, list) and len(results) == 1 and isinstance(results[0], dict):
+        status = str(results[0].get("status"))
+        if status == "ok":
+            verdicts = _parse_bools(results[0].get("output") or "", len(cases))
+            if verdicts is None:
+                status = "bad_output"
+    if verdicts is None:
+        log(f"check job failed: status={status} cases={len(cases)}")
+        raise JudgeInternalError("checker job failed")
+    return verdicts
 
 
 def process_run(req: RunRequest, runner: Runner) -> dict:
@@ -290,9 +363,9 @@ def process_run(req: RunRequest, runner: Runner) -> dict:
     params = [parse_type(p.type) for p in sig.params]
     convert = [(pt, _has_float(pt)) for pt in params]
     inputs = [[coerce(pt, v) if fl else v for (pt, fl), v in zip(convert, t.inputs)] for t in req.tests]
-    stdins = [json.dumps({"inputs": ins}) for ins in inputs]  # ASCII thuần (escape \uXXXX): khung gọn, không phụ thuộc mã hoá
+    stdins = [json.dumps({"inputs": ins}, ensure_ascii=False) for ins in inputs]  # không escape \uXXXX (phình 6-12 lần); surrogate lẻ đã bị từ chối khi parse
     revealed = set(req.reveal)
-    has_expected = ["expected" in t.model_fields_set for t in req.tests]
+    has_expected = [t.expected is not None for t in req.tests]
     ret_float = _has_float(ret)
     expected = [(coerce(ret, t.expected) if ret_float else t.expected) if h else None for t, h in zip(req.tests, has_expected)]
 
@@ -302,10 +375,12 @@ def process_run(req: RunRequest, runner: Runner) -> dict:
             t.inputs = []
         inputs = None
 
-    msg, raws = _run_function_tests(req, stdins, runner)
+    probe = probe_index(req)
+    msg, raws = _run_function_tests(req, stdins, probe, runner)
     compile_error = None
     if msg is not None:
-        compile_error = head(msg, ERROR_BYTES)
+        # chỉ test thăm dò thuộc nhóm trong reveal mới được kèm thông điệp thật; không thì hằng (thông điệp do ứng viên viết, có thể là input ẩn)
+        compile_error = head(msg, ERROR_BYTES) if req.tests[probe].group in revealed else COMPILE_ERROR_HIDDEN
         recs = [_Rec("runtime_error", 0) for _ in req.tests]
     else:
         recs = []
@@ -343,7 +418,7 @@ def process_run(req: RunRequest, runner: Runner) -> dict:
                 item["stdout"] = rec.stdout
         results.append(item)
         rec.got = None  # `got` lớn không giữ lâu hơn cần
-    groups = group_counts(results)
+    groups = group_counts([r for r, h in zip(results, has_expected) if h])  # test không có expected (chỉ `custom`) không bao giờ vào `groups`
     return {"judge_version": JUDGE_VERSION, "results": results, "groups": groups, "score": score(groups), "compile_error": compile_error}
 
 

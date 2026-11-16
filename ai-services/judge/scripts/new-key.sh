@@ -18,7 +18,7 @@ if [ -e "$target" ] && [ "$force" != 1 ]; then
   exit 1
 fi
 umask 077
-tmp="$(mktemp "$(dirname "$target")/.env.judge.XXXXXX")"  # cùng thư mục: mv là nguyên tử; mktemp tạo mode 600
+tmp="$(mktemp "$(dirname "$target")/.env.judge.XXXXXX")"  # cùng thư mục: mv là nguyên tử; mktemp tạo mode 600; tên khớp `.env.judge*` của .gitignore / .dockerignore
 trap 'rm -f "$tmp"' EXIT
 { printf 'JUDGE_KEY='; head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n'; printf '\n'; } > "$tmp"
 chmod 600 "$tmp"

@@ -91,6 +91,7 @@ def test_base_api_is_hardened_and_only_published_on_loopback():
     assert svc["restart"] == "unless-stopped"
     env = svc["environment"]
     assert env["JUDGE_API_CONCURRENCY"] == "1" and env.get("JUDGE_STDIN", "0") == "0"
+    assert env["JUDGE_MAX_BODY_BYTES"] == "16777216"  # I2: 16 MiB ở prod
     assert not any("KEY" in k for k in env)  # khoá chỉ đến từ env_file, không nằm trong compose
     assert svc["env_file"] == [{"path": ".env.judge", "required": False}]  # thiếu file: app từ chối khởi động (up.sh cảnh báo)
     hc = " ".join(svc["healthcheck"]["test"])
@@ -106,14 +107,19 @@ def test_base_api_is_hardened_and_only_published_on_loopback():
 def test_pipeline_overlay_turns_stdin_on_and_widens_api():
     ov = api(load(OVERLAY))
     assert ov["environment"]["JUDGE_STDIN"] == "1" and ov["environment"]["JUDGE_API_CONCURRENCY"] == "4"
+    assert ov["environment"]["JUDGE_MAX_BODY_BYTES"] == "8388608"  # I2: 8 MiB (4 yêu cầu cùng lúc trong 1536m)
     assert ov["mem_limit"] == ov["memswap_limit"] == "1536m"
     assert ov["image"] == "voxhire-judge:pipeline"  # up.sh pipeline chỉ dựng ảnh pipeline
     assert "ports" not in ov and "healthcheck" not in ov and "env_file" not in ov
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI not installed")
-@pytest.mark.parametrize("files, stdin, conc, mem", [([BASE], None, "1", 768 * 1024 * 1024), ([BASE, OVERLAY], "1", "4", 1536 * 1024 * 1024)], ids=["prod", "pipeline"])
-def test_rendered_config_api(files, stdin, conc, mem):
+@pytest.mark.parametrize(
+    "files, stdin, conc, mem, body",
+    [([BASE], None, "1", 768 * 1024 * 1024, "16777216"), ([BASE, OVERLAY], "1", "4", 1536 * 1024 * 1024, "8388608")],
+    ids=["prod", "pipeline"],
+)
+def test_rendered_config_api(files, stdin, conc, mem, body):
     cmd = ["docker", "compose", "-p", "voxhire-judge"]
     for f in files:
         cmd += ["-f", str(f)]
@@ -125,6 +131,7 @@ def test_rendered_config_api(files, stdin, conc, mem):
     a = svc["judge-api"]
     assert [(p["host_ip"], int(p["published"]), p["target"]) for p in a["ports"]] == [("127.0.0.1", 8765, 8000)]
     assert a["environment"].get("JUDGE_STDIN") == stdin and a["environment"]["JUDGE_API_CONCURRENCY"] == conc
+    assert a["environment"]["JUDGE_MAX_BODY_BYTES"] == body
     assert int(a["mem_limit"]) == mem == int(a["memswap_limit"])
     assert a["depends_on"]["judge-runner"]["condition"] == "service_started"
     assert "healthcheck" not in svc["judge-runner"] and "ports" not in svc["judge-runner"]

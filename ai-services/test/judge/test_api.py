@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 
 from judge import JUDGE_VERSION
 from judge.api import service
-from judge.api.app import MAX_BODY_BYTES, config_from_env, create_app
+from judge.api import app as app_module
+from judge.api.app import DEFAULT_MAX_BODY_BYTES, HARD_MAX_BODY_BYTES, MAX_JSON_VALUES, config_from_env, create_app
 from judge.runner.protocol import RunnerRejected, RunnerUnavailable
 from test.judge.fakes import ECHO_SIG, GOOD, HDR, KEY, TWO_SUM, LocalRunner, MiB, case, make_client, paths, post, raw, req
 
@@ -53,6 +54,15 @@ def test_app_refuses_empty_key(bad):
 def test_config_from_env():
     cfg = config_from_env({"JUDGE_KEY": "k"})
     assert (cfg.key, cfg.allow_stdin, cfg.concurrency, cfg.socket) == ("k", False, 1, "/run/judge/runner.sock")
+    assert cfg.max_body_bytes == 16 * MiB  # I2: mặc định 16 MiB (prod); overlay pipeline đặt 8 MiB
+    assert config_from_env({"JUDGE_KEY": "k", "JUDGE_MAX_BODY_BYTES": "8388608"}).max_body_bytes == 8 * MiB
+    assert config_from_env({"JUDGE_KEY": "k", "JUDGE_MAX_BODY_BYTES": str(64 * MiB)}).max_body_bytes == 64 * MiB
+    assert config_from_env({"JUDGE_KEY": "k", "JUDGE_MAX_BODY_BYTES": ""}).max_body_bytes == 16 * MiB
+    for bad in ("0", "-5", "abc", "1.5", str(64 * MiB + 1), "1023"):
+        with pytest.raises(ValueError, match="JUDGE_MAX_BODY_BYTES"):
+            config_from_env({"JUDGE_KEY": "k", "JUDGE_MAX_BODY_BYTES": bad})
+    with pytest.raises(ValueError):
+        create_app(LocalRunner(), KEY, False, max_body_bytes=64 * MiB + 1)
     cfg = config_from_env({"JUDGE_KEY": "k", "JUDGE_STDIN": "1", "JUDGE_API_CONCURRENCY": "4", "JUDGE_SOCKET": "/x/y.sock"})
     assert (cfg.allow_stdin, cfg.concurrency, cfg.socket) == (True, 4, "/x/y.sock")
     assert config_from_env({"JUDGE_KEY": "k", "JUDGE_STDIN": "0"}).allow_stdin is False
@@ -146,7 +156,8 @@ def test_validation_rules():
     _expect_422(c, req([case(1, inputs=[[1, 2], 3.0])]), ("tests", 0, "inputs", 1), "type_mismatch")  # 3.0 không phải int
     _expect_422(c, req([case(1, inputs=[[1, 2], True])]), ("tests", 0, "inputs", 1), "type_mismatch")  # bool không phải int
     _expect_422(c, req([case(1, inputs=[[1, 2], 3], expected=["a"])]), ("tests", 0, "expected"), "type_mismatch")
-    _expect_422(c, req([case(1, inputs=[[1, 2], 3], expected=None)]), ("tests", 0, "expected"), "type_mismatch")
+    _expect_422(c, req([case(1, inputs=[[1, 2], 3], expected=None)]), ("tests", 0, "expected"), "missing")  # null = vắng; nhóm chấm điểm bắt buộc có
+    _expect_422(c, req([case(1, "custom", inputs=[[1, 2], 3], expected=["a"])]), ("tests", 0, "expected"), "type_mismatch")
     _expect_422(c, req([case(1, inputs=[[1, [2]], 3])]), ("tests", 0, "inputs", 0), "type_mismatch")
     # NaN / Infinity (python json chấp nhận) không phải số hợp lệ
     nan_body = json.dumps(req([case(1)])).replace("[2, 7, 11, 15]", "[NaN, Infinity]")
@@ -155,6 +166,28 @@ def test_validation_rules():
     fsig = {"name": "solution", "params": [{"name": "x", "type": "float"}], "returns": "float"}
     assert post(c, req([case(1, inputs=[2], expected=2)], signature=fsig)).status_code == 200  # int nhận cho float
     _expect_422(c, req([case(1, inputs=[None])], signature=fsig), ("tests", 0, "inputs", 0), "type_mismatch")
+
+
+@pytest.mark.parametrize("group", ["sample", "basic", "edge", "large"])
+def test_scored_groups_must_have_expected(group):
+    # I3: thiếu expected ở nhóm chấm điểm sẽ thành `ran` rồi biến khỏi `groups` và `score` chuẩn hoá lại: nhóm ẩn biến mất trong im lặng → 422
+    c = make_client()
+    for t in (case(1, group), case(1, group, expected=None)):
+        r = post(c, req([case(0, "basic", expected=[0, 1]), t]))
+        assert r.status_code == 422, (group, r.text[:200])
+        assert paths(r) == [(("body", "tests", 1, "expected"), "missing")]
+    assert post(c, req([case(1, group, expected=[0, 1])])).status_code == 200
+
+
+def test_custom_group_may_lack_expected_and_null_means_absent():
+    runner = LocalRunner()
+    c = make_client(runner)
+    absent = case(1, "custom", inputs=[[1, 2], 3])
+    null = case(2, "custom", inputs=[[1, 2], 3], expected=None)  # Python BE: pydantic model_dump() phát "expected": null
+    out = post(c, req([absent, null, case(3, "basic", expected=[0, 1])], reveal=["custom"])).json()
+    assert [r["status"] for r in out["results"]] == ["ran", "ran", "ok"]
+    assert out["results"][1]["got"] == [0, 1] and "expected" not in out["results"][1]
+    assert out["groups"] == {"basic": {"passed": 1, "total": 1}} and out["score"] == 100
 
 
 def test_validation_errors_are_capped():
@@ -200,7 +233,7 @@ def test_body_over_limit_413():
     small = json.dumps(req([case(1, expected=[0, 1])])).encode()
     assert len(small) < 2048
     assert c.post("/run", content=small, headers=HDR).status_code == 200
-    assert MAX_BODY_BYTES == 64 * MiB
+    assert HARD_MAX_BODY_BYTES == 64 * MiB and DEFAULT_MAX_BODY_BYTES == 16 * MiB  # trần hợp đồng 64 MB; mặc định của API 16 MiB (I2)
 
 
 # ---------------------------------------------------------------------------------------------------------------- hình dạng hợp đồng
@@ -244,7 +277,7 @@ def test_job_sent_to_runner():
     c = make_client(runner)
     fsig = {"name": "area", "params": [{"name": "r", "type": "float"}, {"name": "xs", "type": "list[float]"}], "returns": "float"}
     code = "def area(r, xs):\n    return r * 2\n"
-    body = req([case(1, "basic", inputs=[2, [1, 2.5]], expected=4.0), case(2, "edge", inputs=[0.5, []])], code=code, signature=fsig)
+    body = req([case(1, "basic", inputs=[2, [1, 2.5]], expected=4.0), case(2, "edge", inputs=[0.5, []], expected=1.0)], code=code, signature=fsig)
     body["time_limit_ms"], body["memory_mb"] = 700, 128
     assert post(c, body).status_code == 200
     probe_and_rest = runner.function_jobs  # thăm dò test đầu + phần còn lại
@@ -368,13 +401,15 @@ def test_load_error_becomes_compile_error():
     assert out["groups"]["basic"] == {"passed": 0, "total": 2}
     assert len(runner.function_jobs) == 1 and len(runner.function_jobs[0]["tests"]) == 1  # test đầu là "thăm dò": các test còn lại không chạy
     assert out["results"][0]["expected"] == [0, 1] and "expected" not in out["results"][1]  # reveal vẫn áp dụng
-    # thiếu hàm
+    # thiếu hàm: thông điệp thật chỉ khi test thăm dò thuộc nhóm trong reveal; không thì thông điệp hằng (I1)
+    out = post(make_client(), req(tests, code="x = 1\n", reveal=["sample"])).json()
+    assert "solution" in out["compile_error"] and "KeyError" in out["compile_error"] and {r["status"] for r in out["results"]} == {"runtime_error"}
     out = post(make_client(), req(tests, code="x = 1\n")).json()
-    assert "solution" in out["compile_error"] and {r["status"] for r in out["results"]} == {"runtime_error"}
+    assert out["compile_error"] == service.COMPILE_ERROR_HIDDEN and "solution" in out["compile_error"]
     # thông điệp dài bị cắt ở 2 KB
     long_msg = LocalRunner(overrides={"t0": {"stderr": "E" * 9000}})
-    out = post(make_client(long_msg), req(tests, code="def solution(:\n")).json()
-    assert 0 < len(out["compile_error"].encode()) <= 2048
+    out = post(make_client(long_msg), req(tests, code="def solution(:\n", reveal=["sample"])).json()
+    assert 0 < len(out["compile_error"].encode()) <= 2048 and out["compile_error"].startswith("EEE")
     # chạy thử chỉ có sample → score null dù lỗi biên dịch
     out = post(c, req([case(1, "sample", expected=[0, 1])], code="def solution(:\n")).json()
     assert out["score"] is None and out["compile_error"]
@@ -390,8 +425,11 @@ def test_compile_error_reported_by_runner_job():
     def runner(job):
         return {"compile_error": "boom " * 1000, "results": []}
 
-    out = post(make_client(runner), req([case(1, "basic", expected=[0, 1]), case(2, "edge", expected=[0, 1])])).json()
-    assert out["compile_error"] and len(out["compile_error"].encode()) <= 2048
+    tests = [case(1, "basic", expected=[0, 1]), case(2, "edge", expected=[0, 1])]
+    out = post(make_client(runner), req(tests, reveal=["basic"])).json()
+    assert out["compile_error"] and len(out["compile_error"].encode()) <= 2048 and out["compile_error"].startswith("boom")
+    out = post(make_client(runner), req(tests)).json()
+    assert out["compile_error"] == service.COMPILE_ERROR_HIDDEN
     assert [r["status"] for r in out["results"]] == ["runtime_error", "runtime_error"] and out["score"] == 0
 
 
@@ -412,22 +450,30 @@ def test_custom_checker_uses_check_job():
     job = checks[0]
     assert job["language"] == "python" and job["code"] == code and job["function_name"] is None
     assert len(job["tests"]) == 1 and job["result_budget_bytes"] <= 32 * MiB
+    assert job["time_limit_ms"] == 10_000 + 50 * 2  # thời gian của checker theo số ca
     cases = json.loads(job["tests"][0]["stdin"])
     assert cases == [
         {"inputs": [[2, 7, 11, 15], 9], "expected": [1, 0], "got": [0, 1]},
         {"inputs": [[2, 7, 11, 15], 9], "expected": [2, 3], "got": [0, 1]},
     ]
     assert out["groups"] == {"basic": {"passed": 1, "total": 2}, "edge": {"passed": 0, "total": 1}}
-    # checker không chạy được (job check lỗi / quá hạn / trả sai độ dài) → các ca đó wrong, không ok
+    # M4: job check hỏng (quá hạn, hết bộ nhớ, lỗi nạp, trả sai hình) là lỗi của judge/gói kho, không phải lỗi của ứng viên → 500 để BE báo judge_error
     for bad in (
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("timeout")}]},
+        lambda j: {"compile_error": None, "results": [{"id": "x", **raw("memory")}]},
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("ok", output="[true]")}]},
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("ok", output='[1, true]')}]},
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("ok", output='"yes"')}]},
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("load_error", stderr="x")}]},
+        lambda j: {"compile_error": "boom", "results": []},
+        lambda j: {"compile_error": None, "results": []},
     ):
-        out = post(make_client(LocalRunner(check_result=bad)), req(tests[:2], checker={"type": "custom", "code": code})).json()
-        assert [r["status"] for r in out["results"]] == ["wrong", "wrong"], out
+        r = post(make_client(LocalRunner(check_result=bad)), req(tests[:2], checker={"type": "custom", "code": code}))
+        assert r.status_code == 500 and r.json() == {"detail": "judge internal error"}, r.text
+    # checker ném ngoại lệ ở từng ca vẫn chỉ là `wrong` cho ca đó
+    raising = "def check(inputs, expected, got):\n    if expected == [2, 3]:\n        raise RuntimeError('boom')\n    return True\n"
+    out = post(make_client(), req(tests[:2], checker={"type": "custom", "code": raising})).json()
+    assert [r["status"] for r in out["results"]] == ["ok", "wrong"]
     # không có test nào cần checker → không gửi job check
     runner = LocalRunner()
     post(make_client(runner), req([case(1, "custom", inputs=[[1, 2], 3])], checker={"type": "custom", "code": code}))
@@ -779,3 +825,233 @@ def test_run_stdin_validation():
     bad(memory_mb=1025)
     bad(code="x" * (service.MAX_STDIN_CODE_BYTES + 1))
     assert post(c, {**STDIN_BODY, "tests": [{"id": str(i), "stdin": "1\n"} for i in range(2000)]}, path="/run_stdin").status_code == 200
+
+
+# ---------------------------------------------------------------------------------------------------------------- I1: compile_error không lộ input ẩn
+
+CANARY = 31415926
+HIDDEN_INPUTS = [[CANARY, 27182818], 26]
+
+
+def leaky_runner(job):
+    """Ứng viên in `repr(inputs)` ra stderr rồi `os._exit(4)`: runner báo `load_error` kèm stderr đó cho MỌI test mà nó chạy."""
+    return {"compile_error": None, "results": [{"id": t["id"], **raw("load_error", stderr="LEAK " + t["stdin"])} for t in job["tests"]]}
+
+
+def canary_tests():
+    return [
+        case(0, "basic", inputs=HIDDEN_INPUTS, expected=[0, 1]),  # test ĐẦU là test ẩn
+        case(1, "sample", inputs=[[1, 2], 3], expected=[0, 1]),
+        case(2, "edge", inputs=HIDDEN_INPUTS, expected=[0, 1]),
+    ]
+
+
+def test_compile_error_never_leaks_hidden_inputs():
+    runner = LocalRunner()
+    runner.__class__  # noqa: B018  (giữ tên cho thông báo lỗi)
+    jobs: list = []
+
+    def spy(job):
+        jobs.append(job)
+        return leaky_runner(job)
+
+    c = make_client(spy)
+    r = post(c, req(canary_tests(), reveal=["sample"]))
+    assert r.status_code == 200
+    assert str(CANARY) not in r.text, r.text  # tìm trong cả thân phản hồi, không chỉ `compile_error`
+    out = r.json()
+    assert out["compile_error"].startswith("LEAK") and "[[1, 2], 3]" in out["compile_error"]  # chỉ input của test sample (ứng viên đã thấy)
+    assert [r["status"] for r in out["results"]] == ["runtime_error"] * 3
+    assert len(jobs) == 1 and [t["id"] for t in jobs[0]["tests"]] == ["t1"]  # thăm dò = test đầu tiên thuộc nhóm trong reveal
+    assert str(CANARY) not in json.dumps(jobs[0])  # test ẩn không được chạy tiếp
+    # không nhóm nào được reveal: thông điệp hằng, và không có "LEAK" nào trong phản hồi
+    jobs.clear()
+    r = post(c, req(canary_tests()))
+    out = r.json()
+    assert out["compile_error"] == service.COMPILE_ERROR_HIDDEN and "LEAK" not in r.text and str(CANARY) not in r.text
+    assert len(jobs) == 1 and [t["id"] for t in jobs[0]["tests"]] == ["t0"]  # không có test revealed: thăm dò là test 0
+    assert out["score"] == 0
+
+
+def test_hidden_test_stderr_never_reaches_the_response_after_a_good_probe():
+    def selective(job):
+        # test sample nạp được; mọi test khác (ẩn) lộ input qua stderr + exit 4
+        results = []
+        for t in job["tests"]:
+            leak = str(CANARY) in t["stdin"]
+            results.append({"id": t["id"], **(raw("load_error", stderr="LEAK " + t["stdin"]) if leak else raw("ok", [0, 1]))})
+        return {"compile_error": None, "results": results}
+
+    r = post(make_client(selective), req(canary_tests(), reveal=["sample"]))
+    out = r.json()
+    assert out["compile_error"] is None and str(CANARY) not in r.text and "LEAK" not in r.text
+    assert [x["status"] for x in out["results"]] == ["runtime_error", "ok", "runtime_error"]
+    assert all("error" not in x for x in out["results"] if x["group"] != "sample")  # nhóm ẩn không có `error`
+    # nhóm revealed vẫn thấy stderr của chính nó
+    r2 = post(make_client(selective), req(canary_tests(), reveal=["sample", "basic"]))
+    assert str(CANARY) in r2.text  # basic được reveal: chính nó được xem lại input của mình (đã reveal)
+
+
+def test_probe_is_the_first_revealed_test_and_results_keep_their_order():
+    runner = LocalRunner()
+    tests = [case(0, "basic", expected=[0, 1]), case(1, "edge", expected=[0, 1]), case(2, "sample", expected=[0, 1]), case(3, "custom", inputs=[[1, 2], 3])]
+    out = post(make_client(runner), req(tests, reveal=["sample", "custom"])).json()
+    assert [t["id"] for t in runner.function_jobs[0]["tests"]] == ["t2"]
+    assert [t["id"] for t in runner.function_jobs[1]["tests"]] == ["t0", "t1", "t3"]
+    assert [r["id"] for r in out["results"]] == [t["id"] for t in tests]
+    assert [r["status"] for r in out["results"]] == ["ok", "ok", "ok", "ran"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- I2: parse + giới hạn số giá trị
+
+
+def test_json_values_guard_rejects_with_413_before_parsing(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("body was parsed before the value guard")
+
+    runner = LocalRunner()
+    c = make_client(runner, max_json_values=40)
+    ok_body = json.dumps(req([case(1, expected=[0, 1])]))
+    n = ok_body.count(",") + ok_body.count("[") + ok_body.count("{")
+    assert n < 40
+    assert post(c, req([case(1, expected=[0, 1])])).status_code == 200
+    monkeypatch.setattr(app_module, "parse_json_body", boom)
+    flat = req([case(1, inputs=[list(range(60)), 5], expected=[0, 1])])
+    r = post(c, flat)
+    assert r.status_code == 413 and r.json() == {"detail": "request has too many JSON values"}
+    assert len(runner.jobs) == 1  # chỉ lần 200 ở trên
+    # đúng bằng giới hạn thì qua (đếm `,` + `[` + `{`)
+    monkeypatch.undo()
+    exact = req([case(1, inputs=[list(range(20)), 5], expected=[0, 1])])
+    body = json.dumps(exact)
+    units = body.count(",") + body.count("[") + body.count("{")
+    assert post(make_client(max_json_values=units), exact).status_code == 200
+    assert post(make_client(max_json_values=units - 1), exact).status_code == 413
+    assert MAX_JSON_VALUES == 4_000_000
+    # /run_stdin chỉ giới hạn theo byte (dấu phẩy trong `code` / `stdin` là văn bản bình thường)
+    c2 = make_client(LocalRunner(stdin_result=stdin_ok), allow_stdin=True, max_json_values=10)
+    commas = {**STDIN_BODY, "code": "# " + "," * 100 + "\nprint(1)"}
+    assert post(c2, commas, path="/run_stdin").status_code == 200
+
+
+def test_body_is_parsed_strictly():
+    c = make_client()
+    good = json.dumps(req([case(1, expected=[0, 1])]))
+    assert c.post("/run", content=good, headers=HDR).status_code == 200
+    for label, bad in (
+        ("NaN", good.replace("[2, 7, 11, 15]", "[NaN, 1]")),
+        ("Infinity", good.replace("[2, 7, 11, 15]", "[Infinity, 1]")),
+        ("-Infinity", good.replace("[2, 7, 11, 15]", "[-Infinity, 1]")),
+        ("lone high surrogate", good.replace("def solution", "\\ud800 def solution")),
+        ("lone low surrogate", good.replace("def solution", "\\udc00 def solution")),
+        ("trailing garbage", good + " x"),
+        ("5000-digit int", good.replace("[2, 7, 11, 15]", "[" + "9" * 5000 + "]")),
+        ("not an object", "[1, 2]"),
+        ("empty", ""),
+    ):
+        r = c.post("/run", content=bad.encode(), headers=HDR)
+        assert r.status_code == 422, (label, r.status_code)
+        assert all(set(e) == {"loc", "type"} for e in r.json()["detail"]), label
+    # surrogate lẻ bằng byte thô (CESU-8 ED A0 80) và UTF-8 hỏng: không lọt qua `surrogatepass` của json.loads(bytes)
+    for raw_bad in (good.encode().replace(b"def solution", b"\xed\xa0\x80 def solution"), b'{"a": "\xff\xfe"}'):
+        assert c.post("/run", content=raw_bad, headers=HDR).status_code == 422
+    # cặp surrogate hợp lệ (emoji) và `\\ud800` là văn bản (dấu gạch chéo đã escape) thì qua
+    pair = good.replace("def solution", "# \\ud83d\\ude00 \\\\ud800\\ndef solution")
+    assert c.post("/run", content=pair.encode(), headers=HDR).status_code == 200
+
+
+def peak_delta_mib(script: str) -> "tuple[str, float]":
+    """Chạy `script` trong tiến trình con; nó in dòng cuối `<kết quả> <MiB tăng của đỉnh RSS>`."""
+    import subprocess
+    import sys
+
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300, cwd=os.getcwd())
+    assert out.returncode == 0, out.stderr[-1500:]
+    what, mib = out.stdout.split()[-2:]
+    return what, float(mib)
+
+
+EDGE_LIST_SCRIPT = r"""
+import json, os, sys
+sys.path.insert(0, ".")
+from fastapi.testclient import TestClient
+from judge.api.app import create_app
+
+n_edges = 1_300_000  # [1234,5678], x 1,3 triệu ≈ 15,6 MiB, ≈ 3,9 triệu giá trị JSON: sát trần 16 MiB của prod
+body = (b'{"language": "python", "code": "def solution(edges, t):\\n    return [0, 1]\\n", "signature": {"name": "solution", "params": '
+        b'[{"name": "edges", "type": "list[list[int]]"}, {"name": "t", "type": "int"}], "returns": "list[int]"}, "time_limit_ms": 1500, '
+        b'"memory_mb": 256, "tests": [{"id": "basic/1", "group": "basic", "inputs": [[' + b"[1234,5678]," * n_edges + b"[7,8]], 5], "
+        b'"expected": [0, 1]}]}')
+assert len(body) < 16 * 2**20, len(body)
+
+def runner(job):
+    return {"compile_error": None, "results": [{"id": t["id"], "status": "ok", "time_ms": 1, "max_rss_kb": 1, "exit_code": 0, "signal": None,
+            "output": '{"value": [0, 1]}', "stdout": "", "stderr": ""} for t in job["tests"]]}
+
+def rss_mib():
+    for line in open("/proc/self/status"):
+        if line.startswith("VmRSS"):
+            return int(line.split()[1]) / 1024
+
+def hwm_mib():
+    for line in open("/proc/self/status"):
+        if line.startswith("VmHWM"):
+            return int(line.split()[1]) / 1024
+
+app = create_app(runner, "k" * 16, False, max_body_bytes=16 * 2**20)
+client = TestClient(app)
+client.get("/health")
+open("/proc/self/clear_refs", "w").write("5")  # đặt lại đỉnh RSS: chỉ đo từ lúc gửi body
+base = rss_mib()
+r = client.post("/run", content=body, headers={"X-Service-Key": "k" * 16, "Content-Type": "application/json"})
+print(r.status_code, round(hwm_mib() - base))
+"""
+
+
+def test_edge_list_body_at_the_cap_stays_within_the_memory_budget():
+    # I2: `model_validate_json` giữ ~75 lần cỡ body cho list[list[int]] (6 MiB → +448 MiB toàn đường /run; ở trần 16 MiB prod 768m bị giết).
+    # Đường mới (json.loads + model_validate + thả bản đã parse trước khi chờ runner) phải giữ đỉnh dưới 400 MiB cho body 15,6 MiB
+    # (đo ~215 MiB gồm cả bản sao của TestClient); đường cũ vượt xa mức này.
+    status, mib = peak_delta_mib(EDGE_LIST_SCRIPT)
+    assert status == "200", status
+    assert mib < 400, f"peak RSS grew {mib} MiB"
+
+
+# ---------------------------------------------------------------------------------------------------------------- M5, M7, M8
+
+
+def test_stdin_json_keeps_non_ascii_unescaped_and_oversize_frame_is_413():
+    runner = LocalRunner()
+    sig = {"name": "solution", "params": [{"name": "s", "type": "string"}], "returns": "string"}
+    code = "def solution(s):\n    return s\n"
+    c = make_client(runner)
+    assert post(c, req([case(1, inputs=["xin chào ✓ 😀"], expected="xin chào ✓ 😀")], code=code, signature=sig)).status_code == 200
+    stdin = runner.function_jobs[0]["tests"][0]["stdin"]
+    assert "xin chào ✓ 😀" in stdin and "\\u" not in stdin  # không phình 6-12 lần vì \uXXXX
+    assert json.loads(stdin) == {"inputs": ["xin chào ✓ 😀"]}
+
+    def too_big(sock_path, job, timeout_s):
+        raise ValueError("job of 999999999 bytes exceeds the 134217728 byte limit")
+
+    c = make_client(service.socket_runner("/x.sock", send=too_big))
+    r = post(c, req([case(1, expected=[0, 1])]))
+    assert r.status_code == 413 and r.json() == {"detail": "request too large for the runner"}
+    stdin_body = {**STDIN_BODY}
+    assert post(make_client(service.socket_runner("/x.sock", send=too_big), allow_stdin=True), stdin_body, path="/run_stdin").status_code == 413
+
+
+def test_groups_count_only_tests_that_had_expected():
+    # M7: test `custom` không có expected mà trả sai kiểu bị `wrong`, nhưng không được tạo mục `custom` trong `groups`
+    over = {"t0": raw(output='{"value": 3.0}')}
+    out = post(make_client(LocalRunner(overrides=over)), req([case(1, "custom", inputs=[[1, 2], 3]), case(2, "basic", expected=[0, 1])])).json()
+    assert out["results"][0]["status"] == "wrong"
+    assert out["groups"] == {"basic": {"passed": 1, "total": 1}} and out["score"] == 100
+    # custom có expected thì vẫn được đếm trong `groups` (nhưng không tính điểm)
+    out = post(make_client(), req([case(1, "custom", inputs=[[2, 7, 11, 15], 9], expected=[0, 1]), case(2, "basic", expected=[0, 1])])).json()
+    assert out["groups"] == {"custom": {"passed": 1, "total": 1}, "basic": {"passed": 1, "total": 1}} and out["score"] == 100
+
+
+def test_check_time_limit_scales_with_cases():
+    assert service.check_time_limit_ms(1) == 10_050
+    assert service.check_time_limit_ms(300) == 25_000
+    assert service.check_time_limit_ms(10**6) == 60_000
