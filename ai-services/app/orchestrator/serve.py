@@ -101,8 +101,10 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
     app.state.store = store
 
     @app.exception_handler(RequestValidationError)
-    async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return JSONResponse({"detail": safe_errors(exc)}, status_code=422)  # never the ``input``
+    async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+        body_field = getattr(request.scope.get("route"), "body_field", None)  # the model the route validates
+        root = getattr(getattr(body_field, "field_info", None), "annotation", None)
+        return JSONResponse({"detail": safe_errors(exc, root)}, status_code=422)  # never the ``input``
 
     @app.get("/health")
     async def health() -> dict[str, str]:

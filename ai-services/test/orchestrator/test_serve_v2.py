@@ -341,3 +341,26 @@ def test_422_never_echoes_client_dict_keys(client):
     body = {**BODY, "screening": {**BODY["screening"], "weights": {"KHOA-BI-MAT": 1}}}
     r = client.post("/sessions", json=body, headers=HB)
     assert r.status_code == 422 and "KHOA-BI-MAT" not in r.text
+
+
+def test_422_hides_a_dict_key_whose_value_is_wrong(client):
+    def post(weights):
+        body = {**BODY, "screening": {**BODY["screening"], "weights": weights}}
+        return client.post("/sessions", json=body, headers=HB)
+
+    r = post({"KHOA-BI-MAT": "abc"})  # bad key and bad value
+    assert r.status_code == 422 and "KHOA-BI-MAT" not in r.text
+    assert r.json()["detail"] == [
+        {"loc": ["screening", "weights", "[key]"], "type": "enum"},
+        {"loc": ["screening", "weights", "[key]"], "type": "float_parsing"},
+    ]
+    r = post({"problem_solving": "abc"})  # a valid key with a bad value is hidden too
+    assert r.json()["detail"] == [{"loc": ["screening", "weights", "[key]"], "type": "float_parsing"}]
+
+
+def test_code_snapshot_with_file_paths_is_refused_without_echoing_them(client):
+    _create(client)
+    event = {"type": "code_snapshot", "event_id": "e-snap", "files": {"SECRET/path.py": 5}}
+    for headers in (HB, HW):  # a v1-only event: refused before its body is read
+        r = client.post(EVENTS, json=event, headers=headers)
+        assert r.status_code == 422 and "SECRET" not in r.text and "path.py" not in r.text

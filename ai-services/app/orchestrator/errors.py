@@ -6,10 +6,12 @@ They carry no candidate text: ``safe_errors`` keeps only where a validation erro
 from __future__ import annotations
 
 import logging
-from typing import Any, Protocol
+from collections.abc import Sequence
+from types import UnionType
+from typing import Annotated, Any, ForwardRef, Protocol, Union, get_args, get_origin
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -42,22 +44,74 @@ class Conflict(Exception):
     """The ``session_id`` exists and the body is not the same one (409)."""
 
 
-def _safe_loc(loc: tuple | list) -> list:
-    """``loc`` without a client-chosen dict key: pydantic marks a bad key with a trailing ``"[key]"``
-    segment, and the segment before it is the key itself, so that one becomes ``"[key]"`` and the marker goes."""
+_ROUTE_SEGMENTS = frozenset({"body", "query", "path", "header", "cookie"})  # FastAPI's own first loc part
+_KEY = "[key]"
+
+
+def _flatten(tp: Any) -> list[Any]:
+    """The concrete alternatives of an annotation: ``Annotated`` and unions opened, ``None`` and forward refs dropped."""
+    origin = get_origin(tp)
+    if origin is Annotated:
+        return _flatten(get_args(tp)[0])
+    if origin is Union or origin is UnionType:
+        return [alt for arg in get_args(tp) for alt in _flatten(arg)]
+    if tp is None or tp is type(None) or isinstance(tp, (str, ForwardRef)):
+        return []
+    return [tp]
+
+
+def _step(types: list[Any], seg: Any) -> tuple[Any, list[Any]]:
+    """What ``loc`` segment ``seg`` is under any of ``types``: ``(segment to show, the types below it)``.
+
+    A string that is a model field (or the tag of a union member) is kept; a string under a dict is the client's
+    key and becomes ``"[key]"``; so does a string that fits nothing. Ints (list indices, int keys) are kept."""
+    found: list[tuple[Any, list[Any]]] = []
+    for tp in (alt for t in types for alt in _flatten(t)):
+        origin, args = get_origin(tp), get_args(tp)
+        if isinstance(tp, type) and issubclass(tp, BaseModel) and isinstance(seg, str):
+            field = tp.model_fields.get(seg)
+            tag = tp.model_fields.get("type")
+            if field is not None:
+                found.append((seg, [field.annotation]))
+            elif seg == tp.__name__ or (tag is not None and seg in get_args(tag.annotation)):
+                found.append((seg, [tp]))  # the tag pydantic puts in ``loc`` for a union member
+        elif origin is dict and len(args) == 2:
+            found.append((_KEY if isinstance(seg, str) else seg, [args[1]]))
+        elif origin in (list, set, frozenset, tuple, Sequence) and isinstance(seg, int):
+            found.append((seg, list(args)))
+    if not found:
+        return (_KEY if isinstance(seg, str) else seg), []
+    shown = _KEY if any(f[0] == _KEY for f in found) else found[0][0]
+    return shown, [t for f in found if f[0] == shown for t in f[1]]
+
+
+def _safe_loc(loc: tuple | list, root: Any = None) -> list:
+    """``loc`` without anything the client chose.
+
+    Pydantic puts the key of a dict in ``loc`` for an error in the dict's value, and for an error in the key
+    itself it adds a ``"[key]"`` marker after it. ``root`` is the type that was validated: its schema is walked
+    alongside ``loc`` so a dict key becomes ``"[key]"`` and a marker folds into the segment before it. Without
+    ``root`` only FastAPI's own first part (``body``, ``path``...) is kept; any other string is hidden."""
     out: list = []
-    for part in loc:
-        if part == "[key]" and out:
-            out[-1] = "[key]"
+    types = [root] if root is not None else []
+    for i, seg in enumerate(loc):
+        if seg == _KEY and out:
+            out[-1] = _KEY
+        elif i == 0 and seg in _ROUTE_SEGMENTS:
+            out.append(seg)
         else:
-            out.append(part)
+            shown, types = _step(types, seg)
+            out.append(shown)
     return out
 
 
-def safe_errors(exc: _HasErrors) -> list[dict]:
+def safe_errors(exc: _HasErrors, root: Any = None) -> list[dict]:
     """``[{"loc": [...], "type": "..."}]`` of a pydantic or FastAPI validation error; never the ``input``
-    and never a dict key the client sent (``loc`` shows ``"[key]"`` in its place)."""
-    return [{"loc": _safe_loc(e["loc"]), "type": e["type"]} for e in exc.errors()]
+    and never a dict key the client sent (``loc`` shows ``"[key]"`` in its place).
+
+    ``root`` is the type that failed validation (a model class or an annotation such as ``Event``); without it
+    only FastAPI's first loc part survives (see ``_safe_loc``)."""
+    return [{"loc": _safe_loc(e["loc"], root), "type": e["type"]} for e in exc.errors()]
 
 
 FAILED_AFTER_APPLY = "event applied, call failed: resend the same event_id"

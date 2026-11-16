@@ -431,7 +431,7 @@ class SessionStore(SweepMixin):
         try:
             ev = EVENT_ADAPTER.validate_python(event)
         except ValidationError as exc:  # a ValueError too; ``str(exc)`` would repeat the input, so it is not used
-            raise BadRequest(safe_errors(exc), "bad event") from exc
+            raise BadRequest(safe_errors(exc, Event), "bad event") from exc
         if ev.type not in (EXTERNAL_EVENTS | STORE_EVENTS if store_ok else EXTERNAL_EVENTS):
             raise BadRequest([{"loc": ["type"], "type": "value_error"}],
                              f"{ev.type!r} is produced by the runner, not sent from outside")

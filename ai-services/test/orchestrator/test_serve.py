@@ -277,6 +277,13 @@ def test_v1_422_never_echoes_input(client):
     assert all(set(e) == {"loc", "type"} for e in r.json()["detail"])
 
 
+def test_v1_422_hides_the_file_paths_of_a_code_snapshot(client):
+    client.post("/sessions", json=BODY)
+    r = client.post("/sessions/int-1/events", json={"type": "code_snapshot", "files": {"SECRET/path.py": 5}})
+    assert r.status_code == 422 and "SECRET" not in r.text and "path.py" not in r.text
+    assert r.json()["detail"] == [{"loc": ["code_snapshot", "files", "[key]"], "type": "string_type"}]
+
+
 def test_v1_fixed_message_422_stays_a_string(client):
     r = client.post("/sessions", json={"interview_id": "../x", "request": REQUEST})
     assert r.status_code == 422 and isinstance(r.json()["detail"], str)  # no input in it: unchanged
