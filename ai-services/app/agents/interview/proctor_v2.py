@@ -31,8 +31,10 @@ logger = logging.getLogger("interview-agent")
 PUSH_DEBOUNCE_S = 1.0  # as v1: at most one request per second while signals keep coming
 # F18: the final push waits for the driver's send lock (a candidate turn can hold it for a long time) as well as for
 # the send itself, so it gets more than v1's 3 s. ``worker_closed`` has its own bound and is sent even if the push timed out.
-FINAL_PUSH_TIMEOUT_S = 10.0
-WORKER_CLOSED_TIMEOUT_S = 10.0
+# Fitted to livekit-agents (task 6): the shutdown callbacks must end within ``shutdown_process_timeout`` (10 s) when the
+# worker process closes gracefully, so the two bounds add up to 9 s.
+FINAL_PUSH_TIMEOUT_S = 5.0
+WORKER_CLOSED_TIMEOUT_S = 4.0
 MAX_MARKS_PER_EVENT = 100  # ``ProctorCheckpoints.checkpoints`` max_length on the server
 
 SendEvent = Callable[[dict], Awaitable[bool]]
@@ -309,8 +311,10 @@ def wire_proctoring_v2(
         closing = True
         await pusher.final(FINAL_PUSH_TIMEOUT_S)
         try:
-            await asyncio.wait_for(
+            sent = await asyncio.wait_for(
                 send_event({"type": "worker_closed", "job_id": safe_job_id(job_id)}), WORKER_CLOSED_TIMEOUT_S)
+            if sent:
+                logger.info("worker_closed sent")
         except Exception as exc:  # noqa: BLE001 - the close goes on; wave 3 falls back to a timeout
             logger.warning("worker_closed not sent (%s)", type(exc).__name__)
 

@@ -289,6 +289,8 @@ class OrchestratorDriver:
         # line is not replayed when a newer response arrived meanwhile (its lines are the current ones).
         self._responses = 0
         self.session = None  # the LiveKit AgentSession, assigned once the room is joined
+        # v2: called (no arguments, never raises into the run) when a ``say`` fails; the worker reports ``tts`` degraded
+        self.on_say_failed: Callable[[], None] | None = None
         self.ended = False  # stop forwarding events / speaking
         self.away = False  # R13: the network dropped, the candidate may come back (ticks paused)
         self._left_sent = False  # candidate_left reached the server and no rejoin since
@@ -370,10 +372,17 @@ class OrchestratorDriver:
                     await asyncio.sleep(BOOTSTRAP_RETRY_S)
         raise OrchestratorUnavailable(_why(last)) from None
 
-    async def send_event(self, event: dict) -> bool:
+    async def send_event(self, event: dict) -> dict | bool:
         """Send an event of the worker's own (proctoring marks, interviewer presence, ``worker_degraded``,
-        ``worker_closed``) and run what comes back; speech only outside the silent modes. False when the send failed."""
-        return await self._send_and_handle(event, speak=not self.silent)
+        ``worker_closed``) and run what comes back; speech only outside the silent modes. Returns the server's reply
+        (a non-empty dict, so it is truthy; F15: a refusal comes inside a 200) or False when the send failed."""
+        try:
+            resp = await self._send(event)
+        except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
+            logger.warning("orchestrator %s failed: %s", event["type"], self._why(exc))
+            return False
+        await self._handle(resp, speak=not self.silent)
+        return resp or True
 
     # ----- R4 timing seam (called by the agent wiring on livekit state changes) -----
 
@@ -1259,6 +1268,11 @@ class OrchestratorDriver:
             await handle.wait_for_playout()
         except RuntimeError as exc:
             logger.warning("say skipped (session closed): %s", exc)
+            if self.on_say_failed is not None:
+                try:
+                    self.on_say_failed()
+                except Exception:  # noqa: BLE001 - a report must never break the run
+                    logger.exception("on_say_failed failed")
             return False
         if not handle.interrupted:
             return True

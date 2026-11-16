@@ -589,10 +589,10 @@ async def test_observed_turn_waits_for_bootstrap():
 
 # ---------- send_event ----------
 
-async def test_send_event_goes_through_the_driver_and_returns_true():
+async def test_send_event_goes_through_the_driver_and_returns_the_reply():
     rig = V2Rig(silent=True)
     ok = await rig.driver.send_event({"type": "worker_degraded", "component": "stt", "error_code": "x"})
-    assert ok is True and rig.types == ["worker_degraded"] and rig.client.events[0]["event_id"]
+    assert ok and isinstance(ok, dict) and rig.types == ["worker_degraded"] and rig.client.events[0]["event_id"]
 
 
 async def test_send_event_false_when_the_send_fails():
@@ -612,5 +612,5 @@ async def test_send_event_in_ai_mode_plays_the_reply_but_not_in_silent_mode():
 async def test_send_event_still_goes_after_the_end():
     rig = V2Rig(silent=True)
     rig.driver.ended = True
-    assert await rig.driver.send_event({"type": "worker_closed", "job_id": "j"}) is True
+    assert await rig.driver.send_event({"type": "worker_closed", "job_id": "j"})
     assert rig.types == ["worker_closed"]

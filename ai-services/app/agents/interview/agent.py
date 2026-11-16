@@ -31,12 +31,23 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.mic_watch import MicWatch
-from app.agents.interview.room_v2 import accept_job
+from app.agents.interview.proctor_v2 import wire_proctoring_v2
+from app.agents.interview.room_v2 import HrMirrorV2, accept_job
 from app.agents.interview.room_counter import persist_value, read_float
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
+from app.agents.interview.speakers_v2 import wire_interviewer_presence
+from app.agents.interview.worker_v2 import (
+    CLOSE_TIMEOUT_S as V2_CLOSE_TIMEOUT_S,
+    V2Start,
+    await_candidate_view,
+    candidate_present,
+    reject_v2_job,
+    run_v2_session,
+    wire_voice_reports,
+)
 from app.asr_fix import phonetic
 from app.asr_fix.dual_stt import DEFAULT_SILENCE_THRESHOLD_S, DualPromptSTT
 from app.asr_fix.fixer import AsrFixer
@@ -111,6 +122,12 @@ def _start_options(real_dispatch: bool, interview_id: str) -> dict:
 async def entrypoint(ctx: JobContext) -> None:
     install_log_redaction()  # LiveKit's records carry candidate words: lengths only (idempotent)
     metadata = json.loads(ctx.job.metadata) if ctx.job.metadata else {}
+    if metadata.get("session_id"):  # a v2 dispatch (spec 6.1): never the v1 / console path below
+        if settings.orchestrator_contract == "v2":
+            await run_v2_session(ctx, metadata)
+        else:
+            reject_v2_job(ctx, metadata)  # F9
+        return
     backend = BackendClient(
         settings.backend_url, service_key=settings.internal_service_key
     )
@@ -672,18 +689,29 @@ def _is_candidate(participant) -> bool:  # noqa: ANN001 (livekit Participant)
     return str(getattr(participant, "identity", "") or "").startswith("candidate-")
 
 
-async def _leave_orchestrator_room(ctx: JobContext, driver: OrchestratorDriver) -> None:
+async def _leave_orchestrator_room(
+    ctx: JobContext,
+    driver: OrchestratorDriver,
+    *,
+    candidate_gone: bool | None = None,
+    close_timeout_s: float | None = None,
+) -> None:
     """Leave sequence (R13): disconnect the room (ctx.shutdown() alone does not, in livekit-agents
     1.6.9, so join-token could still see this agent on a reload), then tell the server the
-    candidate left, then let the job end."""
+    candidate left, then let the job end.
+
+    v2 (F6) passes ``candidate_gone``: True only when the candidate left on their own, so the worker's own disconnect
+    says nothing about them; ``close_timeout_s`` bounds the wait for that call. v1 passes neither."""
     try:
         await asyncio.wait_for(ctx.room.disconnect(), _ORCH_DISCONNECT_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 - leaving anyway
         logger.warning("room disconnect failed or timed out: %r", exc)
+    bound = _ORCH_CLOSE_TIMEOUT_S if close_timeout_s is None else close_timeout_s
     try:
-        await asyncio.wait_for(driver.on_session_closed(), _ORCH_CLOSE_TIMEOUT_S)
+        closing = driver.on_session_closed() if candidate_gone is None else driver.on_session_closed(candidate_gone=candidate_gone)
+        await asyncio.wait_for(closing, bound)
     except asyncio.TimeoutError:
-        logger.warning("orchestrator candidate_left did not finish in %.0f s", _ORCH_CLOSE_TIMEOUT_S)
+        logger.warning("orchestrator candidate_left did not finish in %.0f s", bound)
     ctx.shutdown()
 
 
@@ -692,25 +720,33 @@ async def _cancel(task: asyncio.Task) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
-async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: BackendClient) -> bool:
+async def _run_orchestrator_session(
+    ctx: JobContext, metadata: dict, backend: BackendClient | None, v2: V2Start | None = None
+) -> bool:
     """Run one interview through the Orchestrator. False = it was unreachable at start (R12):
-    nothing of LiveKit was built, the caller decides (legacy fallback or end)."""
+    nothing of LiveKit was built, the caller decides (legacy fallback or end).
+
+    ``v2`` (``worker_v2.run_v2_session``, screening/ai only): the session already exists, so there is no backend
+    (``backend`` is None) and no ``start``; the job's one v2 client / ``EventIds`` / first view come with it, and the v2
+    pieces (HR mirror, proctoring, interviewer presence, waiting for the candidate) replace their v1 twins."""
     config = SessionConfig.from_metadata(metadata)
     interview_id = config.interview_id
-    detail = await backend.fetch_interview_context(interview_id)
-    # KEO TẠM — xoá khi: B8 (BE tạo buổi theo hợp đồng; worker chỉ gửi {"interview_id"} và nhận buổi đã có)
-    body = {
-        "interview_id": interview_id,
-        "voxhire_detail": detail,
-        "default_level": settings.orchestrator_default_level,
-    }
+    if v2 is None:
+        detail = await backend.fetch_interview_context(interview_id)
+        # KEO TẠM — xoá khi: B8 (BE tạo buổi theo hợp đồng; worker chỉ gửi {"interview_id"} và nhận buổi đã có)
+        body = {
+            "interview_id": interview_id,
+            "voxhire_detail": detail,
+            "default_level": settings.orchestrator_default_level,
+        }
 
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
     dual = _build_dual_stt(config.language, fixer, config.silence_threshold_ms / 1000.0)  # layer 1; None unless the fixer exists and the style is not "off"
+    t0_box: list[Callable[[], float | None]] = [lambda: None]  # v2: the proctor t0 exists after its wiring below
     driver = OrchestratorDriver(
-        OrchestratorClient(settings.orchestrator_url),
+        v2.client if v2 is not None else OrchestratorClient(settings.orchestrator_url),
         backend,
         interview_id,
         max_failures=settings.orchestrator_max_failures,
@@ -724,11 +760,16 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
         report_playout=True,  # R6: the server counts the silence window from the end of playout
         **({"on_vocabulary": _vocabulary_handler(fixer, dual), "asr_in_flight": lambda: fixer.in_flight}
            if fixer is not None else {}),
+        **({"contract": "v2", "event_ids": v2.event_ids, "t0": lambda: t0_box[0](),
+            "candidate_in_room": lambda: candidate_present(ctx.room, interview_id)} if v2 is not None else {}),
     )
-    mirror = _RoomMirror(ctx.room, _hr_identity(interview_id))
+    if v2 is not None:  # F1: the keepalive starts now, so a wait for the candidate is covered too
+        driver.set_mode(v2.view)
+        driver.start_keepalive()
+    mirror = _RoomMirror(ctx.room, _hr_identity(interview_id)) if v2 is None else HrMirrorV2(ctx.room, interview_id)
     driver.on_view = mirror.on_view  # every Orchestrator reply: ui:progress + HR's queue
     try:
-        view = await driver.start(body)
+        view = (await driver.start(body)) if v2 is None else v2.view
     except OrchestratorUnavailable as exc:
         logger.warning("orchestrator unavailable for interview %s: %s", interview_id, exc)
         if dual is not None:
@@ -759,7 +800,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     # the candidate's turn to its chat context (no LLM), so on_turn records it itself.
     record = _wire_transcript(
         session, backend, interview_id, TranscriptLog(), None, record_candidate=False
-    )
+    )  # v2: backend None, nothing is flushed (the Orchestrator keeps the transcript)
 
     async def on_turn(text: str, asr: list[dict] | None = None) -> None:
         if text.strip():
@@ -777,7 +818,11 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0)
     closed = asyncio.Event()
     mic = MicWatch()  # S2: the candidate's own mic mute state
-    _wire_proctoring(ctx, closed, backend, interview_id)
+    if v2 is None:
+        _wire_proctoring(ctx, closed, backend, interview_id)
+    else:  # marks go only to the Orchestrator; the reader of the room's t0 feeds candidate_joined
+        t0_box[0] = wire_proctoring_v2(ctx, closed, interview_id, driver.send_event, v2.job_id)
+        wire_voice_reports(session, driver, closed)
     _wire_end_control(ctx, closed, on_end=driver.mark_ended)  # R14
 
     @session.on("close")
@@ -794,6 +839,7 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     # cancels it and the driver sends candidate_rejoined (the server FSM repeats the open line);
     # when the window runs out the server gets one tick (its deadline fires) and we leave.
     away = False
+    candidate_out = False  # v2 (F6): the candidate is out of the room right now: the only reason for candidate_left at close
     expiring = False  # the timer fired: too late for a rejoin, we are leaving
     rejoin_timer: asyncio.Task | None = None
     background: set[asyncio.Task] = set()
@@ -840,7 +886,9 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     @ctx.room.on("participant_disconnected")
     def _on_participant_left(participant) -> None:  # noqa: ANN001 (livekit Participant)
-        nonlocal away, rejoin_timer
+        nonlocal away, rejoin_timer, candidate_out
+        if v2 is not None and _is_candidate(participant):
+            candidate_out = True
         if not _is_candidate(participant) or closed.is_set() or driver.ended or away:
             return
         if getattr(participant, "disconnect_reason", None) in DEFAULT_CLOSE_ON_DISCONNECT_REASONS:
@@ -852,7 +900,9 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
 
     @ctx.room.on("participant_connected")
     def _on_participant_back(participant) -> None:  # noqa: ANN001 (livekit Participant)
-        nonlocal away, rejoin_timer
+        nonlocal away, rejoin_timer, candidate_out
+        if v2 is not None and _is_candidate(participant):
+            candidate_out = False
         if not closed.is_set():
             mirror.republish()  # a reloaded page or a late HR observer gets the state again
         if not _is_candidate(participant) or closed.is_set() or not away or expiring:
@@ -885,6 +935,9 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
     closed_wait: asyncio.Task | None = None
     try:
         await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
+        if v2 is not None:  # interviewers / HR joining or leaving, told to the Orchestrator (spec 5.2)
+            wire_interviewer_presence(ctx.room, interview_id, driver.send_event)
+            candidate_out = not candidate_present(ctx.room, interview_id)
         if fixer is not None:
             # the first G2P call loads the model (milliseconds, more on a cold disk): do it here, not on the first candidate turn
             try:
@@ -898,9 +951,16 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=f"candidate-{interview_id}"),
         )
-        # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
-        await driver.bootstrap(view)
-        _report_mic()  # S2: a mic that was already muted when the candidate joined
+        if v2 is not None:
+            # F4: the Q&A resumes only once the candidate is in the room; the view is read again after the wait
+            view = await await_candidate_view(ctx.room, interview_id, view, driver.fetch_view, closed)
+            if view is None:  # the session ended (or the job closed) while nobody was there: nothing to tell the server
+                candidate_out = False
+                closed.set()
+        if view is not None:
+            # Always: the driver holds candidate turns until bootstrap ran, even for precheck/in_quiz.
+            await driver.bootstrap(view)
+            _report_mic()  # S2: a mic that was already muted when the candidate joined
 
         closed_wait = asyncio.create_task(closed.wait())
         while not closed.is_set() and not driver.ended:
@@ -922,7 +982,10 @@ async def _run_orchestrator_session(ctx: JobContext, metadata: dict, backend: Ba
             closed_wait.cancel()
 
     # R13a: leave the room, tell the server, then end the job.
-    await _leave_orchestrator_room(ctx, driver)
+    if v2 is None:
+        await _leave_orchestrator_room(ctx, driver)
+    else:  # F6: candidate_left only if the candidate is the one who left, not when this worker was kicked
+        await _leave_orchestrator_room(ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S)
     if background:  # let an in-flight drop/rejoin finish before cancelling what is left
         await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)
     for task in list(background):
@@ -1126,7 +1189,7 @@ class HRVoiceSidecar(NamedTuple):
 
 def _wire_transcript(
     session: AgentSession,
-    backend: BackendClient,
+    backend: BackendClient | None,
     interview_id: str,
     transcript: TranscriptLog,
     clock: PacingClock | None,
@@ -1153,6 +1216,8 @@ def _wire_transcript(
 
     With a question-engine driver attached, turns are also tagged additively
     (phase_id / question_id / kind) and candidate turns feed the engine.
+
+    ``backend=None`` (v2): turns are recorded and shown but never flushed; the Orchestrator keeps the transcript.
 
     With an HR voice sidecar attached (P14, real dispatch + the flag), the
     observer's mic is transcribed in parallel and lands as role ``"hr"``
@@ -1200,6 +1265,8 @@ def _wire_transcript(
         if tags is not None and tags.by is not None:
             payload["by"] = tags.by
         _publish_ui(payload)
+        if backend is None:
+            return
         task = asyncio.create_task(
             _flush(backend, interview_id, transcript, flush_lock)
         )
@@ -1279,6 +1346,8 @@ def _wire_transcript(
                 "final": True,
             }
         )
+        if backend is None:
+            return
         task = asyncio.create_task(
             _flush(backend, interview_id, transcript, flush_lock)
         )
