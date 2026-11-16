@@ -70,6 +70,9 @@ class ModelEntry(BaseModel):
     output_per_m: float
     ceiling: bool = False
     note: str = ""
+    # Replaces the shared ``extra_body`` for this model; ``{}`` sends nothing
+    # extra (for models that refuse to run with reasoning disabled).
+    extra_body: dict | None = None
 
 
 def _default_extra_body() -> dict:

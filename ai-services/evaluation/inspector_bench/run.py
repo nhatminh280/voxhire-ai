@@ -8,7 +8,7 @@ estimate and the cap only; it builds no client and reads no key.
 import argparse
 from pathlib import Path
 
-from .runner import estimate, load_models, run_round
+from .runner import estimate, load_models, reasoning_on, run_round
 from .schema import ModelEntry
 from .sessions import load_sessions
 
@@ -76,6 +76,9 @@ def main(argv: list[str] | None = None) -> int:
         f"round {args.round}: {len(sessions)} sessions x {repeats} runs x "
         f"{len(models)} models = {runs} runs"
     )
+    for m in models:
+        if reasoning_on(m, overrides):
+            print(f"{m.id}: reasoning on (worst case uses max_tokens)")
     print(f"estimate likely=${est['likely']:.4f} worst=${est['worst']:.4f}")
     print(f"cap=${cap:.2f}")
     if not args.run:

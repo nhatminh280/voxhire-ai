@@ -178,6 +178,56 @@ def test_build_settings_deep_copies_extra_body(base_settings, gemma):
     assert ov.extra_body == {"reasoning": {"enabled": False}}
 
 
+def test_build_settings_uses_model_extra_body(base_settings):
+    must_think = ModelEntry(
+        id="vendor/thinker", input_per_m=2, output_per_m=10, extra_body={}
+    )
+    st = runner.build_settings(base_settings, must_think, AgentOverrides())
+    assert st.agents["inspector"].extra_body == {}
+    custom = ModelEntry(
+        id="vendor/custom",
+        input_per_m=1,
+        output_per_m=1,
+        extra_body={"reasoning": {"effort": "low"}},
+    )
+    st = runner.build_settings(base_settings, custom, AgentOverrides())
+    st.agents["inspector"].extra_body["reasoning"]["effort"] = "high"
+    assert custom.extra_body == {"reasoning": {"effort": "low"}}
+
+
+def test_build_settings_other_models_keep_shared_extra_body(
+    base_settings, gemma
+):
+    assert gemma.extra_body is None
+    st = runner.build_settings(base_settings, gemma, AgentOverrides())
+    assert st.agents["inspector"].extra_body == {
+        "reasoning": {"enabled": False}
+    }
+
+
+def test_reasoning_on_flags_models_that_do_not_disable_it(gemma):
+    ov = AgentOverrides()
+    thinker = ModelEntry(
+        id="v/t", input_per_m=1, output_per_m=1, extra_body={}
+    )
+    assert not runner.reasoning_on(gemma, ov)
+    assert runner.reasoning_on(thinker, ov)
+
+
+def test_estimate_unchanged_for_reasoning_model(gemma):
+    thinker = gemma.model_copy(update={"extra_body": {}})
+    assert runner.estimate(1, [thinker], 1, AgentOverrides()) == (
+        runner.estimate(1, [gemma], 1, AgentOverrides())
+    )
+
+
+def test_dry_run_marks_reasoning_model(capsys):
+    assert run.main(["--round", "0"]) == 0
+    out = capsys.readouterr().out
+    lines = [ln for ln in out.splitlines() if "reasoning on" in ln]
+    assert len(lines) == 1 and "anthropic/claude-sonnet-5.5" in lines[0]
+
+
 def test_ok_run_numbers(fake, mid, gemma, base_settings):
     fake.script = [lambda inp: _contract(inp)]
     fake.log_rows = [(1000, 100, 0.002), (2000, 50, 0.003)]
@@ -548,6 +598,10 @@ def test_load_models_file():
     ceilings = [m for m in models if m.ceiling]
     assert len(ceilings) == 1 and ceilings[0].note
     assert ceilings[0].input_per_m <= 3.0
+    sonnet = next(m for m in models if m.id == "anthropic/claude-sonnet-5.5")
+    assert sonnet.extra_body == {}
+    assert "suy luận bắt buộc" in sonnet.note
+    assert all(m.extra_body is None for m in models if m is not sonnet)
 
 
 def test_changed_price_vs_llm_toml_has_a_note():

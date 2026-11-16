@@ -119,21 +119,37 @@ def load_models(path: Path) -> tuple[list[ModelEntry], AgentOverrides]:
 def build_settings(
     base: LlmSettings, model: ModelEntry, overrides: AgentOverrides
 ) -> LlmSettings:
-    """Copy of ``base`` where only the Inspector agent uses ``model``."""
+    """Copy of ``base`` where only the Inspector agent uses ``model``.
+
+    The model's own ``extra_body`` (even an empty one) wins over the shared
+    one in ``overrides``.
+    """
     st = base.model_copy(deep=True)
+    extra_body = (
+        overrides.extra_body if model.extra_body is None else model.extra_body
+    )
     st.agents[AGENT] = st.agents[AGENT].model_copy(
         update={
             "model": model.id,
             "max_tokens": overrides.max_tokens,
             "timeout_s": overrides.timeout_s,
             "temperature": overrides.temperature,
-            "extra_body": copy.deepcopy(overrides.extra_body),
+            "extra_body": copy.deepcopy(extra_body),
         }
     )
     st.prices[model.id] = Price(
         input_per_m=model.input_per_m, output_per_m=model.output_per_m
     )
     return st
+
+
+def reasoning_on(model: ModelEntry, overrides: AgentOverrides) -> bool:
+    """True if the run does not switch off the model's reasoning."""
+    extra_body = (
+        overrides.extra_body if model.extra_body is None else model.extra_body
+    )
+    reasoning = extra_body.get("reasoning")
+    return not (isinstance(reasoning, dict) and reasoning.get("enabled") is False)
 
 
 def slug(model_id: str) -> str:

@@ -40,4 +40,5 @@ id = "anthropic/claude-sonnet-5.5"
 input_per_m = 2.00
 output_per_m = 10.00
 ceiling = true
-note = "Model trần: có tools, giá vào 2 USD/1M (<= 3), bản ổn định (không :batch), dòng Sonnet mạnh về gọi công cụ. Không vào top 2."
+note = "Model trần: có tools, giá vào 2 USD/1M (<= 3), bản ổn định (không :batch), dòng Sonnet mạnh về gọi công cụ. Không vào top 2; suy luận bắt buộc (OpenRouter 400 khi tắt), chạy với suy luận mặc định."
+extra_body = {}
