@@ -1,6 +1,7 @@
 """Giao thức runner ↔ API qua unix socket: mỗi kết nối một yêu cầu và một trả lời, mỗi bên là một khung = 4 byte độ dài big-endian + JSON UTF-8.
 
-Yêu cầu: job (xem `Job` trong plan) hoặc `{"op": "ping"}` → `{"ok": true, "workers": n, "busy": k}`.
+Yêu cầu: job (xem `Job` trong plan; thêm tuỳ chọn `result_budget_bytes`: ngân sách byte của trả lời, runner dùng min(trường, 256 MiB))
+hoặc `{"op": "ping"}` → `{"ok": true, "workers": n, "busy": k}`.
 Trả lời job: `JobResult`; hoặc `{"error": "..."}` khi job không hợp lệ / runner gặp lỗi. Khung sai (độ dài 0, quá `MAX_JOB_BYTES`, không phải
 JSON object UTF-8, đứt giữa chừng) thì server đóng kết nối mà không trả lời. Client không đóng nửa chiều sau khi gửi. Chỉ stdlib.
 

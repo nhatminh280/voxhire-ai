@@ -28,6 +28,7 @@ from judge.runner import server as runner_server
 from judge.runner.protocol import MAX_JOB_BYTES, RunnerRejected, RunnerUnavailable, send_job
 
 RUN_DIR = "/run/judge"
+RESULT_BUDGET_CEIL = protocol.RESULT_BUDGET_BYTES
 DEFAULT_SOCK = "/run/judge/runner.sock"
 
 
@@ -991,3 +992,38 @@ def test_server_logs_ptrace_scope_warning_only_when_unsafe():
         unsafe = True
     with running_server() as srv:
         assert ("ptrace_scope" in srv.log_text()) == unsafe, srv.log_text()
+
+
+# ---------------------------------------------------------------- Task 4: `result_budget_bytes` (API đặt ngân sách byte của trả lời mỗi job)
+
+
+def reply_job(n_tests, kb, budget=None):
+    code = f"def solution():\n    return 'x' * ({kb} * 1024)\n"
+    job = make_job(code, [fn_stdin() for _ in range(n_tests)], tl=10000)
+    if budget is not None:
+        job["result_budget_bytes"] = budget
+    return job
+
+
+def test_result_budget_field_is_validated_and_clamped():
+    ok = reply_job(1, 1)
+    assert runner_server.validate_job(ok) is None
+    for good in (1, 1 << 20, RESULT_BUDGET_CEIL, RESULT_BUDGET_CEIL * 100):
+        assert runner_server.validate_job({**ok, "result_budget_bytes": good}) is None
+    for bad in (0, -1, 1.5, "32", True, None, [1]):
+        assert runner_server.validate_job({**ok, "result_budget_bytes": bad}) is not None, bad
+    assert runner_server.job_reply_budget(ok) == RESULT_BUDGET_CEIL  # không có trường → trần mặc định
+    assert runner_server.job_reply_budget({**ok, "result_budget_bytes": 1 << 20}) == 1 << 20
+    assert runner_server.job_reply_budget({**ok, "result_budget_bytes": RESULT_BUDGET_CEIL * 100}) == RESULT_BUDGET_CEIL  # không vượt 256 MiB
+
+
+def test_result_budget_field_is_honoured_by_the_server(server):
+    # mỗi test trả 400 KiB: ngân sách 1 MiB chứa hai test, test thứ ba (và sau) bị output_limit; không đặt trường thì cả ba đều ok
+    res = server.job(reply_job(4, 400, budget=1 << 20), timeout=60)
+    assert [r["status"] for r in res["results"]] == ["ok", "ok", "output_limit", "output_limit"], [r["status"] for r in res["results"]]
+    assert [len(r["output"]) > 0 for r in res["results"]] == [True, True, False, False]
+    res = server.job(reply_job(4, 400), timeout=60)
+    assert [r["status"] for r in res["results"]] == ["ok"] * 4
+    res = server.job(reply_job(2, 400, budget=RESULT_BUDGET_CEIL * 100), timeout=60)  # trần 256 MiB vẫn là trần
+    assert [r["status"] for r in res["results"]] == ["ok", "ok"]
+    assert server.ping()["ok"]

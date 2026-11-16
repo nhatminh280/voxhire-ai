@@ -100,6 +100,10 @@ def validate_job(job: dict) -> "str | None":
         v = job.get(key)
         if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= hi:
             return f"bad job: {key} must be an integer between 1 and {hi}"
+    if "result_budget_bytes" in job:
+        v = job["result_budget_bytes"]
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            return "bad job: result_budget_bytes must be a positive integer"
     tests = job.get("tests")
     if not isinstance(tests, list) or len(tests) > MAX_TESTS:
         return f"bad job: tests must be a list of at most {MAX_TESTS}"
@@ -107,6 +111,12 @@ def validate_job(job: dict) -> "str | None":
         if not isinstance(t, dict) or not isinstance(t.get("id"), str) or not isinstance(t.get("stdin"), str):
             return f"bad job: tests[{i}] must be an object with string id and stdin"
     return None
+
+
+def job_reply_budget(job: dict) -> int:
+    """Ngân sách byte (đã mã hoá JSON) của trả lời job này: `result_budget_bytes` do API đặt (để giữ bộ nhớ của chính nó), không bao giờ quá
+    RESULT_BUDGET_BYTES (256 MiB); không có trường thì dùng trần."""
+    return min(job.get("result_budget_bytes", RESULT_BUDGET_BYTES), RESULT_BUDGET_BYTES)
 
 
 def fit_reply_budget(result: dict, budget: int = RESULT_BUDGET_BYTES) -> dict:
@@ -369,7 +379,7 @@ class Server:
 
     def _execute(self, job: dict) -> dict:
         try:
-            return fit_reply_budget(self._run(job))
+            return fit_reply_budget(self._run(job), job_reply_budget(job))
         except BaseException as e:  # kể cả SystemExit / KeyboardInterrupt từ `run`: worker không được chết, future phải được giải phóng
             return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
 

@@ -1,22 +1,170 @@
-# judge (bản nháp Task 2)
+# judge
 
-Judge chạy mã không tin cậy (lời giải ứng viên và lời giải trong bộ dữ liệu) mà **không cần container đặc quyền**. Bản này có lõi cô lập
-(`jail` + `run_tests`), runner server qua unix socket và compose của runner. API (`judge-api`) do Task 4 thêm; README sẽ viết đủ ở Task 4.
+Judge chạy mã không tin cậy (bài làm của ứng viên, lời giải trong bộ dữ liệu) và chấm theo hợp đồng API mục 7.1
+(`docs/orchestrator/hop-dong-api-v2.md`) mà **không cần container đặc quyền**. Hai thứ nói chuyện với nó: BE (chấm bài thi) và dây chuyền kiểm định kho đề
+(`bank/`), cả hai qua `judge-api`; không ai nói chuyện thẳng với runner.
+
+```
+BE / bank/  ──HTTP 127.0.0.1:8765, X-Service-Key──▶  judge-api   (uid 10002, giữ khoá, không bao giờ chạy mã của ai)
+                                                         │ unix socket /run/judge/runner.sock (volume judge-sock, nhóm 10000)
+                                                         ▼
+                                                    judge-runner (uid 10001, không mạng, không khoá) ──▶ jail ──▶ mã ứng viên
+```
+
+## Yêu cầu host
+
+- Linux x86_64, Docker >= 20.10 (seccomp mặc định của Docker bật; jail nạp thêm bộ lọc của chính nó), cgroup v2, Docker Compose >= 2.24.4
+  (overlay dùng thẻ `!override`, `env_file.required`).
+- **Không** cần `privileged`, gVisor, user namespace hay bất kỳ capability nào: mọi container đều `cap_drop: [ALL]` + `no-new-privileges`.
+- Khuyến nghị `kernel.yama.ptrace_scope >= 1` (runner ghi cảnh báo khi là 0; seccomp đã chặn `ptrace` của ứng viên, Yama là lớp thứ hai).
+- RAM: runner 2 GiB (trần), API 768 MiB (prod) / 1,5 GiB (pipeline); xem "Bộ nhớ của API".
+
+## Mô hình đe doạ và các lớp chặn
+
+Kẻ tấn công là **mã của ứng viên** (hoặc mã trong bộ dữ liệu ở stack pipeline): chạy được tuỳ ý trong một tiến trình `jail` và muốn (1) ra mạng,
+(2) đọc / ghi ngoài thư mục của test, (3) giết hoặc đọc bộ nhớ của runner, của job khác, (4) lấy `JUDGE_KEY`, (5) làm judge sập hoặc treo.
+Khoá dịch vụ chỉ có ở `judge-api`, không có trong container runner; client (BE) là bên tin cậy giữ khoá.
+
+| Lớp | Cơ chế | Chặn được gì |
+|---|---|---|
+| Container `judge-runner` | `network_mode: none`, `ipc: none`, rootfs `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, uid 10001 không root, `pids_limit 256`, `mem_limit 2g` (không swap), `cpus`; `/work` là tmpfs riêng (0750, không `exec` ở prod); không `env_file`, không cổng, không healthcheck | không mạng và không IPC ở cấp container; ghi chỉ trong `/work`; không có khoá để lấy; fork bomb / ăn RAM bị cgroup chặn |
+| Container `judge-api` | uid 10002, `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit 128`, `mem_limit 768m`; chỉ publish `127.0.0.1:8765`; không chạy mã nào | lộ cổng ra ngoài host; API bị ép bộ nhớ khi bị gửi body lớn |
+| `jail` (C, mỗi test một tiến trình) | rlimit (`CPU`, `AS` = bộ nhớ + 128 MB cho Python / C++, `FSIZE` 16 MB, `NOFILE` 64, `STACK`), `oom_score_adj=1000`, `no_new_privs`, nhóm tiến trình riêng, đóng mọi fd thừa, thư mục làm việc mới (0700) xoá sau test, môi trường con chỉ `PATH LANG PYTHONHASHSEED HOME`, hết giờ thì `SIGKILL` cả nhóm | treo / vòng lặp vô hạn, ăn bộ nhớ, ghi file lớn, rò rỉ biến môi trường, thứ còn sót giữa các test |
+| seccomp (`jail.c`) | mặc định cho phép, chặn trả `EPERM`: `socket` (chỉ `socketpair(AF_UNIX)` cho JDK), `ptrace`, `process_vm_*`, `kcmp`, `pidfd_*`, `kill`/`tgkill`/`sched_*`/`prlimit64`/`setpriority` chỉ tới chính mình, `setsid`, `mount`/namespace/`pivot_root`/API mount mới, `bpf`, `perf_event_open`, `io_uring`, `userfaultfd`, `keyctl`, SysV IPC / mqueue, `F_SETOWN`/`F_SETSIG`/`O_ASYNC` (SIGIO tới tiến trình khác), `chmod`/`chown`/xattr (policy exec), `fork`/`vfork` và `clone` không phải thread (policy exec); kiến trúc lạ → kill | mạng, đọc / ghi bộ nhớ hay gửi tín hiệu tới runner và job khác, thoát sandbox qua namespace / mount, mở khoá `/work` hay `/run/judge` |
+| runner (`execute.py`, `server.py`) | `PR_SET_DUMPABLE=0` (`/proc/<runner>/{mem,fd,environ}` thuộc root), `PR_SET_CHILD_SUBREAPER` + quét hậu duệ sau mỗi job, `/work` 0550 trong lúc ứng viên chạy (không tạo / đổi tên / xoá được gì ngoài thư mục của nó), mã và file biên dịch chỉ đọc, thư mục socket 0550 sau khi bind, đọc pipe có trần (`output` 16 MB, stdout đuôi 2 KB, stderr đuôi 8 KB), ngân sách byte của trả lời, một worker (chấm thật tuần tự) | ứng viên ghi giả kết quả (chỉ được coi là đáp án của chính nó), flood stdout, tiến trình mồ côi, job này nhìn thấy job kia |
+| `judge-api` | khoá `X-Service-Key` (`hmac.compare_digest`) kiểm trước khi đọc body; body <= 64 MB; pydantic strict + kiểm theo chữ ký; 422 chỉ có `loc` + `type`; so đáp án luôn ở API (không tin runner / ứng viên về đúng sai); `ok` chỉ khi giá trị trả về đúng kiểu và đúng đáp án | ứng viên tự khai `ok`, kiểu trả về lạ (`3.0` cho `int`, `True`, `NaN`, `set`), dữ liệu người dùng lọt vào thông báo lỗi |
+
+Chi tiết từng lớp: xem "Chi tiết các lớp chặn của runner / jail" bên dưới và `jail/jail.c`.
+
+## Chạy
+
+```bash
+judge/scripts/new-key.sh              # ghi judge/.env.judge (mode 600, git bỏ qua) với JUDGE_KEY ngẫu nhiên; KHÔNG in khoá; từ chối ghi đè (thêm --force)
+judge/scripts/up.sh prod              # dựng ảnh runtime + bật stack chấm thật: 1 worker, 1 yêu cầu cùng lúc, /run_stdin tắt (404)
+judge/scripts/up.sh pipeline          # ảnh pipeline (g++, JDK 17) + overlay: 4 worker, 4 yêu cầu cùng lúc, /run_stdin bật, API 1536m
+judge/scripts/up.sh down              # tắt stack (giữ volume judge-sock)
+curl -s http://127.0.0.1:8765/health  # {"ok":true,"runner":true}
+```
+
+`judge-api` từ chối khởi động khi `JUDGE_KEY` rỗng / thiếu (compose cho phép `up` / `config` / `down` khi chưa có file khoá; `up.sh` cảnh báo). Đổi khoá: `new-key.sh --force`
+rồi `up.sh` lại. Không bao giờ `cat` / in `.env.judge`; code đọc khoá bằng `judge.client.load_key`.
+
+```python
+from judge.client import JudgeClient, load_key
+judge = JudgeClient("http://127.0.0.1:8765", load_key("judge/.env.judge"))     # timeout_s mặc định 1800
+out = judge.run({"language": "python", "code": "...", "signature": {...}, "tests": [...], "time_limit_ms": 1500, "memory_mb": 256, "reveal": ["sample"]})
+judge.run_stdin({...}); judge.version()          # JudgeUnavailable (503 / không nối được / quá hạn) và JudgeError (mã khác 200: .status, .detail)
+```
+
+Test (từ `ai-services/`):
+
+```bash
+(ulimit -v 4000000; timeout 600 .venv/bin/python -m pytest test/judge -q)                     # host: runner giả, không docker
+judge/scripts/test-sandbox.sh                                                                  # tests_sandbox trong container runner cứng hoá
+judge/scripts/up.sh pipeline && JUDGE_URL=http://127.0.0.1:8765 \
+  (ulimit -v 4000000; timeout 900 .venv/bin/python -m pytest test/judge -m judge_docker -q)    # e2e trên stack thật; JUDGE_KEY_FILE đổi đường dẫn khoá
+judge/scripts/up.sh down
+```
+
+## API
+
+Mọi POST cần header `X-Service-Key`. `/health` và `/version` không cần khoá.
+
+### `POST /run`: chấm hàm (Python | JavaScript)
+
+Request như hợp đồng 7.1: `language` (`python` | `javascript`), `code`, `signature` (`judge.types.Signature`), `tests` `[{id, group, inputs, expected?}]`,
+`checker` (`exact` mặc định | `float` | `unordered` | `custom` + `code`), `time_limit_ms`, `memory_mb`, `reveal`. Trả lời: `{judge_version, results, groups, score, compile_error}`.
+
+Kiểm request (sai → 422, thân `{"detail": [{"loc": [...], "type": "..."}]}`, **không** có `input` / `msg`, tối đa 50 lỗi): `code` <= 64 KB (byte UTF-8);
+1-300 test; `id` 1-64 ký tự và không trùng; `group` thuộc `sample|basic|edge|large|custom`; số input bằng số tham số và đúng kiểu từng tham số (`bool` không phải `int`, `3.0`
+không phải `int`, `int` nhận cho `float`, NaN / Infinity không hợp lệ); `expected` (nếu có) đúng kiểu `returns`; `time_limit_ms` 100-20 000; `memory_mb` 32-1 024;
+`reveal` chỉ chứa tên nhóm hợp lệ; `checker.type = custom` phải kèm `code` <= 64 KB; JavaScript: mọi số nguyên trong `inputs` / `expected` trong ±(2^53 − 1) (`judge.types.js_safe`).
+Surrogate lẻ trong JSON làm cả body bị từ chối (`json_invalid`). `expected: null` là **sai kiểu** (422), không phải "không có expected": thiếu khoá mới là "không có".
+Loại lỗi `type`: các mã của pydantic (`missing`, `int_type`, `literal_error`, `too_short`, `too_long`, `json_invalid`...) và `type_mismatch`, `wrong_arity`,
+`unsafe_integer`, `duplicate_id`, `too_long` (mã quá cỡ). Khoá thừa trong body bị bỏ qua.
+
+Luồng: khoá → body (> 64 MB: 413) → kiểm request → `coerce` (int → float ở vị trí `float`) → job `function` → runner → với mỗi test:
+
+| Runner | `status` của API |
+|---|---|
+| `ok` + `{"value": v}` đúng kiểu `returns`, test không có `expected` | `ran` (chỉ trả `got`) |
+| `ok` + đúng kiểu + có `expected` | `ok` / `wrong` theo `checker` (custom: **một** job `check` cho cả lô các test đã chạy `ok` và có `expected`, dùng `checker.code`; checker lỗi / quá hạn / trả sai hình thì các ca đó `wrong`) |
+| `ok` nhưng không giải mã được `value`, thiếu `value`, sai kiểu (`3.0` cho `int`, `True` cho `int`, `NaN`, list lồng sai...) | `wrong`; nhóm trong `reveal` có `error: "kiểu trả về không khớp: cần <kiểu>"` |
+| `timeout`, `memory`, `runtime_error` | giữ nguyên |
+| `output_limit` (output quá trần hoặc hết ngân sách trả lời) | `runtime_error` |
+| `load_error` ở **test đầu** | `compile_error` = thông điệp (<= 2 KB), **mọi** test `runtime_error`, các test còn lại không chạy |
+
+"Không chạy tiếp" nhờ lượt thăm dò: test đầu chạy một mình trong một job, nếu nạp được thì các test còn lại chạy trong job thứ hai (cùng một khe, ngân sách byte của trả lời là của
+cả request). `groups` đếm theo `judge.scoring.group_counts` (không tính `ran`), `score` theo `judge.scoring.score` (công thức một chỗ; ví dụ hợp đồng `88` là sai số học, công thức cho `87`;
+`null` khi không có nhóm ẩn). Chỉ nhóm trong `reveal` mới có `got` / `expected`.
+
+**Bổ sung so với hợp đồng 7.1 (đã duyệt, cần báo cho phiên chính):** với test trong nhóm `reveal`, và chỉ khi có: `error` (<= 2 KB đuôi stderr, hoặc câu "kiểu trả về không khớp...",
+hoặc "output vượt giới hạn") và `stdout` (<= 2 KB đuôi stdout của ứng viên); `compile_error` là thông điệp nạp lỗi (cú pháp / thiếu hàm) thay vì luôn `null`.
+
+### `POST /run_stdin`: chấm chương trình stdin (chỉ dây chuyền kiểm định)
+
+Chỉ có khi `JUDGE_STDIN=1` (overlay pipeline); tắt thì route không tồn tại (404, kể cả khi thiếu khoá). Request `{language: python3|cpp17|java17, code, tests: [{id, stdin}], time_limit_ms, memory_mb}`:
+`code` <= 256 KB, 1-2 000 test, `id` không trùng, cùng giới hạn thời gian / bộ nhớ như `/run`. Trả lời `{judge_version, compile_error, results: [{id, status, time_ms, stdout, stderr}]}`;
+`status` ∈ `ok|timeout|memory|runtime_error` (`output_limit` → `runtime_error`), `stdout` chỉ có ở test `ok` (<= 64 MiB cho cả request), `stderr` là đuôi 8 KB. Lỗi biên dịch: `compile_error` (<= 4 000 ký tự) và mọi test `runtime_error`.
+
+### `GET /health`, `GET /version`
+
+`/health`: API gửi runner `{"op": "ping"}` (runner trả lời ngay cả khi mọi worker bận, API không chiếm khe): `200 {"ok": true, "runner": true}` hoặc `503 {"ok": false, "runner": false}`
+(trong <= 3 s). `/version`: `{judge_version, build_id, toolchains}` đọc từ `/opt/judge/BUILD.json` (`build_id` = hash cây `judge/` lúc dựng ảnh; `toolchains` = python, node, và g++ / java ở ảnh pipeline).
+
+### Mã lỗi
+
+| Mã | Khi nào |
+|---|---|
+| 401 | thiếu / sai `X-Service-Key` (kiểm trước khi đọc body) |
+| 404 | `/run_stdin` khi `JUDGE_STDIN` không bật |
+| 408 / 400 | body không nhận đủ trong 120 s / client bỏ giữa chừng |
+| 413 | `Content-Length` hoặc số byte thực nhận > 64 MB |
+| 422 | request sai (chỉ `loc` + `type`) |
+| 503 | runner không tới được (không có socket, từ chối, hàng đợi đầy, đóng không trả lời) hoặc quá hạn job; tới trong vài ms với runner sập (connect unix socket thất bại ngay), không phải đợi hạn job |
+| 500 | job do API dựng bị runner từ chối (lỗi của API), runner trả sai hình, hoặc lỗi nội bộ; thân chỉ `{"detail": "judge internal error"}` |
+
+Hạn job gửi runner = Σ theo test (`time_limit_ms` + 1 s) + 20 s (biên dịch / nạp) + 30 s: runner **không** huỷ job đang chạy khi API bỏ đi, nên API không bỏ sớm hơn.
+
+## Cấu hình
+
+| Biến | Container | Ý nghĩa |
+|---|---|---|
+| `JUDGE_KEY` | api (từ `env_file: .env.judge`) | khoá dịch vụ; rỗng → từ chối khởi động |
+| `JUDGE_SOCKET` | api, runner | mặc định `/run/judge/runner.sock` |
+| `JUDGE_STDIN` | api | `1` bật `/run_stdin` (chỉ overlay pipeline) |
+| `JUDGE_API_CONCURRENCY` | api | số yêu cầu chấm cùng lúc (1-32): prod 1, pipeline 4. API chạy **một** tiến trình uvicorn (semaphore nằm trong tiến trình) |
+| `JUDGE_WORKERS`, `JUDGE_ALLOW_PARALLEL` | runner | prod 1 (chấm thật tuần tự); pipeline 4 + `JUDGE_ALLOW_PARALLEL=1` |
+
+Khe `JUDGE_API_CONCURRENCY` được xin **trước** khi đọc body: tối đa N body (+ bản parse) tồn tại cùng lúc; hàng chờ chỉ là coroutine rỗng. Mỗi yêu cầu `/run` đã có khoá và đã qua khe thì parse /
+chấm trong luồng riêng (event loop không bị chặn, `/health` luôn trả lời).
+
+## Bộ nhớ của API
+
+Mọi job mang `result_budget_bytes` (32 MiB cho `/run`, 64 MiB cho `/run_stdin`, 1 MiB cho job `check`): runner cắt trả lời theo byte đã mã hoá, test không còn vừa thì `output_limit`
+(→ `runtime_error`), nên API không nhận khung trả lời lớn hơn thế. Phần đắt là **body vào**: JSON số nguyên dày được parse thành đối tượng Python, đỉnh bộ nhớ đo trên stack pipeline
+(`memory.peak` của container, 1 test, ~4 byte mỗi số): body 20 MiB → 320 MiB, body 40 MiB → 606 MiB, tức khoảng **15 × cỡ body** (body + cây JSON + đối tượng Python). API thả bản đã parse
+trước khi chờ runner (trừ khi dùng checker custom, cần `inputs` cho job `check`). `/run_stdin` với stdout 40 MB: đỉnh 150 MiB.
+Hệ quả: prod (768m, 1 khe) an toàn tới body ~45 MiB số dày; pipeline (1536m, 4 khe) chỉ ~25 MiB mỗi yêu cầu khi cả 4 khe cùng bận, nên dây chuyền gom lô **<= 16 MiB** (không
+phải 32 MiB) hoặc hạ `JUDGE_API_CONCURRENCY`. Vượt thì cgroup giết `judge-api` (restart tự động, mọi yêu cầu đang bay nhận 503 / đứt kết nối). Trần cứng 64 MB (413) giữ đúng hợp đồng.
 
 ## Cấu trúc đã có
 
 | Đường dẫn | Việc |
 |---|---|
+| `api/models.py`, `service.py`, `app.py` | `POST /run`, `/run_stdin`, `GET /health`, `/version`: mô hình request (pydantic strict), luồng chấm, FastAPI (`create_app(runner, key, allow_stdin)`, `app_from_env`) |
+| `client.py` | `JudgeClient` (`run`, `run_stdin`, `version`), `load_key`; chỉ cần httpx |
+| `types.py`, `checker.py`, `custom_check.py`, `scoring.py` | kiểu chữ ký, so đáp án (`exact` / `float` / `unordered` / `custom`), công thức điểm |
 | `jail/jail.c` | launcher C: rlimit, `oom_score_adj=1000`, `no_new_privs`, seccomp, đóng fd, `execve` |
 | `runner/limits.py` | `Limits`, trần đọc pipe |
 | `runner/execute.py` | `run_process` (một tiến trình, đọc pipe có trần, kill nhóm) và `run_tests(job)` (một job, tuần tự từng test) |
 | `runner/languages.py` | `LANGS`: Python / JavaScript (function), Python 3 / C++17 / Java 17 (stdin), checker |
 | `harness/` | `py_function.py`, `js_function.js`, `py_checker.py` (chạy trong jail, chỉ stdlib) |
-| `runner/protocol.py` | khung 4 byte độ dài + JSON UTF-8; `send_job(sock, job, timeout_s)`; `RunnerUnavailable` (API đổi thành HTTP 503) |
+| `runner/protocol.py` | khung 4 byte độ dài + JSON UTF-8; `send_job(sock, job, timeout_s)`; `RunnerUnavailable` (API đổi thành 503), `RunnerRejected` |
 | `runner/server.py` | `python -m judge.runner.server`: nghe `/run/judge/runner.sock` (0660), worker chạy `run_tests`, `ping`, dọn hậu duệ còn sót |
 | `Dockerfile` | target `runtime` (python + node + jail) và `pipeline` (+ g++, JDK 17, pytest) |
-| `compose.judge.yml`, `compose.pipeline.yml` | project `voxhire-judge`: `judge-runner` cứng hoá; overlay pipeline (4 worker, `exec`, ảnh pipeline) |
-| `scripts/build.sh`, `scripts/up.sh`, `scripts/test-sandbox.sh` | dựng ảnh; bật / tắt stack (`up.sh prod\|pipeline\|down`); chạy `tests_sandbox` trong container cứng hoá |
+| `compose.judge.yml`, `compose.pipeline.yml` | project `voxhire-judge`: `judge-runner` + `judge-api` cứng hoá; overlay pipeline (4 worker, `exec`, ảnh pipeline, `/run_stdin`) |
+| `scripts/build.sh`, `up.sh`, `new-key.sh`, `test-sandbox.sh` | dựng ảnh; bật / tắt stack (`up.sh prod\|pipeline\|down`); tạo khoá; chạy `tests_sandbox` trong container cứng hoá |
 
 ```bash
 judge/scripts/build.sh pipeline           # voxhire-judge:pipeline (runtime: voxhire-judge:runtime)
@@ -29,11 +177,8 @@ judge/scripts/test-sandbox.sh             # toàn bộ tests_sandbox; thêm mộ
 `compose.judge.yml` mang đúng các cờ này: `ipc: none` (không có /dev/shm, SysV IPC riêng) và `/work` là tmpfs thuộc uid runner mode 0750
 (`run_tests` từ chối chạy nếu `/work` không thuộc uid của nó, vì nó phải khoá `/work` chỉ đọc trong lúc ứng viên chạy). Socket **không** nằm trong `/work`.
 
-```bash
-judge/scripts/up.sh pipeline    # build.sh pipeline + docker compose -p voxhire-judge -f compose.judge.yml -f compose.pipeline.yml up -d
-                                # (overlay dùng thẻ `!override`: cần Docker Compose >= 2.24.4)
-judge/scripts/up.sh down        # tắt stack (volume judge-sock giữ lại)
-```
+`up.sh` dùng `docker compose -p voxhire-judge -f compose.judge.yml [-f compose.pipeline.yml]`; overlay dùng thẻ `!override` nên cần Docker Compose >= 2.24.4. `up.sh` / `build.sh`
+chỉ đụng ảnh `voxhire-judge:*` và project `voxhire-judge`, không chạm gì của stack khác.
 
 ## Runner server
 
@@ -59,10 +204,12 @@ judge/scripts/up.sh down        # tắt stack (volume judge-sock giữ lại)
 - **Không `docker exec` vào runner dưới uid 10001, và compose không có healthcheck cho runner.** Một tiến trình `docker exec` chạy ngoài sandbox, cùng uid với ứng viên
   và dumpable: ứng viên đọc được `/proc/<pid>/{mem,environ,maps}` của nó và, khi `ptrace_scope = 0`, ghi đè được để chạy mã không bị seccomp. Server và `jail` đặt
   `PR_SET_DUMPABLE=0` nên không bị lộ như vậy. Cần vào runner thì dùng `docker exec -u 10002` (uid của API: nối được socket nhờ nhóm 10000, không cùng uid ứng viên).
-  `GET /health` của `judge-api` (Task 4) ping qua socket thay cho healthcheck; `judge-api` nên `depends_on: condition: service_started`.
+  `GET /health` của `judge-api` ping qua socket thay cho healthcheck; `judge-api` dùng `depends_on: condition: service_started`.
+- Job có thể mang `result_budget_bytes` (số nguyên dương): runner dùng `min(trường, 256 MiB)` làm ngân sách byte đã mã hoá của trả lời (API đặt 32 MiB cho `/run`,
+  64 MiB cho `/run_stdin`, để bộ nhớ của chính nó bị chặn); thiếu trường thì dùng trần 256 MiB.
 - Chỉ đọc `JUDGE_SOCKET` (mặc định `/run/judge/runner.sock`), `JUDGE_WORKERS`, `JUDGE_ALLOW_PARALLEL`; container runner không có `env_file` và không giữ khoá nào.
 
-## Mô hình bảo vệ (tóm tắt)
+## Chi tiết các lớp chặn của runner / jail
 
 Ứng viên chạy cùng uid với runner, nên mọi đường chạm tới runner phải bị chặn ở seccomp (không `socket`, `ptrace`, `pidfd_*`,
 `kill` chỉ tới chính mình, không `fork`; không đặt chủ sở hữu SIGIO của fd (`F_SETOWN`, `FIOSETOWN`...); `setpriority` / `sched_*` / `prlimit64`
@@ -96,7 +243,17 @@ Harness Python tự đọc JSON bằng module C `_json` và tự ghi cho các ki
 
 ## Giới hạn đã biết
 
-- Cùng uid: không còn đường ghi ra ngoài thư mục của test trong `/work`; `/run/judge` (socket của runner) được server đặt 0550 sau khi bind,
+- **Cùng uid giữa các worker (chỉ stack pipeline).** Ứng viên của hai job chạy song song cùng uid 10001 nên thấy được file, pipe, tiến trình của nhau. Vì vậy chấm thật chạy
+  `JUDGE_WORKERS=1` (runner từ chối khởi động với nhiều worker trừ khi `JUDGE_ALLOW_PARALLEL=1`, chỉ overlay pipeline đặt; dây chuyền chỉ chạy mã trong bộ dữ liệu / lời giải do Claude viết).
+  Chấm thật song song sau này cần uid riêng cho mỗi worker.
+- **Bộ nhớ của API.** Ngân sách trả lời được chặn (32 / 64 MiB) nhưng body vào thì khuếch đại ~15 lần khi parse (xem "Bộ nhớ của API"): prod 768m an toàn tới body ~45 MiB, pipeline
+  1536m với 4 khe chỉ ~25 MiB mỗi yêu cầu khi 4 khe cùng bận; vượt thì cgroup giết `judge-api` chứ không phải trả 413.
+- Một lần chấm giữ một khe cho tới khi job xong: runner không huỷ job khi API / client bỏ đi, nên yêu cầu bị client bỏ vẫn chiếm khe tới hạn của nó (Σ thời gian + 50 s).
+- Checker custom chạy cả lô trong một job `check` (hạn 10 s): một checker treo làm mọi ca của lô đó `wrong`. Checker là mã trong gói kho, vẫn chạy trong jail, không có quyền gì hơn ứng viên.
+- `expected: null` bị từ chối (422) chứ không coi là "không có expected", để một lỗi của BE không biến test ẩn thành `ran` rồi bị bỏ khỏi điểm trong im lặng.
+- API không có TLS và xác thực chỉ bằng khoá dùng chung; cổng chỉ publish ở `127.0.0.1`. Đưa ra ngoài host thì phải đặt sau mạng nội bộ / proxy.
+- `judge-api` ở mạng mặc định của compose (cần để publish cổng) nên container có đường ra ngoài; nó không chạy mã của ai và là nơi duy nhất giữ khoá. Runner mới là `network_mode: none`.
+- Ứng viên cùng uid với runner nhưng không còn đường ghi ra ngoài thư mục của test trong `/work`; `/run/judge` (socket của runner) được server đặt 0550 sau khi bind,
   chmod / chown / xattr / mount bị seccomp chặn nên ứng viên không tự mở khoá được.
 - Khoá `/work` có hiệu lực trong một tiến trình runner; nhiều job song song trong cùng tiến trình (`JUDGE_ALLOW_PARALLEL`) chỉ còn một khe ngắn lúc
   tạo / xoá thư mục và không dọn dư thừa khi còn job khác chạy.

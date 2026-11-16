@@ -15,5 +15,8 @@ case "$1" in
   down) exec docker compose -p "$project" -f "$here/compose.judge.yml" -f "$here/compose.pipeline.yml" down ;;
   *) usage ;;
 esac
+if [ ! -s "$here/.env.judge" ]; then
+  echo "warning: $here/.env.judge is missing or empty: judge-api refuses to start without a key (run scripts/new-key.sh)" >&2
+fi
 "$here/scripts/build.sh" "$target"
 exec docker compose -p "$project" "${files[@]}" up -d --no-build
