@@ -784,12 +784,10 @@ def _to_awaiting_hr_v2(c: InterviewContext, at: float, reason: str) -> list[Effe
 
 
 def _quiz_timed_out_within_grace(c: InterviewContext, at: float, r: TimingRules) -> bool:
-    """v2 (spec 5.1): the quiz closed because time ran out and ``at`` is still inside its ``quiz_grace_s``."""
-    result = c.quiz_result
-    if not is_v2(c) or result is None or c.state in ENDED:
+    """v2 (spec 5.1): the quiz has closed (submitted or timed out) and ``at`` is inside ``quiz_grace_s`` of that close."""
+    if not is_v2(c) or c.quiz_result is None or c.state in ENDED:
         return False
-    timed_out = any(p.part == "quiz" and p.reason == "time_up" for p in c.closed_parts)
-    return timed_out and at <= result.submitted_at + r.quiz_grace_s
+    return any(p.part == "quiz" and at <= p.closed_at + r.quiz_grace_s for p in c.closed_parts)
 
 
 def _quiz_answered(c: InterviewContext, e: QuizAnswered, r: TimingRules) -> list[Effect]:
@@ -822,6 +820,12 @@ def _submitted(c: InterviewContext, e: PartSubmitted, r: TimingRules) -> list[Ef
     return _submit_problem(c, e.ts, r, early=True, auto=False)
 
 
+def _closed_at(c: InterviewContext, at: float, early: bool) -> float:
+    """When a part closed: a time-up close is anchored at the part's own deadline, even when a rejoin / a later event
+    only notices it now (spec 5.1: BE saves up to ``closed_at`` + 3 s); an early submit closes at ``at``."""
+    return at if early or c.deadline is None else min(at, c.deadline)
+
+
 def _close_part(c: InterviewContext, part: str, index: int | None, reason: str, at: float) -> None:
     """v2: record that the quiz / a problem closed (the ``session.part_closed`` webhook is built from the new records)."""
     if is_v2(c):
@@ -839,8 +843,9 @@ def _score_quiz(c: InterviewContext, at: float, early: bool) -> QuizResult:
 
 
 def _finish_quiz(c: InterviewContext, at: float, r: TimingRules, early: bool) -> list[Effect]:
-    c.quiz_result = _score_quiz(c, at, early)
-    _close_part(c, "quiz", None, "submitted" if early else "time_up", at)
+    closed_at = _closed_at(c, at, early)
+    c.quiz_result = _score_quiz(c, closed_at, early)
+    _close_part(c, "quiz", None, "submitted" if early else "time_up", closed_at)
     if is_v2(c):  # only oa has a quiz: its coding follows, or the session ends
         return _enter_coding(c, at, r)
     return _enter_qa(c, at, r)
@@ -1115,7 +1120,7 @@ def _submit_problem(c: InterviewContext, at: float, r: TimingRules,
         index=c.problem_index, started_at=c.problem_started_at, submitted_at=at,
         early=early, auto_submitted=auto, code=c.latest_code, last_run=c.last_run,
     ))
-    _close_part(c, "coding", c.problem_index, "submitted" if early else "time_up", at)
+    _close_part(c, "coding", c.problem_index, "submitted" if early else "time_up", _closed_at(c, at, early))
     if silent(c):  # no review window, no TIME_UP: the next problem (or the end) follows at once
         return _next_problem_or_finish(c, at, r)
     # Ask about complexity / further optimisation before the next item starts (I14.6).

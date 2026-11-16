@@ -4,6 +4,8 @@ import pytest
 
 from app.contracts import (
     CandidateJoined,
+    CandidateLeft,
+    CandidateRejoined,
     ClosedPart,
     CodeRun,
     PartSubmitted,
@@ -93,14 +95,54 @@ def test_quiz_answer_inside_3s_grace_counts_after_time_up():
     assert len(c.closed_parts) == 1  # the grace re-scores, it does not close anything again
 
 
-def test_quiz_answer_after_grace_or_after_early_submit_is_rejected():
+def test_quiz_answer_after_the_grace_is_rejected():
     c = _in_quiz()
     deadline = c.deadline
     timed_out = v2_apply(c, Tick(ts=deadline))
     assert "does not accept" in _rejected(timed_out, QuizAnswered(ts=deadline + 3.5, index=0, choice="A"))
-    submitted = v2_apply(c, PartSubmitted(ts=IN_PARTS + 10, part="quiz"))
-    assert "does not accept" in _rejected(submitted, QuizAnswered(ts=IN_PARTS + 11, index=0, choice="A"))
     assert "2 questions" in _rejected(timed_out, QuizAnswered(ts=deadline + 1, index=2, choice="A"))
+
+
+def test_quiz_grace_also_follows_an_early_submit():
+    c = _in_quiz()
+    at = IN_PARTS + 10
+    submitted = v2_apply(c, QuizAnswered(ts=at - 1, index=0, choice="B"), PartSubmitted(ts=at, part="quiz"))
+    assert submitted.quiz_result.correct == 0
+    fixed = v2_apply(submitted, QuizAnswered(ts=at + 3, index=0, choice="A"))
+    assert fixed.quiz_result.correct == 1 and fixed.quiz_result.early is True and fixed.quiz_result.submitted_at == at
+    assert len(fixed.closed_parts) == 1
+    assert "does not accept" in _rejected(submitted, QuizAnswered(ts=at + 3.5, index=0, choice="A"))
+
+
+def test_quiz_ran_out_while_disconnected_answer_after_rejoin_is_rejected():
+    c = _in_quiz()
+    deadline = c.deadline
+    c = v2_apply(c, CandidateLeft(ts=deadline - 30))
+    assert c.state == S.disconnected
+    rejoin = deadline + 200  # inside the 5' rejoin window; the oa clock ran on while away
+    c = v2_apply(c, CandidateRejoined(ts=rejoin))
+    assert c.state == S.in_coding
+    assert _closed(c) == [("quiz", None, "time_up", deadline)]  # anchored at the real deadline, not at the rejoin
+    assert c.quiz_result.submitted_at == deadline
+    assert "does not accept" in _rejected(c, QuizAnswered(ts=rejoin + 2, index=0, choice="A"))
+
+
+def test_coding_problem_ran_out_while_disconnected_closes_at_its_deadline():
+    c = oa_in_coding()
+    deadline = c.deadline
+    c = v2_apply(c, CandidateLeft(ts=deadline - 30), CandidateRejoined(ts=deadline + 200))
+    assert c.problem_index == 1
+    assert _closed(c) == [("coding", 0, "time_up", deadline)]
+
+
+def test_quiz_grace_answer_while_disconnected_is_accepted_inside_3s():
+    c = _in_quiz()
+    deadline = c.deadline
+    c = v2_apply(c, Tick(ts=deadline), CandidateLeft(ts=deadline + 1))
+    assert c.state == S.disconnected
+    c = v2_apply(c, QuizAnswered(ts=deadline + 2, index=0, choice="A"))
+    assert c.quiz_result.correct == 1
+    assert "does not accept" in _rejected(c, QuizAnswered(ts=deadline + 4, index=1, choice="A"))
 
 
 def test_quiz_grace_runs_in_a_quiz_only_oa_that_has_ended():

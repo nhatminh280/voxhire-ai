@@ -8,6 +8,7 @@ from app.contracts import (
     AgentFailed,
     CandidateJoined,
     CandidateLeft,
+    CandidateRejoined,
     CandidateSpoke,
     EndReason,
     HrChoice,
@@ -292,3 +293,13 @@ def test_part_closed_comes_after_every_per_step_type():
     hooks = build_webhooks(before, after, trace, start_seq=0, ts=1.0)
     assert _types(hooks)[-1] == "session.part_closed"
     assert _types(hooks)[:-1] == ["session.notice", "session.hr_reminder", "session.progress"]
+
+
+def test_part_closed_at_is_the_deadline_when_the_candidate_was_away():
+    before = v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK)
+    deadline = before.deadline
+    away = v2_apply(before, CandidateLeft(ts=deadline - 30))
+    after, hooks = _hooks(away, CandidateRejoined(ts=deadline + 200), start_seq=0)
+    part_closed = [h for h in hooks if h["type"] == "session.part_closed"]
+    assert [h["data"]["closed_at"] for h in part_closed] == [deadline]
+    assert part_closed[0]["data"]["reason"] == "time_up" and part_closed[0]["ts"] == deadline + 200
