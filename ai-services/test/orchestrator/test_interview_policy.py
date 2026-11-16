@@ -50,6 +50,7 @@ from app.agents.interview_core.policy import (
     answers_question_note,
     counted_followups,
     decide,
+    followup_limit,
     thin_answer_reply,
 )
 from app.contracts import QA_SIDE_MOVES
@@ -138,6 +139,45 @@ def test_every_turn_after_main_counts():
     for trig, bridge in (("qa_answer", BRIDGES[1]), ("qa_silence", SILENT_BRIDGES[1])):
         d = decide(ctx, trig, R5)
         assert _text(d) == bridge + Q1 and d.reply.log.main_index == 1
+
+
+def _with_max(ctx, n):
+    """Set the per-question follow-up limit of main question 0 (v2 ``follow_up``)."""
+    qs = list(ctx.assignment.qa_questions)
+    qs[0] = qs[0].model_copy(update={"follow_up_max": n})
+    return ctx.model_copy(update={"assignment": ctx.assignment.model_copy(update={"qa_questions": qs})})
+
+
+def test_follow_up_max_zero_moves_on_after_answer():
+    ctx = _with_max(qa(Variant.V3), 0)
+    d = decide(ctx, "qa_answer", R5)
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.main_index == 1
+
+
+def test_follow_up_max_three_allows_a_third_followup():
+    ctx = _with_max(qa(Variant.V3, "clarify", "dig"), 3)
+    assert isinstance(decide(ctx, "qa_answer", R5), Generate)
+    # the same two follow-ups under the default limit (2) move on
+    assert _text(decide(qa(Variant.V3, "clarify", "dig"), "qa_answer", R5)) == BRIDGES[1] + Q1
+
+
+def test_follow_up_max_three_moves_on_after_the_third():
+    ctx = _with_max(qa(Variant.V3, "clarify", "dig", "dig"), 3)
+    assert _text(decide(ctx, "qa_answer", R5)) == BRIDGES[1] + Q1
+
+
+def test_follow_up_none_keeps_rules_default():
+    ctx = _with_max(qa(Variant.V3, "clarify", "dig"), None)
+    d = decide(ctx, "qa_answer", R5)
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.main_index == 1
+
+
+def test_followup_limit_picks_question_value_or_rules():
+    q = QaQuestion(skill="SQL", text="x")
+    assert followup_limit(q, R5) == R5.followups_per_main
+    assert followup_limit(q.model_copy(update={"follow_up_max": 0}), R5) == 0
+    assert followup_limit(q.model_copy(update={"follow_up_max": 3}), R5) == 3
+    assert followup_limit(None, R5) == R5.followups_per_main
 
 
 def test_silence_after_two_followups_goes_to_next_main():

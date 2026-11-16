@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.contracts import AgentReply, GuardResult, InterviewContext, QuestionDraft, QuestionLog
+from app.contracts import AgentReply, GuardResult, InterviewContext, QaQuestion, QuestionDraft, QuestionLog
 from app.contracts import QA_SIDE_MOVES, QuestionSource, SessionPhase
 from app.agents.interview_core.detect import admits_unknown, asks_back, asks_to_skip, detect, reply_to_check
 from app.agents.interview_core.lines import (
@@ -114,6 +114,13 @@ def bridge_for(ctx: InterviewContext, trigger: str) -> str:
         return ""
     asked = qa_progress(ctx).asked_main
     return SILENT_BRIDGES[asked % len(SILENT_BRIDGES)] if trigger == "qa_silence" else BRIDGES[asked % len(BRIDGES)]
+
+
+def followup_limit(question: QaQuestion | None, rules: InterviewRules) -> int:
+    """Follow-ups allowed under one main question: its own v2 ``follow_up_max``, else the global rule (v1)."""
+    if question is not None and question.follow_up_max is not None:
+        return question.follow_up_max
+    return rules.followups_per_main
 
 
 def counted_followups(since_main: list[QuestionLog]) -> list[QuestionLog]:
@@ -321,7 +328,7 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     # a question asked back after the chance is answered by the model (free reply), whatever the quota says
     asked_back = (switches_for(ctx.variant).followups and not ctx.qa_last_question
                   and _asks_back_free(ctx, p, trigger))
-    if (len(counted) >= rules.followups_per_main or ctx.qa_last_question) and not asked_back:  # I20, I29.1-2
+    if (len(counted) >= followup_limit(p.current_main, rules) or ctx.qa_last_question) and not asked_back:  # I20, I29.1-2
         # Q2: before moving on, but never without content; on silence the nudge comes first
         thin = _silent_move_on(ctx, p) if trigger == "qa_silence" else thin_answer_reply(ctx, trigger)
         return Scripted(reply=thin or _next_main_refusing(ctx, trigger))

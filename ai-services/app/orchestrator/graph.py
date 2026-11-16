@@ -15,7 +15,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
 
-from app.contracts import EVENT_ADAPTER, EXTERNAL_EVENTS, Event, InterviewContext, InterviewRequest, Start, Variant
+from app.contracts import EVENT_ADAPTER, EXTERNAL_EVENTS, STORE_EVENTS, Event, InterviewContext, InterviewRequest, Start, Variant
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context
 from app.orchestrator.ports import Ports
@@ -26,6 +26,21 @@ class GraphState(TypedDict):
     ctx: dict[str, Any]            # InterviewContext as JSON
     pending: list[dict[str, Any]]  # events not applied yet
     trace: list[dict[str, Any]]    # what the last external event caused
+
+
+def record_event_ids(ctx: InterviewContext, events: list[Event]) -> InterviewContext:
+    """Add the ``event_id`` of each event (rejected ones too) to ``ctx.applied_event_ids``, once each, in order.
+
+    Called inside the ``step`` node, so the ids reach the same checkpoint as the state change: a crash cannot
+    leave one without the other.
+    """
+    seen = set(ctx.applied_event_ids)
+    new: list[str] = []
+    for event in events:
+        if event.event_id is not None and event.event_id not in seen:
+            seen.add(event.event_id)
+            new.append(event.event_id)
+    return ctx.model_copy(update={"applied_event_ids": [*ctx.applied_event_ids, *new]}) if new else ctx
 
 
 def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
@@ -39,6 +54,7 @@ def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
         ctx = InterviewContext.model_validate(state["ctx"])
         events = [EVENT_ADAPTER.validate_python(e) for e in state["pending"]]
         ctx, trace = runner.process(ctx, events)
+        ctx = record_event_ids(ctx, events)
         return {"ctx": ctx.model_dump(mode="json"), "pending": [], "trace": trace}
 
     graph = StateGraph(GraphState)
@@ -71,6 +87,19 @@ class Session:
         return session
 
     @classmethod
+    def create_from_context(cls, interview_id: str, ctx: InterviewContext, ports: Ports, rules: TimingRules,
+                            checkpointer: BaseCheckpointSaver) -> "Session":
+        """Start a session from a ready context (v2: ``scheduled``, no event applied, no port called).
+
+        The graph stops at ``wait`` at once, so the runner does not run. ``ValueError`` if it exists.
+        """
+        session = cls(interview_id, build_graph(Runner(ports, rules), checkpointer))
+        if session._graph.get_state(session._config).values:
+            raise ValueError(f"session {interview_id!r} already exists: use Session.attach")
+        session._graph.invoke({"ctx": ctx.model_dump(mode="json"), "pending": [], "trace": []}, session._config)
+        return session
+
+    @classmethod
     def attach(cls, interview_id: str, ports: Ports, checkpointer: BaseCheckpointSaver,
                rules: TimingRules | None = None) -> "Session":
         """Re-open a session from its checkpoints (e.g. after the process crashed)."""
@@ -80,15 +109,25 @@ class Session:
         return session
 
     def send(self, event: Event) -> list[dict[str, Any]]:
-        if event.type not in EXTERNAL_EVENTS:
+        if event.type not in EXTERNAL_EVENTS | STORE_EVENTS:
             raise ValueError(f"{event.type!r} is produced by the runner, not sent from outside")
-        recovered: list[dict[str, Any]] = []
-        if self._graph.get_state(self._config).next == ("step",):
-            # Finish the step a crash left half done (#30); raises if it fails again.
-            self._graph.invoke(None, self._config)
-            recovered = self.last_trace
+        recovered = self.finish_pending()
         self._graph.invoke(Command(resume=event.model_dump(mode="json")), self._config)
         return recovered + self.last_trace  # the recovered step stays visible in traces and logs
+
+    def finish_pending(self) -> list[dict[str, Any]]:
+        """Finish the step a crash (or a failed step) left half done (#30); its trace, ``[]`` if none. Raises if it fails again."""
+        if self._graph.get_state(self._config).next != ("step",):
+            return []
+        self._graph.invoke(None, self._config)
+        return self.last_trace
+
+    def pending_event_ids(self) -> set[str]:
+        """``event_id`` of the events waiting in a half-done step (in the checkpoint, not applied yet)."""
+        state = self._graph.get_state(self._config)
+        if state.next != ("step",):
+            return set()
+        return {e["event_id"] for e in state.values["pending"] if e.get("event_id") is not None}
 
     @property
     def ctx(self) -> InterviewContext:

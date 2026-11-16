@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.contracts import CodingMode, InterviewContext, InterviewState as S, SessionPhase
+from app.contracts import CodingMode, InterviewContext, InterviewState as S, SessionMode, SessionPhase, SessionType
 from app.orchestrator.fsm import asked_main_count, hr_question_refusal, phase_of, planned_qa
 
 _ORDER = (SessionPhase.quiz, SessionPhase.qa, SessionPhase.coding, SessionPhase.closing)
 _RANK_BEFORE = frozenset({S.created, S.planned, S.assigned, S.scheduled, S.precheck})
+_IN_ROOM = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 _RANK_AFTER = frozenset({S.awaiting_hr, S.evaluating, S.awaiting_review, S.completed, S.failed,
                          S.canceled})
 
@@ -56,6 +57,65 @@ def progress_of(ctx: InterviewContext) -> dict[str, Any] | None:
         "phase": current.value if current is not None else None,
         "parts": parts,
         "accepts_hr_questions": hr_question_refusal(ctx, SessionPhase.qa) is None,
+    }
+
+
+def _v2_state(ctx: InterviewContext) -> S | None:
+    """The part state a v2 session stands in: the remembered one while disconnected or waiting for HR."""
+    if ctx.state in (S.disconnected, S.awaiting_hr):
+        return ctx.resume_to
+    return ctx.state
+
+
+def _v2_part_phases(ctx: InterviewContext) -> list[SessionPhase]:
+    spec = ctx.spec
+    if spec.session_type == SessionType.oa:
+        return ([SessionPhase.quiz] if spec.oa.quiz is not None else []) + (
+            [SessionPhase.coding] if spec.oa.coding is not None else [])
+    if spec.session_type == SessionType.human:
+        return [SessionPhase.qa, SessionPhase.coding]
+    if spec.mode == SessionMode.quan_sat:
+        return [SessionPhase.qa]
+    return [SessionPhase.qa] + ([SessionPhase.closing] if ctx.request.overrides.closing_minutes else [])
+
+
+def progress_v2(ctx: InterviewContext) -> dict[str, Any]:
+    """v2 ``progress`` (spec 4.2): the parts of this session type, the open part's ``deadline``; no question text.
+
+    A human session lists Q&A and coding, and the one not open is ``upcoming`` (the interviewer picks the order).
+    ``deadline`` is the open part's, the saved one while disconnected, ``None`` otherwise.
+    """
+    state = _v2_state(ctx)
+    live = ctx.state in (S.disconnected, S.awaiting_hr)
+    phase = {S.in_quiz: SessionPhase.quiz, S.in_qa: SessionPhase.qa, S.in_coding: SessionPhase.coding,
+             S.in_closing: SessionPhase.closing}.get(state)
+    # before the session (nothing opened, e.g. a no-show) -1; after it 4; else the open part's rank
+    rank = _ORDER.index(phase) if phase is not None else 4 if ctx.state in _RANK_AFTER and not live else -1
+    human = ctx.spec.session_type == SessionType.human
+    ai_screening = ctx.spec.session_type == SessionType.screening and ctx.spec.mode == SessionMode.ai
+    totals = {SessionPhase.quiz: len(ctx.assignment.quiz), SessionPhase.qa: len(planned_qa(ctx)),
+              SessionPhase.coding: len(ctx.assignment.problems), SessionPhase.closing: 0}
+    parts = []
+    for part in _v2_part_phases(ctx):
+        i = _ORDER.index(part)
+        if part == phase:
+            status = "current"
+        elif human:
+            status = "done" if rank == 4 else "upcoming"
+        else:
+            status = "done" if i < rank else "upcoming"
+        index = None
+        if status == "current" and part == SessionPhase.qa and ai_screening:
+            index = min(asked_main_count(ctx), totals[part]) or None
+        elif status == "current" and part == SessionPhase.coding:
+            index = ctx.problem_index + 1
+        parts.append({"phase": part.value, "status": status, "index": index, "total": totals[part]})
+    deadline = ctx.deadline if ctx.state in _IN_ROOM else ctx.saved_deadline if ctx.state == S.disconnected else None
+    return {
+        "phase": phase.value if phase is not None else None,
+        "parts": parts,
+        "deadline": deadline,
+        "accepts_hr_questions": ai_screening and hr_question_refusal(ctx, SessionPhase.qa) is None,
     }
 
 

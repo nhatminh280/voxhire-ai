@@ -109,6 +109,15 @@ def test_followup_labels_and_counter():
     assert "nhắc im lặng" not in out
 
 
+def test_status_shows_per_question_limit():
+    ctx = _q02()
+    qa = list(ctx.assignment.qa_questions)
+    qa[1] = qa[1].model_copy(update={"follow_up_max": 3})
+    ctx = ctx.model_copy(update={"assignment": ctx.assignment.model_copy(update={"qa_questions": qa})})
+    out = build_context(ctx, "qa_answer", RULES)
+    assert "hỏi tiếp K2: 0/3" in out and "0/2" not in out
+
+
 def test_reask_after_rejoin_is_not_a_followup():
     q = "Trong Python, tìm một phần tử trong list và trong dict khác nhau thế nào?"
     ctx = apply(_qa_base(), _main(QA0, q, 0, "qa_start"), CandidateLeft(ts=QA0 + 5),

@@ -52,6 +52,9 @@ CUT_RECOVERY_GRACE_S = 1.5  # (Claude chọn)
 # waits for the quiet instead of giving up: re-checks every _CUT_POLL_S, at most this long past the grace.
 CUT_RECOVERY_BUSY_MAX_S = 4.0  # (Claude chọn)
 _CUT_POLL_S = 0.25
+# C1: end states after which the worker leaves but does not end the backend interview: the candidate left and
+# did not come back, so HR decides (a clean leave and a network drop behave the same).
+NO_BACKEND_END = frozenset({"awaiting_hr"})
 
 
 def mergeable(actions: list[dict]) -> bool:
@@ -203,6 +206,7 @@ class OrchestratorDriver:
         self._end_sent = False  # the backend end (or VoxHire's own end) is done: never twice
         self._end_task: asyncio.Task | None = None  # the (shielded) backend end, kept to be awaited
         self._healed = False  # I2: one self-heal rejoin per fall into disconnected
+        self._server_state: str | None = None  # state of the newest server reply (decides ``_backend_end``)
         self._terminal_seen = False  # a reply carried an end state: the call must end, whatever happens
         self._ui_off = False  # the backend has no ui-command endpoint (404): stop asking this session
         self._ready = asyncio.Event()  # set when bootstrap finishes (success or failed path)
@@ -485,6 +489,7 @@ class OrchestratorDriver:
         response to a candidate turn (R4): only its lines can make the next turn a continuation, and only
         when the response is a plain reply (``mergeable``)."""
         self._notify_view(resp)
+        self._server_state = resp.get("state")
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
         if resp.get("state") == "in_coding" and not self._coding_seen:
@@ -543,6 +548,7 @@ class OrchestratorDriver:
 
     async def _bootstrap(self, view: dict) -> None:
         state = view.get("state")
+        self._server_state = state
         if state in END_STATES:
             await self.run([{"end": True}])
             return
@@ -966,7 +972,12 @@ class OrchestratorDriver:
 
     async def _backend_end(self) -> None:
         """Start the end as its own task and wait for it, shielded: a cancelled caller (the
-        tick on close) must not leave the interview IN_PROGRESS with no report."""
+        tick on close) must not leave the interview IN_PROGRESS with no report.
+
+        C1: not for ``NO_BACKEND_END`` states (``awaiting_hr``): the worker stops, HR decides how it ends."""
+        if self._server_state in NO_BACKEND_END:
+            logger.info("session awaiting HR decision: backend interview left open")
+            return
         self._end_task = asyncio.ensure_future(self._end_with_retry())
         await asyncio.shield(self._end_task)
 

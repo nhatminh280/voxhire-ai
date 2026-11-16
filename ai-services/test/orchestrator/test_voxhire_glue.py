@@ -206,6 +206,17 @@ def _glue_client(store):
     return TestClient(build_app(store, glue=True))
 
 
+def test_glue_route_serves_only_the_v1_view_fields(store):
+    from app.orchestrator.sessions import V1_VIEW_FIELDS
+    body = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "junior"}
+    with _glue_client(store) as client:
+        created = client.post("/sessions", json=body)
+        sent = client.post("/sessions/v1/events", json=JOINED)
+        got = client.get("/sessions/v1")
+    for r in (created, sent, got):
+        assert r.status_code == 200 and set(r.json()) == V1_VIEW_FIELDS
+
+
 def test_k3_join_auto_advances_to_qa(store):
     body = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "junior"}
     with _glue_client(store) as client:

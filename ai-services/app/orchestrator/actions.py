@@ -6,6 +6,13 @@ Pure: no I/O and no knowledge of the platform that runs the actions. Each trace 
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from app.contracts import SessionMode, SessionType
+
+if TYPE_CHECKING:
+    from app.contracts import SessionCreate
+
 END_STATES = frozenset(
     {"evaluating", "awaiting_review", "awaiting_hr", "completed", "failed", "canceled"})
 FAILED_LINE = ("Xin lỗi, hệ thống đang gặp sự cố nên buổi phỏng vấn phải dừng tại đây. "
@@ -64,3 +71,17 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
     if ended:
         out.append({"end": True})  # at most one, always last
     return out
+
+
+def v2_actions(spec: SessionCreate | None, actions: list[dict]) -> list[dict]:
+    """Actions a v2 session lets through (spec 3.1); a v1 session (``spec`` None) is left as is.
+
+    The worker has no screen commands in v2, and only a ``screening``/``ai`` session has the AI speak
+    (so the failure line goes too elsewhere). ``end`` always stays, last.
+    """
+    if spec is None:
+        return actions
+    speaks = spec.session_type == SessionType.screening and spec.mode == SessionMode.ai
+    out = [a for a in actions
+           if "end" not in a and "switch_mode" not in a and "ui" not in a and ("say" not in a or speaks)]
+    return out + [a for a in actions if "end" in a][:1]

@@ -1,6 +1,8 @@
 """HTTP server: endpoints of the API contract, error mapping, Postgres checkpoints."""
 
+import logging
 import os
+import time
 import uuid
 
 import pytest
@@ -8,10 +10,12 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import SeniorityLevel
+from app.orchestrator import serve
 from app.orchestrator.config import TimingRules
 from app.orchestrator.adapters.mock import mock_ports
+from app.orchestrator.registry import MemoryRegistry
 from app.orchestrator.serve import _asr_log_route, _server_config, build_app, postgres_checkpointer
-from app.orchestrator.sessions import SessionStore
+from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore
 from test.orchestrator.factories import FakeClock, make_request
 
 # Contract body: the server sets scheduled_at, so the client never sends it.
@@ -244,3 +248,189 @@ def test_serve_backend_event_returns_queued(client):
     assert r.status_code == 200
     assert r.json()["actions"] == [] and r.json()["queued"] >= 0
     assert client.post("/sessions/int-1/events", json=JOINED).json()["queued"] == 0  # worker event
+
+
+def test_v1_view_fields_unchanged(client):
+    """v1 wire responses carry exactly the v1 keys: the v2 fields of the view are never served on v1."""
+    created = client.post("/sessions", json=BODY)
+    sent = client.post("/sessions/int-1/events", json=JOINED)
+    got = client.get("/sessions/int-1")
+    for r in (created, sent, got):
+        assert r.status_code == 200
+        assert set(r.json()) == V1_VIEW_FIELDS
+    assert created.json()["interview_id"] == "int-1"
+
+
+def test_v1_422_never_echoes_input(client):
+    body = {"interview_id": "int-1", "request": {**{k: v for k, v in REQUEST.items() if k != "jd"},
+                                                 "cv": "CV-BÍ-MẬT"}}  # jd missing: the body is invalid
+    r = client.post("/sessions", json=body)
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    assert r.json()["detail"] and all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+    # a malformed request inside the contract body (pydantic error raised in the handler) and a malformed event
+    r = client.post("/sessions", json={"interview_id": "int-1", "request": {**REQUEST, "cv": ["CV-BÍ-MẬT"]}})
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    assert all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+    client.post("/sessions", json=BODY)
+    r = client.post("/sessions/int-1/events", json={"type": "quiz_answered", "index": "CV-BÍ-MẬT"})
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    assert all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+
+
+def test_v1_fixed_message_422_stays_a_string(client):
+    r = client.post("/sessions", json={"interview_id": "../x", "request": REQUEST})
+    assert r.status_code == 422 and isinstance(r.json()["detail"], str)  # no input in it: unchanged
+    r = client.post("/sessions", json={"interview_id": "int-1"})
+    assert r.status_code == 422 and r.json()["detail"] == "send exactly one of 'request' or 'voxhire_detail'"
+
+
+def test_v1_is_the_default_contract(client):
+    """No header and no key: the v1 routes answer as before; there is no v2 behaviour unless asked for."""
+    assert client.post("/sessions", json=BODY).status_code == 200
+    assert client.get("/sessions/int-1", headers={"X-Contract-Version": "9"}).status_code == 200
+    assert client.get("/openapi.json").status_code == 200
+
+
+def test_v1_500_log_has_no_error_message(client, monkeypatch, caplog):
+    """v1 keeps its 500 body; the log names the cause's class only (the message can quote candidate text)."""
+    import logging
+    from app.orchestrator.graph import Session
+    client.post("/sessions", json=BODY)
+    client.post("/sessions/int-1/events", json=JOINED)
+
+    def boom(self, *_a, **_k):
+        raise ValueError("input_value=MARKER-CHU-UNG-VIEN")
+
+    monkeypatch.setattr(Session, "send", boom)
+    caplog.set_level(logging.DEBUG)
+    r = client.post("/sessions/int-1/events", json={"type": "candidate_spoke", "text": "MARKER-CHU-UNG-VIEN"})
+    assert r.status_code == 500
+    assert "MARKER-CHU-UNG-VIEN" not in caplog.text and all(rec.exc_info is None for rec in caplog.records)
+    assert any("ValueError" in rec.getMessage() for rec in caplog.records)
+
+
+# ----- C1: the background sweeper -----------------------------------------------------------------------
+
+
+def _wait_for(check, timeout=3.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _left_session(c):
+    """A session in Q&A whose candidate left: ``disconnected``, no worker around."""
+    c.post("/sessions", json=BODY)
+    for ev in (JOINED, {"type": "precheck_result", "passed": True, "consent": True}, {"type": "part_submitted"},
+               {"type": "tick"}):
+        assert c.post("/sessions/int-1/events", json=ev).status_code == 200
+    assert c.post("/sessions/int-1/events", json={"type": "candidate_left"}).json()["state"] == "disconnected"
+
+
+def _spy_store(monkeypatch, store, *, first_sweep_fails=False, reopen_fails=False):
+    calls = {"reopen": 0, "sweep": 0}
+    real_sweep = store.sweep_due
+
+    async def reopen():
+        calls["reopen"] += 1
+        if reopen_fails:
+            raise OSError("reopen-secret")
+        return 0
+
+    async def sweep():
+        calls["sweep"] += 1
+        if first_sweep_fails and calls["sweep"] == 1:
+            raise RuntimeError("sweep-secret")
+        return await real_sweep()
+
+    monkeypatch.setattr(store, "reopen", reopen)
+    monkeypatch.setattr(store, "sweep_due", sweep)
+    monkeypatch.setattr(serve, "SWEEP_S", 0.01)
+    return calls
+
+
+def test_sweep_interval_is_five_seconds():
+    assert serve.SWEEP_S == 5.0
+
+
+def test_lifespan_starts_and_cancels_sweeper(monkeypatch):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store)
+    shutdown_saw = {}
+    with TestClient(build_app(store, on_shutdown=lambda: shutdown_saw.update(sweeps=calls["sweep"]))):
+        assert _wait_for(lambda: calls["sweep"] >= 2)
+        assert calls["reopen"] == 1  # once, before the loop
+    after = calls["sweep"]
+    time.sleep(0.1)
+    assert calls["sweep"] == after  # cancelled: no sweep after shutdown
+    assert shutdown_saw == {"sweeps": after}  # on_shutdown ran after the sweeper was cancelled and awaited
+
+
+def test_sweep_off_starts_nothing(monkeypatch):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store)
+    with TestClient(build_app(store, sweep=False)):
+        time.sleep(0.15)
+    assert calls == {"reopen": 0, "sweep": 0}
+
+
+def test_sweeper_survives_a_failing_sweep(monkeypatch, caplog):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store, first_sweep_fails=True)
+    with caplog.at_level(logging.INFO), TestClient(build_app(store)):
+        assert _wait_for(lambda: calls["sweep"] >= 3)  # the loop kept going after the first one raised
+    failed = [r.getMessage() for r in caplog.records if "sweep failed" in r.getMessage()]
+    assert failed == ["sweep failed (RuntimeError)"]  # the class only, no message
+    assert not any("sweep-secret" in r.getMessage() or r.exc_info for r in caplog.records)
+
+
+def test_sweeper_survives_a_failing_reopen(monkeypatch, caplog):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store, reopen_fails=True)
+    with caplog.at_level(logging.INFO), TestClient(build_app(store)):
+        assert _wait_for(lambda: calls["sweep"] >= 2)
+    assert any("(OSError)" in r.getMessage() for r in caplog.records)
+    assert not any("reopen-secret" in r.getMessage() for r in caplog.records)
+
+
+def test_sweeper_logs_info_only_when_a_round_did_something(monkeypatch, caplog):
+    store = make_store()
+    calls = _spy_store(monkeypatch, store)
+    with caplog.at_level(logging.INFO), TestClient(build_app(store)):
+        assert _wait_for(lambda: calls["sweep"] >= 5)  # many empty rounds
+    assert not [r for r in caplog.records if r.name == serve.logger.name and r.levelno == logging.INFO]
+
+
+def test_sweeper_ends_a_left_session_without_any_worker(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(serve, "SWEEP_S", 0.01)
+    with TestClient(build_app(SessionStore(mock_ports, MemorySaver(), clock))) as c:
+        _left_session(c)
+        clock.advance(301)
+        assert _wait_for(lambda: c.get("/sessions/int-1").json()["state"] == "awaiting_hr")
+
+
+def test_restart_reopens_a_stuck_session_and_sweeps_it(monkeypatch):
+    clock = FakeClock()
+    saver = MemorySaver()
+    registry = MemoryRegistry()  # the database both processes share
+    monkeypatch.setattr(serve, "SWEEP_S", 0.01)
+    with TestClient(build_app(SessionStore(mock_ports, saver, clock, registry=registry), sweep=False)) as c:
+        _left_session(c)  # the first process
+    clock.advance(301)
+    store = SessionStore(mock_ports, saver, clock, registry=registry)  # a restart: nothing open in memory
+    results = []
+    real_sweep = store.sweep_due
+
+    async def recording_sweep():
+        results.append(await real_sweep())
+        return results[-1]
+
+    monkeypatch.setattr(store, "sweep_due", recording_sweep)
+    with TestClient(build_app(store)) as c:
+        # no request touches the session: the registry row and the sweep alone must tick it
+        assert _wait_for(lambda: sum(r.ticked for r in results) == 1)
+        assert c.get("/sessions/int-1").json()["state"] == "awaiting_hr"

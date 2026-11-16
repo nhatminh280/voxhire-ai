@@ -1,0 +1,337 @@
+"""HTTP server v2: contract header, service keys per caller, error codes, no input echoed (spec 2, 2.1, 4)."""
+
+import logging
+
+import pytest
+from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.orchestrator import serve_v2
+from app.orchestrator.adapters.mock import mock_ports
+from app.orchestrator.auth import ServiceKeys
+from app.orchestrator.config import TimingRules
+from app.orchestrator.graph import Session
+from app.orchestrator.serve import FAILED_AFTER_APPLY, _contract_config, build_app
+from app.orchestrator.sessions import SessionStore
+from test.orchestrator.factories import V2_T0, FakeClock, make_spec
+
+KEYS = ServiceKeys(backend="be-secret", worker="wk-secret")
+HB = {"X-Contract-Version": "2.0", "X-Service-Key": "be-secret"}
+HW = {"X-Contract-Version": "2.0", "X-Service-Key": "wk-secret"}
+SPEC = make_spec()  # screening / ai
+SID = SPEC.session_id
+BODY = SPEC.model_dump(mode="json")
+HR = {"kind": "hr", "id": "u1", "name": "Lan"}
+CANCEL = {"type": "hr_decision", "event_id": "e-cancel", "choice": "cancel", "actor": HR}
+EVENTS = f"/sessions/{SID}/events"
+ENV_V2 = {"ORCHESTRATOR_CONTRACT": "v2", "ORCH_KEY_BACKEND": "be-secret", "ORCH_KEY_WORKER": "wk-secret"}
+
+
+def make_store() -> SessionStore:
+    return SessionStore(mock_ports, MemorySaver(), FakeClock(V2_T0), rules=TimingRules())
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(build_app(make_store(), contract="v2", keys=KEYS)) as c:
+        yield c
+
+
+@pytest.fixture
+def client_asr():
+    with TestClient(build_app(make_store(), contract="v2", keys=KEYS, asr_log_route=True)) as c:
+        yield c
+
+
+def _create(c):
+    r = c.post("/sessions", json=BODY, headers=HB)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_missing_or_wrong_contract_header_400(client_asr):
+    client = client_asr
+    _create(client)
+    for headers in ({"X-Service-Key": "be-secret"}, {**HB, "X-Contract-Version": "1.0"},
+                    {**HB, "X-Contract-Version": ""}):
+        assert client.post("/sessions", json=BODY, headers=headers).status_code == 400
+        assert client.post(EVENTS, json={"type": "tick"}, headers=headers).status_code == 400
+        assert client.get(f"/sessions/{SID}", headers=headers).status_code == 400
+        assert client.get(f"/sessions/{SID}/vocabulary", headers=headers).status_code == 400
+        assert client.get(f"/sessions/{SID}/asr-log", headers=headers).status_code == 400
+    health = client.get("/health")  # no header, no key
+    assert health.status_code == 200 and health.json() == {"status": "ok", "service": "orchestrator"}
+
+
+def test_missing_or_wrong_key_401(client_asr):
+    client = client_asr
+    _create(client)
+    only_header = {"X-Contract-Version": "2.0"}
+    for headers in (only_header, {**only_header, "X-Service-Key": "nope"}, {**only_header, "X-Service-Key": ""},
+                    {**only_header, "X-Service-Key": "be-secret "}):
+        for r in (client.post("/sessions", json=BODY, headers=headers),
+                  client.post(EVENTS, json={"type": "tick"}, headers=headers),
+                  client.get(f"/sessions/{SID}", headers=headers),
+                  client.get(f"/sessions/{SID}/vocabulary", headers=headers),
+                  client.get(f"/sessions/{SID}/asr-log", headers=headers)):
+            assert r.status_code == 401
+            assert "be-secret" not in r.text and "wk-secret" not in r.text  # nothing about the keys
+
+
+def test_authentication_comes_before_the_body(client):
+    r = client.post("/sessions", content=b"{not json", headers={"X-Contract-Version": "2.0",
+                                                                "Content-Type": "application/json"})
+    assert r.status_code == 401  # no key: the body rules are not revealed
+    assert client.post("/sessions", content=b"{not json", headers={**HB, "Content-Type": "application/json"}
+                       ).status_code == 422
+
+
+def test_worker_key_cannot_create_403(client):
+    r = client.post("/sessions", json=BODY, headers=HW)
+    assert r.status_code == 403
+    assert client.get(f"/sessions/{SID}", headers=HB).status_code == 404  # nothing was created
+
+
+def test_event_type_permissions(client):
+    _create(client)
+    assert client.post(EVENTS, json={"type": "tick"}, headers=HB).status_code == 403  # worker event
+    assert client.post(EVENTS, json={**CANCEL}, headers=HW).status_code == 403  # backend event
+    for internal in ("evaluation_done", "code_snapshot", "no_such_event"):
+        for headers in (HB, HW):
+            r = client.post(EVENTS, json={"type": internal, "event_id": "e1"}, headers=headers)
+            assert r.status_code == 422, (internal, r.text)
+    for odd in ([], {"a": 1}, None, 5):  # a type that is not a string (or not hashable) is a 422, never a 500
+        r = client.post(EVENTS, json={"type": odd, "event_id": "e1"}, headers=HW)
+        assert r.status_code == 422 and r.json()["detail"] == [{"loc": ["type"], "type": "string_type"}]
+    assert client.post(EVENTS, json={"event_id": "e1"}, headers=HW).status_code == 422  # no type at all
+    assert client.post(EVENTS, json=[1, 2], headers=HW).json()["detail"] == [{"loc": ["body"], "type": "dict_type"}]
+    assert client.get(f"/sessions/{SID}", headers=HB).json()["state"] == "scheduled"  # none was applied
+
+
+def test_event_id_required_except_tick(client):
+    _create(client)
+    for headers, event in ((HW, {"type": "candidate_joined"}), (HB, {"type": "precheck_result", "passed": True,
+                                                                      "consent": True}),
+                           (HW, {"type": "candidate_joined", "event_id": None})):
+        r = client.post(EVENTS, json=event, headers=headers)
+        assert r.status_code == 422
+        assert r.json()["detail"] == [{"loc": ["event_id"], "type": "missing"}]
+    assert client.get(f"/sessions/{SID}", headers=HB).json()["state"] == "scheduled"
+    assert client.post(EVENTS, json={"type": "tick"}, headers=HW).status_code == 200  # tick needs none
+    joined = client.post(EVENTS, json={"type": "candidate_joined", "event_id": "e-join"}, headers=HW)
+    assert joined.status_code == 200 and joined.json()["state"] == "precheck"
+    again = client.post(EVENTS, json={"type": "candidate_joined", "event_id": "e-join"}, headers=HW).json()
+    assert again["duplicate"] is True and again["state"] == "precheck" and again["actions"] == joined.json()["actions"]
+
+
+def test_actor_rules_over_http(client):
+    _create(client)
+    no_actor = {k: v for k, v in CANCEL.items() if k != "actor"}
+    r = client.post(EVENTS, json=no_actor, headers=HB)
+    assert r.status_code == 422 and r.json()["detail"] == [{"loc": ["actor"], "type": "dict_type"}]
+    odd_kind = {**CANCEL, "actor": {**HR, "kind": "root"}}
+    r = client.post(EVENTS, json=odd_kind, headers=HB)
+    assert r.status_code == 422 and r.json()["detail"] == [{"loc": ["actor", "kind"], "type": "enum"}]
+    interviewer = {**CANCEL, "actor": {**HR, "kind": "interviewer"}}
+    assert client.post(EVENTS, json=interviewer, headers=HB).status_code == 403
+    assert client.get(f"/sessions/{SID}", headers=HB).json()["state"] == "scheduled"  # none was applied
+    r = client.post(EVENTS, json=CANCEL, headers=HB)
+    assert r.status_code == 200 and r.json()["state"] == "canceled"
+
+
+def test_event_route_calls_the_checks_once_in_order(client, monkeypatch):
+    _create(client)
+    calls: list[str] = []
+    real_type, real_actor, real_send = serve_v2.check_event_type, serve_v2.check_actor, client.app.state.store.send
+
+    def spy_type(caller, event_type):
+        calls.append(f"type:{caller}:{event_type}")
+        return real_type(caller, event_type)
+
+    def spy_actor(event):
+        calls.append("actor")
+        return real_actor(event)
+
+    async def spy_send(session_id, event, **kw):
+        calls.append(f"send:{kw.get('caller')}:{event.get('actor')}")
+        return await real_send(session_id, event, **kw)
+
+    monkeypatch.setattr(serve_v2, "check_event_type", spy_type)
+    monkeypatch.setattr(serve_v2, "check_actor", spy_actor)
+    monkeypatch.setattr(client.app.state.store, "send", spy_send)
+    assert client.post(EVENTS, json=CANCEL, headers=HB).status_code == 200
+    # check_actor ran once: ``send`` gets the rewritten actor ("kind:id"), never the dict, never rewritten twice
+    assert calls == ["type:backend:hr_decision", "actor", "send:backend:hr:u1"]
+
+
+def test_create_then_same_body_then_conflict(client):
+    first = client.post("/sessions", json=BODY, headers=HB).json()
+    assert (first["state"], first["created"], first["session_id"]) == ("scheduled", True, SID)
+    assert client.post("/sessions", json=BODY, headers=HB).json()["created"] is False
+    r = client.post("/sessions", json={**BODY, "hr_notes": "khác"}, headers=HB)
+    assert r.status_code == 409 and "khác" not in r.text
+
+
+def test_view_has_session_id_not_interview_id(client):
+    created = _create(client)
+    sent = client.post(EVENTS, json={"type": "candidate_joined", "event_id": "e1"}, headers=HW).json()
+    got = client.get(f"/sessions/{SID}", headers=HW).json()
+    for view in (created, sent, got):
+        assert view["session_id"] == SID and "interview_id" not in view
+        assert {"session_type", "mode", "duplicate", "last_seq", "hr_decision", "state", "actions", "rejected",
+                "queued", "retracted", "progress", "hr_questions", "created"} <= set(view)
+    assert (created["session_type"], created["mode"]) == ("screening", "ai")
+
+
+def test_unknown_session_404(client):
+    assert client.get("/sessions/nope", headers=HB).status_code == 404
+    assert client.get("/sessions/nope/vocabulary", headers=HW).status_code == 404
+    assert client.post("/sessions/nope/events", json={"type": "tick"}, headers=HW).status_code == 404
+
+
+def test_unsafe_session_id_is_422(client):
+    assert client.post("/sessions", json={**BODY, "session_id": "../x"}, headers=HB).status_code == 422
+    assert client.get("/sessions/a%20b", headers=HB).status_code == 422
+
+
+def test_unsafe_session_id_422_is_loc_and_type_without_the_id(client):
+    _create(client)
+    for r in (client.get("/sessions/a%20b", headers=HB),
+              client.get("/sessions/a%20b/vocabulary", headers=HW),
+              client.post("/sessions/a%20b/events", json={"type": "tick"}, headers=HW)):
+        assert r.status_code == 422
+        assert r.json()["detail"] == [{"loc": ["path", "session_id"], "type": "string_pattern_mismatch"}]
+        assert "a b" not in r.text and "a%20b" not in r.text
+
+
+def test_422_never_echoes_input(client):
+    r = client.post("/sessions", json={**BODY, "candidate": {"name": "", "cv_text": "CV-BÍ-MẬT"}}, headers=HB)
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text and all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+    # the same for a body FastAPI itself would have rejected, and for a malformed event
+    r = client.post("/sessions", content='{"cv_text": "CV-BÍ-MẬT"'.encode(), headers={**HB, "Content-Type": "application/json"})
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    _create(client)
+    r = client.post(EVENTS, json={"type": "precheck_result", "event_id": "e1", "passed": "CV-BÍ-MẬT",
+                                  "consent": True}, headers=HB)
+    assert r.status_code == 422 and "CV-BÍ-MẬT" not in r.text
+    assert r.json()["detail"] and all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+
+
+def test_event_for_the_wrong_session_type_is_422(client):
+    _create(client)
+    r = client.post(EVENTS, json={"type": "quiz_answered", "event_id": "e1", "index": 0, "choice": "A"}, headers=HB)
+    assert r.status_code == 422
+    assert r.json()["detail"] == [{"loc": ["type"], "type": "not_for_session_type"}]
+
+
+def test_worker_reads_view_and_vocabulary_but_not_asr_log(client_asr):
+    _create(client_asr)
+    assert client_asr.get(f"/sessions/{SID}", headers=HW).status_code == 200
+    vocab = client_asr.get(f"/sessions/{SID}/vocabulary", headers=HW)
+    assert vocab.status_code == 200 and set(vocab.json()) == {"session_id", "phase", "terms"}
+    assert vocab.json()["session_id"] == SID and vocab.json()["terms"]
+    assert client_asr.get(f"/sessions/{SID}/vocabulary", headers=HB).status_code == 200
+    assert client_asr.get(f"/sessions/{SID}/asr-log", headers=HW).status_code == 403
+    log = client_asr.get(f"/sessions/{SID}/asr-log", headers=HB)
+    assert log.status_code == 200 and set(log.json()) == {"session_id", "current", "history"}
+    assert log.json()["session_id"] == SID
+    assert client_asr.get("/sessions/nope/asr-log", headers=HB).status_code == 404
+
+
+def test_asr_log_route_off_by_default(client):
+    _create(client)
+    assert client.get(f"/sessions/{SID}/asr-log", headers=HB).status_code == 404
+
+
+def test_v2_serves_no_docs(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
+def test_build_app_v2_needs_keys_and_a_known_contract():
+    with pytest.raises(ValueError, match="keys"):
+        build_app(make_store(), contract="v2")
+    with pytest.raises(ValueError, match="contract"):
+        build_app(make_store(), contract="v3", keys=KEYS)  # type: ignore[arg-type]
+    assert build_app(make_store(), contract="v1") is not None  # v1 needs no keys
+
+
+def test_contract_config():
+    assert _contract_config({}) == ("v1", None)
+    assert _contract_config({"ORCHESTRATOR_CONTRACT": "  "}) == ("v1", None)
+    assert _contract_config({"ORCHESTRATOR_CONTRACT": "v1", "ORCH_KEY_BACKEND": "same", "ORCH_KEY_WORKER": "same"}
+                            ) == ("v1", None)  # v1 never looks at the keys
+    contract, keys = _contract_config(ENV_V2)
+    assert contract == "v2" and keys == KEYS
+    for bad in ({**ENV_V2, "ORCH_KEY_BACKEND": ""}, {**ENV_V2, "ORCH_KEY_WORKER": "  "},
+                {k: v for k, v in ENV_V2.items() if k != "ORCH_KEY_WORKER"},
+                {k: v for k, v in ENV_V2.items() if k != "ORCH_KEY_BACKEND"},
+                {**ENV_V2, "ORCH_KEY_WORKER": "be-secret"}, {**ENV_V2, "ORCHESTRATOR_CONTRACT": "v3"},
+                {**ENV_V2, "ORCHESTRATOR_CONTRACT": "V2 "}):
+        with pytest.raises(ValueError) as exc:
+            _contract_config(bad)
+        assert "be-secret" not in str(exc.value) and "wk-secret" not in str(exc.value)  # names only, never values
+    with pytest.raises(ValueError, match="ORCH_KEY_WORKER"):
+        _contract_config({**ENV_V2, "ORCH_KEY_WORKER": ""})
+    with pytest.raises(ValueError, match="ORCH_KEY_BACKEND"):
+        _contract_config({**ENV_V2, "ORCH_KEY_BACKEND": ""})
+
+
+def test_contract_config_strips_keys():
+    env = {"ORCHESTRATOR_CONTRACT": " v2 ", "ORCH_KEY_BACKEND": "  be-secret\n", "ORCH_KEY_WORKER": "\twk-secret "}
+    assert _contract_config(env) == ("v2", KEYS)
+    # the same key with different padding is still the same key
+    with pytest.raises(ValueError, match="different"):
+        _contract_config({**ENV_V2, "ORCH_KEY_BACKEND": "k", "ORCH_KEY_WORKER": " k "})
+
+
+MARKER = "MARKER-CHU-UNG-VIEN"
+
+
+def test_500_never_carries_the_error_message(client, monkeypatch, caplog):
+    """The cause can quote candidate text (pydantic ``input_value``, a DB row): neither body nor log may carry it."""
+    _create(client)
+    assert client.post(EVENTS, json={"type": "candidate_joined", "event_id": "e-join"}, headers=HW).status_code == 200
+
+    def boom(self, *_a, **_k):
+        raise ValueError(f"input_value={MARKER}")
+
+    monkeypatch.setattr(Session, "send", boom)
+    caplog.set_level(logging.DEBUG)
+    r = client.post(EVENTS, json={"type": "candidate_spoke", "event_id": "e-say", "text": MARKER}, headers=HW)
+    assert r.status_code == 500
+    assert r.json() == {"detail": FAILED_AFTER_APPLY}
+    assert MARKER not in r.text
+    assert MARKER not in caplog.text and all(rec.exc_info is None for rec in caplog.records)
+    assert any("ValueError" in rec.getMessage() for rec in caplog.records)  # the class of the cause is logged
+
+
+def test_internal_sweep_needs_backend_key():
+    with TestClient(build_app(make_store(), contract="v2", keys=KEYS, sweep=False)) as c:
+        assert c.post("/internal/sweep", headers=HW).status_code == 403  # the worker may not
+        assert c.post("/internal/sweep", headers={**HB, "X-Service-Key": "wrong"}).status_code == 401
+        assert c.post("/internal/sweep", headers={"X-Contract-Version": "2.0"}).status_code == 401
+        assert c.post("/internal/sweep", headers={"X-Service-Key": "be-secret"}).status_code == 400
+        assert c.post("/internal/sweep", headers=HB).status_code == 200
+
+
+def test_internal_sweep_runs_one_round():
+    clock = FakeClock(V2_T0)
+    store = SessionStore(mock_ports, MemorySaver(), clock, rules=TimingRules())
+    with TestClient(build_app(store, contract="v2", keys=KEYS, sweep=False)) as c:
+        _create(c)
+        assert c.post("/internal/sweep", headers=HB).json() == {"ticked": 0, "worker_lost": 0}  # nothing due yet
+        clock.advance(TimingRules().late_window_s + 1)  # past the no-show deadline, nobody ticked
+        r = c.post("/internal/sweep", headers=HB)
+        assert r.status_code == 200 and r.json() == {"ticked": 1, "worker_lost": 0}
+        assert c.get(f"/sessions/{SID}", headers=HB).json()["state"] == "awaiting_hr"
+        assert c.post("/internal/sweep", headers=HB).json() == {"ticked": 0, "worker_lost": 0}
+
+
+def test_worker_lost_over_http_is_422(client):
+    _create(client)
+    for headers in (HB, HW):  # internal event: no caller may send it
+        r = client.post(EVENTS, json={"type": "worker_lost", "event_id": "wl-1", "silent_s": 130}, headers=headers)
+        assert r.status_code == 422
+        assert r.json()["detail"] == [{"loc": ["type"], "type": "value_error"}]
+    assert client.get(f"/sessions/{SID}", headers=HB).json()["state"] == "scheduled"

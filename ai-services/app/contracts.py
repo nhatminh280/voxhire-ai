@@ -19,6 +19,8 @@ Pydantic v2.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
@@ -189,6 +191,7 @@ class EndReason(str, Enum):
     precheck_failed = "precheck_failed"  # #23
     hr_canceled = "hr_canceled"
     agent_failed = "agent_failed"
+    time_cap = "time_cap"                # v2: the quan_sat ceiling (duration + 15') ended the session
 
 
 # ---------------------------------------------------------------------------
@@ -277,10 +280,11 @@ class AssignmentDirective(BaseModel):
 
     coding_mode: CodingMode  # dsa = coding interview (intern/junior), project = mid/senior (I7)
     ai_assistant_enabled: bool
-    quiz_count: int = Field(..., ge=1, le=20)
-    quiz_minutes: int = Field(..., ge=1, le=30)
-    qa_minutes: int = Field(..., ge=1, le=30)
-    problems: list[ProblemSpec] = Field(..., min_length=1, max_length=5)
+    # v2 sessions may leave a part out (0 = none); v1 stays strict through ``directive_for`` and ``_assignment_ready``.
+    quiz_count: int = Field(..., ge=0, le=20)
+    quiz_minutes: int = Field(..., ge=0, le=30)
+    qa_minutes: int = Field(..., ge=0, le=30)
+    problems: list[ProblemSpec] = Field(..., min_length=0, max_length=5)
 
     @model_validator(mode="after")
     def _consistent(self) -> "AssignmentDirective":
@@ -341,6 +345,10 @@ class QaQuestion(BaseModel):
     # B11: an HR must-ask question. The clock never cuts it: the 2' warning does not announce the
     # last question while two or more are unasked, and Q&A time is extended until all are asked.
     required: bool = False
+    # v2: the BE's question id (quoted in session.answer_recorded) and the per-question follow-up cap
+    # (None = the global limit).
+    question_id: str | None = None
+    follow_up_max: int | None = Field(None, ge=0, le=3)
 
 
 class HrLiveQuestion(BaseModel):
@@ -372,9 +380,9 @@ class AssignmentContract(BaseModel):
     analysis (#27).
     """
 
-    quiz: list[QuizQuestion] = Field(..., min_length=1)
-    qa_questions: list[QaQuestion] = Field(..., min_length=1)
-    problems: list[CodingProblem] = Field(..., min_length=1)
+    quiz: list[QuizQuestion] = Field(..., min_length=0)
+    qa_questions: list[QaQuestion] = Field(..., min_length=0)
+    problems: list[CodingProblem] = Field(..., min_length=0)
     summary: str = ""
     source: str = "assignment-agent"
 
@@ -700,6 +708,182 @@ class InterviewRequest(BaseModel):
     overrides: HrOverrides | None = None
 
 
+# ---------------------------------------------------------------------------
+# v2 session body  (Backend -> Orchestrator, POST /sessions; spec hop-dong-api-v2.md 3.1 and 4.1)
+# ---------------------------------------------------------------------------
+
+_SAFE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+_Weight = Annotated[float, Field(gt=0, le=100)]
+
+
+class SessionType(str, Enum):
+    """What kind of session this is (3.1)."""
+
+    oa = "oa"
+    screening = "screening"
+    human = "human"
+
+
+class SessionMode(str, Enum):
+    """Who runs the conversation: the AI, or an observing human interviewer."""
+
+    ai = "ai"
+    quan_sat = "quan_sat"
+
+
+# The four combinations 3.1 allows; any other pair is a 422 at creation.
+VALID_KINDS: frozenset[tuple[SessionType, SessionMode | None]] = frozenset(
+    {
+        (SessionType.oa, None),
+        (SessionType.screening, SessionMode.ai),
+        (SessionType.screening, SessionMode.quan_sat),
+        (SessionType.human, SessionMode.quan_sat),
+    }
+)
+
+
+class FollowUp(BaseModel):
+    """How far the AI may probe one question (only meaningful in ``mode: ai``)."""
+
+    enabled: bool = True
+    max: int = Field(2, ge=0, le=3)
+
+
+class SessionQuestion(BaseModel):
+    """One question HR wrote for a screening / human session."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    text: str = Field(..., min_length=1, max_length=1000)
+    competency: ScoreColumn
+    probe: str = Field("", max_length=1000)
+    required: bool = False
+    follow_up: FollowUp = Field(default_factory=FollowUp)
+
+
+class ClosingBlock(BaseModel):
+    """The candidate's-questions part at the end of a screening/ai session."""
+
+    minutes: int = Field(..., ge=1, le=30)
+    facts: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ScreeningBlock(BaseModel):
+    questions: list[SessionQuestion] = Field(..., max_length=40)
+    weights: dict[ScoreColumn, _Weight] | None = None
+    closing: ClosingBlock | None = None
+
+
+class OaQuizItem(BaseModel):
+    """A quiz item from the bank; ``options`` are in the order the candidate sees them."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    skill: str
+    prompt: str
+    options: list[str] = Field(..., min_length=4, max_length=4)
+    answer: str = Field(..., pattern="^[ABCD]$")
+
+
+class OaQuiz(BaseModel):
+    minutes: int = Field(..., ge=1, le=30)
+    items: list[OaQuizItem] = Field(..., min_length=1, max_length=20)
+
+
+class OaProblem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    title: str
+    statement: str
+    minutes: int = Field(..., ge=1, le=60)
+    languages: list[Literal["python", "javascript"]] = Field(..., min_length=1)
+
+
+class OaCoding(BaseModel):
+    problems: list[OaProblem] = Field(..., min_length=1, max_length=5)
+
+
+class OaBlock(BaseModel):
+    bank_version: str
+    quiz: OaQuiz | None = None
+    coding: OaCoding | None = None
+
+    @model_validator(mode="after")
+    def _needs_a_part(self) -> "OaBlock":
+        if self.quiz is None and self.coding is None:
+            raise ValueError("an oa session needs a quiz, a coding part, or both")
+        return self
+
+
+class HumanProblem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    version: int = Field(..., ge=0)
+    title: str
+    statement: str
+
+
+class HumanBlock(BaseModel):
+    start_section: Literal["qa", "coding"] = "qa"
+    questions: list[SessionQuestion] = Field(default_factory=list, max_length=40)
+    weights: dict[ScoreColumn, _Weight] | None = None
+    problems: list[HumanProblem] = Field(default_factory=list, max_length=5)
+
+
+class CandidateInfo(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    cv_text: str = ""
+
+
+class JobInfo(BaseModel):
+    position: str = Field(..., min_length=1, max_length=200)
+    # Narrower than SeniorityLevel on purpose: v2 has no ``manager`` (spec 4.1).
+    level: Literal["intern", "junior", "mid", "senior"]
+    jd_text: str = Field(..., min_length=1)
+
+
+class SessionCreate(BaseModel):
+    """Body of ``POST /sessions`` in v2 (4.1): one session, one block that matches its type."""
+
+    session_id: str = Field(..., pattern=_SAFE_ID)
+    application_id: str = Field(..., pattern=_SAFE_ID)
+    session_type: SessionType
+    mode: SessionMode | None
+    language: Literal["vi", "en"]
+    # Epoch seconds; the bounds reject a milliseconds value.
+    scheduled_at: float = Field(..., ge=1e9, le=1e10)
+    duration_minutes: int | None = None
+    candidate: CandidateInfo
+    job: JobInfo
+    hr_notes: str = Field("", max_length=2000)
+    screening: ScreeningBlock | None = None
+    oa: OaBlock | None = None
+    human: HumanBlock | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "SessionCreate":
+        if (self.session_type, self.mode) not in VALID_KINDS:
+            raise ValueError(f"invalid session_type/mode: {self.session_type.value}/{self.mode}")
+        blocks = {"screening": self.screening, "oa": self.oa, "human": self.human}
+        present = sorted(name for name, block in blocks.items() if block is not None)
+        if present != [self.session_type.value]:
+            raise ValueError(f"exactly the {self.session_type.value!r} block is required, got {present}")
+        if self.session_type != SessionType.oa:
+            limit = 30 if self.mode == SessionMode.ai else 120
+            if self.duration_minutes is None or not 1 <= self.duration_minutes <= limit:
+                raise ValueError(f"duration_minutes must be 1-{limit} for {self.session_type.value}/{self.mode.value}")
+        if self.screening is not None:
+            if self.mode != SessionMode.ai and self.screening.closing is not None:
+                raise ValueError("closing is only valid in mode 'ai'")
+            if self.mode == SessionMode.ai and not self.screening.questions:
+                raise ValueError("a screening/ai session needs at least one question")
+        return self
+
+
+def session_body_hash(spec: SessionCreate) -> str:
+    """sha256 of the canonical body: independent of key order, equal for written-out defaults."""
+    canonical = json.dumps(spec.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 class QuestionDraft(BaseModel):
     """How the Interview port labels a question it asks (I15, claim B)."""
 
@@ -909,8 +1093,13 @@ class InspectorInput(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+EVENT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+
+
 class _Event(BaseModel):
     ts: float = Field(..., ge=0, description="Seconds on the session clock.")
+    # v2 (spec 2): the caller's id for this event; a resend with the same id is answered, not applied again
+    event_id: str | None = Field(None, pattern=EVENT_ID_PATTERN)
 
 
 class Start(_Event):
@@ -1089,13 +1278,37 @@ class HrQuestionAdded(_Event):
     phase: SessionPhase
 
 
+class WorkerDegraded(_Event):
+    """v2: the voice worker lost a part of its pipeline (STT, TTS or the LLM) but the session goes on.
+
+    The Orchestrator only tells HR (``ai_degraded``); it never changes state for it.
+    """
+
+    type: Literal["worker_degraded"] = "worker_degraded"
+    component: Literal["stt", "tts", "llm"]
+    error_code: str = Field(..., pattern=r"^[a-z0-9_.-]{1,64}$")
+
+
+class WorkerLost(_Event):
+    """v2, internal: the store saw no worker event for ``silent_s`` seconds in a room session (spec 3.6).
+
+    Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it. Two steps, told apart by ``silent_s``:
+    below ``worker_lost_hr_s`` it is the notice (``NotifyHr worker_lost``, nothing else changes); from there a
+    screening/ai session goes to ``awaiting_hr``. The store sends the notice step with ``silent_s`` capped at
+    ``worker_lost_hr_s - 1``, so a late sweeper still tells HR first and escalates one round later.
+    """
+
+    type: Literal["worker_lost"] = "worker_lost"
+    silent_s: float = Field(..., ge=0)
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded,
+        HrQuestionAdded, WorkerDegraded, WorkerLost,
     ],
     Field(discriminator="type"),
 ]
@@ -1107,8 +1320,10 @@ EXTERNAL_EVENTS = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "precheck_result",
     "quiz_answered", "part_submitted", "candidate_spoke", "code_snapshot", "code_run",
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
-    "candidate_mic", "hr_question_added",
+    "candidate_mic", "hr_question_added", "worker_degraded",
 })
+# Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
+STORE_EVENTS = frozenset({"worker_lost"})
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
 QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait", "skip_refused",
@@ -1201,6 +1416,9 @@ class InterviewContext(BaseModel):
     variant: Variant = Variant.V3
     request: InterviewRequest
     directive: AssignmentDirective
+    spec: SessionCreate | None = None      # v2: the creation body (None = a v1 session)
+    create_hash: str | None = None         # v2: session_body_hash(spec), compared on a repeated create
+    applied_event_ids: list[str] = Field(default_factory=list)  # v2: ``event_id`` of every event the FSM took (even a rejected one)
     plan: PlanContract | None = None
     assignment: AssignmentContract | None = None
     link: str | None = None
@@ -1235,6 +1453,8 @@ class InterviewContext(BaseModel):
     resume_to: InterviewState | None = None
     disconnected_at: float | None = None
     awaiting_hr_since: float | None = None
+    joined_early_at: float | None = None  # v2: the candidate joined before the link opened; the precheck starts at scheduled_at - 10'
+    hr_reason: str | None = None          # v2: why the session waits for HR (no_show, precheck_failed, candidate_left, worker_lost)
     transcript: TranscriptContract | None = None
     question_log: list[QuestionLog] = Field(default_factory=list)
     episodes: list[ProctorEpisode] = Field(default_factory=list)
