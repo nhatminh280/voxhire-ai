@@ -130,6 +130,31 @@ def test_js_async_function_ok_and_stdout_kept():
     assert r["stdout"].strip() == "hi"
 
 
+def test_js_deep_recursion_allowed():
+    # I4: mặc định V8 (~984 KB stack) chỉ ~10 800 tầng; runner đặt --stack-size dưới RLIMIT_STACK của jail
+    code = "function solution(n) { return n === 0 ? 0 : 1 + solution(n - 1); }\n"
+    assert value(run_fn("javascript", code, 200_000)) == 200_000
+    dfs = dd(
+        """
+        function dfs(node, depth) {
+          const kids = [node + 1];  // một mảng cục bộ mỗi tầng, như DFS thật
+          let s = 1;
+          for (const k of kids) { if (depth > 0) s += dfs(k, depth - 1); }
+          return s;
+        }
+        function solution(n) { return dfs(0, n); }
+        """
+    )
+    assert value(run_fn("javascript", dfs, 200_000)) == 200_001
+
+
+def test_js_unbounded_recursion_is_a_clean_runtime_error():
+    # --stack-size nằm dưới RLIMIT_STACK nên đệ quy vô hạn là RangeError (runtime_error), không phải SIGSEGV của kernel
+    r = run_fn("javascript", "function solution() { return solution() + 1; }\n", tl=20000)
+    assert r["status"] == "runtime_error" and r["signal"] is None and "RangeError" in r["stderr"], r
+    assert r["max_rss_kb"] < MEM * 1024, r  # và không vì thế mà bị tính nhầm là hết bộ nhớ
+
+
 def test_cpp17_stdin_ok():
     code = dd(
         """
@@ -251,11 +276,11 @@ def test_py_function_fast_json_matches_stdlib():
 
     for _ in range(500):
         v = rnd()
-        assert mod.dumps_result(v).decode() == json.dumps({"value": mod.to_json_value(v)}, allow_nan=False), repr(v)
+        assert mod.dumps_result(v).decode() == json.dumps({"value": mod.to_json_value(v)}, allow_nan=False, separators=(",", ":")), repr(v)
     for v in (float("nan"), float("inf"), {1, 2}, b"x", object(), [1, {3}], {"a": float("nan")}):
         with pytest.raises((ValueError, TypeError)):
             mod.dumps_result(v)
-    assert mod.dumps_result({1: 2}).decode() == '{"value": {"1": 2}}'  # khoá không phải str: đi đường json chuẩn
+    assert mod.dumps_result({1: 2}).decode() == '{"value":{"1":2}}'  # khoá không phải str: đi đường json chuẩn (cũng gọn: M5)
     for text in ('{"inputs": [1, 2.5, "x", [true, null], {"a": -3}]}', ' \n\t{"inputs": []}', '{"inputs": [1e400, 12345678901234567890]}'):
         assert mod.loads(text) == json.loads(text)
     for text in ('{"inputs": [NaN]}', "{", "", "[1, 2"):
@@ -720,6 +745,32 @@ def test_memory_limit_js():
     code = "function solution() { const a = []; for (let i = 0; i < 40; i++) a.push(new Array(1000000).fill(i + 0.5)); return a.length; }"
     r = run_fn("javascript", code, mem=128, tl=20000)
     assert r["status"] == "memory", r
+
+
+JS_GROW = "function solution() { const a = []; for (;;) { const b = []; for (let i = 0; i < 20000; i++) b.push({ i, s: i * 1.5 }); a.push(b); } }\n"
+JS_LIVE = dd(
+    """
+    function solution(mb) {  // giữ ~mb MB trên heap V8 (đối tượng thật, không phải typed array) rồi trả về
+      const a = [];
+      while (process.memoryUsage().heapUsed < mb * 1048576) { const b = []; for (let i = 0; i < 20000; i++) b.push({ i, s: i * 1.5 }); a.push(b); }
+      return a.length > 0;
+    }
+    """
+)
+
+
+@pytest.mark.parametrize("mem", [128, 256])
+def test_js_heap_ceiling_is_memory_mb_minus_64_so_heap_oom_matches_the_rss_rule(mem):
+    # M10: --max-old-space-size = memory_mb − 64. Trần bằng memory_mb thì V8 chỉ abort khi RSS đã ~memory_mb + 70 (đo 330 MB cho memory_mb 256), tức là luật rss > memory_mb
+    # và "hết heap thật" lệch nhau; với −64, chương trình ăn heap vô hạn bị V8 abort (SIGABRT, "heap out of memory") đúng lúc RSS chạm memory_mb.
+    r = run_fn("javascript", JS_GROW, mem=mem, tl=20000)
+    assert r["status"] == "memory" and r["signal"] == 6 and "heap out of memory" in r["stderr"], r
+    assert r["max_rss_kb"] <= (mem + 24) * 1024, r["max_rss_kb"]
+
+
+def test_js_program_well_under_the_heap_ceiling_is_ok():
+    assert value(run_fn("javascript", JS_LIVE, 150, mem=256, tl=20000)) is True  # RSS ~206 MB < 256
+    assert value(run_fn("javascript", JS_LIVE, 40, mem=128, tl=20000)) is True
 
 
 def test_memory_limit_js_native_memory_counts_via_rss():
@@ -1224,7 +1275,11 @@ def test_output_kept_only_for_ok(monkeypatch):
     r = run_fn("python", 'import os\ndef solution():\n    os.write(3, b\'{"value": 42}\')\n    os._exit(1)\n')
     assert r["status"] == "runtime_error" and r["output"] == "", r
     r = run_fn("python", "def solution():\n    return 5\n")
-    assert r["status"] == "ok" and r["output"] == '{"value": 5}'
+    assert r["status"] == "ok" and r["output"] == '{"value":5}'  # gọn (M5): khớp ước lượng của bộ chia lô
+    r = run_fn("python", "def solution():\n    return [1, [2, 3], 'x']\n")
+    assert r["output"] == '{"value":[1,[2,3],"x"]}', r
+    r = run_fn("javascript", "function solution() { return [1, [2, 3], 'x']; }")
+    assert r["output"] == '{"value":[1,[2,3],"x"]}', r  # JSON.stringify cũng gọn
 
 
 def test_job_output_budget(monkeypatch):

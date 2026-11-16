@@ -6,6 +6,9 @@ stdin: {"inputs": [...]} (API đã coerce). Nạp <workdir>/solution.py, gọi h
 
 Tốc độ khởi động: `import json` kéo theo `re` + `enum` (~35 ms, gần gấp ba thời gian cả harness). Đường nhanh dùng thẳng module C `_json`
 (đọc) và bộ ghi tối giản (ghi) cho các kiểu API cho phép; kiểu lạ rơi về `json.dumps(allow_nan=False)` để lỗi giống hệt như thường.
+
+Đầu ra là JSON GỌN (dấu phân cách `,` và `:` không khoảng trắng), như `JSON.stringify` của harness JavaScript và như bộ chia lô của dây chuyền ước lượng
+(`json.dumps(..., separators=(",", ":"))`): mỗi dấu cách thừa cộng thêm byte vào ngân sách trả lời mà bộ chia lô không tính.
 """
 import os
 import sys
@@ -63,7 +66,7 @@ class _Unsupported(Exception):
 
 
 def _enc(v) -> str:
-    """Giống json.dumps (allow_nan=False, dấu phân cách mặc định) cho None/bool/int/float hữu hạn/str/list/dict khoá str."""
+    """Giống json.dumps (allow_nan=False, separators=(",", ":")) cho None/bool/int/float hữu hạn/str/list/dict khoá str."""
     if v is None:
         return "null"
     if v is True:
@@ -81,27 +84,27 @@ def _enc(v) -> str:
         return _enc_str(v)
     if t is list or t is tuple:  # tuple → list
         if all(type(x) is int for x in v):  # đường nhanh cho danh sách số nguyên lớn
-            return "[" + ", ".join(map(int.__repr__, v)) + "]"
-        return "[" + ", ".join([_enc(x) for x in v]) + "]"
+            return "[" + ",".join(map(int.__repr__, v)) + "]"
+        return "[" + ",".join([_enc(x) for x in v]) + "]"
     if t is dict:
         parts = []
         for k, x in v.items():
             if type(k) is not str:
                 raise _Unsupported
-            parts.append(_enc_str(k) + ": " + _enc(x))
-        return "{" + ", ".join(parts) + "}"
+            parts.append(_enc_str(k) + ":" + _enc(x))
+        return "{" + ",".join(parts) + "}"
     raise _Unsupported
 
 
 def dumps_result(value) -> bytes:
     if _enc_str is not None:
         try:
-            return ('{"value": ' + _enc(value) + "}").encode("ascii")
+            return ('{"value":' + _enc(value) + "}").encode("ascii")
         except _Unsupported:
             pass
     import json
 
-    return json.dumps({"value": to_json_value(value)}, allow_nan=False).encode("utf-8")
+    return json.dumps({"value": to_json_value(value)}, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
 def fail(code: int, msg: str) -> None:

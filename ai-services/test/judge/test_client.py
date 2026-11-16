@@ -9,7 +9,7 @@ import uvicorn
 from judge import JUDGE_VERSION
 from judge.api.app import create_app
 from judge.api import service
-from judge.client import JudgeClient, JudgeError, JudgeUnavailable, load_key, request_timeout_s
+from judge.client import JOB_OVERHEAD_S, JudgeClient, JudgeError, JudgeUnavailable, load_key, request_timeout_s
 from judge.runner.protocol import RunnerUnavailable
 from test.judge.fakes import KEY, LocalRunner, case, req
 
@@ -126,6 +126,11 @@ def test_client_timeout_follows_the_servers_job_deadline():
     check = service.job_timeout_s({"time_limit_ms": service.check_time_limit_ms(300), "tests": [None]})
     assert request_timeout_s("/run", big) >= probe + rest and request_timeout_s("/run", big) > 1800 - 1
     assert request_timeout_s("/run", big_custom) >= probe + rest + check
+    # #18: lô check hỏng vì timeout / memory thì server chạy lại TỪNG CA trong một hạn tổng ≈ một hạn lô (service._run_check): client phải chờ cả hai pha, không bỏ sớm
+    rerun = service.check_time_limit_ms(300) / 1000
+    assert request_timeout_s("/run", big_custom) >= probe + rest + check + rerun
+    worst_check = 2 * service.CHECK_MAX_TIME_LIMIT_MS / 1000 + JOB_OVERHEAD_S  # trần lô (60 s) + trần pha chạy lại từng ca (60 s) + 50 s thêm của job
+    assert request_timeout_s("/run", big_custom) - request_timeout_s("/run", big) >= worst_check
     assert request_timeout_s("/run", big_custom) > request_timeout_s("/run", big)
     assert request_timeout_s("/run", req([case(1)], time_limit_ms=1000)) < 300  # yêu cầu nhỏ không phải đợi cả nửa giờ
     stdin = {"language": "python3", "code": "", "tests": [{"id": str(i), "stdin": ""} for i in range(2000)], "time_limit_ms": 2000, "memory_mb": 64}

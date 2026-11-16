@@ -140,15 +140,22 @@ def fit_reply_budget(result: dict, budget: int = RESULT_BUDGET_BYTES) -> dict:
 
 
 def ptrace_scope_warning(path: str = YAMA_PTRACE_SCOPE) -> "str | None":
-    """Cảnh báo (không từ chối) khi Yama ptrace_scope là 0 hoặc không có: seccomp đã chặn ptrace của ứng viên, nhưng ghi /proc/<pid>/mem của
-    tiến trình dumpable cùng uid chỉ còn được Yama chặn ở các nhánh khác."""
+    """Cảnh báo (không từ chối) khi Yama ptrace_scope là 0 hoặc không có. Điều chặn ứng viên (cùng uid) đọc / ghi `/proc/<pid>/mem` của runner là `PR_SET_DUMPABLE=0`
+    (runner, server và jail không dumpable nên /proc/<pid>/* thuộc root), KHÔNG phải seccomp: seccomp chỉ chặn `ptrace` / `process_vm_*`, không chặn ghi vào
+    /proc/<pid>/mem của một tiến trình dumpable. Yama là lớp thứ hai cho trường hợp lỡ có tiến trình dumpable cùng uid 10001 (ví dụ `docker exec` không `-u 10002`)."""
     try:
         with open(path) as f:
             scope = f.read().strip()
     except OSError:
-        return f"{path} is missing: no Yama LSM, so nothing but seccomp stops same-uid /proc/<pid>/mem writes"
+        return (
+            f"{path} is missing: no Yama LSM, so only PR_SET_DUMPABLE=0 (runner, server, jail) protects /proc/<pid>/mem from same-uid candidates, "
+            "not seccomp; never run a dumpable process as uid 10001 (no `docker exec` without -u 10002)"
+        )
     if scope == "0":
-        return "ptrace_scope is 0 on this host: same-uid /proc/<pid>/mem writes are only stopped by seccomp; set kernel.yama.ptrace_scope>=1"
+        return (
+            "ptrace_scope is 0 on this host: Yama is no second layer, so only PR_SET_DUMPABLE=0 (runner, server, jail) protects /proc/<pid>/mem from same-uid "
+            "candidates, not seccomp; never run a dumpable process as uid 10001 (no `docker exec` without -u 10002); set kernel.yama.ptrace_scope>=1"
+        )
     return None
 
 

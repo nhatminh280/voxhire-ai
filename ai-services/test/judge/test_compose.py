@@ -28,6 +28,38 @@ def runner(doc: dict) -> dict:
     return doc["services"]["judge-runner"]
 
 
+NEEDS_DOCKER = pytest.mark.skipif(
+    shutil.which("docker") is None, reason="docker CLI not installed (these tests only run the read-only `docker compose config`)"
+)
+SECRET_ENV = "JUDGE_KEY"  # compose đọc nó từ judge/.env.judge (env_file) vào `environment` của judge-api: không bao giờ được nằm trong thứ test giữ / in ra
+
+
+def _compose_cmd(files: list, no_env_resolution: bool) -> list:
+    cmd = ["docker", "compose", "-p", "voxhire-judge"]
+    for f in files:
+        cmd += ["-f", str(f)]
+    return [*cmd, "config", "--format", "json", *(["--no-env-resolution"] if no_env_resolution else [])]
+
+
+def render_services(files: list) -> dict:
+    """`docker compose config --format json` -> {tên dịch vụ: cấu hình}. Chỉ ĐỌC (không tạo gì). `--no-env-resolution` để Compose không nạp judge/.env.judge vào `environment`;
+    Compose cũ không có cờ đó thì chạy lại không cờ. Dù thế nào, `JUDGE_KEY` bị bỏ khỏi mọi `environment` NGAY SAU `json.loads`, trước khi bất kỳ assert nào thấy dict
+    (pytest in cả dict khi assert hỏng, và log CI giữ nó). Hỏng thì thông điệp chỉ chứa đuôi stderr, không bao giờ stdout."""
+    out = subprocess.run(_compose_cmd(files, True), capture_output=True, text=True, timeout=60)
+    if out.returncode != 0 and "unknown flag" in out.stderr:
+        out = subprocess.run(_compose_cmd(files, False), capture_output=True, text=True, timeout=60)
+    if out.returncode != 0 and "unknown" in out.stderr:
+        pytest.skip("docker compose plugin not available")
+    assert out.returncode == 0, out.stderr[-500:]
+    services = json.loads(out.stdout)["services"]
+    del out
+    for svc in services.values():
+        env = svc.get("environment")
+        if isinstance(env, dict):
+            env.pop(SECRET_ENV, None)
+    return services
+
+
 def assert_hardened(svc: dict) -> None:
     assert svc["network_mode"] == "none" and svc["ipc"] == "none" and svc["read_only"] is True
     assert svc["cap_drop"] == ["ALL"] and "cap_add" not in svc and not svc.get("privileged")
@@ -54,17 +86,10 @@ def test_pipeline_overlay_adds_parallel_workers_exec_and_no_healthcheck():
     assert str(ov["cpus"]) == "4"
 
 
-@pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI not installed")
+@NEEDS_DOCKER
 @pytest.mark.parametrize("files", [[BASE], [BASE, OVERLAY]], ids=["prod", "pipeline"])
 def test_rendered_config_has_no_runner_healthcheck(files):
-    cmd = ["docker", "compose", "-p", "voxhire-judge"]
-    for f in files:
-        cmd += ["-f", str(f)]
-    out = subprocess.run([*cmd, "config", "--format", "json"], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0 and "unknown" in out.stderr:
-        pytest.skip("docker compose plugin not available")
-    assert out.returncode == 0, out.stderr[-500:]
-    svc = json.loads(out.stdout)["services"]["judge-runner"]
+    svc = render_services(files)["judge-runner"]
     assert "healthcheck" not in svc and "env_file" not in svc
     assert svc["network_mode"] == "none" and svc["ipc"] == "none" and svc["read_only"] is True
     assert len(svc["tmpfs"]) == 1  # overlay thay thế /work, không cộng thêm một điểm mount thứ hai
@@ -113,21 +138,14 @@ def test_pipeline_overlay_turns_stdin_on_and_widens_api():
     assert "ports" not in ov and "healthcheck" not in ov and "env_file" not in ov
 
 
-@pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI not installed")
+@NEEDS_DOCKER
 @pytest.mark.parametrize(
     "files, stdin, conc, mem, body",
     [([BASE], None, "1", 768 * 1024 * 1024, "16777216"), ([BASE, OVERLAY], "1", "4", 1536 * 1024 * 1024, "8388608")],
     ids=["prod", "pipeline"],
 )
 def test_rendered_config_api(files, stdin, conc, mem, body):
-    cmd = ["docker", "compose", "-p", "voxhire-judge"]
-    for f in files:
-        cmd += ["-f", str(f)]
-    out = subprocess.run([*cmd, "config", "--format", "json"], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0 and "unknown" in out.stderr:
-        pytest.skip("docker compose plugin not available")
-    assert out.returncode == 0, out.stderr[-500:]
-    svc = json.loads(out.stdout)["services"]
+    svc = render_services(files)
     a = svc["judge-api"]
     assert [(p["host_ip"], int(p["published"]), p["target"]) for p in a["ports"]] == [("127.0.0.1", 8765, 8000)]
     assert a["environment"].get("JUDGE_STDIN") == stdin and a["environment"]["JUDGE_API_CONCURRENCY"] == conc
@@ -135,3 +153,51 @@ def test_rendered_config_api(files, stdin, conc, mem, body):
     assert int(a["mem_limit"]) == mem == int(a["memswap_limit"])
     assert a["depends_on"]["judge-runner"]["condition"] == "service_started"
     assert "healthcheck" not in svc["judge-runner"] and "ports" not in svc["judge-runner"]
+
+
+# ---- render_services không để lộ khoá (I1 của review cuối) ---------------------------------------------------------------------
+
+FAKE_KEY = "FAKE-KEY-NOT-A-SECRET"
+
+
+def _fake_run(monkeypatch, replies: list) -> list:
+    """Thay `subprocess.run` của module: trả lần lượt `replies` (returncode, stdout, stderr); ghi lại các lệnh đã gọi."""
+    calls: list = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        code, stdout, stderr = replies[len(calls) - 1]
+        return subprocess.CompletedProcess(cmd, code, stdout, stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+def _config_with_key() -> str:
+    return json.dumps({"services": {
+        "judge-api": {"environment": {"JUDGE_KEY": FAKE_KEY, "JUDGE_STDIN": "1"}},
+        "judge-runner": {"environment": {"JUDGE_WORKERS": "4"}},
+        "other": {"image": "x"},
+    }})  # fmt: skip
+
+
+def test_render_services_never_returns_the_key(monkeypatch):
+    calls = _fake_run(monkeypatch, [(0, _config_with_key(), "")])
+    services = render_services([BASE])
+    assert "--no-env-resolution" in calls[0] and calls[0][:4] == ["docker", "compose", "-p", "voxhire-judge"]
+    assert FAKE_KEY not in json.dumps(services) and "JUDGE_KEY" not in json.dumps(services)
+    assert services["judge-api"]["environment"] == {"JUDGE_STDIN": "1"} and services["judge-runner"]["environment"] == {"JUDGE_WORKERS": "4"}
+
+
+def test_render_services_strips_the_key_on_an_old_compose_without_the_flag(monkeypatch):
+    calls = _fake_run(monkeypatch, [(1, "", "unknown flag: --no-env-resolution"), (0, _config_with_key(), "")])
+    services = render_services([BASE, OVERLAY])
+    assert "--no-env-resolution" in calls[0] and "--no-env-resolution" not in calls[1]
+    assert "JUDGE_KEY" not in json.dumps(services)
+
+
+def test_render_services_failure_message_has_only_stderr_tail(monkeypatch):
+    _fake_run(monkeypatch, [(1, _config_with_key(), "boom: invalid compose file")])
+    with pytest.raises(AssertionError) as e:
+        render_services([BASE])
+    assert "boom" in str(e.value) and FAKE_KEY not in str(e.value)

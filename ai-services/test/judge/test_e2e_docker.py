@@ -1,7 +1,7 @@
 """E2E trên stack judge thật (docker): chạy với stack pipeline đang bật và JUDGE_URL, ví dụ
 
     judge/scripts/up.sh pipeline
-    JUDGE_URL=http://127.0.0.1:8765 (ulimit -v 4000000; timeout 900 .venv/bin/python -m pytest test/judge -m judge_docker -q)
+    (export JUDGE_URL=http://127.0.0.1:8765; ulimit -v 4000000; timeout 900 .venv/bin/python -m pytest test/judge -m judge_docker -q)
 
 Không có JUDGE_URL thì conftest bỏ qua cả file. Khoá lấy từ judge/.env.judge (hoặc JUDGE_KEY_FILE), không in ra."""
 import json

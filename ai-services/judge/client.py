@@ -17,7 +17,7 @@ import httpx
 # Hạn chờ một yêu cầu theo CÙNG công thức với hạn job của server (judge/api/service.py: job_timeout_s = Σ (time_limit_ms + 1000 ms) theo test + 20 s biên
 # dịch + 30 s dự phòng), tính cho mọi job của yêu cầu, cộng một đệm. Nếu client bỏ sớm hơn server thì kết quả hợp lệ bị bỏ và khe của server vẫn bị giữ.
 JOB_OVERHEAD_S = 50.0  # 20 s biên dịch / nạp + 30 s dự phòng mỗi job
-CHECK_JOB_S = 60.0 + JOB_OVERHEAD_S  # job checker custom: tối đa 60 s + phần cộng thêm
+CHECK_JOB_S = 2 * 60.0 + JOB_OVERHEAD_S  # checker custom: lô tối đa 60 s, rồi (nếu timeout / memory) pha chạy lại từng ca trong hạn tổng ≈ một hạn lô (service._run_check) + phần cộng thêm
 MARGIN_S = 30.0
 FALLBACK_TIMEOUT_S = 1800.0
 SHORT_TIMEOUT_S = 30.0  # /version

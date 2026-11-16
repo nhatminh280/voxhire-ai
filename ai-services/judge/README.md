@@ -16,7 +16,7 @@ BE / bank/  ──HTTP 127.0.0.1:8765, X-Service-Key──▶  judge-api   (uid 
 - Linux x86_64, Docker >= 20.10 (seccomp mặc định của Docker bật; jail nạp thêm bộ lọc của chính nó), cgroup v2, Docker Compose >= 2.24.4
   (overlay dùng thẻ `!override`, `env_file.required`).
 - **Không** cần `privileged`, gVisor, user namespace hay bất kỳ capability nào: mọi container đều `cap_drop: [ALL]` + `no-new-privileges`.
-- Khuyến nghị `kernel.yama.ptrace_scope >= 1` (runner ghi cảnh báo khi là 0; seccomp đã chặn `ptrace` của ứng viên, Yama là lớp thứ hai).
+- Khuyến nghị `kernel.yama.ptrace_scope >= 1` (runner ghi cảnh báo khi là 0). Điều chặn ứng viên đọc / ghi `/proc/<pid>/mem` của runner là `PR_SET_DUMPABLE=0`, không phải seccomp (seccomp chỉ chặn `ptrace` / `process_vm_*`); Yama là lớp thứ hai.
 - RAM: runner 2 GiB (trần), API 768 MiB (prod) / 1,5 GiB (pipeline); xem "Bộ nhớ của API".
 
 ## Mô hình đe doạ và các lớp chặn
@@ -56,15 +56,18 @@ out = judge.run({"language": "python", "code": "...", "signature": {...}, "tests
 judge.run_stdin({...}); judge.version()          # JudgeUnavailable (503 / không nối được / quá hạn) và JudgeError (mã khác 200: .status, .detail)
 ```
 
-Test (từ `ai-services/`):
+Test (từ `ai-services/`; `pytest.ini` chỉ liệt kê test của app trong `testpaths`, nên `test/judge` và `test/bank` luôn phải truyền theo đường dẫn):
 
 ```bash
-(ulimit -v 4000000; timeout 600 .venv/bin/python -m pytest test/judge -q)                     # host: runner giả, không docker
-judge/scripts/test-sandbox.sh                                                                  # tests_sandbox trong container runner cứng hoá
-judge/scripts/up.sh pipeline && JUDGE_URL=http://127.0.0.1:8765 \
-  (ulimit -v 4000000; timeout 900 .venv/bin/python -m pytest test/judge -m judge_docker -q)    # e2e trên stack thật; JUDGE_KEY_FILE đổi đường dẫn khoá
+(ulimit -v 4000000; timeout 900 .venv/bin/python -m pytest test/judge test/bank -q)           # host: runner giả + FakeJudge, không docker (trừ ghi chú dưới)
+judge/scripts/build.sh pipeline && judge/scripts/test-sandbox.sh                               # tests_sandbox trong container runner cứng hoá (dựng lại ảnh khi sửa code judge)
+judge/scripts/up.sh pipeline                                                                   # e2e trên stack thật: bật stack pipeline rồi chạy marker judge_docker
+(export JUDGE_URL=http://127.0.0.1:8765; ulimit -v 4000000; timeout 900 .venv/bin/python -m pytest test/judge -m judge_docker -q)   # JUDGE_KEY_FILE đổi đường dẫn khoá
 judge/scripts/up.sh down
 ```
+
+`test/judge/test_compose.py` gọi `docker compose config --format json --no-env-resolution` (chỉ đọc, không tạo gì) khi có docker CLI; không có thì các test đó tự skip. Test KHÔNG bao giờ giữ `JUDGE_KEY`:
+`render_services` bỏ nó khỏi mọi `environment` ngay sau `json.loads`.
 
 ## API
 
@@ -230,7 +233,8 @@ chỉ đụng ảnh `voxhire-judge:*` và project `voxhire-judge`, không chạm
 - **Trần byte của trả lời.** Mỗi trả lời job có ngân sách 256 MiB tính theo byte ĐÃ MÃ HOÁ JSON (`RESULT_BUDGET_BYTES`): một byte điều khiển thành `\u00XX`
   (6 byte), nên đếm ký tự như `JOB_OUTPUT_BUDGET` của Task 2 chưa đủ. Server tính từng test theo độ dài mã hoá của nó; test nào không còn vừa thì bỏ `output` và đổi
   thành `output_limit` trước khi dựng khung. Khung được mã hoá và gửi theo luồng (chuỗi cắt lát 1 Mi ký tự), không bao giờ dựng nguyên khối, nên đỉnh bộ nhớ
-  không nhân ba theo cỡ khung. Bộ đệm nhận lớn dần theo dữ liệu thật đến, không cấp phát theo độ dài khai trong header.
+  không nhân ba theo cỡ khung. Bộ đệm nhận lớn dần theo dữ liệu thật đến, không cấp phát theo độ dài khai trong header. `send_job` chỉ nhận khung trả lời tới `result_budget_bytes` của chính job
+  + 2 MiB dư (`protocol.reply_limit`; job không khai thì 256 MiB + 2 MiB; `ping` 2 MiB), không còn 512 MiB: header khai khung lớn hơn bị từ chối ngay (`RunnerUnavailable`) thay vì để API 768 MiB nhận.
 - **Tuần tự theo mặc định.** Ứng viên của hai job chạy song song cùng uid 10001 nên không cô lập được nhau (thấy file, pipe, tiến trình của nhau);
   chấm thật phải tuần tự. Server từ chối khởi động với `JUDGE_WORKERS>1` trừ khi `JUDGE_ALLOW_PARALLEL=1` (chỉ overlay pipeline đặt, `JUDGE_WORKERS=4`:
   dây chuyền chạy mã trong bộ dữ liệu, không phải bài nộp). Nếu sau này cần chấm thật song song thì mỗi worker phải có uid riêng.
@@ -239,7 +243,7 @@ chỉ đụng ảnh `voxhire-judge:*` và project `voxhire-judge`, không chạm
 - Sau mỗi job, khi không còn job nào chạy (nghĩa là ngay sau job nếu một worker), server SIGKILL mọi hậu duệ còn sót (quét `/proc/*/stat` theo chuỗi ppid),
   thu xác zombie và dọn `/work`, **rồi mới** trả kết quả. Với nhiều worker việc quét chờ lúc rảnh hoàn toàn để không giết job đang chạy.
 - `run_tests` chạy trong luồng worker sống suốt đời server (jail dùng `PR_SET_PDEATHSIG`, gắn với luồng đã spawn nó).
-- Khởi động ghi cảnh báo (không từ chối) nếu `/proc/sys/kernel/yama/ptrace_scope` là 0 hoặc không có.
+- Khởi động ghi cảnh báo (không từ chối) nếu `/proc/sys/kernel/yama/ptrace_scope` là 0 hoặc không có. Lời cảnh báo nói rõ lớp bảo vệ còn lại là `PR_SET_DUMPABLE=0` của runner / server / jail (không phải seccomp) và đừng chạy tiến trình dumpable nào dưới uid 10001.
 - **Không `docker exec` vào runner dưới uid 10001, và compose không có healthcheck cho runner.** Một tiến trình `docker exec` chạy ngoài sandbox, cùng uid với ứng viên
   và dumpable: ứng viên đọc được `/proc/<pid>/{mem,environ,maps}` của nó và, khi `ptrace_scope = 0`, ghi đè được để chạy mã không bị seccomp. Server và `jail` đặt
   `PR_SET_DUMPABLE=0` nên không bị lộ như vậy. Cần vào runner thì dùng `docker exec -u 10002` (uid của API: nối được socket nhờ nhóm 10000, không cùng uid ứng viên).
@@ -301,6 +305,20 @@ Harness Python tự đọc JSON bằng module C `_json` và tự ghi cho các ki
   tạo / xoá thư mục và không dọn dư thừa khi còn job khác chạy.
 - Thread mặc định của glibc dùng `RLIMIT_STACK` (256 MB) làm kích thước stack, nên Python / C++ (có `RLIMIT_AS = memory_mb + 128`) không
   tạo được thread nếu không đặt stack nhỏ (`threading.stack_size`).
-- Node dùng stack mặc định của V8 (~10 800 khung đệ quy), không theo `RLIMIT_STACK`.
+- **Đệ quy Node.** `--stack-size` là cờ của V8 và không tự theo `RLIMIT_STACK`: mặc định V8 (~984 KB) chỉ ~10 800 tầng. Runner đặt `--stack-size=131072` (128 MiB = nửa `RLIMIT_STACK` 256 MiB của jail;
+  đo trong container: 262144 KB = bằng rlimit thì SIGSEGV, 245760 chạy nhưng không chừa chỗ cho phần native V8; `NODE_STACK_KB` trong `runner/languages.py`). Đo với 128 MiB: hàm một tham số 10^6 tầng
+  chạy, hàm có mảng / đối tượng cục bộ mỗi tầng 2×10^5 tầng chạy (RSS ~120 MB), 10^6 tầng thì `RangeError` (`runtime_error`), không SIGSEGV. Sandbox test: đệ quy 2×10^5 tầng trả `ok`.
+- **Heap Node.** `--max-old-space-size = memory_mb − 64` (tối thiểu 32): RSS của Node cao hơn heap V8 ~65-90 MB nên với trần = `memory_mb` V8 chỉ abort khi RSS đã ~340 MB (`memory_mb` 256); với −64 chương trình
+  ăn heap vô hạn bị abort (SIGABRT, `JavaScript heap out of memory`) ở RSS ≈ `memory_mb`, khớp luật `rss > memory_mb`. Chương trình giữ 175-190 MB heap (`memory_mb` 256) vẫn có thể vượt luật RSS (`memory`): đó là ranh giới
+  chủ ý, không phải lỗi. `memory_mb` < 64 không dùng được cho JavaScript (Node tự đã ~40 MB RSS).
 - Node và JVM không có `RLIMIT_AS`: giới hạn bộ nhớ là cờ runtime + luật `rss > memory_mb` + OOM killer của container (ứng viên có `oom_score_adj=1000`).
+- **`unordered` so phần tử `float` chính xác.** `checker.type = unordered` so hai danh sách như multiset (đếm phần tử bằng khoá băm), phần tử `float` khớp CHÍNH XÁC (không dung sai). Bài có `list[float]` mà thứ tự đáp án tuỳ ý phải dùng
+  `custom` (hoặc `float` nếu thứ tự cố định); dây chuyền kiểm định sẽ lộ ra (lời giải đúng bị loại nhầm ở bước 6).
+- **Luồng của ứng viên có thể dùng hết `pids_limit` (256, cả container runner) trong chính job của nó.** Trong lúc đó `Thread.start` của runner cho một kết nối MỚI có thể thất bại: runner không sập, kết nối đó
+  không được phục vụ (client / API nhận 503; `GET /health` cũng có thể 503 đúng khoảnh khắc ấy). Hết job, `jail` bị kill cả nhóm và pids được trả lại. Prod chạy một job một lúc nên chỉ chính job đó chịu.
+- **`calibrate` đo tập hẹp hơn `verify` (M4).** `verify` đo `ref_a` trên nhóm `large` CỘNG mọi input `stress_large`; `calibrate` chỉ có nhóm `large` cuối cùng trong gói (input stress không nằm trong gói). Trên cùng một máy
+  giới hạn đã calibrate ≤ giới hạn đã kiểm định; BAO-CAO có caveat này. Gói còn ghi `judge_build_id` (bản judge đã kiểm định, mọi bài trong gói phải cùng bản; `build` từ chối trộn): `calibrate` ghi
+  `build_id_warning` vào kết quả và in một dòng `warning:` khi judge của máy chấm là bản khác (hoặc gói không ghi).
+- **Chạy MỘT `verify` một lúc** (một `judge` một lúc cho cả dây chuyền). `measure_time` giả định judge rảnh (đo giờ trên máy đang chấm việc khác cho số đo lớn hơn thật, giới hạn thời gian cao hơn cần); hai `verify` song song
+  hoặc `verify` cùng lúc với `calibrate` / chấm thật làm giới hạn đo ra không tin được.
 - `PR_SET_PDEATHSIG` gắn với *thread* đã spawn: server gọi `run_tests` từ luồng worker sống suốt đời, không từ luồng dùng một lần.

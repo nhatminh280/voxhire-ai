@@ -16,7 +16,8 @@ from typing import Iterator
 
 MAX_JOB_BYTES = 128 * 1024 * 1024  # trần khung yêu cầu
 RESULT_BUDGET_BYTES = 256 * 1024 * 1024  # ngân sách byte đã mã hoá của một trả lời job (server tính từng test, test vượt → output_limit)
-MAX_RESULT_BYTES = 512 * 1024 * 1024  # trần khung trả lời mà client chịu nhận (RESULT_BUDGET_BYTES + dư)
+MAX_RESULT_BYTES = 512 * 1024 * 1024  # trần tuyệt đối của khung trả lời (server gửi; `send_job` thì dùng `reply_limit`, nhỏ hơn nhiều khi job khai ngân sách)
+REPLY_SLACK_BYTES = 2 * 1024 * 1024  # dư trên ngân sách byte của job: phần khung ngoài `output` (id, trạng thái... của mỗi test, tối đa 2 000-10 000 test) mà ngân sách không tính hết
 SLICE_CHARS = 1 << 20  # chuỗi dài được mã hoá từng lát chừng này ký tự
 FLUSH_BYTES = 64 * 1024  # gộp các mảnh nhỏ thành một lần gửi
 _RECV_CHUNK = 1024 * 1024
@@ -143,6 +144,17 @@ def recv_frame(sock: socket.socket, max_bytes: int, deadline: "float | None" = N
     return obj
 
 
+def reply_limit(job: dict) -> int:
+    """Trần khung trả lời mà client chịu nhận cho `job`: ngân sách byte của CHÍNH job (`result_budget_bytes`, runner dùng min(trường, 256 MiB); không khai hoặc không dùng được thì
+    256 MiB) + `REPLY_SLACK_BYTES`; `ping` chỉ vài byte. Không còn 512 MiB: API (768 MiB) không được tin một header khai khung lớn hơn thứ nó đã xin."""
+    if job.get("op") == "ping":
+        return REPLY_SLACK_BYTES
+    budget = job.get("result_budget_bytes")
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
+        budget = RESULT_BUDGET_BYTES
+    return min(budget, RESULT_BUDGET_BYTES) + REPLY_SLACK_BYTES
+
+
 def send_job(sock_path: str, job: dict, timeout_s: float) -> dict:
     """Gửi một job (hoặc `{"op": "ping"}`) tới runner và đợi trả lời, tổng thời gian không quá `timeout_s`.
 
@@ -159,7 +171,7 @@ def send_job(sock_path: str, job: dict, timeout_s: float) -> dict:
         try:
             s.connect(sock_path)
             _send_obj(s, job, n)
-            reply = recv_frame(s, MAX_RESULT_BYTES, deadline)
+            reply = recv_frame(s, reply_limit(job), deadline)
         except socket.timeout:
             raise RunnerUnavailable(f"runner did not answer within {timeout_s:g}s") from None
         except (OSError, FrameError) as e:
