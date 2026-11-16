@@ -64,6 +64,7 @@ from app.contracts import (
     PlanReady,
     PrecheckResult,
     ProblemResult,
+    ProctorCheckpoints,
     ProctorContext,
     ProctorEpisode,
     QA_SIDE_MOVES,
@@ -72,6 +73,8 @@ from app.contracts import (
     QuestionSource,
     QuizAnswered,
     QuizResult,
+    RecordingReady,
+    RecordingReadyRecord,
     ReplyRetracted,
     RequestAgentTurn,
     ReviewSubmitted,
@@ -89,6 +92,8 @@ from app.contracts import (
     TranscriptContract,
     TranscriptTurn,
     Variant,
+    WorkerClosed,
+    WorkerClosedRecord,
     WorkerDegraded,
     WorkerLost,
     flatten_files,
@@ -138,6 +143,8 @@ LIVE_FIELDS = (
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log",
 )
+MAX_CHECKPOINTS = 1000  # per session (Claude chọn); a worker pushes at most 100 per event
+MAX_WORKER_CLOSED = 50  # newest jobs kept (Claude chọn)
 MAX_HR_LIVE_QUESTIONS = 5  # per attempt (Claude chọn): HR adds a few, the plan stays the backbone
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
 _BEFORE_QA = frozenset({S.created, S.planned, S.assigned, S.scheduled, S.precheck, S.in_quiz})
@@ -1558,6 +1565,54 @@ def _worker_degraded(c: InterviewContext, e: WorkerDegraded, r: TimingRules) -> 
     return [NotifyHr(kind=AI_DEGRADED, message=f"Worker báo lỗi {e.component} ({e.error_code}); buổi chạy tiếp")]
 
 
+def _proctor_checkpoints(c: InterviewContext, e: ProctorCheckpoints, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.2, 6.3): silent marks from the worker, upserted by ``checkpoint_id`` (first-seen order kept).
+
+    Accepted in every state (a mark for the first minutes must not be lost, and one may come after the end). Never
+    changes the state and never makes the AI speak: the AI never stops a session for cheating, only HR sees marks.
+    One foreign id (not ``f"{session_id}:..."``, or another ``session_id``) rejects the whole event.
+    """
+    if not is_v2(c):
+        raise Rejected("proctor_checkpoints is for v2 sessions")
+    sid = c.spec.session_id
+    for cp in e.checkpoints:
+        if not cp.checkpoint_id.startswith(f"{sid}:") or (cp.session_id is not None and cp.session_id != sid):
+            raise Rejected("checkpoint of another session")
+    latest = {cp.checkpoint_id: cp for cp in e.checkpoints}  # the last copy of an id in one event wins
+    index = {cp.checkpoint_id: i for i, cp in enumerate(c.proctor_checkpoints)}
+    if len(c.proctor_checkpoints) + sum(1 for i in latest if i not in index) > MAX_CHECKPOINTS:
+        raise Rejected("too many checkpoints")
+    for cid, cp in latest.items():
+        if cid in index:
+            c.proctor_checkpoints[index[cid]] = cp
+        else:
+            c.proctor_checkpoints.append(cp)
+    # wave 3: in ``completed`` a new mark sets ``integrity.review = pending`` + ``report.updated cause=checkpoint_late``
+    return []
+
+
+def _worker_closed(c: InterviewContext, e: WorkerClosed, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.2): the job pushed its marks for the last time. Kept once per job, newest 50; no effect
+    (wave 3 waits for it, or 10 s, before packing the evidence: ``evidence_due``)."""
+    if not is_v2(c):
+        raise Rejected("worker_closed is for v2 sessions")
+    if all(w.job_id != e.job_id for w in c.worker_closed):
+        c.worker_closed.append(WorkerClosedRecord(job_id=e.job_id, at=e.ts))
+        del c.worker_closed[:-MAX_WORKER_CLOSED]
+    return []
+
+
+def _recording_ready(c: InterviewContext, e: RecordingReady, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.1): the egress finished. Only while ``evaluating`` / ``completed``; the newest one is kept.
+    The URLs are secrets: nothing here logs them, and the rejection text carries no value.
+    wave 3: fetch each track, transcribe it with Groq, delete the files, then ``report.updated``."""
+    if not is_v2(c):
+        raise Rejected("recording_ready is for v2 sessions")
+    _expect(c, S.evaluating, S.completed)
+    c.recording = RecordingReadyRecord(composite=e.composite, tracks=e.tracks, received_at=e.ts)
+    return []
+
+
 WORKER_LOST = "worker_lost"  # kind of the NotifyHr (and the hr_reason) for a room with no worker
 
 
@@ -1639,5 +1694,8 @@ _HANDLERS: dict[str, Handler] = {
     "interviewer_left": _interviewer_presence,
     "interviewer_spoke": _interviewer_spoke,
     "worker_lost": _worker_lost,
+    "proctor_checkpoints": _proctor_checkpoints,
+    "worker_closed": _worker_closed,
+    "recording_ready": _recording_ready,
     "candidate_rejoin_started": _rejoin_started,
 }

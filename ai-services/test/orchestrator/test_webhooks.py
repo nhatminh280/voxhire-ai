@@ -370,3 +370,90 @@ def test_end_requested_state_change_reason():
     assert hooks[2]["data"] == {"part": "coding", "problem_index": 0, "problem_id": "h1", "version": 1,
                                 "reason": "ended", "closed_at": V2_T0 + 400}
     assert [h["seq"] for h in hooks] == [1, 2, 3]
+
+
+# ---------------------------------------------------------------------------
+# session.checkpoint (spec 5.3, 6.3)
+# ---------------------------------------------------------------------------
+
+CHECKPOINT_KEYS = {"checkpoint_id", "session_id", "kind", "start_ts", "end_ts", "start_s", "end_s", "n_signals",
+                   "superseded_by", "note"}
+
+
+def _mark(kind="gaze_away", start=754.2, end=757.9, **over):
+    from app.contracts import ProctorCheckpoint
+    start_ts = V2_T0 + start
+    fields = dict(checkpoint_id=f"{SID}:{kind}:{start_ts:.3f}", session_id=SID, kind=kind, start_ts=start_ts,
+                  end_ts=V2_T0 + end, start_s=start, end_s=end, n_signals=6, note="Nhìn ra ngoài màn hình")
+    return ProctorCheckpoint(**{**fields, **over})
+
+
+def _marks(*cps, ts=V2_T0 + 800):
+    from app.contracts import ProctorCheckpoints
+    return ProctorCheckpoints(ts=ts, checkpoints=list(cps))
+
+
+def test_checkpoint_webhook_only_for_new_or_changed():
+    before = _screening_in_qa()
+    a, b = _mark("gaze_away", 10, 14), _mark("tab_switch", 20, 22)
+    after, hooks = _hooks(before, _marks(a, b))
+    assert _types(hooks) == ["session.checkpoint", "session.checkpoint"]
+    assert [h["data"]["checkpoint"]["checkpoint_id"] for h in hooks] == [a.checkpoint_id, b.checkpoint_id]
+    assert [h["seq"] for h in hooks] == [5, 6]
+    again, hooks = _hooks(after, _marks(a, b), start_seq=6)  # the same marks again: nothing new
+    assert hooks == [] and again.webhook_seq == after.webhook_seq
+    longer = a.model_copy(update={"end_s": 19.0, "end_ts": V2_T0 + 19.0, "n_signals": 9})
+    new = _mark("paste", 30, 31)
+    _, hooks = _hooks(after, _marks(a, longer, b, new), start_seq=6)  # a changed (last wins), b same, new is new
+    assert [h["data"]["checkpoint"]["checkpoint_id"] for h in hooks] == [a.checkpoint_id, new.checkpoint_id]
+    assert hooks[0]["data"]["checkpoint"]["end_s"] == 19.0 and hooks[0]["data"]["checkpoint"]["n_signals"] == 9
+    assert [h["seq"] for h in hooks] == [7, 8]
+
+
+def test_superseded_checkpoint_webhook_carries_the_pointer():
+    before = _screening_in_qa()
+    keep, merged = _mark("gaze_away", 10, 14), _mark("gaze_away", 16, 18)
+    after, _ = _hooks(before, _marks(keep, merged))
+    _, hooks = _hooks(after, _marks(merged.model_copy(update={"superseded_by": keep.checkpoint_id})), start_seq=6)
+    assert len(hooks) == 1 and hooks[0]["data"]["checkpoint"]["superseded_by"] == keep.checkpoint_id
+
+
+def test_checkpoint_webhook_has_no_candidate_text():
+    before = _screening_in_qa()
+    after, hooks = _hooks(before, _marks(_mark()))
+    assert after.state == before.state
+    assert _types(hooks) == ["session.checkpoint"]
+    (hook,) = hooks
+    assert set(hook["data"]) == {"checkpoint"}  # F24: exactly one key, the mark itself
+    assert set(hook["data"]["checkpoint"]) == CHECKPOINT_KEYS
+    assert hook["data"]["checkpoint"]["session_id"] == SID and hook["data"]["checkpoint"]["superseded_by"] is None
+    assert hook["ts"] == V2_T0 + 800 and hook["event_id"] == f"{SID}:5"
+
+
+def test_checkpoint_in_a_rejected_event_makes_no_webhook():
+    before = _screening_in_qa()
+    other = _mark(checkpoint_id="other:gaze_away:1.000", session_id="other")
+    after, hooks = _hooks(before, _marks(_mark(), other))
+    assert hooks == [] and after.proctor_checkpoints == []
+
+
+def test_checkpoint_webhook_comes_after_part_closed():
+    """F14: per-step types, then part_closed, then (T17) answer_recorded, then checkpoint."""
+    before = v2_apply(v2_ctx(make_spec("oa")), JOIN, PRECHECK)
+    after, trace = run_event(before, PartSubmitted(ts=V2_T0 + 70, part="quiz"))
+    marked = after.model_copy(update={"proctor_checkpoints": [_mark()]})
+    hooks = build_webhooks(before, marked, trace, start_seq=0, ts=V2_T0 + 70)
+    assert _types(hooks) == ["session.state_changed", "session.progress", "session.part_closed", "session.checkpoint"]
+    assert [h["seq"] for h in hooks] == [1, 2, 3, 4]
+
+
+def test_worker_closed_and_recording_ready_make_no_webhook_and_no_url_leaks():
+    from app.contracts import RecordingComposite, RecordingReady, RecordingTrack, WorkerClosed
+    before = v2_ctx().model_copy(update={"state": S.evaluating, "deadline": None})
+    _, hooks = _hooks(before, WorkerClosed(ts=V2_T0 + 900, job_id="AJ_1"))
+    assert hooks == []
+    rec = RecordingReady(ts=V2_T0 + 901, composite=RecordingComposite(url="https://rec.example/URL-SECRET", started_at=1.0),
+                         tracks=[RecordingTrack(role="candidate", identity="c", name="n", url="https://rec.example/T-SECRET",
+                                                started_at=1.0)])
+    after, hooks = _hooks(before, rec)
+    assert after.recording is not None and hooks == []

@@ -221,6 +221,25 @@ def test_422_never_echoes_input(client):
     assert r.json()["detail"] and all(set(e) == {"loc", "type"} for e in r.json()["detail"])
 
 
+def test_evidence_events_over_http_and_a_bad_recording_url_is_not_echoed(client):
+    _create(client)
+    mark = {"checkpoint_id": f"{SID}:gaze_away:1.000", "session_id": SID, "kind": "gaze_away", "start_ts": 1.0,
+            "end_ts": 2.0, "start_s": 0.0, "end_s": 1.0, "n_signals": 3, "note": "mẫu"}
+    assert client.post(EVENTS, json={"type": "proctor_checkpoints", "event_id": "m1", "checkpoints": [mark]},
+                       headers=HW).status_code == 200
+    assert client.post(EVENTS, json={"type": "worker_closed", "event_id": "w1", "job_id": "AJ_1"},
+                       headers=HW).status_code == 200
+    rec = {"type": "recording_ready", "event_id": "r1", "composite": {"url": "ftp://rec.example/URL-BÍ-MẬT", "started_at": 1.0},
+           "tracks": []}
+    assert client.post(EVENTS, json=rec, headers=HW).status_code == 403  # the BE sends it, not the worker
+    r = client.post(EVENTS, json=rec, headers=HB)
+    assert r.status_code == 422 and "BÍ-MẬT" not in r.text and "rec.example" not in r.text
+    assert all(set(e) == {"loc", "type"} for e in r.json()["detail"])
+    good = {**rec, "composite": {"url": "https://rec.example/URL-BÍ-MẬT", "started_at": 1.0}}
+    r = client.post(EVENTS, json=good, headers=HB)  # a scheduled session: refused by the FSM, still no URL in the reply
+    assert r.status_code == 200 and "BÍ-MẬT" not in r.text and "rec.example" not in r.text
+
+
 def test_event_for_the_wrong_session_type_is_422(client):
     _create(client)
     r = client.post(EVENTS, json={"type": "quiz_answered", "event_id": "e1", "index": 0, "choice": "A"}, headers=HB)

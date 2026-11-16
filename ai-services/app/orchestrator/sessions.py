@@ -69,7 +69,8 @@ _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before
 BACKEND_EVENTS = frozenset({"precheck_result", "quiz_answered", "part_submitted", "code_snapshot",
                             "code_run", "signal_received", "hr_decision", "review_submitted",
                             "hr_question_added", "candidate_rejoin_started", "judge_result", "end_requested",
-                            "section_switched"})
+                            "section_switched",
+                            "recording_ready"})
 
 
 class SessionView(BaseModel):

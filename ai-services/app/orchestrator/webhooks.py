@@ -5,7 +5,7 @@ in send order. It stores and delivers nothing (the outbox does), and it never pu
 candidate text, CV/JD, recording URLs or keys into a message: the only free text is the fixed ``NotifyHr`` message.
 Per call the order is: for each trace step ``state_changed``, ``notice``, ``hr_reminder``, ``timer_warning``; then
 ``progress`` when it changed and no warning carried it; then, diffed from the two contexts, ``part_closed`` for each
-newly closed quiz / problem.
+newly closed quiz / problem; then ``checkpoint`` for each proctor mark that is new or changed (diffed by id).
 """
 
 from __future__ import annotations
@@ -112,6 +112,10 @@ def build_webhooks(before: InterviewContext, after: InterviewContext, trace: lis
         items.append(("session.progress", {"progress": progress, "timer_warning": None}))
     for closed in after.closed_parts[len(before.closed_parts):]:
         items.append(("session.part_closed", _part_closed(after, closed)))
+    seen = {cp.checkpoint_id: cp for cp in before.proctor_checkpoints}
+    for cp in after.proctor_checkpoints:  # silent marks, HR only; the mark holds counts, kind and times, never speech
+        if seen.get(cp.checkpoint_id) != cp:
+            items.append(("session.checkpoint", {"checkpoint": cp.model_dump()}))
     return [
         {"event_id": f"{session_id}:{seq}", "seq": seq, "type": kind, "session_id": session_id,
          "application_id": application_id, "ts": ts, "data": data}

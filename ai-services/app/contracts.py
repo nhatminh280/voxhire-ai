@@ -478,6 +478,9 @@ class ProctorCheckpoint(BaseModel):
     end_s: float
     n_signals: int = Field(1, ge=1)
     note: str = ""
+    # v2 (spec 6.3), optional so the v1 shape and the Inspector side keep working
+    session_id: str | None = None      # the session the mark belongs to; ``checkpoint_id`` starts with ``f"{session_id}:"``
+    superseded_by: str | None = None   # id of the mark this one was merged into; the BE and the report skip such a mark
 
 
 class SignalRecord(BaseModel):
@@ -1422,6 +1425,64 @@ class WorkerLost(_Event):
     silent_s: float = Field(..., ge=0)
 
 
+class ProctorCheckpoints(_Event):
+    """Worker (v2, spec 5.2, 6.3): silent proctoring marks, new or grown. Upserted by ``checkpoint_id``; never changes
+    the state and never makes the AI speak (the AI never stops a session for cheating; only HR sees marks)."""
+
+    type: Literal["proctor_checkpoints"] = "proctor_checkpoints"
+    checkpoints: list[ProctorCheckpoint] = Field(..., min_length=1, max_length=100)
+
+
+class WorkerClosed(_Event):
+    """Worker (v2, spec 5.2): this job pushed its marks for the last time (wave 3 waits for it before packing evidence)."""
+
+    type: Literal["worker_closed"] = "worker_closed"
+    job_id: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+RecordingUrl = Annotated[str, StringConstraints(pattern=r"^https?://", max_length=2048)]
+
+
+class RecordingComposite(BaseModel):
+    """The one watchable recording of the room. The URL is a secret (expiring link): never logged, never in a webhook."""
+
+    url: RecordingUrl = Field(..., repr=False)
+    started_at: float
+
+
+class RecordingTrack(BaseModel):
+    """One audio track of the recording (the candidate, or one interviewer)."""
+
+    role: Literal["candidate", "interviewer"]
+    identity: str = Field(..., max_length=200)
+    name: str = Field("", max_length=200)
+    url: RecordingUrl = Field(..., repr=False)
+    started_at: float
+
+
+class RecordingReady(_Event):
+    """BE (v2, spec 5.1): the egress finished. Stored for wave 3 (transcribe each track, delete the files)."""
+
+    type: Literal["recording_ready"] = "recording_ready"
+    composite: RecordingComposite
+    tracks: list[RecordingTrack] = Field(default_factory=list, max_length=20)
+
+
+class WorkerClosedRecord(BaseModel):
+    """v2: a job that said it is done (``InterviewContext.worker_closed``)."""
+
+    job_id: str
+    at: float
+
+
+class RecordingReadyRecord(BaseModel):
+    """v2: the newest ``recording_ready`` kept on the context (``InterviewContext.recording``); not a live field."""
+
+    composite: RecordingComposite
+    tracks: list[RecordingTrack] = Field(default_factory=list)
+    received_at: float
+
+
 Event = Annotated[
     Union[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
@@ -1430,6 +1491,7 @@ Event = Annotated[
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
         HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted, JudgeResult,
         EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
+        ProctorCheckpoints, WorkerClosed, RecordingReady,
     ],
     Field(discriminator="type"),
 ]
@@ -1443,6 +1505,7 @@ EXTERNAL_EVENTS = frozenset({
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
     "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started", "judge_result",
     "end_requested", "section_switched", "interviewer_joined", "interviewer_left", "interviewer_spoke",
+    "proctor_checkpoints", "worker_closed", "recording_ready",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost"})
@@ -1583,6 +1646,9 @@ class InterviewContext(BaseModel):
     problem_results: list[ProblemResult] = Field(default_factory=list)
     closed_parts: list[ClosedPart] = Field(default_factory=list)  # v2: every quiz / problem that closed, with its reason
     judge_results: dict[str, JudgeRecord] = Field(default_factory=dict)  # v2: newest judge result per closed problem (key = index as str); not a live field
+    proctor_checkpoints: list[ProctorCheckpoint] = Field(default_factory=list)  # v2: silent marks by ``checkpoint_id``, first-seen order; not a live field
+    worker_closed: list[WorkerClosedRecord] = Field(default_factory=list)  # v2: jobs that closed, newest 50; not a live field
+    recording: RecordingReadyRecord | None = None  # v2: newest ``recording_ready`` (URLs, never logged or sent on); not a live field
     post_problem_open: bool = False  # waiting for the complexity answer (I14.6)
     silence_due: float | None = None        # when the next silence nudge is due (I21.4)
     last_candidate_at: float | None = None  # last time the candidate spoke
