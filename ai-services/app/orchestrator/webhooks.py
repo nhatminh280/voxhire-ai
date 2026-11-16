@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.contracts import ClosedPart, EndReason, InterviewContext, InterviewState as S, SessionPhase
-from app.orchestrator.fsm import _side_turns, ai_speaks, planned_qa
+from app.orchestrator.fsm import ai_speaks, follow_up_turns, planned_qa
 from app.orchestrator.hr_decision import hr_decision_of
 from app.orchestrator.progress import progress_v2
 
@@ -96,8 +96,10 @@ def _asked_main(ctx: InterviewContext) -> int:
 def answers_finished(ctx: InterviewContext) -> int:
     """Main questions whose answer is finished (``screening``/``ai`` only, else 0). Question ``k`` is finished once a
     main question after it was asked, or once the Q&A part is over: the state is not ``in_qa`` and not ``disconnected``
-    / ``awaiting_hr`` on the way back to it (``resume_to``). The count only grows, so ``range(before, after)`` is
-    the set of newly finished questions."""
+    / ``awaiting_hr`` on the way back to it (``resume_to``). ``range(before, after)`` is
+    the set of newly finished questions. It can also drop: an S4 merge retracts the next main line when the candidate
+    keeps talking, and when that line is asked again question ``k`` is sent a second time with updated times, so BE
+    upserts by ``question_id`` (highest ``seq`` wins)."""
     if not ai_speaks(ctx):
         return 0
     asked = _asked_main(ctx)
@@ -116,7 +118,8 @@ def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
     candidate turn between it and the next main question (or the end of the part), ``None`` when there is none.
     They are an approximation (F26): the worker sends no per-segment ASR times, so the start is the first ASR
     fragment's arrival time when the turn has one, else the turn's own time, and a merged turn (S4) is restamped
-    to its last fragment. Follow-ups are the AI's non-main, non-side lines in that span.
+    to its last fragment. Follow-ups are the genuine follow-up lines in that span (``follow_up_turns``: no re-ask, refusal or side line,
+    so the planned question text never leaks through them).
     """
     planned = planned_qa(ctx)
     live = [h for h in ctx.hr_questions if h.phase == SessionPhase.qa]
@@ -138,7 +141,6 @@ def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
         return record
     later = [q.turn_index for q in mains if q.main_index > k and q.turn_index is not None]
     stop = min(later, default=len(turns))
-    side = _side_turns(ctx)
     answers = [i for i in range(asked.turn_index + 1, stop)
                if turns[i].role == "candidate" and turns[i].phase == SessionPhase.qa and turns[i].ts is not None]
     if answers:
@@ -146,13 +148,8 @@ def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
         fragments = [e.ts for e in ctx.asr_log if e.turn_index == first]
         record["answer_start_s"] = _secs(ctx, min([turns[first].ts, *fragments]))
         record["answer_end_s"] = _secs(ctx, turns[answers[-1]].ts)
-    main_turns = {q.turn_index for q in mains}
-    record["follow_ups"] = [
-        {"text": turns[i].content, "asked_at_s": _secs(ctx, turns[i].ts)}
-        for i in range(asked.turn_index + 1, stop)
-        if turns[i].role == "agent" and turns[i].phase == SessionPhase.qa and turns[i].ts is not None
-        and i not in side and i not in main_turns
-    ]
+    record["follow_ups"] = [{"text": turns[i].content, "asked_at_s": _secs(ctx, turns[i].ts)}
+                            for i in follow_up_turns(ctx, asked.turn_index, stop) if turns[i].ts is not None]
     return record
 
 

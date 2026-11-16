@@ -791,6 +791,26 @@ def _log_reask(c: InterviewContext, text: str, ts: float, trigger: str) -> None:
 
 
 REFUSAL_MOVES = frozenset({"hint_request", "refer_hr", "redirect", "redirect_trick"})  # lines that only turn the candidate back
+# Q&A lines that are no follow-up question: side lines, refusals, and re-asks (they repeat a planned question).
+NON_FOLLOW_UP_MOVES = QA_SIDE_MOVES | REFUSAL_MOVES | {"reask"}
+
+
+def follow_up_turns(c: InterviewContext, lo: int, hi: int) -> list[int]:
+    """Transcript indexes in ``(lo, hi)`` of the AI's genuine follow-up questions in the Q&A part: logged lines that
+    are not a main question, a side line, a refusal or a re-ask (those repeat the planned question or say nothing
+    new). A line with no log entry is never one."""
+    side = _side_turns(c)
+    by_turn: dict[int, list[QuestionLog]] = {}
+    for q in c.question_log:
+        if q.turn_index is not None:
+            by_turn.setdefault(q.turn_index, []).append(q)
+    out = []
+    for i in range(lo + 1, min(hi, len(c.transcript.turns))):
+        t, logs = c.transcript.turns[i], by_turn.get(i, [])
+        if (t.role == "agent" and t.phase == SessionPhase.qa and i not in side and logs
+                and all(q.main_index is None and q.move not in NON_FOLLOW_UP_MOVES for q in logs)):
+            out.append(i)
+    return out
 
 
 def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bool) -> str | None:
