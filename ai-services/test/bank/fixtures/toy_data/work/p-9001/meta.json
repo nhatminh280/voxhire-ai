@@ -1,0 +1,34 @@
+{
+  "name": "9001_A. Maximum Subarray Sum",
+  "problem_id": "p-9001",
+  "split": "valid",
+  "cf_contest_id": 9001,
+  "cf_index": "A",
+  "cf_rating": 1000,
+  "cf_tags": [
+    "dp",
+    "implementation"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "source_url": null,
+  "input_file": "",
+  "output_file": "",
+  "tests": {
+    "public": 2,
+    "private": 3,
+    "generated": 4
+  },
+  "solutions": {
+    "correct": {
+      "source": 9,
+      "usable": 7,
+      "selected": 7
+    },
+    "incorrect": {
+      "source": 12,
+      "usable": 10,
+      "selected": 10
+    }
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "dataset": "deepmind/code_contests",
+  "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+  "license": "cc-by-4.0",
+  "split": "valid",
+  "file": "toy.parquet",
+  "file_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "name": "9001_A. Maximum Subarray Sum",
+  "problem_id": "p-9001",
+  "selection": {
+    "seed": "p-9001",
+    "max_correct": 40,
+    "max_incorrect": 30
+  },
+  "correct": [
+    {
+      "file": "solutions/correct/000.py",
+      "index": 1,
+      "language": "python3",
+      "sha256": "fcc38080ad6b3673ebd2d4323a086f599bd6639edd1de12ba4b5432d25e486c8"
+    },
+    {
+      "file": "solutions/correct/001.py",
+      "index": 4,
+      "language": "python3",
+      "sha256": "257ae6cbed68454801a2673c8f81b529ec71b5126a6a86224a92e036519b62e1"
+    },
+    {
+      "file": "solutions/correct/002.py",
+      "index": 7,
+      "language": "python3",
+      "sha256": "e9114c5ab1f43a881e0d7cf638ef385133c3bec323d81192761750bd5b0f6cc4"
+    },
+    {
+      "file": "solutions/correct/003.py",
+      "index": 10,
+      "language": "python3",
+      "sha256": "2420a25d37f8889a9466fd1ca44e82f480d0d27e7db52be83dd194e1f5d566d4"
+    },
+    {
+      "file": "solutions/correct/004.py",
+      "index": 13,
+      "language": "python3",
+      "sha256": "d1984883d3f3a81b1d525450a4be374cc9d7b07d0aa9ce21fbf5b6525f2a2cd2"
+    },
+    {
+      "file": "solutions/correct/005.py",
+      "index": 16,
+      "language": "python3",
+      "sha256": "e39eb30310e222c3134f363290e60f238fa4e7931e594a39832f8fd7bb39c502"
+    },
+    {
+      "file": "solutions/correct/006.py",
+      "index": 19,
+      "language": "python3",
+      "sha256": "fc4b2a9341fe6316afa8dce85152f7f8a15b5c48045d63ae613874765a393d6c"
+    }
+  ],
+  "incorrect": [
+    {
+      "file": "solutions/incorrect/000.py",
+      "index": 1,
+      "language": "python3",
+      "sha256": "d4a355e74ab58d832d35667ae73e506f9c4644b32b62be02f37721605c147ead"
+    },
+    {
+      "file": "solutions/incorrect/001.py",
+      "index": 4,
+      "language": "python3",
+      "sha256": "ed8fa1e7cb94d7b24b44332d467d3afa0b59cf8e222be3064d8cfffc6f494c9c"
+    },
+    {
+      "file": "solutions/incorrect/002.py",
+      "index": 7,
+      "language": "python3",
+      "sha256": "406214cfa8674f36f06e42c6f79209f40158208f0ef6db49f4e91ddeed9c26bc"
+    },
+    {
+      "file": "solutions/incorrect/003.py",
+      "index": 10,
+      "language": "python3",
+      "sha256": "3439c733de556d4fd4bbe492b72a3f4a1bd415e8af46ec34499ea52666b56533"
+    },
+    {
+      "file": "solutions/incorrect/004.py",
+      "index": 13,
+      "language": "python3",
+      "sha256": "b9612235a7ea256aa274b93856b8cabf4218acd6945867e0f8bed5a1fbeceb9e"
+    },
+    {
+      "file": "solutions/incorrect/005.py",
+      "index": 16,
+      "language": "python3",
+      "sha256": "fcf6f5f0b4b2be243616fcbabc0d890a42e7a75ed9d29d30b8a7233ab18b6ebe"
+    },
+    {
+      "file": "solutions/incorrect/006.py",
+      "index": 19,
+      "language": "python3",
+      "sha256": "98e530b5ef8396911f53981f04797d9c3cbb8d9634325931846781e926795ed0"
+    },
+    {
+      "file": "solutions/incorrect/007.py",
+      "index": 22,
+      "language": "python3",
+      "sha256": "6872a2f6f64e2043315f1d4bae78559b174a9af79870856d718046a978e26151"
+    },
+    {
+      "file": "solutions/incorrect/008.py",
+      "index": 25,
+      "language": "python3",
+      "sha256": "88359c7f8dc67a78dc074c979a4bfc7390a6a4bb3c936fb9507167ac4f8cc521"
+    },
+    {
+      "file": "solutions/incorrect/009.py",
+      "index": 28,
+      "language": "python3",
+      "sha256": "9c77ad5ba513a990bb98d8faad0639c7271ae0849a55c2603dcb68759ba00be9"
+    }
+  ],
+  "ref_b": "solutions/correct/000.py",
+  "tests": {
+    "tests/generated/000.in": "94caefe3818da5644094c6911766bd97671f1e2c7426b8018ae960c4d9a03f3e",
+    "tests/generated/000.out": "38f6dedfc1b6e448abcfc9e00a7eef62495a49b663285ef44148397357ed31f9",
+    "tests/generated/001.in": "6a181ba6c34bc8299693d57517fd1ab7238851f76b6cc6fa3276d5ce4fe90682",
+    "tests/generated/001.out": "0c62026e4b64c3e435978ae536723022dff61d099130a3af3dea9b509420d46d",
+    "tests/generated/002.in": "cea1ec42bbda3860d3694e04c69ae07d0b119319668b3ee36ef34c5e7ee8d99b",
+    "tests/generated/002.out": "4b9258d432ecb4511cfe5471a58f3feea9e8aa513e1d32294894693827d3b0d4",
+    "tests/generated/003.in": "c94b1404fb9fa924b68418279e0855661525599cc584aaaf3ce92016ad778b2c",
+    "tests/generated/003.out": "3988076520c8cd8ed1aa3dad73da585580a5b854622d6252c26d7e3c3c9c5704",
+    "tests/private/000.in": "e57614967cef067e29de3c7272b73d12f316f2119d6037722667c8d768473eea",
+    "tests/private/000.out": "7dc95b5b9b8476fe55aa46cd4c2edbe78ef536de0b79f02c504bdbaa3330a4ad",
+    "tests/private/001.in": "e14a0ecf9bcedc3918cdf0752095eeab322a7aec18bc003136e50280a5647e08",
+    "tests/private/001.out": "6d4b64fc9942e68ad714fbb3643b0e9cfcdc08580730374540f9aa2af8ae52da",
+    "tests/private/002.in": "c0f800ce27fb6cadfef52fcad5032bf14baf1e77aa2260decdd2df74d8f20f77",
+    "tests/private/002.out": "4a3b576b89e6a73d753ec16b8d7e9707e27ec2ebb1f7aa62f8558eeccf9376db",
+    "tests/public/000.in": "2673b80356369fc75ac98acaaee632f986281edc5de36f5d065ce93310c72567",
+    "tests/public/000.out": "63fffb910d9d72ae5c16e967c67b93b081c1b22e58ff92815e310b3c5052f693",
+    "tests/public/001.in": "3ad1639a358109c5fb0fdefdb434531474c70bc27d46c05b9ad8f75f541631c3",
+    "tests/public/001.out": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+  }
+}

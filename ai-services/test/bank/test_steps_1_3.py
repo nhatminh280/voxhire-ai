@@ -1,0 +1,533 @@
+"""Bước 1 (chuyển đề), bước 3 (sinh test), đo giới hạn thời gian + `load_context`. Judge là FakeJudge chạy code của bài đồ chơi."""
+import dataclasses
+import hashlib
+import json
+import random
+
+import pytest
+
+from bank.schema import Step1Report, Step3Report, TimingReport
+from bank.verify import steps
+from bank.verify.steps import StepFailed, VerifyConfig, step1_convert, step3_generate
+
+from .fake_judge import HAS_NODE
+from .toy import TOY_ID, make_ctx, make_judge, put_solution, put_test
+
+BIG = 10**9
+
+
+def digest(tests) -> str:
+    return hashlib.sha256(json.dumps(tests, sort_keys=True).encode()).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------------------------- VerifyConfig
+
+def test_verify_config_defaults_are_the_spec():
+    c = VerifyConfig()
+    assert (c.stress_small, c.stress_large, c.min_wrong, c.min_correct) == (2000, 50, 10, 5)
+    assert (c.kill_threshold, c.max_rounds, c.false_reject_max, c.stored_max_bytes) == (0.95, 3, 0.01, 65536)
+    assert (c.fn_batch, c.stdin_batch) == (300, 2000) and 7 * 1024 * 1024 < c.batch_bytes < 8 * 1024 * 1024
+    assert (c.gen_time_limit_ms, c.measure_reps) == (20_000, 3)
+    assert dataclasses.replace(c, stress_small=5).stress_small == 5
+
+
+# ---------------------------------------------------------------------------------------------------------------- load_context
+
+def test_load_context_builds_corpus_and_reference(toy_ctx):
+    ctx = toy_ctx
+    assert ctx.problem.meta.id == TOY_ID and ctx.lock.problem_id == TOY_ID and ctx.config.stress_small == 2000
+    assert {g: len(v) for g, v in ctx.orig_tests.items()} == {"public": 2, "private": 3, "generated": 4}
+    assert ctx.orig_tests["public"][0] == ("2\n5\n1 -2 3 4 -1\n3\n-3 -1 -2\n", "7\n-1\n")
+    assert len(ctx.correct) == 7 and len(ctx.incorrect) == 10
+    assert all(s.kind == "stdin" and s.origin == "source" and s.language == "python3" for s in ctx.correct + ctx.incorrect)
+    assert [s.id for s in ctx.correct][:2] == ["solutions/correct/000.py", "solutions/correct/001.py"]
+    assert ctx.ref_b is ctx.correct[0] and ctx.ref_b.label == "ref_b" and ctx.correct[1].label == "source_correct" and ctx.incorrect[0].label == "source_incorrect"
+    assert ctx.source_time_limit_ms == 1000 and ctx.source_memory_mb == 256 and ctx.timing is None and ctx.stdin_memory_mb == 256
+
+
+def test_load_context_without_ref_b_still_loads(toy_env):
+    lock = toy_env.lock()
+    lock["ref_b"] = None
+    toy_env.write_lock(lock)
+    assert make_ctx(toy_env).ref_b is None
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ["tests/private/001.out", "tests/public/000.in", "solutions/correct/002.py", "solutions/incorrect/005.py"],
+)
+def test_load_context_rejects_files_that_do_not_match_the_lock(toy_env, rel):
+    path = toy_env.work / rel
+    path.write_bytes(path.read_bytes() + b"\n#\n")
+    with pytest.raises(StepFailed, match=r"sha256") as e:
+        make_ctx(toy_env)
+    assert rel in e.value.reason
+
+
+def test_load_context_rejects_missing_files_and_wrong_problem(toy_env):
+    (toy_env.work / "tests" / "private" / "000.in").unlink()
+    with pytest.raises(StepFailed, match="missing"):
+        make_ctx(toy_env)
+
+
+def test_load_context_rejects_a_lock_of_another_problem(toy_env):
+    lock = toy_env.lock()
+    lock["problem_id"] = "p-0001"
+    toy_env.write_lock(lock)
+    with pytest.raises(StepFailed, match="p-0001"):
+        make_ctx(toy_env)
+
+
+def test_load_context_rejects_paths_leaving_the_work_dir(toy_env):
+    lock = toy_env.lock()
+    lock["correct"][0]["file"] = "../../problems/toy/problem.json"
+    toy_env.write_lock(lock)
+    with pytest.raises(StepFailed, match="outside"):
+        make_ctx(toy_env)
+
+
+def test_load_context_needs_a_lock(toy_env):
+    toy_env.lock_path.unlink()
+    with pytest.raises(StepFailed, match="source.lock.json"):
+        make_ctx(toy_env)
+
+
+def test_stdin_memory_is_max_of_problem_and_source_capped(toy_env):
+    meta_path = toy_env.work / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    for source, want in ((512, 512), (4000, 1024), (64, 256)):
+        meta["memory_mb"] = source
+        meta_path.write_text(json.dumps(meta))
+        assert make_ctx(toy_env).stdin_memory_mb == want
+
+
+# ---------------------------------------------------------------------------------------------------------------- token compare
+
+@pytest.mark.parametrize(
+    "got, want, ok",
+    [
+        ("7\n", "7", True), ("1  2\n3", "1 2 3\n", True), ("7.0", "7", True), ("1.0000001", "1", True), ("1e-7", "0", True),
+        ("0.5", "0.50000000", True), ("2", "3", False), ("1 2", "1 2 3", False), ("", "", True), ("", "0", False),
+        ("abc", "abd", False), ("YES", "yes", False), ("1.01", "1", False), ("9" * 400, "8" * 400, False), ("9" * 400, "9" * 400, True),
+        ("-0", "0", True), ("1_0", "10", False), ("nan", "nan", True), ("inf", "1", False), ("+5", "5", True),
+    ],
+)  # fmt: skip
+def test_tokens_match(got, want, ok):
+    assert steps.tokens_match(got, want) is ok
+
+
+# ---------------------------------------------------------------------------------------------------------------- bước 1
+
+def test_step1_passes_on_toy(toy_ctx):
+    report = step1_convert(toy_ctx)
+    assert isinstance(report, Step1Report)
+    assert report.tests == {"public": 2, "private": 3, "generated": 4}
+    assert report.cases == {"public": 3, "private": 11, "generated": 11}
+    assert report.generated_invalid == 0 and report.generated_unparsable == 0
+    assert report.roundtrip_cases == 25 and report.ref_a_cases == 25 and report.ref_b_cases == 25
+    assert report.source_correct_total == 7 and report.source_correct_kept == 7 and report.source_correct_bad == 0
+    assert report.source_correct_bad_ids == [] and report.source_correct_bad_reasons == {}
+    assert len(toy_ctx.correct) == 7 and toy_ctx.ref_b in toy_ctx.correct
+    assert {g: len(v) for g, v in toy_ctx.valid_orig.items()} == {"public": 2, "private": 3, "generated": 4}
+    assert toy_ctx.stats.judge_calls > 0 and toy_ctx.stats.oversized == 0
+    json.dumps(report.model_dump())
+
+
+def test_step1_fails_when_validator_rejects_public_case(toy_ctx, monkeypatch):
+    real = toy_ctx.problem.validator.validate
+
+    def stricter(inputs):
+        if len(inputs[0]) > 12:
+            raise ValueError("n must be at most 12")
+        real(inputs)
+
+    monkeypatch.setattr(toy_ctx.problem.validator, "validate", stricter)
+    with pytest.raises(StepFailed) as e:
+        step1_convert(toy_ctx)
+    assert "private/002" in e.value.reason and "n must be at most 12" in e.value.reason and "validator" in e.value.reason
+
+
+def test_step1_drops_invalid_generated_and_counts(toy_env):
+    put_test(toy_env, "generated", "004", "1\n0\n\n", "0\n")  # n = 0
+    put_test(toy_env, "generated", "005", f"2\n2\n1 2\n1\n{2 * BIG}\n", f"3\n{2 * BIG}\n")  # a[i] > 10^9 trong ca thứ hai
+    put_test(toy_env, "generated", "006", "this is not a test\n", "1\n")  # adapter không đọc được
+    ctx = make_ctx(toy_env)
+    report = step1_convert(ctx)
+    assert report.tests["generated"] == 7 and report.generated_invalid == 2 and report.generated_unparsable == 1
+    assert report.cases["generated"] == 11  # chỉ những test hợp lệ
+    assert len(ctx.valid_orig["generated"]) == 4 and len(ctx.valid_orig["public"]) == 2  # chỉ test hợp lệ
+    assert len(ctx.orig_tests["generated"]) == 7  # bản gốc nguyên vẹn
+    assert report.ref_a_cases == 25
+
+
+def test_step1_fails_on_adapter_roundtrip_mismatch(toy_ctx, monkeypatch):
+    real = toy_ctx.problem.adapter.to_stdin
+    monkeypatch.setattr(toy_ctx.problem.adapter, "to_stdin", lambda inputs: real([inputs[0][:-1] or [0]]))
+    with pytest.raises(StepFailed, match="round-trip"):
+        step1_convert(toy_ctx)
+
+
+def test_step1_fails_when_the_adapter_cannot_read_a_public_test(toy_env):
+    put_test(toy_env, "public", "002", "1\n3\n1 2\n", "3\n")  # thiếu một số
+    with pytest.raises(StepFailed, match=r"parse_original.*public/002"):
+        step1_convert(make_ctx(toy_env))
+
+
+def test_step1_fails_when_output_lines_do_not_match_cases(toy_env):
+    put_test(toy_env, "private", "003", "2\n1\n5\n1\n6\n", "5\n")
+    with pytest.raises(StepFailed, match=r"split_original_output.*private/003"):
+        step1_convert(make_ctx(toy_env))
+
+
+def test_step1_flags_bad_source_correct(toy_env):
+    put_solution(toy_env, "correct", "003.py", "print(0)\n")  # sai
+    put_solution(toy_env, "correct", "004.py", "import sys\nsys.exit(2)\n")  # lỗi chạy
+    ctx = make_ctx(toy_env)
+    report = step1_convert(ctx)
+    assert report.source_correct_total == 7 and report.source_correct_bad == 2 and report.source_correct_kept == 5
+    assert report.source_correct_bad_ids == ["solutions/correct/003.py", "solutions/correct/004.py"]
+    assert report.source_correct_bad_reasons == {"wrong_answer": 1, "runtime_error": 1}
+    assert [s.id for s in ctx.correct] == [f"solutions/correct/00{i}.py" for i in (0, 1, 2, 5, 6)]  # khỏi kho
+    assert ctx.ref_b in ctx.correct
+
+
+def test_step1_flags_source_correct_that_time_out(toy_env):
+    judge = make_judge()
+    ctx = make_ctx(toy_env, judge)
+    judge.time_ms["source_correct"] = 9_999  # mọi lời giải nguồn trừ ref_b (nhãn riêng) quá hạn
+    report = step1_convert(ctx)
+    assert report.source_correct_bad == 6 and report.source_correct_bad_reasons == {"timeout": 6}
+    assert [s.id for s in ctx.correct] == ["solutions/correct/000.py"] and ctx.ref_b is ctx.correct[0]
+
+
+def test_step1_float_output_within_tolerance_is_accepted(toy_env):
+    put_solution(toy_env, "correct", "001.py", "import sys\nd=sys.stdin.read().split()\nt=int(d[0]);p=1\nfor _ in range(t):\n    n=int(d[p]);a=list(map(int,d[p+1:p+1+n]));p+=1+n\n    b=c=a[0]\n    for x in a[1:]:\n        c=max(x,c+x);b=max(b,c)\n    print(f'{b}.0')\n")
+    ctx = make_ctx(toy_env)
+    assert step1_convert(ctx).source_correct_bad == 0
+
+
+def test_step1_fails_when_ref_b_fails_the_original_tests(toy_env):
+    put_solution(toy_env, "correct", "000.py", "print(0)\n")
+    with pytest.raises(StepFailed, match=r"ref_b.*000\.py.*fails the original tests"):
+        step1_convert(make_ctx(toy_env))
+
+
+def test_step1_fails_when_nothing_can_be_converted(toy_env):
+    for group in ("public", "private", "generated"):
+        for f in (toy_env.work / "tests" / group).glob("*"):
+            f.unlink()
+    put_test(toy_env, "generated", "000", "1\n0\n\n", "0\n")  # chỉ còn một test generated sai ràng buộc
+    with pytest.raises(StepFailed, match="no original test case"):
+        step1_convert(make_ctx(toy_env))
+
+
+def test_step1_fails_without_ref_b(toy_env):
+    lock = toy_env.lock()
+    lock["ref_b"] = None
+    toy_env.write_lock(lock)
+    with pytest.raises(StepFailed, match="ref_b"):
+        step1_convert(make_ctx(toy_env))
+
+
+def test_step1_fails_when_ref_a_disagrees_with_the_original_output(toy_env):
+    (toy_env.dir / "refs" / "ref_a.py").write_text("def solution(a):\n    return max(a)\n", encoding="utf-8")
+    with pytest.raises(StepFailed, match=r"ref_a.*original") as e:
+        step1_convert(make_ctx(toy_env))
+    assert "cases" in e.value.reason
+
+
+def test_step1_fails_when_ref_b_through_the_adapter_disagrees(toy_ctx, monkeypatch):
+    # nguyên văn stdout của ref_b có "\n" cuối còn output gốc đã tách dòng thì không: from_stdout "lệch" chỉ ở đường ref_b
+    real = toy_ctx.problem.adapter.from_stdout
+    monkeypatch.setattr(toy_ctx.problem.adapter, "from_stdout", lambda text: real(text) + (1 if text.endswith("\n") else 0))
+    with pytest.raises(StepFailed, match=r"ref_b.*adapter") as e:
+        step1_convert(toy_ctx)
+    assert "25" in e.value.reason
+
+
+def test_step1_judge_failure_becomes_step_failed_not_a_solution_failure(toy_ctx):
+    from judge.client import JudgeError
+
+    toy_ctx.judge.fail_always(JudgeError(500, "checker exploded"))
+    with pytest.raises(StepFailed, match="judge") as e:
+        step1_convert(toy_ctx)
+    assert "500" in e.value.reason
+    assert len(toy_ctx.correct) == 7  # không loại ai
+
+
+def test_step1_adapter_error_becomes_step_failed(toy_ctx, monkeypatch):
+    real = toy_ctx.problem.adapter.to_stdin
+    calls = {"n": 0}
+
+    def flaky(inputs):
+        calls["n"] += 1
+        if calls["n"] > 25:  # qua vòng round-trip rồi mới hỏng (lúc chạy ref_b)
+            raise RuntimeError("boom")
+        return real(inputs)
+
+    monkeypatch.setattr(toy_ctx.problem.adapter, "to_stdin", flaky)
+    with pytest.raises(StepFailed, match="to_stdin"):
+        step1_convert(toy_ctx)
+
+
+# ---------------------------------------------------------------------------------------------------------------- bước 3
+
+def test_step3_generates_all_groups_from_ref_a(toy_ctx):
+    tests, report = step3_generate(toy_ctx)
+    assert isinstance(report, Step3Report)
+    by_group = {g: [t for t in tests if t["group"] == g] for g in ("sample", "basic", "edge", "large")}
+    assert {g: len(v) for g, v in by_group.items()} == {"sample": 3, "basic": 10, "edge": 12, "large": 5}
+    assert report.counts == {"sample": 3, "basic": 10, "edge": 12, "large": 5}
+    assert [t["id"] for t in by_group["basic"]][:2] == ["basic/001", "basic/002"] and len({t["id"] for t in tests}) == len(tests)
+    assert all(set(t) == {"id", "group", "inputs", "expected", "covers", "origin"} for t in tests)
+    assert {t["origin"] for t in by_group["sample"]} == {"example"} and {t["origin"] for t in tests if t["group"] != "sample"} == {"generator"}
+    assert [t["expected"] for t in by_group["sample"]] == [7, -1, 5]  # đầu ra của ví dụ trong đề
+    brute = toy_ctx.problem.fn_solutions()[2]
+    assert brute.label == "brute"
+    ns: dict = {}
+    exec(brute.code, ns)
+    for t in by_group["basic"] + by_group["edge"]:
+        assert t["expected"] == ns["solution"](*t["inputs"])
+    assert all(t["covers"] for t in by_group["edge"]) and all(t["covers"] for t in by_group["sample"])
+    assert by_group["large"][1]["expected"] == 2000 * BIG and by_group["large"][1]["inputs"] == [[BIG] * 2000]
+    assert report.total_bytes > 40_000 and report.largest_test_bytes >= 2000 * 11 and report.ref_a_max_ms == 5
+    json.dumps(tests)
+
+
+def test_step3_group_minimums(toy_ctx, monkeypatch):
+    real = toy_ctx.problem.generator.generate
+    for group, minimum in (("basic", 5), ("edge", 8), ("large", 3)):
+        def short(g, rng, _real=real, _group=group, _min=minimum):
+            items = _real(g, rng)
+            return items[: _min - 1] if g == _group else items
+
+        monkeypatch.setattr(toy_ctx.problem.generator, "generate", short)
+        with pytest.raises(StepFailed, match=rf"{group}.*{minimum}"):
+            step3_generate(toy_ctx)
+        # đúng số tối thiểu thì qua
+        monkeypatch.setattr(toy_ctx.problem.generator, "generate", lambda g, rng, _real=real, _group=group, _min=minimum: _real(g, rng)[:_min] if g == _group else _real(g, rng))
+        _, report = step3_generate(toy_ctx)
+        assert report.counts[group] == minimum
+
+
+def test_step3_sample_needs_two_examples(toy_ctx):
+    toy_ctx.problem.meta.examples = toy_ctx.problem.meta.examples[:1]
+    with pytest.raises(StepFailed, match="sample"):
+        step3_generate(toy_ctx)
+
+
+def test_step3_edge_requires_covers(toy_ctx, monkeypatch):
+    real = toy_ctx.problem.generator.generate
+
+    def blank(g, rng):
+        items = real(g, rng)
+        if g == "edge":
+            items[3] = {"inputs": items[3]["inputs"], "covers": ""}
+        return items
+
+    monkeypatch.setattr(toy_ctx.problem.generator, "generate", blank)
+    with pytest.raises(StepFailed, match=r"edge.*covers"):
+        step3_generate(toy_ctx)
+
+    def missing(g, rng):
+        items = real(g, rng)
+        if g == "edge":
+            items[0] = {"inputs": items[0]["inputs"]}
+        return items
+
+    monkeypatch.setattr(toy_ctx.problem.generator, "generate", missing)
+    with pytest.raises(StepFailed, match=r"edge.*covers"):
+        step3_generate(toy_ctx)
+
+
+def test_step3_rejects_malformed_generator_items(toy_ctx, monkeypatch):
+    real = toy_ctx.problem.generator.generate
+    monkeypatch.setattr(toy_ctx.problem.generator, "generate", lambda g, rng: [[1, 2]] * 20 if g == "basic" else real(g, rng))
+    with pytest.raises(StepFailed, match="basic"):
+        step3_generate(toy_ctx)
+
+
+def test_step3_deterministic(toy_env):
+    first, _ = step3_generate(make_ctx(toy_env))
+    second, _ = step3_generate(make_ctx(toy_env))
+    assert digest(first) == digest(second) and first == second
+    # seed là f"{id}:{version}:{group}"
+    ctx = make_ctx(toy_env)
+    tests, _ = step3_generate(ctx)
+    want = ctx.problem.generator.generate("edge", random.Random(f"{TOY_ID}:1:edge"))
+    assert [t["inputs"] for t in tests if t["group"] == "edge"] == [w["inputs"] for w in want]
+    ctx.problem.meta.version = 2
+    other, _ = step3_generate(ctx)
+    assert digest(other) != digest(first)
+    assert [t for t in other if t["group"] == "sample"] == [t for t in first if t["group"] == "sample"]  # ví dụ không phụ thuộc seed
+
+
+def test_step3_validator_checks_every_generated_input(toy_ctx, monkeypatch):
+    real = toy_ctx.problem.generator.generate
+
+    def bad_large(g, rng):
+        items = real(g, rng)
+        if g == "large":
+            items[2] = {"inputs": [[2 * BIG] + items[2]["inputs"][0][1:]], "covers": "oops"}
+        return items
+
+    monkeypatch.setattr(toy_ctx.problem.generator, "generate", bad_large)
+    with pytest.raises(StepFailed, match=r"large/003.*validator.*10\^9"):
+        step3_generate(toy_ctx)
+
+
+def test_step3_rejects_inputs_that_do_not_match_the_signature(toy_ctx, monkeypatch):
+    monkeypatch.setattr(toy_ctx.problem.validator, "validate", lambda inputs: None)  # validator lỏng
+    real = toy_ctx.problem.generator.generate
+    monkeypatch.setattr(toy_ctx.problem.generator, "generate", lambda g, rng: [{"inputs": [["x"]], "covers": "c"}] * 20 if g == "basic" else real(g, rng))
+    with pytest.raises(StepFailed, match=r"basic/001.*signature"):
+        step3_generate(toy_ctx)
+
+
+def test_step3_ref_a_failures_fail_the_step(toy_ctx):
+    toy_ctx.judge.time_ms["ref_a"] = 25_000  # quá hạn 20 000 ms
+    with pytest.raises(StepFailed, match=r"ref_a.*timeout") as e:
+        step3_generate(toy_ctx)
+    assert "basic/001" in e.value.reason or "sample/001" in e.value.reason
+    assert [c.time_limit_ms for c in toy_ctx.judge.calls] == [20_000] * len(toy_ctx.judge.calls)
+
+
+def test_step3_ref_a_wrong_type_fails_the_step(toy_env):
+    (toy_env.dir / "refs" / "ref_a.py").write_text("def solution(a):\n    return float(max(a))\n", encoding="utf-8")
+    with pytest.raises(StepFailed, match=r"ref_a.*bad_output"):
+        step3_generate(make_ctx(toy_env))
+
+
+def test_step3_ref_a_must_agree_with_the_examples(toy_env):
+    (toy_env.dir / "refs" / "ref_a.py").write_text("def solution(a):\n    return max(a)\n", encoding="utf-8")  # sai ở ví dụ 1 (7 ≠ 4)
+    with pytest.raises(StepFailed, match=r"sample/001"):
+        step3_generate(make_ctx(toy_env))
+
+
+def _custom_toy(toy_env, checker_code: str):
+    path = toy_env.dir / "problem.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["checker"] = {"type": "custom"}
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    (toy_env.dir / "checker.py").write_text(checker_code, encoding="utf-8")
+    return make_ctx(toy_env)
+
+
+def test_step3_ref_a_must_pass_its_own_custom_checker(toy_env):
+    ctx = _custom_toy(toy_env, "def check(inputs, expected, got):\n    return got == expected and got < 10**12\n")
+    with pytest.raises(StepFailed, match=r"checker.*large/002"):
+        step3_generate(ctx)
+    ctx = _custom_toy(toy_env, "def check(inputs, expected, got):\n    return got == expected\n")
+    tests, report = step3_generate(ctx)
+    assert len(tests) == 30 and report.counts["large"] == 5
+    (toy_env.dir / "checker.py").write_text("def check(inputs, expected, got):\n    raise RuntimeError\n", encoding="utf-8")
+    with pytest.raises(StepFailed, match="checker"):
+        step3_generate(make_ctx(toy_env))
+
+
+# ---------------------------------------------------------------------------------------------------------------- đo giờ
+
+@pytest.fixture
+def toy_tests(toy_ctx):
+    if not HAS_NODE:
+        pytest.skip("node is not installed (the toy has a JavaScript reference)")
+    return toy_ctx, step3_generate(toy_ctx)[0]
+
+
+@pytest.mark.parametrize("ref_ms, limit", [(0, 1000), (200, 1000), (333, 1000), (334, 1002), (500, 1500), (501, 1503), (2000, 6000)])
+def test_time_limit_formula(toy_tests, ref_ms, limit):
+    ctx, tests = toy_tests
+    ctx.judge.time_ms["ref_a:python"] = ref_ms
+    ctx.judge.time_ms["ref_a:javascript"] = ref_ms
+    report = steps.measure_time(ctx, tests)
+    assert isinstance(report, TimingReport)
+    assert report.ref_time_ms == {"python": ref_ms, "javascript": ref_ms} and report.time_limit_ms == {"python": limit, "javascript": limit}
+    assert ctx.timing is report
+
+
+def test_time_limit_uses_the_median_of_the_reps_then_the_max_over_tests(toy_tests):
+    ctx, tests = toy_tests
+    ctx.judge.time_ms["ref_a"] = [100, 900, 200]  # mỗi test: trung vị = 200
+    report = steps.measure_time(ctx, tests)
+    assert report.ref_time_ms["python"] == 200 and report.time_limit_ms["python"] == 1000 and report.reps == 3
+    ctx.judge.time_ms["ref_a"] = [9000, 100, 100]  # một lần xui (máy bận) không làm giới hạn lớn lên
+    assert steps.measure_time(ctx, tests).ref_time_ms["python"] == 100
+    ctx.judge.time_ms["ref_a"] = [500, 100, 900]
+    assert steps.measure_time(ctx, tests).time_limit_ms["python"] == 1500
+    # max theo test: test nào chậm nhất quyết định (ở đây chỉ test `all min` bắt đầu bằng -10^9)
+    ctx.judge.time_ms["ref_a"] = lambda inputs: 600 if inputs[0][0] == -BIG else 100
+    report = steps.measure_time(ctx, tests)
+    assert report.ref_time_ms["python"] == 600 and report.time_limit_ms["python"] == 1800 and report.large_tests == 5
+
+
+def test_measure_time_runs_reps_sequentially_on_large_only_with_a_generous_limit(toy_tests):
+    ctx, tests = toy_tests
+    before = len(ctx.judge.calls)
+    steps.measure_time(ctx, tests)
+    new = ctx.judge.calls[before:]
+    assert [(c.path, c.language, c.tests) for c in new] == [("/run", "python", 5)] * 3 + [("/run", "javascript", 5)] * 3
+    assert {c.time_limit_ms for c in new} == {20_000}
+    ctx.config.measure_reps = 5
+    n = len(ctx.judge.calls)
+    steps.measure_time(ctx, tests)
+    assert [c.language for c in ctx.judge.calls[n:]] == ["python"] * 5 + ["javascript"] * 5
+
+
+def test_measure_time_skips_javascript_when_the_problem_has_none(toy_env):
+    path = toy_env.dir / "problem.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["languages"] = ["python"]
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    ctx = make_ctx(toy_env)
+    tests = step3_generate(ctx)[0]
+    report = steps.measure_time(ctx, tests)
+    assert set(report.ref_time_ms) == {"python"} and {c.language for c in ctx.judge.calls} == {"python"}
+
+
+def test_stdin_time_limit_formula(toy_tests):
+    ctx, tests = toy_tests
+    report = steps.measure_time(ctx, tests)  # ref 5 ms → 1000 ms; gốc 1000 ms → max(2000, 2000, 1000)
+    assert report.source_time_limit_ms == 1000 and report.stdin_time_limit_ms == 2000 and steps.stdin_time_limit_ms(ctx) == 2000
+    ctx.judge.time_ms["ref_a:python"] = 1000  # python limit 3000
+    assert steps.measure_time(ctx, tests).stdin_time_limit_ms == 3000
+    ctx.source_time_limit_ms = 4000  # 2 × 4000
+    assert steps.measure_time(ctx, tests).stdin_time_limit_ms == 8000
+    ctx.judge.time_ms["ref_a:python"] = 9000  # python limit 27 000 → trần của API
+    assert steps.measure_time(ctx, tests).stdin_time_limit_ms == 20_000
+
+
+def test_stdin_time_limit_before_timing_uses_the_source_limit(toy_ctx):
+    assert toy_ctx.timing is None and steps.stdin_time_limit_ms(toy_ctx) == 2000
+    toy_ctx.source_time_limit_ms = 0
+    assert steps.stdin_time_limit_ms(toy_ctx) == 2000
+    toy_ctx.source_time_limit_ms = 3500
+    assert steps.stdin_time_limit_ms(toy_ctx) == 7000
+
+
+def test_measure_time_fails_without_large_tests(toy_tests):
+    ctx, tests = toy_tests
+    with pytest.raises(StepFailed, match="large"):
+        steps.measure_time(ctx, [t for t in tests if t["group"] != "large"])
+
+
+def test_measure_time_fails_when_a_reference_fails_on_large(toy_tests):
+    ctx, tests = toy_tests
+    ctx.judge.time_ms["ref_a"] = 30_000
+    with pytest.raises(StepFailed, match=r"ref_a.*timeout"):
+        steps.measure_time(ctx, tests)
+
+
+def test_measure_time_fails_when_the_js_reference_is_wrong(toy_tests):
+    ctx, tests = toy_tests
+    (ctx.problem.dir / "refs" / "ref_a.js").write_text("function solution(a) { return Math.max(...a.slice(0, 5)); }\n", encoding="utf-8")  # fn_solutions đọc lại file mỗi lần gọi
+    with pytest.raises(StepFailed, match=r"ref_a\.js"):
+        steps.measure_time(ctx, tests)
+
+
+def test_measure_time_judge_failure_becomes_step_failed(toy_tests):
+    from judge.client import JudgeUnavailable
+
+    ctx, tests = toy_tests
+    ctx.judge.fail_always(JudgeUnavailable(503, "runner down"))
+    with pytest.raises(StepFailed, match="unavailable"):
+        steps.measure_time(ctx, tests)
