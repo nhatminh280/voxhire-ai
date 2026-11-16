@@ -404,11 +404,12 @@ def extract(name: str, problem_id: str, data_dir: Path, *, problems_root: "Path 
         },
     }  # fmt: skip
     _dump_json(work / "meta.json", meta)
+    meta_sha = hashlib.sha256((work / "meta.json").read_bytes()).hexdigest()  # khoá meta.json như mọi file nguồn khác (#29)
 
     lock = SourceLock(
         dataset=DATASET, revision=REVISION, license=LICENSE, split=split, file=path.name, file_sha256=file_sha, name=name, problem_id=problem_id,
         selection=Selection(seed=problem_id, max_correct=MAX_CORRECT, max_incorrect=MAX_INCORRECT),
-        correct=correct, incorrect=incorrect, ref_b=ref_b, tests=dict(sorted(test_shas.items())),
+        correct=correct, incorrect=incorrect, ref_b=ref_b, tests=dict(sorted(test_shas.items())), meta_sha256=meta_sha,
     )  # fmt: skip
     out_dir = problems_root / problem_id
     out_dir.mkdir(parents=True, exist_ok=True)

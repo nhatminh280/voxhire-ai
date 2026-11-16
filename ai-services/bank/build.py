@@ -10,7 +10,7 @@ Bài nào vào gói:
     trừ `allow_unreviewed` — khi đó gói có `draft: true` (nếu có bài chưa duyệt).
 Lỗi của từng bài được gom lại và báo một lần (mỗi bài một dòng).
 
-Nội dung mỗi bài: trường của hợp đồng 7.2 + `constraints` (vi / en: ứng viên cần thấy ràng buộc; `limits` của problem.json thì không), `languages`, `skills`, `time_limit_ms` (theo máy kiểm định, dùng công thức của `measure_time`) và `hidden.ref_code` (lời giải tham chiếu theo
+Nội dung mỗi bài: trường của hợp đồng 7.2 + `judge_build_id` (bản judge đã đo giờ; mọi bài trong một gói phải cùng bản, gói ghi lại ở cấp trên cùng) + `constraints` (vi / en: ứng viên cần thấy ràng buộc; `limits` của problem.json thì không), `languages`, `skills`, `time_limit_ms` (theo máy kiểm định, dùng công thức của `measure_time`) và `hidden.ref_code` (lời giải tham chiếu theo
 ngôn ngữ, cho `calibrate` chạy trên máy chấm; KHÔNG BAO GIỜ tới ứng viên: BE phải loại `hidden` cùng `tests[*].expected` của nhóm ẩn, `interviewer_notes`...). Ngôn ngữ lấy từ `languages`
 CỦA BÁO CÁO (kiểm định có thể đã bỏ javascript mà không sửa problem.json), không từ problem.json. `checker.code` chỉ có khi `custom` (từ checker.py).
 
@@ -113,10 +113,11 @@ def stale_files(problem_dir: Path, report: Report) -> list[str]:
 
 
 def approval_state(meta: ProblemMeta, report: "Report | None") -> str:
-    """"approved": `approved.package_digest` bằng dấu vân tay của lần kiểm định trong báo cáo; "outdated": có `approved` nhưng nội dung đã khác (hoặc chưa có báo cáo); "none": chưa duyệt."""
+    """"approved": `approved.package_digest` bằng dấu vân tay của lần kiểm định trong báo cáo VÀ báo cáo đó `pass`; "outdated": có `approved` nhưng nội dung đã khác, báo cáo không `pass`
+    (kiểm định lại rồi trượt: lần duyệt không còn nói về một bài đạt), hoặc chưa có báo cáo; "none": chưa duyệt."""
     if meta.approved is None:
         return "none"
-    if report is None or report.package_files is None:
+    if report is None or report.package_files is None or report.status != "pass":
         return "outdated"
     return "approved" if meta.approved.package_digest == package_digest(report.package_files, report.tests_digest) else "outdated"
 
@@ -281,6 +282,7 @@ def _collect_tests(problem: Problem, report: Report, data_dir: Path) -> dict[str
 class _Built:
     problem: dict
     judge_version: str
+    judge_build_id: str
     approved: bool
 
 
@@ -350,8 +352,9 @@ def _bundle_problem(child: Path, data_dir: Path, allow_unreviewed: bool, log: Ca
         "interviewer_notes": meta.interviewer_notes.model_dump(),
         "source": meta.source.model_dump(),
         "hidden": {"ref_code": refs},
+        "judge_build_id": report.judge.build_id,  # bản judge đã đo `ref_time_ms` / `time_limit_ms` (M8): `calibrate` cảnh báo khi judge của máy chấm là bản khác
     }  # fmt: skip
-    return _Built(entry, report.judge.version, approved)
+    return _Built(entry, report.judge.version, report.judge.build_id, approved)
 
 
 def build_bundle(
@@ -389,10 +392,14 @@ def build_bundle(
     judge_versions = {b.problem["id"]: b.judge_version for b in built}
     if len(set(judge_versions.values())) > 1:
         raise BuildError("problems were verified with different judge versions: " + ", ".join(f"{i} {v}" for i, v in judge_versions.items()))
+    builds = {b.problem["id"]: b.judge_build_id for b in built}
+    if len(set(builds.values())) > 1:  # số đo thời gian của hai bản judge khác nhau không đặt chung một gói được: kiểm định lại bài cũ hơn
+        raise BuildError("problems were verified with different judge builds: " + ", ".join(f"{i} {v}" for i, v in builds.items()))
     bundle = {
         "bank_version": version,
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "judge_version": built[0].judge_version,
+        "judge_build_id": built[0].judge_build_id,
         "draft": any(not b.approved for b in built),
         "problems": [b.problem for b in built],
         "quiz": [],

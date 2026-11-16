@@ -187,6 +187,28 @@ def test_failure_in_step5_keeps_the_kill_block_and_the_tests(toy_env):
     assert on_disk["steps"]["step5"]["judge_calls"] > 0 and "step6" not in on_disk["steps"]
 
 
+def add_unsafe_integer_test(env, group_line: str = '{"inputs": [[BIG] * 50], "covers": "max values (sum overflows int32)"},') -> None:
+    """Thêm vào nhóm edge của bài đồ chơi một test có số nguyên 2**60 (JavaScript không biểu diễn đúng; judge từ chối 422 `unsafe_integer`) và nới validator cho phép nó."""
+    gen, val = env.dir / "gen" / "generator.py", env.dir / "gen" / "validator.py"
+    text = gen.read_text(encoding="utf-8")
+    assert group_line in text
+    gen.write_text(text.replace(group_line, group_line + '\n            {"inputs": [[2**60, -5, 3]], "covers": "beyond 2^53 (unsafe for JavaScript)"},'), encoding="utf-8")
+    val.write_text(val.read_text(encoding="utf-8").replace("MAX_V = 10**9", "MAX_V = 2**62"), encoding="utf-8")
+
+
+@needs_node
+def test_js_unsafe_integer_in_a_non_large_test_drops_javascript_not_the_problem(toy_env):
+    # M3: số nguyên ngoài ±(2**53 − 1) ở test KHÔNG phải large khiến mọi lần chạy JS bị 422; trước đây slow.js ở bước 5 ném StepFailed làm hỏng cả bài
+    add_unsafe_integer_test(toy_env)
+    judge = judge_for(toy_env)
+    report = pipeline.verify(toy_env.dir, judge, toy_env.data_dir, config(stored_max_bytes=10_000))
+    assert report.status == "pass", report.fail_reasons
+    assert report.languages == ["python"]
+    reason = report.languages_dropped["javascript"]
+    assert "2^53" in reason and "edge/009" in reason, reason  # nói rõ test nào và vì sao
+    assert not [c for c in judge.calls if c.language == "javascript" and c.path == "/run"], "không một lần chạy JS nào được gửi sau khi đã biết có số không an toàn"
+
+
 def test_capacity_gate_fails_right_after_step3(toy_env):
     python_only(toy_env)
     judge = judge_for(toy_env)
@@ -194,6 +216,25 @@ def test_capacity_gate_fails_right_after_step3(toy_env):
     assert report.status == "fail" and report.fail_reasons[0].startswith("capacity: test large quá lớn cho judge")
     on_disk = read_report(toy_env)
     assert on_disk["capacity"]["body_bytes"] > 100_000 and "timing" not in on_disk and "stress" not in on_disk  # chưa tốn lượt gọi cho stress / kill
+
+
+def test_capacity_gate_fails_on_exam_worst_case_right_after_step3(toy_env):
+    # I3: 30 test x (1000 + 100) ms = 33 s ở giới hạn nhỏ nhất; trần hạ xuống 10 s: hỏng ngay sau bước 3, chưa tốn lượt gọi judge nào cho stress / kill
+    python_only(toy_env)
+    report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config(exam_max_worst_case_ms=10_000))
+    assert report.status == "fail" and report.fail_reasons[0].startswith("capacity: chấm xấu nhất vượt 90 s (Inspector chờ 2')")
+    on_disk = read_report(toy_env)
+    assert on_disk["capacity"]["exam_worst_case_ms"] == {"python": 33_000} and on_disk["capacity"]["max_exam_worst_case_ms"] == 10_000
+    assert "timing" not in on_disk and "stress" not in on_disk
+
+
+def test_final_capacity_block_records_the_measured_exam_worst_case(toy_env):
+    python_only(toy_env)
+    report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config(stored_max_bytes=10_000))
+    assert report.status == "pass", report.fail_reasons
+    block = read_report(toy_env)["capacity"]
+    n, limit = sum(report.tests.values()), report.timing.time_limit_ms["python"]
+    assert block["exam_worst_case_ms"] == {"python": n * (limit + 100)} and block["max_exam_worst_case_ms"] == 90_000 and n * (limit + 100) <= 90_000
 
 
 def test_corpus_gate_fails_when_source_correct_solutions_disagree_with_the_original_output(tmp_path):

@@ -1,4 +1,5 @@
 """Schema gói bài (ProblemMeta, TestEntry, SourceLock, Report, Solution) và bộ nạp `package.load_problem`."""
+import ast
 import copy
 import json
 from pathlib import Path
@@ -299,7 +300,56 @@ def test_wrong_solution_needs_kind_header(tmp_path):
         load_problem(d).fn_solutions()
 
 
-def test_bank_modules_do_not_import_app():
-    for name in ("schema.py", "package.py", "paths.py", "cli.py", "sources/codecontests.py"):
-        text = (Path(package.__file__).parent / name).read_text(encoding="utf-8")
-        assert "from app" not in text and "import app" not in text
+@pytest.mark.parametrize("kind", ["off_by_one", "edge", "overflow", "duplicates", "misread", "slow"])
+@pytest.mark.parametrize("ext, prefix", [(".py", "#"), (".js", "//")])
+def test_wrong_solution_accepts_exactly_the_six_documented_kinds(tmp_path, kind, ext, prefix):
+    d = make_package(tmp_path)
+    (d / "wrong").mkdir()
+    (d / "wrong" / f"x{ext}").write_text(f"{prefix} kind: {kind}\ndef solution(a, b):\n    return 0\n", encoding="utf-8")
+    sols = [s for s in load_problem(d).fn_solutions() if s.id.startswith("wrong/")]
+    assert [s.label for s in sols] == ["slow" if kind == "slow" else f"wrong:{kind}"]
+
+
+@pytest.mark.parametrize("kind", ["rare", "wrong", "off_by_two", "misreads", "other", "x"])
+def test_wrong_solution_rejects_a_kind_outside_the_documented_set(tmp_path, kind):
+    # #24: trước đây chỉ kiểm bằng regex `[a-z][a-z0-9_]*`, nên `# kind: rare` vẫn qua và thành nhãn `wrong:rare` trong báo cáo
+    d = make_package(tmp_path)
+    (d / "wrong").mkdir()
+    (d / "wrong" / "x.py").write_text(f"# kind: {kind}\ndef solution(a, b):\n    return 0\n", encoding="utf-8")
+    with pytest.raises(PackageError, match=r"kind .*off_by_one.*edge.*overflow.*duplicates.*misread.*slow"):
+        load_problem(d).fn_solutions()
+
+
+def test_wrong_solution_kind_is_case_sensitive(tmp_path):
+    d = make_package(tmp_path)
+    (d / "wrong").mkdir()
+    (d / "wrong" / "x.py").write_text("# kind: Edge\ndef solution(a, b):\n    return 0\n", encoding="utf-8")
+    with pytest.raises(PackageError, match="first line must be the header"):
+        load_problem(d).fn_solutions()
+
+
+def imported_roots(source: str) -> set[str]:
+    """Gốc (phần trước dấu chấm đầu tiên) của mọi module được import ở BẤT KỲ chỗ nào trong `source` (cả import trong hàm); import tương đối không có gốc."""
+    roots: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            roots |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.add(node.module.split(".")[0])
+    return roots
+
+
+def test_imported_roots_is_exact_about_names():
+    # bản cũ grep chuỗi con 'import app' nên dính cả `import approve_problem`, và bỏ sót mọi thứ không viết đúng một dòng
+    assert imported_roots("import app\nfrom app.x import y\nimport app.z as q") == {"app"}
+    assert imported_roots("from bank.build import approve_problem\nimport approve_problem\nfrom . import app") == {"bank", "approve_problem"}
+    assert imported_roots("def f():\n    from app import config\n") == {"app"}
+    assert imported_roots("x = 'import app'  # from app import y\n") == set()
+
+
+def test_bank_and_judge_modules_do_not_import_app():
+    root = Path(package.__file__).resolve().parent.parent  # ai-services/
+    files = sorted(p for d in ("bank", "judge") for p in (root / d).rglob("*.py") if "__pycache__" not in p.parts)
+    assert len(files) > 30  # quét thật, không phải thư mục rỗng
+    offenders = [str(p.relative_to(root)) for p in files if "app" in imported_roots(p.read_text(encoding="utf-8"))]
+    assert offenders == []

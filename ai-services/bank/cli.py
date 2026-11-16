@@ -237,6 +237,8 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     out = args.out or args.bank.with_suffix(".calibrate.json")
     pipeline._atomic_write(out, json.dumps(result, indent=1, ensure_ascii=False) + "\n")
     print(f"calibrate {result['bank_version']}: {len(result['problems'])} measured, {len(result['unsupported'])} unsupported -> {out}")
+    if result["build_id_warning"]:
+        print(f"  warning: {result['build_id_warning']}")
     for u in result["unsupported"]:
         print(f"  unsupported {u['id']} {u['language']}: {u['reason']}")
     return 3 if result["unsupported"] else 0  # 0 chỉ khi mọi bài / ngôn ngữ đều đo được

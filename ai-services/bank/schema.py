@@ -193,6 +193,7 @@ class SourceLock(_Strict):
     incorrect: list[LockSolution]
     ref_b: str | None  # `file` của lời giải đúng C++ đầu tiên trong mẫu; None nếu không có
     tests: dict[str, Sha256]  # tests/<public|private|generated>/NNN.{in,out} → sha256 của file đã trích
+    meta_sha256: Sha256 | None = None  # sha256 của work/<id>/meta.json (giới hạn thời gian / bộ nhớ của nguồn); `extract` ghi, `load_context` kiểm khi có (khoá cũ không có thì bỏ qua)
 
 
 # ---------------------------------------------------------------- report.json: các khối (Task 6–7); `Report` đứng cuối khối
@@ -211,8 +212,10 @@ class Step1Report(_Strict):
     source_correct_kept: int
     source_correct_bad: int  # trượt test public / private gốc → loại khỏi kho (= baseline loại nhầm)
     source_correct_bad_ids: list[str]
-    source_correct_bad_reasons: dict[str, int]  # wrong_answer | bad_output (adapter không tách / đọc được stdout) | timeout | runtime_error | memory
-    oversized_tests: int  # số test / lời giải quá cỡ không gửi được (ctx.stats.oversized): với ref_a / ref_b thì bước hỏng, với lời giải nguồn thì bad_output
+    source_correct_bad_reasons: dict[str, int]  # wrong_answer | bad_output (CHỈ khi adapter không tách / đọc được stdout, hoặc giá trị sai kiểu) | timeout | runtime_error | memory
+    oversized_tests: int  # số test / lời giải quá cỡ không gửi được (ctx.stats.oversized): với ref_a / ref_b thì bước hỏng, với lời giải nguồn thì "chưa chạy" (`source_correct_not_run`)
+    source_correct_not_run: int = 0  # lời giải đúng của nguồn KHÔNG test public / private nào gửi được (mã > 256 KiB, hoặc mọi test quá cỡ): đếm riêng, khỏi cổng kho và baseline, không bị loại khỏi kho
+    source_correct_not_run_ids: list[str] = Field(default_factory=list)
 
 
 class Step3Report(_Strict):
@@ -250,16 +253,18 @@ class StressReport(_Strict):
 
 
 class CapacityReport(_Strict):
-    """Cổng sức chứa của judge: bộ test ĐẦY ĐỦ như BE sẽ gửi trong một `/run`."""
+    """Cổng sức chứa của judge: bộ test ĐẦY ĐỦ như BE sẽ gửi trong một `/run` (cỡ thân đo bằng `json.dumps` mặc định như BE Python: ensure_ascii, dấu phân cách mặc định) và thời gian chấm xấu nhất của một lần thi."""
 
     tests: int
     expected_values: int  # Σ count_json_values(json.dumps(expected))
-    body_bytes: int  # thân request thi (mã giữ chỗ 64 KiB + mọi test kèm expected)
+    body_bytes: int  # thân request thi, `json.dumps` mặc định (mã giữ chỗ 64 KiB + mọi test kèm expected)
     body_values: int
     max_tests: int
     max_expected_values: int
     max_body_bytes: int
     max_body_values: int
+    exam_worst_case_ms: dict[str, int] = Field(default_factory=dict)  # theo ngôn ngữ còn mở: Σ over mọi test cuối (time_limit_ms[ngôn ngữ] + 100): chấm xấu nhất của MỘT lần thi (hợp đồng §8.1: Inspector chờ <= 2' sau closed_at)
+    max_exam_worst_case_ms: int = 90_000  # gate: vượt ở BẤT KỲ ngôn ngữ nào → "chấm xấu nhất vượt 90 s (Inspector chờ 2')"
 
 
 KillOutcome = Literal["killed", "survived", "equivalent", "compile_failed", "not_run"]

@@ -7,7 +7,7 @@ import shutil
 import pytest
 
 from bank import cli
-from bank.build import BuildError, approve_problem, build_bundle, stale_files
+from bank.build import BuildError, approval_state, approve_problem, build_bundle, read_report, stale_files
 from bank.package import load_problem
 from bank.verify import pipeline
 from judge.types import starter_code
@@ -19,10 +19,10 @@ from .toy import TOY_ID, ToyEnv
 needs_node = pytest.mark.skipif(not HAS_NODE, reason="node is not installed (JavaScript fake)")
 
 BY = "reviewer"
-TOP_KEYS = {"bank_version", "built_at", "judge_version", "draft", "problems", "quiz"}
+TOP_KEYS = {"bank_version", "built_at", "judge_version", "judge_build_id", "draft", "problems", "quiz"}
 PROBLEM_KEYS = {
     "id", "version", "title", "statement", "constraints", "level", "difficulty", "topics", "signature", "starter_code", "examples", "tests", "checker", "ref_time_ms", "time_limit_ms",
-    "memory_mb", "interviewer_notes", "source", "languages", "skills", "hidden",
+    "memory_mb", "interviewer_notes", "source", "languages", "skills", "hidden", "judge_build_id",
 }  # fmt: skip
 
 
@@ -269,6 +269,26 @@ def test_bundle_rejects_reports_from_different_judge_versions(verified_env):
     edit_json(other.dir / "report.json", judge={**report["judge"], "version": "2.0.0"})
     with pytest.raises(BuildError, match="judge version"):
         build(verified_env)
+
+
+def test_bundle_records_the_verification_build_id_per_problem_and_overall(verified_env):
+    # M8: ref_time_ms / time_limit_ms là số đo của MỘT bản judge; `calibrate` trên máy chấm so bản của nó với bản này
+    approve(verified_env)
+    bundle = build(verified_env)
+    report = read_json(verified_env.dir / "report.json")
+    assert report["judge"]["build_id"] == "fake-judge"
+    assert bundle["judge_build_id"] == "fake-judge" and [p["judge_build_id"] for p in bundle["problems"]] == ["fake-judge"]
+
+
+def test_bundle_rejects_reports_from_different_judge_builds(verified_env):
+    approve(verified_env)
+    other = clone(verified_env, "other", "p-9003")
+    report = read_json(other.dir / "report.json")
+    edit_json(other.dir / "report.json", judge={**report["judge"], "build_id": "0123456789abcdef"})
+    repin(other)
+    with pytest.raises(BuildError, match=r"judge build.*p-9003 0123456789abcdef.*fake-judge|judge build.*fake-judge.*0123456789abcdef"):
+        build(verified_env)
+    assert not dist(verified_env).exists()
 
 
 def test_bundle_reports_every_bad_problem_at_once(verified_env):
@@ -545,6 +565,16 @@ def test_an_approval_is_void_once_the_content_changes_and_is_verified_again(veri
     assert draft["draft"] is True and [p["id"] for p in draft["problems"]] == [TOY_ID]  # xem như chưa duyệt
     approve(env)
     assert build(env)["draft"] is False
+
+
+def test_a_report_that_is_not_pass_never_counts_as_approved(verified_env):
+    # #43: `approved` còn khớp digest nhưng kiểm định lại cho `fail` thì không được hiện là "đã duyệt" (BAO-CAO đếm theo hàm này)
+    env = verified_env
+    approve(env)
+    meta, report = load_problem(env.dir).meta, read_report(env.dir)
+    assert approval_state(meta, report) == "approved"
+    assert approval_state(meta, report.model_copy(update={"status": "fail", "fail_reasons": ["step5: x"]})) == "outdated"
+    assert approval_state(meta.model_copy(update={"approved": None}), report.model_copy(update={"status": "fail"})) == "none"  # chưa duyệt vẫn là "none"
 
 
 def test_an_approval_by_hand_without_the_digest_is_rejected(verified_env):

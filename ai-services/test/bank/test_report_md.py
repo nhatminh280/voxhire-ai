@@ -11,7 +11,7 @@ from bank.verify import pipeline
 
 from .toy import TOY_ID, ToyEnv
 
-SECTIONS = ("Tổng quan từng bài", "Kill rate", "Loại nhầm lời giải đúng", "Mục chờ người duyệt", "Cách đo", "Giới hạn / caveat")
+SECTIONS = ("Tổng quan từng bài", "Kill rate", "Loại nhầm lời giải đúng", "Sức chứa của judge", "Mục chờ người duyệt", "Cách đo", "Giới hạn / caveat")
 
 
 def read_json(path):
@@ -117,6 +117,9 @@ def test_bao_cao_table_and_caveats(verified_env, tmp_path):
     caveats = section(text, "Giới hạn / caveat")
     for needle in ("độc lập yếu", "12c.2", "C++", "tràn số", "Python", "có thể tương đương", "người duyệt", "một máy", "t = 1", "lạc quan", "truly_wrong", "nhãn yếu"):
         assert needle in caveats, needle
+    # M4: calibrate đo tập hẹp hơn kiểm định; M7: loại nhầm của mình đo trên lời giải đã qua test gốc (survivorship) nên không ngang hàng với baseline
+    assert "calibrate" in caveats and "giới hạn đã calibrate ≤ giới hạn đã kiểm định" in caveats and "stress_large" in caveats
+    assert "survivorship" in caveats and "không so ngang hàng" in caveats and "đã qua test gốc" in caveats
     assert text.endswith("\n") and "\t" not in text
 
 
@@ -196,7 +199,50 @@ def test_bao_cao_shows_failed_stale_and_unverified_problems(verified_env, tmp_pa
     assert {v for k, v in rej["p-9003"].items() if k != col(rej_rows, "Mã")} == {"—", "0"}  # khối chưa chạy: —, không bịa số 0 (chỉ `step6_exclusions` lấy từ problem.json)
     assert rej["p-9005"][mine] == rej["p-9006"][mine] == "—"
     fr = read_json(env.dir / "report.json")["false_reject"]
-    assert rej["Tổng"][mine] == pct(len(fr["false_reject"]) * 2, fr["evaluated"] * 2)  # chỉ p-9001 và p-9004 có khối
+    assert rej["p-9004"][mine] == pct(len(fr["false_reject"]), fr["evaluated"])  # dòng riêng của báo cáo cũ vẫn hiện số của nó
+    assert rej["Tổng"][mine] == pct(len(fr["false_reject"]), fr["evaluated"])  # #42: báo cáo cũ (p-9004) KHÔNG vào dòng tổng gộp; chỉ p-9001 còn mới và có khối
+
+
+def test_bao_cao_does_not_count_a_stale_report_as_pass_in_headline_or_pooled_totals(verified_env, tmp_path):
+    # #42: báo cáo cũ (gói đã đổi sau kiểm định) không còn nói về bài này nữa: đếm riêng, không vào "pass N" và không vào dòng tổng gộp
+    env = verified_env
+    stale = clone(env, "stale", "p-9004")
+    (stale.dir / "gen" / "generator.py").write_text((stale.dir / "gen" / "generator.py").read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    text = render(env, tmp_path)
+    head = text.split("\n## ", 1)[0]
+    assert "Số bài: 2 (pass 1, fail 0, báo cáo cũ 1, chưa kiểm định 0)" in head, head
+    over = table(section(text, "Tổng quan từng bài"))
+    assert by_id(over)["Tổng"][col(over, "Trạng thái")] == "pass 1, fail 0, báo cáo cũ 1"
+    assert by_id(over)["Tổng"][col(over, "sample/basic/edge/large")] == "3/10/12/5"  # số test của bài còn mới, không gấp đôi
+    k = read_json(env.dir / "report.json")["kill"]
+    kill = table(section(text, "Kill rate"))
+    assert by_id(kill)["Tổng"][col(kill, "cuối")] == pct(k["killed"], k["denominator"]) and by_id(kill)["p-9004"][col(kill, "cuối")] == pct(k["killed"], k["denominator"])
+    assert by_id(kill)["Tổng"][col(kill, "W chạy được")] == str(k["w_runnable"])
+    note = "Dòng Tổng không gồm 1 báo cáo cũ (p-9004)"
+    assert note in section(text, "Kill rate") and note in section(text, "Loại nhầm") and note in section(text, "Sức chứa")
+    shutil.rmtree(stale.dir)
+    assert "Dòng Tổng không gồm" not in render(env, tmp_path)  # không có báo cáo cũ thì không có ghi chú
+
+
+def test_bao_cao_shows_the_exam_worst_case_and_the_capacity(verified_env, tmp_path):
+    # I3: chấm xấu nhất của một lần thi (Σ (time_limit_ms + 100) over mọi test) hiện cạnh trần 90 s; cỡ thân request thi tính kiểu BE
+    env = verified_env
+    cap = read_json(env.dir / "report.json")["capacity"]
+    text = render(env, tmp_path)
+    rows = table(section(text, "Sức chứa của judge"))
+    assert list(by_id(rows)) == [TOY_ID, "Lớn nhất"]
+    row = by_id(rows)[TOY_ID]
+    assert row[col(rows, "Số test")] == str(cap["tests"]) and row[col(rows, "python")] == str(cap["exam_worst_case_ms"]["python"]) and row[col(rows, "javascript")] == "—"
+    assert row[col(rows, "Thân request")] == f"{cap['body_bytes'] / 1024 ** 2:.2f}" and row[col(rows, "giá trị JSON của thân")] == str(cap["body_values"])
+    assert "90 000" in section(text, "Sức chứa của judge") and "Inspector chờ 2" in section(text, "Sức chứa của judge")
+    assert by_id(rows)["Lớn nhất"][col(rows, "python")] == str(cap["exam_worst_case_ms"]["python"])
+    # báo cáo cũ hơn I3 (khối capacity không có exam_worst_case_ms) hiện —, không bịa 0
+    report = read_json(env.dir / "report.json")
+    report["capacity"].pop("exam_worst_case_ms")
+    report["capacity"].pop("max_exam_worst_case_ms")
+    env.dir.joinpath("report.json").write_text(json.dumps(report), encoding="utf-8")
+    row = by_id(table(section(render(env, tmp_path), "Sức chứa của judge")))[TOY_ID]
+    assert row["Chấm xấu nhất python (ms)"] == "—"
 
 
 def test_bao_cao_lists_the_ids_waiting_for_review(verified_env, tmp_path):
@@ -250,6 +296,17 @@ def test_bao_cao_counts_only_approvals_that_match_the_verified_content(verified_
     edit_json(env.dir / "report.json", package_files=pipeline.package_files(env.dir), tests_digest=pipeline.manifest_digest(manifest))
     head = render(env, tmp_path).split("\n## ", 1)[0]
     assert "đã duyệt 0" in head and "duyệt cũ 1" in head
+
+
+def test_bao_cao_does_not_show_a_failed_report_as_approved(verified_env, tmp_path):
+    from bank.build import approve_problem
+
+    env = verified_env
+    approve_problem(env.dir, "reviewer")
+    assert "đã duyệt 1" in render(env, tmp_path).split("\n## ", 1)[0]
+    edit_json(env.dir / "report.json", status="fail", fail_reasons=["step5: x"])  # #43: kiểm định lại rồi trượt: lần duyệt cũ không còn nói về một bài đạt
+    head = render(env, tmp_path).split("\n## ", 1)[0]
+    assert "đã duyệt 0" in head and "duyệt cũ 1" in head and "pass 0, fail 1" in head
 
 
 def test_bao_cao_marks_a_manifest_changed_after_verification_as_stale(verified_env, tmp_path):

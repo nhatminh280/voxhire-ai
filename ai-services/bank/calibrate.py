@@ -1,12 +1,17 @@
 """`calibrate`: đặt giới hạn thời gian theo MÁY CHẤM THẬT (hợp đồng v2 mục 7.2): chạy `ref_a` (`hidden.ref_code`) của mọi bài trong gói trên judge của máy đó.
 
-    calibrate(bundle, judge, reps=3) -> {bank_version, judge_version, build_id, host, measured_at, reps, problems, unsupported}
+    calibrate(bundle, judge, reps=3) -> {bank_version, judge_version, build_id, verified_build_id, build_id_warning, host, measured_at, reps, problems, unsupported}
     problems:    [{id, version, language, ref_time_ms, time_limit_ms}]                      BE lưu `time_limit_ms` theo máy
     unsupported: [{id, version, language, ref_time_ms, formula_limit_ms, reason}]           máy này không chấm được bài / ngôn ngữ đó
 
 Cùng công thức với `steps.measure_time` (`steps.ref_and_limit`): trung vị mỗi test của nhóm `large` qua `reps` lần chạy, lấy max qua các test, `time_limit_ms = max(1000, ceil(3 × ref))`.
+Khác một điều (M4): `measure_time` đo nhóm `large` CỘNG mọi input `stress_large` (siêu tập); `calibrate` chỉ có nhóm `large` CUỐI CÙNG trong gói (input stress không nằm trong gói). Nên trên cùng một máy
+giới hạn đã calibrate ≤ giới hạn đã kiểm định (chênh lệch là do tập đo, không do máy); BAO-CAO có caveat tương ứng.
 Tuần tự (một bài, một ngôn ngữ, một lần chạy tại một thời điểm: đo giờ cần judge rảnh). Chạy với hạn dư dả 20 000 ms và KHÔNG gửi `expected` (chỉ đo giờ); đáp án nhận về được so với
 `expected` của gói bằng checker của bài, để biết `ref_a` vẫn đúng trên máy này.
+
+Bản judge (M8): gói ghi `judge_build_id` của bản judge đã kiểm định (đã đo `ref_time_ms`); `build_id` của kết quả là bản judge của máy này. Khác nhau (hoặc gói không ghi) thì `build_id_warning` có
+nội dung và CLI in một dòng `warning:`; vẫn đo và vẫn ghi (số đo là số của máy này), chỉ để người nhập gói biết hai bên không cùng mã judge.
 
 Giới hạn tính ra > 20 000 ms (trần của API) thì bài / ngôn ngữ đó là `unsupported` (không bao giờ kẹp: giới hạn thật ngắn hơn công thức sẽ loại nhầm lời giải đúng). Cũng `unsupported`
 khi `ref_a` không chạy được trên máy này (quá hạn 20 000 ms, lỗi chạy, sai đáp án, test quá cỡ không gửi được); `reason` chỉ có mã test và số đếm. Lỗi của JUDGE (HTTP khác 200, 503 sau khi
@@ -125,10 +130,20 @@ def calibrate(bundle: Path, judge: JudgeLike, reps: int = 3, *, limits: "BatchLi
                 unsupported.append({**row, "ref_time_ms": ref, "formula_limit_ms": limit, "reason": f"time limit would be {limit} ms, above the API maximum {steps.MAX_TIME_LIMIT_MS} ms (ref_a needs {ref} ms on large)"})
             else:
                 done.append({**row, "ref_time_ms": ref, "time_limit_ms": limit})
+    build_id = str(info.get("build_id", "unknown"))
+    verified = data.get("judge_build_id")
+    verified = verified if isinstance(verified, str) and verified else None
+    warning = None
+    if verified is None:
+        warning = "the bank file does not record the judge build it was verified with (judge_build_id), so this judge cannot be compared with the verification judge"
+    elif verified != build_id:
+        warning = f"this judge is build {build_id} but the bank was measured in its verification with build {verified}: the reference times were taken on different judge code"
     return {
         "bank_version": data["bank_version"],
         "judge_version": str(info.get("judge_version", "unknown")),
-        "build_id": str(info.get("build_id", "unknown")),
+        "build_id": build_id,
+        "verified_build_id": verified,
+        "build_id_warning": warning,
         "host": {"name": platform.node() or "unknown", "platform": platform.platform(), "cpus": os.cpu_count() or 1},
         "measured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "reps": reps,

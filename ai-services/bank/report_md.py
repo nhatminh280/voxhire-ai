@@ -8,10 +8,12 @@ không code, không dữ liệu test. Các mục:
   2. Kill rate            vòng 0 (trước test có mục tiêu) so với baseline test gốc (public+private) và gốc+generated; kill rate cuối (lạc quan); tương đương, unverified, vòng,
                           original_killers_unresolved
   3. Loại nhầm            của mình so với baseline (test gốc ở bước 1), slow_only, nhãn truly_wrong, step6_exclusions
-  4. Mục chờ người duyệt  mã lời giải theo bài
-  5. Cách đo, 6. Giới hạn / caveat   (cố định)
+  4. Sức chứa của judge   bộ thi đầy đủ: số test, cỡ thân request (json.dumps mặc định như BE), số giá trị JSON, và chấm xấu nhất của một lần thi (Σ (time_limit_ms + 100) theo ngôn ngữ; trần 90 s)
+  5. Mục chờ người duyệt  mã lời giải theo bài
+  6. Cách đo, 7. Giới hạn / caveat   (cố định)
 Mỗi bảng có dòng Tổng GỘP SỐ ĐẾM (Σ tử / Σ mẫu) trên các bài có khối số liệu đó, không trung bình các tỉ lệ. Khối chưa chạy (bài hỏng giữa chừng, chưa kiểm định) hiện "—", không bịa số 0.
-Báo cáo cũ (gói đã đổi sau lần kiểm định) được đánh dấu ở cột trạng thái; báo cáo hỏng / chưa có cũng vậy.
+Báo cáo cũ (gói đã đổi sau lần kiểm định) được đánh dấu ở cột trạng thái và KHÔNG vào dòng tổng gộp lẫn con số pass / fail ở đầu báo cáo (đếm riêng là "báo cáo cũ"): nó không còn nói về
+gói hiện tại. Báo cáo hỏng / chưa có cũng vậy.
 """
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +43,11 @@ class _Row:
     outcome: str  # pass | fail | none (chưa có báo cáo dùng được)
     stale: list[str] = field(default_factory=list)
     approval: str = "none"  # approved | outdated | none (`build.approval_state`)
+
+    @property
+    def counted(self) -> bool:
+        """Vào dòng tổng gộp và đếm pass / fail: có báo cáo dùng được VÀ báo cáo còn mới (#42)."""
+        return self.report is not None and not self.stale
 
 
 def _cell(text: object) -> str:
@@ -93,6 +100,22 @@ def _sum_pairs(pairs: "list[tuple[int, int]]") -> str:
     return _pct(sum(k for k, _ in pairs), sum(d for _, d in pairs)) if pairs else DASH
 
 
+def _n_stale(rows: list[_Row]) -> int:
+    return sum(r.report is not None and bool(r.stale) for r in rows)
+
+
+def _tally(rows: list[_Row]) -> str:
+    """"pass N, fail M, báo cáo cũ K": pass / fail chỉ tính báo cáo còn mới; báo cáo cũ đếm riêng (#42)."""
+    passed, failed = (sum(r.counted and r.outcome == o for r in rows) for o in ("pass", "fail"))
+    return f"pass {passed}, fail {failed}, báo cáo cũ {_n_stale(rows)}"
+
+
+def _stale_note(rows: list[_Row]) -> str:
+    """Dòng chú dưới bảng khi có báo cáo cũ bị loại khỏi dòng tổng (#42); rỗng khi không có."""
+    stale = [r.pid for r in rows if r.report is not None and r.stale]
+    return f"\nDòng Tổng không gồm {len(stale)} báo cáo cũ ({', '.join(stale)}): kiểm định lại bài để đưa vào.\n" if stale else ""
+
+
 # ---------------------------------------------------------------- các bảng
 
 def _overview(rows: list[_Row]) -> str:
@@ -101,7 +124,7 @@ def _overview(rows: list[_Row]) -> str:
     for r in rows:
         rep, meta = r.report, r.meta
         tests = rep.tests if rep and rep.tests else None
-        if tests:
+        if tests and r.counted:
             counts += 1
             for g in GROUPS:
                 sums[g] += tests.get(g, 0)
@@ -118,9 +141,8 @@ def _overview(rows: list[_Row]) -> str:
             f"{timing.time_limit_ms.get('python', DASH)} / {timing.time_limit_ms.get('javascript', DASH)}" if timing else DASH,
             langs, r.status, _cut("; ".join(rep.fail_reasons), REASON_CHARS) if rep and rep.status == "fail" and rep.fail_reasons else DASH,
         ])  # fmt: skip
-    passed, failed = sum(r.outcome == "pass" for r in rows), sum(r.outcome == "fail" for r in rows)
-    total = ["Tổng", DASH, DASH, "/".join(str(sums[g]) for g in GROUPS) if counts else DASH, str(targeted) if counts else DASH, DASH, DASH, f"pass {passed}, fail {failed}", DASH]
-    return _table(headers, body, total)
+    total = ["Tổng", DASH, DASH, "/".join(str(sums[g]) for g in GROUPS) if counts else DASH, str(targeted) if counts else DASH, DASH, DASH, _tally(rows), DASH]
+    return _table(headers, body, total) + _stale_note(rows)
 
 
 def _kill(rows: list[_Row]) -> str:
@@ -140,21 +162,22 @@ def _kill(rows: list[_Row]) -> str:
             "bo": (k.baseline_original.killed, k.baseline_original.denominator), "bg": (k.baseline_generated.killed, k.baseline_generated.denominator),
             "fin": (k.killed, k.denominator),
         }  # fmt: skip
-        for lst, key in ((r0, "r0"), (bo, "bo"), (bg, "bg"), (fin, "fin")):
-            if pairs[key] is not None:
-                lst.append(pairs[key])
-        acc["w"] += k.w_runnable
-        acc["eq"] += len(k.equivalent)
-        acc["un"] += len(k.unverified)
-        acc["rounds"] += k.rounds
-        acc["ou"] += len(k.original_killers_unresolved)
+        if r.counted:  # báo cáo cũ hiện dòng riêng của nó nhưng không vào dòng tổng (#42)
+            for lst, key in ((r0, "r0"), (bo, "bo"), (bg, "bg"), (fin, "fin")):
+                if pairs[key] is not None:
+                    lst.append(pairs[key])
+            acc["w"] += k.w_runnable
+            acc["eq"] += len(k.equivalent)
+            acc["un"] += len(k.unverified)
+            acc["rounds"] += k.rounds
+            acc["ou"] += len(k.original_killers_unresolved)
         body.append([
             r.pid, str(k.w_runnable), _pct(*pairs["r0"]) if pairs["r0"] else DASH, _pct(*pairs["bo"]), _pct(*pairs["bg"]), _pct(*pairs["fin"]),
             str(len(k.equivalent)), str(len(k.unverified)), str(k.rounds), str(len(k.original_killers_unresolved)),
         ])  # fmt: skip
     have = bool(fin)
     total = ["Tổng", str(acc["w"]) if have else DASH, _sum_pairs(r0), _sum_pairs(bo), _sum_pairs(bg), _sum_pairs(fin)] + [str(acc[k]) if have else DASH for k in ("eq", "un", "rounds", "ou")]
-    return _table(headers, body, total)
+    return _table(headers, body, total) + _stale_note(rows)
 
 
 def _exclusions(r: _Row) -> "tuple[int, int] | None":
@@ -182,15 +205,37 @@ def _reject(rows: list[_Row]) -> str:
         if f is None:
             body.append([r.pid, DASH, DASH, DASH, DASH, cell])
             continue
-        acc["n"] += 1
-        ours.append((len(f.false_reject), f.evaluated))
-        base.append((f.baseline_rejected, f.baseline_total))
-        acc["slow"] += len(f.slow_only)
-        acc["tw"] += len(f.truly_wrong)
-        body.append([r.pid, _pct(*ours[-1]), _pct(*base[-1]), str(len(f.slow_only)), str(len(f.truly_wrong)), cell])
+        if r.counted:  # #42: báo cáo cũ có dòng riêng, không vào tổng gộp
+            acc["n"] += 1
+            ours.append((len(f.false_reject), f.evaluated))
+            base.append((f.baseline_rejected, f.baseline_total))
+            acc["slow"] += len(f.slow_only)
+            acc["tw"] += len(f.truly_wrong)
+        body.append([r.pid, _pct(len(f.false_reject), f.evaluated), _pct(f.baseline_rejected, f.baseline_total), str(len(f.slow_only)), str(len(f.truly_wrong)), cell])
     have = acc["n"] > 0
     total = ["Tổng", _sum_pairs(ours), _sum_pairs(base), str(acc["slow"]) if have else DASH, str(acc["tw"]) if have else DASH, _exclusion_cell(acc["ex"], acc["ap"], ran=have)]
-    return _table(headers, body, total)
+    return _table(headers, body, total) + _stale_note(rows)
+
+
+def _capacity(rows: list[_Row]) -> str:
+    """Sức chứa của judge (I3 + M9): bộ thi ĐẦY ĐỦ như BE gửi trong một `/run`, và chấm xấu nhất của một lần thi (Σ over mọi test (time_limit_ms + 100)) theo ngôn ngữ."""
+    headers = ["Mã", "Số test", "Thân request (MiB, json.dumps mặc định)", "Số giá trị JSON của thân", "Số giá trị JSON của expected", "Chấm xấu nhất python (ms)", "Chấm xấu nhất javascript (ms)"]
+    body, pooled, ceiling = [], [[] for _ in range(6)], 90_000
+    for r in rows:
+        c = r.report.capacity if r.report else None
+        if c is None:
+            body.append([r.pid] + [DASH] * (len(headers) - 1))
+            continue
+        values = [c.tests, c.body_bytes / 1024**2, c.body_values, c.expected_values, c.exam_worst_case_ms.get("python"), c.exam_worst_case_ms.get("javascript")]
+        body.append([r.pid, *(DASH if v is None else (f"{v:.2f}" if i == 1 else str(v)) for i, v in enumerate(values))])
+        if r.counted:  # báo cáo cũ có dòng riêng, không vào hàng "Lớn nhất" (#42)
+            ceiling = c.max_exam_worst_case_ms
+            for column, v in zip(pooled, values):
+                if v is not None:
+                    column.append(v)
+    top = ["Lớn nhất", *(DASH if not column else (f"{max(column):.2f}" if i == 1 else str(max(column))) for i, column in enumerate(pooled))]
+    note = f"\nTrần chấm xấu nhất của một lần thi: {ceiling:,} ms (Inspector chờ 2' sau closed_at, hợp đồng 8.1); bộ test vượt trần thì bài hỏng.\n".replace(",", " ")
+    return _table(headers, body, top) + _stale_note(rows) + note
 
 
 def _review(rows: list[_Row]) -> str:
@@ -228,6 +273,9 @@ METHOD = """\
 - **Giới hạn thời gian (TL)** = max(1000, ceil(3 × ref)) ms, `ref` = trung vị 3 lần đo của `ref_a` trên từng test nhóm `large` (và input stress lớn), lấy max; python và javascript riêng; đo trên máy kiểm định.
   Không bao giờ kẹp ở 20 000 ms: vượt thì bài (hoặc ngôn ngữ) bị loại. Gói kho phải chạy `calibrate` trên máy chấm thật để đặt lại.
 - **Số test** theo nhóm sample / basic / edge / large, và số test có mục tiêu (nằm trong edge / large, sinh thêm cho lời giải còn sống).
+- **Sức chứa của judge** = bộ test ĐẦY ĐỦ (mọi nhóm, kể cả test có mục tiêu) gửi được trong MỘT `/run` của BE: <= 300 test, thân request <= 12 MiB và <= 3 triệu giá trị JSON, Σ giá trị JSON của `expected`
+  <= 3 triệu. Thân đo bằng `json.dumps` mặc định (ensure_ascii, dấu phân cách mặc định) như BE Python gửi. **Chấm xấu nhất** của một lần thi = Σ over mọi test (`time_limit_ms` + 100 ms) cho từng ngôn ngữ còn mở:
+  lời giải chậm hết giờ ở MỌI test; phải <= 90 000 ms vì Inspector chỉ chờ 2' sau `closed_at` (hợp đồng 8.1). Vượt thì bài hỏng ("chấm xấu nhất vượt 90 s (Inspector chờ 2')").
 """
 
 CAVEATS = """\
@@ -244,6 +292,11 @@ CAVEATS = """\
    dựa trên vòng 0.
 7. **`truly_wrong` là nhãn yếu.** Nó chỉ là bằng chứng gợi ý cho người duyệt (khớp `brute` hoặc đa số kho), không loại ai khỏi tỉ lệ loại nhầm; chỉ `step6_exclusions` (duyệt tay, có lý do) mới loại.
 8. **Mẫu nhỏ.** Mỗi bài chỉ có một W nhỏ; tỉ lệ từng bài rất thô, dòng Tổng gộp đáng tin hơn.
+9. **Tỉ lệ loại nhầm của mình đo trên lời giải đã qua test gốc (survivorship).** Bước 1 đã loại các lời giải đúng của nguồn trượt test public / private gốc TRƯỚC khi bước 6 đo tỉ lệ loại nhầm của bộ test của mình;
+   còn baseline chính là tỉ lệ bị loại ở bước 1 (trên cả kho). Hai con số khác tập và khác mẫu số: "của mình" là xác suất một lời giải ĐÃ qua test gốc mà vẫn bị bộ test của mình loại, "baseline" là xác suất bị test gốc
+   loại. Vì vậy "của mình so với baseline" không so ngang hàng (like-for-like); dùng cả hai như hai con số riêng, không như hai cách đo cùng một đại lượng.
+10. **`calibrate` đo tập hẹp hơn lúc kiểm định.** `verify` đo `ref_a` trên nhóm `large` CỘNG mọi input `stress_large` (siêu tập, vì test có mục tiêu sinh từ stress lớn vào nhóm `large`); `calibrate` chỉ có nhóm `large` cuối cùng
+    trong gói (input stress không nằm trong gói). Trên cùng một máy giới hạn đã calibrate ≤ giới hạn đã kiểm định: chênh lệch đến từ tập đo, không từ máy. Giới hạn của gói là cận trên cho máy kiểm định.
 """
 
 
@@ -260,7 +313,7 @@ def write_bao_cao(problems_root: Path, out: Path) -> int:
     head = (
         "# Báo cáo kiểm định kho đề\n\n"
         "Sinh bởi `bank/cli.py report` từ `report.json` của từng bài (không sửa tay). Chỉ có số đếm và mã bài / mã lời giải / mã test; không có code hay dữ liệu test.\n\n"
-        f"- Số bài: {len(rows)} (pass {sum(r.outcome == 'pass' for r in rows)}, fail {sum(r.outcome == 'fail' for r in rows)}, chưa kiểm định {sum(r.outcome == 'none' for r in rows)}); "
+        f"- Số bài: {len(rows)} ({_tally(rows)}, chưa kiểm định {sum(r.outcome == 'none' for r in rows)}); "
         f"đã duyệt {sum(r.approval == 'approved' for r in rows)}" + (f", duyệt cũ {n_old}" if (n_old := sum(r.approval == "outdated" for r in rows)) else "") + ".\n"
         f"- Judge: {'; '.join(judges) or DASH}. Lần kiểm định mới nhất: {verified}.\n"
     )  # fmt: skip
@@ -270,6 +323,7 @@ def write_bao_cao(problems_root: Path, out: Path) -> int:
             "## Tổng quan từng bài\n", _overview(rows), "",
             "## Kill rate (lời giải sai)\n", _kill(rows), "",
             "## Loại nhầm lời giải đúng (false rejection)\n", _reject(rows), "",
+            "## Sức chứa của judge và chấm xấu nhất (bộ thi đầy đủ)\n", _capacity(rows), "",
             "## Mục chờ người duyệt (mã lời giải)\n", _review(rows), "",
             "## Cách đo\n", METHOD,
             "## Giới hạn / caveat\n", CAVEATS,

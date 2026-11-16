@@ -92,6 +92,42 @@ def test_load_context_needs_a_lock(toy_env):
         make_ctx(toy_env)
 
 
+def _pin_meta(toy_env, sha: "str | None" = None) -> None:
+    import hashlib
+
+    lock = toy_env.lock()
+    lock["meta_sha256"] = sha or hashlib.sha256((toy_env.work / "meta.json").read_bytes()).hexdigest()
+    toy_env.write_lock(lock)
+
+
+def test_load_context_checks_meta_json_against_the_lock_when_pinned(toy_env):
+    # #29: meta.json (giới hạn thời gian / bộ nhớ của nguồn) trước đây không được khoá sha256 như mọi file nguồn khác
+    _pin_meta(toy_env)
+    assert make_ctx(toy_env).source_time_limit_ms == 1000  # đúng hash: nạp bình thường
+    meta_path = toy_env.work / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    meta["time_limit_ms"] = 9000  # sửa tay giới hạn gốc → giới hạn stdin của dây chuyền đổi theo
+    meta_path.write_text(json.dumps(meta))
+    with pytest.raises(StepFailed, match=r"meta\.json.*sha256") as e:
+        make_ctx(toy_env)
+    assert "extract" in e.value.reason
+
+
+def test_load_context_rejects_a_wrong_meta_hash_and_a_missing_meta_when_pinned(toy_env):
+    _pin_meta(toy_env, "0" * 64)
+    with pytest.raises(StepFailed, match=r"meta\.json.*sha256"):
+        make_ctx(toy_env)
+    _pin_meta(toy_env)
+    (toy_env.work / "meta.json").unlink()
+    with pytest.raises(StepFailed, match=r"meta\.json.*missing"):
+        make_ctx(toy_env)
+
+
+def test_load_context_without_a_meta_hash_in_the_lock_is_unchanged(toy_env):
+    assert "meta_sha256" not in toy_env.lock()  # khoá cũ (trước #29) vẫn dùng được
+    assert make_ctx(toy_env).source_memory_mb == 256
+
+
 def test_stdin_memory_is_max_of_problem_and_source_capped(toy_env):
     meta_path = toy_env.work / "meta.json"
     meta = json.loads(meta_path.read_text())
@@ -571,15 +607,37 @@ def test_step1_fails_on_an_oversized_converted_case_and_reports_the_counter(toy_
     assert ctx.stats.oversized >= 1
 
 
-def test_step1_report_counts_oversized_source_runs(toy_env):
+def test_step1_source_code_over_the_api_cap_is_not_run_not_bad_output(toy_env):
+    # #31: mã > 256 KiB (trần của API cho /run_stdin) không gửi được: "chưa chạy" (đếm riêng), KHÔNG phải bad_output (nghi sai nhãn / adapter) và không bị loại khỏi kho
     ctx = make_ctx(toy_env)
     assert step1_convert(ctx).oversized_tests == 0
-    huge = "x = 1\n" * 50_000 + "print(0)\n"  # mã > 256 KiB: không gửi được → bad_output, không sập
+    huge = "x = 1\n" * 50_000 + "print(0)\n"  # mã > 256 KiB: không gửi được, không sập
     put_solution(toy_env, "correct", "003.py", huge)
     ctx = make_ctx(toy_env)
     report = step1_convert(ctx)
-    assert report.source_correct_bad_ids == ["solutions/correct/003.py"] and report.source_correct_bad_reasons == {"bad_output": 1}
-    assert report.oversized_tests >= 1
+    assert report.source_correct_bad == 0 and report.source_correct_bad_ids == [] and report.source_correct_bad_reasons == {}
+    assert report.source_correct_not_run == 1 and report.source_correct_not_run_ids == ["solutions/correct/003.py"]
+    assert report.source_correct_total == 7 and report.oversized_tests >= 1
+    assert "solutions/correct/003.py" in [s.id for s in ctx.correct]  # không bị loại: bước 6 sẽ ghi nó là chưa chạy
+
+
+def test_step1_oversized_original_test_is_skipped_for_every_solution_not_counted_bad(toy_env):
+    # #32: một test gốc (nguyên file) quá cỡ một request: mọi lời giải bỏ test đó, không ai bị coi là bad_output vì nó; các test còn lại vẫn kiểm
+    arrays = [[(i * 7 + k) % 40 - 20 for k in range(60)] for i in range(7)]
+
+    def kadane(a):
+        best = cur = a[0]
+        for x in a[1:]:
+            cur = max(x, cur + x)
+            best = max(best, cur)
+        return best
+
+    body = "\n".join(f"{len(a)}\n" + " ".join(map(str, a)) for a in arrays)
+    put_test(toy_env, "private", "009", f"7\n{body}\n", "\n".join(str(kadane(a)) for a in arrays) + "\n")  # 7 ca ~190 B: cả file ~1.3 KB, từng ca (to_stdin) ~190 B
+    ctx = make_ctx(toy_env, config=VerifyConfig(retry_delays_s=(), batch_bytes=1600))
+    report = step1_convert(ctx)
+    assert report.source_correct_not_run == 0 and report.source_correct_bad_reasons.get("bad_output", 0) == 0
+    assert ctx.stats.oversized >= 1  # file private/009 không gửi được cho ít nhất một lời giải
 
 
 # ---------------------------------------------------------------------------------------------------------------- M6: vòng đi-về chặt theo kiểu

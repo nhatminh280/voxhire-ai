@@ -27,6 +27,7 @@ GENERATOR_FUNCS = ("generate", "stress_small", "stress_large")
 VALIDATOR_FUNCS = ("validate",)
 
 _LANG = {".py": "python", ".js": "javascript"}
+WRONG_KINDS = ("off_by_one", "edge", "overflow", "duplicates", "misread", "slow")  # giá trị hợp lệ của dòng đầu `# kind: <...>` trong wrong/*
 _KIND_RE = {".py": re.compile(r"^#\s*kind:\s*([a-z][a-z0-9_]*)\s*$"), ".js": re.compile(r"^//\s*kind:\s*([a-z][a-z0-9_]*)\s*$")}
 
 
@@ -73,6 +74,8 @@ def _kind_of(path: Path, code: str, rel: str) -> str:
     if not m:
         style = "# kind: <kind>" if path.suffix == ".py" else "// kind: <kind>"
         raise PackageError(f"{rel}: first line must be the header '{style}'")
+    if m.group(1) not in WRONG_KINDS:
+        raise PackageError(f"{rel}: kind {m.group(1)!r} is not one of {', '.join(WRONG_KINDS)}")
     return m.group(1)
 
 

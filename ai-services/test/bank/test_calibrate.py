@@ -39,9 +39,13 @@ def bank_problem(pid: str = "p-8001", large: "list[list] | None" = None, languag
     return p
 
 
-def write_bank(tmp_path, *problems: dict, version: str = "t1"):
+def write_bank(tmp_path, *problems: dict, version: str = "t1", build_id: "str | None" = "fake-judge"):
+    """`build_id`: bản judge ghi trong gói lúc kiểm định (M8); mặc định trùng FakeJudge nên không cảnh báo. None = gói cũ không ghi."""
+    bank = {"bank_version": version, "built_at": "2026-11-17T00:00:00Z", "judge_version": "1.0.0", "draft": False, "problems": list(problems), "quiz": []}
+    if build_id is not None:
+        bank["judge_build_id"] = build_id
     path = tmp_path / f"bank-{version}.json"
-    path.write_text(json.dumps({"bank_version": version, "built_at": "2026-11-17T00:00:00Z", "judge_version": "1.0.0", "draft": False, "problems": list(problems), "quiz": []}), encoding="utf-8")
+    path.write_text(json.dumps(bank), encoding="utf-8")
     return path
 
 
@@ -110,11 +114,27 @@ def test_calibrate_default_reps_is_3(tmp_path):
 def test_calibrate_output_shape(tmp_path):
     bank = write_bank(tmp_path, bank_problem(), version="2026.11")
     out = calibrate(bank, fake(ref_a=10), reps=2)
-    assert set(out) == {"bank_version", "judge_version", "build_id", "host", "measured_at", "reps", "problems", "unsupported"}
+    assert set(out) == {"bank_version", "judge_version", "build_id", "verified_build_id", "build_id_warning", "host", "measured_at", "reps", "problems", "unsupported"}
     assert (out["bank_version"], out["judge_version"], out["build_id"], out["reps"]) == ("2026.11", "1.0.0", "fake-judge", 2)
+    assert out["verified_build_id"] == "fake-judge" and out["build_id_warning"] is None
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", out["measured_at"])
     assert isinstance(out["host"], dict) and out["host"]["name"] and out["host"]["cpus"] >= 1
     assert json.loads(json.dumps(out)) == out
+
+
+# ---------------------------------------------------------------------------------------------------------------- bản judge (M8)
+
+def test_calibrate_warns_when_the_judge_build_differs_from_the_verification_build(tmp_path):
+    bank = write_bank(tmp_path, bank_problem(), build_id="0123456789abcdef")
+    out = calibrate(bank, fake(ref_a=10), reps=1)
+    assert out["verified_build_id"] == "0123456789abcdef" and out["build_id"] == "fake-judge"
+    assert "fake-judge" in out["build_id_warning"] and "0123456789abcdef" in out["build_id_warning"] and "verification" in out["build_id_warning"]
+    assert len(out["problems"]) == 1  # chỉ cảnh báo: vẫn đo (cùng mã nguồn judge thì cùng build id; khác thì số đo vẫn là số của máy này)
+
+
+def test_calibrate_warns_when_the_bank_does_not_record_a_build(tmp_path):
+    out = calibrate(write_bank(tmp_path, bank_problem(), build_id=None), fake(ref_a=10), reps=1)
+    assert out["verified_build_id"] is None and "does not record" in out["build_id_warning"]
 
 
 # ---------------------------------------------------------------------------------------------------------------- không hỗ trợ / lỗi
@@ -270,6 +290,16 @@ def test_cli_calibrate_writes_the_result_and_prints_only_counts(cli_run, tmp_pat
     assert _FakeClient.seen == {"url": "http://judge.invalid:1", "key": "super-secret-key"}
     assert "super-secret-key" not in text.out + text.err + out.read_text(encoding="utf-8") and "def solution" not in text.out + out.read_text(encoding="utf-8")
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_cli_calibrate_prints_a_warning_when_the_judge_build_differs(cli_run, tmp_path, capsys):
+    bank = write_bank(tmp_path, bank_problem(), build_id="0123456789abcdef")
+    assert cli_run("--bank", str(bank)) == 0  # chỉ cảnh báo, không đổi mã thoát
+    out = capsys.readouterr().out
+    assert "warning:" in out and "0123456789abcdef" in out and "fake-judge" in out
+    assert json.loads((tmp_path / "bank-t1.calibrate.json").read_text(encoding="utf-8"))["build_id_warning"]
+    matching = write_bank(tmp_path, bank_problem(), version="same")
+    assert cli_run("--bank", str(matching)) == 0 and "warning" not in capsys.readouterr().out
 
 
 def test_cli_calibrate_exits_0_only_when_everything_was_measured(cli_run, tmp_path):

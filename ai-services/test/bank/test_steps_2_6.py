@@ -283,8 +283,9 @@ def test_capacity_check_counts_the_exam_request(toy_env):
     assert report.tests == 30 and report.expected_values == sum(steps.count_json_values(json.dumps(t["expected"])) for t in tests) == 0  # expected là số vô hướng
     req = steps._exam_frame(ctx, "x" * runs.MAX_FN_CODE_BYTES, "python", 1000)
     req["tests"] = [steps._exam_test(t) for t in tests]
-    body = json.dumps(req, ensure_ascii=False, separators=(",", ":"))
+    body = json.dumps(req)  # M9: như BE Python gửi (ensure_ascii=True, dấu phân cách mặc định), không phải UTF-8 gọn của JudgeClient
     assert report.body_bytes == len(body.encode()) > 150_000 and report.body_values == steps.count_json_values(body)
+    assert report.body_bytes > len(json.dumps(req, ensure_ascii=False, separators=(",", ":")).encode())  # dấu cách thừa là byte thật của thân BE
     assert (report.max_tests, report.max_expected_values, report.max_body_bytes, report.max_body_values) == (300, 3_000_000, 12 * 1024 * 1024, 3_000_000)
     assert req["reveal"] == [] and all(set(t) == {"id", "group", "inputs", "expected"} for t in req["tests"])
 
@@ -301,6 +302,21 @@ def test_capacity_check_fails_with_the_documented_message(toy_env, field, value,
     assert text in e.value.reason and isinstance(e.value.partial, CapacityReport)
 
 
+def test_capacity_check_measures_non_ascii_as_escaped_like_the_be(toy_env):
+    # M9: ensure_ascii=True biến mỗi chữ không ASCII thành `\\uXXXX` (6 byte; cặp thay thế 12 byte) nên một đáp án chữ Việt / emoji phình lên so với UTF-8 gọn
+    ctx, tests = prepare(toy_env)
+    base = steps.capacity_check(ctx, tests).body_bytes
+    tests[0]["expected"] = "ế" * 1000
+    tests[1]["expected"] = "😀" * 100
+    report = steps.capacity_check(ctx, tests)
+    compact = len(json.dumps(steps._exam_frame(ctx, "x" * runs.MAX_FN_CODE_BYTES, "python", 1000) | {"tests": [steps._exam_test(t) for t in tests]}, ensure_ascii=False, separators=(",", ":")).encode())
+    assert report.body_bytes - base >= 1000 * 6 + 100 * 12 - 200 and report.body_bytes > compact + 5000
+    ctx.config.exam_max_body_bytes = report.body_bytes - 1  # trần 12 MiB áp lên số đo kiểu BE, không phải số đo UTF-8 gọn
+    assert compact < ctx.config.exam_max_body_bytes
+    with pytest.raises(StepFailed, match=f"body is {report.body_bytes} bytes"):
+        steps.capacity_check(ctx, tests)
+
+
 def test_capacity_check_counts_expected_values_of_list_answers(toy_env):
     ctx, tests = prepare(toy_env)
     for t in tests:
@@ -314,6 +330,57 @@ def test_capacity_check_counts_expected_values_of_list_answers(toy_env):
         steps.capacity_check(ctx, tests)
     ctx.config.exam_max_values = 10**9
     assert steps.capacity_check(ctx, tests).expected_values == 30_000
+
+
+# I3: thời gian chấm xấu nhất của MỘT lần thi (hợp đồng §8.1: Inspector chỉ chờ 2' sau closed_at)
+
+def test_capacity_exam_worst_case_is_the_sum_of_time_limit_plus_100_over_all_tests(toy_env):
+    ctx, tests = prepare(toy_env)
+    limit = ctx.timing.time_limit_ms["python"]
+    report = steps.capacity_check(ctx, tests)
+    assert report.exam_worst_case_ms == {"python": len(tests) * (limit + 100)} and report.max_exam_worst_case_ms == 90_000
+    # biên: đúng bằng trần thì qua, hơn 1 ms thì hỏng, nêu ngôn ngữ và con số
+    ctx.config.exam_max_worst_case_ms = report.exam_worst_case_ms["python"]
+    assert steps.capacity_check(ctx, tests).exam_worst_case_ms["python"] == len(tests) * (limit + 100)
+    ctx.config.exam_max_worst_case_ms -= 1
+    with pytest.raises(StepFailed, match=r"chấm xấu nhất vượt 90 s \(Inspector chờ 2'\)") as e:
+        steps.capacity_check(ctx, tests)
+    assert f"python {len(tests) * (limit + 100)} ms" in e.value.reason and isinstance(e.value.partial, CapacityReport)
+    assert e.value.partial.exam_worst_case_ms == {"python": len(tests) * (limit + 100)}
+
+
+def test_capacity_exam_worst_case_covers_every_open_language_and_names_the_one_over(toy_env):
+    ctx, tests = prepare(toy_env, js=True)
+    assert set(ctx.timing.time_limit_ms) == {"python", "javascript"}
+    ctx.timing.time_limit_ms["javascript"] = 3500  # python giữ nguyên (nhỏ)
+    with pytest.raises(StepFailed, match=r"chấm xấu nhất vượt 90 s") as e:
+        steps.capacity_check(ctx, tests)
+    assert f"javascript {len(tests) * 3600} ms" in e.value.reason and "python " not in e.value.reason
+    assert e.value.partial.exam_worst_case_ms == {"python": len(tests) * (ctx.timing.time_limit_ms["python"] + 100), "javascript": len(tests) * 3600}
+    ctx.languages = ["python"]  # JS đã bị bỏ: ngôn ngữ không còn mở thì không tính
+    assert set(steps.capacity_check(ctx, tests).exam_worst_case_ms) == {"python"}
+
+
+def test_capacity_exam_worst_case_before_timing_uses_the_1000_ms_floor(toy_env):
+    # lần kiểm đầu (ngay sau bước 3) chưa có giới hạn đo: dùng cận dưới 1000 ms (giới hạn thật >= 1000), nên hỏng sớm trước khi tốn lượt gọi judge
+    python_only(toy_env)
+    ctx = make_ctx(toy_env, None, small_config())
+    steps.step1_convert(ctx)
+    tests, _ = steps.step3_generate(ctx)
+    assert ctx.timing is None
+    assert steps.capacity_check(ctx, tests).exam_worst_case_ms == {"python": len(tests) * 1100}
+    ctx.config.exam_max_worst_case_ms = len(tests) * 1100 - 1
+    with pytest.raises(StepFailed, match=r"chấm xấu nhất vượt 90 s .*minimum time limit"):
+        steps.capacity_check(ctx, tests)
+
+
+def test_capacity_size_and_worst_case_problems_are_both_reported(toy_env):
+    ctx, tests = prepare(toy_env)
+    ctx.config.exam_max_body_bytes = 100_000
+    ctx.config.exam_max_worst_case_ms = 1000
+    with pytest.raises(StepFailed) as e:
+        steps.capacity_check(ctx, tests)
+    assert e.value.reason.startswith("test large quá lớn cho judge: ") and "chấm xấu nhất vượt 90 s" in e.value.reason
 
 
 # ---------------------------------------------------------------------------------------------------------------- bước 5: kill rate
@@ -532,6 +599,56 @@ def test_slow_counts_toward_the_wrong_minimum(toy_env):
         steps.step5_kill(ctx, tests)
     ctx.config.min_wrong = 15
     assert steps.step5_kill(ctx, tests)[1].n_wrong == 15
+
+
+def _unsafe_test(tid: str = "edge/099", inputs: "list | None" = None, expected: object = 5) -> dict:
+    return {"id": tid, "group": "edge", "inputs": inputs if inputs is not None else [[2**60, 1]], "expected": expected, "covers": "x", "origin": "targeted"}
+
+
+def test_js_unsafe_reason_names_the_test_or_stress_input():
+    safe = {"id": "basic/001", "group": "basic", "inputs": [[2**53 - 1, -(2**53 - 1)]], "expected": 2**53 - 1, "covers": "", "origin": "generator"}
+    assert steps.js_unsafe_reason([safe], [[1, 2]], [[2**53 - 1]]) is None  # đúng biên an toàn
+    assert steps.js_unsafe_reason([safe, _unsafe_test()]).startswith("test edge/099 has an integer beyond ±(2^53 − 1) in its inputs")
+    assert "in its expected output" in steps.js_unsafe_reason([_unsafe_test(inputs=[[1]], expected=[[2**53]])])  # lồng sâu cũng bị bắt
+    assert steps.js_unsafe_reason([safe], [[1], [-(2**53)]], []).startswith("stress-small/0002 ")
+    assert steps.js_unsafe_reason([safe], [], [[1], [1], [2**70]]).startswith("stress-large/0003 ")
+    assert steps.js_unsafe_reason([_unsafe_test(inputs=[[1.5, True]], expected=1e300)]) is None  # float / bool không phải số nguyên của JS
+
+
+@needs_node
+def test_step5_unsafe_integer_in_a_targeted_or_late_test_drops_javascript_without_running_it(toy_env):
+    ctx, tests = prepare(toy_env, js=True, run24=True)
+    assert ctx.open_languages == ["python", "javascript"]
+    tests.append(_unsafe_test(inputs=[[2**60, -5, 3]], expected=2**60))  # như một test có mục tiêu sinh từ ca gốc: đến sau đo giờ
+    ctx.judge.calls.clear()
+    _, report = steps.step5_kill(ctx, tests)  # không StepFailed vì 422 của slow.js
+    assert report.languages == ["python"] and "edge/099" in report.languages_dropped["javascript"] and ctx.open_languages == ["python"]
+    assert [r.language for r in report.slow] == ["python"] and not [c for c in ctx.judge.calls if c.language == "javascript"]
+
+
+@needs_node
+def test_fairness_unsafe_integer_drops_javascript_without_sending_it(toy_env):
+    ctx, tests = prepare(toy_env, js=True, run24=True)
+    steps.step5_kill(ctx, tests)
+    assert ctx.open_languages == ["python", "javascript"]
+    tests.append(_unsafe_test(inputs=[[2**60, -5, 3]], expected=2**60))
+    ctx.judge.calls.clear()
+    report = steps.fn_fairness(ctx, tests)
+    assert [(i.id, i.language) for i in report.items] == [("refs/ref_a.py", "python"), ("variant/solution_check.py", "python")]
+    assert ctx.open_languages == ["python"] and ctx.languages_dropped["javascript"].startswith("exam path: test edge/099 has an integer beyond")
+    assert not [c for c in ctx.judge.calls if c.language == "javascript"]
+
+
+@needs_node
+def test_measure_time_unsafe_integer_in_a_stress_input_drops_javascript(toy_env):
+    ctx = make_ctx(toy_env, None, small_config())
+    slow_corpus(ctx)
+    steps.step1_convert(ctx)
+    tests, _ = steps.step3_generate(ctx)
+    small, large = steps._gen_stress_inputs(ctx)
+    small[3] = [[2**55]]  # input stress nhỏ có số JS không biểu diễn được (test đã sinh thì an toàn)
+    steps.measure_time(ctx, tests)
+    assert ctx.open_languages == ["python"] and ctx.languages_dropped["javascript"].startswith("stress-small/0004 ") and set(ctx.timing.time_limit_ms) == {"python"}
 
 
 @needs_node
@@ -929,6 +1046,26 @@ def test_step6_counts_not_run_tests_and_skips_unsendable_solutions(toy_env):
     ctx.correct[0].code = "x = 1\n" * 50_000  # mã > 256 KiB
     report = steps.step6_false_reject(ctx, tests)
     assert report.not_run == ["solutions/correct/000.py"] and report.corpus == 6
+
+
+def test_step6_baseline_leaves_out_source_solutions_that_could_not_be_run(toy_env):
+    # #31/#32: lời giải nguồn quá cỡ ở bước 1 không có phán quyết nào của test gốc, nên không vào mẫu số của baseline
+    ctx, tests = prepare(toy_env, run24=True)
+    assert ctx.step1.source_correct_total == 7
+    ctx.step1 = ctx.step1.model_copy(update={"source_correct_not_run": 2, "source_correct_not_run_ids": ["solutions/correct/005.py", "solutions/correct/006.py"]})
+    report = steps.step6_false_reject(ctx, tests)
+    assert (report.baseline_rejected, report.baseline_total, report.baseline_rate) == (0, 5, 0.0)
+
+
+@pytest.mark.parametrize("not_run, fails", [(0, False), (2, True)])
+def test_gate_corpus_excludes_not_run_solutions_from_the_denominator(toy_ctx, not_run, fails):
+    # 2 / 20 = 10 % không vượt ngưỡng; bỏ 2 lời giải chưa chạy khỏi mẫu số thì 2 / 18 = 11,1 % vượt
+    report = _step1(toy_ctx).model_copy(update={"source_correct_total": 20, "source_correct_not_run": not_run, "source_correct_bad_reasons": {"wrong_answer": 2}})
+    if fails:
+        with pytest.raises(StepFailed, match=r"2 of 18 source-correct"):
+            steps.gate_corpus(toy_ctx, report)
+    else:
+        steps.gate_corpus(toy_ctx, report)
 
 
 def test_step6_a_corrupted_test_makes_every_solution_a_false_rejection_without_a_label(toy_env):

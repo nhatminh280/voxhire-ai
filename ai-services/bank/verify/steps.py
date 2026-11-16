@@ -36,7 +36,7 @@ from bank.verify import runs
 from bank.verify.runs import BatchLimits, JudgeLike, Outcome, RunStats
 from judge.jsonsize import count_json_values
 from judge.scoring import group_counts, score as exam_score
-from judge.types import check_value, coerce, parse_type
+from judge.types import check_value, coerce, js_safe, parse_type
 
 MIN_TESTS = {"sample": 2, "basic": 5, "edge": 8, "large": 3}  # số test tối thiểu mỗi nhóm (spec 4.5)
 GROUPS = ("sample", "basic", "edge", "large")
@@ -95,6 +95,7 @@ class VerifyConfig:
     exam_max_tests: int = 300  # judge.api.models.MAX_TESTS: BE gửi cả bộ trong MỘT /run
     exam_max_values: int = 3_000_000  # trần giá trị JSON của Σ expected và của thân request thi
     exam_max_body_bytes: int = 12 * 1024 * 1024  # trần byte của thân request thi
+    exam_max_worst_case_ms: int = 90_000  # trần chấm xấu nhất của một lần thi: Σ (time_limit_ms + 100) over mọi test; Inspector chờ 2' sau closed_at (hợp đồng §8.1), chừa 30 s
 
 
 @dataclass
@@ -207,7 +208,9 @@ def load_context(problem_dir: Path, judge: JudgeLike, data_dir: Path, config: "V
 
     meta_path = work / "meta.json"
     try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        # khoá có `meta_sha256` (extract ghi từ #29) thì meta.json phải khớp như mọi file nguồn khác; khoá cũ không có thì đọc như trước
+        raw = _safe_read(work, "meta.json", lock.meta_sha256) if lock.meta_sha256 else meta_path.read_bytes()
+        meta = json.loads(raw.decode("utf-8"))
         time_limit, memory = int(meta.get("time_limit_ms") or 0), int(meta.get("memory_mb") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         raise StepFailed("meta.json: missing or invalid in the work directory (run extract again)") from None
@@ -435,17 +438,24 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
     # lời giải đúng của nguồn trên input gốc nguyên khối (public + private)
     scored = [c for c in converted if c.group in ("public", "private")]
     bad: dict[str, str] = {}
+    not_run: list[str] = []
     if scored:
         stdins = [c.text_in for c in scored]
         wants = [c.text_out for c in scored]
         limit = stdin_time_limit_ms(ctx)
         for sol in ctx.correct:
             outs = _run_text(ctx, sol, stdins, limit, wants)
+            checked = 0
             for c, o in zip(scored, outs):
+                if o.note == "oversized":  # #31 / #32: mã > 256 KiB hoặc test quá cỡ một request: KHÔNG gửi được → chưa chạy, không phải bad_output
+                    continue
+                checked += 1
                 reason = o.status if o.status != "ok" else _source_verdict(ctx, c, ret, o.value)
-                if reason:  # trạng thái của judge (timeout / runtime_error / memory / bad_output nếu không gửi được) hoặc kết luận so từng ca
+                if reason:  # trạng thái của judge (timeout / runtime_error / memory) hoặc kết luận so từng ca (wrong_answer / bad_output: adapter không đọc được stdout)
                     bad[sol.id] = reason
                     break
+            if not checked:
+                not_run.append(sol.id)
         if ctx.ref_b.id in bad:
             raise StepFailed(f"ref_b ({ctx.ref_b.id}) fails the original tests ({bad[ctx.ref_b.id]})")
     total_correct = len(ctx.correct)
@@ -467,6 +477,7 @@ def step1_convert(ctx: VerifyContext) -> Step1Report:
         roundtrip_cases=len(flat), ref_a_cases=len(flat), ref_b_cases=len(flat),
         source_correct_total=total_correct, source_correct_kept=len(ctx.correct), source_correct_bad=len(bad),
         source_correct_bad_ids=list(bad), source_correct_bad_reasons=dict(sorted(reasons.items())), oversized_tests=ctx.stats.oversized,
+        source_correct_not_run=len(not_run), source_correct_not_run_ids=not_run,
     )  # fmt: skip
     return report
 
@@ -542,6 +553,23 @@ def step3_generate(ctx: VerifyContext) -> "tuple[list[Test], Step3Report]":
 
 # ---------------------------------------------------------------- đo giới hạn thời gian
 
+def js_unsafe_reason(tests: "list[Test]", stress_small: "list | tuple" = (), stress_large: "list | tuple" = ()) -> "str | None":
+    """Lý do (một dòng, có mã test / input) JavaScript không chấm được bộ này, hoặc None: một số nguyên ngoài ±(2^53 − 1) trong `inputs` / `expected` của test hoặc trong input stress.
+    Judge từ chối MỌI request JavaScript chứa số đó (422 `unsafe_integer`), kể cả request chỉ có một test như vậy giữa các test khác, và `JudgeFailure` ở bước 5 sẽ làm hỏng cả bài
+    (bài vẫn mở được cho Python). Nên kiểm TRƯỚC mọi lần chạy JavaScript (đo giờ, bước 5, fairness) và bỏ javascript kèm lý do này."""
+    what = "JavaScript cannot represent it (the judge answers 422 unsafe_integer)"
+    for t in tests:
+        if not js_safe(t["inputs"]):
+            return f"test {t['id']} has an integer beyond ±(2^53 − 1) in its inputs: {what}"
+        if not js_safe(t["expected"]):
+            return f"test {t['id']} has an integer beyond ±(2^53 − 1) in its expected output: {what}"
+    for kind, inputs in (("small", stress_small), ("large", stress_large)):
+        for k, case in enumerate(inputs):
+            if not js_safe(case):
+                return f"{_stress_name(kind, k)} has an integer beyond ±(2^53 − 1): {what}"
+    return None
+
+
 def ref_and_limit(slowest: float) -> "tuple[int, int]":
     """(`ref_time_ms`, `time_limit_ms`) từ thời gian của test chậm nhất (trung vị mỗi test qua các lần đo, rồi max): `(ceil(slowest), max(1000, ceil(3 × slowest)))`.
     MỘT chỗ định nghĩa công thức: `measure_time` (máy kiểm định) và `bank.calibrate` (máy chấm) cùng dùng. Không kẹp: người gọi tự so với `MAX_TIME_LIMIT_MS`."""
@@ -555,12 +583,13 @@ def measure_time(ctx: VerifyContext, tests: "list[Test]") -> TimingReport:
 
     Chạy TUẦN TỰ, không có việc nào khác của dây chuyền chạy song song (đo giờ cần judge rảnh), với hạn dư dả `gen_time_limit_ms`. Đặt `ctx.timing`, `ctx.languages`.
     Python hỏng (ref_a sai / quá hạn / giới hạn > 20 000 ms) → StepFailed. JavaScript hỏng (thiếu / sai ref_a.js, giới hạn > 20 000 ms) KHÔNG làm hỏng bài: bỏ `javascript` khỏi
-    `ctx.languages` và ghi lý do vào `ctx.languages_dropped`."""
+    `ctx.languages` và ghi lý do vào `ctx.languages_dropped`. Có số nguyên ngoài ±(2^53 − 1) ở BẤT KỲ test / input stress nào (không chỉ large) thì cũng bỏ javascript (`js_unsafe_reason`), không chạy ref_a.js."""
     large = [t for t in tests if t["group"] == "large"]
     if not large:
         raise StepFailed("no large tests to measure the reference time on")
-    stress_large = _gen_stress_inputs(ctx)[1]
+    stress_small, stress_large = _gen_stress_inputs(ctx)
     languages = ["python"] + (["javascript"] if "javascript" in ctx.problem.meta.languages else [])
+    unsafe = js_unsafe_reason(tests, stress_small, stress_large) if "javascript" in languages else None  # M3: kiểm MỌI test và input stress, không chỉ large
     reps = max(1, ctx.config.measure_reps)
     inputs = [t["inputs"] for t in large] + stress_large
     names = [t["id"] for t in large] + [_stress_name("large", k) for k in range(len(stress_large))]
@@ -592,6 +621,10 @@ def measure_time(ctx: VerifyContext, tests: "list[Test]") -> TimingReport:
 
     kept = list(ctx.problem.meta.languages)
     for language in languages:
+        if language == "javascript" and unsafe:
+            kept.remove(language)
+            ctx.languages_dropped[language] = unsafe
+            continue
         try:
             ref_ms[language], limit_ms[language] = measure(language)
         except EnvFailure:
@@ -618,7 +651,7 @@ def gate_corpus(ctx: VerifyContext, step1: Step1Report) -> None:
     label = "kho lời giải đúng nghi sai nhãn hoặc adapter/checker sai"
     if step1.cases.get("public", 0) + step1.cases.get("private", 0) == 0:
         raise StepFailed(f"{label}: no public/private test case was checked, so no source-correct solution was ever compared with an original output")
-    total = step1.source_correct_total
+    total = step1.source_correct_total - step1.source_correct_not_run  # lời giải chưa chạy (quá cỡ) không có phán quyết nên không vào mẫu số
     bad = step1.source_correct_bad_reasons.get("wrong_answer", 0) + step1.source_correct_bad_reasons.get("bad_output", 0)
     if total and bad / total > ctx.config.corpus_bad_max:
         raise StepFailed(
@@ -649,19 +682,30 @@ def _exam_frame(ctx: VerifyContext, code: str, language: str, time_limit_ms: int
     }  # fmt: skip
 
 
+EXAM_TEST_OVERHEAD_MS = 100  # cộng thêm mỗi test khi tính chấm xấu nhất (khởi động process, so đáp án)
+
+
 def capacity_check(ctx: VerifyContext, tests: "list[Test]") -> CapacityReport:
     """Bộ test ĐẦY ĐỦ (mọi nhóm, kể cả test có mục tiêu) phải gửi được trong MỘT `/run` của BE: số test <= 300, Σ `count_json_values(json.dumps(expected))` <= 3 000 000,
-    và thân request thi (mã giữ chỗ 64 KiB — mã lớn nhất API nhận — + mọi test kèm expected) <= 12 MiB và <= 3 000 000 giá trị JSON. Không thì "test large quá lớn cho judge"."""
+    và thân request thi (mã giữ chỗ 64 KiB — mã lớn nhất API nhận — + mọi test kèm expected) <= 12 MiB và <= 3 000 000 giá trị JSON. Thân đo bằng `json.dumps` MẶC ĐỊNH
+    (ensure_ascii, dấu phân cách mặc định) như BE Python gửi: chữ không ASCII thành `\\uXXXX` (6 byte), dấu cách thừa cũng là byte. Không thì "test large quá lớn cho judge".
+
+    Thêm (I3): chấm xấu nhất của MỘT lần thi, `exam_worst_case_ms[ngôn ngữ] = Σ over mọi test (time_limit_ms[ngôn ngữ] + 100)` cho mỗi ngôn ngữ còn mở, phải <= `exam_max_worst_case_ms`
+    (90 000 ms; Inspector chờ 2' sau closed_at, hợp đồng §8.1): lời giải chậm hết giờ ở MỌI test cũng phải chấm xong trong hạn đó. Chưa đo giờ (lần kiểm ngay sau bước 3) thì dùng
+    cận dưới 1000 ms (giới hạn thật >= 1000) nên bộ test quá nhiều hỏng sớm; lần kiểm cuối (sau bước 5) dùng giới hạn đã đo."""
     cfg = ctx.config
     expected_values = sum(count_json_values(json.dumps(t["expected"])) for t in tests)
     limit = ctx.timing.time_limit_ms.get("python", 1000) if ctx.timing else 1000
     frame = _exam_frame(ctx, "x" * runs.MAX_FN_CODE_BYTES, "python", limit)
     frame["tests"] = [_exam_test(t) for t in tests]
-    body = _json(frame)
+    body = json.dumps(frame)  # mặc định, như BE
     nbytes, nvalues = _nbytes(body), count_json_values(body)
+    measured = ctx.timing.time_limit_ms if ctx.timing else {}
+    worst = {lang: len(tests) * (measured.get(lang, 1000) + EXAM_TEST_OVERHEAD_MS) for lang in ctx.open_languages}
     report = CapacityReport(
         tests=len(tests), expected_values=expected_values, body_bytes=nbytes, body_values=nvalues, max_tests=cfg.exam_max_tests,
         max_expected_values=cfg.exam_max_values, max_body_bytes=cfg.exam_max_body_bytes, max_body_values=cfg.exam_max_values,
+        exam_worst_case_ms=worst, max_exam_worst_case_ms=cfg.exam_max_worst_case_ms,
     )  # fmt: skip
     problems = []
     if len(tests) > cfg.exam_max_tests:
@@ -672,8 +716,16 @@ def capacity_check(ctx: VerifyContext, tests: "list[Test]") -> CapacityReport:
         problems.append(f"the exam request body is {nbytes} bytes (limit {cfg.exam_max_body_bytes})")
     if nvalues > cfg.exam_max_values:
         problems.append(f"the exam request body holds {nvalues} JSON values (limit {cfg.exam_max_values})")
-    if problems:
-        raise StepFailed("test large quá lớn cho judge: " + "; ".join(problems), partial=report)
+    reasons = ["test large quá lớn cho judge: " + "; ".join(problems)] if problems else []
+    over = [
+        f"{lang} {ms} ms = {len(tests)} tests x ({measured.get(lang, 1000)} + {EXAM_TEST_OVERHEAD_MS}) ms"
+        for lang, ms in worst.items() if ms > cfg.exam_max_worst_case_ms
+    ]  # fmt: skip
+    if over:
+        floor = "" if ctx.timing else " (even at the minimum time limit 1000 ms)"
+        reasons.append(f"chấm xấu nhất vượt 90 s (Inspector chờ 2'){floor}: " + "; ".join(over) + f" (limit {cfg.exam_max_worst_case_ms} ms): fewer or smaller tests, or a faster reference")
+    if reasons:
+        raise StepFailed(". ".join(reasons), partial=report)
     return report
 
 
@@ -1152,14 +1204,15 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
     dropped = dict(ctx.languages_dropped)
     slow_js: list[SlowResult] = []
     if "javascript" in languages:  # M4 / I4: mọi vấn đề của JS chỉ bỏ javascript (bài vẫn mở cho Python), không làm hỏng bài
-        slow_js, bad_js = _slow_results(ctx, tests, "javascript")
-        reason = None
-        if not slow_js:
-            reason = "no wrong/slow.js: nothing proves the large tests are big enough for JavaScript"
-        elif bad_js:
-            reason = "; ".join(bad_js)
-        elif not all(r.died_in_large for r in slow_js):
-            reason = "test large chưa đủ lớn cho JavaScript: " + ", ".join(r.id for r in slow_js if not r.died_in_large) + " does not time out on any large test"
+        reason = js_unsafe_reason(tests)  # M3: test có mục tiêu vừa thêm (ca gốc, input stress) có thể mang số mà JS không biểu diễn được → không chạy slow.js
+        if reason is None:
+            slow_js, bad_js = _slow_results(ctx, tests, "javascript")
+            if not slow_js:
+                reason = "no wrong/slow.js: nothing proves the large tests are big enough for JavaScript"
+            elif bad_js:
+                reason = "; ".join(bad_js)
+            elif not all(r.died_in_large for r in slow_js):
+                reason = "test large chưa đủ lớn cho JavaScript: " + ", ".join(r.id for r in slow_js if not r.died_in_large) + " does not time out on any large test"
         if reason:
             languages.remove("javascript")
             dropped["javascript"] = reason
@@ -1288,7 +1341,7 @@ def step6_false_reject(ctx: VerifyContext, tests: "list[Test]") -> FalseRejectRe
     evaluated = len(ran) - len(slow_only) - applied
     fr_rate = len(false_rej) / evaluated if evaluated else (1.0 if false_rej else 0.0)
     step1 = ctx.step1
-    base_total = step1.source_correct_total if step1 else 0
+    base_total = step1.source_correct_total - step1.source_correct_not_run if step1 else 0  # baseline chỉ tính lời giải test gốc THỰC SỰ chạy được
     base_bad = step1.source_correct_bad if step1 else 0
     report = FalseRejectReport(
         corpus=len(ran), source=len(source), extra_correct=len(extras) if use_extra else 0, not_run=[corpus[i].id for i in range(len(corpus)) if i not in ran],
@@ -1325,6 +1378,8 @@ def fn_fairness(ctx: VerifyContext, tests: "list[Test]") -> FairnessReport:
     không đạt (hoặc judge từ chối request JS ở mức bài) → bỏ javascript khỏi `ctx.languages` kèm lý do, không làm hỏng bài."""
     timing = _need_timing(ctx)
     cfg = ctx.config
+    if "javascript" in ctx.open_languages and (unsafe := js_unsafe_reason(tests)):  # M3: test có mục tiêu sinh sau đo giờ có thể mang số JS không biểu diễn được
+        _drop_javascript(ctx, f"exam path: {unsafe}")
     languages = ctx.open_languages
     sols = [s for s in _fn_solutions(ctx) if s.label in ("ref_a", "variant_check", "extra_correct") and s.language in languages]
     objs = [(_exam_test(t), t["id"]) for t in tests]

@@ -213,6 +213,7 @@ def test_extract_layout_meta_and_lock_contents(env):
     assert lock["split"] == "valid" and lock["file"] == path.name and lock["file_sha256"] == _sha(path)
     assert lock["name"] == NAME_A and lock["problem_id"] == "p-0001"
     assert lock["selection"] == {"seed": "p-0001", "max_correct": 40, "max_incorrect": 30}
+    assert lock["meta_sha256"] == _sha(work / "meta.json")  # #29: meta.json cũng được khoá, như mọi file nguồn khác
     first = lock["correct"][0]
     assert first == {
         "file": "solutions/correct/000.cpp", "index": 1, "language": "cpp17",
