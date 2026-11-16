@@ -329,3 +329,47 @@ def test_e2e_non_ascii_strings_cross_the_whole_path(judge_client):
     for language, code in (("python", "def solution(s):\n    return s + '!'\n"), ("javascript", "function solution(s) { return s + '!'; }")):
         out = judge_client.run({"language": language, "code": code, "signature": sig, "tests": tests, "time_limit_ms": 2000, "memory_mb": 128, "reveal": ["sample"]})
         assert out["results"][0]["status"] == "ok" and out["results"][0]["got"] == text + "!", (language, out["results"][0])
+
+
+def test_e2e_huge_outputs_cannot_exhaust_the_api(judge_client):
+    # F2: yêu cầu vài trăm byte, mỗi test trả ~15 MiB JSON (6,4 triệu giá trị) < trần 16 MiB của fd 3: trước đây API giải mã hết (+956 MiB, vượt 768m).
+    # Giờ vượt ngân sách giá trị của output → runtime_error ở cả hai test ẩn, API vẫn sống và chấm bài đúng.
+    sig = {"name": "solution", "params": [{"name": "x", "type": "int"}], "returns": "list[list[int]]"}
+    for language, code in (
+        ("python", "def solution(x):\n    return [[0]] * 3_200_000\n"),
+        ("javascript", "function solution(x) { return new Array(4000000).fill([0]); }"),  # JSON.stringify không khoảng trắng: ~16 MB
+    ):
+        tests = [{"id": f"basic/{i}", "group": "basic", "inputs": [i], "expected": [[1]]} for i in range(2)]
+        out = judge_client.run({"language": language, "code": code, "signature": sig, "tests": tests, "time_limit_ms": 20000, "memory_mb": 1024, "reveal": []})
+        assert [r["status"] for r in out["results"]] == ["runtime_error", "runtime_error"], (language, out["results"])
+        assert out["score"] == 0
+    out = judge_client.run({"language": "python", "code": "def solution(x):\n    return [[0]] * 3_200_000\n", "signature": sig, "time_limit_ms": 20000, "memory_mb": 1024,
+                            "tests": [{"id": "sample/1", "group": "sample", "inputs": [1], "expected": [[1]]}], "reveal": ["sample"]})
+    assert out["results"][0]["status"] == "runtime_error" and out["results"][0]["error"] == "output vượt giới hạn"
+    assert judge_client.version()["judge_version"]
+    assert run_two_sum(judge_client, "python", PY_TWO_SUM)["score"] == 100
+
+
+def test_e2e_candidate_output_cannot_force_judge_error_through_the_checker(judge_client):
+    # F1: `got` = [9, 9] rơi vào đường vô hạn của checker. Cả lô quá hạn → chạy lại từng ca: chỉ test đó là wrong, các test khác chấm bình thường, 200.
+    checker = (
+        "def check(inputs, expected, got):\n"
+        "    if got == [9, 9]:\n"
+        "        while True:\n"
+        "            pass\n"
+        "    return sorted(got) == sorted(expected)\n"
+    )
+    code = "def solution(nums, target):\n    return [9, 9] if target == 18 else [0, 1]\n"
+    tests = [
+        {"id": "basic/001", "group": "basic", "inputs": [[2, 7, 11, 15], 9], "expected": [1, 0]},
+        {"id": "basic/002", "group": "basic", "inputs": [[2, 7, 11, 15], 9], "expected": [0, 1]},
+        {"id": "basic/003", "group": "basic", "inputs": [[9, 9], 18], "expected": [0, 1]},
+    ]
+    out = judge_client.run({"language": "python", "code": code, "signature": TWO_SUM, "tests": tests, "checker": {"type": "custom", "code": checker},
+                            "time_limit_ms": 2000, "memory_mb": 128, "reveal": []})
+    assert [r["status"] for r in out["results"]] == ["ok", "ok", "wrong"] and out["score"] == 67
+    # checker hỏng (không nạp được) là lỗi của gói kho: 500, không phải "mọi ca wrong"
+    with pytest.raises(JudgeError) as e:
+        judge_client.run({"language": "python", "code": code, "signature": TWO_SUM, "tests": tests[:2], "checker": {"type": "custom", "code": "def check(:\n"},
+                          "time_limit_ms": 2000, "memory_mb": 128})
+    assert e.value.status == 500 and e.value.detail == "judge internal error"

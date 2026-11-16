@@ -130,3 +130,14 @@ def test_checker_reexports_run_custom_local():
     from judge import custom_check
 
     assert run_custom_local is custom_check.run_custom_local
+
+
+def test_load_check_raises_for_checkers_the_harness_must_report_as_load_errors():
+    from judge.custom_check import load_check, run_check_cases
+
+    assert load_check(CODE)([[1], 1], 0, [1]) is True
+    for broken in ("def check(:", "x = 1", "check = 5", "raise ValueError('at import')", "import sys\nsys.exit(0)"):
+        with pytest.raises((Exception, SystemExit)):
+            load_check(broken)
+    check = load_check("def check(inputs, expected, got):\n    raise RuntimeError('x')\n")
+    assert run_check_cases(check, [([1], 0, 0), ([1], 0, 1)]) == [False, False]

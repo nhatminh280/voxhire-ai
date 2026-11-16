@@ -457,10 +457,10 @@ def test_custom_checker_uses_check_job():
         {"inputs": [[2, 7, 11, 15], 9], "expected": [2, 3], "got": [0, 1]},
     ]
     assert out["groups"] == {"basic": {"passed": 1, "total": 2}, "edge": {"passed": 0, "total": 1}}
-    # M4: job check hỏng (quá hạn, hết bộ nhớ, lỗi nạp, trả sai hình) là lỗi của judge/gói kho, không phải lỗi của ứng viên → 500 để BE báo judge_error
+    # M4 + F1: job check hỏng do CHECKER (lỗi nạp / biên dịch, harness chết, trả sai hình) là lỗi của judge / gói kho → 500 để BE báo judge_error.
+    # Quá hạn / hết bộ nhớ thì không nằm trong danh sách này: ứng viên ép được chúng bằng `got` (xem test_check_batch_*), nên chúng đi đường chạy từng ca.
     for bad in (
-        lambda j: {"compile_error": None, "results": [{"id": "x", **raw("timeout")}]},
-        lambda j: {"compile_error": None, "results": [{"id": "x", **raw("memory")}]},
+        lambda j: {"compile_error": None, "results": [{"id": "x", **raw("runtime_error", stderr="Traceback")}]},
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("ok", output="[true]")}]},
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("ok", output='[1, true]')}]},
         lambda j: {"compile_error": None, "results": [{"id": "x", **raw("ok", output='"yes"')}]},
@@ -1055,3 +1055,227 @@ def test_check_time_limit_scales_with_cases():
     assert service.check_time_limit_ms(1) == 10_050
     assert service.check_time_limit_ms(300) == 25_000
     assert service.check_time_limit_ms(10**6) == 60_000
+
+
+# ---------------------------------------------------------------------------------------------------------------- F2: ngân sách giá trị của OUTPUT
+
+
+def out_text(n_elems: int, elem: str = "1", sep: str = ", ") -> str:
+    return '{"value": [' + sep.join([elem] * n_elems) + "]}"
+
+
+def test_output_value_budget_is_per_request_and_counted_before_parsing(monkeypatch):
+    from judge import jsonsize
+
+    assert jsonsize.count_json_values(out_text(29)) == 30 and jsonsize.count_json_values(out_text(29).encode()) == 30
+    parsed = []
+    orig = service.parse_text
+    monkeypatch.setattr(service, "parse_text", lambda text: (parsed.append(len(text)) if text.startswith('{"value"') else None, orig(text))[1])  # chỉ output, không phải body
+    sizes = [29, 29, 4]  # 30 + 30 + 5 giá trị; ngân sách 50
+    over = {f"t{i}": raw(output=out_text(n)) for i, n in enumerate(sizes)}
+    sig = {"name": "solution", "params": [{"name": "x", "type": "int"}], "returns": "list[int]"}
+    tests = [case(i, "sample", inputs=[1], expected=[1]) for i in range(3)]
+    c = make_client(LocalRunner(overrides=over), max_output_values=50)
+    out = post(c, req(tests, code="def solution(x):\n    return [1]\n", signature=sig, reveal=["sample"])).json()
+    assert [r["status"] for r in out["results"]] == ["wrong", "runtime_error", "wrong"]  # test thứ 2 vượt phần còn lại (20), test 3 (5) vẫn vừa
+    assert out["results"][1]["error"] == "output vượt giới hạn" and "got" not in out["results"][1]
+    assert len(parsed) == 2 and parsed == [len(out_text(29)), len(out_text(4))]  # test vượt ngân sách không bao giờ bị parse
+    # nhóm ẩn: cùng trạng thái, không có `error`
+    out = post(c, req([case(i, "basic", inputs=[1], expected=[1]) for i in range(3)], code="def solution(x):\n    return [1]\n", signature=sig)).json()
+    assert [r["status"] for r in out["results"]] == ["wrong", "runtime_error", "wrong"] and "error" not in out["results"][1]
+    assert out["groups"] == {"basic": {"passed": 0, "total": 3}}
+    # mặc định = 4 triệu, dùng chung quy tắc với body guard
+    assert jsonsize.MAX_OUTPUT_VALUES == 4_000_000 == service.MAX_OUTPUT_VALUES
+    assert app_module.count_json_values is jsonsize.count_json_values and MAX_JSON_VALUES == jsonsize.MAX_BODY_VALUES
+
+
+def test_coerce_runs_only_for_float_return_types(monkeypatch):
+    calls = []
+    orig = service.coerce
+    monkeypatch.setattr(service, "coerce", lambda t, v: (calls.append(str(t)), orig(t, v))[1])
+    sig = {"name": "solution", "params": [{"name": "x", "type": "int"}], "returns": "list[list[int]]"}
+    out = post(make_client(), req([case(i, inputs=[1], expected=[[1]]) for i in range(3)], code="def solution(x):\n    return [[1]]\n", signature=sig)).json()
+    assert [r["status"] for r in out["results"]] == ["ok"] * 3 and calls == []  # không float ở đâu: không sao chép danh sách
+    fsig = {"name": "solution", "params": [{"name": "x", "type": "int"}], "returns": "list[float]"}
+    out = post(make_client(), req([case(1, inputs=[1], expected=[1])], code="def solution(x):\n    return [1]\n", signature=fsig)).json()
+    assert out["results"][0]["status"] == "ok" and calls and all("float" in c for c in calls)
+
+
+def test_got_is_dropped_right_after_comparing_unless_revealed_or_pending(monkeypatch):
+    import weakref
+
+    class Tracked(list):
+        pass
+
+    live: list = []
+    alive_before_decode: list = []
+    orig = service._decode_value
+
+    def spy(output, t, *a, **k):
+        alive_before_decode.append(sum(1 for r in live if r() is not None))
+        ok, v = orig(output, t, *a, **k)
+        if ok:
+            v = Tracked(v)
+            live.append(weakref.ref(v))
+        return ok, v
+
+    monkeypatch.setattr(service, "_decode_value", spy)
+    tests = [case(i, "basic", expected=[0, 1]) for i in range(4)]
+    out = post(make_client(), req(tests, reveal=[])).json()
+    assert [r["status"] for r in out["results"]] == ["ok"] * 4
+    assert alive_before_decode == [0, 0, 0, 0]  # mỗi `got` ẩn đã được thả trước khi test kế tiếp được giải mã
+    alive_before_decode.clear()
+    live.clear()
+    out = post(make_client(), req(tests, reveal=["basic"])).json()
+    assert alive_before_decode[0] == 0 and alive_before_decode[-1] >= 1  # nhóm revealed phải giữ `got` để trả về
+    # checker custom: `got` của ca đang chờ job check được giữ, hết job thì thả
+    alive_before_decode.clear()
+    code = "def check(inputs, expected, got):\n    return True\n"
+    out = post(make_client(), req(tests, checker={"type": "custom", "code": code})).json()
+    assert [r["status"] for r in out["results"]] == ["ok"] * 4 and alive_before_decode[-1] >= 3
+
+
+OUTPUT_AMP_SCRIPT = r"""
+import json, sys
+sys.path.insert(0, ".")
+from fastapi.testclient import TestClient
+from judge.api.app import create_app
+
+N = int(sys.argv[1])
+OUT = '{"value": [' + ", ".join(["[0]"] * N) + "]}"  # fd 3 của ứng viên: ~5 byte và 2 giá trị JSON mỗi phần tử (như outamp2.py của reviewer)
+
+def runner(job):
+    if job.get("op") == "ping":
+        return {"ok": True}
+    return {"compile_error": None, "results": [{"id": t["id"], "status": "ok", "time_ms": 900, "max_rss_kb": 1, "exit_code": 0, "signal": None,
+            "output": OUT, "stdout": "", "stderr": ""} for t in job["tests"]]}
+
+sig = {"name": "solution", "params": [{"name": "x", "type": "int"}], "returns": "list[list[int]]"}
+body = {"language": "python", "code": "def solution(x):\n    return [[0]] * %d\n" % N, "signature": sig, "time_limit_ms": 1500, "memory_mb": 256,
+        "tests": [{"id": "basic/1", "group": "basic", "inputs": [1], "expected": [[1]]}, {"id": "basic/2", "group": "basic", "inputs": [2], "expected": [[1]]}]}
+raw = json.dumps(body)
+assert len(raw) < 600, len(raw)  # yêu cầu chỉ vài trăm byte
+def hwm():
+    return int([l for l in open("/proc/self/status") if l.startswith("VmHWM")][0].split()[1]) / 1024
+def rss():
+    return int([l for l in open("/proc/self/status") if l.startswith("VmRSS")][0].split()[1]) / 1024
+client = TestClient(create_app(runner, "k" * 16, False))
+client.get("/health")
+open("/proc/self/clear_refs", "w").write("5")
+base = rss()
+r = client.post("/run", content=raw, headers={"X-Service-Key": "k" * 16, "Content-Type": "application/json"})
+alive = client.get("/health").status_code
+print(r.status_code, ",".join(x["status"] for x in r.json()["results"]), alive, round(hwm() - base))
+"""
+
+
+def run_output_amp(n: int) -> "tuple[str, str, int]":
+    import subprocess
+    import sys
+
+    p = subprocess.run([sys.executable, "-c", OUTPUT_AMP_SCRIPT, str(n)], capture_output=True, text=True, timeout=300, cwd=os.getcwd())
+    assert p.returncode == 0, p.stderr[-1500:]
+    code, statuses, alive, mib = p.stdout.split()[-4:]
+    assert code == "200" and alive == "200", p.stdout
+    return statuses, alive, int(mib)
+
+
+def test_output_larger_than_the_value_budget_cannot_exhaust_api_memory():
+    # F2: yêu cầu ~380 byte, ứng viên trả `[[0]] * 3_200_000` (15,3 MiB, 6,4 triệu giá trị JSON) ở hai test ẩn: 5da4a77/df02d9a giải mã cả hai (+956 MiB, vượt 768m).
+    # Giờ đếm giá trị TRƯỚC khi parse: cả hai là runtime_error, chưa tốn gì đáng kể.
+    statuses, _, mib = run_output_amp(3_200_000)
+    assert mib < 150, f"peak RSS grew {mib} MiB"
+    assert statuses == "runtime_error,runtime_error"
+
+
+def test_outputs_under_the_budget_are_decoded_one_at_a_time():
+    # 1,5 triệu phần tử = 3 triệu giá trị mỗi output (< 4 triệu): test đầu được giải mã (sai đáp án → wrong), test hai vượt phần còn lại của ngân sách.
+    # Cũ: cả hai được giữ cùng lúc trước khi so (+ coerce sao chép) → gấp đôi; mới: một bản tại một thời điểm và thả ngay sau khi so.
+    statuses, _, mib = run_output_amp(1_500_000)
+    assert mib < 330, f"peak RSS grew {mib} MiB"
+    assert statuses == "wrong,runtime_error"
+
+
+# ---------------------------------------------------------------------------------------------------------------- F1: checker không bị ứng viên ép thành judge_error
+
+CHECK_CODE = "def check(inputs, expected, got):\n    return sorted(got) == sorted(expected)\n"
+BOMB = [9, 9]  # `got` làm checker (hoặc harness) quá hạn / hết bộ nhớ
+
+
+def bomb_checker(fail_status="timeout", also_alone=True):
+    """check_result giả: lô có BOMB → `fail_status` (cả lô hỏng); chạy một ca có BOMB cũng hỏng nếu `also_alone`; còn lại chạy checker thật."""
+    seen: list = []
+
+    def run(job):
+        cases = json.loads(job["tests"][0]["stdin"])
+        seen.append((len(cases), job["time_limit_ms"], job["memory_mb"]))
+        if any(c["got"] == BOMB for c in cases) and (len(cases) > 1 or also_alone):
+            return {"compile_error": None, "results": [{"id": "check", **raw(fail_status, stderr="")}]}
+        out = [sorted(c["got"]) == sorted(c["expected"]) for c in cases]
+        return {"compile_error": None, "results": [{"id": "check", **raw("ok", output=json.dumps(out))}]}
+
+    run.seen = seen
+    return run
+
+
+def bomb_tests(n=4, bomb_at=2):
+    return [case(i, "basic", expected=[0, 1]) for i in range(n)], {f"t{bomb_at}": raw(output='{"value": [9, 9]}')}
+
+
+@pytest.mark.parametrize("fail_status", ["timeout", "memory"])
+def test_check_batch_failure_is_retried_one_case_at_a_time(fail_status):
+    tests, over = bomb_tests()
+    checker = bomb_checker(fail_status)
+    runner = LocalRunner(overrides=over, check_result=checker)
+    out = post(make_client(runner), req(tests, checker={"type": "custom", "code": CHECK_CODE}))
+    assert out.status_code == 200, out.text  # F1: không phải judge_error
+    res = out.json()
+    assert [r["status"] for r in res["results"]] == ["ok", "ok", "wrong", "ok"]  # chỉ test của ứng viên làm hỏng checker là wrong
+    assert res["groups"] == {"basic": {"passed": 3, "total": 4}}
+    assert checker.seen[0][0] == 4  # lượt đầu: cả lô
+    assert [n for n, *_ in checker.seen[1:]] == [1, 1, 1, 1]  # rồi từng ca
+    assert all(tl <= 10_000 and mem == 1024 for _, tl, mem in checker.seen[1:])  # 10 s / 1024 MB mỗi ca
+    assert checker.seen[0][1] == 10_000 + 50 * 4
+
+
+def test_check_fallback_stops_at_the_overall_deadline(monkeypatch):
+    tests, over = bomb_tests(n=5, bomb_at=4)
+    checker = bomb_checker()
+    now = [1000.0]
+    monkeypatch.setattr(service, "_now", lambda: now[0])
+    orig = checker
+
+    def slow(job):
+        now[0] += 6.0  # mỗi job (lô hay từng ca) tốn 6 s của đồng hồ giả
+        return orig(job)
+
+    out = post(make_client(LocalRunner(overrides=over, check_result=slow)), req(tests, checker={"type": "custom", "code": CHECK_CODE}))
+    assert out.status_code == 200
+    # hạn tổng ≈ một hạn lô = 10 s + 50 ms x 5 = 10,25 s, tính từ lúc lô hỏng (đồng hồ giả: 6 s mỗi job). Ca 1 bắt đầu khi còn 10,25 s, ca 2 khi còn 4,25 s;
+    # tới ca 3 hạn đã hết → các ca chưa tới đều wrong
+    statuses = [r["status"] for r in out.json()["results"]]
+    assert statuses[:2] == ["ok", "ok"] and statuses[2:] == ["wrong"] * 3, statuses
+    assert [n for n, *_ in orig.seen] == [5, 1, 1]
+    # giới hạn của ca cuối trước hạn bị ép xuống phần còn lại của hạn tổng (không bao giờ > 10 s)
+    assert orig.seen[2][1] < orig.seen[1][1] <= 10_000
+
+
+def test_check_case_that_fails_alone_is_wrong_and_others_are_graded():
+    tests, over = bomb_tests(n=3, bomb_at=0)
+    out = post(make_client(LocalRunner(overrides=over, check_result=bomb_checker())), req(tests, checker={"type": "custom", "code": CHECK_CODE})).json()
+    assert [r["status"] for r in out["results"]] == ["wrong", "ok", "ok"] and out["score"] == 67
+
+
+def test_a_broken_checker_is_still_a_500_even_in_the_per_case_phase():
+    tests, over = bomb_tests()
+    batch_fail_then_broken = []
+
+    def run(job):
+        n = len(json.loads(job["tests"][0]["stdin"]))
+        batch_fail_then_broken.append(n)
+        if n > 1:
+            return {"compile_error": None, "results": [{"id": "x", **raw("timeout")}]}
+        return {"compile_error": None, "results": [{"id": "x", **raw("load_error", stderr="boom")}]}
+
+    r = post(make_client(LocalRunner(overrides=over, check_result=run)), req(tests, checker={"type": "custom", "code": CHECK_CODE}))
+    assert r.status_code == 500 and r.json() == {"detail": "judge internal error"} and batch_fail_then_broken == [4, 1]

@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from judge import JUDGE_VERSION
+from judge.jsonsize import MAX_BODY_VALUES, MAX_OUTPUT_VALUES, count_json_values
 from judge.runner.protocol import RunnerRejected, RunnerUnavailable
 
 from . import service
@@ -36,7 +37,7 @@ MIN_MAX_BODY_BYTES = 1024
 # Đo toàn đường POST /run (json.loads + model_validate + dựng stdin + chấm, gồm cả bản sao của TestClient), đỉnh RSS tăng thêm trên mỗi giá trị:
 # cạnh `[1234,5678]` 66-68 B, `[7]` 58, `[1,2]` 41, chuỗi 2 ký tự 72, float 61, số 7 chữ số 64. Trần 4 triệu giá trị ⇒ ≤ ~290 MiB mỗi yêu cầu:
 # prod 1 khe = 290 + nền ~60 = ~350 MiB trong 768m; pipeline 4 khe = 4 x 290 + 60 = ~1,2 GiB trong 1536m (body ≤ 8 MiB nên nhiều hình dạng còn thấp hơn).
-MAX_JSON_VALUES = 4_000_000
+MAX_JSON_VALUES = MAX_BODY_VALUES  # judge/jsonsize.py (stdlib): cùng quy tắc đếm với ngân sách output và với bộ chia lô của Task 6
 BODY_READ_TIMEOUT_S = 120.0
 MAX_CONCURRENCY = 32  # dưới số luồng mặc định của anyio (40): /health không bị đói luồng
 DEFAULT_SOCKET = "/run/judge/runner.sock"
@@ -124,6 +125,7 @@ def create_app(
     concurrency: int = 1,
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
     max_json_values: int = MAX_JSON_VALUES,
+    max_output_values: int = MAX_OUTPUT_VALUES,
     build_info: "dict | None" = None,
 ) -> FastAPI:
     if not isinstance(key, str) or not key.strip():
@@ -142,7 +144,7 @@ def create_app(
         t0 = time.monotonic()
         body = holder.pop()
         try:
-            if count_values and body.count(b",") + body.count(b"[") + body.count(b"{") > max_json_values:
+            if count_values and count_json_values(body) > max_json_values:
                 del body
                 return _error(413, "request has too many JSON values")  # trước khi parse: chưa tốn bộ nhớ nào cho cây đối tượng
             try:
@@ -161,7 +163,7 @@ def create_app(
             errors = semantic(req)
             if errors:
                 return _invalid(errors)
-            out = process(req, runner)
+            out = process(req, runner, max_output_values)
             service.log(summarize(out, req.language, len(req.tests), time.monotonic() - t0))
             return _json(200, out)
         except service.JobTooLarge:

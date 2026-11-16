@@ -196,9 +196,14 @@ def test_custom_checker_job():
     assert rs[0]["output"] == "[true, false]"
 
 
-def test_custom_checker_broken_code_gives_all_false():
+def test_custom_checker_broken_code_is_a_load_error_not_all_false():
+    # lỗi của gói kho (checker không nạp được) phải lộ ra (API trả 500), không được lặng lẽ chấm sai mọi ca; ngoại lệ ở từng ca vẫn chỉ là False cho ca đó
     cases = [{"inputs": [1], "expected": 3, "got": 6}]
-    rs = run_job("check", "python", "def check(:\n", [json.dumps(cases)], tl=5000)
+    for broken in ("def check(:\n", "x = 1\n", "check = 5\n", "raise ValueError('at import')\n", "import sys\nsys.exit(0)\n"):
+        rs = run_job("check", "python", broken, [json.dumps(cases)], tl=5000)
+        assert rs[0]["status"] == "load_error" and rs[0]["exit_code"] == 4 and rs[0]["output"] == "", (broken, rs[0])
+        assert "failed to load" in rs[0]["stderr"]
+    rs = run_job("check", "python", "def check(inputs, expected, got):\n    raise RuntimeError('per case')\n", [json.dumps(cases)], tl=5000)
     assert rs[0]["status"] == "ok" and json.loads(rs[0]["output"]) == [False]
 
 

@@ -90,10 +90,11 @@ Luồng: khoá → body (> `JUDGE_MAX_BODY_BYTES`: 413) → số giá trị JSON
 | Runner | `status` của API |
 |---|---|
 | `ok` + `{"value": v}` đúng kiểu `returns`, test không có `expected` | `ran` (chỉ trả `got`) |
-| `ok` + đúng kiểu + có `expected` | `ok` / `wrong` theo `checker` (custom: **một** job `check` cho cả lô các test đã chạy `ok` và có `expected`, dùng `checker.code`, hạn 10 s + 50 ms mỗi ca (tối đa 60 s); checker ném ngoại lệ ở một ca thì ca đó `wrong`; **job check hỏng** (quá hạn, hết bộ nhớ, lỗi nạp, trả sai hình) là lỗi của judge / gói kho: ghi một dòng đếm và trả **500** để BE báo `judge_error`) |
+| `ok` + đúng kiểu + có `expected` | `ok` / `wrong` theo `checker` (custom: **một** job `check` cho cả lô các test đã chạy `ok` và có `expected`, dùng `checker.code`, hạn 10 s + 50 ms mỗi ca (tối đa 60 s). Checker ném ngoại lệ ở một ca thì ca đó `wrong`. Lô quá hạn / hết bộ nhớ (do `got` của ứng viên rơi vào đường chậm / lớn của checker) **không** là lỗi của judge: chạy lại **từng ca** (mỗi ca 10 s / 1024 MB) trong một hạn tổng ≈ một hạn lô, ca hỏng khi chạy riêng hoặc chưa tới trước hạn là `wrong`, các test khác chấm bình thường. Chỉ **lỗi của chính checker** (không biên dịch / nạp được hoặc thiếu `check`: harness thoát mã 4 = `load_error`; harness chết; trả sai hình) là lỗi của judge / gói kho: ghi một dòng đếm và trả **500** để BE báo `judge_error`) |
 | `ok` nhưng không giải mã được `value`, thiếu `value`, sai kiểu (`3.0` cho `int`, `True` cho `int`, `NaN`, list lồng sai...) | `wrong`; nhóm trong `reveal` có `error: "kiểu trả về không khớp: cần <kiểu>"` |
 | `timeout`, `memory`, `runtime_error` | giữ nguyên |
 | `output_limit` (output quá trần hoặc hết ngân sách trả lời) | `runtime_error` |
+| `ok` nhưng `{"value": ...}` có quá nhiều giá trị JSON (ngân sách 4 triệu giá trị cho cả request, tiêu theo thứ tự test; đếm trên văn bản thô, **không parse**) | `runtime_error`; nhóm trong `reveal` có `error: "output vượt giới hạn"`. Các test sau vẫn được thử với phần ngân sách còn lại |
 | `load_error` ở **test thăm dò** | `compile_error`, **mọi** test `runtime_error`, các test còn lại không chạy. Thông điệp thật (<= 2 KB) chỉ khi test thăm dò thuộc nhóm trong `reveal`; không thì thông điệp hằng "không nạp được code (lỗi cú pháp hoặc thiếu hàm solution)" |
 | `load_error` ở test khác | `runtime_error`; stderr của nó chỉ xuất hiện ở `error` khi test thuộc nhóm trong `reveal` |
 
@@ -139,6 +140,7 @@ Hạn job gửi runner = Σ theo test (`time_limit_ms` + 1 s) + 20 s (biên dị
 | `JUDGE_SOCKET` | api, runner | mặc định `/run/judge/runner.sock` |
 | `JUDGE_STDIN` | api | `1` bật `/run_stdin` (chỉ overlay pipeline) |
 | `JUDGE_API_CONCURRENCY` | api | số yêu cầu chấm cùng lúc (1-32): prod 1, pipeline 4. API chạy **một** tiến trình uvicorn (semaphore nằm trong tiến trình) |
+| (hằng) `MAX_BODY_VALUES`, `MAX_OUTPUT_VALUES` | api | cùng 4 000 000, trong `judge/jsonsize.py` (stdlib; `count_json_values`). Task 6 dùng đúng hàm này để chia lô |
 | `JUDGE_MAX_BODY_BYTES` | api | trần byte của body: mặc định 16 MiB (prod, đặt tường minh trong compose); overlay pipeline 8 MiB (4 yêu cầu cùng lúc trong 1536m); tối đa 64 MiB (trần hợp đồng) |
 | `JUDGE_WORKERS`, `JUDGE_ALLOW_PARALLEL` | runner | prod 1 (chấm thật tuần tự); pipeline 4 + `JUDGE_ALLOW_PARALLEL=1` |
 
@@ -148,10 +150,18 @@ chấm trong luồng riêng (event loop không bị chặn, `/health` luôn tr�
 ## Bộ nhớ của API
 
 Mọi job mang `result_budget_bytes` (32 MiB cho `/run`, 64 MiB cho `/run_stdin`, 1 MiB cho job `check`): runner cắt trả lời theo byte đã mã hoá, test không còn vừa thì `output_limit`
-(→ `runtime_error`), nên API không nhận khung trả lời lớn hơn thế. Phần đắt là **body vào**: JSON được parse thành đối tượng Python và mức khuếch đại **phụ thuộc hình dạng**, không chỉ cỡ body.
-Đỉnh RSS tăng thêm của toàn đường `POST /run` (một test, runner giả, gồm cả bản sao của TestClient), body 6 MiB:
+(→ `runtime_error`). **Nhưng byte không phải thứ tốn bộ nhớ**: JSON được parse thành đối tượng Python và chi phí tỉ lệ với **số giá trị JSON**, phụ thuộc hình dạng (`[0],` là 5 byte cho 2 giá trị, ~110 byte
+đối tượng). Có hai đường parse dữ liệu không tin cậy, và cả hai đều bị chặn theo số giá trị bằng cùng một hàm (`judge/jsonsize.py`: `count(",") + count("[") + count("{")` trên văn bản thô, trước khi parse):
 
-| Hình dạng input | Trước (`model_validate_json`) | Sau (`json.loads` + `model_validate`, thả bản parse trước khi chờ runner) |
+1. **Body vào** (`/run`): <= `MAX_BODY_VALUES` = 4 000 000 (413 trước khi parse) và <= `JUDGE_MAX_BODY_BYTES` (16 MiB prod, 8 MiB pipeline). Do client (BE / dây chuyền) kiểm soát.
+2. **Output của ứng viên** (`{"value": ...}` trên fd 3, tới 16 MiB mỗi test): tổng <= `MAX_OUTPUT_VALUES` = 4 000 000 cho cả request, tiêu theo thứ tự test; test vượt phần còn lại là `runtime_error` và
+   **không bị parse**. Đường này do **ứng viên** kiểm soát: yêu cầu vài trăm byte `return [[0]] * 3_200_000` ở hai test ẩn từng khiến API giải mã cả hai (6,4 triệu giá trị mỗi output) và tăng **+963 MiB** (vượt 768m, OOM).
+   Ngoài ngân sách: `coerce` (sao chép cây) chỉ chạy khi kiểu trả về có `float`; `got` của test không thuộc nhóm `reveal` và không chờ checker custom được thả ngay sau khi so, trước khi giải mã test kế tiếp; job `check`
+   dựng từ văn bản JSON sẵn có của `inputs` (không giữ bản đã parse).
+
+Đo (đỉnh RSS tăng thêm của toàn đường `POST /run`, một test, runner giả, gồm bản sao của TestClient):
+
+| Hình dạng input, body 6 MiB | Trước (`model_validate_json`) | Sau (`json.loads` + `model_validate`, thả bản parse trước khi chờ runner) |
 |---|---|---|
 | cạnh `[1234,5678],` (`list[list[int]]`) | 258 MiB (43x) | 102 MiB (17x) |
 | `[7],` | 666 MiB (111x) | 176 MiB (29x) |
@@ -160,13 +170,22 @@ Mọi job mang `result_budget_bytes` (32 MiB cho `/run`, 64 MiB cho `/run_stdin`
 | float `1.5,` | 118 MiB (20x) | 92 MiB (15x) |
 | số nguyên rời | 60 MiB (10x) | 48 MiB (8x) |
 
+| Output của ứng viên (`list[list[int]]` nếu không ghi khác) | Trước | Sau |
+|---|---|---|
+| 2 test ẩn x 15,3 MiB (6,4 triệu giá trị mỗi output) | +963 MiB | +4 MiB (cả hai `runtime_error`, không parse) |
+| 2 test ẩn x 7,2 MiB (3 triệu giá trị mỗi output) | +457 MiB (giữ cả hai) | +149 MiB (test 1 so xong rồi thả; test 2 vượt phần còn lại của ngân sách) |
+| 1 test ẩn 9,3 MiB (3,9 triệu giá trị, sát ngân sách) | +402 MiB | +208 MiB |
+| 2 test `sample` (revealed, giữ `got` để trả về) 4,5 MiB, 1,9 triệu giá trị mỗi output | +283 MiB | +225 MiB (gồm bản JSON của phản hồi) |
+| `list[string]` 11,4 MiB (2 triệu giá trị) / `list[float]` 9,5 MiB (2 triệu) / `list[int]` 15,4 MiB (1,8 triệu) | +137 / +106 / +82 MiB | +107 / +106 / +68 MiB |
+
 Body danh sách cạnh 15,6 MiB (sát trần prod 16 MiB, 3,9 triệu giá trị): trước +641 MiB (vượt 768m: cgroup giết `judge-api`), sau +256 MiB (test hồi quy
-`test_edge_list_body_at_the_cap_stays_within_the_memory_budget` chặn ở 400 MiB). Mức khuếch đại tính theo **số giá trị JSON** chứ không theo byte, nên `/run` có thêm chặn độc lập hình dạng:
-`body.count(b",") + body.count(b"[") + body.count(b"{")` <= `MAX_JSON_VALUES` = **4 000 000**, kiểm trước khi parse (413). Số này suy ra từ phép đo: tối đa ~72 byte mỗi giá trị trên toàn đường
-(cạnh 66-68, `[7]` 58, chuỗi 2 ký tự 72, float 61), 4 triệu x 72 B ≈ 290 MiB mỗi yêu cầu. Cộng nền ~60 MiB: prod 1 khe ≈ 350 MiB trong 768m; pipeline 4 khe x 290 + 60 ≈ 1,2 GiB trong 1536m.
+`test_edge_list_body_at_the_cap_stays_within_the_memory_budget` chặn ở 400 MiB; `test_output_larger_than_the_value_budget_cannot_exhaust_api_memory` và `test_outputs_under_the_budget_are_decoded_one_at_a_time`
+chặn đường output ở 150 / 330 MiB). **Chọn 4 triệu cho cả hai ngân sách** (đầu trên của khoảng 2-4 triệu): chi phí xấu nhất đo được trên toàn đường là ~72 byte mỗi giá trị cho body (chuỗi 2 ký tự 72, cạnh 66-68,
+`[7]` 58) và ~59 byte cho output (lồng nhau 53, kèm bản JSON của phản hồi 59, chuỗi 53, float 53, số nguyên rời 38), nên 4 triệu giá trị ≤ ~290 MiB mỗi yêu cầu cho mỗi pha; hai pha nối tiếp nhau (body được thả
+trước khi chờ runner) nên đỉnh của một yêu cầu là max chứ không phải tổng. Nền ~60 MiB: prod 1 khe ≈ 350 MiB trong 768m; pipeline 4 khe x 290 + 60 ≈ 1,2 GiB trong 1536m. Một test hợp lệ trả được tới ~4 triệu giá trị
+(vd. 1 triệu cạnh) ở một request; 4 triệu là trần của CẢ request, nên một lô nhiều test trả output lớn sẽ có test cuối bị `runtime_error`: bộ chia lô phải đếm bằng `count_json_values`.
 Đo thật trong container (`memory.peak` của cgroup, gồm nền ~35 MiB): prod (16 MiB) cạnh 14,9 MiB / 3,9 triệu giá trị → 286 MiB; pipeline (8 MiB) `[7],` 7,2 MiB / 3,8 triệu giá trị → 238 MiB.
-Trần byte: `JUDGE_MAX_BODY_BYTES` 16 MiB ở prod, 8 MiB ở overlay pipeline (T6 gom lô theo cỡ đó). `/run_stdin` không đếm giá trị (không có trường `Any`; dấu phẩy trong `stdin` / `code` là văn bản) mà chỉ
-chặn theo byte; với stdout 40 MB đỉnh của API là 150 MiB.
+`/run_stdin` không đếm giá trị (không có trường `Any`, stdout là văn bản không parse; dấu phẩy trong `stdin` / `code` là văn bản) mà chỉ chặn theo byte; với stdout 40 MB đỉnh của API là 150 MiB.
 
 ## Cấu trúc đã có
 
@@ -266,11 +285,12 @@ Harness Python tự đọc JSON bằng module C `_json` và tự ghi cho các ki
 - **Cùng uid giữa các worker (chỉ stack pipeline).** Ứng viên của hai job chạy song song cùng uid 10001 nên thấy được file, pipe, tiến trình của nhau. Vì vậy chấm thật chạy
   `JUDGE_WORKERS=1` (runner từ chối khởi động với nhiều worker trừ khi `JUDGE_ALLOW_PARALLEL=1`, chỉ overlay pipeline đặt; dây chuyền chỉ chạy mã trong bộ dữ liệu / lời giải do Claude viết).
   Chấm thật song song sau này cần uid riêng cho mỗi worker.
-- **Bộ nhớ của API.** Ngân sách trả lời được chặn (32 / 64 MiB); body vào bị chặn theo byte (16 MiB prod, 8 MiB pipeline) và theo số giá trị JSON (4 triệu), nên một yêu cầu tốn tối đa ~290 MiB
-  (xem "Bộ nhớ của API"). Trần hợp đồng 64 MB là trần cứng; `JUDGE_MAX_BODY_BYTES` chỉ hạ được thấp hơn. Một body hợp lệ nhưng lớn hơn trần mới (vd. 20 MiB) nhận 413, không phải chấm.
+- **Bộ nhớ của API.** Ngân sách trả lời được chặn (32 / 64 MiB); body vào bị chặn theo byte (16 MiB prod, 8 MiB pipeline) và theo số giá trị JSON (4 triệu), **output của ứng viên cũng bị chặn theo số giá trị (4 triệu cho cả request)**,
+  nên một yêu cầu tốn tối đa ~290 MiB ở mỗi pha (xem "Bộ nhớ của API"). Trần hợp đồng 64 MB là trần cứng; `JUDGE_MAX_BODY_BYTES` chỉ hạ được thấp hơn. Một body hợp lệ nhưng lớn hơn trần mới (vd. 20 MiB) nhận 413, không phải chấm.
 - Một lần chấm giữ một khe cho tới khi job xong: runner không huỷ job khi API / client bỏ đi, nên yêu cầu bị client bỏ vẫn chiếm khe tới hạn của nó (Σ thời gian + 50 s).
-- Checker custom chạy cả lô trong một job `check` (hạn 10 s + 50 ms mỗi ca, tối đa 60 s): checker treo / hết bộ nhớ / lỗi nạp là lỗi của judge → 500 (BE báo `judge_error`), không phải `wrong`. Hệ quả: một `got` do ứng viên
-  tạo ra làm checker quá hạn cũng thành 500 thay vì `wrong` (bài toán nhiều đáp án với checker O(n^2) nên giữ checker nhanh). Checker là mã trong gói kho, vẫn chạy trong jail, không có quyền gì hơn ứng viên.
+- Checker custom chạy cả lô trong một job `check` (hạn 10 s + 50 ms mỗi ca, tối đa 60 s). Một `got` của ứng viên làm lô quá hạn / hết bộ nhớ thì các ca được chạy lại từng cái (10 s / 1024 MB mỗi ca, hạn tổng ≈ một hạn lô): ca hỏng
+  hoặc chưa tới là `wrong`, nên ứng viên không ép được `judge_error`; đổi lại một ca chậm đứng trước có thể làm các ca sau chưa tới hạn (`wrong`) — chỉ ảnh hưởng chính ứng viên đó. Checker không nạp được (hoặc thiếu `check`) → harness thoát
+  mã 4 → `load_error` → 500 (BE báo `judge_error`), không phải "mọi ca wrong"; gói kho phải qua kiểm định trước khi dùng. Checker là mã trong gói kho, vẫn chạy trong jail, không có quyền gì hơn ứng viên.
 - `expected: null` = vắng; nhóm `sample|basic|edge|large` bắt buộc có `expected` (422), để một lỗi của BE không biến test ẩn thành `ran` rồi bị bỏ khỏi điểm trong im lặng. Thông điệp lỗi nạp do ứng viên tự viết được nên
   chỉ tin ở test revealed (xem trên).
 - API không có TLS và xác thực chỉ bằng khoá dùng chung; cổng chỉ publish ở `127.0.0.1`. Đưa ra ngoài host thì phải đặt sau mạng nội bộ / proxy.
