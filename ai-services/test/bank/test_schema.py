@@ -113,7 +113,8 @@ def test_checker_in_meta_never_carries_code_and_converts_to_spec():
 def test_test_entry_validation():
     ok = {"id": "basic-001", "group": "basic", "sha256": "a" * 64, "bytes": 12, "covers": "n=1", "origin": "generator", "stored": True}
     assert schema.TestEntry.model_validate(ok).stored is True
-    for over in ({"origin": "random"}, {"group": "huge"}, {"sha256": "xyz"}, {"bytes": -1}):
+    assert schema.TestEntry.model_validate(ok).inputs_sha256 is None and schema.TestEntry.model_validate({**ok, "inputs_sha256": "b" * 64}).inputs_sha256 == "b" * 64
+    for over in ({"origin": "random"}, {"group": "huge"}, {"sha256": "xyz"}, {"bytes": -1}, {"inputs_sha256": "xyz"}):
         with pytest.raises(ValidationError):
             schema.TestEntry.model_validate({**ok, **over})
 

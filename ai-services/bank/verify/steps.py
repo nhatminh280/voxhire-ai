@@ -542,6 +542,12 @@ def step3_generate(ctx: VerifyContext) -> "tuple[list[Test], Step3Report]":
 
 # ---------------------------------------------------------------- đo giới hạn thời gian
 
+def ref_and_limit(slowest: float) -> "tuple[int, int]":
+    """(`ref_time_ms`, `time_limit_ms`) từ thời gian của test chậm nhất (trung vị mỗi test qua các lần đo, rồi max): `(ceil(slowest), max(1000, ceil(3 × slowest)))`.
+    MỘT chỗ định nghĩa công thức: `measure_time` (máy kiểm định) và `bank.calibrate` (máy chấm) cùng dùng. Không kẹp: người gọi tự so với `MAX_TIME_LIMIT_MS`."""
+    return math.ceil(slowest), max(1000, math.ceil(3 * slowest))
+
+
 def measure_time(ctx: VerifyContext, tests: "list[Test]") -> TimingReport:
     """Đo `ref_a.py` (và `ref_a.js` nếu `javascript` ∈ languages) trên nhóm `large` CỘNG mọi input `stress_large` (siêu tập: test có mục tiêu sinh từ input stress lớn vào nhóm
     large nên giới hạn phải đúng cho chúng): `measure_reps` lần mỗi input, trung vị mỗi input rồi max → `ref_time_ms[lang]`; `time_limit_ms[lang] = max(1000, ceil(3 × ref))`;
@@ -576,13 +582,13 @@ def measure_time(ctx: VerifyContext, tests: "list[Test]") -> TimingReport:
             if wrong:
                 raise StepFailed(f"ref_a ({sol.id}) gives a wrong answer on {wrong[0]} ({len(wrong)} large tests) while measuring the time")
         slowest = max(statistics.median(s) for s in samples)  # trung vị mỗi input rồi max qua input
-        limit = max(1000, math.ceil(3 * slowest))
+        ref, limit = ref_and_limit(slowest)
         if limit > MAX_TIME_LIMIT_MS:  # không bao giờ kẹp âm thầm: giới hạn thật sẽ ngắn hơn công thức → loại nhầm lời giải đúng
             raise StepFailed(
-                f"time limit vượt 20 000 ms: the {language} reference needs {math.ceil(slowest)} ms on large, so the limit would be {limit} ms "
+                f"time limit vượt 20 000 ms: the {language} reference needs {ref} ms on large, so the limit would be {limit} ms "
                 "(API maximum 20 000 ms); make the large tests smaller or the reference faster"
             )
-        return math.ceil(slowest), limit
+        return ref, limit
 
     kept = list(ctx.problem.meta.languages)
     for language in languages:

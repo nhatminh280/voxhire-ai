@@ -9,7 +9,7 @@ report.json, không xoá test đã commit. Mọi file ghi qua file tạm + đổ
 File ghi ra (mọi thứ chỉ gồm số đếm, mã bài, mã lời giải, mã test; không có code hay input):
   <problem_dir>/report.json                  status, fail_reasons, `languages` (ngôn ngữ còn mở: `build` dùng) + `languages_dropped`, judge {version, build_id}, dataset,
                                              verified_at, số lần gọi judge, giây theo bước, sha256 mọi file của gói (`package_files`) và mọi khối của bước
-  <problem_dir>/tests/manifest.json          {"problem_id", "version", "tests": [TestEntry]}: mã, nhóm, sha256, bytes, covers, origin, stored của MỌI test cuối cùng
+  <problem_dir>/tests/manifest.json          {"problem_id", "version", "tests": [TestEntry]}: mã, nhóm, sha256, inputs_sha256, bytes, covers, origin, stored của MỌI test cuối cùng
   <problem_dir>/tests/<nhóm>/NNN.json        test `stored`: commit vào repo. Sinh lại được (origin generator, hoặc có `regen` từ luồng stress) thì chỉ lưu khi bytes <= stored_max_bytes;
                                              còn lại (ví dụ của đề, test có mục tiêu sinh từ ca gốc) LUÔN lưu
   <data_dir>/built/<id>/tests/<nhóm>/NNN.json  MỌI test (cho `build`)
@@ -43,6 +43,11 @@ def digest_of(inputs: object, expected: object) -> "tuple[str, int]":
     """(sha256 hex, số byte) của JSON chuẩn tắc của một test."""
     data = canonical_json(inputs, expected).encode("utf-8")
     return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def inputs_digest(inputs: object) -> str:
+    """sha256 hex của JSON chuẩn tắc của RIÊNG `inputs` (`TestEntry.inputs_sha256`): `build` kiểm input sinh lại bằng generator / luồng stress, không cần `expected`."""
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 class _CountingJudge:
@@ -83,7 +88,7 @@ def _entry(t: Test, config: VerifyConfig) -> TestEntry:
     sha, nbytes = digest_of(t["inputs"], t["expected"])
     regenerable = t["origin"] == "generator" or t.get("regen") is not None  # build sinh lại được (generator / luồng stress) thì chỉ lưu khi nhỏ
     return TestEntry(
-        id=t["id"], group=t["group"], sha256=sha, bytes=nbytes, covers=t["covers"], origin=t["origin"], regen=t.get("regen"),
+        id=t["id"], group=t["group"], sha256=sha, inputs_sha256=inputs_digest(t["inputs"]), bytes=nbytes, covers=t["covers"], origin=t["origin"], regen=t.get("regen"),
         stored=not regenerable or nbytes <= config.stored_max_bytes,
     )  # fmt: skip
 
@@ -92,13 +97,25 @@ PACKAGE_FILES = ("problem.json", "adapter.py", "checker.py", "source.lock.json")
 PACKAGE_DIRS = ("refs", "gen", "wrong", "extra_correct", "variant")
 
 
+def _problem_json_digest(raw: bytes) -> str:
+    """sha256 của problem.json KHÔNG tính `approved`: người duyệt ghi `approved` sau khi kiểm định (và `build` đòi nó), việc đó không được làm báo cáo cũ đi.
+    Mọi trường khác (kể cả `step6_exclusions`) đổi thì hash đổi. Hash trên JSON chuẩn tắc (khoá sắp xếp), không phụ thuộc định dạng; không đọc được thì băm nguyên byte."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return hashlib.sha256(raw).hexdigest()
+    if isinstance(data, dict):
+        data.pop("approved", None)
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def package_files(problem_dir: Path) -> dict[str, str]:
-    """sha256 của mọi file của gói đã kiểm định (không gồm tests/ và report.json là đầu ra)."""
+    """sha256 của mọi file của gói đã kiểm định (không gồm tests/ và report.json là đầu ra). problem.json: hash không tính `approved` (xem `_problem_json_digest`)."""
     out: dict[str, str] = {}
     for name in PACKAGE_FILES:
         path = problem_dir / name
         if path.is_file():
-            out[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            out[name] = _problem_json_digest(path.read_bytes()) if name == "problem.json" else hashlib.sha256(path.read_bytes()).hexdigest()
     for d in PACKAGE_DIRS:
         for path in sorted((problem_dir / d).rglob("*")) if (problem_dir / d).is_dir() else []:
             if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":

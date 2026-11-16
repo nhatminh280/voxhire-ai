@@ -17,6 +17,16 @@ def problems_root() -> Path:
     return AI_SERVICES / "bank" / "problems"
 
 
+def dist_dir() -> Path:
+    """Gói kho `bank-<version>.json` do `build` ghi (không commit): ai-services/bank/dist."""
+    return AI_SERVICES / "bank" / "dist"
+
+
+def report_path() -> Path:
+    """Báo cáo tổng hợp `report` ghi (commit): ai-services/bank/BAO-CAO.md."""
+    return AI_SERVICES / "bank" / "BAO-CAO.md"
+
+
 def judge_key_file() -> Path:
     return AI_SERVICES / "judge" / ".env.judge"
 

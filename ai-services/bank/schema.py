@@ -151,7 +151,8 @@ class TestEntry(_Strict):
 
     id: NonEmpty
     group: Literal["sample", "basic", "edge", "large"]
-    sha256: Sha256
+    sha256: Sha256  # JSON chuẩn tắc của {"inputs", "expected"}
+    inputs_sha256: Sha256 | None = None  # JSON chuẩn tắc của riêng `inputs`: `build` kiểm input SINH LẠI (expected không sinh lại được nếu không chạy ref_a) bằng hash này
     bytes: int = Field(ge=0)
     covers: str
     origin: Literal["example", "generator", "targeted"]

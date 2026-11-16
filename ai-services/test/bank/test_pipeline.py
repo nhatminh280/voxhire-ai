@@ -68,8 +68,11 @@ def test_verify_writes_report_and_manifest(toy_env, js):
     assert list(on_disk["steps"]) == ["load", "exclusions", "step1", "corpus", "step3", "capacity", "timing", "step24", "step5", "capacity_final", "step6", "fairness"]
     assert all(set(v) == {"seconds", "judge_calls"} for v in on_disk["steps"].values()) and sum(v["judge_calls"] for v in on_disk["steps"].values()) == on_disk["judge_calls"]["total"]
     pf = on_disk["package_files"]  # M7: sha256 của mọi file của gói đã được kiểm định
-    for rel in ("problem.json", "adapter.py", "source.lock.json", "refs/ref_a.py", "refs/brute.py", "gen/generator.py", "gen/validator.py", "wrong/slow.py", "variant/solution_check.py"):
+    for rel in ("adapter.py", "source.lock.json", "refs/ref_a.py", "refs/brute.py", "gen/generator.py", "gen/validator.py", "wrong/slow.py", "variant/solution_check.py"):
         assert pf[rel] == sha_file(toy_env.dir / rel), rel
+    meta = json.loads((toy_env.dir / "problem.json").read_text(encoding="utf-8"))
+    meta.pop("approved")  # người duyệt ghi `approved` sau khi kiểm định: không tính vào hash của problem.json
+    assert pf["problem.json"] == hashlib.sha256(json.dumps(meta, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
     assert sorted(k for k in pf if k.startswith("wrong/")) == sorted(f"wrong/{p.name}" for p in (toy_env.dir / "wrong").iterdir()) and "report.json" not in pf and not any(k.startswith("tests/") for k in pf)
     assert not list(toy_env.dir.rglob("*.tmp*")) and not list(toy_env.data_dir.rglob("*.tmp*"))  # M3: không sót file tạm
     assert on_disk["tests"] == {"sample": 3, "basic": 10, "edge": 12, "large": 5} and on_disk["targeted"] == 0
@@ -83,6 +86,8 @@ def test_verify_writes_report_and_manifest(toy_env, js):
     for e in entries:
         group, name = e.id.split("/")
         assert e.group == group and re.fullmatch(r"[0-9a-f]{64}", e.sha256) and e.covers
+        body_inputs = json.loads((built / group / f"{name}.json").read_text(encoding="utf-8"))["inputs"]
+        assert e.inputs_sha256 == hashlib.sha256(json.dumps(body_inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest() != e.sha256  # Task 8: build kiểm input sinh lại bằng hash riêng
         file = built / group / f"{name}.json"  # MỌI test nằm ở built/
         assert sha_file(file) == e.sha256 and file.stat().st_size == e.bytes  # sha256 của file == sha256 trong manifest (JSON chuẩn tắc)
         body = json.loads(file.read_text(encoding="utf-8"))
@@ -316,6 +321,27 @@ def test_files_are_written_atomically(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         pipeline._atomic_write(target, "newer")
     assert target.read_text(encoding="utf-8") == "new" and [p.name for p in tmp_path.iterdir()] == ["report.json"]
+
+
+def test_inputs_digest_covers_only_the_inputs():
+    assert pipeline.inputs_digest([[1, 2]]) == pipeline.inputs_digest([[1, 2]]) and pipeline.inputs_digest([[1, 2]]) != pipeline.inputs_digest([[2, 1]])
+    assert pipeline.inputs_digest([{"b": 1, "a": 2}]) == pipeline.inputs_digest([{"a": 2, "b": 1}])
+    assert pipeline.inputs_digest([[1]]) == hashlib.sha256(b"[[1]]").hexdigest() and pipeline.inputs_digest([[1]]) != pipeline.digest_of([[1]], 3)[0]
+
+
+def test_package_digest_ignores_the_approval_but_nothing_else(toy_env):
+    """Người duyệt ghi `approved` vào problem.json SAU khi kiểm định: không được làm báo cáo cũ đi. Mọi sửa khác của problem.json (kể cả `step6_exclusions`) thì có."""
+    path = toy_env.dir / "problem.json"
+    before = pipeline.package_files(toy_env.dir)
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**meta, "approved": {"by": "reviewer", "at": "2026-11-17"}}, indent=4, sort_keys=True), encoding="utf-8")  # cả định dạng khác đi
+    assert pipeline.package_files(toy_env.dir) == before
+    for change in ({"statement": {**meta["statement"], "vi": meta["statement"]["vi"] + " "}}, {"step6_exclusions": [{"solution": "correct/001", "reason": "reviewed"}]}, {"version": 2}):
+        path.write_text(json.dumps({**meta, **change}), encoding="utf-8")
+        assert pipeline.package_files(toy_env.dir)["problem.json"] != before["problem.json"], change
+        assert {k: v for k, v in pipeline.package_files(toy_env.dir).items() if k != "problem.json"} == {k: v for k, v in before.items() if k != "problem.json"}
+    path.write_text("not json", encoding="utf-8")
+    assert pipeline.package_files(toy_env.dir)["problem.json"] == hashlib.sha256(b"not json").hexdigest()  # không đọc được thì băm nguyên byte
 
 
 def test_canonical_digest_is_independent_of_key_order():

@@ -1,7 +1,7 @@
 """CLI de dây chuyền kho đề. Chạy từ ai-services/:  .venv/bin/python -I bank/cli.py <lệnh> [tuỳ chọn]
 
-Lệnh hiện có: fetch, candidates, extract, verify. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới (Task 8: build,
-calibrate, report). Tuỳ chọn chung (đứng trước hoặc sau tên lệnh đều được): --problems-root, --data-dir, --judge-url, --judge-key-file.
+Lệnh hiện có: fetch, candidates, extract, verify, build, calibrate, report. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới.
+Tuỳ chọn chung (đứng trước hoặc sau tên lệnh đều được): --problems-root, --data-dir, --judge-url, --judge-key-file.
 """
 import argparse
 import json
@@ -171,6 +171,71 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"{pid}: judge calls run={report.judge_calls['run']} run_stdin={report.judge_calls['run_stdin']}, {report.wall_seconds}s")
     print(f"{pid}: {report.status}" + ("" if report.status == "pass" else " - " + "; ".join(report.fail_reasons)))
     return 0 if report.status == "pass" else 1
+
+
+@command(
+    "build", "dựng gói kho bank/dist/bank-<version>.json từ các bài đã kiểm định (pass, báo cáo còn mới, đã duyệt); bài chưa duyệt chỉ vào được với --allow-unreviewed (gói nháp)",
+    arg("--version", dest="bank_version", required=True, help="phiên bản gói, ví dụ 1 hoặc 2026.11 (tên file bank-<version>.json)"),
+    arg("--allow-unreviewed", action="store_true", help="cho bài chưa `approved` vào gói; gói có draft: true"),
+    arg("--out", type=Path, default=None, help="thư mục ghi (mặc định bank/dist/)"),
+)  # fmt: skip
+def cmd_build(args: argparse.Namespace) -> int:
+    from bank.build import build_bundle
+
+    path = build_bundle(args.problems_root, args.bank_version, args.out or paths.dist_dir(), args.allow_unreviewed, data_dir=args.data_dir, log=print)
+    bundle = json.loads(path.read_text(encoding="utf-8"))  # chỉ để đếm (và chứng tỏ file ghi ra đọc lại được)
+
+    def mb(nbytes: int) -> str:
+        return f"{nbytes / 1024 ** 2:.2f} MB"
+
+    total_tests = 0
+    for p in bundle["problems"]:
+        n = sum(len(group) for group in p["tests"].values())
+        total_tests += n
+        size = len(json.dumps(p, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        print(f"  {p['id']} v{p['version']}: {n} tests, {', '.join(p['languages'])}, {mb(size)}")
+    draft = " (draft: has unreviewed problems)" if bundle["draft"] else ""
+    print(f"{path}: {len(bundle['problems'])} problems, {total_tests} tests, {mb(path.stat().st_size)}{draft}")
+    return 0
+
+
+@command(
+    "calibrate", "đo ref_a của gói kho trên judge của máy này để đặt giới hạn thời gian theo máy chấm; ghi <bank>.calibrate.json (hoặc --out); thoát 2 khi lỗi môi trường",
+    arg("--bank", type=Path, required=True, help="gói kho bank-<version>.json (do build ghi)"),
+    arg("--out", type=Path, default=None, help="file kết quả (mặc định cạnh gói: bank-<version>.calibrate.json)"),
+)  # fmt: skip
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    from bank import calibrate as cal
+    from bank.verify import pipeline, runs
+    from judge.client import JudgeClient, JudgeError, load_key
+
+    try:
+        key = load_key(args.judge_key_file)
+    except (OSError, ValueError):
+        print(f"error: cannot read the judge key file {args.judge_key_file}", file=sys.stderr)  # không bao giờ in nội dung file
+        return 2
+    try:
+        with JudgeClient(args.judge_url, key) as judge:
+            result = cal.calibrate(args.bank, judge)  # reps = 3
+    except (JudgeError, runs.RunError) as e:
+        print("error: " + " ".join(str(e).split()), file=sys.stderr)  # judge không tới được / lỗi giữa chừng: môi trường, không ghi gì
+        return 2
+    out = args.out or args.bank.with_suffix(".calibrate.json")
+    pipeline._atomic_write(out, json.dumps(result, indent=1, ensure_ascii=False) + "\n")
+    print(f"calibrate {result['bank_version']}: {len(result['problems'])} measured, {len(result['unsupported'])} unsupported -> {out}")
+    for u in result["unsupported"]:
+        print(f"  unsupported {u['id']} {u['language']}: {u['reason']}")
+    return 0
+
+
+@command("report", "tổng hợp report.json của mọi bài thành bank/BAO-CAO.md (kill rate vòng 0 / cuối so với baseline, loại nhầm, caveat)", arg("--out", type=Path, default=None, help="file ghi (mặc định bank/BAO-CAO.md)"))
+def cmd_report(args: argparse.Namespace) -> int:
+    from bank.report_md import write_bao_cao
+
+    out = args.out or paths.report_path()
+    n = write_bao_cao(args.problems_root, out)
+    print(f"BAO-CAO: {n} problems -> {out}")
+    return 0
 
 
 if __name__ == "__main__":
