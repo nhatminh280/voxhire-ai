@@ -44,6 +44,7 @@ from app.orchestrator.errors import BadRequest, Conflict, UnsafeId, safe_errors
 from app.orchestrator.fsm import hr_reminder_due, mic_line_due, silent
 from app.orchestrator.graph import Session
 from app.orchestrator.hr_decision import hr_decision_of
+from app.orchestrator.outbox import MemoryOutbox, Outbox
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
 from app.orchestrator.registry import MemoryRegistry, Registry
@@ -165,7 +166,8 @@ class SessionStore(SweepMixin):
     def __init__(self, ports_factory: PortsFactory, checkpointer: BaseCheckpointSaver,
                  clock: Callable[[], float] = time.time, rules: TimingRules | None = None,
                  report_dir: Path | None = Path("logs/orchestrator-reports"),
-                 skip_idle_ticks: bool = True, registry: Registry | None = None) -> None:
+                 skip_idle_ticks: bool = True, registry: Registry | None = None,
+                 outbox: Outbox | None = None) -> None:
         self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
         self._checkpointer = checkpointer
         self._clock = clock
@@ -198,6 +200,18 @@ class SessionStore(SweepMixin):
         # Spec 3.6: v2 sessions in a room, with the time of their worker's last event. Only the worker's own
         # calls move ``last_at``; read and written in the event loop, the checks that act on it under the session lock.
         self._watch: dict[str, Watch] = {}
+        # Webhook queue (spec 5.3; not ``_outbox``, the worker's mailbox). The graph step builds each step's
+        # webhooks into the checkpoint; ``_sync_outbox`` copies them here after the step (F19). ``_webhook_hw``: the
+        # highest seq known to be in the queue per session, read lazily from it. ``_unsynced``: ids whose copy
+        # failed (or that a restart has not checked yet); its own set, because a good row write clears
+        # ``_unindexed`` and would erase the repair hook (F2). ``webhook_wake``: set by the copy, awaited by the
+        # delivery loop; made inside the running loop (``None`` until then).
+        self.webhook_outbox: Outbox = outbox if outbox is not None else MemoryOutbox()
+        self._webhook_hw: dict[str, int] = {}
+        self._unsynced: set[str] = set()
+        self.webhook_wake: asyncio.Event | None = None
+        # What ``_index`` wrote last per id, so an unchanged row is not written again (F28): ``None`` = dropped.
+        self._indexed: dict[str, tuple[str, float | None, str | None] | None] = {}
 
     # ----- public API ------------------------------------------------------------------
 
@@ -358,6 +372,7 @@ class SessionStore(SweepMixin):
                 return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
             except Exception as exc:
                 self._unindexed.add(interview_id)  # the event may be in the checkpoint: the sweep rewrites the row
+                self._unsynced.add(interview_id)  # ... and copies its webhooks
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
 
@@ -561,6 +576,7 @@ class SessionStore(SweepMixin):
                      "hr_decision": hr_decision_of(ctx)}
         state = ctx.state.value
         if index:  # before the report: a failing report write must not skip the row (C1)
+            await self._sync_outbox(session, ctx)  # first: a row is dropped only once its webhooks are queued
             await self._index(ctx)
         if state in _REPORT_STATES:
             await asyncio.to_thread(self._write_report, ctx)
@@ -572,23 +588,75 @@ class SessionStore(SweepMixin):
                                          if fx.get("type") == "reply_retracted"),
                            progress=progress, hr_questions=hr_questions_of(ctx), last_seq=ctx.webhook_seq, **extra)
 
+    async def _sync_outbox(self, session: Session, ctx: InterviewContext) -> bool:
+        """Copy the webhooks the checkpoint holds and the queue does not into ``webhook_outbox``; ``False`` on failure.
+
+        Everything above the queue's high-water mark is copied: the last step's list (``last_webhooks``) when it starts
+        exactly at ``hw + 1`` and ends at ``ctx.webhook_seq``, else the history walk ``webhooks_since(hw)`` (a call can
+        run several steps, and a crash can leave a gap). ``enqueue`` skips what is already there, so a copy is safe to
+        repeat. A failure never fails the call (the event is in the checkpoint): the id goes into ``_unsynced``, which
+        keeps its row open and makes the next sweep copy again; logged at ERROR with the class name only, throttled.
+        A v1 session has no webhooks.
+        """
+        if ctx.spec is None:
+            return True
+        sid = ctx.interview_id
+        try:
+            hw = self._webhook_hw.get(sid)
+            if hw is None:
+                hw = await asyncio.to_thread(self.webhook_outbox.high_water, sid)
+            if ctx.webhook_seq > hw:
+                now = self._clock()
+
+                def copy_hooks() -> int:  # one thread: the checkpoint read and the write
+                    hooks = session.last_webhooks
+                    if not (hooks and hooks[0]["seq"] == hw + 1 and hooks[-1]["seq"] == ctx.webhook_seq):
+                        hooks = session.webhooks_since(hw)
+                    return self.webhook_outbox.enqueue(hooks, now)
+
+                await asyncio.to_thread(copy_hooks)
+                hw = ctx.webhook_seq
+                if self.webhook_wake is not None:
+                    self.webhook_wake.set()
+            self._webhook_hw[sid] = max(hw, self._webhook_hw.get(sid, 0))
+            self._unsynced.discard(sid)
+            self._sweep_failures.pop(f"sync:{sid}", None)
+            return True
+        except Exception as exc:
+            self._unsynced.add(sid)
+            failures = self._sweep_failures[f"sync:{sid}"] = self._sweep_failures.get(f"sync:{sid}", 0) + 1
+            if log_failure_count(failures):
+                logger.error("session %s: webhooks not copied to the outbox (%s), %d in a row", sid,
+                             type(exc).__name__, failures)
+            return False
+
     async def _index(self, ctx: InterviewContext) -> None:
         """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).
 
         A failing registry does not fail the call (the event is already in the checkpoint): the id goes into
-        ``_unindexed`` and is logged at ERROR (class name only, throttled); the next sweep round writes the row again."""
+        ``_unindexed`` and is logged at ERROR (class name only, throttled); the next sweep round writes the row again.
+        A session whose webhooks are not all queued yet (``_unsynced``) keeps its row, written as an open one, so a
+        restart or the next sweep can still find it. A row equal to the last one written is not written again; the
+        remembered write is updated only after the registry took it, and ``_watch`` is kept up to date regardless."""
         sid = ctx.interview_id
         if ctx.spec is not None and ctx.state in _ROOM_STATES:
             self._watch.setdefault(sid, Watch(last_at=self._clock()))  # entered the room: the worker has 15 s to show
         else:
             self._watch.pop(sid, None)
+        drop = ctx.state in (S.completed, S.canceled) and sid not in self._unsynced
+        if drop:
+            wanted = None
+        else:
+            wanted = (ctx.state.value, sweep_due_at(ctx, self._rules),
+                      ctx.spec.session_type.value if ctx.spec is not None else None)
+        if sid in self._indexed and self._indexed[sid] == wanted and sid not in self._unindexed:
+            return
         try:
-            if ctx.state in (S.completed, S.canceled):
+            if wanted is None:
                 await asyncio.to_thread(self.registry.drop_open, sid)
             else:
-                session_type = ctx.spec.session_type.value if ctx.spec is not None else None
-                await asyncio.to_thread(self.registry.upsert_open, sid, ctx.state.value,
-                                        sweep_due_at(ctx, self._rules), session_type)
+                await asyncio.to_thread(self.registry.upsert_open, sid, *wanted)
+            self._indexed[sid] = wanted
             self._unindexed.discard(sid)
             self._sweep_failures.pop(f"index:{sid}", None)
         except Exception as exc:

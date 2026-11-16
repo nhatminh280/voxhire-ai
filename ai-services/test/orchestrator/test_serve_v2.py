@@ -1,7 +1,10 @@
 """HTTP server v2: contract header, service keys per caller, error codes, no input echoed (spec 2, 2.1, 4)."""
 
+import asyncio
 import logging
+import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
@@ -11,8 +14,9 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
 from app.orchestrator.graph import Session
-from app.orchestrator.serve import FAILED_AFTER_APPLY, _contract_config, build_app
+from app.orchestrator.serve import FAILED_AFTER_APPLY, _contract_config, _webhook_config, build_app
 from app.orchestrator.sessions import SessionStore
+from app.orchestrator.webhook_sender import DeliveryResult, WebhookConfig
 from test.orchestrator.factories import V2_T0, FakeClock, make_spec
 
 KEYS = ServiceKeys(backend="be-secret", worker="wk-secret")
@@ -364,3 +368,96 @@ def test_code_snapshot_with_file_paths_is_refused_without_echoing_them(client):
     for headers in (HB, HW):  # a v1-only event: refused before its body is read
         r = client.post(EVENTS, json=event, headers=headers)
         assert r.status_code == 422 and "SECRET" not in r.text and "path.py" not in r.text
+
+
+# ----- webhooks: config and the delivery loop -----------------------------------------------------------
+
+
+def test_webhook_config():
+    assert _webhook_config({}) is None
+    assert _webhook_config({"BACKEND_WEBHOOK_URL": "   ", "BACKEND_WEBHOOK_KEY": "k"}) is None
+    config = _webhook_config({"BACKEND_WEBHOOK_URL": " http://be.invalid/hook ", "BACKEND_WEBHOOK_KEY": " k1 "})
+    assert config == WebhookConfig(url="http://be.invalid/hook", key="k1")
+    for env in ({"BACKEND_WEBHOOK_URL": "http://be.invalid/hook"},
+                {"BACKEND_WEBHOOK_URL": "http://be.invalid/hook", "BACKEND_WEBHOOK_KEY": "  "}):
+        with pytest.raises(ValueError) as err:
+            _webhook_config(env)
+        assert "BACKEND_WEBHOOK_KEY" in str(err.value) and "be.invalid" not in str(err.value)
+
+
+class _ScriptedSender:
+    """``deliver_once`` answers the scripted results, then ``DeliveryResult(0, 0, 0)``; raises ``fail`` once if set."""
+
+    def __init__(self, results, fail=None):
+        self.results, self.calls, self.fail = list(results), 0, fail
+
+    async def deliver_once(self):
+        self.calls += 1
+        if self.fail is not None:
+            fail, self.fail = self.fail, None
+            raise fail
+        return self.results.pop(0) if self.results else DeliveryResult(0, 0, 0)
+
+
+async def _until(predicate, timeout=2.0):
+    end = time.monotonic() + timeout
+    while not predicate() and time.monotonic() < end:
+        await asyncio.sleep(0.005)
+    assert predicate()
+
+
+async def test_deliverer_loops_while_it_is_sending_then_waits(monkeypatch):
+    from app.orchestrator import serve
+    monkeypatch.setattr(serve, "DELIVER_S", 30.0)
+    store = make_store()
+    sender = _ScriptedSender([DeliveryResult(2, 0, 0), DeliveryResult(0, 0, 1), DeliveryResult(1, 0, 0)])
+    task = asyncio.create_task(serve._deliverer(sender, store))
+    try:
+        await _until(lambda: store.webhook_wake is not None)
+        await asyncio.sleep(0.05)
+        assert sender.calls == 0  # waits for a wake (or DELIVER_S)
+        store.webhook_wake.set()
+        await _until(lambda: sender.calls == 4)  # three passes that did something, one empty
+        await asyncio.sleep(0.05)
+        assert sender.calls == 4
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_deliverer_survives_a_failing_pass_and_logs_only_the_class(monkeypatch, caplog):
+    from app.orchestrator import serve
+    monkeypatch.setattr(serve, "DELIVER_S", 0.01)
+    sender = _ScriptedSender([DeliveryResult(1, 0, 0)], fail=RuntimeError("http://be.invalid/secret"))
+    task = asyncio.create_task(serve._deliverer(sender, make_store()))
+    try:
+        with caplog.at_level(logging.INFO):
+            await _until(lambda: sender.calls >= 4)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert errors and all("RuntimeError" in m and "secret" not in m for m in errors)
+
+
+def test_the_app_delivers_queued_webhooks_in_the_background():
+    from app.orchestrator.outbox import MemoryOutbox
+    from app.orchestrator.webhook_sender import WebhookSender
+    got = []
+
+    def be(request: httpx.Request) -> httpx.Response:
+        got.append(request.content)
+        return httpx.Response(200)
+
+    clock = FakeClock(V2_T0)
+    outbox = MemoryOutbox()
+    store = SessionStore(mock_ports, MemorySaver(), clock, rules=TimingRules(), outbox=outbox)
+    sender = WebhookSender(outbox, WebhookConfig(url="http://be.invalid/hook", key="k"), clock,
+                           transport=httpx.MockTransport(be))
+    with TestClient(build_app(store, contract="v2", keys=KEYS, sender=sender)) as c:
+        _create(c)
+        assert c.post(EVENTS, json={"type": "candidate_joined", "event_id": "e-join"}, headers=HW).status_code == 200
+        end = time.monotonic() + 3
+        while outbox.pending_count() and time.monotonic() < end:
+            time.sleep(0.01)
+        assert outbox.pending_count() == 0 and len(got) >= 1

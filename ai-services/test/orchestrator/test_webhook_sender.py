@@ -22,6 +22,18 @@ URL = "http://backend.invalid/secret-path/webhooks"
 KEY = "super-secret-key-123"
 
 
+@pytest.fixture
+def quiet_http_loggers():
+    """What ``serve.main`` does at start-up: httpx / httpcore log request URLs at INFO, so they are kept at WARNING."""
+    names = ("httpx", "httpcore")
+    old = {name: logging.getLogger(name).level for name in names}
+    for name in names:
+        logging.getLogger(name).setLevel(logging.WARNING)
+    yield
+    for name, level in old.items():
+        logging.getLogger(name).setLevel(level)
+
+
 def _hook(session_id: str, seq: int) -> dict:
     return {"event_id": f"{session_id}-{seq}", "seq": seq, "type": "session.state_changed", "session_id": session_id,
             "application_id": "app-1", "ts": "2026-11-17T00:00:00Z",
@@ -69,8 +81,9 @@ def test_backoff_doubles_and_caps():
     assert backoff_s(500, 300) == 300  # no overflow-sized work
 
 
-def test_config_repr_hides_key():
-    assert KEY not in repr(WebhookConfig(url=URL, key=KEY))
+def test_config_repr_hides_url_and_key():
+    text = repr(WebhookConfig(url=URL, key=KEY))
+    assert KEY not in text and "secret-path" not in text and "backend.invalid" not in text
 
 
 async def test_headers_and_body():
@@ -235,7 +248,7 @@ async def test_backend_down_then_up_delivers_in_order():
     assert outbox.dead("a") == [] and outbox.dead("b") == []
 
 
-async def test_log_never_has_url_key_or_body(caplog):
+async def test_log_never_has_url_key_or_body(caplog, quiet_http_loggers):
     outcomes = iter([503, httpx.ConnectError(f"cannot reach {URL} key={KEY}"), 400, 200])
     backend = Backend(lambda req, n: next(outcomes))
     sender, outbox, clock = _make(backend, [_hook("a", 1), _hook("b", 1), _hook("c", 1), _hook("d", 1)])

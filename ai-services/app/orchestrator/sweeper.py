@@ -2,7 +2,8 @@
 
 ``SweepMixin`` holds what ``SessionStore`` does for sessions nobody is calling: the ``tick`` sweep of due
 rows, the worker-lost check, the rewrite of rows that failed to be written, and the startup ``reopen``. It
-uses the store's state (``_watch``, ``_unindexed``, ``_sweep_failures``, ``registry``) and its ``send``.
+uses the store's state (``_watch``, ``_unindexed``, ``_unsynced``, ``_indexed``, ``_sweep_failures``, ``registry``)
+and its ``send``, ``_sync_outbox`` and ``_index``.
 """
 
 from __future__ import annotations
@@ -88,6 +89,7 @@ class SweepMixin:
                 ticked += 0 if view.idle else 1  # a stale row (the session was not due after all) is not a tick
                 self._sweep_failures.pop(session_id, None)
             except KeyError:  # no checkpoint any more: nothing to tick, and the row would be tried every round
+                self._indexed.pop(session_id, None)
                 await asyncio.to_thread(self.registry.drop_open, session_id)
                 logger.warning("sweep: session %s has no checkpoint, row dropped", session_id)
             except Exception as exc:  # one bad session must not stop the sweep
@@ -118,6 +120,7 @@ class SweepMixin:
                 self._sweep_failures.pop(key, None)
             except KeyError:
                 self._watch.pop(session_id, None)
+                self._indexed.pop(session_id, None)
                 await asyncio.to_thread(self.registry.drop_open, session_id)
                 logger.warning("sweep: session %s has no checkpoint, row dropped", session_id)
             except Exception as exc:  # one bad session must not stop the round
@@ -129,11 +132,14 @@ class SweepMixin:
         return lost
 
     async def _reindex_failed(self) -> None:
-        """Write again the rows ``_index`` could not write; an id stays in ``_unindexed`` until its write works.
+        """Write again the rows ``_index`` could not write, and copy again the webhooks ``_sync_outbox`` could not copy.
 
-        A session that ended is not kept in memory (as in ``_view``). A failure is logged like a failed tick: the
-        1st, 10th, 100th... in a row, then the count starts again."""
-        for session_id in list(self._unindexed):
+        An id stays in ``_unindexed`` until its row write works and in ``_unsynced`` until its webhooks are queued
+        (separate sets: a good row write must not erase the copy repair, F2). The copy comes first, so a session that
+        ended loses its row only when its last webhook is queued. A session that ended is not kept in memory (as in
+        ``_view``). A failure is logged like a failed tick: the 1st, 10th, 100th... in a row, then the count starts
+        again."""
+        for session_id in sorted(self._unindexed | self._unsynced):
             key = f"reindex:{session_id}"  # ids have no ':', so this never meets a tick's count
             try:
                 async with self._lock(session_id):
@@ -141,10 +147,14 @@ class SweepMixin:
                     ctx = await self._ctx(session)
                     if ctx.state.value in END_STATES:
                         self._sessions.pop(session_id, None)
+                    await self._sync_outbox(session, ctx)  # a failure stays in ``_unsynced`` and keeps the row open
                     await self._index(ctx)
                 self._sweep_failures.pop(key, None)
             except KeyError:  # no checkpoint any more: there is no row to keep
                 self._unindexed.discard(session_id)
+                self._unsynced.discard(session_id)
+                self._indexed.pop(session_id, None)
+                self._sweep_failures.pop(f"sync:{session_id}", None)
                 self._sweep_failures.pop(key, None)
                 self._sweep_failures.pop(f"index:{session_id}", None)
                 await asyncio.to_thread(self.registry.drop_open, session_id)
@@ -158,13 +168,16 @@ class SweepMixin:
         """At startup: read the open rows of the registry once; returns how many there are.
 
         A row needs no session in memory (``sweep_due`` opens it from its checkpoint when it is due), so nothing is
-        loaded here. Every row is also put in ``_unindexed``: a crash between an event and its row write
-        leaves a stale row that nothing remembers, so the first sweep rewrites them all. A v2 row (it has a
+        loaded here. Every row is also put in ``_unindexed`` (and a v2 one in ``_unsynced``): a crash between an
+        event and its row write leaves a stale row that nothing remembers, so the first sweep rewrites them all and
+        checks the webhook queue of each v2 session against its checkpoint. A v2 row (it has a
         ``session_type``) in a room state starts its worker clock now: whatever the
         worker did before the restart is unknown, so it gets the full ``worker_lost_notice_s`` (spec 3.6)."""
         rows = await asyncio.to_thread(self.registry.open_rows)
         now = self._clock()
         self._unindexed.update(row.session_id for row in rows)  # the first sweep rewrites each row from its checkpoint
+        # ... and checks the webhook queue of each v2 session against its checkpoint (a crash can leave it short)
+        self._unsynced.update(row.session_id for row in rows if row.session_type is not None)
         for row in rows:
             if row.session_type is not None and row.state in _ROOM_VALUES:
                 self._watch[row.session_id] = Watch(last_at=now)

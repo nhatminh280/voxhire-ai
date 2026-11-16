@@ -24,17 +24,15 @@ from app.orchestrator.outbox import Outbox, WebhookRow
 
 logger = logging.getLogger(__name__)
 
-# httpx logs "HTTP Request: POST <url>" at INFO; the URL must not reach the logs.
-logging.getLogger("httpx").setLevel(logging.WARNING)
-
 CONTRACT_VERSION = "2.0"
 
 
 @dataclass(frozen=True)
 class WebhookConfig:
-    """Where and how the webhooks go out. ``key`` is the ``BACKEND_WEBHOOK_KEY`` value; never shown in ``repr``."""
+    """Where and how the webhooks go out. ``url`` and ``key`` (``BACKEND_WEBHOOK_URL`` / ``_KEY``) are never shown in ``repr``.
+    httpx logs the URL of each request at INFO: ``serve.main`` keeps its loggers at WARNING."""
 
-    url: str
+    url: str = field(repr=False)
     key: str = field(repr=False)
     timeout_s: float = 5.0
     max_age_s: float = 86_400
