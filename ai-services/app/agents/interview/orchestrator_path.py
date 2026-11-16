@@ -16,7 +16,7 @@ from typing import Literal
 
 import httpx
 
-from app.contracts import trim_asr
+from app.contracts import INTERVIEWER_ID_PATTERN, trim_asr
 from app.orchestrator.actions import END_STATES, FAILED_LINE
 
 logger = logging.getLogger(__name__)
@@ -57,6 +57,13 @@ _CUT_POLL_S = 0.25
 # C1: end states after which the worker leaves but does not end the backend interview: the candidate left and
 # did not come back, so HR decides (a clean leave and a network drop behave the same).
 NO_BACKEND_END = frozenset({"awaiting_hr"})
+# F1 (v2, screening/ai): while a tick is held back (the candidate or the AI is speaking) the worker would send nothing
+# for tens of seconds, and the server reads that as a lost worker (spec 3.6, 15 s). After this long without any call
+# it reads the session with the worker key instead: a sighting of the worker, no event, no FSM effect.
+KEEPALIVE_S = 5.0  # (Claude chọn)
+OBSERVED_TEXT_MAX = 4000  # InterviewerSpoke.text
+OBSERVED_NAME_MAX = 200  # InterviewerSpoke.name
+_INTERVIEWER_ID = re.compile(INTERVIEWER_ID_PATTERN)
 
 
 def mergeable(actions: list[dict]) -> bool:
@@ -86,6 +93,35 @@ def supersede(prev: dict, nxt: dict) -> dict:
 
 class OrchestratorUnavailable(Exception):
     """The Orchestrator could not be reached to create the session (the caller falls back)."""
+
+
+def _why(exc: Exception) -> str:
+    """What to log about a failed call: the class and, for an HTTP answer, its status; never the message (it can
+    carry a URL) and never the body."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return f"{type(exc).__name__}({status})" if status is not None else type(exc).__name__
+
+
+def v2_bootstrap_events(state: str, silent: bool, t0: float | None) -> list[dict]:
+    """The events a v2 worker sends first, by the state it finds (spec 11.9, R20); ``silent`` is oa / quan_sat.
+
+    screening/ai: as v1 (a new worker mid-session leaves and rejoins so the server repeats the open question).
+    oa / quan_sat: nobody is told the candidate left; one ``tick`` is enough to clear ``worker_lost``, also in the
+    quiz. Nothing in ``precheck`` (the front end drives it) and nothing in an end state (the worker just leaves).
+    ``t0`` (the room's proctor origin) goes into ``candidate_joined`` only when known."""
+    if state in END_STATES:
+        return []
+    if state == "scheduled":
+        return [{"type": "candidate_joined", **({"t0": t0} if t0 is not None else {})}]
+    if state == "disconnected":
+        return [{"type": "candidate_rejoined"}]
+    if state in ("in_qa", "in_coding", "in_closing"):
+        if silent:
+            return [{"type": "tick"}]
+        return [{"type": "candidate_left"}, {"type": "candidate_rejoined"}]
+    if state == "in_quiz":
+        return [{"type": "tick"}] if silent else []
+    return []  # precheck and anything unknown
 
 
 def _asr_wire_ok(segments: list) -> bool:
@@ -214,11 +250,20 @@ class OrchestratorDriver:
                  on_vocabulary: Callable[[list[str]], Awaitable[None]] | None = None,
                  asr_in_flight: Callable[[], int] | None = None,
                  undelivered_finals: Callable[[], int] | None = None,
-                 contract: Literal["v1", "v2"] = "v1", event_ids: EventIds | None = None) -> None:
+                 contract: Literal["v1", "v2"] = "v1", event_ids: EventIds | None = None,
+                 t0: Callable[[], float | None] = lambda: None,
+                 candidate_in_room: Callable[[], bool] = lambda: True) -> None:
         self._client = client
         # v2: every event but ``tick`` carries an ``event_id`` (one EventIds per job, shared by all senders)
         self._v2 = contract == "v2"
         self._event_ids = (event_ids or EventIds(interview_id)) if self._v2 else None
+        # v2: the room's proctor origin for ``candidate_joined``; whether the candidate is in the room now (F4: a
+        # disconnected reply is only healed with candidate_rejoined when they are)
+        self._t0 = t0
+        self._candidate_in_room = candidate_in_room
+        # oa / quan_sat (``set_mode``): the worker never speaks and keeps ticking whatever anyone does (spec 3.1)
+        self.silent = False
+        self._last_call_at: float | None = None  # when the worker last called the Orchestrator (F1 keepalive)
         self._backend = backend
         self._id = interview_id
         self._max_failures = max_failures
@@ -302,6 +347,31 @@ class OrchestratorDriver:
         self._cut_task: asyncio.Task | None = None
         self._cut_replaying = False  # the replay is speaking: a soft clear must not cancel its task
         self._say_cut_by_user = False  # the last say was cut by the candidate (not a window cut)
+
+    # ----- v2: mode, view, public sends -----
+
+    def set_mode(self, view: dict) -> None:
+        """oa and ``quan_sat`` sessions are silent (spec 3.1, 6.1); screening/ai is the voice interview."""
+        self.silent = view.get("session_type") == "oa" or view.get("mode") == "quan_sat"
+
+    async def fetch_view(self) -> dict:
+        """``GET /sessions/{id}`` with the worker key; one more try after ``BOOTSTRAP_RETRY_S``, then
+        ``OrchestratorUnavailable`` (the message carries the class and status only)."""
+        last: Exception | None = None
+        for attempt in range(2):
+            try:
+                return await self._client.get_session(self._id)
+            except Exception as exc:  # noqa: BLE001 - any failure counts as "unreachable"
+                last = exc
+                logger.warning("orchestrator get_session attempt %d failed: %s", attempt + 1, _why(exc))
+                if attempt == 0:
+                    await asyncio.sleep(BOOTSTRAP_RETRY_S)
+        raise OrchestratorUnavailable(_why(last)) from None
+
+    async def send_event(self, event: dict) -> bool:
+        """Send an event of the worker's own (proctoring marks, interviewer presence, ``worker_degraded``,
+        ``worker_closed``) and run what comes back; speech only outside the silent modes. False when the send failed."""
+        return await self._send_and_handle(event, speak=not self.silent)
 
     # ----- R4 timing seam (called by the agent wiring on livekit state changes) -----
 
@@ -497,7 +567,10 @@ class OrchestratorDriver:
     async def _post(self, event: dict) -> dict:
         """Send without the lock (caller holds it). Any answer proves the server is reachable."""
         self._stamp(event)
-        resp = await self._client.send(self._id, event)
+        try:
+            resp = await self._client.send(self._id, event)
+        finally:
+            self._last_call_at = self._clock()  # a failed attempt counts too: the keepalive does not hammer
         self._tick_down_since = None  # R6: an outage is "failing continuously"
         return resp
 
@@ -511,9 +584,13 @@ class OrchestratorDriver:
         try:
             return await self._post(event)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("orchestrator %s failed, retrying: %s", event["type"], exc)
+            logger.warning("orchestrator %s failed, retrying: %s", event["type"], self._why(exc))
             await asyncio.sleep(BOOTSTRAP_RETRY_S)
             return await self._post(event)
+
+    def _why(self, exc: Exception):
+        """v1 logs the failure as it always did; v2 only the class and status."""
+        return _why(exc) if self._v2 else exc
 
     async def start(self, body: dict) -> dict:
         """Create the session; two attempts, then ``OrchestratorUnavailable`` (R12)."""
@@ -561,7 +638,8 @@ class OrchestratorDriver:
             await self.run([{"end": True}])
         if resp.get("state") != "disconnected":
             self._healed = False  # recovered: a later fall may be healed again
-        elif heal and not self._healed and not self.away and not self.ended:
+        elif (heal and not self._healed and not self.away and not self.ended
+              and (not self._v2 or self._candidate_in_room())):  # F4: v2 rejoins only when they are there
             self._healed = True  # before the send: its own reply must not loop
             logger.warning("orchestrator is disconnected while the candidate is present: rejoining")
             if not await self._send_and_handle({"type": "candidate_rejoined"}):
@@ -572,7 +650,7 @@ class OrchestratorDriver:
         try:
             resp = await self._send(event)
         except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
-            logger.warning("orchestrator %s failed: %s", event["type"], exc)
+            logger.warning("orchestrator %s failed: %s", event["type"], self._why(exc))
             return False
         await self._handle(resp, speak=speak)
         return True
@@ -589,6 +667,8 @@ class OrchestratorDriver:
     async def bootstrap(self, view: dict) -> None:
         """First move once the candidate is in the room, from the session's current state."""
         self._notify_view(view)
+        if self._v2 and "session_type" in view:
+            self.set_mode(view)
         try:
             await self._bootstrap(view)
         finally:
@@ -600,6 +680,9 @@ class OrchestratorDriver:
         self._server_state = state
         if state in END_STATES:
             await self.run([{"end": True}])
+            return
+        if self._v2:
+            await self._bootstrap_v2(state)
             return
         if state == "scheduled":
             events = ["candidate_joined"]
@@ -631,6 +714,30 @@ class OrchestratorDriver:
         self._start_bootstrap_vocabulary()
         for resp in responses:
             await self._handle(resp, heal=resp is responses[-1])  # the left reply is disconnected
+
+    async def _bootstrap_v2(self, state: str) -> None:
+        """``_bootstrap`` of a v2 session: the events of ``v2_bootstrap_events``. A failed bootstrap leaves a silent
+        session without a word (nobody is told by voice in oa / quan_sat); screening/ai ends as v1 does."""
+        events = v2_bootstrap_events(state, self.silent, self._t0())
+        if not events:
+            return  # precheck: wait for the front end
+        responses: list[dict] = []
+        try:
+            async with self._send_lock:  # nothing slips in between left and rejoined
+                for event in events:
+                    resp = await self._post_retry(event)
+                    responses.append(resp)
+                    if resp.get("state") in END_STATES:
+                        break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("orchestrator bootstrap failed: %s", _why(exc))
+            if self.ended:
+                return
+            await self.run([{"end": True}] if self.silent else [{"say": FAILED_LINE}, {"end": True}])
+            return
+        self._start_bootstrap_vocabulary()
+        for resp in responses:
+            await self._handle(resp, heal=resp is responses[-1])
 
     async def _wait_ready(self) -> None:
         try:
@@ -675,7 +782,7 @@ class OrchestratorDriver:
                 resp = await self._post({"type": "candidate_left"})
                 self._left_sent = True  # inside the lock: a close in flight must not send it twice
         except Exception as exc:  # noqa: BLE001 - on_session_closed sends it again
-            logger.warning("orchestrator candidate_left failed: %s", exc)
+            logger.warning("orchestrator candidate_left failed: %s", self._why(exc))
             return
         await self._handle(resp, heal=False)  # R21: a terminal reply still ends
 
@@ -692,7 +799,7 @@ class OrchestratorDriver:
             try:
                 resp = await self._send({"type": "tick"})
             except Exception as exc:  # noqa: BLE001 - unreachable: try again until the cap
-                logger.warning("orchestrator tick failed: %s", exc)
+                logger.warning("orchestrator tick failed: %s", self._why(exc))
             else:
                 await self._handle(resp, speak=False, heal=False)  # no speech, no rejoin: away
                 if resp.get("state") != "disconnected":
@@ -842,7 +949,7 @@ class OrchestratorDriver:
             try:
                 resp = await self._post(body)
             except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
-                logger.warning("orchestrator candidate_spoke failed: %s", exc)
+                logger.warning("orchestrator candidate_spoke failed: %s", self._why(exc))
                 self._turn_open = False
                 self._drop_held()
                 return None
@@ -859,7 +966,7 @@ class OrchestratorDriver:
                 try:
                     nxt = await self._post(merge_body)
                 except Exception as exc:  # noqa: BLE001 - the held response is still the answer so far
-                    logger.warning("orchestrator candidate_spoke (merge) failed: %s", exc)
+                    logger.warning("orchestrator candidate_spoke (merge) failed: %s", self._why(exc))
                     self._turn_open = False
                     self._drop_held()
                     return resp, True
@@ -881,15 +988,15 @@ class OrchestratorDriver:
 
     @_never_raise
     async def tick_once(self) -> None:
-        if self.ended or self.away or not self._ready.is_set():
+        # F5: a silent session keeps ticking while the candidate is away (the server decides when it ends)
+        if self.ended or (self.away and not self.silent) or not self._ready.is_set():
             return
-        if self._report_playout and self._run_lock.locked():
-            return  # M2: a run is speaking (or between its lines): agent_spoke follows it
-        if self._user_busy():  # R7: never talk over the candidate
+        # R7 / I1 / M2 only mean something when the AI talks: a silent session ticks whatever anyone does
+        if not self.silent and self._tick_blocked():
+            if self._v2:
+                await self._keepalive()
             return
-        if self._agent_busy():  # I1: the silence clock must not run while the agent talks
-            return
-        if await self._send_and_handle({"type": "tick"}):
+        if await self._send_and_handle({"type": "tick"}, speak=not self.silent):
             return
         if self.ended:  # the candidate left meanwhile: no worker-decided end
             return
@@ -899,9 +1006,34 @@ class OrchestratorDriver:
         if now - self._tick_down_since >= self._unreachable_s:  # R6: silent until it lasts
             await self.run([{"end": True}])
 
+    def _tick_blocked(self) -> bool:
+        """The v1 guards: no tick while a run is speaking (M2), the candidate speaks (R7) or the agent does (I1)."""
+        if self._report_playout and self._run_lock.locked():
+            return True
+        return bool(self._user_busy() or self._agent_busy())
+
+    async def _keepalive(self) -> None:
+        """F1: a tick is held back; if the Orchestrator has heard nothing from this worker for ``KEEPALIVE_S`` read the
+        session with the worker key. The server counts that as seeing the worker (spec 3.6); it is no event and
+        changes nothing, so the reply is not acted on. Not while a send is running (that call is the sign of life)."""
+        if self._send_lock.locked():
+            return
+        now = self._clock()
+        if self._last_call_at is not None and now - self._last_call_at < KEEPALIVE_S:
+            return
+        self._last_call_at = now  # a failure waits the full interval too
+        try:
+            await self._client.get_session(self._id)
+        except Exception as exc:  # noqa: BLE001 - a missed keepalive is harmless; the next one comes soon
+            logger.warning("orchestrator keepalive failed: %s", _why(exc))
+        self._last_call_at = self._clock()
+
     @_never_raise
-    async def on_session_closed(self) -> None:
-        """The candidate left the room: tell the server unless the call already ended."""
+    async def on_session_closed(self, *, candidate_gone: bool = True) -> None:
+        """The candidate left the room: tell the server unless the call already ended.
+
+        v2 (F6): ``candidate_gone=False`` is the worker's own close (kicked by a newer job, the room closing): it says
+        nothing, the candidate is still there."""
         was_ended = self.ended
         self.ended = True  # at once: stop forwarding; a terminal response in flight still ends
         self._ready.set()
@@ -914,6 +1046,8 @@ class OrchestratorDriver:
             self._end_sent = True
             await self._backend_end()
             return
+        if self._v2 and not candidate_gone:
+            return
         try:
             await asyncio.wait_for(self._send_lock.acquire(), CLOSE_LOCK_WAIT_S)
         except asyncio.TimeoutError:
@@ -924,9 +1058,34 @@ class OrchestratorDriver:
                 return
             await self._post({"type": "candidate_left"})
         except Exception as exc:  # noqa: BLE001 - leaving anyway
-            logger.warning("orchestrator candidate_left failed: %s", exc)
+            logger.warning("orchestrator candidate_left failed: %s", self._why(exc))
         finally:
             self._send_lock.release()
+
+    @_never_raise
+    async def on_observed_turn(self, role: Literal["candidate", "interviewer"], text: str, *,
+                               participant_id: str | None = None, name: str = "",
+                               asr: list[dict] | None = None) -> None:
+        """quan_sat: a line of the candidate or of an interviewer, forwarded as it is said (transcript only, the
+        server never answers with speech). No merging, no holding. An interviewer line needs the speaker's LiveKit
+        identity (``iv-`` / ``hr-``); one over 4000 chars goes out as several events. Failures are only logged."""
+        if self.ended or not text.strip():
+            return
+        events: list[dict]
+        if role == "candidate":
+            events = [{"type": "candidate_spoke", "text": text, "merge": False, **_asr_body(asr)}]
+        else:
+            if not participant_id or not _INTERVIEWER_ID.match(participant_id):
+                logger.warning("interviewer line dropped: no valid participant id")
+                return
+            parts = [text[i:i + OBSERVED_TEXT_MAX] for i in range(0, len(text), OBSERVED_TEXT_MAX)]
+            events = [{"type": "interviewer_spoke", "participant_id": participant_id, "name": name[:OBSERVED_NAME_MAX],
+                       "text": part, **(_asr_body(asr) if i == 0 else {})} for i, part in enumerate(parts)]
+        await self._wait_ready()
+        for event in events:
+            if self.ended:
+                return
+            await self._send_and_handle(event, speak=False)
 
     def mark_ended(self) -> None:
         """VoxHire ended the session itself (R14): stop forwarding, call nothing."""
@@ -945,6 +1104,7 @@ class OrchestratorDriver:
         False runs nothing. ``stop_on_cut`` (R4b replay): a say the candidate cuts drops the remaining says,
         as a cut reply does. True when at least one ``say`` was played."""
         spoke = False
+        speak = speak and not self.silent  # oa / quan_sat: the worker never speaks
         gen = self._responses if gen is None else gen  # taken before waiting for the lock
         async with self._run_lock:
             if guard is not None and not guard():
@@ -958,7 +1118,10 @@ class OrchestratorDriver:
                 if action.get("end"):
                     if not self._end_sent:
                         self._end_sent = self.ended = True
-                        await self._backend_end()
+                        await self._backend_end()  # v2: nothing to call, the worker only leaves the room
+                    continue
+                if self._v2 and ("switch_mode" in action or "ui" in action):
+                    logger.debug("v2: action %s ignored", next(iter(action)))  # the screen follows session.progress
                     continue
                 if skip or self.ended or not speak:
                     continue
@@ -1023,7 +1186,10 @@ class OrchestratorDriver:
         """Start the end as its own task and wait for it, shielded: a cancelled caller (the
         tick on close) must not leave the interview IN_PROGRESS with no report.
 
-        C1: not for ``NO_BACKEND_END`` states (``awaiting_hr``): the worker stops, HR decides how it ends."""
+        C1: not for ``NO_BACKEND_END`` states (``awaiting_hr``): the worker stops, HR decides how it ends.
+        v2: the backend learns of the end by webhook, the worker only leaves the room (spec 5.4)."""
+        if self._v2:
+            return
         if self._server_state in NO_BACKEND_END:
             logger.info("session awaiting HR decision: backend interview left open")
             return
