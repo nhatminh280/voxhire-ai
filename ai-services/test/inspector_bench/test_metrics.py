@@ -296,6 +296,23 @@ def test_report_contains_caveats_and_no_text(tmp_path):
             assert turn.content[:40] not in text
 
 
+def test_report_lists_per_model_extra_body_overrides(tmp_path):
+    models = _models("a", "t") + [
+        ModelEntry(
+            id="v/own", input_per_m=1.0, output_per_m=2.0, extra_body={"x": 1}
+        )
+    ]
+    models[1] = models[1].model_copy(update={"extra_body": {}})
+    ranked, notes = rank([_mm("a"), _mm("t"), _mm("v/own")])
+    path = tmp_path / "r.md"
+    write_report(path, 0, "abc1234", models, AgentOverrides(), ranked, notes, 0.0)
+    text = path.read_text(encoding="utf-8")
+    common = text.split("## Model đo", 1)[0]
+    assert "t: suy luận bật (bắt buộc)" in common
+    assert 'v/own: extra_body riêng `{"x": 1}`' in common
+    assert "- a:" not in common
+
+
 def test_summarize_writes_report(tmp_path, monkeypatch):
     out = tmp_path / "out"
     (out / "round-0").mkdir(parents=True)

@@ -116,6 +116,14 @@ def load_models(path: Path) -> tuple[list[ModelEntry], AgentOverrides]:
     return models, overrides
 
 
+def _extra_body_for(model: ModelEntry, overrides: AgentOverrides) -> dict:
+    """The ``extra_body`` a run of ``model`` sends.
+
+    The model's own one (even an empty one) wins over the shared one.
+    """
+    return overrides.extra_body if model.extra_body is None else model.extra_body
+
+
 def build_settings(
     base: LlmSettings, model: ModelEntry, overrides: AgentOverrides
 ) -> LlmSettings:
@@ -125,9 +133,7 @@ def build_settings(
     one in ``overrides``.
     """
     st = base.model_copy(deep=True)
-    extra_body = (
-        overrides.extra_body if model.extra_body is None else model.extra_body
-    )
+    extra_body = _extra_body_for(model, overrides)
     st.agents[AGENT] = st.agents[AGENT].model_copy(
         update={
             "model": model.id,
@@ -145,10 +151,7 @@ def build_settings(
 
 def reasoning_on(model: ModelEntry, overrides: AgentOverrides) -> bool:
     """True if the run does not switch off the model's reasoning."""
-    extra_body = (
-        overrides.extra_body if model.extra_body is None else model.extra_body
-    )
-    reasoning = extra_body.get("reasoning")
+    reasoning = _extra_body_for(model, overrides).get("reasoning")
     return not (isinstance(reasoning, dict) and reasoning.get("enabled") is False)
 
 

@@ -214,6 +214,15 @@ def test_reasoning_on_flags_models_that_do_not_disable_it(gemma):
     assert runner.reasoning_on(thinker, ov)
 
 
+def test_extra_body_for_prefers_model_over_shared(gemma):
+    ov = AgentOverrides()
+    assert runner._extra_body_for(gemma, ov) == ov.extra_body
+    own = gemma.model_copy(update={"extra_body": {}})
+    assert runner._extra_body_for(own, ov) == {}
+    custom = gemma.model_copy(update={"extra_body": {"a": 1}})
+    assert runner._extra_body_for(custom, ov) == {"a": 1}
+
+
 def test_estimate_unchanged_for_reasoning_model(gemma):
     thinker = gemma.model_copy(update={"extra_body": {}})
     assert runner.estimate(1, [thinker], 1, AgentOverrides()) == (

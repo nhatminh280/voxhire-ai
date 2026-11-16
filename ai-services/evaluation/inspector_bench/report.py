@@ -109,6 +109,20 @@ def _top2(ranked: list[ModelMetrics]) -> list[str]:
     return lines
 
 
+def _override_lines(models: list[ModelEntry]) -> list[str]:
+    """One line per model whose ``extra_body`` differs from the shared one."""
+    lines = []
+    for m in models:
+        if m.extra_body is None:
+            continue
+        if m.extra_body == {}:
+            lines.append(f"- {m.id}: suy luận bật (bắt buộc)")
+        else:
+            body = json.dumps(m.extra_body)
+            lines.append(f"- {m.id}: extra_body riêng `{body}`")
+    return lines
+
+
 def write_report(
     path: Path,
     round_no: int,
@@ -142,6 +156,7 @@ def write_report(
         f"- timeout_s = {overrides.timeout_s:g}",
         f"- temperature = {overrides.temperature:g}",
         f"- extra_body = `{json.dumps(overrides.extra_body)}`",
+        *_override_lines(models),
         "",
         "## Model đo",
         "",
