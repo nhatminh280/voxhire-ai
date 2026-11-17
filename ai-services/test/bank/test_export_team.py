@@ -327,7 +327,7 @@ def test_export_item_has_the_team_fields(verified_env):
     assert p.exported and p.tests_kept == report["tests"] and sum(p.tests_dropped.values()) == 0 and p.reference_languages == ["python"]
     assert p.max_stdin_bytes == max(len(t["stdin"]) for t in item["tests"]) and p.item_bytes > 0 and rep.file_bytes == out_of(env).stat().st_size
     side = read_json(team.sibling(out_of(env), "export"))
-    assert side["exported"] == 1 and side["problems"][0]["problem_id"] == TOY_ID and side["caps"] == {"stdin_bytes": 1024 * 1024, "stdout_bytes": 60_000}
+    assert side["exported"] == 1 and side["problems"][0]["problem_id"] == TOY_ID and side["caps"] == {"stdin_bytes": 1024 * 1024, "stdout_bytes": 60_000, "item_bytes": 3_000_000}
     assert team.item_errors(item) == []
 
 
@@ -370,7 +370,7 @@ def test_export_drops_tests_over_the_caps(verified_env, monkeypatch):
     rep, doc = run_export(env)
     (p,) = rep.problems
     assert p.tests_dropped == {"sample": 0, "basic": 0, "edge": 0, "large": len(big)} and p.tests_kept["large"] == len(tests["large"]) - len(big)
-    assert p.dropped_by_cap == {"stdin": len(big), "stdout": 0}
+    assert p.dropped_by_cap == {"stdin": len(big), "stdout": 0, "budget": 0}
     assert len(doc["items"][0]["tests"]) == sum(len(v) for v in tests.values()) - len(big) and p.max_stdin_bytes <= cap < p.largest_dropped_stdin_bytes
     assert (p.warnings != []) == (len(big) == len(tests["large"]))
     monkeypatch.setattr(team, "STDIN_MAX_BYTES", 0)  # bỏ hết: không còn đủ 6 test → bài không xuất được, không có file
@@ -402,7 +402,7 @@ def test_export_drops_tests_whose_stdout_is_over_the_cap(verified_env, monkeypat
     monkeypatch.setattr(team, "STDOUT_MAX_BYTES", cap)
     rep, doc = run_export(env)
     assert rep.problems[0].tests_dropped == want and all(len(t["stdout"]) <= cap for t in doc["items"][0]["tests"])
-    assert rep.problems[0].dropped_by_cap == {"stdin": 0, "stdout": sum(want.values())}
+    assert rep.problems[0].dropped_by_cap == {"stdin": 0, "stdout": sum(want.values()), "budget": 0}
 
 
 def test_export_only_approved_by_default(verified_env):
@@ -721,3 +721,95 @@ def test_export_removes_the_stale_check_report_and_says_when_the_old_file_stays(
     with pytest.raises(team.ExportError, match="left in place"):
         run_export(env)
     assert out_of(env).exists()
+
+
+# ---------------------------------------------------------------------------------------------------------------- vòng sửa 2: ngân sách của item
+
+def _sizes(env) -> "dict[str, list[tuple[str, int]]]":
+    """nhóm → [(id, byte stdin + stdout)] theo thứ tự xuất."""
+    s = load_problem(env.dir).meta.signature
+    return {g: [(t["id"], len(codec.encode_stdin(s, t["inputs"]).encode()) + len(codec.encode_stdout(s.returns, t["expected"]).encode())) for t in ts] for g, ts in collected(env).items()}
+
+
+def _mark_export_size(env, test_id: str) -> None:
+    manifest = read_json(env.dir / "tests" / "manifest.json")
+    for e in manifest["tests"]:
+        if e["id"] == test_id:
+            e["covers"] = "export-size: n under the caps"
+    (env.dir / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    repin(env)  # như một lần verify mới với manifest này (và duyệt lại)
+
+
+def test_item_budget_constant():
+    assert team.ITEM_MAX_BYTES == 3_000_000 and team.export_size("export-size") and team.export_size("export-size: n=10^5") and not team.export_size("max n, export-size later")
+
+
+def test_budget_drops_the_largest_large_tests_first(verified_env, monkeypatch):
+    env = verified_env
+    approve(env)
+    sizes = _sizes(env)
+    total = sum(n for ts in sizes.values() for _, n in ts)
+    large = sorted(sizes["large"], key=lambda x: -x[1])
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", total - 1)
+    rep, doc = run_export(env)
+    (p,) = rep.problems
+    assert p.dropped_by_cap == {"stdin": 0, "stdout": 0, "budget": 1} and p.tests_dropped == {"sample": 0, "basic": 0, "edge": 0, "large": 1}
+    assert p.tests_bytes == total - large[0][1] <= team.ITEM_MAX_BYTES and p.largest_dropped_stdin_bytes > 0
+    s = load_problem(env.dir).meta.signature
+    kept = {t["stdin"] for t in doc["items"][0]["tests"]}
+    dropped_test = next(t for t in collected(env)["large"] if t["id"] == large[0][0])
+    assert codec.encode_stdin(s, dropped_test["inputs"]) not in kept and len(kept) == sum(len(ts) for ts in sizes.values()) - 1
+    assert p.warnings == []
+
+
+def test_budget_never_drops_export_size_tests(verified_env, monkeypatch):
+    env = verified_env
+    approve(env)
+    sizes = _sizes(env)
+    large = sorted(sizes["large"], key=lambda x: -x[1])
+    _mark_export_size(env, large[0][0])  # test lớn nhất được giữ: test lớn thứ hai bị bỏ thay
+    total = sum(n for ts in sizes.values() for _, n in ts)
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", total - 1)
+    rep, _doc = run_export(env)
+    (p,) = rep.problems
+    assert p.dropped_by_cap["budget"] == 1 and p.tests_bytes == total - large[1][1]
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", sum(n for g in ("sample", "basic", "edge") for _, n in sizes[g]) + large[0][1])
+    rep, doc = run_export(env)
+    (p,) = rep.problems  # mọi large khác bị bỏ, test cỡ xuất ở lại: còn large, không cảnh báo
+    assert p.tests_kept["large"] == 1 and p.dropped_by_cap["budget"] == len(large) - 1 and p.warnings == []
+
+
+def test_budget_keeps_every_other_group_and_refuses_when_it_cannot_fit(verified_env, monkeypatch):
+    env = verified_env
+    approve(env)
+    sizes = _sizes(env)
+    small = sum(n for g in ("sample", "basic", "edge") for _, n in sizes[g])
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", small)  # vừa đủ cho sample + basic + edge: bỏ hết large, cảnh báo
+    rep, _doc = run_export(env)
+    (p,) = rep.problems
+    assert p.exported and p.tests_kept["large"] == 0 and p.dropped_by_cap["budget"] == len(sizes["large"]) and "every large test" in p.warnings[0]
+    assert all(p.tests_kept[g] == len(sizes[g]) for g in ("sample", "basic", "edge"))
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", small - 1)  # không bao giờ bỏ sample / basic / edge: không vừa → không xuất
+    with pytest.raises(team.ExportError) as e:
+        run_export(env)
+    assert "item budget" in str(e.value) and TOY_ID in str(e.value)
+
+
+def test_budget_drops_that_break_the_test_minimum_refuse_the_problem(verified_env, monkeypatch):
+    env = verified_env
+    approve(env)
+    sizes = _sizes(env)
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", sum(n for ts in sizes.values() for _, n in ts) - 1)
+    monkeypatch.setattr(team, "MIN_TESTS", sum(len(ts) for ts in sizes.values()))
+    with pytest.raises(team.ExportError) as e:
+        run_export(env)
+    assert "item budget" in str(e.value) and f"need >= {team.MIN_TESTS}" in str(e.value)
+
+
+def test_cli_prints_the_budget_count(verified_env, capsys, monkeypatch):
+    env = verified_env
+    sizes = _sizes(env)
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", sum(n for ts in sizes.values() for _, n in ts) - 1)
+    out = env.problems_root.parent / "x" / "coding.json"
+    assert cli.main(["export-team", "--problems-root", str(env.problems_root), "--data-dir", str(env.data_dir), "--out", str(out), "--include-unapproved"]) == 0
+    assert "item budget: 0 / 0 / 1" in capsys.readouterr().out

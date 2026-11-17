@@ -8,8 +8,9 @@ pass chưa duyệt (hoặc duyệt cũ) với `status: "draft"`. Khác `build`, 
 
 Mỗi item (quyết định D1–D7 trong .superpowers/sdd/kho-de/export-team-brief.md):
   * `tests`: mọi test cuối (`build.collect_tests`), stdin / stdout theo `team_codec`; `hidden: false` cho nhóm `sample` (= `examples`), `true` cho còn lại;
-    `weight: 1`. Test có stdin > `STDIN_MAX_BYTES` hoặc stdout > `STDOUT_MAX_BYTES` (runner team chỉ giữ 64 KB stdout) bị bỏ, đếm theo nhóm. Sau đó phải
-    còn ≥ 6 test, ≥ 2 ẩn, ≥ 1 mẫu; cảnh báo khi nhóm `large` bị bỏ hết.
+    `weight: 1`. Test có stdin > `STDIN_MAX_BYTES` hoặc stdout > `STDOUT_MAX_BYTES` (runner team chỉ giữ 64 KB stdout) bị bỏ, đếm theo nhóm. Rồi ngân sách
+    của item: tổng stdin + stdout ≤ `ITEM_MAX_BYTES`, bỏ test `large` không phải "cỡ xuất" (`covers` export-size), lớn nhất trước (đếm riêng: `budget`);
+    vẫn vượt thì bài không xuất. Sau đó phải còn ≥ 6 test, ≥ 2 ẩn, ≥ 1 mẫu; cảnh báo khi nhóm `large` bị bỏ hết.
   * `checker`: exact → `tokens` (trừ khi trả về có float: chữ của số thực khác nhau giữa các ngôn ngữ → không xuất); float → `float:1e-6` khi rel_tol và
     abs_tol ≥ 1e-6; unordered / custom → không xuất. Trả về `list[list[T]]` → không xuất (checker của team bỏ qua xuống dòng: không phân biệt được các hàng).
   * Trường chỉ cho admin (`ADMIN_ONLY_FIELDS`, ghi ở `description` và `admin_only_fields` của file): `reference_solution`, `source` (lộ bài gốc
@@ -53,6 +54,7 @@ from judge.types import parse_type
 NAMESPACE = uuid.UUID("926f22fa-43bf-40fd-83da-d1b7c7175446")  # cố định: id của item không đổi giữa các lần xuất
 STDIN_MAX_BYTES = 1024 * 1024
 STDOUT_MAX_BYTES = 60_000
+ITEM_MAX_BYTES = 3_000_000  # tổng stdin + stdout của mọi test một item (Claude chọn, 17/11: handoff gợi ý "vài MB mỗi bài")
 MIN_TESTS, MIN_HIDDEN, MIN_SAMPLE = 6, 2, 1
 EST_MINUTES = {"easy": 20, "medium": 35, "hard": 50}
 FLOAT_TOL = 1e-6
@@ -93,11 +95,12 @@ class ProblemExport:
     checker: "str | None" = None
     tests_kept: dict[str, int] = field(default_factory=dict)
     tests_dropped: dict[str, int] = field(default_factory=dict)  # vượt trần stdin / stdout
-    dropped_by_cap: dict[str, int] = field(default_factory=lambda: {"stdin": 0, "stdout": 0})  # test bị bỏ vì trần nào (vượt cả hai: đếm ở cả hai)
+    dropped_by_cap: dict[str, int] = field(default_factory=lambda: {"stdin": 0, "stdout": 0, "budget": 0})  # test bị bỏ vì trần nào (vượt cả stdin và stdout: đếm ở cả hai); budget: vì ngân sách của item
     hidden: int = 0
     max_stdin_bytes: int = 0  # trong các test được giữ
     max_stdout_bytes: int = 0
     largest_dropped_stdin_bytes: int = 0
+    tests_bytes: int = 0  # tổng stdin + stdout (UTF-8) của các test được giữ
     item_bytes: int = 0  # JSON gọn (UTF-8) của item
     warnings: list[str] = field(default_factory=list)
 
@@ -121,7 +124,7 @@ class ExportReport:
     def to_dict(self) -> dict:
         return {
             "file": self.out_path.name, "lang": self.lang, "include_unapproved": self.include_unapproved, "file_bytes": self.file_bytes,
-            "caps": {"stdin_bytes": STDIN_MAX_BYTES, "stdout_bytes": STDOUT_MAX_BYTES},
+            "caps": {"stdin_bytes": STDIN_MAX_BYTES, "stdout_bytes": STDOUT_MAX_BYTES, "item_bytes": ITEM_MAX_BYTES},
             "exported": len(self.exported), "skipped": len(self.skipped),
             "problems": [asdict(p) for p in self.problems],
         }  # fmt: skip
@@ -281,9 +284,16 @@ def _load(child: Path, include_unapproved: bool) -> "tuple[Problem, object, bool
     return problem, report, state == "approved"
 
 
-def _encode_tests(problem: Problem, tests: dict[str, list[dict]], rec: ProblemExport) -> list[dict]:
+def export_size(covers: str) -> bool:
+    """Test "cỡ xuất" (hướng dẫn tác giả, quy tắc 11): `covers` là `export-size` hoặc bắt đầu bằng `export-size:` — không bao giờ bị bỏ vì ngân sách."""
+    return covers.split(":", 1)[0].strip() == "export-size"
+
+
+def _encode_tests(problem: Problem, tests: dict[str, list[dict]], covers: dict[str, str], rec: ProblemExport) -> list[dict]:
+    """Test của item: bỏ test vượt trần stdin / stdout, rồi (nếu tổng stdin + stdout vượt `ITEM_MAX_BYTES`) bỏ test `large` không phải "cỡ xuất",
+    lớn nhất trước, tới khi vừa. Không bao giờ bỏ test sample / basic / edge / cỡ xuất vì ngân sách."""
     sig = problem.meta.signature
-    kept: list[dict] = []
+    kept: list[tuple[str, dict, int, int]] = []  # (nhóm, test, byte stdin, byte stdout) theo thứ tự xuất
     for group in GROUPS:
         rec.tests_kept[group] = rec.tests_dropped[group] = 0
         for t in tests.get(group, []):
@@ -298,17 +308,43 @@ def _encode_tests(problem: Problem, tests: dict[str, list[dict]], rec: ProblemEx
                 rec.dropped_by_cap["stdout"] += n_out > STDOUT_MAX_BYTES
                 rec.largest_dropped_stdin_bytes = max(rec.largest_dropped_stdin_bytes, n_in)
                 continue
-            rec.tests_kept[group] += 1
-            rec.max_stdin_bytes, rec.max_stdout_bytes = max(rec.max_stdin_bytes, n_in), max(rec.max_stdout_bytes, n_out)
-            kept.append({"stdin": stdin, "stdout": stdout, "hidden": group != "sample", "weight": 1})
-    rec.hidden = sum(t["hidden"] for t in kept)
-    sample = len(kept) - rec.hidden
-    if len(kept) < MIN_TESTS or rec.hidden < MIN_HIDDEN or sample < MIN_SAMPLE:
+            kept.append((group, {"id": t["id"], "stdin": stdin, "stdout": stdout, "hidden": group != "sample", "weight": 1}, n_in, n_out))
+    total = sum(n_in + n_out for _, _, n_in, n_out in kept)
+    if total > ITEM_MAX_BYTES:
+        droppable = sorted((i for i, (g, t, _, _) in enumerate(kept) if g == "large" and not export_size(covers.get(t["id"], ""))), key=lambda i: (-(kept[i][2] + kept[i][3]), i))
+        gone: set[int] = set()
+        for i in droppable:
+            if total <= ITEM_MAX_BYTES:
+                break
+            gone.add(i)
+            total -= kept[i][2] + kept[i][3]
+            rec.tests_dropped["large"] += 1
+            rec.dropped_by_cap["budget"] += 1
+            rec.largest_dropped_stdin_bytes = max(rec.largest_dropped_stdin_bytes, kept[i][2])
+        kept = [k for i, k in enumerate(kept) if i not in gone]
+        if total > ITEM_MAX_BYTES:
+            raise _Skip(f"tests hold {total} bytes of stdin + stdout after dropping every large test that is not export-size: over the item budget of {ITEM_MAX_BYTES} bytes")
+    for group, _t, n_in, n_out in kept:
+        rec.tests_kept[group] += 1
+        rec.max_stdin_bytes, rec.max_stdout_bytes = max(rec.max_stdin_bytes, n_in), max(rec.max_stdout_bytes, n_out)
+    rec.tests_bytes = total
+    items = [{k: v for k, v in t.items() if k != "id"} for _, t, _, _ in kept]
+    rec.hidden = sum(t["hidden"] for t in items)
+    sample = len(items) - rec.hidden
+    if len(items) < MIN_TESTS or rec.hidden < MIN_HIDDEN or sample < MIN_SAMPLE:
         dropped = sum(rec.tests_dropped.values())
-        raise _Skip(f"after dropping {dropped} oversized tests only {len(kept)} remain ({rec.hidden} hidden, {sample} sample); need >= {MIN_TESTS}, >= {MIN_HIDDEN} hidden, >= {MIN_SAMPLE} sample")
+        raise _Skip(f"after dropping {dropped} tests (stdin / stdout caps and item budget) only {len(items)} remain ({rec.hidden} hidden, {sample} sample); need >= {MIN_TESTS}, >= {MIN_HIDDEN} hidden, >= {MIN_SAMPLE} sample")
     if rec.tests_dropped["large"] and not rec.tests_kept["large"]:
-        rec.warnings.append(f"every large test was dropped ({rec.tests_dropped['large']} over the stdin / stdout caps): no large input left to tell slow solutions apart")
-    return kept
+        rec.warnings.append(f"every large test was dropped ({rec.tests_dropped['large']} over the stdin / stdout caps or the item budget): no large input left to tell slow solutions apart")
+    return items
+
+
+def _covers(problem: Problem) -> dict[str, str]:
+    """id của test → `covers` trong tests/manifest.json (đã được `collect_tests` kiểm)."""
+    try:
+        return {e["id"]: e.get("covers", "") for e in json.loads((problem.dir / "tests" / "manifest.json").read_text(encoding="utf-8"))["tests"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise _Skip("tests/manifest.json is not valid; run verify again") from None
 
 
 def _export_problem(child: Path, data_dir: Path, lang: str, include_unapproved: bool, rec: ProblemExport) -> dict:
@@ -326,7 +362,7 @@ def _export_problem(child: Path, data_dir: Path, lang: str, include_unapproved: 
         raise _Skip(str(e)) from None
     checker = team_checker(meta.checker, meta.signature.returns)
     languages = [lng for lng in LANGS if lng in verified]
-    items = _encode_tests(problem, tests, rec)
+    items = _encode_tests(problem, tests, _covers(problem), rec)
     try:
         examples = [(codec.encode_stdin(meta.signature, ex.inputs), codec.encode_stdout(meta.signature.returns, ex.output)) for ex in meta.examples]
     except codec.CodecError as e:

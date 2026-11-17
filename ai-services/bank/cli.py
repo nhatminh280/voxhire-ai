@@ -269,7 +269,7 @@ def cmd_export_team(args: argparse.Namespace) -> int:
         drop = ", ".join(f"{g} {n}" for g, n in p.tests_dropped.items() if n) or "none"
         print(
             f"  {p.problem_id} -> {p.item_id[:8]} {p.status}: {kept} tests ({p.hidden} hidden; " + " ".join(f"{g}={n}" for g, n in p.tests_kept.items())
-            + f"), dropped {dropped} ({drop}), max stdin {p.max_stdin_bytes} B, {_mb(p.item_bytes)}, {p.checker}, {', '.join(p.languages)}"
+            + f"), dropped {dropped} ({drop}; by stdin / stdout cap / item budget: {p.dropped_by_cap['stdin']} / {p.dropped_by_cap['stdout']} / {p.dropped_by_cap['budget']}), max stdin {p.max_stdin_bytes} B, tests {_mb(p.tests_bytes)}, item {_mb(p.item_bytes)}, {p.checker}, {', '.join(p.languages)}"
         )  # fmt: skip
         for w in p.warnings:
             print(f"    warning: {w}")
