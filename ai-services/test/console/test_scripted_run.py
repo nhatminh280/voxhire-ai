@@ -17,7 +17,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.agents.interview.agent import _build_driver, _wire_transcript
+from app.agents.interview.agent import _build_driver
+from app.agents.interview.room.wiring import _wire_transcript
 from app.agents.interview.domain.pacing import PacingSignal
 from app.agents.interview.domain.question_engine import WRAP_UP_INSTRUCTIONS
 from app.agents.interview.domain.transcript_log import TranscriptLog

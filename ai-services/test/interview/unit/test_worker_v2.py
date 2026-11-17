@@ -21,6 +21,7 @@ from livekit.agents import AutoSubscribe
 
 from app.agents.interview import agent as agent_mod
 from app.agents.interview import orchestrator_path as op
+from app.agents.interview.room import wiring as wiring_mod
 from app.agents.interview.v2 import worker_v2
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorDriver
@@ -776,10 +777,10 @@ async def test_wire_transcript_without_backend_does_not_flush(monkeypatch):  # F
     async def flush(*a, **k):
         flushed.append(1)
 
-    monkeypatch.setattr(agent_mod, "_flush", flush)
+    monkeypatch.setattr(wiring_mod, "_flush", flush)
     room = FakeRoom()
     log = TranscriptLog()
-    record = agent_mod._wire_transcript(FakeSession([]), None, SID, log, None, room=room, record_candidate=False)
+    record = wiring_mod._wire_transcript(FakeSession([]), None, SID, log, None, room=room, record_candidate=False)
     record("candidate", "em chào anh")
     record("agent", "chào bạn")
     for _ in range(5):
@@ -797,9 +798,9 @@ async def test_wire_transcript_with_a_backend_still_flushes(monkeypatch):  # pin
     async def flush(backend, interview_id, transcript, lock):
         flushed.append(interview_id)
 
-    monkeypatch.setattr(agent_mod, "_flush", flush)
-    record = agent_mod._wire_transcript(FakeSession([]), object(), "iv-1", TranscriptLog(), None,
-                                        record_candidate=False)
+    monkeypatch.setattr(wiring_mod, "_flush", flush)
+    record = wiring_mod._wire_transcript(FakeSession([]), object(), "iv-1", TranscriptLog(), None,
+                                         record_candidate=False)
     record("candidate", "x")
     await asyncio.sleep(0.01)
     assert flushed == ["iv-1"]

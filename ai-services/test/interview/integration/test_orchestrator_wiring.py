@@ -19,13 +19,12 @@ from app.agents.interview.agent import (
     _build_orchestrator_session,
     _run_orchestrator_session,
     _UserBusy,
-    _wire_end_control,
-    _wire_transcript,
     uses_orchestrator,
 )
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorUnavailable
+from app.agents.interview.room.wiring import _wire_end_control, _wire_transcript
 from app.config import Settings
 
 WAIT = 2.0  # bound for every wait in this file

@@ -14,7 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.agents.interview import agent as agent_mod
-from app.agents.interview.agent import _wire_proctoring
+from app.agents.interview.room import wiring as wiring_mod
+from app.agents.interview.room.wiring import _wire_proctoring
 from app.config import settings
 from app.proctor.episodes import EPISODE_GAP_S
 
@@ -281,7 +282,7 @@ async def test_job_shutdown_without_closed_pushes_the_full_list():
 
 
 async def test_close_push_is_bounded(monkeypatch):
-    monkeypatch.setattr(agent_mod, "FINAL_PUSH_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(wiring_mod, "FINAL_PUSH_TIMEOUT_S", 0.3)
     rig = _Rig(backend=_Backend(hang=True))
     rig.signal("tab_switch", ts=time.time())
     await _until(lambda: rig.backend.calls)  # the first push hangs in flight

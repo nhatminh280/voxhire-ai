@@ -18,11 +18,13 @@ from app.agents.interview.agent import (
     HRVoiceSidecar,
     QuestionEngineDriver,
     _build_driver,
-    _build_turn_handling,
     _run_pacing,
     _start_options,
-    _wire_end_control,
     _wire_hr_control,
+)
+from app.agents.interview.room.wiring import (
+    _build_turn_handling,
+    _wire_end_control,
     _wire_transcript,
 )
 from app.agents.interview.domain.pacing import PacingSignal
@@ -822,7 +824,7 @@ async def test_interim_transcribed_publishes_throttled(monkeypatch):
     """P11: interim STT hypotheses stream to the room as final:false, at most
     one per ``_UI_INTERIM_MIN_INTERVAL`` — and the throttle RELEASES once the
     window elapses. Finals never take this path."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.room.wiring as wiring_module
 
     session = _FakeSession()
     room = _FakeRoom(session.calls)
@@ -833,7 +835,7 @@ async def test_interim_transcribed_publishes_throttled(monkeypatch):
     )
 
     fake_time = _FakeModuleTime()
-    monkeypatch.setattr(agent_module, "time", fake_time)
+    monkeypatch.setattr(wiring_module, "time", fake_time)
 
     def _interim(text: str, *, final: bool = False) -> None:
         session.emit(
@@ -1495,7 +1497,7 @@ async def test_hr_sidecar_final_lands_as_hr_turn_without_feeding_engine(
     end_input (the VAD tail commit), including one blank final — so this
     also proves the tail-commit lands and the blank is skipped."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(_HR_FINALS)
     calls: list[str] = []
@@ -1557,7 +1559,7 @@ async def test_hr_sidecar_wires_already_published_hr_mic(monkeypatch):
     connected: the wiring scan picks up their already-subscribed mic
     publication, mirroring RoomIO's own init scan."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(_HR_FINALS)
     calls: list[str] = []
@@ -1588,7 +1590,7 @@ async def test_hr_sidecar_drops_other_identities_sources_and_dupes(
     """Only the pinned observer identity's MICROPHONE publications open a
     stream — and each track sid at most once (the room re-fires the event)."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(None)
     room = _FakeRoom([])
@@ -1629,7 +1631,7 @@ async def test_hr_sidecar_rewires_after_resubscribe_of_same_sid(monkeypatch):
     fresh stream — a permanent dedupe would silently kill HR transcription
     for the rest of the session (P14 review)."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(_HR_FINALS)
     room = _FakeRoom([])

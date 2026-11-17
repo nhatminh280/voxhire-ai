@@ -251,13 +251,8 @@ def wire_proctoring_v2(
     (the driver sends it in ``candidate_joined``). F17: after a reschedule a surviving room keeps its old ``t0``.
     """
     # lazy: agent.py is the heavy module of the worker and will import this one
-    from app.agents.interview.agent import (
-        PROCTOR_T0_KEY,
-        _packet_sender_identity,
-        _room_metadata,
-        _save_t0,
-        _sender_is_server,
-    )
+    from app.agents.interview.room.publish import _packet_sender_identity, _sender_is_server
+    from app.agents.interview.room.wiring import PROCTOR_T0_KEY, _room_metadata, _save_t0
 
     saved_t0 = read_float(_room_metadata(ctx), PROCTOR_T0_KEY)
     t0 = saved_t0 if saved_t0 is not None else time.time()
