@@ -1,0 +1,210 @@
+{
+  "area": "programming-languages",
+  "questions": [
+    {
+      "id": "q-0146",
+      "version": 1,
+      "area": "programming-languages",
+      "skill": "python-mutable-default",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "What does this Python code print?\n\n```python\ndef add_item(item, bucket=[]):\n    bucket.append(item)\n    return bucket\n\na = add_item(\"x\")\nb = add_item(\"y\")\nc = add_item(\"z\", [])\nprint(a, b, c)\n```",
+        "vi": "Đoạn code Python này in ra gì?\n\n```python\ndef add_item(item, bucket=[]):\n    bucket.append(item)\n    return bucket\n\na = add_item(\"x\")\nb = add_item(\"y\")\nc = add_item(\"z\", [])\nprint(a, b, c)\n```"
+      },
+      "options": {
+        "en": [
+          "`['x'] ['y'] ['z']`",
+          "`['x', 'y'] ['x', 'y'] ['z']`",
+          "`['x'] ['x', 'y'] ['z']`",
+          "`['x', 'y'] ['x', 'y'] ['x', 'y', 'z']`"
+        ],
+        "vi": [
+          "`['x'] ['y'] ['z']`",
+          "`['x', 'y'] ['x', 'y'] ['z']`",
+          "`['x'] ['x', 'y'] ['z']`",
+          "`['x', 'y'] ['x', 'y'] ['x', 'y', 'z']`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The default value `[]` is evaluated only once, when the `def` statement runs, so every call that omits `bucket` shares that one list: `a` and `b` are the same object and hold both `'x'` and `'y'` at print time. The third call passes its own fresh list, so it is unaffected; the usual fix is `bucket=None` and creating the list inside the function.",
+        "vi": "Giá trị mặc định `[]` chỉ được tính một lần, khi câu lệnh `def` chạy, nên mọi lần gọi bỏ trống `bucket` đều dùng chung một list đó: `a` và `b` là cùng một object và lúc in chứa cả `'x'` lẫn `'y'`. Lần gọi thứ ba truyền list mới của riêng nó nên không bị ảnh hưởng; cách sửa thường dùng là `bucket=None` rồi tạo list bên trong hàm."
+      },
+      "tags": [
+        "python",
+        "default-arguments",
+        "mutability"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0147",
+      "version": 1,
+      "area": "programming-languages",
+      "skill": "static-vs-dynamic-typing",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "This file is run with the standard CPython 3.12 interpreter (no type checker such as mypy is used). What happens?\n\n```python\ndef double(n: int) -> int:\n    return n * 2\n\nprint(double(\"ab\"))\n```",
+        "vi": "File này được chạy bằng trình thông dịch CPython 3.12 chuẩn (không dùng công cụ kiểm tra kiểu nào như mypy). Điều gì xảy ra?\n\n```python\ndef double(n: int) -> int:\n    return n * 2\n\nprint(double(\"ab\"))\n```"
+      },
+      "options": {
+        "en": [
+          "Python reports a type error before running any line, because `n` is annotated as `int`.",
+          "It raises `TypeError` at the call `double(\"ab\")`, because the argument is not an `int`.",
+          "It prints `abab`, because type annotations are not checked at runtime.",
+          "It raises `TypeError` at `n * 2`, because a `str` cannot be multiplied by an `int`."
+        ],
+        "vi": [
+          "Python báo lỗi kiểu trước khi chạy bất kỳ dòng nào, vì `n` được chú thích kiểu là `int`.",
+          "Phát sinh `TypeError` ngay tại lời gọi `double(\"ab\")`, vì đối số không phải `int`.",
+          "In ra `abab`, vì chú thích kiểu (type annotation) không được kiểm tra lúc chạy.",
+          "Phát sinh `TypeError` tại `n * 2`, vì không thể nhân một `str` với một `int`."
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Python is dynamically typed: annotations are just metadata for tools like mypy and the interpreter never enforces them, so the call goes through. `\"ab\" * 2` is valid string repetition, giving `abab`; a statically typed language such as Java would instead reject the call at compile time.",
+        "vi": "Python là ngôn ngữ kiểu động: annotation chỉ là metadata cho các công cụ như mypy, trình thông dịch không bao giờ ép kiểm tra, nên lời gọi vẫn chạy. `\"ab\" * 2` là phép lặp chuỗi hợp lệ, cho `abab`; một ngôn ngữ kiểu tĩnh như Java thì sẽ từ chối lời gọi này ngay lúc biên dịch."
+      },
+      "tags": [
+        "python",
+        "type-hints",
+        "typing"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0148",
+      "version": 1,
+      "area": "programming-languages",
+      "skill": "js-this-binding",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What does this JavaScript code print?\n\n```js\nclass Counter {\n  count = 0;\n  inc() { this.count++; }\n  incArrow = () => { this.count++; };\n}\n\nconst c = new Counter();\nconst { inc, incArrow } = c;\nincArrow();\nincArrow();\ntry {\n  inc();\n} catch (e) {\n  console.log(e.name);\n}\nconsole.log(c.count);\n```",
+        "vi": "Đoạn code JavaScript này in ra gì?\n\n```js\nclass Counter {\n  count = 0;\n  inc() { this.count++; }\n  incArrow = () => { this.count++; };\n}\n\nconst c = new Counter();\nconst { inc, incArrow } = c;\nincArrow();\nincArrow();\ntry {\n  inc();\n} catch (e) {\n  console.log(e.name);\n}\nconsole.log(c.count);\n```"
+      },
+      "options": {
+        "en": [
+          "`TypeError`, then `2`",
+          "Only `3`",
+          "Only `2`",
+          "`TypeError`, then `0`"
+        ],
+        "vi": [
+          "`TypeError`, rồi `2`",
+          "Chỉ `3`",
+          "Chỉ `2`",
+          "`TypeError`, rồi `0`"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "`incArrow` is an arrow function stored in a class field, so it captures the `this` of the instance being constructed and keeps updating `c` after destructuring (count becomes 2). `inc` is a normal method: called without a receiver its `this` is `undefined` (class code is always strict mode), so `this.count++` throws a `TypeError` rather than silently touching the global object.",
+        "vi": "`incArrow` là arrow function lưu trong class field, nên nó giữ (capture) `this` của chính instance đang được khởi tạo và vẫn cập nhật `c` sau khi destructuring (count thành 2). `inc` là method thường: khi gọi không qua object thì `this` là `undefined` (code trong class luôn ở strict mode), nên `this.count++` ném `TypeError` chứ không âm thầm sửa global object."
+      },
+      "tags": [
+        "javascript",
+        "this",
+        "closures"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0149",
+      "version": 1,
+      "area": "programming-languages",
+      "skill": "pass-by-value-vs-reference",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What does this Java program print?\n\n```java\npublic class Main {\n    static void change(int[] arr, int n, StringBuilder sb, String s) {\n        arr[0] = 99;\n        arr = new int[] {7, 7};\n        n = 5;\n        sb.append(\"!\");\n        s = s + \"?\";\n    }\n\n    public static void main(String[] args) {\n        int[] arr = {1, 2};\n        int n = 1;\n        StringBuilder sb = new StringBuilder(\"hi\");\n        String s = \"yo\";\n        change(arr, n, sb, s);\n        System.out.println(arr[0] + \" \" + n + \" \" + sb + \" \" + s);\n    }\n}\n```",
+        "vi": "Chương trình Java này in ra gì?\n\n```java\npublic class Main {\n    static void change(int[] arr, int n, StringBuilder sb, String s) {\n        arr[0] = 99;\n        arr = new int[] {7, 7};\n        n = 5;\n        sb.append(\"!\");\n        s = s + \"?\";\n    }\n\n    public static void main(String[] args) {\n        int[] arr = {1, 2};\n        int n = 1;\n        StringBuilder sb = new StringBuilder(\"hi\");\n        String s = \"yo\";\n        change(arr, n, sb, s);\n        System.out.println(arr[0] + \" \" + n + \" \" + sb + \" \" + s);\n    }\n}\n```"
+      },
+      "options": {
+        "en": [
+          "`1 1 hi yo`",
+          "`7 1 hi! yo`",
+          "`99 5 hi! yo?`",
+          "`99 1 hi! yo`"
+        ],
+        "vi": [
+          "`1 1 hi yo`",
+          "`7 1 hi! yo`",
+          "`99 5 hi! yo?`",
+          "`99 1 hi! yo`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Java always passes arguments by value, and for objects the value copied is a reference. So `arr[0] = 99` and `sb.append(\"!\")` modify objects the caller also sees, while assigning new values to the parameters `arr`, `n` and `s` only changes the method's local copies (`s + \"?\"` builds a new `String`, since strings are immutable).",
+        "vi": "Java luôn truyền tham số theo giá trị (pass by value), với object thì giá trị được sao chép là một reference. Vì vậy `arr[0] = 99` và `sb.append(\"!\")` sửa các object mà nơi gọi cũng thấy, còn việc gán giá trị mới cho tham số `arr`, `n` và `s` chỉ đổi bản sao cục bộ trong method (`s + \"?\"` tạo một `String` mới vì string là immutable)."
+      },
+      "tags": [
+        "java",
+        "parameter-passing",
+        "references"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0150",
+      "version": 1,
+      "area": "programming-languages",
+      "skill": "java-equals-hashcode",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "What does this Java 17 program print?\n\n```java\nimport java.util.*;\n\nclass Point {\n    int x, y;\n    Point(int x, int y) { this.x = x; this.y = y; }\n\n    @Override\n    public boolean equals(Object o) {\n        if (!(o instanceof Point p)) return false;\n        return x == p.x && y == p.y;\n    }\n\n    @Override\n    public int hashCode() { return Objects.hash(x, y); }\n}\n\npublic class Main {\n    public static void main(String[] args) {\n        Set<Point> set = new HashSet<>();\n        Point p = new Point(1, 2);\n        set.add(p);\n        p.x = 5;\n        boolean a = set.contains(p);\n        boolean b = set.contains(new Point(1, 2));\n        set.add(p);\n        System.out.println(a + \" \" + b + \" \" + set.size());\n    }\n}\n```",
+        "vi": "Chương trình Java 17 này in ra gì?\n\n```java\nimport java.util.*;\n\nclass Point {\n    int x, y;\n    Point(int x, int y) { this.x = x; this.y = y; }\n\n    @Override\n    public boolean equals(Object o) {\n        if (!(o instanceof Point p)) return false;\n        return x == p.x && y == p.y;\n    }\n\n    @Override\n    public int hashCode() { return Objects.hash(x, y); }\n}\n\npublic class Main {\n    public static void main(String[] args) {\n        Set<Point> set = new HashSet<>();\n        Point p = new Point(1, 2);\n        set.add(p);\n        p.x = 5;\n        boolean a = set.contains(p);\n        boolean b = set.contains(new Point(1, 2));\n        set.add(p);\n        System.out.println(a + \" \" + b + \" \" + set.size());\n    }\n}\n```"
+      },
+      "options": {
+        "en": [
+          "`true false 1`",
+          "`false true 1`",
+          "`false false 2`",
+          "`false false 1`"
+        ],
+        "vi": [
+          "`true false 1`",
+          "`false true 1`",
+          "`false false 2`",
+          "`false false 1`"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "`HashSet` files each element under the hash code it had when it was inserted. After `p.x = 5`, `p` hashes differently, so `contains(p)` looks in the wrong place and misses it; `new Point(1, 2)` matches the stored hash, but `equals` compares it with the object that is now (5, 2) and fails. The second `add(p)` therefore inserts the same object again and the size becomes 2, which is why fields used by `equals`/`hashCode` must not change while the object is inside a hash-based collection.",
+        "vi": "`HashSet` xếp mỗi phần tử theo hash code mà nó có lúc được thêm vào. Sau `p.x = 5`, hash của `p` đã đổi nên `contains(p)` tìm sai chỗ và không thấy; `new Point(1, 2)` khớp hash đã lưu nhưng `equals` so với object giờ đã là (5, 2) nên thất bại. Vì vậy `add(p)` lần hai thêm lại chính object đó và size thành 2; đây là lý do các field dùng trong `equals`/`hashCode` không được thay đổi khi object đang nằm trong collection dựa trên hash."
+      },
+      "tags": [
+        "java",
+        "hashing",
+        "equals-hashcode"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}
