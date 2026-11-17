@@ -45,6 +45,7 @@ trả đúng khung 8.2:
 - `review` = `"done"` khi mọi mốc còn lại đều có quyết định, hoặc không có mốc nào; còn lại `"pending"`.
 - `reviewed_by` / `reviewed_at` để `null`: đợt 3 điền từ `review_submitted` *(Claude chọn: hàm không biết ai duyệt)*.
 - `affects_score` luôn `false`.
+- Mỗi mốc thêm `n_signals` (khung 8.2 không có; bảng markdown cần số tín hiệu từng mốc) *(Claude chọn khi làm, 17/11)*.
 - `decisions` có `checkpoint_id` lạ thì bỏ qua.
 
 **`integrity_markdown(block: dict, language: str = "vi") -> str`**, ví dụ bản `vi`:
