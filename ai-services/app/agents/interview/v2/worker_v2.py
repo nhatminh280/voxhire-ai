@@ -267,9 +267,9 @@ async def run_v2_session(ctx: Any, metadata: dict) -> None:
     logger.info("v2 job %s: mode %s, state %s", sid, mode.value, view.get("state"))
     try:
         if mode is WorkerMode.screening_ai:
-            from app.agents.interview import agent as agent_mod  # lazy: agent.py imports this module
+            from app.agents.interview.voice import session as voice_session  # lazy: voice/session.py imports this module
 
-            await agent_mod._run_orchestrator_session(
+            await voice_session._run_orchestrator_session(
                 ctx,
                 {"interview_id": sid, "config": {"language": language}},  # F8: the id the voice path reads
                 None,
@@ -293,7 +293,7 @@ async def _run_silent(
     job_id: str,
 ) -> None:
     """``oa`` / ``quan_sat``: no ``AgentSession``. Ticks until the Orchestrator ends the session (F5)."""
-    from app.agents.interview import agent as agent_mod  # lazy: agent.py imports this module
+    from app.agents.interview.voice import session as voice_session  # lazy: voice/session.py imports this module
 
     closed = asyncio.Event()
     # the proctoring close push (+ worker_closed) waits for the leave sequence: it shares the driver's send lock with
@@ -396,7 +396,7 @@ async def _run_silent(
                 _dropped()
             await _tick_loop(driver, closed)
         # the leave sequence of v1 (R13): disconnect, tell the server (F6: only if the candidate is gone), end the job
-        await agent_mod._leave_orchestrator_room(ctx, driver, candidate_gone=gone, close_timeout_s=CLOSE_TIMEOUT_S)
+        await voice_session._leave_orchestrator_room(ctx, driver, candidate_gone=gone, close_timeout_s=CLOSE_TIMEOUT_S)
         proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
         if background:  # let an in-flight drop / rejoin finish before cancelling what is left
             await asyncio.wait(set(background), timeout=_BACKGROUND_WAIT_S)

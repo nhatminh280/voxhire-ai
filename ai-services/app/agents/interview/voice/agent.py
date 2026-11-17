@@ -1,0 +1,378 @@
+"""Voice shell of the Orchestrator path (no LLM, it forwards each final turn) and its STT / TTS / VAD session."""
+import asyncio
+import dataclasses
+import logging
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import NamedTuple
+
+from livekit.agents import (
+    Agent,
+    AgentSession,
+    stt,
+)
+from livekit.plugins import silero
+
+from app.agents.interview.domain.session_config import SessionConfig
+from app.agents.interview.room.wiring import _build_turn_handling
+from app.agents.interview.speech_meter import SpeechMeter
+from app.agents.interview.stt_probe import ProbedSTT
+from app.asr_fix.dual_stt import DualPromptSTT
+from app.asr_fix.fixer import AsrFixer
+from app.config import settings
+from app.contracts import ASR_MAX_RAW, AsrSegment
+from app.infra.stt import build_stt
+from app.infra.tts import build_tts
+from app.orchestrator.utterance import is_hallucination
+
+logger = logging.getLogger("interview-agent")
+
+_ORCH_USER_QUIET_S = 3.0  # R7: the candidate counts as busy this long after they stop speaking
+
+# A FINAL the stt_node yielded and no ``deliver_turn`` consumed yet is a candidate turn still on its way inside LiveKit.
+# It counts as lost (LiveKit skipped its end-of-turn) when this long has passed
+# since the candidate's LAST activity (the newest FINAL, the last start / end of a speech segment) with nobody speaking
+# and no STT request or fix running: it is then forgotten and ONE warning with counts is logged, so a dropped turn can
+# never keep the session pending. Measured from the newest activity, not the oldest FINAL: a long answer in several
+# segments commits 1.5 s after its last one, long after the first FINAL (review I1). Claude chọn: 8 s.
+UNDELIVERED_TTL_S = 8.0
+_BUSY_RECHECK_S = 1.0  # a busy candidate / STT holds the expiry; it is looked at again this often
+_OPEN_SPEECH_MAX_S = 60.0  # a START_OF_SPEECH without its end holds the expiry at most this long (a lost END event)
+
+
+def _norm(text: str) -> str:
+    """Whitespace collapsed: how a turn's words are compared with the FINALs that make it."""
+    return " ".join(text.split())
+
+
+class _Seg(NamedTuple):
+    """One corrected STT segment of the open turn: its words as yielded, the audit record, the fix time."""
+
+    fixed: str
+    segment: AsrSegment
+    total_ms: int = 0
+
+
+class _Held(NamedTuple):
+    """One FINAL handed to LiveKit and not yet delivered: the words as yielded (the fixed ones), when it was yielded
+    (``time.monotonic``) and, with the fixer on, its audit record. One list for the fixer's segments and the
+    tracking, so a take, a clear and an expiry treat both alike."""
+
+    text: str
+    at: float
+    seg: "_Seg | None" = None
+
+
+def _with_text(ev, text: str):  # noqa: ANN001 (livekit SpeechEvent or str)
+    """``ev`` with the first alternative's words replaced (a str item is just the new string)."""
+    if isinstance(ev, str):
+        return text
+    first, *rest = ev.alternatives
+    return dataclasses.replace(ev, alternatives=[dataclasses.replace(first, text=text), *rest])
+
+
+class OrchestratorVoiceAgent(Agent):
+    """Voice shell for the Orchestrator path: no LLM, it only forwards each final turn."""
+
+    def __init__(self, on_turn: Callable[..., Awaitable[None]],
+                 on_drop: Callable[[], None] | None = None,
+                 on_empty: Callable[[], None] | None = None,
+                 on_text: Callable[[], None] | None = None,
+                 on_drop_turn: Callable[[], None] | None = None,
+                 *, fixer: AsrFixer | None = None,
+                 last_question: Callable[[], str] = lambda: "",
+                 busy: Callable[[], bool] | None = None) -> None:
+        super().__init__(instructions="")
+        # ``on_turn(text)``; with a ``fixer`` it is ``on_turn(text, asr)`` (what the fixer changed, or None)
+        self._on_turn = on_turn
+        self._on_empty = on_empty  # R4: a VAD segment ended with no transcript (a cough, a noise)
+        self._on_text = on_text  # R4: a kept (non-hallucinated) transcript arrived
+        self._on_drop = on_drop  # R4: one FINAL was dropped as a hallucination (the turn may go on)
+        self._on_drop_turn = on_drop_turn  # R4b: a whole turn was dropped as a hallucination
+        self._fixer = fixer
+        self._last_question = last_question  # the line the agent spoke last: context for the fixer
+        # The FINALs yielded to LiveKit that no deliver_turn has taken yet, with or without a fixer (live run g2: a
+        # FINAL that reaches LiveKit just after its commit forms a second turn; until that one is delivered the
+        # candidate's answer is not complete). With the fixer each carries its audit record (``_segments``). LiveKit
+        # does not say when it clears a turn (an interrupted answer), so deliver_turn takes the turn's
+        # run of FINALs and reports the older ones it steps over (Claude chọn). In memory only, never logged.
+        self._held: list[_Held] = []
+        self._undelivered_handle: asyncio.TimerHandle | None = None  # the expiry check
+        self._busy = busy  # the candidate speaks / an STT request runs (the worker's view); the fixer is read here
+        self._speech_open_at: float | None = None  # a VAD segment is open (START seen, END not yet)
+        self._activity_at = 0.0  # the last start / end of a speech segment
+        self._tasks: set[asyncio.Task] = set()  # [Rv21] keep references so tasks are not GC'd
+
+    @staticmethod
+    def _call_hook(hook: Callable[[], None] | None, name: str) -> None:
+        """A hook must never break the stt_node or the turn pipeline."""
+        if hook is None:
+            return
+        try:
+            hook()
+        except Exception:  # noqa: BLE001
+            logger.warning("%s hook failed", name, exc_info=True)
+
+    @property
+    def _segments(self) -> list[_Seg]:
+        """The fixer's records of the FINALs not delivered yet, in order."""
+        return [h.seg for h in self._held if h.seg is not None]
+
+    async def _fix_final(self, ev, raw: str):  # noqa: ANN001 (livekit SpeechEvent or str)
+        """Run the ASR fixer on one kept FINAL: returns ``(event, record)``: the event with the corrected words (the
+        raw ones when nothing changed or the fix failed) and the segment record for ``deliver_turn``. ``fix`` never
+        raises except on cancel; the catch below only guards against a bug costing the candidate's words. The time
+        spent here counts as an STT request in flight (``fixer.in_flight``, read by the driver's ``stt_in_flight``)."""
+        try:
+            earlier = [seg.fixed for seg in self._segments]
+            result = await self._fixer.fix(raw, question=self._last_question(), earlier=earlier)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("asr fix failed unexpectedly: %s", type(exc).__name__)  # the type only, no text
+            return ev, _Seg(raw, AsrSegment(raw=raw[:ASR_MAX_RAW]))  # the raw words stay on record
+        logger.info(result.log_line())  # counts only
+        seg = _Seg(result.text, result.segment, result.total_ms)
+        return (_with_text(ev, result.text) if result.text != raw else ev), seg
+
+    # ----- FINALs waiting inside LiveKit (live run g2) -----
+
+    def undelivered_finals(self) -> int:
+        """How many FINALs the stt_node yielded that no ``deliver_turn`` has taken yet (the driver reads this as
+        "a turn is still on its way"). Expired ones (see ``UNDELIVERED_TTL_S``) are dropped first."""
+        self._expire_if_idle()
+        return len(self._held)
+
+    def clear_undelivered(self) -> None:
+        """Forget the tracked FINALs without a word (the session closed: nothing is lost any more)."""
+        self._held = []
+        self._arm_undelivered_timer()
+
+    @staticmethod
+    def _report_lost(entries: list[_Held]) -> None:
+        if entries:
+            logger.warning("candidate text not delivered: %d segments, %d chars", len(entries),
+                           sum(len(h.text) for h in entries))
+
+    def _track_yielded(self, text: str, seg: _Seg | None) -> None:
+        self._held.append(_Held(text, time.monotonic(), seg))
+        self._arm_undelivered_timer()
+
+    @staticmethod
+    def _ordered_run(held: list[_Held], want: str) -> tuple[int, int] | None:
+        """``(i, j)``: the first run ``held[i:j]`` whose words, joined in order the way LiveKit joins FINALs
+        (``f"{a} {b}"``), equal ``want`` (whitespace normalised). None when no run does."""
+        for i in range(len(held)):
+            got = ""
+            for j in range(i, len(held)):
+                got = f"{got} {_norm(held[j].text)}".strip()
+                if got == want:
+                    return i, j + 1
+                if not want.startswith(got):
+                    break
+        return None
+
+    def _take_held(self, text: str) -> list[_Held]:
+        """A turn was delivered: take its FINALs. The first run whose joined words equal the turn's text (ordered,
+        whitespace-normalised); a short follow-up that is merely contained in the text (``Dạ.``) is not part of it.
+        Without such a run (a G2 commit text with interim words) the ones whose words are inside ``text`` (plain
+        containment). FINALs before the match never reached a turn (stale) and are reported; the ones after it are
+        newer than this turn and stay for the next. An empty turn takes nothing (LiveKit committed no words);
+        a turn with no match drops and reports everything."""
+        want = _norm(text)
+        if not self._held or not want:
+            return []
+        held = self._held
+        run = self._ordered_run(held, want)
+        if run is not None:
+            stale, taken, rest = held[:run[0]], held[run[0]:run[1]], held[run[1]:]
+        else:
+            hits = [k for k, h in enumerate(held) if h.text.strip() and h.text.strip() in text]
+            if hits:
+                stale = [h for k, h in enumerate(held[:hits[-1]]) if k not in hits]
+                taken, rest = [held[k] for k in hits], held[hits[-1] + 1:]
+            else:
+                stale, taken, rest = held, [], []
+        self._held = rest
+        self._report_lost(stale)
+        self._arm_undelivered_timer()
+        return taken
+
+    def _busy_now(self) -> bool:
+        """The candidate speaks (a segment is open, or the worker says so) or an STT request / fix is running."""
+        if self._speech_open_at is not None and time.monotonic() - self._speech_open_at < _OPEN_SPEECH_MAX_S:
+            return True
+        if self._fixer is not None and self._fixer.in_flight > 0:
+            return True
+        if self._busy is not None:
+            try:
+                return bool(self._busy())
+            except Exception:  # noqa: BLE001 - a hook must never break the expiry
+                return False
+        return False
+
+    def _expire_if_idle(self) -> None:
+        """Forget the tracked FINALs when ``UNDELIVERED_TTL_S`` passed since the candidate's last activity and
+        nobody is speaking or being transcribed: ONE warning (counts only) that this candidate text was lost."""
+        if not self._held:
+            return
+        idle_since = max(self._held[-1].at, self._activity_at)
+        if time.monotonic() - idle_since < UNDELIVERED_TTL_S or self._busy_now():
+            return
+        self._report_lost(self._held)
+        self._held = []
+        self._arm_undelivered_timer()
+
+    def _on_undelivered_timer(self) -> None:
+        self._undelivered_handle = None
+        self._expire_if_idle()
+        self._arm_undelivered_timer()
+
+    def _arm_undelivered_timer(self) -> None:
+        """One timer for the expiry check; re-armed after any change (none when nothing is tracked)."""
+        if self._undelivered_handle is not None:
+            self._undelivered_handle.cancel()
+            self._undelivered_handle = None
+        if not self._held:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no loop (a sync caller): the next read expires them
+            return
+        due = max(self._held[-1].at, self._activity_at) + UNDELIVERED_TTL_S - time.monotonic()
+        delay = due if due > 0 else _BUSY_RECHECK_S  # overdue means busy: look again soon
+        self._undelivered_handle = loop.call_later(delay + 0.001, self._on_undelivered_timer)
+
+    async def stt_node(self, audio, model_settings) -> AsyncIterator:  # noqa: ANN001
+        """R1: drop a FINAL transcript that is a known STT hallucination; other events pass.
+
+        S3: log VAD segment length and STT latency / empty answers (lengths only, no text).
+
+        ASR fixer (only with a ``fixer``): a kept FINAL is corrected after the hallucination filter and before
+        ``on_text`` (so the driver sees the turn as pending the whole time: the fix counts as an STT request in
+        flight). The generator is sequential: events after a FINAL wait for its fix (at most the fixer's cap), so
+        the next segment's ``vad segment`` log line can come up to that much late; the audio and the next STT
+        request keep running in StreamAdapter meanwhile (Claude chọn: no second task, no reordering of FINALs).
+        """
+        meter = SpeechMeter(on_empty=self._on_empty)
+
+        def _log(line: str | None) -> None:
+            if line is not None:
+                logger.info(line)
+
+        try:
+            async for ev in Agent.default.stt_node(self, audio, model_settings):
+                if not isinstance(ev, str):
+                    if ev.type == stt.SpeechEventType.START_OF_SPEECH:
+                        self._speech_open_at = self._activity_at = time.monotonic()
+                        _log(meter.start())
+                    elif ev.type == stt.SpeechEventType.END_OF_SPEECH:
+                        self._speech_open_at, self._activity_at = None, time.monotonic()
+                        _log(meter.end())
+                text = ev if isinstance(ev, str) else (
+                    ev.alternatives[0].text
+                    if ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives
+                    else ""
+                )
+                if text:
+                    _log(meter.final(len(text)))
+                if text and is_hallucination(text):
+                    logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
+                    self._call_hook(self._on_drop, "on_drop")
+                    continue
+                seg = None
+                if text and self._fixer is not None:
+                    ev, seg = await self._fix_final(ev, text)
+                if text:  # what LiveKit now holds for its turn: the fixed words, or the raw ones
+                    self._track_yielded(ev if isinstance(ev, str) else ev.alternatives[0].text, seg)
+                if text and self._on_text is not None:
+                    try:
+                        self._on_text()
+                    except Exception:  # noqa: BLE001 - a hook must never break the stt_node
+                        logger.warning("on_text hook failed", exc_info=True)
+                yield ev
+        finally:
+            self._speech_open_at = None  # the stream ended: no segment is open any more
+            _log(meter.close())
+
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:  # noqa: ANN001
+        self.deliver_turn(new_message.text_content or "")
+
+    def deliver_turn(self, text: str) -> None:
+        """Hand one finished turn on: the whole-turn hallucination filter, then ``on_turn``."""
+        # first: a dropped turn must not leave its FINALs (and their fixer records) for the next one
+        segs = [h.seg for h in self._take_held(text) if h.seg is not None]
+        if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
+            logger.info("dropped a hallucinated turn (%d chars)", len(text))
+            self._call_hook(self._on_drop_turn, "on_drop_turn")
+            return
+        if self._fixer is None:
+            coro = self._on_turn(text)
+        else:
+            # the audit trail goes along only when something was replaced (every segment then, in order)
+            asr = [s.segment.model_dump(mode="json") for s in segs] if any(
+                s.segment.replacements for s in segs) else None
+            ms = segs[-1].total_ms if segs else 0  # the last segment's fix time (Task 13 reads this line)
+            logger.info("asr fix turn: %d segments, last %d ms", len(segs), ms)
+            coro = self._on_turn(text, asr)
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+
+def _build_orchestrator_session(config: SessionConfig, stt_inner: DualPromptSTT | None = None) -> AgentSession:
+    """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP. ``stt_inner``: the layer-1 dual STT
+    (it sits inside the probe, so one segment is still one request in flight)."""
+    return AgentSession(
+        stt=ProbedSTT(stt_inner if stt_inner is not None else build_stt(settings, config.language)),
+        tts=build_tts(settings, config.language),
+        vad=silero.VAD.load(min_speech_duration=settings.orchestrator_vad_min_speech_s),
+        turn_handling=_build_turn_handling(config),
+    )
+
+
+def _stt_in_flight(session) -> int:  # noqa: ANN001
+    """G2: STT requests running on the session's probe (0 before the session exists)."""
+    return getattr(getattr(session, "stt", None), "in_flight", 0)
+
+
+class _UserBusy:
+    """R7: busy while the candidate speaks, and for a short while after they stop."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._session = None
+        self._stopped_at: float | None = None
+
+    def attach(self, session: AgentSession) -> None:
+        self._session = session
+
+        @session.on("user_state_changed")
+        def _on_state(ev) -> None:  # noqa: ANN001 (livekit event type)
+            if ev.old_state == "speaking" and ev.new_state != "speaking":
+                self._stopped_at = self._clock()
+
+    def speaking_now(self) -> bool:
+        """G2: the candidate speaks right now (no quiet window)."""
+        return self._session is not None and self._session.user_state == "speaking"
+
+    def __call__(self) -> bool:
+        if self._session is None:
+            return False
+        if self._session.user_state == "speaking":
+            return True
+        return (
+            self._stopped_at is not None
+            and self._clock() - self._stopped_at < _ORCH_USER_QUIET_S
+        )
+
+
+class _AgentBusy:
+    """I1: busy while the agent speaks, so no tick (and no silence nudge) lands during a question."""
+
+    def __init__(self) -> None:
+        self._session = None
+
+    def attach(self, session: AgentSession) -> None:
+        self._session = session
+
+    def __call__(self) -> bool:
+        return self._session is not None and self._session.agent_state == "speaking"

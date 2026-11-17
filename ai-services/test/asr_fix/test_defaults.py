@@ -32,10 +32,10 @@ def test_defaults_match_ket_qua(defaults):
 
 
 def test_default_settings_build_a_fixer_without_layer_3(defaults, monkeypatch):
-    from app.agents.interview import agent as agent_mod
+    from app.agents.interview.voice import stt as stt_mod
     from app.asr_fix.fixer import AsrFixer
 
-    monkeypatch.setattr(agent_mod, "settings", defaults)
-    fixer = agent_mod._build_asr_fixer("vi")
+    monkeypatch.setattr(stt_mod, "settings", defaults)
+    fixer = stt_mod._build_asr_fixer("vi")
     assert isinstance(fixer, AsrFixer) and fixer._corrector is None
-    assert agent_mod._build_asr_fixer("en") is None  # English sessions are not touched
+    assert stt_mod._build_asr_fixer("en") is None  # English sessions are not touched
