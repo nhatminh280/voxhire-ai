@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable
 
 from app.agents.interview.orchestrator_path import _EVENT_ID_JOB_MAX, _EVENT_ID_UNSAFE
 from app.agents.interview.room_counter import read_float
-from app.agents.interview.room_v2 import is_hr, publish_to_hr
+from app.agents.interview.v2.room_v2 import is_hr, publish_to_hr
 from app.contracts import ProctorCheckpoint, ProctorSignal, Severity, SignalRecord
 from app.proctor.checkpoints import MAX_TS, note_for
 from app.proctor.episodes import EPISODE_GAP_S, merge_signals

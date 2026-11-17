@@ -9,8 +9,8 @@ import pytest
 from livekit import rtc
 from livekit.agents.stt import SpeechEventType
 
-from app.agents.interview import speakers_v2
-from app.agents.interview.speakers_v2 import (
+from app.agents.interview.v2 import speakers_v2
+from app.agents.interview.v2.speakers_v2 import (
     DegradedReporter,
     Speaker,
     SpeakerTranscriber,

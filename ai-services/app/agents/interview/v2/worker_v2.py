@@ -35,15 +35,15 @@ from app.agents.interview.orchestrator_path import (
     OrchestratorUnavailable,
     _why,
 )
-from app.agents.interview.proctor_v2 import wire_proctoring_v2
-from app.agents.interview.room_v2 import (
+from app.agents.interview.v2.proctor_v2 import wire_proctoring_v2
+from app.agents.interview.v2.room_v2 import (
     _SESSION_ID,
     HrMirrorV2,
     WorkerMode,
     candidate_identity,
     mode_of,
 )
-from app.agents.interview.speakers_v2 import DegradedReporter, SpeakerTranscriber, wire_interviewer_presence
+from app.agents.interview.v2.speakers_v2 import DegradedReporter, SpeakerTranscriber, wire_interviewer_presence
 from app.config import settings
 from app.infra.stt import build_stt
 from app.orchestrator.actions import END_STATES

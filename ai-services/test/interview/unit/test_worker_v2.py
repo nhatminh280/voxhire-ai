@@ -21,11 +21,11 @@ from livekit.agents import AutoSubscribe
 
 from app.agents.interview import agent as agent_mod
 from app.agents.interview import orchestrator_path as op
-from app.agents.interview import worker_v2
+from app.agents.interview.v2 import worker_v2
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorDriver
-from app.agents.interview.speakers_v2 import Speaker
-from app.agents.interview.worker_v2 import run_v2_session, wait_for_candidate
+from app.agents.interview.v2.speakers_v2 import Speaker
+from app.agents.interview.v2.worker_v2 import run_v2_session, wait_for_candidate
 from test.interview.unit.test_orchestrator_driver_v2 import V2Client, V2Rig
 from test.interview.unit.test_orchestrator_path import view
 

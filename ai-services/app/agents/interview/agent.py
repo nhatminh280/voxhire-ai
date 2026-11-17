@@ -31,15 +31,15 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.mic_watch import MicWatch
-from app.agents.interview.proctor_v2 import wire_proctoring_v2
-from app.agents.interview.room_v2 import HrMirrorV2, accept_job
+from app.agents.interview.v2.proctor_v2 import wire_proctoring_v2
+from app.agents.interview.v2.room_v2 import HrMirrorV2, accept_job
 from app.agents.interview.room_counter import persist_value, read_float
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.workflow import build_interviewer_agent
 from app.agents.interview.lifecycle import load_mock_session, prepare_session
-from app.agents.interview.speakers_v2 import wire_interviewer_presence
-from app.agents.interview.worker_v2 import (
+from app.agents.interview.v2.speakers_v2 import wire_interviewer_presence
+from app.agents.interview.v2.worker_v2 import (
     CLOSE_TIMEOUT_S as V2_CLOSE_TIMEOUT_S,
     V2Start,
     await_candidate_view,

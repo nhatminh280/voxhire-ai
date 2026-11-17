@@ -24,7 +24,7 @@ from typing import Any, Literal, NamedTuple
 from livekit import rtc
 from livekit.agents.stt import SpeechEventType
 
-from app.agents.interview.room_v2 import candidate_identity, is_interviewer
+from app.agents.interview.v2.room_v2 import candidate_identity, is_interviewer
 from app.contracts import INTERVIEWER_ID_PATTERN
 
 logger = logging.getLogger("interview-agent")

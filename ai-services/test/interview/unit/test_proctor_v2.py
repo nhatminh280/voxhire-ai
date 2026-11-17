@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.interview import proctor_v2
-from app.agents.interview.proctor_v2 import (
+from app.agents.interview.v2 import proctor_v2
+from app.agents.interview.v2.proctor_v2 import (
     DebouncedPusher,
     StableCheckpointBook,
     wire_proctoring_v2,
