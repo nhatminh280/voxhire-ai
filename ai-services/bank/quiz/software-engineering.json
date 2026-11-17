@@ -1,0 +1,409 @@
+{
+  "area": "software-engineering",
+  "questions": [
+    {
+      "id": "q-0112",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "semantic-versioning",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Your library follows Semantic Versioning and is currently at version `2.4.1`. You release a fix that makes one function behave as already documented; no public API is added, removed, or changed. What should the new version number be?",
+        "vi": "Thư viện của bạn tuân theo Semantic Versioning và đang ở phiên bản `2.4.1`. Bạn phát hành một bản sửa lỗi để một hàm chạy đúng như tài liệu đã mô tả; không có API public nào được thêm, xoá hay thay đổi. Số phiên bản mới nên là gì?"
+      },
+      "options": {
+        "en": [
+          "`3.0.0`",
+          "`2.5.0`",
+          "`2.4.1-1`",
+          "`2.4.2`"
+        ],
+        "vi": [
+          "`3.0.0`",
+          "`2.5.0`",
+          "`2.4.1-1`",
+          "`2.4.2`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "A backward-compatible bug fix bumps only the PATCH number, giving `2.4.2`. MINOR (`2.5.0`) is for new backward-compatible features, MAJOR (`3.0.0`) for breaking changes, and a hyphen suffix such as `-1` marks a pre-release that actually ranks *below* `2.4.1`.",
+        "vi": "Sửa lỗi tương thích ngược chỉ tăng số PATCH, thành `2.4.2`. MINOR (`2.5.0`) dành cho tính năng mới tương thích ngược, MAJOR (`3.0.0`) cho thay đổi phá vỡ tương thích, còn hậu tố gạch nối như `-1` đánh dấu bản pre-release và thực ra được xếp *thấp hơn* `2.4.1`."
+      },
+      "tags": [
+        "versioning",
+        "release"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0113",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "test-pyramid",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "According to the test pyramid, which kind of automated test should a project have the **largest number** of?",
+        "vi": "Theo mô hình kim tự tháp test (test pyramid), dự án nên có **nhiều nhất** loại test tự động nào?"
+      },
+      "options": {
+        "en": [
+          "End-to-end tests that drive the whole application through its user interface",
+          "Integration tests that run several components together against a real database",
+          "Unit tests that check small pieces of logic isolated from their dependencies",
+          "Load tests that measure throughput and latency under heavy simulated traffic"
+        ],
+        "vi": [
+          "Test end-to-end điều khiển toàn bộ ứng dụng thông qua giao diện người dùng",
+          "Integration test chạy nhiều thành phần cùng nhau với một database thật",
+          "Unit test kiểm tra từng phần logic nhỏ, tách biệt khỏi các phụ thuộc của nó",
+          "Load test đo throughput và latency khi giả lập lưu lượng truy cập lớn"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Unit tests are fast, cheap to write, and pinpoint the failing code, so they form the wide base of the pyramid. Integration and end-to-end tests are slower and more brittle, so there should be progressively fewer of them; load tests are a separate concern that runs far less often.",
+        "vi": "Unit test chạy nhanh, viết rẻ và chỉ ra chính xác chỗ code lỗi, nên chúng tạo thành đáy rộng của kim tự tháp. Integration test và end-to-end test chậm hơn, dễ vỡ hơn nên càng lên cao càng ít; load test là mối quan tâm riêng và chạy thưa hơn nhiều."
+      },
+      "tags": [
+        "testing",
+        "unit-tests"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0114",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "git-fast-forward-merge",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "You create branch `feature` from `main` and make two commits on `feature`. Nobody has committed to `main` since then. You run:\n\n```bash\ngit checkout main\ngit merge feature\n```\n\nWith Git's default settings, what happens?",
+        "vi": "Bạn tạo nhánh `feature` từ `main` và tạo hai commit trên `feature`. Từ đó đến giờ chưa ai commit vào `main`. Bạn chạy:\n\n```bash\ngit checkout main\ngit merge feature\n```\n\nVới cấu hình mặc định của Git, điều gì xảy ra?"
+      },
+      "options": {
+        "en": [
+          "Git creates a new merge commit on `main` whose two parents are the old `main` tip and the `feature` tip.",
+          "Git fast-forwards `main` to point at the `feature` tip, and no new commit is created.",
+          "Git replays the two commits on top of `main`, creating copies with new commit hashes.",
+          "Git squashes the two commits into one new commit and adds it on top of `main`."
+        ],
+        "vi": [
+          "Git tạo một merge commit mới trên `main` với hai commit cha là đỉnh cũ của `main` và đỉnh của `feature`.",
+          "Git fast-forward `main` để trỏ tới đỉnh của `feature`, không tạo commit mới nào.",
+          "Git phát lại (replay) hai commit lên trên `main`, tạo các bản sao với hash commit mới.",
+          "Git gộp (squash) hai commit thành một commit mới rồi thêm vào trên `main`."
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Because `main` is an ancestor of `feature` (the histories have not diverged), Git simply moves the `main` pointer forward. A merge commit is created only when both branches have new commits or when `--no-ff` is used; replaying commits is what rebase does, and squashing requires `--squash`.",
+        "vi": "Vì `main` là tổ tiên của `feature` (lịch sử chưa rẽ nhánh), Git chỉ việc dời con trỏ `main` lên phía trước. Merge commit chỉ được tạo khi cả hai nhánh đều có commit mới hoặc khi dùng `--no-ff`; phát lại commit là việc của rebase, còn squash cần `--squash`."
+      },
+      "tags": [
+        "git",
+        "merge"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0115",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "continuous-delivery-vs-deployment",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "What is the key difference between **continuous delivery** and **continuous deployment**?",
+        "vi": "Điểm khác biệt chính giữa **continuous delivery** và **continuous deployment** là gì?"
+      },
+      "options": {
+        "en": [
+          "In continuous delivery, a person decides when a passing change is released to production; in continuous deployment, it is released automatically.",
+          "In continuous delivery, the pipeline runs the full automated test suite; in continuous deployment, tests are skipped so changes reach production faster.",
+          "In continuous delivery, passing changes go to production automatically; in continuous deployment, a person must approve each production release.",
+          "Continuous delivery applies only to apps shipped through app stores; continuous deployment applies only to server-side web services."
+        ],
+        "vi": [
+          "Với continuous delivery, một người quyết định khi nào thay đổi đã qua pipeline được phát hành lên production; với continuous deployment, nó được phát hành tự động.",
+          "Với continuous delivery, pipeline chạy toàn bộ bộ test tự động; với continuous deployment, test bị bỏ qua để thay đổi lên production nhanh hơn.",
+          "Với continuous delivery, thay đổi qua pipeline tự động lên production; với continuous deployment, một người phải duyệt mỗi lần phát hành lên production.",
+          "Continuous delivery chỉ áp dụng cho ứng dụng phát hành qua app store; continuous deployment chỉ áp dụng cho dịch vụ web phía server."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Both practices keep the code always releasable through an automated pipeline; they differ only in the last step: continuous delivery stops at a manual release decision, while continuous deployment ships every change that passes the pipeline to production automatically. Option C swaps the two definitions, and neither practice skips tests.",
+        "vi": "Cả hai đều giữ code luôn sẵn sàng phát hành nhờ pipeline tự động; chúng chỉ khác ở bước cuối: continuous delivery dừng lại chờ người quyết định phát hành, còn continuous deployment tự động đưa mọi thay đổi qua pipeline lên production. Phương án C đảo ngược hai định nghĩa, và không cách nào bỏ qua test."
+      },
+      "tags": [
+        "ci-cd",
+        "deployment"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0116",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "git-rebase",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Branch `feature` has commits `C1` and `C2`, created on top of `main` commit `M2`. Meanwhile `main` gained a new commit `M3`. While on `feature`, you run `git rebase main`. Which statement is true afterwards?",
+        "vi": "Nhánh `feature` có hai commit `C1` và `C2`, được tạo trên commit `M2` của `main`. Trong lúc đó `main` có thêm commit mới `M3`. Đang ở nhánh `feature`, bạn chạy `git rebase main`. Sau đó, phát biểu nào đúng?"
+      },
+      "options": {
+        "en": [
+          "`C1` and `C2` keep their original hashes; Git only changes the recorded parent of `C1` from `M2` to `M3`.",
+          "Git adds a merge commit to `feature` that joins `M3` and `C2`, leaving `C1` and `C2` untouched.",
+          "`feature` gets new commits `C1'` and `C2'` on top of `M3`, so an already-pushed `feature` needs a force push.",
+          "`main` is updated as well, so it now also contains `C1` and `C2` placed right after `M3`."
+        ],
+        "vi": [
+          "`C1` và `C2` giữ nguyên hash ban đầu; Git chỉ đổi commit cha được ghi trong `C1` từ `M2` thành `M3`.",
+          "Git thêm vào `feature` một merge commit nối `M3` với `C2`, còn `C1` và `C2` được giữ nguyên.",
+          "`feature` có các commit mới `C1'` và `C2'` nằm trên `M3`, nên nếu `feature` đã push thì cần force push.",
+          "`main` cũng được cập nhật, nên giờ cũng chứa cả `C1` và `C2` nằm ngay sau `M3`."
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Rebase replays each commit onto the new base; since a commit's hash covers its parent, the replayed commits get new hashes and the branch history is rewritten, so an already-pushed branch must be force-pushed (preferably with `--force-with-lease`). Option B describes `git merge`, and rebasing `feature` never moves `main`.",
+        "vi": "Rebase phát lại từng commit lên base mới; vì hash của commit bao gồm cả commit cha, các commit được phát lại có hash mới và lịch sử nhánh bị viết lại, nên nhánh đã push phải force push (nên dùng `--force-with-lease`). Phương án B mô tả `git merge`, còn rebase `feature` không bao giờ di chuyển `main`."
+      },
+      "tags": [
+        "git",
+        "rebase"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0117",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "code-review-automation",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "In your team's code reviews, most comments are about formatting, import order, and unused variables, and reviewers rarely discuss design or logic. Which change best moves review effort toward design and logic **while keeping code style consistent**?",
+        "vi": "Trong code review của nhóm, phần lớn bình luận là về định dạng, thứ tự import và biến không dùng, còn người review hiếm khi bàn đến thiết kế hay logic. Thay đổi nào giúp tốt nhất việc dồn công sức review sang thiết kế và logic **mà vẫn giữ style code nhất quán**?"
+      },
+      "options": {
+        "en": [
+          "Write a detailed style guide and ask reviewers to link the relevant rule in every style comment they leave.",
+          "Require a second approver on every pull request whose only job is to check formatting and naming.",
+          "Ask reviewers to stop commenting on style entirely and accept whatever formatting each author prefers.",
+          "Run a formatter and linter automatically in a pre-commit hook and as a CI check that must pass before review."
+        ],
+        "vi": [
+          "Viết bộ style guide chi tiết và yêu cầu người review dẫn link quy tắc liên quan trong mỗi bình luận về style.",
+          "Bắt buộc mỗi pull request có thêm một người duyệt thứ hai chỉ chuyên kiểm tra định dạng và cách đặt tên.",
+          "Yêu cầu người review ngừng hẳn bình luận về style và chấp nhận mọi kiểu định dạng mà từng tác giả thích.",
+          "Chạy formatter và linter tự động qua pre-commit hook và một bước kiểm tra CI phải đạt trước khi review."
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Automating mechanical checks removes them from human review entirely and enforces the same style on every change, so reviewers can spend their attention on design and correctness. A style guide or an extra approver still spends human time on style, and simply ignoring style gives up consistency.",
+        "vi": "Tự động hoá các kiểm tra máy móc giúp loại chúng khỏi phần review của con người và áp cùng một style cho mọi thay đổi, nhờ đó người review tập trung vào thiết kế và tính đúng đắn. Style guide hay thêm người duyệt vẫn tốn thời gian của người cho style, còn bỏ qua style thì mất tính nhất quán."
+      },
+      "tags": [
+        "code-review",
+        "ci-cd",
+        "linting"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0118",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "feature-flags",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Your team practices trunk-based development: everyone merges into `main` at least once a day, and every commit on `main` is deployed to production automatically. You are building a feature that will take three weeks. How can you keep merging daily without exposing the unfinished feature to users **and** without holding up your teammates' releases?",
+        "vi": "Nhóm bạn làm trunk-based development: mọi người merge vào `main` ít nhất mỗi ngày một lần, và mỗi commit trên `main` được tự động deploy lên production. Bạn đang làm một tính năng mất ba tuần. Làm thế nào để vẫn merge hằng ngày mà không để người dùng thấy tính năng chưa xong **và** không làm chậm việc phát hành của đồng đội?"
+      },
+      "options": {
+        "en": [
+          "Merge the code behind a feature flag that is off in production, and turn the flag on once the feature is complete.",
+          "Work on a long-lived `feature` branch and merge it into `main` only after all three weeks of work are done.",
+          "Merge daily with a `[skip deploy]` tag in each commit message so the pipeline does not deploy those commits.",
+          "Merge daily, and add a CI check that fails the build until the feature is finished, so nothing gets deployed."
+        ],
+        "vi": [
+          "Merge code nằm sau một feature flag đang tắt trên production, rồi bật flag khi tính năng đã hoàn thành.",
+          "Làm trên một nhánh `feature` sống lâu và chỉ merge vào `main` sau khi xong toàn bộ ba tuần làm việc.",
+          "Merge hằng ngày, gắn `[skip deploy]` vào message mỗi commit để pipeline không deploy các commit đó.",
+          "Merge hằng ngày và thêm một bước CI cố tình fail cho đến khi tính năng xong, để không có gì được deploy."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "A feature flag separates deploying code from releasing the feature: the unfinished code ships to production but stays inactive until the flag is turned on. A long-lived branch breaks the daily-merge rule, skipping a deploy only delays it because the next deploy of `main` still ships your code, and a deliberately failing CI check blocks everyone's releases.",
+        "vi": "Feature flag tách việc deploy code khỏi việc phát hành tính năng: code chưa xong vẫn lên production nhưng không hoạt động cho đến khi bật flag. Nhánh sống lâu vi phạm quy tắc merge hằng ngày, bỏ qua deploy chỉ trì hoãn vì lần deploy `main` kế tiếp vẫn mang code của bạn lên, còn bước CI cố tình fail thì chặn phát hành của cả nhóm."
+      },
+      "tags": [
+        "branching",
+        "trunk-based-development",
+        "ci-cd"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0119",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "behavior-preserving-refactoring",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "You want to simplify this function without changing its result for any list of non-negative integers:\n\n```python\ndef member_total(prices):\n    total = 0\n    for p in prices:\n        total += p - p // 10\n    return total\n```\n\nWhich replacement for the function body is a behavior-preserving refactoring?",
+        "vi": "Bạn muốn rút gọn hàm dưới đây mà không làm thay đổi kết quả với bất kỳ danh sách số nguyên không âm nào:\n\n```python\ndef member_total(prices):\n    total = 0\n    for p in prices:\n        total += p - p // 10\n    return total\n```\n\nThân hàm thay thế nào là một refactoring giữ nguyên hành vi?"
+      },
+      "options": {
+        "en": [
+          "`return sum(prices) - sum(prices) // 10`",
+          "`return sum(p - p // 10 for p in prices)`",
+          "`return sum(prices) * 9 // 10`",
+          "`return sum(p * 9 // 10 for p in prices)`"
+        ],
+        "vi": [
+          "`return sum(prices) - sum(prices) // 10`",
+          "`return sum(p - p // 10 for p in prices)`",
+          "`return sum(prices) * 9 // 10`",
+          "`return sum(p * 9 // 10 for p in prices)`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Option B performs exactly the same per-item computation and only replaces the loop with a generator. Floor division does not distribute over a sum: A and C round once on the total (`[5, 5]` gives 9 instead of 10), and D computes ⌊9p/10⌋, which is one less than p − ⌊p/10⌋ whenever p is not a multiple of 10 (5 gives 4 instead of 5).",
+        "vi": "Phương án B thực hiện đúng phép tính trên từng phần tử, chỉ thay vòng lặp bằng generator. Phép chia lấy phần nguyên không phân phối qua phép cộng: A và C chỉ làm tròn một lần trên tổng (`[5, 5]` cho 9 thay vì 10), còn D tính ⌊9p/10⌋, nhỏ hơn p − ⌊p/10⌋ một đơn vị khi p không chia hết cho 10 (5 cho 4 thay vì 5)."
+      },
+      "tags": [
+        "refactoring",
+        "python"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0120",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "mock-patch-target",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A project contains the three files below. When run, the test fails even though `today` is patched. What is the cause, and what is the fix?\n\n```python\n# billing/clock.py\nfrom datetime import date\n\ndef today():\n    return date.today()\n```\n\n```python\n# billing/invoice.py\nfrom billing.clock import today\n\ndef is_overdue(due):\n    return today() > due\n```\n\n```python\n# test_invoice.py\nfrom datetime import date\nfrom unittest.mock import patch\nfrom billing.invoice import is_overdue\n\ndef test_not_overdue():\n    with patch(\"billing.clock.today\", return_value=date(2020, 1, 1)):\n        assert not is_overdue(date(2025, 6, 30))\n```",
+        "vi": "Một dự án có ba file dưới đây. Khi chạy, test bị fail dù `today` đã được patch. Nguyên nhân là gì và sửa thế nào?\n\n```python\n# billing/clock.py\nfrom datetime import date\n\ndef today():\n    return date.today()\n```\n\n```python\n# billing/invoice.py\nfrom billing.clock import today\n\ndef is_overdue(due):\n    return today() > due\n```\n\n```python\n# test_invoice.py\nfrom datetime import date\nfrom unittest.mock import patch\nfrom billing.invoice import is_overdue\n\ndef test_not_overdue():\n    with patch(\"billing.clock.today\", return_value=date(2020, 1, 1)):\n        assert not is_overdue(date(2025, 6, 30))\n```"
+      },
+      "options": {
+        "en": [
+          "`patch` cannot replace module-level functions, only methods; move `today` into a class and patch that method instead.",
+          "`return_value` has no effect when patching a function; configure the mock with `side_effect=lambda: date(2020, 1, 1)`.",
+          "`invoice.py` bound its own name `today` when it was imported; patch `\"billing.invoice.today\"` instead.",
+          "`patch` expects the target object rather than a string; pass `billing.clock.today` itself as the first argument."
+        ],
+        "vi": [
+          "`patch` không thay được hàm cấp module, chỉ thay được method; hãy chuyển `today` vào một lớp rồi patch method đó.",
+          "`return_value` không có tác dụng khi patch một hàm; hãy cấu hình mock bằng `side_effect=lambda: date(2020, 1, 1)`.",
+          "`invoice.py` đã gán tên `today` riêng của nó lúc được import; hãy patch `\"billing.invoice.today\"` thay vào đó.",
+          "`patch` cần chính đối tượng đích chứ không phải chuỗi; hãy truyền thẳng `billing.clock.today` làm tham số đầu tiên."
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "`from billing.clock import today` creates a separate name `billing.invoice.today` bound at import time, and `patch` replaces only the attribute it is given, so `is_overdue` still calls the real function and sees the current date: patch where the name is looked up. Module-level functions can be patched, `return_value` works on any mock, and `patch` does take a dotted-string target.",
+        "vi": "`from billing.clock import today` tạo ra một tên riêng `billing.invoice.today` được gán lúc import, còn `patch` chỉ thay đúng thuộc tính được chỉ định, nên `is_overdue` vẫn gọi hàm thật và thấy ngày hiện tại: phải patch ở nơi tên được tra cứu. Hàm cấp module vẫn patch được, `return_value` dùng được với mọi mock, và `patch` nhận đích dạng chuỗi có dấu chấm."
+      },
+      "tags": [
+        "testing",
+        "mocking",
+        "python"
+      ],
+      "est_seconds": 165,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0121",
+      "version": 1,
+      "area": "software-engineering",
+      "skill": "zero-downtime-migration",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A service runs on several instances and is deployed with rolling updates, so during each rollout old and new versions of the code serve traffic against the same PostgreSQL database. You must rename the nullable column `users.fullname` to `display_name` with no downtime and without any request failing with an error. Which rollout sequence achieves this?",
+        "vi": "Một service chạy trên nhiều instance và được deploy kiểu rolling update, nên trong mỗi đợt rollout cả phiên bản code cũ lẫn mới cùng phục vụ request trên cùng một database PostgreSQL. Bạn phải đổi tên cột nullable `users.fullname` thành `display_name` mà không có downtime và không request nào bị lỗi. Trình tự triển khai nào đạt được điều này?"
+      },
+      "options": {
+        "en": [
+          "Add `display_name`; deploy code writing both columns but reading `fullname`; backfill; switch reads to `display_name`; stop writing `fullname`; drop it.",
+          "Run `ALTER TABLE users RENAME COLUMN fullname TO display_name` first, then roll out code that reads and writes only `display_name`.",
+          "Roll out code that reads and writes `display_name` to every instance first, then run the `RENAME COLUMN` migration as the very last step.",
+          "In a single migration add `display_name`, copy over the existing values, and drop `fullname`; then roll out code that uses `display_name`."
+        ],
+        "vi": [
+          "Thêm `display_name`; deploy code ghi cả hai cột nhưng đọc `fullname`; backfill; chuyển sang đọc `display_name`; ngừng ghi `fullname`; xoá cột cũ.",
+          "Chạy `ALTER TABLE users RENAME COLUMN fullname TO display_name` trước, rồi rollout code chỉ đọc và ghi cột `display_name`.",
+          "Rollout code đọc và ghi `display_name` lên mọi instance trước, rồi chạy migration `RENAME COLUMN` ở bước cuối cùng.",
+          "Trong cùng một migration, thêm `display_name`, chép dữ liệu hiện có và xoá `fullname`; sau đó rollout code dùng `display_name`."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "This expand/contract sequence keeps the schema compatible with every code version that can be running during each rollout: the new column exists and is filled before any code reads it, and the old column stays until no code touches it. Renaming first, or dropping `fullname` in the first migration, breaks old instances that still query `fullname`; deploying first breaks new instances that query a column that does not exist yet.",
+        "vi": "Trình tự expand/contract này giữ schema tương thích với mọi phiên bản code có thể đang chạy trong từng đợt rollout: cột mới tồn tại và có dữ liệu trước khi code nào đọc nó, còn cột cũ được giữ đến khi không code nào dùng nó nữa. Đổi tên trước hoặc xoá `fullname` ngay ở migration đầu làm hỏng instance cũ vẫn truy vấn `fullname`; deploy code trước làm hỏng instance mới truy vấn một cột chưa tồn tại."
+      },
+      "tags": [
+        "ci-cd",
+        "deployment",
+        "database-migration"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}
