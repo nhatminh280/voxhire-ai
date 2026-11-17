@@ -820,17 +820,20 @@ def _ok_values(ctx: VerifyContext, sol: Solution, who: str, inputs: list, names:
     return [o.value for o in outs]
 
 
+BRUTE_SKIP_ON_TESTS = ("timeout", "memory")  # brute vượt tài nguyên trên một test lưu: bỏ test đó cho brute (đếm), không làm hỏng bài
+
+
 def _brute_on_tests(ctx: VerifyContext, tests: "list[Test]") -> "tuple[int, int]":
-    """brute trên test nhóm sample|basic|edge (bỏ test có mục tiêu: input của chúng thường lớn, brute có bằng chứng riêng từ stress). Quá `brute_time_limit_ms` thì bỏ test
-    đó cho brute (đếm). Điền `ctx.brute_values` / `ctx.brute_skipped` (idempotent). Trả (số test brute ≡ ref_a, số test bị bỏ). brute lệch ref_a → StepFailed."""
+    """brute trên test nhóm sample|basic|edge (bỏ test có mục tiêu: input của chúng thường lớn, brute có bằng chứng riêng từ stress). Quá `brute_time_limit_ms` hoặc hết bộ nhớ
+    (brute liệt kê thẳng theo định nghĩa: test lớn vượt sức nó là bình thường) thì bỏ test đó cho brute (đếm); input stress nhỏ vẫn bắt buộc chạy xong. Điền `ctx.brute_values` / `ctx.brute_skipped` (idempotent). Trả (số test brute ≡ ref_a, số test bị bỏ). brute lệch ref_a → StepFailed."""
     todo = [t for t in tests if t["group"] in ("sample", "basic", "edge") and t["origin"] != "targeted" and t["id"] not in ctx.brute_values and t["id"] not in ctx.brute_skipped]
     if todo:
         brute = _brute(ctx)
         inputs, expected, names = [t["inputs"] for t in todo], [t["expected"] for t in todo], [t["id"] for t in todo]
         outs = _run(ctx, brute, inputs, ctx.config.brute_time_limit_ms, expected=expected, ids=names)
-        ran = [(i, o) for i, o in enumerate(outs) if o.status != "timeout"]
+        ran = [(i, o) for i, o in enumerate(outs) if o.status not in BRUTE_SKIP_ON_TESTS]
         for i, o in enumerate(outs):
-            if o.status == "timeout":
+            if o.status in BRUTE_SKIP_ON_TESTS:
                 ctx.brute_skipped.add(names[i])
         hard = [(i, o.status) for i, o in ran if o.status != "ok"]
         if hard:

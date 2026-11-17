@@ -186,6 +186,27 @@ def test_brute_mismatch_on_stress_fails_with_input_id(toy_env):
         steps.step24_cross_check(ctx2, tests)
 
 
+def test_brute_out_of_memory_on_a_stored_test_is_skipped_like_a_timeout(toy_env):
+    ctx, tests = prepare(toy_env)
+    heavy = [[0] * 8, [3, 3, 3, -1, 3, 3, -9, 3]]  # hai test edge
+    real = ctx.judge.run
+
+    def run(req):
+        out = real(req)
+        if ctx.judge.labels.get(req["code"]) == "brute":
+            for t, r in zip(req["tests"], out["results"]):
+                if t["inputs"][0] in heavy:
+                    r["status"] = "memory"
+        return out
+
+    ctx.judge.run = run
+    ctx.stress = None
+    report = steps.step24_cross_check(ctx, tests)
+    skipped = [t["id"] for t in tests if t["inputs"][0] in heavy]
+    assert len(skipped) == 2 and report.brute_tests_skipped == 2 and report.brute_tests == 25 - 2
+    assert set(skipped) <= ctx.brute_skipped and not (set(skipped) & ctx.brute_values.keys())
+
+
 def test_brute_timeout_skips_the_stored_test_and_counts(toy_env):
     ctx, tests = prepare(toy_env)
     skipped_inputs = [[0] * 8, [3, 3, 3, -1, 3, 3, -9, 3]]  # hai test edge
