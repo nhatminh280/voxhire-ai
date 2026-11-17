@@ -64,6 +64,8 @@ def test_valid_question_loads_with_the_answer_index():
         ({"options": {"en": ["a", "b", "c", "d"], "vi": ["a", "b", "c", "d", "e"]}}, "options.vi"),
         ({"options": {"en": ["a", "b", "c", "d"]}}, "options.vi"),
         ({"options": {"en": ["a", "b", "c", ""], "vi": ["a", "b", "c", "d"]}}, "options.en.3"),
+        ({"options": {"en": ["a", "b", "c", " \t\n"], "vi": ["a", "b", "c", "d"]}}, "options.en.3"),  # chỉ khoảng trắng
+        ({"options": {"en": ["a", "b", "c", "d"], "vi": ["a", "b", "  ", "d"]}}, "options.vi.2"),
         ({"difficulty": "medium"}, "level"),  # easy → junior, không phải mid
         ({"difficulty": "hard", "level": "junior"}, "level"),
         ({"difficulty": "expert", "level": "senior"}, "difficulty"),
@@ -172,6 +174,30 @@ def test_no_all_or_none_of_the_above(lang, where, text):
         d["prompt"][lang] += " " + text
     out = check_quiz([Question.model_validate(d)])
     assert out == [f"q-0001: banned phrase (all / none of the above) [{lang}]"]
+
+
+@pytest.mark.parametrize(
+    "lang, text",
+    [
+        ("en", "all  of the above"), ("en", "All of\nthe above"), ("en", "NONE\tof   the above"), ("en", "all\u00a0of the above"),
+        ("vi", "Tất  cả các  đáp án trên"), ("vi", "tất cả\nphương án trên"), ("vi", "Không  có\tđáp án nào"),
+    ],
+)  # fmt: skip
+def test_banned_phrase_ignores_irregular_whitespace(lang, text):
+    d = qdict()
+    d["options"][lang][2] = text
+    assert check_quiz([Question.model_validate(d)]) == [f"q-0001: banned phrase (all / none of the above) [{lang}]"]
+
+
+def test_banned_phrase_needs_whole_words_and_does_not_span_prompt_and_option():
+    d = qdict()
+    d["options"]["en"][2] = "Overall of the above average"  # "overall of the above": không phải "all of the above"
+    d["options"]["vi"][2] = "Không phương án nào"  # có cụm thật
+    assert check_quiz([Question.model_validate(d)]) == ["q-0001: banned phrase (all / none of the above) [vi]"]
+    d = qdict()
+    d["prompt"]["en"] += " Pick the one that is all of"
+    d["options"]["en"][0] = "the above statements"
+    assert check_quiz([Question.model_validate(d)]) == []  # nửa cụm ở prompt, nửa ở phương án
 
 
 def test_banned_vietnamese_phrase_matches_in_decomposed_unicode_too():
@@ -335,7 +361,7 @@ def test_cli_quiz_check_reports_a_bank_that_does_not_load(tmp_path, capsys):
     write_area(tmp_path, "algorithms", [qdict(1, answer="E")])
     assert cli.main(["quiz-check", "--quiz-root", str(tmp_path)]) == 1
     out = capsys.readouterr().out
-    assert "PROBLEM algorithms.json q-0001: answer" in out and "could not be loaded" in out
+    assert "PROBLEM algorithms.json q-0001: answer" in out and "no question could be loaded" in out
     assert cli.main(["quiz-check", "--quiz-root", str(tmp_path / "missing")]) == 1
 
 
@@ -373,7 +399,7 @@ def test_export_quiz_writes_two_items_per_question(tmp_path):
     assert rep.written and rep.problems == [] and rep.questions == 3 and rep.items == 6 and rep.file_bytes == out.stat().st_size
     doc = read(out)
     assert list(doc) == ["description", "admin_only_fields", "items"]
-    assert doc["admin_only_fields"] == ["answer", "explanation", "source"]
+    assert doc["admin_only_fields"] == ["answer", "explanation", "source", "tags"]
     assert "ADMIN ONLY" in doc["description"] and "en, vi" in doc["description"]
     items = doc["items"]
     assert [(i["bank_id"], i["language"]) for i in items] == [("q-0001", "en"), ("q-0001", "vi"), ("q-0002", "en"), ("q-0002", "vi"), ("q-0003", "en"), ("q-0003", "vi")]
@@ -466,16 +492,29 @@ def test_export_quiz_does_not_write_when_check_quiz_finds_a_problem(tmp_path):
     assert not out.exists() and not out.parent.exists()  # không tạo cả thư mục
 
 
-def test_export_quiz_leaves_the_previous_file_alone_when_there_is_a_problem(tmp_path):
+def test_export_quiz_removes_the_stale_file_when_there_is_a_problem(tmp_path):
     root = tmp_path / "quiz"
     write_area(root, "algorithms", [qdict(1)])
     out = tmp_path / "quiz.json"
-    team.export_quiz(root, out)
-    before = out.read_bytes()
+    assert team.export_quiz(root, out).written and out.is_file()
     write_area(root, "algorithms", [qdict(1), qdict(1)])  # id trùng
     rep = team.export_quiz(root, out)
-    assert not rep.written and rep.problems and out.read_bytes() == before
-    assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == ["quiz.json"]  # không sót file tạm
+    assert not rep.written and rep.problems and rep.removed and not out.exists()  # file lỗi thời không được ở lại
+    assert list(tmp_path.glob("*.json")) == [] and not [p for p in tmp_path.iterdir() if p.is_file()]  # không sót file tạm
+    rep = team.export_quiz(root, out)  # chạy lại khi không còn file cũ
+    assert not rep.written and not rep.removed and not out.exists()
+
+
+def test_export_quiz_removes_the_stale_file_when_the_bank_does_not_load_or_is_empty(tmp_path):
+    out = tmp_path / "quiz.json"
+    out.write_text("{}", encoding="utf-8")
+    write_area(tmp_path / "bad", "algorithms", [qdict(1, answer="E")])
+    assert team.export_quiz(tmp_path / "bad", out).removed and not out.exists()
+    out.write_text("{}", encoding="utf-8")
+    (tmp_path / "empty").mkdir()
+    assert team.export_quiz(tmp_path / "empty", out).removed and not out.exists()
+    out.write_text("{}", encoding="utf-8")
+    assert team.export_quiz(tmp_path / "missing-dir", out).removed and not out.exists()
 
 
 def test_export_quiz_does_not_write_when_the_bank_does_not_load(tmp_path):
@@ -492,7 +531,12 @@ def test_export_quiz_of_an_empty_bank_writes_nothing(tmp_path):
 
 def test_quiz_out_is_next_to_the_coding_file():
     assert team.quiz_out(team.default_out()).name == "quiz.json" and team.quiz_out(team.default_out()).parent == team.default_out().parent
-    assert str(team.quiz_out("/tmp/x/coding.json")) == "/tmp/x/quiz.json"
+    assert str(team.quiz_out("/tmp/x/coding.json")) == "/tmp/x/quiz.json" and str(team.quiz_out("/tmp/x/other.json")) == "/tmp/x/quiz.json"
+
+
+def test_quiz_out_refuses_a_coding_file_that_would_collide():
+    with pytest.raises(team.ExportError, match="would overwrite the coding export"):
+        team.quiz_out("/tmp/x/quiz.json")
 
 
 def test_quiz_items_do_not_alias_the_loaded_questions():
@@ -527,25 +571,41 @@ def test_cli_export_team_lang_applies_to_the_quiz_too(verified_env, tmp_path):
     assert {i["language"] for i in read(out_of(verified_env).parent / "quiz.json")["items"]} == {"vi"}
 
 
-def test_cli_export_team_with_quiz_problems_still_exports_coding(verified_env, tmp_path, capsys):
+def test_cli_export_team_with_quiz_problems_still_exports_coding_and_exits_1(verified_env, tmp_path, capsys):
     root = tmp_path / "quiz"
     write_area(root, "algorithms", [qdict(1, est_seconds=0)])
-    assert cli.main(cli_export(verified_env, root)) == 0
+    assert cli.main(cli_export(verified_env, root)) == 1
     printed = capsys.readouterr().out
     out = out_of(verified_env)
     assert out.is_file() and not (out.parent / "quiz.json").exists()
     assert "quiz: q-0001: est_seconds 0 is not > 0" in printed and "quiz.json: NOT written, 1 problems" in printed and "run quiz-check" in printed
+    assert "removed" not in printed  # không có file cũ để xoá
     assert "items from 1 problems" in printed
 
 
-def test_cli_export_team_says_when_an_old_quiz_json_is_left_in_place(verified_env, tmp_path, capsys):
+def test_cli_export_team_removes_an_old_quiz_json_when_the_quiz_has_problems(verified_env, tmp_path, capsys):
     root = tmp_path / "quiz"
     write_area(root, "algorithms", [qdict(1)])
     assert cli.main(cli_export(verified_env, root)) == 0
+    old = out_of(verified_env).parent / "quiz.json"
+    assert old.is_file()
     write_area(root, "algorithms", [qdict(1, est_seconds=0)])
     capsys.readouterr()
-    assert cli.main(cli_export(verified_env, root)) == 0
-    assert "was left in place" in capsys.readouterr().out and (out_of(verified_env).parent / "quiz.json").is_file()
+    assert cli.main(cli_export(verified_env, root)) == 1
+    printed = capsys.readouterr().out
+    assert "the previous quiz.json was removed" in printed and not old.exists()
+    assert out_of(verified_env).is_file()  # coding vẫn xuất
+    assert sorted(p.name for p in old.parent.iterdir()) == ["coding.export.json", "coding.json"]
+
+
+def test_cli_export_team_refuses_an_out_file_named_quiz_json(verified_env, tmp_path, capsys):
+    two_area_bank(tmp_path / "quiz")
+    argv = cli_export(verified_env, tmp_path / "quiz")
+    clash = out_of(verified_env).with_name("quiz.json")
+    argv[argv.index("--out") + 1] = str(clash)
+    assert cli.main(argv) == 1
+    assert "would overwrite the coding export" in capsys.readouterr().err
+    assert not clash.exists() and not clash.parent.exists()  # không ghi gì
 
 
 def test_cli_export_team_exports_the_quiz_even_when_no_problem_can_be_exported(verified_env, tmp_path, capsys):
@@ -573,3 +633,62 @@ def test_check_quiz_does_not_mutate_its_input():
     before = copy.deepcopy([q.model_dump() for q in qs])
     check_quiz(qs)
     assert [q.model_dump() for q in qs] == before
+
+
+
+# ---------------------------------------------------------------------------------------------------------------- trường chỉ cho admin (không lộ đáp án / cách giải)
+
+QUIZ_CANDIDATE_FIELDS = {"id", "bank_id", "kind", "language", "question", "options", "topic", "difficulty", "est_seconds", "level"}
+
+
+def test_quiz_admin_only_fields_include_tags_and_the_description_says_so(tmp_path):
+    two_area_bank(tmp_path / "quiz")
+    team.export_quiz(tmp_path / "quiz", tmp_path / "quiz.json")
+    doc = read(tmp_path / "quiz.json")
+    assert doc["admin_only_fields"] == ["answer", "explanation", "source", "tags"] == team.QUIZ_ADMIN_ONLY_FIELDS
+    d = doc["description"]
+    assert all(f"`{f}`" in d for f in doc["admin_only_fields"]) and "ADMIN ONLY" in d and "Meant for candidates" in d
+    assert all(f"`{f}`" in d.split("Meant for candidates")[1] for f in ("question", "options", "difficulty", "est_seconds", "topic"))
+    assert {k for i in doc["items"] for k in i} - set(doc["admin_only_fields"]) == QUIZ_CANDIDATE_FIELDS  # chỉ chừng này tới được trình duyệt
+
+
+def test_quiz_candidate_fields_do_not_name_the_answer(tmp_path):
+    root = tmp_path / "quiz"
+    d = qdict(1, skill="adapter-pattern", tags=["adapter", "structural"], answer="C",
+              prompt={"en": "A class exposes the wrong interface for a client. Which pattern fixes that?", "vi": "Một lớp có giao diện không khớp với client. Mẫu thiết kế nào xử lý?"},
+              options={"en": ["Singleton: one instance", "Observer: notify listeners", "Adapter: wrap it to the expected interface", "Factory: create objects"], "vi": ["Singleton: một thể hiện", "Observer: báo người nghe", "Adapter: bọc lại thành giao diện mong đợi", "Factory: tạo đối tượng"]})  # fmt: skip
+    write_area(root, "algorithms", [d])
+    team.export_quiz(root, tmp_path / "quiz.json")
+    doc = read(tmp_path / "quiz.json")
+    for item in doc["items"]:
+        visible = {k: v for k, v in item.items() if k not in doc["admin_only_fields"]}
+        assert set(visible) == QUIZ_CANDIDATE_FIELDS
+        outside_options = json.dumps({k: v for k, v in visible.items() if k not in ("question", "options")}, ensure_ascii=False).lower()
+        assert "adapter" not in outside_options and "structural" not in outside_options
+        assert item["tags"] == ["adapter-pattern", "adapter", "structural"]  # vẫn có trong file, chỉ là trường admin
+
+
+def test_coding_admin_only_fields_include_topic_and_tags(verified_env, tmp_path):
+    env = verified_env
+    two_area_bank(tmp_path / "quiz")
+    assert cli.main(cli_export(env, tmp_path / "quiz")) == 0
+    doc = read(out_of(env))
+    assert team.ADMIN_ONLY_FIELDS == doc["admin_only_fields"] == ["reference_solution", "source", "tests[hidden=true]", "topic", "tags"]
+    d = doc["description"]
+    assert "`topic` and `tags`" in d and "Meant for candidates" in d
+    assert all(f"`{f}`" in d.split("Meant for candidates")[1] for f in ("title", "statement", "starter_code", "limits", "languages", "difficulty", "est_minutes"))
+    meta = json.loads((env.dir / "problem.json").read_text(encoding="utf-8"))
+    names = [*meta["topics"], *meta["skills"]]
+    assert names
+    for item in doc["items"]:
+        assert item["topic"] in meta["topics"] and set(names) <= set(item["tags"])  # vẫn có trong file, chỉ là trường admin
+        visible = json.dumps({k: item[k] for k in ("title", "statement", "starter_code", "limits", "languages", "difficulty", "est_minutes")}, ensure_ascii=False)
+        assert not any(n in visible for n in names)
+
+
+def test_tests_never_read_the_live_quiz_bank():
+    # conftest (autouse): `quiz.default_root()` là kho nhỏ của test, nên `export-team` / `quiz-check` không đọc bank/quiz thật khi không có --quiz-root
+    from bank import paths
+
+    assert quiz.default_root() != paths.AI_SERVICES / "bank" / "quiz"
+    assert [q.id for q in load_quiz(quiz.default_root())] == ["q-0001"]

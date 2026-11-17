@@ -19,7 +19,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from bank import paths
 
@@ -28,15 +28,26 @@ LETTERS = ("A", "B", "C", "D")
 DIFFICULTIES = ("easy", "medium", "hard")
 LEVELS = {"easy": "junior", "medium": "mid", "hard": "senior"}
 NEAR_DUPLICATE = 0.6  # Jaccard của tập từ (phần chữ của prompt.en, không tính khối code) từ ngưỡng này: coi là gần trùng
-MIN_PROSE_WORDS = 8  # câu có code mà phần chữ ít từ hơn ("What does this Java 17 program print?" = 7 từ): gần như toàn code, Jaccard của chữ vô nghĩa → so khối code thay vì so chữ
+MIN_PROSE_WORDS = 8  # số từ KHÁC NHAU; câu có code mà phần chữ ít từ hơn ("What does this Java 17 program print?" = 7 từ): gần như toàn code, Jaccard của chữ vô nghĩa → so khối code thay vì so chữ
 
 QuizId = Annotated[str, StringConstraints(pattern=r"^q-[0-9]{4}$")]  # [0-9], không \d: Unicode digits không được qua
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)]
 Area = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)]
-Option = Annotated[str, StringConstraints(min_length=1)]
+
+
+def _not_blank(text: str) -> str:
+    if not text.strip():
+        raise ValueError("option is empty or only whitespace")
+    return text
+
+
+Option = Annotated[str, AfterValidator(_not_blank)]
 Four = Annotated[list[Option], Field(min_length=4, max_length=4)]
 
-_BANNED = re.compile(r"all of the above|none of the above|tất cả (các )?(đáp án|phương án) (trên|đều)|không (có )?(đáp án|phương án) nào", re.IGNORECASE)
+_BANNED = re.compile(  # \s+ và \b: "all  of\nthe above" cũng bị bắt, "overall of the above" thì không
+    r"\b(?:all\s+of\s+the\s+above|none\s+of\s+the\s+above|tất\s+cả\s+(?:các\s+)?(?:đáp\s+án|phương\s+án)\s+(?:trên|đều)|không\s+(?:có\s+)?(?:đáp\s+án|phương\s+án)\s+nào)\b",
+    re.IGNORECASE,
+)
 _CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
 _WORD = re.compile(r"\w+")
 
@@ -209,7 +220,7 @@ def check_quiz(questions: list[Question]) -> list[str]:
             for field in ("prompt", "explanation"):
                 if not getattr(getattr(q, field), lang).strip():
                     problems.append(f"{q.id}: empty {field}[{lang}]")
-            if _BANNED.search(_norm(" ".join([getattr(q.prompt, lang), *opts]))):
+            if any(_BANNED.search(_norm(text)) for text in (getattr(q.prompt, lang), *opts)):  # từng đoạn riêng: cụm không ghép qua ranh giới prompt / phương án
                 problems.append(f"{q.id}: banned phrase (all / none of the above) [{lang}]")
         en, vi = code_blocks(q.prompt.en), code_blocks(q.prompt.vi)
         if en != vi:
@@ -220,6 +231,18 @@ def check_quiz(questions: list[Question]) -> list[str]:
         if why:
             problems.append(f"near-duplicate {a.id} / {b.id} ({why})")
     return problems
+
+
+def check_root(root: Path) -> "tuple[list[Question], list[str]]":
+    """Nạp `root` rồi kiểm: `(questions, problems)`. Kho không nạp được → `([], các lỗi của QuizError)`; kho trống → `([], ["no quiz question in <root>"])`.
+    Một chỗ duy nhất cho `quiz-check` và `export-team`: `problems` rỗng ⇔ kho nạp được, không trống và sạch."""
+    try:
+        questions = load_quiz(root)
+    except QuizError as e:
+        return [], list(e.problems)
+    if not questions:
+        return [], [f"no quiz question in {root}"]
+    return questions, check_quiz(questions)
 
 
 # ---------------------------------------------------------------- tóm tắt

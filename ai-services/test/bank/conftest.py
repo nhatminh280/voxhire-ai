@@ -18,6 +18,31 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+@pytest.fixture(scope="session")
+def tiny_quiz_bank(tmp_path_factory):
+    """Kho quiz nhỏ hợp lệ (1 câu) thay cho `bank/quiz` thật: kho thật đang được viết / sửa, test không được phụ thuộc vào trạng thái của nó."""
+    import json
+
+    root = tmp_path_factory.mktemp("quiz-bank")
+    question = {
+        "id": "q-0001", "version": 1, "area": "algorithms", "skill": "big-o", "difficulty": "easy", "level": "junior",
+        "prompt": {"en": "Which bound describes a binary search over n sorted items?", "vi": "Cận nào mô tả tìm nhị phân trên n phần tử đã sắp xếp?"},
+        "options": {"en": ["O(1)", "O(log n)", "O(n)", "O(n log n)"], "vi": ["O(1)", "O(log n)", "O(n)", "O(n log n)"]},
+        "answer": "B", "explanation": {"en": "Each step halves the range.", "vi": "Mỗi bước chia đôi khoảng tìm."},
+        "tags": ["complexity"], "est_seconds": 45, "source": {"kind": "original", "author": "test"},
+    }  # fmt: skip
+    (root / "algorithms.json").write_text(json.dumps({"area": "algorithms", "questions": [question]}), encoding="utf-8")
+    return root
+
+
+@pytest.fixture(autouse=True)
+def _quiz_default_root_is_not_the_live_bank(monkeypatch, tiny_quiz_bank):
+    """`export-team` / `quiz-check` không có --quiz-root thì đọc `quiz.default_root()`: trong test luôn là kho nhỏ ở trên."""
+    import bank.quiz
+
+    monkeypatch.setattr(bank.quiz, "default_root", lambda: tiny_quiz_bank)
+
+
 @pytest.fixture
 def toy_env(tmp_path):
     from .toy import copy_toy

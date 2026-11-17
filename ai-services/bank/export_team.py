@@ -14,7 +14,9 @@ Mỗi item (quyết định D1–D7 trong .superpowers/sdd/kho-de/export-team-br
   * `checker`: exact → `tokens` (trừ khi trả về có float: chữ của số thực khác nhau giữa các ngôn ngữ → không xuất); float → `float:1e-6` khi rel_tol và
     abs_tol ≥ 1e-6; unordered / custom → không xuất. Trả về `list[list[T]]` → không xuất (checker của team bỏ qua xuống dòng: không phân biệt được các hàng).
   * Trường chỉ cho admin (`ADMIN_ONLY_FIELDS`, ghi ở `description` và `admin_only_fields` của file): `reference_solution`, `source` (lộ bài gốc
-    Codeforces) và mọi test `hidden: true` không bao giờ được tới trình duyệt của ứng viên.
+    Codeforces), mọi test `hidden: true`, và `topic` / `tags` (gọi tên cách giải: "dynamic-programming", "two-pointers") không bao giờ được tới trình
+    duyệt của ứng viên. Ứng viên chỉ thấy `title`, `statement`, `starter_code`, test `hidden: false`, `limits`, `languages`, `difficulty`, `est_minutes`;
+    phần còn lại là sổ sách cho BE / nhân viên (nối, chấm, lọc), không để hiển thị.
   * `languages` / `starter_code` / `reference_solution`: python, + javascript khi `report.languages` còn javascript. Reference = starter với `solve`
     rỗng thay bằng `refs/ref_a.{py,js}`. Java / C++: hoãn tới khi team duyệt T19 (thêm một lớp vào `team_codec.LANGS`: lớp mang file lời giải,
     ngôn ngữ của judge và hệ số thời gian).
@@ -30,7 +32,8 @@ Mỗi item (quyết định D1–D7 trong .superpowers/sdd/kho-de/export-team-br
 hạn `time_ms` tính cả khởi động node — thời gian là số đo cục bộ.
 
 Quiz (cùng lệnh `export-team`, phần cuối file): `export_quiz(quiz_root, out_path, lang)` ghi `quiz.json` cạnh `coding.json` (SOW-03 §3.1 quiz) từ kho `bank/quiz`,
-chỉ khi `bank.quiz.check_quiz` sạch; mỗi câu → một item `kind: "quiz"` mỗi ngôn ngữ (en | vi), nối bằng `bank_id`; `answer` là chỉ số 0–3 (1 đáp án).
+chỉ khi `bank.quiz.check_quiz` sạch (có vấn đề: không ghi và XOÁ quiz.json cũ, để file lỗi thời không tới tay team); mỗi câu → một item `kind: "quiz"` mỗi ngôn ngữ
+(en | vi), nối bằng `bank_id`; `answer` là chỉ số 0–3 (1 đáp án). Chỉ admin thấy `answer`, `explanation`, `source`, `tags` (skill / tag có thể gọi tên đáp án).
 """
 import copy
 import hashlib
@@ -69,7 +72,7 @@ FLOAT_TOL = 1e-6
 FLOAT_CHECKER = "float:1e-6"
 TEAM_LANGUAGES = ("python", "javascript", "java", "cpp")  # tập ngôn ngữ của schema team (SOW-03 §3.1)
 LANGS = tuple(codec.LANGS)  # ngôn ngữ mình xuất hiện tại (Java / C++: chờ T19)
-ADMIN_ONLY_FIELDS = ["reference_solution", "source", "tests[hidden=true]"]  # không bao giờ tới trình duyệt của ứng viên
+ADMIN_ONLY_FIELDS = ["reference_solution", "source", "tests[hidden=true]", "topic", "tags"]  # không bao giờ tới trình duyệt của ứng viên (topic / tags gọi tên cách giải)
 STATEMENT_LANGS = ("en", "vi")  # thứ tự các item của một bài; `--lang both` = cả hai
 SHOW = 5
 DESCRIPTION = (
@@ -79,8 +82,11 @@ DESCRIPTION = (
     "have identical tests, starter_code, reference_solution, checker and limits; only title and statement differ. Each item is kind=dsa with stdin/stdout tests; "
     "every starter reads the whole stdin as whitespace-separated tokens (arguments of solve in signature order: a scalar on one line, a list as "
     "its length then its elements, a list of lists as its length then one `k e1 ... ek` line per row). `status` is approved only for items "
-    "approved after verification. ADMIN ONLY, never sent to a candidate's browser: `reference_solution`, `source` and every test with "
-    "`hidden: true` (see `admin_only_fields`). `source` (dataset, original id, url, license, attribution) is outside the team schema; it names the "
+    "approved after verification. ADMIN ONLY, never sent to a candidate's browser: `reference_solution`, `source`, every test with "
+    "`hidden: true`, and `topic` and `tags` (they name the method, for example dynamic-programming or two-pointers; see `admin_only_fields`). "
+    "Meant for candidates, and nothing else: `title`, `statement`, `starter_code`, the tests with `hidden: false`, `limits`, `languages`, `difficulty` and "
+    "`est_minutes`; the other fields are bookkeeping for the backend and staff (matching, grading, filtering), not for display. "
+    "`source` (dataset, original id, url, license, attribution) is outside the team schema; it names the "
     "original Codeforces problem, whose editorial and accepted solutions are public, so show it only to staff (for example on an admin or credits "
     "page): CC BY 4.0 requires the attribution."
 )  # fmt: skip
@@ -699,15 +705,17 @@ def check(path: Path, judge, node: "str | None" = "auto", log: "Callable[[str], 
 
 QUIZ_NAMESPACE = uuid.UUID("900aa082-3b34-4a51-813b-b7934e50abd3")  # cố định (khác NAMESPACE của coding): id của item quiz không đổi giữa các lần xuất
 QUIZ_FILE = "quiz.json"
-QUIZ_ADMIN_ONLY_FIELDS = ["answer", "explanation", "source"]  # lộ đáp án / lời giải / tác giả: không bao giờ tới trình duyệt của ứng viên
+QUIZ_ADMIN_ONLY_FIELDS = ["answer", "explanation", "source", "tags"]  # không bao giờ tới trình duyệt của ứng viên (tags: skill / tag như `adapter-pattern` gọi tên đáp án)
 QUIZ_DESCRIPTION = (
     "VoxHire quiz bank (ai-services/bank/quiz: original multiple-choice questions written for the bank and checked by `bank.cli quiz-check`), exported to the quiz "
     "item format of SOW-03 §3.1 by `bank.cli export-team`. Statement languages: {langs}. Each question appears once per statement language, as separate items "
     "with their own `id` and `language` (en | vi); the items of one question share `bank_id` (the bank question id, not sensitive), `answer`, `topic`, "
     "`difficulty`, `est_seconds` and `level`, and their options are in the same order, so `answer` is the same index in both. Each item is kind=quiz with "
     "exactly one correct option: `answer` is its 0-based index in `options` (4 options). `question`, `options` and `explanation` are Markdown (code in fenced blocks, "
-    "identical in both languages). `topic` is the bank area; `tags` is the skill followed by the question's own tags. ADMIN ONLY, never sent to a candidate's browser: "
-    "`answer`, `explanation` and `source` (see `admin_only_fields`)."
+    "identical in both languages). `topic` is the bank area (for example security); `tags` is the skill followed by the question's own tags. "
+    "ADMIN ONLY, never sent to a candidate's browser: `answer`, `explanation`, `source` and `tags` (the skill and the tags name the concept the answer is about, "
+    "for example adapter-pattern; see `admin_only_fields`). Meant for candidates, and nothing else: `question`, `options`, `difficulty`, `est_seconds` and `topic` "
+    "(the area name may be shown); the other fields are bookkeeping for the backend and staff (matching, grading, filtering), not for display."
 )  # fmt: skip
 
 
@@ -719,12 +727,17 @@ class QuizExportReport:
     items: int = 0
     file_bytes: int = 0
     written: bool = False
+    removed: bool = False  # có vấn đề và đã xoá quiz.json cũ (file lỗi thời không được ở lại)
     problems: list[str] = field(default_factory=list)  # `check_quiz` / nạp kho: khác rỗng thì quiz.json không được ghi
 
 
 def quiz_out(coding_path: Path) -> Path:
-    """coding.json → quiz.json (cùng thư mục)."""
-    return Path(coding_path).with_name(QUIZ_FILE)
+    """coding.json → quiz.json (cùng thư mục, tên cố định). ExportError nếu chính file coding tên `quiz.json`: hai file đè lên nhau."""
+    coding_path = Path(coding_path)
+    out = coding_path.with_name(QUIZ_FILE)
+    if out == coding_path:
+        raise ExportError(f"--out {coding_path} is named {QUIZ_FILE}: the quiz export would overwrite the coding export (the quiz goes to {QUIZ_FILE} next to it); choose another file name for the coding file")
+    return out
 
 
 def quiz_item_id(question_id: str, language: str) -> str:
@@ -747,18 +760,15 @@ def quiz_items(questions: list[bank_quiz.Question], langs: list[str]) -> list[di
 
 
 def export_quiz(quiz_root: Path, out_path: Path, lang: str = "both") -> QuizExportReport:
-    """Ghi `out_path` (`{"description", "admin_only_fields", "items"}`, qua file tạm) từ kho quiz, nhưng chỉ khi kho nạp được và `check_quiz` sạch:
-    có vấn đề (hoặc kho trống) thì KHÔNG ghi gì (file cũ, nếu có, giữ nguyên) và `problems` nêu lý do. `lang`: en | vi | both (ExportError nếu khác)."""
+    """Ghi `out_path` (`{"description", "admin_only_fields", "items"}`, qua file tạm) từ kho quiz, nhưng chỉ khi kho nạp được và `check_quiz` sạch (`bank.quiz.check_root`).
+    Có vấn đề (hoặc kho trống): KHÔNG ghi gì, XOÁ `out_path` cũ nếu có (file lỗi thời không được tới tay team) và `problems` nêu lý do. `lang`: en | vi | both (ExportError nếu khác)."""
     langs = _langs(lang)
     report = QuizExportReport(Path(out_path), lang)
-    try:
-        questions = bank_quiz.load_quiz(quiz_root)
-    except bank_quiz.QuizError as e:
-        report.problems = list(e.problems)
-        return report
+    questions, report.problems = bank_quiz.check_root(quiz_root)
     report.questions = len(questions)
-    report.problems = bank_quiz.check_quiz(questions) if questions else [f"no quiz question in {quiz_root}"]
     if report.problems:
+        report.removed = report.out_path.exists()
+        report.out_path.unlink(missing_ok=True)
         return report
     items = quiz_items(questions, langs)
     text = json.dumps({"description": QUIZ_DESCRIPTION.format(langs=", ".join(langs)), "admin_only_fields": QUIZ_ADMIN_ONLY_FIELDS, "items": items}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"

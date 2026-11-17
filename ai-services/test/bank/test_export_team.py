@@ -303,8 +303,8 @@ def test_export_item_has_the_team_fields(verified_env):
     rep, doc = run_export(env)
     meta, report = read_json(env.dir / "problem.json"), read_json(env.dir / "report.json")
     assert set(doc) == {"description", "admin_only_fields", "items"} and "SOW-03" in doc["description"]
-    assert doc["admin_only_fields"] == ["reference_solution", "source", "tests[hidden=true]"]
-    assert all(f"`{f}`" in doc["description"] for f in ("reference_solution", "source", "hidden: true")) and "ADMIN ONLY" in doc["description"]
+    assert doc["admin_only_fields"] == ["reference_solution", "source", "tests[hidden=true]", "topic", "tags"]  # topic / tags gọi tên cách giải
+    assert all(f"`{f}`" in doc["description"] for f in ("reference_solution", "source", "hidden: true", "topic", "tags")) and "ADMIN ONLY" in doc["description"]
     (item,) = doc["items"]
     assert set(item) == ITEM_KEYS
     assert item["id"] == str(uuid.uuid5(team.NAMESPACE, f"voxhire-bank:{TOY_ID}:en")) == team.item_id(TOY_ID, "en") and (item["bank_id"], item["language"]) == (TOY_ID, "en")

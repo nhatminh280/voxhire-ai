@@ -251,7 +251,7 @@ def _mb(nbytes: int) -> str:
 
 
 @command(
-    "export-team", "xuất các bài đã kiểm định sang định dạng coding của team (SOW-03 §3.1: stdin/stdout, starter python/javascript gọi solve; một item mỗi ngôn ngữ đề, nối bằng bank_id); mặc định chỉ bài pass, còn mới, đã `approve`; ghi bank/dist/team/coding.json + coding.export.json; rồi xuất kho quiz sang quiz.json cạnh coding.json, chỉ khi quiz-check sạch (quiz có vấn đề: không ghi quiz.json, coding vẫn xuất)",
+    "export-team", "xuất các bài đã kiểm định sang định dạng coding của team (SOW-03 §3.1: stdin/stdout, starter python/javascript gọi solve; một item mỗi ngôn ngữ đề, nối bằng bank_id); mặc định chỉ bài pass, còn mới, đã `approve`; ghi bank/dist/team/coding.json + coding.export.json; rồi xuất kho quiz sang quiz.json cạnh coding.json, chỉ khi quiz-check sạch (quiz có vấn đề: coding vẫn xuất, quiz.json cũ bị xoá, không ghi quiz.json mới, thoát 1); --out không được tên quiz.json",
     arg("--lang", choices=["en", "vi", "both"], default="both", help="ngôn ngữ của title / statement (coding) và question / options (quiz): một item mỗi ngôn ngữ (mặc định both: en + vi)"),
     arg("--include-unapproved", action="store_true", help="thêm bài pass chưa duyệt, với status: draft"),
     arg("--out", type=Path, default=None, help="file coding ghi (mặc định bank/dist/team/coding.json); quiz.json nằm cạnh nó"),
@@ -262,6 +262,7 @@ def cmd_export_team(args: argparse.Namespace) -> int:
     from bank.export_team import ExportError, default_out, export, export_quiz, quiz_out, sibling
 
     out = args.out or default_out()
+    quiz_path = quiz_out(out)  # ExportError nếu --out tên quiz.json: kiểm trước khi ghi bất cứ thứ gì
     try:
         rep = export(args.problems_root, args.data_dir, out, lang=args.lang, include_unapproved=args.include_unapproved)
     except ExportError as e:
@@ -282,17 +283,17 @@ def cmd_export_team(args: argparse.Namespace) -> int:
                 print(f"    warning: {w}")
         print(f"{out}: {rep.items} items from {len(rep.exported)} problems ({sum(p.status == 'draft' for p in rep.exported)} draft problems), {len(rep.skipped)} problems skipped, {_mb(rep.file_bytes)} (report {sibling(out, 'export').name})")
     quiz_root = args.quiz_root or bank_quiz.default_root()
-    quiz = export_quiz(quiz_root, quiz_out(out), lang=args.lang)
+    quiz = export_quiz(quiz_root, quiz_path, lang=args.lang)
     if quiz.written:
         print(f"{quiz.out_path}: {quiz.items} items from {quiz.questions} questions, {_mb(quiz.file_bytes)}")
     else:
         for problem in quiz.problems:
             print(f"  quiz: {problem}")
-        kept = f" (the previous {quiz.out_path} was left in place: it does not match the bank any more)" if quiz.out_path.exists() else ""
-        print(f"{quiz.out_path}: NOT written, {len(quiz.problems)} problems in the quiz bank {quiz_root} (run quiz-check){kept}")
+        removed = f"; the previous {quiz.out_path.name} was removed (it no longer matches the bank)" if quiz.removed else ""
+        print(f"{quiz.out_path}: NOT written, {len(quiz.problems)} problems in the quiz bank {quiz_root} (run quiz-check){removed}")
     if coding_error is not None:
         raise coding_error
-    return 0
+    return 0 if quiz.written else 1  # coding đã xuất; thoát 1 để `export-team && đẩy dist/team/*` không đẩy kho quiz hỏng
 
 
 @command(
@@ -346,23 +347,20 @@ def cmd_quiz_check(args: argparse.Namespace) -> int:
     from bank import quiz as bank_quiz
 
     root = args.quiz_root or bank_quiz.default_root()
-    try:
-        questions = bank_quiz.load_quiz(root)
-    except bank_quiz.QuizError as e:
-        for problem in e.problems:
-            print(f"  PROBLEM {problem}")
-        print(f"quiz-check {root}: {len(e.problems)} problems (the quiz bank could not be loaded)")
-        return 1
-    s = bank_quiz.summary(questions)
-    print(f"quiz-check {root}: {s['total']} questions in {len(s['by_area'])} areas")
-    for area, row in s["by_area"].items():
-        print(f"  {area:22} {row['total']:3d}  (easy {row['easy']}, medium {row['medium']}, hard {row['hard']})")
-    print("  difficulty: " + ", ".join(f"{d} {n}" for d, n in s["by_difficulty"].items()))
-    print("  answer: " + ", ".join(f"{letter} {n}" for letter, n in s["by_answer"].items()))
-    problems = bank_quiz.check_quiz(questions) if questions else [f"no quiz question in {root}"]
+    questions, problems = bank_quiz.check_root(root)
+    if questions:
+        s = bank_quiz.summary(questions)
+        print(f"quiz-check {root}: {s['total']} questions in {len(s['by_area'])} areas")
+        for area, row in s["by_area"].items():
+            print(f"  {area:22} {row['total']:3d}  (easy {row['easy']}, medium {row['medium']}, hard {row['hard']})")
+        print("  difficulty: " + ", ".join(f"{d} {n}" for d, n in s["by_difficulty"].items()))
+        print("  answer: " + ", ".join(f"{letter} {n}" for letter, n in s["by_answer"].items()))
     for problem in problems:
         print(f"  PROBLEM {problem}")
-    print(f"quiz-check: {'clean' if not problems else f'{len(problems)} problems'}")
+    if not questions:
+        print(f"quiz-check {root}: {len(problems)} problems (no question could be loaded)")
+    else:
+        print(f"quiz-check: {'clean' if not problems else f'{len(problems)} problems'}")
     return 1 if problems else 0
 
 
