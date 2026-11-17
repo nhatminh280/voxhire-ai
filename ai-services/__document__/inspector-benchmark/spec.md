@@ -137,6 +137,8 @@ Chi phí:
 - **Đo lại vòng 1 cho top 5 sạch về luật cũ** (nemotron-120b, gemma-31b, qwen3-30b, qwen3.6-35b, deepseek-v4.1-flash) để có chỉ số mới trên cùng một HEAD. Bảng 10 model cũ được lưu riêng (`ket-qua-vong-1-10-model.md`, `out/round-1-10-model/`).
 - **Kết quả đo lại top 5** (`ket-qua-vong-1-top5.md`): loại nemotron (lẫn chữ 92%) và qwen3.6 (chấm xong 88%). Top 2: gemma-4-31b, qwen3-30b.
 - **Thử cứu nemotron bằng luật prompt "chỉ chữ Latin"** (`ket-qua-vong-1-nemotron-luat-latin.md`): lẫn chữ vẫn 100%, luật không có tác dụng, đã gỡ (revert). Người dùng chốt 17/11: **chỉ nhắm tiếng Anh và tiếng Việt; model lẫn chữ lạ thì bỏ, không thêm bước sửa sau khi chấm.**
+- **Chấm mù 8 buổi** (`cham-mu-top2.md`): gemma-4-31b thắng 7/8. Người dùng **chốt gemma-4-31b** làm model Inspector (17/11).
+  `configs/ai-services.yml` (`inspector_model`) là cấu hình của nhóm: Claude không sửa, nhóm đổi khi triển khai.
 
 ## 10. Còn để người xây dựng quyết
 
