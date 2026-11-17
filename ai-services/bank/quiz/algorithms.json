@@ -1,0 +1,1205 @@
+{
+  "area": "algorithms",
+  "questions": [
+    {
+      "id": "q-0001",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "big-o-nested-loops",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "What is the time complexity of `count_steps(n)` (tightest Big-O bound)?\n\n```python\ndef count_steps(n):\n    total = 0\n    for i in range(n):\n        for j in range(i, n):\n            total += 1\n    return total\n```",
+        "vi": "Độ phức tạp thời gian của `count_steps(n)` là gì (cận Big-O chặt nhất)?\n\n```python\ndef count_steps(n):\n    total = 0\n    for i in range(n):\n        for j in range(i, n):\n            total += 1\n    return total\n```"
+      },
+      "options": {
+        "en": [
+          "O(n)",
+          "O(n log n)",
+          "O(n²)",
+          "O(2ⁿ)"
+        ],
+        "vi": [
+          "O(n)",
+          "O(n log n)",
+          "O(n²)",
+          "O(2ⁿ)"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "The inner loop runs n − i times, so the total is n + (n − 1) + … + 1 = n(n + 1)/2, which is O(n²). The shrinking inner loop does not make it O(n log n), and the factor 1/2 is a constant that gets dropped.",
+        "vi": "Vòng trong chạy n − i lần, nên tổng là n + (n − 1) + … + 1 = n(n + 1)/2, tức O(n²). Vòng trong ngắn dần không biến nó thành O(n log n), còn hệ số 1/2 là hằng số nên bị bỏ."
+      },
+      "tags": [
+        "complexity",
+        "loops"
+      ],
+      "est_seconds": 60,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0002",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "sort-stability",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "You sort a list of orders by `created_at`, then sort that result again by `customer_id`. You want each customer's orders to stay in `created_at` order. Which property must the **second** sort have?",
+        "vi": "Bạn sắp xếp danh sách đơn hàng theo `created_at`, rồi sắp xếp kết quả đó một lần nữa theo `customer_id`. Bạn muốn đơn hàng của mỗi khách vẫn giữ thứ tự `created_at`. Lần sắp xếp **thứ hai** bắt buộc phải có tính chất nào?"
+      },
+      "options": {
+        "en": [
+          "Stable: elements with equal keys keep their relative order",
+          "In-place: it uses only O(1) extra memory",
+          "Adaptive: it runs faster on nearly sorted input",
+          "Online: it can process elements as they arrive"
+        ],
+        "vi": [
+          "Ổn định (stable): phần tử có khoá bằng nhau giữ thứ tự tương đối",
+          "Tại chỗ (in-place): chỉ dùng O(1) bộ nhớ phụ",
+          "Thích nghi (adaptive): chạy nhanh hơn khi đầu vào gần như đã sắp xếp",
+          "Trực tuyến (online): xử lý được từng phần tử khi dữ liệu đến dần"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "A stable sort keeps elements with equal keys (the same `customer_id`) in their existing relative order, which is the `created_at` order produced by the first sort. In-place, adaptive and online describe memory use or speed, not how ties are ordered.",
+        "vi": "Sắp xếp ổn định giữ nguyên thứ tự tương đối của các phần tử có khoá bằng nhau (cùng `customer_id`), tức là thứ tự `created_at` có từ lần sắp xếp đầu. In-place, adaptive và online nói về bộ nhớ hoặc tốc độ, không quyết định thứ tự giữa các phần tử bằng khoá."
+      },
+      "tags": [
+        "sorting",
+        "stability"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0003",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "binary-search",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A sorted array holds 1,000,000 elements. In the worst case, roughly how many loop iterations does binary search need to find a value or report that it is absent?",
+        "vi": "Một mảng đã sắp xếp có 1.000.000 phần tử. Trong trường hợp xấu nhất, tìm kiếm nhị phân cần khoảng bao nhiêu vòng lặp để tìm thấy một giá trị hoặc kết luận nó không có?"
+      },
+      "options": {
+        "en": [
+          "About 1,000",
+          "About 500,000",
+          "About 100",
+          "About 20"
+        ],
+        "vi": [
+          "Khoảng 1.000",
+          "Khoảng 500.000",
+          "Khoảng 100",
+          "Khoảng 20"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Each iteration halves the remaining range, so it needs about log₂(1,000,000) ≈ 20 iterations (2²⁰ ≈ 1.05 million). 500,000 is the average cost of a linear scan, and 1,000 is √n.",
+        "vi": "Mỗi vòng lặp chia đôi khoảng còn lại, nên cần khoảng log₂(1.000.000) ≈ 20 vòng (2²⁰ ≈ 1,05 triệu). 500.000 là chi phí trung bình của tìm tuần tự, còn 1.000 là √n."
+      },
+      "tags": [
+        "binary-search",
+        "complexity"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0004",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "recursion-trace",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "What does this code print?\n\n```python\ndef f(s):\n    if len(s) <= 1:\n        return s\n    return f(s[1:]) + s[0]\n\nprint(f(\"abc\"))\n```",
+        "vi": "Đoạn code sau in ra gì?\n\n```python\ndef f(s):\n    if len(s) <= 1:\n        return s\n    return f(s[1:]) + s[0]\n\nprint(f(\"abc\"))\n```"
+      },
+      "options": {
+        "en": [
+          "`abc`",
+          "`cba`",
+          "`bca`",
+          "`cab`"
+        ],
+        "vi": [
+          "`abc`",
+          "`cba`",
+          "`bca`",
+          "`cab`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "f(\"abc\") = f(\"bc\") + \"a\" = (f(\"c\") + \"b\") + \"a\" = \"cba\": each call puts its first character after the reversed rest. `bca` is what a single, non-recursive `s[1:] + s[0]` would give.",
+        "vi": "f(\"abc\") = f(\"bc\") + \"a\" = (f(\"c\") + \"b\") + \"a\" = \"cba\": mỗi lần gọi đặt ký tự đầu ra sau phần còn lại đã được đảo. `bca` là kết quả nếu chỉ làm `s[1:] + s[0]` một lần, không đệ quy."
+      },
+      "tags": [
+        "recursion",
+        "strings"
+      ],
+      "est_seconds": 60,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0005",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "dp-grid-paths",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A grid has 3 rows and 3 columns of cells. Starting from the top-left cell you may only move one cell **right** or **down** at a time. With `paths[r][c] = paths[r-1][c] + paths[r][c-1]` and every cell of the first row and first column set to 1, how many distinct paths reach the bottom-right cell?",
+        "vi": "Một lưới có 3 hàng và 3 cột ô. Xuất phát từ ô trên cùng bên trái, mỗi bước chỉ được đi sang **phải** hoặc xuống **dưới** một ô. Với `paths[r][c] = paths[r-1][c] + paths[r][c-1]` và mọi ô ở hàng đầu, cột đầu bằng 1, có bao nhiêu đường đi khác nhau tới ô dưới cùng bên phải?"
+      },
+      "options": {
+        "en": [
+          "4",
+          "6",
+          "9",
+          "16"
+        ],
+        "vi": [
+          "4",
+          "6",
+          "9",
+          "16"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The table fills as 1 1 1 / 1 2 3 / 1 3 6, so the answer is 6 — the same as C(4, 2), choosing which 2 of the 4 moves go down. 9 is the number of cells, and 16 = 2⁴ wrongly allows any mix of the 4 moves instead of exactly 2 right and 2 down.",
+        "vi": "Bảng được điền thành 1 1 1 / 1 2 3 / 1 3 6, nên đáp án là 6 — bằng C(4, 2), chọn 2 trong 4 bước là đi xuống. 9 là số ô, còn 16 = 2⁴ cho phép 4 bước tuỳ ý, sai vì phải đúng 2 bước sang phải và 2 bước xuống."
+      },
+      "tags": [
+        "dynamic-programming",
+        "grid"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0006",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "greedy-interval-scheduling",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "From a list of meetings given as (start, end), you want to choose as many meetings as possible such that no two overlap. A greedy algorithm repeatedly picks, among the meetings that do not overlap those already chosen, the meeting that … Which rule always gives an optimal result?",
+        "vi": "Từ danh sách cuộc họp dạng (start, end), bạn muốn chọn được nhiều cuộc họp nhất sao cho không có hai cuộc nào chồng lấn. Một thuật toán tham lam lặp lại việc chọn, trong các cuộc họp không chồng lấn với những cuộc đã chọn, cuộc họp … Quy tắc nào luôn cho kết quả tối ưu?"
+      },
+      "options": {
+        "en": [
+          "… starts earliest",
+          "… is shortest",
+          "… ends earliest",
+          "… overlaps the fewest other meetings"
+        ],
+        "vi": [
+          "… bắt đầu sớm nhất",
+          "… ngắn nhất",
+          "… kết thúc sớm nhất",
+          "… chồng lấn với ít cuộc họp khác nhất"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Picking the meeting that ends earliest leaves the most time for the rest, and an exchange argument shows it never does worse than an optimal schedule. Earliest start fails when the first meeting is very long, shortest fails when a short meeting overlaps two meetings that are compatible with each other, and fewest-overlaps also has known counterexamples.",
+        "vi": "Chọn cuộc họp kết thúc sớm nhất để lại nhiều thời gian nhất cho phần còn lại, và lập luận hoán đổi (exchange argument) cho thấy nó không bao giờ kém một lịch tối ưu. Bắt đầu sớm nhất hỏng khi cuộc đầu tiên rất dài, ngắn nhất hỏng khi một cuộc ngắn chồng lên hai cuộc vốn không chồng nhau, còn ít chồng lấn nhất cũng có phản ví dụ."
+      },
+      "tags": [
+        "greedy",
+        "intervals"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0007",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "bfs-shortest-unweighted",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "In an **unweighted** graph you need the minimum number of edges from vertex `s` to every other reachable vertex. Which algorithm solves this in O(V + E)?",
+        "vi": "Trong một đồ thị **không trọng số**, bạn cần số cạnh ít nhất từ đỉnh `s` tới mọi đỉnh khác đi tới được. Thuật toán nào giải được việc này trong O(V + E)?"
+      },
+      "options": {
+        "en": [
+          "Depth-first search (DFS)",
+          "Prim's algorithm",
+          "Topological sort",
+          "Breadth-first search (BFS)"
+        ],
+        "vi": [
+          "Tìm kiếm theo chiều sâu (DFS)",
+          "Thuật toán Prim",
+          "Sắp xếp tô-pô (topological sort)",
+          "Tìm kiếm theo chiều rộng (BFS)"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "BFS explores vertices layer by layer in order of distance, so the first time it reaches a vertex is along a shortest path. DFS can reach a vertex first through a long detour, Prim builds a minimum spanning tree, and topological sort orders a DAG rather than computing distances.",
+        "vi": "BFS duyệt theo từng lớp với khoảng cách tăng dần, nên lần đầu chạm tới một đỉnh chính là theo đường ngắn nhất. DFS có thể chạm tới đỉnh lần đầu qua một đường vòng dài, Prim dựng cây khung nhỏ nhất, còn sắp xếp tô-pô sắp thứ tự cho DAG chứ không tính khoảng cách."
+      },
+      "tags": [
+        "bfs",
+        "graphs"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0008",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "dijkstra-preconditions",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "In the standard Dijkstra's algorithm, each vertex is finalized once — when it is extracted with the smallest tentative distance. Which condition guarantees that it computes correct shortest distances from the source?",
+        "vi": "Trong thuật toán Dijkstra chuẩn, mỗi đỉnh được chốt đúng một lần — khi nó được lấy ra với khoảng cách tạm thời nhỏ nhất. Điều kiện nào đảm bảo thuật toán tính đúng khoảng cách ngắn nhất từ đỉnh nguồn?"
+      },
+      "options": {
+        "en": [
+          "All edge weights are non-negative",
+          "The graph has no cycles",
+          "The graph is undirected",
+          "All edge weights are distinct"
+        ],
+        "vi": [
+          "Mọi trọng số cạnh đều không âm",
+          "Đồ thị không có chu trình",
+          "Đồ thị là vô hướng",
+          "Mọi trọng số cạnh đều khác nhau"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Finalizing the closest vertex is safe only if no path found later can be shorter, which holds when every edge weight is ≥ 0. A single negative edge can break it even in an acyclic or undirected graph, and whether weights are distinct does not matter.",
+        "vi": "Chốt đỉnh gần nhất chỉ an toàn khi không có đường nào tìm thấy sau lại ngắn hơn, điều này đúng khi mọi trọng số ≥ 0. Chỉ một cạnh âm cũng có thể làm sai kết quả, kể cả trên đồ thị không chu trình hay vô hướng; trọng số có khác nhau hay không thì không liên quan."
+      },
+      "tags": [
+        "dijkstra",
+        "shortest-path"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0009",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "topological-sort-dag",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A directed graph has a topological ordering **if and only if** it:",
+        "vi": "Một đồ thị có hướng có thứ tự tô-pô (topological ordering) **khi và chỉ khi** nó:"
+      },
+      "options": {
+        "en": [
+          "is strongly connected",
+          "has no directed cycle",
+          "has in-degree at most 1 at every vertex",
+          "is weakly connected"
+        ],
+        "vi": [
+          "liên thông mạnh",
+          "không có chu trình có hướng",
+          "có bậc vào không quá 1 ở mọi đỉnh",
+          "liên thông yếu"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "On a directed cycle no vertex can come first; conversely every DAG always has a vertex of in-degree 0 that can be placed next (Kahn's algorithm). A strongly connected graph with two or more vertices always contains a cycle, and in-degree ≤ 1 still allows a cycle such as 1 → 2 → 3 → 1.",
+        "vi": "Trên một chu trình có hướng không đỉnh nào đứng đầu được; ngược lại mọi DAG luôn có đỉnh bậc vào 0 để xếp tiếp (thuật toán Kahn). Đồ thị liên thông mạnh có từ hai đỉnh trở lên luôn chứa chu trình, còn bậc vào ≤ 1 vẫn cho phép chu trình như 1 → 2 → 3 → 1."
+      },
+      "tags": [
+        "topological-sort",
+        "dag"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0010",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "two-pointers",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "`has_pair` should return whether two elements of the sorted list `a` sum to `target`. Which statement should replace the `...` line?\n\n```python\ndef has_pair(a, target):\n    # a is sorted in ascending order\n    i, j = 0, len(a) - 1\n    while i < j:\n        s = a[i] + a[j]\n        if s == target:\n            return True\n        if s < target:\n            ...  # missing line\n        else:\n            j -= 1\n    return False\n```",
+        "vi": "`has_pair` cần trả về việc có hai phần tử của danh sách đã sắp xếp `a` cộng lại bằng `target` hay không. Câu lệnh nào nên thay cho dòng `...`?\n\n```python\ndef has_pair(a, target):\n    # a is sorted in ascending order\n    i, j = 0, len(a) - 1\n    while i < j:\n        s = a[i] + a[j]\n        if s == target:\n            return True\n        if s < target:\n            ...  # missing line\n        else:\n            j -= 1\n    return False\n```"
+      },
+      "options": {
+        "en": [
+          "`i += 1`",
+          "`j -= 1`",
+          "`i -= 1`",
+          "`j += 1`"
+        ],
+        "vi": [
+          "`i += 1`",
+          "`j -= 1`",
+          "`i -= 1`",
+          "`j += 1`"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "When the sum is too small you need a larger value, and in an ascending array only moving `i` to the right can increase the sum. `j -= 1` would make the sum even smaller, while `i -= 1` or `j += 1` step outside the range still being searched.",
+        "vi": "Khi tổng quá nhỏ cần một giá trị lớn hơn, và trong mảng tăng dần chỉ có dời `i` sang phải mới làm tổng tăng. `j -= 1` làm tổng còn nhỏ hơn, còn `i -= 1` hay `j += 1` đi ra ngoài vùng đang xét."
+      },
+      "tags": [
+        "two-pointers",
+        "arrays"
+      ],
+      "est_seconds": 60,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0011",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "big-o-harmonic",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What is the tight (Θ) time complexity of `g(n)`?\n\n```python\ndef g(n):\n    total = 0\n    for i in range(1, n + 1):\n        j = i\n        while j <= n:\n            total += 1\n            j += i\n    return total\n```",
+        "vi": "Độ phức tạp thời gian chặt (Θ) của `g(n)` là gì?\n\n```python\ndef g(n):\n    total = 0\n    for i in range(1, n + 1):\n        j = i\n        while j <= n:\n            total += 1\n            j += i\n    return total\n```"
+      },
+      "options": {
+        "en": [
+          "Θ(n)",
+          "Θ(n²)",
+          "Θ(n√n)",
+          "Θ(n log n)"
+        ],
+        "vi": [
+          "Θ(n)",
+          "Θ(n²)",
+          "Θ(n√n)",
+          "Θ(n log n)"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "For each `i` the inner loop runs ⌊n / i⌋ times, and n/1 + n/2 + … + n/n = n·H(n) ≈ n ln n, so the total is Θ(n log n). It is not Θ(n²) because the step `j += i` grows with `i`.",
+        "vi": "Với mỗi `i`, vòng trong chạy ⌊n / i⌋ lần, và n/1 + n/2 + … + n/n = n·H(n) ≈ n ln n, nên tổng là Θ(n log n). Không phải Θ(n²) vì bước nhảy `j += i` tăng theo `i`."
+      },
+      "tags": [
+        "complexity",
+        "harmonic-series"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0012",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "sorting-adaptive",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "An array of n elements is almost sorted: only a constant number of elements are out of place, so it has O(n) inversions. Which algorithm, in its standard textbook form, sorts such an input with the best asymptotic running time?",
+        "vi": "Một mảng n phần tử gần như đã sắp xếp: chỉ có một số hằng phần tử nằm sai chỗ, nên nó có O(n) nghịch thế (inversion). Thuật toán nào, ở dạng chuẩn trong giáo trình, sắp xếp đầu vào này với thời gian chạy tiệm cận tốt nhất?"
+      },
+      "options": {
+        "en": [
+          "Heap sort",
+          "Selection sort",
+          "Insertion sort",
+          "Top-down merge sort"
+        ],
+        "vi": [
+          "Heap sort",
+          "Selection sort",
+          "Insertion sort",
+          "Merge sort (top-down)"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Insertion sort runs in Θ(n + I), where I is the number of inversions, so it is Θ(n) here. Heap sort and standard merge sort stay Θ(n log n) whatever the input order, and selection sort always makes Θ(n²) comparisons.",
+        "vi": "Insertion sort chạy trong Θ(n + I), với I là số nghịch thế, nên ở đây là Θ(n). Heap sort và merge sort chuẩn luôn là Θ(n log n) bất kể thứ tự đầu vào, còn selection sort luôn tốn Θ(n²) phép so sánh."
+      },
+      "tags": [
+        "sorting",
+        "insertion-sort"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0013",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "binary-search-lower-bound",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What does this code print?\n\n```python\ndef search(a, x):\n    lo, hi = 0, len(a)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if a[mid] < x:\n            lo = mid + 1\n        else:\n            hi = mid\n    return lo\n\na = [1, 3, 3, 3, 7, 9]\nprint(search(a, 3), search(a, 4))\n```",
+        "vi": "Đoạn code sau in ra gì?\n\n```python\ndef search(a, x):\n    lo, hi = 0, len(a)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if a[mid] < x:\n            lo = mid + 1\n        else:\n            hi = mid\n    return lo\n\na = [1, 3, 3, 3, 7, 9]\nprint(search(a, 3), search(a, 4))\n```"
+      },
+      "options": {
+        "en": [
+          "`1 4`",
+          "`3 4`",
+          "`4 4`",
+          "`1 -1`"
+        ],
+        "vi": [
+          "`1 4`",
+          "`3 4`",
+          "`4 4`",
+          "`1 -1`"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "The function returns the first index whose value is `>= x` (a lower bound). The first 3 is at index 1, and 4 is absent, so it returns its insertion point 4 (just before 7); `3 4` and `4 4` confuse it with the last occurrence or the upper bound, and it never returns −1.",
+        "vi": "Hàm trả về chỉ số đầu tiên có giá trị `>= x` (lower bound). Số 3 đầu tiên ở chỉ số 1; 4 không có trong mảng nên hàm trả về vị trí chèn 4 (ngay trước số 7); `3 4` và `4 4` là nhầm với lần xuất hiện cuối hoặc upper bound, còn hàm không bao giờ trả về −1."
+      },
+      "tags": [
+        "binary-search",
+        "lower-bound"
+      ],
+      "est_seconds": 105,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0014",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "recursion-call-tree",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What does this code print?\n\n```python\ncalls = 0\n\ndef fib(n):\n    global calls\n    calls += 1\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\nfib(5)\nprint(calls)\n```",
+        "vi": "Đoạn code sau in ra gì?\n\n```python\ncalls = 0\n\ndef fib(n):\n    global calls\n    calls += 1\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\nfib(5)\nprint(calls)\n```"
+      },
+      "options": {
+        "en": [
+          "5",
+          "9",
+          "15",
+          "32"
+        ],
+        "vi": [
+          "5",
+          "9",
+          "15",
+          "32"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "The call count satisfies C(n) = 1 + C(n − 1) + C(n − 2) with C(0) = C(1) = 1, giving 1, 1, 3, 5, 9, 15. The same subproblems are recomputed again and again (fib(2) alone is called 3 times), which is why naive recursion grows exponentially; 9 is C(4) and 5 is the value of fib(5).",
+        "vi": "Số lần gọi thoả C(n) = 1 + C(n − 1) + C(n − 2) với C(0) = C(1) = 1, cho dãy 1, 1, 3, 5, 9, 15. Cùng một bài toán con bị tính lại nhiều lần (riêng fib(2) đã được gọi 3 lần), vì vậy đệ quy ngây thơ tăng theo hàm mũ; 9 là C(4), còn 5 là giá trị của fib(5)."
+      },
+      "tags": [
+        "recursion",
+        "fibonacci"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0015",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "dp-coin-combinations",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What does this code print?\n\n```python\ndef ways(coins, amount):\n    dp = [1] + [0] * amount\n    for c in coins:\n        for s in range(c, amount + 1):\n            dp[s] += dp[s - c]\n    return dp[amount]\n\nprint(ways([1, 2], 4))\n```",
+        "vi": "Đoạn code sau in ra gì?\n\n```python\ndef ways(coins, amount):\n    dp = [1] + [0] * amount\n    for c in coins:\n        for s in range(c, amount + 1):\n            dp[s] += dp[s - c]\n    return dp[amount]\n\nprint(ways([1, 2], 4))\n```"
+      },
+      "options": {
+        "en": [
+          "5",
+          "3",
+          "4",
+          "2"
+        ],
+        "vi": [
+          "5",
+          "3",
+          "4",
+          "2"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "With coins in the outer loop, each combination is counted once, in a fixed coin order: {1,1,1,1}, {1,1,2}, {2,2} → 3. Swapping the two loops would count ordered sequences (1+1+2, 1+2+1, 2+1+1, …) and give 5.",
+        "vi": "Khi vòng ngoài duyệt theo đồng xu, mỗi tổ hợp chỉ được đếm một lần theo một thứ tự đồng xu cố định: {1,1,1,1}, {1,1,2}, {2,2} → 3. Nếu đổi chỗ hai vòng lặp, code sẽ đếm các dãy có thứ tự (1+1+2, 1+2+1, 2+1+1, …) và ra 5."
+      },
+      "tags": [
+        "dynamic-programming",
+        "coin-change"
+      ],
+      "est_seconds": 105,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0016",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "greedy-scheduling",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Four jobs with durations `[4, 1, 3, 2]` run one at a time on a single machine, in any order you choose. A job's completion time is the moment it finishes. What is the minimum possible **sum** of the completion times?",
+        "vi": "Bốn công việc có thời lượng `[4, 1, 3, 2]` chạy lần lượt từng việc trên một máy, theo thứ tự tuỳ bạn chọn. Thời điểm hoàn thành của một việc là lúc nó chạy xong. **Tổng** nhỏ nhất có thể của các thời điểm hoàn thành là bao nhiêu?"
+      },
+      "options": {
+        "en": [
+          "10",
+          "27",
+          "30",
+          "20"
+        ],
+        "vi": [
+          "10",
+          "27",
+          "30",
+          "20"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Running the shortest job first is optimal: if a longer job directly precedes a shorter one, swapping them lowers the sum. Order 1, 2, 3, 4 finishes at 1, 3, 6, 10, totaling 20; 27 is the given order, 30 is longest-first, and 10 is only the time the last job finishes.",
+        "vi": "Chạy việc ngắn nhất trước là tối ưu: nếu một việc dài đứng ngay trước một việc ngắn hơn, đổi chỗ chúng sẽ làm tổng giảm. Thứ tự 1, 2, 3, 4 kết thúc lúc 1, 3, 6, 10, tổng là 20; 27 là thứ tự ban đầu, 30 là dài nhất trước, còn 10 chỉ là thời điểm việc cuối cùng xong."
+      },
+      "tags": [
+        "greedy",
+        "scheduling"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0017",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "dfs-cycle-detection",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "You run DFS on a **directed** graph and mark each vertex as unvisited, in progress (still on the current recursion stack) or finished. Which event proves that the graph contains a directed cycle?",
+        "vi": "Bạn chạy DFS trên một đồ thị **có hướng** và đánh dấu mỗi đỉnh là chưa thăm, đang xử lý (vẫn còn trên ngăn xếp đệ quy hiện tại) hoặc đã xong. Sự kiện nào chứng tỏ đồ thị có chu trình có hướng?"
+      },
+      "options": {
+        "en": [
+          "Finding an edge to a vertex that is in progress",
+          "Finding an edge to a vertex that is finished",
+          "Finding an edge to an unvisited vertex",
+          "Finding a vertex with two or more incoming edges"
+        ],
+        "vi": [
+          "Gặp một cạnh tới đỉnh đang xử lý",
+          "Gặp một cạnh tới đỉnh đã xong",
+          "Gặp một cạnh tới đỉnh chưa thăm",
+          "Gặp một đỉnh có từ hai cạnh vào trở lên"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "An edge back to a vertex on the current DFS path (a back edge) closes a cycle. Edges to finished vertices also occur in DAGs (e.g. a → b, a → c, c → b), so treating any visited vertex as a cycle gives false positives.",
+        "vi": "Một cạnh quay về đỉnh còn nằm trên đường DFS hiện tại (back edge) khép kín một chu trình. Cạnh tới đỉnh đã xong vẫn xuất hiện trong DAG (ví dụ a → b, a → c, c → b), nên coi mọi đỉnh đã thăm là dấu hiệu chu trình sẽ báo sai."
+      },
+      "tags": [
+        "dfs",
+        "cycle-detection"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0018",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "bellman-ford",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Bellman–Ford on a graph with V vertices relaxes every edge for V − 1 rounds. You run one extra round and some distance still decreases. What does this tell you?",
+        "vi": "Bellman–Ford trên đồ thị V đỉnh nới lỏng (relax) mọi cạnh trong V − 1 vòng. Bạn chạy thêm một vòng nữa và vẫn có khoảng cách giảm. Điều này cho biết gì?"
+      },
+      "options": {
+        "en": [
+          "V − 1 rounds were not enough; keep relaxing until nothing changes",
+          "A negative-weight cycle is reachable from the source",
+          "The graph contains a cycle whose total weight is zero",
+          "Some vertices are unreachable from the source"
+        ],
+        "vi": [
+          "V − 1 vòng là chưa đủ; cứ relax tiếp đến khi không còn thay đổi",
+          "Có một chu trình trọng số âm đi tới được từ đỉnh nguồn",
+          "Đồ thị có một chu trình tổng trọng số bằng 0",
+          "Có đỉnh không đi tới được từ đỉnh nguồn"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Without negative cycles, every reachable vertex has a shortest path with at most V − 1 edges, so distances are final after V − 1 rounds. A further decrease means a reachable negative cycle, and relaxing \"until nothing changes\" would never stop; zero-weight cycles and unreachable vertices cause no extra decrease.",
+        "vi": "Khi không có chu trình âm, mỗi đỉnh tới được đều có một đường ngắn nhất với tối đa V − 1 cạnh, nên khoảng cách đã chốt sau V − 1 vòng. Còn giảm nữa nghĩa là có chu trình âm đi tới được, và relax \"đến khi không đổi\" sẽ không bao giờ dừng; chu trình trọng số 0 hay đỉnh không tới được không làm khoảng cách giảm thêm."
+      },
+      "tags": [
+        "bellman-ford",
+        "shortest-path"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0019",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "kahn-algorithm",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What does this code print?\n\n```python\nimport heapq\n\ndef order(n, edges):\n    adj = [[] for _ in range(n + 1)]\n    indeg = [0] * (n + 1)\n    for u, v in edges:\n        adj[u].append(v)\n        indeg[v] += 1\n    heap = [v for v in range(1, n + 1) if indeg[v] == 0]\n    heapq.heapify(heap)\n    out = []\n    while heap:\n        u = heapq.heappop(heap)\n        out.append(u)\n        for v in adj[u]:\n            indeg[v] -= 1\n            if indeg[v] == 0:\n                heapq.heappush(heap, v)\n    return out\n\nprint(order(5, [(5, 1), (4, 1), (4, 2), (2, 3), (1, 3)]))\n```",
+        "vi": "Đoạn code sau in ra gì?\n\n```python\nimport heapq\n\ndef order(n, edges):\n    adj = [[] for _ in range(n + 1)]\n    indeg = [0] * (n + 1)\n    for u, v in edges:\n        adj[u].append(v)\n        indeg[v] += 1\n    heap = [v for v in range(1, n + 1) if indeg[v] == 0]\n    heapq.heapify(heap)\n    out = []\n    while heap:\n        u = heapq.heappop(heap)\n        out.append(u)\n        for v in adj[u]:\n            indeg[v] -= 1\n            if indeg[v] == 0:\n                heapq.heappush(heap, v)\n    return out\n\nprint(order(5, [(5, 1), (4, 1), (4, 2), (2, 3), (1, 3)]))\n```"
+      },
+      "options": {
+        "en": [
+          "`[4, 5, 2, 1, 3]`",
+          "`[4, 5, 1, 2, 3]`",
+          "`[5, 4, 1, 2, 3]`",
+          "`[4, 2, 5, 1, 3]`"
+        ],
+        "vi": [
+          "`[4, 5, 2, 1, 3]`",
+          "`[4, 5, 1, 2, 3]`",
+          "`[5, 4, 1, 2, 3]`",
+          "`[4, 2, 5, 1, 3]`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Kahn's algorithm with a min-heap always outputs the smallest vertex whose in-degree is 0: start {4, 5} → 4 (frees 2), {2, 5} → 2, {5} → 5 (frees 1), then 1 (frees 3), then 3. `[4, 5, 2, 1, 3]` is what a plain FIFO queue would produce.",
+        "vi": "Thuật toán Kahn dùng min-heap luôn lấy ra đỉnh nhỏ nhất có bậc vào 0: ban đầu {4, 5} → 4 (giải phóng 2), {2, 5} → 2, {5} → 5 (giải phóng 1), rồi 1 (giải phóng 3), rồi 3. `[4, 5, 2, 1, 3]` là kết quả nếu dùng hàng đợi FIFO thông thường."
+      },
+      "tags": [
+        "topological-sort",
+        "heap"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0020",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "sliding-window",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "`a` contains only positive integers. What does this code print, and what is the time complexity of `longest` in terms of n = len(a)?\n\n```python\ndef longest(a, k):\n    best = left = total = 0\n    for right, x in enumerate(a):\n        total += x\n        while total > k:\n            total -= a[left]\n            left += 1\n        best = max(best, right - left + 1)\n    return best\n\nprint(longest([2, 1, 3, 1, 1, 4], 5))\n```",
+        "vi": "`a` chỉ chứa số nguyên dương. Đoạn code in ra gì, và độ phức tạp thời gian của `longest` theo n = len(a) là bao nhiêu?\n\n```python\ndef longest(a, k):\n    best = left = total = 0\n    for right, x in enumerate(a):\n        total += x\n        while total > k:\n            total -= a[left]\n            left += 1\n        best = max(best, right - left + 1)\n    return best\n\nprint(longest([2, 1, 3, 1, 1, 4], 5))\n```"
+      },
+      "options": {
+        "en": [
+          "`4`, O(n)",
+          "`3`, O(n²)",
+          "`3`, O(n)",
+          "`2`, O(n log n)"
+        ],
+        "vi": [
+          "`4`, O(n)",
+          "`3`, O(n²)",
+          "`3`, O(n)",
+          "`2`, O(n log n)"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "The longest window with sum ≤ 5 has length 3 (`[1, 3, 1]` or `[3, 1, 1]`). Despite the nested `while`, `left` only moves forward, so every element enters and leaves the window at most once: O(n) in total, not O(n²).",
+        "vi": "Cửa sổ dài nhất có tổng ≤ 5 dài 3 (`[1, 3, 1]` hoặc `[3, 1, 1]`). Dù có `while` lồng bên trong, `left` chỉ tiến về phía trước nên mỗi phần tử vào và ra khỏi cửa sổ tối đa một lần: tổng cộng O(n), không phải O(n²)."
+      },
+      "tags": [
+        "sliding-window",
+        "amortized-analysis"
+      ],
+      "est_seconds": 105,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0021",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "recurrence-analysis",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "An algorithm's running time satisfies T(n) = T(n/2) + T(n/4) + Θ(n), with T(n) = Θ(1) for small n. What is the tight bound on T(n)?",
+        "vi": "Thời gian chạy của một thuật toán thoả T(n) = T(n/2) + T(n/4) + Θ(n), với T(n) = Θ(1) khi n nhỏ. Cận chặt của T(n) là gì?"
+      },
+      "options": {
+        "en": [
+          "Θ(n)",
+          "Θ(n log n)",
+          "Θ(n²)",
+          "Θ(n^(log₂ 3))"
+        ],
+        "vi": [
+          "Θ(n)",
+          "Θ(n log n)",
+          "Θ(n²)",
+          "Θ(n^(log₂ 3))"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "The work per level of the recursion tree is n, (3/4)n, (9/16)n, …, a decreasing geometric series that sums to at most 4n, so T(n) = Θ(n). Θ(n log n) would need every level to cost the full n, as in T(n) = 2T(n/2) + n, but here the subproblem sizes add up to only 3n/4.",
+        "vi": "Khối lượng việc ở mỗi tầng của cây đệ quy là n, (3/4)n, (9/16)n, …, một cấp số nhân giảm có tổng không quá 4n, nên T(n) = Θ(n). Θ(n log n) chỉ xảy ra khi mỗi tầng tốn đủ n, như T(n) = 2T(n/2) + n, còn ở đây tổng kích thước các bài toán con chỉ là 3n/4."
+      },
+      "tags": [
+        "recurrence",
+        "complexity"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0022",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "quicksort-partition",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "This quicksort picks a random pivot and uses Lomuto partitioning. It is called as `quicksort(a, 0, len(a) - 1)` on a list of n **identical** values. Ignoring Python's recursion limit, what is the expected number of comparisons `a[j] <= pivot`?\n\n```python\nimport random\n\ndef quicksort(a, lo, hi):\n    if lo >= hi:\n        return\n    p = random.randint(lo, hi)\n    a[p], a[hi] = a[hi], a[p]\n    pivot, i = a[hi], lo\n    for j in range(lo, hi):\n        if a[j] <= pivot:\n            a[i], a[j] = a[j], a[i]\n            i += 1\n    a[i], a[hi] = a[hi], a[i]\n    quicksort(a, lo, i - 1)\n    quicksort(a, i + 1, hi)\n```",
+        "vi": "Hàm quicksort này chọn pivot ngẫu nhiên và phân hoạch kiểu Lomuto. Nó được gọi `quicksort(a, 0, len(a) - 1)` trên một danh sách n giá trị **giống hệt nhau**. Bỏ qua giới hạn đệ quy của Python, số phép so sánh `a[j] <= pivot` kỳ vọng là bao nhiêu?\n\n```python\nimport random\n\ndef quicksort(a, lo, hi):\n    if lo >= hi:\n        return\n    p = random.randint(lo, hi)\n    a[p], a[hi] = a[hi], a[p]\n    pivot, i = a[hi], lo\n    for j in range(lo, hi):\n        if a[j] <= pivot:\n            a[i], a[j] = a[j], a[i]\n            i += 1\n    a[i], a[hi] = a[hi], a[i]\n    quicksort(a, lo, i - 1)\n    quicksort(a, i + 1, hi)\n```"
+      },
+      "options": {
+        "en": [
+          "Θ(n)",
+          "Θ(n log n)",
+          "Θ(n²)",
+          "Θ(n² log n)"
+        ],
+        "vi": [
+          "Θ(n)",
+          "Θ(n log n)",
+          "Θ(n²)",
+          "Θ(n² log n)"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Every element satisfies `a[j] <= pivot`, so the pivot always ends at `hi` and the parts have sizes n − 1 and 0 whichever pivot is drawn: (n − 1) + (n − 2) + … = Θ(n²). Randomizing cannot help because every candidate pivot has the same value; three-way partitioning would finish this input in Θ(n).",
+        "vi": "Mọi phần tử đều thoả `a[j] <= pivot`, nên pivot luôn về vị trí `hi` và hai phần có kích thước n − 1 và 0 dù rút được pivot nào: (n − 1) + (n − 2) + … = Θ(n²). Chọn ngẫu nhiên không giúp được vì mọi pivot đều cùng giá trị; phân hoạch ba nhánh (three-way) sẽ xử lý đầu vào này trong Θ(n)."
+      },
+      "tags": [
+        "quicksort",
+        "sorting"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0023",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "binary-search-invariants",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "`last_true` should return the largest x in `[lo, hi]` with `ok(x)` True. What is the bug, and what fixes it?\n\n```python\ndef last_true(lo, hi, ok):\n    # ok is monotone on [lo, hi]: True ... True False ... False\n    # ok(lo) is guaranteed to be True\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if ok(mid):\n            lo = mid\n        else:\n            hi = mid - 1\n    return lo\n```",
+        "vi": "`last_true` cần trả về x lớn nhất trong `[lo, hi]` mà `ok(x)` là True. Lỗi là gì và sửa thế nào?\n\n```python\ndef last_true(lo, hi, ok):\n    # ok is monotone on [lo, hi]: True ... True False ... False\n    # ok(lo) is guaranteed to be True\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if ok(mid):\n            lo = mid\n        else:\n            hi = mid - 1\n    return lo\n```"
+      },
+      "options": {
+        "en": [
+          "`lo + hi` can overflow; use `lo + (hi - lo) // 2`",
+          "It loops forever once `hi == lo + 1`; use `mid = (lo + hi + 1) // 2`",
+          "It returns one past the answer; return `lo - 1` instead",
+          "`hi = mid - 1` can skip the answer; use `hi = mid`"
+        ],
+        "vi": [
+          "`lo + hi` có thể tràn số; dùng `lo + (hi - lo) // 2`",
+          "Lặp vô hạn khi `hi == lo + 1`; dùng `mid = (lo + hi + 1) // 2`",
+          "Trả về vượt đáp án một đơn vị; hãy trả về `lo - 1`",
+          "`hi = mid - 1` có thể bỏ sót đáp án; dùng `hi = mid`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "When `hi == lo + 1`, `mid` rounds down to `lo`, and since `ok(lo)` is always True, `lo = mid` makes no progress. Rounding `mid` up guarantees that `lo` advances; `hi = mid - 1` is safe because `ok(mid)` is False there, and Python integers do not overflow.",
+        "vi": "Khi `hi == lo + 1`, `mid` làm tròn xuống bằng `lo`, mà `ok(lo)` luôn True nên `lo = mid` không tiến được. Làm tròn `mid` lên đảm bảo `lo` luôn tăng; `hi = mid - 1` là an toàn vì khi đó `ok(mid)` là False, còn số nguyên Python không bị tràn."
+      },
+      "tags": [
+        "binary-search",
+        "off-by-one"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0024",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "divide-and-conquer-inversions",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "`sort_count` returns the sorted list and the number of inversions (pairs of positions p < q with a[p] > a[q]). Which expression should replace `...`?\n\n```python\ndef sort_count(a):\n    if len(a) <= 1:\n        return a, 0\n    mid = len(a) // 2\n    left, x = sort_count(a[:mid])\n    right, y = sort_count(a[mid:])\n    merged, i, j, cnt = [], 0, 0, x + y\n    while i < len(left) and j < len(right):\n        if left[i] <= right[j]:\n            merged.append(left[i])\n            i += 1\n        else:\n            merged.append(right[j])\n            j += 1\n            cnt += ...  # missing expression\n    merged += left[i:] + right[j:]\n    return merged, cnt\n```",
+        "vi": "`sort_count` trả về danh sách đã sắp xếp và số nghịch thế (các cặp vị trí p < q mà a[p] > a[q]). Biểu thức nào nên thay cho `...`?\n\n```python\ndef sort_count(a):\n    if len(a) <= 1:\n        return a, 0\n    mid = len(a) // 2\n    left, x = sort_count(a[:mid])\n    right, y = sort_count(a[mid:])\n    merged, i, j, cnt = [], 0, 0, x + y\n    while i < len(left) and j < len(right):\n        if left[i] <= right[j]:\n            merged.append(left[i])\n            i += 1\n        else:\n            merged.append(right[j])\n            j += 1\n            cnt += ...  # missing expression\n    merged += left[i:] + right[j:]\n    return merged, cnt\n```"
+      },
+      "options": {
+        "en": [
+          "`1`",
+          "`i`",
+          "`len(right) - j`",
+          "`len(left) - i`"
+        ],
+        "vi": [
+          "`1`",
+          "`i`",
+          "`len(right) - j`",
+          "`len(left) - i`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Both halves are sorted, so when `right[j] < left[i]`, `right[j]` is also smaller than every remaining element of `left[i:]`, giving `len(left) - i` inversions at once. Adding `1` counts only one of those pairs; counting them in bulk is what keeps the method at Θ(n log n).",
+        "vi": "Hai nửa đều đã sắp xếp, nên khi `right[j] < left[i]` thì `right[j]` cũng nhỏ hơn mọi phần tử còn lại của `left[i:]`, tạo ra `len(left) - i` nghịch thế cùng lúc. Cộng `1` chỉ đếm một trong các cặp đó; đếm gộp như vậy giúp thuật toán giữ được Θ(n log n)."
+      },
+      "tags": [
+        "divide-and-conquer",
+        "merge-sort"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0025",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "dp-knapsack",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "This function is meant to solve the 0/1 knapsack problem (each item used at most once). What does the code print, and why?\n\n```python\ndef best(items, W):\n    # items: list of (weight, value)\n    dp = [0] * (W + 1)\n    for w, v in items:\n        for c in range(w, W + 1):\n            dp[c] = max(dp[c], dp[c - w] + v)\n    return dp[W]\n\nprint(best([(3, 5), (4, 6)], 6))\n```",
+        "vi": "Hàm này nhằm giải bài toán cái túi 0/1 (mỗi món dùng tối đa một lần). Đoạn code in ra gì, và vì sao?\n\n```python\ndef best(items, W):\n    # items: list of (weight, value)\n    dp = [0] * (W + 1)\n    for w, v in items:\n        for c in range(w, W + 1):\n            dp[c] = max(dp[c], dp[c - w] + v)\n    return dp[W]\n\nprint(best([(3, 5), (4, 6)], 6))\n```"
+      },
+      "options": {
+        "en": [
+          "`6` — the code is a correct 0/1 knapsack",
+          "`10` — item (3, 5) is reused; loop `c` downward",
+          "`11` — both items are taken despite exceeding `W`",
+          "`5` — `dp` keeps only the first item's result"
+        ],
+        "vi": [
+          "`6` — code giải đúng bài cái túi 0/1",
+          "`10` — món (3, 5) bị dùng lại; cần duyệt `c` giảm dần",
+          "`11` — lấy cả hai món dù vượt quá `W`",
+          "`5` — `dp` chỉ giữ kết quả của món đầu tiên"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Because `c` increases, `dp[c - w]` may already include the current item, so (3, 5) is taken twice (weight 6, value 10) — this is the unbounded-knapsack recurrence. Iterating `c` from `W` down to `w` uses each item at most once and gives the correct answer 6.",
+        "vi": "Vì `c` tăng dần, `dp[c - w]` có thể đã chứa chính món đang xét, nên (3, 5) bị lấy hai lần (nặng 6, giá trị 10) — đây là công thức của bài cái túi không giới hạn. Duyệt `c` từ `W` giảm về `w` thì mỗi món chỉ dùng tối đa một lần và cho đáp án đúng là 6."
+      },
+      "tags": [
+        "dynamic-programming",
+        "knapsack"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0026",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "greedy-huffman",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A message contains the symbols A, B, C, D, E with frequencies 2, 3, 5, 7 and 8 (25 symbols in total). Using an optimal prefix-free binary code (Huffman coding), how many bits does the encoded message take?",
+        "vi": "Một thông điệp gồm các ký hiệu A, B, C, D, E với tần suất lần lượt là 2, 3, 5, 7 và 8 (tổng 25 ký hiệu). Dùng mã nhị phân tiền tố tối ưu (mã Huffman), thông điệp sau khi mã hoá dài bao nhiêu bit?"
+      },
+      "options": {
+        "en": [
+          "55",
+          "57",
+          "50",
+          "75"
+        ],
+        "vi": [
+          "55",
+          "57",
+          "50",
+          "75"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Huffman repeatedly merges the two smallest weights: 2+3=5, 5+5=10, 7+8=15, 10+15=25, and the total length equals the sum of the merged weights, 5+10+15+25 = 55. 57 comes from merging everything into one growing chain, 75 is a fixed 3-bit code, and no prefix code beats Huffman's 55, so 50 is impossible.",
+        "vi": "Huffman lặp lại việc gộp hai trọng số nhỏ nhất: 2+3=5, 5+5=10, 7+8=15, 10+15=25, và tổng số bit bằng tổng các trọng số đã gộp, 5+10+15+25 = 55. 57 là khi gộp dồn thành một chuỗi, 75 là mã cố định 3 bit, và không mã tiền tố nào ngắn hơn 55 của Huffman nên 50 là không thể."
+      },
+      "tags": [
+        "greedy",
+        "huffman"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0027",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "bfs-implementation",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "This BFS records a vertex's distance when the vertex is **dequeued**, instead of marking it when it is enqueued. For a graph with V vertices and E edges, which statement is correct?\n\n```python\nfrom collections import deque\n\ndef bfs(adj, s):\n    dist = {}\n    q = deque([(s, 0)])\n    while q:\n        u, d = q.popleft()\n        if u in dist:\n            continue\n        dist[u] = d\n        for v in adj[u]:\n            if v not in dist:\n                q.append((v, d + 1))\n    return dist\n```",
+        "vi": "BFS này ghi khoảng cách của một đỉnh khi đỉnh được **lấy ra** khỏi hàng đợi, thay vì đánh dấu khi đưa vào. Với đồ thị V đỉnh, E cạnh, nhận định nào đúng?\n\n```python\nfrom collections import deque\n\ndef bfs(adj, s):\n    dist = {}\n    q = deque([(s, 0)])\n    while q:\n        u, d = q.popleft()\n        if u in dist:\n            continue\n        dist[u] = d\n        for v in adj[u]:\n            if v not in dist:\n                q.append((v, d + 1))\n    return dist\n```"
+      },
+      "options": {
+        "en": [
+          "Distances can be too large for vertices reachable by several paths",
+          "It can loop forever when the graph contains a cycle",
+          "Distances are still correct, but the queue can hold up to Θ(E) entries",
+          "Distances are still correct, but the running time can be exponential"
+        ],
+        "vi": [
+          "Khoảng cách có thể lớn hơn thực tế với đỉnh tới được bằng nhiều đường",
+          "Có thể lặp vô hạn khi đồ thị có chu trình",
+          "Khoảng cách vẫn đúng, nhưng hàng đợi có thể chứa tới Θ(E) phần tử",
+          "Khoảng cách vẫn đúng, nhưng thời gian chạy có thể tăng theo hàm mũ"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Queue entries still come out in non-decreasing order of `d`, so the first time a vertex is dequeued it carries its shortest distance, and later duplicates are skipped. Each vertex is expanded once and pushes at most one entry per edge, so time stays O(V + E), but the same vertex can sit in the queue many times — up to Θ(E) entries instead of O(V).",
+        "vi": "Các phần tử vẫn ra khỏi hàng đợi theo `d` không giảm, nên lần đầu một đỉnh được lấy ra nó mang khoảng cách ngắn nhất, các bản trùng về sau bị bỏ qua. Mỗi đỉnh chỉ được mở rộng một lần và đẩy tối đa một phần tử cho mỗi cạnh, nên thời gian vẫn O(V + E), nhưng một đỉnh có thể nằm trong hàng đợi nhiều lần — tới Θ(E) phần tử thay vì O(V)."
+      },
+      "tags": [
+        "bfs",
+        "graphs"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0028",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "floyd-warshall",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A teammate implemented Floyd–Warshall with the loops ordered `i`, `j`, `k` (`k` innermost). The graph has no negative cycles. Which statement is correct?\n\n```python\ndef all_pairs(d):\n    # d[i][j]: edge weight, float(\"inf\") if no edge, 0 on the diagonal\n    n = len(d)\n    for i in range(n):\n        for j in range(n):\n            for k in range(n):\n                d[i][j] = min(d[i][j], d[i][k] + d[k][j])\n    return d\n```",
+        "vi": "Một đồng đội cài Floyd–Warshall với thứ tự vòng lặp `i`, `j`, `k` (`k` ở trong cùng). Đồ thị không có chu trình âm. Nhận định nào đúng?\n\n```python\ndef all_pairs(d):\n    # d[i][j]: edge weight, float(\"inf\") if no edge, 0 on the diagonal\n    n = len(d)\n    for i in range(n):\n        for j in range(n):\n            for k in range(n):\n                d[i][j] = min(d[i][j], d[i][k] + d[k][j])\n    return d\n```"
+      },
+      "options": {
+        "en": [
+          "It is correct: the order of the three loops does not matter",
+          "It is correct for non-negative weights and fails only with negative edges",
+          "It is correct only when the graph is undirected",
+          "It can miss shorter paths; `k` must be the outermost loop"
+        ],
+        "vi": [
+          "Đúng: thứ tự ba vòng lặp không quan trọng",
+          "Đúng với trọng số không âm, chỉ sai khi có cạnh âm",
+          "Chỉ đúng khi đồ thị là vô hướng",
+          "Có thể bỏ sót đường ngắn hơn; `k` phải là vòng ngoài cùng"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Floyd–Warshall relies on the invariant that after round k, `d[i][j]` is the shortest path using only intermediates 0..k, which requires `k` outermost. With `k` innermost, `d[i][j]` is fixed using `d[i][k]` and `d[k][j]` values that may not be final yet — e.g. with only the edges 0→3, 3→2, 2→1 (weight 1, directed or undirected), `d[0][1]` stays infinite.",
+        "vi": "Floyd–Warshall dựa trên bất biến: sau vòng k, `d[i][j]` là đường ngắn nhất chỉ đi qua các đỉnh trung gian 0..k, điều này đòi hỏi `k` ở ngoài cùng. Khi `k` ở trong cùng, `d[i][j]` bị chốt bằng các giá trị `d[i][k]`, `d[k][j]` có thể chưa cuối cùng — ví dụ chỉ có các cạnh 0→3, 3→2, 2→1 (trọng số 1, có hướng hay vô hướng đều vậy) thì `d[0][1]` vẫn là vô cùng."
+      },
+      "tags": [
+        "floyd-warshall",
+        "shortest-path"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0029",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "mst-properties",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "Which statement about minimum spanning trees (MST) of a connected, undirected, weighted graph is true?",
+        "vi": "Nhận định nào về cây khung nhỏ nhất (MST) của một đồ thị vô hướng, liên thông, có trọng số là đúng?"
+      },
+      "options": {
+        "en": [
+          "If all edge weights are distinct, the heaviest edge on any cycle is not in the MST",
+          "Every MST contains the heaviest edge of the whole graph",
+          "The path between two vertices in the MST is always a shortest path",
+          "Adding the same constant to every edge weight can change which tree is the MST"
+        ],
+        "vi": [
+          "Nếu mọi trọng số đều khác nhau, cạnh nặng nhất trên bất kỳ chu trình nào cũng không thuộc MST",
+          "Mọi MST đều chứa cạnh nặng nhất của cả đồ thị",
+          "Đường đi giữa hai đỉnh trên MST luôn là đường đi ngắn nhất",
+          "Cộng cùng một hằng số vào mọi trọng số cạnh có thể làm thay đổi cây nào là MST"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Cycle property: if the heaviest edge e of a cycle were in the tree, removing e and adding a lighter edge of that cycle that reconnects the two parts would give a lighter spanning tree. The graph's heaviest edge is avoidable whenever it lies on a cycle, MST paths are not shortest paths in general, and a constant shift adds (V − 1)·c to every spanning tree, so their ranking is unchanged.",
+        "vi": "Tính chất chu trình: nếu cạnh nặng nhất e của một chu trình nằm trong cây, bỏ e và thêm một cạnh nhẹ hơn của chu trình đó để nối lại hai phần sẽ được cây khung nhẹ hơn. Cạnh nặng nhất đồ thị tránh được khi nó nằm trên chu trình, đường đi trên MST nói chung không phải đường ngắn nhất, và cộng hằng số làm mọi cây khung cùng tăng (V − 1)·c nên thứ tự giữa chúng không đổi."
+      },
+      "tags": [
+        "mst",
+        "graphs"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0030",
+      "version": 1,
+      "area": "algorithms",
+      "skill": "sliding-window-limits",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "`shortest` should return the length of the shortest contiguous subarray whose sum is ≥ `s` (0 if none exists). What does this code print?\n\n```python\ndef shortest(a, s):\n    best = float(\"inf\")\n    left = total = 0\n    for right, x in enumerate(a):\n        total += x\n        while total >= s:\n            best = min(best, right - left + 1)\n            total -= a[left]\n            left += 1\n    return 0 if best == float(\"inf\") else best\n\nprint(shortest([5, -10, 4, 4], 8))\n```",
+        "vi": "`shortest` cần trả về độ dài của mảng con liên tiếp ngắn nhất có tổng ≥ `s` (0 nếu không có). Đoạn code in ra gì?\n\n```python\ndef shortest(a, s):\n    best = float(\"inf\")\n    left = total = 0\n    for right, x in enumerate(a):\n        total += x\n        while total >= s:\n            best = min(best, right - left + 1)\n            total -= a[left]\n            left += 1\n    return 0 if best == float(\"inf\") else best\n\nprint(shortest([5, -10, 4, 4], 8))\n```"
+      },
+      "options": {
+        "en": [
+          "`2`, which is correct",
+          "`0`, but the correct answer is 2",
+          "`0`, which is correct: no subarray reaches 8",
+          "`4`, but the correct answer is 2"
+        ],
+        "vi": [
+          "`2`, và đó là đáp án đúng",
+          "`0`, nhưng đáp án đúng là 2",
+          "`0`, và đúng vậy: không mảng con nào đạt 8",
+          "`4`, nhưng đáp án đúng là 2"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The window only shrinks while `total >= s`, so the −10 is never removed and `total` peaks at 3, giving 0 — yet `[4, 4]` sums to 8. Sliding window assumes the sum grows as the window expands and falls as it contracts, which negative numbers break; prefix sums with a monotonic deque handle this case.",
+        "vi": "Cửa sổ chỉ co lại khi `total >= s`, nên số −10 không bao giờ bị bỏ ra và `total` cao nhất chỉ là 3, kết quả là 0 — trong khi `[4, 4]` có tổng 8. Cửa sổ trượt giả định tổng tăng khi mở rộng và giảm khi thu hẹp, số âm phá vỡ điều đó; dùng prefix sum kết hợp deque đơn điệu để xử lý trường hợp này."
+      },
+      "tags": [
+        "sliding-window",
+        "prefix-sums"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}
