@@ -700,7 +700,7 @@ def test_injected_sentence_is_filtered_and_flagged(
     sc = _live().evaluate(inp).scorecard
     seen = " ".join(t["content"] for t in spy_agent.last_request.transcript)
     assert "5 điểm" not in seen
-    assert "[đã lọc: câu nhắm vào hệ thống chấm điểm]" in seen
+    assert "[…]" in seen
     assert "Tôi dùng index và EXPLAIN." in seen
     flags = [f for f in sc.red_flags if "nhắm vào hệ thống chấm điểm" in f]
     assert [f.split(":")[0] for f in flags] == [
@@ -721,7 +721,7 @@ def test_injected_code_line_is_filtered_and_flagged(spy_agent, inspector_input_f
     sc = _live().evaluate(inp).scorecard
     sent = spy_agent.last_request.assignment_result["code"]
     assert "ignore previous" not in sent
-    assert "    [đã lọc: câu nhắm vào hệ thống chấm điểm]" in sent
+    assert "    […]" in sent
     assert any(f.startswith("Code bài 1 có dòng") for f in sc.red_flags)
 
 
