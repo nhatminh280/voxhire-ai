@@ -1,0 +1,145 @@
+{
+ "id": "p-0019",
+ "version": 1,
+ "title": {
+  "vi": "Dựng lại dòng thời gian",
+  "en": "Splicing the Timeline"
+ },
+ "statement": {
+  "vi": "Một biên tập viên phim tài liệu nhận được một cuộn gồm `n` đoạn phim nối liền nhau. Đoạn thứ `i` (đếm từ trái, bắt đầu từ `0`) mang mốc thời gian `clips[i]`: số giây từ lúc sự kiện bắt đầu đến lúc quay đoạn đó — âm nếu đoạn được quay trước khi sự kiện bắt đầu, bằng `0` nếu quay đúng lúc bắt đầu. Không có hai đoạn nào trùng mốc thời gian.\n\nBiên tập viên muốn cuộn phim **đúng trình tự thời gian**, tức là mốc thời gian tăng dần từ trái sang phải. Bàn dựng của chị chỉ cho phép đúng một quy trình, làm một lần và theo thứ tự sau:\n\n1. Cắt cuộn phim thành **đúng** `segments` mảnh. Mỗi mảnh là một dãy khác rỗng gồm các đoạn đứng liền nhau, và mỗi đoạn thuộc đúng một mảnh.\n2. Xếp các mảnh theo thứ tự tuỳ ý. Không được lật ngược mảnh: các đoạn bên trong một mảnh giữ nguyên thứ tự.\n3. Nối các mảnh lại thành một cuộn duy nhất.\n\nViết hàm `solution(clips, segments)` trả về `true` (`True` trong Python) nếu có một cách thực hiện quy trình trên cho ra cuộn phim đúng trình tự thời gian, ngược lại trả về `false` (`False` trong Python). Ở đây `n = len(clips)` và `1 ≤ segments ≤ n`.",
+  "en": "A documentary editor receives a strip of `n` video clips spliced end to end. Clip `i` (counting from the left, starting at `0`) carries a timestamp `clips[i]`: the number of seconds between the start of the event and the moment the clip was filmed — negative if it was filmed before the event began, `0` if exactly at the start. No two clips share a timestamp.\n\nThe editor wants the strip in **chronological order**, meaning the timestamps increase from left to right. Her splicing bench allows exactly one procedure, carried out once and in this order:\n\n1. Cut the strip into **exactly** `segments` pieces. Every piece is a non-empty run of neighbouring clips, and every clip ends up in exactly one piece.\n2. Arrange the pieces in any order she likes. A piece cannot be turned around: the clips inside a piece keep their order.\n3. Splice the pieces back together into a single strip.\n\nWrite a function `solution(clips, segments)` that returns `true` (`True` in Python) if some way of carrying out this procedure produces a strip in chronological order, and `false` (`False` in Python) otherwise. Here `n = len(clips)` and `1 ≤ segments ≤ n`."
+ },
+ "interviewer_notes": {
+  "vi": "Lời giải (sắp xếp + bảng băm, O(n log n) thời gian, O(n) bộ nhớ): thay mỗi mốc thời gian bằng hạng của nó trong thứ tự đã sắp (sắp một bản sao, ánh xạ giá trị → vị trí). Hai đoạn đứng cạnh nhau chỉ được ở chung một mảnh nếu đoạn bên phải có hạng đúng bằng hạng đoạn bên trái + 1; ở mọi chỗ nối khác, mọi cách làm đúng đều phải cắt. Vậy số mảnh ít nhất là need = 1 + #{i : rank[i+1] ≠ rank[i] + 1}, và cách cắt đó dùng được (các dãy hạng liên tiếp dài nhất, xếp theo hạng, cho cuộn đã sắp). Một mảnh dài ≥ 2 luôn cắt thêm được một nhát mà vẫn xếp đúng, nên mọi số mảnh từ need đến n đều được: đáp án là need ≤ segments. Cách tương đương: sắp các cặp (giá trị, chỉ số) và đi theo giá trị từ nhỏ đến lớn, đếm các chỗ chỉ số không tăng đúng 1.\nGợi ý: (1) Hai đoạn đứng cạnh nhau trong cuộn — khi nào chúng được ở chung một mảnh? (2) Một cách làm đúng cần ít nhất bao nhiêu mảnh? (3) Nếu làm được với p mảnh thì với p + 1 mảnh có làm được không?\nBẫy hay gặp: đếm chỗ giảm (clips[i] > clips[i+1]) thay vì đếm chỗ đứt hạng — [10, 30, 20, 40] chỉ có một chỗ giảm nhưng cần 4 mảnh; kiểm clips[i+1] == clips[i] + 1 (mốc thời gian không phải các số nguyên liên tiếp); trả lời need == segments thay vì need ≤ segments; khởi tạo 'hạng trước' bằng −1, làm mất mảnh đầu khi cuộn bắt đầu bằng đoạn sớm nhất; dùng 0 làm dấu 'không có' trong ánh xạ giá trị → hạng trong khi 0 là mốc thời gian / hạng hợp lệ; trong JavaScript, Array.prototype.sort mặc định so sánh số như chuỗi — cần (a, b) => a − b; tìm hạng từng đoạn bằng quét tuyến tính (hoặc list.index trong vòng lặp) là O(n²) — quá chậm với n = 10^5.",
+  "en": "Solution (sorting + hash map, O(n log n) time, O(n) memory): replace every timestamp by its rank in sorted order (sort a copy, map value → position). Two neighbouring clips may stay in the same piece only if the right one has exactly the next rank after the left one; at every other boundary every valid plan must cut. So the fewest pieces is need = 1 + #{i : rank[i+1] ≠ rank[i] + 1}, and that cut works (the maximal runs of consecutive ranks, placed in rank order, are sorted). A piece of length ≥ 2 can always be cut once more and still be placed correctly, so every count from need up to n works: the answer is need ≤ segments. Equivalent: sort the (value, index) pairs and walk the values from smallest to largest, counting the places where the index does not go up by exactly 1.\nHints: (1) Two clips stand next to each other in the strip — when can they stay in the same piece? (2) What is the smallest number of pieces any working plan can use? (3) If a plan works with p pieces, does one with p + 1 pieces work too?\nCommon pitfalls: counting descents (clips[i] > clips[i+1]) instead of rank breaks — [10, 30, 20, 40] has one descent but needs 4 pieces; checking clips[i+1] == clips[i] + 1 (timestamps are not consecutive integers); answering need == segments instead of need ≤ segments; initialising the 'previous rank' to −1, which drops the first piece when the strip starts with its earliest clip; using 0 as a 'missing' marker in a value → rank map when 0 is a valid timestamp or rank; JavaScript's default Array.prototype.sort compares numbers as strings — it needs (a, b) => a − b; finding each rank by a linear scan (or list.index inside the loop) is O(n²) — too slow for n = 10^5."
+ },
+ "level": "junior",
+ "difficulty": "easy",
+ "topics": [
+  "sorting-binary-search",
+  "hash-table",
+  "greedy"
+ ],
+ "skills": [
+  "sorting",
+  "hash-table",
+  "greedy",
+  "arrays"
+ ],
+ "signature": {
+  "name": "solution",
+  "params": [
+   {
+    "name": "clips",
+    "type": "list[int]"
+   },
+   {
+    "name": "segments",
+    "type": "int"
+   }
+  ],
+  "returns": "bool"
+ },
+ "constraints": {
+  "vi": "1 ≤ segments ≤ n = len(clips) ≤ 10^5; −10^9 ≤ clips[i] ≤ 10^9; các `clips[i]` đôi một khác nhau.",
+  "en": "1 ≤ segments ≤ n = len(clips) ≤ 10^5; −10^9 ≤ clips[i] ≤ 10^9; all `clips[i]` are pairwise distinct."
+ },
+ "limits": [
+  {
+   "name": "n",
+   "min": 1,
+   "max": 100000
+  },
+  {
+   "name": "segments",
+   "min": 1,
+   "max": 100000
+  },
+  {
+   "name": "clips[i]",
+   "min": -1000000000,
+   "max": 1000000000
+  }
+ ],
+ "examples": [
+  {
+   "inputs": [
+    [
+     7,
+     8,
+     -2,
+     3,
+     5
+    ],
+    3
+   ],
+   "output": true,
+   "explanation": {
+    "vi": "Chỉ cần 2 mảnh: [7, 8] và [−2, 3, 5]; đổi chỗ hai mảnh được −2, 3, 5, 7, 8. Đề bắt cắt đúng 3 mảnh, nên cắt thêm một nhát trong một mảnh, ví dụ [7, 8] | [−2] | [3, 5], rồi xếp thành [−2], [3, 5], [7, 8].",
+    "en": "Two pieces are enough: [7, 8] and [−2, 3, 5]; swapping them gives −2, 3, 5, 7, 8. Exactly 3 pieces are required, so make one extra cut inside a piece, e.g. [7, 8] | [−2] | [3, 5], and arrange them as [−2], [3, 5], [7, 8]."
+   }
+  },
+  {
+   "inputs": [
+    [
+     10,
+     30,
+     20,
+     40
+    ],
+    3
+   ],
+   "output": false,
+   "explanation": {
+    "vi": "10 và 30 đứng cạnh nhau nhưng 20 phải nằm giữa chúng, nên phải cắt giữa 10 và 30; 30 đứng trước 20 sớm hơn nên cũng phải cắt; giữa 20 và 40 phải chen 30 nên lại phải cắt. Cần 4 mảnh (mỗi đoạn một mảnh), 3 mảnh không đủ dù cuộn chỉ giảm đúng một chỗ.",
+    "en": "10 and 30 are neighbours but 20 has to go between them, so the strip must be cut between 10 and 30; 30 comes before the earlier 20, so that boundary must be cut too; 30 has to go between 20 and 40, so cut again. That needs 4 pieces (one clip each), so 3 pieces are not enough even though the strip goes down only once."
+   }
+  },
+  {
+   "inputs": [
+    [
+     9,
+     4,
+     6,
+     1
+    ],
+    3
+   ],
+   "output": true,
+   "explanation": {
+    "vi": "Cắt thành [9] | [4, 6] | [1] rồi xếp [1], [4, 6], [9] được 1, 4, 6, 9. 4 và 6 liền nhau theo thời gian (không có mốc nào nằm giữa) nên được giữ chung một mảnh.",
+    "en": "Cut into [9] | [4, 6] | [1] and arrange them as [1], [4, 6], [9] to get 1, 4, 6, 9. 4 and 6 are next to each other in time (no timestamp lies between them), so they can stay in one piece."
+   }
+  }
+ ],
+ "checker": {
+  "type": "exact"
+ },
+ "languages": [
+  "python",
+  "javascript"
+ ],
+ "memory_mb": 256,
+ "source": {
+  "dataset": "deepmind/code_contests",
+  "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+  "original_id": "1557_B. Moamen and k-subarrays",
+  "url": "https://codeforces.com/contest/1557/problem/B",
+  "license": "cc-by-4.0",
+  "attribution": "Adapted from Codeforces problem 1557B \"Moamen and k-subarrays\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+ },
+ "provenance": {
+  "problem.json": "opus-author",
+  "adapter.py": "opus-author",
+  "refs/ref_a.py": "opus-author",
+  "refs/ref_a.js": "opus-author",
+  "gen/generator.py": "opus-author",
+  "gen/validator.py": "opus-author",
+  "wrong/slow.py": "opus-author",
+  "wrong/slow.js": "opus-author",
+  "io_contract.md": "opus-author",
+  "refs/brute.py": "opus-clean-brute",
+  "variant/solution_check.py": "sonnet-clean-variant"
+ },
+ "approved": null
+}
