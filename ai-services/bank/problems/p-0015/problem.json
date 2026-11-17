@@ -1,0 +1,89 @@
+{
+  "id": "p-0015",
+  "version": 1,
+  "title": {"vi": "Cảm biến kiểm tra chéo", "en": "Cross-Checking Sensors"},
+  "statement": {
+    "vi": "Một trạm quan trắc vận hành `n` cảm biến chất lượng không khí, đánh số từ `1` đến `n`. Mỗi cảm biến hoặc **còn tốt**, hoặc **đã hỏng**, và không ai biết trước cái nào hỏng. Để dò lỗi, các cảm biến kiểm tra chéo lẫn nhau: mỗi lượt kiểm tra là một kết luận do một cảm biến công bố về một cảm biến **khác**, hoặc *\"cảm biến `b` đã hỏng\"*, hoặc *\"cảm biến `b` còn tốt\"*.\n\nCảm biến còn tốt luôn công bố kết luận **đúng**. Cảm biến đã hỏng luôn công bố kết luận **sai**: nó nói cảm biến tốt là đã hỏng và nói cảm biến hỏng là còn tốt.\n\nNhật ký kiểm tra được chia thành hai danh sách:\n- `broken_claims`: mỗi phần tử `[a, b]` nghĩa là cảm biến `a` đã công bố \"cảm biến `b` đã hỏng\";\n- `healthy_claims`: mỗi phần tử `[a, b]` nghĩa là cảm biến `a` đã công bố \"cảm biến `b` còn tốt\".\n\nTrong mọi phần tử, `a ≠ b`. Một phần tử có thể lặp lại nhiều lần, và cùng một cặp cảm biến có thể xuất hiện ở cả hai danh sách. Có thể có cảm biến không công bố kết luận nào và không bị kết luận nào nhắc tới.\n\nMột cách gán trạng thái (còn tốt / đã hỏng) cho **mọi** cảm biến gọi là **khớp** với nhật ký nếu mọi kết luận trong nhật ký đều đúng khi tác giả của nó còn tốt, và đều sai khi tác giả của nó đã hỏng.\n\nĐội bảo trì muốn đặt linh kiện thay thế cho trường hợp xấu nhất. Viết hàm `solution(n, broken_claims, healthy_claims)` trả về **số cảm biến hỏng lớn nhất** có thể có trong một cách gán khớp với nhật ký, hoặc `-1` nếu không có cách gán nào khớp.",
+    "en": "A monitoring station runs `n` air-quality sensors, numbered `1` to `n`. Each sensor is either **healthy** or **broken**, and nobody knows in advance which ones are broken. To find faults, the sensors cross-check each other: every check is a verdict that one sensor publishes about **another** sensor, either *\"sensor `b` is broken\"* or *\"sensor `b` is healthy\"*.\n\nA healthy sensor always publishes the **true** verdict. A broken sensor always publishes the **false** one: it calls healthy sensors broken and calls broken sensors healthy.\n\nThe check log comes as two lists:\n- `broken_claims`: each entry `[a, b]` means sensor `a` published \"sensor `b` is broken\";\n- `healthy_claims`: each entry `[a, b]` means sensor `a` published \"sensor `b` is healthy\".\n\nIn every entry `a ≠ b`. The same entry may appear several times, and the same pair of sensors may appear in both lists. Some sensors may never publish a verdict and never be mentioned in one.\n\nA labelling of **every** sensor as healthy or broken is **consistent** with the log if every verdict in the log is true whenever its author is healthy, and false whenever its author is broken.\n\nThe maintenance team wants to order spare parts for the worst case. Write a function `solution(n, broken_claims, healthy_claims)` that returns the **largest possible number of broken sensors** in a labelling consistent with the log, or `-1` if no labelling is consistent with it."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (đồ thị có trọng số chẵn lẻ / tô hai màu, O(n + m) thời gian và bộ nhớ): gọi s[x] = 1 nếu cảm biến x hỏng. Kết luận \"b hỏng\" của a đúng khi và chỉ khi a tốt, nên nó tương đương s[a] ≠ s[b]; kết luận \"b tốt\" tương đương s[a] = s[b] — không phụ thuộc ai trung thực. Dựng đồ thị vô hướng: cạnh trọng số 1 (khác nhau) cho broken_claims, trọng số 0 (giống nhau) cho healthy_claims. Mỗi thành phần liên thông: gán đỉnh đầu 0, BFS/DFS lan s[v] = s[u] xor w; gặp cạnh mâu thuẫn → trả -1 cho cả bài. Thành phần không mâu thuẫn có đúng hai cách gán (đảo toàn bộ), nên cộng max(số đỉnh nhãn 0, số đỉnh nhãn 1). Cảm biến lẻ loi là một thành phần cỡ 1 (đếm là hỏng). Cách khác: DSU có chẵn lẻ, hoặc DSU trên 2n đỉnh (x tốt / x hỏng).\nGợi ý: (1) Thử giả sử cảm biến 1 còn tốt: biết được gì về các cảm biến nó nhắc tới? Nếu nó hỏng thì sao? (2) Mỗi kết luận ràng buộc hai trạng thái s[a], s[b] thế nào, bất kể a trung thực hay không? (3) Một nhóm cảm biến liên thông qua các kết luận có bao nhiêu cách gán khớp?\nBẫy hay gặp: coi kết luận là sự thật về b (bỏ qua trạng thái của a); chỉ đi theo chiều a → b (quan hệ là đối xứng, phải duyệt cả hai chiều); quên cảm biến không có kết luận (đều tính là hỏng; m = 0 → đáp án n); chọn cố định nhãn 0 = tốt thay vì lấy max hai phía của từng thành phần; cùng một cặp ở cả hai danh sách hoặc chu trình lẻ cạnh \"khác\" → -1; phát hiện mâu thuẫn ở một thành phần nhưng vẫn cộng tiếp / trả tổng; DFS đệ quy trên chuỗi 2·10^5 đỉnh (Python vượt giới hạn đệ quy, ngôn ngữ khác có thể tràn stack); DSU gộp kiểu quick-find (quét lại cả mảng mỗi lần gộp) là O(n²); thử mọi 2^n cách gán.",
+    "en": "Solution (parity graph / two-colouring, O(n + m) time and memory): let s[x] = 1 when sensor x is broken. Sensor a's verdict \"b is broken\" is true exactly when a is healthy, so it is equivalent to s[a] ≠ s[b]; the verdict \"b is healthy\" is equivalent to s[a] = s[b] — whoever is honest. Build an undirected graph: weight-1 (different) edges for broken_claims, weight-0 (equal) edges for healthy_claims. For every connected component, label the first vertex 0 and propagate s[v] = s[u] xor w with BFS/DFS; a conflicting edge means the whole answer is -1. A conflict-free component has exactly two consistent labellings (flip everything), so add max(#label 0, #label 1). An untouched sensor is a component of size 1 (counted as broken). Alternatives: union-find with parity, or union-find on 2n nodes (x healthy / x broken).\nHints: (1) Assume sensor 1 is healthy: what do you learn about the sensors it judges? And if it is broken? (2) How does one verdict constrain s[a] and s[b], regardless of whether a is honest? (3) How many consistent labellings does a group of sensors connected by verdicts have?\nCommon pitfalls: treating a verdict as a fact about b (ignoring the author's state); following edges only from a to b (the relation is symmetric, traverse both ways); forgetting sensors without verdicts (they all count as broken; m = 0 gives n); fixing label 0 = healthy instead of taking the larger side of each component; the same pair in both lists, or an odd cycle of \"different\" edges, gives -1; detecting a conflict in one component but still summing / returning a total; recursive DFS on a 2·10^5-long chain (Python recursion limit, stack overflow elsewhere); quick-find merging (rescanning the whole array on every merge) is O(n²); trying all 2^n labellings."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": ["graph-bfs-dfs"],
+  "skills": ["graph-traversal", "bipartite-graph", "union-find", "logic"],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {"name": "n", "type": "int"},
+      {"name": "broken_claims", "type": "list[list[int]]"},
+      {"name": "healthy_claims", "type": "list[list[int]]"}
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 ≤ n ≤ 2·10^5; 0 ≤ m = len(broken_claims) + len(healthy_claims) ≤ 5·10^5; mỗi phần tử là một cặp [a, b] với 1 ≤ a, b ≤ n và a ≠ b; các cặp có thể lặp lại (kể cả giữa hai danh sách).",
+    "en": "1 ≤ n ≤ 2·10^5; 0 ≤ m = len(broken_claims) + len(healthy_claims) ≤ 5·10^5; every entry is a pair [a, b] with 1 ≤ a, b ≤ n and a ≠ b; pairs may repeat (also across the two lists)."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 200000},
+    {"name": "m = len(broken_claims) + len(healthy_claims)", "min": 0, "max": 500000},
+    {"name": "a, b in a claim", "min": 1, "max": 200000}
+  ],
+  "examples": [
+    {
+      "inputs": [6, [[1, 2], [5, 6]], [[2, 3], [4, 3]]],
+      "output": 4,
+      "explanation": {
+        "vi": "Một cách gán khớp có 4 cảm biến hỏng: 2, 3, 4, 6 hỏng; 1, 5 còn tốt. Kiểm tra: 1 tốt nên kết luận \"2 hỏng\" đúng; 2 và 4 hỏng nên kết luận \"3 còn tốt\" của chúng sai (3 hỏng); 5 tốt nên kết luận \"6 hỏng\" đúng. Không thể có 5 cảm biến hỏng: nếu 1 và 2 cùng hỏng thì kết luận \"2 hỏng\" của 1 lại đúng, mà cảm biến hỏng luôn nói sai; tương tự 5 và 6 không thể cùng hỏng.",
+        "en": "A consistent labelling with 4 broken sensors: 2, 3, 4, 6 broken; 1, 5 healthy. Check: 1 is healthy, so its verdict \"2 is broken\" is true; 2 and 4 are broken, so their verdict \"3 is healthy\" is false (3 is broken); 5 is healthy, so \"6 is broken\" is true. Five broken sensors are impossible: if 1 and 2 were both broken, 1's verdict \"2 is broken\" would be true, but a broken sensor always lies; likewise 5 and 6 cannot both be broken."
+      }
+    },
+    {
+      "inputs": [3, [[1, 2], [2, 3], [3, 1]], []],
+      "output": -1,
+      "explanation": {
+        "vi": "Nếu 1 còn tốt thì 2 hỏng; 2 hỏng nên kết luận \"3 hỏng\" của nó sai, vậy 3 còn tốt; 3 tốt nên \"1 hỏng\" đúng — mâu thuẫn. Nếu 1 hỏng thì kết luận của nó sai nên 2 còn tốt; khi đó 3 hỏng; 3 hỏng nên \"1 hỏng\" sai, tức 1 còn tốt — lại mâu thuẫn. Không có cách gán nào khớp.",
+        "en": "If 1 is healthy, 2 is broken; 2 is broken, so its verdict \"3 is broken\" is false and 3 is healthy; 3 is healthy, so \"1 is broken\" is true — a contradiction. If 1 is broken, its verdict is false, so 2 is healthy; then 3 is broken; 3 is broken, so \"1 is broken\" is false and 1 is healthy — a contradiction again. No labelling is consistent."
+      }
+    },
+    {
+      "inputs": [3, [], [[1, 2], [2, 1]]],
+      "output": 3,
+      "explanation": {
+        "vi": "Cả ba cảm biến đều có thể hỏng: 1 và 2 cùng hỏng nên các kết luận \"cảm biến kia còn tốt\" của chúng đều sai, đúng như yêu cầu; cảm biến 3 không xuất hiện trong kết luận nào.",
+        "en": "All three sensors can be broken: 1 and 2 are both broken, so their verdicts \"the other one is healthy\" are both false, as required; sensor 3 appears in no verdict."
+      }
+    }
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1594_D. The Number of Imposters",
+    "url": "https://codeforces.com/contest/1594/problem/D",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1594D \"The Number of Imposters\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null,
+  "step6_exclusions": [
+    {"solution": "correct/006", "reason": "Hàm find của DSU đệ quy, không nâng giới hạn đệ quy: trên chuỗi sâu hợp lệ (large/002) vượt giới hạn đệ quy mặc định của Python nên crash, trong khi 39/40 lời giải đúng khác khớp ref_a. Theo nguyên tắc người dùng 17/11/2026: code chỉ cần qua test, sai thì trượt."}
+  ]
+}
