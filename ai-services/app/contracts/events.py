@@ -27,7 +27,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.contracts")
 
 
 # ---------------------------------------------------------------------------
