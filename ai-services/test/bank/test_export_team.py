@@ -170,6 +170,95 @@ def test_starter_renames_parameters_that_clash_with_its_own_names(language):
     assert ("def solve(tokens: list[int], result: int, solve: int) -> int:" if language == "python" else "function solve(tokens, result, solve) {") in text  # chữ ký giữ tên
 
 
+CLASHES = [
+    (  # builtin mà phần đọc-in Python dùng
+        [("next", "list[int]"), ("map", "list[list[int]]"), ("str", "float"), ("int", "int"), ("range", "string"), ("iter", "bool"), ("repr", "list[string]"), ("float", "list[float]")],
+        "list[int]", [[1, 2, 3], [[1], [2, 3]], 1.5, 7, "abcd", True, ["x", "y"], [0.5]], "3 3 3 7 4 1 2 1\n",
+        "def solution(next, map, str, int, range, iter, repr, float):\n    return [len(next), sum(len(r) for r in map), round(str * 2), int, len(range), 1 if iter else 0, len(repr), len(float)]\n",
+        "function solution(next, map, str, int, range, iter, repr, float) {\n  return [next.length, map.reduce((s, r) => s + r.length, 0), Math.round(str * 2), int, range.length, iter ? 1 : 0, repr.length, float.length];\n}\n",
+    ),
+    (  # biến / import của phần đọc-in, và hai tên trùng nhau sau khi thêm `_`
+        [("tokens", "int"), ("tokens_", "int"), ("result", "int"), ("sys", "int"), ("islice", "list[int]"), ("_main", "int"), ("t", "int"), ("x", "int")],
+        "float", [1, 2, 3, 4, [5, 6], 7, 8, 9], "317.25\n",
+        "def solution(tokens, tokens_, result, sys, islice, _main, t, x):\n    return (tokens * 1000 + tokens_ * 100 + result * 10 + sys + sum(islice) + _main + t + x) / 4\n",
+        "function solution(tokens, tokens_, result, sys, islice, _main, t, x) {\n  return (tokens * 1000 + tokens_ * 100 + result * 10 + sys + islice.reduce((a, b) => a + b, 0) + _main + t + x) / 4;\n}\n",
+    ),
+    (  # tên của phần đọc-in JS và biến toàn cục của node
+        [("pos", "int"), ("read", "list[list[int]]"), ("solve", "int"), ("require", "int"), ("process", "int"), ("row", "list[int]"), ("module", "int"), ("exports", "int")],
+        "int", [1, [[2, 3], []], 4, 5, 6, [7, 8], 9, 10], "55\n",
+        "def solution(pos, read, solve, require, process, row, module, exports):\n    return pos + sum(map(sum, read)) + solve + require + process + sum(row) + module + exports\n",
+        "function solution(pos, read, solve, require, process, row, module, exports) {\n  return pos + read.flat().reduce((a, b) => a + b, 0) + solve + require + process + row.reduce((a, b) => a + b, 0) + module + exports;\n}\n",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("case", range(len(CLASHES)))
+@pytest.mark.parametrize("language", ["python", pytest.param("javascript", marks=needs_node)])
+def test_parameter_names_never_break_the_io_code(language, case):
+    params, returns, values, want, py, js = CLASHES[case]
+    s = sig(params, returns)
+    stdin = codec.encode_stdin(s, values)
+    run = run_python if language == "python" else run_js
+    stub = run(codec.starter(s, language), stdin)
+    assert stub.returncode == 0, stub.stderr.decode()
+    ref = run(codec.with_solution(s, language, py if language == "python" else js), stdin)
+    assert ref.returncode == 0, ref.stderr.decode()
+    assert ref.stdout.decode() == want
+    names = codec.LANGS[language].params(s)
+    local = [v for _, v, _ in names]
+    assert [n for n, _, _ in names] == [n for n, _ in params]  # chữ ký `solve` giữ tên gốc
+    assert len(set(local)) == len(local) and not set(local) & codec.LANGS[language].io_names
+
+
+SHADOWING = {  # lời giải đặt lại ở mức trên cùng những tên mà phần đọc-in dùng
+    "python": "import sys\n\ndef next(i):\n    return i + 1\n\nmap = 'shadowed'\nstr = None\nint = None\ntokens = 'mine'\n\ndef solution(a):\n    return next(sum(a))\n",
+    "javascript": "const tokens = 'mine';\nlet pos = 99;\nfunction next(i) {\n  return i + 1;\n}\nfunction solution(a) {\n  return next(a.reduce((x, y) => x + y, 0));\n}\n",
+}
+
+
+@pytest.mark.parametrize("language", ["python", pytest.param("javascript", marks=needs_node)])
+def test_solution_globals_do_not_break_the_io_code(language):
+    s = sig([("a", "list[int]")], "int")
+    run = run_python if language == "python" else run_js
+    out = run(codec.with_solution(s, language, SHADOWING[language]), codec.encode_stdin(s, [[1, 2, 3]]))
+    assert out.returncode == 0, out.stderr.decode()
+    assert out.stdout.decode() == "7\n"
+
+
+def test_python_reference_may_start_with_future_imports():
+    s = sig([("a", "list[int]")], "int")
+    out = run_python(codec.with_solution(s, "python", "from __future__ import annotations\n\ndef solution(a: list[int]) -> int:\n    return len(a)\n"), "2\n5 6\n")
+    assert out.returncode == 0 and out.stdout.decode() == "2\n", out.stderr.decode()
+
+
+@pytest.mark.parametrize(
+    "language, code, name",
+    [
+        ("python", "def solve(a):\n    return 0\n\ndef solution(a):\n    return solve(a)\n", "solve"),
+        ("python", "def _main():\n    return 0\n\ndef solution(a):\n    return _main()\n", "_main"),
+        ("javascript", "function solve(a) {\n  return 0;\n}\nfunction solution(a) {\n  return solve(a);\n}\n", "solve"),
+        ("javascript", "const solve = (a) => 0;\nfunction solution(a) {\n  return solve(a);\n}\n", "solve"),
+    ],
+)  # fmt: skip
+def test_reference_that_redefines_a_starter_name_is_refused(language, code, name):
+    with pytest.raises(codec.SpliceError, match=name):
+        codec.with_solution(sig([("a", "list[int]")], "int"), language, code)
+
+
+@needs_node
+def test_javascript_reference_named_solve_without_semicolon():
+    s = Signature.model_validate({"name": "solve", "params": [{"name": "a", "type": "list[int]"}], "returns": "int"})
+    out = run_js(codec.with_solution(s, "javascript", "const solve = function (a) {\n  return a.length;\n}\nmodule.exports = solve"), "3\n1 2 3\n")
+    assert out.returncode == 0 and out.stdout.decode() == "3\n", out.stderr.decode()
+
+
+def test_python_starter_round_trips_big_integers():
+    s = sig([("x", "list[int]")], "list[int]")
+    value = [10**30, -(2**70), 2**63, 0]
+    out = run_python(codec.with_solution(s, "python", ECHO["python"]), codec.encode_stdin(s, [value]))
+    assert out.returncode == 0 and out.stdout.decode() == codec.encode_stdout("list[int]", value)
+
+
 def test_starter_text_follows_the_brief():
     s = sig([("a", "list[int]"), ("k", "int")], "list[list[int]]")
     py = codec.starter(s, "python")
@@ -212,7 +301,9 @@ def test_export_item_has_the_team_fields(verified_env):
     approve(env)
     rep, doc = run_export(env)
     meta, report = read_json(env.dir / "problem.json"), read_json(env.dir / "report.json")
-    assert set(doc) == {"description", "items"} and "SOW-03" in doc["description"] and "source" in doc["description"]
+    assert set(doc) == {"description", "admin_only_fields", "items"} and "SOW-03" in doc["description"]
+    assert doc["admin_only_fields"] == ["reference_solution", "source", "tests[hidden=true]"]
+    assert all(f"`{f}`" in doc["description"] for f in ("reference_solution", "source", "hidden: true")) and "ADMIN ONLY" in doc["description"]
     (item,) = doc["items"]
     assert set(item) == ITEM_KEYS
     assert item["id"] == str(uuid.uuid5(team.NAMESPACE, f"voxhire-bank:{TOY_ID}")) == team.item_id(TOY_ID)
@@ -256,8 +347,9 @@ def test_statement_has_the_sections_and_no_hidden_content(verified_env, lang):
     assert all(ex["explanation"][lang] in st for ex in meta["examples"])
     assert ("Example 3" if lang == "en" else "Ví dụ 3") in st and ("standard input" if lang == "en" else "stdin") in st
     text = json.dumps(doc, ensure_ascii=False)
-    for secret in (meta["interviewer_notes"]["en"], meta["interviewer_notes"]["vi"], "interviewer_notes", "ref_code", "Kadane"):
+    for secret in (meta["interviewer_notes"]["en"], meta["interviewer_notes"]["vi"], "interviewer_notes", "ref_code"):
         assert secret not in text
+    assert "kadane" not in st.lower()  # thuật toán chỉ ở `tags` (D7: topics + skills), không ở đề
     assert "def solution" not in st and "cur + x" not in st  # lời giải không ở trong đề
 
 
@@ -362,7 +454,7 @@ def test_export_refuses_checkers_without_a_team_equivalent(multi_env):
 @pytest.mark.parametrize(
     "decl, returns, want",
     [
-        ({"type": "exact"}, "int", "tokens"), ({"type": "exact"}, "list[list[string]]", "tokens"), ({"type": "float"}, "float", "float:1e-6"),
+        ({"type": "exact"}, "int", "tokens"), ({"type": "exact"}, "list[list[string]]", None), ({"type": "float"}, "float", "float:1e-6"),
         ({"type": "float", "rel_tol": 1e-4, "abs_tol": 1e-5}, "list[float]", "float:1e-6"), ({"type": "float", "rel_tol": 1e-7}, "float", None),
         ({"type": "float", "abs_tol": 0}, "float", None), ({"type": "exact"}, "float", None), ({"type": "exact"}, "list[list[float]]", None),
         ({"type": "unordered"}, "list[int]", None), ({"type": "custom"}, "list[int]", None),
@@ -533,3 +625,99 @@ def test_cli_check_team_writes_the_result_and_sets_the_exit_code(verified_env, t
     _rewrite(path, reference_solution={"python": read_json(path)["items"][0]["starter_code"]["python"]})
     assert cli.main(argv) == 1 and "FAIL" in capsys.readouterr().out
     assert cli.main(["check-team", "--file", str(path), "--judge-key-file", str(tmp_path / "missing")]) == 2
+
+    class Broken(Fake):
+        def __init__(self, url, key_):
+            super().__init__(url, key_)
+            self.fail_always(client.JudgeError(500, "boom"))  # HTTP khác 200: JudgeFailure ngay, không thử lại
+
+    monkeypatch.setattr(client, "JudgeClient", Broken)
+    assert cli.main(argv) == 2 and "error: judge answered HTTP 500" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------------------------------------------- vòng sửa 1 (review M3–M6)
+
+def test_check_does_not_pass_an_item_where_no_reference_ran(verified_env):
+    doc, path = _exported(verified_env)
+    item = doc["items"][0]
+    _rewrite(path, languages=["java"], starter_code={"java": "public class Main {}"}, reference_solution={"java": "public class Main {}"})
+    result = team.check(path, FakeJudge(), node=None)
+    r = result["results"][0]
+    assert r["errors"] == [] and r["ok"] is False and result["failed"] == 1 and "no reference" in r["not_checked"]
+    assert r["languages"]["java"]["reference"] == {"ok": None, "skipped": "no runner for this language"}
+    _rewrite(path, languages=["python", "javascript"], starter_code={**item["starter_code"], "javascript": "x"}, reference_solution={"javascript": "x"})
+    assert team.check(path, FakeJudge(), node=None)["results"][0]["ok"] is False  # reference duy nhất là JS mà không có node
+
+
+@pytest.mark.parametrize("checker", ["float:.", "float:", "float:nan", "float:-1", "float", "fuzzy"])
+def test_item_errors_validates_the_tolerance(verified_env, checker):
+    doc, _path = _exported(verified_env)
+    assert any("checker" in e for e in team.item_errors({**doc["items"][0], "checker": checker}))
+    assert team.item_errors({**doc["items"][0], "checker": "float:1e-6"}) == []
+
+
+def test_check_with_a_float_checker(verified_env):
+    _doc, path = _exported(verified_env)
+    _rewrite(path, checker="float:1e-6")
+    assert team.check(path, FakeJudge(), node=None)["ok"] == 1
+
+
+def test_statement_states_the_float_tolerance(verified_env):
+    meta = load_problem(verified_env.dir).meta
+    examples = [(codec.encode_stdin(meta.signature, ex.inputs), codec.encode_stdout(meta.signature.returns, ex.output)) for ex in meta.examples]
+    assert "tolerance of 1e-6" in team.statement(meta, "en", team.FLOAT_CHECKER, examples) and "tolerance" not in team.statement(meta, "en", "tokens", examples)
+    assert "sai số cho phép 1e-6" in team.statement(meta, "vi", team.FLOAT_CHECKER, examples)
+
+
+def test_fence_is_longer_than_any_backtick_run():
+    assert team._fence("a\n") == "```text\na\n```"
+    assert team._fence("x```y\n") == "````text\nx```y\n````" and team._fence("`````\n").startswith("``````text\n")
+
+
+def test_export_refuses_a_report_without_a_judge_version(verified_env):
+    env = verified_env
+    approve(env)
+    edit_json(env.dir / "report.json", judge=None)
+    with pytest.raises(team.ExportError, match="no judge version"):
+        run_export(env)
+
+
+@pytest.mark.parametrize("name, value, why", [("MIN_SAMPLE", 4, "3 sample"), ("MIN_HIDDEN", 1000, "hidden")])
+def test_export_needs_enough_hidden_and_sample_tests(verified_env, monkeypatch, name, value, why):
+    approve(verified_env)
+    monkeypatch.setattr(team, name, value)
+    with pytest.raises(team.ExportError) as e:
+        run_export(verified_env)
+    assert why in str(e.value) and f">= {value}" in str(e.value)
+
+
+def test_export_skips_a_problem_whose_test_fails_the_codec(verified_env, monkeypatch):
+    env = verified_env
+    approve(env)
+    clone(env, "bad", "p-9006")
+    real = team.collect_tests
+
+    def broken(problem, report, data_dir):
+        tests = real(problem, report, data_dir)
+        if problem.meta.id == "p-9006":
+            tests["edge"][0] = {**tests["edge"][0], "expected": "not an int"}
+        return tests
+
+    monkeypatch.setattr(team, "collect_tests", broken)
+    rep, doc = run_export(env)
+    assert [i["id"] for i in doc["items"]] == [team.item_id(TOY_ID)]
+    (bad,) = rep.skipped
+    assert bad.problem_id == "p-9006" and "edge/001" in bad.reason and "output: not an integer" in bad.reason and "not an int" not in bad.reason.replace("not an integer", "")
+
+
+def test_export_removes_the_stale_check_report_and_says_when_the_old_file_stays(verified_env):
+    env = verified_env
+    approve(env)
+    run_export(env)
+    team.sibling(out_of(env), "check").write_text("{}", encoding="utf-8")
+    run_export(env)
+    assert not team.sibling(out_of(env), "check").exists()
+    edit_json(env.dir / "report.json", status="fail", fail_reasons=["step3: x"])
+    with pytest.raises(team.ExportError, match="left in place"):
+        run_export(env)
+    assert out_of(env).exists()

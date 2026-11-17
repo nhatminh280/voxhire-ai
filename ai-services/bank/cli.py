@@ -314,7 +314,7 @@ def cmd_check_team(args: argparse.Namespace) -> int:
                 else:
                     bad = {k: v for k, v in s["statuses"].items() if k != "ok"}
                     parts.append(f"{lang} {role} " + ("ok" if s["ok"] else "FAIL " + ", ".join(f"{k} {v}" for k, v in bad.items()) + f" (first test #{s['first_failed_test']})") + f" max {s['max_time_ms']} ms")
-        print(f"  {name}: {'ok' if r['ok'] else 'FAIL'} - " + "; ".join(parts))
+        print(f"  {name}: {'ok' if r['ok'] else 'FAIL'} - " + "; ".join(parts) + (f" ({r['not_checked']})" if r.get("not_checked") else ""))
     print(f"check-team {path.name}: {result['ok']} ok, {result['failed']} failed of {result['items']} items; judge calls {result['judge_calls']}; javascript: {result['node'] or 'skipped (node not installed)'} -> {out}")
     return 0 if result["failed"] == 0 else 1
 

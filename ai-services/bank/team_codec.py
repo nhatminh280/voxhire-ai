@@ -12,10 +12,12 @@ Codec (chung cho mọi ngôn ngữ, chỉ là văn bản). Mọi starter đọc 
   * chuỗi (kể cả phần tử) phải khác rỗng và không chứa khoảng trắng (Unicode, cả BOM / zero-width space) hay ký tự điều khiển: nếu không token không tách
     lại đúng được → `CodecError` (bài đó không xuất được). Kiểu khác (`parse_type` chỉ cho vô hướng, list[vô hướng], list[list[vô hướng]]) cũng `CodecError`.
 
-Starter: một lớp mỗi ngôn ngữ trong `LANGS` (python, javascript). Java / C++ hoãn tới khi team duyệt T19: thêm một lớp (`parts` + `solution_block`)
-là đủ, không đổi codec hay exporter. Mỗi starter chia ba phần `head` + `stub` (hàm `solve` rỗng: comment + giá trị mặc định đúng kiểu) + `tail` (đọc / in);
-lời giải tham chiếu thay đúng phần `stub`.
+Starter: một lớp `_Lang` mỗi ngôn ngữ trong `LANGS` (python, javascript), mang cả file lời giải tham chiếu, ngôn ngữ của judge và hệ số thời gian.
+Java / C++ hoãn tới khi team duyệt T19: thêm một lớp là đủ, không đổi codec hay exporter. Mỗi starter chia ba phần `head` + `stub` (hàm `solve` rỗng:
+comment + giá trị mặc định đúng kiểu) + `tail` (đọc / in); lời giải tham chiếu thay đúng phần `stub`. Phần đọc-in không phụ thuộc tên tham số: biến của
+nó được đổi tên cho khỏi trùng (`_Lang.params`) và nó không dùng tên toàn cục nào mà code phía trên có thể đặt lại (trừ `solve`).
 """
+import ast
 import keyword
 import math
 import re
@@ -130,34 +132,65 @@ SOLVE = "solve"
 IO_COMMENT = "Reads the input, calls solve and prints the result. You do not need to change the code below."
 
 
-def _ident(name: str, reserved: "frozenset[str]") -> str:
-    while name in reserved:
-        name += "_"
-    return name
-
-
-def _params(sig: Signature, lang) -> list[tuple[str, str, TypeNode]]:
-    """(tên trong chữ ký `solve`, tên biến của phần đọc-in, kiểu). Tên giữ như chữ ký, thêm `_` nếu trùng từ khoá của ngôn ngữ; biến của phần đọc-in
-    thêm `_` cả khi trùng tên mà phần đó đã dùng (`tokens`, `result`...)."""
-    out = []
-    for p in sig.params:
-        t = parse_type(p.type)
-        shape(t)
-        name = _ident(p.name, lang.keywords)
-        out.append((name, _ident(name, lang.keywords | lang.reserved), t))
-    return out
+class SpliceError(CodecError):
+    """Lời giải tham chiếu không ghép được vào starter (định nghĩa lại tên mà phần đọc-in cần)."""
 
 
 def _alias(sig: Signature, line: str) -> str:
     return "" if sig.name == SOLVE else line.format(name=sig.name)
 
 
-class _Python:
-    """Python 3.12: `sys.stdin.buffer.read().split()`, `def solve(a: list[int]) -> int:`."""
+class _Lang:
+    """Một ngôn ngữ của starter. Lớp con đặt: `name`, `ref_file` (lời giải tham chiếu trong gói bài), `judge_language` (ngôn ngữ của `/run_stdin`;
+    None = judge không chạy được, `check` dùng đường khác), `time_factor` (hệ số của `limits.time_ms`), `keywords`, `io_names` (mọi tên mà phần đọc-in
+    dùng hoặc khai báo), và `parts` / `solution_block` / `defined_names`."""
 
-    name = "python"
+    name: str
+    ref_file: str
+    judge_language: "str | None"
+    time_factor: int = 1
+    keywords: "frozenset[str]"
+    io_names: "frozenset[str]"
+
+    def params(self, sig: Signature) -> list[tuple[str, str, TypeNode]]:
+        """(tên trong chữ ký `solve`, tên biến của phần đọc-in, kiểu). Tên trong chữ ký giữ như chữ ký (thêm `_` nếu trùng từ khoá của ngôn ngữ).
+        Biến của phần đọc-in: giữ tên nếu không trùng từ khoá / `io_names`, không thì thêm `_` tới khi không trùng `io_names`, tên gốc của tham số
+        nào khác hay biến đã cấp: luôn đôi một khác nhau và khác mọi tên của phần đọc-in."""
+        names, types = [p.name for p in sig.params], [parse_type(p.type) for p in sig.params]
+        for t in types:
+            shape(t)
+        shown = [self._fresh(n, self.keywords, set()) for n in names]
+        banned = self.keywords | self.io_names
+        taken: set[str] = set(names) | set(shown)
+        local: list[str] = []
+        for n in shown:
+            v = n if n not in banned and n not in local else self._fresh(n + "_", banned, taken | set(local))
+            local.append(v)
+        assert len(set(local)) == len(local) and not set(local) & banned
+        return list(zip(shown, local, types))
+
+    @staticmethod
+    def _fresh(name: str, banned: "frozenset[str] | set[str]", taken: set[str]) -> str:
+        while name in banned or name in taken:
+            name += "_"
+        return name
+
+    def check_solution(self, sig: Signature, code: str) -> None:
+        """SpliceError nếu lời giải định nghĩa ở mức trên cùng một tên mà phần ghép thêm cũng định nghĩa (`solve` khi cần dòng gán, tên của phần đọc-in)."""
+        clash = sorted(self.defined_names(code) & (self.top_names | ({SOLVE} if sig.name != SOLVE else set())))
+        if clash:
+            raise SpliceError(f"{self.ref_file} defines {', '.join(clash)} at the top level, which the starter defines too")
+
+
+class _Python(_Lang):
+    """Python 3.12: `def solve(a: list[int]) -> int:`; phần đọc-in là hàm `_main` dùng `sys.stdin.buffer.read().split()`, mọi tên nó cần
+    (sys, islice, builtins) được import vào hàm: code của ứng viên ở trên có đặt lại `next`, `map`... cũng không ảnh hưởng."""
+
+    name, ref_file, judge_language = "python", "refs/ref_a.py", "python3"
     keywords = frozenset(keyword.kwlist)
-    reserved = frozenset({"sys", "islice", "tokens", "result", SOLVE, "_main"})
+    builtins = ("float", "int", "iter", "map", "next", "range", "repr", "str")
+    io_names = frozenset({"sys", "islice", "tokens", "result", SOLVE, "_main", "t", "x", "row", "_", *builtins})
+    top_names = frozenset({"_main"})
     _ann = {"int": "int", "float": "float", "bool": "bool", "string": "str"}
     _default = {"int": "0", "float": "0.0", "bool": "False", "string": '""'}
     _conv = {"int": "int({t})", "float": "float({t})", "bool": '{t} == b"true"', "string": "{t}.decode()"}
@@ -188,35 +221,58 @@ class _Python:
         }[shape(t)]  # fmt: skip
 
     def parts(self, sig: Signature) -> tuple[str, str, str]:
-        params = _params(sig, self)
+        params = self.params(sig)
         ret = parse_type(sig.returns)
-        head = "import sys\n" + ("from itertools import islice\n" if any(shape(t) for _, _, t in params) else "") + "\n\n"
         args = ", ".join(f"{n}: {self._type(t)}" for n, _, t in params)
         default = "[]" if ret.kind == "list" else self._default[ret.kind]
         stub = f"def {SOLVE}({args}) -> {self._type(ret)}:\n    # Write your solution here\n    return {default}\n"
-        body = [f"    {v} = {self._read(t)}" for _, v, t in params]
+        body = [f"    {v} = {self._read(t)}" for _, v, t in params] + [f"    result = {SOLVE}({', '.join(v for _, v, _ in params)})", f'    sys.stdout.write({self._write(ret)} + "\\n")']
+        text = "\n".join(body)
+        used = [b for b in self.builtins if re.search(rf"\b{b}\b", text) or b == "iter"]  # biến của phần đọc-in không bao giờ trùng các tên này
+        imports = ["    import sys", f"    from builtins import {', '.join(used)}  # local names: the code above may reuse them"]
+        if "islice(" in text:
+            imports.append("    from itertools import islice")
         tail = (
-            f"\n\n# {IO_COMMENT}\ndef _main() -> None:\n    tokens = iter(sys.stdin.buffer.read().split())\n" + "\n".join(body) + "\n"
-            f"    result = {SOLVE}({', '.join(v for _, v, _ in params)})\n"
-            f'    sys.stdout.write({self._write(ret)} + "\\n")\n'
+            f"\n\n# {IO_COMMENT}\ndef _main() -> None:\n" + "\n".join(imports) + "\n\n    tokens = iter(sys.stdin.buffer.read().split())\n" + text + "\n"
             '\n\nif __name__ == "__main__":\n    _main()\n'
         )  # fmt: skip
-        return head, stub, tail
+        return "", stub, tail
+
+    @staticmethod
+    def defined_names(code: str) -> set[str]:
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            raise SpliceError("refs/ref_a.py does not parse") from None
+        names: set[str] = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                names.update((a.asname or a.name).split(".")[0] for a in node.names)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    names.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+        return names
 
     def solution_block(self, sig: Signature, code: str) -> str:
-        """`refs/ref_a.py` + `solve = <tên hàm>`."""
+        """`refs/ref_a.py` + `solve = <tên hàm>` (lời giải đứng đầu file: `from __future__` vẫn hợp lệ)."""
+        self.check_solution(sig, code)
         return code.rstrip() + "\n" + _alias(sig, "\n\n" + SOLVE + " = {name}\n")
 
 
-class _JavaScript:
-    """Node 22: `require('fs').readFileSync(0, 'utf8')`, `function solve(a) { ... }` (JSDoc theo kiểu)."""
+class _JavaScript(_Lang):
+    """Node 22: `function solve(a) { ... }` (JSDoc theo kiểu); phần đọc-in là một khối `{ ... }` (biến `const` / `let` của khối, không tạo tên
+    toàn cục, không phụ thuộc dấu `;` cuối code phía trên) dùng `require('fs').readFileSync(0, 'utf8')`. Judge không có stdin cho JS: `check` chạy node cục bộ."""
 
-    name = "javascript"
-    keywords = _JS_RESERVED
-    reserved = frozenset({"tokens", "pos", "next", "readList", "result", SOLVE, "require", "process"})
+    name, ref_file, judge_language = "javascript", "refs/ref_a.js", None
+    keywords = _JS_RESERVED | frozenset({"let", "static", "implements", "package", "undefined", "NaN", "Infinity"})
+    io_names = frozenset({"tokens", "pos", "next", "readList", "read", "result", SOLVE, "require", "process", "t", "row", "Number", "Array", "String", "module", "exports", "globalThis"})
+    top_names: "frozenset[str]" = frozenset()
     _doc = {"int": "number", "float": "number", "bool": "boolean", "string": "string"}
     _default = {"int": "0", "float": "0", "bool": "false", "string": "''"}
     _conv = {"int": "Number(next())", "float": "Number(next())", "bool": "next() === 'true'", "string": "next()"}
+    _DECL = re.compile(r"(?:^|[^\w$.])(?:function\s*\*?\s*|class\s+|(?:const|let|var)\s+)([A-Za-z_$][\w$]*)", re.M)
 
     def _type(self, t: TypeNode) -> str:
         return f"{self._type(t.elem)}[]" if t.kind == "list" else self._doc[t.kind]
@@ -231,7 +287,7 @@ class _JavaScript:
         return {0: "String(result)", 1: "result.join(' ')", 2: "result.map((row) => row.join(' ')).join('\\n')"}[shape(t)]
 
     def parts(self, sig: Signature) -> tuple[str, str, str]:
-        params = _params(sig, self)
+        params = self.params(sig)
         ret = parse_type(sig.returns)
         doc = "".join(f" * @param {{{self._type(t)}}} {n}\n" for n, _, t in params) + f" * @returns {{{self._type(ret)}}}\n"
         default = "[]" if ret.kind == "list" else self._default[ret.kind]
@@ -245,11 +301,16 @@ class _JavaScript:
             lines.append("  const readList = (read) => Array.from({ length: Number(next()) }, () => read());")
         lines += [f"  const {v} = {self._read(t)};" for _, v, t in params]
         lines += [f"  const result = {SOLVE}({', '.join(v for _, v, _ in params)});", f"  process.stdout.write({self._write(ret)} + '\\n');"]
-        tail = f"\n\n// {IO_COMMENT}\n(() => {{\n" + "\n".join(lines) + "\n})();\n"
+        tail = f"\n\n// {IO_COMMENT}\n{{\n" + "\n".join(lines) + "\n}\n"
         return "", stub, tail
+
+    def defined_names(self, code: str) -> set[str]:
+        """Tên khai báo bằng function / class / const / let / var ở bất cứ đâu (thận trọng: không phân tích cú pháp JS)."""
+        return set(self._DECL.findall(code))
 
     def solution_block(self, sig: Signature, code: str) -> str:
         """`refs/ref_a.js` + `const solve = <tên hàm>;`."""
+        self.check_solution(sig, code)
         return code.rstrip() + "\n" + _alias(sig, "\nconst " + SOLVE + " = {name};\n")
 
 

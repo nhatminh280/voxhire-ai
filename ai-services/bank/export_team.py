@@ -11,10 +11,12 @@ Mỗi item (quyết định D1–D7 trong .superpowers/sdd/kho-de/export-team-br
     `weight: 1`. Test có stdin > `STDIN_MAX_BYTES` hoặc stdout > `STDOUT_MAX_BYTES` (runner team chỉ giữ 64 KB stdout) bị bỏ, đếm theo nhóm. Sau đó phải
     còn ≥ 6 test, ≥ 2 ẩn, ≥ 1 mẫu; cảnh báo khi nhóm `large` bị bỏ hết.
   * `checker`: exact → `tokens` (trừ khi trả về có float: chữ của số thực khác nhau giữa các ngôn ngữ → không xuất); float → `float:1e-6` khi rel_tol và
-    abs_tol ≥ 1e-6; unordered / custom → không xuất.
+    abs_tol ≥ 1e-6; unordered / custom → không xuất. Trả về `list[list[T]]` → không xuất (checker của team bỏ qua xuống dòng: không phân biệt được các hàng).
+  * Trường chỉ cho admin (`ADMIN_ONLY_FIELDS`, ghi ở `description` và `admin_only_fields` của file): `reference_solution`, `source` (lộ bài gốc
+    Codeforces) và mọi test `hidden: true` không bao giờ được tới trình duyệt của ứng viên.
   * `languages` / `starter_code` / `reference_solution`: python, + javascript khi `report.languages` còn javascript. Reference = starter với `solve`
-    rỗng thay bằng `refs/ref_a.{py,js}`. Java / C++: hoãn tới khi team duyệt T19 (thêm một lớp vào `team_codec.LANGS`, file lời giải vào `_REF`
-    và ngôn ngữ của judge vào `JUDGE_LANGUAGES`).
+    rỗng thay bằng `refs/ref_a.{py,js}`. Java / C++: hoãn tới khi team duyệt T19 (thêm một lớp vào `team_codec.LANGS`: lớp mang file lời giải,
+    ngôn ngữ của judge và hệ số thời gian).
   * `statement` (Markdown, `lang`): đề, `solution` → `solve`, + `## Constraints`, `## Input`, `## Output`, `## Example`. Không bao giờ có
     `interviewer_notes`, `hidden.*` hay lời giải.
   * `id` = UUIDv5(`NAMESPACE`, "voxhire-bank:<mã bài>"), `limits.time_ms` = `time_limit_ms` python của báo cáo, `status`, `source` (ngoài schema team:
@@ -57,16 +59,17 @@ FLOAT_TOL = 1e-6
 FLOAT_CHECKER = "float:1e-6"
 TEAM_LANGUAGES = ("python", "javascript", "java", "cpp")  # tập ngôn ngữ của schema team (SOW-03 §3.1)
 LANGS = tuple(codec.LANGS)  # ngôn ngữ mình xuất hiện tại (Java / C++: chờ T19)
-_REF = {"python": "refs/ref_a.py", "javascript": "refs/ref_a.js"}
-JUDGE_LANGUAGES = {"python": "python3"}  # ngôn ngữ chạy qua `/run_stdin` của judge; javascript: node cục bộ
+ADMIN_ONLY_FIELDS = ["reference_solution", "source", "tests[hidden=true]"]  # không bao giờ tới trình duyệt của ứng viên
 SHOW = 5
 DESCRIPTION = (
     "VoxHire verified problem bank (ai-services/bank, sourced from deepmind/code_contests and checked against wrong solutions), exported to the "
     "coding item format of SOW-03 §3.1 by `bank.cli export-team` (statement language: {lang}). Each item is kind=dsa with stdin/stdout tests; "
     "every starter reads the whole stdin as whitespace-separated tokens (arguments of solve in signature order: a scalar on one line, a list as "
     "its length then its elements, a list of lists as its length then one `k e1 ... ek` line per row). `status` is approved only for items "
-    "approved after verification. `source` (dataset, original id, url, license, attribution) is outside the team schema: CC BY 4.0 requires the "
-    "attribution. `reference_solution` must never reach a browser."
+    "approved after verification. ADMIN ONLY, never sent to a candidate's browser: `reference_solution`, `source` and every test with "
+    "`hidden: true` (see `admin_only_fields`). `source` (dataset, original id, url, license, attribution) is outside the team schema; it names the "
+    "original Codeforces problem, whose editorial and accepted solutions are public, so show it only to staff (for example on an admin or credits "
+    "page): CC BY 4.0 requires the attribution."
 )  # fmt: skip
 
 
@@ -150,6 +153,8 @@ def _size(obj: object) -> int:
 
 def team_checker(checker, returns: str) -> str:
     """`CheckerDecl` của bài → checker của team; `_Skip` khi không có tương đương (D2)."""
+    if codec.shape(parse_type(returns)) == 2:
+        raise _Skip(f"returns {returns}: the team checkers compare whitespace-separated tokens and ignore line breaks, so rows cannot be told apart ([[1, 2], [3]] = [[1], [2, 3]]); waiting for the team's decision")
     if checker.type == "exact":
         if codec.scalar_kind(parse_type(returns)) == "float":
             raise _Skip(f"checker exact on a {returns} result: the text of a real number differs between languages, so `tokens` would reject correct answers")
@@ -267,6 +272,8 @@ def _load(child: Path, include_unapproved: bool) -> "tuple[Problem, object, bool
     meta = problem.meta
     if report.problem_id != meta.id or report.version != meta.version:
         raise _Skip(f"report.json is for {report.problem_id} version {report.version}, not {meta.id} version {meta.version}; run verify again")
+    if report.judge is None:
+        raise _Skip("report.json has no judge version; run verify again")
     state = approval_state(meta, report)
     if state != "approved" and not include_unapproved:
         why = "approved but out of date (changed after the approval)" if state == "outdated" else "not approved"
@@ -326,10 +333,13 @@ def _export_problem(child: Path, data_dir: Path, lang: str, include_unapproved: 
         raise _Skip(f"example: {e}") from None
     refs = {}
     for lng in languages:
-        path = problem.dir / _REF[lng]
-        if not path.is_file():
-            raise _Skip(f"{_REF[lng]} not found")
-        refs[lng] = codec.with_solution(meta.signature, lng, path.read_text(encoding="utf-8"))
+        ref = codec.LANGS[lng].ref_file
+        if not (problem.dir / ref).is_file():
+            raise _Skip(f"{ref} not found")
+        try:
+            refs[lng] = codec.with_solution(meta.signature, lng, (problem.dir / ref).read_text(encoding="utf-8"))
+        except codec.CodecError as e:
+            raise _Skip(str(e)) from None
     topics = list(meta.topics)
     item = {
         "id": item_id(meta.id),
@@ -382,9 +392,11 @@ def export(problems_root: Path, data_dir: Path, out_path: Path, lang: str = "en"
         records.append(rec)
     report = ExportReport(out_path, lang, include_unapproved, records)
     if not items:
-        raise ExportError("no problem could be exported:\n" + "\n".join(f"  {r.problem_id}: {r.reason}" for r in records) if records else f"no problem package in {root}")
-    text = json.dumps({"description": DESCRIPTION.format(lang=lang), "items": items}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        kept = f"\n(the previous {out_path} was left in place: it does not match the bank any more)" if out_path.exists() else ""
+        raise ExportError(("no problem could be exported:\n" + "\n".join(f"  {r.problem_id}: {r.reason}" for r in records) if records else f"no problem package in {root}") + kept)
+    text = json.dumps({"description": DESCRIPTION.format(lang=lang), "admin_only_fields": ADMIN_ONLY_FIELDS, "items": items}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     _atomic_write(out_path, text)
+    sibling(out_path, "check").unlink(missing_ok=True)  # kết quả check-team của file cũ không còn nói về file này
     report.file_bytes = len(text.encode("utf-8"))
     _atomic_write(sibling(out_path, "export"), json.dumps(report.to_dict(), ensure_ascii=False, indent=1) + "\n")
     return report
@@ -415,7 +427,14 @@ def outputs_match(checker: str, expected: str, got: str) -> bool:
     return True
 
 
-_CHECKER = re.compile(r"^(tokens|exact|float:[0-9.]+(e-?[0-9]+)?)$")
+def _checker_ok(checker: str) -> bool:
+    if checker in ("tokens", "exact"):
+        return True
+    kind, _, tol = checker.partition(":")
+    try:
+        return kind == "float" and math.isfinite(float(tol)) and float(tol) > 0
+    except ValueError:
+        return False
 
 
 def item_errors(item: object) -> list[str]:
@@ -445,7 +464,7 @@ def item_errors(item: object) -> list[str]:
     refs = item["reference_solution"]
     if not refs or not set(refs) <= set(langs) or not all(isinstance(c, str) and c for c in refs.values()):
         errors.append("reference_solution needs >= 1 language of `languages`")
-    if not _CHECKER.match(item["checker"]):
+    if not _checker_ok(item["checker"]):
         errors.append(f"checker {item['checker']!r} is not tokens | exact | float:<tol>")
     limits = item["limits"]
     if not (isinstance(limits.get("time_ms"), int) and limits["time_ms"] > 0 and isinstance(limits.get("memory_mb"), int) and limits["memory_mb"] > 0):
@@ -513,8 +532,10 @@ def _summary(outcomes: list[runs.Outcome], expected: "list[str] | None", checker
 
 
 def _run(judge, node: "str | None", language: str, code: str, stdins: list[str], stdouts: list[str], time_ms: int, memory_mb: int, stats: runs.RunStats) -> "list[runs.Outcome] | None":
-    if language in JUDGE_LANGUAGES:
-        sol = Solution(id=f"team:{language}", kind="stdin", language=JUDGE_LANGUAGES[language], code=code, origin="claude", label="team")
+    """None: không có cách chạy ngôn ngữ này (ngôn ngữ chưa hỗ trợ, hoặc javascript khi không có node)."""
+    lang = codec.LANGS.get(language)
+    if lang is not None and lang.judge_language:
+        sol = Solution(id=f"team:{language}", kind="stdin", language=lang.judge_language, code=code, origin="claude", label="team")
         return runs.run_stdin_text(judge, None, sol, stdins, time_ms, expected=stdouts, memory_mb=memory_mb, stats=stats)
     if language == "javascript":
         return run_node(node, code, stdins, time_ms, memory_mb) if node else None
@@ -561,15 +582,22 @@ def check(path: Path, judge, node: "str | None" = "auto", log: "Callable[[str], 
         stdins, stdouts = [t["stdin"] for t in item["tests"]], [t["stdout"] for t in item["tests"]]
         time_ms, memory_mb = item["limits"]["time_ms"], item["limits"]["memory_mb"]
         for language in item["languages"]:
-            entry = {"measured_by": f"judge /run_stdin {JUDGE_LANGUAGES[language]}" if language in JUDGE_LANGUAGES else node_info, "time_limit_ms": time_ms}
+            lang = codec.LANGS.get(language)
+            limit = time_ms * (lang.time_factor if lang else 1)
+            measured = f"judge /run_stdin {lang.judge_language}" if lang and lang.judge_language else node_info if language == "javascript" else None
+            entry = {"measured_by": measured, "time_limit_ms": limit}
             res["languages"][language] = entry
             for role, code, expected in (("starter", item["starter_code"][language], None), ("reference", item["reference_solution"].get(language), stdouts)):
                 if code is None:
                     entry[role] = {"ok": None, "skipped": "no reference"}
                     continue
-                outcomes = _run(judge, node, language, code, stdins, stdouts, time_ms, memory_mb, stats)
+                outcomes = _run(judge, node, language, code, stdins, stdouts, limit, memory_mb, stats)
                 entry[role] = {"ok": None, "skipped": "node not installed" if language == "javascript" else "no runner for this language"} if outcomes is None else _summary(outcomes, expected, item["checker"])
-        res["ok"] = all(r.get("ok") is not False for e in res["languages"].values() for r in (e["starter"], e["reference"])) and bool(res["languages"])
+        roles = [r for e in res["languages"].values() for r in (e["starter"], e["reference"])]
+        ran_reference = any(e["reference"].get("ok") is True for e in res["languages"].values())
+        res["ok"] = all(r.get("ok") is not False for r in roles) and ran_reference  # phải có ít nhất một reference đã thực sự chạy và đạt
+        if not ran_reference:
+            res["not_checked"] = "no reference solution was run (language without a runner, or node missing)"
         log(f"{res['problem_id'] or res['id']}: {'ok' if res['ok'] else 'FAIL'}")
     return {
         "file": path.name, "items": len(results), "ok": sum(1 for r in results if r["ok"]), "failed": sum(1 for r in results if not r["ok"]),
