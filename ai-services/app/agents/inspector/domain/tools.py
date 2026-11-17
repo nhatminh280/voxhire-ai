@@ -72,8 +72,9 @@ def _clip_code(code: str) -> str:
     return code[:head] + "\n# … [middle clipped] …\n" + code[-800:]
 
 
-_QUOTE_WARNING = " [cảnh báo: trích dẫn không khớp]"
-_QUOTE_WARNING_EN = " [warning: quote not found in transcript]"
+# Plain words for HR, not an alarm tag (user decision 17/11).
+_QUOTE_WARNING = " (chưa có trích dẫn khớp với transcript)"
+_QUOTE_WARNING_EN = " (no quote matching the transcript)"
 _NO_EVIDENCE = {
     "vi": "không có bằng chứng quan sát được",
     "en": "no observable evidence",

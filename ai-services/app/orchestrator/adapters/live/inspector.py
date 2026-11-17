@@ -21,6 +21,13 @@ from app.agents.inspector.domain.metered_client import (
     build_metered_chat_client,
     metered_chat_options,
 )
+from app.agents.inspector.domain.injection import (
+    Hit,
+    mostly_silent,
+    scrub_code,
+    scrub_turn,
+    silent_note,
+)
 from app.agents.inspector.domain.report import build_markdown
 from app.agents.inspector.domain.rules import (
     overall_from,
@@ -303,6 +310,58 @@ def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
     )
 
 
+def _scrubbed(
+    inp: InspectorInput, language: str
+) -> tuple[InspectorInput, list[Hit]]:
+    """``inp`` with grader-injection sentences replaced (candidate turns and
+    submitted code), and what was removed. The model and the quote check
+    both read the cleaned copy, so a removed sentence cannot be evidence."""
+    hits: list[Hit] = []
+    turns = []
+    for i, turn in enumerate(inp.transcript.turns):
+        if turn.role == "candidate":
+            content, removed = scrub_turn(turn.content, language)
+            hits += [Hit("turn", i, r) for r in removed]
+            if removed:
+                turn = turn.model_copy(update={"content": content})
+        turns.append(turn)
+    results = []
+    for res in inp.problem_results:
+        code, removed = scrub_code(res.code, language)
+        hits += [Hit("code", res.index, r) for r in removed]
+        results.append(res.model_copy(update={"code": code}) if removed else res)
+    if not hits:
+        return inp, []
+    transcript = inp.transcript.model_copy(update={"turns": turns})
+    return (
+        inp.model_copy(
+            update={"transcript": transcript, "problem_results": results}
+        ),
+        hits,
+    )
+
+
+def _with_code_notes(
+    sc: ScoreCard, inp: InspectorInput, hits: list[Hit], language: str
+) -> ScoreCard:
+    """Red flags for filtered sentences and the silent-session next step,
+    added by code; scores and recommendation are left as they are."""
+    answers = [t.content for t in inp.transcript.turns if t.role == "candidate"]
+    silent = mostly_silent(answers)
+    if not hits and silent is None:
+        return sc
+    steps = sc.next_steps
+    if silent is not None:
+        note = silent_note(silent, language)
+        steps = f"{note}\n\n{steps}" if steps else note
+    return sc.model_copy(
+        update={
+            "red_flags": [*sc.red_flags, *(h.red_flag(language) for h in hits)],
+            "next_steps": steps,
+        }
+    )
+
+
 _MAX_CAUSE_DEPTH = 10
 
 
@@ -367,16 +426,25 @@ class LiveInspector:
         client = build_metered_chat_client(
             settings, self._budget, self._logger, inp.interview_id
         )
+        clean, hits = _scrubbed(inp, self._language)
+        if hits:
+            logger.info(
+                "inspector %s: %d injected sentence(s) filtered",
+                inp.interview_id,
+                len(hits),
+            )
         try:
             response = asyncio.run(
-                _run_and_close(inp, self._language, client, settings)
+                _run_and_close(clean, self._language, client, settings)
             )
         except ChatClientException as exc:
             err = _sanitized(exc)
             if err is exc.__cause__:
                 raise err
             raise err from None
-        sc = _scorecard(inp, response.report)
+        sc = _with_code_notes(
+            _scorecard(clean, response.report), inp, hits, self._language
+        )
         # The agent's own PDF/markdown carry a placeholder integrity section,
         # so only the markdown rebuilt here (integrity=None) is returned.
         markdown = {lang: build_markdown(sc, None, lang) for lang in _LANGUAGES}

@@ -7,7 +7,7 @@ from app.agents.inspector.domain.tools import make_inspector_tools
 from app.contracts import ScoreColumn
 from app.schemas.evaluation import EvaluationRequest, IntegritySummary
 
-WARNING = "[cảnh báo: trích dẫn không khớp]"
+WARNING = "(chưa có trích dẫn khớp với transcript)"
 
 
 def _holder(req: EvaluationRequest):
@@ -135,7 +135,7 @@ def test_no_sources_drops_quote():
         evidence="Tôi dùng Python",
     )
     assert comp.evidence is None
-    assert comp.rationale.endswith(" [cảnh báo: trích dẫn không khớp]")
+    assert comp.rationale.endswith(" (chưa có trích dẫn khớp với transcript)")
 
 
 def _five_column_holder(transcript):
@@ -214,7 +214,7 @@ def test_warning_is_localised_by_request_language():
     from app.agents.inspector.domain.tools import _QUOTE_WARNING, quote_warning
 
     assert quote_warning("vi") == _QUOTE_WARNING
-    assert quote_warning("en") == " [warning: quote not found in transcript]"
+    assert quote_warning("en") == " (no quote matching the transcript)"
     assert quote_warning(None) == quote_warning("en")
     tools, result = _holder(
         EvaluationRequest(
@@ -227,7 +227,7 @@ def test_warning_is_localised_by_request_language():
         tools, result, name="communication", score=3, weight=0.3,
         rationale="x", evidence="I use Java",
     )
-    assert comp.rationale == "x [warning: quote not found in transcript]"
+    assert comp.rationale == "x (no quote matching the transcript)"
 
 
 def test_verify_quote_matches_whole_words_only():
