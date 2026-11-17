@@ -22,6 +22,7 @@ from app.agents.interview.agent import (
     uses_orchestrator,
 )
 from app.agents.interview.domain.session_config import SessionConfig
+from app.agents.interview.legacy import session as legacy_session
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorUnavailable
 from app.agents.interview.room.wiring import _wire_end_control, _wire_transcript
@@ -426,8 +427,8 @@ async def test_orchestrator_path_never_builds_pacing_clock(monkeypatch):
     def boom(*a, **kw):
         raise AssertionError("the pacing clock belongs to the legacy path")
 
-    monkeypatch.setattr(agent_mod, "PacingClock", boom)
-    monkeypatch.setattr(agent_mod, "_build_clock", boom)
+    monkeypatch.setattr(legacy_session, "PacingClock", boom)
+    monkeypatch.setattr(legacy_session, "_build_clock", boom)
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)
