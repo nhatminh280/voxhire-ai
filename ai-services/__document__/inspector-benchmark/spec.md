@@ -135,6 +135,8 @@ Chi phí:
 - **Xem chấm** (`show.py`, `xem-cham.md`): 3 model đầu × 4 buổi × 1 lần, giữ nguyên văn vì buổi là giả. Phát hiện: nemotron viết lẫn chữ Thái, Hán, Nga vào báo cáo tiếng Việt ở 3/4 buổi.
 - **Chỉ số "Lẫn chữ lạ"**: mỗi lần chạy đếm số chữ cái ngoài bảng chữ Latin trong phần chữ model tự viết (nhận định, tóm tắt, điểm mạnh/yếu, cờ đỏ, bước tiếp theo, lý do từng mục; không tính trích dẫn). Chỉ lưu số đếm. Tỷ lệ lần chạy có chữ lạ **trên 10% → loại**, như luật chấm xong < 90%.
 - **Đo lại vòng 1 cho top 5 sạch về luật cũ** (nemotron-120b, gemma-31b, qwen3-30b, qwen3.6-35b, deepseek-v4.1-flash) để có chỉ số mới trên cùng một HEAD. Bảng 10 model cũ được lưu riêng (`ket-qua-vong-1-10-model.md`, `out/round-1-10-model/`).
+- **Kết quả đo lại top 5** (`ket-qua-vong-1-top5.md`): loại nemotron (lẫn chữ 92%) và qwen3.6 (chấm xong 88%). Top 2: gemma-4-31b, qwen3-30b.
+- **Thử cứu nemotron bằng luật prompt "chỉ chữ Latin"** (`ket-qua-vong-1-nemotron-luat-latin.md`): lẫn chữ vẫn 100%, luật không có tác dụng, đã gỡ (revert). Người dùng chốt 17/11: **chỉ nhắm tiếng Anh và tiếng Việt; model lẫn chữ lạ thì bỏ, không thêm bước sửa sau khi chấm.**
 
 ## 10. Còn để người xây dựng quyết
 
