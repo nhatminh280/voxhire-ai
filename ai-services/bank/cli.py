@@ -134,10 +134,10 @@ def _problem_dir(root: Path, name: str) -> Path:
     raise ValueError(f"no problem {name!r} in {root} (a directory name or a problem id)")
 
 
-@command("verify", "kiểm định một bài từ đầu tới cuối (bước 1-6 + fairness); ghi report.json và tests/; thoát 0 khi đạt, 1 khi bài không đạt, 2 khi lỗi môi trường (không ghi gì)", arg("problem", help="mã bài (p-0001) hoặc tên thư mục trong --problems-root"))
+@command("verify", "kiểm định một bài từ đầu tới cuối (bước 1-6 + fairness); ghi report.json và tests/; thoát 0 khi đạt, 1 khi bài không đạt, 2 khi lỗi môi trường (không ghi gì)", arg("problem", help="mã bài (p-0001) hoặc tên thư mục trong --problems-root"), arg("--no-kill", action="store_true", help="bước 5 rút gọn: chỉ kiểm slow bị loại ở large, không đo kill rate (cách B, 17/11/2026)"))
 def cmd_verify(args: argparse.Namespace) -> int:
     from bank.verify import pipeline
-    from bank.verify.steps import EnvFailure
+    from bank.verify.steps import EnvFailure, VerifyConfig
     from judge.client import JudgeClient, load_key
 
     problem_dir = _problem_dir(args.problems_root, args.problem)
@@ -148,7 +148,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 2
     try:
         with JudgeClient(args.judge_url, key) as judge:
-            report = pipeline.verify(problem_dir, judge, args.data_dir)  # mặc định đúng spec; CLI không cho hạ ngưỡng
+            report = pipeline.verify(problem_dir, judge, args.data_dir, VerifyConfig(measure_kill=not args.no_kill))  # ngưỡng mặc định đúng spec; CLI không cho hạ ngưỡng
     except EnvFailure as e:
         print("error: " + " ".join(e.reason.split()), file=sys.stderr)  # một dòng; môi trường hỏng không phải kết luận về bài: không ghi gì
         return 2
@@ -161,6 +161,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             f"{pid}: kill rate {k.kill_rate:.1%} (round 0 {k.kill_rate_round0:.1%}, {k.rounds} rounds), baseline original {k.baseline_original.rate:.1%} / +generated {k.baseline_generated.rate:.1%}, "
             f"W {k.w_runnable} runnable of {k.w_total}, equivalent {len(k.equivalent)}, unverified {len(k.unverified)}, survivors {len(k.survivors)}"
         )  # fmt: skip
+    if report.slow_check:
+        print(f"{pid}: kill rate not measured (--no-kill); slow " + ", ".join(f"{r.id} died_in_large={r.died_in_large}" for r in report.slow_check.slow))
     if report.false_reject:
         f = report.false_reject
         print(

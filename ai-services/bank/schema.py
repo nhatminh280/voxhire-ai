@@ -321,6 +321,14 @@ class SlowResult(_Strict):
     died_in_large: bool
 
 
+class SlowCheckReport(_Strict):
+    """Bước 5 rút gọn (`VerifyConfig.measure_kill = False`): chỉ kiểm lời giải `slow` bị loại ở large và quyết JavaScript; kill rate không đo."""
+
+    slow: list[SlowResult]
+    languages: list[str]
+    languages_dropped: dict[str, str]
+
+
 class RoundInfo(_Strict):
     round: int  # 0 = trước mọi test có mục tiêu
     new_tests: int
@@ -469,6 +477,7 @@ class Report(BaseModel):
     capacity: CapacityReport | None = None
     stress: StressReport | None = None
     kill: KillReport | None = None
+    slow_check: SlowCheckReport | None = None  # thay `kill` khi bước 5 chạy rút gọn (`measure_kill = False`)
     false_reject: FalseRejectReport | None = None
     fairness: FairnessReport | None = None
     tests: dict[str, int] | None = None  # số test cuối cùng theo nhóm

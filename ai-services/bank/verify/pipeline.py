@@ -222,7 +222,10 @@ def verify(problem_dir: Path, judge, data_dir: Path, config: "VerifyConfig | Non
         blocks["capacity"] = step("capacity", "capacity", lambda: steps.capacity_check(ctx, tests))
         blocks["timing"] = step("timing", "timing", lambda: steps.measure_time(ctx, tests))
         blocks["stress"] = step("step24", "stress", lambda: steps.step24_cross_check(ctx, tests))
-        _, blocks["kill"] = step("step5", "kill", lambda: steps.step5_kill(ctx, tests))
+        if config.measure_kill:
+            _, blocks["kill"] = step("step5", "kill", lambda: steps.step5_kill(ctx, tests))
+        else:
+            blocks["slow_check"] = step("step5", "slow_check", lambda: steps.step5_slow_only(ctx, tests))
         blocks["capacity"] = step("capacity_final", "capacity", lambda: steps.capacity_check(ctx, tests))
         blocks["false_reject"] = step("step6", "false_reject", lambda: steps.step6_false_reject(ctx, tests))
         blocks["fairness"] = step("fairness", "fairness", lambda: steps.fn_fairness(ctx, tests))

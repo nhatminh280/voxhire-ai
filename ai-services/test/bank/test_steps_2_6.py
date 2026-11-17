@@ -572,6 +572,21 @@ def test_slow_python_must_die_in_large(toy_env):
     assert e.value.partial.slow[0].timeout_tests > 0 and e.value.partial.slow[0].large_timeouts == 0
 
 
+def test_slow_only_checks_large_without_measuring_kill(toy_env):
+    add_wrong(toy_env, "rare.py", "# kind: misread\n" + KADANE.format(tail="    if len(a) == 6 and a[0] == a[5]:\n        best += 1\n"))  # sống sót: bản rút gọn không quan tâm
+    ctx, tests = prepare(toy_env)
+    n_tests = len(tests)
+    report = steps.step5_slow_only(ctx, tests)
+    assert [(r.id, r.died_in_large, r.large_timeouts) for r in report.slow] == [("wrong/slow.py", True, 5)]
+    assert len(tests) == n_tests and report.languages == ctx.languages
+    fast_slow(toy_env)
+    ctx, tests = prepare(_copy_env(toy_env))
+    ctx.judge.time_ms["slow"] = 5  # không bao giờ quá hạn: test large chưa đủ lớn — bản rút gọn vẫn phải đánh trượt
+    with pytest.raises(StepFailed, match=r"test large chưa đủ lớn: wrong/slow\.py does not time out on any large test") as e:
+        steps.step5_slow_only(ctx, tests)
+    assert not e.value.partial.slow[0].died_in_large
+
+
 def test_slow_python_must_not_be_wrong_anywhere(toy_env):
     (toy_env.dir / "wrong" / "slow.py").write_text("# kind: slow\ndef solution(a):\n    return max(a)\n", encoding="utf-8")
     ctx, tests = prepare(toy_env)

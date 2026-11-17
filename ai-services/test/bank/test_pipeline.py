@@ -104,6 +104,17 @@ def test_verify_writes_report_and_manifest(toy_env, js):
     assert len(list((toy_env.data_dir / "built" / TOY_ID / "tests").rglob("*.json"))) == 30
 
 
+def test_verify_without_kill_measurement_still_checks_slow(toy_env):
+    python_only(toy_env)
+    report = pipeline.verify(toy_env.dir, judge_for(toy_env), toy_env.data_dir, config(stored_max_bytes=10_000, measure_kill=False))
+    assert report.status == "pass", report.fail_reasons
+    on_disk = read_report(toy_env)
+    assert "kill" not in on_disk and on_disk["slow_check"]["slow"][0]["died_in_large"] is True
+    assert "step5" in on_disk["steps"] and report.targeted == 0
+    for key in ("false_reject", "fairness"):
+        assert key in on_disk
+
+
 def test_verify_the_same_run_twice_gives_the_same_tests(toy_env):
     python_only(toy_env)
     judge = judge_for(toy_env)
@@ -439,12 +450,21 @@ def cli_env(toy_env, tmp_path, monkeypatch):
     _FakeClient.judge = judge_for(toy_env)
     monkeypatch.setattr(judge.client, "JudgeClient", _FakeClient)
     real = pipeline.verify
-    monkeypatch.setattr(pipeline, "verify", lambda d, j, data: real(d, j, data, config()))  # CLI dùng ngưỡng đúng spec; test thu nhỏ cho nhanh
+    monkeypatch.setattr(pipeline, "verify", lambda d, j, data, cfg: real(d, j, data, config(measure_kill=cfg.measure_kill)))  # CLI dùng ngưỡng đúng spec; test thu nhỏ cho nhanh
 
-    def run(*extra, problem="p-9001"):
-        return cli.main(["--problems-root", str(toy_env.problems_root), "--data-dir", str(toy_env.data_dir), "--judge-key-file", str(key), "--judge-url", "http://judge.invalid:1", *extra, "verify", problem])
+    def run(*extra, problem="p-9001", sub=()):
+        return cli.main(["--problems-root", str(toy_env.problems_root), "--data-dir", str(toy_env.data_dir), "--judge-key-file", str(key), "--judge-url", "http://judge.invalid:1", *extra, "verify", *sub, problem])
 
     return toy_env, run
+
+
+def test_cli_verify_no_kill_skips_the_kill_measurement(cli_env, capsys):
+    env, run = cli_env
+    assert run(sub=("--no-kill",)) == 0
+    out = capsys.readouterr().out
+    assert "kill rate not measured (--no-kill); slow wrong/slow.py died_in_large=True" in out and "baseline original" not in out
+    on_disk = read_report(env)
+    assert on_disk["status"] == "pass" and "kill" not in on_disk and "slow_check" in on_disk
 
 
 def test_cli_verify_exits_0_on_pass_and_prints_only_counts(cli_env, capsys):

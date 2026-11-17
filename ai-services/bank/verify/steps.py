@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from bank import paths
 from bank.package import PackageError, Problem, load_problem
 from bank.schema import (
-    BaselineKill, CapacityReport, ExclusionEntry, FairnessItem, FairnessReport, FalseRejectItem, FalseRejectReport, KillReport, KillSolution, OriginCount, RoundInfo, SlowResult,
+    BaselineKill, CapacityReport, ExclusionEntry, FairnessItem, FairnessReport, FalseRejectItem, FalseRejectReport, KillReport, KillSolution, OriginCount, RoundInfo, SlowCheckReport, SlowResult,
     Solution, SourceLock, Step1Report, Step3Report, StressReport, TimingReport, TrulyWrong,
 )
 from bank.verify import runs
@@ -74,7 +74,7 @@ Test.__test__ = False  # không phải lớp test của pytest
 
 @dataclass
 class VerifyConfig:
-    """Mọi ngưỡng của dây chuyền. Mặc định đúng spec; chỉ test truyền số nhỏ hơn, CLI không bao giờ hạ."""
+    """Mọi ngưỡng của dây chuyền. Mặc định đúng spec; chỉ test truyền số nhỏ hơn, CLI không bao giờ hạ ngưỡng (CLI chỉ bật / tắt `measure_kill`)."""
 
     stress_small: int = 2000
     stress_large: int = 50
@@ -96,6 +96,7 @@ class VerifyConfig:
     exam_max_values: int = 3_000_000  # trần giá trị JSON của Σ expected và của thân request thi
     exam_max_body_bytes: int = 12 * 1024 * 1024  # trần byte của thân request thi
     exam_max_worst_case_ms: int = 90_000  # trần chấm xấu nhất của một lần thi: Σ (time_limit_ms + 100) over mọi test; Inspector chờ 2' sau closed_at (hợp đồng §8.1), chừa 30 s
+    measure_kill: bool = True  # False: bước 5 chỉ kiểm `slow` bị loại ở large (`step5_slow_only`), không đo kill rate — người dùng chọn cách B, 17/11/2026
 
 
 @dataclass
@@ -1068,6 +1069,47 @@ def _rate(killed: int, denominator: int) -> float:
     return killed / denominator if denominator else 0.0
 
 
+def _slow_check(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[str], list[SlowResult], list[SlowResult]]":
+    """Phần "test large đủ lớn" của bước 5: `slow.py` phải `timeout` ở một test `large`; JavaScript bị bỏ (lý do ghi vào `ctx.languages_dropped`) khi không có `slow.js`,
+    `slow.js` sai hoặc không bị loại ở large, hay test mang số ngoài ±(2^53 − 1). Trả (vấn đề, slow_py, slow_js)."""
+    problems: list[str] = []
+    slow_py, bad = _slow_results(ctx, tests, "python")
+    problems += bad
+    if not slow_py:
+        problems.append("wrong/slow.py: no correct-but-slow python solution in the package (kind: slow)")
+    elif not all(r.died_in_large for r in slow_py):
+        problems.append("test large chưa đủ lớn: " + ", ".join(r.id for r in slow_py if not r.died_in_large) + f" does not time out on any large test (limit {slow_py[0].time_limit_ms} ms)")
+    languages = ctx.open_languages
+    dropped = dict(ctx.languages_dropped)
+    slow_js: list[SlowResult] = []
+    if "javascript" in languages:  # M4 / I4: mọi vấn đề của JS chỉ bỏ javascript (bài vẫn mở cho Python), không làm hỏng bài
+        reason = js_unsafe_reason(tests)  # M3: test có mục tiêu vừa thêm (ca gốc, input stress) có thể mang số mà JS không biểu diễn được → không chạy slow.js
+        if reason is None:
+            slow_js, bad_js = _slow_results(ctx, tests, "javascript")
+            if not slow_js:
+                reason = "no wrong/slow.js: nothing proves the large tests are big enough for JavaScript"
+            elif bad_js:
+                reason = "; ".join(bad_js)
+            elif not all(r.died_in_large for r in slow_js):
+                reason = "test large chưa đủ lớn cho JavaScript: " + ", ".join(r.id for r in slow_js if not r.died_in_large) + " does not time out on any large test"
+        if reason:
+            languages.remove("javascript")
+            dropped["javascript"] = reason
+    ctx.languages, ctx.languages_dropped = languages, dropped
+    return problems, slow_py, slow_js
+
+
+def step5_slow_only(ctx: VerifyContext, tests: "list[Test]") -> SlowCheckReport:
+    """Bước 5 rút gọn (`VerifyConfig.measure_kill = False`; người dùng chọn cách B, 17/11/2026): KHÔNG đo kill rate / baseline, không sinh test có mục tiêu;
+    chỉ giữ phần "test large đủ lớn" (`_slow_check`). Không đạt → StepFailed (`partial` = báo cáo)."""
+    _need_timing(ctx)
+    problems, slow_py, slow_js = _slow_check(ctx, tests)
+    report = SlowCheckReport(slow=slow_py + slow_js, languages=list(ctx.languages), languages_dropped=dict(ctx.languages_dropped))
+    if problems:
+        raise StepFailed("; ".join(problems), partial=report)
+    return report
+
+
 def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], KillReport]":
     """Bước 5. W = lời giải sai của nguồn chạy được (biên dịch được; lỗi biên dịch đếm và bỏ) ∪ `wrong/*.py` của Claude trừ `slow`. Bị diệt = có test KHÔNG `ok` hoặc sai theo checker.
     "Có thể tương đương" (loại khỏi mẫu số, ghi mã) CHỈ khi còn sống sau bộ test VÀ khớp brute ở mọi input stress nhỏ VÀ khớp ref_a ở mọi input stress lớn VÀ qua mọi ca gốc đã chuyển
@@ -1193,30 +1235,8 @@ def step5_kill(ctx: VerifyContext, tests: "list[Test]") -> "tuple[list[Test], Ki
                 n_killed[c.origin] += 1
         return BaselineKill(cases=sum(len(original[g][0]) for g in groups), killed=sum(n_killed.values()), denominator=denominator, rate=_rate(sum(n_killed.values()), denominator), by_origin=n_killed)
 
-    problems: list[str] = []
-    slow_py, bad = _slow_results(ctx, tests, "python")
-    problems += bad
-    if not slow_py:
-        problems.append("wrong/slow.py: no correct-but-slow python solution in the package (kind: slow)")
-    elif not all(r.died_in_large for r in slow_py):
-        problems.append("test large chưa đủ lớn: " + ", ".join(r.id for r in slow_py if not r.died_in_large) + f" does not time out on any large test (limit {slow_py[0].time_limit_ms} ms)")
-    languages = ctx.open_languages
-    dropped = dict(ctx.languages_dropped)
-    slow_js: list[SlowResult] = []
-    if "javascript" in languages:  # M4 / I4: mọi vấn đề của JS chỉ bỏ javascript (bài vẫn mở cho Python), không làm hỏng bài
-        reason = js_unsafe_reason(tests)  # M3: test có mục tiêu vừa thêm (ca gốc, input stress) có thể mang số mà JS không biểu diễn được → không chạy slow.js
-        if reason is None:
-            slow_js, bad_js = _slow_results(ctx, tests, "javascript")
-            if not slow_js:
-                reason = "no wrong/slow.js: nothing proves the large tests are big enough for JavaScript"
-            elif bad_js:
-                reason = "; ".join(bad_js)
-            elif not all(r.died_in_large for r in slow_js):
-                reason = "test large chưa đủ lớn cho JavaScript: " + ", ".join(r.id for r in slow_js if not r.died_in_large) + " does not time out on any large test"
-        if reason:
-            languages.remove("javascript")
-            dropped["javascript"] = reason
-    ctx.languages, ctx.languages_dropped = languages, dropped
+    problems, slow_py, slow_js = _slow_check(ctx, tests)
+    languages, dropped = ctx.languages, ctx.languages_dropped
 
     n_wrong = denominator + sum(r.died_in_large for r in slow_py)
     if n_wrong < cfg.min_wrong:

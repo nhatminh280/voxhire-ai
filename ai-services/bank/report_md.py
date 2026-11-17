@@ -145,6 +145,14 @@ def _overview(rows: list[_Row]) -> str:
     return _table(headers, body, total) + _stale_note(rows)
 
 
+def _not_measured(rows: list[_Row]) -> str:
+    """Bài kiểm định với `--no-kill` (cách B, người dùng chọn 17/11/2026): không có số kill rate, chỉ kiểm `slow` bị loại ở large."""
+    pids = [r.pid for r in rows if r.report and r.report.kill is None and r.report.slow_check is not None]
+    if not pids:
+        return ""
+    return "\nKhông đo kill rate (bước 5 rút gọn `--no-kill`: chỉ kiểm lời giải chậm bị loại ở large; người dùng chọn cách B, 17/11/2026): " + ", ".join(pids) + "."
+
+
 def _kill(rows: list[_Row]) -> str:
     headers = [
         "Mã", "W chạy được", "Kill rate vòng 0 (trước test có mục tiêu)", "Baseline gốc (public+private)", "Baseline gốc+generated", "Kill rate cuối (lạc quan)",
@@ -321,7 +329,7 @@ def write_bao_cao(problems_root: Path, out: Path) -> int:
         [
             head,
             "## Tổng quan từng bài\n", _overview(rows), "",
-            "## Kill rate (lời giải sai)\n", _kill(rows), "",
+            "## Kill rate (lời giải sai)\n", _kill(rows), _not_measured(rows), "",
             "## Loại nhầm lời giải đúng (false rejection)\n", _reject(rows), "",
             "## Sức chứa của judge và chấm xấu nhất (bộ thi đầy đủ)\n", _capacity(rows), "",
             "## Mục chờ người duyệt (mã lời giải)\n", _review(rows), "",
