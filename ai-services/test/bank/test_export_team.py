@@ -25,7 +25,7 @@ NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
 ITEM_KEYS = {
-    "id", "kind", "title", "statement", "difficulty", "topic", "tags", "est_minutes", "languages", "starter_code", "tests", "checker", "limits",
+    "id", "bank_id", "language", "kind", "title", "statement", "difficulty", "topic", "tags", "est_minutes", "languages", "starter_code", "tests", "checker", "limits",
     "reference_solution", "status", "source",
 }  # fmt: skip
 
@@ -287,8 +287,9 @@ def out_of(env):
     return env.problems_root.parent / "dist" / "team" / "coding.json"
 
 
-def run_export(env, **kw) -> "tuple[team.ExportReport, dict]":
-    rep = team.export(env.problems_root, env.data_dir, out_of(env), **kw)
+def run_export(env, lang: str = "en", **kw) -> "tuple[team.ExportReport, dict]":
+    """Mặc định một ngôn ngữ (en) để test về một item cho gọn; test của `both` (mặc định của `export`) ở cuối file."""
+    rep = team.export(env.problems_root, env.data_dir, out_of(env), lang=lang, **kw)
     return rep, read_json(out_of(env))
 
 
@@ -306,7 +307,7 @@ def test_export_item_has_the_team_fields(verified_env):
     assert all(f"`{f}`" in doc["description"] for f in ("reference_solution", "source", "hidden: true")) and "ADMIN ONLY" in doc["description"]
     (item,) = doc["items"]
     assert set(item) == ITEM_KEYS
-    assert item["id"] == str(uuid.uuid5(team.NAMESPACE, f"voxhire-bank:{TOY_ID}")) == team.item_id(TOY_ID)
+    assert item["id"] == str(uuid.uuid5(team.NAMESPACE, f"voxhire-bank:{TOY_ID}:en")) == team.item_id(TOY_ID, "en") and (item["bank_id"], item["language"]) == (TOY_ID, "en")
     assert (item["kind"], item["title"], item["difficulty"], item["topic"], item["est_minutes"], item["status"]) == ("dsa", meta["title"]["en"], "easy", "dynamic-programming", 20, "approved")
     assert item["tags"] == ["dynamic-programming", "arrays", "kadane"]
     assert item["limits"] == {"time_ms": report["timing"]["time_limit_ms"]["python"], "memory_mb": 256}
@@ -325,9 +326,9 @@ def test_export_item_has_the_team_fields(verified_env):
 
     (p,) = rep.problems
     assert p.exported and p.tests_kept == report["tests"] and sum(p.tests_dropped.values()) == 0 and p.reference_languages == ["python"]
-    assert p.max_stdin_bytes == max(len(t["stdin"]) for t in item["tests"]) and p.item_bytes > 0 and rep.file_bytes == out_of(env).stat().st_size
+    assert p.max_stdin_bytes == max(len(t["stdin"]) for t in item["tests"]) and p.item_bytes["en"] > 0 and rep.file_bytes == out_of(env).stat().st_size
     side = read_json(team.sibling(out_of(env), "export"))
-    assert side["exported"] == 1 and side["problems"][0]["problem_id"] == TOY_ID and side["caps"] == {"stdin_bytes": 1024 * 1024, "stdout_bytes": 60_000, "item_bytes": 3_000_000}
+    assert (side["problems_exported"], side["items"], side["statement_languages"]) == (1, 1, ["en"]) and side["problems"][0]["problem_id"] == TOY_ID and side["caps"] == {"stdin_bytes": 1024 * 1024, "stdout_bytes": 60_000, "item_bytes": 3_000_000}
     assert team.item_errors(item) == []
 
 
@@ -439,11 +440,11 @@ def test_export_skips_bad_problems_without_failing_the_others(verified_env):
     (stale.dir / "refs" / "ref_a.py").write_text("def solution(a):\n    return 0\n", encoding="utf-8")
     (env.problems_root / "half-written").mkdir()  # thư mục chưa có problem.json: không phải bài
     rep, doc = run_export(env)
-    assert [i["id"] for i in doc["items"]] == [team.item_id(TOY_ID)]
+    assert [i["id"] for i in doc["items"]] == [team.item_id(TOY_ID, "en")]
     why = {p.problem_id: p.reason for p in rep.skipped}
     assert set(why) == {"p-9003", "p-9004", "p-9005"}
     assert "fail" in why["p-9003"] and "step5" in why["p-9003"] and "report.json" in why["p-9004"] and "stale" in why["p-9005"] and "refs/ref_a.py" in why["p-9005"]
-    assert read_json(team.sibling(out_of(env), "export"))["skipped"] == 3
+    assert read_json(team.sibling(out_of(env), "export"))["problems_skipped"] == 3
 
 
 def test_export_refuses_checkers_without_a_team_equivalent(multi_env):
@@ -511,7 +512,7 @@ def test_cli_export_team_prints_counts_not_tests(verified_env, capsys):
     out = env.problems_root.parent / "x" / "coding.json"
     assert cli.main(["export-team", "--problems-root", str(env.problems_root), "--data-dir", str(env.data_dir), "--out", str(out), "--include-unapproved", "--lang", "vi"]) == 0
     printed = capsys.readouterr().out
-    assert f"{TOY_ID} -> " in printed and "draft" in printed and "1 items" in printed and "tests" in printed
+    assert f"{TOY_ID} -> vi " in printed and "draft" in printed and "1 items from 1 problems" in printed and "tests" in printed
     assert "1 -2 3 4 -1" not in printed and "def " not in printed
     assert read_json(out)["items"][0]["title"] == read_json(env.dir / "problem.json")["title"]["vi"]
 
@@ -619,7 +620,7 @@ def test_cli_check_team_writes_the_result_and_sets_the_exit_code(verified_env, t
     argv = ["check-team", "--file", str(path), "--judge-key-file", str(key)]
     assert cli.main(argv) == 0
     printed = capsys.readouterr().out
-    assert f"{TOY_ID}: ok" in printed and "1 ok, 0 failed" in printed and "test-key" not in printed
+    assert f"{TOY_ID} en: ok" in printed and "1 ok, 0 failed" in printed and "test-key" not in printed
     saved = read_json(team.sibling(path, "check"))
     assert saved["ok"] == 1 and saved["results"][0]["problem_id"] == TOY_ID
     _rewrite(path, reference_solution={"python": read_json(path)["items"][0]["starter_code"]["python"]})
@@ -705,7 +706,7 @@ def test_export_skips_a_problem_whose_test_fails_the_codec(verified_env, monkeyp
 
     monkeypatch.setattr(team, "collect_tests", broken)
     rep, doc = run_export(env)
-    assert [i["id"] for i in doc["items"]] == [team.item_id(TOY_ID)]
+    assert [i["id"] for i in doc["items"]] == [team.item_id(TOY_ID, "en")]
     (bad,) = rep.skipped
     assert bad.problem_id == "p-9006" and "edge/001" in bad.reason and "output: not an integer" in bad.reason and "not an int" not in bad.reason.replace("not an integer", "")
 
@@ -813,3 +814,97 @@ def test_cli_prints_the_budget_count(verified_env, capsys, monkeypatch):
     out = env.problems_root.parent / "x" / "coding.json"
     assert cli.main(["export-team", "--problems-root", str(env.problems_root), "--data-dir", str(env.data_dir), "--out", str(out), "--include-unapproved"]) == 0
     assert "item budget: 0 / 0 / 1" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------------------------------------------- vòng 3: một item mỗi ngôn ngữ đề (en + vi)
+
+SHARED_KEYS = ITEM_KEYS - {"id", "language", "title", "statement"}
+
+
+def test_export_defaults_to_one_item_per_statement_language(verified_env):
+    env = verified_env
+    approve(env)
+    rep = team.export(env.problems_root, env.data_dir, out_of(env))  # mặc định: both
+    doc = read_json(out_of(env))
+    meta = read_json(env.dir / "problem.json")
+    en, vi = doc["items"]
+    assert (en["language"], vi["language"]) == ("en", "vi") and set(en) == set(vi) == ITEM_KEYS
+    assert en["id"] == team.item_id(TOY_ID, "en") != vi["id"] == team.item_id(TOY_ID, "vi") and en["bank_id"] == vi["bank_id"] == TOY_ID
+    assert all(en[k] == vi[k] for k in SHARED_KEYS)  # test, starter, reference, limits, checker... giống hệt
+    for item, lang in ((en, "en"), (vi, "vi")):
+        assert item["title"] == meta["title"][lang] and item["statement"].startswith(meta["statement"][lang].strip()) and meta["constraints"][lang] in item["statement"]
+        assert team.item_errors(item) == []
+    assert "standard input" in en["statement"] and "Example 1" in en["statement"] and "đầu vào chuẩn" in vi["statement"] and "Ví dụ 1" in vi["statement"]
+    assert "Each problem appears once per statement language" in doc["description"] and "bank_id" in doc["description"] and "en, vi" in doc["description"]
+    (p,) = rep.problems
+    assert rep.items == 2 and len(rep.exported) == 1 and p.item_ids == {"en": en["id"], "vi": vi["id"]} and set(p.item_bytes) == {"en", "vi"}
+    side = read_json(team.sibling(out_of(env), "export"))
+    assert (side["problems_exported"], side["problems_skipped"], side["items"], side["statement_languages"], side["lang"]) == (1, 0, 2, ["en", "vi"], "both")
+
+
+def test_two_language_ids_are_stable_and_distinct():
+    ids = {team.item_id(pid, lang) for pid in ("p-0001", "p-0002") for lang in ("en", "vi")}
+    assert len(ids) == 4 and team.item_id("p-0001", "en") == str(uuid.uuid5(team.NAMESPACE, "voxhire-bank:p-0001:en"))
+    with pytest.raises(team.ExportError, match="en | vi | both"):
+        team._langs("fr")
+
+
+def test_both_languages_share_the_budget_result(verified_env, monkeypatch):
+    env = verified_env
+    approve(env)
+    sizes = _sizes(env)
+    monkeypatch.setattr(team, "ITEM_MAX_BYTES", sum(n for ts in sizes.values() for _, n in ts) - 1)
+    rep, doc = run_export(env, lang="both")
+    en, vi = doc["items"]
+    assert en["tests"] == vi["tests"] and len(en["tests"]) == sum(len(ts) for ts in sizes.values()) - 1 and rep.problems[0].dropped_by_cap["budget"] == 1
+    assert all(sum(len(t["stdin"].encode()) + len(t["stdout"].encode()) for t in i["tests"]) <= team.ITEM_MAX_BYTES for i in (en, vi))
+
+
+def test_export_orders_items_by_problem_then_language(verified_env):
+    env = verified_env
+    approve(env)
+    clone(env, "zz", "p-0042")
+    _rep, doc = run_export(env, lang="both")
+    assert [(i["bank_id"], i["language"]) for i in doc["items"]] == [("p-9001", "en"), ("p-9001", "vi"), ("p-0042", "en"), ("p-0042", "vi")]  # thứ tự thư mục: toy, zz
+
+
+def test_check_judges_each_problem_once_and_records_both_items(verified_env):
+    env = verified_env
+    approve(env)
+    run_export(env, lang="en")
+    single = FakeJudge()
+    team.check(out_of(env), single, node=None)
+    run_export(env, lang="both")
+    judge = FakeJudge()
+    result = team.check(out_of(env), judge, node=None)
+    en, vi = result["results"]
+    assert len(judge.calls) == len(single.calls) and result["problems_judged"] == 1 and "judged once" in result["judging"]
+    assert (result["items"], result["ok"], result["failed"]) == (2, 2, 0) and (en["language"], vi["language"]) == ("en", "vi")
+    assert en["judged_with"] == vi["judged_with"] == en["id"] and en["languages"] == vi["languages"] and en["problem_id"] == vi["problem_id"] == TOY_ID
+
+
+def test_check_judges_again_when_the_two_items_differ(verified_env):
+    env = verified_env
+    approve(env)
+    _rep, doc = run_export(env, lang="both")
+    doc["items"][1]["reference_solution"] = {"python": doc["items"][1]["starter_code"]["python"]}  # bản vi bị sửa tay: không còn giống bản en
+    out_of(env).write_text(json.dumps(doc), encoding="utf-8")
+    result = team.check(out_of(env), FakeJudge(), node=None)
+    en, vi = result["results"]
+    assert result["problems_judged"] == 2 and en["ok"] and not vi["ok"] and vi["judged_with"] == vi["id"]
+
+
+def test_item_errors_needs_the_statement_language(verified_env):
+    _rep, doc = run_export(verified_env, include_unapproved=True)
+    item = doc["items"][0]
+    assert any("language" in e for e in team.item_errors({**item, "language": "fr"}))
+    assert any("bank_id" in e for e in team.item_errors({**item, "bank_id": 3}))
+
+
+def test_cli_export_team_defaults_to_both(verified_env, capsys):
+    env = verified_env
+    out = env.problems_root.parent / "x" / "coding.json"
+    assert cli.main(["export-team", "--problems-root", str(env.problems_root), "--data-dir", str(env.data_dir), "--out", str(out), "--include-unapproved"]) == 0
+    printed = capsys.readouterr().out
+    assert f"{TOY_ID} -> en " in printed and ", vi " in printed and "2 items from 1 problems" in printed
+    assert [i["language"] for i in read_json(out)["items"]] == ["en", "vi"]

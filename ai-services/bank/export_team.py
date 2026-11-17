@@ -1,6 +1,6 @@
 """`export-team` / `check-team`: xuất kho đã kiểm định sang định dạng coding của team (SOW-03 §3.1: item `kind = dsa`, stdin / stdout) và kiểm bản xuất.
 
-    export(problems_root, data_dir, out_path, lang="en", include_unapproved=False) -> ExportReport   # ghi out_path + <tên>.export.json
+    export(problems_root, data_dir, out_path, lang="both", include_unapproved=False) -> ExportReport   # ghi out_path + <tên>.export.json
     check(path, judge, node=...) -> dict                                                              # kết quả (CLI ghi <tên>.check.json)
 
 Bài nào được xuất (như `build`): `report.json` `pass`, còn mới (`stale_files` rỗng), đã `approve` (`approval_state == "approved"`). `include_unapproved`: thêm bài
@@ -20,13 +20,17 @@ Mỗi item (quyết định D1–D7 trong .superpowers/sdd/kho-de/export-team-br
     ngôn ngữ của judge và hệ số thời gian).
   * `statement` (Markdown, `lang`): đề, `solution` → `solve`, + `## Constraints`, `## Input`, `## Output`, `## Example`. Không bao giờ có
     `interviewer_notes`, `hidden.*` hay lời giải.
-  * `id` = UUIDv5(`NAMESPACE`, "voxhire-bank:<mã bài>"), `limits.time_ms` = `time_limit_ms` python của báo cáo, `status`, `source` (ngoài schema team:
-    ghi công CC BY 4.0).
+  * Một item mỗi (bài, ngôn ngữ đề) — `lang` en | vi | both (mặc định both): `language`, `title`, `statement` theo ngôn ngữ; test, starter, reference,
+    checker, limits giống hệt nhau. `id` = UUIDv5(`NAMESPACE`, "voxhire-bank:<mã bài>:<en|vi>"), `bank_id` = mã bài (nối các item của một bài).
+  * `limits.time_ms` = `time_limit_ms` python của báo cáo, `status`, `source` (ngoài schema team: ghi công CC BY 4.0).
 
-`check`: mỗi item — kiểm hình dạng; mỗi starter chạy hết mọi test không lỗi (output không xét); mỗi reference qua MỌI test theo `checker`, dưới
+`check`: mỗi item — kiểm hình dạng; các item cùng `bank_id` có test / code / checker / limits giống hệt nhau được chấm MỘT lần, kết quả ghi cho từng item
+(`judged_with`); mỗi starter chạy hết mọi test không lỗi (output không xét); mỗi reference qua MỌI test theo `checker`, dưới
 `limits.time_ms`. Python qua judge (`/run_stdin` python3); JavaScript: judge không có stdin cho JS nên chạy `node` CỤC BỘ (code do mình sinh, tin cậy) với
 hạn `time_ms` tính cả khởi động node — thời gian là số đo cục bộ.
 """
+import copy
+import hashlib
 import json
 import math
 import os
@@ -62,10 +66,13 @@ FLOAT_CHECKER = "float:1e-6"
 TEAM_LANGUAGES = ("python", "javascript", "java", "cpp")  # tập ngôn ngữ của schema team (SOW-03 §3.1)
 LANGS = tuple(codec.LANGS)  # ngôn ngữ mình xuất hiện tại (Java / C++: chờ T19)
 ADMIN_ONLY_FIELDS = ["reference_solution", "source", "tests[hidden=true]"]  # không bao giờ tới trình duyệt của ứng viên
+STATEMENT_LANGS = ("en", "vi")  # thứ tự các item của một bài; `--lang both` = cả hai
 SHOW = 5
 DESCRIPTION = (
     "VoxHire verified problem bank (ai-services/bank, sourced from deepmind/code_contests and checked against wrong solutions), exported to the "
-    "coding item format of SOW-03 §3.1 by `bank.cli export-team` (statement language: {lang}). Each item is kind=dsa with stdin/stdout tests; "
+    "coding item format of SOW-03 §3.1 by `bank.cli export-team`. Statement languages: {langs}. Each problem appears once per statement language, as "
+    "separate items with their own `id` and `language` (en | vi); the items of one problem share `bank_id` (the bank problem id, not sensitive) and "
+    "have identical tests, starter_code, reference_solution, checker and limits; only title and statement differ. Each item is kind=dsa with stdin/stdout tests; "
     "every starter reads the whole stdin as whitespace-separated tokens (arguments of solve in signature order: a scalar on one line, a list as "
     "its length then its elements, a list of lists as its length then one `k e1 ... ek` line per row). `status` is approved only for items "
     "approved after verification. ADMIN ONLY, never sent to a candidate's browser: `reference_solution`, `source` and every test with "
@@ -88,7 +95,7 @@ class ProblemExport:
     problem_id: str
     exported: bool
     reason: str = ""  # vì sao không xuất (exported = False)
-    item_id: "str | None" = None
+    item_ids: dict[str, str] = field(default_factory=dict)  # ngôn ngữ đề → id của item
     status: "str | None" = None  # approved | draft
     languages: list[str] = field(default_factory=list)
     reference_languages: list[str] = field(default_factory=list)
@@ -101,7 +108,7 @@ class ProblemExport:
     max_stdout_bytes: int = 0
     largest_dropped_stdin_bytes: int = 0
     tests_bytes: int = 0  # tổng stdin + stdout (UTF-8) của các test được giữ
-    item_bytes: int = 0  # JSON gọn (UTF-8) của item
+    item_bytes: dict[str, int] = field(default_factory=dict)  # ngôn ngữ đề → JSON gọn (UTF-8) của item
     warnings: list[str] = field(default_factory=list)
 
 
@@ -121,11 +128,15 @@ class ExportReport:
     def skipped(self) -> list[ProblemExport]:
         return [p for p in self.problems if not p.exported]
 
+    @property
+    def items(self) -> int:
+        return sum(len(p.item_ids) for p in self.exported)
+
     def to_dict(self) -> dict:
         return {
-            "file": self.out_path.name, "lang": self.lang, "include_unapproved": self.include_unapproved, "file_bytes": self.file_bytes,
-            "caps": {"stdin_bytes": STDIN_MAX_BYTES, "stdout_bytes": STDOUT_MAX_BYTES, "item_bytes": ITEM_MAX_BYTES},
-            "exported": len(self.exported), "skipped": len(self.skipped),
+            "file": self.out_path.name, "lang": self.lang, "statement_languages": _langs(self.lang), "include_unapproved": self.include_unapproved,
+            "file_bytes": self.file_bytes, "caps": {"stdin_bytes": STDIN_MAX_BYTES, "stdout_bytes": STDOUT_MAX_BYTES, "item_bytes": ITEM_MAX_BYTES},
+            "problems_exported": len(self.exported), "problems_skipped": len(self.skipped), "items": self.items,
             "problems": [asdict(p) for p in self.problems],
         }  # fmt: skip
 
@@ -140,8 +151,17 @@ def sibling(path: Path, kind: str) -> Path:
     return path.with_name(f"{path.stem}.{kind}.json")
 
 
-def item_id(problem_id: str) -> str:
-    return str(uuid.uuid5(NAMESPACE, f"voxhire-bank:{problem_id}"))
+def item_id(problem_id: str, language: str) -> str:
+    """Một item mỗi (bài, ngôn ngữ đề): hai item của cùng bài có id khác nhau, nối với nhau bằng `bank_id`."""
+    return str(uuid.uuid5(NAMESPACE, f"voxhire-bank:{problem_id}:{language}"))
+
+
+def _langs(lang: str) -> list[str]:
+    if lang == "both":
+        return list(STATEMENT_LANGS)
+    if lang in STATEMENT_LANGS:
+        return [lang]
+    raise ExportError(f"unsupported statement language {lang!r} (en | vi | both)")
 
 
 def _mb(n: int) -> float:
@@ -347,7 +367,8 @@ def _covers(problem: Problem) -> dict[str, str]:
         raise _Skip("tests/manifest.json is not valid; run verify again") from None
 
 
-def _export_problem(child: Path, data_dir: Path, lang: str, include_unapproved: bool, rec: ProblemExport) -> dict:
+def _export_problem(child: Path, data_dir: Path, langs: list[str], include_unapproved: bool, rec: ProblemExport) -> list[dict]:
+    """Các item của một bài, một item mỗi ngôn ngữ đề trong `langs`: test, starter, reference, checker, limits dùng chung; title / statement theo ngôn ngữ."""
     problem, report, approved = _load(child, include_unapproved)
     meta = problem.meta
     rec.problem_id = meta.id
@@ -377,11 +398,7 @@ def _export_problem(child: Path, data_dir: Path, lang: str, include_unapproved: 
         except codec.CodecError as e:
             raise _Skip(str(e)) from None
     topics = list(meta.topics)
-    item = {
-        "id": item_id(meta.id),
-        "kind": "dsa",
-        "title": getattr(meta.title, lang),
-        "statement": statement(meta, lang, checker, examples),
+    shared = {
         "difficulty": meta.difficulty,
         "topic": topics[0],
         "tags": list(dict.fromkeys(topics + list(meta.skills))),
@@ -395,16 +412,21 @@ def _export_problem(child: Path, data_dir: Path, lang: str, include_unapproved: 
         "status": "approved" if approved else "draft",
         "source": {k: getattr(meta.source, k) for k in ("dataset", "original_id", "url", "license", "attribution")},  # ngoài schema team: ghi công CC BY 4.0
     }
-    rec.exported, rec.item_id, rec.status, rec.checker = True, item["id"], item["status"], checker
+    out = []
+    for lang in langs:
+        head = {"id": item_id(meta.id, lang), "bank_id": meta.id, "kind": "dsa", "language": lang, "title": getattr(meta.title, lang), "statement": statement(meta, lang, checker, examples)}
+        out.append({**head, **shared})
+    rec.exported, rec.status, rec.checker = True, shared["status"], checker
+    rec.item_ids = {i["language"]: i["id"] for i in out}
+    rec.item_bytes = {i["language"]: _size(i) for i in out}
     rec.languages, rec.reference_languages = list(languages), list(refs)
-    rec.item_bytes = _size(item)
-    return item
+    return out
 
 
-def export(problems_root: Path, data_dir: Path, out_path: Path, lang: str = "en", include_unapproved: bool = False) -> ExportReport:
-    """Xuất mọi bài xuất được ra `out_path` (`{"description", "items"}`, ghi qua file tạm) và báo cáo `<tên>.export.json` cạnh nó. ExportError khi không có bài nào."""
-    if lang not in _TEXT:
-        raise ExportError(f"unsupported statement language {lang!r} (en | vi)")
+def export(problems_root: Path, data_dir: Path, out_path: Path, lang: str = "both", include_unapproved: bool = False) -> ExportReport:
+    """Xuất mọi bài xuất được ra `out_path` (`{"description", "admin_only_fields", "items"}`, ghi qua file tạm) và báo cáo `<tên>.export.json` cạnh nó.
+    `lang`: en | vi | both (mặc định: một item mỗi ngôn ngữ đề). ExportError khi không có bài nào."""
+    langs = _langs(lang)
     root, out_path = Path(problems_root), Path(out_path)
     if not root.is_dir():
         raise ExportError(f"problems root not found: {root}")
@@ -416,7 +438,7 @@ def export(problems_root: Path, data_dir: Path, out_path: Path, lang: str = "en"
             continue
         rec = ProblemExport(problem_id=problem_label(child), exported=False)
         try:
-            item = _export_problem(child, Path(data_dir), lang, include_unapproved, rec)
+            problem_items = _export_problem(child, Path(data_dir), langs, include_unapproved, rec)
             if rec.problem_id in seen:
                 raise _Skip("another package has the same problem id")
         except (_Skip, BuildError) as e:
@@ -424,13 +446,13 @@ def export(problems_root: Path, data_dir: Path, out_path: Path, lang: str = "en"
             records.append(rec)
             continue
         seen.add(rec.problem_id)
-        items.append(item)
+        items.extend(problem_items)
         records.append(rec)
     report = ExportReport(out_path, lang, include_unapproved, records)
     if not items:
         kept = f"\n(the previous {out_path} was left in place: it does not match the bank any more)" if out_path.exists() else ""
         raise ExportError(("no problem could be exported:\n" + "\n".join(f"  {r.problem_id}: {r.reason}" for r in records) if records else f"no problem package in {root}") + kept)
-    text = json.dumps({"description": DESCRIPTION.format(lang=lang), "admin_only_fields": ADMIN_ONLY_FIELDS, "items": items}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    text = json.dumps({"description": DESCRIPTION.format(langs=", ".join(langs)), "admin_only_fields": ADMIN_ONLY_FIELDS, "items": items}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     _atomic_write(out_path, text)
     sibling(out_path, "check").unlink(missing_ok=True)  # kết quả check-team của file cũ không còn nói về file này
     report.file_bytes = len(text.encode("utf-8"))
@@ -489,6 +511,10 @@ def item_errors(item: object) -> list[str]:
         errors.append("difficulty is not easy | medium | hard")
     if item.get("status") not in ("approved", "draft"):
         errors.append("status is not approved | draft")
+    if item.get("language") not in STATEMENT_LANGS:
+        errors.append(f"language is not {' | '.join(STATEMENT_LANGS)}")
+    if "bank_id" in item and not isinstance(item["bank_id"], str):
+        errors.append("bank_id is not a string")
     for section in ("## Input", "## Output", "## Example"):
         if section not in item["statement"]:
             errors.append(f"statement has no {section} section")
@@ -579,12 +605,42 @@ def _run(judge, node: "str | None", language: str, code: str, stdins: list[str],
 
 
 def _labels(path: Path) -> dict[str, str]:
-    """id của item → mã bài, từ báo cáo export cạnh file (nếu có): chỉ để gọi tên trong kết quả."""
+    """id của item → mã bài, từ báo cáo export cạnh file (nếu có), cho item không có `bank_id`: chỉ để gọi tên trong kết quả."""
     try:
         rep = json.loads(sibling(path, "export").read_text(encoding="utf-8"))
-        return {p["item_id"]: p["problem_id"] for p in rep["problems"] if p.get("item_id")}
-    except (OSError, ValueError, KeyError, TypeError):
+        return {i: p["problem_id"] for p in rep["problems"] for i in (p.get("item_ids") or {}).values()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
+
+
+JUDGED_FIELDS = ("languages", "starter_code", "reference_solution", "tests", "checker", "limits")
+JUDGING_NOTE = (
+    "Items with the same bank_id whose " + ", ".join(JUDGED_FIELDS) + " are identical (the en and vi items of one problem) are judged once; "
+    "the result is recorded for each of them, and `judged_with` names the item whose run it is."
+)
+
+
+def _fingerprint(item: dict) -> str:
+    return hashlib.sha256(json.dumps([item.get("bank_id"), *(item[k] for k in JUDGED_FIELDS)], sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _judge_item(item: dict, judge, node: "str | None", node_info: "str | None", stats: runs.RunStats) -> dict:
+    """Kết quả theo ngôn ngữ lập trình của một item (starter + reference)."""
+    stdins, stdouts = [t["stdin"] for t in item["tests"]], [t["stdout"] for t in item["tests"]]
+    time_ms, memory_mb = item["limits"]["time_ms"], item["limits"]["memory_mb"]
+    out: dict = {}
+    for language in item["languages"]:
+        lang = codec.LANGS.get(language)
+        limit = time_ms * (lang.time_factor if lang else 1)
+        measured = f"judge /run_stdin {lang.judge_language}" if lang and lang.judge_language else node_info if language == "javascript" else None
+        entry = out[language] = {"measured_by": measured, "time_limit_ms": limit}
+        for role, code, expected in (("starter", item["starter_code"][language], None), ("reference", item["reference_solution"].get(language), stdouts)):
+            if code is None:
+                entry[role] = {"ok": None, "skipped": "no reference"}
+                continue
+            outcomes = _run(judge, node, language, code, stdins, stdouts, limit, memory_mb, stats)
+            entry[role] = {"ok": None, "skipped": "node not installed" if language == "javascript" else "no runner for this language"} if outcomes is None else _summary(outcomes, expected, item["checker"])
+    return out
 
 
 def check(path: Path, judge, node: "str | None" = "auto", log: "Callable[[str], None] | None" = None) -> dict:
@@ -607,35 +663,29 @@ def check(path: Path, judge, node: "str | None" = "auto", log: "Callable[[str], 
     node_info = f"local node {_node_version(node)} (measured locally, not by the judge)" if node else None
     stats = runs.RunStats()
     results = []
+    judged: dict[str, tuple[str, dict]] = {}  # dấu vân tay → (id của item đã chạy, kết quả)
     for item in items:
-        res = {"id": item.get("id") if isinstance(item, dict) else None, "problem_id": None, "title": None, "errors": item_errors(item), "languages": {}}
+        res = {"id": item.get("id") if isinstance(item, dict) else None, "problem_id": None, "language": None, "title": None, "errors": item_errors(item), "languages": {}}
         results.append(res)
         if res["errors"]:
             res["ok"] = False
             log(f"{res['id']}: invalid item ({'; '.join(res['errors'][:SHOW])})")
             continue
-        res["problem_id"], res["title"] = labels.get(item["id"]), item["title"]
-        stdins, stdouts = [t["stdin"] for t in item["tests"]], [t["stdout"] for t in item["tests"]]
-        time_ms, memory_mb = item["limits"]["time_ms"], item["limits"]["memory_mb"]
-        for language in item["languages"]:
-            lang = codec.LANGS.get(language)
-            limit = time_ms * (lang.time_factor if lang else 1)
-            measured = f"judge /run_stdin {lang.judge_language}" if lang and lang.judge_language else node_info if language == "javascript" else None
-            entry = {"measured_by": measured, "time_limit_ms": limit}
-            res["languages"][language] = entry
-            for role, code, expected in (("starter", item["starter_code"][language], None), ("reference", item["reference_solution"].get(language), stdouts)):
-                if code is None:
-                    entry[role] = {"ok": None, "skipped": "no reference"}
-                    continue
-                outcomes = _run(judge, node, language, code, stdins, stdouts, limit, memory_mb, stats)
-                entry[role] = {"ok": None, "skipped": "node not installed" if language == "javascript" else "no runner for this language"} if outcomes is None else _summary(outcomes, expected, item["checker"])
+        bank_id = item.get("bank_id")
+        res["problem_id"], res["language"], res["title"] = bank_id if isinstance(bank_id, str) else labels.get(item["id"]), item["language"], item["title"]
+        key = _fingerprint(item)
+        if key not in judged:
+            judged[key] = (item["id"], _judge_item(item, judge, node, node_info, stats))
+        res["judged_with"], languages = judged[key]
+        res["languages"] = copy.deepcopy(languages)
         roles = [r for e in res["languages"].values() for r in (e["starter"], e["reference"])]
         ran_reference = any(e["reference"].get("ok") is True for e in res["languages"].values())
         res["ok"] = all(r.get("ok") is not False for r in roles) and ran_reference  # phải có ít nhất một reference đã thực sự chạy và đạt
         if not ran_reference:
             res["not_checked"] = "no reference solution was run (language without a runner, or node missing)"
-        log(f"{res['problem_id'] or res['id']}: {'ok' if res['ok'] else 'FAIL'}")
+        log(f"{res['problem_id'] or res['id']} {res['language']}: {'ok' if res['ok'] else 'FAIL'}")
     return {
         "file": path.name, "items": len(results), "ok": sum(1 for r in results if r["ok"]), "failed": sum(1 for r in results if not r["ok"]),
+        "problems_judged": len(judged), "judging": JUDGING_NOTE,
         "judge": judge_info, "node": node_info, "judge_calls": stats.judge_calls, "results": results,
     }  # fmt: skip

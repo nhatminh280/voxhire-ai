@@ -251,8 +251,8 @@ def _mb(nbytes: int) -> str:
 
 
 @command(
-    "export-team", "xuất các bài đã kiểm định sang định dạng coding của team (SOW-03 §3.1: stdin/stdout, starter python/javascript gọi solve); mặc định chỉ bài pass, còn mới, đã `approve`; ghi bank/dist/team/coding.json + coding.export.json",
-    arg("--lang", choices=["en", "vi"], default="en", help="ngôn ngữ của title / statement (mặc định en)"),
+    "export-team", "xuất các bài đã kiểm định sang định dạng coding của team (SOW-03 §3.1: stdin/stdout, starter python/javascript gọi solve; một item mỗi ngôn ngữ đề, nối bằng bank_id); mặc định chỉ bài pass, còn mới, đã `approve`; ghi bank/dist/team/coding.json + coding.export.json",
+    arg("--lang", choices=["en", "vi", "both"], default="both", help="ngôn ngữ của title / statement: một item mỗi ngôn ngữ (mặc định both: en + vi)"),
     arg("--include-unapproved", action="store_true", help="thêm bài pass chưa duyệt, với status: draft"),
     arg("--out", type=Path, default=None, help="file ghi (mặc định bank/dist/team/coding.json)"),
 )  # fmt: skip
@@ -268,12 +268,12 @@ def cmd_export_team(args: argparse.Namespace) -> int:
         kept, dropped = sum(p.tests_kept.values()), sum(p.tests_dropped.values())
         drop = ", ".join(f"{g} {n}" for g, n in p.tests_dropped.items() if n) or "none"
         print(
-            f"  {p.problem_id} -> {p.item_id[:8]} {p.status}: {kept} tests ({p.hidden} hidden; " + " ".join(f"{g}={n}" for g, n in p.tests_kept.items())
-            + f"), dropped {dropped} ({drop}; by stdin / stdout cap / item budget: {p.dropped_by_cap['stdin']} / {p.dropped_by_cap['stdout']} / {p.dropped_by_cap['budget']}), max stdin {p.max_stdin_bytes} B, tests {_mb(p.tests_bytes)}, item {_mb(p.item_bytes)}, {p.checker}, {', '.join(p.languages)}"
+            f"  {p.problem_id} -> " + ", ".join(f"{lang} {i[:8]}" for lang, i in p.item_ids.items()) + f" {p.status}: {kept} tests ({p.hidden} hidden; " + " ".join(f"{g}={n}" for g, n in p.tests_kept.items())
+            + f"), dropped {dropped} ({drop}; by stdin / stdout cap / item budget: {p.dropped_by_cap['stdin']} / {p.dropped_by_cap['stdout']} / {p.dropped_by_cap['budget']}), max stdin {p.max_stdin_bytes} B, tests {_mb(p.tests_bytes)}, item {' / '.join(_mb(n) for n in p.item_bytes.values())}, {p.checker}, {', '.join(p.languages)}"
         )  # fmt: skip
         for w in p.warnings:
             print(f"    warning: {w}")
-    print(f"{out}: {len(rep.exported)} items ({sum(p.status == 'draft' for p in rep.exported)} draft), {len(rep.skipped)} skipped, {_mb(rep.file_bytes)} (report {sibling(out, 'export').name})")
+    print(f"{out}: {rep.items} items from {len(rep.exported)} problems ({sum(p.status == 'draft' for p in rep.exported)} draft problems), {len(rep.skipped)} problems skipped, {_mb(rep.file_bytes)} (report {sibling(out, 'export').name})")
     return 0
 
 
@@ -301,7 +301,7 @@ def cmd_check_team(args: argparse.Namespace) -> int:
     out = team.sibling(path, "check")
     pipeline._atomic_write(out, json.dumps(result, indent=1, ensure_ascii=False) + "\n")
     for r in result["results"]:
-        name = r["problem_id"] or r["id"]
+        name = f"{r['problem_id'] or r['id']} {r['language'] or ''}".rstrip()
         if r["errors"]:
             print(f"  {name}: FAIL invalid item: {'; '.join(r['errors'])}")
             continue
@@ -314,8 +314,9 @@ def cmd_check_team(args: argparse.Namespace) -> int:
                 else:
                     bad = {k: v for k, v in s["statuses"].items() if k != "ok"}
                     parts.append(f"{lang} {role} " + ("ok" if s["ok"] else "FAIL " + ", ".join(f"{k} {v}" for k, v in bad.items()) + f" (first test #{s['first_failed_test']})") + f" max {s['max_time_ms']} ms")
-        print(f"  {name}: {'ok' if r['ok'] else 'FAIL'} - " + "; ".join(parts) + (f" ({r['not_checked']})" if r.get("not_checked") else ""))
-    print(f"check-team {path.name}: {result['ok']} ok, {result['failed']} failed of {result['items']} items; judge calls {result['judge_calls']}; javascript: {result['node'] or 'skipped (node not installed)'} -> {out}")
+        shared = f" (result of {r['judged_with'][:8]}: same tests and code)" if r.get("judged_with") not in (None, r["id"]) else ""
+        print(f"  {name}: {'ok' if r['ok'] else 'FAIL'} - " + "; ".join(parts) + (f" ({r['not_checked']})" if r.get("not_checked") else "") + shared)
+    print(f"check-team {path.name}: {result['ok']} ok, {result['failed']} failed of {result['items']} items ({result['problems_judged']} judged once each); judge calls {result['judge_calls']}; javascript: {result['node'] or 'skipped (node not installed)'} -> {out}")
     return 0 if result["failed"] == 0 else 1
 
 
