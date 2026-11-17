@@ -1,1 +1,1 @@
-{"expected":2,"inputs":[["aba","abcde","aba"]]}
+{"expected":0,"inputs":[["ab","cd"]]}
