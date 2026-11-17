@@ -332,6 +332,28 @@
    "origin": "generator",
    "stored": false,
    "regen": null
+  },
+  {
+   "id": "large/004",
+   "group": "large",
+   "sha256": "4f38cbcb3c46ba74530e207d27909bb96574e14f7e7415e8a2eff8434cb500bf",
+   "inputs_sha256": "6cfaab26f22a0ad7138d8262890115024f1256285c36a93d852d70c5a8172bf7",
+   "bytes": 220919,
+   "covers": "export-size: n=29000, shuffled 0..n-1 with 6 values lowered by 1 (reach n, answers <= 8)",
+   "origin": "generator",
+   "stored": false,
+   "regen": null
+  },
+  {
+   "id": "large/005",
+   "group": "large",
+   "sha256": "73a3dafa65ee19e9403103c0cef447bbb6b216cb17b48a57c2ead2160e455027",
+   "inputs_sha256": "636fb10bc498472732da40ca548c7016fc27c63a4c8eef5112d4bc9cb2ff301f",
+   "bytes": 186919,
+   "covers": "export-size: n=24000, shuffled 0..17999 plus 6000 values in 18001..n (answers -1 from k=18001)",
+   "origin": "generator",
+   "stored": false,
+   "regen": null
   }
  ]
 }

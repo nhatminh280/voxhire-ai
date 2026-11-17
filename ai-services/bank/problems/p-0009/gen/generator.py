@@ -25,6 +25,23 @@ def _staircase(rng: random.Random, n: int, p_down: float) -> list[int]:
     return out
 
 
+def _perm_bumps(rng: random.Random, n: int, bumps: int) -> list[int]:
+    """Shuffled 0..n-1 where `bumps` values i are replaced by i - 1: each bump leaves a gap at i filled from i - 1 at cost 1,
+    so every reach 0..n is possible and every answer stays a single digit (<= bumps + 2)."""
+    out = list(range(n))
+    for i in rng.sample(range(1, n), bumps):
+        out[i] = i - 1
+    rng.shuffle(out)
+    return out
+
+
+def _reach_then_wall(rng: random.Random, n: int, reach: int) -> list[int]:
+    """Shuffled 0..reach-1 plus n - reach values in reach+1..n (they can never help): answers 1, ..., 1, 0, then -1 from reach+1."""
+    out = list(range(reach)) + [rng.randint(reach + 1, n) for _ in range(n - reach)]
+    rng.shuffle(out)
+    return out
+
+
 def _blocks(rng: random.Random, n_blocks: int, hi: int) -> list[int]:
     out = []
     for _ in range(n_blocks):
@@ -72,13 +89,22 @@ def _edge(rng: random.Random) -> list[dict]:
 
 
 def _large(rng: random.Random) -> list[dict]:
-    # Only 3 tests: every answer list has n + 1 values of up to 11 digits, so one large test is about 3 MB of JSON and the
-    # whole test set must stay under the judge's 12 MiB request body.
-    return [
+    # Only 3 tests at the limit: every answer list has n + 1 values of up to 11 digits, so one such test is about 3 MB of
+    # JSON and the whole test set must stay under the judge's 12 MiB request body.
+    tests = [
         {"inputs": [[0] * MAX_N], "covers": "n=2*10^5, all zeros: reach n, answers up to n(n-1)/2 ~ 2*10^10"},
         {"inputs": [_uniform(rng, MAX_N, 9)], "covers": "n=2*10^5, random values 0..9: deep stack of spares, reach n"},
         {"inputs": [_staircase(rng, MAX_N, 0.3)], "covers": "n=2*10^5, random staircase: every reach possible, spares move far"},
     ]
+    # export-size (bản bổ sung mục 11): the team stdin/stdout format keeps a test only with stdin <= 1 MiB and stdout
+    # <= 60 000 bytes. The n + 1 answers are printed on one line, so they must be single digits ("d " = 2 bytes) or -1
+    # (3 bytes): n = 29 000 single digits -> 58 002 bytes; 18 000 ones + 6 000 "-1" -> 54 002 bytes. stdin ~ 0.16 MB.
+    # Still Theta(n^2) work for a from-scratch-per-k solution (about n^2 / 2 = 4*10^8 steps).
+    tests.append({"inputs": [_perm_bumps(rng, 29_000, 6)],
+                  "covers": "export-size: n=29000, shuffled 0..n-1 with 6 values lowered by 1 (reach n, answers <= 8)"})
+    tests.append({"inputs": [_reach_then_wall(rng, 24_000, 18_000)],
+                  "covers": "export-size: n=24000, shuffled 0..17999 plus 6000 values in 18001..n (answers -1 from k=18001)"})
+    return tests
 
 
 def generate(group: str, rng: random.Random) -> list[dict]:
