@@ -1,0 +1,154 @@
+{
+  "id": "p-0011",
+  "version": 1,
+  "title": {
+    "vi": "Marathon đọc sách",
+    "en": "Reading Marathon"
+  },
+  "statement": {
+    "vi": "Lan đang tự học một ngoại ngữ và đặt mục tiêu đọc hết `n` cuốn truyện song ngữ. Mỗi cuốn gồm nhiều chương phải đọc đúng theo thứ tự in trong sách; `books[i][j]` là **độ khó** của chương thứ `j` (đánh số từ `0`) trong cuốn thứ `i`.\n\nKhả năng của Lan được đo bằng một số nguyên duy nhất: **trình độ**. Lan đọc được một chương khi và chỉ khi trình độ hiện tại của cô **lớn hơn hẳn** độ khó của chương đó (bằng nhau là không đọc được). Mỗi khi đọc xong một chương, trình độ của Lan tăng thêm đúng `1`.\n\nLan được tự chọn thứ tự đọc các cuốn, mỗi cuốn đọc đúng một lần. Nhưng đã mở cuốn nào thì phải đọc liền một mạch mọi chương của cuốn đó, từ chương đầu đến chương cuối, không được bỏ dở để chuyển sang cuốn khác. Gặp một chương không đọc được là thất bại.\n\nViết hàm `solution(books)` trả về trình độ ban đầu **nhỏ nhất** giúp Lan đọc xong toàn bộ `n` cuốn.",
+    "en": "Lan is teaching herself a new language and wants to finish `n` bilingual story books. Each book is split into chapters that must be read in the printed order; `books[i][j]` is the **difficulty** of chapter `j` (0-based) of book `i`.\n\nLan's ability is measured by a single integer, her **reading level**. She can read a chapter if and only if her current level is **strictly greater** than the chapter's difficulty (an equal value is not enough). Every time she finishes a chapter, her level goes up by exactly `1`.\n\nShe may read the books in any order she likes, each book exactly once. However, once she opens a book she must read all of its chapters in one go, from the first to the last, without switching to another book halfway. Meeting a chapter she cannot read means she fails.\n\nWrite a function `solution(books)` that returns the **smallest** starting reading level that lets Lan finish all `n` books."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (tham lam + sắp xếp, O(K + n log n) với K = tổng số chương): chương j của một cuốn được đọc khi trình độ đã tăng thêm j kể từ lúc mở cuốn, nên trình độ tối thiểu khi MỞ cuốn i là r_i = max_j(books[i][j] − j) + 1 (\"ngưỡng vào\" của cuốn). Mỗi cuốn tóm lại thành cặp (r_i, k_i = len(books[i])). Trình độ chỉ tăng, nên đọc các cuốn theo r tăng dần là tối ưu (lập luận trao đổi: đổi chỗ hai cuốn kề nhau mà cuốn trước có r lớn hơn không bao giờ làm điều kiện khó hơn). Theo thứ tự đó, nếu S_i là số chương đã đọc trước cuốn i thì cần x + S_i ≥ r_i, nên đáp án = max_i(r_i − S_i). Cách khác: tìm nhị phân trên x ∈ [1, 10^9 + 1] và kiểm bằng cách mô phỏng theo thứ tự đã sắp, O(K + n log n + n log V).\nGợi ý: (1) Nếu chỉ có một cuốn, trình độ lúc bắt đầu cần ít nhất bao nhiêu? Ở chương j trình độ đã là bao nhiêu? (2) Khi đã biết \"ngưỡng vào\" của từng cuốn, nên đọc cuốn nào trước? Vì sao? (3) Với thứ tự đó, làm sao tính đáp án mà không thử từng giá trị bắt đầu?\nBẫy hay gặp: quên dấu lớn hơn hẳn (thiếu +1); lấy ngưỡng vào = độ khó lớn nhất + 1 mà quên trình độ tăng dần trong cuốn; sắp theo chương khó nhất hoặc theo chương đầu thay vì theo ngưỡng vào; đọc theo thứ tự đầu vào; quên cộng số chương của các cuốn đọc trước; lệch chỉ số khi trừ j (j từ 0 hay từ 1); cận trên tìm nhị phân nhỏ hơn 10^9 + 1; chọn cuốn có ngưỡng nhỏ nhất bằng vòng lặp O(n²) hoặc tăng trình độ từng đơn vị rồi mô phỏng — quá chậm với n = 10^5.",
+    "en": "Solution (greedy + sorting, O(K + n log n) with K = total number of chapters): chapter j of a book is read once the level has grown by j since the book was opened, so the minimum level when OPENING book i is r_i = max_j(books[i][j] − j) + 1 (the book's \"entry requirement\"). Each book reduces to the pair (r_i, k_i = len(books[i])). The level only grows, so reading books in increasing order of r is optimal (exchange argument: swapping two adjacent books where the first has the larger r never makes the conditions harder). In that order, with S_i = chapters read before book i, we need x + S_i ≥ r_i, so the answer is max_i(r_i − S_i). Alternative: binary search on x in [1, 10^9 + 1] and check by simulating the sorted order, O(K + n log n + n log V).\nHints: (1) With a single book, how high must the starting level be? What is the level when chapter j is reached? (2) Once each book's entry requirement is known, which book should be read first, and why? (3) Given that order, how can you get the answer without trying every starting value?\nCommon pitfalls: forgetting that the comparison is strict (missing +1); using the hardest chapter + 1 as the entry requirement and ignoring the growth inside a book; sorting by the hardest chapter or by the first chapter instead of by the entry requirement; reading in input order; forgetting the chapters of books read earlier; off-by-one in the index subtracted (0-based vs 1-based j); a binary-search upper bound below 10^9 + 1; picking the smallest requirement by an O(n²) scan, or raising the start one unit at a time and simulating — too slow for n = 10^5."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": [
+    "greedy",
+    "sorting-binary-search"
+  ],
+  "skills": [
+    "greedy",
+    "sorting",
+    "binary-search",
+    "arrays"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "books",
+        "type": "list[list[int]]"
+      }
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 ≤ n = len(books) ≤ 10^5; 1 ≤ len(books[i]) ≤ 10^5; tổng số chương của mọi cuốn (tổng các len(books[i])) ≤ 10^5; 1 ≤ books[i][j] ≤ 10^9. Độ khó có thể trùng nhau, trong một cuốn hay giữa các cuốn.",
+    "en": "1 ≤ n = len(books) ≤ 10^5; 1 ≤ len(books[i]) ≤ 10^5; the total number of chapters over all books (the sum of len(books[i])) is ≤ 10^5; 1 ≤ books[i][j] ≤ 10^9. Difficulties may repeat, within a book or across books."
+  },
+  "limits": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "name": "len(books[i])",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "name": "sum(len(books[i]))",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "name": "books[i][j]",
+      "min": 1,
+      "max": 1000000000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          [
+            3,
+            1,
+            6
+          ],
+          [
+            2
+          ]
+        ]
+      ],
+      "output": 4,
+      "explanation": {
+        "vi": "Bắt đầu với trình độ 4, đọc cuốn 1 trước: 4 > 2 → 5. Rồi cuốn 0: 5 > 3 → 6, 6 > 1 → 7, 7 > 6 → 8. Với trình độ 3: đọc cuốn 0 trước thì vấp ngay (3 không lớn hơn 3); đọc cuốn 1 trước (3 > 2 → 4) rồi cuốn 0 (4 > 3 → 5, 5 > 1 → 6) thì đến chương độ khó 6 trình độ mới là 6, không đủ.",
+        "en": "Start at level 4 and read book 1 first: 4 > 2 → 5. Then book 0: 5 > 3 → 6, 6 > 1 → 7, 7 > 6 → 8. At level 3: reading book 0 first fails at once (3 is not greater than 3); reading book 1 first (3 > 2 → 4) and then book 0 (4 > 3 → 5, 5 > 1 → 6) reaches the difficulty-6 chapter at level 6, which is not enough."
+      }
+    },
+    {
+      "inputs": [
+        [
+          [
+            7
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            1,
+            9,
+            2
+          ]
+        ]
+      ],
+      "output": 6,
+      "explanation": {
+        "vi": "Với trình độ 6, đọc theo thứ tự cuốn 1, cuốn 0, cuốn 2: 6 > 4 → 7 > 4 → 8; 8 > 7 → 9; 9 > 1 → 10 > 9 → 11 > 2 → 12. Với trình độ 5 thì mọi thứ tự đều hỏng: mở cuốn 0 trước thì 5 ≤ 7; mở cuốn 2 trước thì đến chương độ khó 9 trình độ mới là 6; mở cuốn 1 trước thì trình độ thành 7, sau đó cuốn 0 cần hơn 7, còn cuốn 2 đến chương độ khó 9 với trình độ 8.",
+        "en": "At level 6, read book 1, then book 0, then book 2: 6 > 4 → 7 > 4 → 8; 8 > 7 → 9; 9 > 1 → 10 > 9 → 11 > 2 → 12. At level 5 every order fails: opening book 0 first gives 5 ≤ 7; opening book 2 first reaches the difficulty-9 chapter at level 6; opening book 1 first leaves the level at 7, and then book 0 needs more than 7 while book 2 reaches its difficulty-9 chapter at level 8."
+      }
+    },
+    {
+      "inputs": [
+        [
+          [
+            10,
+            12,
+            11
+          ]
+        ]
+      ],
+      "output": 12,
+      "explanation": {
+        "vi": "Chỉ có một cuốn. Bắt đầu với 12: 12 > 10 → 13 > 12 → 14 > 11. Bắt đầu với 11 thì sau chương đầu trình độ là 12, không lớn hơn độ khó 12 của chương tiếp theo.",
+        "en": "There is only one book. Starting at 12: 12 > 10 → 13 > 12 → 14 > 11. Starting at 11, the level after the first chapter is 12, which is not greater than the next chapter's difficulty 12."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1561_C. Deep Down Below",
+    "url": "https://codeforces.com/contest/1561/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1561C \"Deep Down Below\" via the DeepMind CodeContests dataset (CC BY 4.0); story, names and examples rewritten, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
