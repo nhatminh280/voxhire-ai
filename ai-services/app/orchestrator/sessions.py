@@ -379,9 +379,12 @@ class SessionStore(SweepMixin):
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
 
-    async def get(self, interview_id: str) -> SessionView:
+    async def get(self, interview_id: str, *, caller: str | None = None) -> SessionView:
+        """The session view. ``caller="worker"`` (the worker-key GET over HTTP) is a sighting of the worker: it
+        restarts the worker-lost watch like the end of a worker call (spec 3.6, the keepalive of a worker that is
+        waiting on a long turn). Nothing else changes: no event, no FSM step, no checkpoint, no webhook."""
         self._check_id(interview_id)
-        async with self._lock(interview_id):
+        async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
             return await self._view(await self._open(interview_id))
 
     async def vocabulary(self, interview_id: str) -> SessionVocabulary:

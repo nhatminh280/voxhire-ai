@@ -686,6 +686,50 @@ async def test_worker_back_resets_the_watch(store, clock):
     assert (await store.sweep_due()).worker_lost == 1  # a new one
 
 
+async def test_worker_get_refreshes_the_watch_and_a_backend_get_does_not(store, clock):
+    """F1: a worker-key GET is a sighting (keepalive); a backend GET is not. No FSM step, no checkpoint, no webhook."""
+    sid = await _screening_ai_with_worker(store)
+    clock.advance(10)
+    await store.get(sid, caller="backend")
+    assert store._watch[sid].last_at != clock()  # not a sighting
+    await store.get(sid, caller="worker")
+    assert store._watch[sid].last_at == clock() and store._watch[sid].stage == 0
+    clock.advance(10)  # 20 s since the worker's tick, 10 s since its GET
+    assert (await store.sweep_due()).worker_lost == 0
+    clock.advance(6)  # 16 s since the GET
+    assert (await store.sweep_due()).worker_lost == 1
+
+
+async def test_backend_get_alone_does_not_keep_the_worker_alive(store, clock):
+    sid = await _screening_ai_with_worker(store)
+    for _ in range(3):
+        clock.advance(5)
+        await store.get(sid, caller="backend")
+        await store.get(sid)  # no caller (internal reads)
+    assert (await store.sweep_due()).worker_lost == 1  # 15 s of worker silence
+
+
+async def test_worker_get_resets_stage_after_the_notice(store, clock):
+    sid = await _oa_with_worker(store)
+    clock.advance(16)
+    assert (await store.sweep_due()).worker_lost == 1
+    await store.get(sid, caller="worker")
+    assert store._watch[sid].stage == 0
+
+
+async def test_worker_get_changes_no_state_and_queues_no_webhook(store, clock):
+    sid = await _screening_ai_with_worker(store)
+    before = await store.get(sid)
+    clock.advance(5)
+    after = await store.get(sid, caller="worker")
+    assert after == before  # same state, same webhook sequence number: nothing was applied or queued
+
+
+async def test_worker_get_of_an_unknown_session_still_raises_keyerror(store):
+    with pytest.raises(KeyError):
+        await store.get("nope-1", caller="worker")
+
+
 async def test_worker_tick_that_changes_nothing_still_counts(store, clock):
     sid = await _oa_with_worker(store)
     for _ in range(4):  # idle ticks write no checkpoint but are worker events
