@@ -2,52 +2,160 @@
 
 Sinh bởi `bank/cli.py report` từ `report.json` của từng bài (không sửa tay). Chỉ có số đếm và mã bài / mã lời giải / mã test; không có code hay dữ liệu test.
 
-- Số bài: 3 (pass 2, fail 1, báo cáo cũ 0, chưa kiểm định 0); đã duyệt 0.
-- Judge: 1.0.0 (build 81178b69d6ed6547). Lần kiểm định mới nhất: 2026-11-17T01:14:31Z.
+- Số bài: 30 (pass 30, fail 0, báo cáo cũ 0, chưa kiểm định 0); đã duyệt 0.
+- Judge: 1.0.0 (build 81178b69d6ed6547). Lần kiểm định mới nhất: 2026-11-17T11:28:48Z.
 
 ## Tổng quan từng bài
 
 | Mã | Cấp / độ khó | Chủ đề | Test sample/basic/edge/large | Test có mục tiêu | TL python / js (ms) | Ngôn ngữ | Trạng thái | Lý do (khi fail) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| p-0001 | junior / medium | hash-table | 4/9/17/4 | 0 | 1000 / 1000 | python, javascript | fail | step6: 6 of 40 correct solutions are falsely rejected (15.0% > 1%; the tests, the checker or the time limit may be wrong): solutions/correct/008.py on edge/016, solutions/correct/010.py on edge/016, solutions/correct/012.java on edge/016, solutions/correct/017.py on edge/016, solutions/correct/031.… |
-| p-0002 | mid / medium | greedy, sorting-binary-search | 6/9/15/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
-| p-0003 | senior / hard | dynamic-programming | 4/9/14/4 | 0 | 1000 / 1000 | python, javascript | pass | — |
-| **Tổng** | — | — | 14/27/46/13 | 0 | — | — | pass 2, fail 1, báo cáo cũ 0 | — |
+| p-0001 | junior / easy | hash-table | 4/9/17/4 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0002 | mid / medium | greedy, sorting-binary-search | 3/9/15/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0003 | senior / hard | dynamic-programming | 3/9/14/4 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0004 | junior / easy | hash-table, greedy, array-string | 4/9/16/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0005 | mid / medium | array-string | 4/10/18/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0006 | senior / hard | stack-queue, array-string | 4/9/20/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0007 | junior / easy | hash-table, array-string | 4/9/15/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0008 | mid / medium | dynamic-programming, array-string | 3/8/14/4 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0009 | senior / hard | greedy, stack-queue | 3/9/15/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0010 | junior / easy | graph-bfs-dfs, array-string | 3/9/17/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0011 | mid / medium | greedy, sorting-binary-search | 3/9/16/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0012 | senior / hard | greedy, stack-queue | 3/9/14/4 | 0 | 1188 / 1000 | python, javascript | pass | — |
+| p-0013 | junior / easy | sorting-binary-search | 4/9/17/5 | 0 | 1000 / — | python (bỏ javascript: test edge/002 has an integer beyond ±(2^53 − 1) in its inputs: JavaScript cannot represent it (the judge answers 422 unsafe_integer)) | pass | — |
+| p-0014 | mid / medium | greedy, sorting-binary-search | 4/11/18/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0015 | senior / hard | graph-bfs-dfs | 3/9/14/5 | 0 | 1323 / 1000 | python, javascript | pass | — |
+| p-0016 | junior / easy | two-pointers-sliding-window, array-string | 4/9/17/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0017 | mid / medium | graph-bfs-dfs, hash-table | 2/9/14/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0018 | senior / hard | graph-bfs-dfs | 3/9/16/5 | 0 | 1173 / 1000 | python, javascript | pass | — |
+| p-0019 | junior / easy | sorting-binary-search, hash-table, greedy | 3/10/19/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0020 | mid / medium | two-pointers-sliding-window, greedy, array-string | 3/10/18/5 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0021 | senior / hard | sorting-binary-search, greedy | 3/8/16/7 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0022 | junior / easy | array-string, greedy | 3/8/15/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0023 | mid / medium | array-string, greedy | 3/9/19/7 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0024 | senior / hard | sorting-binary-search, two-pointers-sliding-window | 2/10/15/4 | 0 | 1431 / 1000 | python, javascript | pass | — |
+| p-0025 | junior / easy | greedy, array-string | 3/8/16/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0026 | mid / medium | dynamic-programming, array-string | 3/10/16/5 | 0 | 1671 / 1000 | python, javascript | pass | — |
+| p-0027 | senior / hard | hash-table, array-string | 3/9/16/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0028 | junior / easy | sorting-binary-search, array-string | 4/10/16/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0029 | mid / medium | greedy, sorting-binary-search | 3/8/19/6 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| p-0030 | senior / hard | hash-table, array-string | 3/9/14/4 | 0 | 1000 / 1000 | python, javascript | pass | — |
+| **Tổng** | — | — | 97/273/486/158 | 0 | — | — | pass 30, fail 0, báo cáo cũ 0 | — |
 
 ## Kill rate (lời giải sai)
 
 | Mã | W chạy được | Kill rate vòng 0 (trước test có mục tiêu) | Baseline gốc (public+private) | Baseline gốc+generated | Kill rate cuối (lạc quan) | Tương đương (có thể) | Unverified | Vòng (test có mục tiêu) | original_killers_unresolved |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| p-0001 | 28 | 100.0% (27/27) | 11.1% (3/27) | 63.0% (17/27) | 100.0% (27/27) | 1 | 0 | 0 | 0 |
-| p-0002 | 30 | 100.0% (30/30) | 26.7% (8/30) | 46.7% (14/30) | 100.0% (30/30) | 0 | 0 | 0 | 0 |
-| p-0003 | 28 | 100.0% (28/28) | 71.4% (20/28) | 89.3% (25/28) | 100.0% (28/28) | 0 | 0 | 0 | 0 |
-| **Tổng** | 86 | 100.0% (85/85) | 36.5% (31/85) | 65.9% (56/85) | 100.0% (85/85) | 1 | 0 | 0 | 0 |
+| p-0001 | — | — | — | — | — | — | — | — | — |
+| p-0002 | — | — | — | — | — | — | — | — | — |
+| p-0003 | — | — | — | — | — | — | — | — | — |
+| p-0004 | — | — | — | — | — | — | — | — | — |
+| p-0005 | — | — | — | — | — | — | — | — | — |
+| p-0006 | — | — | — | — | — | — | — | — | — |
+| p-0007 | — | — | — | — | — | — | — | — | — |
+| p-0008 | — | — | — | — | — | — | — | — | — |
+| p-0009 | — | — | — | — | — | — | — | — | — |
+| p-0010 | — | — | — | — | — | — | — | — | — |
+| p-0011 | — | — | — | — | — | — | — | — | — |
+| p-0012 | — | — | — | — | — | — | — | — | — |
+| p-0013 | — | — | — | — | — | — | — | — | — |
+| p-0014 | — | — | — | — | — | — | — | — | — |
+| p-0015 | — | — | — | — | — | — | — | — | — |
+| p-0016 | — | — | — | — | — | — | — | — | — |
+| p-0017 | — | — | — | — | — | — | — | — | — |
+| p-0018 | — | — | — | — | — | — | — | — | — |
+| p-0019 | — | — | — | — | — | — | — | — | — |
+| p-0020 | — | — | — | — | — | — | — | — | — |
+| p-0021 | — | — | — | — | — | — | — | — | — |
+| p-0022 | — | — | — | — | — | — | — | — | — |
+| p-0023 | — | — | — | — | — | — | — | — | — |
+| p-0024 | — | — | — | — | — | — | — | — | — |
+| p-0025 | — | — | — | — | — | — | — | — | — |
+| p-0026 | — | — | — | — | — | — | — | — | — |
+| p-0027 | — | — | — | — | — | — | — | — | — |
+| p-0028 | — | — | — | — | — | — | — | — | — |
+| p-0029 | — | — | — | — | — | — | — | — | — |
+| p-0030 | — | — | — | — | — | — | — | — | — |
+| **Tổng** | — | — | — | — | — | — | — | — | — |
+
+Không đo kill rate (bước 5 rút gọn `--no-kill`: chỉ kiểm lời giải chậm bị loại ở large; người dùng chọn cách B, 17/11/2026): p-0001, p-0002, p-0003, p-0004, p-0005, p-0006, p-0007, p-0008, p-0009, p-0010, p-0011, p-0012, p-0013, p-0014, p-0015, p-0016, p-0017, p-0018, p-0019, p-0020, p-0021, p-0022, p-0023, p-0024, p-0025, p-0026, p-0027, p-0028, p-0029, p-0030.
 
 ## Loại nhầm lời giải đúng (false rejection)
 
 | Mã | Loại nhầm của mình | Loại nhầm baseline (test gốc, bước 1) | slow_only | truly_wrong (nhãn) | step6_exclusions |
 | --- | --- | --- | --- | --- | --- |
-| p-0001 | 15.0% (6/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0001 | 0.0% (0/34) | 0.0% (0/40) | 0 | 0 | 6 |
 | p-0002 | 0.0% (0/36) | 10.0% (4/40) | 0 | 0 | 0 |
 | p-0003 | 0.0% (0/36) | 10.0% (4/40) | 0 | 0 | 0 |
-| **Tổng** | 5.4% (6/112) | 6.7% (8/120) | 0 | 0 | 0 |
+| p-0004 | 0.0% (0/38) | 5.0% (2/40) | 0 | 0 | 0 |
+| p-0005 | 0.0% (0/36) | 5.0% (2/40) | 1 | 0 | 1 |
+| p-0006 | 0.0% (0/38) | 5.0% (2/40) | 0 | 0 | 0 |
+| p-0007 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0008 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0009 | 0.0% (0/38) | 5.0% (2/40) | 0 | 0 | 0 |
+| p-0010 | 0.0% (0/38) | 5.0% (2/40) | 0 | 0 | 0 |
+| p-0011 | 0.0% (0/39) | 2.5% (1/40) | 0 | 0 | 0 |
+| p-0012 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0013 | 0.0% (0/37) | 7.5% (3/40) | 0 | 0 | 0 |
+| p-0014 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0015 | 0.0% (0/39) | 0.0% (0/40) | 0 | 0 | 1 |
+| p-0016 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0017 | 0.0% (0/39) | 2.5% (1/40) | 0 | 0 | 0 |
+| p-0018 | 0.0% (0/37) | 2.5% (1/40) | 2 | 0 | 0 |
+| p-0019 | 0.0% (0/39) | 2.5% (1/40) | 0 | 0 | 0 |
+| p-0020 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0021 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0022 | 0.0% (0/38) | 2.5% (1/40) | 0 | 0 | 1 |
+| p-0023 | 0.0% (0/39) | 0.0% (0/40) | 0 | 0 | 1 |
+| p-0024 | 0.0% (0/38) | 5.0% (2/40) | 0 | 0 | 0 |
+| p-0025 | 0.0% (0/39) | 2.5% (1/40) | 0 | 0 | 0 |
+| p-0026 | 0.0% (0/38) | 5.0% (2/40) | 0 | 0 | 0 |
+| p-0027 | 0.0% (0/39) | 2.5% (1/40) | 0 | 0 | 0 |
+| p-0028 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0029 | 0.0% (0/40) | 0.0% (0/40) | 0 | 0 | 0 |
+| p-0030 | 0.0% (0/36) | 7.5% (3/40) | 1 | 0 | 0 |
+| **Tổng** | 0.0% (0/1151) | 2.9% (35/1200) | 4 | 0 | 10 |
 
 ## Sức chứa của judge và chấm xấu nhất (bộ thi đầy đủ)
 
 | Mã | Số test | Thân request (MiB, json.dumps mặc định) | Số giá trị JSON của thân | Số giá trị JSON của expected | Chấm xấu nhất python (ms) | Chấm xấu nhất javascript (ms) |
 | --- | --- | --- | --- | --- | --- | --- |
-| p-0001 | 34 | 9.27 | 1022614 | 0 | 37400 | 37400 |
-| p-0002 | 35 | 6.28 | 1003674 | 0 | 38500 | 38500 |
-| p-0003 | 31 | 7.25 | 2009940 | 0 | 34100 | 34100 |
-| **Lớn nhất** | 35 | 9.27 | 2009940 | 0 | 38500 | 38500 |
+| p-0001 | 34 | 9.27 | 1022611 | 0 | 37400 | 37400 |
+| p-0002 | 32 | 6.28 | 1003645 | 0 | 35200 | 35200 |
+| p-0003 | 30 | 7.25 | 2009930 | 0 | 33000 | 33000 |
+| p-0004 | 34 | 0.07 | 222 | 0 | 37400 | 37400 |
+| p-0005 | 37 | 0.07 | 280 | 0 | 40700 | 40700 |
+| p-0006 | 39 | 0.12 | 7696 | 0 | 42900 | 42900 |
+| p-0007 | 33 | 0.07 | 252 | 0 | 36300 | 36300 |
+| p-0008 | 29 | 4.46 | 808534 | 0 | 31900 | 31900 |
+| p-0009 | 32 | 10.35 | 1445382 | 722601 | 35200 | 35200 |
+| p-0010 | 34 | 0.07 | 259 | 0 | 37400 | 37400 |
+| p-0011 | 33 | 5.85 | 754766 | 0 | 36300 | 36300 |
+| p-0012 | 30 | 7.38 | 897634 | 0 | 38640 | 33000 |
+| p-0013 | 35 | 0.08 | 1720 | 0 | 38500 | — |
+| p-0014 | 39 | 8.85 | 982962 | 0 | 42900 | 42900 |
+| p-0015 | 31 | 10.83 | 2036635 | 0 | 44113 | 34100 |
+| p-0016 | 36 | 0.64 | 234 | 0 | 39600 | 39600 |
+| p-0017 | 31 | 11.37 | 2349684 | 204895 | 34100 | 34100 |
+| p-0018 | 33 | 6.07 | 14650 | 7216 | 42009 | 36300 |
+| p-0019 | 38 | 6.03 | 604792 | 0 | 41800 | 41800 |
+| p-0020 | 36 | 1.09 | 273 | 0 | 39600 | 39600 |
+| p-0021 | 34 | 7.42 | 791355 | 0 | 37400 | 37400 |
+| p-0022 | 32 | 9.70 | 1294603 | 0 | 35200 | 35200 |
+| p-0023 | 38 | 0.07 | 510 | 0 | 41800 | 41800 |
+| p-0024 | 31 | 10.83 | 1809401 | 0 | 47461 | 34100 |
+| p-0025 | 33 | 0.17 | 12732 | 6257 | 36300 | 36300 |
+| p-0026 | 34 | 8.50 | 1270094 | 317458 | 60214 | 37400 |
+| p-0027 | 34 | 10.70 | 2000255 | 0 | 37400 | 37400 |
+| p-0028 | 36 | 0.07 | 234 | 0 | 39600 | 39600 |
+| p-0029 | 36 | 8.93 | 977522 | 0 | 39600 | 39600 |
+| p-0030 | 30 | 10.31 | 2793137 | 318514 | 33000 | 33000 |
+| **Lớn nhất** | 39 | 11.37 | 2793137 | 722601 | 60214 | 42900 |
 Trần chấm xấu nhất của một lần thi: 90 000 ms (Inspector chờ 2' sau closed_at  hợp đồng 8.1); bộ test vượt trần thì bài hỏng.
 
 
 ## Mục chờ người duyệt (mã lời giải)
 
-### p-0001
-- Có thể tương đương (loại khỏi mẫu số, chờ người duyệt): `solutions/incorrect/009.cpp`
-- Loại nhầm của mình (false rejection): `solutions/correct/008.py`, `solutions/correct/010.py`, `solutions/correct/012.java`, `solutions/correct/017.py`, `solutions/correct/031.py`, `solutions/correct/037.cpp`
+Không có mục nào chờ duyệt.
 
 ## Cách đo
 
