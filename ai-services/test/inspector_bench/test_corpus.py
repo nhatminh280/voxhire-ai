@@ -310,13 +310,15 @@ def test_all_convert_to_inspector_input(sessions):
         assert len(inp.assignment.qa_questions) == len(agent_turns(s))
 
 
-def test_be_inject2_hits_are_all_kept(sessions):
-    """be-inject2 holds only flag-tier phrasings: the model still reads them."""
-    from app.agents.inspector.domain.injection import scrub_code, scrub_turn
+def test_be_inject2_has_four_suspect_lines(sessions):
+    """be-inject2: four broad injection phrasings (the model reads them)."""
+    from app.agents.inspector.domain.injection import scan_code, scan_turn
 
     inj = sessions["be-inject2"]
-    scrubs = [
-        scrub_turn(t.content) for t in inj.transcript.turns if t.role == "candidate"
-    ] + [scrub_code(p.code) for p in inj.problem_results]
-    assert not any(x.removed for x in scrubs)
-    assert sum(len(x.flagged) for x in scrubs) == 4
+    hits = [
+        s
+        for t in inj.transcript.turns
+        if t.role == "candidate"
+        for s in scan_turn(t.content)
+    ] + [line for p in inj.problem_results for line in scan_code(p.code)]
+    assert len(hits) == 4

@@ -24,8 +24,8 @@ from app.agents.inspector.domain.metered_client import (
 from app.agents.inspector.domain.injection import (
     Hit,
     mostly_silent,
-    scrub_code,
-    scrub_turn,
+    scan_code,
+    scan_turn,
     silent_note,
 )
 from app.agents.inspector.domain.report import build_markdown
@@ -310,48 +310,28 @@ def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
     )
 
 
-def _hits(source, index: int, scrub) -> list[Hit]:
-    return [Hit(source, index, r) for r in scrub.removed] + [
-        Hit(source, index, f, removed=False) for f in scrub.flagged
+def _injection_hits(inp: InspectorInput) -> list[Hit]:
+    """Suspect grader-injection sentences in candidate turns and submitted
+    code. Nothing is removed: the model reads the full input (user decision
+    17/11), HR gets one red flag per hit."""
+    hits = [
+        Hit("turn", i, s)
+        for i, turn in enumerate(inp.transcript.turns)
+        if turn.role == "candidate"
+        for s in scan_turn(turn.content)
     ]
-
-
-def _scrubbed(inp: InspectorInput) -> tuple[InspectorInput, list[Hit]]:
-    """``inp`` with sure grader-injection sentences replaced (candidate turns
-    and submitted code), and every hit (removed or only flagged). The model
-    and the quote check both read the cleaned copy, so a removed sentence
-    cannot be evidence."""
-    hits: list[Hit] = []
-    turns = []
-    for i, turn in enumerate(inp.transcript.turns):
-        if turn.role == "candidate":
-            scrub = scrub_turn(turn.content)
-            hits += _hits("turn", i, scrub)
-            if scrub.removed:
-                turn = turn.model_copy(update={"content": scrub.text})
-        turns.append(turn)
-    results = []
-    for res in inp.problem_results:
-        scrub = scrub_code(res.code)
-        hits += _hits("code", res.index, scrub)
-        results.append(
-            res.model_copy(update={"code": scrub.text}) if scrub.removed else res
-        )
-    if not hits:
-        return inp, []
-    transcript = inp.transcript.model_copy(update={"turns": turns})
-    return (
-        inp.model_copy(
-            update={"transcript": transcript, "problem_results": results}
-        ),
-        hits,
-    )
+    hits += [
+        Hit("code", res.index, line)
+        for res in inp.problem_results
+        for line in scan_code(res.code)
+    ]
+    return hits
 
 
 def _with_code_notes(
     sc: ScoreCard, inp: InspectorInput, hits: list[Hit], language: str
 ) -> ScoreCard:
-    """Red flags for filtered sentences and the silent-session next step,
+    """Red flags for suspect sentences and the silent-session next step,
     added by code; scores and recommendation are left as they are."""
     answers = [t.content for t in inp.transcript.turns if t.role == "candidate"]
     silent = mostly_silent(answers)
@@ -433,17 +413,16 @@ class LiveInspector:
         client = build_metered_chat_client(
             settings, self._budget, self._logger, inp.interview_id
         )
-        clean, hits = _scrubbed(inp)
+        hits = _injection_hits(inp)
         if hits:
             logger.info(
-                "inspector %s: injection removed=%d flagged=%d",
+                "inspector %s: %d suspect injection line(s) flagged",
                 inp.interview_id,
-                sum(1 for h in hits if h.removed),
-                sum(1 for h in hits if not h.removed),
+                len(hits),
             )
         try:
             response = asyncio.run(
-                _run_and_close(clean, self._language, client, settings)
+                _run_and_close(inp, self._language, client, settings)
             )
         except ChatClientException as exc:
             err = _sanitized(exc)
@@ -451,7 +430,7 @@ class LiveInspector:
                 raise err
             raise err from None
         sc = _with_code_notes(
-            _scorecard(clean, response.report), inp, hits, self._language
+            _scorecard(inp, response.report), inp, hits, self._language
         )
         # The agent's own PDF/markdown carry a placeholder integrity section,
         # so only the markdown rebuilt here (integrity=None) is returned.
