@@ -7,9 +7,9 @@ Chạy: `python -m app.agents.interview.agent start`. Bản đồ luồng: `docs
 `voice/agent.py` = **vỏ giọng nói** (`OrchestratorVoiceAgent`, lớp `Agent` của LiveKit). Hai việc khác nhau.
 
 ## Đọc file nào trước
-1. `agent.py:entrypoint` (151 dòng): có `session_id` -> v2; có `interview_id` + tiếng Việt -> voice qua Orchestrator; còn lại -> legacy.
+1. `agent.py` (151 dòng), hàm `entrypoint` (~60 dòng): có `session_id` -> v2; có `interview_id` + tiếng Việt -> voice qua Orchestrator; còn lại -> legacy.
 2. `v2/worker_v2.py:run_v2_session`: đọc loại buổi từ Orchestrator, chọn voice hoặc im lặng.
-3. `orchestrator_path.py`: `OrchestratorClient` (HTTP) và `OrchestratorDriver` (gửi sự kiện, chạy `actions`). Một lớp ~1100 dòng, chưa tách.
+3. `orchestrator_path.py`: `OrchestratorClient` (HTTP, ngắn) và `OrchestratorDriver` (gửi sự kiện, chạy `actions`). Riêng `OrchestratorDriver` dài ~1100 dòng (dòng 240–1327), chưa tách.
 
 ## Một job đi qua đâu
 `agent.py:entrypoint` -> `v2/worker_v2.py:run_v2_session` -> `voice/session.py:_run_orchestrator_session` (`screening`/`ai`) hoặc
@@ -23,6 +23,9 @@ Chạy: `python -m app.agents.interview.agent start`. Bản đồ luồng: `docs
 | `v2/` | worker v2: `worker_v2.py`, `room_v2.py` (danh tính, `accept_job`), `proctor_v2.py`, `speakers_v2.py` |
 | `legacy/` | đường cũ không qua Orchestrator (`engine.py`, `legacy/session.py:run_legacy_session`) |
 | `domain/` | lõi thuần của đường cũ (plan, prompt, `question_engine`, `pacing`) |
+| file lẻ ở gốc | `orchestrator_path.py` (client + driver gọi Orchestrator), `mic_watch.py` (đổi mute/unmute thành trạng thái micro của ứng viên), `speech_meter.py` (đo VAD/STT, chỉ log độ dài), `stt_probe.py` (log mỗi lần gọi STT), `room_counter.py` (giá trị nhỏ trong metadata phòng, vd `proctor_t0`), `log_redact.py` (che lời ứng viên khỏi log LiveKit), `lifecycle.py` (dựng plan + config cho đường legacy), `workflow.py` (dựng `Agent` người phỏng vấn cho legacy) |
+
+Lưu ý: `agents/interview/lifecycle.py` (chuẩn bị phiên legacy) **khác** `orchestrator/fsm/lifecycle.py` (vòng đời trong FSM).
 
 ## Phase -> file
 | Phase | File |

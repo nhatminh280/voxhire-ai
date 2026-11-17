@@ -25,6 +25,9 @@ Cuối bước, `graph.py` gọi `background/webhooks.py:build_webhooks`; `Sessi
 | `adapters/` | port thật và giả (Inspector, Planning, ...), giữ nguyên chỗ |
 | còn lại | `config`, `actions`, `evidence`, `progress`, `ports`, `utterance`, `hr_decision`, ... |
 
+Phụ thuộc hai chiều giữa gói: `store/sessions.py` import `api/auth` và `api/errors`, còn `api/serve_v2.py` import `store/sessions`. Không phải vòng import giữa module; `auth`/`errors` có thể chuyển ra khỏi `api/` sau.
+`serve.py` **ở lại gốc gói** vì Docker/compose chạy `python -m app.orchestrator.serve`; đừng chuyển vào `api/`.
+
 ## Phase -> file
 | Phase | `fsm/` | Phía worker |
 |---|---|---|

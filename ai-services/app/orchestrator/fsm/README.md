@@ -24,5 +24,6 @@ Viết handler trong file của phase, import vào `__init__.py`, thêm một d�
 `app/contracts/events.py`.
 
 ## Đường dẫn cũ còn giữ
-`app.orchestrator.fsm` từng là một file `fsm.py`. `__init__.py` vẫn re-export mọi tên công khai cũ (xem `__all__`).
+`app.orchestrator.fsm` từng là một file `fsm.py`. `__init__.py` vẫn re-export mọi tên công khai mà `fsm.py` cũ tự định nghĩa (xem `__all__`).
+Tên `fsm.py` cũ chỉ import (vd `InterviewState`, các lớp event) không còn là thuộc tính ở đây: import từ `app.contracts`.
 Test và code ngoài import qua đường này; patch (`monkeypatch`) phải đặt ở file phase **dùng** tên đó, không đặt ở gói.
