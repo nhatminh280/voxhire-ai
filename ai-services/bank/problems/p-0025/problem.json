@@ -1,0 +1,132 @@
+{
+  "id": "p-0025",
+  "version": 1,
+  "title": {
+    "vi": "Dự báo vòng song đấu",
+    "en": "Quiz Duel Forecast"
+  },
+  "statement": {
+    "vi": "Mỗi tập của một gameshow đố vui kết thúc bằng **vòng song đấu** giữa đội Đỏ và đội Xanh. Vòng này có tối đa 10 câu hỏi, hỏi lần lượt từng câu: các câu 1, 3, 5, 7, 9 dành cho đội Đỏ, các câu 2, 4, 6, 8, 10 dành cho đội Xanh. Trả lời đúng một câu được 1 điểm cho đội được hỏi.\n\nNgười dẫn chương trình dừng vòng đấu sớm ngay khi một đội có số điểm **lớn hơn hẳn** số điểm mà đội kia còn có thể đạt tới, kể cả khi đội kia trả lời đúng mọi câu còn lại của mình. Ví dụ: sau câu 8, Đỏ có 4 điểm, Xanh có 2 điểm; Xanh chỉ còn câu 10 nên tối đa được 3 điểm, vì vậy vòng đấu dừng sau câu 8. Nếu điều đó không xảy ra, vòng đấu kết thúc sau câu 10 (có thể hoà).\n\nTrước mỗi tập, ban phân tích của chương trình lập một **dự báo**: một chuỗi 10 ký tự, ký tự thứ `i` (đếm từ 1) nói về câu `i`:\n\n- `'1'` — đội được hỏi chắc chắn trả lời đúng câu này;\n- `'0'` — đội được hỏi chắc chắn trả lời sai câu này;\n- `'?'` — đúng hay sai đều có thể.\n\nNgười dẫn không hề biết dự báo: anh ấy chỉ dừng vòng đấu theo đúng quy tắc ở trên.\n\nViết hàm `solution(forecasts)`. Tham số `forecasts` là danh sách dự báo, mỗi tập một dự báo. Với từng dự báo, hãy tìm **số câu hỏi ít nhất** mà vòng song đấu có thể kéo dài, xét mọi cách các câu `'?'` có thể diễn ra. Trả về các số đó dưới dạng một danh sách số nguyên, đúng thứ tự của `forecasts`.",
+    "en": "Every episode of a TV quiz show ends with a **duel round** between the Red team and the Blue team. The round has at most 10 questions, asked one at a time: questions 1, 3, 5, 7, 9 go to Red and questions 2, 4, 6, 8, 10 go to Blue. A correct answer earns one point for the team that was asked.\n\nThe host stops the round early as soon as one team has **strictly more** points than the other team could still reach, even if the other team answered all of its remaining questions correctly. For example, if after question 8 Red has 4 points and Blue has 2, Blue has only question 10 left and can reach at most 3, so the round stops after question 8. If that never happens, the round ends after question 10 (a draw is possible).\n\nBefore each episode the show's analysts prepare a **forecast**: a string of 10 characters where character `i` (1-based) is about question `i`:\n\n- `'1'` — the team that is asked will certainly answer this question correctly;\n- `'0'` — the team that is asked will certainly answer it wrong;\n- `'?'` — either can happen.\n\nThe host never sees the forecast: he stops the round only by the rule above.\n\nWrite `solution(forecasts)`. The parameter `forecasts` is a list of forecasts, one per episode. For every forecast, find the **smallest number of questions** the duel round can last, over all the ways its `'?'` questions can turn out. Return these numbers as a list of integers, in the same order as `forecasts`."
+  },
+  "interviewer_notes": {
+    "vi": "**Lời giải:** chỉ cần xét hai kịch bản cực trị — (A) mọi `'?'` của Đỏ (vị trí lẻ, đếm từ 1) thành đúng, mọi `'?'` của Xanh thành sai; (B) ngược lại. Muốn vòng đấu dừng sớm nhất vì Đỏ bỏ xa thì tại mọi thời điểm Đỏ nên có nhiều điểm nhất và Xanh ít điểm nhất có thể (điều kiện dừng `Đỏ > Xanh + số câu Xanh còn lại` chỉ dễ thoả hơn khi Đỏ thêm điểm, Xanh bớt điểm); đối xứng cho Xanh. Mô phỏng hai kịch bản (có thể cùng một vòng lặp, như lời giải tham chiếu) và lấy thời điểm dừng sớm hơn; không dừng thì là 10. Độ phức tạp O(10) mỗi dự báo, O(10·t) tổng, bộ nhớ O(1) ngoài kết quả. Duyệt mọi cách điền `'?'` (tối đa 2^10 mỗi dự báo) cũng đúng nhưng với t = 1000 bằng Python sẽ quá giờ: nếu ứng viên làm vậy, hỏi tiếp cách bỏ phép duyệt.\n\n**Gợi ý:** (1) Tự tay chạy một dự báo toàn `'?'`: vòng đấu sớm nhất dừng sau câu mấy, và các `'?'` phải ra sao? (2) Nếu muốn Đỏ bỏ xa thật sớm, bạn điền các `'?'` của mỗi đội thế nào — có bao giờ lợi khi cho Xanh thêm điểm không? (3) Sau câu `i`, mỗi đội còn bao nhiêu câu?\n\n**Bẫy hay gặp:** dùng `>=` thay cho `>` (còn khả năng hoà thì vẫn chơi tiếp: `'1?1?1?????'` là 6 chứ không phải 5, `'1000000000'` là 10 chứ không phải 9); đếm sai số câu còn lại của từng đội (lẻ / chẵn, chỉ số từ 0 hay từ 1); chỉ xét một kịch bản (`'0?0?0?0?0?'` chỉ dừng sớm khi Xanh được lợi); dùng dự báo để quyết định dừng (người dẫn không biết dự báo: `'0001000000'` là 9); quên trả 10 khi không dừng sớm; trả một số thay vì danh sách.",
+    "en": "**Solution:** only two extreme scenarios matter — (A) every `'?'` of Red (odd 1-based positions) becomes a correct answer and every `'?'` of Blue a wrong one; (B) the opposite. For the round to stop as early as possible with Red ahead, Red should have as many points and Blue as few points as possible at every moment (the stop condition `Red > Blue + Blue's remaining questions` only gets easier when Red gains and Blue loses points); symmetrically for Blue. Simulate both scenarios (possibly in one loop, as the reference does) and take the earlier stop; if neither stops, the answer is 10. Complexity O(10) per forecast, O(10·t) overall, O(1) extra memory besides the result. Trying every way to fill the `'?'` (up to 2^10 per forecast) is also correct, but in Python with t = 1000 it exceeds the time limit: if the candidate does that, ask how to avoid the enumeration.\n\n**Hints:** (1) Work through an all-`'?'` forecast by hand: after which question can the round stop at the earliest, and how must the `'?'` go? (2) If you want Red to pull away as early as possible, how do you fill each team's `'?'` — is it ever useful to give Blue extra points? (3) After question `i`, how many questions does each team have left?\n\n**Common pitfalls:** using `>=` instead of `>` (while a draw is still possible the round goes on: `'1?1?1?????'` is 6, not 5, and `'1000000000'` is 10, not 9); miscounting each team's remaining questions (odd / even, 0-based vs 1-based); considering only one scenario (`'0?0?0?0?0?'` stops early only when Blue is favoured); letting the forecast decide the stop (the host does not know it: `'0001000000'` is 9); forgetting to return 10 when the round is never decided early; returning a single number instead of a list."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": [
+    "greedy",
+    "array-string"
+  ],
+  "skills": [
+    "greedy",
+    "simulation",
+    "strings",
+    "case-analysis"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "forecasts",
+        "type": "list[string]"
+      }
+    ],
+    "returns": "list[int]"
+  },
+  "constraints": {
+    "vi": "1 ≤ t = len(forecasts) ≤ 1000; mỗi `forecasts[i]` dài đúng 10 ký tự, mỗi ký tự là `'1'`, `'0'` hoặc `'?'`. Các dự báo có thể trùng nhau.",
+    "en": "1 ≤ t = len(forecasts) ≤ 1000; every `forecasts[i]` has exactly 10 characters, each of them `'1'`, `'0'` or `'?'`. Forecasts may repeat."
+  },
+  "limits": [
+    {
+      "name": "len(forecasts)",
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "name": "len(forecasts[i])",
+      "min": 10,
+      "max": 10
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          "11??1?????",
+          "0000000000"
+        ]
+      ],
+      "output": [
+        7,
+        10
+      ],
+      "explanation": {
+        "vi": "Dự báo đầu: cho Đỏ đúng mọi câu `'?'` và Xanh sai mọi câu `'?'`. Sau câu 6, Đỏ 3 điểm, Xanh 1 điểm và còn câu 8, 10 nên tối đa 3: chưa dừng. Câu 7 Đỏ lên 4 > 1 + 2, dừng sau câu 7. Không thể dừng sau câu 6 (hay sớm hơn): sau câu 6 Đỏ nhiều nhất 3 điểm nhưng Xanh chắc chắn có ít nhất 1 điểm (câu 2) và còn 2 câu; Xanh nhiều nhất 3 điểm nhưng Đỏ chắc chắn có ít nhất 2 điểm (câu 1, 5) và còn 2 câu. Dự báo thứ hai: hai đội đều trả lời sai mọi câu, 0–0 suốt, không ai bỏ xa được nên đủ 10 câu.",
+        "en": "First forecast: let Red answer all its `'?'` correctly and Blue miss all its `'?'`. After question 6 Red has 3 points, Blue has 1 and still has questions 8 and 10, so it can reach 3: not yet. Question 7 takes Red to 4 > 1 + 2, so the round stops after question 7. It cannot stop after question 6 (or earlier): after question 6 Red has at most 3 points, while Blue surely has at least 1 (question 2) and 2 questions left; Blue has at most 3 points, while Red surely has at least 2 (questions 1 and 5) and 2 questions left. Second forecast: both teams miss everything, it is 0–0 throughout and nobody pulls away, so all 10 questions are asked."
+      }
+    },
+    {
+      "inputs": [
+        [
+          "0?0?0?????"
+        ]
+      ],
+      "output": [
+        6
+      ],
+      "explanation": {
+        "vi": "Nếu Xanh trả lời đúng các câu 2, 4, 6 thì sau câu 6 Xanh có 3 điểm, Đỏ 0 điểm và chỉ còn câu 7, 9 nên tối đa 2 điểm: vòng đấu dừng sau câu 6. Sau câu 5 thì chưa đội nào bỏ xa được, nên 6 là ít nhất.",
+        "en": "If Blue answers questions 2, 4 and 6 correctly, after question 6 Blue has 3 points while Red has 0 and only questions 7 and 9 left, so at most 2: the round stops after question 6. After question 5 no team can be out of reach yet, so 6 is the minimum."
+      }
+    },
+    {
+      "inputs": [
+        [
+          "1000000000",
+          "1010001000"
+        ]
+      ],
+      "output": [
+        10,
+        7
+      ],
+      "explanation": {
+        "vi": "Dự báo đầu đã biết trước kết quả 1–0 cho Đỏ, nhưng người dẫn không biết dự báo: sau câu 9 Xanh vẫn còn câu 10 và có thể gỡ hoà 1–1, nên vòng đấu đủ 10 câu. Dự báo thứ hai: sau câu 6 Đỏ 2 điểm, Xanh 0 điểm và còn 2 câu nên có thể gỡ hoà; câu 7 Đỏ lên 3 > 0 + 2, dừng sau câu 7.",
+        "en": "The first forecast already fixes a 1–0 win for Red, but the host does not know the forecast: after question 9 Blue still has question 10 and could draw 1–1, so all 10 questions are asked. Second forecast: after question 6 Red has 2 points and Blue has 0 with 2 questions left, so a draw is still possible; question 7 takes Red to 3 > 0 + 2, so the round stops after question 7."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1553_C. Penalty",
+    "url": "https://codeforces.com/contest/1553/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1553C \"Penalty\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, the t test cases of the original become one list argument, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
