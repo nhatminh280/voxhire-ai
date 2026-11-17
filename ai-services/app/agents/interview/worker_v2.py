@@ -128,7 +128,8 @@ async def wait_for_candidate(
 
     I1: with ``on_absent``, once ``grace_s`` (default ``ABSENT_GRACE_S``) passed without the candidate and the polled view
     is in a part (``in_*``), ``on_absent`` runs (returns True when done; a False is tried again at the next poll) and the
-    wait goes on: the server's rejoin window ends the session, the poll then sees it."""
+    wait goes on: the server's rejoin window ends the session, the poll then sees it. Before the grace the wait is
+    shortened so the first poll lands at its end; after it, polls are always ``every_s`` apart."""
     identity = candidate_identity(sid)
     arrived = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -143,7 +144,7 @@ async def wait_for_candidate(
     try:
         _check()
         while not arrived.is_set():
-            wait_s = every_s if told else min(every_s, max(0.0, absent_at - loop.time()))
+            wait_s = every_s if told or loop.time() >= absent_at else min(every_s, absent_at - loop.time())
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(arrived.wait(), wait_s)
             if arrived.is_set():

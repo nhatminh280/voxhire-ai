@@ -1036,6 +1036,48 @@ async def test_wait_for_candidate_tries_again_when_the_tell_failed(short_grace):
     await asyncio.gather(waiter, return_exceptions=True)
 
 
+@pytest.mark.parametrize("state", ["scheduled", "precheck"])
+async def test_wait_for_candidate_polls_at_its_pace_after_the_grace_outside_a_part(short_grace, state):
+    room = FakeRoom()
+    polls: list[int] = []
+    ending = {"on": False}
+
+    async def poll():
+        polls.append(1)
+        return {"state": "canceled" if ending["on"] else state}
+
+    async def on_absent():
+        pytest.fail("the server already handles this state")
+
+    waiter = asyncio.create_task(wait_for_candidate(room, SID, poll, 0.05, on_absent))
+    await asyncio.sleep(0.4)  # grace 0.1 s, then ~6 polls at every_s; the bug polls without pause
+    assert len(polls) <= 12 and not waiter.done()
+    ending["on"] = True
+    assert await asyncio.wait_for(waiter, WAIT) is False
+
+
+async def test_wait_for_candidate_retries_a_failed_absent_at_its_pace(short_grace):
+    room = FakeRoom()
+    polls: list[int] = []
+    calls: list[int] = []
+
+    async def poll():
+        polls.append(1)
+        return {"state": "in_qa"}
+
+    async def on_absent():
+        calls.append(1)
+        return False
+
+    waiter = asyncio.create_task(wait_for_candidate(room, SID, poll, 0.05, on_absent))
+    await asyncio.sleep(0.4)
+    assert len(polls) <= 12
+    assert 1 < len(calls) <= len(polls)  # tried again, but only at the poll pace
+    room.remote_participants[CAND] = person(CAND)
+    room.emit("participant_connected", person(CAND))
+    assert await asyncio.wait_for(waiter, WAIT) is True
+
+
 @pytest.mark.parametrize("session_type,mode,state", [
     ("oa", None, "in_quiz"), ("screening", "quan_sat", "in_qa"), ("screening", "ai", "in_qa")])
 async def test_absent_candidate_in_a_part_gets_candidate_left_once_in_every_mode(monkeypatch, short_grace,
