@@ -73,6 +73,16 @@ def test_orchestrator_prompt_says_empty_evidence_scores_zero():
     assert _EMPTY_EVIDENCE_RULE in text
 
 
+def test_prompt_forbids_other_scripts_on_both_paths():
+    for text in (
+        build_instructions("vi"),
+        build_instructions("vi", list(ScoreColumn)),
+        build_instructions("en"),
+    ):
+        assert "Use only the Latin alphabet" in text
+        assert "{SCRIPT_RULE}" not in text
+
+
 def test_http_prompt_unchanged_by_empty_evidence_rule():
     assert "scored 0 by the system" not in build_instructions("en")
 
