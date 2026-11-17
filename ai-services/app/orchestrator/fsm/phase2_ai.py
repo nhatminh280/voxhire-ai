@@ -1,4 +1,8 @@
-"""AI interview part (Q&A, closing): candidate / agent turns, silence and mic nudges, HR live questions."""
+"""AI interview part (Q&A, closing): candidate / agent turns, silence and mic nudges, HR live questions.
+
+``_enter_qa`` / ``_enter_observe`` (entering the Q&A part) live in ``common.py``, not here: the OA fragment's ``_finish_quiz`` and
+the lifecycle's ``_enter_first_part`` need them too, and this fragment imports ``phase1_oa`` (for ``_enter_coding``),
+so keeping them here would make the fragment imports cyclic."""
 
 from __future__ import annotations
 

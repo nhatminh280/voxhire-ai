@@ -190,6 +190,15 @@ def test_entry_modules_keep_their_main():
         assert needle in agent_src, f"agent.py lost {needle!r}"
 
 
+def test_fsm_observe_is_the_function():
+    """``fsm.observe`` is the public predicate, not a submodule of the same name."""
+    import inspect
+
+    import app.orchestrator.fsm as fsm
+
+    assert inspect.isfunction(fsm.observe)
+
+
 # --------------------------------------------------------- baseline writer
 def write_baseline() -> None:
     """Regenerate both baseline files from the current tree."""

@@ -53,6 +53,11 @@ THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng v�
 _HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
 
 
+# ---------------------------------------------------------------------------
+# v2 sessions (a context with a ``spec``): which parts run depends on session_type / mode
+# ---------------------------------------------------------------------------
+
+
 def is_v2(c: InterviewContext) -> bool:
     """A session created by the v2 body; every v1 session has no ``spec``."""
     return c.spec is not None
@@ -163,6 +168,11 @@ def _pauses_while_away(c: InterviewContext) -> bool:
     """
     part = c.resume_to if c.state in (S.disconnected, S.awaiting_hr) else c.state
     return part == S.in_qa or observe(c)
+
+
+# ---------------------------------------------------------------------------
+# Re-ask: what a rejoin / the mic coming back says again (``_resume`` and the helpers that find the open line)
+# ---------------------------------------------------------------------------
 
 
 def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingRules,
@@ -292,6 +302,11 @@ def _to_awaiting_hr_v2(c: InterviewContext, at: float, reason: str) -> list[Effe
     c.state, c.awaiting_hr_since, c.hr_reason, c.deadline = S.awaiting_hr, at, reason, None
     c.hr_reminders_sent = 0
     return [NotifyHr(kind="needs_decision", message=_NEEDS_DECISION_V2[reason])]
+
+
+# ---------------------------------------------------------------------------
+# Parts: enter / close / finish (shared by the OA, AI and quan_sat fragments)
+# ---------------------------------------------------------------------------
 
 
 def _close_part(c: InterviewContext, part: str, index: int | None, reason: str, at: float) -> None:

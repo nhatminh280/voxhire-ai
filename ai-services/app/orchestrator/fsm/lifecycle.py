@@ -65,7 +65,7 @@ from app.orchestrator.fsm.common import (
     silent,
     _to_awaiting_hr_v2,
 )
-from app.orchestrator.fsm.observe import _observe_warn
+from app.orchestrator.fsm.quan_sat import _observe_warn
 from app.orchestrator.fsm.phase1_oa import (
     _enter_coding,
     _enter_quiz,

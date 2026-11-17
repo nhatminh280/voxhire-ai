@@ -23,6 +23,7 @@ from app.orchestrator.fsm.common import (
     IN_SESSION,
     is_v2,
     NON_FOLLOW_UP_MOVES,
+    observe,
     observe_cap_s,
     phase_of,
     planned_qa,
@@ -64,13 +65,6 @@ from app.orchestrator.fsm.lifecycle import (
     WORKER_LOST,
     _worker_lost,
 )
-from app.orchestrator.fsm.observe import (
-    _end_requested,
-    _interviewer_presence,
-    _interviewer_spoke,
-    observe_marks,
-    _section_switched,
-)
 from app.orchestrator.fsm.phase1_oa import (
     _code_run,
     _judge_result,
@@ -102,9 +96,13 @@ from app.orchestrator.fsm.phase2_ai import (
     _spoke,
 )
 from app.orchestrator.fsm.proctor import _episodes, MAX_CHECKPOINTS, _proctor_checkpoints, _signal
-# Last on purpose: loading the ``observe`` submodule above sets the package attribute ``observe`` to the module;
-# this puts the function (a public name of the old fsm.py) back.
-from app.orchestrator.fsm.common import observe  # noqa: E402
+from app.orchestrator.fsm.quan_sat import (
+    _end_requested,
+    _interviewer_presence,
+    _interviewer_spoke,
+    observe_marks,
+    _section_switched,
+)
 
 __all__ = [
     "S",
