@@ -1,0 +1,82 @@
+{
+  "id": "p-0008",
+  "version": 1,
+  "title": {"vi": "Robot thu hoạch và robot mót", "en": "The Harvester and the Gleaner"},
+  "statement": {
+    "vi": "Một nhà kính có hai luống dâu dài nằm cạnh nhau: **luống bắc** và **luống nam**. Mỗi luống chia thành `m` ô, đánh số `0, 1, …, m − 1` từ tây sang đông; ô `j` của luống bắc có `north[j]` quả dâu chín, ô `j` của luống nam có `south[j]` quả.\n\nMột robot hái dâu luôn vào ở ô `0` của luống bắc và ra ở ô `m − 1` của luống nam. Mỗi bước, robot hoặc đi sang ô kế bên phía đông trong cùng luống, hoặc băng từ ô `j` của luống bắc sang ô `j` của luống nam. Robot không bao giờ đi về phía tây và không quay lại luống bắc, nên lộ trình của nó được xác định bởi đúng một ô nơi nó băng sang. Cả hai robot dưới đây đều di chuyển theo quy tắc này.\n\nTrước tiên, **robot thu hoạch** của nhà kính chạy một lộ trình và hái hết dâu ở mọi ô nó đi qua (kể cả ô đầu và ô cuối). Sau đó **robot mót** của nhà hàng xóm chạy một lộ trình riêng và hái số dâu còn lại ở các ô nó đi qua; những ô robot thu hoạch đã đi qua lúc này không còn quả nào.\n\nNhà kính chọn lộ trình cho robot thu hoạch, biết rằng sau đó robot mót sẽ chọn lộ trình hái được nhiều dâu nhất. Viết hàm `solution(north, south)` trả về số quả dâu robot mót hái được khi nhà kính chọn tốt nhất, tức là giá trị **nhỏ nhất**, xét trên mọi lộ trình của robot thu hoạch, của số dâu **lớn nhất** mà robot mót có thể hái sau lộ trình đó.",
+    "en": "A greenhouse has two long strawberry beds side by side, the **north bed** and the **south bed**. Each bed is split into `m` planters numbered `0, 1, …, m − 1` from west to east; planter `j` of the north bed holds `north[j]` ripe strawberries and planter `j` of the south bed holds `south[j]`.\n\nA picking robot always enters at planter `0` of the north bed and leaves from planter `m − 1` of the south bed. At every step it either moves one planter east in the same bed, or crosses from planter `j` of the north bed to planter `j` of the south bed. It never moves west and never returns to the north bed, so its route is fixed by the single planter where it crosses. Both robots below move by these rules.\n\nFirst, the greenhouse's own **harvester** drives one route and picks every strawberry in every planter it visits (including the first and the last one). Then a neighbour's **gleaner** drives a route of its own and picks the strawberries still left in the planters it visits; the planters the harvester visited are empty by then.\n\nThe greenhouse chooses the harvester's route knowing that the gleaner will then take the route that brings it the most strawberries. Write a function `solution(north, south)` that returns how many strawberries the gleaner gets when the greenhouse chooses as well as possible, i.e. the **smallest** value, over all harvester routes, of the **largest** number of strawberries the gleaner can pick after that route."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (tổng tiền tố / tổng chạy, O(m) thời gian, O(1) bộ nhớ thêm): một lộ trình được xác định bởi ô k nơi robot băng sang. Sau khi robot thu hoạch băng ở k, dâu chỉ còn ở ô bắc k+1..m−1 và ô nam 0..k−1. Robot mót không lấy được cả hai phần: muốn vào một ô bắc sau k thì nó phải băng sang sau k, nên bỏ qua mọi ô nam trước k. Vì vậy nó lấy max(tổng bắc phía đông k, tổng nam phía tây k) (băng ở ô cuối hoặc ở ô đầu). Đáp án = min theo k của max đó. Duyệt k từ 0 đến m−1, giữ tổng bắc phía đông (trừ dần) và tổng nam phía tây (cộng dần). Đáp án luôn < 10^9.\nGợi ý: (1) Có bao nhiêu lộ trình khác nhau? Mô tả một lộ trình bằng một con số. (2) Sau khi robot thu hoạch băng sang ở ô k, những ô nào còn dâu? Robot mót có lấy được dâu ở cả hai phần đó không? (3) Làm sao có mọi tổng cần dùng mà không cộng lại từ đầu cho mỗi k?\nBẫy hay gặp: cho robot thu hoạch hái nhiều nhất cho chính nó (tham lam) — sai, xem ví dụ 1; quên m = 1 (đáp án 0) hoặc đọc ngoài mảng khi m = 1 / 2; lệch 1: tính cả ô băng sang (cột k), ô bắc 0 hay ô nam m−1 vào phần còn lại; khởi tạo 'vô cực' quá nhỏ (đáp án có thể tới khoảng 5·10^8); tính lại hai tổng cho mỗi k (O(m^2)) quá chậm với m = 10^5.",
+    "en": "Solution (prefix sums / running totals, O(m) time, O(1) extra memory): a route is fixed by the planter k where it crosses. After the harvester crosses at k, strawberries are left only in north planters k+1..m−1 and south planters 0..k−1. The gleaner cannot collect from both groups: to enter a north planter east of k it must cross east of k, which skips every south planter west of k. So it takes max(north total east of k, south total west of k) (crossing at the last or at the first planter). Answer = min over k of that max. Scan k from 0 to m−1 keeping the north total to the east (subtract as you go) and the south total to the west (add as you go). The answer is always < 10^9.\nHints: (1) How many different routes are there? Describe a route by a single number. (2) After the harvester crosses at planter k, which planters still hold strawberries? Can the gleaner collect from both of those groups? (3) How can you get every sum you need without re-adding from scratch for each k?\nCommon pitfalls: letting the harvester maximise its own pick (greedy) — wrong, see example 1; forgetting m = 1 (answer 0) or reading out of bounds when m = 1 / 2; off by one: counting the crossing planter (column k), north planter 0 or south planter m−1 as left over; an 'infinity' that is too small (the answer can reach about 5·10^8); recomputing both sums for every k (O(m^2)) is too slow for m = 10^5."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": ["dynamic-programming", "array-string"],
+  "skills": ["prefix-sum", "arrays", "minimax"],
+  "signature": {
+    "name": "solution",
+    "params": [{"name": "north", "type": "list[int]"}, {"name": "south", "type": "list[int]"}],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 ≤ m = len(north) = len(south) ≤ 10^5; 1 ≤ north[j], south[j] ≤ 10^4.",
+    "en": "1 ≤ m = len(north) = len(south) ≤ 10^5; 1 ≤ north[j], south[j] ≤ 10^4."
+  },
+  "limits": [
+    {"name": "m", "min": 1, "max": 100000},
+    {"name": "north[j]", "min": 1, "max": 10000},
+    {"name": "south[j]", "min": 1, "max": 10000}
+  ],
+  "examples": [
+    {
+      "inputs": [[2, 6, 4, 1], [5, 3, 2, 7]],
+      "output": 5,
+      "explanation": {
+        "vi": "Nếu robot thu hoạch băng sang ở ô 1, phần còn lại là ô bắc 2 và 3 (4 + 1 = 5 quả) và ô nam 0 (5 quả). Robot mót không lấy được cả hai phần (muốn tới ô bắc 2 thì nó phải băng sang sau ô nam 0), nên hái được nhiều nhất 5. Băng sang ở ô 2 giúp robot thu hoạch hái được nhiều nhất cho mình (21 quả), nhưng khi đó robot mót lấy ô nam 0 và 1 (8 quả); băng sang ở ô 0 hoặc ô 3 để lại cho robot mót 11 hoặc 10 quả.",
+        "en": "If the harvester crosses at planter 1, what is left is north planters 2 and 3 (4 + 1 = 5 strawberries) and south planter 0 (5 strawberries). The gleaner cannot get both groups (to reach north planter 2 it must cross after south planter 0), so it picks at most 5. Crossing at planter 2 gives the harvester its biggest own pick (21), but then the gleaner takes south planters 0 and 1 (8); crossing at planter 0 or 3 leaves the gleaner 11 or 10."
+      }
+    },
+    {
+      "inputs": [[2, 8, 9], [3, 1, 4]],
+      "output": 4,
+      "explanation": {
+        "vi": "Cách tốt nhất là băng sang ở ô cuối (ô 2): robot thu hoạch hái sạch luống bắc và ô nam 2, chỉ còn ô nam 0 và 1 (3 + 1 = 4 quả). Băng sang ở ô 1 thì robot mót lấy được 9 quả ở ô bắc 2; băng sang ở ô 0 thì nó lấy được 17 quả ở ô bắc 1 và 2.",
+        "en": "The best plan is to cross at the last planter (2): the harvester empties the whole north bed and south planter 2, leaving only south planters 0 and 1 (3 + 1 = 4). Crossing at planter 1 lets the gleaner take the 9 strawberries of north planter 2; crossing at planter 0 lets it take the 17 of north planters 1 and 2."
+      }
+    },
+    {
+      "inputs": [[12], [30]],
+      "output": 0,
+      "explanation": {
+        "vi": "Mỗi luống chỉ có một ô nên chỉ có một lộ trình, đi qua cả hai ô; robot thu hoạch hái hết và robot mót được 0 quả.",
+        "en": "With a single planter per bed there is only one route, through both planters; the harvester empties them and the gleaner gets 0."
+      }
+    }
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1555_C. Coin Rows",
+    "url": "https://codeforces.com/contest/1555/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1555C \"Coin Rows\" via the DeepMind CodeContests dataset (CC BY 4.0); story, names and examples rewritten, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
