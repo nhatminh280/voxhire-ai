@@ -56,6 +56,17 @@ def record_event_ids(ctx: InterviewContext, events: list[Event]) -> InterviewCon
     return ctx.model_copy(update={"applied_event_ids": [*ctx.applied_event_ids, *new]}) if new else ctx
 
 
+# TEMP bridge until Task 2 (JobRunner): runs the v2 agent_turn job inline
+def run_turn_jobs_inline(runner: Runner, ctx: InterviewContext,
+                         trace: list[dict[str, Any]]) -> tuple[InterviewContext, list[dict[str, Any]]]:
+    """v2 bridge until the job runner exists: run each pending ``agent_turn`` job now and apply its result in this
+    same step, so a v2 session still gets its AI turn as before. A turn may ask for the next one (a part opens)."""
+    while (job := next((j for j in ctx.pending_jobs if j.kind == "agent_turn"), None)) is not None:
+        ctx, more = runner.process(ctx, runner.run_job(ctx, job))
+        trace = trace + more
+    return ctx, trace
+
+
 def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
     def wait(state: GraphState) -> dict[str, Any]:
         if state["pending"]:
@@ -68,6 +79,8 @@ def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
         events = [EVENT_ADAPTER.validate_python(e) for e in state["pending"]]
         before = ctx
         ctx, trace = runner.process(ctx, events)
+        # TEMP bridge until Task 2 (JobRunner): runs the v2 agent_turn job inline
+        ctx, trace = run_turn_jobs_inline(runner, ctx, trace)
         ctx = record_event_ids(ctx, events)
         hooks = build_webhooks(before, ctx, trace, start_seq=before.webhook_seq, ts=events[0].ts)
         ctx = ctx.model_copy(update={"webhook_seq": before.webhook_seq + len(hooks)})

@@ -160,6 +160,7 @@ class AgentTurn(_Event):
     text: str | None = None  # None: nothing to say (in Q&A: no questions left)
     log: QuestionDraft | None = None  # set when ``text`` is a question
     end_qa: bool = False  # no main questions left: end the Q&A part
+    job_id: str | None = None  # v2: the job this reply answers; applied only while that job is pending
 
 
 def flatten_files(files: dict[str, str]) -> str:
@@ -236,6 +237,7 @@ class AgentFailed(_Event):
     type: Literal["agent_failed"] = "agent_failed"
     agent: str
     error: str
+    job_id: str | None = None  # v2: the job that failed; applied only while that job is pending
 
 
 class Tick(_Event):

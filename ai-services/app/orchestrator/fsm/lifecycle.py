@@ -63,6 +63,7 @@ from app.orchestrator.fsm.common import (
     _resume,
     S,
     silent,
+    _take_job,
     _to_awaiting_hr_v2,
 )
 from app.orchestrator.fsm.quan_sat import _observe_warn
@@ -460,6 +461,8 @@ def _reset_live(c: InterviewContext) -> None:
 
 
 def _agent_failed(c: InterviewContext, e: AgentFailed, r: TimingRules) -> list[Effect]:
+    if e.job_id is not None:
+        _take_job(c, e.job_id)  # v2: a failure of a job no longer pending is stale; then the rule below
     if c.state in ENDED:
         raise Rejected("the session has already ended")
     if c.state == S.awaiting_review:

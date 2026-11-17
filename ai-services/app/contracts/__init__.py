@@ -127,6 +127,7 @@ from app.contracts.session_v2 import (  # noqa: F401
     trim_asr,
     clean_asr,
     AsrLogEntry,
+    SlowJob,
     Attempt,
     InspectorInput,
 )

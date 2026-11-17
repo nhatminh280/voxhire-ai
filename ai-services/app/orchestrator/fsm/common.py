@@ -99,6 +99,32 @@ class Rejected(Exception):
 Handler = Callable[[InterviewContext, Event, TimingRules], list[Effect]]
 
 
+STALE_JOB = "stale job"  # why a result whose job is no longer pending is refused
+
+
+def _take_job(c: InterviewContext, job_id: str) -> None:
+    """v2: the result of job ``job_id`` applies only while that job is pending; it leaves the list here."""
+    for i, job in enumerate(c.pending_jobs):
+        if job.job_id == job_id:
+            del c.pending_jobs[i]
+            return
+    raise Rejected(STALE_JOB)
+
+
+def _forget_answered_job(c: InterviewContext, e: Event) -> None:
+    """v2: a result of a pending job refused for another reason still answered it (as an inline reply would be
+    dropped): the job leaves the list, so it is never taken for lost."""
+    if e.type in ("agent_turn", "agent_failed") and e.job_id is not None:
+        c.pending_jobs[:] = [j for j in c.pending_jobs if j.job_id != e.job_id]
+
+
+def _drop_moved_turn_jobs(c: InterviewContext, start: tuple[InterviewState, int]) -> None:
+    """v2: a pending AI turn was asked for the part / item the session has left (time up, left, ended): its
+    reply would answer a moment that is gone, so the job is dropped and its result refused as stale."""
+    if c.pending_jobs and (c.state, c.problem_index) != start:
+        c.pending_jobs[:] = [j for j in c.pending_jobs if j.kind != "agent_turn"]
+
+
 def phase_of(c: InterviewContext) -> SessionPhase | None:
     """Session part of ``c`` (the remembered one while disconnected)."""
     state = c.resume_to if c.state == S.disconnected else c.state

@@ -16,7 +16,7 @@ from app.contracts.transcript import TranscriptContract
 from app.contracts.proctoring import ProctorCheckpoint, ProctorContext, ProctorEpisode, ProctorSignal, RiskScore, SignalRecord
 from app.contracts.evaluation import EvaluationContract, EvidenceFlag, FinalReport
 from app.contracts.orchestration import EvidenceGap, InterviewRequest
-from app.contracts.session_v2 import AsrLogEntry, Attempt, ClosedPart, JudgeRecord, ProblemResult, QuestionLog, QuizResult, RunResult, SessionCreate
+from app.contracts.session_v2 import AsrLogEntry, Attempt, ClosedPart, JudgeRecord, ProblemResult, QuestionLog, QuizResult, RunResult, SessionCreate, SlowJob
 from app.contracts.events import RecordingReadyRecord, WorkerClosedRecord
 
 
@@ -122,6 +122,8 @@ class InterviewContext(BaseModel):
     create_hash: str | None = None         # v2: session_body_hash(spec), compared on a repeated create
     applied_event_ids: list[str] = Field(default_factory=list)  # v2: ``event_id`` of every event the FSM took (even a rejected one)
     webhook_seq: int = 0                   # v2: ``seq`` of the newest webhook built (not a live field: survives a reschedule)
+    pending_jobs: list[SlowJob] = Field(default_factory=list)  # v2: slow work waiting for its result event; not a live field
+    job_seq: int = 0                       # v2: ``n`` of the newest ``job_id`` issued (not a live field)
     plan: PlanContract | None = None
     assignment: AssignmentContract | None = None
     link: str | None = None

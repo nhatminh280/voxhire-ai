@@ -40,6 +40,7 @@ from app.orchestrator.fsm.common import (
     S,
     _side_turns,
     silent,
+    _take_job,
 )
 from app.orchestrator.fsm.phase1_oa import _enter_coding, _next_problem_or_finish
 from app.orchestrator.utterance import is_unclear
@@ -314,6 +315,8 @@ def _hold_last_answer(c: InterviewContext, at: float, r: TimingRules) -> list[Ef
 
 
 def _agent_turn(c: InterviewContext, e: AgentTurn, r: TimingRules) -> list[Effect]:
+    if e.job_id is not None:
+        _take_job(c, e.job_id)  # v2: a reply to a job no longer pending is stale; then the rules below as inline
     if silent(c):
         raise Rejected("no agent turn in a silent session")
     _expect(c, S.in_qa, S.in_coding, S.in_closing)

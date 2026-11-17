@@ -18,7 +18,9 @@ from app.orchestrator.fsm.common import (
     ai_speaks,
     asked_main_count,
     CODING_SIDE_TRIGGERS,
+    _drop_moved_turn_jobs,
     ENDED,
+    _forget_answered_job,
     Handler,
     IN_SESSION,
     is_v2,
@@ -34,6 +36,7 @@ from app.orchestrator.fsm.common import (
     required_left,
     S,
     silent,
+    STALE_JOB,
     Step,
     THANKS,
 )
@@ -116,6 +119,7 @@ __all__ = [
     "QA_OPENING_TRIGGERS",
     "CLOSING_TRIGGERS",
     "THANKS",
+    "STALE_JOB",
     "TIME_UP",
     "REJOIN",
     "MIC_OFF",
@@ -172,11 +176,13 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     # worker_lost is no clock event: in screening/ai only the worker (and its "do not talk over the candidate" rule)
     # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did
     effects = [] if event.type == "worker_lost" else _advance(new, event.ts, rules)
+    _drop_moved_turn_jobs(new, start)
     if event.type == "tick":
         effects += _hr_reminder(new, event.ts, rules)
         effects += _end_last_answer_wait(new, event.ts, rules, start)
         effects += _silence_nudge(new, event.ts, rules, effects, start)
         effects += _mic_nudge(new, event.ts, rules, effects, start)
+        _drop_moved_turn_jobs(new, start)
         _stamp_request(new, effects, event.ts)
         return Step(ctx=new, effects=effects)
     _stamp_request(new, effects, event.ts)
@@ -192,7 +198,9 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
                        if not (e.type == "request_agent_turn" and e.trigger == "coding_speech")]
         effects += handled
     except Rejected as exc:
+        _forget_answered_job(before, event)
         return Step(ctx=before, effects=effects, rejected=str(exc))
+    _drop_moved_turn_jobs(new, start)
     _stamp_request(new, effects, event.ts)
     return Step(ctx=new, effects=effects)
 

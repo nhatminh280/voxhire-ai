@@ -42,6 +42,7 @@ from app.contracts import (
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context, transition
+from app.orchestrator.store.graph import run_turn_jobs_inline
 from app.orchestrator.store.runner import Runner
 from app.orchestrator.store.v2_build import context_from_spec
 
@@ -211,8 +212,12 @@ def v2_ctx(spec: SessionCreate | None = None, **over) -> InterviewContext:
 
 
 def run_event(ctx: InterviewContext, event) -> tuple[InterviewContext, list[dict]]:
-    """One event through the real runner with mock ports (follow-up events included): ``(ctx, trace)``."""
-    return Runner(mock_ports(), RULES).process(ctx, [event])
+    """One event through the real runner with mock ports (follow-up events included): ``(ctx, trace)``.
+
+    A v2 AI turn is a job: it runs here too, inside the same call, as the session's graph step does."""
+    runner = Runner(mock_ports(), RULES)
+    ctx, trace = runner.process(ctx, [event])
+    return run_turn_jobs_inline(runner, ctx, trace)
 
 
 def oa_in_coding() -> InterviewContext:
