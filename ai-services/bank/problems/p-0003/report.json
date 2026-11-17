@@ -8,7 +8,7 @@
   "javascript"
  ],
  "package_files": {
-  "problem.json": "60a3d8440657062dbd7eb9ff42fa16c254fa56d5a3762455dfe3935b60f3a430",
+  "problem.json": "80823b8bf673fe4dcb565479f8ed1835c34240aea5a39943753606609c667589",
   "adapter.py": "dce46a799c79518949801844f95386a4c6eb0304c1592fd0be450bb1b608a903",
   "source.lock.json": "72d092272268ec65f794911f1b8b2da739a52dff93b81d3792745c24181fab34",
   "refs/brute.py": "e4ba4cb1eed3be8e87729ef825ba7f9440f44e7febc8f7ac3eb4d43c56823c55",
@@ -20,7 +20,7 @@
   "wrong/slow.py": "8dc990ab3d0802833830827a32213109dc6470783893cb7a87b51937b349c6b9",
   "variant/solution_check.py": "064e3a46194b7bfd01fa2b60983de1efd4621ff93b1e5f3143681c5ed0dbffa3"
  },
- "tests_digest": "90f83a5fb97eefc09e9079041f8db3f3959d89002d001dfad19c1e81f2e19a79",
+ "tests_digest": "93ad55d52779de8fdf2cd83b4a04dc4dd82db4b06c285e538ce4d835eda77cb8",
  "judge": {
   "version": "1.0.0",
   "build_id": "81178b69d6ed6547"
@@ -32,15 +32,15 @@
   "split": "test",
   "file_sha256": "aa426cbdb202bf8703b658bcb31fd1878ca7cfd33ca07d3b703dc94ca6a2b651"
  },
- "verified_at": "2026-11-17T01:14:31Z",
+ "verified_at": "2026-11-17T09:05:53Z",
  "judge_calls": {
   "run": 85,
-  "run_stdin": 174,
-  "total": 259
+  "run_stdin": 88,
+  "total": 173
  },
  "steps": {
   "load": {
-   "seconds": 0.039,
+   "seconds": 0.081,
    "judge_calls": 0
   },
   "exclusions": {
@@ -48,7 +48,7 @@
    "judge_calls": 0
   },
   "step1": {
-   "seconds": 25.446,
+   "seconds": 35.071,
    "judge_calls": 42
   },
   "corpus": {
@@ -56,39 +56,39 @@
    "judge_calls": 0
   },
   "step3": {
-   "seconds": 2.38,
+   "seconds": 2.787,
    "judge_calls": 1
   },
   "capacity": {
-   "seconds": 0.075,
+   "seconds": 0.093,
    "judge_calls": 0
   },
   "timing": {
-   "seconds": 95.772,
+   "seconds": 139.487,
    "judge_calls": 54
   },
   "step24": {
-   "seconds": 269.11,
+   "seconds": 260.3,
    "judge_calls": 35
   },
   "step5": {
-   "seconds": 262.876,
-   "judge_calls": 88
+   "seconds": 8.718,
+   "judge_calls": 2
   },
   "capacity_final": {
-   "seconds": 0.07,
+   "seconds": 0.101,
    "judge_calls": 0
   },
   "step6": {
-   "seconds": 73.734,
+   "seconds": 90.452,
    "judge_calls": 36
   },
   "fairness": {
-   "seconds": 5.215,
+   "seconds": 6.213,
    "judge_calls": 3
   }
  },
- "wall_seconds": 734.72,
+ "wall_seconds": 543.306,
  "step1": {
   "tests": {
    "public": 1,
@@ -123,19 +123,19 @@
  },
  "step3": {
   "counts": {
-   "sample": 4,
+   "sample": 3,
    "basic": 9,
    "edge": 14,
    "large": 4
   },
-  "total_bytes": 5527584,
+  "total_bytes": 5527473,
   "largest_test_bytes": 2446413,
-  "ref_a_max_ms": 157
+  "ref_a_max_ms": 222
  },
  "timing": {
   "ref_time_ms": {
-   "python": 163,
-   "javascript": 80
+   "python": 215,
+   "javascript": 95
   },
   "time_limit_ms": {
    "python": 1000,
@@ -148,23 +148,23 @@
   "stress_large_inputs": 50
  },
  "capacity": {
-  "tests": 31,
+  "tests": 30,
   "expected_values": 0,
-  "body_bytes": 7600970,
-  "body_values": 2009940,
+  "body_bytes": 7600887,
+  "body_values": 2009930,
   "max_tests": 300,
   "max_expected_values": 3000000,
   "max_body_bytes": 12582912,
   "max_body_values": 3000000,
   "exam_worst_case_ms": {
-   "python": 34100,
-   "javascript": 34100
+   "python": 33000,
+   "javascript": 33000
   },
   "max_exam_worst_case_ms": 90000
  },
  "stress": {
-  "tests_cross_checked": 31,
-  "brute_tests": 14,
+  "tests_cross_checked": 30,
+  "brute_tests": 13,
   "brute_tests_skipped": 13,
   "stress_small": 2000,
   "stress_small_brute_skipped": 0,
@@ -175,78 +175,7 @@
   },
   "mismatches": 0
  },
- "kill": {
-  "threshold": 0.95,
-  "max_rounds": 3,
-  "w_total": 30,
-  "w_runnable": 28,
-  "compile_failed": [
-   "solutions/incorrect/018.java",
-   "solutions/incorrect/022.java"
-  ],
-  "not_run": [],
-  "equivalent": [],
-  "unverified": [],
-  "original_killers_unresolved": [],
-  "denominator": 28,
-  "killed": 28,
-  "survivors": [],
-  "kill_rate_round0": 1.0,
-  "kill_rate": 1.0,
-  "rounds": 0,
-  "round_history": [
-   {
-    "round": 0,
-    "new_tests": 0,
-    "killed": 28,
-    "denominator": 28,
-    "rate": 1.0
-   }
-  ],
-  "targeted_tests": [],
-  "n_wrong": 29,
-  "min_wrong": 10,
-  "by_origin": {
-   "source": {
-    "w": 30,
-    "runnable": 28,
-    "compile_failed": 2,
-    "not_run": 0,
-    "equivalent": 0,
-    "killed": 28,
-    "survivors": 0
-   },
-   "claude": {
-    "w": 0,
-    "runnable": 0,
-    "compile_failed": 0,
-    "not_run": 0,
-    "equivalent": 0,
-    "killed": 0,
-    "survivors": 0
-   }
-  },
-  "baseline_original": {
-   "cases": 5,
-   "killed": 20,
-   "denominator": 28,
-   "rate": 0.7142857142857143,
-   "by_origin": {
-    "source": 20,
-    "claude": 0
-   }
-  },
-  "baseline_generated": {
-   "cases": 220,
-   "killed": 25,
-   "denominator": 28,
-   "rate": 0.8928571428571429,
-   "by_origin": {
-    "source": 25,
-    "claude": 0
-   }
-  },
-  "equivalent_killed_by_original": [],
+ "slow_check": {
   "slow": [
    {
     "id": "wrong/slow.py",
@@ -271,540 +200,7 @@
    "python",
    "javascript"
   ],
-  "languages_dropped": {},
-  "excluded_javascript": [],
-  "solutions": [
-   {
-    "id": "solutions/incorrect/000.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/004",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 186,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/001.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "edge/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/002.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/004",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 185,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/003.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 190,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/004.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "edge/009",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/005.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 199,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/006.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/004",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 202,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/007.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 198,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/008.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 189,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/009.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/006",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 2,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/010.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/006",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/011.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 171,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/012.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 190,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/013.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "sample/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 210,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/014.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 190,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/015.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 190,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/016.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 170,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/017.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "sample/001",
-    "status": "runtime_error",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 220,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/018.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "compile_failed",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/019.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "sample/001",
-    "status": "runtime_error",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 220,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/020.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 190,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/021.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 203,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/022.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "compile_failed",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/023.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "edge/009",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/024.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/006",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/025.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 189,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/026.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/005",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 190,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/027.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/006",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/028.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/006",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/029.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "edge/009",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   }
-  ]
+  "languages_dropped": {}
  },
  "false_reject": {
   "corpus": 36,
@@ -890,7 +286,7 @@
   "requests": 1
  },
  "tests": {
-  "sample": 4,
+  "sample": 3,
   "basic": 9,
   "edge": 14,
   "large": 4

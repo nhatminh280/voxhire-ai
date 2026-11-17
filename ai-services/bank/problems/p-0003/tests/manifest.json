@@ -6,8 +6,8 @@
   {
    "id": "sample/001",
    "group": "sample",
-   "sha256": "b1ae00f1adab1de703c84c7760087087cb7ff2d3ee707f4fc99715666b2035d5",
-   "inputs_sha256": "e1185b210282dba08d037cd69e933161c40a89245052962f1a0d8531a7f1dca5",
+   "sha256": "7a47a9d05891cccd5dbc553e67208635d6e64cbd7be5c56119d672f3f46ef2ac",
+   "inputs_sha256": "a761a88942fead336da6e2e7a1ca36edb3482da73d7757f4d253018b403b6399",
    "bytes": 33,
    "covers": "example:1",
    "origin": "example",
@@ -17,9 +17,9 @@
   {
    "id": "sample/002",
    "group": "sample",
-   "sha256": "5cf5f7bb84e1aa0a05e8fbd0ec5addd237c2d61a86304165a846a4d0a2e2efff",
-   "inputs_sha256": "465d674ce6bae7911e62c34c8ec4790981ae2eb73f9db75b8f8fe54a2d2c25a1",
-   "bytes": 31,
+   "sha256": "12146017ba1babc05e84dfa0589945b5f4e0fe5c7f4b7d9f2e820f5f8adba437",
+   "inputs_sha256": "d86aee49cab7636599d1ba8f2da2cfae0cb4a1bd0cc5eb1221d91a6dbbaa3d1a",
+   "bytes": 33,
    "covers": "example:2",
    "origin": "example",
    "stored": true,
@@ -28,21 +28,10 @@
   {
    "id": "sample/003",
    "group": "sample",
-   "sha256": "838c21ae6135f117e7d9d27edfb4b8ef80017f026082d8fd179902bdda32299e",
-   "inputs_sha256": "e5ff13bfcc530db52003a20a77e1c3c5f7479206bbea8e7d76b07a15006386a8",
-   "bytes": 38,
-   "covers": "example:3",
-   "origin": "example",
-   "stored": true,
-   "regen": null
-  },
-  {
-   "id": "sample/004",
-   "group": "sample",
-   "sha256": "0d57bdc29229b17baf537b8773706820ec0d1853f5c7832392ca0cabf1aa51b6",
-   "inputs_sha256": "24d62856bfcf1370a5afefd9c5686c620ab4194469cd4b98405aa627030b7d70",
+   "sha256": "e33cf38643bf22437bdff3f1d108995510ccc1da81c3b7e716ef85e35593899d",
+   "inputs_sha256": "c190aed751436e6d8f4358603be3ccb686c21716327cc18f324ef65973f60865",
    "bytes": 35,
-   "covers": "example:4",
+   "covers": "example:3",
    "origin": "example",
    "stored": true,
    "regen": null
