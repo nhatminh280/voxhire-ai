@@ -321,6 +321,28 @@
    "origin": "generator",
    "stored": false,
    "regen": null
+  },
+  {
+   "id": "large/005",
+   "group": "large",
+   "sha256": "70fbbb642b1d9d20ab65f402f1f47357d4c0bec0325fdad315ec591013fa2fa8",
+   "inputs_sha256": "c4debbf6515075deec65c8c4d8049cf278d2dbe422cd776d26ed0376875311d1",
+   "bytes": 584517,
+   "covers": "export-size: n = 2*10^5, 2.5*10^4 random links, 1.5*10^4 events (~6900 drills)",
+   "origin": "generator",
+   "stored": false,
+   "regen": null
+  },
+  {
+   "id": "large/006",
+   "group": "large",
+   "sha256": "6879a70fa2bf26d7c72580bfc541088d62a3528290b96415941159024254bfdf",
+   "inputs_sha256": "61c85a89d7f68c7c631645857e695f376581301871137531dfb1caac0cb63a29",
+   "bytes": 771403,
+   "covers": "export-size: n = 2*10^5, path 1-2-...-45001 (long cascade), 1.2*10^4 events (~6000 drills)",
+   "origin": "generator",
+   "stored": false,
+   "regen": null
   }
  ]
 }

@@ -224,6 +224,15 @@ def _large(rng: random.Random) -> list[dict]:
                   "covers": "n = 2*10^5, 3*10^4 links, 10^5 events of which ~90% are drills"})
     tests.append({"inputs": _random_case(rng, MAX_N, 40_000, 40_000, weights=(0.3, 0.3, 0.4)),
                   "covers": "n = 2*10^5, 4*10^4 links between random labels, 4*10^4 mixed events"})
+    # export-size: fit the team stdin/stdout format (stdin <= 1 MiB, stdout <= 60 000 bytes, i.e. at most ~7000 drills
+    # with 6-digit answers) while n stays at 2*10^5, so rescanning every tower at each drill still times out
+    tests.append({"inputs": _random_case(rng, MAX_N, 25_000, 15_000, weights=(0.27, 0.27, 0.46)),
+                  "covers": "export-size: n = 2*10^5, 2.5*10^4 random links, 1.5*10^4 events (~6900 drills)"})
+    net, links = _path(rng, 45_001)
+    net.n = MAX_N
+    events = _events(rng, net, 12_000, 0.25, 0.25, 0.5, local=2)
+    tests.append({"inputs": [MAX_N, links, events],
+                  "covers": "export-size: n = 2*10^5, path 1-2-...-45001 (long cascade), 1.2*10^4 events (~6000 drills)"})
     return tests
 
 
