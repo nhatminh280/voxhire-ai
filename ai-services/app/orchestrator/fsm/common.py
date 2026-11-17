@@ -1,0 +1,400 @@
+"""Helpers shared by more than one phase of the interview state machine.
+
+Imports no other fragment of the package: a function lands here when two or more fragments
+need it, which keeps the fragment imports acyclic."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from app.contracts import (
+    AsrLogEntry,
+    CandidateMic,
+    CandidateRejoined,
+    CandidateSpoke,
+    ClosedPart,
+    CodingMode,
+    Effect,
+    EndReason,
+    Event,
+    GuardResult,
+    InterviewContext,
+    InterviewState,
+    InterviewerSpoke,
+    NotifyHr,
+    PartIntro,
+    QA_SIDE_MOVES,
+    QaQuestion,
+    QuestionLog,
+    QuestionSource,
+    QuizResult,
+    RequestAgentTurn,
+    RunEvaluation,
+    Say,
+    SessionMode,
+    SessionPhase,
+    SessionType,
+    TranscriptTurn,
+)
+from app.orchestrator.config import TimingRules
+from app.orchestrator.utterance import is_unclear
+
+
+S = InterviewState
+IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
+PRE_SESSION = frozenset({S.created, S.planned, S.assigned, S.scheduled})
+ENDED = frozenset({S.completed, S.failed, S.canceled})
+
+CODING_SIDE_TRIGGERS = frozenset({"coding_silence", "coding_speech"})  # coding side lines, not the pending question
+
+THANKS = "Cảm ơn bạn đã tham gia buổi phỏng vấn. Buổi phỏng vấn đến đây là kết thúc."  # #16
+
+_HR_SKILL = "HR"  # skill label of an HR question with no competency (the CV lookup falls back)
+
+
+def is_v2(c: InterviewContext) -> bool:
+    """A session created by the v2 body; every v1 session has no ``spec``."""
+    return c.spec is not None
+
+
+def observe(c: InterviewContext) -> bool:
+    """quan_sat: a human interviewer runs the conversation, the AI only listens."""
+    return c.spec is not None and c.spec.mode == SessionMode.quan_sat
+
+
+def silent(c: InterviewContext) -> bool:
+    """The AI never speaks: an oa session (no conversation) or a quan_sat one."""
+    return c.spec is not None and (c.spec.session_type == SessionType.oa or observe(c))
+
+
+def ai_speaks(c: InterviewContext) -> bool:
+    """screening / ai: the AI is the interviewer, so a room with no worker cannot go on (spec 3.6)."""
+    return c.spec is not None and c.spec.session_type == SessionType.screening and c.spec.mode == SessionMode.ai
+
+
+def observe_cap_s(c: InterviewContext, r: TimingRules) -> float:
+    """A quan_sat session ends by itself this long after its first part opens (spec 3.4)."""
+    return c.spec.duration_minutes * 60 + r.quan_sat_cap_extra_s
+
+
+@dataclass
+class Step:
+    """Result of one transition."""
+
+    ctx: InterviewContext
+    effects: list[Effect] = field(default_factory=list)
+    rejected: str | None = None  # why the event was refused (ctx then has only time applied)
+
+
+class Rejected(Exception):
+    """Raised by a handler when its event is not legal in the current state."""
+
+
+Handler = Callable[[InterviewContext, Event, TimingRules], list[Effect]]
+
+
+def phase_of(c: InterviewContext) -> SessionPhase | None:
+    """Session part of ``c`` (the remembered one while disconnected)."""
+    state = c.resume_to if c.state == S.disconnected else c.state
+    if state == S.in_quiz:
+        return SessionPhase.quiz
+    if state == S.in_qa:
+        return SessionPhase.qa
+    if state == S.in_coding:
+        return SessionPhase.project if c.directive.coding_mode == CodingMode.project else SessionPhase.coding
+    if state == S.in_closing:
+        return SessionPhase.closing
+    return None
+
+
+def planned_qa(c: InterviewContext) -> list[QaQuestion]:
+    """Pre-written Q&A questions of this attempt, in asking order (I2, I2b).
+
+    B11: when HR approved a question set (``request.overrides.qa_questions``, must-ask first),
+    ONLY that set is asked — the Assignment port's generated questions were never reviewed by a
+    human, so they are not used (HR decision, 2026-11-08); without an approved set the generated
+    ones stand. The questions the HR observer adds live follow, in the order added. Main questions
+    are asked by index into this list, so it only ever grows at the end during the session; when
+    it runs out, Q&A ends early and the coding part starts.
+
+    The quiz does not change them: a missed skill is only recorded for the
+    report, since every JD skill already has its own Q&A question (I13 dropped).
+    """
+    if c.assignment is None:
+        return []
+    approved = list(c.request.overrides.qa_questions or []) if c.request.overrides else []
+    base = approved or list(c.assignment.qa_questions)
+    live = [QaQuestion(skill=_HR_SKILL, text=h.text) for h in c.hr_questions if h.phase == SessionPhase.qa]
+    return base + live
+
+
+def asked_main_count(c: InterviewContext) -> int:
+    """Main Q&A questions asked so far (each carries its ``main_index``)."""
+    return sum(1 for q in c.question_log if q.phase == SessionPhase.qa and q.main_index is not None)
+
+
+def required_left(c: InterviewContext) -> int:
+    """B11: must-ask questions not asked yet."""
+    return sum(1 for q in planned_qa(c)[asked_main_count(c):] if q.required)
+
+
+def _minutes(seconds: float) -> str:
+    """Seconds from config as minutes for messages, e.g. 300 → '5'."""
+    return f"{seconds / 60:g}"
+
+
+def _expect(c: InterviewContext, *states: InterviewState) -> None:
+    if c.state not in states:
+        allowed = ", ".join(s.value for s in sorted(states, key=list(InterviewState).index))
+        raise Rejected(f"'{c.state.value}' does not accept this event (allowed in: {allowed})")
+
+
+def _append_turn(c: InterviewContext, role: str, text: str, ts: float, name: str | None = None) -> int:
+    c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c), name=name))
+    return len(c.transcript.turns) - 1
+
+
+def _pauses_while_away(c: InterviewContext) -> bool:
+    """Does the clock of the part the candidate left stop while they are away?
+
+    The Q&A clock does, grace included (R5, Claude chọn); so does the quan_sat cap in any of its parts (spec 3.4).
+    The oa clocks keep running (spec 3.2). While ``disconnected`` / ``awaiting_hr`` the part is ``resume_to``.
+    """
+    part = c.resume_to if c.state in (S.disconnected, S.awaiting_hr) else c.state
+    return part == S.in_qa or observe(c)
+
+
+def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingRules,
+            fresh: list[Effect], trigger: str = "rejoin") -> list[Effect]:
+    """I32: with nothing new to say, re-ask the line still unanswered; may restart ``silence_due``.
+    ``e`` only gives the time; ``trigger`` labels the logged re-ask (``mic_back``: the mic is back, S2)."""
+    if any(x.type in ("say", "request_agent_turn") for x in fresh):
+        return []
+    if c.state == S.in_qa and c.qa_end_due is not None:
+        return []  # R5: the last answer is given and being heard: nothing to re-ask, the next tick moves on
+    coding = c.state == S.in_coding
+    turns, phase = c.transcript.turns, phase_of(c)
+    nudges = _side_turns(c)
+    # I3: a side line said in reply to a candidate turn (skip_refused, wait, unclear) already answered every
+    # candidate turn before it; a silence nudge is no reply, so an answer before it still needs one.
+    replied = max((q.turn_index for q in c.question_log if q.phase == SessionPhase.qa and q.trigger == "qa_answer"
+                   and q.main_index is None and q.move in QA_SIDE_MOVES and q.turn_index is not None), default=-1)
+    for i in reversed(range(len(turns))):
+        t = turns[i]
+        if t.role != "agent" or t.phase != phase or i in nudges or (coding and t.ts < c.problem_started_at):
+            continue
+        if coding and c.post_problem_open and t.ts < c.problem_results[-1].submitted_at:
+            break  # the review question of the item just submitted was never asked
+        if not coding and any(u.role == "candidate" and u.phase == phase and not is_unclear(u.content)
+                              for u in turns[max(i, replied) + 1:]):  # filler is no answer: re-ask (R5, Claude chọn)
+            return [RequestAgentTurn(trigger="qa_answer")]  # answered, but the reply was dropped as stale
+        if not coding and not c.qa_time_up:
+            c.silence_due = e.ts + r.qa_silence_s
+        elif coding and not c.post_problem_open:
+            c.silence_due = e.ts + r.coding_silence_s
+        text = _reasked(c, i, phase, coding) or t.content
+        if not coding:  # the re-ask is a real turn: answers must follow it, not an older line (R5)
+            text = _bare_main(c, i) or _bare_line(c, i) or text  # M5: not the mic-check wording; S6: no bridge
+            _log_reask(c, text, e.ts, trigger)
+        return [Say(text=text)]
+    # The opening or review turn was dropped as stale while the candidate was leaving.
+    if coding and c.post_problem_open:
+        return [RequestAgentTurn(trigger="problem_submitted")]
+    return [RequestAgentTurn(trigger="problem_start" if coding else "qa_start")]
+
+
+def _bare_main(c: InterviewContext, i: int) -> str | None:
+    """M5: turn ``i`` is the answer to a mic check ("nghe thấy bạn rồi" + question, a ``reask`` said
+    outside a rejoin) or the D4 re-ask line ("Mình nhắc lại câu hỏi nhé: ...", ``answer_reask``): the bare
+    current main question, else None."""
+    if not any(q.turn_index == i and q.move in ("reask", "answer_reask") and q.trigger == "qa_answer"
+               for q in c.question_log):
+        return None
+    mains = [q.main_index for q in c.question_log if q.phase == SessionPhase.qa and q.main_index is not None]
+    planned = planned_qa(c)
+    return planned[mains[-1]].text if mains and mains[-1] < len(planned) else None
+
+
+def _bare_line(c: InterviewContext, i: int) -> str | None:
+    """S6: turn ``i`` is a main question said with a prefix (bridge, "last question", refusal): the bare
+    plan text it ends with, else None."""
+    planned = planned_qa(c)
+    for q in c.question_log:
+        if q.turn_index == i and q.main_index is not None and q.main_index < len(planned):
+            bare = planned[q.main_index].text
+            return bare if c.transcript.turns[i].content.endswith(bare) else None
+    return None
+
+
+def _side_turns(c: InterviewContext) -> set[int]:
+    """Transcript turns of side lines (nudge, mic check...), never the pending question (R5).
+    Told apart by move, not trigger: silence also pushes main questions. A line with ``main_index`` is never one."""
+    return {
+        q.turn_index for q in c.question_log
+        if q.turn_index is not None and q.main_index is None
+        # answer_reask is a side line for counting, but it holds the pending question: a rejoin re-asks it
+        and ((q.phase == SessionPhase.qa and q.move in QA_SIDE_MOVES - {"answer_reask"})
+             or q.trigger in CODING_SIDE_TRIGGERS)
+    }
+
+
+def _log_reask(c: InterviewContext, text: str, ts: float, trigger: str) -> None:
+    """Enter the re-asked line in the transcript and the question log (not a main question)."""
+    idx = _append_turn(c, "agent", text, ts)
+    c.question_log.append(QuestionLog(
+        interview_id=c.interview_id, variant=c.variant, phase=phase_of(c), turn_index=idx, ts=ts,
+        trigger=trigger, text=text, source=QuestionSource.fixed, move="reask",
+        guard=GuardResult.not_applicable, final_source="reask", main_index=None))
+
+
+REFUSAL_MOVES = frozenset({"hint_request", "refer_hr", "redirect", "redirect_trick"})  # lines that only turn the candidate back
+# Lines that repeat the planned main question (one source of truth: the Interview agent context builder imports it from here).
+RE_ASK_MOVES = ("reask", "answer_reask", "ask_back_reask")
+# Q&A lines that are no follow-up question: side lines, refusals, re-asks, and ``rephrase`` (an LLM restatement
+# of the planned main question): none says anything the planned question did not.
+NON_FOLLOW_UP_MOVES = QA_SIDE_MOVES | REFUSAL_MOVES | frozenset(RE_ASK_MOVES) | {"rephrase"}
+
+
+def _reasked(c: InterviewContext, i: int, phase: SessionPhase | None, coding: bool) -> str | None:
+    """B2: turn ``i`` is a Q&A refusal/redirect: repeat the main question it re-asked, else None.
+    Coding refusals come from ``coding_speech``, a nudge trigger ``_resume`` already skips."""
+    if coding:
+        return None
+    if next((q.move for q in c.question_log if q.turn_index == i), "") not in REFUSAL_MOVES:
+        return None
+    nudges = _side_turns(c)
+    for q in reversed(c.question_log):
+        if q.turn_index is None or q.turn_index >= i or q.turn_index in nudges or q.move in REFUSAL_MOVES:
+            continue
+        if q.main_index is None:  # the refusal re-asks the current main question
+            continue
+        t = c.transcript.turns[q.turn_index]
+        if t.phase == phase:
+            return _bare_line(c, q.turn_index) or t.content  # S6: not the bridge
+    return None
+
+
+_NEEDS_DECISION_V2 = {
+    "no_show": "Ứng viên không vào phòng sau giờ hẹn: HR chọn huỷ / hẹn lại",
+    "precheck_failed": "Ứng viên chưa qua kiểm thiết bị trong thời hạn: HR chọn huỷ / hẹn lại",
+    "candidate_left": "Ứng viên rời phòng và chưa vào lại: HR chọn chấm phần đã có / huỷ / hẹn lại",
+    "worker_lost": "Mất kết nối với phòng phỏng vấn: HR chọn chấm phần đã có / huỷ / hẹn lại",
+}
+
+
+def _to_awaiting_hr_v2(c: InterviewContext, at: float, reason: str) -> list[Effect]:
+    """v2: wait for HR with no deadline; nothing here scores or cancels by itself (spec 3.5).
+
+    ``resume_to`` / ``saved_deadline`` stay as they are: đợt 2 (§11 mục 5) uses them for the remaining
+    time, ``continue`` and the 24/48/72 h reminders.
+    """
+    c.state, c.awaiting_hr_since, c.hr_reason, c.deadline = S.awaiting_hr, at, reason, None
+    c.hr_reminders_sent = 0
+    return [NotifyHr(kind="needs_decision", message=_NEEDS_DECISION_V2[reason])]
+
+
+def _close_part(c: InterviewContext, part: str, index: int | None, reason: str, at: float) -> None:
+    """v2: record that the quiz / a problem closed (the ``session.part_closed`` webhook is built from the new records)."""
+    if is_v2(c):
+        c.closed_parts.append(ClosedPart(part=part, problem_index=index, reason=reason, closed_at=at))
+
+
+def _score_quiz(c: InterviewContext, at: float, early: bool) -> QuizResult:
+    """The quiz result of the draft answers as they stand at ``at``."""
+    quiz = c.assignment.quiz
+    wrong = [q.skill for i, q in enumerate(quiz) if c.quiz_draft.get(i) != q.answer]
+    return QuizResult(
+        correct=len(quiz) - len(wrong), total=len(quiz),
+        wrong_skills=list(dict.fromkeys(wrong)), submitted_at=at, early=early,
+    )
+
+
+def _enter_qa(c: InterviewContext, at: float, r: TimingRules) -> list[Effect]:
+    """Q&A starts when the quiz ends: unused quiz time is not carried over (#22)."""
+    if observe(c):
+        return _enter_observe(c, at, r, S.in_qa)
+    c.state, c.deadline, c.warned = S.in_qa, at + c.directive.qa_minutes * 60, False
+    c.qa_last_question = c.qa_last_asked = c.qa_time_up = False
+    c.qa_end_due = c.qa_answer_started_at = None
+    c.silence_due = None
+    return [
+        PartIntro(phase=SessionPhase.qa, items=len(planned_qa(c)), minutes=c.directive.qa_minutes),
+        RequestAgentTurn(trigger="qa_start"),
+    ]
+
+
+def _enter_observe(c: InterviewContext, at: float, r: TimingRules, state: InterviewState) -> list[Effect]:
+    """quan_sat part: the human runs it. Only the ceiling runs, nothing is said, no item has its own clock."""
+    c.state, c.deadline = state, at + observe_cap_s(c, r)
+    c.warned = True  # the candidate sees no countdown to the ceiling (spec 3.4)
+    c.duration_warned = c.cap_warned = False
+    c.qa_last_question = c.qa_last_asked = c.qa_time_up = False
+    c.qa_end_due = c.qa_answer_started_at = None
+    c.silence_due, c.post_problem_open = None, False
+    if state == S.in_coding:
+        c.problem_index, c.problem_started_at = 0, None
+    return []
+
+
+def _log_asr(c: InterviewContext, e: CandidateSpoke | InterviewerSpoke) -> None:
+    """File the raw STT segments of ``e`` under the candidate turn it just joined (the last one); a merge adds
+    one more entry under the same turn, nothing older is rewritten (Claude chọn)."""
+    if e.asr:
+        c.asr_log.append(AsrLogEntry(turn_index=len(c.transcript.turns) - 1, ts=e.ts, segments=e.asr))
+
+
+def _evaluation_effects(c: InterviewContext) -> list[Effect]:
+    """What starts the evaluation. v2 sessions start none (đợt 3, §11 mục 7, thay: Inspector chạy nền)."""
+    return [] if is_v2(c) else [RunEvaluation()]
+
+
+def _open_part(c: InterviewContext) -> tuple[str, int | None] | None:
+    """v2: the quiz or coding problem still open as the session leaves its part; ``None`` when none is.
+
+    The part is the state's, or ``resume_to`` while the candidate is away. The quiz is open until it has a result;
+    a problem is open until the oa clock moves on (it keeps a ``ProblemResult``). A human problem never has one: the
+    interviewer closes it by switching away or by ending the session.
+    """
+    part = c.resume_to if c.state in (S.disconnected, S.awaiting_hr) else c.state
+    if part == S.in_quiz and c.quiz_result is None:
+        return "quiz", None
+    if part == S.in_coding and not c.post_problem_open \
+            and not any(p.index == c.problem_index for p in c.problem_results):
+        return "coding", c.problem_index
+    return None
+
+
+def _close_open_part(c: InterviewContext, at: float, reason: str = "ended") -> None:
+    """v2 (spec 8.1(1)): a session that ends with a quiz / problem open closes it first (``session.part_closed``).
+
+    ``at`` is when the session ended. While the candidate is away on a clock that keeps running (oa) the part
+    really closed at its own deadline, so that is the time when it is earlier.
+    """
+    if not is_v2(c):
+        return
+    open_part = _open_part(c)
+    if open_part is None:
+        return
+    away = c.state in (S.disconnected, S.awaiting_hr)
+    closed_at = at
+    if away and c.saved_deadline is not None and not _pauses_while_away(c):
+        closed_at = min(at, c.saved_deadline)
+    part, index = open_part
+    if part == "quiz":
+        c.quiz_result = _score_quiz(c, closed_at, early=False)  # the draft answers count, as at a time-up
+    _close_part(c, part, index, reason, closed_at)
+
+
+def _finish(c: InterviewContext, at: float, reason: EndReason | None = None) -> list[Effect]:
+    _close_open_part(c, at)
+    c.state, c.deadline, c.silence_due = S.evaluating, None, None
+    if reason is not None:
+        c.end_reason = reason
+    thanks: list[Effect] = [] if silent(c) else [Say(text=THANKS)]  # thanks at the very end (#16)
+    return thanks + _evaluation_effects(c)
+
+
+def _cancel(c: InterviewContext, reason: EndReason, message: str) -> list[Effect]:
+    c.state, c.end_reason, c.deadline = S.canceled, reason, None
+    return [NotifyHr(kind="canceled", message=message)]

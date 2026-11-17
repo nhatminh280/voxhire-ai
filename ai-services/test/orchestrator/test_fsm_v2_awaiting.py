@@ -12,7 +12,8 @@ from app.contracts import (
     Tick,
     WorkerLost,
 )
-from app.orchestrator.fsm import transition, _to_awaiting_hr_v2
+from app.orchestrator.fsm import transition
+from app.orchestrator.fsm.common import _to_awaiting_hr_v2
 from test.orchestrator.factories import RULES, S, T0, V2_T0, at_state, make_spec, v2_apply, v2_ctx
 from test.orchestrator.test_fsm_v2_flow import _run, _types
 
