@@ -1,0 +1,154 @@
+{
+  "id": "p-0013",
+  "version": 1,
+  "title": {
+    "vi": "Hẹn giờ đèn hành lang",
+    "en": "Hallway Light Timer"
+  },
+  "statement": {
+    "vi": "Hành lang của một văn phòng có một bóng đèn bật theo cảm biến chuyển động. Thời gian tính theo phút nguyên. Khi cảm biến phát hiện có người ở đầu phút `t`, đèn bật và bộ hẹn giờ được đặt `d` phút, nên đèn sáng trong các phút `t, t + 1, …, t + d − 1`. Nếu cảm biến lại phát hiện chuyển động trong lúc đèn còn sáng, bộ hẹn giờ **đặt lại từ đầu**: đèn sáng `d` phút tính từ phút mới đó (thời gian còn lại của lần trước bị bỏ, không cộng dồn).\n\nQuản lý toà nhà có nhật ký cảm biến `events`: các phút phát hiện chuyển động, theo thứ tự **tăng ngặt**. Quy định an toàn yêu cầu hành lang được chiếu sáng tổng cộng ít nhất `need` phút (mỗi phút sáng chỉ tính một lần). Nhật ký bao trùm toàn bộ thời gian theo dõi và không có gì bị cắt sau lần phát hiện cuối: `d` phút của lần đó luôn được tính đủ.\n\nVí dụ với `d = 3` và `events = [3, 6, 7, 12]`: đèn sáng các phút 3, 4, 5, 6, 7, 8, 9, 12, 13, 14 — tổng 10 phút.\n\nViết hàm `solution(events, need)` trả về **số nguyên dương nhỏ nhất** `d` sao cho, theo nhật ký này, đèn sáng tổng cộng ít nhất `need` phút.",
+    "en": "An office hallway has a motion-activated lamp. Time is measured in whole minutes. When the sensor detects someone at the start of minute `t`, the lamp switches on and its timer is set to `d` minutes, so it is lit during minutes `t, t + 1, …, t + d − 1`. If the sensor fires again while the lamp is still lit, the timer **restarts**: the lamp stays lit for `d` minutes counted from that new minute (whatever was left of the old timer is discarded, not added).\n\nThe building manager has the sensor log `events`: the minutes at which motion was detected, in **strictly increasing** order. A safety rule requires the hallway to be lit for at least `need` minutes in total (each lit minute counts once). The log covers the whole observation period and nothing is cut off after the last detection: its full `d` minutes always count.\n\nFor example, with `d = 3` and `events = [3, 6, 7, 12]` the lamp is lit during minutes 3, 4, 5, 6, 7, 8, 9, 12, 13, 14 — 10 minutes in total.\n\nWrite a function `solution(events, need)` that returns the **smallest positive integer** `d` for which the lamp, driven by this log, is lit for at least `need` minutes in total."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (tìm nhị phân trên đáp án, O(n log need)): với bộ hẹn giờ d, lần phát hiện events[i] (không phải lần cuối) góp min(events[i+1] − events[i], d) phút sáng, lần cuối góp đủ d phút, nên lit(d) = Σ min(khoảng cách, d) + d. lit tăng ngặt theo d và lit(need) ≥ need, nên tìm nhị phân d nhỏ nhất trong [1, need] có lit(d) ≥ need. Cách khác O(n log n): sắp xếp các khoảng cách rồi quét — khi d còn nhỏ hơn khoảng cách tiếp theo thì mỗi lần phát hiện còn lại góp đúng d phút, giải bằng phép chia làm tròn lên.\nGợi ý: (1) Nếu d đủ thì d + 1 có đủ không? (2) Với d cố định, một lần phát hiện góp bao nhiêu phút sáng, biết lần phát hiện kế tiếp? (3) Cận dưới và cận trên an toàn của d là gì?\nBẫy hay gặp: cộng d cho mọi lần phát hiện mà không chặn bởi khoảng cách (đếm phút chồng lên hai lần); quên lần phát hiện cuối luôn góp đủ d; cận trên nhỏ hơn need (chỉ một lần phát hiện thì đáp án chính là need, tới 10^18) hoặc cận mở bỏ sót nó; số nguyên 32 bit (need và đáp án tới 10^18 — cần 64 bit; JavaScript vượt 2^53 cần BigInt); lệch 1 khi đáp án đúng bằng một khoảng cách; thử d = 1, 2, 3, … lần lượt (đáp án có thể cỡ 10^18) là quá chậm.",
+    "en": "Solution (binary search on the answer, O(n log need)): with timer d, a detection events[i] that is not the last one contributes min(events[i+1] − events[i], d) lit minutes and the last one contributes the full d, so lit(d) = Σ min(gap, d) + d. lit is strictly increasing in d and lit(need) ≥ need, so binary-search the smallest d in [1, need] with lit(d) ≥ need. Alternative O(n log n): sort the gaps and sweep — while d stays below the next gap, every remaining detection contributes exactly d, so finish with a ceiling division.\nHints: (1) If d is enough, is d + 1 enough too? (2) For a fixed d, how many lit minutes does one detection contribute, given the next detection? (3) What are safe lower and upper bounds for d?\nCommon pitfalls: adding d for every detection without capping it by the gap (overlapping minutes counted twice); forgetting that the last detection always contributes the full d; an upper bound below need (with a single detection the answer is need itself, up to 10^18) or an exclusive bound that misses it; 32-bit integers (need and the answer reach 10^18 — 64-bit needed; in JavaScript, values beyond 2^53 need BigInt); off-by-one when the answer equals a gap; trying d = 1, 2, 3, ... one by one (the answer can be about 10^18) is far too slow."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": [
+    "sorting-binary-search"
+  ],
+  "skills": [
+    "binary-search",
+    "arrays",
+    "math"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "events",
+        "type": "list[int]"
+      },
+      {
+        "name": "need",
+        "type": "int"
+      }
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 ≤ n = len(events) ≤ 100; 1 ≤ events[i] ≤ 10^9; events tăng ngặt (events[i] < events[i+1]); 1 ≤ need ≤ 10^18. Đáp án là số nguyên trong [1, need] và có thể lớn tới 10^18.",
+    "en": "1 ≤ n = len(events) ≤ 100; 1 ≤ events[i] ≤ 10^9; events is strictly increasing (events[i] < events[i+1]); 1 ≤ need ≤ 10^18. The answer is an integer in [1, need] and can be as large as 10^18."
+  },
+  "limits": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 100
+    },
+    {
+      "name": "events[i]",
+      "min": 1,
+      "max": 1000000000
+    },
+    {
+      "name": "need",
+      "min": 1,
+      "max": 1000000000000000000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          3,
+          6,
+          7,
+          12
+        ],
+        9
+      ],
+      "output": 3,
+      "explanation": {
+        "vi": "Với `d = 3`: đèn sáng các phút 3, 4, 5 (phát hiện ở phút 6 đặt lại bộ hẹn giờ), phút 6 (phát hiện ở phút 7 đặt lại), 7, 8, 9, rồi 12, 13, 14 — tổng 3 + 1 + 3 + 3 = 10 ≥ 9. Với `d = 2` chỉ được 2 + 1 + 2 + 2 = 7 < 9, nên đáp án là 3.",
+        "en": "With `d = 3` the lamp is lit during minutes 3, 4, 5 (the detection at minute 6 restarts the timer), minute 6 (the detection at minute 7 restarts it), 7, 8, 9, then 12, 13, 14 — 3 + 1 + 3 + 3 = 10 ≥ 9 in total. With `d = 2` it is only 2 + 1 + 2 + 2 = 7 < 9, so the answer is 3."
+      }
+    },
+    {
+      "inputs": [
+        [
+          1,
+          2,
+          4
+        ],
+        10
+      ],
+      "output": 7,
+      "explanation": {
+        "vi": "Với `d = 7`: phút 1, phút 2–3, rồi phút 4–10, tổng 1 + 2 + 7 = 10. Khi `d` đã lớn hơn mọi khoảng cách giữa hai lần phát hiện, tăng `d` thêm 1 chỉ thêm 1 phút sáng ở cuối: `d = 6` cho 9 < 10.",
+        "en": "With `d = 7`: minute 1, minutes 2–3, then minutes 4–10, 1 + 2 + 7 = 10 in total. Once `d` exceeds every gap between two detections, raising `d` by 1 only adds one lit minute at the end: `d = 6` gives 9 < 10."
+      }
+    },
+    {
+      "inputs": [
+        [
+          15
+        ],
+        8
+      ],
+      "output": 8,
+      "explanation": {
+        "vi": "Chỉ có một lần phát hiện nên đèn sáng đúng `d` phút (từ phút 15 đến phút 15 + d − 1); cần `d = need = 8`.",
+        "en": "There is a single detection, so the lamp is lit for exactly `d` minutes (minutes 15 to 15 + d − 1); `d = need = 8` is needed."
+      }
+    },
+    {
+      "inputs": [
+        [
+          10,
+          20,
+          30,
+          40,
+          50
+        ],
+        4
+      ],
+      "output": 1,
+      "explanation": {
+        "vi": "Với `d = 1` mỗi lần phát hiện thắp sáng đúng phút của nó: 5 phút ≥ 4. `d` phải là số nguyên dương nên 1 là nhỏ nhất.",
+        "en": "With `d = 1` every detection lights exactly its own minute: 5 minutes ≥ 4. `d` must be a positive integer, so 1 is the smallest."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1613_C. Poisoned Dagger",
+    "url": "https://codeforces.com/contest/1613/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1613C \"Poisoned Dagger\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
