@@ -1,0 +1,56 @@
+{
+  "id": "p-0016",
+  "version": 1,
+  "title": {"vi": "Hàng đèn lồng đối xứng", "en": "Symmetric Lantern Row"},
+  "statement": {
+    "vi": "Ban tổ chức một phiên chợ đêm treo một hàng đèn lồng giấy ngang qua con phố. Mỗi đèn lồng có một **mã màu** là một chữ cái Latin thường; chuỗi `lanterns` liệt kê mã màu của các đèn theo thứ tự từ đầu phố bên trái sang đầu phố bên phải.\n\nBan tổ chức muốn hàng đèn **đối xứng**: đọc mã màu từ trái sang phải hay từ phải sang trái đều ra cùng một chuỗi, để khách đi vào từ đầu phố nào cũng thấy cùng một dãy màu.\n\nĐội thợ điện chỉ kịp chuẩn bị đồ tháo cho **một** mã màu. Họ chọn đúng một mã màu `c`, rồi được gỡ bất kỳ đèn nào có mã `c` (không gỡ đèn nào, gỡ vài đèn, hay gỡ hết đều được); đèn có mã màu khác thì không được đụng tới. Các đèn còn lại giữ nguyên thứ tự và dồn lại thành một hàng liền.\n\nViết hàm `solution(lanterns)` trả về **số đèn ít nhất** phải gỡ để hàng đèn còn lại đối xứng, hoặc `-1` nếu chọn mã màu nào và gỡ cách nào cũng không làm được.",
+    "en": "The organisers of a night market hang a row of paper lanterns across the street. Every lantern has a **colour code** that is one lowercase Latin letter; the string `lanterns` lists the colour codes of the lanterns in order, from the left end of the street to the right end.\n\nThe organisers want the row to be **symmetric**: reading the colour codes from left to right or from right to left gives the same string, so visitors entering from either end see the same sequence of colours.\n\nThe electricians only have time to prepare tools for **one** colour code. They pick exactly one colour code `c` and may then take down any lanterns whose code is `c` (none of them, some of them, or all of them); lanterns of any other code must not be touched. The remaining lanterns keep their order and close up into one row.\n\nWrite a function `solution(lanterns)` that returns the **smallest number of lanterns** that must be taken down so that the remaining row is symmetric, or `-1` if no choice of colour code and of lanterns to take down achieves it."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: với mỗi chữ c (chỉ cần các chữ có trong chuỗi, tối đa 26) chạy hai con trỏ l = 0, r = n − 1: nếu s[l] == s[r] thì ghép cặp (l++, r--); khác nhau mà s[l] == c thì gỡ s[l] (l++, đếm 1); khác nhau mà s[r] == c thì gỡ s[r] (r--, đếm 1); còn lại thì chữ c không làm được. Đáp án = min số lần gỡ qua mọi c, −1 nếu không c nào được. Đúng vì: khi hai đầu khác nhau thì nhiều nhất một đầu là c và đầu đó bắt buộc phải gỡ; khi hai đầu bằng nhau thì ghép chúng không bao giờ tệ hơn (kể cả khi cả hai là c). Mẹo thêm: nếu chuỗi chưa đối xứng thì chỉ hai chữ ở cặp lệch ngoài cùng mới có thể là c, nên chỉ cần thử 2 chữ → O(n). Độ phức tạp O(26·n) (hoặc O(n)), bộ nhớ O(1).\nGợi ý: (1) Nếu đã biết chữ c được gỡ, có quyết định tham lam từ hai đầu được không? (2) Hai đầu khác nhau thì điều gì bắt buộc phải xảy ra? (3) Có cần thử cả 26 chữ không?\nBẫy hay gặp: gỡ HẾT mọi c rồi kiểm đối xứng và trả về số lần xuất hiện của c (đúng khả thi nhưng không tối thiểu — ví dụ `aacbca` đáp án 1, gỡ hết `a` tốn 3); ưu tiên gỡ c khi hai đầu đang bằng nhau (chuỗi `aa` thành 1 thay vì 0); quên chuỗi đã đối xứng → 0, kể cả n = 1; chỉ thử chữ xuất hiện nhiều nhất; trả 0 thay vì −1; dựng lại chuỗi / quét lại từ đầu sau mỗi lần gỡ → O(n²), quá chậm với n = 10^5.",
+    "en": "Solution: for every letter c (only letters present in the string, at most 26) run two pointers l = 0, r = n − 1: if s[l] == s[r] pair them (l++, r--); if they differ and s[l] == c, take s[l] down (l++, count 1); if they differ and s[r] == c, take s[r] down (r--, count 1); otherwise c cannot work. The answer is the minimum count over all c, or −1 if no c works. Correct because when the two ends differ at most one of them is c and that one has to go; when they are equal, pairing them is never worse (even if both are c). Extra trick: if the string is not symmetric, only the two letters of the outermost mismatched pair can be c, so trying 2 letters is enough → O(n). Complexity O(26·n) (or O(n)), O(1) extra memory.\nHints: (1) If you already knew which letter c is removed, can you decide greedily from both ends? (2) When the two ends differ, what must happen? (3) Do you really need to try all 26 letters?\nCommon pitfalls: removing EVERY c, checking symmetry and returning the count of c (feasible but not minimal — `aacbca` has answer 1, removing all `a` costs 3); preferring to remove c when the two ends are already equal (`aa` gives 1 instead of 0); forgetting that an already symmetric string gives 0, including n = 1; only trying the most frequent letter; returning 0 instead of −1; rebuilding the string / rescanning from the ends after every removal → O(n²), too slow for n = 10^5."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": ["two-pointers-sliding-window", "array-string"],
+  "skills": ["two-pointers", "strings", "greedy"],
+  "signature": {"name": "solution", "params": [{"name": "lanterns", "type": "string"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 ≤ n = len(lanterns) ≤ 10^5; `lanterns` chỉ gồm các chữ cái Latin thường `'a'`…`'z'`.",
+    "en": "1 ≤ n = len(lanterns) ≤ 10^5; `lanterns` consists only of lowercase Latin letters `'a'`…`'z'`."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 100000}
+  ],
+  "examples": [
+    {"inputs": ["rbyyyrrbr"], "output": 2, "explanation": {"vi": "Chọn mã `r` và gỡ hai đèn `r` ở vị trí 5 và 6 (đánh số từ 0): còn `rbyyybr`, đọc hai chiều như nhau. Nếu chọn `y` thì phải gỡ cả 3 đèn `y` (còn `rbrrbr`); chọn `b` thì không làm được.", "en": "Pick code `r` and take down the two `r` lanterns at positions 5 and 6 (0-based): `rbyyybr` remains, which reads the same both ways. Picking `y` needs all 3 `y` lanterns taken down (leaving `rbrrbr`); picking `b` cannot work."}},
+    {"inputs": ["grbygr"], "output": -1, "explanation": {"vi": "Chọn mã nào và gỡ cách nào cũng không ra hàng đối xứng; ví dụ gỡ hết `g` còn `rbyr`, gỡ hết `r` còn `gbyg`, gỡ hết `b` hay `y` thì hai đầu vẫn là `g` và `r`.", "en": "No colour code and no choice of lanterns makes the row symmetric; for instance removing every `g` leaves `rbyr`, removing every `r` leaves `gbyg`, and removing `b` or `y` keeps `g` and `r` at the two ends."}},
+    {"inputs": ["yyrgr"], "output": 2, "explanation": {"vi": "Chỉ mã `y` giúp được, và phải gỡ cả hai đèn `y`: còn `rgr`. Gỡ một đèn `y` thì còn `yrgr`, chưa đối xứng.", "en": "Only code `y` helps, and both `y` lanterns must go: `rgr` remains. Taking down just one `y` leaves `yrgr`, which is not symmetric."}},
+    {"inputs": ["gyrryg"], "output": 0, "explanation": {"vi": "Hàng đã đối xứng sẵn, không cần gỡ đèn nào.", "en": "The row is already symmetric, so no lantern has to be taken down."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1582_C. Grandma Capa Knits a Scarf",
+    "url": "https://codeforces.com/contest/1582/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1582C \"Grandma Capa Knits a Scarf\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
