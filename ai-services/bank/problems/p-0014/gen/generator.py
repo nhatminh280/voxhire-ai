@@ -134,12 +134,22 @@ def _large(rng: random.Random) -> list[dict]:
     e_days = [_clamp(d - _offset(rng, 30)) for d in range(m + 1, n + 1)]
     days2, kinds2 = _shuffled(rng, [(d, "L") for d in l_days] + [(d, "E") for d in e_days])
     days3, kinds3 = _shuffled(rng, [(BIG, "L")] * (n // 2) + [(-BIG, "E")] * (n - n // 2))
-    return [
+    tests = [
         _t(days1, kinds1, "n=2*10^5, random YES instance (hidden schedule, slack up to 40, kinds mixed)"),
         _t(days2, kinds2, "n=2*10^5, NO: 'L' days 1..m-1 plus a duplicate m-1 (m = 120000), fails only at day m"),
         _t(days3, kinds3, "n=2*10^5, values +-10^9 on the harmless side, kinds mixed: YES"),
         _t(list(range(n, 0, -1)), "L" * n, "n=2*10^5, only 'L', reference days sorted descending n..1: YES"),
     ]
+    # export-size (bản bổ sung mục 11): below the team format caps (stdin <= 1 MiB, stdout <= 60 000 bytes) but still far too big
+    # for an O(n^2) solution at a 1000 ms limit. Generated after the tests above so that they stay unchanged.
+    days5, kinds5 = _feasible(rng, 100_000, 0.5, 40)
+    tests.append(_t(days5, kinds5, "export-size: n=10^5, random YES instance (hidden schedule, slack up to 40, kinds mixed)"))
+    n6, m6 = 80_000, 60_000
+    l6 = list(range(1, m6)) + [m6 - 1]
+    e6 = [_clamp(d - _offset(rng, 30)) for d in range(m6 + 1, n6 + 1)]
+    days6, kinds6 = _shuffled(rng, [(d, "L") for d in l6] + [(d, "E") for d in e6])
+    tests.append(_t(days6, kinds6, "export-size: n=8*10^4, NO: 'L' days 1..m-1 plus a duplicate m-1 (m = 60000), fails only at day m"))
+    return tests
 
 
 def generate(group: str, rng: random.Random) -> list[dict]:

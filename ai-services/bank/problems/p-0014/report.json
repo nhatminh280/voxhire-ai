@@ -14,13 +14,13 @@
   "refs/brute.py": "4597677ae253bb17d96fc1e312ceea28be4cb4e66f83f4980900c17f68cf6e0a",
   "refs/ref_a.js": "c5dc69aaaf3bc537d018611e1d523c7af7649bd287396ddeadc645cf4301222e",
   "refs/ref_a.py": "7f15f33b98e2af1c374e84d36e7515b89c85b307bb3f64293277bcc73b5f4df7",
-  "gen/generator.py": "127ad6438bdd425e2a60f118509fc8d4a60c04f2ea64dc647c4f3046f6e430db",
+  "gen/generator.py": "9a3d5f1b7fb56ce9a8ecb0d7d049ce14f6395d2387d072c9848dc6941cb91940",
   "gen/validator.py": "fdb4010b07775202df16f324cf49c3f5d1710a6382ab74706d077579dddb71a1",
   "wrong/slow.js": "6d4b897e0c46dba5587600a5e36be66f14ca1efee8c7e091aa979f4638813aca",
   "wrong/slow.py": "e8b2943464b8a726b6c7cb4ec6cef10387b38085ef04aeec9ae273eeb19570f7",
   "variant/solution_check.py": "b82ce786e7a0afe53f9a32a594f56f562d8bd22f70388e57ec7dbe27788b76ee"
  },
- "tests_digest": "22c8b25083a9ca7bda2838df92d949f2bf6d6456b13d3513f4dab9c4e78b4d91",
+ "tests_digest": "7c2902b7d3725651fa577dbf2f1d653eb253f9a27f336739954de090271dc2e4",
  "judge": {
   "version": "1.0.0",
   "build_id": "81178b69d6ed6547"
@@ -32,15 +32,15 @@
   "split": "test",
   "file_sha256": "aa426cbdb202bf8703b658bcb31fd1878ca7cfd33ca07d3b703dc94ca6a2b651"
  },
- "verified_at": "2026-11-17T09:41:52Z",
+ "verified_at": "2026-11-17T10:15:20Z",
  "judge_calls": {
-  "run": 95,
-  "run_stdin": 92,
-  "total": 187
+  "run": 101,
+  "run_stdin": 133,
+  "total": 234
  },
  "steps": {
   "load": {
-   "seconds": 0.053,
+   "seconds": 0.082,
    "judge_calls": 0
   },
   "exclusions": {
@@ -48,7 +48,7 @@
    "judge_calls": 0
   },
   "step1": {
-   "seconds": 50.905,
+   "seconds": 51.861,
    "judge_calls": 46
   },
   "corpus": {
@@ -56,39 +56,39 @@
    "judge_calls": 0
   },
   "step3": {
-   "seconds": 1.844,
-   "judge_calls": 1
+   "seconds": 1.991,
+   "judge_calls": 2
   },
   "capacity": {
-   "seconds": 0.051,
+   "seconds": 0.066,
    "judge_calls": 0
   },
   "timing": {
-   "seconds": 61.003,
+   "seconds": 55.176,
    "judge_calls": 60
   },
   "step24": {
-   "seconds": 188.17,
-   "judge_calls": 35
+   "seconds": 204.02,
+   "judge_calls": 36
   },
   "step5": {
-   "seconds": 10.228,
-   "judge_calls": 2
+   "seconds": 14.872,
+   "judge_calls": 4
   },
   "capacity_final": {
-   "seconds": 0.061,
+   "seconds": 0.06,
    "judge_calls": 0
   },
   "step6": {
-   "seconds": 72.315,
-   "judge_calls": 40
+   "seconds": 100.855,
+   "judge_calls": 80
   },
   "fairness": {
-   "seconds": 5.094,
-   "judge_calls": 3
+   "seconds": 4.947,
+   "judge_calls": 6
   }
  },
- "wall_seconds": 389.728,
+ "wall_seconds": 433.935,
  "step1": {
   "tests": {
    "public": 1,
@@ -119,16 +119,16 @@
    "sample": 4,
    "basic": 11,
    "edge": 18,
-   "large": 4
+   "large": 6
   },
-  "total_bytes": 6992868,
+  "total_bytes": 8231064,
   "largest_test_bytes": 2500161,
-  "ref_a_max_ms": 78
+  "ref_a_max_ms": 70
  },
  "timing": {
   "ref_time_ms": {
-   "python": 88,
-   "javascript": 87
+   "python": 72,
+   "javascript": 84
   },
   "time_limit_ms": {
    "python": 1000,
@@ -137,26 +137,26 @@
   "stdin_time_limit_ms": 2000,
   "source_time_limit_ms": 1000,
   "reps": 3,
-  "large_tests": 4,
+  "large_tests": 6,
   "stress_large_inputs": 50
  },
  "capacity": {
-  "tests": 37,
+  "tests": 39,
   "expected_values": 0,
-  "body_bytes": 7858382,
-  "body_values": 802948,
+  "body_bytes": 9276347,
+  "body_values": 982962,
   "max_tests": 300,
   "max_expected_values": 3000000,
   "max_body_bytes": 12582912,
   "max_body_values": 3000000,
   "exam_worst_case_ms": {
-   "python": 40700,
-   "javascript": 40700
+   "python": 42900,
+   "javascript": 42900
   },
   "max_exam_worst_case_ms": 90000
  },
  "stress": {
-  "tests_cross_checked": 37,
+  "tests_cross_checked": 39,
   "brute_tests": 24,
   "brute_tests_skipped": 9,
   "stress_small": 2000,
@@ -174,8 +174,8 @@
     "id": "wrong/slow.py",
     "language": "python",
     "time_limit_ms": 1000,
-    "large_timeouts": 4,
-    "timeout_tests": 4,
+    "large_timeouts": 6,
+    "timeout_tests": 6,
     "not_run_tests": 0,
     "died_in_large": true
    },
@@ -183,8 +183,8 @@
     "id": "wrong/slow.js",
     "language": "javascript",
     "time_limit_ms": 1000,
-    "large_timeouts": 4,
-    "timeout_tests": 4,
+    "large_timeouts": 6,
+    "timeout_tests": 6,
     "not_run_tests": 0,
     "died_in_large": true
    }
@@ -278,13 +278,13 @@
     "failing_groups": []
    }
   ],
-  "requests": 1
+  "requests": 2
  },
  "tests": {
   "sample": 4,
   "basic": 11,
   "edge": 18,
-  "large": 4
+  "large": 6
  },
  "targeted": 0
 }

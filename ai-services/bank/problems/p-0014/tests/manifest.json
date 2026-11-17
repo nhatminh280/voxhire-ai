@@ -409,6 +409,28 @@
    "origin": "generator",
    "stored": false,
    "regen": null
+  },
+  {
+   "id": "large/005",
+   "group": "large",
+   "sha256": "d1e5c7fac618e8971e6437f6d4842293534ccf28e01d62639ed2adb350755610",
+   "inputs_sha256": "b625c2f17ce2299057077d8933e31302e93add964255a86089f62ee1fa6ae1d9",
+   "bytes": 688953,
+   "covers": "export-size: n=10^5, random YES instance (hidden schedule, slack up to 40, kinds mixed)",
+   "origin": "generator",
+   "stored": false,
+   "regen": null
+  },
+  {
+   "id": "large/006",
+   "group": "large",
+   "sha256": "63a1e263f71748cb416cc1aa9a70b183ebec10a24ee6713b562c0b12aafe3ed5",
+   "inputs_sha256": "56a2061e502c1f36869eec65476deef18bed277e800e79674052ebbaa0d4acd3",
+   "bytes": 548928,
+   "covers": "export-size: n=8*10^4, NO: 'L' days 1..m-1 plus a duplicate m-1 (m = 60000), fails only at day m",
+   "origin": "generator",
+   "stored": false,
+   "regen": null
   }
  ]
 }
