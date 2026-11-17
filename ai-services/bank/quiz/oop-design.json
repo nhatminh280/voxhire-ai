@@ -1,0 +1,493 @@
+{
+  "area": "oop-design",
+  "questions": [
+    {
+      "id": "q-0066",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "encapsulation",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A `BankAccount` class lets clients deposit and withdraw money, and its balance must never become negative. Which design enforces this rule through encapsulation?",
+        "vi": "Lớp `BankAccount` cho phép nạp và rút tiền, và số dư không bao giờ được âm. Thiết kế nào dùng tính đóng gói (encapsulation) để bảo đảm quy tắc này?"
+      },
+      "options": {
+        "en": [
+          "Make `balance` a public field and document clearly that callers must never set it below zero.",
+          "Make `balance` private and expose `deposit()` and `withdraw()` methods that validate the amount first.",
+          "Make `balance` private but add a public `set_balance(value)` method that assigns whatever value is passed in.",
+          "Make `balance` protected so that only subclasses of `BankAccount` are allowed to modify it directly."
+        ],
+        "vi": [
+          "Để `balance` là field public và ghi rõ trong tài liệu rằng nơi gọi không bao giờ được gán giá trị âm.",
+          "Để `balance` là private và cung cấp các method `deposit()`, `withdraw()` kiểm tra số tiền trước khi thay đổi.",
+          "Để `balance` là private nhưng thêm method public `set_balance(value)` gán bất kỳ giá trị nào được truyền vào.",
+          "Để `balance` là protected để chỉ các lớp con của `BankAccount` mới được sửa trực tiếp."
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Encapsulation hides the state so only the class's own methods can change it, letting `withdraw()` reject any amount that would make the balance negative. A public field, a setter that accepts anything, or a protected field each let code outside those checks put the object into an invalid state.",
+        "vi": "Đóng gói che giấu trạng thái để chỉ method của chính lớp đó được thay đổi nó, nhờ vậy `withdraw()` có thể từ chối số tiền làm số dư âm. Field public, setter nhận mọi giá trị hay field protected đều cho phép code nằm ngoài các bước kiểm tra đó đưa đối tượng vào trạng thái sai."
+      },
+      "tags": [
+        "encapsulation",
+        "invariants"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0067",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "polymorphism",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "What does this Python code print?\n\n```python\nclass Shape:\n    def area(self):\n        return 0\n\n    def describe(self):\n        return f\"{type(self).__name__}: {self.area()}\"\n\n\nclass Square(Shape):\n    def __init__(self, side):\n        self.side = side\n\n    def area(self):\n        return self.side * self.side\n\n\nclass Circle(Shape):\n    pass\n\n\nprint(Square(3).describe(), Circle().describe())\n```",
+        "vi": "Đoạn code Python sau in ra gì?\n\n```python\nclass Shape:\n    def area(self):\n        return 0\n\n    def describe(self):\n        return f\"{type(self).__name__}: {self.area()}\"\n\n\nclass Square(Shape):\n    def __init__(self, side):\n        self.side = side\n\n    def area(self):\n        return self.side * self.side\n\n\nclass Circle(Shape):\n    pass\n\n\nprint(Square(3).describe(), Circle().describe())\n```"
+      },
+      "options": {
+        "en": [
+          "`Shape: 9 Shape: 0`",
+          "`Square: 0 Circle: 0`",
+          "`Square: 9`, then an `AttributeError` because `Circle` defines no `area` method",
+          "`Square: 9 Circle: 0`"
+        ],
+        "vi": [
+          "`Shape: 9 Shape: 0`",
+          "`Square: 0 Circle: 0`",
+          "`Square: 9`, sau đó báo `AttributeError` vì `Circle` không định nghĩa method `area`",
+          "`Square: 9 Circle: 0`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "`self.area()` is looked up on the actual object at runtime, so `Square` uses its override (9) while `Circle` inherits `Shape.area` (0), and `type(self).__name__` also reports the real class. The `Shape:` answers assume a base-class method only sees the base class; the `AttributeError` option forgets that `Circle` inherits `area`.",
+        "vi": "`self.area()` được tra trên đối tượng thực tế lúc chạy, nên `Square` dùng bản override (9) còn `Circle` kế thừa `Shape.area` (0); `type(self).__name__` cũng trả về tên lớp thật. Các đáp án `Shape:` cho rằng method của lớp cha chỉ thấy lớp cha; phương án `AttributeError` quên rằng `Circle` kế thừa `area`."
+      },
+      "tags": [
+        "polymorphism",
+        "inheritance",
+        "python"
+      ],
+      "est_seconds": 60,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0068",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "adapter-pattern",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Hundreds of call sites in your code use an interface `Logger` with the method `log(level, message)`. You must switch to a third-party logging library whose class offers only `write_entry(entry: dict)`, and you cannot modify the library or the call sites. Which design pattern fits this situation?",
+        "vi": "Hàng trăm chỗ trong code của bạn gọi interface `Logger` với method `log(level, message)`. Bạn phải chuyển sang một thư viện log bên thứ ba mà lớp của nó chỉ có `write_entry(entry: dict)`, và bạn không được sửa thư viện lẫn các chỗ gọi. Design pattern nào phù hợp với tình huống này?"
+      },
+      "options": {
+        "en": [
+          "Adapter: a class that implements `Logger` and forwards each `log()` call as a `write_entry()` call",
+          "Observer: the library subscribes to `Logger` and receives every logged message as an event it listens for",
+          "Singleton: ensure the library class has exactly one global instance that every call site shares",
+          "Strategy: let each call site choose at runtime whether to call `log()` or `write_entry()`"
+        ],
+        "vi": [
+          "Adapter: một lớp implement `Logger` và chuyển tiếp mỗi lời gọi `log()` thành một lời gọi `write_entry()`",
+          "Observer: thư viện đăng ký (subscribe) vào `Logger` và nhận mỗi thông điệp được log như một sự kiện nó lắng nghe",
+          "Singleton: bảo đảm lớp của thư viện chỉ có đúng một instance toàn cục mà mọi chỗ gọi dùng chung",
+          "Strategy: để mỗi chỗ gọi tự chọn lúc chạy giữa gọi `log()` hay `write_entry()`"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Adapter converts one interface into the one clients already expect, so call sites keep calling `log()` while the adapter calls `write_entry()`. Observer would need the library to subscribe (modifying it), Singleton does not fix the method mismatch, and Strategy would require editing every call site.",
+        "vi": "Adapter chuyển một interface sang interface mà phía client đang dùng, nên các chỗ gọi vẫn gọi `log()` còn adapter gọi `write_entry()`. Observer cần thư viện tự subscribe (tức là phải sửa thư viện), Singleton không giải quyết việc lệch method, còn Strategy buộc phải sửa mọi chỗ gọi."
+      },
+      "tags": [
+        "design-patterns",
+        "adapter"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0069",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "single-responsibility",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "`ReportService` has four methods: `fetch_sales()` (queries the database), `compute_totals()` (applies finance rules), `render_html()` (builds the page layout) and `send_email()`. The finance team and the design team each request changes every week; every change edits this one class and often breaks the other team's feature. Which refactoring addresses this, and which principle does it apply?",
+        "vi": "`ReportService` có bốn method: `fetch_sales()` (truy vấn database), `compute_totals()` (áp quy tắc tài chính), `render_html()` (dựng bố cục trang) và `send_email()`. Đội tài chính và đội thiết kế tuần nào cũng yêu cầu thay đổi; mọi thay đổi đều sửa vào chính lớp này và hay làm hỏng tính năng của đội kia. Cách refactor nào giải quyết vấn đề này, và nó áp dụng nguyên lý nào?"
+      },
+      "options": {
+        "en": [
+          "Make `ReportService` abstract and add one subclass per team (Liskov Substitution Principle)",
+          "Extract a single interface that declares all four methods (Interface Segregation Principle)",
+          "Split it into separate classes for data access, totals, rendering and email (Single Responsibility Principle)",
+          "Make `ReportService` a Singleton so that both teams always edit one shared instance (Dependency Inversion Principle)"
+        ],
+        "vi": [
+          "Biến `ReportService` thành lớp abstract và thêm một lớp con cho mỗi đội (Liskov Substitution Principle)",
+          "Tách ra một interface duy nhất khai báo cả bốn method (Interface Segregation Principle)",
+          "Tách thành các lớp riêng cho truy cập dữ liệu, tính tổng, render và gửi email (Single Responsibility Principle)",
+          "Biến `ReportService` thành Singleton để cả hai đội luôn cùng sửa một instance dùng chung (Dependency Inversion Principle)"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "SRP says a class should have one reason to change; finance rules and page layout are different reasons owned by different teams, so they belong in different classes. One interface with all four methods is the opposite of segregation, and per-team subclasses or a Singleton keep the concerns tangled while naming the wrong principle.",
+        "vi": "SRP nói mỗi lớp chỉ nên có một lý do để thay đổi; quy tắc tài chính và bố cục trang là hai lý do khác nhau do hai đội khác nhau quản lý, nên phải nằm ở các lớp khác nhau. Một interface chứa cả bốn method là ngược với tinh thần segregation, còn lớp con theo đội hay Singleton vẫn để các mối quan tâm dính vào nhau và gọi sai tên nguyên lý."
+      },
+      "tags": [
+        "solid",
+        "srp"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0070",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "composition-vs-inheritance",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "`CountingBag` extends `Bag` to count how many elements were ever added. What does this code print?\n\n```python\nclass Bag:\n    def __init__(self):\n        self.items = []\n\n    def add(self, x):\n        self.items.append(x)\n\n    def add_all(self, xs):\n        for x in xs:\n            self.add(x)\n\n\nclass CountingBag(Bag):\n    def __init__(self):\n        super().__init__()\n        self.count = 0\n\n    def add(self, x):\n        self.count += 1\n        super().add(x)\n\n    def add_all(self, xs):\n        self.count += len(xs)\n        super().add_all(xs)\n\n\nb = CountingBag()\nb.add_all([1, 2, 3])\nprint(b.count, len(b.items))\n```",
+        "vi": "`CountingBag` kế thừa `Bag` để đếm tổng số phần tử từng được thêm vào. Đoạn code sau in ra gì?\n\n```python\nclass Bag:\n    def __init__(self):\n        self.items = []\n\n    def add(self, x):\n        self.items.append(x)\n\n    def add_all(self, xs):\n        for x in xs:\n            self.add(x)\n\n\nclass CountingBag(Bag):\n    def __init__(self):\n        super().__init__()\n        self.count = 0\n\n    def add(self, x):\n        self.count += 1\n        super().add(x)\n\n    def add_all(self, xs):\n        self.count += len(xs)\n        super().add_all(xs)\n\n\nb = CountingBag()\nb.add_all([1, 2, 3])\nprint(b.count, len(b.items))\n```"
+      },
+      "options": {
+        "en": [
+          "`3 3`",
+          "`6 3`",
+          "`6 6`",
+          "`3 6`"
+        ],
+        "vi": [
+          "`3 3`",
+          "`6 3`",
+          "`6 6`",
+          "`3 6`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "`Bag.add_all` calls `self.add`, which dispatches to `CountingBag.add`, so each element is counted once by the overridden `add_all` and again by `add` (6) while only 3 items are stored. This is the fragile base class problem: the subclass depends on how the parent implements `add_all`; wrapping a `Bag` and delegating to it (composition) would print `3 3`.",
+        "vi": "`Bag.add_all` gọi `self.add`, và lời gọi này được dispatch tới `CountingBag.add`, nên mỗi phần tử bị đếm một lần trong `add_all` đã override và thêm một lần trong `add` (6), trong khi chỉ có 3 phần tử được lưu. Đây là vấn đề fragile base class: lớp con phụ thuộc vào cách lớp cha cài đặt `add_all`; nếu bọc một `Bag` rồi uỷ quyền cho nó (composition) thì kết quả là `3 3`."
+      },
+      "tags": [
+        "inheritance",
+        "composition",
+        "python"
+      ],
+      "est_seconds": 105,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0071",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "liskov-substitution",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Checkout code is written against `Discount` and works with it, but crashes with `ValueError` when it is given a `VipDiscount`. Which design principle explains why `VipDiscount` breaks the checkout code?\n\n```python\nclass Discount:\n    def apply(self, price: float) -> float:\n        \"\"\"Return the discounted price. Accepts any price >= 0.\"\"\"\n        return price * 0.9\n\n\nclass VipDiscount(Discount):\n    def apply(self, price: float) -> float:\n        if price < 100:\n            raise ValueError(\"VIP discount requires price >= 100\")\n        return price * 0.8\n```",
+        "vi": "Code thanh toán được viết dựa trên `Discount` và chạy đúng với nó, nhưng bị lỗi `ValueError` khi nhận một `VipDiscount`. Nguyên lý thiết kế nào giải thích vì sao `VipDiscount` làm hỏng code thanh toán?\n\n```python\nclass Discount:\n    def apply(self, price: float) -> float:\n        \"\"\"Return the discounted price. Accepts any price >= 0.\"\"\"\n        return price * 0.9\n\n\nclass VipDiscount(Discount):\n    def apply(self, price: float) -> float:\n        if price < 100:\n            raise ValueError(\"VIP discount requires price >= 100\")\n        return price * 0.8\n```"
+      },
+      "options": {
+        "en": [
+          "Liskov Substitution: the subclass rejects prices the base contract accepts, so it cannot replace `Discount`",
+          "Open/Closed: the subclass overrides `apply`, which modifies the existing behavior of the `Discount` class",
+          "Interface Segregation: `Discount` forces `VipDiscount` to implement a method that it does not need",
+          "Single Responsibility: `VipDiscount.apply` both validates the price and computes the discounted value"
+        ],
+        "vi": [
+          "Liskov Substitution: lớp con từ chối những mức giá mà hợp đồng của lớp cha chấp nhận, nên không thay được `Discount`",
+          "Open/Closed: lớp con override `apply`, tức là sửa đổi hành vi có sẵn của lớp `Discount`",
+          "Interface Segregation: `Discount` ép `VipDiscount` phải cài đặt một method mà nó không cần",
+          "Single Responsibility: `VipDiscount.apply` vừa kiểm tra giá vừa tính giá sau giảm"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "LSP requires a subclass to honor the base contract; adding a stronger precondition (price >= 100) breaks callers that rely on 'any price >= 0'. Overriding is how OCP extends behavior without editing `Discount`, `VipDiscount` really does need `apply`, and a guard clause is not a second responsibility.",
+        "vi": "LSP yêu cầu lớp con tuân thủ hợp đồng của lớp cha; thêm tiền điều kiện chặt hơn (giá >= 100) làm hỏng nơi gọi vốn dựa vào 'mọi giá >= 0'. Override chính là cách OCP mở rộng hành vi mà không sửa `Discount`, `VipDiscount` thực sự cần `apply`, và một câu lệnh kiểm tra đầu vào không phải là trách nhiệm thứ hai."
+      },
+      "tags": [
+        "solid",
+        "lsp"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0072",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "strategy-pattern",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "```java\nclass Order {\n    double weight;\n    String method;\n\n    double shippingCost() {\n        if (method.equals(\"standard\")) return 2 * weight;\n        if (method.equals(\"express\")) return 5 * weight + 10;\n        if (method.equals(\"pickup\")) return 0;\n        throw new IllegalArgumentException(method);\n    }\n}\n```\n\nNew shipping methods are added every month, and each one currently means editing `shippingCost()`. You need a design where (1) a new shipping method can be added without modifying any existing class, and (2) the shipping method of an existing `Order` object can be changed at runtime. Which design meets both requirements?",
+        "vi": "```java\nclass Order {\n    double weight;\n    String method;\n\n    double shippingCost() {\n        if (method.equals(\"standard\")) return 2 * weight;\n        if (method.equals(\"express\")) return 5 * weight + 10;\n        if (method.equals(\"pickup\")) return 0;\n        throw new IllegalArgumentException(method);\n    }\n}\n```\n\nTháng nào cũng có phương thức giao hàng mới, và hiện tại mỗi lần như vậy phải sửa `shippingCost()`. Bạn cần một thiết kế mà (1) thêm phương thức giao hàng mới không phải sửa lớp nào có sẵn, và (2) đổi được phương thức giao hàng của một đối tượng `Order` đã tồn tại lúc chạy. Thiết kế nào đáp ứng cả hai yêu cầu?"
+      },
+      "options": {
+        "en": [
+          "Create a separate subclass of `Order` for every shipping method and override `shippingCost()` in each subclass",
+          "Make `Order` a Singleton so that the `if` chain lives in exactly one shared object",
+          "Move the `if` chain into an Adapter class that wraps `Order` and exposes `shippingCost()`",
+          "Define a `ShippingStrategy` interface, one class per method, and keep a replaceable strategy field in `Order`"
+        ],
+        "vi": [
+          "Tạo một lớp con riêng của `Order` cho từng phương thức giao hàng và override `shippingCost()` trong mỗi lớp con",
+          "Biến `Order` thành Singleton để chuỗi `if` chỉ nằm trong đúng một đối tượng dùng chung",
+          "Chuyển chuỗi `if` vào một lớp Adapter bọc `Order` và cung cấp `shippingCost()`",
+          "Định nghĩa interface `ShippingStrategy`, mỗi phương thức một lớp, và để `Order` giữ một field strategy thay được"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Strategy puts each algorithm in its own class behind a common interface: a new method is just a new class (Open/Closed), and assigning another strategy to the field switches behavior at runtime. Subclassing meets (1) but a Java object's class is fixed once created, so (2) fails; the Singleton and Adapter options only move the same `if` chain, which still has to be edited.",
+        "vi": "Strategy đặt mỗi thuật toán vào một lớp riêng sau một interface chung: phương thức mới chỉ là một lớp mới (Open/Closed), và gán strategy khác vào field là đổi hành vi lúc chạy. Tạo lớp con đáp ứng (1) nhưng lớp của một đối tượng Java cố định sau khi tạo nên không đạt (2); hai phương án Singleton và Adapter chỉ dời chuỗi `if` đi chỗ khác, vẫn phải sửa nó."
+      },
+      "tags": [
+        "design-patterns",
+        "strategy",
+        "open-closed"
+      ],
+      "est_seconds": 105,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0073",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "dependency-injection",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "```python\nclass OrderService:\n    def __init__(self):\n        self.repo = PostgresOrderRepo(dsn=\"postgresql://prod-db/orders\")\n\n    def place(self, order):\n        order.validate()\n        self.repo.save(order)\n```\n\nYou want to unit-test `place()` with an in-memory fake repository, and you want `OrderService` to depend on an abstraction instead of on Postgres. Which change achieves both goals?",
+        "vi": "```python\nclass OrderService:\n    def __init__(self):\n        self.repo = PostgresOrderRepo(dsn=\"postgresql://prod-db/orders\")\n\n    def place(self, order):\n        order.validate()\n        self.repo.save(order)\n```\n\nBạn muốn unit test `place()` bằng một repository giả lưu trong bộ nhớ, và muốn `OrderService` phụ thuộc vào một abstraction thay vì vào Postgres. Thay đổi nào đạt được cả hai mục tiêu?"
+      },
+      "options": {
+        "en": [
+          "Make `PostgresOrderRepo` a Singleton and call `PostgresOrderRepo.instance()` inside `__init__`",
+          "Make `OrderService` inherit from `PostgresOrderRepo` so that it can call `save()` on itself",
+          "Have `__init__` take a `repo` argument typed as an `OrderRepository` interface, passed in by the caller",
+          "Read the DSN from an environment variable so that tests can point `OrderService` at a separate test database"
+        ],
+        "vi": [
+          "Biến `PostgresOrderRepo` thành Singleton và gọi `PostgresOrderRepo.instance()` trong `__init__`",
+          "Cho `OrderService` kế thừa `PostgresOrderRepo` để có thể gọi `save()` trên chính nó",
+          "Cho `__init__` nhận tham số `repo` có kiểu là interface `OrderRepository`, do nơi gọi truyền vào",
+          "Đọc DSN từ biến môi trường để test có thể trỏ `OrderService` sang một database test riêng"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Constructor injection moves the choice of concrete repository to the caller, so `OrderService` depends only on the `OrderRepository` abstraction and a test can pass an in-memory fake. A Singleton or inheriting from the repo still hard-wires Postgres, and a DSN from the environment still needs a real database rather than an in-memory fake.",
+        "vi": "Constructor injection đẩy việc chọn repository cụ thể ra cho nơi gọi, nên `OrderService` chỉ phụ thuộc vào abstraction `OrderRepository` và test có thể truyền vào một repo giả trong bộ nhớ. Singleton hay kế thừa repo vẫn gắn cứng với Postgres, còn DSN từ biến môi trường vẫn cần database thật chứ không phải repo giả trong bộ nhớ."
+      },
+      "tags": [
+        "dependency-injection",
+        "testability",
+        "solid"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0074",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "method-dispatch",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "What does this Java program print?\n\n```java\npublic class Main {\n    public static void main(String[] args) {\n        Animal pet = new Dog();\n        System.out.println(new Vet().check(pet));\n    }\n}\n\nclass Animal {\n    String sound() { return \"...\"; }\n}\n\nclass Dog extends Animal {\n    @Override\n    String sound() { return \"woof\"; }\n}\n\nclass Vet {\n    String check(Animal a) { return \"animal:\" + a.sound(); }\n    String check(Dog d) { return \"dog:\" + d.sound(); }\n}\n```",
+        "vi": "Chương trình Java sau in ra gì?\n\n```java\npublic class Main {\n    public static void main(String[] args) {\n        Animal pet = new Dog();\n        System.out.println(new Vet().check(pet));\n    }\n}\n\nclass Animal {\n    String sound() { return \"...\"; }\n}\n\nclass Dog extends Animal {\n    @Override\n    String sound() { return \"woof\"; }\n}\n\nclass Vet {\n    String check(Animal a) { return \"animal:\" + a.sound(); }\n    String check(Dog d) { return \"dog:\" + d.sound(); }\n}\n```"
+      },
+      "options": {
+        "en": [
+          "`animal:woof`",
+          "`dog:woof`",
+          "`animal:...`",
+          "`dog:...`"
+        ],
+        "vi": [
+          "`animal:woof`",
+          "`dog:woof`",
+          "`animal:...`",
+          "`dog:...`"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "The overload is chosen at compile time from the static type of `pet`, which is `Animal`, so `check(Animal)` runs; inside it, `a.sound()` is an overridden method dispatched at runtime on the actual `Dog` object, giving `woof`. `dog:woof` assumes overloads are picked by runtime type; the `...` answers assume overrides are not.",
+        "vi": "Overload được chọn lúc biên dịch theo kiểu tĩnh của `pet` là `Animal`, nên `check(Animal)` được gọi; bên trong, `a.sound()` là method được override nên dispatch lúc chạy theo đối tượng thực là `Dog`, cho ra `woof`. `dog:woof` nhầm rằng overload được chọn theo kiểu lúc chạy; các đáp án `...` nhầm rằng override cũng chọn theo kiểu tĩnh."
+      },
+      "tags": [
+        "polymorphism",
+        "overloading",
+        "java"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0075",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "observer-pattern",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "This `Subject` lets a listener unsubscribe itself while it is being notified. What does the code print?\n\n```python\nclass Subject:\n    def __init__(self):\n        self.observers = []\n\n    def subscribe(self, fn):\n        self.observers.append(fn)\n\n    def unsubscribe(self, fn):\n        self.observers.remove(fn)\n\n    def notify(self, event):\n        for fn in self.observers:\n            fn(event)\n\n\ns = Subject()\nlog = []\n\ndef once(event):\n    log.append(\"once\")\n    s.unsubscribe(once)\n\ndef always(event):\n    log.append(\"always\")\n\ns.subscribe(once)\ns.subscribe(always)\ns.notify(\"x\")\ns.notify(\"y\")\nprint(log)\n```",
+        "vi": "`Subject` dưới đây cho phép một listener tự huỷ đăng ký ngay trong lúc đang được thông báo. Đoạn code in ra gì?\n\n```python\nclass Subject:\n    def __init__(self):\n        self.observers = []\n\n    def subscribe(self, fn):\n        self.observers.append(fn)\n\n    def unsubscribe(self, fn):\n        self.observers.remove(fn)\n\n    def notify(self, event):\n        for fn in self.observers:\n            fn(event)\n\n\ns = Subject()\nlog = []\n\ndef once(event):\n    log.append(\"once\")\n    s.unsubscribe(once)\n\ndef always(event):\n    log.append(\"always\")\n\ns.subscribe(once)\ns.subscribe(always)\ns.notify(\"x\")\ns.notify(\"y\")\nprint(log)\n```"
+      },
+      "options": {
+        "en": [
+          "`['once', 'always', 'always']`",
+          "A `RuntimeError` is raised because the list changed size during iteration",
+          "`['once', 'always']`",
+          "`['once', 'once', 'always']`"
+        ],
+        "vi": [
+          "`['once', 'always', 'always']`",
+          "Phát sinh `RuntimeError` vì list bị đổi kích thước trong lúc duyệt",
+          "`['once', 'always']`",
+          "`['once', 'once', 'always']`"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Removing `once` (index 0) during the loop shifts `always` to index 0, and the list iterator moves on to index 1, which is past the end, so `always` is silently skipped on the first `notify` and runs only on the second. Python raises that `RuntimeError` for dicts and sets, not lists; the usual fix is to iterate over a copy, `for fn in list(self.observers)`.",
+        "vi": "Xoá `once` (vị trí 0) trong lúc lặp làm `always` dồn về vị trí 0, còn iterator của list đi tiếp sang vị trí 1 (đã vượt cuối), nên `always` bị bỏ qua âm thầm ở lần `notify` đầu và chỉ chạy ở lần thứ hai. Python chỉ báo `RuntimeError` đó với dict và set, không phải list; cách sửa thường dùng là lặp trên bản sao, `for fn in list(self.observers)`."
+      },
+      "tags": [
+        "design-patterns",
+        "observer",
+        "python"
+      ],
+      "est_seconds": 165,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0076",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "singleton-pattern",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "This class is meant to be a Singleton. What does the code print?\n\n```python\nclass Config:\n    _instance = None\n\n    def __new__(cls):\n        if cls._instance is None:\n            cls._instance = super().__new__(cls)\n        return cls._instance\n\n    def __init__(self):\n        self.values = {}\n\n\na = Config()\na.values[\"mode\"] = \"prod\"\nb = Config()\nprint(a is b, a.values)\n```",
+        "vi": "Lớp này được viết với ý định làm Singleton. Đoạn code in ra gì?\n\n```python\nclass Config:\n    _instance = None\n\n    def __new__(cls):\n        if cls._instance is None:\n            cls._instance = super().__new__(cls)\n        return cls._instance\n\n    def __init__(self):\n        self.values = {}\n\n\na = Config()\na.values[\"mode\"] = \"prod\"\nb = Config()\nprint(a is b, a.values)\n```"
+      },
+      "options": {
+        "en": [
+          "`True {'mode': 'prod'}`",
+          "`False {'mode': 'prod'}`",
+          "`False {}`",
+          "`True {}`"
+        ],
+        "vi": [
+          "`True {'mode': 'prod'}`",
+          "`False {'mode': 'prod'}`",
+          "`False {}`",
+          "`True {}`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "`__new__` returns the cached object, so `a is b` is `True`, but Python still calls `__init__` on the returned object every time `Config()` is called, so `self.values = {}` wipes the earlier data. Expecting `{'mode': 'prod'}` assumes `__init__` runs only once; the `False` options assume the cache in `__new__` does not work.",
+        "vi": "`__new__` trả về đối tượng đã lưu sẵn nên `a is b` là `True`, nhưng mỗi lần gọi `Config()` Python vẫn gọi `__init__` trên đối tượng đó, nên `self.values = {}` xoá sạch dữ liệu cũ. Chọn `{'mode': 'prod'}` là nghĩ `__init__` chỉ chạy một lần; các đáp án `False` cho rằng bộ đệm trong `__new__` không hoạt động."
+      },
+      "tags": [
+        "design-patterns",
+        "singleton",
+        "python"
+      ],
+      "est_seconds": 135,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0077",
+      "version": 1,
+      "area": "oop-design",
+      "skill": "factory-pattern",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A plug-in style factory registers exporter classes with a decorator (`json_exporter.py` looks like `csv_exporter.py` with `@register(\"json\")`):\n\n```python\n# exporters/registry.py\n_registry = {}\n\ndef register(kind):\n    def deco(cls):\n        _registry[kind] = cls\n        return cls\n    return deco\n\ndef create(kind):\n    return _registry[kind]()\n\n\n# exporters/__init__.py\nfrom . import csv_exporter, json_exporter\n\n\n# exporters/csv_exporter.py\nfrom .registry import register\n\n@register(\"csv\")\nclass CsvExporter:\n    def export(self, rows):\n        ...\n```\n\nA teammate adds `exporters/xml_exporter.py` containing a class `XmlExporter` decorated with `@register(\"xml\")`, changes no other file, and the app runs `from exporters.registry import create` followed by `create(\"xml\")`. It raises `KeyError: 'xml'`. Why?",
+        "vi": "Một factory kiểu plug-in đăng ký các lớp exporter bằng decorator (`json_exporter.py` giống `csv_exporter.py` nhưng dùng `@register(\"json\")`):\n\n```python\n# exporters/registry.py\n_registry = {}\n\ndef register(kind):\n    def deco(cls):\n        _registry[kind] = cls\n        return cls\n    return deco\n\ndef create(kind):\n    return _registry[kind]()\n\n\n# exporters/__init__.py\nfrom . import csv_exporter, json_exporter\n\n\n# exporters/csv_exporter.py\nfrom .registry import register\n\n@register(\"csv\")\nclass CsvExporter:\n    def export(self, rows):\n        ...\n```\n\nMột đồng nghiệp thêm file `exporters/xml_exporter.py` chứa lớp `XmlExporter` gắn `@register(\"xml\")`, không sửa file nào khác, và ứng dụng chạy `from exporters.registry import create` rồi `create(\"xml\")`. Kết quả là `KeyError: 'xml'`. Vì sao?"
+      },
+      "options": {
+        "en": [
+          "A class decorator runs only when the class is first instantiated, and `create` looks up the key before that",
+          "Nothing imports `xml_exporter`, so its module body, including the `@register(\"xml\")` call, never runs",
+          "Each module that imports `registry` gets its own copy of `_registry`, so the XML entry lands in another dict",
+          "`deco` needs a `global _registry` statement before it can add keys to a module-level dictionary"
+        ],
+        "vi": [
+          "Decorator của lớp chỉ chạy khi lớp được khởi tạo lần đầu, mà `create` tra khoá trước thời điểm đó",
+          "Không có chỗ nào import `xml_exporter`, nên thân module đó, kể cả lời gọi `@register(\"xml\")`, không bao giờ chạy",
+          "Mỗi module import `registry` nhận một bản sao `_registry` riêng, nên mục XML nằm trong một dict khác",
+          "`deco` cần câu lệnh `global _registry` thì mới thêm được khoá vào dict cấp module"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "A decorator runs when the `class` statement executes, i.e. when its module is imported, and `exporters/__init__.py` only imports the CSV and JSON modules; adding `xml_exporter` to that import (or auto-discovering modules) fixes it. Modules are cached so every importer shares one `_registry`, and mutating a dict needs no `global`, which is also why CSV and JSON work.",
+        "vi": "Decorator chạy khi câu lệnh `class` được thực thi, tức là khi module chứa nó được import, mà `exporters/__init__.py` chỉ import module CSV và JSON; thêm `xml_exporter` vào dòng import đó (hoặc tự động quét module) là sửa được. Module được cache nên mọi nơi import dùng chung một `_registry`, và sửa nội dung dict không cần `global`, đó cũng là lý do CSV và JSON vẫn chạy."
+      },
+      "tags": [
+        "design-patterns",
+        "factory",
+        "python"
+      ],
+      "est_seconds": 165,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}
