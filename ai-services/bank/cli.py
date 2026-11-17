@@ -1,6 +1,6 @@
 """CLI de dây chuyền kho đề. Chạy từ ai-services/:  .venv/bin/python -I bank/cli.py <lệnh> [tuỳ chọn]
 
-Lệnh hiện có: fetch, candidates, extract, verify, approve, build, export-team, check-team, calibrate, report. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới.
+Lệnh hiện có: fetch, candidates, extract, verify, approve, build, export-team, check-team, quiz-check, calibrate, report. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới.
 Tuỳ chọn chung (đứng trước hoặc sau tên lệnh đều được): --problems-root, --data-dir, --judge-url, --judge-key-file.
 """
 import argparse
@@ -251,29 +251,47 @@ def _mb(nbytes: int) -> str:
 
 
 @command(
-    "export-team", "xuất các bài đã kiểm định sang định dạng coding của team (SOW-03 §3.1: stdin/stdout, starter python/javascript gọi solve; một item mỗi ngôn ngữ đề, nối bằng bank_id); mặc định chỉ bài pass, còn mới, đã `approve`; ghi bank/dist/team/coding.json + coding.export.json",
-    arg("--lang", choices=["en", "vi", "both"], default="both", help="ngôn ngữ của title / statement: một item mỗi ngôn ngữ (mặc định both: en + vi)"),
+    "export-team", "xuất các bài đã kiểm định sang định dạng coding của team (SOW-03 §3.1: stdin/stdout, starter python/javascript gọi solve; một item mỗi ngôn ngữ đề, nối bằng bank_id); mặc định chỉ bài pass, còn mới, đã `approve`; ghi bank/dist/team/coding.json + coding.export.json; rồi xuất kho quiz sang quiz.json cạnh coding.json, chỉ khi quiz-check sạch (quiz có vấn đề: không ghi quiz.json, coding vẫn xuất)",
+    arg("--lang", choices=["en", "vi", "both"], default="both", help="ngôn ngữ của title / statement (coding) và question / options (quiz): một item mỗi ngôn ngữ (mặc định both: en + vi)"),
     arg("--include-unapproved", action="store_true", help="thêm bài pass chưa duyệt, với status: draft"),
-    arg("--out", type=Path, default=None, help="file ghi (mặc định bank/dist/team/coding.json)"),
+    arg("--out", type=Path, default=None, help="file coding ghi (mặc định bank/dist/team/coding.json); quiz.json nằm cạnh nó"),
+    arg("--quiz-root", type=Path, default=None, help="thư mục kho quiz (mặc định bank/quiz)"),
 )  # fmt: skip
 def cmd_export_team(args: argparse.Namespace) -> int:
-    from bank.export_team import default_out, export, sibling
+    from bank import quiz as bank_quiz
+    from bank.export_team import ExportError, default_out, export, export_quiz, quiz_out, sibling
 
     out = args.out or default_out()
-    rep = export(args.problems_root, args.data_dir, out, lang=args.lang, include_unapproved=args.include_unapproved)
-    for p in rep.problems:
-        if not p.exported:
-            print(f"  skip {p.problem_id}: {p.reason}")
-            continue
-        kept, dropped = sum(p.tests_kept.values()), sum(p.tests_dropped.values())
-        drop = ", ".join(f"{g} {n}" for g, n in p.tests_dropped.items() if n) or "none"
-        print(
-            f"  {p.problem_id} -> " + ", ".join(f"{lang} {i[:8]}" for lang, i in p.item_ids.items()) + f" {p.status}: {kept} tests ({p.hidden} hidden; " + " ".join(f"{g}={n}" for g, n in p.tests_kept.items())
-            + f"), dropped {dropped} ({drop}; by stdin / stdout cap / item budget: {p.dropped_by_cap['stdin']} / {p.dropped_by_cap['stdout']} / {p.dropped_by_cap['budget']}), max stdin {p.max_stdin_bytes} B, tests {_mb(p.tests_bytes)}, item {' / '.join(_mb(n) for n in p.item_bytes.values())}, {p.checker}, {', '.join(p.languages)}"
-        )  # fmt: skip
-        for w in p.warnings:
-            print(f"    warning: {w}")
-    print(f"{out}: {rep.items} items from {len(rep.exported)} problems ({sum(p.status == 'draft' for p in rep.exported)} draft problems), {len(rep.skipped)} problems skipped, {_mb(rep.file_bytes)} (report {sibling(out, 'export').name})")
+    try:
+        rep = export(args.problems_root, args.data_dir, out, lang=args.lang, include_unapproved=args.include_unapproved)
+    except ExportError as e:
+        coding_error = e  # coding không xuất được không chặn quiz: hai file độc lập; lỗi vẫn được báo (thoát 1) sau khi quiz đã xử lý
+    else:
+        coding_error = None
+        for p in rep.problems:
+            if not p.exported:
+                print(f"  skip {p.problem_id}: {p.reason}")
+                continue
+            kept, dropped = sum(p.tests_kept.values()), sum(p.tests_dropped.values())
+            drop = ", ".join(f"{g} {n}" for g, n in p.tests_dropped.items() if n) or "none"
+            print(
+                f"  {p.problem_id} -> " + ", ".join(f"{lang} {i[:8]}" for lang, i in p.item_ids.items()) + f" {p.status}: {kept} tests ({p.hidden} hidden; " + " ".join(f"{g}={n}" for g, n in p.tests_kept.items())
+                + f"), dropped {dropped} ({drop}; by stdin / stdout cap / item budget: {p.dropped_by_cap['stdin']} / {p.dropped_by_cap['stdout']} / {p.dropped_by_cap['budget']}), max stdin {p.max_stdin_bytes} B, tests {_mb(p.tests_bytes)}, item {' / '.join(_mb(n) for n in p.item_bytes.values())}, {p.checker}, {', '.join(p.languages)}"
+            )  # fmt: skip
+            for w in p.warnings:
+                print(f"    warning: {w}")
+        print(f"{out}: {rep.items} items from {len(rep.exported)} problems ({sum(p.status == 'draft' for p in rep.exported)} draft problems), {len(rep.skipped)} problems skipped, {_mb(rep.file_bytes)} (report {sibling(out, 'export').name})")
+    quiz_root = args.quiz_root or bank_quiz.default_root()
+    quiz = export_quiz(quiz_root, quiz_out(out), lang=args.lang)
+    if quiz.written:
+        print(f"{quiz.out_path}: {quiz.items} items from {quiz.questions} questions, {_mb(quiz.file_bytes)}")
+    else:
+        for problem in quiz.problems:
+            print(f"  quiz: {problem}")
+        kept = f" (the previous {quiz.out_path} was left in place: it does not match the bank any more)" if quiz.out_path.exists() else ""
+        print(f"{quiz.out_path}: NOT written, {len(quiz.problems)} problems in the quiz bank {quiz_root} (run quiz-check){kept}")
+    if coding_error is not None:
+        raise coding_error
     return 0
 
 
@@ -318,6 +336,34 @@ def cmd_check_team(args: argparse.Namespace) -> int:
         print(f"  {name}: {'ok' if r['ok'] else 'FAIL'} - " + "; ".join(parts) + (f" ({r['not_checked']})" if r.get("not_checked") else "") + shared)
     print(f"check-team {path.name}: {result['ok']} ok, {result['failed']} failed of {result['items']} items ({result['problems_judged']} judged once each); judge calls {result['judge_calls']}; javascript: {result['node'] or 'skipped (node not installed)'} -> {out}")
     return 0 if result["failed"] == 0 else 1
+
+
+@command(
+    "quiz-check", "kiểm kho quiz bank/quiz/*.json (hình dạng, id duy nhất, 4 phương án khác nhau, không all / none of the above, khối code giống nhau giữa en / vi, câu gần trùng): in tóm tắt (đếm) và từng vấn đề; thoát 0 khi sạch, 1 khi có vấn đề",
+    arg("--quiz-root", type=Path, default=None, help="thư mục kho quiz (mặc định bank/quiz)"),
+)  # fmt: skip
+def cmd_quiz_check(args: argparse.Namespace) -> int:
+    from bank import quiz as bank_quiz
+
+    root = args.quiz_root or bank_quiz.default_root()
+    try:
+        questions = bank_quiz.load_quiz(root)
+    except bank_quiz.QuizError as e:
+        for problem in e.problems:
+            print(f"  PROBLEM {problem}")
+        print(f"quiz-check {root}: {len(e.problems)} problems (the quiz bank could not be loaded)")
+        return 1
+    s = bank_quiz.summary(questions)
+    print(f"quiz-check {root}: {s['total']} questions in {len(s['by_area'])} areas")
+    for area, row in s["by_area"].items():
+        print(f"  {area:22} {row['total']:3d}  (easy {row['easy']}, medium {row['medium']}, hard {row['hard']})")
+    print("  difficulty: " + ", ".join(f"{d} {n}" for d, n in s["by_difficulty"].items()))
+    print("  answer: " + ", ".join(f"{letter} {n}" for letter, n in s["by_answer"].items()))
+    problems = bank_quiz.check_quiz(questions) if questions else [f"no quiz question in {root}"]
+    for problem in problems:
+        print(f"  PROBLEM {problem}")
+    print(f"quiz-check: {'clean' if not problems else f'{len(problems)} problems'}")
+    return 1 if problems else 0
 
 
 @command("report", "tổng hợp report.json của mọi bài thành bank/BAO-CAO.md (kill rate vòng 0 / cuối so với baseline, loại nhầm, caveat)", arg("--out", type=Path, default=None, help="file ghi (mặc định bank/BAO-CAO.md)"))

@@ -28,6 +28,9 @@ Mỗi item (quyết định D1–D7 trong .superpowers/sdd/kho-de/export-team-br
 (`judged_with`); mỗi starter chạy hết mọi test không lỗi (output không xét); mỗi reference qua MỌI test theo `checker`, dưới
 `limits.time_ms`. Python qua judge (`/run_stdin` python3); JavaScript: judge không có stdin cho JS nên chạy `node` CỤC BỘ (code do mình sinh, tin cậy) với
 hạn `time_ms` tính cả khởi động node — thời gian là số đo cục bộ.
+
+Quiz (cùng lệnh `export-team`, phần cuối file): `export_quiz(quiz_root, out_path, lang)` ghi `quiz.json` cạnh `coding.json` (SOW-03 §3.1 quiz) từ kho `bank/quiz`,
+chỉ khi `bank.quiz.check_quiz` sạch; mỗi câu → một item `kind: "quiz"` mỗi ngôn ngữ (en | vi), nối bằng `bank_id`; `answer` là chỉ số 0–3 (1 đáp án).
 """
 import copy
 import hashlib
@@ -46,6 +49,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from bank import paths
+from bank import quiz as bank_quiz
 from bank import team_codec as codec
 from bank.build import BuildError, _languages, approval_state, collect_tests, problem_label, read_report, stale_files
 from bank.package import PackageError, Problem, load_problem
@@ -689,3 +693,75 @@ def check(path: Path, judge, node: "str | None" = "auto", log: "Callable[[str], 
         "problems_judged": len(judged), "judging": JUDGING_NOTE,
         "judge": judge_info, "node": node_info, "judge_calls": stats.judge_calls, "results": results,
     }  # fmt: skip
+
+
+# ---------------------------------------------------------------- quiz
+
+QUIZ_NAMESPACE = uuid.UUID("900aa082-3b34-4a51-813b-b7934e50abd3")  # cố định (khác NAMESPACE của coding): id của item quiz không đổi giữa các lần xuất
+QUIZ_FILE = "quiz.json"
+QUIZ_ADMIN_ONLY_FIELDS = ["answer", "explanation", "source"]  # lộ đáp án / lời giải / tác giả: không bao giờ tới trình duyệt của ứng viên
+QUIZ_DESCRIPTION = (
+    "VoxHire quiz bank (ai-services/bank/quiz: original multiple-choice questions written for the bank and checked by `bank.cli quiz-check`), exported to the quiz "
+    "item format of SOW-03 §3.1 by `bank.cli export-team`. Statement languages: {langs}. Each question appears once per statement language, as separate items "
+    "with their own `id` and `language` (en | vi); the items of one question share `bank_id` (the bank question id, not sensitive), `answer`, `topic`, "
+    "`difficulty`, `est_seconds` and `level`, and their options are in the same order, so `answer` is the same index in both. Each item is kind=quiz with "
+    "exactly one correct option: `answer` is its 0-based index in `options` (4 options). `question`, `options` and `explanation` are Markdown (code in fenced blocks, "
+    "identical in both languages). `topic` is the bank area; `tags` is the skill followed by the question's own tags. ADMIN ONLY, never sent to a candidate's browser: "
+    "`answer`, `explanation` and `source` (see `admin_only_fields`)."
+)  # fmt: skip
+
+
+@dataclass
+class QuizExportReport:
+    out_path: Path
+    lang: str
+    questions: int = 0
+    items: int = 0
+    file_bytes: int = 0
+    written: bool = False
+    problems: list[str] = field(default_factory=list)  # `check_quiz` / nạp kho: khác rỗng thì quiz.json không được ghi
+
+
+def quiz_out(coding_path: Path) -> Path:
+    """coding.json → quiz.json (cùng thư mục)."""
+    return Path(coding_path).with_name(QUIZ_FILE)
+
+
+def quiz_item_id(question_id: str, language: str) -> str:
+    """Một item mỗi (câu, ngôn ngữ): hai item của cùng câu có id khác nhau, nối với nhau bằng `bank_id`."""
+    return str(uuid.uuid5(QUIZ_NAMESPACE, f"voxhire-quiz:{question_id}:{language}"))
+
+
+def quiz_items(questions: list[bank_quiz.Question], langs: list[str]) -> list[dict]:
+    """Item quiz theo SOW-03 §3.1, theo id của câu rồi theo thứ tự `langs`."""
+    out = []
+    for q in sorted(questions, key=lambda q: q.id):
+        for lang in langs:
+            out.append({
+                "id": quiz_item_id(q.id, lang), "bank_id": q.id, "kind": "quiz", "language": lang,
+                "question": getattr(q.prompt, lang), "options": list(getattr(q.options, lang)), "answer": q.answer_index, "explanation": getattr(q.explanation, lang),
+                "topic": q.area, "difficulty": q.difficulty, "tags": list(dict.fromkeys([q.skill, *q.tags])), "est_seconds": q.est_seconds,
+                "level": q.level, "source": q.source.model_dump(),
+            })  # fmt: skip
+    return out
+
+
+def export_quiz(quiz_root: Path, out_path: Path, lang: str = "both") -> QuizExportReport:
+    """Ghi `out_path` (`{"description", "admin_only_fields", "items"}`, qua file tạm) từ kho quiz, nhưng chỉ khi kho nạp được và `check_quiz` sạch:
+    có vấn đề (hoặc kho trống) thì KHÔNG ghi gì (file cũ, nếu có, giữ nguyên) và `problems` nêu lý do. `lang`: en | vi | both (ExportError nếu khác)."""
+    langs = _langs(lang)
+    report = QuizExportReport(Path(out_path), lang)
+    try:
+        questions = bank_quiz.load_quiz(quiz_root)
+    except bank_quiz.QuizError as e:
+        report.problems = list(e.problems)
+        return report
+    report.questions = len(questions)
+    report.problems = bank_quiz.check_quiz(questions) if questions else [f"no quiz question in {quiz_root}"]
+    if report.problems:
+        return report
+    items = quiz_items(questions, langs)
+    text = json.dumps({"description": QUIZ_DESCRIPTION.format(langs=", ".join(langs)), "admin_only_fields": QUIZ_ADMIN_ONLY_FIELDS, "items": items}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    _atomic_write(report.out_path, text)
+    report.items, report.file_bytes, report.written = len(items), len(text.encode("utf-8")), True
+    return report
