@@ -1,0 +1,124 @@
+{
+  "id": "p-0020",
+  "version": 1,
+  "title": {
+    "vi": "Bốc hàng chuyến xe đêm",
+    "en": "The Night Freight Loader"
+  },
+  "statement": {
+    "vi": "Mỗi đêm, một kho hàng cho xuất bến một xe tải. Các thùng hàng của đêm nay lần lượt đi xuống băng chuyền, từng thùng một, theo thứ tự cố định cho bởi chuỗi `arrivals`: ký tự thứ `i` là mã điểm đến của thùng thứ `i` (một chữ cái tiếng Anh viết thường). Xe chỉ được xếp hàng qua cửa sau, nên các thùng trong xe tạo thành một hàng duy nhất từ phía cabin ra phía cửa, và thùng được xếp vào gần đây nhất luôn là thùng sát cửa nhất.\n\nKhi một thùng tới cuối băng chuyền, người bốc xếp thực hiện đúng một trong hai thao tác:\n\n- **Xếp**: thùng vừa tới được đưa vào xe và trở thành thùng sát cửa nhất.\n- **Rút**: thùng vừa tới không được xếp mà bị chuyển sang khu hàng dư; đồng thời, trong cùng thao tác đó, người bốc xếp rút thùng đang sát cửa nhất ra khỏi xe và cũng chuyển nó sang khu hàng dư. Nếu lúc đó xe đang trống thì chỉ có thùng vừa tới bị chuyển sang khu hàng dư.\n\nThùng đã vào khu hàng dư thì không bao giờ quay lại. Mọi thùng trong `arrivals` đều được xử lý đúng một lần, theo đúng thứ tự, nên người bốc xếp thực hiện đúng `len(arrivals)` thao tác.\n\nPhiếu xuất hàng `manifest` của điều phối viên liệt kê, từ phía cabin ra phía cửa, các mã điểm đến mà xe phải chở khi rời bến. Viết hàm `solution(arrivals, manifest)` trả về `true` nếu người bốc xếp có thể chọn các thao tác sao cho, sau khi xử lý xong thùng cuối cùng, trong xe có đúng các thùng của `manifest` theo đúng thứ tự đó (không thừa, không thiếu), và trả về `false` nếu không thể (trong Python là `True` / `False`). Chỉ cần cho biết có làm được hay không, không cần liệt kê các thao tác.",
+    "en": "Every night a warehouse sends out one truck. Tonight's crates come down a conveyor belt one at a time, in the fixed order given by the string `arrivals`: its `i`-th character is the destination code of the `i`-th crate to arrive (a lowercase English letter). The truck is loaded only through its rear door, so the crates inside form a single row from the cab to the door, and the crate loaded most recently is always the one nearest the door.\n\nWhen a crate reaches the end of the belt, the loader makes exactly one of two moves:\n\n- **Load**: the arriving crate goes into the truck and becomes the crate nearest the door.\n- **Recall**: the arriving crate is sent to the overflow bay instead, and in the same move the loader pulls the crate nearest the door back out of the truck and sends it to the overflow bay as well. If the truck is empty at that moment, only the arriving crate goes to the overflow bay.\n\nCrates in the overflow bay never come back. Every crate of `arrivals` is handled exactly once, in order, so the loader makes exactly `len(arrivals)` moves.\n\nThe dispatcher's `manifest` lists, from the cab to the door, the destination codes the truck must carry when it leaves. Write a function `solution(arrivals, manifest)` that returns `true` if the loader can choose the moves so that, after the last crate has been handled, the truck holds exactly the crates of `manifest` in that order (nothing more, nothing less), and `false` otherwise (`True` / `False` in Python). You only need to decide whether it is possible, not to list the moves."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: tham lam hai con trỏ đi từ CUỐI. Các thùng ở lại trong xe là các vị trí p1 < ... < pm với arrivals[pk] = manifest[k]; các thùng nằm giữa hai thùng được giữ liên tiếp, và các thùng sau thùng được giữ cuối cùng, phải triệt tiêu hết (mỗi lần xếp trong đoạn đó bị một lần rút sau nó trong cùng đoạn huỷ), nên mỗi khoảng như vậy có độ dài chẵn; phần trước p1 thì luôn rút bỏ được (rút khi xe trống không lấy ra thùng nào). Duyệt ngược với i trên `arrivals` và j trên `manifest`: nếu arrivals[i] == manifest[j] thì giữ thùng đó (i -= 1, j -= 1); ngược lại thùng i không thể ở lại, và cách rẻ nhất để bỏ nó là rút đúng lúc nó tới, việc này cũng rút luôn thùng i - 1, nên i -= 2. Đáp án: j < 0 khi kết thúc. Thời gian O(n + m), bộ nhớ phụ O(1). Tham lam đi xuôi cũng đúng nếu thùng giữ đầu tiên đúng tính chẵn lẻ (chỉ số ≡ len(arrivals) - len(manifest) mod 2) và các lần khớp sau xen kẽ chẵn lẻ. QHĐ theo (tiền tố manifest, vị trí) là O(n * m), quá chậm ở 10^5; thử cả 2^n dãy thao tác chỉ chạy được với input rất nhỏ.\nGợi ý: (1) Nhìn vào các thùng còn lại trong xe: các thùng nằm giữa hai thùng đó, hoặc sau thùng cuối, phải thoả điều gì? (2) Đầu nào bị cố định: thao tác đầu tiên hay thao tác cuối cùng? (3) Nếu thùng tới cuối cùng không khớp mã cuối của manifest, cách rẻ nhất để làm nó biến mất là gì?\nBẫy hay gặp: coi đây là kiểm tra dãy con thông thường (`kmn` -> `kn` là false: một thùng đơn lẻ ở giữa không triệt tiêu được); tham lam đi xuôi giữ thùng khớp đầu tiên (sai với `ppq` -> `pq`: điểm bắt đầu phải đúng chẵn lẻ, hoặc thử cả hai tính chẵn lẻ); khi không khớp chỉ bỏ qua một thùng; quên phần đuôi lẻ sau thùng giữ cuối cùng (`ba` -> `b` là false); quên rằng `manifest` có thể dài hơn `arrivals`; quét xuôi lại từ đầu cho mọi thùng bắt đầu có thể (O(n^2) khi arrivals toàn một mã); trả chuỗi `YES` / `NO` thay vì giá trị boolean.",
+    "en": "Solution: greedy with two pointers from the END. The crates that stay in the truck are positions p1 < ... < pm with arrivals[pk] = manifest[k]; the crates between two consecutive kept ones, and the crates after the last kept one, must cancel out exactly (each load among them undone by a later recall among them), so every such gap has even length; anything before p1 can always be recalled away (a recall on an empty truck removes nothing). Scan backwards with i over `arrivals` and j over `manifest`: if arrivals[i] == manifest[j], keep that crate (i -= 1, j -= 1); otherwise crate i cannot stay, and the cheapest way to get rid of it is a recall on it, which also removes crate i - 1, so i -= 2. Answer: j < 0 at the end. O(n + m) time, O(1) extra memory. A forward greedy is also correct if the first kept crate has the right parity (index ≡ len(arrivals) - len(manifest) mod 2) and later matches alternate parity. A DP over (manifest prefix, position) is O(n * m), too slow at 10^5; trying all 2^n move sequences only works for tiny inputs.\nHints: (1) Look at the crates that end up in the truck: what must be true about the crates between two of them, or after the last one? (2) Which end is pinned down: the first move or the last one? (3) If the last arriving crate does not match the last code of the manifest, what is the cheapest way to make it disappear?\nCommon pitfalls: treating it as a plain subsequence check (`kmn` -> `kn` is false: the single crate in between cannot be cancelled); a forward greedy that keeps the first equal crate (fails `ppq` -> `pq`: the start must respect parity, or both parities must be tried); skipping only one crate on a mismatch; forgetting the odd tail after the last kept crate (`ba` -> `b` is false); forgetting that `manifest` may be longer than `arrivals`; restarting a forward scan from every possible first crate (O(n^2) on uniform arrivals); returning `YES` / `NO` strings instead of a boolean."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": [
+    "two-pointers-sliding-window",
+    "greedy",
+    "array-string"
+  ],
+  "skills": [
+    "two-pointers",
+    "greedy",
+    "strings",
+    "parity"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "arrivals",
+        "type": "string"
+      },
+      {
+        "name": "manifest",
+        "type": "string"
+      }
+    ],
+    "returns": "bool"
+  },
+  "constraints": {
+    "vi": "1 ≤ len(arrivals) ≤ 10^5; 1 ≤ len(manifest) ≤ 10^5 (nên len(arrivals) + len(manifest) ≤ 2 · 10^5); mọi ký tự của `arrivals` và `manifest` là chữ cái tiếng Anh viết thường `'a'`–`'z'`. `manifest` có thể dài hơn `arrivals`.",
+    "en": "1 ≤ len(arrivals) ≤ 10^5; 1 ≤ len(manifest) ≤ 10^5 (so len(arrivals) + len(manifest) ≤ 2 · 10^5); every character of `arrivals` and `manifest` is a lowercase English letter `'a'`–`'z'`. `manifest` may be longer than `arrivals`."
+  },
+  "limits": [
+    {
+      "name": "len(arrivals)",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "name": "len(manifest)",
+      "min": 1,
+      "max": 100000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        "tuvtwu",
+        "tu"
+      ],
+      "output": true,
+      "explanation": {
+        "vi": "Xếp `t`, xếp `u`, rút khi `v` tới (đồng thời rút `u` ra), xếp `t`, rút khi `w` tới (rút chiếc `t` thứ hai ra), rồi xếp `u` cuối cùng. Trong xe còn `t`, `u` tính từ cabin ra cửa.",
+        "en": "Load `t`, load `u`, recall on `v` (this also pulls `u` back out), load `t`, recall on `w` (this pulls the second `t` back out), then load the last `u`. The truck holds `t`, `u` from the cab to the door."
+      }
+    },
+    {
+      "inputs": [
+        "mkmnk",
+        "mk"
+      ],
+      "output": false,
+      "explanation": {
+        "vi": "Không có cách chọn 5 thao tác nào thoả mãn. Chẳng hạn, sau khi xếp hai thùng đầu, xe chứa `mk`, nhưng ba thao tác còn lại không giữ nguyên được xe: xếp `m` rồi rút khi `n` tới thì xe lại là `mk`, và thao tác cuối hoặc thêm một `k`, hoặc rút `k` ra.",
+        "en": "No choice of the 5 moves works. For instance, after loading the first two crates the truck holds `mk`, but the three remaining moves cannot leave it unchanged: loading `m` and recalling on `n` brings it back to `mk`, and the last move then either adds a `k` or pulls the `k` out."
+      }
+    },
+    {
+      "inputs": [
+        "ghgh",
+        "hgh"
+      ],
+      "output": true,
+      "explanation": {
+        "vi": "Rút khi thùng `g` đầu tiên tới: xe đang trống nên chỉ thùng `g` đó bị chuyển sang khu hàng dư. Sau đó xếp `h`, `g`, `h`.",
+        "en": "Recall on the first `g`: the truck is empty, so only that `g` goes to the overflow bay. Then load `h`, `g`, `h`."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1553_D. Backspace",
+    "url": "https://codeforces.com/contest/1553/problem/D",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1553D \"Backspace\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
