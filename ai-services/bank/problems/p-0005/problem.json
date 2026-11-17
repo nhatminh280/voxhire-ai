@@ -1,0 +1,135 @@
+{
+  "id": "p-0005",
+  "version": 1,
+  "title": {
+    "vi": "Drone quét lối kho",
+    "en": "Drone Aisle Scan"
+  },
+  "statement": {
+    "vi": "Một lối đi trong kho có `n` kệ xếp thành hàng, đánh số từ `0` đến `n − 1` từ trái sang phải. Mỗi kệ dán một nhãn gồm đúng một chữ cái: các nhãn cho bởi chuỗi `shelves`, trong đó `shelves[i]` là nhãn của kệ `i`.\n\nMột drone kiểm kê thực hiện đúng một **chuyến bay đi rồi về**:\n\n1. Drone được thả lên phía trên một kệ tuỳ bạn chọn và quét kệ đó.\n2. Sau đó drone nhảy sang phải không hoặc nhiều lần, mỗi lần đúng một kệ, và sau mỗi lần nhảy thì quét kệ vừa tới.\n3. Cuối cùng drone nhảy sang trái không hoặc nhiều lần, mỗi lần đúng một kệ, cũng quét sau mỗi lần nhảy.\n\nDrone không bao giờ ra khỏi lối đi (không nhảy sang phải từ kệ `n − 1`, không nhảy sang trái từ kệ `0`), và một khi đã bắt đầu nhảy sang trái thì không nhảy sang phải nữa.\n\nMỗi lần quét ghi thêm nhãn của kệ được quét vào cuối nhật ký quét. Ví dụ, với `shelves = \"plant\"`, thả drone ở kệ `1`, nhảy phải hai lần rồi nhảy trái ba lần thì drone quét các kệ `1, 2, 3, 2, 1, 0` và tạo ra nhật ký `\"lanalp\"`.\n\nViết hàm `solution(shelves, scans)` trả về `true` (`True` trong Python) nếu có một chuyến bay đi rồi về tạo ra **đúng** nhật ký `scans`, ngược lại trả về `false` (`False` trong Python).",
+    "en": "A warehouse aisle has `n` shelves in a row, numbered `0` to `n − 1` from left to right. Each shelf carries a one-letter bin label: the labels are given as the string `shelves`, where `shelves[i]` is the label of shelf `i`.\n\nAn inventory drone makes exactly one **out-and-back flight**:\n\n1. It is launched above a shelf of your choice and scans that shelf.\n2. It then hops to the right zero or more times, one shelf per hop, scanning the shelf it lands on after every hop.\n3. Finally it hops to the left zero or more times, one shelf per hop, again scanning after every hop.\n\nThe drone never leaves the aisle (no hop to the right from shelf `n − 1`, no hop to the left from shelf `0`), and once it has started hopping to the left it never hops to the right again.\n\nEvery scan appends the label of the scanned shelf to the end of the scan log. For example, with `shelves = \"plant\"`, launching above shelf `1`, hopping right twice and then left three times scans the shelves `1, 2, 3, 2, 1, 0` and produces the log `\"lanalp\"`.\n\nWrite a function `solution(shelves, scans)` that returns `true` (`True` in Python) if some out-and-back flight produces **exactly** the log `scans`, and `false` (`False` in Python) otherwise."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (O(n·(n + m)), n = len(shelves), m = len(scans)): cố định kệ quay đầu j. Mọi nhật ký quay đầu ở j đều là một đoạn con liên tiếp của W_j = shelves[0..j] + shelves[j−1..0] (bay từ kệ 0 tới j rồi về 0); ngược lại mọi đoạn con của W_j là nhật ký của một chuyến bay hợp lệ (đoạn bắt đầu trong nửa đi → thả ở đó; đoạn nằm hẳn trong nửa đi → không nhảy trái; đoạn nằm hẳn trong nửa về → không nhảy phải). Vậy đáp án = có j sao cho scans là đoạn con của W_j; Python: `any(scans in shelves[:j] + shelves[j::-1] for j in range(n))`. Với tìm chuỗi con gần tuyến tính: n lần, mỗi lần O(n + m). Cách khác đều đúng: duyệt (kệ thả, kệ quay đầu) — O(n²) cặp, độ dài m xác định kệ dừng — rồi so bằng cắt chuỗi (so trong C, Python vẫn kịp); DP trạng thái (vị trí trong nhật ký, kệ, đã quay đầu chưa) O(n·m); hoặc băm / bảng LCP để so O(1) mỗi cặp.\nGợi ý: (1) Nếu biết drone quay đầu ở kệ nào, nhật ký trông như thế nào? (2) Nhật ký có thể có hai chữ giống nhau liền nhau không, khi nào? (3) Mọi đoạn con của \"bay từ 0 tới j rồi về 0\" có phải là nhật ký của một chuyến bay hợp lệ không?\nBẫy hay gặp: quên chuyến không nhảy phải (chỉ bay sang trái) hoặc không nhảy trái; ghi kệ quay đầu hai lần; tham lam (cứ đi phải khi chữ khớp, quay đầu ngay khi chữ bên trái khớp, hoặc chỉ thử kệ đầu tiên có chữ scans[0]); đi quá kệ 0 (Python: chỉ số −1 lặng lẽ lấy kệ cuối) hoặc quá kệ n − 1; nhật ký dài đúng 2n − 1 (chỉ có chuyến 0 → n − 1 → 0); dựng / so nhật ký từng chữ bằng vòng lặp Python cho mọi cặp (thả, quay đầu) là O(n²·m) ≈ 6·10^7 bước với n = 500, m = 999 — quá giờ; tìm kiếm đệ quy mỗi chữ một tầng sâu tới ≈ 2n ≈ 1000 tầng, vượt giới hạn đệ quy mặc định của Python.",
+    "en": "Solution (O(n·(n + m)), n = len(shelves), m = len(scans)): fix the turning shelf j. Every log that turns at j is a contiguous substring of W_j = shelves[0..j] + shelves[j−1..0] (fly from shelf 0 to j and back to 0); conversely every substring of W_j is the log of a valid flight (a substring starting in the outbound half → launch there; one entirely inside the outbound half → no left hop; one entirely inside the return half → no right hop). So the answer is whether scans is a substring of some W_j; in Python: `any(scans in shelves[:j] + shelves[j::-1] for j in range(n))`. With near-linear substring search that is n searches of O(n + m) each. Other correct approaches: enumerate (launch shelf, turning shelf) — O(n²) pairs, the length m fixes where the flight stops — and compare with slicing (the comparison runs in C, fast enough in Python); a DP over (position in the log, shelf, turned yet) in O(n·m); or hashing / LCP tables for O(1) comparisons per pair.\nHints: (1) If you knew where the drone turns around, what would the log look like? (2) Can the log contain two equal letters in a row, and when? (3) Is every substring of \"fly from 0 to j and back to 0\" the log of a valid flight?\nCommon pitfalls: forgetting flights with no right hop (only flying left) or no left hop; writing the turning shelf twice; greedy choices (keep going right while the letter matches, turn as soon as the left letter matches, or only try the first shelf labelled scans[0]); stepping left of shelf 0 (in Python index −1 silently reads the last shelf) or right of shelf n − 1; a log of length exactly 2n − 1 (only the flight 0 → n − 1 → 0 has it); building / comparing the log letter by letter in a Python loop for every (launch, turn) pair is O(n²·m) ≈ 6·10^7 steps at n = 500, m = 999 — too slow; a recursive search with one level per letter goes ≈ 2n ≈ 1000 levels deep, past Python's default recursion limit."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": [
+    "array-string"
+  ],
+  "skills": [
+    "strings",
+    "string-matching",
+    "brute-force"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "shelves",
+        "type": "string"
+      },
+      {
+        "name": "scans",
+        "type": "string"
+      }
+    ],
+    "returns": "bool"
+  },
+  "constraints": {
+    "vi": "1 ≤ n = len(shelves) ≤ 500; 1 ≤ len(scans) ≤ 2·n − 1; `shelves` và `scans` chỉ gồm chữ cái Latin thường `'a'`–`'z'`.",
+    "en": "1 ≤ n = len(shelves) ≤ 500; 1 ≤ len(scans) ≤ 2·n − 1; `shelves` and `scans` consist only of lowercase English letters `'a'`–`'z'`."
+  },
+  "limits": [
+    {
+      "name": "len(shelves)",
+      "min": 1,
+      "max": 500
+    },
+    {
+      "name": "len(scans)",
+      "min": 1,
+      "max": 999
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        "mnopq",
+        "nopon"
+      ],
+      "output": true,
+      "explanation": {
+        "vi": "Thả drone ở kệ 1 (`n`), nhảy phải hai lần (`o`, `p`) rồi nhảy trái hai lần (`o`, `n`).",
+        "en": "Launch above shelf 1 (`n`), hop right twice (`o`, `p`), then left twice (`o`, `n`)."
+      }
+    },
+    {
+      "inputs": [
+        "trace",
+        "cart"
+      ],
+      "output": true,
+      "explanation": {
+        "vi": "Thả drone ở kệ 3 (`c`), không nhảy phải lần nào, rồi nhảy trái ba lần: `a`, `r`, `t`.",
+        "en": "Launch above shelf 3 (`c`), make no right hop, then hop left three times: `a`, `r`, `t`."
+      }
+    },
+    {
+      "inputs": [
+        "xyz",
+        "yzzy"
+      ],
+      "output": false,
+      "explanation": {
+        "vi": "Mỗi lần nhảy đều sang một kệ khác, nên hai chữ `z` liền nhau trong nhật ký cần hai kệ kề nhau cùng nhãn `z`; `\"xyz\"` không có.",
+        "en": "Every hop lands on a different shelf, so two `z` in a row in the log need two neighbouring shelves labelled `z`; `\"xyz\"` has none."
+      }
+    },
+    {
+      "inputs": [
+        "bac",
+        "acabc"
+      ],
+      "output": false,
+      "explanation": {
+        "vi": "Chỉ kệ 1 có nhãn `a`, nên chuyến bay phải bắt đầu ở đó: `c` là kệ 2 (nhảy phải), rồi `a`, `b` là kệ 1 và kệ 0 (nhảy trái). Chữ `c` cuối cần thêm một lần nhảy trái từ kệ 0, tức là ra khỏi lối đi.",
+        "en": "The only `a` is on shelf 1, so the flight starts there: `c` is shelf 2 (a hop to the right), then `a`, `b` are shelves 1 and 0 (hops to the left). The final `c` would need one more hop to the left from shelf 0, out of the aisle."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1553_B. Reverse String",
+    "url": "https://codeforces.com/contest/1553/problem/B",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1553B \"Reverse String\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null,
+  "step6_exclusions": [
+    {"solution": "correct/013", "reason": "Đệ quy một tầng cho mỗi ký tự của chuỗi quét; ở input hợp lệ lớn nhất (|t| ≈ 999) vượt giới hạn đệ quy mặc định của Python nên crash trên large/001–003, trong khi 36/38 lời giải đúng khác khớp ref_a. Theo nguyên tắc người dùng 17/11/2026: code chỉ cần qua test, sai thì trượt."}
+  ]
+}
