@@ -22,7 +22,7 @@ from app.contracts import (
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import REJOIN
-from app.orchestrator.sessions import SessionStore, SessionView, next_due
+from app.orchestrator.store.sessions import SessionStore, SessionView, next_due
 from test.orchestrator.factories import T0, FakeClock, apply, at_state, make_request
 
 REQ = make_request(SeniorityLevel.junior)

@@ -8,8 +8,8 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import CandidateJoined, PrecheckResult, Tick, Variant
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.graph import Session
-from app.orchestrator.runner import Runner
+from app.orchestrator.store.graph import Session
+from app.orchestrator.store.runner import Runner
 from test.orchestrator.factories import RULES, V2_T0, make_request, v2_ctx
 
 SID = "s-screening"
@@ -49,7 +49,7 @@ def test_webhooks_since_walks_back_over_several_steps():
 
 
 def test_webhooks_since_crosses_history_pages():
-    from app.orchestrator import graph as graph_module
+    from app.orchestrator.store import graph as graph_module
 
     s = _session()
     s.send(JOIN)
@@ -152,7 +152,7 @@ def test_postgres_checkpointer_round_trips_the_webhook_channel():
 
 
 def test_webhooks_since_reads_history_in_bounded_pages(monkeypatch):
-    from app.orchestrator import graph as graph_module
+    from app.orchestrator.store import graph as graph_module
 
     s = _session()
     s.send(JOIN)

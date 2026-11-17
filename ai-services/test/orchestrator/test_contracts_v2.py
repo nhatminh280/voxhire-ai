@@ -352,7 +352,7 @@ def test_human_start_coding_needs_a_problem():
 
 def test_safe_errors_never_returns_a_client_dict_key():
     from app.contracts import CodeSnapshot
-    from app.orchestrator.errors import safe_errors
+    from app.orchestrator.api.errors import safe_errors
 
     both = screening(weights={"KHOA-BI-MAT": "abc"})
     with pytest.raises(ValidationError) as exc:

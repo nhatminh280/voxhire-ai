@@ -23,7 +23,7 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.interview import MockInterview
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import REJOIN, TIME_UP, planned_qa
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from app.contracts import AgentTurn
 from app.orchestrator.fsm import transition
 from test.orchestrator.factories import RULES, T0, apply, at_state, make_request

@@ -9,14 +9,14 @@ import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.orchestrator import serve_v2
+from app.orchestrator.api import serve_v2
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.auth import ServiceKeys
+from app.orchestrator.api.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from app.orchestrator.serve import FAILED_AFTER_APPLY, _contract_config, _webhook_config, build_app
-from app.orchestrator.sessions import SessionStore
-from app.orchestrator.webhook_sender import DeliveryResult, WebhookConfig
+from app.orchestrator.store.sessions import SessionStore
+from app.orchestrator.background.webhook_sender import DeliveryResult, WebhookConfig
 from test.orchestrator.factories import V2_T0, FakeClock, make_spec
 
 KEYS = ServiceKeys(backend="be-secret", worker="wk-secret")
@@ -544,8 +544,8 @@ async def test_deliverer_survives_a_failing_pass_and_logs_only_the_class(monkeyp
 
 
 def test_the_app_delivers_queued_webhooks_in_the_background():
-    from app.orchestrator.outbox import MemoryOutbox
-    from app.orchestrator.webhook_sender import WebhookSender
+    from app.orchestrator.background.outbox import MemoryOutbox
+    from app.orchestrator.background.webhook_sender import WebhookSender
     got = []
 
     def be(request: httpx.Request) -> httpx.Response:

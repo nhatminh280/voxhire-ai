@@ -184,7 +184,7 @@ def test_voxhire_structure_maps_onto_the_orchestrator_overrides():
 
 def test_muted_mic_does_not_freeze_the_closing_silence():
     from app.contracts import CandidateMic
-    from app.orchestrator.sessions import next_due
+    from app.orchestrator.store.sessions import next_due
 
     ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE),
                 CandidateMic(ts=T0 + 132, muted=True))
@@ -217,7 +217,7 @@ def _says(step):
 
 def test_muted_mic_in_the_closing_gets_the_mic_off_line_once():
     from app.orchestrator.fsm import MIC_OFF
-    from app.orchestrator.sessions import next_due
+    from app.orchestrator.store.sessions import next_due
 
     ctx = _invited_muted()
     assert next_due(ctx, RULES) == T0 + 132 + RULES.mic_muted_s  # the line comes before the silence end
@@ -240,7 +240,7 @@ def test_mic_muted_before_the_closing_gets_the_line_after_the_invitation():
 
 
 def test_silence_after_the_mic_off_line_ends_the_closing_counted_from_the_line():
-    from app.orchestrator.sessions import next_due
+    from app.orchestrator.store.sessions import next_due
 
     line_at = T0 + 132 + RULES.mic_muted_s
     ctx = apply(_invited_muted(), Tick(ts=line_at))
@@ -284,7 +284,7 @@ def test_no_mic_line_in_the_closing_while_the_candidates_question_is_answered():
 
 def test_mic_on_in_the_closing_keeps_the_old_silence_end():
     from app.orchestrator.fsm import mic_line_due
-    from app.orchestrator.sessions import next_due
+    from app.orchestrator.store.sessions import next_due
 
     ctx = apply(_closing().ctx, AgentTurn(ts=T0 + 131, trigger="closing_start", text=CLOSING_INVITE))
     assert mic_line_due(ctx, RULES) is None and next_due(ctx, RULES) == T0 + 131 + RULES.qa_silence_s

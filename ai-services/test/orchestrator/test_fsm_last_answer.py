@@ -15,7 +15,7 @@ from app.contracts import (
 )
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import transition
-from app.orchestrator.sessions import next_due
+from app.orchestrator.store.sessions import next_due
 from test.orchestrator.factories import RULES, T0, apply, at_state
 
 QUIET = RULES.qa_last_answer_quiet_s

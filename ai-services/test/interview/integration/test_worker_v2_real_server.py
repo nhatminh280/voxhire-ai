@@ -25,10 +25,10 @@ from app.agents.interview import orchestrator_path as op
 from app.agents.interview import speakers_v2, worker_v2
 from app.agents.interview.orchestrator_path import OrchestratorClient, OrchestratorDriver
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.auth import ServiceKeys
+from app.orchestrator.api.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
 from app.orchestrator.serve import build_app
-from app.orchestrator.sessions import SessionStore
+from app.orchestrator.store.sessions import SessionStore
 from test.interview.unit.test_worker_v2 import FakeCtx, FakeSession, person
 from test.orchestrator.factories import make_spec
 

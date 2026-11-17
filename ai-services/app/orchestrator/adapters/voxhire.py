@@ -29,7 +29,7 @@ from app.contracts import (
 )
 from app.orchestrator.config import LEVEL_DEFAULTS, coding_plan
 from app.orchestrator.ports import AssignmentPort
-from app.orchestrator.sessions import SessionStore, SessionView
+from app.orchestrator.store.sessions import SessionStore, SessionView
 
 logger = logging.getLogger(__name__)
 

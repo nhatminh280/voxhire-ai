@@ -13,7 +13,7 @@ from app.contracts import (
 )
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import InterviewRules, TimingRules
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from test.orchestrator.factories import T0, make_request
 from test.orchestrator.test_live_interview import Fake, make_live
 

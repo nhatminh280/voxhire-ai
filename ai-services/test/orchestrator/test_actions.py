@@ -19,7 +19,7 @@ from app.orchestrator.actions import (
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import REJOIN
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from test.orchestrator.factories import T0, make_request, make_spec
 
 CODING_INTRO = "Bây giờ là phần làm bài: 1 bài trong 15 phút. Đề đã hiện trên màn hình."

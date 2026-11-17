@@ -15,7 +15,7 @@ from app.contracts import (
     Tick,
 )
 from app.orchestrator.fsm import transition
-from app.orchestrator.sessions import BACKEND_EVENTS
+from app.orchestrator.store.sessions import BACKEND_EVENTS
 from test.orchestrator.factories import RULES, S, T0, V2_T0, at_state, v2_apply, v2_ctx
 
 JOIN = CandidateJoined(ts=V2_T0)

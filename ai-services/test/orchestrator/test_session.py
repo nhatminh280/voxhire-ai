@@ -20,7 +20,7 @@ from app.contracts import (
     Tick,
     Variant,
 )
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from app.orchestrator.ports import ListNotifier
 from test.orchestrator.factories import T0, make_request
 
@@ -205,7 +205,7 @@ def test_a_candidate_question_in_the_closing_part_gets_one_answer():
 def test_a_closing_request_after_the_part_ended_is_dropped():
     from app.contracts import RequestAgentTurn
     from app.orchestrator.config import TimingRules
-    from app.orchestrator.runner import Runner
+    from app.orchestrator.store.runner import Runner
 
     calls = []
 

@@ -41,7 +41,7 @@ from app.contracts import (
     Variant,
 )
 from app.orchestrator.config import TimingRules
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from app.orchestrator.logs import SessionLogger
 from app.orchestrator.ports import Ports
 

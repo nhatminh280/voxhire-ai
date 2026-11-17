@@ -13,7 +13,7 @@ from typing import Annotated, Any, ForwardRef, Protocol, Union, get_args, get_or
 from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.orchestrator.errors")
 
 
 class _HasErrors(Protocol):

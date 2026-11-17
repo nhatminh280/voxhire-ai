@@ -22,14 +22,14 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
-from app.orchestrator.auth import ServiceKeys
+from app.orchestrator.api.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
-from app.orchestrator.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
-from app.orchestrator.outbox import MemoryOutbox, Outbox, PostgresOutbox
-from app.orchestrator.registry import MemoryRegistry, PostgresRegistry, Registry
-from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
-from app.orchestrator.sweeper import log_failure_count
-from app.orchestrator.webhook_sender import WebhookConfig, WebhookSender
+from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
+from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
+from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry, Registry
+from app.orchestrator.store.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
+from app.orchestrator.background.sweeper import log_failure_count
+from app.orchestrator.background.webhook_sender import WebhookConfig, WebhookSender
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -149,7 +149,7 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
         return {"status": "ok", "service": "orchestrator"}
 
     if contract == "v2":
-        from app.orchestrator.serve_v2 import add_v2_routes  # only the v2 contract needs it
+        from app.orchestrator.api.serve_v2 import add_v2_routes  # only the v2 contract needs it
         assert keys is not None
         add_v2_routes(app, store, keys, asr_log_route=asr_log_route)
         return app
