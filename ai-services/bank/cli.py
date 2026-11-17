@@ -1,6 +1,6 @@
 """CLI de dây chuyền kho đề. Chạy từ ai-services/:  .venv/bin/python -I bank/cli.py <lệnh> [tuỳ chọn]
 
-Lệnh hiện có: fetch, candidates, extract, verify, approve, build, calibrate, report. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới.
+Lệnh hiện có: fetch, candidates, extract, verify, approve, build, export-team, check-team, calibrate, report. Thêm lệnh = thêm MỘT hàm `@command("tên", "mô tả", arg(...), ...)` bên dưới.
 Tuỳ chọn chung (đứng trước hoặc sau tên lệnh đều được): --problems-root, --data-dir, --judge-url, --judge-key-file.
 """
 import argparse
@@ -244,6 +244,79 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     for u in result["unsupported"]:
         print(f"  unsupported {u['id']} {u['language']}: {u['reason']}")
     return 3 if result["unsupported"] else 0  # 0 chỉ khi mọi bài / ngôn ngữ đều đo được
+
+
+def _mb(nbytes: int) -> str:
+    return f"{nbytes / 1024 ** 2:.2f} MB"
+
+
+@command(
+    "export-team", "xuất các bài đã kiểm định sang định dạng coding của team (SOW-03 §3.1: stdin/stdout, starter python/javascript gọi solve); mặc định chỉ bài pass, còn mới, đã `approve`; ghi bank/dist/team/coding.json + coding.export.json",
+    arg("--lang", choices=["en", "vi"], default="en", help="ngôn ngữ của title / statement (mặc định en)"),
+    arg("--include-unapproved", action="store_true", help="thêm bài pass chưa duyệt, với status: draft"),
+    arg("--out", type=Path, default=None, help="file ghi (mặc định bank/dist/team/coding.json)"),
+)  # fmt: skip
+def cmd_export_team(args: argparse.Namespace) -> int:
+    from bank.export_team import default_out, export, sibling
+
+    out = args.out or default_out()
+    rep = export(args.problems_root, args.data_dir, out, lang=args.lang, include_unapproved=args.include_unapproved)
+    for p in rep.problems:
+        if not p.exported:
+            print(f"  skip {p.problem_id}: {p.reason}")
+            continue
+        kept, dropped = sum(p.tests_kept.values()), sum(p.tests_dropped.values())
+        drop = ", ".join(f"{g} {n}" for g, n in p.tests_dropped.items() if n) or "none"
+        print(
+            f"  {p.problem_id} -> {p.item_id[:8]} {p.status}: {kept} tests ({p.hidden} hidden; " + " ".join(f"{g}={n}" for g, n in p.tests_kept.items())
+            + f"), dropped {dropped} ({drop}), max stdin {p.max_stdin_bytes} B, {_mb(p.item_bytes)}, {p.checker}, {', '.join(p.languages)}"
+        )  # fmt: skip
+        for w in p.warnings:
+            print(f"    warning: {w}")
+    print(f"{out}: {len(rep.exported)} items ({sum(p.status == 'draft' for p in rep.exported)} draft), {len(rep.skipped)} skipped, {_mb(rep.file_bytes)} (report {sibling(out, 'export').name})")
+    return 0
+
+
+@command(
+    "check-team", "kiểm file của export-team: starter chạy hết mọi test không lỗi, reference qua mọi test theo checker dưới time_ms (python qua judge /run_stdin, javascript bằng node cục bộ); ghi <file>.check.json; thoát 0 khi mọi item đạt, 1 khi có item trượt, 2 khi lỗi môi trường",
+    arg("--file", type=Path, default=None, help="file xuất (mặc định bank/dist/team/coding.json)"),
+)  # fmt: skip
+def cmd_check_team(args: argparse.Namespace) -> int:
+    from bank import export_team as team
+    from bank.verify import pipeline, runs
+    from judge.client import JudgeClient, JudgeError, load_key
+
+    path = args.file or team.default_out()
+    try:
+        key = load_key(args.judge_key_file)
+    except (OSError, ValueError):
+        print(f"error: cannot read the judge key file {args.judge_key_file}", file=sys.stderr)  # không bao giờ in nội dung file
+        return 2
+    try:
+        with JudgeClient(args.judge_url, key) as judge:
+            result = team.check(path, judge)
+    except (JudgeError, runs.RunError) as e:
+        print("error: " + " ".join(str(e).split()), file=sys.stderr)
+        return 2
+    out = team.sibling(path, "check")
+    pipeline._atomic_write(out, json.dumps(result, indent=1, ensure_ascii=False) + "\n")
+    for r in result["results"]:
+        name = r["problem_id"] or r["id"]
+        if r["errors"]:
+            print(f"  {name}: FAIL invalid item: {'; '.join(r['errors'])}")
+            continue
+        parts = []
+        for lang, e in r["languages"].items():
+            for role in ("starter", "reference"):
+                s = e[role]
+                if s["ok"] is None:
+                    parts.append(f"{lang} {role} {s['skipped']}")
+                else:
+                    bad = {k: v for k, v in s["statuses"].items() if k != "ok"}
+                    parts.append(f"{lang} {role} " + ("ok" if s["ok"] else "FAIL " + ", ".join(f"{k} {v}" for k, v in bad.items()) + f" (first test #{s['first_failed_test']})") + f" max {s['max_time_ms']} ms")
+        print(f"  {name}: {'ok' if r['ok'] else 'FAIL'} - " + "; ".join(parts))
+    print(f"check-team {path.name}: {result['ok']} ok, {result['failed']} failed of {result['items']} items; judge calls {result['judge_calls']}; javascript: {result['node'] or 'skipped (node not installed)'} -> {out}")
+    return 0 if result["failed"] == 0 else 1
 
 
 @command("report", "tổng hợp report.json của mọi bài thành bank/BAO-CAO.md (kill rate vòng 0 / cuối so với baseline, loại nhầm, caveat)", arg("--out", type=Path, default=None, help="file ghi (mặc định bank/BAO-CAO.md)"))

@@ -238,7 +238,8 @@ def _load_test(entry: TestEntry, problem_dir: Path, built_dir: Path, regen: _Reg
     return inputs, expected
 
 
-def _collect_tests(problem: Problem, report: Report, data_dir: Path) -> dict[str, list[dict]]:
+def collect_tests(problem: Problem, report: Report, data_dir: Path) -> dict[str, list[dict]]:
+    """Mọi test cuối của một bài đã kiểm định, `{nhóm: [{id, inputs, expected}]}` theo thứ tự nhóm rồi số thứ tự (xem docstring của module: lưu, cache `built/`, sinh lại). BuildError nếu thiếu / lệch."""
     meta, pid = problem.meta, problem.meta.id
     path = problem.dir / "tests" / "manifest.json"
     try:
@@ -329,7 +330,7 @@ def _bundle_problem(child: Path, data_dir: Path, allow_unreviewed: bool, log: Ca
         raise BuildError(f"{pid}: not approved (`approved` is empty in problem.json): {how}")
     langs = _languages(report, problem, pid)
     timing = report.timing
-    tests = _collect_tests(problem, report, data_dir)
+    tests = collect_tests(problem, report, data_dir)
     refs = {}
     for lang in langs:
         ref = problem.dir / "refs" / f"ref_a.{_EXT[lang]}"

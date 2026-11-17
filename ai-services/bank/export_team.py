@@ -1,0 +1,577 @@
+"""`export-team` / `check-team`: xuất kho đã kiểm định sang định dạng coding của team (SOW-03 §3.1: item `kind = dsa`, stdin / stdout) và kiểm bản xuất.
+
+    export(problems_root, data_dir, out_path, lang="en", include_unapproved=False) -> ExportReport   # ghi out_path + <tên>.export.json
+    check(path, judge, node=...) -> dict                                                              # kết quả (CLI ghi <tên>.check.json)
+
+Bài nào được xuất (như `build`): `report.json` `pass`, còn mới (`stale_files` rỗng), đã `approve` (`approval_state == "approved"`). `include_unapproved`: thêm bài
+pass chưa duyệt (hoặc duyệt cũ) với `status: "draft"`. Khác `build`, lỗi của một bài KHÔNG làm hỏng cả lần xuất: bài đó không được xuất, lý do ghi vào báo cáo.
+
+Mỗi item (quyết định D1–D7 trong .superpowers/sdd/kho-de/export-team-brief.md):
+  * `tests`: mọi test cuối (`build.collect_tests`), stdin / stdout theo `team_codec`; `hidden: false` cho nhóm `sample` (= `examples`), `true` cho còn lại;
+    `weight: 1`. Test có stdin > `STDIN_MAX_BYTES` hoặc stdout > `STDOUT_MAX_BYTES` (runner team chỉ giữ 64 KB stdout) bị bỏ, đếm theo nhóm. Sau đó phải
+    còn ≥ 6 test, ≥ 2 ẩn, ≥ 1 mẫu; cảnh báo khi nhóm `large` bị bỏ hết.
+  * `checker`: exact → `tokens` (trừ khi trả về có float: chữ của số thực khác nhau giữa các ngôn ngữ → không xuất); float → `float:1e-6` khi rel_tol và
+    abs_tol ≥ 1e-6; unordered / custom → không xuất.
+  * `languages` / `starter_code` / `reference_solution`: python, + javascript khi `report.languages` còn javascript. Reference = starter với `solve`
+    rỗng thay bằng `refs/ref_a.{py,js}`. Java / C++: hoãn tới khi team duyệt T19 (thêm một lớp vào `team_codec.LANGS`, file lời giải vào `_REF`
+    và ngôn ngữ của judge vào `JUDGE_LANGUAGES`).
+  * `statement` (Markdown, `lang`): đề, `solution` → `solve`, + `## Constraints`, `## Input`, `## Output`, `## Example`. Không bao giờ có
+    `interviewer_notes`, `hidden.*` hay lời giải.
+  * `id` = UUIDv5(`NAMESPACE`, "voxhire-bank:<mã bài>"), `limits.time_ms` = `time_limit_ms` python của báo cáo, `status`, `source` (ngoài schema team:
+    ghi công CC BY 4.0).
+
+`check`: mỗi item — kiểm hình dạng; mỗi starter chạy hết mọi test không lỗi (output không xét); mỗi reference qua MỌI test theo `checker`, dưới
+`limits.time_ms`. Python qua judge (`/run_stdin` python3); JavaScript: judge không có stdin cho JS nên chạy `node` CỤC BỘ (code do mình sinh, tin cậy) với
+hạn `time_ms` tính cả khởi động node — thời gian là số đo cục bộ.
+"""
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from bank import paths
+from bank import team_codec as codec
+from bank.build import BuildError, _languages, approval_state, collect_tests, problem_label, read_report, stale_files
+from bank.package import PackageError, Problem, load_problem
+from bank.schema import Solution
+from bank.verify import runs
+from bank.verify.pipeline import _atomic_write
+from bank.verify.steps import GROUPS
+from judge.types import parse_type
+
+NAMESPACE = uuid.UUID("926f22fa-43bf-40fd-83da-d1b7c7175446")  # cố định: id của item không đổi giữa các lần xuất
+STDIN_MAX_BYTES = 1024 * 1024
+STDOUT_MAX_BYTES = 60_000
+MIN_TESTS, MIN_HIDDEN, MIN_SAMPLE = 6, 2, 1
+EST_MINUTES = {"easy": 20, "medium": 35, "hard": 50}
+FLOAT_TOL = 1e-6
+FLOAT_CHECKER = "float:1e-6"
+TEAM_LANGUAGES = ("python", "javascript", "java", "cpp")  # tập ngôn ngữ của schema team (SOW-03 §3.1)
+LANGS = tuple(codec.LANGS)  # ngôn ngữ mình xuất hiện tại (Java / C++: chờ T19)
+_REF = {"python": "refs/ref_a.py", "javascript": "refs/ref_a.js"}
+JUDGE_LANGUAGES = {"python": "python3"}  # ngôn ngữ chạy qua `/run_stdin` của judge; javascript: node cục bộ
+SHOW = 5
+DESCRIPTION = (
+    "VoxHire verified problem bank (ai-services/bank, sourced from deepmind/code_contests and checked against wrong solutions), exported to the "
+    "coding item format of SOW-03 §3.1 by `bank.cli export-team` (statement language: {lang}). Each item is kind=dsa with stdin/stdout tests; "
+    "every starter reads the whole stdin as whitespace-separated tokens (arguments of solve in signature order: a scalar on one line, a list as "
+    "its length then its elements, a list of lists as its length then one `k e1 ... ek` line per row). `status` is approved only for items "
+    "approved after verification. `source` (dataset, original id, url, license, attribution) is outside the team schema: CC BY 4.0 requires the "
+    "attribution. `reference_solution` must never reach a browser."
+)  # fmt: skip
+
+
+class ExportError(ValueError):
+    """Không xuất được gì (nêu từng bài và lý do)."""
+
+
+class _Skip(Exception):
+    """Bài này không xuất được (lý do ngắn, không có nội dung test hay code)."""
+
+
+@dataclass
+class ProblemExport:
+    problem_id: str
+    exported: bool
+    reason: str = ""  # vì sao không xuất (exported = False)
+    item_id: "str | None" = None
+    status: "str | None" = None  # approved | draft
+    languages: list[str] = field(default_factory=list)
+    reference_languages: list[str] = field(default_factory=list)
+    checker: "str | None" = None
+    tests_kept: dict[str, int] = field(default_factory=dict)
+    tests_dropped: dict[str, int] = field(default_factory=dict)  # vượt trần stdin / stdout
+    dropped_by_cap: dict[str, int] = field(default_factory=lambda: {"stdin": 0, "stdout": 0})  # test bị bỏ vì trần nào (vượt cả hai: đếm ở cả hai)
+    hidden: int = 0
+    max_stdin_bytes: int = 0  # trong các test được giữ
+    max_stdout_bytes: int = 0
+    largest_dropped_stdin_bytes: int = 0
+    item_bytes: int = 0  # JSON gọn (UTF-8) của item
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ExportReport:
+    out_path: Path
+    lang: str
+    include_unapproved: bool
+    problems: list[ProblemExport]
+    file_bytes: int = 0
+
+    @property
+    def exported(self) -> list[ProblemExport]:
+        return [p for p in self.problems if p.exported]
+
+    @property
+    def skipped(self) -> list[ProblemExport]:
+        return [p for p in self.problems if not p.exported]
+
+    def to_dict(self) -> dict:
+        return {
+            "file": self.out_path.name, "lang": self.lang, "include_unapproved": self.include_unapproved, "file_bytes": self.file_bytes,
+            "caps": {"stdin_bytes": STDIN_MAX_BYTES, "stdout_bytes": STDOUT_MAX_BYTES},
+            "exported": len(self.exported), "skipped": len(self.skipped),
+            "problems": [asdict(p) for p in self.problems],
+        }  # fmt: skip
+
+
+def default_out() -> Path:
+    return paths.dist_dir() / "team" / "coding.json"
+
+
+def sibling(path: Path, kind: str) -> Path:
+    """coding.json → coding.<kind>.json (báo cáo export / check cạnh file xuất)."""
+    path = Path(path)
+    return path.with_name(f"{path.stem}.{kind}.json")
+
+
+def item_id(problem_id: str) -> str:
+    return str(uuid.uuid5(NAMESPACE, f"voxhire-bank:{problem_id}"))
+
+
+def _mb(n: int) -> float:
+    return round(n / 1024**2, 3)
+
+
+def _size(obj: object) -> int:
+    return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+# ---------------------------------------------------------------- checker, đề
+
+def team_checker(checker, returns: str) -> str:
+    """`CheckerDecl` của bài → checker của team; `_Skip` khi không có tương đương (D2)."""
+    if checker.type == "exact":
+        if codec.scalar_kind(parse_type(returns)) == "float":
+            raise _Skip(f"checker exact on a {returns} result: the text of a real number differs between languages, so `tokens` would reject correct answers")
+        return "tokens"
+    if checker.type == "float":
+        if checker.rel_tol >= FLOAT_TOL and checker.abs_tol >= FLOAT_TOL:
+            return FLOAT_CHECKER
+        raise _Skip(f"checker float with rel_tol {checker.rel_tol:g} / abs_tol {checker.abs_tol:g}: the team checker {FLOAT_CHECKER} cannot ask for less than 1e-6")
+    raise _Skip(f"checker {checker.type} has no equivalent in the team format (tokens | exact | float:1e-6)")
+
+
+def rename_function(text: str, name: str) -> str:
+    """Tên hàm của chữ ký (`solution`) → `solve`, chỉ ở chỗ là tên hàm: `` `solution` `` và `solution(`."""
+    if name == codec.SOLVE:
+        return text
+    text = text.replace(f"`{name}`", f"`{codec.SOLVE}`")
+    return re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}\(", f"{codec.SOLVE}(", text)
+
+
+_NOUN = {
+    "en": {"int": "an integer", "float": "a real number", "bool": "a boolean (`true` or `false`)", "string": "a string"},
+    "vi": {"int": "một số nguyên", "float": "một số thực", "bool": "một giá trị logic (`true` hoặc `false`)", "string": "một chuỗi"},
+}
+_PLURAL = {
+    "en": {"int": "integers", "float": "real numbers", "bool": "booleans (`true` / `false`)", "string": "strings"},
+    "vi": {"int": "số nguyên", "float": "số thực", "bool": "giá trị logic (`true` / `false`)", "string": "chuỗi"},
+}
+_TEXT = {
+    "en": {
+        "in_scalar": "{noun}, on one line.",
+        "in_list": "a list of {plural}: a line with the number of elements n, then a line with the n elements separated by single spaces (an empty line when n = 0).",
+        "in_rows": "a list of lists of {plural}: a line with the number of rows n, then n lines; each line holds the length k of the row followed by its k elements, separated by single spaces.",
+        "out_scalar": "{noun}, on one line.",
+        "out_list": "a list of {plural}: its elements on one line, separated by single spaces (an empty line for an empty list).",
+        "out_rows": "a list of lists of {plural}: one line per row, the elements of a row separated by single spaces.",
+        "input": "The input is read from standard input. It holds the arguments of `solve`, in this order:",
+        "strings": "Strings are never empty and contain no whitespace.",
+        "reads": "The starter code already reads the input and calls `solve`: you only write `solve`.",
+        "output": "Print the value returned by `solve`: {what}",
+        "tolerance": "Real numbers are compared with a tolerance of 1e-6.",
+        "prints": "The starter code already prints it.",
+        "example": "Example", "stdin": "Input:", "stdout": "Output:",
+    },
+    "vi": {
+        "in_scalar": "{noun}, trên một dòng.",
+        "in_list": "một danh sách {plural}: một dòng chứa số phần tử n, rồi một dòng gồm n phần tử cách nhau một dấu cách (dòng trống khi n = 0).",
+        "in_rows": "một danh sách các danh sách {plural}: một dòng chứa số hàng n, rồi n dòng; mỗi dòng gồm độ dài k của hàng rồi k phần tử của hàng, cách nhau một dấu cách.",
+        "out_scalar": "{noun}, trên một dòng.",
+        "out_list": "một danh sách {plural}: các phần tử trên một dòng, cách nhau một dấu cách (dòng trống nếu danh sách rỗng).",
+        "out_rows": "một danh sách các danh sách {plural}: mỗi hàng một dòng, các phần tử trong hàng cách nhau một dấu cách.",
+        "input": "Dữ liệu vào đọc từ đầu vào chuẩn (stdin), gồm các đối số của `solve` theo thứ tự:",
+        "strings": "Chuỗi không bao giờ rỗng và không chứa khoảng trắng.",
+        "reads": "Mã khởi đầu đã đọc sẵn dữ liệu vào và gọi `solve`: bạn chỉ cần viết `solve`.",
+        "output": "In giá trị `solve` trả về: {what}",
+        "tolerance": "Số thực được so với sai số cho phép 1e-6.",
+        "prints": "Mã khởi đầu đã in sẵn kết quả.",
+        "example": "Ví dụ", "stdin": "Đầu vào:", "stdout": "Đầu ra:",
+    },
+}  # fmt: skip
+
+
+def _describe(t, lang: str, side: str) -> str:
+    kind = codec.scalar_kind(t)
+    key = f"{side}_" + ("scalar", "list", "rows")[codec.shape(t)]
+    return _TEXT[lang][key].format(noun=_NOUN[lang][kind], plural=_PLURAL[lang][kind])
+
+
+def _fence(text: str) -> str:
+    """Khối ```text``` an toàn: rào dài hơn mọi chuỗi dấu ` trong nội dung."""
+    run = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    bar = "`" * max(3, run + 1)
+    return f"{bar}text\n{text.removesuffix(chr(10))}\n{bar}"
+
+
+def statement(meta, lang: str, checker: str, examples: list[tuple[str, str]]) -> str:
+    """Đề Markdown của item (D6). `examples`: (stdin, stdout) của từng `meta.examples`."""
+    name, t = meta.signature.name, _TEXT[lang]
+    params = [(p.name, parse_type(p.type)) for p in meta.signature.params]
+    ret = parse_type(meta.signature.returns)
+    inputs = [f"- `{n}` — {_describe(ty, lang, 'in')}" for n, ty in params]
+    notes = [t["strings"]] if any(codec.scalar_kind(ty) == "string" for _, ty in params) else []
+    out = t["output"].format(what=_describe(ret, lang, "out"))
+    if checker.startswith("float"):
+        out += " " + t["tolerance"]
+    parts = [
+        rename_function(getattr(meta.statement, lang).strip(), name),
+        "## Constraints\n\n" + rename_function(getattr(meta.constraints, lang).strip(), name),
+        "## Input\n\n" + t["input"] + "\n\n" + "\n".join(inputs) + "\n\n" + " ".join([*notes, t["reads"]]),
+        "## Output\n\n" + out + " " + t["prints"],
+    ]
+    blocks = []
+    for i, ((stdin, stdout), ex) in enumerate(zip(examples, meta.examples, strict=True), 1):
+        block = f"### {t['example']} {i}\n\n{t['stdin']}\n\n{_fence(stdin)}\n\n{t['stdout']}\n\n{_fence(stdout)}"
+        explanation = getattr(ex.explanation, lang, "").strip()
+        blocks.append(block + (f"\n\n{rename_function(explanation, name)}" if explanation else ""))
+    parts.append("## Example\n\n" + "\n\n".join(blocks))
+    return "\n\n".join(parts) + "\n"
+
+
+# ---------------------------------------------------------------- một bài
+
+def _load(child: Path, include_unapproved: bool) -> "tuple[Problem, object, bool]":
+    report = read_report(child)  # BuildError: report.json hỏng
+    if report is None:
+        raise _Skip("no report.json (not verified yet)")
+    if report.status != "pass":
+        raise _Skip(f"report status fail ({'; '.join(report.fail_reasons)[:200]})")
+    stale = stale_files(child, report)
+    if stale:
+        raise _Skip(f"report.json is stale: {', '.join(stale[:SHOW])}{' ...' if len(stale) > SHOW else ''} changed since the verification; run verify again")
+    try:
+        problem = load_problem(child)
+    except PackageError as e:
+        raise _Skip(str(e)) from None
+    meta = problem.meta
+    if report.problem_id != meta.id or report.version != meta.version:
+        raise _Skip(f"report.json is for {report.problem_id} version {report.version}, not {meta.id} version {meta.version}; run verify again")
+    state = approval_state(meta, report)
+    if state != "approved" and not include_unapproved:
+        why = "approved but out of date (changed after the approval)" if state == "outdated" else "not approved"
+        raise _Skip(f"{why}: run `approve {meta.id} --by <name>`, or pass --include-unapproved for a draft item")
+    return problem, report, state == "approved"
+
+
+def _encode_tests(problem: Problem, tests: dict[str, list[dict]], rec: ProblemExport) -> list[dict]:
+    sig = problem.meta.signature
+    kept: list[dict] = []
+    for group in GROUPS:
+        rec.tests_kept[group] = rec.tests_dropped[group] = 0
+        for t in tests.get(group, []):
+            try:
+                stdin, stdout = codec.encode_stdin(sig, t["inputs"]), codec.encode_stdout(sig.returns, t["expected"])
+            except codec.CodecError as e:
+                raise _Skip(f"test {t['id']}: {e}") from None
+            n_in, n_out = len(stdin.encode("utf-8")), len(stdout.encode("utf-8"))
+            if n_in > STDIN_MAX_BYTES or n_out > STDOUT_MAX_BYTES:
+                rec.tests_dropped[group] += 1
+                rec.dropped_by_cap["stdin"] += n_in > STDIN_MAX_BYTES
+                rec.dropped_by_cap["stdout"] += n_out > STDOUT_MAX_BYTES
+                rec.largest_dropped_stdin_bytes = max(rec.largest_dropped_stdin_bytes, n_in)
+                continue
+            rec.tests_kept[group] += 1
+            rec.max_stdin_bytes, rec.max_stdout_bytes = max(rec.max_stdin_bytes, n_in), max(rec.max_stdout_bytes, n_out)
+            kept.append({"stdin": stdin, "stdout": stdout, "hidden": group != "sample", "weight": 1})
+    rec.hidden = sum(t["hidden"] for t in kept)
+    sample = len(kept) - rec.hidden
+    if len(kept) < MIN_TESTS or rec.hidden < MIN_HIDDEN or sample < MIN_SAMPLE:
+        dropped = sum(rec.tests_dropped.values())
+        raise _Skip(f"after dropping {dropped} oversized tests only {len(kept)} remain ({rec.hidden} hidden, {sample} sample); need >= {MIN_TESTS}, >= {MIN_HIDDEN} hidden, >= {MIN_SAMPLE} sample")
+    if rec.tests_dropped["large"] and not rec.tests_kept["large"]:
+        rec.warnings.append(f"every large test was dropped ({rec.tests_dropped['large']} over the stdin / stdout caps): no large input left to tell slow solutions apart")
+    return kept
+
+
+def _export_problem(child: Path, data_dir: Path, lang: str, include_unapproved: bool, rec: ProblemExport) -> dict:
+    problem, report, approved = _load(child, include_unapproved)
+    meta = problem.meta
+    rec.problem_id = meta.id
+    try:
+        verified = _languages(report, problem, meta.id)  # python luôn có; báo cáo có thể đã bỏ javascript
+        tests = collect_tests(problem, report, data_dir)
+    except BuildError as e:
+        raise _Skip(str(e).removeprefix(f"{meta.id}: ")) from None
+    try:
+        codec.check_signature(meta.signature)
+    except codec.CodecError as e:
+        raise _Skip(str(e)) from None
+    checker = team_checker(meta.checker, meta.signature.returns)
+    languages = [lng for lng in LANGS if lng in verified]
+    items = _encode_tests(problem, tests, rec)
+    try:
+        examples = [(codec.encode_stdin(meta.signature, ex.inputs), codec.encode_stdout(meta.signature.returns, ex.output)) for ex in meta.examples]
+    except codec.CodecError as e:
+        raise _Skip(f"example: {e}") from None
+    refs = {}
+    for lng in languages:
+        path = problem.dir / _REF[lng]
+        if not path.is_file():
+            raise _Skip(f"{_REF[lng]} not found")
+        refs[lng] = codec.with_solution(meta.signature, lng, path.read_text(encoding="utf-8"))
+    topics = list(meta.topics)
+    item = {
+        "id": item_id(meta.id),
+        "kind": "dsa",
+        "title": getattr(meta.title, lang),
+        "statement": statement(meta, lang, checker, examples),
+        "difficulty": meta.difficulty,
+        "topic": topics[0],
+        "tags": list(dict.fromkeys(topics + list(meta.skills))),
+        "est_minutes": EST_MINUTES[meta.difficulty],
+        "languages": languages,
+        "starter_code": {lng: codec.starter(meta.signature, lng) for lng in languages},
+        "tests": items,
+        "checker": checker,
+        "limits": {"time_ms": report.timing.time_limit_ms["python"], "memory_mb": meta.memory_mb},
+        "reference_solution": refs,
+        "status": "approved" if approved else "draft",
+        "source": {k: getattr(meta.source, k) for k in ("dataset", "original_id", "url", "license", "attribution")},  # ngoài schema team: ghi công CC BY 4.0
+    }
+    rec.exported, rec.item_id, rec.status, rec.checker = True, item["id"], item["status"], checker
+    rec.languages, rec.reference_languages = list(languages), list(refs)
+    rec.item_bytes = _size(item)
+    return item
+
+
+def export(problems_root: Path, data_dir: Path, out_path: Path, lang: str = "en", include_unapproved: bool = False) -> ExportReport:
+    """Xuất mọi bài xuất được ra `out_path` (`{"description", "items"}`, ghi qua file tạm) và báo cáo `<tên>.export.json` cạnh nó. ExportError khi không có bài nào."""
+    if lang not in _TEXT:
+        raise ExportError(f"unsupported statement language {lang!r} (en | vi)")
+    root, out_path = Path(problems_root), Path(out_path)
+    if not root.is_dir():
+        raise ExportError(f"problems root not found: {root}")
+    items: list[dict] = []
+    records: list[ProblemExport] = []
+    seen: set[str] = set()
+    for child in sorted(root.iterdir()):
+        if not (child / "problem.json").is_file():
+            continue
+        rec = ProblemExport(problem_id=problem_label(child), exported=False)
+        try:
+            item = _export_problem(child, Path(data_dir), lang, include_unapproved, rec)
+            if rec.problem_id in seen:
+                raise _Skip("another package has the same problem id")
+        except (_Skip, BuildError) as e:
+            rec.exported, rec.reason = False, str(e)
+            records.append(rec)
+            continue
+        seen.add(rec.problem_id)
+        items.append(item)
+        records.append(rec)
+    report = ExportReport(out_path, lang, include_unapproved, records)
+    if not items:
+        raise ExportError("no problem could be exported:\n" + "\n".join(f"  {r.problem_id}: {r.reason}" for r in records) if records else f"no problem package in {root}")
+    text = json.dumps({"description": DESCRIPTION.format(lang=lang), "items": items}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    _atomic_write(out_path, text)
+    report.file_bytes = len(text.encode("utf-8"))
+    _atomic_write(sibling(out_path, "export"), json.dumps(report.to_dict(), ensure_ascii=False, indent=1) + "\n")
+    return report
+
+
+# ---------------------------------------------------------------- kiểm bản xuất
+
+def outputs_match(checker: str, expected: str, got: str) -> bool:
+    """`tokens`: cùng dãy token (tách theo khoảng trắng); `exact`: cùng văn bản; `float:<tol>`: cùng số token, từng cặp bằng nhau hoặc là hai số thực hữu hạn
+    lệch <= tol · max(1, |expected|) (giả định về ngữ nghĩa của checker team: lệch tuyệt đối hoặc tương đối)."""
+    if checker == "exact":
+        return expected == got
+    a, b = expected.split(), got.split()
+    if checker == "tokens":
+        return a == b
+    tol = float(checker.split(":", 1)[1])
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if x == y:
+            continue
+        try:
+            fx, fy = float(x), float(y)
+        except ValueError:
+            return False
+        if not (math.isfinite(fx) and math.isfinite(fy) and abs(fx - fy) <= tol * max(1.0, abs(fx))):
+            return False
+    return True
+
+
+_CHECKER = re.compile(r"^(tokens|exact|float:[0-9.]+(e-?[0-9]+)?)$")
+
+
+def item_errors(item: object) -> list[str]:
+    """Hình dạng của một item theo SOW-03 §3.1 (+ trần của mình); rỗng = hợp lệ."""
+    if not isinstance(item, dict):
+        return ["item is not an object"]
+    errors = []
+    for key, typ in (("id", str), ("title", str), ("statement", str), ("topic", str), ("tags", list), ("est_minutes", int), ("languages", list), ("starter_code", dict), ("tests", list), ("checker", str), ("limits", dict), ("reference_solution", dict)):
+        if not isinstance(item.get(key), typ):
+            errors.append(f"`{key}` missing or not a {typ.__name__}")
+    if errors:
+        return errors
+    if item.get("kind") != "dsa":
+        errors.append("kind is not dsa")
+    if item.get("difficulty") not in EST_MINUTES:
+        errors.append("difficulty is not easy | medium | hard")
+    if item.get("status") not in ("approved", "draft"):
+        errors.append("status is not approved | draft")
+    for section in ("## Input", "## Output", "## Example"):
+        if section not in item["statement"]:
+            errors.append(f"statement has no {section} section")
+    langs = item["languages"]
+    if not langs or not set(langs) <= set(TEAM_LANGUAGES) or len(set(langs)) != len(langs):
+        errors.append(f"languages {langs} is not a non-empty subset of {', '.join(TEAM_LANGUAGES)}")
+    if set(item["starter_code"]) != set(langs) or not all(isinstance(c, str) and c for c in item["starter_code"].values()):
+        errors.append("starter_code does not have one program per language")
+    refs = item["reference_solution"]
+    if not refs or not set(refs) <= set(langs) or not all(isinstance(c, str) and c for c in refs.values()):
+        errors.append("reference_solution needs >= 1 language of `languages`")
+    if not _CHECKER.match(item["checker"]):
+        errors.append(f"checker {item['checker']!r} is not tokens | exact | float:<tol>")
+    limits = item["limits"]
+    if not (isinstance(limits.get("time_ms"), int) and limits["time_ms"] > 0 and isinstance(limits.get("memory_mb"), int) and limits["memory_mb"] > 0):
+        errors.append("limits needs positive integer time_ms and memory_mb")
+    tests = item["tests"]
+    bad = [i for i, t in enumerate(tests) if not (isinstance(t, dict) and set(t) == {"stdin", "stdout", "hidden", "weight"} and isinstance(t["stdin"], str) and isinstance(t["stdout"], str) and isinstance(t["hidden"], bool) and isinstance(t["weight"], (int, float)) and t["weight"] > 0)]
+    if bad:
+        return errors + [f"tests {bad[:SHOW]} are not {{stdin, stdout, hidden, weight}}"]
+    hidden = sum(t["hidden"] for t in tests)
+    if len(tests) < MIN_TESTS or hidden < MIN_HIDDEN or len(tests) - hidden < MIN_SAMPLE:
+        errors.append(f"{len(tests)} tests ({hidden} hidden): need >= {MIN_TESTS}, >= {MIN_HIDDEN} hidden, >= {MIN_SAMPLE} sample")
+    big = [i for i, t in enumerate(tests) if len(t["stdin"].encode()) > STDIN_MAX_BYTES or len(t["stdout"].encode()) > STDOUT_MAX_BYTES]
+    if big:
+        errors.append(f"tests {big[:SHOW]} are over the stdin / stdout caps")
+    return errors
+
+
+def _node_version(node: str) -> str:
+    try:
+        return subprocess.run([node, "--version"], capture_output=True, text=True, timeout=30).stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def run_node(node: str, code: str, stdins: list[str], time_ms: int, memory_mb: int) -> list[runs.Outcome]:
+    """Chạy `code` (JavaScript do mình sinh: tin cậy) bằng node cục bộ trên từng stdin. Hạn `time_ms` là thời gian thực tính cả khởi động node."""
+    out: list[runs.Outcome] = []
+    with tempfile.TemporaryDirectory(prefix="check-team-") as d:
+        main = Path(d) / "main.js"
+        main.write_text(code, encoding="utf-8")
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"}
+        for stdin in stdins:
+            start = time.perf_counter()
+            try:
+                p = subprocess.run([node, f"--max-old-space-size={memory_mb}", str(main)], input=stdin.encode("utf-8"), capture_output=True, timeout=time_ms / 1000, cwd=d, env=env)
+            except subprocess.TimeoutExpired:
+                out.append(runs.Outcome("timeout", None, time_ms))
+                continue
+            ms = int((time.perf_counter() - start) * 1000)
+            if p.returncode != 0:
+                memory = b"heap out of memory" in p.stderr
+                out.append(runs.Outcome("memory" if memory else "runtime_error", None, ms))
+            else:
+                out.append(runs.Outcome("ok", p.stdout.decode("utf-8", "replace"), ms))
+    return out
+
+
+def _summary(outcomes: list[runs.Outcome], expected: "list[str] | None", checker: str) -> dict:
+    """Đếm trạng thái (không có nội dung test). `expected`: so đáp án (reference); None: chỉ cần chạy không lỗi (starter)."""
+    statuses: Counter = Counter()
+    first = None
+    for i, o in enumerate(outcomes):
+        st = o.status
+        if st == "ok" and expected is not None and not outputs_match(checker, expected[i], o.value or ""):
+            st = "wrong_answer"
+        if o.note == "compile_error":
+            st = "compile_error"
+        statuses[st] += 1
+        if st != "ok" and first is None:
+            first = i
+    return {
+        "ok": statuses["ok"] == len(outcomes), "tests": len(outcomes), "statuses": dict(sorted(statuses.items())),
+        "first_failed_test": first, "max_time_ms": max((o.time_ms for o in outcomes), default=0),
+    }  # fmt: skip
+
+
+def _run(judge, node: "str | None", language: str, code: str, stdins: list[str], stdouts: list[str], time_ms: int, memory_mb: int, stats: runs.RunStats) -> "list[runs.Outcome] | None":
+    if language in JUDGE_LANGUAGES:
+        sol = Solution(id=f"team:{language}", kind="stdin", language=JUDGE_LANGUAGES[language], code=code, origin="claude", label="team")
+        return runs.run_stdin_text(judge, None, sol, stdins, time_ms, expected=stdouts, memory_mb=memory_mb, stats=stats)
+    if language == "javascript":
+        return run_node(node, code, stdins, time_ms, memory_mb) if node else None
+    return None
+
+
+def _labels(path: Path) -> dict[str, str]:
+    """id của item → mã bài, từ báo cáo export cạnh file (nếu có): chỉ để gọi tên trong kết quả."""
+    try:
+        rep = json.loads(sibling(path, "export").read_text(encoding="utf-8"))
+        return {p["item_id"]: p["problem_id"] for p in rep["problems"] if p.get("item_id")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def check(path: Path, judge, node: "str | None" = "auto", log: "Callable[[str], None] | None" = None) -> dict:
+    """Kiểm file xuất `path` (xem docstring của module). `node`: đường dẫn node, "auto" (tìm trong PATH) hoặc None (bỏ qua JavaScript).
+    Lỗi judge (`runs.RunError`) được ném lên: môi trường, không phải kết luận về item."""
+    path, log = Path(path), log or (lambda _m: None)
+    node = shutil.which("node") if node == "auto" else node
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        items = doc["items"]
+        if not isinstance(items, list):
+            raise TypeError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ExportError(f"{path} is not an exported bank ({{description, items}})") from None
+    labels = _labels(path)
+    try:
+        judge_info = judge.version()
+    except Exception as e:  # noqa: BLE001 — phiên bản chỉ để ghi lại
+        judge_info = {"error": type(e).__name__}
+    node_info = f"local node {_node_version(node)} (measured locally, not by the judge)" if node else None
+    stats = runs.RunStats()
+    results = []
+    for item in items:
+        res = {"id": item.get("id") if isinstance(item, dict) else None, "problem_id": None, "title": None, "errors": item_errors(item), "languages": {}}
+        results.append(res)
+        if res["errors"]:
+            res["ok"] = False
+            log(f"{res['id']}: invalid item ({'; '.join(res['errors'][:SHOW])})")
+            continue
+        res["problem_id"], res["title"] = labels.get(item["id"]), item["title"]
+        stdins, stdouts = [t["stdin"] for t in item["tests"]], [t["stdout"] for t in item["tests"]]
+        time_ms, memory_mb = item["limits"]["time_ms"], item["limits"]["memory_mb"]
+        for language in item["languages"]:
+            entry = {"measured_by": f"judge /run_stdin {JUDGE_LANGUAGES[language]}" if language in JUDGE_LANGUAGES else node_info, "time_limit_ms": time_ms}
+            res["languages"][language] = entry
+            for role, code, expected in (("starter", item["starter_code"][language], None), ("reference", item["reference_solution"].get(language), stdouts)):
+                if code is None:
+                    entry[role] = {"ok": None, "skipped": "no reference"}
+                    continue
+                outcomes = _run(judge, node, language, code, stdins, stdouts, time_ms, memory_mb, stats)
+                entry[role] = {"ok": None, "skipped": "node not installed" if language == "javascript" else "no runner for this language"} if outcomes is None else _summary(outcomes, expected, item["checker"])
+        res["ok"] = all(r.get("ok") is not False for e in res["languages"].values() for r in (e["starter"], e["reference"])) and bool(res["languages"])
+        log(f"{res['problem_id'] or res['id']}: {'ok' if res['ok'] else 'FAIL'}")
+    return {
+        "file": path.name, "items": len(results), "ok": sum(1 for r in results if r["ok"]), "failed": sum(1 for r in results if not r["ok"]),
+        "judge": judge_info, "node": node_info, "judge_calls": stats.judge_calls, "results": results,
+    }  # fmt: skip
