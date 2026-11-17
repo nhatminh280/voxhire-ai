@@ -14,13 +14,13 @@
   "refs/brute.py": "15d21527331399a93da2c4809f52ae693d814e7c6cf44a8c12def11893df7168",
   "refs/ref_a.js": "7ebda2204862d1a28e7afdc5edd31ec177553652a2b98c9b3f8cab7935ab8e3d",
   "refs/ref_a.py": "87941de5d34dedc6600b9e8fdb223a4156ba6154e78d98acfbff9b82601cd7a6",
-  "gen/generator.py": "2e169f4b005ebe2ce9218a0de768f78bba383c676620387fc28a4015f95ac95b",
+  "gen/generator.py": "0c05f45f4ab0b1401c08251eb0ca4d5235b49ab762d2377fc4c8095b62c33740",
   "gen/validator.py": "555aeee75c2fc462409d81c6247afbf9bca89c42d3f5dec48ab718eb53ae4d83",
   "wrong/slow.js": "c9b03af75353c1d8b5eafe29d75a4120d7c58ef3b63b59c81dc2a05358f2b1f6",
   "wrong/slow.py": "5610a2339f07da1cc5b252f0e0a72199e200a1e028b3d828ea6ceb1199b7c13b",
   "variant/solution_check.py": "75272e321780005f61424a84f3bc7ea5d60a3b67d303626712854253c4b4ec5b"
  },
- "tests_digest": "433ca9046782a96cb6f1e3835bb20c1b79b66a9881ed56a0a0179258cc20807b",
+ "tests_digest": "b506d78ff2a0f908bbf335a0e85e999d7009c2f5206fa10295c3b6f8e083349d",
  "judge": {
   "version": "1.0.0",
   "build_id": "81178b69d6ed6547"
@@ -32,7 +32,7 @@
   "split": "test",
   "file_sha256": "aa426cbdb202bf8703b658bcb31fd1878ca7cfd33ca07d3b703dc94ca6a2b651"
  },
- "verified_at": "2026-11-17T10:08:36Z",
+ "verified_at": "2026-11-17T10:26:12Z",
  "judge_calls": {
   "run": 152,
   "run_stdin": 193,
@@ -40,7 +40,7 @@
  },
  "steps": {
   "load": {
-   "seconds": 0.098,
+   "seconds": 0.08,
    "judge_calls": 0
   },
   "exclusions": {
@@ -48,7 +48,7 @@
    "judge_calls": 0
   },
   "step1": {
-   "seconds": 23.332,
+   "seconds": 28.084,
    "judge_calls": 42
   },
   "corpus": {
@@ -56,39 +56,39 @@
    "judge_calls": 0
   },
   "step3": {
-   "seconds": 3.637,
+   "seconds": 4.936,
    "judge_calls": 2
   },
   "capacity": {
-   "seconds": 0.13,
+   "seconds": 0.151,
    "judge_calls": 0
   },
   "timing": {
-   "seconds": 157.25,
+   "seconds": 188.15,
    "judge_calls": 108
   },
   "step24": {
-   "seconds": 225.93,
+   "seconds": 243.839,
    "judge_calls": 63
   },
   "step5": {
-   "seconds": 12.956,
+   "seconds": 15.821,
    "judge_calls": 4
   },
   "capacity_final": {
-   "seconds": 0.117,
+   "seconds": 0.142,
    "judge_calls": 0
   },
   "step6": {
-   "seconds": 144.44,
+   "seconds": 158.988,
    "judge_calls": 120
   },
   "fairness": {
-   "seconds": 6.976,
+   "seconds": 8.031,
    "judge_calls": 6
   }
  },
- "wall_seconds": 574.871,
+ "wall_seconds": 648.229,
  "step1": {
   "tests": {
    "public": 1,
@@ -119,44 +119,44 @@
    "sample": 3,
    "basic": 9,
    "edge": 14,
-   "large": 4
+   "large": 5
   },
-  "total_bytes": 9923263,
+  "total_bytes": 9930271,
   "largest_test_bytes": 2978032,
-  "ref_a_max_ms": 364
+  "ref_a_max_ms": 445
  },
  "timing": {
   "ref_time_ms": {
-   "python": 443,
-   "javascript": 84
+   "python": 441,
+   "javascript": 93
   },
   "time_limit_ms": {
-   "python": 1329,
+   "python": 1323,
    "javascript": 1000
   },
   "stdin_time_limit_ms": 6000,
   "source_time_limit_ms": 3000,
   "reps": 3,
-  "large_tests": 4,
+  "large_tests": 5,
   "stress_large_inputs": 50
  },
  "capacity": {
-  "tests": 30,
+  "tests": 31,
   "expected_values": 0,
-  "body_bytes": 11340278,
-  "body_values": 2030630,
+  "body_bytes": 11351320,
+  "body_values": 2036635,
   "max_tests": 300,
   "max_expected_values": 3000000,
   "max_body_bytes": 12582912,
   "max_body_values": 3000000,
   "exam_worst_case_ms": {
-   "python": 42870,
-   "javascript": 33000
+   "python": 44113,
+   "javascript": 34100
   },
   "max_exam_worst_case_ms": 90000
  },
  "stress": {
-  "tests_cross_checked": 30,
+  "tests_cross_checked": 31,
   "brute_tests": 20,
   "brute_tests_skipped": 6,
   "stress_small": 2000,
@@ -173,9 +173,9 @@
    {
     "id": "wrong/slow.py",
     "language": "python",
-    "time_limit_ms": 1329,
-    "large_timeouts": 4,
-    "timeout_tests": 4,
+    "time_limit_ms": 1323,
+    "large_timeouts": 5,
+    "timeout_tests": 5,
     "not_run_tests": 0,
     "died_in_large": true
    },
@@ -183,8 +183,8 @@
     "id": "wrong/slow.js",
     "language": "javascript",
     "time_limit_ms": 1000,
-    "large_timeouts": 4,
-    "timeout_tests": 4,
+    "large_timeouts": 5,
+    "timeout_tests": 5,
     "not_run_tests": 0,
     "died_in_large": true
    }
@@ -289,7 +289,7 @@
   "sample": 3,
   "basic": 9,
   "edge": 14,
-  "large": 4
+  "large": 5
  },
  "targeted": 0
 }

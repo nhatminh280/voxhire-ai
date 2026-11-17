@@ -9,13 +9,15 @@ Any kinds on a forest (chain, star, tree) are consistent.
 Capacity: the whole test set is sent in one exam request (default `json.dumps`, <= 12 MiB and <= 3*10^6 JSON values), a claim costs
 about 17 bytes and 3 JSON values there, and every single test must also fit in one /run_stdin request (about 7.75 MiB) of the source
 solutions, where a claim is the line "a b imposter" (about 23 bytes). So the original m <= 5*10^5 cannot be reached by one test:
-the large tests keep n = 2*10^5 (the maximum) and use 1.2*10^5 to 2*10^5 claims each, about 6.7*10^5 claims in total
-(about 10.8 MiB of the 12 MiB budget).
+three large tests keep n = 2*10^5 (the maximum) with 1.5*10^5 to 2*10^5 claims each; two more "export-size" large tests (n = 6*10^4,
+about 6*10^4 claims) fit the team stdin/stdout export (stdin <= 1 MiB) and still time out an O(n^2) solution.
 """
 import random
 
 MAX_N = 200_000
 MAX_M = 500_000
+EXPORT_N = 60_000  # export-size large tests (team format: stdin <= 1 MiB, stdout <= 60 000 bytes)
+EXPORT_M = 62_000
 
 
 # ---------------------------------------------------------------- building blocks (claims are (a, b, kind) triples)
@@ -190,13 +192,19 @@ def _large(rng: random.Random) -> list[dict]:
     chain_log = _chain(rng, order, s2)
     s3 = _states(rng, n, 0.6)
     spoiled = _spoil(rng, n, _consistent(rng, n, 150_000, s3), s3, at=None)
-    s4 = _states(rng, n)
-    hub_log = _hub(rng, n, 120_000, [1, n // 2, n], s4)
+    # export-size tests (team stdin/stdout format: stdin <= 1 MiB, a claim is the row "2 a b" = 5 + digits(a) + digits(b) bytes):
+    # still about 4.5*10^4 merges over 6*10^4 sensors, so an O(n^2) solution times out
+    ne = EXPORT_N
+    s5 = _states(rng, ne, 0.4)
+    export_chain = _chain(rng, list(range(1, ne + 1)), s5)
+    s6 = _states(rng, ne)
+    export_random = _consistent(rng, ne, EXPORT_M, s6)
     return [
         {"inputs": _case(n, random_log), "covers": "n=2*10^5, 2*10^5 random consistent claims: a giant group plus many small groups and untouched sensors"},
         {"inputs": _case(n, chain_log), "covers": "n=2*10^5, path 1-2-...-n with n-1 claims (depth 2*10^5 for recursion, long chains for naive union-find)"},
         {"inputs": _case(n, spoiled), "covers": "n=2*10^5, 1.5*10^5 consistent claims plus one contradicting claim inside the giant group (answer -1)"},
-        {"inputs": _case(n, hub_log), "covers": "n=2*10^5, 1.2*10^5 claims all touching one of three hub sensors (very high degree)"},
+        {"inputs": _case(ne, export_chain), "covers": "export-size"},  # path 1-2-...-6*10^4 in label order (depth 6*10^4), about 0.85 MB of team stdin
+        {"inputs": _case(ne, export_random), "covers": "export-size"},  # n=6*10^4, 6.2*10^4 random consistent claims (giant group), about 0.88 MB
     ]
 
 

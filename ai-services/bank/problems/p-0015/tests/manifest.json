@@ -325,10 +325,21 @@
   {
    "id": "large/004",
    "group": "large",
-   "sha256": "835a66e208158c0b104494bded5f4d800c30f8b4e3f3dd62f74687a74a4beaf0",
-   "inputs_sha256": "3063206c6c61d8addaf9bde8459d0ee616f763f56d436c3a112c193983221f05",
-   "bytes": 1655833,
-   "covers": "n=2*10^5, 1.2*10^5 claims all touching one of three hub sensors (very high degree)",
+   "sha256": "339c409e0c4d358dca776869c4835c72928daff421de69bad0f41d105d387c27",
+   "inputs_sha256": "fa6e70c37c92bacd796511e1b102b2e1f2fa6488b90098aaa14c5a690ec109da",
+   "bytes": 817817,
+   "covers": "export-size",
+   "origin": "generator",
+   "stored": false,
+   "regen": null
+  },
+  {
+   "id": "large/005",
+   "group": "large",
+   "sha256": "c831e5fd1654cec1fd538c3cd32537adf90f7f915c4f869ceb71798884498c00",
+   "inputs_sha256": "baa9a1776c1b76f1678ac9c3c22f1f8c9505afa5ae2b1eb96327d758c24f47ec",
+   "bytes": 845018,
+   "covers": "export-size",
    "origin": "generator",
    "stored": false,
    "regen": null
