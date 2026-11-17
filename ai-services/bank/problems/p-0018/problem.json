@@ -1,0 +1,142 @@
+{
+  "id": "p-0018",
+  "version": 1,
+  "title": {
+    "vi": "Xe đẩy ương bướng",
+    "en": "Veto the Cart"
+  },
+  "statement": {
+    "vi": "Một nhà kho trực ca đêm được vẽ thành lưới `n` hàng, `m` cột, cho dưới dạng danh sách chuỗi `layout`: `layout[i][j]` là `'.'` nếu là ô sàn trống, `'#'` nếu là kệ hàng và `'C'` nếu là trạm sạc (có đúng một trạm). Kệ hàng không đi qua được, mọi thứ bên ngoài lưới cũng vậy; ô trống và trạm sạc thì đi qua được.\n\nMột xe tự hành bị lỗi bộ điều khiển đang đứng ở một ô trống. Người điều phối không lái được xe. Mỗi bước, cô chỉ được gửi một **lệnh cấm**, nêu một trong bốn hướng: bắc (hàng `i − 1`), đông (cột `j + 1`), nam (hàng `i + 1`) hoặc tây (cột `j − 1`). Sau đó xe lăn đúng một ô theo **bất kỳ hướng nào khác hướng bị cấm** mà ô kề theo hướng đó đi qua được — xe tuỳ ý chọn trong các hướng ấy. Nếu không có hướng nào như vậy, bước đó xe đứng yên. Người điều phối thấy vị trí của xe sau mỗi bước và có thể chọn lệnh cấm tiếp theo dựa vào đó.\n\nTừ một ô xuất phát, xe **đưa về được** nếu người điều phối có cách chọn các lệnh cấm sao cho **dù xe chọn thế nào** ở mỗi bước, xe cũng lăn vào trạm sạc sau hữu hạn bước.\n\nViết hàm `solution(layout)` trả về bản đồ trong đó mọi ô trống `'.'` mà từ đó xe đưa về được đều được thay bằng `'*'`. Các ký tự khác (`'#'`, `'C'` và các ô trống không đưa về được) giữ nguyên, nên kết quả có cùng kích thước với `layout`.",
+    "en": "A night-shift warehouse is mapped as a grid of `n` rows and `m` columns, given as the list of strings `layout`: `layout[i][j]` is `'.'` for an open floor tile, `'#'` for a shelf and `'C'` for the single charging dock. Shelves are impassable, and so is everything outside the grid; open tiles and the dock are passable.\n\nAn autonomous cart with a faulty controller stands on some open tile. The operator cannot steer it. Each step she may only send one **veto** naming one of the four directions: north (row `i − 1`), east (column `j + 1`), south (row `i + 1`) or west (column `j − 1`). The cart then rolls exactly one tile in **any direction except the vetoed one** that leads to a passable tile — it chooses among those directions however it likes. If no such direction exists, the cart does not move during that step. The operator sees the cart's position after every step and may pick each veto based on it.\n\nFrom a given starting tile the cart **can be brought home** if the operator has a way of choosing her vetoes such that, **whatever** the cart chooses each time, it rolls onto the dock after a finite number of steps.\n\nWrite a function `solution(layout)` that returns the map with every open tile `'.'` from which the cart can be brought home replaced by `'*'`. All other characters (`'#'`, `'C'` and the open tiles from which it cannot) stay unchanged, so the result has the same shape as `layout`."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: nghĩ ngược từ trạm sạc (BFS ngược / tập hút của trò chơi). Ô trống v là an toàn ⇔ v kề ít nhất một ô an toàn (hoặc trạm) và trong các ô trống kề v có NHIỀU NHẤT MỘT ô chưa an toàn: khi đó cấm đúng hướng ấy, mọi lối còn lại đều dẫn tới ô an toàn (nếu không còn ô chưa an toàn thì cấm hướng nào có lối khác cũng được). Ngược lại, nếu có ≥ 2 ô chưa an toàn thì cấm gì xe cũng còn đường né. BFS từ `'C'`: mỗi khi một ô thành an toàn, xét lại các ô `'.'` kề nó — đếm số ô `'.'` (chưa an toàn) kề ô đó, nếu ≤ 1 thì đánh dấu `'*'` và đưa vào hàng đợi. Mỗi ô được đánh dấu một lần, bị xét tối đa 4 lần → O(n·m) thời gian và bộ nhớ.\nGợi ý: (1) Xe đứng ở ô chỉ có hai lối, một lối là trạm sạc — bạn cấm gì? (2) Thay vì mô phỏng xuôi từ từng ô, ô nào chắc chắn tốt trước tiên? Đi ngược từ trạm. (3) Trạng thái của một ô chỉ có thể đổi khi nào? Khi một ô kề nó vừa thành an toàn → hàng đợi.\nBẫy hay gặp: tìm kiếm trò chơi / mô phỏng xuôi từ mỗi ô (bùng nổ hoặc O((nm)²)); DFS đệ quy tràn ngăn xếp trên hành lang dài (độ sâu tới ~10^6, Python mặc định 1000); đếm cả trạm hay ô đã an toàn (hoặc tường) là lối chưa an toàn; quên rằng cấm lối duy nhất thì xe đứng yên (ô chỉ an toàn khi có lối dẫn tới ô an toàn — BFS từ trạm tự bảo đảm); quét lặp cả lưới tới khi không đổi vẫn đúng nhưng O((nm)²) trên hành lang ngoằn ngoèo; đánh dấu cả vùng không nối với trạm; dùng ma trận đối tượng nặng / hàm gọi mỗi ô khiến Python chậm với n·m = 10^6.",
+    "en": "Solution: think backwards from the dock (reverse BFS / the attractor of the game). An open tile v is safe iff v touches at least one safe tile (or the dock) and AT MOST ONE of its open neighbours is not safe yet: veto exactly that direction and every remaining exit leads to a safe tile (if no neighbour is unsafe, any veto that leaves an exit works). If two or more neighbours are unsafe, the cart always keeps an escape. BFS from `'C'`: whenever a tile becomes safe, re-examine its `'.'` neighbours — count the `'.'` (still unresolved) tiles around each of them; if that count is ≤ 1, mark it `'*'` and enqueue it. Each tile is marked once and examined at most 4 times → O(n·m) time and memory.\nHints: (1) The cart sits on a tile with two exits, one of them the dock — what do you veto? (2) Instead of simulating forward from every tile, which tiles do you know are good first? Work backwards from the dock. (3) When can a tile's status change? Only when a neighbour has just become safe → a queue.\nCommon pitfalls: game-tree search / forward simulation from every tile (exponential or O((nm)^2)); recursive DFS overflowing the stack on long corridors (depth up to ~10^6, Python's default limit is 1000); counting the dock, already safe tiles or walls as unresolved exits; forgetting that vetoing the only exit makes the cart stand still (a tile is safe only if some exit leads to a safe tile — BFS from the dock guarantees it); repeating full sweeps until nothing changes is correct but O((nm)^2) on serpentine corridors; marking tiles not connected to the dock; heavy per-cell objects / function calls making Python too slow at n·m = 10^6."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": [
+    "graph-bfs-dfs"
+  ],
+  "skills": [
+    "breadth-first-search",
+    "grid",
+    "game-theory",
+    "graph-traversal"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "layout",
+        "type": "list[string]"
+      }
+    ],
+    "returns": "list[string]"
+  },
+  "constraints": {
+    "vi": "n = len(layout), m = len(layout[i]); 1 ≤ n ≤ 10^6, 1 ≤ m ≤ 10^6, n·m ≤ 10^6; mọi hàng dài đúng m ký tự, mỗi ký tự là `'.'`, `'#'` hoặc `'C'`; có đúng một `'C'` trong cả lưới.",
+    "en": "n = len(layout), m = len(layout[i]); 1 ≤ n ≤ 10^6, 1 ≤ m ≤ 10^6, n·m ≤ 10^6; every row has exactly m characters, each `'.'`, `'#'` or `'C'`; there is exactly one `'C'` in the whole grid."
+  },
+  "limits": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 1000000
+    },
+    {
+      "name": "m",
+      "min": 1,
+      "max": 1000000
+    },
+    {
+      "name": "n*m",
+      "min": 1,
+      "max": 1000000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          "..#...",
+          "C...#.",
+          "..#..."
+        ]
+      ],
+      "output": [
+        "**#...",
+        "C**.#.",
+        "**#..."
+      ],
+      "explanation": {
+        "vi": "Toạ độ (hàng, cột), tính từ 0. Từ (0,0) chỉ có hai lối: sang đông và xuống nam (vào trạm sạc) — cấm hướng đông thì xe buộc phải lăn vào trạm; (2,0) cũng vậy. Từ (0,1) có lối sang tây tới (0,0) và xuống nam tới (1,1): cấm nam. Khi các ô đó đã an toàn, (1,1) chỉ còn đúng một lối chưa an toàn (sang đông) nên cấm hướng đó; rồi (1,2) cũng thế. Riêng (1,3) có thể đi lên hoặc xuống vào vòng quanh kệ ở (1,4), một lệnh cấm không chặn được cả hai, nên xe có thể chạy vòng mãi: tám ô quanh kệ đó giữ nguyên `'.'`.",
+        "en": "Coordinates are (row, column), 0-based. From (0,0) the only exits are east and south (onto the dock): veto east and the cart must roll onto the dock; (2,0) is the same. From (0,1) the exits are west to (0,0) and south to (1,1): veto south. Once those are safe, (1,1) has exactly one exit that is not safe yet (east), so veto it; then (1,2) likewise. Tile (1,3), however, can go north or south into the loop around the shelf at (1,4); one veto cannot close both, so the cart can circle that loop forever and the eight tiles around that shelf stay `'.'`."
+      }
+    },
+    {
+      "inputs": [
+        [
+          "C....",
+          "....."
+        ]
+      ],
+      "output": [
+        "C....",
+        "*...."
+      ],
+      "explanation": {
+        "vi": "Hành lang rộng hai ô. Chỉ ô (1,0) ngay dưới trạm sạc là được: nó có hai lối, lên bắc vào trạm và sang đông tới (1,1); cấm hướng đông thì xe buộc phải lăn vào trạm. Ô (0,1) có ba lối: vào trạm, sang (0,2) và xuống (1,1) — hai lối sau đều chưa an toàn, cấm một thì xe đi lối kia. Các ô còn lại cũng luôn có ít nhất hai lối dẫn tới ô chưa an toàn, nên xe có thể chạy vòng trong hành lang rộng và né trạm mãi.",
+        "en": "A corridor two tiles wide. Only tile (1,0), right below the dock, works: it has two exits, north onto the dock and east to (1,1); veto east and the cart must roll onto the dock. Tile (0,1) has three exits: the dock, (0,2) and (1,1) — the last two are not safe, and vetoing one leaves the other. Every other tile also keeps at least two exits to unsafe tiles, so the cart can circle around inside the wide corridor and avoid the dock forever."
+      }
+    },
+    {
+      "inputs": [
+        [
+          ".....",
+          ".###.",
+          "..C.."
+        ]
+      ],
+      "output": [
+        "*****",
+        "*###*",
+        "**C**"
+      ],
+      "explanation": {
+        "vi": "Các ô trống tạo thành một vòng quanh dãy kệ, mỗi ô có đúng hai lối. Cấm lối đi ra xa trạm sạc dọc theo vòng thì xe buộc phải đi lối còn lại, tức là tiến gần trạm thêm một ô (với ô đối diện trạm thì cấm lối nào cũng được). Vì vậy mọi ô của vòng đều được đánh dấu.",
+        "en": "The open tiles form one loop around the row of shelves, and each of them has exactly two exits. Veto the exit that leads away from the dock along the loop and the cart must take the other one, one tile closer to the dock (for the tile opposite the dock either veto works). So every tile of the loop is marked."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1613_E. Crazy Robot",
+    "url": "https://codeforces.com/contest/1613/problem/E",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1613E \"Crazy Robot\" via the DeepMind CodeContests dataset (CC BY 4.0); story and symbols rewritten (lab 'L' -> dock 'C', '+' -> '*'), input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

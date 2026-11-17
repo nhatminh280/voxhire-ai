@@ -1,0 +1,296 @@
+{
+ "status": "pass",
+ "fail_reasons": [],
+ "problem_id": "p-0018",
+ "version": 1,
+ "languages": [
+  "python",
+  "javascript"
+ ],
+ "package_files": {
+  "problem.json": "b88d99da0ff5f66020d9024d930faa6ae536b28bc32713b78c0dfe2a3e626a4c",
+  "adapter.py": "45db99fb476ad1e73731a7259d99e67628ecc9d7d391de305e41e16b9dd19869",
+  "source.lock.json": "dd4d85bf71a2a86da76a08837281e457f33eb9afbf768b8e9e33cc0e031a591d",
+  "refs/brute.py": "934ba6afcbf6638251c99122bc38c67314e06376759240782019793797fa9cbf",
+  "refs/ref_a.js": "90a654b45ebe80e058b52da67925e4d5b767ed66389e424c22bce4a123e403ee",
+  "refs/ref_a.py": "0ca68448d8b34a36df758447007355c41abb9febb5bec8eac18a586ae83b1e83",
+  "gen/generator.py": "724118ea2651d6ccdf928b0fa703b76e85c0b773d2117d799ab8109a72161ccb",
+  "gen/validator.py": "509349273fe1031755a64d8a83ecdf4fd5d2ab5fb13bf521899d0c94d3774045",
+  "wrong/slow.js": "d87dd6bbcec04812b2a8a236ddc17b0492b56caca3a220a4cdcac62769cd7f4c",
+  "wrong/slow.py": "a58e95afac00e9202d245d1e35d5c0c3cd85e7f74d676ca948815b5a8543c40d",
+  "variant/solution_check.py": "e28a9117c20e29ed0b1e7a10eb5b61fc4f7010f6628afd643df69878b34888b4"
+ },
+ "tests_digest": "875f6b02d9e6cb1ce070e2ea46ad5b7f79bf75ceca0fabe6ffa956cc1c3542cd",
+ "judge": {
+  "version": "1.0.0",
+  "build_id": "81178b69d6ed6547"
+ },
+ "dataset": {
+  "name": "deepmind/code_contests",
+  "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+  "license": "cc-by-4.0",
+  "split": "test",
+  "file_sha256": "aa426cbdb202bf8703b658bcb31fd1878ca7cfd33ca07d3b703dc94ca6a2b651"
+ },
+ "verified_at": "2026-11-17T10:29:12Z",
+ "judge_calls": {
+  "run": 71,
+  "run_stdin": 89,
+  "total": 160
+ },
+ "steps": {
+  "load": {
+   "seconds": 0.083,
+   "judge_calls": 0
+  },
+  "exclusions": {
+   "seconds": 0.0,
+   "judge_calls": 0
+  },
+  "step1": {
+   "seconds": 28.791,
+   "judge_calls": 42
+  },
+  "corpus": {
+   "seconds": 0.0,
+   "judge_calls": 0
+  },
+  "step3": {
+   "seconds": 2.079,
+   "judge_calls": 1
+  },
+  "capacity": {
+   "seconds": 0.021,
+   "judge_calls": 0
+  },
+  "timing": {
+   "seconds": 55.077,
+   "judge_calls": 42
+  },
+  "step24": {
+   "seconds": 167.807,
+   "judge_calls": 31
+  },
+  "step5": {
+   "seconds": 13.249,
+   "judge_calls": 2
+  },
+  "capacity_final": {
+   "seconds": 0.027,
+   "judge_calls": 0
+  },
+  "step6": {
+   "seconds": 123.21,
+   "judge_calls": 39
+  },
+  "fairness": {
+   "seconds": 4.078,
+   "judge_calls": 3
+  }
+ },
+ "wall_seconds": 394.43,
+ "step1": {
+  "tests": {
+   "public": 1,
+   "private": 2,
+   "generated": 200
+  },
+  "cases": {
+   "public": 4,
+   "private": 2,
+   "generated": 57
+  },
+  "generated_invalid": 0,
+  "generated_unparsable": 164,
+  "roundtrip_cases": 63,
+  "ref_a_cases": 63,
+  "ref_b_cases": 63,
+  "source_correct_total": 40,
+  "source_correct_kept": 39,
+  "source_correct_bad": 1,
+  "source_correct_bad_ids": [
+   "solutions/correct/010.py"
+  ],
+  "source_correct_bad_reasons": {
+   "runtime_error": 1
+  },
+  "oversized_tests": 0,
+  "source_correct_not_run": 0,
+  "source_correct_not_run_ids": []
+ },
+ "step3": {
+  "counts": {
+   "sample": 3,
+   "basic": 9,
+   "edge": 16,
+   "large": 5
+  },
+  "total_bytes": 6289824,
+  "largest_test_bytes": 2006171,
+  "ref_a_max_ms": 432
+ },
+ "timing": {
+  "ref_time_ms": {
+   "python": 391,
+   "javascript": 94
+  },
+  "time_limit_ms": {
+   "python": 1173,
+   "javascript": 1000
+  },
+  "stdin_time_limit_ms": 4000,
+  "source_time_limit_ms": 2000,
+  "reps": 3,
+  "large_tests": 5,
+  "stress_large_inputs": 50
+ },
+ "capacity": {
+  "tests": 33,
+  "expected_values": 7216,
+  "body_bytes": 6367713,
+  "body_values": 14650,
+  "max_tests": 300,
+  "max_expected_values": 3000000,
+  "max_body_bytes": 12582912,
+  "max_body_values": 3000000,
+  "exam_worst_case_ms": {
+   "python": 42009,
+   "javascript": 36300
+  },
+  "max_exam_worst_case_ms": 90000
+ },
+ "stress": {
+  "tests_cross_checked": 33,
+  "brute_tests": 28,
+  "brute_tests_skipped": 0,
+  "stress_small": 2000,
+  "stress_small_brute_skipped": 0,
+  "stress_large": 50,
+  "seeds": {
+   "small": "p-0018:stress-small",
+   "large": "p-0018:stress-large"
+  },
+  "mismatches": 0
+ },
+ "slow_check": {
+  "slow": [
+   {
+    "id": "wrong/slow.py",
+    "language": "python",
+    "time_limit_ms": 1173,
+    "large_timeouts": 5,
+    "timeout_tests": 5,
+    "not_run_tests": 0,
+    "died_in_large": true
+   },
+   {
+    "id": "wrong/slow.js",
+    "language": "javascript",
+    "time_limit_ms": 1000,
+    "large_timeouts": 5,
+    "timeout_tests": 5,
+    "not_run_tests": 0,
+    "died_in_large": true
+   }
+  ],
+  "languages": [
+   "python",
+   "javascript"
+  ],
+  "languages_dropped": {}
+ },
+ "false_reject": {
+  "corpus": 39,
+  "source": 39,
+  "extra_correct": 0,
+  "not_run": [],
+  "passed": [
+   "solutions/correct/000.py",
+   "solutions/correct/001.java",
+   "solutions/correct/002.java",
+   "solutions/correct/003.java",
+   "solutions/correct/004.cpp",
+   "solutions/correct/005.java",
+   "solutions/correct/006.cpp",
+   "solutions/correct/007.cpp",
+   "solutions/correct/008.cpp",
+   "solutions/correct/009.py",
+   "solutions/correct/011.cpp",
+   "solutions/correct/012.py",
+   "solutions/correct/013.java",
+   "solutions/correct/014.py",
+   "solutions/correct/015.java",
+   "solutions/correct/016.java",
+   "solutions/correct/017.cpp",
+   "solutions/correct/018.cpp",
+   "solutions/correct/019.java",
+   "solutions/correct/020.py",
+   "solutions/correct/021.py",
+   "solutions/correct/023.java",
+   "solutions/correct/024.cpp",
+   "solutions/correct/025.cpp",
+   "solutions/correct/026.java",
+   "solutions/correct/027.cpp",
+   "solutions/correct/028.java",
+   "solutions/correct/029.java",
+   "solutions/correct/030.cpp",
+   "solutions/correct/031.py",
+   "solutions/correct/032.cpp",
+   "solutions/correct/033.py",
+   "solutions/correct/035.py",
+   "solutions/correct/036.cpp",
+   "solutions/correct/037.cpp",
+   "solutions/correct/038.py",
+   "solutions/correct/039.java"
+  ],
+  "slow_only": [
+   "solutions/correct/022.py",
+   "solutions/correct/034.py"
+  ],
+  "false_reject": [],
+  "truly_wrong": [],
+  "exclusions": [],
+  "evaluated": 37,
+  "false_reject_rate": 0.0,
+  "baseline_rejected": 1,
+  "baseline_total": 40,
+  "baseline_rate": 0.025,
+  "baseline_reasons": {
+   "runtime_error": 1
+  },
+  "min_correct": 5,
+  "false_reject_max": 0.01,
+  "not_run_tests": 0,
+  "extra_stress_inputs": 0
+ },
+ "fairness": {
+  "items": [
+   {
+    "id": "refs/ref_a.py",
+    "language": "python",
+    "score": 100,
+    "failing_groups": []
+   },
+   {
+    "id": "refs/ref_a.js",
+    "language": "javascript",
+    "score": 100,
+    "failing_groups": []
+   },
+   {
+    "id": "variant/solution_check.py",
+    "language": "python",
+    "score": 100,
+    "failing_groups": []
+   }
+  ],
+  "requests": 1
+ },
+ "tests": {
+  "sample": 3,
+  "basic": 9,
+  "edge": 16,
+  "large": 5
+ },
+ "targeted": 0
+}
