@@ -656,7 +656,7 @@ def test_dry_run_round1_needs_models(capsys):
 def test_dry_run_round1_output(capsys):
     assert run.main(["--round", "1", "--models", "google/gemma-4-31b-it"]) == 0
     out = capsys.readouterr().out
-    assert "8.00" in out and "24" in out  # cap, 8 sessions x 3 runs
+    assert "8.00" in out and "27" in out  # cap, 9 sessions x 3 runs
 
 
 def test_cli_run_calls_run_round(monkeypatch, capsys, tmp_path):
