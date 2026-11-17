@@ -27,7 +27,7 @@ from app.llm.errors import (
     LlmTransportError,
 )
 from app.llm.settings import LlmSettings, Price
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from test.orchestrator.factories import T0, make_request
 from test.orchestrator.llm_fakes import fake_http, sse_chunks, sse_response
 from test.orchestrator.test_llm_client import (

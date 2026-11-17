@@ -14,15 +14,16 @@ from livekit.agents.stt import SpeechEventType
 from livekit.agents.voice.room_io import RoomOptions
 
 from app.agents.interview.workflow import build_interviewer_agent
-from app.agents.interview.agent import (
+from app.agents.interview.legacy.engine import QuestionEngineDriver, _build_driver
+from app.agents.interview.legacy.session import (
     HRVoiceSidecar,
-    QuestionEngineDriver,
-    _build_driver,
-    _build_turn_handling,
     _run_pacing,
     _start_options,
-    _wire_end_control,
     _wire_hr_control,
+)
+from app.agents.interview.room.wiring import (
+    _build_turn_handling,
+    _wire_end_control,
     _wire_transcript,
 )
 from app.agents.interview.domain.pacing import PacingSignal
@@ -545,9 +546,9 @@ async def test_candidate_answer_advances_after_llm_reaction():
 
 
 async def test_silence_reprompts_once_then_skips(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, _closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -572,9 +573,9 @@ async def test_silence_reprompts_once_then_skips(monkeypatch):
 
 
 async def test_babble_never_advances_or_resets_the_clock(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, _closed, now = _make_driver()
     driver.start()
     await _wait_for_call(session.calls, "say:True:")
@@ -636,9 +637,9 @@ async def test_exhaustion_from_answer_wraps_up_via_llm():
 
 
 async def test_silence_at_last_question_exhausts_with_skip_line(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session = _FakeSession()
     closed = asyncio.Event()
     now = _FakeNow()
@@ -669,9 +670,9 @@ async def test_silence_at_last_question_exhausts_with_skip_line(monkeypatch):
 
 
 async def test_switch_mode_pauses_and_resumes_engine(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, _closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -704,9 +705,9 @@ async def test_switch_mode_pauses_and_resumes_engine(monkeypatch):
 
 
 async def test_engine_turns_tagged_through_transcript_wiring(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, _closed, _now = _make_driver()
     backend = _FakeBackend()
     transcript = TranscriptLog()
@@ -746,9 +747,9 @@ async def test_engine_turns_tagged_through_transcript_wiring(monkeypatch):
 async def test_finalized_turns_publish_ui_transcript(monkeypatch):
     """P11: every finalized turn reaches the room as ui:transcript, final and
     tagged when the engine drives the turn (works with the flag off too)."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, _closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     backend = _FakeBackend()
@@ -822,7 +823,7 @@ async def test_interim_transcribed_publishes_throttled(monkeypatch):
     """P11: interim STT hypotheses stream to the room as final:false, at most
     one per ``_UI_INTERIM_MIN_INTERVAL`` — and the throttle RELEASES once the
     window elapses. Finals never take this path."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.room.wiring as wiring_module
 
     session = _FakeSession()
     room = _FakeRoom(session.calls)
@@ -833,7 +834,7 @@ async def test_interim_transcribed_publishes_throttled(monkeypatch):
     )
 
     fake_time = _FakeModuleTime()
-    monkeypatch.setattr(agent_module, "time", fake_time)
+    monkeypatch.setattr(wiring_module, "time", fake_time)
 
     def _interim(text: str, *, final: bool = False) -> None:
         session.emit(
@@ -950,9 +951,9 @@ async def _wait_engine_idle(driver: QuestionEngineDriver) -> None:
 async def test_hr_skip_sender_trust_and_immediate_attribution(monkeypatch):
     """hr:skip_question honored from the backend relay and an hr- identity,
     dropped from anyone else — and an immediate skip is attributed to hr."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -1000,9 +1001,9 @@ async def test_hr_skip_parks_while_reply_plays_then_fires_at_boundary(
 ):
     """An HR skip never cuts a playing reply: it parks and fires when the LLM
     reaction lands — threaded through as by=hr on the skip line + broadcast."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -1071,7 +1072,7 @@ async def test_hr_skip_parks_while_reply_plays_then_fires_at_boundary(
 
 
 async def test_hr_skip_ignored_without_engine_or_in_code_mode(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
     # No driver (flag off): the relay is dropped with a log, never a crash.
     session = _FakeSession()
@@ -1084,7 +1085,7 @@ async def test_hr_skip_ignored_without_engine_or_in_code_mode(monkeypatch):
     assert not any(c.startswith("say:") for c in session.calls)
 
     # Code mode: the engine is frozen for the coding assignment — ignored.
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session2, driver2, closed2, _now2 = _make_driver()
     room2 = _FakeRoom(session2.calls)
     driver2.wire_room(room2)
@@ -1103,9 +1104,9 @@ async def test_hr_skip_ignored_without_engine_or_in_code_mode(monkeypatch):
 async def test_silence_skip_attributed_to_engine(monkeypatch):
     """The silence auto-skip shares the skip line + broadcast, attributed to
     the engine (by=engine) — the one other value the UI accepts."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, _closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -1244,9 +1245,9 @@ async def test_switch_mode_participant_sender_dropped():
 async def test_hr_say_lands_as_followup_in_transcript(monkeypatch):
     """The tier-1.5 spoken line flows through the normal pipeline: a
     finalized agent turn, tagged followup inside the current question."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -1288,9 +1289,9 @@ async def test_hr_skip_in_answer_window_replaces_parked_ask_and_drops_double_pre
     one force_skip skips — and the skip line is attributed to that question,
     not the one just answered (P12 review). A second press while the skip is
     parked is dropped: one skip must not silently swallow two questions."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -1384,9 +1385,9 @@ async def test_hr_say_engine_busy_drop_and_pacing_frozen_while_line_plays(
     it. The silence that elapses DURING the line is frozen with the engine
     (an HR line must not burn the candidate's thinking budget); fresh silence
     after it re-prompts as usual (P12 review)."""
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, closed, now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room)
@@ -1495,7 +1496,7 @@ async def test_hr_sidecar_final_lands_as_hr_turn_without_feeding_engine(
     end_input (the VAD tail commit), including one blank final — so this
     also proves the tail-commit lands and the blank is skipped."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(_HR_FINALS)
     calls: list[str] = []
@@ -1557,7 +1558,7 @@ async def test_hr_sidecar_wires_already_published_hr_mic(monkeypatch):
     connected: the wiring scan picks up their already-subscribed mic
     publication, mirroring RoomIO's own init scan."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(_HR_FINALS)
     calls: list[str] = []
@@ -1588,7 +1589,7 @@ async def test_hr_sidecar_drops_other_identities_sources_and_dupes(
     """Only the pinned observer identity's MICROPHONE publications open a
     stream — and each track sid at most once (the room re-fires the event)."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(None)
     room = _FakeRoom([])
@@ -1629,7 +1630,7 @@ async def test_hr_sidecar_rewires_after_resubscribe_of_same_sid(monkeypatch):
     fresh stream — a permanent dedupe would silently kill HR transcription
     for the rest of the session (P14 review)."""
     monkeypatch.setattr(
-        "app.agents.interview.agent.rtc.AudioStream", _FakeAudioStream
+        "app.agents.interview.room.wiring.rtc.AudioStream", _FakeAudioStream
     )
     stt = _FakeSidecarSTT(_HR_FINALS)
     room = _FakeRoom([])
@@ -1700,9 +1701,9 @@ def _hr_items(room):
 
 
 async def test_hr_question_is_queued_at_the_end_of_its_phase_and_tracked(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room, "hr-iv")
@@ -1732,9 +1733,9 @@ async def test_hr_question_is_queued_at_the_end_of_its_phase_and_tracked(monkeyp
 
 
 async def test_hr_question_for_a_finished_phase_is_rejected(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
-    monkeypatch.setattr(agent_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
+    monkeypatch.setattr(engine_module, "_REPROMPT_DATA", _DETERMINISTIC_LINES)
     session, driver, closed, _now = _make_driver()
     room = _FakeRoom(session.calls)
     driver.wire_room(room, "hr-iv")

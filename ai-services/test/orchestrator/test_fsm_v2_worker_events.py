@@ -17,8 +17,8 @@ from app.contracts import (
     TranscriptTurn,
 )
 from app.orchestrator.fsm import LIVE_FIELDS, transition
-from app.orchestrator.sessions import BACKEND_EVENTS
-from app.orchestrator.webhooks import t0_of
+from app.orchestrator.store.sessions import BACKEND_EVENTS
+from app.orchestrator.background.webhooks import t0_of
 from test.orchestrator.factories import RULES, S, V2_T0, at_state, make_spec, v2_apply, v2_ctx
 
 PRECHECK = PrecheckResult(ts=V2_T0 + 60, passed=True, consent=True)

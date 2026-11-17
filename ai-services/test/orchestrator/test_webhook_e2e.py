@@ -9,9 +9,9 @@ import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.outbox import MemoryOutbox
-from app.orchestrator.sessions import SessionStore
-from app.orchestrator.webhook_sender import WebhookConfig, WebhookSender
+from app.orchestrator.background.outbox import MemoryOutbox
+from app.orchestrator.store.sessions import SessionStore
+from app.orchestrator.background.webhook_sender import WebhookConfig, WebhookSender
 from test.orchestrator.factories import V2_T0, FakeClock, make_spec
 
 JOINED = {"type": "candidate_joined"}
@@ -75,8 +75,8 @@ async def test_oa_session_end_to_end_webhooks(clock, tmp_path):
 async def test_postgres_missed_copy_is_repaired_after_a_restart(clock, tmp_path):
     """Postgres checkpoints + outbox + registry: the copy of seq 2.. is lost (crash), a new store finds the open row,
     copies from the checkpoint history, and the backend still gets 1..n once each."""
-    from app.orchestrator.outbox import PostgresOutbox
-    from app.orchestrator.registry import PostgresRegistry
+    from app.orchestrator.background.outbox import PostgresOutbox
+    from app.orchestrator.store.registry import PostgresRegistry
     from app.orchestrator.serve import postgres_checkpointer
 
     dsn = os.environ.get("ORCHESTRATOR_TEST_DSN")

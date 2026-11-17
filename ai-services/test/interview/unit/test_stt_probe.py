@@ -8,10 +8,10 @@ from livekit import rtc
 from livekit.agents import stt
 from livekit.agents.types import APIConnectOptions
 
-from app.agents.interview import agent as agent_mod
-from app.agents.interview.agent import _build_orchestrator_session
 from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.stt_probe import ProbedSTT
+from app.agents.interview.voice import agent as voice_agent
+from app.agents.interview.voice.agent import _build_orchestrator_session
 
 LOGGER = "interview-agent"
 SECRET = "xin chao day la noi dung bi mat"  # must never reach a log line
@@ -170,10 +170,10 @@ def test_session_stt_is_probe_wrapped(monkeypatch):
         def __init__(self, **kw) -> None:
             seen.update(kw)
 
-    monkeypatch.setattr(agent_mod, "AgentSession", Fake)
-    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: inner)
-    monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
-    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
+    monkeypatch.setattr(voice_agent, "AgentSession", Fake)
+    monkeypatch.setattr(voice_agent, "build_stt", lambda s, lang: inner)
+    monkeypatch.setattr(voice_agent, "build_tts", lambda s, lang: "tts")
+    monkeypatch.setattr(voice_agent.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
     assert isinstance(seen["stt"], ProbedSTT)
     assert seen["stt"].wrapped_stt is inner

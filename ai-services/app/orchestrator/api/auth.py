@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from app.contracts import SessionCreate
-from app.orchestrator.errors import BadRequest, Forbidden, Unauthorized
+from app.orchestrator.api.errors import BadRequest, Forbidden, Unauthorized
 
 Caller = Literal["backend", "worker"]
 

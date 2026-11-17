@@ -3,7 +3,7 @@ server time, marks sent ONLY to the Orchestrator (``proctor_checkpoints``), ``wo
 
 Twins of v1 (F13: the duplication is accepted, v1 stays frozen): ``StableCheckpointBook`` is ``CheckpointBook``
 (``app/proctor/checkpoints.py``), ``DebouncedPusher`` is ``_push_loop`` / ``_final_push`` of ``_wire_proctoring``
-(``agent.py``) and ``wire_proctoring_v2`` is ``_wire_proctoring``. v1 pushes to the backend
+(``room/wiring.py``) and ``wire_proctoring_v2`` is ``_wire_proctoring``. v1 pushes to the backend
 (``BackendClient.upsert_proctor_checkpoints``); this module never does.
 
 Product rule: marks are silent. Nothing here speaks to the candidate, mutes, or ends anything; only HR sees marks.
@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable
 
 from app.agents.interview.orchestrator_path import _EVENT_ID_JOB_MAX, _EVENT_ID_UNSAFE
 from app.agents.interview.room_counter import read_float
-from app.agents.interview.room_v2 import is_hr, publish_to_hr
+from app.agents.interview.v2.room_v2 import is_hr, publish_to_hr
 from app.contracts import ProctorCheckpoint, ProctorSignal, Severity, SignalRecord
 from app.proctor.checkpoints import MAX_TS, note_for
 from app.proctor.episodes import EPISODE_GAP_S, merge_signals
@@ -250,14 +250,9 @@ def wire_proctoring_v2(
     ``t0`` is ``proctor_t0`` of the room metadata, saved by the first job (as v1). Returns a function that reads it
     (the driver sends it in ``candidate_joined``). F17: after a reschedule a surviving room keeps its old ``t0``.
     """
-    # lazy: agent.py is the heavy module of the worker and will import this one
-    from app.agents.interview.agent import (
-        PROCTOR_T0_KEY,
-        _packet_sender_identity,
-        _room_metadata,
-        _save_t0,
-        _sender_is_server,
-    )
+    # lazy: room/wiring.py is the heavy module of the worker; the voice path imports this module
+    from app.agents.interview.room.publish import _packet_sender_identity, _sender_is_server
+    from app.agents.interview.room.wiring import PROCTOR_T0_KEY, _room_metadata, _save_t0
 
     saved_t0 = read_float(_room_metadata(ctx), PROCTOR_T0_KEY)
     t0 = saved_t0 if saved_t0 is not None else time.time()

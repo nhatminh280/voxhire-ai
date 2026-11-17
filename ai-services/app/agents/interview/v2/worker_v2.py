@@ -35,15 +35,15 @@ from app.agents.interview.orchestrator_path import (
     OrchestratorUnavailable,
     _why,
 )
-from app.agents.interview.proctor_v2 import wire_proctoring_v2
-from app.agents.interview.room_v2 import (
+from app.agents.interview.v2.proctor_v2 import wire_proctoring_v2
+from app.agents.interview.v2.room_v2 import (
     _SESSION_ID,
     HrMirrorV2,
     WorkerMode,
     candidate_identity,
     mode_of,
 )
-from app.agents.interview.speakers_v2 import DegradedReporter, SpeakerTranscriber, wire_interviewer_presence
+from app.agents.interview.v2.speakers_v2 import DegradedReporter, SpeakerTranscriber, wire_interviewer_presence
 from app.config import settings
 from app.infra.stt import build_stt
 from app.orchestrator.actions import END_STATES
@@ -56,7 +56,7 @@ FETCH_RETRY_S = 1.0  # the first ``GET /sessions/{id}``: pause before the second
 # Close path of a v2 job, fitted to livekit-agents' budget: after a shutdown starts the entrypoint has 15 s to return and the
 # shutdown callbacks (the proctoring final push, 5 s, then ``worker_closed``, 4 s: proctor_v2.py) must end within
 # ``shutdown_process_timeout`` (10 s) when the worker process is closed gracefully. The leave sequence of the entrypoint is
-# the room disconnect (5 s, agent.py) + ``candidate_left`` (this bound): 9 s, inside the 15 s.
+# the room disconnect (5 s, voice/session.py) + ``candidate_left`` (this bound): 9 s, inside the 15 s.
 CLOSE_TIMEOUT_S = 4.0
 # I1: a job that waits for the candidate in a part (the states below) and still sees nobody after this long tells the server
 # once (``candidate_left``); the server's rejoin window then decides (-> awaiting_hr) instead of the part running on for ever
@@ -267,9 +267,9 @@ async def run_v2_session(ctx: Any, metadata: dict) -> None:
     logger.info("v2 job %s: mode %s, state %s", sid, mode.value, view.get("state"))
     try:
         if mode is WorkerMode.screening_ai:
-            from app.agents.interview import agent as agent_mod  # lazy: agent.py imports this module
+            from app.agents.interview.voice import session as voice_session  # lazy: voice/session.py imports this module
 
-            await agent_mod._run_orchestrator_session(
+            await voice_session._run_orchestrator_session(
                 ctx,
                 {"interview_id": sid, "config": {"language": language}},  # F8: the id the voice path reads
                 None,
@@ -293,7 +293,7 @@ async def _run_silent(
     job_id: str,
 ) -> None:
     """``oa`` / ``quan_sat``: no ``AgentSession``. Ticks until the Orchestrator ends the session (F5)."""
-    from app.agents.interview import agent as agent_mod  # lazy: agent.py imports this module
+    from app.agents.interview.voice import session as voice_session  # lazy: voice/session.py imports this module
 
     closed = asyncio.Event()
     # the proctoring close push (+ worker_closed) waits for the leave sequence: it shares the driver's send lock with
@@ -396,7 +396,7 @@ async def _run_silent(
                 _dropped()
             await _tick_loop(driver, closed)
         # the leave sequence of v1 (R13): disconnect, tell the server (F6: only if the candidate is gone), end the job
-        await agent_mod._leave_orchestrator_room(ctx, driver, candidate_gone=gone, close_timeout_s=CLOSE_TIMEOUT_S)
+        await voice_session._leave_orchestrator_room(ctx, driver, candidate_gone=gone, close_timeout_s=CLOSE_TIMEOUT_S)
         proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
         if background:  # let an in-flight drop / rejoin finish before cancelling what is left
             await asyncio.wait(set(background), timeout=_BACKGROUND_WAIT_S)

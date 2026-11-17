@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from app.orchestrator.registry import MemoryRegistry, OpenRow, PostgresRegistry
+from app.orchestrator.store.registry import MemoryRegistry, OpenRow, PostgresRegistry
 
 
 @pytest.fixture(params=["memory", pytest.param("postgres", marks=pytest.mark.postgres)])

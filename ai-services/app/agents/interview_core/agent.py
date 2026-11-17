@@ -47,7 +47,7 @@ from app.agents.interview_core.prompts import load_interview_prompt
 from app.agents.interview_core.scripted import fixed_reply, next_main_reply, qa_progress
 from app.llm.client import LlmClient
 from app.orchestrator.config import InterviewRules, switches_for
-from app.orchestrator.fsm import _bare_line
+from app.orchestrator.fsm.common import _bare_line
 
 logger = logging.getLogger(__name__)
 _ERROR_TYPE = re.compile(r"(?:^|; )(Llm\w{1,30}):")  # "Type: text; Type: text" -> type names only

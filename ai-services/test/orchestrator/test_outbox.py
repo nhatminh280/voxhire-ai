@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from app.orchestrator.outbox import MemoryOutbox, PostgresOutbox, WebhookRow
+from app.orchestrator.background.outbox import MemoryOutbox, PostgresOutbox, WebhookRow
 
 
 @pytest.fixture(params=["memory", pytest.param("postgres", marks=pytest.mark.postgres)])

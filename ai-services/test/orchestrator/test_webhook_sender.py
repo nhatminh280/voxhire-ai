@@ -8,8 +8,8 @@ import logging
 import httpx
 import pytest
 
-from app.orchestrator.outbox import MemoryOutbox
-from app.orchestrator.webhook_sender import (
+from app.orchestrator.background.outbox import MemoryOutbox
+from app.orchestrator.background.webhook_sender import (
     DeliveryResult,
     WebhookConfig,
     WebhookSender,

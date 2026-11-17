@@ -22,13 +22,14 @@ from livekit.agents.stt import SpeechEventType
 
 from app.agents.interview import agent as agent_mod
 from app.agents.interview import orchestrator_path as op
-from app.agents.interview import speakers_v2, worker_v2
+from app.agents.interview.v2 import speakers_v2, worker_v2
 from app.agents.interview.orchestrator_path import OrchestratorClient, OrchestratorDriver
+from app.agents.interview.voice import session as voice_session
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.auth import ServiceKeys
+from app.orchestrator.api.auth import ServiceKeys
 from app.orchestrator.config import TimingRules
 from app.orchestrator.serve import build_app
-from app.orchestrator.sessions import SessionStore
+from app.orchestrator.store.sessions import SessionStore
 from test.interview.unit.test_worker_v2 import FakeCtx, FakeSession, person
 from test.orchestrator.factories import make_spec
 
@@ -156,7 +157,7 @@ def _fast(monkeypatch):
     monkeypatch.setattr(worker_v2.settings, "orch_key_worker", KEY_W)
     monkeypatch.setattr(worker_v2, "WAIT_POLL_S", 0.1)
     monkeypatch.setattr(worker_v2, "TICK_S", 0.1)
-    monkeypatch.setattr(agent_mod, "_ORCH_TICK_S", 0.1)
+    monkeypatch.setattr(voice_session, "_ORCH_TICK_S", 0.1)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "off")
 
@@ -322,7 +323,7 @@ async def test_screening_quan_sat_against_the_real_server(rig, monkeypatch):
 def ai_ctx(monkeypatch, sid: str, job: str = "AJ_ai-1"):
     ctx = FakeCtx(job_id=job)
     session = FakeSession(ctx.log)
-    monkeypatch.setattr(agent_mod, "_build_orchestrator_session", lambda config, **kw: session)
+    monkeypatch.setattr(voice_session, "_build_orchestrator_session", lambda config, **kw: session)
     monkeypatch.setattr(agent_mod, "BackendClient", lambda *a, **k: pytest.fail("the v2 worker never calls the BE"))
     return ctx, session
 

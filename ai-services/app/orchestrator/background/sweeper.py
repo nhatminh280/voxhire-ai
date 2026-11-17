@@ -19,7 +19,7 @@ from app.orchestrator.actions import END_STATES
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import ai_speaks
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.orchestrator.sweeper")
 
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 # States with a room, where a worker should be sending events (spec 3.6): the device check and the parts.

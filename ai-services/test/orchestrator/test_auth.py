@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.orchestrator.auth import (
+from app.orchestrator.api.auth import (
     ACTOR_KINDS,
     BACKEND_EVENTS_V2,
     WORKER_EVENTS_V2,
@@ -14,7 +14,7 @@ from app.orchestrator.auth import (
     check_actor,
     check_event_type,
 )
-from app.orchestrator.errors import BadRequest, Forbidden, Unauthorized
+from app.orchestrator.api.errors import BadRequest, Forbidden, Unauthorized
 from test.orchestrator.factories import make_spec
 
 KEYS = ServiceKeys(backend="be-secret", worker="wk-secret")

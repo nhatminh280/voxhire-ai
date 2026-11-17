@@ -2,7 +2,7 @@
 
 from app.orchestrator.adapters.mock import mock_ports
 from app.contracts import InterviewState as S, SeniorityLevel, Variant
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from app.orchestrator.manual import ManualConsole, manual_request
 from app.orchestrator.run import main
 from app.orchestrator.scenario import Driver, load_scenario, run_scenario

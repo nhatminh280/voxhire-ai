@@ -5,9 +5,9 @@ import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.outbox import MemoryOutbox
-from app.orchestrator.registry import MemoryRegistry
-from app.orchestrator.sessions import SessionStore
+from app.orchestrator.background.outbox import MemoryOutbox
+from app.orchestrator.store.registry import MemoryRegistry
+from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import V2_T0, FakeClock, make_request, make_spec
 from test.orchestrator.test_sessions import _state
 
@@ -111,7 +111,7 @@ async def test_enqueue_failure_is_repaired_from_history(store, clock, outbox, mo
 async def test_a_history_gap_queues_what_is_left_and_moves_the_mark_on(store, outbox, monkeypatch, caplog):
     """T10(1): the saver lost a step. The copy queues the rest, moves the high-water to the newest seq, logs one ERROR
     and leaves ``_unsynced``; the next event is copied from there (the BE sees the seq hole and reads by GET)."""
-    from app.orchestrator.graph import Session, WebhookHistoryGap
+    from app.orchestrator.store.graph import Session, WebhookHistoryGap
     await store.create_v2(SPEC)
     _failing(monkeypatch, outbox, 2)
     await store.send(SID, JOINED)

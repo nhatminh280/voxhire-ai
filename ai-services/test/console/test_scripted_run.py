@@ -17,7 +17,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.agents.interview.agent import _build_driver, _wire_transcript
+from app.agents.interview.legacy.engine import _build_driver
+from app.agents.interview.room.wiring import _wire_transcript
 from app.agents.interview.domain.pacing import PacingSignal
 from app.agents.interview.domain.question_engine import WRAP_UP_INSTRUCTIONS
 from app.agents.interview.domain.transcript_log import TranscriptLog
@@ -200,10 +201,10 @@ def _says(session: _FakeSession) -> list[str]:
 
 
 async def test_console_scripted_run_full_engine_flow(monkeypatch):
-    import app.agents.interview.agent as agent_module
+    import app.agents.interview.legacy.engine as engine_module
 
     monkeypatch.setattr(
-        agent_module,
+        engine_module,
         "_REPROMPT_DATA",
         {"reprompt": {"en": [_REPROMPT_LINE]}, "skip": {"en": [_SKIP_LINE]}},
     )

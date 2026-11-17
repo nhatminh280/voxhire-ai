@@ -13,8 +13,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.interview import agent as agent_mod
-from app.agents.interview.agent import _wire_proctoring
+from app.agents.interview.legacy import session as legacy_session
+from app.agents.interview.room import wiring as wiring_mod
+from app.agents.interview.room.wiring import _wire_proctoring
+from app.agents.interview.voice import session as voice_session
 from app.config import settings
 from app.proctor.episodes import EPISODE_GAP_S
 
@@ -178,9 +180,9 @@ async def test_many_episodes_never_end_the_session(via):
 
 
 def test_both_entrypoints_wire_the_same_silent_signature():
-    # the legacy path (entrypoint) and the Orchestrator path (_run_orchestrator_session) call it the same way
-    legacy = inspect.getsource(agent_mod.entrypoint)
-    orch = inspect.getsource(agent_mod._run_orchestrator_session)
+    # the legacy path (run_legacy_session) and the Orchestrator path (_run_orchestrator_session) call it the same way
+    legacy = inspect.getsource(legacy_session.run_legacy_session)
+    orch = inspect.getsource(voice_session._run_orchestrator_session)
     assert "_wire_proctoring(ctx, closed, backend, config.interview_id)" in legacy
     assert "_wire_proctoring(ctx, closed, backend, interview_id)" in orch
     assert list(inspect.signature(_wire_proctoring).parameters) == [
@@ -281,7 +283,7 @@ async def test_job_shutdown_without_closed_pushes_the_full_list():
 
 
 async def test_close_push_is_bounded(monkeypatch):
-    monkeypatch.setattr(agent_mod, "FINAL_PUSH_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(wiring_mod, "FINAL_PUSH_TIMEOUT_S", 0.3)
     rig = _Rig(backend=_Backend(hang=True))
     rig.signal("tab_switch", ts=time.time())
     await _until(lambda: rig.backend.calls)  # the first push hangs in flight

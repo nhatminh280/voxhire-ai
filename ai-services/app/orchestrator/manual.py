@@ -41,7 +41,7 @@ from app.contracts import (
     Tick,
     Variant,
 )
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from app.orchestrator.logs import SessionLogger
 from app.orchestrator.run import SCENARIO_DIR, describe, fmt_ts, summary
 from app.orchestrator.scenario import Driver, save_scenario

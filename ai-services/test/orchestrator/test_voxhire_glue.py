@@ -17,7 +17,7 @@ from app.orchestrator.adapters.mock.planning import MockPlanning
 from app.orchestrator.config import directive_for
 from app.orchestrator.fsm import THANKS, planned_qa
 from app.orchestrator.serve import build_app
-from app.orchestrator.sessions import SessionStore
+from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import FakeClock, at_state
 
 JUNIOR = SeniorityLevel.junior
@@ -207,7 +207,7 @@ def _glue_client(store):
 
 
 def test_glue_route_serves_only_the_v1_view_fields(store):
-    from app.orchestrator.sessions import V1_VIEW_FIELDS
+    from app.orchestrator.store.sessions import V1_VIEW_FIELDS
     body = {"interview_id": "v1", "voxhire_detail": DETAIL, "default_level": "junior"}
     with _glue_client(store) as client:
         created = client.post("/sessions", json=body)

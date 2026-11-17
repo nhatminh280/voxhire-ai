@@ -7,8 +7,8 @@ import logging
 
 import pytest
 
-from app.agents.interview import room_v2
-from app.agents.interview.room_v2 import (
+from app.agents.interview.v2 import room_v2
+from app.agents.interview.v2.room_v2 import (
     HR_TAB_MAX,
     HrMirrorV2,
     WorkerMode,

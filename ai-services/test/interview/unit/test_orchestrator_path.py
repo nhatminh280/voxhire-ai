@@ -36,7 +36,7 @@ from app.contracts import (
 from app.orchestrator.actions import FAILED_LINE, actions_from_trace
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.fsm import MIC_BACK, MIC_OFF, REJOIN, THANKS
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from test.orchestrator.factories import T0, make_request
 
 ANSWER = "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"

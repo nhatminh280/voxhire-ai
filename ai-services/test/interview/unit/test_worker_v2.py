@@ -21,11 +21,14 @@ from livekit.agents import AutoSubscribe
 
 from app.agents.interview import agent as agent_mod
 from app.agents.interview import orchestrator_path as op
-from app.agents.interview import worker_v2
+from app.agents.interview.room import wiring as wiring_mod
+from app.agents.interview.v2 import worker_v2
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorDriver
-from app.agents.interview.speakers_v2 import Speaker
-from app.agents.interview.worker_v2 import run_v2_session, wait_for_candidate
+from app.agents.interview.v2.speakers_v2 import Speaker
+from app.agents.interview.v2.worker_v2 import run_v2_session, wait_for_candidate
+from app.agents.interview.voice import agent as voice_agent
+from app.agents.interview.voice import session as voice_session
 from test.interview.unit.test_orchestrator_driver_v2 import V2Client, V2Rig
 from test.interview.unit.test_orchestrator_path import view
 
@@ -155,8 +158,8 @@ def forbid_voice(monkeypatch) -> list[str]:
             raise AssertionError(f"{name} must not be built")
         return _raise
 
-    monkeypatch.setattr(agent_mod, "AgentSession", boom("AgentSession"))
-    monkeypatch.setattr(agent_mod, "_build_orchestrator_session", boom("_build_orchestrator_session"))
+    monkeypatch.setattr(voice_agent, "AgentSession", boom("AgentSession"))
+    monkeypatch.setattr(voice_session, "_build_orchestrator_session", boom("_build_orchestrator_session"))
     monkeypatch.setattr(worker_v2, "build_stt", boom("build_stt"))
     monkeypatch.setattr(worker_v2, "SpeakerTranscriber", boom("SpeakerTranscriber"))
     return built
@@ -256,7 +259,7 @@ async def test_v2_unreachable_orchestrator_ends_the_job_silently(monkeypatch, ca
     client = SessionClient()
     client.get_results = [httpx.ConnectError("http://orch.internal/secret"), httpx.ConnectError("again")]
     use_client(monkeypatch, client)
-    monkeypatch.setattr(agent_mod, "_run_orchestrator_session", lambda *a, **k: pytest.fail("no voice"))
+    monkeypatch.setattr(voice_session, "_run_orchestrator_session", lambda *a, **k: pytest.fail("no voice"))
     ctx = FakeCtx()
     with caplog.at_level(logging.INFO):
         await finish(run(ctx))
@@ -512,8 +515,8 @@ class FakeTranscriber:
 def quan_sat_setup(monkeypatch, state="in_qa", script=None):
     FakeTranscriber.instances = []
     built: list = []
-    monkeypatch.setattr(agent_mod, "AgentSession", lambda **k: pytest.fail("no AgentSession in quan_sat"))
-    monkeypatch.setattr(agent_mod, "_build_orchestrator_session", lambda *a, **k: pytest.fail("no AgentSession"))
+    monkeypatch.setattr(voice_agent, "AgentSession", lambda **k: pytest.fail("no AgentSession in quan_sat"))
+    monkeypatch.setattr(voice_session, "_build_orchestrator_session", lambda *a, **k: pytest.fail("no AgentSession"))
     monkeypatch.setattr(worker_v2, "SpeakerTranscriber", FakeTranscriber)
     monkeypatch.setattr(worker_v2, "build_stt", lambda s, lang: built.append(("stt", lang)) or "stt-obj")
     monkeypatch.setattr(worker_v2.silero.VAD, "load", staticmethod(lambda **k: built.append("vad") or "vad-obj"))
@@ -647,10 +650,10 @@ def ai_setup(monkeypatch, state="in_qa", script=None):
     use_client(monkeypatch, client)
     ctx = FakeCtx()
     session = FakeSession(ctx.log)
-    monkeypatch.setattr(agent_mod, "_build_orchestrator_session", lambda config, **kw: session)
-    monkeypatch.setattr(agent_mod, "_ORCH_TICK_S", 0.01)
-    monkeypatch.setattr(agent_mod, "_REJOIN_GRACE_S", 0.0)
-    monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: 5.0)
+    monkeypatch.setattr(voice_session, "_build_orchestrator_session", lambda config, **kw: session)
+    monkeypatch.setattr(voice_session, "_ORCH_TICK_S", 0.01)
+    monkeypatch.setattr(voice_session, "_REJOIN_GRACE_S", 0.0)
+    monkeypatch.setattr(voice_session, "_rejoin_window_s", lambda: 5.0)
     monkeypatch.setattr(agent_mod, "BackendClient", lambda *a, **k: pytest.fail("the v2 worker never calls the BE"))
     return client, ctx, session
 
@@ -776,10 +779,10 @@ async def test_wire_transcript_without_backend_does_not_flush(monkeypatch):  # F
     async def flush(*a, **k):
         flushed.append(1)
 
-    monkeypatch.setattr(agent_mod, "_flush", flush)
+    monkeypatch.setattr(wiring_mod, "_flush", flush)
     room = FakeRoom()
     log = TranscriptLog()
-    record = agent_mod._wire_transcript(FakeSession([]), None, SID, log, None, room=room, record_candidate=False)
+    record = wiring_mod._wire_transcript(FakeSession([]), None, SID, log, None, room=room, record_candidate=False)
     record("candidate", "em chào anh")
     record("agent", "chào bạn")
     for _ in range(5):
@@ -797,9 +800,9 @@ async def test_wire_transcript_with_a_backend_still_flushes(monkeypatch):  # pin
     async def flush(backend, interview_id, transcript, lock):
         flushed.append(interview_id)
 
-    monkeypatch.setattr(agent_mod, "_flush", flush)
-    record = agent_mod._wire_transcript(FakeSession([]), object(), "iv-1", TranscriptLog(), None,
-                                        record_candidate=False)
+    monkeypatch.setattr(wiring_mod, "_flush", flush)
+    record = wiring_mod._wire_transcript(FakeSession([]), object(), "iv-1", TranscriptLog(), None,
+                                         record_candidate=False)
     record("candidate", "x")
     await asyncio.sleep(0.01)
     assert flushed == ["iv-1"]
@@ -1141,7 +1144,7 @@ async def test_ai_mode_candidate_back_after_the_local_window_is_still_rejoined(m
     """The server's 60 s hold may still accept a return the worker's own window already gave up on."""
     client, ctx, session = ai_setup(monkeypatch, "in_qa", script={
         "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")]})
-    monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: 0.05)
+    monkeypatch.setattr(voice_session, "_rejoin_window_s", lambda: 0.05)
     ctx.room.remote_participants[CAND] = person(CAND)
     task = run(ctx)
     await until(lambda: "candidate_rejoined" in types(client))
@@ -1161,7 +1164,7 @@ async def test_ai_mode_candidate_back_after_the_local_window_is_still_rejoined(m
 async def test_ai_mode_the_server_can_still_refuse_a_late_return(monkeypatch):  # M2
     client, ctx, session = ai_setup(monkeypatch, "in_qa", script={
         "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa"), view("awaiting_hr")]})
-    monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: 0.05)
+    monkeypatch.setattr(voice_session, "_rejoin_window_s", lambda: 0.05)
     ctx.room.remote_participants[CAND] = person(CAND)
     task = run(ctx)
     await until(lambda: "candidate_rejoined" in types(client))

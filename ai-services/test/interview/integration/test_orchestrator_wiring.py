@@ -14,18 +14,22 @@ from livekit import rtc
 from livekit.agents import Agent, AutoSubscribe, stt
 
 from app.agents.interview import agent as agent_mod
-from app.agents.interview.agent import (
-    OrchestratorVoiceAgent,
-    _build_orchestrator_session,
-    _run_orchestrator_session,
-    _UserBusy,
-    _wire_end_control,
-    _wire_transcript,
-    uses_orchestrator,
-)
+from app.agents.interview.agent import uses_orchestrator
 from app.agents.interview.domain.session_config import SessionConfig
+from app.agents.interview.legacy import session as legacy_session
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorUnavailable
+from app.agents.interview.room.publish import _RoomMirror
+from app.agents.interview.room.wiring import _wire_end_control, _wire_transcript
+from app.agents.interview.voice import agent as voice_agent
+from app.agents.interview.voice import session as voice_session
+from app.agents.interview.voice import stt as voice_stt
+from app.agents.interview.voice.agent import (
+    OrchestratorVoiceAgent,
+    _build_orchestrator_session,
+    _UserBusy,
+)
+from app.agents.interview.voice.session import _run_orchestrator_session
 from app.config import Settings
 
 WAIT = 2.0  # bound for every wait in this file
@@ -240,14 +244,14 @@ class _Rig:
             return rig.session
 
         if client is None:
-            monkeypatch.setattr(agent_mod, "OrchestratorDriver", make_driver)
-            monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: object())
+            monkeypatch.setattr(voice_session, "OrchestratorDriver", make_driver)
+            monkeypatch.setattr(voice_session, "OrchestratorClient", lambda url, **kw: object())
         else:  # the real driver on top of a scripted client
-            monkeypatch.setattr(agent_mod, "OrchestratorClient", lambda url, **kw: client)
-        monkeypatch.setattr(agent_mod, "_build_orchestrator_session", build_session)
-        monkeypatch.setattr(agent_mod, "_ORCH_TICK_S", 0.01)
-        monkeypatch.setattr(agent_mod, "_REJOIN_GRACE_S", 0.0)
-        monkeypatch.setattr(agent_mod, "_rejoin_window_s", lambda: window)
+            monkeypatch.setattr(voice_session, "OrchestratorClient", lambda url, **kw: client)
+        monkeypatch.setattr(voice_session, "_build_orchestrator_session", build_session)
+        monkeypatch.setattr(voice_session, "_ORCH_TICK_S", 0.01)
+        monkeypatch.setattr(voice_session, "_REJOIN_GRACE_S", 0.0)
+        monkeypatch.setattr(voice_session, "_rejoin_window_s", lambda: window)
         self.metadata = {"interview_id": "iv-1", "config": {"language": "vi"}}
 
     def run(self) -> asyncio.Task:
@@ -315,11 +319,11 @@ def test_orchestrator_session_has_no_llm(monkeypatch):
         def __init__(self, **kw) -> None:
             seen.update(kw)
 
-    monkeypatch.setattr(agent_mod, "AgentSession", Fake)
+    monkeypatch.setattr(voice_agent, "AgentSession", Fake)
     inner = _FakeInnerSTT()
-    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: inner)
-    monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
-    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
+    monkeypatch.setattr(voice_agent, "build_stt", lambda s, lang: inner)
+    monkeypatch.setattr(voice_agent, "build_tts", lambda s, lang: "tts")
+    monkeypatch.setattr(voice_agent.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
     assert seen["stt"].wrapped_stt is inner and seen["tts"] == "tts" and seen["vad"] == "vad"
     assert "turn_handling" in seen
@@ -333,10 +337,10 @@ def test_orchestrator_session_vad_drops_short_blips(monkeypatch):
         vad_kwargs.update(kw)
         return "vad"
 
-    monkeypatch.setattr(agent_mod, "AgentSession", lambda **kw: None)
-    monkeypatch.setattr(agent_mod, "build_stt", lambda s, lang: _FakeInnerSTT())
-    monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
-    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(fake_load))
+    monkeypatch.setattr(voice_agent, "AgentSession", lambda **kw: None)
+    monkeypatch.setattr(voice_agent, "build_stt", lambda s, lang: _FakeInnerSTT())
+    monkeypatch.setattr(voice_agent, "build_tts", lambda s, lang: "tts")
+    monkeypatch.setattr(voice_agent.silero.VAD, "load", staticmethod(fake_load))
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"))
     assert vad_kwargs == {"min_speech_duration": 0.25}  # S3: 0,25 s giữ "Có" (~0,3 s)
 
@@ -427,8 +431,8 @@ async def test_orchestrator_path_never_builds_pacing_clock(monkeypatch):
     def boom(*a, **kw):
         raise AssertionError("the pacing clock belongs to the legacy path")
 
-    monkeypatch.setattr(agent_mod, "PacingClock", boom)
-    monkeypatch.setattr(agent_mod, "_build_clock", boom)
+    monkeypatch.setattr(legacy_session, "PacingClock", boom)
+    monkeypatch.setattr(legacy_session, "_build_clock", boom)
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     rig.session.emit("close", None)
@@ -616,7 +620,7 @@ def test_end_control_default_keeps_legacy_behaviour():
 async def test_orchestrator_session_wires_silent_proctoring(monkeypatch):
     rig = _Rig(monkeypatch)
     seen: dict = {}
-    monkeypatch.setattr(agent_mod, "_wire_proctoring", lambda *a, **kw: seen.update(args=a, kwargs=kw))
+    monkeypatch.setattr(voice_session, "_wire_proctoring", lambda *a, **kw: seen.update(args=a, kwargs=kw))
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     assert seen["args"][2] is rig.backend and len(seen["args"]) == 4
@@ -1070,7 +1074,7 @@ class _PubRoom:
 
 async def test_room_mirror_publishes_changes_only_and_hr_text_to_hr_only():
     room = _PubRoom()
-    mirror = agent_mod._RoomMirror(room, "hr-iv")
+    mirror = _RoomMirror(room, "hr-iv")
     progress = {"phase": "qa", "parts": [], "accepts_hr_questions": True}
     hr = [{"id": "hr-1", "text": "Câu HR?", "phase": "qa", "status": "queued"}]
     mirror.on_view({"state": "in_qa", "progress": progress, "hr_questions": hr})
@@ -1350,7 +1354,7 @@ async def test_an_unexpected_fix_error_passes_raw_text_and_keeps_the_raw_segment
 async def test_fix_counts_as_stt_in_flight(monkeypatch):
     fixer = _FakeFixer()
     fixer.gate = asyncio.Event()
-    monkeypatch.setattr(agent_mod, "_build_asr_fixer", lambda language: fixer)
+    monkeypatch.setattr(voice_session, "_build_asr_fixer", lambda language: fixer)
     rig = _Rig(monkeypatch)
     task = rig.run()
     await rig.until("bootstrap:scheduled")
@@ -1487,12 +1491,12 @@ async def test_hallucinated_turn_clears_segments(monkeypatch):
 
 def test_asr_fixer_only_for_vi_with_flag_on(monkeypatch):
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
-    assert agent_mod._build_asr_fixer("vi") is None
+    assert voice_stt._build_asr_fixer("vi") is None
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
-    assert isinstance(agent_mod._build_asr_fixer("vi"), AsrFixer)
-    assert isinstance(agent_mod._build_asr_fixer(" VI "), AsrFixer)
+    assert isinstance(voice_stt._build_asr_fixer("vi"), AsrFixer)
+    assert isinstance(voice_stt._build_asr_fixer(" VI "), AsrFixer)
     for language in ("en", "vi-VN", None, ""):
-        assert agent_mod._build_asr_fixer(language) is None
+        assert voice_stt._build_asr_fixer(language) is None
 
 
 def test_asr_fixer_gets_a_layer_3_corrector_only_with_a_model(monkeypatch):
@@ -1500,14 +1504,14 @@ def test_asr_fixer_gets_a_layer_3_corrector_only_with_a_model(monkeypatch):
 
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_llm_model", "")
-    assert agent_mod._build_asr_fixer("vi")._corrector is None  # the default: layer 3 off
+    assert voice_stt._build_asr_fixer("vi")._corrector is None  # the default: layer 3 off
     monkeypatch.setattr("app.llm.client.load_dotenv", lambda *a, **k: False)  # LlmClient would copy .env into os.environ
     monkeypatch.setattr(agent_mod.settings, "asr_fix_llm_model", "some-model")
     monkeypatch.setattr(agent_mod.settings, "asr_fix_llm_timeout_s", 0.6)
-    fixer = agent_mod._build_asr_fixer("vi")
+    fixer = voice_stt._build_asr_fixer("vi")
     assert isinstance(fixer._corrector, LlmCorrector) and fixer._llm_timeout_s == 0.6
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", False)
-    assert agent_mod._build_asr_fixer("vi") is None  # the flag off beats the model
+    assert voice_stt._build_asr_fixer("vi") is None  # the flag off beats the model
 
 
 async def test_orchestrator_path_without_the_flag_has_no_fixer(monkeypatch):
@@ -1525,7 +1529,7 @@ async def test_orchestrator_path_without_the_flag_has_no_fixer(monkeypatch):
 async def test_orchestrator_path_wires_the_fixer(monkeypatch):
     rig = _Rig(monkeypatch)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)  # after the rig, which switches the flag off
-    monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: rig.log.append("g2p") or ["k"] * len(texts))
+    monkeypatch.setattr(voice_session.phonetic, "keys", lambda texts: rig.log.append("g2p") or ["k"] * len(texts))
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     voice, fixer = rig.session.agent, rig.session.agent._fixer
@@ -1561,7 +1565,7 @@ async def test_a_failing_g2p_warmup_does_not_stop_the_session(monkeypatch, caplo
     def boom(texts):
         raise RuntimeError("no g2p")
 
-    monkeypatch.setattr(agent_mod.phonetic, "keys", boom)
+    monkeypatch.setattr(voice_session.phonetic, "keys", boom)
     task = rig.run()
     await rig.until("bootstrap:scheduled")  # the interview still runs
     rig.session.emit("close", None)
@@ -1615,7 +1619,7 @@ async def test_the_wiring_hands_the_driver_the_fixers_count_only_with_a_fixer(mo
     await rig.finish(task)
     rig = _Rig(monkeypatch)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)  # after the rig, which switches the flag off
-    monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: ["k"] * len(texts))
+    monkeypatch.setattr(voice_session.phonetic, "keys", lambda texts: ["k"] * len(texts))
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     fixer = rig.session.agent._fixer
@@ -1649,8 +1653,8 @@ def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
         built.append(_PromptSTT())
         return built[-1]
 
-    monkeypatch.setattr(agent_mod, "build_stt", fake_build_stt)
-    monkeypatch.setattr(agent_mod.phonetic, "keys", lambda texts: ["k"] * len(texts))
+    monkeypatch.setattr(voice_stt, "build_stt", fake_build_stt)
+    monkeypatch.setattr(voice_session.phonetic, "keys", lambda texts: ["k"] * len(texts))
     rig = _Rig(monkeypatch)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", fixer_on)  # after the rig, which switches both off
     monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", style)
@@ -1660,7 +1664,7 @@ def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
         seen.update(kw)
         return rig.session
 
-    monkeypatch.setattr(agent_mod, "_build_orchestrator_session", build_session)
+    monkeypatch.setattr(voice_session, "_build_orchestrator_session", build_session)
     return rig, built, seen
 
 
@@ -1716,7 +1720,7 @@ async def test_layer1_needs_a_fixer(monkeypatch):
 def test_layer1_not_for_other_languages(monkeypatch):
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "natural")
-    assert agent_mod._build_dual_stt("en", agent_mod._build_asr_fixer("en")) is None
+    assert voice_stt._build_dual_stt("en", voice_stt._build_asr_fixer("en")) is None
 
 
 def test_whisper_prompt_setting_defaults_natural():  # on since Task 12 (live gate passed 13/11); "off" is still accepted
@@ -1733,9 +1737,9 @@ def test_orchestrator_session_puts_the_dual_stt_inside_the_probe(monkeypatch):
         def __init__(self, **kw) -> None:
             seen.update(kw)
 
-    monkeypatch.setattr(agent_mod, "AgentSession", Fake)
-    monkeypatch.setattr(agent_mod, "build_tts", lambda s, lang: "tts")
-    monkeypatch.setattr(agent_mod.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
+    monkeypatch.setattr(voice_agent, "AgentSession", Fake)
+    monkeypatch.setattr(voice_agent, "build_tts", lambda s, lang: "tts")
+    monkeypatch.setattr(voice_agent.silero.VAD, "load", staticmethod(lambda **kw: "vad"))
     dual = DualPromptSTT(_PromptSTT(), _PromptSTT())
     _build_orchestrator_session(SessionConfig(interview_id="iv-1", language="vi"), stt_inner=dual)
     assert isinstance(seen["stt"], ProbedSTT) and seen["stt"].wrapped_stt is dual
@@ -1748,19 +1752,19 @@ async def test_dual_window_follows_the_session_silence_threshold(monkeypatch):
     assert abs(seen["stt_inner"]._window_s - 0.95) < 1e-9  # silence_threshold_ms 1500 - the VAD's 0,55 s
     rig.session.emit("close", None)
     await rig.finish(task)
-    dual = agent_mod._build_dual_stt("vi", agent_mod._build_asr_fixer("vi"), 2.05)
+    dual = voice_stt._build_dual_stt("vi", voice_stt._build_asr_fixer("vi"), 2.05)
     assert abs(dual._window_s - 1.5) < 1e-9
 
 
 async def test_dual_is_closed_when_the_driver_fails_to_start(monkeypatch):
     closed: list[str] = []
-    real_aclose = agent_mod.DualPromptSTT.aclose
+    real_aclose = voice_stt.DualPromptSTT.aclose
 
     async def aclose(self):
         closed.append("dual")
         await real_aclose(self)
 
-    monkeypatch.setattr(agent_mod.DualPromptSTT, "aclose", aclose)
+    monkeypatch.setattr(voice_stt.DualPromptSTT, "aclose", aclose)
     _rig, _built, _seen = _layer1_rig(monkeypatch, style="natural")
     rig = _Rig(monkeypatch, start_exc=RuntimeError("boom"))  # a second rig resets both settings, so turn layer 1 back on
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
@@ -1836,7 +1840,7 @@ async def test_yielded_final_after_commit_keeps_the_turn_pending(monkeypatch, yi
 
 async def test_hallucinated_turn_clears_tracked_finals(monkeypatch):
     """Each FINAL passed the stt_node, the merged turn is an invented line: dropped, nothing left tracked."""
-    monkeypatch.setattr(agent_mod, "is_hallucination", lambda t: t.strip() == "ẢO ẢO")
+    monkeypatch.setattr(voice_agent, "is_hallucination", lambda t: t.strip() == "ẢO ẢO")
     dropped: list[int] = []
     driver, voice = _lost_rig(_CommitSess())
     voice._on_drop_turn = lambda: (dropped.append(1), driver.note_dropped_turn())  # as the worker wires it
@@ -1849,7 +1853,7 @@ async def test_hallucinated_turn_clears_tracked_finals(monkeypatch):
 
 async def test_undelivered_final_expires_and_logs_counts_only(monkeypatch, caplog):
     """A turn LiveKit silently dropped must not keep the session pending: after the TTL one warning, counts only."""
-    monkeypatch.setattr(agent_mod, "UNDELIVERED_TTL_S", 0.05)
+    monkeypatch.setattr(voice_agent, "UNDELIVERED_TTL_S", 0.05)
     voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
     with caplog.at_level(logging.INFO, logger="interview-agent"):
         await _yield_final(monkeypatch, voice, SEG1)
@@ -1865,7 +1869,7 @@ async def test_undelivered_final_expires_and_logs_counts_only(monkeypatch, caplo
 
 
 async def test_undelivered_finals_is_checked_on_every_read(monkeypatch):
-    monkeypatch.setattr(agent_mod, "UNDELIVERED_TTL_S", 0.05)
+    monkeypatch.setattr(voice_agent, "UNDELIVERED_TTL_S", 0.05)
     voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
     await _yield_final(monkeypatch, voice, SEG1)
     voice._undelivered_handle.cancel()  # no timer: only the read can expire it
@@ -1921,7 +1925,7 @@ async def test_tracking_follows_the_fixed_words(monkeypatch):
 async def test_a_long_answer_of_several_finals_is_not_reported_lost(monkeypatch, caplog):
     """I1: the expiry runs from the NEWEST FINAL. Three FINALs spread over more than the TTL, delivered as one turn
     (LiveKit commits 1.5 s after the last segment), are no loss."""
-    monkeypatch.setattr(agent_mod, "UNDELIVERED_TTL_S", 0.2)
+    monkeypatch.setattr(voice_agent, "UNDELIVERED_TTL_S", 0.2)
     voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
     parts = [" phần một của câu trả lời dài", " phần hai tiếp theo", " phần ba cuối cùng"]
     with caplog.at_level(logging.INFO, logger="interview-agent"):
@@ -1935,7 +1939,7 @@ async def test_a_long_answer_of_several_finals_is_not_reported_lost(monkeypatch,
 
 
 async def test_no_expiry_while_the_candidate_speaks_or_a_request_is_in_flight(monkeypatch, caplog):
-    monkeypatch.setattr(agent_mod, "UNDELIVERED_TTL_S", 0.05)
+    monkeypatch.setattr(voice_agent, "UNDELIVERED_TTL_S", 0.05)
     busy = {"on": True}
     voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0), busy=lambda: busy["on"])
     await _yield_final(monkeypatch, voice, SEG1)

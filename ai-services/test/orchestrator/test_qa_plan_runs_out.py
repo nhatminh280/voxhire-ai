@@ -15,7 +15,7 @@ from app.contracts import (
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import InterviewRules, TimingRules
 from app.orchestrator.fsm import transition
-from app.orchestrator.graph import Session
+from app.orchestrator.store.graph import Session
 from test.orchestrator.factories import RULES as FSM_RULES, T0, apply, at_state, make_request
 from test.orchestrator.test_live_interview import GOOD, GOOD2, Fake, make_live
 

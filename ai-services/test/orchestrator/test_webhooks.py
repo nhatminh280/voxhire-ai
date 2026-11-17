@@ -20,7 +20,7 @@ from app.contracts import (
     PrecheckResult,
     Tick,
 )
-from app.orchestrator.webhooks import NOTICE_KINDS, build_webhooks, state_reason
+from app.orchestrator.background.webhooks import NOTICE_KINDS, build_webhooks, state_reason
 from test.orchestrator.factories import RULES, S, T0, V2_T0, at_state, make_spec, oa_in_coding, run_event, v2_apply, v2_ctx
 
 JOIN = CandidateJoined(ts=V2_T0)

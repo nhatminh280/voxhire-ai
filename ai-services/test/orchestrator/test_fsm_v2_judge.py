@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.contracts import EVENT_ADAPTER, EXTERNAL_EVENTS, JudgeGroup, JudgeRecord, JudgeResult, PartSubmitted
 from app.orchestrator.fsm import transition
-from app.orchestrator.sessions import BACKEND_EVENTS
+from app.orchestrator.store.sessions import BACKEND_EVENTS
 from test.orchestrator.factories import RULES, S, V2_T0, oa_in_coding, v2_apply
 
 CODE = "def solution(a, b):\n    return a + b\n"

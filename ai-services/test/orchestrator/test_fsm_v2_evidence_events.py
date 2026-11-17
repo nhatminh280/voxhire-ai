@@ -15,9 +15,9 @@ from app.contracts import (
     RecordingTrack,
     WorkerClosed,
 )
-from app.orchestrator.auth import BACKEND_EVENTS_V2, WORKER_EVENTS_V2
+from app.orchestrator.api.auth import BACKEND_EVENTS_V2, WORKER_EVENTS_V2
 from app.orchestrator.fsm import transition
-from app.orchestrator.sessions import BACKEND_EVENTS
+from app.orchestrator.store.sessions import BACKEND_EVENTS
 from test.orchestrator.factories import RULES, S, V2_T0, at_state, v2_ctx
 
 SID = "s-screening"

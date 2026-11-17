@@ -15,11 +15,11 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import ValidationError
 
 from app.contracts import SessionCreate
-from app.orchestrator.auth import Caller, ServiceKeys, caller_for, check_actor, check_event_type
-from app.orchestrator.errors import BadRequest, Unauthorized, call as _call, safe_errors
-from app.orchestrator.sessions import SessionStore, SessionView, SessionVocabulary
+from app.orchestrator.api.auth import Caller, ServiceKeys, caller_for, check_actor, check_event_type
+from app.orchestrator.api.errors import BadRequest, Unauthorized, call as _call, safe_errors
+from app.orchestrator.store.sessions import SessionStore, SessionView, SessionVocabulary
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.orchestrator.serve_v2")
 
 CONTRACT_VERSION = "2.0"
 

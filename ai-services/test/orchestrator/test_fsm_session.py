@@ -460,7 +460,7 @@ def test_snapshot_records_its_time():
 def test_end_qa_from_the_port_reaches_the_fsm_through_the_runner():
     from app.orchestrator.adapters.mock import mock_ports
     from app.contracts import AgentReply
-    from app.orchestrator.runner import Runner
+    from app.orchestrator.store.runner import Runner
 
     class EndQa:
         def next_turn(self, ctx, trigger):

@@ -14,7 +14,7 @@ from app.contracts import (
     SessionQuestion,
 )
 from app.orchestrator.fsm import new_context, planned_qa, transition
-from app.orchestrator.v2_build import context_from_spec, effective_weights
+from app.orchestrator.store.v2_build import context_from_spec, effective_weights
 from test.orchestrator.factories import RULES, S, V2_T0, at_state, make_request, make_spec, v2_ctx
 
 

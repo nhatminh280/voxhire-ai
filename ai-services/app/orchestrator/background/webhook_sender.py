@@ -20,9 +20,9 @@ from typing import Literal, NamedTuple
 
 import httpx
 
-from app.orchestrator.outbox import Outbox, WebhookRow
+from app.orchestrator.background.outbox import Outbox, WebhookRow
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.orchestrator.webhook_sender")
 
 CONTRACT_VERSION = "2.0"
 

@@ -2,7 +2,7 @@
 
 One generic graph: wait for an event (interrupt) → apply it and every follow-up
 event the ports produce (runner) → checkpoint → wait again. The transition table
-stays in ``orchestrator/fsm.py``; the graph only drives it, so a crashed process
+stays in ``orchestrator/fsm/`` (``fsm/__init__.py``); the graph only drives it, so a crashed process
 resumes from the last checkpoint with a new graph object.
 """
 
@@ -19,8 +19,8 @@ from app.contracts import EVENT_ADAPTER, EXTERNAL_EVENTS, STORE_EVENTS, Event, I
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context
 from app.orchestrator.ports import Ports
-from app.orchestrator.runner import Runner
-from app.orchestrator.webhooks import build_webhooks
+from app.orchestrator.store.runner import Runner
+from app.orchestrator.background.webhooks import build_webhooks
 
 
 _HISTORY_PAGE = 8  # checkpoints read per call of ``Session.webhooks_since``

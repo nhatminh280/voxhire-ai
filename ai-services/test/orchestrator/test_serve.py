@@ -13,9 +13,9 @@ from app.contracts import SeniorityLevel
 from app.orchestrator import serve
 from app.orchestrator.config import TimingRules
 from app.orchestrator.adapters.mock import mock_ports
-from app.orchestrator.registry import MemoryRegistry
+from app.orchestrator.store.registry import MemoryRegistry
 from app.orchestrator.serve import _asr_log_route, _server_config, build_app, postgres_checkpointer
-from app.orchestrator.sessions import V1_VIEW_FIELDS, SessionStore
+from app.orchestrator.store.sessions import V1_VIEW_FIELDS, SessionStore
 from test.orchestrator.factories import FakeClock, make_request
 
 # Contract body: the server sets scheduled_at, so the client never sends it.
@@ -310,7 +310,7 @@ def test_v1_is_the_default_contract(client):
 def test_v1_500_log_has_no_error_message(client, monkeypatch, caplog):
     """v1 keeps its 500 body; the log names the cause's class only (the message can quote candidate text)."""
     import logging
-    from app.orchestrator.graph import Session
+    from app.orchestrator.store.graph import Session
     client.post("/sessions", json=BODY)
     client.post("/sessions/int-1/events", json=JOINED)
 

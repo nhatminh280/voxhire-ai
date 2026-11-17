@@ -22,7 +22,7 @@ from app.contracts import (
     Tick,
 )
 from app.orchestrator.fsm import is_v2, transition
-from app.orchestrator.sessions import BACKEND_EVENTS
+from app.orchestrator.store.sessions import BACKEND_EVENTS
 from test.orchestrator.factories import RULES, S, V2_T0, at_state, make_spec, oa_in_coding, v2_apply, v2_ctx
 
 JOIN = CandidateJoined(ts=V2_T0)
