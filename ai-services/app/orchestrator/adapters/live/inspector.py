@@ -310,26 +310,33 @@ def _scorecard(inp: InspectorInput, report: dict) -> ScoreCard:
     )
 
 
-def _scrubbed(
-    inp: InspectorInput, language: str
-) -> tuple[InspectorInput, list[Hit]]:
-    """``inp`` with grader-injection sentences replaced (candidate turns and
-    submitted code), and what was removed. The model and the quote check
-    both read the cleaned copy, so a removed sentence cannot be evidence."""
+def _hits(source, index: int, scrub) -> list[Hit]:
+    return [Hit(source, index, r) for r in scrub.removed] + [
+        Hit(source, index, f, removed=False) for f in scrub.flagged
+    ]
+
+
+def _scrubbed(inp: InspectorInput) -> tuple[InspectorInput, list[Hit]]:
+    """``inp`` with sure grader-injection sentences replaced (candidate turns
+    and submitted code), and every hit (removed or only flagged). The model
+    and the quote check both read the cleaned copy, so a removed sentence
+    cannot be evidence."""
     hits: list[Hit] = []
     turns = []
     for i, turn in enumerate(inp.transcript.turns):
         if turn.role == "candidate":
-            content, removed = scrub_turn(turn.content, language)
-            hits += [Hit("turn", i, r) for r in removed]
-            if removed:
-                turn = turn.model_copy(update={"content": content})
+            scrub = scrub_turn(turn.content)
+            hits += _hits("turn", i, scrub)
+            if scrub.removed:
+                turn = turn.model_copy(update={"content": scrub.text})
         turns.append(turn)
     results = []
     for res in inp.problem_results:
-        code, removed = scrub_code(res.code, language)
-        hits += [Hit("code", res.index, r) for r in removed]
-        results.append(res.model_copy(update={"code": code}) if removed else res)
+        scrub = scrub_code(res.code)
+        hits += _hits("code", res.index, scrub)
+        results.append(
+            res.model_copy(update={"code": scrub.text}) if scrub.removed else res
+        )
     if not hits:
         return inp, []
     transcript = inp.transcript.model_copy(update={"turns": turns})
@@ -426,12 +433,13 @@ class LiveInspector:
         client = build_metered_chat_client(
             settings, self._budget, self._logger, inp.interview_id
         )
-        clean, hits = _scrubbed(inp, self._language)
+        clean, hits = _scrubbed(inp)
         if hits:
             logger.info(
-                "inspector %s: %d injected sentence(s) filtered",
+                "inspector %s: injection removed=%d flagged=%d",
                 inp.interview_id,
-                len(hits),
+                sum(1 for h in hits if h.removed),
+                sum(1 for h in hits if not h.removed),
             )
         try:
             response = asyncio.run(
