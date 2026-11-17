@@ -1,0 +1,135 @@
+{
+  "id": "p-0022",
+  "version": 1,
+  "title": {
+    "vi": "Cân lại đoàn tàu hàng",
+    "en": "Freight Yard Rebalancing"
+  },
+  "statement": {
+    "vi": "Một bãi dồn tàu tiếp nhận một đoàn tàu hàng gồm `n` toa xếp thành một hàng phía sau đầu máy. Toa thứ `i` (đếm từ đầu máy, bắt đầu từ `0`) chở `loads[i]` tấn hàng; nhiều toa có thể chở cùng một khối lượng.\n\nĐể cân lại đoàn tàu, bãi thực hiện các **lượt cân toa**. Một lượt diễn ra như sau:\n\n1. Trưởng bãi đọc khối lượng `w` của toa ở cuối đoàn (toa xa đầu máy nhất).\n2. Mọi toa chở **nhiều hơn hẳn** `w` tấn được tách ra và kéo sang một bên.\n3. Các toa ở lại (chở không quá `w` tấn, trong đó có chính toa cuối) dồn sát lại phía sau đầu máy, giữ nguyên thứ tự tương đối giữa chúng.\n4. Các toa đã kéo sang bên được móc lại phía sau chúng, cũng giữ nguyên thứ tự tương đối như trước lượt.\n\nVí dụ, với `[3, 8, 1, 6, 4]`, toa cuối chở `4` nên các toa chở `8` và `6` bị tách ra, và đoàn tàu trở thành `[3, 1, 4, 8, 6]`.\n\nBãi cứ thực hiện hết lượt này đến lượt khác. Sớm hay muộn sẽ có một lượt để nguyên dãy khối lượng như cũ, và từ đó trở đi không lượt nào làm thay đổi gì nữa.\n\nViết hàm `solution(loads)` trả về số `k` nhỏ nhất sao cho sau `k` lượt đoàn tàu không còn thay đổi nữa, nói cách khác là số lượt thật sự làm thay đổi dãy khối lượng. Nếu ngay lượt đầu tiên đã không thay đổi gì thì đáp án là `0`.",
+    "en": "A freight yard receives a train of `n` wagons standing in a row behind the locomotive. Wagon `i` (counted from the locomotive, starting at `0`) carries `loads[i]` tonnes of cargo; several wagons may carry the same amount.\n\nTo even out the train, the yard runs **rebalancing passes**. One pass works like this:\n\n1. The yard master reads the load `w` of the wagon at the very end of the train (the one farthest from the locomotive).\n2. Every wagon carrying **strictly more** than `w` tonnes is uncoupled and pulled aside.\n3. The wagons that stay (those carrying at most `w` tonnes, the end wagon itself among them) close up behind the locomotive, keeping their relative order.\n4. The wagons that were pulled aside are coupled back on behind them, also keeping the relative order they had before the pass.\n\nFor example, for loads `[3, 8, 1, 6, 4]` the end wagon carries `4`, so the wagons carrying `8` and `6` are pulled aside and the train becomes `[3, 1, 4, 8, 6]`.\n\nThe yard keeps running passes one after another. Sooner or later a pass leaves the sequence of loads exactly as it was, and from then on no pass changes anything.\n\nWrite a function `solution(loads)` that returns the smallest number `k` such that after `k` passes the train no longer changes, in other words the number of passes that actually change the sequence of loads. If the very first pass already changes nothing, the answer is `0`."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (O(n) thời gian, O(1) bộ nhớ thêm): duyệt dãy khối lượng từ cuối đoàn về phía đầu máy, giữ khối lượng lớn nhất đã gặp (bắt đầu bằng toa cuối). Mỗi khối lượng lớn hơn hẳn giá trị lớn nhất đó cộng 1 vào đáp án và trở thành giá trị lớn nhất mới. Vì sao: một lượt với ngưỡng w = toa cuối đưa đúng các toa > w ra sau, giữ thứ tự ban đầu, nên toa cuối mới là toa nặng hơn w nằm xa đầu máy nhất, tức là \"kỷ lục\" chặt tiếp theo khi đọc từ cuối. Mọi toa bên phải nó đều ≤ w, nên quy nạp: lượt thứ j kết thúc bằng kỷ lục chặt thứ j tính từ cuối; khi toa cuối là khối lượng lớn nhất thì lượt không dịch chuyển gì. Vậy đáp án là số chỉ số i < n - 1 có loads[i] > max(loads[i+1:]).\nGợi ý: (1) Chạy tay vài lượt trên một đoàn nhỏ: sau mỗi lượt toa nào đứng cuối? (2) Khối lượng của toa cuối có thể giảm giữa hai lượt không? Toa cuối mới nằm ở đâu trong đoàn ban đầu? (3) Khi nào chắc chắn một lượt không thay đổi gì?\nBẫy hay gặp: mô phỏng từng lượt (O(n) mỗi lượt, tới n - 1 lượt với đoàn giảm chặt: O(n^2), quá chậm với 2·10^5); dùng >= thay vì > (khối lượng bằng giá trị lớn nhất hiện tại không phải kỷ lục mới: [5, 1, 5] cho 0); nghĩ rằng đoàn tàu cuối cùng phải được sắp xếp (không cần: [5, 1, 5] không bao giờ đổi); so mỗi toa với toa bên phải thay vì với giá trị lớn nhất đang giữ (đếm số chỗ giảm: [6, 1, 5, 2, 9, 3] cho 1, không phải 3); đếm cả chính toa cuối (lệch 1); xử lý đặc biệt sai khi khối lượng lớn nhất xuất hiện nhiều lần (ví dụ trả 1 cho [2, 2, 1, 2]).",
+    "en": "Solution (O(n) time, O(1) extra memory): scan the loads from the end towards the locomotive, keeping the largest load seen so far (start with the last load). Every load strictly larger than that running maximum adds one to the answer and becomes the new maximum. Why: a pass with threshold w = the last load moves exactly the loads > w to the back, in their original order, so the new last wagon is the rightmost wagon heavier than w, i.e. the next strict maximum when reading from the end. Every wagon to its right weighed at most w, so by induction pass j ends with the j-th strict record read from the end; once the last load is the overall maximum a pass moves nothing. Hence the answer is the number of indices i < n - 1 with loads[i] > max(loads[i+1:]).\nHints: (1) Run the passes by hand on a small train: which wagon ends up last after each pass? (2) Can the load of the last wagon decrease from one pass to the next? Where was the new last wagon in the original train? (3) When is a pass guaranteed to change nothing?\nCommon pitfalls: simulating the passes (O(n) per pass and up to n - 1 passes on a strictly decreasing train: O(n^2), too slow at 2*10^5); using >= instead of > (a load equal to the running maximum is not a new record: [5, 1, 5] gives 0); assuming the train ends sorted (it need not: [5, 1, 5] never changes); comparing each load with its right neighbour instead of the running maximum (counts descents: [6, 1, 5, 2, 9, 3] gives 1, not 3); counting the last wagon itself (off by one); special-casing copies of the maximum load (e.g. answering 1 for [2, 2, 1, 2])."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": [
+    "array-string",
+    "greedy"
+  ],
+  "skills": [
+    "arrays",
+    "suffix-maximum",
+    "greedy",
+    "invariants"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "loads",
+        "type": "list[int]"
+      }
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 ≤ n = len(loads) ≤ 2·10^5; 1 ≤ loads[i] ≤ 10^9. Các khối lượng có thể trùng nhau.",
+    "en": "1 ≤ n = len(loads) ≤ 2·10^5; 1 ≤ loads[i] ≤ 10^9. Loads may repeat."
+  },
+  "limits": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 200000
+    },
+    {
+      "name": "loads[i]",
+      "min": 1,
+      "max": 1000000000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          6,
+          2,
+          9,
+          4,
+          7,
+          5
+        ]
+      ],
+      "output": 2,
+      "explanation": {
+        "vi": "Lượt 1: toa cuối chở 5, các toa 6, 9, 7 bị tách ra, đoàn thành [2, 4, 5, 6, 9, 7]. Lượt 2: toa cuối chở 7, toa 9 bị tách ra, đoàn thành [2, 4, 5, 6, 7, 9]. Lượt 3: toa cuối chở 9, không toa nào nặng hơn nên không có gì thay đổi. Có 2 lượt làm thay đổi đoàn tàu.",
+        "en": "Pass 1: the end wagon carries 5, so the wagons 6, 9, 7 are pulled aside and the train becomes [2, 4, 5, 6, 9, 7]. Pass 2: the end wagon carries 7, the wagon 9 is pulled aside and the train becomes [2, 4, 5, 6, 7, 9]. Pass 3: the end wagon carries 9, nothing is heavier, so nothing changes. Two passes changed the train."
+      }
+    },
+    {
+      "inputs": [
+        [
+          4,
+          4,
+          7,
+          4
+        ]
+      ],
+      "output": 1,
+      "explanation": {
+        "vi": "Lượt 1: toa cuối chở 4; chỉ toa chở 7 nặng hơn hẳn (các toa chở đúng 4 ở lại), đoàn thành [4, 4, 4, 7]. Lượt 2: toa cuối chở 7, không có gì thay đổi. Đáp án 1.",
+        "en": "Pass 1: the end wagon carries 4; only the wagon with 7 is strictly heavier (the wagons with exactly 4 stay), so the train becomes [4, 4, 4, 7]. Pass 2: the end wagon carries 7 and nothing changes. The answer is 1."
+      }
+    },
+    {
+      "inputs": [
+        [
+          5,
+          1,
+          5
+        ]
+      ],
+      "output": 0,
+      "explanation": {
+        "vi": "Toa cuối chở 5 và không toa nào chở nhiều hơn hẳn 5, nên ngay lượt đầu tiên đã không có gì thay đổi, dù đoàn tàu chưa được sắp xếp. Đáp án 0.",
+        "en": "The end wagon carries 5 and no wagon carries strictly more than 5, so the very first pass changes nothing, even though the train is not sorted. The answer is 0."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1591_B. Array Eversion",
+    "url": "https://codeforces.com/contest/1591/problem/B",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1591B \"Array Eversion\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null,
+  "step6_exclusions": [
+    {"solution": "correct/018", "reason": "Sai khi phần tử cuối là giá trị lớn nhất và giá trị đó cũng xuất hiện trước một phần tử nhỏ hơn (ví dụ [5, 1, 5]: trả 1 thay vì 0); trượt cả test gốc generated/050 của nguồn. Theo nguyên tắc người dùng 17/11/2026: code chỉ cần qua test, sai thì trượt."}
+  ]
+}
