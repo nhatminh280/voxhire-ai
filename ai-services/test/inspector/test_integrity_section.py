@@ -128,6 +128,45 @@ def test_markdown_empty():
     assert "## Interview Integrity" in en
 
 
+def test_block_ignores_invalid_decisions():
+    a = _cp("tab_switch", 10, 12)
+    for bad in ("Confirmed", "pending", ""):
+        block = integrity_block([a], {a.checkpoint_id: bad})
+        assert block["review"] == "pending"
+        assert block["checkpoints"][0]["decision"] is None
+
+
+def test_block_same_id_keeps_last_copy_and_ties_sort_by_id():
+    old, grown = _cp("tab_switch", 10, 12, n=2), _cp("tab_switch", 10, 20, n=5)
+    block = integrity_block([old, grown])
+    assert block["counts"] == {"tab_switch": 5}
+    assert [c["end_s"] for c in block["checkpoints"]] == [20]
+    q1, q2 = _cp("gaze_away", 5, 6), _cp("code_paste", 5, 6)
+    ids = [c["checkpoint_id"] for c in integrity_block([q1, q2])["checkpoints"]]
+    assert ids == sorted(ids)
+
+
+def test_markdown_done_status_and_totals():
+    a, b = _cp("tab_switch", 10, 12, n=1), _cp("gaze_away", 30, 33, n=2)
+    both = {a.checkpoint_id: "confirmed", b.checkpoint_id: "dismissed"}
+    vi = integrity_markdown(integrity_block([a, b], both), "vi")
+    assert vi.startswith("## Liêm chính buổi phỏng vấn\n")
+    assert "**Trạng thái:** Đã xem lại xong" in vi
+    assert (
+        "**Tổng:** 2 mốc · Chuyển tab: 1 tín hiệu · "
+        "Nhìn ra ngoài màn hình: 2 tín hiệu" in vi
+    )
+    en = integrity_markdown(integrity_block([a], {a.checkpoint_id: "confirmed"}), "en")
+    assert "**Status:** Review complete" in en
+    assert "**Total:** 1 checkpoint · Tab switch: 1 signal" in en
+
+
+def test_markdown_kind_newline_stays_on_one_row():
+    md = integrity_markdown(integrity_block([_cp("a\nb", 10, 12)]))
+    assert "| a b |" in md
+    assert not any(line == "b |" or line.startswith("b ") for line in md.splitlines())
+
+
 def test_markdown_omits_note():
     block = integrity_block([_cp("tab_switch", 10, 12, note="bí mật")])
     assert "bí mật" not in integrity_markdown(block, "vi")

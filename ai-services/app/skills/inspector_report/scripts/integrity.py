@@ -26,6 +26,7 @@ _DECISION = {
     "dismissed": ("Dismissed", "Bỏ qua"),
     None: ("Not reviewed", "Chưa xem"),
 }
+_VALID_DECISIONS = ("confirmed", "dismissed")
 
 _L = {
     "en": {
@@ -76,13 +77,18 @@ def integrity_block(
 
     Superseded marks are skipped, the rest sorted by ``start_s``; ``counts``
     sums ``n_signals`` per kind; ``review`` is ``"done"`` once every kept mark
-    has a decision (or there is none). Decisions for unknown ids are ignored.
+    has a decision (or there is none). Decisions for unknown ids, and values
+    other than ``confirmed`` / ``dismissed``, are ignored. A ``checkpoint_id``
+    given twice keeps its last copy (a grown mark replaces the old one).
     ``reviewed_by`` / ``reviewed_at`` are left for the caller to fill.
     """
-    decisions = decisions or {}
+    decisions = {
+        k: v for k, v in (decisions or {}).items() if v in _VALID_DECISIONS
+    }
+    latest = {c.checkpoint_id: c for c in checkpoints}
     kept = sorted(
-        (c for c in checkpoints if c.superseded_by is None),
-        key=lambda c: c.start_s,
+        (c for c in latest.values() if c.superseded_by is None),
+        key=lambda c: (c.start_s, c.checkpoint_id),
     )
     counts: dict[str, int] = {}
     for c in kept:
@@ -121,7 +127,15 @@ def _clock(seconds: float) -> str:
 
 def _kind(kind: str, idx: int) -> str:
     label = _KIND[kind][idx] if kind in _KIND else kind
+    label = " ".join(label.split())  # a newline would split the table row
     return label.replace("|", "\\|")
+
+
+def _count(n: int, noun: str, lang: str) -> str:
+    """``n noun``; English drops the plural ``s`` for one."""
+    if lang == "en" and n == 1:
+        noun = noun[:-1]
+    return f"{n} {noun}"
 
 
 def integrity_markdown(block: dict, language: str | None = "vi") -> str:
@@ -143,18 +157,19 @@ def integrity_markdown(block: dict, language: str | None = "vi") -> str:
         else t["pending"].format(k=decided, n=len(rows))
     )
     totals = " · ".join(
-        f"{_kind(k, idx)}: {v} {t['signals']}" for k, v in block["counts"].items()
+        f"{_kind(k, idx)}: {_count(v, t['signals'], lang)}"
+        for k, v in block["counts"].items()
     )
     lines += [
         f"**{t['status']}:** {status}",
         "",
-        f"**{t['total']}:** {len(rows)} {t['marks']} · {totals}",
+        f"**{t['total']}:** {_count(len(rows), t['marks'], lang)} · {totals}",
         "",
         t["head"],
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for i, r in enumerate(rows, 1):
-        duration = round(r["end_s"] - r["start_s"])
+        duration = math.floor(r["end_s"] - r["start_s"] + 0.5)
         lines.append(
             f"| {i} | {_clock(r['start_s'])} | {duration} s "
             f"| {_kind(r['kind'], idx)} | {r['n_signals']} "
