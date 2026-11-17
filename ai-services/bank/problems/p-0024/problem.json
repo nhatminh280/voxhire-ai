@@ -1,0 +1,202 @@
+{
+  "id": "p-0024",
+  "version": 1,
+  "title": {
+    "vi": "Tín hiệu đi vòng trên bo mạch thử",
+    "en": "Signal Detours on a Test Board"
+  },
+  "statement": {
+    "vi": "Một phòng thí nghiệm điện tử thử mạch mẫu trên một tấm bo vuông có hai góc đối diện ở (0, 0) và (10^6, 10^6) (toạ độ tính bằng micromet). Các đường mạch đồng mảnh chạy thẳng suốt tấm bo:\n\n- mỗi giá trị `x` trong `v_traces` là một **đường mạch dọc** nối (x, 0) với (x, 10^6);\n- mỗi giá trị `y` trong `h_traces` là một **đường mạch ngang** nối (0, y) với (10^6, y).\n\nCả hai danh sách đều tăng ngặt, bắt đầu bằng 0 và kết thúc bằng 10^6, nên bốn cạnh của tấm bo cũng là đường mạch.\n\nMột kỹ thuật viên đã kẹp các đầu dò đo lên đường mạch: `probes[p] = [x, y]` là vị trí của đầu dò `p`. Mỗi đầu dò chạm ít nhất một đường mạch (`x` của nó thuộc `v_traces`, hoặc `y` của nó thuộc `h_traces`, hoặc cả hai), và không có hai đầu dò nào trùng vị trí.\n\nTín hiệu thử chỉ đi dọc theo các đường mạch, theo cả hai chiều, và có thể rẽ từ đường này sang đường kia tại chỗ hai đường mạch cắt nhau. Với hai đầu dò, gọi **độ dài theo mạch** là độ dài đường đi ngắn nhất giữa chúng mà chỉ đi trên các đường mạch, và **khoảng cách lưới** là |x1 − x2| + |y1 − y2|. Độ dài theo mạch không bao giờ nhỏ hơn khoảng cách lưới; khi nó **lớn hơn hẳn**, hai đầu dò tạo thành một **cặp đi vòng**.\n\nViết hàm `solution(v_traces, h_traces, probes)` trả về số cặp đi vòng. Cặp không có thứ tự: đầu dò p với q và q với p là cùng một cặp.",
+    "en": "An electronics lab tests prototypes on a square board whose corners are at (0, 0) and (10^6, 10^6) (coordinates in micrometres). Thin copper traces run straight across the entire board:\n\n- every value `x` in `v_traces` is a **vertical trace** from (x, 0) to (x, 10^6);\n- every value `y` in `h_traces` is a **horizontal trace** from (0, y) to (10^6, y).\n\nBoth lists are strictly increasing, start with 0 and end with 10^6, so the four edges of the board are traces as well.\n\nA technician has clipped measuring probes onto the traces: `probes[p] = [x, y]` is the position of probe `p`. Every probe touches at least one trace (its `x` is in `v_traces`, or its `y` is in `h_traces`, or both), and no two probes are at the same position.\n\nA test signal travels only along the traces, in either direction, and can turn from one trace onto another wherever two traces cross. For two probes, let the **trace length** be the length of the shortest route between them that stays on the traces, and let the **grid gap** be |x1 − x2| + |y1 − y2|. The trace length is never smaller than the grid gap; when it is **strictly greater**, the two probes form a **detour pair**.\n\nWrite a function `solution(v_traces, h_traces, probes)` that returns the number of detour pairs. Pairs are unordered: probes p and q are the same pair as q and p."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: phân loại từng đầu dò. Đầu dò nằm ở chỗ giao (x thuộc v_traces VÀ y thuộc h_traces) không bao giờ thuộc cặp đi vòng, và đầu dò chỉ nằm trên đường dọc không bao giờ tạo cặp đi vòng với đầu dò chỉ nằm trên đường ngang (đi theo đường của mình tới chỗ giao với đường của đầu dò kia rồi đi tiếp theo đường đó: độ dài = khoảng cách lưới). Hai đầu dò cùng chỉ nằm trên đường dọc tạo cặp đi vòng đúng khi chúng nằm hẳn bên trong cùng một dải ngang (giữa cùng hai giá trị liên tiếp của h_traces) và trên hai đường dọc khác nhau: mọi đường đi đều phải ra khỏi dải qua đường ngang dưới hoặc trên, tốn thêm; mọi trường hợp khác đều có đường hình chữ L hoặc chữ Z dài đúng khoảng cách lưới. Xoay 90 độ thì tương tự cho đầu dò chỉ nằm trên đường ngang. Vậy: với mỗi đầu dò chỉ-dọc, tìm chỉ số dải bằng tìm kiếm nhị phân trên h_traces (và ngược lại), sắp xếp các cặp (dải, đường), rồi quét mỗi dải một lần: cộng C(cnt, 2) của dải và trừ C(c, 2) cho mỗi nhóm c đầu dò cùng một đường. Thời gian O((n + m + k) log), bộ nhớ phụ O(k); dùng bảng băm theo khoá (dải, đường) thay cho sắp xếp cũng được.\nGợi ý: (1) Khi nào đường đi theo mạch dài hơn hẳn |dx| + |dy|? Thử hai đầu dò trên cùng một đường, trên hai đường cắt nhau, trên hai đường song song. (2) Những đầu dò nào không bao giờ thuộc cặp đi vòng? (3) Gom các đầu dò còn lại theo dải chứa chúng: đếm số cặp nằm trên hai đường KHÁC nhau trong một nhóm thế nào mà không xét từng cặp?\nBẫy hay gặp: coi đầu dò ở chỗ giao là đầu dò chỉ-dọc (nó bị gom nhầm vào dải bên cạnh); đếm cả cặp cùng một đường; trộn đầu dò chỉ-dọc với chỉ-ngang vào một nhóm; lệch một ở chỉ số dải (bisect_left hay bisect_right khi toạ độ trùng đúng một đường); đáp án lên tới khoảng 4,5 * 10^10, tràn số nguyên 32 bit (trong JavaScript đừng dùng phép toán bit trên biến đếm); xét mọi cặp là O(k^2), quá chậm với k = 3 * 10^5.",
+    "en": "Solution: classify every probe. A probe on a crossing (x in v_traces AND y in h_traces) is never in a detour pair, and a probe that is only on a vertical trace never forms one with a probe that is only on a horizontal trace (walk along your own trace to where it crosses the other probe's trace, then along that trace: route = grid gap). Two probes that are both only on vertical traces form a detour pair exactly when they lie strictly inside the same horizontal strip (between the same two consecutive values of h_traces) and on different vertical traces: every route has to leave the strip through its lower or upper trace, which costs extra; in all other cases an L- or Z-shaped route equals the grid gap. The same holds, rotated, for probes only on horizontal traces. So: for each vertical-only probe find its strip index with a binary search over h_traces (and vice versa), sort the (strip, trace) pairs, and scan each strip once: add C(cnt, 2) for the strip and subtract C(c, 2) for every run of c probes on the same trace. O((n + m + k) log) time, O(k) extra memory; a hash map keyed by (strip, trace) instead of sorting also works.\nHints: (1) When can a route be strictly longer than |dx| + |dy|? Try two probes on the same trace, on two crossing traces, on two parallel traces. (2) Which probes can never be part of a detour pair? (3) Group the remaining probes by the strip they lie in: how do you count the pairs on DIFFERENT traces inside a group without looking at every pair?\nCommon pitfalls: treating a probe on a crossing as a vertical-only probe (it then gets grouped with a neighbouring strip); counting pairs that share a trace; mixing vertical-only and horizontal-only probes in one group; an off-by-one in the strip index (bisect_left vs bisect_right for a coordinate exactly on a trace); the answer reaches about 4.5 * 10^10, which overflows 32-bit integers (in JavaScript, no bitwise tricks on the count); checking every pair is O(k^2), far too slow for k = 3 * 10^5."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": [
+    "sorting-binary-search",
+    "two-pointers-sliding-window"
+  ],
+  "skills": [
+    "sorting",
+    "binary-search",
+    "counting",
+    "grid-geometry"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "v_traces",
+        "type": "list[int]"
+      },
+      {
+        "name": "h_traces",
+        "type": "list[int]"
+      },
+      {
+        "name": "probes",
+        "type": "list[list[int]]"
+      }
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "2 ≤ len(v_traces) ≤ 2 · 10^5; 2 ≤ len(h_traces) ≤ 2 · 10^5; 2 ≤ len(probes) ≤ 3 · 10^5. 0 = v_traces[0] < v_traces[1] < … < v_traces[-1] = 10^6, tương tự cho h_traces. Mỗi đầu dò là [x, y] với 0 ≤ x, y ≤ 10^6 và x thuộc v_traces hoặc y thuộc h_traces (hoặc cả hai); mọi đầu dò đôi một khác vị trí.",
+    "en": "2 ≤ len(v_traces) ≤ 2 · 10^5; 2 ≤ len(h_traces) ≤ 2 · 10^5; 2 ≤ len(probes) ≤ 3 · 10^5. 0 = v_traces[0] < v_traces[1] < … < v_traces[-1] = 10^6, and likewise for h_traces. Each probe is [x, y] with 0 ≤ x, y ≤ 10^6 and x in v_traces or y in h_traces (or both); all probes are at pairwise distinct positions."
+  },
+  "limits": [
+    {
+      "name": "len(v_traces)",
+      "min": 2,
+      "max": 200000
+    },
+    {
+      "name": "len(h_traces)",
+      "min": 2,
+      "max": 200000
+    },
+    {
+      "name": "len(probes)",
+      "min": 2,
+      "max": 300000
+    },
+    {
+      "name": "coordinate (trace or probe)",
+      "min": 0,
+      "max": 1000000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          0,
+          2,
+          7,
+          1000000
+        ],
+        [
+          0,
+          6,
+          1000000
+        ],
+        [
+          [
+            2,
+            1
+          ],
+          [
+            7,
+            4
+          ],
+          [
+            2,
+            3
+          ],
+          [
+            5,
+            6
+          ],
+          [
+            7,
+            6
+          ],
+          [
+            0,
+            9
+          ],
+          [
+            4,
+            0
+          ]
+        ]
+      ],
+      "output": 3,
+      "explanation": {
+        "vi": "Ba đầu dò [2, 1], [2, 3] (đường dọc x = 2) và [7, 4] (đường dọc x = 7) nằm giữa hai đường ngang y = 0 và y = 6. Với [2, 1] và [7, 4], khoảng cách lưới là 5 + 3 = 8, nhưng tín hiệu phải xuống y = 0 hoặc lên y = 6 mới sang được đường x = 7: đường ngắn nhất dài 1 + 5 + 4 = 10 > 8, nên đây là cặp đi vòng; [2, 3] và [7, 4] cũng vậy (khoảng cách 6, đường ngắn nhất 3 + 5 + 2 = 10). [2, 1] và [2, 3] cùng một đường nên không đi vòng. [5, 6] và [4, 0] nằm trên hai đường ngang y = 6 và y = 0, giữa hai đường dọc x = 2 và x = 7: khoảng cách lưới 1 + 6 = 7, đường ngắn nhất 3 + 6 + 2 = 11 (qua x = 2), nên là cặp thứ ba. [7, 6] ở chỗ giao, [0, 9] một mình phía trên y = 6; không còn cặp nào khác. Đáp án 3.",
+        "en": "Probes [2, 1], [2, 3] (trace x = 2) and [7, 4] (trace x = 7) lie between the horizontal traces y = 0 and y = 6. For [2, 1] and [7, 4] the grid gap is 5 + 3 = 8, but the signal must first go down to y = 0 or up to y = 6 to reach trace x = 7: the shortest route is 1 + 5 + 4 = 10 > 8, so this is a detour pair; so is [2, 3] with [7, 4] (gap 6, shortest route 3 + 5 + 2 = 10). [2, 1] and [2, 3] share a trace, so no detour. [5, 6] and [4, 0] sit on the horizontal traces y = 6 and y = 0 between the vertical traces x = 2 and x = 7: grid gap 1 + 6 = 7, shortest route 3 + 6 + 2 = 11 (via x = 2), the third pair. [7, 6] is on a crossing and [0, 9] is alone above y = 6; no other pair needs a detour. The answer is 3."
+      }
+    },
+    {
+      "inputs": [
+        [
+          0,
+          1000000
+        ],
+        [
+          0,
+          500,
+          1000000
+        ],
+        [
+          [
+            0,
+            100
+          ],
+          [
+            1000000,
+            200
+          ],
+          [
+            0,
+            500
+          ],
+          [
+            300,
+            500
+          ],
+          [
+            1000000,
+            800
+          ],
+          [
+            0,
+            900
+          ],
+          [
+            700,
+            0
+          ]
+        ]
+      ],
+      "output": 3,
+      "explanation": {
+        "vi": "Chỉ có hai đường dọc là hai cạnh x = 0 và x = 10^6. [0, 100] và [10^6, 200] cùng nằm dưới đường ngang y = 500, trên hai cạnh khác nhau: khoảng cách lưới 10^6 + 100, nhưng đường ngắn nhất phải đi qua y = 0 và dài 100 + 10^6 + 200 = 10^6 + 300, nên là cặp đi vòng. Tương tự [10^6, 800] và [0, 900] phía trên y = 500 (đường ngắn nhất qua y = 10^6 dài 10^6 + 300 > 10^6 + 100). [300, 500] và [700, 0] nằm trên hai đường ngang y = 500 và y = 0: khoảng cách lưới 400 + 500 = 900, đường ngắn nhất qua x = 0 dài 300 + 500 + 700 = 1500. [0, 500] ở chỗ giao; [0, 100] và [0, 900] cùng một đường; [0, 100] và [10^6, 800] bị đường y = 500 ngăn cách nên đi được đúng khoảng cách lưới. Đáp án 3.",
+        "en": "The only vertical traces are the board edges x = 0 and x = 10^6. [0, 100] and [10^6, 200] are both below the horizontal trace y = 500, on different edges: the grid gap is 10^6 + 100, but the shortest route goes through y = 0 and is 100 + 10^6 + 200 = 10^6 + 300 long, so they form a detour pair. Likewise [10^6, 800] and [0, 900] above y = 500 (shortest route via y = 10^6 is 10^6 + 300 > 10^6 + 100). [300, 500] and [700, 0] are on the horizontal traces y = 500 and y = 0: grid gap 400 + 500 = 900, shortest route via x = 0 is 300 + 500 + 700 = 1500. [0, 500] is on a crossing; [0, 100] and [0, 900] share a trace; [0, 100] and [10^6, 800] are separated by the trace y = 500, so a route of exactly the grid gap exists. The answer is 3."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1569_D. Inconvenient Pairs",
+    "url": "https://codeforces.com/contest/1569/problem/D",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1569D \"Inconvenient Pairs\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
