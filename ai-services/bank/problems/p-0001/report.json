@@ -1,0 +1,911 @@
+{
+ "status": "fail",
+ "fail_reasons": [
+  "step6: 6 of 40 correct solutions are falsely rejected (15.0% > 1%; the tests, the checker or the time limit may be wrong): solutions/correct/008.py on edge/016, solutions/correct/010.py on edge/016, solutions/correct/012.java on edge/016, solutions/correct/017.py on edge/016, solutions/correct/031.py on edge/016"
+ ],
+ "problem_id": "p-0001",
+ "version": 1,
+ "languages": [
+  "python",
+  "javascript"
+ ],
+ "package_files": {
+  "problem.json": "487a22e1ea2214ec7d3d8d1272bb21b5d971781a81995e5bd86e9a201ea75b82",
+  "adapter.py": "d270145a6496d810baf1356603f0119ef5bac45eaa0f9a6187f48d54a3e89bd8",
+  "source.lock.json": "cd9a862417f3aea7c190daece0851dc82e6dc2716081c330139e141a605fd56b",
+  "refs/brute.py": "fa64d6692d10bc6d4094d94dc6174ba04a859278adf3d21ac3abb8f6f80eb37a",
+  "refs/ref_a.js": "19972e5547de081aa176e995e9096aba9153e2c80d3903360a38f9516ff2691c",
+  "refs/ref_a.py": "8238e2be8be49fd36e38e986738ba7c44676ddea63e39ceb6fa3e85da1ebc98b",
+  "gen/generator.py": "d9683cd47dfb7800bc834af03bb4c7e6fbb8a49b3e1e8049847a7aee5f85c207",
+  "gen/validator.py": "edeccb1fd5951ef95b706e56e51633049bd46933de2e2ac9d6dc043f2d0815e7",
+  "wrong/slow.js": "e3a1090b913c62faaa0b046be27fc6a3f578d28593e416317993d53d6f5a1a2b",
+  "wrong/slow.py": "a96a4e688a366e9894abaa62a0be2f7bba53ab32036a074a508419ece2b50861",
+  "variant/solution_check.py": "d7f3cd55d8e16f13d58375c86266b72202cd75c1c010a0fb3e953d67ae9b73a0"
+ },
+ "tests_digest": "787290690bc115f9d5df561cffb57fa2233dabbb668ff42da8913bd7cc7ccd4b",
+ "judge": {
+  "version": "1.0.0",
+  "build_id": "81178b69d6ed6547"
+ },
+ "dataset": {
+  "name": "deepmind/code_contests",
+  "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+  "license": "cc-by-4.0",
+  "split": "test",
+  "file_sha256": "aa426cbdb202bf8703b658bcb31fd1878ca7cfd33ca07d3b703dc94ca6a2b651"
+ },
+ "verified_at": "2026-11-17T00:37:47Z",
+ "judge_calls": {
+  "run": 99,
+  "run_stdin": 261,
+  "total": 360
+ },
+ "steps": {
+  "load": {
+   "seconds": 0.046,
+   "judge_calls": 0
+  },
+  "exclusions": {
+   "seconds": 0.0,
+   "judge_calls": 0
+  },
+  "step1": {
+   "seconds": 38.34,
+   "judge_calls": 43
+  },
+  "corpus": {
+   "seconds": 0.0,
+   "judge_calls": 0
+  },
+  "step3": {
+   "seconds": 1.931,
+   "judge_calls": 2
+  },
+  "capacity": {
+   "seconds": 0.063,
+   "judge_calls": 0
+  },
+  "timing": {
+   "seconds": 49.434,
+   "judge_calls": 66
+  },
+  "step24": {
+   "seconds": 237.608,
+   "judge_calls": 38
+  },
+  "step5": {
+   "seconds": 546.401,
+   "judge_calls": 131
+  },
+  "capacity_final": {
+   "seconds": 0.057,
+   "judge_calls": 0
+  },
+  "step6": {
+   "seconds": 91.529,
+   "judge_calls": 80
+  }
+ },
+ "wall_seconds": 965.414,
+ "step1": {
+  "tests": {
+   "public": 1,
+   "private": 1,
+   "generated": 200
+  },
+  "cases": {
+   "public": 4,
+   "private": 1,
+   "generated": 498
+  },
+  "generated_invalid": 53,
+  "generated_unparsable": 15,
+  "roundtrip_cases": 503,
+  "ref_a_cases": 503,
+  "ref_b_cases": 503,
+  "source_correct_total": 40,
+  "source_correct_kept": 40,
+  "source_correct_bad": 0,
+  "source_correct_bad_ids": [],
+  "source_correct_bad_reasons": {},
+  "oversized_tests": 0,
+  "source_correct_not_run": 0,
+  "source_correct_not_run_ids": []
+ },
+ "step3": {
+  "counts": {
+   "sample": 4,
+   "basic": 9,
+   "edge": 17,
+   "large": 4
+  },
+  "total_bytes": 8633279,
+  "largest_test_bytes": 2200153,
+  "ref_a_max_ms": 71
+ },
+ "timing": {
+  "ref_time_ms": {
+   "python": 76,
+   "javascript": 56
+  },
+  "time_limit_ms": {
+   "python": 1000,
+   "javascript": 1000
+  },
+  "stdin_time_limit_ms": 4000,
+  "source_time_limit_ms": 2000,
+  "reps": 3,
+  "large_tests": 4,
+  "stress_large_inputs": 50
+ },
+ "capacity": {
+  "tests": 34,
+  "expected_values": 0,
+  "body_bytes": 9719324,
+  "body_values": 1022614,
+  "max_tests": 300,
+  "max_expected_values": 3000000,
+  "max_body_bytes": 12582912,
+  "max_body_values": 3000000,
+  "exam_worst_case_ms": {
+   "python": 37400,
+   "javascript": 37400
+  },
+  "max_exam_worst_case_ms": 90000
+ },
+ "stress": {
+  "tests_cross_checked": 34,
+  "brute_tests": 27,
+  "brute_tests_skipped": 3,
+  "stress_small": 2000,
+  "stress_small_brute_skipped": 0,
+  "stress_large": 50,
+  "seeds": {
+   "small": "p-0001:stress-small",
+   "large": "p-0001:stress-large"
+  },
+  "mismatches": 0
+ },
+ "kill": {
+  "threshold": 0.95,
+  "max_rounds": 3,
+  "w_total": 30,
+  "w_runnable": 28,
+  "compile_failed": [
+   "solutions/incorrect/003.java",
+   "solutions/incorrect/015.java"
+  ],
+  "not_run": [],
+  "equivalent": [
+   "solutions/incorrect/009.cpp"
+  ],
+  "unverified": [],
+  "original_killers_unresolved": [],
+  "denominator": 27,
+  "killed": 27,
+  "survivors": [],
+  "kill_rate_round0": 1.0,
+  "kill_rate": 1.0,
+  "rounds": 0,
+  "round_history": [
+   {
+    "round": 0,
+    "new_tests": 0,
+    "killed": 27,
+    "denominator": 27,
+    "rate": 1.0
+   }
+  ],
+  "targeted_tests": [],
+  "n_wrong": 28,
+  "min_wrong": 10,
+  "by_origin": {
+   "source": {
+    "w": 30,
+    "runnable": 28,
+    "compile_failed": 2,
+    "not_run": 0,
+    "equivalent": 1,
+    "killed": 27,
+    "survivors": 0
+   },
+   "claude": {
+    "w": 0,
+    "runnable": 0,
+    "compile_failed": 0,
+    "not_run": 0,
+    "equivalent": 0,
+    "killed": 0,
+    "survivors": 0
+   }
+  },
+  "baseline_original": {
+   "cases": 5,
+   "killed": 3,
+   "denominator": 27,
+   "rate": 0.1111111111111111,
+   "by_origin": {
+    "source": 3,
+    "claude": 0
+   }
+  },
+  "baseline_generated": {
+   "cases": 503,
+   "killed": 17,
+   "denominator": 27,
+   "rate": 0.6296296296296297,
+   "by_origin": {
+    "source": 17,
+    "claude": 0
+   }
+  },
+  "equivalent_killed_by_original": [],
+  "slow": [
+   {
+    "id": "wrong/slow.py",
+    "language": "python",
+    "time_limit_ms": 1000,
+    "large_timeouts": 4,
+    "timeout_tests": 4,
+    "not_run_tests": 0,
+    "died_in_large": true
+   },
+   {
+    "id": "wrong/slow.js",
+    "language": "javascript",
+    "time_limit_ms": 1000,
+    "large_timeouts": 4,
+    "timeout_tests": 4,
+    "not_run_tests": 0,
+    "died_in_large": true
+   }
+  ],
+  "languages": [
+   "python",
+   "javascript"
+  ],
+  "languages_dropped": {},
+  "excluded_javascript": [],
+  "solutions": [
+   {
+    "id": "solutions/incorrect/000.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 10,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/001.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 1,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/002.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "bad_output",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 202,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/003.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "compile_failed",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/004.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "sample/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 297,
+    "targeted": [],
+    "baseline_original": true,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/005.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "edge/003",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 181,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/006.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 1,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/007.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/008.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 1,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/009.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "equivalent",
+    "not_run_tests": 0,
+    "stress_compared": 2050,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/010.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 1,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/011.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/012.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "large/002",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/013.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/014.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/015.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "compile_failed",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/016.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/003",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 113,
+    "targeted": [],
+    "baseline_original": true,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/017.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 3,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/018.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 11,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/019.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/020.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/007",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 181,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/021.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 10,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/022.cpp",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "large/002",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/023.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "large/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/024.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 181,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/025.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "large/002",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/026.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "edge/003",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 181,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/027.java",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "large/002",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 0,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": false,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/028.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "basic/001",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 1,
+    "targeted": [],
+    "baseline_original": false,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   },
+   {
+    "id": "solutions/incorrect/029.py",
+    "origin": "source",
+    "label": "source_incorrect",
+    "outcome": "killed",
+    "round": 0,
+    "test": "sample/003",
+    "status": "wrong_answer",
+    "not_run_tests": 0,
+    "stress_compared": 0,
+    "stress_not_run": 0,
+    "stress_differences": 0,
+    "original_differences": 283,
+    "targeted": [],
+    "baseline_original": true,
+    "baseline_generated": true,
+    "baseline_not_run": 0
+   }
+  ]
+ },
+ "false_reject": {
+  "corpus": 40,
+  "source": 40,
+  "extra_correct": 0,
+  "not_run": [],
+  "passed": [
+   "solutions/correct/000.java",
+   "solutions/correct/001.cpp",
+   "solutions/correct/002.cpp",
+   "solutions/correct/003.java",
+   "solutions/correct/004.py",
+   "solutions/correct/005.java",
+   "solutions/correct/006.cpp",
+   "solutions/correct/007.java",
+   "solutions/correct/009.cpp",
+   "solutions/correct/011.java",
+   "solutions/correct/013.java",
+   "solutions/correct/014.cpp",
+   "solutions/correct/015.py",
+   "solutions/correct/016.java",
+   "solutions/correct/018.cpp",
+   "solutions/correct/019.py",
+   "solutions/correct/020.py",
+   "solutions/correct/021.cpp",
+   "solutions/correct/022.py",
+   "solutions/correct/023.py",
+   "solutions/correct/024.cpp",
+   "solutions/correct/025.cpp",
+   "solutions/correct/026.cpp",
+   "solutions/correct/027.java",
+   "solutions/correct/028.cpp",
+   "solutions/correct/029.java",
+   "solutions/correct/030.py",
+   "solutions/correct/032.cpp",
+   "solutions/correct/033.java",
+   "solutions/correct/034.java",
+   "solutions/correct/035.java",
+   "solutions/correct/036.py",
+   "solutions/correct/038.cpp",
+   "solutions/correct/039.py"
+  ],
+  "slow_only": [],
+  "false_reject": [
+   {
+    "id": "solutions/correct/008.py",
+    "tests": [
+     "edge/016",
+     "edge/017"
+    ],
+    "failing": 2
+   },
+   {
+    "id": "solutions/correct/010.py",
+    "tests": [
+     "edge/016",
+     "edge/017"
+    ],
+    "failing": 2
+   },
+   {
+    "id": "solutions/correct/012.java",
+    "tests": [
+     "edge/016",
+     "edge/017"
+    ],
+    "failing": 2
+   },
+   {
+    "id": "solutions/correct/017.py",
+    "tests": [
+     "edge/016",
+     "edge/017"
+    ],
+    "failing": 2
+   },
+   {
+    "id": "solutions/correct/031.py",
+    "tests": [
+     "edge/016",
+     "edge/017"
+    ],
+    "failing": 2
+   },
+   {
+    "id": "solutions/correct/037.cpp",
+    "tests": [
+     "edge/016",
+     "edge/017"
+    ],
+    "failing": 2
+   }
+  ],
+  "truly_wrong": [],
+  "exclusions": [],
+  "evaluated": 40,
+  "false_reject_rate": 0.15,
+  "baseline_rejected": 0,
+  "baseline_total": 40,
+  "baseline_rate": 0.0,
+  "baseline_reasons": {},
+  "min_correct": 5,
+  "false_reject_max": 0.01,
+  "not_run_tests": 0,
+  "extra_stress_inputs": 0
+ },
+ "tests": {
+  "sample": 4,
+  "basic": 9,
+  "edge": 17,
+  "large": 4
+ },
+ "targeted": 0
+}

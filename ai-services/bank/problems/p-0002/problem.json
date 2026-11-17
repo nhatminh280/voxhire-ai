@@ -1,0 +1,60 @@
+{
+  "id": "p-0002",
+  "version": 1,
+  "title": {"vi": "Túi phiếu quyết định", "en": "Decisive Ballot Bundles"},
+  "statement": {
+    "vi": "Ban kiểm phiếu nhận được `n` túi phiếu đã niêm phong. Túi ở vị trí `i` được mô tả bằng chuỗi `bundles[i]`: mỗi ký tự là **một lá phiếu** bầu cho một trong năm ứng viên có tên `'a'`, `'b'`, `'c'`, `'d'` và `'e'`.\n\nBan kiểm phiếu muốn chọn ra một số túi (mỗi túi chọn nhiều nhất một lần; hai túi có nội dung giống nhau vẫn là hai túi khác nhau). Một cách chọn gọi là **quyết định** nếu có một ứng viên mà tổng số phiếu của ứng viên đó trên mọi túi được chọn **lớn hơn hẳn** tổng số phiếu của tất cả các ứng viên còn lại cộng lại.\n\nViết hàm `solution(bundles)` trả về **số túi nhiều nhất** của một cách chọn quyết định. Nếu không có cách chọn khác rỗng nào là quyết định thì trả về `0`.\n\nVí dụ: chọn ba túi `\"bac\"`, `\"aaada\"`, `\"e\"` là quyết định, vì ứng viên `'a'` có 5 phiếu, còn các ứng viên khác có tổng cộng 4 phiếu. Chọn hai túi `\"aba\"`, `\"abcde\"` thì không quyết định, vì không ứng viên nào có số phiếu lớn hơn tổng phiếu của các ứng viên còn lại.",
+    "en": "A vote-counting committee receives `n` sealed bundles of ballots. The bundle at position `i` is described by the string `bundles[i]`: every character is **one ballot** cast for one of five candidates named `'a'`, `'b'`, `'c'`, `'d'` and `'e'`.\n\nThe committee wants to pick some of the bundles (each bundle at most once; two bundles with identical contents are still different bundles). A selection is **decisive** if there is a candidate whose total number of ballots over all selected bundles is **strictly greater** than the total number of ballots of all the other candidates combined.\n\nWrite a function `solution(bundles)` that returns the **largest number of bundles** in a decisive selection. If no non-empty selection is decisive, return `0`.\n\nFor example, selecting the three bundles `\"bac\"`, `\"aaada\"`, `\"e\"` is decisive: candidate `'a'` has 5 ballots while the other candidates have 4 in total. Selecting the two bundles `\"aba\"`, `\"abcde\"` is not decisive, since no candidate has more ballots than all the others together."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: cố định ứng viên thắng c (thử cả 5). Với mỗi túi tính thặng dư d = 2·(số phiếu c) − (độ dài túi) = phiếu c − phiếu người khác. Một cách chọn quyết định cho c ⇔ tổng d của các túi được chọn > 0. Muốn chọn nhiều túi nhất thì tham lam: sắp d giảm dần, lấy tiền tố dài nhất có tổng còn > 0 (lập luận trao đổi: tổng của k túi bất kỳ ≤ tổng k giá trị d lớn nhất). Đáp án = max qua 5 ứng viên (0 nếu không ứng viên nào có tiền tố dương). Độ phức tạp O(5·(L + n log n)) với L = tổng độ dài; có thể thay sắp xếp bằng đếm vì |d| ≤ L.\nGợi ý: (1) Nếu đã biết ứng viên nào sẽ thắng thì điều kiện \"hơn hẳn\" viết lại thành gì? (2) Có thể tóm mỗi túi thành một con số duy nhất không? (3) Với các con số đó, nên chọn k túi nào?\nBẫy hay gặp: dùng ≥ 0 thay vì > 0 (hoà không phải đa số); chỉ thử ứng viên xuất hiện nhiều nhất trên toàn bộ; dừng ngay ở túi đầu tiên có d ≤ 0 (bỏ sót túi d = 0 hoặc túi âm vẫn giữ tổng dương); sắp theo tỉ lệ phiếu c / độ dài thay vì theo d (sai ở các túi âm); duyệt theo thứ tự đầu vào; `break` khỏi vòng 5 ứng viên khi một ứng viên không có túi dương; lệch 1 khi mọi túi đều chọn được; thử mọi tập con / O(n²) quá chậm với n = 2·10^5.",
+    "en": "Solution: fix the winning candidate c (try all 5). For each bundle compute the surplus d = 2·(ballots for c) − (bundle length) = ballots for c minus ballots for everyone else. A selection is decisive for c iff the sum of the selected surpluses is > 0. To take as many bundles as possible, go greedy: sort d in decreasing order and take the longest prefix whose sum stays > 0 (exchange argument: any k bundles sum to at most the k largest surpluses). The answer is the maximum over the 5 candidates (0 if no candidate has a positive prefix). O(5·(L + n log n)) with L = total length; counting sort works too since |d| ≤ L.\nHints: (1) If you already knew which candidate wins, what does \"strictly more than all the others\" become? (2) Can each bundle be summarised by a single number? (3) Given those numbers, which k bundles should you pick?\nCommon pitfalls: using ≥ 0 instead of > 0 (a tie is not a majority); only trying the globally most frequent candidate; stopping at the first bundle with d ≤ 0 (missing d = 0 bundles or negative ones that keep the sum positive); sorting by the ratio ballots/length instead of by d (wrong among negative bundles); processing bundles in input order; breaking out of the 5-candidate loop when one candidate has no positive bundle; off-by-one when every bundle can be taken; subset enumeration or O(n²) selection is too slow for n = 2·10^5."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": ["greedy", "sorting-binary-search"],
+  "skills": ["greedy", "sorting", "strings", "counting"],
+  "signature": {"name": "solution", "params": [{"name": "bundles", "type": "list[string]"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 ≤ n = len(bundles) ≤ 2·10^5; mỗi `bundles[i]` là chuỗi khác rỗng chỉ gồm các chữ `'a'`, `'b'`, `'c'`, `'d'`, `'e'`; tổng độ dài của mọi `bundles[i]` ≤ 4·10^5. Các túi có thể trùng nội dung.",
+    "en": "1 ≤ n = len(bundles) ≤ 2·10^5; every `bundles[i]` is a non-empty string made only of the letters `'a'`, `'b'`, `'c'`, `'d'`, `'e'`; the total length of all `bundles[i]` is ≤ 4·10^5. Bundles may have identical contents."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 200000},
+    {"name": "len(bundles[i])", "min": 1, "max": 400000},
+    {"name": "sum(len(bundles[i]))", "min": 1, "max": 400000}
+  ],
+  "examples": [
+    {"inputs": [["bac", "aaada", "e"]], "output": 3, "explanation": {"vi": "Chọn cả 3 túi: ứng viên a có 5 phiếu, các ứng viên khác có tổng cộng 4 phiếu.", "en": "Select all 3 bundles: candidate a has 5 ballots, the other candidates 4 in total."}},
+    {"inputs": [["aba", "abcde", "aba"]], "output": 2, "explanation": {"vi": "Chọn túi ở vị trí 0 và 2: a có 4 phiếu, b có 2. Không thể chọn cả 3 túi (khi đó a có 5 phiếu còn các ứng viên khác có 6).", "en": "Select the bundles at positions 0 and 2: a has 4 ballots, b has 2. All 3 bundles do not work (a would have 5 ballots against 6 for the others)."}},
+    {"inputs": [["baba", "baba"]], "output": 0, "explanation": {"vi": "Mỗi túi có a và b bằng nhau (2 và 2) nên mọi cách chọn khác rỗng đều hoà, không ai hơn hẳn.", "en": "Each bundle has as many a as b ballots (2 and 2), so every non-empty selection is a tie and nobody has a strict majority."}},
+    {"inputs": [["ab", "ab", "c", "bc"]], "output": 2, "explanation": {"vi": "Chọn \"c\" và \"bc\": c có 2 phiếu, b có 1. Không có cách chọn 3 túi nào là quyết định.", "en": "Select \"c\" and \"bc\": c has 2 ballots, b has 1. No selection of 3 bundles is decisive."}},
+    {"inputs": [["cbdca", "d", "a", "d", "e"]], "output": 3, "explanation": {"vi": "Chọn hai túi \"d\" và túi \"a\": d có 2 phiếu, a có 1.", "en": "Select both \"d\" bundles and the \"a\" bundle: d has 2 ballots, a has 1."}},
+    {"inputs": [["b", "c", "ca"]], "output": 2, "explanation": {"vi": "Chọn \"c\" và \"ca\": c có 2 phiếu, a có 1.", "en": "Select \"c\" and \"ca\": c has 2 ballots, a has 1."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1551_C. Interesting Story",
+    "url": "https://codeforces.com/contest/1551/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1551C \"Interesting Story\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

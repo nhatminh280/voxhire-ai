@@ -1,0 +1,57 @@
+{
+  "id": "p-0003",
+  "version": 1,
+  "title": {"vi": "Chọn huy hiệu mượt", "en": "Smooth Badge Picks"},
+  "statement": {
+    "vi": "Một nhà sưu tầm đi dọc một hàng gồm `n` huy hiệu. Huy hiệu ở vị trí `i` mang số nguyên không âm `a[i]`. Đi từ trái sang phải, nhà sưu tầm chọn một số huy hiệu (giữ nguyên thứ tự trong hàng), tạo thành dãy `x_1, x_2, ..., x_k`.\n\n**Khoảng trống** của một tập số là số nguyên không âm nhỏ nhất **không** có trong tập (thường gọi là MEX). Ví dụ: khoảng trống của `{1, 0, 1, 3}` là `2`, khoảng trống của `{2, 1, 5}` là `0`.\n\nDãy đã chọn gọi là **mượt** nếu với mọi `j` (`1 ≤ j ≤ k`): `|x_j − khoảng_trống(x_1, ..., x_j)| ≤ 1`, tức là mỗi huy hiệu vừa chọn lệch không quá 1 so với khoảng trống của mọi huy hiệu đã chọn tính đến lúc đó (kể cả chính nó).\n\nViết hàm `solution(a)` trả về **số cách chọn khác rỗng** cho ra một dãy mượt, lấy **modulo `998244353`**. Hai cách chọn khác nhau khi tập vị trí được chọn khác nhau, kể cả khi chúng cho ra cùng một dãy số.\n\nVí dụ: với `a = [0, 2, 1]`, các dãy mượt là `[0]`, `[1]`, `[0, 1]` và `[0, 2]`, nên đáp án là `4`. Dãy `[2]` không mượt vì khoảng trống của `{2}` là `0`; dãy `[0, 2, 1]` không mượt vì sau khi chọn `1`, khoảng trống của `{0, 2, 1}` là `3`.",
+    "en": "A collector walks along a row of `n` badges. The badge at position `i` carries the non-negative integer `a[i]`. Walking from left to right, the collector picks some of the badges (keeping their order in the row), forming a sequence `x_1, x_2, ..., x_k`.\n\nThe **gap** of a set of numbers is the smallest non-negative integer that is **not** in the set (often called the MEX). For example, the gap of `{1, 0, 1, 3}` is `2` and the gap of `{2, 1, 5}` is `0`.\n\nA picked sequence is **smooth** if for every `j` (`1 ≤ j ≤ k`): `|x_j − gap(x_1, ..., x_j)| ≤ 1`, i.e. every badge just picked differs by at most 1 from the gap of all badges picked so far (itself included).\n\nWrite a function `solution(a)` that returns the **number of non-empty picks** that form a smooth sequence, **modulo `998244353`**. Two picks are different when their sets of chosen positions are different, even if they produce the same numbers.\n\nFor example, with `a = [0, 2, 1]` the smooth sequences are `[0]`, `[1]`, `[0, 1]` and `[0, 2]`, so the answer is `4`. The sequence `[2]` is not smooth because the gap of `{2}` is `0`; `[0, 2, 1]` is not smooth because after picking `1` the gap of `{0, 2, 1}` is `3`."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (DP đếm, O(n) thời gian và bộ nhớ): khoảng trống (MEX) của tiền tố không giảm, và một dãy mượt có MEX m chỉ chứa các giá trị trong {0, ..., m−1} ∪ {m+1}. Vậy mỗi dãy mượt thuộc một trong hai loại: A[m] = dãy có MEX m và phần tử là đúng 0..m−1; B[m] = dãy có MEX m và có chứa m+1. Khởi tạo A[0] = 1 (dãy rỗng). Với phần tử x (duyệt trái sang phải, mỗi lần cập nhật dùng giá trị trước khi thêm x): A[x+1] += A[x+1] + A[x] (thêm x vào dãy MEX x+1, hoặc thêm x vào dãy MEX x làm MEX tăng lên x+1); B[x−1] += B[x−1] + A[x−1] (x = MEX+1, khi x ≥ 1); B[x+1] += B[x+1] (x = MEX−1 của dãy loại B). Thêm x = m vào dãy loại B[m] làm MEX nhảy lên m+2 nên không hợp lệ. Đáp án = (ΣA + ΣB − 1) mod p. Chỉ 3 trạng thái đổi mỗi bước nên O(1) mỗi phần tử.\nGợi ý: (1) Khi thêm một phần tử, MEX có thể giảm không? Nó tăng tối đa bao nhiêu? (2) Nếu MEX hiện tại là m, các giá trị nào có thể đã xuất hiện trong dãy? (3) Cần nhớ gì về một dãy để biết phần tử tiếp theo có hợp lệ không, và có bao nhiêu trạng thái thật sự thay đổi khi thêm x?\nBẫy hay gặp: quên loại dãy \"nhảy\" chứa MEX+1 (loại B) hoặc cho loại B nhận x = MEX; cập nhật trạng thái theo thứ tự làm dùng giá trị đã cập nhật; quên trừ dãy rỗng, hoặc trừ 1 rồi in số âm khi tổng ≡ 0 (mod p) (đáp án p−1); tràn int 32 bit ở 2·dp + dp; mảng cỡ n hoặc n+1 trong khi a[i] = n dùng chỉ số n+1 / n+2; chỉ số âm khi x = 0 (Python lặng lẽ lấy phần tử cuối); duyệt mọi trạng thái MEX cho mỗi phần tử (O(n·max a)) quá chậm với n = 5·10^5; vét cạn dãy con là O(2^n).",
+    "en": "Solution (counting DP, O(n) time and memory): the MEX of a prefix never decreases, and a smooth sequence with MEX m only contains values from {0, ..., m−1} ∪ {m+1}. So every smooth sequence is one of two kinds: A[m] = MEX m and the elements are exactly 0..m−1; B[m] = MEX m and m+1 is present. Start with A[0] = 1 (the empty sequence). For an element x (left to right, every update reads the values from before x): A[x+1] += A[x+1] + A[x] (append x to a MEX x+1 sequence, or append x to a MEX x sequence so the MEX rises to x+1); B[x−1] += B[x−1] + A[x−1] (x = MEX+1, when x ≥ 1); B[x+1] += B[x+1] (x = MEX−1 of a kind-B sequence). Appending x = m to a B[m] sequence makes the MEX jump to m+2, which is invalid. Answer = (ΣA + ΣB − 1) mod p. Only 3 states change per element, so O(1) per element.\nHints: (1) Can the MEX decrease when an element is appended? How much can it grow? (2) If the current MEX is m, which values can already be in the sequence? (3) What must you remember about a sequence to know whether the next element is allowed, and how many states really change when x is appended?\nCommon pitfalls: forgetting the \"jump\" sequences that contain MEX+1 (kind B), or letting a kind-B sequence take x = MEX; updating states in an order that reads already-updated values; not removing the empty sequence, or subtracting 1 and printing a negative number when the total is ≡ 0 (mod p) (answer p−1); 32-bit overflow in 2·dp + dp; arrays of size n or n+1 while a[i] = n touches index n+1 / n+2; negative indices for x = 0 (Python silently reads the last element); visiting every MEX state for each element (O(n·max a)) is too slow for n = 5·10^5; enumerating subsequences is O(2^n)."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": ["dynamic-programming"],
+  "skills": ["dynamic-programming", "combinatorics", "modular-arithmetic", "arrays"],
+  "signature": {"name": "solution", "params": [{"name": "a", "type": "list[int]"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 ≤ n = len(a) ≤ 5·10^5; 0 ≤ a[i] ≤ n. Các giá trị có thể trùng nhau. Đáp án lấy modulo 998244353.",
+    "en": "1 ≤ n = len(a) ≤ 5·10^5; 0 ≤ a[i] ≤ n. Values may repeat. The answer is taken modulo 998244353."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 500000},
+    {"name": "a[i]", "min": 0, "max": 500000}
+  ],
+  "examples": [
+    {"inputs": [[0, 2, 1]], "output": 4, "explanation": {"vi": "Các dãy mượt: [0], [1], [0, 1], [0, 2].", "en": "The smooth sequences are [0], [1], [0, 1] and [0, 2]."}},
+    {"inputs": [[1, 0]], "output": 2, "explanation": {"vi": "Các dãy mượt: [1] (khoảng trống 0) và [0]. Dãy [1, 0] không mượt: sau khi chọn 0, khoảng trống của {1, 0} là 2.", "en": "The smooth sequences are [1] (gap 0) and [0]. [1, 0] is not smooth: after picking 0, the gap of {1, 0} is 2."}},
+    {"inputs": [[0, 0, 0, 0, 0]], "output": 31, "explanation": {"vi": "Mọi cách chọn khác rỗng đều mượt (khoảng trống luôn là 1): 2^5 − 1 = 31.", "en": "Every non-empty pick is smooth (the gap is always 1): 2^5 − 1 = 31."}},
+    {"inputs": [[0, 1, 2, 3]], "output": 7, "explanation": {"vi": "Các dãy mượt: [0], [1], [0, 1], [0, 2], [0, 1, 2], [0, 1, 3], [0, 1, 2, 3].", "en": "The smooth sequences are [0], [1], [0, 1], [0, 2], [0, 1, 2], [0, 1, 3] and [0, 1, 2, 3]."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1613_D. MEX Sequences",
+    "url": "https://codeforces.com/contest/1613/problem/D",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1613D \"MEX Sequences\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
