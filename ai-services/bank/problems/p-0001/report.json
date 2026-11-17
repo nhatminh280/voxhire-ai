@@ -1,8 +1,6 @@
 {
- "status": "fail",
- "fail_reasons": [
-  "step6: 6 of 40 correct solutions are falsely rejected (15.0% > 1%; the tests, the checker or the time limit may be wrong): solutions/correct/008.py on edge/016, solutions/correct/010.py on edge/016, solutions/correct/012.java on edge/016, solutions/correct/017.py on edge/016, solutions/correct/031.py on edge/016"
- ],
+ "status": "pass",
+ "fail_reasons": [],
  "problem_id": "p-0001",
  "version": 1,
  "languages": [
@@ -10,7 +8,7 @@
   "javascript"
  ],
  "package_files": {
-  "problem.json": "487a22e1ea2214ec7d3d8d1272bb21b5d971781a81995e5bd86e9a201ea75b82",
+  "problem.json": "6e41bf4cf4b353181711d9667594e733061094e26450b2e8bc2cd418a52abd0b",
   "adapter.py": "d270145a6496d810baf1356603f0119ef5bac45eaa0f9a6187f48d54a3e89bd8",
   "source.lock.json": "cd9a862417f3aea7c190daece0851dc82e6dc2716081c330139e141a605fd56b",
   "refs/brute.py": "fa64d6692d10bc6d4094d94dc6174ba04a859278adf3d21ac3abb8f6f80eb37a",
@@ -22,7 +20,7 @@
   "wrong/slow.py": "a96a4e688a366e9894abaa62a0be2f7bba53ab32036a074a508419ece2b50861",
   "variant/solution_check.py": "d7f3cd55d8e16f13d58375c86266b72202cd75c1c010a0fb3e953d67ae9b73a0"
  },
- "tests_digest": "787290690bc115f9d5df561cffb57fa2233dabbb668ff42da8913bd7cc7ccd4b",
+ "tests_digest": "ecba488d38ef5096b5fa75842da2d123b020e75841dc23e1dda6870756490b80",
  "judge": {
   "version": "1.0.0",
   "build_id": "81178b69d6ed6547"
@@ -34,15 +32,15 @@
   "split": "test",
   "file_sha256": "aa426cbdb202bf8703b658bcb31fd1878ca7cfd33ca07d3b703dc94ca6a2b651"
  },
- "verified_at": "2026-11-17T00:37:47Z",
+ "verified_at": "2026-11-17T09:06:17Z",
  "judge_calls": {
-  "run": 99,
-  "run_stdin": 261,
-  "total": 360
+  "run": 105,
+  "run_stdin": 134,
+  "total": 239
  },
  "steps": {
   "load": {
-   "seconds": 0.046,
+   "seconds": 0.052,
    "judge_calls": 0
   },
   "exclusions": {
@@ -50,7 +48,7 @@
    "judge_calls": 0
   },
   "step1": {
-   "seconds": 38.34,
+   "seconds": 49.078,
    "judge_calls": 43
   },
   "corpus": {
@@ -58,35 +56,39 @@
    "judge_calls": 0
   },
   "step3": {
-   "seconds": 1.931,
+   "seconds": 2.34,
    "judge_calls": 2
   },
   "capacity": {
-   "seconds": 0.063,
+   "seconds": 0.083,
    "judge_calls": 0
   },
   "timing": {
-   "seconds": 49.434,
+   "seconds": 85.734,
    "judge_calls": 66
   },
   "step24": {
-   "seconds": 237.608,
+   "seconds": 294.889,
    "judge_calls": 38
   },
   "step5": {
-   "seconds": 546.401,
-   "judge_calls": 131
+   "seconds": 11.327,
+   "judge_calls": 4
   },
   "capacity_final": {
-   "seconds": 0.057,
+   "seconds": 0.076,
    "judge_calls": 0
   },
   "step6": {
-   "seconds": 91.529,
+   "seconds": 118.561,
    "judge_calls": 80
+  },
+  "fairness": {
+   "seconds": 5.246,
+   "judge_calls": 6
   }
  },
- "wall_seconds": 965.414,
+ "wall_seconds": 567.391,
  "step1": {
   "tests": {
    "public": 1,
@@ -119,14 +121,14 @@
    "edge": 17,
    "large": 4
   },
-  "total_bytes": 8633279,
+  "total_bytes": 8633270,
   "largest_test_bytes": 2200153,
-  "ref_a_max_ms": 71
+  "ref_a_max_ms": 89
  },
  "timing": {
   "ref_time_ms": {
-   "python": 76,
-   "javascript": 56
+   "python": 100,
+   "javascript": 77
   },
   "time_limit_ms": {
    "python": 1000,
@@ -141,8 +143,8 @@
  "capacity": {
   "tests": 34,
   "expected_values": 0,
-  "body_bytes": 9719324,
-  "body_values": 1022614,
+  "body_bytes": 9719312,
+  "body_values": 1022611,
   "max_tests": 300,
   "max_expected_values": 3000000,
   "max_body_bytes": 12582912,
@@ -166,80 +168,7 @@
   },
   "mismatches": 0
  },
- "kill": {
-  "threshold": 0.95,
-  "max_rounds": 3,
-  "w_total": 30,
-  "w_runnable": 28,
-  "compile_failed": [
-   "solutions/incorrect/003.java",
-   "solutions/incorrect/015.java"
-  ],
-  "not_run": [],
-  "equivalent": [
-   "solutions/incorrect/009.cpp"
-  ],
-  "unverified": [],
-  "original_killers_unresolved": [],
-  "denominator": 27,
-  "killed": 27,
-  "survivors": [],
-  "kill_rate_round0": 1.0,
-  "kill_rate": 1.0,
-  "rounds": 0,
-  "round_history": [
-   {
-    "round": 0,
-    "new_tests": 0,
-    "killed": 27,
-    "denominator": 27,
-    "rate": 1.0
-   }
-  ],
-  "targeted_tests": [],
-  "n_wrong": 28,
-  "min_wrong": 10,
-  "by_origin": {
-   "source": {
-    "w": 30,
-    "runnable": 28,
-    "compile_failed": 2,
-    "not_run": 0,
-    "equivalent": 1,
-    "killed": 27,
-    "survivors": 0
-   },
-   "claude": {
-    "w": 0,
-    "runnable": 0,
-    "compile_failed": 0,
-    "not_run": 0,
-    "equivalent": 0,
-    "killed": 0,
-    "survivors": 0
-   }
-  },
-  "baseline_original": {
-   "cases": 5,
-   "killed": 3,
-   "denominator": 27,
-   "rate": 0.1111111111111111,
-   "by_origin": {
-    "source": 3,
-    "claude": 0
-   }
-  },
-  "baseline_generated": {
-   "cases": 503,
-   "killed": 17,
-   "denominator": 27,
-   "rate": 0.6296296296296297,
-   "by_origin": {
-    "source": 17,
-    "claude": 0
-   }
-  },
-  "equivalent_killed_by_original": [],
+ "slow_check": {
   "slow": [
    {
     "id": "wrong/slow.py",
@@ -264,537 +193,7 @@
    "python",
    "javascript"
   ],
-  "languages_dropped": {},
-  "excluded_javascript": [],
-  "solutions": [
-   {
-    "id": "solutions/incorrect/000.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 10,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/001.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/002.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "bad_output",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 202,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/003.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "compile_failed",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/004.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "sample/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 297,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/005.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "edge/003",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 181,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/006.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/007.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/008.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/009.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "equivalent",
-    "not_run_tests": 0,
-    "stress_compared": 2050,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/010.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/011.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/012.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "large/002",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/013.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/014.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/015.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "compile_failed",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/016.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/003",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 113,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/017.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 3,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/018.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 11,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/019.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/020.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/007",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 181,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/021.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 10,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/022.cpp",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "large/002",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/023.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "large/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/024.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 181,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/025.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "large/002",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/026.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "edge/003",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 181,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/027.java",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "large/002",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 0,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": false,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/028.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "basic/001",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 1,
-    "targeted": [],
-    "baseline_original": false,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   },
-   {
-    "id": "solutions/incorrect/029.py",
-    "origin": "source",
-    "label": "source_incorrect",
-    "outcome": "killed",
-    "round": 0,
-    "test": "sample/003",
-    "status": "wrong_answer",
-    "not_run_tests": 0,
-    "stress_compared": 0,
-    "stress_not_run": 0,
-    "stress_differences": 0,
-    "original_differences": 283,
-    "targeted": [],
-    "baseline_original": true,
-    "baseline_generated": true,
-    "baseline_not_run": 0
-   }
-  ]
+  "languages_dropped": {}
  },
  "false_reject": {
   "corpus": 40,
@@ -838,60 +237,42 @@
    "solutions/correct/039.py"
   ],
   "slow_only": [],
-  "false_reject": [
+  "false_reject": [],
+  "truly_wrong": [],
+  "exclusions": [
    {
-    "id": "solutions/correct/008.py",
-    "tests": [
-     "edge/016",
-     "edge/017"
-    ],
-    "failing": 2
+    "solution": "solutions/correct/008.py",
+    "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt.",
+    "applied": true
    },
    {
-    "id": "solutions/correct/010.py",
-    "tests": [
-     "edge/016",
-     "edge/017"
-    ],
-    "failing": 2
+    "solution": "solutions/correct/010.py",
+    "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt.",
+    "applied": true
    },
    {
-    "id": "solutions/correct/012.java",
-    "tests": [
-     "edge/016",
-     "edge/017"
-    ],
-    "failing": 2
+    "solution": "solutions/correct/012.java",
+    "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt.",
+    "applied": true
    },
    {
-    "id": "solutions/correct/017.py",
-    "tests": [
-     "edge/016",
-     "edge/017"
-    ],
-    "failing": 2
+    "solution": "solutions/correct/017.py",
+    "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt.",
+    "applied": true
    },
    {
-    "id": "solutions/correct/031.py",
-    "tests": [
-     "edge/016",
-     "edge/017"
-    ],
-    "failing": 2
+    "solution": "solutions/correct/031.py",
+    "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt.",
+    "applied": true
    },
    {
-    "id": "solutions/correct/037.cpp",
-    "tests": [
-     "edge/016",
-     "edge/017"
-    ],
-    "failing": 2
+    "solution": "solutions/correct/037.cpp",
+    "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt.",
+    "applied": true
    }
   ],
-  "truly_wrong": [],
-  "exclusions": [],
-  "evaluated": 40,
-  "false_reject_rate": 0.15,
+  "evaluated": 34,
+  "false_reject_rate": 0.0,
   "baseline_rejected": 0,
   "baseline_total": 40,
   "baseline_rate": 0.0,
@@ -900,6 +281,29 @@
   "false_reject_max": 0.01,
   "not_run_tests": 0,
   "extra_stress_inputs": 0
+ },
+ "fairness": {
+  "items": [
+   {
+    "id": "refs/ref_a.py",
+    "language": "python",
+    "score": 100,
+    "failing_groups": []
+   },
+   {
+    "id": "refs/ref_a.js",
+    "language": "javascript",
+    "score": 100,
+    "failing_groups": []
+   },
+   {
+    "id": "variant/solution_check.py",
+    "language": "python",
+    "score": 100,
+    "failing_groups": []
+   }
+  ],
+  "requests": 2
  },
  "tests": {
   "sample": 4,

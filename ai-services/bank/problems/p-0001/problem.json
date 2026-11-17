@@ -1,17 +1,17 @@
 {
   "id": "p-0001",
   "version": 1,
-  "title": {"vi": "Giữ nguyên trung bình", "en": "Keep the Average"},
+  "title": {"vi": "Hai kiện đi kiểm định", "en": "Two Parcels for the Lab"},
   "statement": {
-    "vi": "Một trang trại vừa cân `n` thùng trái cây; `weights[i]` là khối lượng (gam) của thùng ở vị trí `i`. Gọi `k` là khối lượng trung bình của cả `n` thùng, tức tổng khối lượng chia cho `n` (`k` không nhất thiết là số nguyên).\n\nTrang trại muốn gửi đi **đúng hai** thùng sao cho khối lượng trung bình của `n − 2` thùng còn lại vẫn **đúng bằng** `k`.\n\nViết hàm `solution(weights)` trả về **số cặp vị trí** `(i, j)` với `0 ≤ i < j < n` mà nếu bỏ hai thùng ở vị trí `i` và `j` thì trung bình của `n − 2` thùng còn lại bằng `k`.\n\nCặp được đếm theo vị trí: hai thùng cùng khối lượng nhưng ở hai vị trí khác nhau tạo thành các cặp khác nhau.",
-    "en": "A fruit farm has just weighed `n` crates; `weights[i]` is the weight (in grams) of the crate at position `i`. Let `k` be the average weight of all `n` crates, that is, the total weight divided by `n` (`k` is not necessarily an integer).\n\nThe farm wants to ship out **exactly two** crates so that the average weight of the remaining `n − 2` crates is still **exactly** `k`.\n\nWrite a function `solution(weights)` that returns the **number of pairs of positions** `(i, j)` with `0 ≤ i < j < n` such that removing the crates at positions `i` and `j` leaves the remaining `n − 2` crates with average `k`.\n\nPairs are counted by position: two crates with the same weight at different positions form different pairs."
+    "vi": "Ở một trung tâm phân loại, các kiện hàng nằm trên một hàng `n` ô, đánh số từ `0`. Kiện ở ô `i` nặng `weights[i]` gam. Trước khi cả lô xuất kho, phiếu lô đã được đóng dấu **khối lượng trung bình mỗi kiện**: tổng khối lượng chia cho `n`, ghi chính xác dưới dạng phân số (không làm tròn).\n\nGiờ một kiểm định viên cần mang **hai kiện ở hai ô khác nhau** về phòng thí nghiệm. Đóng dấu lại phiếu rất tốn kém, nên kiểm định viên chỉ chấp nhận những cách chọn mà khối lượng trung bình chính xác của `n − 2` kiện ở lại **trùng khớp** với con số đã đóng dấu.\n\nViết hàm `solution(weights)` trả về số cách chọn được chấp nhận. Một cách chọn là một cặp ô không tính thứ tự; vì vậy hai kiện nặng bằng nhau nhưng nằm ở hai ô khác nhau vẫn cho ra hai cách chọn khác nhau.",
+    "en": "At a sorting centre, parcels sit in a row of `n` slots numbered from `0`. The parcel in slot `i` weighs `weights[i]` grams. Before the batch is dispatched, its manifest has already been stamped with the **mean weight per parcel**: the total weight divided by `n`, recorded exactly as a fraction (no rounding).\n\nAn inspector now has to take **two parcels from two different slots** to the lab. Re-stamping the manifest is expensive, so the inspector only accepts choices for which the exact mean weight of the `n − 2` parcels left behind **matches** the figure already stamped.\n\nWrite a function `solution(weights)` that returns the number of acceptable choices. A choice is an unordered pair of slots, so two parcels of equal weight in different slots still give two different choices."
   },
   "interviewer_notes": {
     "vi": "Lời giải: bỏ hai phần tử x, y mà trung bình không đổi ⇔ (S − x − y)/(n − 2) = S/n ⇔ x + y = 2S/n (S = tổng). Nếu 2S không chia hết cho n thì đáp án là 0; ngược lại đếm số cặp vị trí có tổng đúng bằng T = 2S/n bằng bảng băm đếm tần suất (một lượt: cộng cnt[T − x] rồi tăng cnt[x]; hoặc theo giá trị: cnt[v]·cnt[T − v], riêng v = T/2 là C(cnt, 2)). Độ phức tạp O(n) thời gian (kỳ vọng), O(n) bộ nhớ; cách khác: sắp xếp + hai con trỏ O(n log n).\nGợi ý: (1) Hai phần tử bị bỏ phải có tổng bằng bao nhiêu? (2) Khi nào chắc chắn không có cặp nào? (3) Đếm số cặp có tổng cho trước trong một lượt duyệt thế nào?\nBẫy hay gặp: so sánh trung bình bằng số thực (sai số khi S ~ 2·10^14); chỉ kiểm S chia hết cho n mà quên trung bình có thể là x.5 (chỉ cần 2S chia hết cho n); dùng 2S // n mà không kiểm chia hết; tràn số 32-bit ở S, ở a[i]·n hoặc ở đáp án (tới ~2·10^10 khi mọi phần tử bằng nhau); đếm cặp hai lần hoặc tự ghép một phần tử với chính nó; dùng min(cnt) thay vì tích; duyệt O(n²) quá chậm với n = 2·10^5.",
     "en": "Solution: removing x and y keeps the mean iff (S − x − y)/(n − 2) = S/n iff x + y = 2S/n (S = total). If 2S is not divisible by n the answer is 0; otherwise count position pairs whose sum is exactly T = 2S/n with a frequency hash map (one pass: add cnt[T − x] then increment cnt[x]; or by value: cnt[v]·cnt[T − v], with C(cnt, 2) for v = T/2). O(n) expected time, O(n) memory; alternative: sort + two pointers in O(n log n).\nHints: (1) What must the two removed values add up to? (2) When is no pair possible at all? (3) How do you count pairs with a given sum in a single pass?\nCommon pitfalls: comparing means with floating point (rounding with S up to 2·10^14); requiring S divisible by n and missing half-integer means (only 2S must be divisible by n); using 2S // n without the divisibility check; 32-bit overflow in S, in a[i]·n or in the answer (up to ~2·10^10 when all values are equal); counting each pair twice or pairing an element with itself; using min(cnt) instead of the product; an O(n²) scan is too slow for n = 2·10^5."
   },
   "level": "junior",
-  "difficulty": "medium",
+  "difficulty": "easy",
   "topics": ["hash-table"],
   "skills": ["hash-table", "counting", "math", "arrays"],
   "signature": {"name": "solution", "params": [{"name": "weights", "type": "list[int]"}], "returns": "int"},
@@ -24,10 +24,10 @@
     {"name": "weights[i]", "min": 0, "max": 1000000000}
   ],
   "examples": [
-    {"inputs": [[8, 8, 8, 8]], "output": 6, "explanation": {"vi": "Mọi thùng nặng như nhau nên bỏ bất kỳ cặp nào trong 6 cặp thì trung bình vẫn là 8.", "en": "All crates weigh the same, so removing any of the 6 pairs keeps the average at 8."}},
-    {"inputs": [[50, 20, 10]], "output": 0, "explanation": {"vi": "Trung bình là 80/3; không có cách bỏ hai thùng nào giữ nguyên trung bình đó.", "en": "The average is 80/3; no way of removing two crates keeps that average."}},
-    {"inputs": [[1, 4, 7, 3, 5]], "output": 2, "explanation": {"vi": "Trung bình là 4. Bỏ vị trí 0 và 2 (khối lượng 1 và 7) hoặc vị trí 3 và 4 (khối lượng 3 và 5) thì trung bình phần còn lại vẫn là 4.", "en": "The average is 4. Removing positions 0 and 2 (weights 1 and 7) or positions 3 and 4 (weights 3 and 5) leaves an average of 4."}},
-    {"inputs": [[1, 2, 3, 4, 5, 6, 7]], "output": 3, "explanation": {"vi": "Trung bình là 4. Ba cặp hợp lệ là các vị trí (0, 6), (1, 5) và (2, 4).", "en": "The average is 4. The three valid pairs are positions (0, 6), (1, 5) and (2, 4)."}}
+    {"inputs": [[2, 6, 4, 4]], "output": 2, "explanation": {"vi": "Trung bình là 16/4 = 4. Mang đi ô 0 và 1 (2 g và 6 g) thì còn [4, 4]; mang đi ô 2 và 3 thì còn [2, 6]; cả hai đều có trung bình 4. Bốn cặp còn lại làm trung bình đổi, ví dụ mang đi ô 0 và 2 thì còn [6, 4], trung bình 5.", "en": "The mean is 16/4 = 4. Taking slots 0 and 1 (2 g and 6 g) leaves [4, 4]; taking slots 2 and 3 leaves [2, 6]; both have mean 4. The other four pairs change the mean, e.g. taking slots 0 and 2 leaves [6, 4] with mean 5."}},
+    {"inputs": [[1, 2, 4]], "output": 0, "explanation": {"vi": "Trung bình là 7/3. Mang đi hai kiện thì chỉ còn một kiện nặng 1, 2 hoặc 4 g, không kiện nào bằng 7/3.", "en": "The mean is 7/3. Taking two parcels leaves a single parcel of 1, 2 or 4 g, and none of them equals 7/3."}},
+    {"inputs": [[1, 2, 3, 4]], "output": 2, "explanation": {"vi": "Trung bình là 10/4 = 2,5 (không phải số nguyên). Mang đi ô 0 và 3 thì còn [2, 3]; mang đi ô 1 và 2 thì còn [1, 4]; cả hai đều có trung bình 2,5.", "en": "The mean is 10/4 = 2.5 (not an integer). Taking slots 0 and 3 leaves [2, 3]; taking slots 1 and 2 leaves [1, 4]; both have mean 2.5."}},
+    {"inputs": [[3, 1, 3, 5, 3]], "output": 4, "explanation": {"vi": "Trung bình là 15/5 = 3. Mang đi ô 1 và 3 (1 g và 5 g) thì còn ba kiện 3 g. Mang đi hai trong ba kiện 3 g (ở ô 0, 2, 4, có 3 cặp) thì còn một kiện 3 g cùng hai kiện 1 g và 5 g, tổng 9 cho 3 kiện, trung bình vẫn là 3. Tổng cộng 1 + 3 = 4.", "en": "The mean is 15/5 = 3. Taking slots 1 and 3 (1 g and 5 g) leaves three 3 g parcels. Taking two of the three 3 g parcels (slots 0, 2, 4, so 3 pairs) leaves one 3 g parcel plus the 1 g and 5 g ones, total 9 over 3 parcels, still mean 3. In all 1 + 3 = 4."}}
   ],
   "checker": {"type": "exact"},
   "languages": ["python", "javascript"],
@@ -53,5 +53,13 @@
     "refs/brute.py": "opus-clean-brute",
     "variant/solution_check.py": "sonnet-clean-variant"
   },
-  "approved": null
+  "approved": null,
+  "step6_exclusions": [
+    {"solution": "correct/008", "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt."},
+    {"solution": "correct/010", "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt."},
+    {"solution": "correct/012", "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt."},
+    {"solution": "correct/017", "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt."},
+    {"solution": "correct/031", "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt."},
+    {"solution": "correct/037", "reason": "So sánh trung bình bằng số thực (float/double): sai trên test bẫy edge/016–017 (đáp án đúng 0, lời giải trả 625098531 / 6262026). Người dùng duyệt 17/11/2026: code chỉ cần qua test, lời giải sai thì trượt."}
+  ]
 }
