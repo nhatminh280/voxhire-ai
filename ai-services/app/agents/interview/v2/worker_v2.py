@@ -56,7 +56,7 @@ FETCH_RETRY_S = 1.0  # the first ``GET /sessions/{id}``: pause before the second
 # Close path of a v2 job, fitted to livekit-agents' budget: after a shutdown starts the entrypoint has 15 s to return and the
 # shutdown callbacks (the proctoring final push, 5 s, then ``worker_closed``, 4 s: proctor_v2.py) must end within
 # ``shutdown_process_timeout`` (10 s) when the worker process is closed gracefully. The leave sequence of the entrypoint is
-# the room disconnect (5 s, agent.py) + ``candidate_left`` (this bound): 9 s, inside the 15 s.
+# the room disconnect (5 s, voice/session.py) + ``candidate_left`` (this bound): 9 s, inside the 15 s.
 CLOSE_TIMEOUT_S = 4.0
 # I1: a job that waits for the candidate in a part (the states below) and still sees nobody after this long tells the server
 # once (``candidate_left``); the server's rejoin window then decides (-> awaiting_hr) instead of the part running on for ever

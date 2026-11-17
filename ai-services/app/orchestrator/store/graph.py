@@ -2,7 +2,7 @@
 
 One generic graph: wait for an event (interrupt) → apply it and every follow-up
 event the ports produce (runner) → checkpoint → wait again. The transition table
-stays in ``orchestrator/fsm.py``; the graph only drives it, so a crashed process
+stays in ``orchestrator/fsm/`` (``fsm/__init__.py``); the graph only drives it, so a crashed process
 resumes from the last checkpoint with a new graph object.
 """
 

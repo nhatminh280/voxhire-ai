@@ -2,7 +2,7 @@
 throttled ``worker_degraded``. The AI never speaks here.
 
 Twin of v1 (F13: the duplication is accepted, v1 stays frozen): ``SpeakerTranscriber`` is the HR voice sidecar of
-``_wire_transcript`` (``agent.py``): one STT stream per microphone publication, de-duplicated by ``track.sid``, existing
+``_wire_transcript`` (``room/wiring.py``): one STT stream per microphone publication, de-duplicated by ``track.sid``, existing
 tracks scanned at start, ``end_input`` when the audio is gone. Differences: it serves every speaker (not only HR),
 and a failure is reported through ``on_failure``.
 

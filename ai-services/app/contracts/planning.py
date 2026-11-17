@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.contracts.enums import CodingMode, Difficulty, SeniorityLevel
 from app.contracts.values import Competency, JdSkill, SkillEvidence
-from app.contracts.assignment import QaQuestion
+from app.contracts.assignment import QaQuestion  # noqa: F401 (forward ref list["QaQuestion"])
 
 
 # ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ server time, marks sent ONLY to the Orchestrator (``proctor_checkpoints``), ``wo
 
 Twins of v1 (F13: the duplication is accepted, v1 stays frozen): ``StableCheckpointBook`` is ``CheckpointBook``
 (``app/proctor/checkpoints.py``), ``DebouncedPusher`` is ``_push_loop`` / ``_final_push`` of ``_wire_proctoring``
-(``agent.py``) and ``wire_proctoring_v2`` is ``_wire_proctoring``. v1 pushes to the backend
+(``room/wiring.py``) and ``wire_proctoring_v2`` is ``_wire_proctoring``. v1 pushes to the backend
 (``BackendClient.upsert_proctor_checkpoints``); this module never does.
 
 Product rule: marks are silent. Nothing here speaks to the candidate, mutes, or ends anything; only HR sees marks.
@@ -250,7 +250,7 @@ def wire_proctoring_v2(
     ``t0`` is ``proctor_t0`` of the room metadata, saved by the first job (as v1). Returns a function that reads it
     (the driver sends it in ``candidate_joined``). F17: after a reschedule a surviving room keeps its old ``t0``.
     """
-    # lazy: agent.py is the heavy module of the worker and will import this one
+    # lazy: room/wiring.py is the heavy module of the worker; the voice path imports this module
     from app.agents.interview.room.publish import _packet_sender_identity, _sender_is_server
     from app.agents.interview.room.wiring import PROCTOR_T0_KEY, _room_metadata, _save_t0
 
