@@ -1,0 +1,79 @@
+{
+  "id": "p-0021",
+  "version": 1,
+  "title": {"vi": "Đối tác bản địa hoá", "en": "Localization Partners"},
+  "statement": {
+    "vi": "Một studio game sắp phát hành trò chơi mới bằng `n` ngôn ngữ và đã nhận báo giá của `m` hãng dịch thuật. Các báo giá được cho dưới dạng bảng `scores` gồm `m` hàng và `n` cột: `scores[i][j]` là **điểm chất lượng** mà hãng `i` đạt được khi dịch trò chơi sang ngôn ngữ `j` (hãng và ngôn ngữ đều đánh số từ `0`). Một hãng có thể nhận bao nhiêu ngôn ngữ cũng được.\n\nMỗi ngôn ngữ phải được giao cho **đúng một** hãng, và studio chỉ giao được ngôn ngữ cho những hãng mà mình đã ký hợp đồng. Vì giới hạn thủ tục giấy tờ, studio được ký hợp đồng với **tối đa `n − 1` hãng khác nhau** — tức là luôn ít hãng hơn số ngôn ngữ.\n\nVới một cách giao, **chất lượng phát hành** là điểm *thấp nhất* trong `n` ngôn ngữ (điểm của ngôn ngữ `j` là `scores[i][j]`, với `i` là hãng nhận ngôn ngữ đó).\n\nViết hàm `solution(scores)` trả về chất lượng phát hành **lớn nhất** mà studio có thể đạt được.",
+    "en": "A game studio is about to ship its new title in `n` languages and has collected offers from `m` translation agencies. The offers are given as a table `scores` with `m` rows and `n` columns: `scores[i][j]` is the **quality score** agency `i` would reach when translating the game into language `j` (agencies and languages are both numbered from `0`). An agency can take on any number of languages.\n\nEvery language must be given to **exactly one** agency, and the studio can only give languages to agencies it has signed a contract with. Because of a paperwork limit, the studio may sign contracts with **at most `n − 1` different agencies** — always fewer agencies than languages.\n\nFor a given assignment, the **release quality** is the *lowest* score among the `n` languages (the score of language `j` is `scores[i][j]`, where `i` is the agency that received it).\n\nWrite a function `solution(scores)` that returns the **largest** release quality the studio can achieve."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (tham lam + nguyên lý chuồng bồ câu, O(m·n)): n ngôn ngữ nhưng chỉ ≤ n − 1 hãng nên luôn có một hãng nhận ≥ 2 ngôn ngữ. Ngược lại, nếu một hãng có hai ngôn ngữ đạt ≥ X và mọi ngôn ngữ đều có hãng đạt ≥ X thì giao hai ngôn ngữ đó cho hãng này, mỗi ngôn ngữ còn lại cho hãng tốt nhất của nó: dùng ≤ n − 1 hãng. Vậy đạt được chất lượng ≥ X ⇔ (a) mỗi cột có giá trị ≥ X và (b) có một hàng có ít nhất 2 giá trị ≥ X. Điều kiện đơn điệu theo X → tìm nhị phân trên đáp án, O(m·n·log 10^9); hoặc tính thẳng: đáp án = min( min_j max_i scores[i][j], max_i (giá trị lớn thứ hai của hàng i) ), O(m·n) (hoặc O(m·n·log n) nếu sắp xếp từng hàng). Khi m ≤ n − 1 giới hạn tự thoả và công thức vẫn đúng (vế thứ hai không nhỏ hơn vế đầu).\nGợi ý: (1) \"Tối đa n − 1 hãng\" buộc cách giao phải có tính chất gì? (2) Cho trước ngưỡng X, kiểm tra thế nào xem có đạt được chất lượng ≥ X không? (3) Kiểm tra đó có đơn điệu theo X không — có cần tìm nhị phân, hay tính thẳng được đáp án?\nBẫy hay gặp: hiểu giới hạn là \"đúng n − 1 hãng\" hoặc bỏ qua giới hạn khi m ≥ n; lấy \"giá trị lớn thứ hai\" là giá trị phân biệt thứ hai (hàng [7, 7, 1] phải cho 7); m = 1 (một hãng nhận hết, vẫn hợp lệ vì n − 1 ≥ 1); n = 2 (chỉ được một hãng: đáp án = max theo hàng của min hàng); cận trên tìm nhị phân phải gồm 10^9; tham lam \"giao mỗi ngôn ngữ cho hãng tốt nhất rồi sửa\" dễ sai khi hãng nhận hai ngôn ngữ không tốt nhất ở ngôn ngữ nào; thử từng ứng viên đáp án tuyến tính là O((m·n)^2), tính lại max cột cho từng hãng là O(m^2·n) — quá chậm với m·n = 10^5.",
+    "en": "Solution (greedy + pigeonhole, O(m·n)): there are n languages but at most n − 1 agencies, so some agency always takes at least 2 languages. Conversely, if one agency scores ≥ X on two languages and every language has some agency scoring ≥ X, give those two languages to that agency and every other language to its best agency: at most n − 1 agencies are used. So a release quality ≥ X is achievable ⇔ (a) every column has a value ≥ X and (b) some row has at least 2 values ≥ X. The test is monotone in X → binary search on the answer, O(m·n·log 10^9); or compute it directly: answer = min( min_j max_i scores[i][j], max_i (second largest value of row i) ), O(m·n) (or O(m·n·log n) when each row is sorted). When m ≤ n − 1 the limit holds automatically and the formula still works (the second term is never below the first).\nHints: (1) What does \"at most n − 1 agencies\" force about the assignment? (2) Given a threshold X, how do you test whether a release quality ≥ X is reachable? (3) Is that test monotone in X — do you need a binary search, or can you compute the answer directly?\nCommon pitfalls: reading the limit as \"exactly n − 1 agencies\", or ignoring it when m ≥ n; taking the \"second largest\" as the second distinct value (the row [7, 7, 1] must give 7); m = 1 (one agency takes everything, still allowed since n − 1 ≥ 1); n = 2 (only one agency: answer = max over rows of the row minimum); the binary-search upper bound must include 10^9; the greedy \"give each language its best agency, then patch\" breaks when the agency taking two languages is the best at none of them; trying every candidate answer linearly is O((m·n)^2) and recomputing the column maxima for every agency is O(m^2·n) — both too slow at m·n = 10^5."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": ["sorting-binary-search", "greedy"],
+  "skills": ["binary-search", "greedy", "sorting", "pigeonhole-principle", "arrays"],
+  "signature": {"name": "solution", "params": [{"name": "scores", "type": "list[list[int]]"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 ≤ m = len(scores); mọi hàng có cùng độ dài n = len(scores[i]) với n ≥ 2; 2 ≤ m·n ≤ 10^5; 1 ≤ scores[i][j] ≤ 10^9 (số nguyên).",
+    "en": "1 ≤ m = len(scores); every row has the same length n = len(scores[i]) with n ≥ 2; 2 ≤ m·n ≤ 10^5; 1 ≤ scores[i][j] ≤ 10^9 (integers)."
+  },
+  "limits": [
+    {"name": "m", "min": 1, "max": 50000},
+    {"name": "n", "min": 2, "max": 100000},
+    {"name": "m*n", "min": 2, "max": 100000},
+    {"name": "scores[i][j]", "min": 1, "max": 1000000000}
+  ],
+  "examples": [
+    {
+      "inputs": [[[9, 3, 4], [2, 8, 5], [6, 1, 7]]],
+      "output": 6,
+      "explanation": {
+        "vi": "Có 3 ngôn ngữ nên được ký với tối đa 2 hãng. Giao mỗi ngôn ngữ cho hãng giỏi nhất của nó (điểm 9, 8, 7) thì cần cả 3 hãng — không được phép. Cách tốt nhất: hãng 2 nhận ngôn ngữ 0 và 2 (điểm 6 và 7), hãng 1 nhận ngôn ngữ 1 (điểm 8); chất lượng phát hành = min(6, 8, 7) = 6. Không đạt được 7: chỉ có 2 hãng nên một hãng phải nhận 2 ngôn ngữ, mà hãng nào cũng chỉ có một ngôn ngữ đạt từ 7 trở lên.",
+        "en": "There are 3 languages, so at most 2 agencies may be signed. Giving every language its best agency (scores 9, 8, 7) would need all 3 agencies, which is not allowed. The best choice: agency 2 takes languages 0 and 2 (scores 6 and 7) and agency 1 takes language 1 (score 8); the release quality is min(6, 8, 7) = 6. Reaching 7 is impossible: with 2 agencies one of them must take 2 languages, and every agency scores 7 or more on only one language."
+      }
+    },
+    {
+      "inputs": [[[5, 1, 8, 3], [2, 6, 4, 7]]],
+      "output": 5,
+      "explanation": {
+        "vi": "Có 4 ngôn ngữ nên được ký tối đa 3 hãng, mà chỉ có 2 hãng: ký cả hai và giao mỗi ngôn ngữ cho hãng tốt hơn — ngôn ngữ 0 → hãng 0 (5), ngôn ngữ 1 → hãng 1 (6), ngôn ngữ 2 → hãng 0 (8), ngôn ngữ 3 → hãng 1 (7). Chất lượng phát hành = 5, và không thể hơn vì không hãng nào đạt quá 5 ở ngôn ngữ 0.",
+        "en": "There are 4 languages, so up to 3 agencies may be signed, and there are only 2: sign both and give every language to the better one — language 0 → agency 0 (5), language 1 → agency 1 (6), language 2 → agency 0 (8), language 3 → agency 1 (7). The release quality is 5, and it cannot be higher because no agency scores more than 5 on language 0."
+      }
+    },
+    {
+      "inputs": [[[10, 2], [4, 9], [6, 5]]],
+      "output": 5,
+      "explanation": {
+        "vi": "Có 2 ngôn ngữ nên chỉ được ký đúng 1 hãng và hãng đó dịch cả hai. Hãng 0 cho min(10, 2) = 2, hãng 1 cho min(4, 9) = 4, hãng 2 cho min(6, 5) = 5. Chọn hãng 2 được 5 — dù hãng 0 và hãng 1 mới là hãng giỏi nhất ở từng ngôn ngữ.",
+        "en": "There are 2 languages, so only 1 agency may be signed and it translates both. Agency 0 gives min(10, 2) = 2, agency 1 gives min(4, 9) = 4 and agency 2 gives min(6, 5) = 5. Choosing agency 2 gives 5 — even though agencies 0 and 1 are the best at one language each."
+      }
+    }
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1619_D. New Year's Problem",
+    "url": "https://codeforces.com/contest/1619/problem/D",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1619D \"New Year's Problem\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, new examples, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}
