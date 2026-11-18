@@ -203,7 +203,8 @@ def test_expired_lease_is_claimed_again(queue_env):
     (first,) = queue.claim(5, clock())
     assert queue.claim(5, clock() + SETTINGS.lease_s - 1) == []  # leased: nobody else takes it
     (again,) = queue.claim(5, clock() + SETTINGS.lease_s)  # its grader died: the lease ran out
-    assert again.job_id == first.job_id and again.attempts == 0  # a lost lease is not a failed attempt
+    # a lost lease counts as a failed attempt: a job that kills its process is not retried forever
+    assert (again.job_id, again.attempts, again.last_error_code) == (first.job_id, 1, "lease_expired")
     queue.finish(first.job_id)
     assert queue.claim(5, clock() + 10 * SETTINGS.lease_s) == []
     # a failed attempt waits for its retry time, and counts
@@ -214,6 +215,9 @@ def test_expired_lease_is_claimed_again(queue_env):
     (retry,) = queue.claim(5, clock() + 30)
     assert (retry.attempts, retry.last_error_code) == (1, "timeout")
     queue.fail(retry.job_id, "rate_limited", clock() + 40, counts=False)
+    (retry,) = queue.claim(5, clock() + 40)
+    assert retry.attempts == 1
+    queue.fail(retry.job_id, "shutdown", clock() + 40, counts=False)  # handed back: claimable at once, not counted
     (retry,) = queue.claim(5, clock() + 40)
     assert retry.attempts == 1
     queue.fail(retry.job_id, "timeout", None)  # given up
@@ -268,12 +272,13 @@ def test_postgres_queue_claim_skip_locked():
 
 def test_grader_settings_come_from_env():
     assert grader_settings({}) == GraderSettings()
-    assert GraderSettings() == GraderSettings(concurrency=4, attempt_timeout_s=300, max_attempts=3, lease_s=360)
+    assert GraderSettings() == GraderSettings(concurrency=4, attempt_timeout_s=300, max_attempts=3, lease_s=360,
+                                              max_age_s=3600)
     got = grader_settings({"GRADER_CONCURRENCY": "8", "GRADER_ATTEMPT_TIMEOUT_S": "60", "GRADER_MAX_ATTEMPTS": "2",
-                           "GRADER_LEASE_S": "90"})
-    assert got == GraderSettings(concurrency=8, attempt_timeout_s=60, max_attempts=2, lease_s=90)
+                           "GRADER_LEASE_S": "90", "GRADER_MAX_AGE_S": "600"})
+    assert got == GraderSettings(concurrency=8, attempt_timeout_s=60, max_attempts=2, lease_s=90, max_age_s=600)
     for name, bad in (("GRADER_CONCURRENCY", "0"), ("GRADER_MAX_ATTEMPTS", "1.5"), ("GRADER_ATTEMPT_TIMEOUT_S", "-1"),
-                      ("GRADER_LEASE_S", "x")):
+                      ("GRADER_LEASE_S", "x"), ("GRADER_MAX_AGE_S", "0")):
         with pytest.raises(ValueError, match=name):
             grader_settings({name: bad})
     with pytest.raises(ValueError, match="GRADER_LEASE_S"):
@@ -362,6 +367,85 @@ async def test_rate_limit_backs_off_without_burning_attempts(tmp_path):
         await asyncio.wait_for(loop.settle(), WAIT_S)
     assert [await state_of(store, sid) for sid in ids] == ["completed"] * 2
     assert all(r.attempts == 0 for r in store.grading.rows())
+
+
+async def test_endless_rate_limits_end_at_the_job_age_limit(tmp_path):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    inspector = GatedInspector(failures=[RateLimited(retry_after_s=600)] * 100, gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)
+    for _ in range(6):  # every 10' the provider still says "later"; none of it counts as an attempt
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+        assert await state_of(store, sid) == "evaluating"
+        clock.advance(600)
+    assert await loop.run_once() == 1  # an hour after it was queued: no more tries
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert len(inspector.calls) == 6
+    assert await state_of(store, sid) == "failed"
+    (row,) = store.grading.rows()
+    assert (row.status, row.last_error_code) == ("failed", "max_age")
+
+
+async def test_backlog_alone_does_not_fail_a_job_by_age(tmp_path):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    clock.advance(2 * SETTINGS.max_age_s)  # waited in a long queue, never tried
+    loop = GraderLoop(store.grading, store, MockInspector, SETTINGS, clock=clock)
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert await state_of(store, sid) == "completed"
+
+
+async def test_spent_budget_is_a_counted_failure(tmp_path):
+    from app.llm.errors import LlmBudgetExceeded
+
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    inspector = GatedInspector(failures=[LlmBudgetExceeded("budget spent")] * 3)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)
+    for wait in (30, 120, 0):
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+        clock.advance(wait)
+    assert len(inspector.calls) == 3 and await state_of(store, sid) == "failed"
+    (row,) = store.grading.rows()
+    assert (row.status, row.attempts, row.last_error_code) == ("failed", 3, "inspector_error")
+
+
+async def test_jobs_lost_with_their_process_end_after_the_attempts(tmp_path):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    for _ in range(SETTINGS.max_attempts):  # three processes died inside this job
+        assert len(store.grading.claim(5, clock())) == 1
+        clock.advance(SETTINGS.lease_s)
+    inspector = GatedInspector(gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert inspector.calls == [] and await state_of(store, sid) == "failed"
+
+
+async def test_a_failing_queue_never_stops_the_loop(tmp_path, caplog):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock, grading=_FlakyQueue(clock=clock))
+    loop = GraderLoop(store.grading, store, MockInspector, SETTINGS, clock=clock, poll_s=0.01, summary_s=0)
+    with caplog.at_level(logging.ERROR, logger="app.orchestrator.grading"):
+        task = asyncio.create_task(loop.run())
+        try:
+            async def completed() -> None:
+                while await state_of(store, sid) != "completed":
+                    await asyncio.sleep(0)
+
+            await asyncio.wait_for(completed(), WAIT_S)  # the first claim and every summary failed meanwhile
+            assert not task.done()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("claim failed (ConnectionError)" in line for line in lines)
+    assert any("summary failed (ConnectionError)" in line for line in lines)
+    assert all(sid not in line for line in lines if "failed (" in line)
 
 
 async def test_double_delivery_gives_one_report_ready(tmp_path):
@@ -546,6 +630,21 @@ def test_app_runs_the_grader_and_closes_it_at_shutdown(tmp_path):
     with TestClient(build_app(store, sweep=False, grader=loop)) as client:
         assert client.get("/health").status_code == 200
     assert store.grading_wake is not None and loop._closed  # it ran in the app's loop and was stopped with it
+
+
+class _FlakyQueue(MemoryGradingQueue):
+    """The first claim fails, and every ``counts`` (the summary's query)."""
+
+    claims = 0
+
+    def claim(self, n, now):
+        self.claims += 1
+        if self.claims == 1:
+            raise ConnectionError("db down")
+        return super().claim(n, now)
+
+    def counts(self):
+        raise ConnectionError("db down")
 
 
 class _FailingQueue(MemoryGradingQueue):

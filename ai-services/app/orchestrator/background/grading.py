@@ -8,9 +8,10 @@ threads (never in the event loop, never under a lock) and sends the result back 
 refuses a result whose job was replaced (stale), so a job graded twice still gives one report.
 
 Row states: ``queued`` (``lease_until`` = not before, or null), ``running`` (``lease_until`` = lease end; an expired
-lease is claimed again, the attempt not counted), ``done``, ``failed`` (attempts spent), ``superseded`` (a newer
-evidence version of the session was queued before this one ran). ``attempts`` counts failed attempts; a rate limit
-(``RateLimited``) waits without counting one. Times are epoch seconds on the app's clock (never the database clock).
+lease is claimed again and the lost run counts as a failed attempt, ``lease_expired``), ``done``, ``failed`` (attempts
+spent, or too old), ``superseded`` (a newer evidence version of the session was queued before this one ran).
+``attempts`` counts failed attempts; a rate limit (``RateLimited``) waits without counting one, but a job that was
+tried and is still not graded ``GRADER_MAX_AGE_S`` after it was queued fails (``max_age``). Times are epoch seconds on the app's clock (never the database clock).
 Queue methods are synchronous; callers use ``asyncio.to_thread``.
 """
 
@@ -85,7 +86,9 @@ class GradingQueue(Protocol):
 
     def claim(self, n: int, now: float) -> list[GradingJob]:
         """Up to ``n`` jobs ready at ``now`` (queued and due, or running with an expired lease), by ``priority`` then
-        age; each is ``running`` until ``now + lease_s``. Two claims never get the same job while its lease holds."""
+        age; each is ``running`` until ``now + lease_s``. Two claims never get the same job while its lease holds. An
+        expired lease counts as a failed attempt (``lease_expired``): its run was lost, maybe because it kills its
+        process."""
         ...
 
     def finish(self, job_id: str) -> None:
@@ -133,6 +136,8 @@ class MemoryGradingQueue:
             ready = sorted((r for r in self._rows.values() if _ready(r["status"], r["lease_until"], now)),
                            key=lambda r: (r["priority"], r["created_at"], r["job_id"]))[:max(n, 0)]
             for row in ready:
+                if row["status"] == "running":  # its lease ran out
+                    row.update(attempts=row["attempts"] + 1, last_error_code="lease_expired")
                 row.update(status="running", lease_until=now + self._lease_s, updated_at=now)
             rows = [copy.deepcopy(r) for r in ready]
         return [_job(r) for r in rows]
@@ -221,7 +226,10 @@ class PostgresGradingQueue:
                 "OR (status = 'running' AND lease_until <= to_timestamp(%s)) "
                 "ORDER BY priority, created_at, job_id LIMIT %s FOR UPDATE SKIP LOCKED) "
                 f"UPDATE {self._t} AS g SET status = 'running', lease_until = to_timestamp(%s), "
-                "updated_at = to_timestamp(%s) FROM picked WHERE g.job_id = picked.job_id "
+                "updated_at = to_timestamp(%s), "  # SET reads the old row: an expired lease counts as an attempt
+                "attempts = g.attempts + CASE WHEN g.status = 'running' THEN 1 ELSE 0 END, "
+                "last_error_code = CASE WHEN g.status = 'running' THEN 'lease_expired' ELSE g.last_error_code END "
+                "FROM picked WHERE g.job_id = picked.job_id "
                 "RETURNING g.job_id, g.session_id, g.evidence_version, g.priority, g.attempts, g.evidence, "
                 "extract(epoch FROM g.created_at)::float8 AS created_at, g.last_error_code",
                 (now, now, n, now + self._lease_s, now),
@@ -309,7 +317,7 @@ class GraderLoop:
         self._tasks: dict[str, asyncio.Task[None]] = {}  # job_id -> the task that grades and answers it
         self._paused_until = 0.0  # a rate limit holds every new claim until then
         self._closed = False
-        self._failures = 0  # consecutive failed rounds (log rate only)
+        self._failures = {"claim": 0, "summary": 0, "round": 0}  # consecutive failures per step (log rate only)
         # what the summary line reports, since the last one
         self._next_summary = clock() + summary_s
         self._waits: list[float] = []
@@ -319,23 +327,37 @@ class GraderLoop:
 
     async def run(self) -> None:
         """Until cancelled: claim and start what fits, log the summary when due, then wait for an enqueue in this
-        process (``store.grading_wake``), a job to end, or ``poll_s``."""
+        process (``store.grading_wake``), a job to end, or ``poll_s``.
+        No failure ends it: a failing step (the queue is down, a bug) is logged with the class name only, 1st / 10th /
+        100th... in a row, and the round goes on after ``poll_s``."""
         wake = self._store.grading_wake = asyncio.Event()  # made here: an Event binds to the loop that runs it
         while True:
-            wake.clear()
             try:
-                await self.run_once()
-                self._failures = 0
-            except Exception as exc:  # the queue is down: tried again next round
-                self._failures += 1
-                if log_failure_count(self._failures):
-                    logger.error("grading: claim failed (%s), %d in a row", type(exc).__name__, self._failures)
-            await self.log_summary_if_due()
-            waits = [asyncio.ensure_future(wake.wait()), *self._tasks.values()]
-            try:
-                await asyncio.wait(waits, timeout=self._poll_s, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                waits[0].cancel()
+                wake.clear()
+                await self._step("claim", self.run_once)
+                await self._step("summary", self.log_summary_if_due)
+                waits = [asyncio.ensure_future(wake.wait()), *self._tasks.values()]
+                try:
+                    await asyncio.wait(waits, timeout=self._poll_s, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    waits[0].cancel()
+                self._failures["round"] = 0
+            except Exception as exc:  # never seen; still, the loop must outlive it
+                self._log_failure("round", exc)
+                await asyncio.sleep(self._poll_s)
+
+    async def _step(self, name: str, step: Callable[[], Any]) -> None:
+        """One step of a round; a failure is logged and the round goes on."""
+        try:
+            await step()
+            self._failures[name] = 0
+        except Exception as exc:
+            self._log_failure(name, exc)
+
+    def _log_failure(self, name: str, exc: Exception) -> None:
+        self._failures[name] += 1
+        if log_failure_count(self._failures[name]):
+            logger.error("grading: %s failed (%s), %d in a row", name, type(exc).__name__, self._failures[name])
 
     async def run_once(self) -> int:
         """Claim as many jobs as there are free slots and start them; how many started."""
@@ -414,11 +436,19 @@ class GraderLoop:
             logger.error("grading: job %s of session %s broke (%s)", job.job_id, job.session_id, type(exc).__name__)
 
     async def _grade(self, job: GradingJob) -> None:
-        if job.attempts >= self._settings.max_attempts:  # spent before a crash let it answer
-            await self._give_up(job, job.last_error_code or "max_attempts", counts=False)
-            return
         if await self._session_state(job.session_id) not in _GRADABLE:  # canceled, gone: nobody waits for it
             await asyncio.to_thread(self._queue.finish, job.job_id)
+            return
+        if job.attempts >= self._settings.max_attempts:  # spent: lost leases, or a crash before it could answer
+            await self._give_up(job, job.last_error_code or "max_attempts", counts=False)
+            return
+        # Tried, and still not graded long after it was queued (rate limits, which count no attempt): give up. A job
+        # that only waited in a long queue (never tried) is not failed for that.
+        if job.last_error_code is not None and self._clock() - job.created_at >= self._settings.max_age_s:
+            logger.warning("grading: job %s of session %s too old, last error %s (max_age)", job.job_id,
+                           job.session_id, job.last_error_code)
+            self._errors["max_age"] += 1
+            await self._give_up(job, "max_age", counts=False)
             return
         started = self._clock()
         call = self._pool.submit(self._evaluate, job.evidence)

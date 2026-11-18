@@ -42,8 +42,9 @@ class InterviewPort(Protocol):
 
 
 class RateLimited(Exception):
-    """A port is out of rate or budget for now (an HTTP 429, a spent budget): try again later, it is not the input's
-    fault. ``retry_after_s``: how long the provider asked to wait, when it said."""
+    """The provider is out of rate for now (an HTTP 429): try again later, it is not the input's fault.
+    ``retry_after_s``: how long the provider asked to wait, when it said. A spent budget is not this: the same
+    grading would spend it again, so it fails like any other error (a counted attempt)."""
 
     def __init__(self, retry_after_s: float | None = None) -> None:
         super().__init__("rate limited")
@@ -56,7 +57,7 @@ class InspectorPort(Protocol):
     def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
         """v2: grade one session's evidence (spec 8.1); reads ``inspector_content(evidence)`` only, never
         ``integrity`` (rule #12). Synchronous: the grading loop calls it in its own thread, never under a session lock.
-        Raises ``RateLimited`` when the provider is out of rate or budget (the attempt is not counted)."""
+        Raises ``RateLimited`` on a provider rate limit (the attempt is not counted, the job's age still is)."""
         ...
 
 

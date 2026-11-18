@@ -274,7 +274,7 @@ class SessionStore(SweepMixin):
         # there) per id, so a call does not write it again. ``_ungraded``: ids whose job could not be put (the queue
         # was down; or a restart has not checked yet): like ``_unsynced``, it keeps the row open and the sweep tries
         # again. ``grading_wake``: set after a put, awaited by the grading loop (made by it, inside the running loop).
-        self.grading: GradingQueue = grading if grading is not None else MemoryGradingQueue()
+        self.grading: GradingQueue = grading if grading is not None else MemoryGradingQueue(clock=clock)
         self._queued: dict[str, str] = {}
         self._ungraded: set[str] = set()
         self.grading_wake: asyncio.Event | None = None
