@@ -29,10 +29,14 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
+from pydantic import ValidationError
+
 from app.contracts import EvaluationContract, SessionEvidence, SlowJob
+from app.contracts.evidence import EvidenceIntegrity
 from app.orchestrator.background.sweeper import log_failure_count
 from app.orchestrator.config import GraderSettings
 from app.orchestrator.ports import InspectorPort, RateLimited
+from app.orchestrator.report_v2 import column_check
 from app.orchestrator.store.jsonb import jsonb_dumps, jsonb_safe
 
 if TYPE_CHECKING:
@@ -58,7 +62,7 @@ class GradingJob(NamedTuple):
     evidence_version: int
     priority: int
     attempts: int  # failed attempts so far
-    evidence: SessionEvidence
+    evidence: SessionEvidence | None  # None: the stored evidence no longer reads (the contract changed), bad_evidence
     created_at: float
     last_error_code: str | None = None
     first_tried_at: float | None = None  # when its first try ended without a result; None: never tried
@@ -74,7 +78,7 @@ class GradingRow(NamedTuple):
     status: str
     attempts: int
     lease_until: float | None
-    evidence: SessionEvidence
+    evidence: SessionEvidence | None  # as in ``GradingJob``
     created_at: float
     updated_at: float
     last_error_code: str | None
@@ -92,7 +96,8 @@ class GradingQueue(Protocol):
         """Up to ``n`` jobs ready at ``now`` (queued and due, or running with an expired lease), by ``priority`` then
         age; each is ``running`` until ``now + lease_s``. Two claims never get the same job while its lease holds. An
         expired lease counts as a failed attempt (``lease_expired``, and sets ``first_tried_at`` if unset): its run
-        was lost, maybe because it kills its process."""
+        was lost, maybe because it kills its process. Each row is read on its own: one whose evidence no longer reads
+        comes back with ``evidence=None`` (the loop fails it, ``bad_evidence``), and the rest of the batch as ever."""
         ...
 
     def finish(self, job_id: str) -> None:
@@ -195,7 +200,7 @@ class MemoryGradingQueue:
         """Every row, oldest first (tests)."""
         with self._lock:
             rows = sorted((copy.deepcopy(r) for r in self._rows.values()), key=lambda r: (r["created_at"], r["job_id"]))
-        return [GradingRow(**{**r, "evidence": SessionEvidence.model_validate(r["evidence"])}) for r in rows]
+        return [GradingRow(**{**r, "evidence": _evidence(r["evidence"])}) for r in rows]
 
 
 class PostgresGradingQueue:
@@ -316,9 +321,18 @@ def _ready(status: str, lease_until: float | None, now: float) -> bool:
     return status == "running" and lease_until is not None and lease_until <= now
 
 
+def _evidence(stored: Any) -> SessionEvidence | None:
+    """The stored evidence, or ``None`` when it no longer reads as ``SessionEvidence`` (it was queued under an older
+    contract): one such row must not break the claim of its batch (final review I1)."""
+    try:
+        return SessionEvidence.model_validate(stored)
+    except ValidationError:
+        return None
+
+
 def _job(r: dict[str, Any]) -> GradingJob:
     return GradingJob(r["job_id"], r["session_id"], r["evidence_version"], r["priority"], r["attempts"],
-                      SessionEvidence.model_validate(r["evidence"]), float(r["created_at"]), r["last_error_code"],
+                      _evidence(r["evidence"]), float(r["created_at"]), r["last_error_code"],
                       None if r["first_tried_at"] is None else float(r["first_tried_at"]))
 
 
@@ -486,6 +500,13 @@ class GraderLoop:
         if await self._session_state(job.session_id) not in _GRADABLE:  # canceled, gone: nobody waits for it
             await asyncio.to_thread(self._queue.finish, job.job_id)
             return
+        if job.evidence is None:  # queued under an older contract: never gradable, so fail it now; HR rescores it,
+            # which packs the evidence again from the ctx under the new contract
+            logger.warning("grading: job %s of session %s has evidence that no longer reads (bad_evidence)",
+                           job.job_id, job.session_id)
+            self._errors["bad_evidence"] += 1
+            await self._give_up(job, "bad_evidence")
+            return
         if job.attempts >= self._settings.max_attempts:  # spent: lost leases, or a crash before it could answer
             await self._give_up(job, job.last_error_code or "max_attempts", counts=False)
             return
@@ -525,9 +546,15 @@ class GraderLoop:
             code = "inspector_error"
         else:
             self._durations.append(max(0.0, self._clock() - started))
-            code = await self._answer(job, {"type": "evaluation_done", "job_id": job.job_id,
-                                            "evidence_version": job.evidence_version,
-                                            "evaluation": evaluation.model_dump(mode="json")})
+            unknown, assessed = column_check(evaluation)
+            if unknown or not assessed:  # it would read as a confident strong_no_hire: an attempt that failed
+                logger.warning("grading: job %s of session %s: result refused, %d unknown competency name(s), %d "
+                               "column(s) assessed (bad_result)", job.job_id, job.session_id, unknown, assessed)
+                code = "bad_result"
+            else:
+                code = await self._answer(job, {"type": "evaluation_done", "job_id": job.job_id,
+                                                "evidence_version": job.evidence_version,
+                                                "evaluation": evaluation.model_dump(mode="json")})
             if code is None:
                 self._done += 1
                 await asyncio.to_thread(self._queue.finish, job.job_id)
@@ -540,11 +567,13 @@ class GraderLoop:
             await asyncio.to_thread(self._queue.fail, job.job_id, code, self._clock() + backoff_s(failed))
 
     def _evaluate(self, evidence: SessionEvidence) -> EvaluationContract:
-        """In the loop's thread: make the port and grade (``InspectorNotReady`` when it cannot grade sessions)."""
+        """In the loop's thread: make the port and grade (``InspectorNotReady`` when it cannot grade sessions). The port
+        gets the evidence without its proctoring marks (rule #12: they never reach the grader, M3); the report builds
+        its integrity part from the ctx."""
         evaluate = getattr(self._inspector(), "evaluate_session", None)
         if not callable(evaluate):
             raise InspectorNotReady
-        return evaluate(evidence)
+        return evaluate(evidence.model_copy(update={"integrity": EvidenceIntegrity()}))
 
     async def _give_up(self, job: GradingJob, code: str, *, counts: bool = True) -> None:
         """Tell the session the grading failed (``evaluation_failed``), then mark the job ``failed``. A result that

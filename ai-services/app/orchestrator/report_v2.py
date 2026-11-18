@@ -105,6 +105,17 @@ def _citations(quote: str | None, evidence: SessionEvidence) -> list[ReportCitat
     return [ReportCitation(quote=kept, turn=turn, start_s=start_s) for kept, turn, start_s in found]  # type: ignore[misc]
 
 
+def column_check(evaluation: EvaluationContract) -> tuple[int, int]:
+    """``(unknown, assessed)``: how many of the grader's competency names are not score columns, and how many columns
+    it assessed. A result with an unknown name or no assessed column would turn into an ``overall`` of 0 and a silent
+    ``strong_no_hire`` (``_criteria`` keys by exact name), so the grading loop refuses it (``bad_result``, final review
+    I2)."""
+    names = [str(getattr(c.name, "value", c.name)) for c in evaluation.scorecard.competencies]
+    unknown = sum(1 for name in names if name not in COLUMNS)
+    assessed = sum(1 for c, name in zip(evaluation.scorecard.competencies, names) if name in COLUMNS and c.assessed)
+    return unknown, assessed
+
+
 def _criteria(evaluation: EvaluationContract, evidence: SessionEvidence) -> list[ReportCriterion]:
     found = {c.name: c for c in evaluation.scorecard.competencies}
     weights = _weights(evidence, found)
