@@ -114,7 +114,12 @@ def test_screening_ai_questions_carry_answer_times_and_follow_ups():
     assert [(t.turn, t.speaker, t.start_s, t.end_s, t.section) for t in e.transcript][:2] == [
         (0, "agent", 40.0, 40.0, "qa"), (1, "candidate", 50.0, 50.0, "qa")]
     assert e.weights == {"problem_solving": 0.5, "communication": 0.5}
-    assert e.t0 == V2_T0 and e.ended_at == V2_T0 + 90
+    assert e.t0 == V2_T0 and e.ended_at == V2_T0 + 90  # no ``ended_at`` kept: the newest recorded time
+
+
+def test_ended_at_is_when_the_session_entered_evaluating():
+    ctx = _screening_ai().model_copy(update={"ended_at": V2_T0 + 95})  # kept by ``_finish`` (Task 5)
+    assert build_evidence(ctx, 1).ended_at == V2_T0 + 95
 
 
 def test_unasked_question_is_marked_not_asked():

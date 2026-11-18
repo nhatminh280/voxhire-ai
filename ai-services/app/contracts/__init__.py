@@ -176,6 +176,7 @@ from app.contracts.events import (  # noqa: F401
     HrDecision,
     ReviewSubmitted,
     EvaluationDone,
+    EvaluationFailed,
     AgentFailed,
     Tick,
     AgentSpoke,

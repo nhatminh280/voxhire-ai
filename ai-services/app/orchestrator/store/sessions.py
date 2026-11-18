@@ -48,7 +48,7 @@ from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.api.auth import allowed_for_session
 from app.orchestrator.config import JobSettings, TimingRules
 from app.orchestrator.api.errors import BadRequest, Conflict, UnsafeId, safe_errors
-from app.orchestrator.fsm import ai_speaks, hr_reminder_due, mic_line_due, observe_marks, silent
+from app.orchestrator.fsm import ai_speaks, evidence_due, hr_reminder_due, mic_line_due, observe_marks, silent
 from app.orchestrator.store.graph import Session, WebhookHistoryGap
 from app.orchestrator.store.jobs import JobRunner
 from app.orchestrator.hr_decision import hr_decision_of
@@ -120,7 +120,8 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
 
     Mirrors what a tick does in the FSM: fire the deadline, send a silence nudge (``silence_due``),
     show the 2' warning, send the quan_sat cap warnings (``observe_marks``), say the "mic is off" line (S2), remind HR of a session that waits for them (v2, 24 / 48 / 72 h)
-    and open coding once the last Q&A answer is heard (``qa_end_due``, R5). The warning and the nudge stop in a review window (``post_problem_open``) and after
+    and open coding once the last Q&A answer is heard (``qa_end_due``, R5); v2 ``evaluating``: issue the grading job
+    once the evidence is due (``evidence_due``). The warning and the nudge stop in a review window (``post_problem_open``) and after
     the Q&A ran out (``qa_time_up``); the nudge also while the candidate's mic is muted.
     """
     due: list[float] = []
@@ -141,6 +142,9 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     reminder = hr_reminder_due(ctx, rules)
     if reminder is not None:
         due.append(reminder)  # v2 awaiting_hr: the next 24 / 48 / 72 h reminder
+    evidence = evidence_due(ctx, rules)
+    if evidence is not None:
+        due.append(evidence)  # v2 evaluating: pack the evidence and issue the grading job
     if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
         due.append(ctx.deadline - rules.warn_before_s)
     due += [at for _, at in observe_marks(ctx, rules)]  # v2 quan_sat: the 15' / 5' before the cap
@@ -167,7 +171,8 @@ def sweep_due_at(ctx: InterviewContext, rules: TimingRules, job_timeout_s: float
 def tick_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """When the sweeper must tick this session although no worker may be around, or ``None`` (C1, spec 3.6).
 
-    A session that is being evaluated has no due time here (wave 3 adds the evidence deadline); a v2 session that waits
+    A v2 session being evaluated is due when its evidence is (``evidence_due``, every type: nobody else ticks it then),
+    and not after its grading job is issued; a v1 one never. A v2 session that waits
     for HR is due at its next 24 / 48 / 72 h reminder and never scores by itself. A v1 session is swept only while ``disconnected``: its rejoin window must run out
     even when the candidate closed the tab, and in-session states have a worker ticking them. A v2 ``screening``/``ai``
     session is swept at ``scheduled``, ``precheck`` and ``disconnected`` (in a part the worker ticks; a sweeper tick
@@ -177,6 +182,8 @@ def tick_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """
     if ctx.state == S.awaiting_hr and ctx.spec is not None:
         return hr_reminder_due(ctx, rules)
+    if ctx.state == S.evaluating:
+        return evidence_due(ctx, rules)
     if ctx.state.value in END_STATES:
         return None
     if ctx.spec is None:

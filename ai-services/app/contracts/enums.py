@@ -173,3 +173,4 @@ class EndReason(str, Enum):
     agent_failed = "agent_failed"
     time_cap = "time_cap"                # v2: the quan_sat ceiling (duration + 15') ended the session
     end_requested = "end_requested"      # v2: the interviewer / HR pressed the end button of a quan_sat session
+    evaluation_failed = "evaluation_failed"  # v2: grading failed every attempt (spec 8.1); HR chooses rescore / cancel

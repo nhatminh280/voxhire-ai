@@ -125,6 +125,29 @@ def set_turn_job(c: InterviewContext, job: SlowJob | None) -> None:
     c.pending_jobs[:] = [j for j in c.pending_jobs if j.kind != "agent_turn"] + ([job] if job is not None else [])
 
 
+STALE_EVIDENCE = "stale evidence"  # why a grading result over an older evidence version than its job's is refused
+
+# Why a grading job was issued: the first report, or a regrade of one (a late judge result, HR's rescore). The grading
+# queue gives the first report priority; the report webhook names the regrade's cause.
+GRADING_TRIGGERS = ("first", "judge_late", "rescore")
+
+
+def grading_job(c: InterviewContext) -> SlowJob | None:
+    """v2: the pending grading (``evaluation``) job, if any; there is at most one."""
+    return next((j for j in c.pending_jobs if j.kind == "evaluation"), None)
+
+
+def _issue_grading_job(c: InterviewContext, at: float, trigger: str) -> SlowJob:
+    """v2: pack the evidence again (``evidence_version`` + 1) and record one grading job over it (spec 8.1). It takes
+    the place of a pending one, whose result is then stale: the newest evidence is what gets graded."""
+    c.evidence_version += 1
+    c.job_seq += 1
+    job = SlowJob(job_id=f"{c.interview_id}:j{c.job_seq}", kind="evaluation", trigger=trigger,
+                  evidence_version=c.evidence_version, issued_at=at)
+    c.pending_jobs[:] = [j for j in c.pending_jobs if j.kind != "evaluation"] + [job]
+    return job
+
+
 def _drop_moved_turn_jobs(c: InterviewContext, start: tuple[InterviewState, int]) -> None:
     """v2: a pending AI turn was asked for the part / item the session has left (time up, left, ended): its
     reply would answer a moment that is gone, so the job is dropped and its result refused as stale."""
@@ -393,7 +416,8 @@ def _log_asr(c: InterviewContext, e: CandidateSpoke | InterviewerSpoke) -> None:
 
 
 def _evaluation_effects(c: InterviewContext) -> list[Effect]:
-    """What starts the evaluation. v2 sessions start none (đợt 3, §11 mục 7, thay: Inspector chạy nền)."""
+    """What starts the evaluation. v1: the Inspector runs in the step. v2: none; ``evaluating`` waits for the last
+    evidence (``evidence_due``), then a grading job is recorded (spec 8.1)."""
     return [] if is_v2(c) else [RunEvaluation()]
 
 
@@ -437,6 +461,8 @@ def _close_open_part(c: InterviewContext, at: float, reason: str = "ended") -> N
 def _finish(c: InterviewContext, at: float, reason: EndReason | None = None) -> list[Effect]:
     _close_open_part(c, at)
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
+    if is_v2(c):
+        c.ended_at = at
     if reason is not None:
         c.end_reason = reason
     thanks: list[Effect] = [] if silent(c) else [Say(text=THANKS)]  # thanks at the very end (#16)

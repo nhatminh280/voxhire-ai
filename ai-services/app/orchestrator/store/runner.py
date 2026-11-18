@@ -76,7 +76,8 @@ class Runner:
                 reissued = next((j for j in ctx.pending_jobs if j.kind == "agent_turn"), None)
                 if reissued is not None:
                     trace[-1]["job_started"] = reissued.job_id
-            if step.rejected and event.type in AGENT_OF_RESULT:
+            # a v2 job's result (it carries ``job_id``) that is refused is stale, not bad output: dropped
+            if step.rejected and event.type in AGENT_OF_RESULT and getattr(event, "job_id", None) is None:
                 queue.append(AgentFailed(ts=event.ts, agent=AGENT_OF_RESULT[event.type], error=step.rejected))
             turns = [i for i, e in enumerate(step.effects) if e.type == "request_agent_turn"]
             for i, effect in enumerate(step.effects):

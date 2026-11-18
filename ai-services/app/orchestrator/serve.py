@@ -23,7 +23,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.api.auth import ServiceKeys
-from app.orchestrator.config import TimingRules, job_settings
+from app.orchestrator.config import TimingRules, evaluation_waits, job_settings
 from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry, Registry
@@ -314,6 +314,7 @@ def main() -> None:
     host, port, dsn, glue, rules = _server_config(os.environ)
     contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
     jobs = job_settings(os.environ)  # ORCH_LLM_WORKERS / ORCH_REPLY_WAIT_S; a bad value: refuse to start
+    rules = evaluation_waits(os.environ, rules)  # ORCH_EVIDENCE_WAIT_S / ORCH_JUDGE_WAIT_S; a bad value: refuse too
     webhook_config = _webhook_config(os.environ) if contract == "v2" else None  # a URL without a key: refuse too
     if contract == "v2" and glue:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")

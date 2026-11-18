@@ -17,6 +17,7 @@ from app.contracts import (
     Effect,
     EndReason,
     EvaluationDone,
+    EvaluationFailed,
     HrChoice,
     HrDecision,
     HrReminder,
@@ -52,7 +53,9 @@ from app.orchestrator.fsm.common import (
     _evaluation_effects,
     _expect,
     _finish,
+    grading_job,
     IN_SESSION,
+    _issue_grading_job,
     is_v2,
     _minutes,
     observe,
@@ -65,6 +68,7 @@ from app.orchestrator.fsm.common import (
     S,
     set_turn_job,
     silent,
+    STALE_EVIDENCE,
     STALE_JOB,
     _take_job,
     _to_awaiting_hr_v2,
@@ -106,6 +110,38 @@ def hr_reminder_due(c: InterviewContext, r: TimingRules) -> float | None:
             or c.hr_reminders_sent >= len(r.hr_reminder_hours):
         return None
     return c.awaiting_hr_since + r.hr_reminder_hours[c.hr_reminders_sent] * 3600
+
+
+def evidence_due(c: InterviewContext, r: TimingRules) -> float | None:
+    """v2 ``evaluating`` before its grading job: when the evidence is in, or has been waited for long enough (spec 8.1);
+    ``None`` otherwise (v1, another state, the job is issued).
+
+    The latest of: the worker's ``worker_closed`` after the end, at most ``evidence_wait_s`` after it (``ended_at``);
+    and for each closed coding problem its ``judge_result`` received after its newest close, at most ``judge_wait_s``
+    after that close. A problem with no result by then is graded without one. A session that entered ``evaluating``
+    before ``ended_at`` was kept has no worker term.
+    """
+    if not is_v2(c) or c.state != S.evaluating or grading_job(c) is not None:
+        return None
+    due: list[float] = []
+    if c.ended_at is not None:
+        due.append(min([w.at for w in c.worker_closed if w.at >= c.ended_at] + [c.ended_at + r.evidence_wait_s]))
+    closed: dict[int, float] = {}
+    for part in c.closed_parts:  # the newest close of a problem (human: one per section_end)
+        if part.part == "coding" and part.problem_index is not None:
+            closed[part.problem_index] = part.closed_at
+    for index, closed_at in closed.items():
+        judge = c.judge_results.get(str(index))
+        limit = closed_at + r.judge_wait_s
+        due.append(min(judge.received_at, limit) if judge is not None and judge.received_at >= closed_at else limit)
+    return max(due, default=0.0)
+
+
+def _grade_when_due(c: InterviewContext, now: float, r: TimingRules) -> None:
+    """v2: the evidence is in or waited for (``evidence_due``): record the first grading job."""
+    due = evidence_due(c, r)
+    if due is not None and now >= due:
+        _issue_grading_job(c, now, "first")
 
 
 def _hr_reminder(c: InterviewContext, now: float, r: TimingRules) -> list[Effect]:
@@ -400,10 +436,16 @@ def _hr_v2(c: InterviewContext, e: HrDecision, r: TimingRules) -> list[Effect]:
         return _cancel(c, EndReason.hr_canceled, "HR đã huỷ buổi")
     if choice == HrChoice.rescore:
         _expect(c, S.failed, S.completed)
-        if c.state == S.completed:
-            raise Rejected("rescore of a report comes with the Inspector (wave 3)")
-        c.state, c.deadline, c.silence_due = S.evaluating, None, None  # keeps ``complete``: score what exists
-        return _evaluation_effects(c)
+        if c.state == S.failed:  # back to evaluating; ``complete`` stays: score what exists
+            if c.end_reason == EndReason.evaluation_failed:  # the evidence keeps the session's own end reason
+                c.end_reason, c.end_reason_before_failure = c.end_reason_before_failure, None
+            if c.ended_at is None:  # failed inside the session (screening/ai agent fault): it ended then
+                c.ended_at = c.failed_at if c.failed_at is not None else e.ts
+            c.state, c.deadline, c.silence_due = S.evaluating, None, None
+        # The evidence had its wait already: grade now. In completed the session and its report stay until the
+        # new one is in (spec 5.1); a pending regrade is replaced by this newer one.
+        _issue_grading_job(c, e.ts, "rescore")
+        return []
     if choice == HrChoice.reschedule and c.state == S.scheduled:
         return _reschedule_v2(c, e, r)
     _expect(c, S.awaiting_hr)
@@ -438,6 +480,8 @@ def _evaluate_partial(c: InterviewContext, at: float, auto: bool) -> list[Effect
     _close_open_part(c, at)
     c.complete, c.hr_auto_decided = False, auto
     c.state, c.deadline, c.silence_due = S.evaluating, None, None
+    if is_v2(c):
+        c.ended_at = at
     effects: list[Effect] = _evaluation_effects(c)
     if auto:
         effects.insert(0, NotifyHr(
@@ -539,8 +583,52 @@ def _worker_lost(c: InterviewContext, e: WorkerLost, r: TimingRules) -> list[Eff
     return [NotifyHr(kind=WORKER_LOST, message="Không thấy worker trong phòng; BE cần dispatch lại worker")]
 
 
+def _take_grading_job(c: InterviewContext, e: EvaluationDone | EvaluationFailed) -> None:
+    """v2: ``e`` answers the pending grading job ``e.job_id``, which leaves the list. Refused while the session is
+    neither ``evaluating`` nor ``completed``, as ``stale job`` when no such job is pending (replaced by a newer one,
+    or answered), and as ``stale evidence`` when ``e`` graded an older evidence version than the job's."""
+    if e.job_id is None or e.evidence_version is None:
+        raise Rejected("a v2 grading result carries its job_id and evidence_version")
+    _expect(c, S.evaluating, S.completed)
+    job = next((j for j in c.pending_jobs if j.job_id == e.job_id and j.kind == "evaluation"), None)
+    if job is None:
+        raise Rejected(STALE_JOB)
+    if e.evidence_version < job.evidence_version:
+        raise Rejected(STALE_EVIDENCE)
+    if e.evidence_version > job.evidence_version:
+        raise Rejected("evidence version is newer than the job's")
+    c.pending_jobs.remove(job)
+
+
+def _evaluation_done_v2(c: InterviewContext, e: EvaluationDone, r: TimingRules) -> list[Effect]:
+    """v2 (spec 8.1): the grading is in. ``evaluating`` -> ``completed``; a regrade in ``completed`` replaces the
+    evaluation and the state stays. ``end_reason`` keeps why the session ended. The report and its webhooks are built
+    from ``evaluation`` / ``evaluated_version`` elsewhere."""
+    _take_grading_job(c, e)
+    c.evaluation, c.evaluated_version = e.evaluation, e.evidence_version
+    c.state = S.completed
+    return []
+
+
+def _evaluation_failed(c: InterviewContext, e: EvaluationFailed, r: TimingRules) -> list[Effect]:
+    """v2 (spec 5.1, 8.1): the grading failed every attempt. ``evaluating`` -> ``failed`` (HR: ``rescore`` /
+    ``cancel``); a failed regrade in ``completed`` keeps the old report and tells HR (``rescore_failed``)."""
+    if not is_v2(c):
+        raise Rejected("evaluation_failed is for v2 sessions")
+    _take_grading_job(c, e)
+    if c.state == S.completed:
+        return [NotifyHr(kind="rescore_failed", message="Chấm lại không thành công; giữ báo cáo trước")]
+    c.end_reason_before_failure = c.end_reason
+    c.state, c.end_reason, c.deadline, c.failed_at = S.failed, EndReason.evaluation_failed, None, e.ts
+    return [NotifyHr(kind="evaluation_failed", message="Chấm điểm lỗi: HR chọn chấm lại / huỷ")]
+
+
 def _evaluation_done(c: InterviewContext, e: EvaluationDone, r: TimingRules) -> list[Effect]:
+    if is_v2(c):
+        return _evaluation_done_v2(c, e, r)
     _expect(c, S.evaluating)
+    if e.risk is None:
+        raise Rejected("a v1 evaluation carries the Proctor's risk")
     c.evaluation, c.risk = e.evaluation, e.risk
     c.evidence_flags = evidence_flags(c.transcript, e.evaluation.scorecard, e.risk.episodes)
     c.report = build_report(c)

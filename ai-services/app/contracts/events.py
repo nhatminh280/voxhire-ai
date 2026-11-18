@@ -238,11 +238,26 @@ class ReviewSubmitted(_Event):
 
 
 class EvaluationDone(_Event):
-    """Inspector + Proctor outputs, collected in parallel during ``evaluating``."""
+    """Inspector + Proctor outputs, collected in parallel during ``evaluating``.
+
+    v2: the result of grading job ``job_id`` over the evidence at ``evidence_version``; no Proctor ``risk`` (the
+    integrity part of the report is built by code from the marks)."""
 
     type: Literal["evaluation_done"] = "evaluation_done"
     evaluation: EvaluationContract
-    risk: RiskScore
+    risk: RiskScore | None = None  # v1: always set
+    job_id: str | None = None  # v2: the grading job this result answers; applied only while that job is pending
+    evidence_version: int | None = Field(None, ge=1)  # v2: the evidence the grading read
+
+
+class EvaluationFailed(_Event):
+    """v2, internal: grading job ``job_id`` failed every attempt (spec 8.1). ``error`` is a short code, never a text
+    the model wrote."""
+
+    type: Literal["evaluation_failed"] = "evaluation_failed"
+    job_id: str
+    evidence_version: int = Field(..., ge=1)
+    error: str = Field(..., pattern=r"^[a-z0-9_.-]{1,64}$")
 
 
 class AgentFailed(_Event):
@@ -374,7 +389,7 @@ Event = Annotated[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
-        ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
+        ReviewSubmitted, EvaluationDone, EvaluationFailed, AgentFailed, Tick, AgentSpoke, CandidateMic,
         HrQuestionAdded, WorkerDegraded, WorkerLost, JobLost, CandidateRejoinStarted, JudgeResult,
         EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
         ProctorCheckpoints, WorkerClosed, RecordingReady,
@@ -396,7 +411,7 @@ EXTERNAL_EVENTS = frozenset({
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost", "job_lost"})
 # v2: results of a slow job (they carry its ``job_id``). Only the store's JobRunner sends them, in process
-# (``SessionStore.send(caller="job")``); never HTTP. ``evaluation_failed`` arrives with the grading queue (wave 3).
+# (``SessionStore.send(caller="job")``); never HTTP. The grading results: ``evaluation_done`` / ``evaluation_failed``.
 JOB_EVENTS = frozenset({"agent_turn", "agent_failed", "evaluation_done", "evaluation_failed"})
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).

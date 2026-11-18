@@ -102,6 +102,8 @@ class TimingRules(BaseModel):
     hr_reminder_hours: tuple[int, ...] = (24, 48, 72)  # v2 §3.2: HR is reminded this long after awaiting_hr began, then left alone
     quiz_grace_s: int = 3          # v2 §5.1: an answer sent this long after the quiz timed out still counts
     mic_muted_s: int = 5           # S2: own mic muted this long while an answer is awaited -> one fixed line
+    evidence_wait_s: float = 10.0  # ORCH_EVIDENCE_WAIT_S, v2 §8.1: evaluating waits this long for ``worker_closed``
+    judge_wait_s: float = 120.0    # ORCH_JUDGE_WAIT_S, v2 §8.1: ... and this long after a close for its ``judge_result``
 
 
 class JobSettings(BaseModel):
@@ -139,6 +141,24 @@ def job_settings(env: Mapping[str, str]) -> JobSettings:
     except ValueError:
         raise ValueError(f"ORCH_AGENT_JOB_TIMEOUT_S must be seconds > 0, got {raw_timeout!r}") from None
     return JobSettings(llm_workers=workers, reply_wait_s=wait, agent_job_timeout_s=timeout)
+
+
+def evaluation_waits(env: Mapping[str, str], rules: TimingRules) -> TimingRules:
+    """``rules`` with the v2 evidence waits from env (``ORCH_EVIDENCE_WAIT_S``, ``ORCH_JUDGE_WAIT_S``, seconds >= 0);
+    empty or blank values keep the defaults. A bad value is a ``ValueError`` that names the variable."""
+    update: dict[str, float] = {}
+    for name, field in (("ORCH_EVIDENCE_WAIT_S", "evidence_wait_s"), ("ORCH_JUDGE_WAIT_S", "judge_wait_s")):
+        raw = env.get(name, "").strip()
+        if not raw:
+            continue
+        try:
+            value = float(raw)
+            if not 0 <= value < float("inf"):
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{name} must be seconds >= 0, got {raw!r}") from None
+        update[field] = value
+    return rules.model_copy(update=update) if update else rules
 
 
 class InterviewRules(BaseModel):

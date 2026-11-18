@@ -124,6 +124,10 @@ class InterviewContext(BaseModel):
     webhook_seq: int = 0                   # v2: ``seq`` of the newest webhook built (not a live field: survives a reschedule)
     pending_jobs: list[SlowJob] = Field(default_factory=list)  # v2: slow work waiting for its result event; not a live field
     job_seq: int = 0                       # v2: ``n`` of the newest ``job_id`` issued (not a live field)
+    ended_at: float | None = None          # v2: when the session entered ``evaluating`` (not a live field)
+    evidence_version: int = 0              # v2: newest evidence version packed for a grading job (not a live field)
+    evaluated_version: int | None = None   # v2: the evidence version ``evaluation`` was graded from (not a live field)
+    end_reason_before_failure: EndReason | None = None  # v2: the reason ``evaluation_failed`` hides; back on rescore
     plan: PlanContract | None = None
     assignment: AssignmentContract | None = None
     link: str | None = None

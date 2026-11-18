@@ -29,7 +29,9 @@ from app.orchestrator.fsm.common import (
     _enter_qa,
     _expect,
     _finish,
+    grading_job,
     IN_SESSION,
+    _issue_grading_job,
     is_v2,
     observe,
     phase_of,
@@ -197,7 +199,9 @@ def _judge_result(c: InterviewContext, e: JudgeResult, r: TimingRules) -> list[E
     """v2 (spec 5.1): keep the newest judge result of a problem that has closed. No effect, no webhook.
 
     The result must name the problem the session holds (id + version) and its ``code_sha256`` must match ``code``.
-    In ``completed`` it is only stored: đợt 3 rebuilds the code part (``report.updated`` ``cause=judge_late``).
+    A result that comes after the evidence was packed is graded again (spec 8.1): in ``completed`` by a regrade job
+    (``judge_late``, its report goes out as ``report.updated``); in ``evaluating`` the pending job is replaced by one
+    over the newer evidence, same trigger (no report is out yet). While ``evaluating`` still waits it is only stored.
     """
     if not is_v2(c):
         raise Rejected("judge_result is a v2 event")
@@ -213,4 +217,8 @@ def _judge_result(c: InterviewContext, e: JudgeResult, r: TimingRules) -> list[E
         raise Rejected("code_sha256 does not match the code")
     data = e.model_dump(exclude={"type", "ts", "event_id"})
     c.judge_results[str(e.problem_index)] = JudgeRecord(**data, received_at=e.ts)
+    if c.state == S.completed:
+        _issue_grading_job(c, e.ts, "judge_late")
+    elif c.state == S.evaluating and (job := grading_job(c)) is not None:
+        _issue_grading_job(c, e.ts, job.trigger)
     return []
