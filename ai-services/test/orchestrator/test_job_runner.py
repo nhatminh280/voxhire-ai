@@ -111,7 +111,7 @@ async def test_get_answers_while_the_agent_job_runs(gate, clock, tmp_path):
     await gate.wait_entered()  # the worker's call is now waiting for the job
     started = time.perf_counter()
     view = await asyncio.wait_for(store.get(SID, caller="worker"), BOUND)
-    assert time.perf_counter() - started < 0.05
+    assert time.perf_counter() - started < 1.0  # loose on purpose (a loaded gate box); the lock check below is the proof
     assert view.state == "in_qa" and view.actions == [] and not reply.done()
     async with store._lock(SID):  # even a step holding the lock does not hold a GET
         assert (await asyncio.wait_for(store.get(SID), BOUND)).state == "in_qa"

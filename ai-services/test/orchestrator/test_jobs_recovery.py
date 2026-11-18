@@ -210,11 +210,12 @@ async def test_job_landing_between_the_job_check_and_the_tick_is_no_tick(shared,
     real = store._sweep_lost_job
 
     async def check_then_land(session_id):
-        await real(session_id)  # sees the job running: nothing lost
+        ticks = await real(session_id)  # sees the job running: nothing lost
         assert (await _ctx(store)).pending_jobs == [job]
         gate.release.set()
         await asyncio.wait_for(store.jobs.settle(SID), BOUND)  # the result lands now
         clock.advance(RULES.qa_silence_s + 1)  # ... and the nudge it leaves behind is due when the tick comes
+        return ticks  # the decision taken under the lock, before the result landed
 
     monkeypatch.setattr(store, "_sweep_lost_job", check_then_land)
     gate.calls.clear()
