@@ -616,7 +616,8 @@ class SessionStore(SweepMixin):
             moved.set()
 
     def _remove_report(self, interview_id: str) -> int:
-        """Delete the v1 report file ``_write_report`` wrote for this id, if there is one; how many files went."""
+        """Delete the v1 report file ``_write_report`` wrote for this id, if there is one (a v2 session finished
+        before final review M4 may have one); how many files went."""
         if self._report_dir is None:
             return 0
         path = self._report_dir / f"{interview_id}.json"
@@ -892,7 +893,7 @@ class SessionStore(SweepMixin):
             await self._sync_outbox(session, ctx)  # first: a row is dropped only once its webhooks are queued
             await self._queue_grading(ctx)  # ... and its grading job is in the queue
             await self._index(ctx)
-        if state in _REPORT_STATES:
+        if state in _REPORT_STATES and ctx.spec is None:  # v1 only: a v2 report lives in the ctx (M4)
             await asyncio.to_thread(self._write_report, ctx)
         if state in END_STATES:
             self._sessions.pop(session.interview_id, None)  # next call attaches again
@@ -1045,7 +1046,9 @@ class SessionStore(SweepMixin):
                              type(exc).__name__, failures)
 
     def _write_report(self, ctx: InterviewContext) -> None:
-        """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""
+        """Save the v1 report for HR once; rewritten only if it changed (e.g. after the human review). A v2 session
+        never writes one: its report is served from the ctx, and the file would keep grader rationales and candidate
+        quotes nothing reads."""
         document = ctx.report or ctx.evaluation
         if self._report_dir is None or document is None:
             return

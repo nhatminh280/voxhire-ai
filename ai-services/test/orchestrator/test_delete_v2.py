@@ -203,6 +203,18 @@ async def test_delete_then_404(tmp_path):
     assert not report_file.exists()
 
 
+async def test_a_v2_report_is_never_written_to_a_file(tmp_path):
+    """Final review M4: the v1 report file holds grader rationales and candidate quotes, and nothing in v2 reads it;
+    the v2 report lives in the ctx (``GET .../report``) only."""
+    b = _memory()
+    store = _store(b, tmp_path)
+    sid = "s-file"
+    await _completed(store, b.clock, sid)
+    await store.send(sid, {"type": "tick"}, caller="backend")  # a later view of the completed session
+    assert (await store.report(sid)).session_id == sid
+    assert list(tmp_path.glob("*.json")) == []
+
+
 async def test_delete_needs_the_backend_key(tmp_path):
     b = _memory()
     store = _store(b, tmp_path)
