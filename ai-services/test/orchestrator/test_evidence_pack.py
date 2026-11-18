@@ -200,3 +200,13 @@ def test_build_is_pure_and_refuses_a_v1_context():
     assert build_evidence(ctx, 2).evidence_version == 2
     with pytest.raises(ValueError):
         build_evidence(at_state(S.in_qa), 1)
+
+
+def test_content_does_not_depend_on_proctoring_marks():
+    """Rule #12: the same session with and without marks (even one that ends last) gives the same content."""
+    late = ProctorCheckpoint(checkpoint_id="s-screening:9", kind="gaze_away", start_ts=V2_T0 + 5000,
+                             end_ts=V2_T0 + 5003, start_s=5000.0, end_s=5003.0)
+    plain = _screening_ai()
+    marked = plain.model_copy(update={"proctor_checkpoints": [late]})
+    assert inspector_content(build_evidence(marked, 1)) == inspector_content(build_evidence(plain, 1))
+    assert build_evidence(marked, 1).integrity != build_evidence(plain, 1).integrity

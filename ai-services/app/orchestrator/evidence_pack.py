@@ -77,11 +77,12 @@ def _end_reason(ctx: InterviewContext) -> str | None:
 
 
 def _ended_at(ctx: InterviewContext) -> float | None:
-    """The session keeps no end time: the newest time it recorded (a turn, a closed part, a mark)."""
+    """The session keeps no end time: the newest time it recorded (a turn, a closed part, the quiz submit).
+
+    Never a proctoring mark: the content half must not depend on them (rule #12)."""
     times = [p.closed_at for p in ctx.closed_parts]
     if ctx.transcript is not None:
         times += [t.ts for t in ctx.transcript.turns if t.ts is not None]
-    times += [c.end_ts for c in ctx.proctor_checkpoints]
     if ctx.quiz_result is not None:
         times.append(ctx.quiz_result.submitted_at)
     return max(times, default=None)
