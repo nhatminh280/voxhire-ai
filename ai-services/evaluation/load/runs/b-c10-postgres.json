@@ -1,0 +1,296 @@
+{
+  "calls": {
+    "burst.get.running": {
+      "n": 673,
+      "p50": 0.0030611580004915595,
+      "p95": 0.006951684795785692,
+      "max": 0.01592452300246805,
+      "worst_session_p95": 0.014573504801228406
+    },
+    "burst.get.running@grading": {
+      "n": 357,
+      "p50": 0.0031600519942003302,
+      "p95": 0.0069228073960402965,
+      "max": 0.01592452300246805,
+      "worst_session_p95": NaN
+    },
+    "burst.get.ended": {
+      "n": 7966,
+      "p50": 0.0025901090011757333,
+      "p95": 0.006230979754036525,
+      "max": 0.07649544699961552,
+      "worst_session_p95": 0.010873622499639166
+    },
+    "burst.get.ended@grading": {
+      "n": 7962,
+      "p50": 0.0025901090011757333,
+      "p95": 0.0062319495547853865,
+      "max": 0.07649544699961552,
+      "worst_session_p95": 0.010873622499639166
+    },
+    "burst.tick": {
+      "n": 476,
+      "p50": 0.8809509935017559,
+      "p95": 9.810783916751461,
+      "max": 10.254514626001765,
+      "worst_session_p95": 8.959517515002517
+    },
+    "burst.tick@grading": {
+      "n": 179,
+      "p50": 8.777936544000113,
+      "p95": 10.1247976517996,
+      "max": 10.254514626001765,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke": {
+      "n": 149,
+      "p50": 10.342726136004785,
+      "p95": 14.805719462402338,
+      "max": 15.981812840997009,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke@grading": {
+      "n": 149,
+      "p50": 10.342726136004785,
+      "p95": 14.805719462402338,
+      "max": 15.981812840997009,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke": {
+      "n": 179,
+      "p50": 2.060477542996523,
+      "p95": 5.853756829598569,
+      "max": 10.621618534001755,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke@grading": {
+      "n": 79,
+      "p50": 4.630099633002828,
+      "p95": 6.002953798798261,
+      "max": 10.621618534001755,
+      "worst_session_p95": NaN
+    }
+  },
+  "window": {
+    "start_after_barrier_s": 0.0,
+    "length_s": 416.2045657639974
+  },
+  "slow_calls": {
+    "n": 988,
+    "by_kind": {
+      "burst.precheck": 88,
+      "burst.joined": 86,
+      "setup.create": 81,
+      "burst.tick": 305,
+      "burst.agent_spoke": 179,
+      "burst.spoke": 149,
+      "burst.closed": 100
+    },
+    "first_start_s": -30.95762516999821,
+    "last_end_s": 28.972213959998044
+  },
+  "cpu_timeline": [
+    [
+      -3,
+      0.27
+    ],
+    [
+      -2,
+      0.24
+    ],
+    [
+      -1,
+      0.52
+    ],
+    [
+      0,
+      0.87
+    ],
+    [
+      1,
+      0.78
+    ],
+    [
+      2,
+      0.77
+    ],
+    [
+      3,
+      0.8
+    ],
+    [
+      4,
+      0.64
+    ],
+    [
+      5,
+      0.69
+    ],
+    [
+      6,
+      0.79
+    ],
+    [
+      7,
+      0.71
+    ],
+    [
+      8,
+      0.73
+    ],
+    [
+      9,
+      0.77
+    ],
+    [
+      10,
+      0.8
+    ],
+    [
+      11,
+      0.76
+    ],
+    [
+      12,
+      0.81
+    ],
+    [
+      13,
+      0.71
+    ],
+    [
+      14,
+      0.73
+    ]
+  ],
+  "cpu_cores": {
+    "whole_run": 0.16036094954439462,
+    "first_30s_after_barrier": 0.7649248732711427,
+    "grading_window": 0.11892754775020656
+  },
+  "checkpointer": {
+    "calls": {
+      "get_tuple": {
+        "n": 9266,
+        "p50": 0.10820095900271554,
+        "p95": 0.17140347025087976,
+        "max": 0.32876688500255113
+      },
+      "put": {
+        "n": 2258,
+        "p50": 0.13027111850169604,
+        "p95": 0.22722828020305316,
+        "max": 0.3028936920018168
+      },
+      "put_writes": {
+        "n": 4316,
+        "p50": 0.13210251000418793,
+        "p95": 0.23094954199768836,
+        "max": 0.3027801839998574
+      }
+    },
+    "total": 15840,
+    "peak_started_per_s": 476
+  },
+  "args": {
+    "steady": 0,
+    "burst": 100,
+    "sessions": null,
+    "agent_delay": 6.0,
+    "grade_delay": "25..50",
+    "grader_concurrency": 10,
+    "llm_workers": 8,
+    "reply_wait": 30.0,
+    "backend": "postgres",
+    "pg_pool_size": null,
+    "duration": 150.0,
+    "tail": 30.0,
+    "get_period": 5.0,
+    "ramp": 10.0,
+    "settle": 10.0,
+    "warmup_timeout": 300.0,
+    "timeout": 1500.0,
+    "qa_silence_s": 3600,
+    "seed": 7,
+    "out": "evaluation/load/runs/b-c10-postgres.json"
+  },
+  "wall_s": 448.044396913996,
+  "timeouts": 0,
+  "failures": {},
+  "burst": {
+    "sessions": 100,
+    "ended": 100,
+    "ready": 100,
+    "end_spread_s": 9.985922173997096,
+    "end_to_ready": {
+      "n": 100,
+      "p50": 197.89267818050212,
+      "p95": 365.28984149429925,
+      "max": 394.4407442369993
+    },
+    "barrier_to_last_ready_s": 416.2045657639974
+  },
+  "event_loop_lag_s": {
+    "all": {
+      "n": 8887,
+      "p50": 0.0007488259972888017,
+      "p95": 0.0020634358996176098,
+      "max": 0.06488072999782162
+    },
+    "grading_window": {
+      "n": 8175,
+      "p50": 0.0007312420013477067,
+      "p95": 0.0019329680981172682,
+      "max": 0.06488072999782162
+    }
+  },
+  "queue_max": {
+    "queued": 90,
+    "running": 10
+  },
+  "webhooks": {
+    "session.state_changed": 400,
+    "session.notice": 101,
+    "session.progress": 300,
+    "session.transcript_ready": 100,
+    "report.ready": 100
+  },
+  "interview_calls": 200,
+  "inspector_calls": 100,
+  "settings": {
+    "grader": {
+      "concurrency": 10,
+      "attempt_timeout_s": 300.0,
+      "max_attempts": 3,
+      "lease_s": 360.0,
+      "max_age_s": 3600.0
+    },
+    "jobs": {
+      "llm_workers": 8,
+      "reply_wait_s": 30.0,
+      "agent_job_timeout_s": 60.0
+    }
+  },
+  "steady_spoke": null,
+  "pg_pool": {
+    "size": 4,
+    "requests": 21187,
+    "queued": 94,
+    "wait_ms_total": 98,
+    "usage_ms_total": 52460
+  },
+  "not_ready": {},
+  "teardown": {
+    "finished": 100,
+    "deleted": 100,
+    "left": 0
+  },
+  "logs": {},
+  "meta": {
+    "commit": "2e9e809",
+    "date": "2026-11-19 03:31",
+    "cpus": 20,
+    "python": "3.12.3",
+    "machine": "Linux-7.0.0-43-generic-x86_64-with-glibc2.39"
+  }
+}

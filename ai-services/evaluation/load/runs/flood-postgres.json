@@ -1,0 +1,296 @@
+{
+  "calls": {
+    "burst.get.running": {
+      "n": 690,
+      "p50": 0.002999693500896683,
+      "p95": 0.00783296750196313,
+      "max": 0.06552468000154477,
+      "worst_session_p95": 0.04793631480206382
+    },
+    "burst.get.running@grading": {
+      "n": 374,
+      "p50": 0.003094700994552113,
+      "p95": 0.008645108152632018,
+      "max": 0.013682785000128206,
+      "worst_session_p95": NaN
+    },
+    "burst.get.ended": {
+      "n": 528,
+      "p50": 0.0030658820032840595,
+      "p95": 0.007913341847961417,
+      "max": 0.017222583999682683,
+      "worst_session_p95": 0.014314358249976067
+    },
+    "burst.get.ended@grading": {
+      "n": 515,
+      "p50": 0.0030664639998576604,
+      "p95": 0.007956592296250162,
+      "max": 0.017222583999682683,
+      "worst_session_p95": 0.014314358249976067
+    },
+    "burst.tick": {
+      "n": 487,
+      "p50": 1.02599042699876,
+      "p95": 9.133577412698651,
+      "max": 10.062744229995587,
+      "worst_session_p95": 8.430066557995449
+    },
+    "burst.tick@grading": {
+      "n": 188,
+      "p50": 8.605520395503845,
+      "p95": 9.77846013014787,
+      "max": 10.062744229995587,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke": {
+      "n": 151,
+      "p50": 10.257896133000031,
+      "p95": 14.80493929899967,
+      "max": 17.824188928003423,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke@grading": {
+      "n": 151,
+      "p50": 10.257896133000031,
+      "p95": 14.80493929899967,
+      "max": 17.824188928003423,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke": {
+      "n": 187,
+      "p50": 2.2598379799965187,
+      "p95": 5.4042672277988455,
+      "max": 6.1501871020009276,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke@grading": {
+      "n": 87,
+      "p50": 4.577591563996975,
+      "p95": 5.681178976702358,
+      "max": 6.1501871020009276,
+      "worst_session_p95": NaN
+    }
+  },
+  "window": {
+    "start_after_barrier_s": 0.0,
+    "length_s": 44.4680763389988
+  },
+  "slow_calls": {
+    "n": 1016,
+    "by_kind": {
+      "burst.precheck": 91,
+      "burst.joined": 89,
+      "setup.create": 84,
+      "burst.tick": 314,
+      "burst.agent_spoke": 187,
+      "burst.spoke": 151,
+      "burst.closed": 100
+    },
+    "first_start_s": -30.1410607190046,
+    "last_end_s": 29.838520482000604
+  },
+  "cpu_timeline": [
+    [
+      -3,
+      0.25
+    ],
+    [
+      -2,
+      0.21
+    ],
+    [
+      -1,
+      0.38
+    ],
+    [
+      0,
+      0.79
+    ],
+    [
+      1,
+      0.79
+    ],
+    [
+      2,
+      0.8
+    ],
+    [
+      3,
+      0.8
+    ],
+    [
+      4,
+      0.72
+    ],
+    [
+      5,
+      0.65
+    ],
+    [
+      6,
+      0.76
+    ],
+    [
+      7,
+      0.77
+    ],
+    [
+      8,
+      0.75
+    ],
+    [
+      9,
+      0.74
+    ],
+    [
+      10,
+      0.9
+    ],
+    [
+      11,
+      0.81
+    ],
+    [
+      12,
+      0.77
+    ],
+    [
+      13,
+      0.75
+    ],
+    [
+      14,
+      0.77
+    ]
+  ],
+  "cpu_cores": {
+    "whole_run": 0.674974324232414,
+    "first_30s_after_barrier": 0.7753163328553677,
+    "grading_window": 0.663200426199343
+  },
+  "checkpointer": {
+    "calls": {
+      "get_tuple": {
+        "n": 9323,
+        "p50": 0.10732060300506419,
+        "p95": 0.17118830999606868,
+        "max": 0.4489539309943211
+      },
+      "put": {
+        "n": 2276,
+        "p50": 0.1307966940003098,
+        "p95": 0.22499377824897238,
+        "max": 0.37206491400138475
+      },
+      "put_writes": {
+        "n": 4352,
+        "p50": 0.13321480599915958,
+        "p95": 0.23275768699895702,
+        "max": 0.3652812849977636
+      }
+    },
+    "total": 15951,
+    "peak_started_per_s": 410
+  },
+  "args": {
+    "steady": 0,
+    "burst": 100,
+    "sessions": null,
+    "agent_delay": 6.0,
+    "grade_delay": "1..2",
+    "grader_concurrency": 10,
+    "llm_workers": 8,
+    "reply_wait": 30.0,
+    "backend": "postgres",
+    "pg_pool_size": null,
+    "duration": 150.0,
+    "tail": 30.0,
+    "get_period": 5.0,
+    "ramp": 10.0,
+    "settle": 10.0,
+    "warmup_timeout": 300.0,
+    "timeout": 1500.0,
+    "qa_silence_s": 3600,
+    "seed": 7,
+    "out": "evaluation/load/runs/flood-postgres.json"
+  },
+  "wall_s": 76.04225161099748,
+  "timeouts": 0,
+  "failures": {},
+  "burst": {
+    "sessions": 100,
+    "ended": 100,
+    "ready": 100,
+    "end_spread_s": 9.191240546002518,
+    "end_to_ready": {
+      "n": 100,
+      "p50": 16.630984685500152,
+      "p95": 21.63569241465193,
+      "max": 22.759358659997815
+    },
+    "barrier_to_last_ready_s": 44.4680763389988
+  },
+  "event_loop_lag_s": {
+    "all": {
+      "n": 1563,
+      "p50": 0.001008215996262149,
+      "p95": 0.005427114101621552,
+      "max": 0.06734142399654956
+    },
+    "grading_window": {
+      "n": 857,
+      "p50": 0.0010107410009368295,
+      "p95": 0.005133341603504951,
+      "max": 0.06734142399654956
+    }
+  },
+  "queue_max": {
+    "queued": 71,
+    "running": 10
+  },
+  "webhooks": {
+    "session.state_changed": 400,
+    "session.notice": 100,
+    "session.progress": 300,
+    "session.transcript_ready": 100,
+    "report.ready": 100
+  },
+  "interview_calls": 200,
+  "inspector_calls": 100,
+  "settings": {
+    "grader": {
+      "concurrency": 10,
+      "attempt_timeout_s": 300.0,
+      "max_attempts": 3,
+      "lease_s": 360.0,
+      "max_age_s": 3600.0
+    },
+    "jobs": {
+      "llm_workers": 8,
+      "reply_wait_s": 30.0,
+      "agent_job_timeout_s": 60.0
+    }
+  },
+  "steady_spoke": null,
+  "pg_pool": {
+    "size": 4,
+    "requests": 20693,
+    "queued": 130,
+    "wait_ms_total": 374,
+    "usage_ms_total": 51089
+  },
+  "not_ready": {},
+  "teardown": {
+    "finished": 100,
+    "deleted": 100,
+    "left": 0
+  },
+  "logs": {},
+  "meta": {
+    "commit": "2e9e809",
+    "date": "2026-11-19 03:33",
+    "cpus": 20,
+    "python": "3.12.3",
+    "machine": "Linux-7.0.0-43-generic-x86_64-with-glibc2.39"
+  }
+}

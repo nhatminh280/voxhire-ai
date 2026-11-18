@@ -1,0 +1,272 @@
+{
+  "calls": {
+    "steady.get.running": {
+      "n": 1840,
+      "p50": 0.004798101501364727,
+      "p95": 0.013812160646557457,
+      "max": 0.6134693259955384,
+      "worst_session_p95": 0.017920694951681086
+    },
+    "steady.get.running@grading": {
+      "n": 1660,
+      "p50": 0.005009126500226557,
+      "p95": 0.014779057250052552,
+      "max": 0.6134693259955384,
+      "worst_session_p95": 0.02020108390061064
+    },
+    "steady.tick": {
+      "n": 1823,
+      "p50": 0.014538921997882426,
+      "p95": 0.04501482590203512,
+      "max": 0.8662241400015773,
+      "worst_session_p95": 0.06789175049925689
+    },
+    "steady.tick@grading": {
+      "n": 1640,
+      "p50": 0.015121965501748491,
+      "p95": 0.056724539549031755,
+      "max": 0.8662241400015773,
+      "worst_session_p95": 0.09194921805028586
+    },
+    "steady.spoke": {
+      "n": 344,
+      "p50": 6.053989565498341,
+      "p95": 7.726038134598634,
+      "max": 24.42461042600189,
+      "worst_session_p95": 9.805400902000825
+    },
+    "steady.spoke@grading": {
+      "n": 304,
+      "p50": 6.053423441997438,
+      "p95": 6.179231418249037,
+      "max": 7.807256624997535,
+      "worst_session_p95": 7.469730912000159
+    },
+    "steady.agent_spoke": {
+      "n": 372,
+      "p50": 0.021933535499556456,
+      "p95": 0.09317039450215815,
+      "max": 1.4250935230011237,
+      "worst_session_p95": 0.24978712880110587
+    },
+    "steady.agent_spoke@grading": {
+      "n": 317,
+      "p50": 0.02225277400430059,
+      "p95": 0.10379382860119217,
+      "max": 1.4250935230011237,
+      "worst_session_p95": 0.42770807874694583
+    },
+    "burst.get.running": {
+      "n": 686,
+      "p50": 0.0028367325030558277,
+      "p95": 0.13504968824599928,
+      "max": 0.6727486570016481,
+      "worst_session_p95": 0.5281262369018802
+    },
+    "burst.get.running@grading": {
+      "n": 386,
+      "p50": 0.003061786999751348,
+      "p95": 0.19219135499588447,
+      "max": 0.6727486570016481,
+      "worst_session_p95": NaN
+    },
+    "burst.get.ended": {
+      "n": 8468,
+      "p50": 0.0038308170005620923,
+      "p95": 0.011671984349231933,
+      "max": 0.05480544600141002,
+      "worst_session_p95": 0.016776532202493394
+    },
+    "burst.get.ended@grading": {
+      "n": 7816,
+      "p50": 0.00382614750196808,
+      "p95": 0.011683521752274828,
+      "max": 0.05480544600141002,
+      "worst_session_p95": 0.017307853002421318
+    },
+    "burst.tick": {
+      "n": 686,
+      "p50": 0.00883427449662122,
+      "p95": 0.7933672662493336,
+      "max": 1.3369104439989314,
+      "worst_session_p95": 1.1949706597497425
+    },
+    "burst.tick@grading": {
+      "n": 387,
+      "p50": 0.009210707998136058,
+      "p95": 0.9136286930995992,
+      "max": 1.3369104439989314,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke": {
+      "n": 141,
+      "p50": 6.1390816519997315,
+      "p95": 15.792377778001537,
+      "max": 15.796040820001508,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke@grading": {
+      "n": 141,
+      "p50": 6.1390816519997315,
+      "p95": 15.792377778001537,
+      "max": 15.796040820001508,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke": {
+      "n": 287,
+      "p50": 0.021057473997643683,
+      "p95": 1.432254564599134,
+      "max": 2.121658395997656,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke@grading": {
+      "n": 128,
+      "p50": 1.4210785805007617,
+      "p95": 1.4334546185513317,
+      "max": 2.121658395997656,
+      "worst_session_p95": NaN
+    }
+  },
+  "window": {
+    "start_after_barrier_s": 0.0,
+    "length_s": 412.73835609399976
+  },
+  "slow_calls": {
+    "n": 875,
+    "by_kind": {
+      "burst.tick": 109,
+      "steady.get.running": 3,
+      "burst.spoke": 141,
+      "steady.tick": 60,
+      "burst.agent_spoke": 100,
+      "steady.spoke": 340,
+      "burst.get.running": 15,
+      "steady.agent_spoke": 8,
+      "burst.closed": 99
+    },
+    "first_start_s": -9.972969431997626,
+    "last_end_s": 439.2857387070035
+  },
+  "cpu_cores": {
+    "whole_run": 0.19192070431156924,
+    "first_30s_after_barrier": 0.4681550463818525,
+    "grading_window": 0.16704094546177456
+  },
+  "checkpointer": {
+    "calls": {
+      "get_tuple": {
+        "n": 24929,
+        "p50": 0.00020276399300200865,
+        "p95": 0.00033516040130052713,
+        "max": 0.04758605099777924
+      },
+      "put": {
+        "n": 4672,
+        "p50": 0.0001279345015063882,
+        "p95": 0.00021449179766932502,
+        "max": 0.0024598919990239665
+      },
+      "put_writes": {
+        "n": 9104,
+        "p50": 8.168399654095992e-05,
+        "p95": 0.00018561705001047813,
+        "max": 0.0037595839967252687
+      }
+    },
+    "total": 38705,
+    "peak_started_per_s": 1195
+  },
+  "args": {
+    "steady": 20,
+    "burst": 100,
+    "sessions": null,
+    "agent_delay": 6.0,
+    "grade_delay": "25..50",
+    "grader_concurrency": 10,
+    "llm_workers": 8,
+    "reply_wait": 30.0,
+    "backend": "memory",
+    "pg_pool_size": null,
+    "duration": 150.0,
+    "tail": 30.0,
+    "get_period": 5.0,
+    "ramp": 10.0,
+    "settle": 10.0,
+    "warmup_timeout": 300.0,
+    "timeout": 1500.0,
+    "qa_silence_s": 3600,
+    "seed": 7,
+    "out": "evaluation/load/runs/c-c10-memory.json"
+  },
+  "wall_s": 468.6631307630014,
+  "timeouts": 0,
+  "failures": {},
+  "burst": {
+    "sessions": 100,
+    "ended": 100,
+    "ready": 100,
+    "end_spread_s": 4.134844093001448,
+    "end_to_ready": {
+      "n": 100,
+      "p50": 196.32442987499962,
+      "p95": 363.4279970190975,
+      "max": 392.43214770899795
+    },
+    "barrier_to_last_ready_s": 412.73835609399976
+  },
+  "event_loop_lag_s": {
+    "all": {
+      "n": 9411,
+      "p50": 0.00045126299955881854,
+      "p95": 0.0022249120003834805,
+      "max": 0.9669053520003217
+    },
+    "grading_window": {
+      "n": 8007,
+      "p50": 0.0004364049993455382,
+      "p95": 0.0021820108966494407,
+      "max": 0.9669053520003217
+    }
+  },
+  "queue_max": {
+    "queued": 90,
+    "running": 10
+  },
+  "webhooks": {
+    "session.state_changed": 440,
+    "session.notice": 137,
+    "session.progress": 320,
+    "session.transcript_ready": 100,
+    "report.ready": 100
+  },
+  "interview_calls": 560,
+  "inspector_calls": 100,
+  "settings": {
+    "grader": {
+      "concurrency": 10,
+      "attempt_timeout_s": 300.0,
+      "max_attempts": 3,
+      "lease_s": 360.0,
+      "max_age_s": 3600.0
+    },
+    "jobs": {
+      "llm_workers": 8,
+      "reply_wait_s": 30.0,
+      "agent_job_timeout_s": 60.0
+    }
+  },
+  "steady_spoke": null,
+  "not_ready": {},
+  "teardown": {
+    "cancelled": 20,
+    "deleted": 0
+  },
+  "logs": {},
+  "meta": {
+    "commit": "2e9e809",
+    "date": "2026-11-19 02:20",
+    "cpus": 20,
+    "python": "3.12.3",
+    "machine": "Linux-7.0.0-43-generic-x86_64-with-glibc2.39"
+  }
+}

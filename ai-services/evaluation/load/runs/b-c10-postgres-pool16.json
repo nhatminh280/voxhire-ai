@@ -1,0 +1,195 @@
+{
+  "calls": {
+    "burst.get.running": {
+      "n": 652,
+      "p50": 0.002917040001193527,
+      "p95": 0.007653170448247687,
+      "max": 0.01884569100366207,
+      "worst_session_p95": 0.015684946502733502
+    },
+    "burst.get.running@grading": {
+      "n": 337,
+      "p50": 0.003261623001890257,
+      "p95": 0.008402325402130368,
+      "max": 0.01884569100366207,
+      "worst_session_p95": NaN
+    },
+    "burst.get.ended": {
+      "n": 7985,
+      "p50": 0.0025507129976176657,
+      "p95": 0.0049445374010247106,
+      "max": 0.07472163200145587,
+      "worst_session_p95": 0.00962230965269555
+    },
+    "burst.get.ended@grading": {
+      "n": 7973,
+      "p50": 0.002551084995502606,
+      "p95": 0.004954267799621441,
+      "max": 0.07472163200145587,
+      "worst_session_p95": 0.00962230965269555
+    },
+    "burst.tick": {
+      "n": 476,
+      "p50": 0.7949773005020688,
+      "p95": 8.818508080250467,
+      "max": 10.243329983000876,
+      "worst_session_p95": 8.024392980399716
+    },
+    "burst.tick@grading": {
+      "n": 178,
+      "p50": 4.657568175000051,
+      "p95": 9.55334637820015,
+      "max": 10.243329983000876,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke": {
+      "n": 100,
+      "p50": 11.272677387998556,
+      "p95": 15.478173189705194,
+      "max": 17.77139833899855,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke@grading": {
+      "n": 100,
+      "p50": 11.272677387998556,
+      "p95": 15.478173189705194,
+      "max": 17.77139833899855,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke": {
+      "n": 176,
+      "p50": 1.8956036555027822,
+      "p95": 9.991166186247938,
+      "max": 10.22195011900476,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke@grading": {
+      "n": 76,
+      "p50": 4.77781478599718,
+      "p95": 10.077575359253387,
+      "max": 10.22195011900476,
+      "worst_session_p95": NaN
+    }
+  },
+  "window": {
+    "start_after_barrier_s": 0.0,
+    "length_s": 415.8021016940038
+  },
+  "slow_calls": {
+    "n": 975,
+    "by_kind": {
+      "burst.joined": 99,
+      "burst.precheck": 100,
+      "setup.create": 95,
+      "burst.tick": 305,
+      "burst.agent_spoke": 176,
+      "burst.spoke": 100,
+      "burst.closed": 100
+    },
+    "first_start_s": -31.920080110998242,
+    "last_end_s": 25.585661388999142
+  },
+  "cpu_cores": {
+    "whole_run": 0.15879841953826307,
+    "first_30s_after_barrier": 0.6947780790856912,
+    "grading_window": 0.11665536085552193
+  },
+  "args": {
+    "steady": 0,
+    "burst": 100,
+    "sessions": null,
+    "agent_delay": 6.0,
+    "grade_delay": "25..50",
+    "grader_concurrency": 10,
+    "llm_workers": 8,
+    "reply_wait": 30.0,
+    "backend": "postgres",
+    "pg_pool_size": 16,
+    "duration": 150.0,
+    "tail": 30.0,
+    "get_period": 5.0,
+    "ramp": 10.0,
+    "settle": 10.0,
+    "warmup_timeout": 300.0,
+    "timeout": 1500.0,
+    "seed": 7,
+    "out": "evaluation/load/runs/b-c10-postgres-pool16.json"
+  },
+  "wall_s": 448.571218031997,
+  "timeouts": 0,
+  "failures": {},
+  "burst": {
+    "sessions": 100,
+    "ended": 100,
+    "ready": 100,
+    "end_spread_s": 9.564916130999336,
+    "end_to_ready": {
+      "n": 100,
+      "p50": 197.25500823000039,
+      "p95": 364.93866463495505,
+      "max": 399.1357039170034
+    },
+    "barrier_to_last_ready_s": 415.8021016940038
+  },
+  "event_loop_lag_s": {
+    "all": {
+      "n": 8897,
+      "p50": 0.0007881770026870044,
+      "p95": 0.002113853995979294,
+      "max": 0.06251450100098736
+    },
+    "grading_window": {
+      "n": 8167,
+      "p50": 0.0007712460021139095,
+      "p95": 0.002007172398589316,
+      "max": 0.06251450100098736
+    }
+  },
+  "queue_max": {
+    "queued": 90,
+    "running": 10
+  },
+  "webhooks": {
+    "session.state_changed": 400,
+    "session.notice": 101,
+    "session.progress": 300,
+    "session.transcript_ready": 100,
+    "report.ready": 100
+  },
+  "interview_calls": 200,
+  "inspector_calls": 100,
+  "settings": {
+    "grader": {
+      "concurrency": 10,
+      "attempt_timeout_s": 300.0,
+      "max_attempts": 3,
+      "lease_s": 360.0,
+      "max_age_s": 3600.0
+    },
+    "jobs": {
+      "llm_workers": 8,
+      "reply_wait_s": 30.0,
+      "agent_job_timeout_s": 60.0
+    }
+  },
+  "steady_spoke": null,
+  "pg_pool": {
+    "size": 16,
+    "requests": 20338,
+    "queued": null,
+    "wait_ms_total": null,
+    "usage_ms_total": 51361
+  },
+  "teardown": {
+    "cancelled": 0,
+    "deleted": 100
+  },
+  "logs": {},
+  "meta": {
+    "commit": "2e9e809",
+    "date": "2026-11-19 01:36",
+    "cpus": 20,
+    "python": "3.12.3",
+    "machine": "Linux-7.0.0-43-generic-x86_64-with-glibc2.39"
+  }
+}
