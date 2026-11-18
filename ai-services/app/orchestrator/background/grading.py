@@ -113,6 +113,11 @@ class GradingQueue(Protocol):
         """How many jobs are ``queued`` and ``running``."""
         ...
 
+    def purge(self, session_id: str) -> int:
+        """Delete every job of the session in any state, evidence included (``DELETE`` and retention, Task 9); how many
+        went. A grader holding one of them finds it gone: its ``finish`` / ``fail`` / ``release`` do nothing."""
+        ...
+
 
 class MemoryGradingQueue:
     """In-process queue (tests, dev without a DSN). Lost on restart."""
@@ -178,6 +183,13 @@ class MemoryGradingQueue:
         with self._lock:
             found = Counter(r["status"] for r in self._rows.values())
         return {"queued": found["queued"], "running": found["running"]}
+
+    def purge(self, session_id: str) -> int:
+        with self._lock:
+            ids = [job_id for job_id, r in self._rows.items() if r["session_id"] == session_id]
+            for job_id in ids:
+                del self._rows[job_id]
+        return len(ids)
 
     def rows(self) -> list[GradingRow]:
         """Every row, oldest first (tests)."""
@@ -292,6 +304,10 @@ class PostgresGradingQueue:
             ).fetchall()
         found = {r["status"]: int(r["n"]) for r in rows}
         return {"queued": found.get("queued", 0), "running": found.get("running", 0)}
+
+    def purge(self, session_id: str) -> int:
+        with self._pool.connection() as conn:
+            return conn.execute(f"DELETE FROM {self._t} WHERE session_id = %s", (session_id,)).rowcount
 
 
 def _ready(status: str, lease_until: float | None, now: float) -> bool:

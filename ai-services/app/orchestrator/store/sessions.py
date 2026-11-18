@@ -54,6 +54,7 @@ from app.orchestrator.api.errors import BadRequest, Conflict, NotReady, UnsafeId
 from app.orchestrator.evidence_pack import build_evidence
 from app.orchestrator.fsm import (
     ai_speaks, evidence_due, grading_job, hr_reminder_due, mic_line_due, observe_marks, silent)
+from app.orchestrator.fsm.common import ENDED
 from app.orchestrator.store.graph import Session, WebhookHistoryGap
 from app.orchestrator.store.jobs import JobRunner
 from app.orchestrator.hr_decision import hr_decision_of
@@ -210,7 +211,7 @@ class SessionStore(SweepMixin):
                  report_dir: Path | None = Path("logs/orchestrator-reports"),
                  skip_idle_ticks: bool = True, registry: Registry | None = None,
                  outbox: Outbox | None = None, jobs: JobSettings | None = None,
-                 grading: GradingQueue | None = None) -> None:
+                 grading: GradingQueue | None = None, retention_days: int = 30) -> None:
         self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
         self._checkpointer = checkpointer
         self._clock = clock
@@ -239,6 +240,11 @@ class SessionStore(SweepMixin):
         # C1: ids whose ``open_sessions`` row could not be written (the registry was down); ``sweep_due`` writes
         # them again first, so one failed write cannot strand a session. In memory: a restart reads the registry.
         self._unindexed: set[str] = set()
+        # v2 retention (Task 9): a finished session is deleted ``retention_days`` after it finished (``sweep_retention``).
+        # ``_finished_marked``: ids whose ``finished_sessions`` mark this process wrote, so it clears it when the state
+        # leaves (a failed session rescored); a mark it forgot (restart) is checked by the sweep itself.
+        self._retention_s = retention_days * 86_400.0
+        self._finished_marked: set[str] = set()
         self._sweep_failures: dict[str, int] = {}  # consecutive failed sweeps per id (log rate only)
         # Spec 3.6: v2 sessions in a room, with the time of their worker's last event. Only the worker's own
         # calls move ``last_at``; read and written in the event loop, the checks that act on it under the session lock.
@@ -552,6 +558,63 @@ class SessionStore(SweepMixin):
         return {"interview_id": interview_id,
                 "current": dump(ctx.asr_log, ctx.transcript.turns if ctx.transcript else []),
                 "history": [dump(a.asr_log, a.transcript.turns) for a in ctx.history]}
+
+    async def delete(self, interview_id: str) -> dict[str, int]:
+        """Delete a finished v2 session and everything stored for it (``DELETE /sessions/{id}``, spec 1); afterwards
+        every call with this id is a ``KeyError`` (404). ``KeyError`` for an unknown id or a v1 session; ``Conflict``
+        (409) while the session is not ``completed`` / ``canceled`` / ``failed``. Returns the rows removed per store."""
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            ctx = await self._ctx(await self._open(interview_id))
+            if ctx.spec is None:
+                raise KeyError(interview_id)  # v1 has no such route
+            if ctx.state not in ENDED:
+                raise Conflict(f"session is {ctx.state.value}: only a finished session can be deleted")
+            return await self._purge(interview_id)
+
+    async def _purge(self, interview_id: str) -> dict[str, int]:
+        """Remove every trace of the session; under its lock. Everything that can be rebuilt goes first (the caches of
+        the session and its view, the AI-turn jobs), then the stores, and the checkpoint last: a failure half way leaves
+        the session whole enough for a second ``DELETE`` (or the retention sweep, which keeps its finished mark until
+        the very last step) to finish the job. Each step is safe to repeat. Logs: ids and row counts only."""
+        sid = interview_id
+        self._sessions.pop(sid, None)
+        self._views.pop(sid, None)
+        self.jobs.cancel(sid)
+        counts = {"grading": await asyncio.to_thread(self.grading.purge, sid),
+                  "webhooks": await asyncio.to_thread(self.webhook_outbox.purge, sid)}
+        counts["report_file"] = await asyncio.to_thread(self._remove_report, sid)
+        await asyncio.to_thread(self._checkpointer.delete_thread, sid)
+        counts["registry"] = await asyncio.to_thread(self.registry.purge, sid)
+        self._forget(sid)
+        logger.info("session %s deleted: %d grading, %d webhook, %d registry, %d report file row(s)", sid,
+                    counts["grading"], counts["webhooks"], counts["registry"], counts["report_file"])
+        return counts
+
+    def _forget(self, sid: str) -> None:
+        """Drop the memory the store keeps for ``sid`` (not its lock: a call queued on it must meet the same lock as a
+        later ``create_v2``). A worker call still waiting for its turn is woken: it finds no session and ends."""
+        for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._webhook_hw, self._indexed,
+                       self._watch, self._waiting, self._turn_jobs, self._views, self._queued):
+            per_id.pop(sid, None)
+        for ids in (self._unindexed, self._unsynced, self._ungraded, self._finished_marked):
+            ids.discard(sid)
+        for key in (sid, f"sync:{sid}", f"grade:{sid}", f"index:{sid}", f"reindex:{sid}", f"worker:{sid}"):
+            self._sweep_failures.pop(key, None)
+        moved = self._turn_moved.pop(sid, None)
+        if moved is not None:
+            moved.set()
+
+    def _remove_report(self, interview_id: str) -> int:
+        """Delete the v1 report file ``_write_report`` wrote for this id, if there is one; how many files went."""
+        if self._report_dir is None:
+            return 0
+        path = self._report_dir / f"{interview_id}.json"
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return 0
+        return 1
 
     # ----- internals -------------------------------------------------------------------
 
@@ -940,6 +1003,12 @@ class SessionStore(SweepMixin):
         if sid in self._indexed and self._indexed[sid] == wanted and sid not in self._unindexed:
             return
         try:
+            if ctx.spec is not None and ctx.state in ENDED:  # first: the row dropped below stays findable for retention
+                await asyncio.to_thread(self.registry.mark_finished, sid, ctx.state.value, self._clock())
+                self._finished_marked.add(sid)
+            elif sid in self._finished_marked:  # a failed session HR rescored: it is working again
+                await asyncio.to_thread(self.registry.clear_finished, sid)
+                self._finished_marked.discard(sid)
             if wanted is None:
                 await asyncio.to_thread(self.registry.drop_open, sid)
             else:

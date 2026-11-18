@@ -182,6 +182,22 @@ def grader_settings(env: Mapping[str, str]) -> GraderSettings:
     return GraderSettings(**values)
 
 
+def retention_days(env: Mapping[str, str]) -> int:
+    """``ORCH_RETENTION_DAYS`` (spec 1): how many days a finished session (``completed`` / ``canceled`` / ``failed``)
+    stays before the sweeper deletes it; 30 when empty or blank. A bad value (not a whole number >= 1) is a
+    ``ValueError`` that names the variable."""
+    raw = env.get("ORCH_RETENTION_DAYS", "").strip()
+    if not raw:
+        return 30
+    try:
+        days = int(raw)
+        if days < 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_RETENTION_DAYS must be a whole number >= 1, got {raw!r}") from None
+    return days
+
+
 def evaluation_waits(env: Mapping[str, str], rules: TimingRules) -> TimingRules:
     """``rules`` with the v2 evidence waits from env (``ORCH_EVIDENCE_WAIT_S``, ``ORCH_JUDGE_WAIT_S``, seconds >= 0);
     empty or blank values keep the defaults. A bad value is a ``ValueError`` that names the variable."""

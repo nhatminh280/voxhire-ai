@@ -1,7 +1,9 @@
-"""Registry of open sessions (read by the sweeper) and of replies by ``event_id`` (read by ``send``).
+"""Registry of open sessions (read by the sweeper), of replies by ``event_id`` (read by ``send``) and of finished ones.
 
 Deviation from spec §2 (F17): replies live in ``orchestrator.event_replies``, not in the checkpoint.
 Spec §3.6: a row of ``open_sessions`` is dropped when the session completes or is canceled.
+``finished_sessions`` (v2, plan đợt 3 Task 9) remembers when a session reached ``completed`` / ``canceled`` / ``failed``,
+so the retention sweep can find it after its open row is gone; ``purge`` removes every row of one session.
 ``next_due_at`` is epoch seconds on the app's clock, compared with the caller's ``now`` (never the database clock).
 All methods are synchronous; callers use ``asyncio.to_thread``.
 """
@@ -50,6 +52,23 @@ class Registry(Protocol):
 
     def get_reply(self, session_id: str, event_id: str) -> dict | None: ...
 
+    def mark_finished(self, session_id: str, state: str, at: float) -> None:
+        """Remember that the session finished in ``state`` at ``at``. Again with the same state: the first time stays
+        (a later call does not postpone its deletion); with another finished state it is a new finish."""
+        ...
+
+    def clear_finished(self, session_id: str) -> None:
+        """Forget the mark (the session is not finished any more, e.g. HR rescored a failed one); no mark is fine."""
+        ...
+
+    def finished_before(self, cutoff: float, limit: int = 100) -> list[str]:
+        """Ids marked finished at or before ``cutoff``, oldest first, at most ``limit``."""
+        ...
+
+    def purge(self, session_id: str) -> int:
+        """Delete the session's open row, replies and finished mark; how many rows went (0: nothing was there)."""
+        ...
+
 
 class MemoryRegistry:
     """In-process registry (tests, dev without a DSN). Lost on restart."""
@@ -58,6 +77,7 @@ class MemoryRegistry:
         self._lock = threading.Lock()
         self._open: dict[str, OpenRow] = {}
         self._replies: dict[tuple[str, str], dict] = {}
+        self._finished: dict[str, tuple[str, float]] = {}
 
     def upsert_open(
         self, session_id: str, state: str, next_due_at: float | None, session_type: str | None = None
@@ -87,6 +107,30 @@ class MemoryRegistry:
             reply = self._replies.get((session_id, event_id))
         return copy.deepcopy(reply) if reply is not None else None
 
+    def mark_finished(self, session_id: str, state: str, at: float) -> None:
+        with self._lock:
+            known = self._finished.get(session_id)
+            if known is None or known[0] != state:
+                self._finished[session_id] = (state, at)
+
+    def clear_finished(self, session_id: str) -> None:
+        with self._lock:
+            self._finished.pop(session_id, None)
+
+    def finished_before(self, cutoff: float, limit: int = 100) -> list[str]:
+        with self._lock:
+            rows = [(at, sid) for sid, (_, at) in self._finished.items() if at <= cutoff]
+        return [sid for _, sid in sorted(rows)[:max(limit, 0)]]
+
+    def purge(self, session_id: str) -> int:
+        with self._lock:
+            rows = int(self._open.pop(session_id, None) is not None) + int(
+                self._finished.pop(session_id, None) is not None)
+            for key in [k for k in self._replies if k[0] == session_id]:
+                del self._replies[key]
+                rows += 1
+        return rows
+
 
 class PostgresRegistry:
     """Registry in schema ``orchestrator``; ``pool`` comes from ``postgres_checkpointer`` (autocommit, dict rows)."""
@@ -111,6 +155,13 @@ class PostgresRegistry:
                 f"CREATE TABLE IF NOT EXISTS {_SCHEMA}.event_replies ("
                 "session_id text NOT NULL, event_id text NOT NULL, reply jsonb NOT NULL, "
                 "created_at double precision NOT NULL, PRIMARY KEY (session_id, event_id))"
+            )
+            conn.execute(
+                f"CREATE TABLE IF NOT EXISTS {_SCHEMA}.finished_sessions ("
+                "session_id text PRIMARY KEY, state text NOT NULL, finished_at double precision NOT NULL)"
+            )
+            conn.execute(
+                f"CREATE INDEX IF NOT EXISTS finished_sessions_at ON {_SCHEMA}.finished_sessions (finished_at)"
             )
 
     def upsert_open(
@@ -161,3 +212,32 @@ class PostgresRegistry:
                 (session_id, event_id),
             ).fetchone()
         return row["reply"] if row else None
+
+    def mark_finished(self, session_id: str, state: str, at: float) -> None:
+        with self._pool.connection() as conn:
+            conn.execute(
+                f"INSERT INTO {_SCHEMA}.finished_sessions (session_id, state, finished_at) VALUES (%s, %s, %s) "
+                "ON CONFLICT (session_id) DO UPDATE SET state = EXCLUDED.state, finished_at = EXCLUDED.finished_at "
+                "WHERE finished_sessions.state <> EXCLUDED.state",
+                (session_id, state, at),
+            )
+
+    def clear_finished(self, session_id: str) -> None:
+        with self._pool.connection() as conn:
+            conn.execute(f"DELETE FROM {_SCHEMA}.finished_sessions WHERE session_id = %s", (session_id,))
+
+    def finished_before(self, cutoff: float, limit: int = 100) -> list[str]:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                f"SELECT session_id FROM {_SCHEMA}.finished_sessions WHERE finished_at <= %s "
+                "ORDER BY finished_at, session_id LIMIT %s",
+                (cutoff, max(limit, 0)),
+            ).fetchall()
+        return [r["session_id"] for r in rows]
+
+    def purge(self, session_id: str) -> int:
+        rows = 0
+        with self._pool.connection() as conn, conn.transaction():
+            for table in ("open_sessions", "event_replies", "finished_sessions"):
+                rows += conn.execute(f"DELETE FROM {_SCHEMA}.{table} WHERE session_id = %s", (session_id,)).rowcount
+        return rows

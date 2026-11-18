@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal
@@ -23,7 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.api.auth import ServiceKeys
-from app.orchestrator.config import TimingRules, evaluation_waits, grader_settings, job_settings
+from app.orchestrator.config import TimingRules, evaluation_waits, grader_settings, job_settings, retention_days
 from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
 from app.orchestrator.background.grading import GraderLoop, GradingQueue, MemoryGradingQueue, PostgresGradingQueue
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 GLUE_OFF_MESSAGE = "voxhire_detail chỉ nhận khi ORCHESTRATOR_VOXHIRE_GLUE=1"
 _SCHEMA = "orchestrator"  # own schema in VoxHire's Postgres; backend tables stay untouched
 SWEEP_S = 5.0  # C1 / X3 (spec 3.6): how often the server ticks the sessions that are due, worker or not
+RETENTION_SWEEP_S = 3600.0  # spec 1: how often the sweeper looks for finished sessions older than ORCH_RETENTION_DAYS
 DELIVER_S = 1.0  # spec 5.3: the longest the webhook sender waits before it looks at the outbox (a copy wakes it sooner)
 
 
@@ -53,14 +55,20 @@ class CreateBody(BaseModel):
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
-async def _sweeper(store: SessionStore) -> None:
-    """C1 / X3: read the open rows (``reopen``), then tick what is due every ``SWEEP_S`` until cancelled.
+async def _sweeper(store: SessionStore, sweep_s: float | None = None, retention_s: float | None = None,
+                   clock: Callable[[], float] = time.monotonic) -> None:
+    """C1 / X3: read the open rows (``reopen``), then tick what is due every ``sweep_s`` until cancelled; about every
+    ``retention_s`` (first round included) it also deletes the finished sessions past their retention (``clock``: the
+    sweeper's own, apart from the store's). The periods default to ``SWEEP_S`` / ``RETENTION_SWEEP_S``, read when it starts.
 
     ``reopen`` seeds the repair sets and the room watches, so it is tried again every round until it works once
     (T10): one failure at startup must not leave a restarted session without a watch or its webhooks uncopied.
     A failing step is logged (class name only) and the loop goes on; INFO only when a round did something."""
+    sweep_s = SWEEP_S if sweep_s is None else sweep_s
+    retention_s = RETENTION_SWEEP_S if retention_s is None else retention_s
     opened = False
     failures = 0
+    next_retention = float("-inf")
     while True:
         if not opened:
             try:
@@ -73,13 +81,19 @@ async def _sweeper(store: SessionStore) -> None:
                 if log_failure_count(failures):
                     logger.error("sweep: reading the open sessions failed (%s), %d in a row", type(exc).__name__,
                                  failures)
-        await asyncio.sleep(SWEEP_S)
+        await asyncio.sleep(sweep_s)
         try:
             result = await store.sweep_due()
             if result.ticked or result.worker_lost:
                 logger.info("sweep: ticked %d session(s), worker lost in %d", result.ticked, result.worker_lost)
         except Exception as exc:
             logger.error("sweep failed (%s)", type(exc).__name__)
+        if clock() >= next_retention:
+            next_retention = clock() + retention_s  # a failing round is tried again in an hour, not every round
+            try:
+                await store.sweep_retention()
+            except Exception as exc:
+                logger.error("retention sweep failed (%s)", type(exc).__name__)
 
 
 async def _deliverer(sender: WebhookSender, store: SessionStore) -> None:
@@ -323,6 +337,7 @@ def main() -> None:
     jobs = job_settings(os.environ)  # ORCH_LLM_WORKERS / ORCH_REPLY_WAIT_S; a bad value: refuse to start
     rules = evaluation_waits(os.environ, rules)  # ORCH_EVIDENCE_WAIT_S / ORCH_JUDGE_WAIT_S; a bad value: refuse too
     grading = grader_settings(os.environ)  # GRADER_*; a bad value: refuse too
+    retention = retention_days(os.environ)  # ORCH_RETENTION_DAYS; a bad value: refuse too
     webhook_config = _webhook_config(os.environ) if contract == "v2" else None  # a URL without a key: refuse too
     if contract == "v2" and glue:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
@@ -354,7 +369,7 @@ def main() -> None:
         else:
             sender = WebhookSender(outbox, webhook_config)
     store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox, jobs=jobs,
-                         grading=queue)
+                         grading=queue, retention_days=retention)
     # v2 only (v1 grades inside the step): the Inspector is made per job, so each grading has its own budget
     grader = GraderLoop(queue, store, lambda: store.ports_factory().inspector, grading) if contract == "v2" else None
     app = build_app(store, contract=contract, keys=keys, glue=glue,

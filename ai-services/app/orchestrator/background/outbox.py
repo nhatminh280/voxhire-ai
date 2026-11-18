@@ -3,7 +3,7 @@
 Delivery is in order per session: ``due`` gives only the lowest-``seq`` pending row of each session, so a row that
 waits for a retry holds back its own session and no other. A row that gave up moves to the dead-letter table and
 the next ``seq`` of that session becomes due. Sent and dead rows stay (``high_water`` needs them); deleting old
-ones is a later job.
+ones is a later job; ``purge`` deletes every row of one session (its ``DELETE`` or its retention, plan đợt 3 Task 9).
 ``next_attempt_at`` and ``now`` are epoch seconds on the app's clock (never the database clock).
 Inserting the same ``(session_id, seq)`` twice is a no-op, so the store may copy the same message again after a crash.
 All methods are synchronous; callers use ``asyncio.to_thread``. Webhook bodies are plain JSON envelopes.
@@ -67,6 +67,11 @@ class Outbox(Protocol):
         ...
 
     def pending_count(self) -> int: ...
+
+    def purge(self, session_id: str) -> int:
+        """Delete every row of the session, outbox (any status) and dead-letter; how many went. A sender still
+        holding one of them finds it gone: its ``mark_*`` / ``to_dead`` calls do nothing."""
+        ...
 
 
 class MemoryOutbox:
@@ -143,6 +148,15 @@ class MemoryOutbox:
     def pending_count(self) -> int:
         with self._lock:
             return sum(1 for s in self._status.values() if s == "pending")
+
+    def purge(self, session_id: str) -> int:
+        with self._lock:
+            keys = [k for k in (*self._rows, *self._dead) if k[0] == session_id]
+            for key in keys:
+                self._rows.pop(key, None)
+                self._status.pop(key, None)
+                self._dead.pop(key, None)
+        return len(keys)
 
 
 class PostgresOutbox:
@@ -259,6 +273,13 @@ class PostgresOutbox:
                 f"SELECT COUNT(*) AS n FROM {_SCHEMA}.webhook_outbox WHERE status = 'pending'"
             ).fetchone()
         return int(row["n"])
+
+    def purge(self, session_id: str) -> int:
+        rows = 0
+        with self._pool.connection() as conn, conn.transaction():
+            for table in ("webhook_outbox", "webhook_dead"):
+                rows += conn.execute(f"DELETE FROM {_SCHEMA}.{table} WHERE session_id = %s", (session_id,)).rowcount
+        return rows
 
 
 def _row(r: dict) -> WebhookRow:

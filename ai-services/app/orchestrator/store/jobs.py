@@ -76,6 +76,16 @@ class JobRunner:
     def is_running(self, interview_id: str, job_id: str) -> bool:
         return self.task(interview_id, job_id) is not None
 
+    def cancel(self, interview_id: str) -> int:
+        """Cancel every job of the session (it is being deleted); how many were running. A job still waiting for a
+        thread never starts; a call already inside the LLM ends on its own and its result is dropped, never applied.
+        Called in the event loop."""
+        jobs = self._running.pop(interview_id, {})
+        for pool_future, task in jobs.values():
+            pool_future.cancel()
+            task.cancel()
+        return len(jobs)
+
     async def settle(self, interview_id: str) -> None:
         """Wait until the session has no job running, a job's follow-up job included (tests, shutdown)."""
         while tasks := self.running(interview_id):

@@ -118,6 +118,13 @@ def add_v2_routes(app: FastAPI, store: SessionStore, keys: ServiceKeys, *, asr_l
         logger.info("evidence served: version %d, %d turns", evidence.evidence_version, len(evidence.transcript))
         return evidence.model_dump(mode="json")
 
+    @app.delete("/sessions/{session_id}")
+    async def delete_session(session_id: str, _: Caller = backend_only) -> dict[str, Any]:
+        """Delete a finished session and all that is stored for it (spec 1, 4); afterwards every call with the id is a
+        404. ``409`` while it is not ``completed`` / ``canceled`` / ``failed``. Backend only; the log has counts."""
+        await call(store.delete(session_id))
+        return {"session_id": session_id, "deleted": True}
+
     @app.post("/internal/sweep")
     async def sweep_now(_: Caller = backend_only) -> dict[str, int]:
         """Run one sweeper round now (tests, operations); the result is counts only."""

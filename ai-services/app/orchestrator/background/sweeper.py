@@ -1,9 +1,10 @@
 """Sweeper and worker-watch part of the session store (spec 3.6, C1 / X3).
 
 ``SweepMixin`` holds what ``SessionStore`` does for sessions nobody is calling: the ``tick`` sweep of due
-rows, the worker-lost check, the rewrite of rows that failed to be written, and the startup ``reopen``. It
-uses the store's state (``_watch``, ``_unindexed``, ``_unsynced``, ``_ungraded``, ``_indexed``, ``_sweep_failures``,
-``registry``) and its ``send``, ``_sync_outbox``, ``_queue_grading`` and ``_index``.
+rows, the worker-lost check, the rewrite of rows that failed to be written, the startup ``reopen`` and the retention sweep (finished sessions
+deleted after ``ORCH_RETENTION_DAYS``). It uses the store's state (``_watch``, ``_unindexed``, ``_unsynced``,
+``_ungraded``, ``_indexed``, ``_sweep_failures``, ``_finished_marked``, ``registry``) and its ``send``,
+``_sync_outbox``, ``_queue_grading``, ``_index`` and ``_purge``.
 """
 
 from __future__ import annotations
@@ -18,8 +19,11 @@ from app.contracts import Event, InterviewContext, InterviewState as S
 from app.orchestrator.actions import END_STATES
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import ai_speaks
+from app.orchestrator.fsm.common import ENDED
 
 logger = logging.getLogger("app.orchestrator.sweeper")
+
+RETENTION_BATCH = 100  # finished sessions looked at per query of the retention sweep
 
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 # States with a room, where a worker should be sending events (spec 3.6): the device check and the parts.
@@ -101,6 +105,43 @@ class SweepMixin:
                     logger.error("sweep: session %s failed (%s), %d in a row", session_id, type(cause).__name__,
                                  failures)
         return SweepResult(ticked=ticked, worker_lost=await self._sweep_worker_lost())
+
+    async def sweep_retention(self) -> int:
+        """Delete the v2 sessions that finished ``retention_days`` ago or more (spec 1; ``completed`` / ``canceled`` /
+        ``failed``); how many were deleted. Meant to run about once an hour (``serve._sweeper``), apart from ``sweep_due``.
+
+        The ids come from the registry's finished marks (the open row of a completed or canceled session is gone). Each
+        one is checked again under its lock: a session that is not finished any more (HR rescored it) only loses its
+        stale mark; one with no checkpoint (a ``DELETE`` that failed half way) has its leftovers purged. A failure is
+        logged with the id and the error's class, the session stays as it was, and the sweep goes on with the next one;
+        it is tried again at the next sweep."""
+        deleted = 0
+        cutoff = self._clock() - self._retention_s
+        while True:
+            ids = await asyncio.to_thread(self.registry.finished_before, cutoff, RETENTION_BATCH)
+            gone = 0
+            for session_id in ids:
+                try:
+                    async with self._lock(session_id):
+                        try:
+                            ctx = await self._ctx(await self._open(session_id))
+                        except KeyError:
+                            ctx = None
+                        if ctx is not None and (ctx.spec is None or ctx.state not in ENDED):
+                            await asyncio.to_thread(self.registry.clear_finished, session_id)
+                            self._finished_marked.discard(session_id)
+                        else:
+                            await self._purge(session_id)
+                            deleted += 1
+                    gone += 1
+                except Exception as exc:  # one bad session must not stop the sweep
+                    cause = exc.__cause__ if exc.__cause__ is not None else exc
+                    logger.error("retention: session %s not deleted (%s)", session_id, type(cause).__name__)
+            if gone < len(ids) or len(ids) < RETENTION_BATCH:  # a failure would be met again at once: next sweep
+                break
+        if deleted:
+            logger.info("retention: %d finished session(s) deleted", deleted)
+        return deleted
 
     async def _sweep_lost_job(self, session_id: str) -> bool:
         """Send ``job_lost`` for the session's AI-turn job when nobody in this process runs it and it is past its
