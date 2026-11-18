@@ -61,7 +61,7 @@ from app.orchestrator.api.auth import ServiceKeys
 from app.orchestrator.background.grading import GraderLoop, MemoryGradingQueue, PostgresGradingQueue
 from app.orchestrator.background.outbox import MemoryOutbox, PostgresOutbox
 from app.orchestrator.background.webhook_sender import WebhookConfig, WebhookSender
-from app.orchestrator.config import GraderSettings, JobSettings, TimingRules
+from app.orchestrator.config import SAVER_SHARDS, GraderSettings, JobSettings, TimingRules
 from app.orchestrator.serve import build_app, postgres_checkpointer
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.store.sessions import SessionStore
@@ -415,7 +415,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     if args.backend == "postgres":
         dsn = os.environ.get("ORCHESTRATOR_TEST_DSN", "")
         check_dsn(dsn)
-        saver, pool = postgres_checkpointer(dsn) if args.pg_pool_size is None else sized_checkpointer(dsn, args.pg_pool_size)
+        saver, pool = (postgres_checkpointer(dsn, args.saver_shards) if args.pg_pool_size is None
+                       else sized_checkpointer(dsn, args.pg_pool_size))
         registry = PostgresRegistry(pool)
         registry.setup()
         outbox = PostgresOutbox(pool)
@@ -718,6 +719,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--backend", choices=("memory", "postgres"), default="memory")
     p.add_argument("--pg-pool-size", type=int, default=None,
                    help="postgres: connections in the pool (default: the server's own, the library's 4)")
+    p.add_argument("--saver-shards", type=int, default=SAVER_SHARDS,
+                   help="postgres: ORCH_SAVER_SHARDS (default: the server's own; 1 = one saver, as before the fix)")
     p.add_argument("--duration", type=float, default=150.0, help="steady-only run: seconds to keep talking")
     p.add_argument("--tail", type=float, default=30.0, help="with steady + burst: seconds the steady ones go on after")
     p.add_argument("--get-period", type=float, default=5.0, help="seconds between the backend's GETs of a session")

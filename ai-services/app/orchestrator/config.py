@@ -198,6 +198,25 @@ def retention_days(env: Mapping[str, str]) -> int:
     return days
 
 
+SAVER_SHARDS = 8  # ORCH_SAVER_SHARDS default: one checkpoint lock per shard (final review I3; Claude chọn)
+
+
+def saver_shards(env: Mapping[str, str]) -> int:
+    """``ORCH_SAVER_SHARDS``: how many Postgres checkpoint savers (each with its own lock) share the pool; a session's
+    calls always go to the same one (``store/saver.py``). ``SAVER_SHARDS`` when empty or blank; a bad value (not a
+    whole number >= 1) is a ``ValueError`` that names the variable."""
+    raw = env.get("ORCH_SAVER_SHARDS", "").strip()
+    if not raw:
+        return SAVER_SHARDS
+    try:
+        shards = int(raw)
+        if shards < 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_SAVER_SHARDS must be a whole number >= 1, got {raw!r}") from None
+    return shards
+
+
 def evaluation_waits(env: Mapping[str, str], rules: TimingRules) -> TimingRules:
     """``rules`` with the v2 evidence waits from env (``ORCH_EVIDENCE_WAIT_S``, ``ORCH_JUDGE_WAIT_S``, seconds >= 0);
     empty or blank values keep the defaults. A bad value is a ``ValueError`` that names the variable."""

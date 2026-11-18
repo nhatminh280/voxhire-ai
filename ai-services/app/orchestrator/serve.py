@@ -24,17 +24,18 @@ from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.api.auth import ServiceKeys
-from app.orchestrator.config import TimingRules, evaluation_waits, grader_settings, job_settings, retention_days
+from app.orchestrator.config import (SAVER_SHARDS, TimingRules, evaluation_waits, grader_settings, job_settings,
+                                     retention_days, saver_shards)
 from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
 from app.orchestrator.background.grading import GraderLoop, GradingQueue, MemoryGradingQueue, PostgresGradingQueue
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry, Registry
+from app.orchestrator.store.saver import ShardedSaver
 from app.orchestrator.store.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
 from app.orchestrator.background.sweeper import log_failure_count
 from app.orchestrator.background.webhook_sender import WebhookConfig, WebhookSender
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
-    from langgraph.checkpoint.postgres import PostgresSaver
     from psycopg_pool import ConnectionPool
 
 logger = logging.getLogger(__name__)
@@ -234,8 +235,13 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
     return app
 
 
-def postgres_checkpointer(dsn: str) -> tuple["PostgresSaver", "ConnectionPool"]:
-    """Saver on Postgres in schema ``orchestrator``; returns it with its pool (close the pool at shutdown)."""
+def postgres_checkpointer(dsn: str, shards: int = SAVER_SHARDS) -> tuple[BaseCheckpointSaver, "ConnectionPool"]:
+    """Saver on Postgres in schema ``orchestrator``; returns it with its pool (close the pool at shutdown).
+
+    ``shards`` (``ORCH_SAVER_SHARDS``) ``PostgresSaver``s share the pool, each with its own lock, a session's calls on
+    one of them (``ShardedSaver``): one saver's lock would make every session's checkpoint I/O wait in one line
+    (final review I3). The pool holds at least one connection per shard (4 at least, the library's default); with one
+    shard it is the plain ``PostgresSaver``."""
     import psycopg
     from langgraph.checkpoint.postgres import PostgresSaver
     from psycopg.rows import dict_row
@@ -244,18 +250,18 @@ def postgres_checkpointer(dsn: str) -> tuple["PostgresSaver", "ConnectionPool"]:
     with psycopg.connect(dsn, autocommit=True) as conn:  # schema first: the pool's search_path needs it
         conn.execute(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}")
     pool = ConnectionPool(
-        dsn, open=True,
+        dsn, open=True, min_size=4, max_size=max(4, shards),
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row,
                 "options": f"-c search_path={_SCHEMA}"},
     )
     try:
         pool.wait(timeout=10)  # unreachable database: fail here, not at the first request
-        saver = PostgresSaver(pool)
-        saver.setup()
+        savers = [PostgresSaver(pool) for _ in range(shards)]
+        savers[0].setup()  # one set of tables for all of them
     except Exception:
         pool.close()
         raise
-    return saver, pool
+    return (savers[0] if shards == 1 else ShardedSaver(savers)), pool
 
 
 VOICE_QA_SILENCE_S = 30  # R6 (Claude chọn): thesis 20 s + slack, counted from the end of playout (agent_spoke)
@@ -338,6 +344,7 @@ def main() -> None:
     rules = evaluation_waits(os.environ, rules)  # ORCH_EVIDENCE_WAIT_S / ORCH_JUDGE_WAIT_S; a bad value: refuse too
     grading = grader_settings(os.environ)  # GRADER_*; a bad value: refuse too
     retention = retention_days(os.environ)  # ORCH_RETENTION_DAYS; a bad value: refuse too
+    shards = saver_shards(os.environ)  # ORCH_SAVER_SHARDS; a bad value: refuse too
     webhook_config = _webhook_config(os.environ) if contract == "v2" else None  # a URL without a key: refuse too
     if contract == "v2" and glue:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
@@ -347,7 +354,7 @@ def main() -> None:
     outbox: Outbox
     queue: GradingQueue
     if dsn:
-        saver, pool = postgres_checkpointer(dsn)
+        saver, pool = postgres_checkpointer(dsn, shards)
         on_shutdown = pool.close
         registry = PostgresRegistry(pool)
         registry.setup()
