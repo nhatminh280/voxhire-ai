@@ -72,6 +72,10 @@ class Runner:
                 "event": event.model_dump(mode="json"), "from": before.value, "to": ctx.state.value,
                 "rejected": step.rejected, "effects": [e.model_dump(mode="json") for e in step.effects],
             })
+            if event.type == "job_lost" and not step.rejected:  # the lost turn came back as a new job (or failed)
+                reissued = next((j for j in ctx.pending_jobs if j.kind == "agent_turn"), None)
+                if reissued is not None:
+                    trace[-1]["job_started"] = reissued.job_id
             if step.rejected and event.type in AGENT_OF_RESULT:
                 queue.append(AgentFailed(ts=event.ts, agent=AGENT_OF_RESULT[event.type], error=step.rejected))
             turns = [i for i, e in enumerate(step.effects) if e.type == "request_agent_turn"]

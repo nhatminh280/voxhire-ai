@@ -77,7 +77,8 @@ class SweepMixin:
         waits in the outbox for the worker. A row whose checkpoint is gone is dropped (one log line); any other failure
         is logged with the id and the error's class only, and the round goes on with the next session.
         A failing session is logged at its 1st, 10th, 100th... consecutive failure, never dropped from the registry.
-        Rows that failed to be written earlier (``_unindexed``) are written again before the round.
+        Rows that failed to be written earlier (``_unindexed``) are written again before the round. A due session whose AI-turn
+        job is lost (nobody runs it, past its timeout) gets a ``job_lost`` before its tick (``_sweep_lost_job``).
         After the ticks, ``_sweep_worker_lost`` looks at the sessions whose worker went quiet (spec 3.6).
         """
         await self._reindex_failed()
@@ -85,6 +86,7 @@ class SweepMixin:
         ticked = 0
         for session_id in ids:
             try:
+                await self._sweep_lost_job(session_id)
                 view = await self.send(session_id, {"type": "tick"}, caller="sweeper")
                 ticked += 0 if view.idle else 1  # a stale row (the session was not due after all) is not a tick
                 self._sweep_failures.pop(session_id, None)
@@ -99,6 +101,20 @@ class SweepMixin:
                     logger.error("sweep: session %s failed (%s), %d in a row", session_id, type(cause).__name__,
                                  failures)
         return SweepResult(ticked=ticked, worker_lost=await self._sweep_worker_lost())
+
+    async def _sweep_lost_job(self, session_id: str) -> None:
+        """Send ``job_lost`` for the session's AI-turn job when nobody in this process runs it and it is past its
+        timeout (the server restarted, or the job was cancelled at shutdown); the first loss issues the turn again,
+        the second is an agent failure (FSM). The store decides again under the lock, so a job that finished or
+        started running meanwhile is left alone. A failure (no checkpoint, a bad write) is the caller's to handle."""
+        async with self._lock(session_id):
+            ctx = await self._ctx(await self._open(session_id))
+            lost = self._lost_turn_jobs(session_id, ctx, self._clock())
+        for job in lost:
+            view = await self.send(session_id, {"type": "job_lost", "job_id": job.job_id}, caller="sweeper")
+            if not view.rejected:
+                logger.warning("sweep: job %s of session %s lost (attempt %d), %s", job.job_id, session_id,
+                               job.attempt, "failed" if job.attempt >= 2 else "issued again")
 
     async def _sweep_worker_lost(self) -> int:
         """Send ``worker_lost`` to each watched session whose worker has been quiet long enough; how many were applied.

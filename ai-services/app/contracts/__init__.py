@@ -168,6 +168,7 @@ from app.contracts.events import (  # noqa: F401
     HrQuestionAdded,
     WorkerDegraded,
     WorkerLost,
+    JobLost,
     ProctorCheckpoints,
     WorkerClosed,
     RecordingUrl,

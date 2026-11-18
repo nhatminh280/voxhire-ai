@@ -64,6 +64,18 @@ class CandidateRejoined(_Event):
     type: Literal["candidate_rejoined"] = "candidate_rejoined"
 
 
+class JobLost(_Event):
+    """v2, internal: the store found AI-turn job ``job_id`` pending past its timeout with no process running it
+    (a restart, a cancelled job). Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it.
+
+    The first loss issues the turn again as a new job (``attempt`` 2, same trigger); a second loss is an agent failure
+    (``AgentFailed(error="job_lost")``, the v1 rule). A job that is no longer pending is refused as stale.
+    """
+
+    type: Literal["job_lost"] = "job_lost"
+    job_id: str
+
+
 class CandidateRejoinStarted(_Event):
     """BE: the candidate asked for a join token again (v2, spec 3.5); holds the rejoin window, no field of its own."""
 
@@ -363,7 +375,7 @@ Event = Annotated[
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
         ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted, JudgeResult,
+        HrQuestionAdded, WorkerDegraded, WorkerLost, JobLost, CandidateRejoinStarted, JudgeResult,
         EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
         ProctorCheckpoints, WorkerClosed, RecordingReady,
     ],
@@ -382,7 +394,7 @@ EXTERNAL_EVENTS = frozenset({
     "proctor_checkpoints", "worker_closed", "recording_ready",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
-STORE_EVENTS = frozenset({"worker_lost"})
+STORE_EVENTS = frozenset({"worker_lost", "job_lost"})
 # v2: results of a slow job (they carry its ``job_id``). Only the store's JobRunner sends them, in process
 # (``SessionStore.send(caller="job")``); never HTTP. ``evaluation_failed`` arrives with the grading queue (wave 3).
 JOB_EVENTS = frozenset({"agent_turn", "agent_failed", "evaluation_done", "evaluation_failed"})

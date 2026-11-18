@@ -21,6 +21,7 @@ from app.contracts import (
     HrDecision,
     HrReminder,
     InterviewContext,
+    JobLost,
     LinkReady,
     NotifyHr,
     PlanReady,
@@ -62,7 +63,9 @@ from app.orchestrator.fsm.common import (
     required_left,
     _resume,
     S,
+    set_turn_job,
     silent,
+    STALE_JOB,
     _take_job,
     _to_awaiting_hr_v2,
 )
@@ -471,6 +474,21 @@ def _agent_failed(c: InterviewContext, e: AgentFailed, r: TimingRules) -> list[E
         return [NotifyHr(kind=AI_DEGRADED, message=f"Agent {e.agent} báo lỗi; buổi chạy tiếp")]
     c.state, c.end_reason, c.deadline, c.failed_at = S.failed, EndReason.agent_failed, None, e.ts
     return [NotifyHr(kind="agent_failed", message=f"{e.agent} lỗi: {e.error}")]
+
+
+def _job_lost(c: InterviewContext, e: JobLost, r: TimingRules) -> list[Effect]:
+    """v2: the store found an AI-turn job pending with nobody running it. The first loss issues the same turn again as
+    a new job (``attempt`` 2, a new ``job_id``; the store starts it); a second loss is a failure of the agent, as v1
+    treats one. A job that is no longer pending (answered, replaced, dropped) is refused as stale."""
+    job = next((j for j in c.pending_jobs if j.job_id == e.job_id and j.kind == "agent_turn"), None)
+    if job is None:
+        raise Rejected(STALE_JOB)
+    if job.attempt >= 2:
+        return _agent_failed(c, AgentFailed(ts=e.ts, agent="interview", error="job_lost", job_id=job.job_id), r)
+    c.job_seq += 1
+    set_turn_job(c, job.model_copy(update={"job_id": f"{c.interview_id}:j{c.job_seq}", "attempt": job.attempt + 1,
+                                           "issued_at": e.ts}))
+    return []
 
 
 def _worker_degraded(c: InterviewContext, e: WorkerDegraded, r: TimingRules) -> list[Effect]:

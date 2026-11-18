@@ -38,6 +38,7 @@ from app.contracts import (
     InterviewRequest,
     InterviewState as S,
     SessionCreate,
+    SlowJob,
     TranscriptTurn,
     Variant,
     clean_asr,
@@ -146,7 +147,24 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     return min(due) if due else None
 
 
-def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
+def job_lost_at(ctx: InterviewContext, job_timeout_s: float) -> float | None:
+    """v2: when the earliest pending AI-turn job of a session still open is taken for lost if nobody runs it (it was
+    issued ``job_timeout_s`` before), or ``None`` (no such job). Whether one runs is the store's to know, not the ctx's."""
+    if ctx.state.value in END_STATES:
+        return None
+    return min((j.issued_at + job_timeout_s for j in ctx.pending_jobs if j.kind == "agent_turn"), default=None)
+
+
+def sweep_due_at(ctx: InterviewContext, rules: TimingRules, job_timeout_s: float | None = None) -> float | None:
+    """When the sweeper must look at this session although no worker may be around, or ``None``: the next tick
+    (``tick_due_at``) or, with ``job_timeout_s``, the moment its pending AI-turn job is taken for lost (``job_lost_at``).
+    A job that is due does not mean a tick is: the sweeper sends ``job_lost`` and ticks only what a tick is due for."""
+    due = [at for at in (tick_due_at(ctx, rules),
+                         None if job_timeout_s is None else job_lost_at(ctx, job_timeout_s)) if at is not None]
+    return min(due) if due else None
+
+
+def tick_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """When the sweeper must tick this session although no worker may be around, or ``None`` (C1, spec 3.6).
 
     A session that is being evaluated has no due time here (wave 3 adds the evidence deadline); a v2 session that waits
@@ -351,6 +369,12 @@ class SessionStore(SweepMixin):
                     view = await self._view(session, index=True)
                     return view.model_copy(update={"rejected": ["worker_lost: not due"]})
                 ev, lost_stage = checked
+            if ev.type == "job_lost" and all(j.job_id != ev.job_id for j in self._lost_turn_jobs(interview_id, ctx, now)):
+                view = await self._view(session, index=True)  # it ran on, or its result came first
+                return view.model_copy(update={"rejected": ["job_lost: not due"]})
+            if ev.type == "tick" and caller == "sweeper" and self._tick_not_due(ctx, now):
+                return (await self._reply(interview_id, await self._view(session, index=True), backend=True,
+                                          event_id=ev.event_id)).model_copy(update={"idle": True})
             first: Event | None = None  # held lines applied on their own before this event
             if interview_id in self._held or ev.type == "candidate_spoke":
                 due = ctx.deadline is not None and now >= ctx.deadline
@@ -621,6 +645,23 @@ class SessionStore(SweepMixin):
     def _say_queued(self, interview_id: str) -> bool:
         return any("say" in a for a in self._outbox.get(interview_id, []))
 
+    def _lost_turn_jobs(self, interview_id: str, ctx: InterviewContext, now: float) -> list[SlowJob]:
+        """The AI-turn jobs of ``ctx`` taken for lost: pending, past ``ORCH_AGENT_JOB_TIMEOUT_S`` and run by no one in
+        this process (a restart, a cancelled job). A job still running is never lost, however late: the LLM client's
+        own timeouts bound it. Under the session's lock when the answer is acted on."""
+        timeout = self._job_settings.agent_job_timeout_s
+        return [j for j in ctx.pending_jobs if j.kind == "agent_turn" and now >= j.issued_at + timeout
+                and not self.jobs.is_running(interview_id, j.job_id)]
+
+    def _tick_not_due(self, ctx: InterviewContext, now: float) -> bool:
+        """A sweeper tick for a session with a pending AI-turn job whose row was due for that job only: a tick would
+        reach an AI session the sweeper never ticks in a part (it would ignore the "do not talk over the candidate"
+        rule), so nothing is applied."""
+        if not any(j.kind == "agent_turn" for j in ctx.pending_jobs):
+            return False
+        due = tick_due_at(ctx, self._rules)
+        return due is None or now < due
+
     def _track_turn_job(self, ctx: InterviewContext) -> None:
         """Under the lock, from the ctx a view is built of: remember the session's pending AI-turn job, and wake the
         waiting worker calls when it changed."""
@@ -805,7 +846,7 @@ class SessionStore(SweepMixin):
         if drop:
             wanted = None
         else:
-            wanted = (ctx.state.value, sweep_due_at(ctx, self._rules),
+            wanted = (ctx.state.value, sweep_due_at(ctx, self._rules, self._job_settings.agent_job_timeout_s),
                       ctx.spec.session_type.value if ctx.spec is not None else None)
         if sid in self._indexed and self._indexed[sid] == wanted and sid not in self._unindexed:
             return

@@ -109,14 +109,17 @@ class JobSettings(BaseModel):
 
     llm_workers: int = 8       # ORCH_LLM_WORKERS: threads that run AI-turn jobs, apart from the default pool
     reply_wait_s: float = 30.0  # ORCH_REPLY_WAIT_S: a worker call waits this long (outside the lock) for its AI turn
+    agent_job_timeout_s: float = 60.0  # ORCH_AGENT_JOB_TIMEOUT_S: an AI-turn job nobody runs after this long is lost
 
 
 def job_settings(env: Mapping[str, str]) -> JobSettings:
     """``JobSettings`` from env; empty or blank values fall back to the defaults. A bad value is a ``ValueError``
-    that names the variable (``ORCH_LLM_WORKERS`` a whole number >= 1, ``ORCH_REPLY_WAIT_S`` seconds >= 0)."""
+    that names the variable (``ORCH_LLM_WORKERS`` a whole number >= 1, ``ORCH_REPLY_WAIT_S`` seconds >= 0,
+    ``ORCH_AGENT_JOB_TIMEOUT_S`` seconds > 0)."""
     default = JobSettings()
     raw_workers = env.get("ORCH_LLM_WORKERS", "").strip()
     raw_wait = env.get("ORCH_REPLY_WAIT_S", "").strip()
+    raw_timeout = env.get("ORCH_AGENT_JOB_TIMEOUT_S", "").strip()
     try:
         workers = int(raw_workers) if raw_workers else default.llm_workers
         if workers < 1:
@@ -129,7 +132,13 @@ def job_settings(env: Mapping[str, str]) -> JobSettings:
             raise ValueError
     except ValueError:
         raise ValueError(f"ORCH_REPLY_WAIT_S must be seconds >= 0, got {raw_wait!r}") from None
-    return JobSettings(llm_workers=workers, reply_wait_s=wait)
+    try:
+        timeout = float(raw_timeout) if raw_timeout else default.agent_job_timeout_s
+        if not 0 < timeout < float("inf"):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_AGENT_JOB_TIMEOUT_S must be seconds > 0, got {raw_timeout!r}") from None
+    return JobSettings(llm_workers=workers, reply_wait_s=wait, agent_job_timeout_s=timeout)
 
 
 class InterviewRules(BaseModel):

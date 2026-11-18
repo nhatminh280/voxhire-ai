@@ -50,6 +50,7 @@ from app.orchestrator.fsm.lifecycle import (
     _hr,
     _hr_reminder,
     hr_reminder_due,
+    _job_lost,
     _joined,
     _left,
     _link_ready,
@@ -172,12 +173,14 @@ def new_context(interview_id: str, request: InterviewRequest,
 
 
 def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
-    """Apply one event. Deadlines reached by ``event.ts`` fire first, except for ``worker_lost`` (no clock event)."""
+    """Apply one event. Deadlines reached by ``event.ts`` fire first, except for ``worker_lost`` and ``job_lost`` (no
+    clock events)."""
     new = ctx.model_copy(deep=True)
     start = (new.state, new.problem_index)
     # worker_lost is no clock event: in screening/ai only the worker (and its "do not talk over the candidate" rule)
-    # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did
-    effects = [] if event.type == "worker_lost" else _advance(new, event.ts, rules)
+    # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did; job_lost
+    # (the store's, for an AI turn nobody runs) moves no clock either
+    effects = [] if event.type in ("worker_lost", "job_lost") else _advance(new, event.ts, rules)
     _drop_moved_turn_jobs(new, start)
     if event.type == "tick":
         effects += _hr_reminder(new, event.ts, rules)
@@ -245,6 +248,7 @@ _HANDLERS: dict[str, Handler] = {
     "interviewer_left": _interviewer_presence,
     "interviewer_spoke": _interviewer_spoke,
     "worker_lost": _worker_lost,
+    "job_lost": _job_lost,
     "proctor_checkpoints": _proctor_checkpoints,
     "worker_closed": _worker_closed,
     "recording_ready": _recording_ready,
