@@ -133,3 +133,26 @@ def test_a_late_agent_failure_keeps_the_report_waiting_for_review():
     step = transition(ctx, AgentFailed(ts=T0 + 800, agent="interview", error="late"), RULES)
     assert step.rejected and step.ctx.state == S.awaiting_review
     assert step.ctx.report.validity == SessionValidity.pending_review
+
+
+def test_final_report_keeps_bilingual_markdown():
+    ctx = _ended()
+    md = {"vi": "# Báo cáo", "en": "# Report"}
+    done = EvaluationDone(ts=T0 + 700, risk=RiskScore(score=0.0, level=RiskLevel.clean),
+                          evaluation=EvaluationContract(interview_id=ctx.interview_id, scorecard=_card(),
+                                                        report_markdown=md))
+    ctx = apply(ctx, done)
+    assert ctx.report.report_markdown == md
+    assert apply(_ended(), _done(_ended(), [])).report.report_markdown == {}
+
+
+@pytest.mark.parametrize("quote", [
+    "dùng index cho cột email / viết test trước",
+    "dùng index cho cột email ... viết test trước",
+    "dùng index cho cột email … viết test trước",
+])
+def test_evidence_flags_locates_multi_segment_quote(quote):
+    # The longest segment lives in turn 1; the shorter one is in turn 3 and does not decide the turn.
+    ep = ProctorEpisode(kind="phone_detected", start_ts=150, end_ts=155)
+    flags = evidence_flags(_transcript(), _card(quote), [ep])
+    assert [(f.competency, f.turn_index, f.overlap_s) for f in flags] == [("technical_depth", 1, 5.0)]

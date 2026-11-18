@@ -16,6 +16,25 @@ def _norm(text: str) -> str:
     return re.sub(r"[\W_]+", " ", text.lower()).strip()
 
 
+_SEGMENT_SPLIT = re.compile(r"\s/\s|\.{3,}|\u2026")  # same separators as the Inspector's fragment rule
+
+
+def _holds(quote: str, content: str) -> bool:
+    """True when the candidate turn ``content`` holds ``quote``.
+
+    A single-span quote matches as before. A quote the Inspector verified across fragments ("A / B", "A ... B")
+    is located by its longest fragment, checked the way ``verified_quote`` checks text.
+    """
+    if _norm(quote) in _norm(content):
+        return True
+    segments = [s for s in _SEGMENT_SPLIT.split(quote) if _norm(s)]
+    if len(segments) < 2:
+        return False
+    from app.agents.inspector.domain.rules import verified_quote  # rules imports _norm from here
+    longest = max(segments, key=lambda s: len(_norm(s).split()))
+    return verified_quote(longest, [content]) is not None
+
+
 def answer_window(transcript: TranscriptContract, turn_index: int) -> tuple[float, float]:
     """From the start of the agent question before this answer to the end of the answer."""
     turns = transcript.turns
@@ -30,11 +49,11 @@ def evidence_flags(transcript: TranscriptContract, scorecard: ScoreCard,
                    episodes: list[ProctorEpisode]) -> list[EvidenceFlag]:
     flags: list[EvidenceFlag] = []
     for comp in scorecard.competencies:
-        quote = _norm(comp.evidence or "")
-        if not quote:
+        quote = comp.evidence or ""
+        if not _norm(quote):
             continue
         idx = next((i for i, t in enumerate(transcript.turns)
-                    if t.role == "candidate" and quote in _norm(t.content)), None)
+                    if t.role == "candidate" and _holds(quote, t.content)), None)
         if idx is None:
             continue
         start, end = answer_window(transcript, idx)

@@ -37,4 +37,5 @@ def build_report(ctx: InterviewContext, review: IntegrityReview | None = None) -
         late_join_s=ctx.late_join_s,
         hr_auto_decided=ctx.hr_auto_decided,
         agent_notes=_trick_notes(ctx),
+        report_markdown=dict(ctx.evaluation.report_markdown),
     )
