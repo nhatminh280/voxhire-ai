@@ -408,6 +408,70 @@ async def test_cancelled_wait_keeps_the_actions_in_the_mailbox(gate, clock, tmp_
     assert store._outbox[SID][:len(queued)] == queued
 
 
+async def test_a_db_blip_after_the_wait_keeps_the_turn_line(gate, clock, tmp_path, monkeypatch):
+    """Final review M1: once its AI turn is in, the waiting worker call reads no checkpoint to learn whether the
+    session was deleted meanwhile, so a saver that fails right then cannot lose the line it was waiting for."""
+    store = gated_store(gate, clock, tmp_path)
+    await _to_qa(store, gate=gate)
+    gate.release.clear()
+    blip = threading.Event()  # set once the turn's result is applied: the next checkpoint read fails, once
+    real_get = store._checkpointer.get_tuple
+
+    def get_tuple(config):
+        if blip.is_set():
+            blip.clear()
+            raise ConnectionError("db blip")
+        return real_get(config)
+
+    real_track = store._track_turn_job
+
+    def track(ctx):
+        real_track(ctx)
+        if not any(j.kind == "agent_turn" for j in ctx.pending_jobs):  # the turn's line just landed
+            blip.set()
+
+    monkeypatch.setattr(store._checkpointer, "get_tuple", get_tuple)
+    monkeypatch.setattr(store, "_track_turn_job", track)
+    reply = asyncio.create_task(store.send(SID, spoke("em dung index", 1), caller="worker"))
+    await gate.wait_entered()
+    gate.release.set()
+    view = await asyncio.wait_for(reply, BOUND)
+    assert any("say" in a for a in view.actions)
+    assert not any("say" in a for a in store._outbox.get(SID, []))  # handed over once, not left behind too
+
+
+async def test_an_error_after_the_wait_puts_the_actions_back(gate, clock, tmp_path, monkeypatch):
+    """Final review M1: any failure between the wait and the saved reply (not only a cancel) puts what the call held
+    back at the front of the mailbox, so the worker's next call still gets it."""
+    store = gated_store(gate, clock, tmp_path)
+    await _to_qa(store, gate=gate)
+    gate.release.clear()
+    real = store._worker_call_ends
+    worker_entries = []
+
+    def ends(interview_id, caller):
+        if caller == "worker":
+            worker_entries.append(caller)
+            if len(worker_entries) == 2:  # the waiting call takes the lock again
+                raise RuntimeError("boom")
+        return real(interview_id, caller)
+
+    monkeypatch.setattr(store, "_worker_call_ends", ends)
+    queued = {"ui": "hr_note"}  # a backend event's action, waiting in the mailbox for this call
+    store._outbox[SID] = [queued]
+    reply = asyncio.create_task(store.send(SID, spoke("em dung index", 1), caller="worker"))
+    await gate.wait_entered()
+    gate.release.set()
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(reply, BOUND)
+    outbox = store._outbox[SID]
+    assert outbox[0] == queued and any("say" in a for a in outbox[1:])  # in order: held first, then the turn's line
+    assert store._waiting == {}
+    monkeypatch.setattr(store, "_worker_call_ends", real)
+    view = await store.send(SID, TICK, caller="worker")
+    assert view.actions[0] == queued and any("say" in a for a in view.actions) and SID not in store._outbox
+
+
 async def test_a_failing_job_is_logged_and_settles(gate, clock, tmp_path, caplog, monkeypatch):
     store = gated_store(gate, clock, tmp_path)
     await store.create_v2(SPEC)

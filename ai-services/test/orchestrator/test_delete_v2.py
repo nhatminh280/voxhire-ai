@@ -169,7 +169,8 @@ def _traces(store: SessionStore, b: Backends, sid: str) -> dict[str, object]:
         "webhooks": b.outbox.high_water(sid),
         "dead": b.outbox.dead(sid),
         "grading": _grading_ids(b, sid),
-        "memory": sorted(name for name, value in vars(store).items() if name != "_locks"
+        # kept on purpose per id ever seen: the lock, and the delete count a waiting worker call checks (M1)
+        "memory": sorted(name for name, value in vars(store).items() if name not in ("_locks", "_purges")
                          and isinstance(value, (dict, set)) and any(sid in str(k) for k in value)),
         "jobs": sorted(store.jobs._running.get(sid, {})),
     }

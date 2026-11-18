@@ -273,6 +273,10 @@ class SessionStore(SweepMixin):
         # ``_turn_moved`` wakes the waiters when it changes (made on first wait, inside the running loop).
         self._turn_jobs: dict[str, str] = {}
         self._turn_moved: dict[str, asyncio.Event] = {}
+        # How many times each id was deleted (``_purge``), in the event loop: a worker call that waited outside the lock
+        # compares it with the count when its wait began, so it learns of a DELETE without reading the checkpoint (M1).
+        # Per id ever deleted, like ``_locks``.
+        self._purges: dict[str, int] = {}
         # What ``get`` serves without the lock: the view as of the last call that built one (written by ``_view``,
         # under the lock), with no actions. Dropped when a call fails after its event was applied, so the next
         # ``get`` reads the checkpoint again. Per id ever seen, like ``_locks``.
@@ -466,13 +470,14 @@ class SessionStore(SweepMixin):
                     return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
                 taken = self._deliver(interview_id, view, backend=False)
                 self._waiting[interview_id] = self._waiting.get(interview_id, 0) + 1  # until the wait ends
+                purges = self._purges.get(interview_id, 0)
             except Exception as exc:
                 self._views.pop(interview_id, None)  # the next ``get`` reads the checkpoint, not a stale view
                 self._unindexed.add(interview_id)  # the event may be in the checkpoint: the sweep rewrites the row
                 self._unsynced.add(interview_id)  # ... and copies its webhooks
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
-        return await self._reply_after_turn(interview_id, taken, caller=caller, event_id=ev.event_id)
+        return await self._reply_after_turn(interview_id, taken, caller=caller, event_id=ev.event_id, purges=purges)
 
     async def get(self, interview_id: str, *, caller: str | None = None) -> SessionView:
         """The session view, without the lock: the one the last call built (``_views``), so a ``get`` never waits for
@@ -588,6 +593,7 @@ class SessionStore(SweepMixin):
                   "webhooks": await asyncio.to_thread(self.webhook_outbox.purge, sid)}
         counts["report_file"] = await asyncio.to_thread(self._remove_report, sid)
         await asyncio.to_thread(self._checkpointer.delete_thread, sid)
+        self._purges[sid] = self._purges.get(sid, 0) + 1  # the session is gone: a worker call still waiting saves nothing
         counts["registry"] = await asyncio.to_thread(self.registry.purge, sid)
         self._forget(sid)
         logger.info("session %s deleted: %d grading, %d webhook, %d registry, %d report file row(s)", sid,
@@ -711,14 +717,16 @@ class SessionStore(SweepMixin):
         return bool(jobs)
 
     async def _reply_after_turn(self, interview_id: str, taken: SessionView, *, caller: str | None,
-                                event_id: str | None) -> SessionView:
+                                event_id: str | None, purges: int) -> SessionView:
         """The end of a call whose step started an AI turn: ``taken`` is its reply so far (outbox, then its own
         actions), already out of the outbox. Wait outside the lock until the session has no job running, at most
         ``ORCH_REPLY_WAIT_S``; then, under the lock, add what reached the outbox meanwhile (the turn's line) after
         ``taken``'s actions, take the newest view for the rest, and save that as the reply.
 
-        Cancelled before the reply is saved (the request went away, shutdown): the actions it holds go back to the
-        front of the outbox, so the worker's next call still gets them, in order. The job itself goes on."""
+        ``purges``: the session's delete count when the wait began; a ``DELETE`` meanwhile (``_purge``) ends the call
+        with ``KeyError`` and saves nothing. Cancelled or failed before the reply is saved (the request went away,
+        shutdown, a bug): the actions it holds go back to the front of the outbox, so the worker's next call still gets
+        them, in order. The job itself goes on."""
         loop = asyncio.get_running_loop()
         end = loop.time() + self._job_settings.reply_wait_s
         holding = taken.actions  # out of the outbox, not handed to anyone yet
@@ -734,7 +742,7 @@ class SessionStore(SweepMixin):
                 finally:
                     moved.cancel()  # never the job itself
             async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
-                if not await self._has_checkpoint(interview_id):  # deleted while this call waited: save nothing
+                if self._purges.get(interview_id, 0) != purges:  # deleted while this call waited: save nothing
                     holding = []
                     raise KeyError(interview_id)
                 holding = taken.actions + self._outbox.pop(interview_id, [])
@@ -743,7 +751,7 @@ class SessionStore(SweepMixin):
                                                  "retracted": taken.retracted})
                 holding = []  # from here the saved reply has them: a resend gets them, the outbox must not
                 return await self._save_reply(interview_id, view, event_id)
-        except asyncio.CancelledError:
+        except BaseException:
             if holding:
                 self._outbox[interview_id] = holding + self._outbox.get(interview_id, [])
             raise
