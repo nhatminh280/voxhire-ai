@@ -68,9 +68,13 @@ class JobRunner:
         """The tasks of the session's jobs that are not done yet."""
         return {task for _, task in self._running.get(interview_id, {}).values() if not task.done()}
 
-    def is_running(self, interview_id: str, job_id: str) -> bool:
+    def task(self, interview_id: str, job_id: str) -> asyncio.Task[None] | None:
+        """The task of job ``job_id`` while it is not done, else ``None``."""
         entry = self._running.get(interview_id, {}).get(job_id)
-        return entry is not None and not entry[1].done()
+        return entry[1] if entry is not None and not entry[1].done() else None
+
+    def is_running(self, interview_id: str, job_id: str) -> bool:
+        return self.task(interview_id, job_id) is not None
 
     async def settle(self, interview_id: str) -> None:
         """Wait until the session has no job running, a job's follow-up job included (tests, shutdown)."""

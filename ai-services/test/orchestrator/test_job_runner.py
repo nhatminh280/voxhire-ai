@@ -326,6 +326,49 @@ async def test_rejoin_after_a_dropped_turn_job_asks_again(gate, clock, tmp_path)
     assert len(says) == 2 and says[-1] == ctx.transcript.turns[-1].content  # the rejoin line, then the reply
 
 
+class BlocksOnce(GatedInterview):
+    """Only the call after ``armed = True`` waits for ``release``; every other call answers at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed = False
+
+    def next_turn(self, ctx: InterviewContext, trigger: str) -> AgentReply:
+        if not self.armed:
+            self.calls.append(trigger)
+            return self.inner.next_turn(ctx, trigger)
+        self.armed = False
+        return super().next_turn(ctx, trigger)
+
+
+async def test_a_reply_does_not_wait_for_a_dropped_job(clock, tmp_path):
+    """The old LLM call is still out when the candidate leaves and comes back: the job it ran for is dropped, so
+    neither the answer's call nor the rejoin waits for it (only the session's current turn job is waited for)."""
+    port = BlocksOnce()
+    store = gated_store(port, clock, tmp_path)
+    try:
+        await _to_qa(store)
+        port.armed = True
+        answer = asyncio.create_task(store.send(SID, spoke("em dung index", 1), caller="worker"))
+        await port.wait_entered()  # j2 blocks in the port and stays blocked
+        clock.advance(2)
+        await store.send(SID, {"type": "candidate_left", "event_id": "l-1"}, caller="worker")
+        started = time.perf_counter()
+        assert [a for a in (await asyncio.wait_for(answer, BOUND)).actions if "say" in a] == []
+        assert time.perf_counter() - started < 1.0  # woken by the drop, not by ORCH_REPLY_WAIT_S
+        clock.advance(10)
+        started = time.perf_counter()
+        back = await asyncio.wait_for(store.send(SID, {"type": "candidate_rejoined", "event_id": "r-1"},
+                                                 caller="worker"), BOUND)
+        assert time.perf_counter() - started < 1.0  # j3 answered at once; the blocked j2 is not waited for
+        assert store.jobs.is_running(SID, f"{SID}:j2")  # the old call is indeed still out
+        says = [a["say"] for a in back.actions if "say" in a]
+        assert len(says) == 2 and says[-1] == (await _ctx(store)).transcript.turns[-1].content
+    finally:
+        port.release.set()
+        await asyncio.wait_for(store.jobs.settle(SID), BOUND)
+
+
 async def test_a_waiting_worker_is_not_taken_for_lost(gate, clock, tmp_path):
     """A worker call that waits for its job is a live worker: the sweeper's worker_lost finds it alive."""
     store = gated_store(gate, clock, tmp_path)

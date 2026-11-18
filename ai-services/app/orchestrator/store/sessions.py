@@ -229,6 +229,11 @@ class SessionStore(SweepMixin):
         # Worker calls waiting outside the lock for the AI turn their step started, per id (event loop only). Such a
         # worker is alive (no ``worker_lost``), and the turn's line is its reply, not a mailbox line (I1).
         self._waiting: dict[str, int] = {}
+        # The session's current AI-turn job (the one pending in its ctx), as of the last view, under the lock: a waiting
+        # worker call waits for this one only, never for a job that was dropped or replaced (its result is refused).
+        # ``_turn_moved`` wakes the waiters when it changes (made on first wait, inside the running loop).
+        self._turn_jobs: dict[str, str] = {}
+        self._turn_moved: dict[str, asyncio.Event] = {}
         # What ``get`` serves without the lock: the view as of the last call that built one (written by ``_view``,
         # under the lock), with no actions. Dropped when a call fails after its event was applied, so the next
         # ``get`` reads the checkpoint again. Per id ever seen, like ``_locks``.
@@ -574,8 +579,16 @@ class SessionStore(SweepMixin):
         end = loop.time() + self._job_settings.reply_wait_s
         holding = taken.actions  # out of the outbox, not handed to anyone yet
         try:
-            while (running := self.jobs.running(interview_id)) and (left := end - loop.time()) > 0:
-                await asyncio.wait(running, timeout=left)  # never cancels the jobs
+            while (left := end - loop.time()) > 0:
+                job_id = self._turn_jobs.get(interview_id)
+                task = self.jobs.task(interview_id, job_id) if job_id is not None else None
+                if task is None:
+                    break  # no current turn job running (done, dropped or replaced): nothing more to wait for
+                moved = asyncio.ensure_future(self._turn_moved.setdefault(interview_id, asyncio.Event()).wait())
+                try:  # the job ends, or the current turn job changes (applied, dropped, replaced, a follow-up)
+                    await asyncio.wait({task, moved}, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    moved.cancel()  # never the job itself
             async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
                 holding = taken.actions + self._outbox.pop(interview_id, [])
                 newest = self._views.get(interview_id, taken)
@@ -607,6 +620,21 @@ class SessionStore(SweepMixin):
 
     def _say_queued(self, interview_id: str) -> bool:
         return any("say" in a for a in self._outbox.get(interview_id, []))
+
+    def _track_turn_job(self, ctx: InterviewContext) -> None:
+        """Under the lock, from the ctx a view is built of: remember the session's pending AI-turn job, and wake the
+        waiting worker calls when it changed."""
+        sid = ctx.interview_id
+        turn = next((j.job_id for j in ctx.pending_jobs if j.kind == "agent_turn"), None)
+        if turn == self._turn_jobs.get(sid):
+            return
+        if turn is None:
+            del self._turn_jobs[sid]
+        else:
+            self._turn_jobs[sid] = turn
+        moved = self._turn_moved.pop(sid, None)
+        if moved is not None:
+            moved.set()
 
     def _line_pending(self, interview_id: str, ctx: InterviewContext) -> bool:
         """I1: an agent line the worker has not been handed yet will reach it through the outbox: a ``say`` waits
@@ -700,6 +728,7 @@ class SessionStore(SweepMixin):
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
                                          if fx.get("type") == "reply_retracted"),
                            progress=progress, hr_questions=hr_questions_of(ctx), last_seq=ctx.webhook_seq, **extra)
+        self._track_turn_job(ctx)
         # what ``get`` serves until the next view: the state now, nothing to do (actions are a call's own)
         self._views[session.interview_id] = view.model_copy(update={"created": False, "actions": [], "rejected": [],
                                                                     "retracted": 0})
