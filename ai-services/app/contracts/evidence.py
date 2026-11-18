@@ -125,8 +125,8 @@ class SessionEvidence(BaseModel):
     hr_notes: str = ""
     weights: dict[str, float] = Field(default_factory=dict)  # normalised to sum 1; empty for an oa session
     t0: float
-    # When the session ended, epoch seconds: the newest time the session recorded (it keeps no end time of
-    # its own); None when it recorded none.
+    # When the session ended, epoch seconds: when it entered ``evaluating`` (``ctx.ended_at``); a session that got
+    # there before that time was kept falls back to the newest time it recorded; None when it recorded none.
     ended_at: float | None = None
     complete: bool = True
     end_reason: str | None = None
