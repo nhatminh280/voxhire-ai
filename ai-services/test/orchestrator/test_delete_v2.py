@@ -13,6 +13,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 import uuid
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -27,7 +28,7 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.inspector import MockInspector
 from app.orchestrator.api.auth import ServiceKeys
 from app.orchestrator.background.grading import GraderLoop, MemoryGradingQueue, PostgresGradingQueue
-from app.orchestrator.background.outbox import MemoryOutbox, PostgresOutbox
+from app.orchestrator.background.outbox import TO_DEAD_SQL, MemoryOutbox, PostgresOutbox
 from app.orchestrator.config import retention_days
 from app.orchestrator.evidence_pack import build_evidence
 from app.orchestrator.serve import build_app
@@ -35,12 +36,14 @@ from app.orchestrator.store.jobs import JobRunner
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry
 from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import V2_T0, FakeClock, make_spec, v2_ctx
+from test.orchestrator.test_job_runner import SID as RUN_SID, SPEC as RUN_SPEC, GatedInterview, _to_qa, gated_store, spoke
 from test.orchestrator.test_grading_queue import (
     JUDGE_WAIT, SETTINGS, WAIT_S, GatedInspector, ctx_of, grading_job, started, state_of)
 
 KEYS = ServiceKeys(backend="be-secret", worker="wk-secret")
 HB = {"X-Contract-Version": "2.0", "X-Service-Key": "be-secret"}
 HW = {"X-Contract-Version": "2.0", "X-Service-Key": "wk-secret"}
+BOUND = 5.0
 DAY = 86_400.0
 FOREVER = float("inf")
 
@@ -60,6 +63,11 @@ def _memory(clock: FakeClock | None = None) -> Backends:
     clock = clock or FakeClock(V2_T0)
     return Backends(MemorySaver(), MemoryRegistry(), MemoryOutbox(),
                     MemoryGradingQueue(lease_s=SETTINGS.lease_s, clock=clock), "", clock)
+
+
+@pytest.fixture
+def clock():
+    return FakeClock(V2_T0)
 
 
 @pytest.fixture(params=["memory", pytest.param("postgres", marks=pytest.mark.postgres)])
@@ -263,13 +271,45 @@ async def test_delete_clears_the_memory_kept_per_session(tmp_path):
     store._unsynced.add("s-c")
     store._ungraded.add("s-c")
     store._queued["s-c"] = "s-c:j1"
-    store._waiting["s-c"] = 1
     store._turn_jobs["s-c"] = "s-c:j2"
     moved = store._turn_moved["s-c"] = asyncio.Event()
     assert _traces(store, b, "s-c")["memory"]
     await store.delete("s-c")
     assert _traces(store, b, "s-c") == {}
     assert moved.is_set()  # a worker call still waiting on this session wakes up, finds nothing, and ends
+
+
+async def test_a_worker_waiting_for_its_turn_saves_no_reply_after_the_session_is_deleted(clock, tmp_path):
+    """The race of a worker call that waits outside the lock for its AI turn while the turn fails (the session is
+    ``failed``) and the BE deletes the session."""
+    gate = GatedInterview()
+    store = gated_store(gate, clock, tmp_path)
+    try:
+        await _to_qa(store, gate=gate)
+        gate.release.clear()
+        waiter = asyncio.create_task(store.send(RUN_SID, spoke("em dung index", 1), caller="worker"))
+        await gate.wait_entered()  # the worker's call now waits for its AI turn, outside the lock
+        lock = store._lock(RUN_SID)
+        await lock.acquire()
+        job = (await store._ctx(await store._open(RUN_SID))).pending_jobs[0]
+        fail = asyncio.create_task(store.send(
+            RUN_SID, {"type": "agent_failed", "agent": "interview", "error": "boom", "job_id": job.job_id},
+            caller="job"))
+        await asyncio.sleep(0)  # queued on the lock, first
+        delete = asyncio.create_task(store.delete(RUN_SID))
+        await asyncio.sleep(0)  # queued second; the waiter wakes (and queues third) once the failure is applied
+        lock.release()
+        assert (await asyncio.wait_for(fail, BOUND)).state == "failed"
+        await asyncio.wait_for(delete, BOUND)
+        with pytest.raises(KeyError):
+            await asyncio.wait_for(waiter, BOUND)  # a clean "no such session", not a crash on its own bookkeeping
+    finally:
+        gate.release.set()
+    assert store.registry.get_reply(RUN_SID, "w-1") is None  # no reply came back to life
+    assert store._waiting == {} and not store.registry.finished_before(FOREVER, 1000)
+    assert [r for r in store.registry.open_rows() if r.session_id == RUN_SID] == []
+    with pytest.raises(KeyError):
+        await store.get(RUN_SID)
 
 
 async def test_delete_while_a_regrade_runs_leaves_nothing_behind(tmp_path, caplog):
@@ -513,6 +553,33 @@ def test_outbox_purge_removes_queue_and_dead_letter_of_one_session(backends):
     o.mark_retry(a, 3, 1, 9.0, 5.0)
     o.to_dead(a, 3, "expired", 5.0)
     assert o.high_water(a) == 0 and o.dead(a) == []
+
+
+def test_to_dead_and_purge_in_two_connections_leave_no_dead_row(backends):
+    """A sender giving up on a webhook (``to_dead``) while the session is purged: whichever statement comes first,
+    no dead-letter row (it holds the webhook body) survives. The sender's transaction stays open until ``purge`` is
+    seen waiting on the row lock, so the interleaving is the one that used to leave a dead row behind."""
+    o, p = backends.outbox, backends.prefix
+    if not isinstance(o, PostgresOutbox):
+        pytest.skip("Postgres only: it is about row locks")
+    a = p + "a"
+    o.enqueue([_hook(a, 1)], now=0)
+    purged = []
+    with o._pool.connection() as sender, o._pool.connection() as watcher:
+        with sender.transaction():
+            sender.execute(TO_DEAD_SQL, (a, 1, "http_400", 5.0))  # the row is locked and moved, not committed yet
+            thread = threading.Thread(target=lambda: purged.append(o.purge(a)))
+            thread.start()
+            for _ in range(250):  # bounded: wait until purge is blocked on the sender's row lock
+                waiting = watcher.execute("SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                                          "AND datname = current_database()").fetchone()["n"]
+                if waiting:
+                    break
+                time.sleep(0.02)
+            assert waiting and thread.is_alive(), "purge did not wait for the sender's row lock"
+        thread.join(10)
+    assert not thread.is_alive() and purged
+    assert o.dead(a) == [] and o.high_water(a) == 0
 
 
 def test_grading_purge_removes_every_job_of_one_session(backends):

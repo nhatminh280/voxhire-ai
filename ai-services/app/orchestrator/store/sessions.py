@@ -593,9 +593,10 @@ class SessionStore(SweepMixin):
 
     def _forget(self, sid: str) -> None:
         """Drop the memory the store keeps for ``sid`` (not its lock: a call queued on it must meet the same lock as a
-        later ``create_v2``). A worker call still waiting for its turn is woken: it finds no session and ends."""
+        later ``create_v2``; nor ``_waiting``, which the waiting call itself counts down). A worker call still waiting for
+        its turn is woken: it finds no checkpoint, saves no reply and ends with ``KeyError``."""
         for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._webhook_hw, self._indexed,
-                       self._watch, self._waiting, self._turn_jobs, self._views, self._queued):
+                       self._watch, self._turn_jobs, self._views, self._queued):
             per_id.pop(sid, None)
         for ids in (self._unindexed, self._unsynced, self._ungraded, self._finished_marked):
             ids.discard(sid)
@@ -730,6 +731,9 @@ class SessionStore(SweepMixin):
                 finally:
                     moved.cancel()  # never the job itself
             async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
+                if not await self._has_checkpoint(interview_id):  # deleted while this call waited: save nothing
+                    holding = []
+                    raise KeyError(interview_id)
                 holding = taken.actions + self._outbox.pop(interview_id, [])
                 newest = self._views.get(interview_id, taken)
                 view = newest.model_copy(update={"actions": holding, "rejected": taken.rejected,

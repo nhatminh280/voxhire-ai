@@ -20,6 +20,12 @@ if TYPE_CHECKING:
     from psycopg_pool import ConnectionPool
 
 _SCHEMA = "orchestrator"
+TO_DEAD_SQL = (
+    f"WITH moved AS (DELETE FROM {_SCHEMA}.webhook_outbox WHERE session_id = %s AND seq = %s AND status = 'pending' "
+    "RETURNING session_id, seq, event_id, type, body, attempts) "
+    f"INSERT INTO {_SCHEMA}.webhook_dead (session_id, seq, event_id, type, body, reason, attempts, failed_at) "
+    "SELECT session_id, seq, event_id, type, body, %s, attempts, %s FROM moved ON CONFLICT (session_id, seq) DO NOTHING"
+)
 
 
 class WebhookRow(NamedTuple):
@@ -243,19 +249,10 @@ class PostgresOutbox:
             )
 
     def to_dead(self, session_id: str, seq: int, reason: str, now: float) -> None:
-        with self._pool.connection() as conn, conn.transaction():
-            conn.execute(
-                f"INSERT INTO {_SCHEMA}.webhook_dead "
-                "(session_id, seq, event_id, type, body, reason, attempts, failed_at) "
-                "SELECT session_id, seq, event_id, type, body, %s, attempts, %s "
-                f"FROM {_SCHEMA}.webhook_outbox WHERE session_id = %s AND seq = %s AND status = 'pending' "
-                "ON CONFLICT (session_id, seq) DO NOTHING",
-                (reason, now, session_id, seq),
-            )
-            conn.execute(
-                f"DELETE FROM {_SCHEMA}.webhook_outbox WHERE session_id = %s AND seq = %s AND status = 'pending'",
-                (session_id, seq),
-            )
+        # One statement: the DELETE locks the pending row first, so a ``purge`` of the session waits for it and then
+        # sees (and deletes) the dead row, or finds the row gone first and nothing is moved.
+        with self._pool.connection() as conn:
+            conn.execute(TO_DEAD_SQL, (session_id, seq, reason, now))
 
     def dead(self, session_id: str) -> list[WebhookRow]:
         with self._pool.connection() as conn:
