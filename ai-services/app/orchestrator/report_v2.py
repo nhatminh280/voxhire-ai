@@ -10,8 +10,9 @@ What comes from where:
   not return is ``assessed: false`` with score 0. ``weight`` is the session's own weight (``evidence.weights``, 4.1)
   normalised to sum 1; an oa session has none, so the grader's weights stand. ``overall`` and ``recommendation`` are
   computed here with the Inspector's fixed rules, from the criteria shown, so the three always agree.
-* A citation is kept only if its quote is found in one candidate turn of this evidence version (``turn`` points there);
-  otherwise it is dropped and the score stays.
+* A citation is kept only if its quote is found in candidate turns of this evidence version (``turn`` points there); a
+  quote that spans turns (the Inspector's multi-fragment form) gives one citation per fragment; otherwise it is dropped
+  and the score stays.
 * ``integrity`` is built from the proctoring marks and HR's calls (``build_integrity``), never from the grader, and it has
   no say in any score (``affects_score`` is false).
 * ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria.
@@ -69,17 +70,39 @@ def _weights(evidence: SessionEvidence, found: dict[str, CompetencyScore]) -> di
     return {key: value / total for key, value in raw.items()}
 
 
-def _citations(quote: str | None, evidence: SessionEvidence) -> list[ReportCitation]:
-    """The quote tied to the first candidate turn that holds it; none when no single turn does (a mismatch is dropped)."""
-    if not quote:
-        return []
+_JOINED = "\u2026"  # ``verified_quote`` joins the fragments of a multi-fragment quote with " \u2026 "
+
+
+def _turn_of(text: str, evidence: SessionEvidence) -> tuple[str, int, float | None] | None:
+    """``(verified text, turn, start_s)`` of the first candidate turn that holds ``text``; ``None`` when none does."""
     for turn in evidence.transcript:
         if turn.speaker != "candidate":
             continue
-        kept = verified_quote(quote, [turn.text])
+        kept = verified_quote(text, [turn.text])
         if kept is not None:
-            return [ReportCitation(quote=kept, turn=turn.turn, start_s=turn.start_s)]
-    return []
+            return kept, turn.turn, turn.start_s
+    return None
+
+
+def _citations(quote: str | None, evidence: SessionEvidence) -> list[ReportCitation]:
+    """The quote tied to candidate turns, checked as the Inspector checks it (``verified_quote``).
+
+    A quote one turn holds is one citation. A quote the Inspector verifies only across turns (fragments joined by
+    "..." / " / ", rule 3) is split at its fragments and each fragment is tied to its own turn: one citation per
+    fragment. A quote that does not match, or one whose fragments are not all found, is dropped and the score stays."""
+    if not quote:
+        return []
+    single = _turn_of(quote, evidence)
+    if single is not None:
+        return [ReportCitation(quote=single[0], turn=single[1], start_s=single[2])]
+    texts = [t.text for t in evidence.transcript if t.speaker == "candidate"]
+    verified = verified_quote(quote, texts)
+    if verified is None:
+        return []
+    found = [_turn_of(part.strip(), evidence) for part in verified.split(_JOINED) if part.strip()]
+    if not found or any(f is None for f in found):
+        return []
+    return [ReportCitation(quote=kept, turn=turn, start_s=start_s) for kept, turn, start_s in found]  # type: ignore[misc]
 
 
 def _criteria(evaluation: EvaluationContract, evidence: SessionEvidence) -> list[ReportCriterion]:

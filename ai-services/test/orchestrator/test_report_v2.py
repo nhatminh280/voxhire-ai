@@ -126,6 +126,17 @@ def test_report_has_the_five_fixed_criteria_with_checked_citations():
     assert report.transcript_source == "live" and report.complete is True and report.report_version == "1"
 
 
+def test_a_quote_spanning_two_turns_gives_one_citation_per_fragment():
+    spanning = f"{QUOTE_A} ... {QUOTE_B}"  # the Inspector verifies this against the two turns together (rule 3)
+    card = _card(technical_depth=(4.0, spanning), problem_solving=(3.0, f"{QUOTE_A} ... câu nào đó không có trong lời chép"),
+                 communication=3.5)
+    by = {c.key: c for c in _graded_report_ctx(card).report_v2.criteria}
+    cites = by["technical_depth"].citations
+    assert [(c.quote, c.turn, c.start_s) for c in cites] == [(QUOTE_A, 1, 160.0), (QUOTE_B, 3, 230.0)]
+    assert by["technical_depth"].score == 4.0
+    assert by["problem_solving"].citations == [] and by["problem_solving"].score == 3.0  # one fragment missing: dropped
+
+
 def test_report_weights_are_the_sessions_normalised_to_one():
     report = _graded_report_ctx().report_v2
     evidence = build_evidence(_graded_report_ctx(), 1)
