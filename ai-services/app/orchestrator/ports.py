@@ -21,6 +21,7 @@ from app.contracts import (
     PlanContract,
     ProctorEpisode,
     RiskScore,
+    SessionEvidence,
     SignalRecord,
 )
 
@@ -40,8 +41,23 @@ class InterviewPort(Protocol):
     def next_turn(self, ctx: InterviewContext, trigger: str) -> AgentReply: ...
 
 
+class RateLimited(Exception):
+    """A port is out of rate or budget for now (an HTTP 429, a spent budget): try again later, it is not the input's
+    fault. ``retry_after_s``: how long the provider asked to wait, when it said."""
+
+    def __init__(self, retry_after_s: float | None = None) -> None:
+        super().__init__("rate limited")
+        self.retry_after_s = retry_after_s
+
+
 class InspectorPort(Protocol):
     def evaluate(self, inp: InspectorInput) -> EvaluationContract: ...
+
+    def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
+        """v2: grade one session's evidence (spec 8.1); reads ``inspector_content(evidence)`` only, never
+        ``integrity`` (rule #12). Synchronous: the grading loop calls it in its own thread, never under a session lock.
+        Raises ``RateLimited`` when the provider is out of rate or budget (the attempt is not counted)."""
+        ...
 
 
 class ProctorPort(Protocol):

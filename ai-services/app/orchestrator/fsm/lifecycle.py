@@ -116,23 +116,27 @@ def evidence_due(c: InterviewContext, r: TimingRules) -> float | None:
     """v2 ``evaluating`` before its grading job: when the evidence is in, or has been waited for long enough (spec 8.1);
     ``None`` otherwise (v1, another state, the job is issued).
 
-    The latest of: the worker's ``worker_closed`` after the end, at most ``evidence_wait_s`` after it (``ended_at``);
+    The latest of: the worker's ``worker_closed`` after the end (``ended_at``), at most ``evidence_wait_s`` after it;
     and for each closed coding problem its ``judge_result`` received after its newest close, at most ``judge_wait_s``
     after that close. A problem with no result by then is graded without one. A session that entered ``evaluating``
-    before ``ended_at`` was kept has no worker term.
+    before ``ended_at`` was kept has no worker term. Each wait starts no earlier than the step that entered
+    ``evaluating`` ran (``evaluating_since``): a tick that finds every deadline long gone (the server was down) closes
+    the parts and sends ``part_closed`` first, and the backend still gets its time to judge.
     """
     if not is_v2(c) or c.state != S.evaluating or grading_job(c) is not None:
         return None
+    since = c.evaluating_since if c.evaluating_since is not None else float("-inf")
     due: list[float] = []
     if c.ended_at is not None:
-        due.append(min([w.at for w in c.worker_closed if w.at >= c.ended_at] + [c.ended_at + r.evidence_wait_s]))
+        due.append(min([w.at for w in c.worker_closed if w.at >= c.ended_at]
+                       + [max(c.ended_at, since) + r.evidence_wait_s]))
     closed: dict[int, float] = {}
     for part in c.closed_parts:  # the newest close of a problem (human: one per section_end)
         if part.part == "coding" and part.problem_index is not None:
             closed[part.problem_index] = part.closed_at
     for index, closed_at in closed.items():
         judge = c.judge_results.get(str(index))
-        limit = closed_at + r.judge_wait_s
+        limit = max(closed_at, since) + r.judge_wait_s
         due.append(min(judge.received_at, limit) if judge is not None and judge.received_at >= closed_at else limit)
     return max(due, default=0.0)
 

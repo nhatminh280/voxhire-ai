@@ -193,6 +193,7 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     # (the store's, for an AI turn nobody runs) moves no clock either
     clock = event.type not in ("worker_lost", "job_lost")
     effects = _advance(new, event.ts, rules) if clock else []
+    _note_evaluating(new, start[0], event.ts)
     if clock:
         _grade_when_due(new, event.ts, rules)
     _drop_moved_turn_jobs(new, start)
@@ -219,10 +220,17 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     except Rejected as exc:
         _forget_answered_job(before, event)
         return Step(ctx=before, effects=effects, rejected=str(exc))
+    _note_evaluating(new, start[0], event.ts)
     _grade_when_due(new, event.ts, rules)
     _drop_moved_turn_jobs(new, start)
     _stamp_request(new, effects, event.ts)
     return Step(ctx=new, effects=effects)
+
+
+def _note_evaluating(c: InterviewContext, before: S, at: float) -> None:
+    """v2: the step entered ``evaluating`` (a deadline, the last submit, HR's choice): remember when it ran."""
+    if is_v2(c) and c.state == S.evaluating and before != S.evaluating:
+        c.evaluating_since = at
 
 
 def _stamp_request(c: InterviewContext, effects: list[Effect], at: float) -> None:

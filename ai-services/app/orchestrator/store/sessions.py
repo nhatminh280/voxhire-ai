@@ -9,7 +9,8 @@ move a deadline. After a restart a session is re-opened from its checkpoints (R1
 v2 (plan đợt 3): an AI turn is a job. The step only records it; ``JobRunner`` runs it in its own thread pool once
 the lock is free, and its result comes back through ``send(caller="job")``. A worker call whose step started one
 waits for it outside the lock, so the lock is never held while the LLM runs. ``get`` takes no lock: it serves the
-view the last call built.
+view the last call built. A grading job (``kind="evaluation"``) goes to the durable grading queue instead, with its
+evidence packed; ``GraderLoop`` grades it and answers through ``send(caller="job")`` too.
 """
 
 from __future__ import annotations
@@ -48,10 +49,13 @@ from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.api.auth import allowed_for_session
 from app.orchestrator.config import JobSettings, TimingRules
 from app.orchestrator.api.errors import BadRequest, Conflict, UnsafeId, safe_errors
-from app.orchestrator.fsm import ai_speaks, evidence_due, hr_reminder_due, mic_line_due, observe_marks, silent
+from app.orchestrator.evidence_pack import build_evidence
+from app.orchestrator.fsm import (
+    ai_speaks, evidence_due, grading_job, hr_reminder_due, mic_line_due, observe_marks, silent)
 from app.orchestrator.store.graph import Session, WebhookHistoryGap
 from app.orchestrator.store.jobs import JobRunner
 from app.orchestrator.hr_decision import hr_decision_of
+from app.orchestrator.background.grading import GradingQueue, MemoryGradingQueue
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
@@ -71,6 +75,7 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report fi
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
 _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it (Claude chọn)
+_GRADED_STATES = frozenset({S.evaluating, S.completed})  # a pending grading job elsewhere (failed, canceled) is left
 # Events the backend sends (the worker never does): the backend cannot speak, so what they make the
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
 # the glue adds inside a worker's call stays worker-delivered.
@@ -202,7 +207,8 @@ class SessionStore(SweepMixin):
                  clock: Callable[[], float] = time.time, rules: TimingRules | None = None,
                  report_dir: Path | None = Path("logs/orchestrator-reports"),
                  skip_idle_ticks: bool = True, registry: Registry | None = None,
-                 outbox: Outbox | None = None, jobs: JobSettings | None = None) -> None:
+                 outbox: Outbox | None = None, jobs: JobSettings | None = None,
+                 grading: GradingQueue | None = None) -> None:
         self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
         self._checkpointer = checkpointer
         self._clock = clock
@@ -263,6 +269,15 @@ class SessionStore(SweepMixin):
         # under the lock), with no actions. Dropped when a call fails after its event was applied, so the next
         # ``get`` reads the checkpoint again. Per id ever seen, like ``_locks``.
         self._views: dict[str, SessionView] = {}
+        # v2 grading jobs (plan đợt 3, Task 6): ``_queue_grading`` puts the pending one of a session in ``grading`` with
+        # its evidence, under the lock; ``GraderLoop`` takes it from there. ``_queued``: the job last put (or found
+        # there) per id, so a call does not write it again. ``_ungraded``: ids whose job could not be put (the queue
+        # was down; or a restart has not checked yet): like ``_unsynced``, it keeps the row open and the sweep tries
+        # again. ``grading_wake``: set after a put, awaited by the grading loop (made by it, inside the running loop).
+        self.grading: GradingQueue = grading if grading is not None else MemoryGradingQueue()
+        self._queued: dict[str, str] = {}
+        self._ungraded: set[str] = set()
+        self.grading_wake: asyncio.Event | None = None
 
     # ----- public API ------------------------------------------------------------------
 
@@ -763,6 +778,7 @@ class SessionStore(SweepMixin):
         state = ctx.state.value
         if index:  # before the report: a failing report write must not skip the row (C1)
             await self._sync_outbox(session, ctx)  # first: a row is dropped only once its webhooks are queued
+            await self._queue_grading(ctx)  # ... and its grading job is in the queue
             await self._index(ctx)
         if state in _REPORT_STATES:
             await asyncio.to_thread(self._write_report, ctx)
@@ -829,13 +845,48 @@ class SessionStore(SweepMixin):
                              type(exc).__name__, failures)
             return False
 
+    async def _queue_grading(self, ctx: InterviewContext) -> bool:
+        """Put the session's pending grading job in the grading queue with its evidence (``build_evidence`` at the job's
+        version), at priority 0 for the first report and 1 for a regrade; ``False`` on failure. Under the lock, after the
+        steps of a call (every call that may change the state builds its view with ``index=True``), and in the sweep's
+        repair round. Only in ``evaluating`` / ``completed``: a job left behind in a session that failed or was
+        canceled meanwhile is never graded. ``enqueue`` is idempotent per evidence version, so putting it again after a
+        restart is safe. A failure never fails the call (the job is in the checkpoint): the id goes into ``_ungraded``,
+        which keeps its row open so the next sweep tries again; logged at ERROR with the class name only, throttled."""
+        sid = ctx.interview_id
+        job = grading_job(ctx) if ctx.state in _GRADED_STATES else None
+        if job is None:
+            self._queued.pop(sid, None)
+            self._ungraded.discard(sid)
+            return True
+        if self._queued.get(sid) == job.job_id:
+            return True
+        priority = 0 if job.trigger == "first" else 1
+        try:
+            await asyncio.to_thread(lambda: self.grading.enqueue(job, build_evidence(ctx, job.evidence_version),
+                                                                 priority))
+        except Exception as exc:
+            self._ungraded.add(sid)
+            failures = self._sweep_failures[f"grade:{sid}"] = self._sweep_failures.get(f"grade:{sid}", 0) + 1
+            if log_failure_count(failures):
+                logger.error("session %s: grading job %s not queued (%s), %d in a row", sid, job.job_id,
+                             type(exc).__name__, failures)
+            return False
+        self._queued[sid] = job.job_id
+        self._ungraded.discard(sid)
+        self._sweep_failures.pop(f"grade:{sid}", None)
+        if self.grading_wake is not None:
+            self.grading_wake.set()
+        return True
+
     async def _index(self, ctx: InterviewContext) -> None:
         """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).
 
         A failing registry does not fail the call (the event is already in the checkpoint): the id goes into
         ``_unindexed`` and is logged at ERROR (class name only, throttled); the next sweep round writes the row again.
-        A session whose webhooks are not all queued yet (``_unsynced``) keeps its row, written as an open one, so a
-        restart or the next sweep can still find it. A row equal to the last one written is not written again; the
+        A session whose webhooks are not all queued yet (``_unsynced``), or whose grading job is not in the grading
+        queue yet (``_ungraded``), keeps its row, written as an open one, so a restart or the next sweep can still find
+        it. A row equal to the last one written is not written again; the
         remembered write is updated only after the registry took it, and ``_watch`` is kept up to date regardless."""
         sid = ctx.interview_id
         if ctx.spec is not None and ctx.state in _ROOM_STATES:
@@ -846,7 +897,7 @@ class SessionStore(SweepMixin):
                 watch.stage = 1
         else:
             self._watch.pop(sid, None)
-        drop = ctx.state in (S.completed, S.canceled) and sid not in self._unsynced
+        drop = ctx.state in (S.completed, S.canceled) and sid not in self._unsynced and sid not in self._ungraded
         if drop:
             wanted = None
         else:

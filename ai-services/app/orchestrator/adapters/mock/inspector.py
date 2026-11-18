@@ -1,7 +1,8 @@
 """Mock Inspector: fixed-rule scoring of the content only (#12).
 
 It receives ``InspectorInput``, which has no proctoring field, so cheating data
-cannot reach the score.
+cannot reach the score. v2 (``evaluate_session``): fixed scores from the content
+half of ``SessionEvidence``, never its ``integrity``.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from app.contracts import (
     Recommendation,
     ScoreCard,
     ScoreColumn,
+    SessionEvidence,
     SkillFinding,
     Track,
 )
@@ -57,6 +59,23 @@ class MockInspector:
             competencies=comps, coding_eval=coding, skill_findings=findings,
         )
         return EvaluationContract(interview_id=inp.interview_id, scorecard=card, source="mock-inspector")
+
+    def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
+        """v2: fixed scores (3.0 per column, the session's weights or equal ones); coding correctness from the judge
+        groups. Never reads ``integrity`` (rule #12)."""
+        weights = evidence.weights or {c.value: 1.0 for c in ScoreColumn}
+        total_w = sum(weights.values()) or 1.0
+        comps = [CompetencyScore(name=c.value, score=3.0, weight=weights.get(c.value, 0.0) / total_w,
+                                 rationale="mock: luật cố định") for c in ScoreColumn]
+        groups = [g for item in evidence.coding if item.judge is not None for g in item.judge.groups.values()]
+        passed, total = sum(g.passed for g in groups), sum(g.total for g in groups)
+        coding = CodingEval(correctness=round(5 * passed / total, 1) if total else 0.0, code_quality=3.0,
+                            problem_solving=3.0, communication=3.0, tests_passed=passed,
+                            tests_total=total) if evidence.coding else None
+        card = ScoreCard(position=evidence.job.position, track=Track.tech, overall_score=3.0,
+                         recommendation=Recommendation.lean_hire, headline="Mock Inspector", competencies=comps,
+                         coding_eval=coding)
+        return EvaluationContract(interview_id=evidence.session_id, scorecard=card, source="mock-inspector")
 
 
 def _first_mention(inp: InspectorInput, skill: str) -> str | None:

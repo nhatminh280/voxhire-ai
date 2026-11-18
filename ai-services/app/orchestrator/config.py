@@ -143,6 +143,42 @@ def job_settings(env: Mapping[str, str]) -> JobSettings:
     return JobSettings(llm_workers=workers, reply_wait_s=wait, agent_job_timeout_s=timeout)
 
 
+class GraderSettings(BaseModel):
+    """v2 grading queue (plan đợt 3, Task 6): how many sessions are graded at once and how each attempt is bounded."""
+
+    concurrency: int = 4              # GRADER_CONCURRENCY: Inspector calls running at once (one thread each)
+    attempt_timeout_s: float = 300.0  # GRADER_ATTEMPT_TIMEOUT_S: one attempt is given up after this long
+    max_attempts: int = 3             # GRADER_MAX_ATTEMPTS: failed attempts before ``evaluation_failed``
+    lease_s: float = 360.0            # GRADER_LEASE_S: a claimed job nobody finished is claimed again after this long
+
+
+def grader_settings(env: Mapping[str, str]) -> GraderSettings:
+    """``GraderSettings`` from env; empty or blank values fall back to the defaults. A bad value is a ``ValueError``
+    that names the variable (``GRADER_CONCURRENCY`` / ``GRADER_MAX_ATTEMPTS`` whole numbers >= 1, the two times
+    seconds > 0). The lease must outlast an attempt, else a job still running would be claimed again."""
+    default = GraderSettings()
+    values: dict[str, float] = {}
+    for name, field, whole in (("GRADER_CONCURRENCY", "concurrency", True),
+                               ("GRADER_ATTEMPT_TIMEOUT_S", "attempt_timeout_s", False),
+                               ("GRADER_MAX_ATTEMPTS", "max_attempts", True),
+                               ("GRADER_LEASE_S", "lease_s", False)):
+        raw = env.get(name, "").strip()
+        if not raw:
+            values[field] = getattr(default, field)
+            continue
+        try:
+            value = int(raw) if whole else float(raw)
+            if not 0 < value < float("inf"):
+                raise ValueError
+        except ValueError:
+            kind = "a whole number >= 1" if whole else "seconds > 0"
+            raise ValueError(f"{name} must be {kind}, got {raw!r}") from None
+        values[field] = value
+    if values["lease_s"] <= values["attempt_timeout_s"]:
+        raise ValueError("GRADER_LEASE_S must be longer than GRADER_ATTEMPT_TIMEOUT_S")
+    return GraderSettings(**values)
+
+
 def evaluation_waits(env: Mapping[str, str], rules: TimingRules) -> TimingRules:
     """``rules`` with the v2 evidence waits from env (``ORCH_EVIDENCE_WAIT_S``, ``ORCH_JUDGE_WAIT_S``, seconds >= 0);
     empty or blank values keep the defaults. A bad value is a ``ValueError`` that names the variable."""

@@ -2,8 +2,8 @@
 
 ``SweepMixin`` holds what ``SessionStore`` does for sessions nobody is calling: the ``tick`` sweep of due
 rows, the worker-lost check, the rewrite of rows that failed to be written, and the startup ``reopen``. It
-uses the store's state (``_watch``, ``_unindexed``, ``_unsynced``, ``_indexed``, ``_sweep_failures``, ``registry``)
-and its ``send``, ``_sync_outbox`` and ``_index``.
+uses the store's state (``_watch``, ``_unindexed``, ``_unsynced``, ``_ungraded``, ``_indexed``, ``_sweep_failures``,
+``registry``) and its ``send``, ``_sync_outbox``, ``_queue_grading`` and ``_index``.
 """
 
 from __future__ import annotations
@@ -155,14 +155,17 @@ class SweepMixin:
         return lost
 
     async def _reindex_failed(self) -> None:
-        """Write again the rows ``_index`` could not write, and copy again the webhooks ``_sync_outbox`` could not copy.
+        """Write again the rows ``_index`` could not write, copy again the webhooks ``_sync_outbox`` could not copy, and
+        put again the grading jobs ``_queue_grading`` could not put.
 
-        An id stays in ``_unindexed`` until its row write works and in ``_unsynced`` until its webhooks are queued
-        (separate sets: a good row write must not erase the copy repair, F2). The copy comes first, so a session that
-        ended loses its row only when its last webhook is queued. A session that ended is not kept in memory (as in
+        An id stays in ``_unindexed`` until its row write works, in ``_unsynced`` until its webhooks are queued and in
+        ``_ungraded`` until its grading job is (separate sets: a good row write must not erase the copy repair, F2).
+        The copy and the put come first, so a session that ended loses its row only when its last webhook and its
+        grading job are queued. After a restart every row is in ``_unindexed``, so a job that never reached the
+        grading queue is put here. A session that ended is not kept in memory (as in
         ``_view``). A failure is logged like a failed tick: the 1st, 10th, 100th... in a row, then the count starts
         again."""
-        for session_id in sorted(self._unindexed | self._unsynced):
+        for session_id in sorted(self._unindexed | self._unsynced | self._ungraded):
             key = f"reindex:{session_id}"  # ids have no ':', so this never meets a tick's count
             try:
                 async with self._lock(session_id):
@@ -171,15 +174,18 @@ class SweepMixin:
                     if ctx.state.value in END_STATES:
                         self._sessions.pop(session_id, None)
                     await self._sync_outbox(session, ctx)  # a failure stays in ``_unsynced`` and keeps the row open
+                    await self._queue_grading(ctx)  # ... in ``_ungraded`` likewise
                     await self._index(ctx)
                 self._sweep_failures.pop(key, None)
             except KeyError:  # no checkpoint any more: there is no row to keep
                 self._unindexed.discard(session_id)
                 self._unsynced.discard(session_id)
+                self._ungraded.discard(session_id)
                 self._indexed.pop(session_id, None)
                 self._sweep_failures.pop(f"sync:{session_id}", None)
                 self._sweep_failures.pop(key, None)
                 self._sweep_failures.pop(f"index:{session_id}", None)
+                self._sweep_failures.pop(f"grade:{session_id}", None)
                 await asyncio.to_thread(self.registry.drop_open, session_id)
             except Exception as exc:  # still down: tried again next round
                 failures = self._sweep_failures[key] = self._sweep_failures.get(key, 0) + 1

@@ -125,6 +125,9 @@ class InterviewContext(BaseModel):
     pending_jobs: list[SlowJob] = Field(default_factory=list)  # v2: slow work waiting for its result event; not a live field
     job_seq: int = 0                       # v2: ``n`` of the newest ``job_id`` issued (not a live field)
     ended_at: float | None = None          # v2: when the session entered ``evaluating`` (not a live field)
+    # v2: when the step that moved the session into ``evaluating`` ran (its event's server time). ``ended_at`` is the
+    # logical end (a deadline that passed while nobody ticked); the evidence waits run from this one (not a live field)
+    evaluating_since: float | None = None
     evidence_version: int = 0              # v2: newest evidence version packed for a grading job (not a live field)
     evaluated_version: int | None = None   # v2: the evidence version ``evaluation`` was graded from (not a live field)
     end_reason_before_failure: EndReason | None = None  # v2: the reason ``evaluation_failed`` hides; back on rescore

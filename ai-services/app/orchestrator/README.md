@@ -13,7 +13,8 @@ Hợp đồng: `docs/orchestrator/hop-dong-api-v2.md`. Bản đồ luồng theo 
 `api/serve_v2.py:send_event` -> `store/sessions.py:SessionStore.send` -> `store/graph.py:Session.send` (LangGraph + checkpoint)
 -> `store/runner.py:Runner.process` -> `fsm/__init__.py:transition` -> handler của phase -> effect -> `Runner.execute` (gọi port).
 Cuối bước, `graph.py` gọi `background/webhooks.py:build_webhooks`; `SessionStore._sync_outbox` chép vào `background/outbox.py`;
-`serve.py:_deliverer` gọi `WebhookSender.deliver_once` để gửi BE.
+`serve.py:_deliverer` gọi `WebhookSender.deliver_once` để gửi BE. Job chấm v2: `SessionStore._queue_grading` đưa vào
+`background/grading.py`; `GraderLoop` chấm ngoài khoá rồi gửi `evaluation_done` / `evaluation_failed` qua `send(caller="job")`.
 
 ## Gói con
 | Gói | Việc |
@@ -21,7 +22,7 @@ Cuối bước, `graph.py` gọi `background/webhooks.py:build_webhooks`; `Sessi
 | `api/` | route v2, khoá theo bên gọi (`auth.py`), lỗi (`errors.py`) |
 | `store/` | `sessions.py` (kho buổi), `graph.py`, `runner.py`, `registry.py` (bảng `open_sessions`), `v2_build.py` (body -> context) |
 | `fsm/` | máy trạng thái chia theo phase (xem `fsm/README.md`) |
-| `background/` | `sweeper.py` (tick buổi tới hạn, mất worker), `outbox.py`, `webhooks.py`, `webhook_sender.py` |
+| `background/` | `sweeper.py` (tick buổi tới hạn, mất worker), `outbox.py`, `webhooks.py`, `webhook_sender.py`, `grading.py` (hàng đợi chấm bền `grading_jobs` + `GraderLoop` chấm song song) |
 | `adapters/` | port thật và giả (Inspector, Planning, ...), giữ nguyên chỗ |
 | còn lại | `config`, `actions`, `evidence`, `progress`, `ports`, `utterance`, `hr_decision`, ... |
 

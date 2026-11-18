@@ -166,7 +166,7 @@ def test_problem_judged_before_the_end_counts_and_its_wait_runs_from_its_own_clo
     c = oa_in_coding()
     c = v2_apply(c, PartSubmitted(ts=P0_CLOSED, part="coding", problem_index=0),
                  PartSubmitted(ts=P0_CLOSED + 115, part="coding", problem_index=1))
-    # problem 0 closed 115 s before the end: its 2' runs out 5 s after; problem 1 then waits its full 2'
+    # problem 0 closed 115 s before the end: its 2' runs from the end too (Task 6), like problem 1's
     assert evidence_due(c, RULES) == P0_CLOSED + 115 + JUDGE_WAIT
 
 
@@ -218,6 +218,44 @@ async def test_sweeper_issues_the_grading_job_of_a_session_nobody_calls(tmp_path
     assert (await store.sweep_due()).ticked == 1
     ctx = await store._ctx(await store._open(sid))
     assert [(j.kind, j.trigger, j.evidence_version) for j in ctx.pending_jobs] == [("evaluation", "first", 1)]
+
+
+async def test_late_sweep_closes_the_part_first_and_grades_after_the_judge_window(tmp_path):
+    """Task 5 review, Minor 1: the server was down past every deadline. The sweep that finds the session ends it and
+    sends ``part_closed`` (the BE judges only after that); the waits run from that moment, not from the deadlines."""
+    clock = FakeClock(V2_T0)
+    store = SessionStore(mock_ports, MemorySaver(), clock, report_dir=tmp_path)
+    spec = make_spec("oa")
+    sid = spec.session_id
+    await store.create_v2(spec)
+    for event in ({"type": "candidate_joined"}, {"type": "precheck_result", "passed": True, "consent": True}):
+        await store.send(sid, event, caller="backend")
+    clock.advance(100_000)
+    await store.sweep_due()
+    ctx = await store._ctx(await store._open(sid))
+    assert ctx.state == S.evaluating and _grading_jobs(ctx) == []
+    assert ctx.ended_at < ctx.evaluating_since == clock()  # the evidence keeps the logical end
+    closed = [r.body["data"] for r in store.webhook_outbox._rows.values() if r.type == "session.part_closed"]
+    assert [d.get("problem_id") for d in closed if d.get("part") == "coding"] == ["p1", "p2"]
+    clock.advance(JUDGE_WAIT - 1)
+    await store.sweep_due()
+    assert _grading_jobs(await store._ctx(await store._open(sid))) == []  # the BE still has time to judge
+    clock.advance(1)
+    await store.sweep_due()
+    (job,) = _grading_jobs(await store._ctx(await store._open(sid)))
+    assert job.issued_at == clock()
+
+
+def test_waits_run_from_when_evaluating_began_not_from_the_deadline():
+    c = oa_in_coding()
+    late = c.deadline + 5_000  # a tick long after the problem's time ran out (and the next one's)
+    c = v2_apply(c, Tick(ts=late))
+    assert c.state == S.evaluating and c.evaluating_since == late and c.ended_at < late
+    assert evidence_due(c, RULES) == late + JUDGE_WAIT
+    c = v2_apply(c, WorkerClosed(ts=late + 1, job_id="lk-job-1"), _judge(late + 3, 0))
+    assert _grading_jobs(c) == []  # problem 1's judge is still out
+    (job,) = _grading_jobs(v2_apply(c, _judge(late + 4, 1)))
+    assert job.issued_at == late + 4
 
 
 # ----- the job's result -----------------------------------------------------------------------------------

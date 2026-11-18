@@ -23,8 +23,9 @@ from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.api.auth import ServiceKeys
-from app.orchestrator.config import TimingRules, evaluation_waits, job_settings
+from app.orchestrator.config import TimingRules, evaluation_waits, grader_settings, job_settings
 from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
+from app.orchestrator.background.grading import GraderLoop, GradingQueue, MemoryGradingQueue, PostgresGradingQueue
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry, Registry
 from app.orchestrator.store.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
@@ -105,13 +106,15 @@ async def _deliverer(sender: WebhookSender, store: SessionStore) -> None:
 def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys: ServiceKeys | None = None,
               glue: bool = False, asr_log_route: bool = False,
               on_shutdown: Callable[[], None] | None = None, sweep: bool = True,
-              sender: WebhookSender | None = None) -> FastAPI:
+              sender: WebhookSender | None = None, grader: GraderLoop | None = None) -> FastAPI:
     """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown.
 
     ``sweep`` runs the background sweeper (C1): it ticks the sessions that are due although no worker is left to tick
     them. Cancelled at shutdown, before ``on_shutdown``. ``sender`` (v2) runs the webhook delivery loop (``_deliverer``)
-    the same way; without it webhooks are queued and not sent. The store's AI-turn jobs (``store.jobs``) are cancelled
-    and their thread pool stopped at shutdown too, after the loops and before ``on_shutdown``.
+    the same way; without it webhooks are queued and not sent. ``grader`` (v2) runs the grading loop (``GraderLoop``)
+    the same way; without it grading jobs wait in ``store.grading``. At shutdown, after the loops and before
+    ``on_shutdown``, the grader hands its running jobs back to the queue, and the store's AI-turn jobs
+    (``store.jobs``) are cancelled; both thread pools are stopped.
 
     ``contract="v2"`` needs ``keys`` (else ``ValueError``) and serves the v2 routes (``serve_v2``); the glue is v1 only.
     ``asr_log_route`` registers the dev-only ``GET /sessions/{id}/asr-log`` (raw candidate text: off by default)."""
@@ -125,12 +128,16 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
         tasks = [asyncio.create_task(_sweeper(store))] if sweep else []
         if sender is not None:
             tasks.append(asyncio.create_task(_deliverer(sender, store)))
+        if grader is not None:
+            tasks.append(asyncio.create_task(grader.run()))
         try:
             yield
         finally:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if grader is not None:
+                await grader.close()  # its running jobs go back to the queue, for the next process
             await store.jobs.close()  # a job still out stays pending in its ctx
         if on_shutdown is not None:
             await asyncio.to_thread(on_shutdown)
@@ -315,6 +322,7 @@ def main() -> None:
     contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
     jobs = job_settings(os.environ)  # ORCH_LLM_WORKERS / ORCH_REPLY_WAIT_S; a bad value: refuse to start
     rules = evaluation_waits(os.environ, rules)  # ORCH_EVIDENCE_WAIT_S / ORCH_JUDGE_WAIT_S; a bad value: refuse too
+    grading = grader_settings(os.environ)  # GRADER_*; a bad value: refuse too
     webhook_config = _webhook_config(os.environ) if contract == "v2" else None  # a URL without a key: refuse too
     if contract == "v2" and glue:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
@@ -322,6 +330,7 @@ def main() -> None:
     saver: BaseCheckpointSaver
     registry: Registry
     outbox: Outbox
+    queue: GradingQueue
     if dsn:
         saver, pool = postgres_checkpointer(dsn)
         on_shutdown = pool.close
@@ -329,21 +338,27 @@ def main() -> None:
         registry.setup()
         outbox = PostgresOutbox(pool)
         outbox.setup()
+        queue = PostgresGradingQueue(pool, lease_s=grading.lease_s)
+        queue.setup()
     else:
         from langgraph.checkpoint.memory import MemorySaver
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
         registry = MemoryRegistry()
         outbox = MemoryOutbox()
+        queue = MemoryGradingQueue(lease_s=grading.lease_s)
     sender: WebhookSender | None = None
     if contract == "v2":
         if webhook_config is None:
             logging.warning("BACKEND_WEBHOOK_URL is empty: webhooks are queued, not sent")
         else:
             sender = WebhookSender(outbox, webhook_config)
-    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox, jobs=jobs)
+    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox, jobs=jobs,
+                         grading=queue)
+    # v2 only (v1 grades inside the step): the Inspector is made per job, so each grading has its own budget
+    grader = GraderLoop(queue, store, lambda: store.ports_factory().inspector, grading) if contract == "v2" else None
     app = build_app(store, contract=contract, keys=keys, glue=glue,
-                    asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown, sender=sender)
+                    asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown, sender=sender, grader=grader)
     uvicorn.run(app, host=host, port=port)
 
 
