@@ -18,6 +18,7 @@ Mọi tin đi giữa các thành phần là một model ở đây. Từng là m�
 | `transcript.py` | `TranscriptTurn`, `TranscriptContract` |
 | `proctoring.py` | `ProctorSignal`, `ProctorCheckpoint`, `RiskScore` |
 | `evaluation.py` | `EvaluationContract`, `ScoreCard`, `FinalReport` |
+| `evidence.py` | `SessionEvidence` (bằng chứng của một buổi v2 cho người chấm; không tên ứng viên) |
 | `orchestration.py` | `InterviewRequest`, `OrchestratorDecision`, `EvidenceGap` |
 | `session_v2.py`, `events.py`, `effects.py` | như trên |
 

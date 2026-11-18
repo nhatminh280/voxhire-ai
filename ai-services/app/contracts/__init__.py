@@ -131,6 +131,21 @@ from app.contracts.session_v2 import (  # noqa: F401
     Attempt,
     InspectorInput,
 )
+from app.contracts.evidence import (  # noqa: F401
+    EvidenceJob,
+    EvidenceTurn,
+    EvidenceFollowUp,
+    EvidenceQuestion,
+    EvidenceQuizItem,
+    EvidenceQuiz,
+    EvidenceJudgeGroup,
+    EvidenceJudge,
+    EvidenceRun,
+    EvidenceCoding,
+    EvidenceCheckpoint,
+    EvidenceIntegrity,
+    SessionEvidence,
+)
 from app.contracts.events import (  # noqa: F401
     EVENT_ID_PATTERN,
     Start,
