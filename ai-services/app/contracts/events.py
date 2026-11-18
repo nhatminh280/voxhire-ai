@@ -383,6 +383,9 @@ EXTERNAL_EVENTS = frozenset({
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost"})
+# v2: results of a slow job (they carry its ``job_id``). Only the store's JobRunner sends them, in process
+# (``SessionStore.send(caller="job")``); never HTTP. ``evaluation_failed`` arrives with the grading queue (wave 3).
+JOB_EVENTS = frozenset({"agent_turn", "agent_failed", "evaluation_done", "evaluation_failed"})
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
 QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait", "skip_refused",

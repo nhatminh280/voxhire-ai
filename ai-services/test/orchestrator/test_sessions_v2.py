@@ -193,7 +193,9 @@ async def test_hr_decision_at_failed(saver, clock, tmp_path):
     store = SessionStore(failing_interview, saver, clock, report_dir=tmp_path)
     await store.create_v2(SPEC)
     await store.send(SID, JOINED)
-    view = await store.send(SID, PRECHECK)
+    await store.send(SID, PRECHECK)
+    await store.jobs.settle(SID)  # the first turn is a job: its failure is applied as a later event
+    view = await store.get(SID)
     assert view.state == "failed"
     assert view.hr_decision == {"reason": "agent_failed", "since": clock(), "options": ["rescore", "cancel"]}
     assert (await _state(store, SID)).failed_at == clock()
@@ -219,6 +221,7 @@ async def _in_qa(store):
     await store.create_v2(SPEC)
     await store.send(SID, {**JOINED, "event_id": "j-1"}, caller="worker")
     await store.send(SID, {**PRECHECK, "event_id": "p-1"}, caller="backend")
+    await store.jobs.settle(SID)  # the opening question (a job) is in the mailbox
     view = await store.send(SID, TICK, caller="worker")
     assert view.state == "in_qa" and any("say" in a for a in view.actions)
 
@@ -238,9 +241,13 @@ async def test_event_id_resend_after_backend_event_keeps_queued_and_outbox(store
     await store.create_v2(SPEC)
     await store.send(SID, {**JOINED, "event_id": "j-1"}, caller="worker")
     first = await store.send(SID, {**PRECHECK, "event_id": "p-1"}, caller="backend")
-    assert first.actions == [] and first.queued == 2
+    # the part's intro; the opening question is a job whose line reaches the outbox once it is done (a backend
+    # call does not wait for it)
+    assert first.actions == [] and first.queued == 1
+    await store.jobs.settle(SID)
+    assert len(store._outbox[SID]) == 2
     again = await store.send(SID, {**PRECHECK, "event_id": "p-1"}, caller="backend")
-    assert again.duplicate and again.queued == 2 and again.actions == []
+    assert again.duplicate and again.queued == 1 and again.actions == []
     assert len(store._outbox[SID]) == 2  # the resend queued nothing more
     drained = await store.send(SID, TICK, caller="worker")
     assert len([a for a in drained.actions if "say" in a]) == 2

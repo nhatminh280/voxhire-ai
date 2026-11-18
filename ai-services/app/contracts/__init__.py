@@ -180,6 +180,7 @@ from app.contracts.events import (  # noqa: F401
     EVENT_ADAPTER,
     EXTERNAL_EVENTS,
     STORE_EVENTS,
+    JOB_EVENTS,
     QA_SIDE_MOVES,
 )
 from app.contracts.effects import (  # noqa: F401

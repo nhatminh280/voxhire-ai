@@ -23,7 +23,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.api.auth import ServiceKeys
-from app.orchestrator.config import TimingRules
+from app.orchestrator.config import TimingRules, job_settings
 from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry, Registry
@@ -110,7 +110,8 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
 
     ``sweep`` runs the background sweeper (C1): it ticks the sessions that are due although no worker is left to tick
     them. Cancelled at shutdown, before ``on_shutdown``. ``sender`` (v2) runs the webhook delivery loop (``_deliverer``)
-    the same way; without it webhooks are queued and not sent.
+    the same way; without it webhooks are queued and not sent. The store's AI-turn jobs (``store.jobs``) are cancelled
+    and their thread pool stopped at shutdown too, after the loops and before ``on_shutdown``.
 
     ``contract="v2"`` needs ``keys`` (else ``ValueError``) and serves the v2 routes (``serve_v2``); the glue is v1 only.
     ``asr_log_route`` registers the dev-only ``GET /sessions/{id}/asr-log`` (raw candidate text: off by default)."""
@@ -130,6 +131,7 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            await store.jobs.close()  # a job still out stays pending in its ctx
         if on_shutdown is not None:
             await asyncio.to_thread(on_shutdown)
 
@@ -311,6 +313,7 @@ def main() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
     host, port, dsn, glue, rules = _server_config(os.environ)
     contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
+    jobs = job_settings(os.environ)  # ORCH_LLM_WORKERS / ORCH_REPLY_WAIT_S; a bad value: refuse to start
     webhook_config = _webhook_config(os.environ) if contract == "v2" else None  # a URL without a key: refuse too
     if contract == "v2" and glue:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
@@ -337,7 +340,7 @@ def main() -> None:
             logging.warning("BACKEND_WEBHOOK_URL is empty: webhooks are queued, not sent")
         else:
             sender = WebhookSender(outbox, webhook_config)
-    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox)
+    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox, jobs=jobs)
     app = build_app(store, contract=contract, keys=keys, glue=glue,
                     asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown, sender=sender)
     uvicorn.run(app, host=host, port=port)

@@ -157,6 +157,7 @@ async def test_restart_repairs_missing_webhooks(saver, clock, tmp_path):
     await first.create_v2(SPEC)
     await first.send(SID, JOINED)
     await first.send(SID, PRECHECK)
+    await first.jobs.settle(SID)  # the opening question's job lands as a later step of its own
     top = (await _state(first, SID)).webhook_seq
     assert top > 1
     partial = MemoryOutbox()  # what a crash left: only the first message was copied

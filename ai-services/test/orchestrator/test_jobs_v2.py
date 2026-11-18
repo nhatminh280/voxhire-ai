@@ -17,6 +17,7 @@ from app.contracts import (
     SlowJob,
     Tick,
 )
+from app.orchestrator.actions import actions_from_trace
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.fsm import LIVE_FIELDS, transition
 from app.orchestrator.store.runner import Runner
@@ -148,6 +149,7 @@ def test_stale_job_result_is_dropped(move):
                                                       job_id=job.job_id)])
     assert [t["rejected"] for t in trace] == ["stale job"]  # one entry: no AgentFailed follows a stale result
     assert trace[0]["effects"] == []  # nothing is said
+    assert actions_from_trace(trace) == []  # ... and the worker is not told to say the stale line
     assert after.model_dump() == c.model_dump()
     assert fake.calls == []
 
@@ -178,13 +180,18 @@ def test_agent_failed_with_job_id_follows_the_v1_failure_rule():
     assert [t["rejected"] for t in trace] == ["stale job"] and after.model_dump() == c2.model_dump()
 
 
+def _unstamped(events: list) -> list:
+    return [e.model_copy(update={"ts": 0}) for e in events]
+
+
 def test_run_job_retries_then_reports_agent_failed():
     fake = FakeInterview(fail=RULES.agent_retries + 1)
     c, job = _with_job(_in_qa(), fake)
     events = _runner(fake).run_job(c, job)
     assert fake.calls == ["qa_answer"] * (RULES.agent_retries + 1)
-    assert events == [AgentFailed(ts=job.issued_at, agent="interview", error="TimeoutError: llm timed out",
-                                  job_id=job.job_id)]
+    # ``ts`` is a placeholder: the store stamps a result when it applies it (test_job_runner, apply time)
+    assert _unstamped(events) == [AgentFailed(ts=0, agent="interview", error="TimeoutError: llm timed out",
+                                              job_id=job.job_id)]
     assert c.pending_jobs == [job]  # run_job reads the context, never changes it
 
 
@@ -193,7 +200,7 @@ def test_run_job_returns_the_turn_after_a_retry():
     c, job = _with_job(_in_qa(), fake)
     events = _runner(fake).run_job(c, job)
     assert len(fake.calls) == RULES.agent_retries + 1
-    assert events == [AgentTurn(ts=job.issued_at, trigger="qa_answer", text="Cau tiep theo?", job_id=job.job_id)]
+    assert _unstamped(events) == [AgentTurn(ts=0, trigger="qa_answer", text="Cau tiep theo?", job_id=job.job_id)]
     done, trace = _runner(fake).process(c, events)
     assert trace[0]["rejected"] is None and done.pending_jobs == []
 
@@ -215,7 +222,8 @@ def test_v1_result_without_job_id_still_applies_in_v2():
     assert c.transcript.turns[-1].content == "Cau 2?"
 
 
-def test_session_step_still_runs_the_turn_job_inline_until_the_job_runner_exists():
+def test_session_step_leaves_the_turn_job_pending():
+    """The graph step only records the AI turn; its result is a later event of its own (``JobRunner`` sends it)."""
     from langgraph.checkpoint.memory import MemorySaver
 
     from app.orchestrator.store.graph import Session
@@ -228,7 +236,11 @@ def test_session_step_still_runs_the_turn_job_inline_until_the_job_runner_exists
     session.send(CandidateJoined(ts=V2_T0))
     trace = session.send(PrecheckResult(ts=IN_QA, passed=True, consent=True))
     job_id = f"{c.interview_id}:j1"
-    assert trace[0]["job_started"] == job_id
-    assert trace[1]["event"]["type"] == "agent_turn" and trace[1]["event"]["job_id"] == job_id
+    assert [t.get("job_started") for t in trace] == [job_id] and fake.calls == []
+    assert [j.job_id for j in session.ctx.pending_jobs] == [job_id]
+    events = session.runner.run_job(session.ctx, session.ctx.pending_jobs[0])
     assert fake.calls == ["qa_start"]
+    trace = session.send(events[0].model_copy(update={"ts": IN_QA + 4}))
+    assert trace[0]["event"]["job_id"] == job_id and trace[0]["rejected"] is None
     assert session.ctx.pending_jobs == [] and session.ctx.transcript.turns[-1].content == "Cau hoi 1?"
+    assert session.ctx.transcript.turns[-1].ts == IN_QA + 4

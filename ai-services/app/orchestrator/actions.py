@@ -46,7 +46,8 @@ def actions_from_trace(trace: list[dict], problem: dict | None = None) -> list[d
     ended = False
     for step in trace:
         event, frm, to = step["event"], step["from"], step["to"]
-        if event.get("type") == "agent_turn" and event.get("text"):
+        # a refused job result (v2, e.g. "stale job") never reached the transcript: it is not said
+        if event.get("type") == "agent_turn" and event.get("text") and not (step["rejected"] and event.get("job_id")):
             out.append({"say": event["text"]})
         entered = to == "in_coding" and frm != "in_coding"
         if entered:  # also on rejoin: screen follows the part

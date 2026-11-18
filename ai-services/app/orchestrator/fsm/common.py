@@ -35,6 +35,7 @@ from app.contracts import (
     SessionMode,
     SessionPhase,
     SessionType,
+    SlowJob,
     TranscriptTurn,
 )
 from app.orchestrator.config import TimingRules
@@ -118,11 +119,17 @@ def _forget_answered_job(c: InterviewContext, e: Event) -> None:
         c.pending_jobs[:] = [j for j in c.pending_jobs if j.job_id != e.job_id]
 
 
+def set_turn_job(c: InterviewContext, job: SlowJob | None) -> None:
+    """v2: at most one ``agent_turn`` job is pending. ``job`` takes the place of the pending one (``None``: none
+    is left); jobs of other kinds stay."""
+    c.pending_jobs[:] = [j for j in c.pending_jobs if j.kind != "agent_turn"] + ([job] if job is not None else [])
+
+
 def _drop_moved_turn_jobs(c: InterviewContext, start: tuple[InterviewState, int]) -> None:
     """v2: a pending AI turn was asked for the part / item the session has left (time up, left, ended): its
     reply would answer a moment that is gone, so the job is dropped and its result refused as stale."""
     if c.pending_jobs and (c.state, c.problem_index) != start:
-        c.pending_jobs[:] = [j for j in c.pending_jobs if j.kind != "agent_turn"]
+        set_turn_job(c, None)
 
 
 def phase_of(c: InterviewContext) -> SessionPhase | None:

@@ -6,6 +6,8 @@ so it can change without touching the FSM.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from pydantic import BaseModel
 
 from app.contracts import (
@@ -100,6 +102,34 @@ class TimingRules(BaseModel):
     hr_reminder_hours: tuple[int, ...] = (24, 48, 72)  # v2 §3.2: HR is reminded this long after awaiting_hr began, then left alone
     quiz_grace_s: int = 3          # v2 §5.1: an answer sent this long after the quiz timed out still counts
     mic_muted_s: int = 5           # S2: own mic muted this long while an answer is awaited -> one fixed line
+
+
+class JobSettings(BaseModel):
+    """v2 slow jobs (plan đợt 3): the AI-turn thread pool and how long a worker call waits for its turn."""
+
+    llm_workers: int = 8       # ORCH_LLM_WORKERS: threads that run AI-turn jobs, apart from the default pool
+    reply_wait_s: float = 30.0  # ORCH_REPLY_WAIT_S: a worker call waits this long (outside the lock) for its AI turn
+
+
+def job_settings(env: Mapping[str, str]) -> JobSettings:
+    """``JobSettings`` from env; empty or blank values fall back to the defaults. A bad value is a ``ValueError``
+    that names the variable (``ORCH_LLM_WORKERS`` a whole number >= 1, ``ORCH_REPLY_WAIT_S`` seconds >= 0)."""
+    default = JobSettings()
+    raw_workers = env.get("ORCH_LLM_WORKERS", "").strip()
+    raw_wait = env.get("ORCH_REPLY_WAIT_S", "").strip()
+    try:
+        workers = int(raw_workers) if raw_workers else default.llm_workers
+        if workers < 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_LLM_WORKERS must be a whole number >= 1, got {raw_workers!r}") from None
+    try:
+        wait = float(raw_wait) if raw_wait else default.reply_wait_s
+        if not 0 <= wait < float("inf"):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_REPLY_WAIT_S must be seconds >= 0, got {raw_wait!r}") from None
+    return JobSettings(llm_workers=workers, reply_wait_s=wait)
 
 
 class InterviewRules(BaseModel):

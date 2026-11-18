@@ -33,7 +33,7 @@ from app.contracts import (
     SlowJob,
 )
 from app.orchestrator.config import TimingRules
-from app.orchestrator.fsm import CLOSING_TRIGGERS, CODING_TRIGGERS, is_v2, QA_TRIGGERS, transition
+from app.orchestrator.fsm import CLOSING_TRIGGERS, CODING_TRIGGERS, is_v2, QA_TRIGGERS, set_turn_job, transition
 from app.orchestrator.ports import Ports, inspector_input
 
 # Port results that, when refused by the FSM, mean the agent produced bad output.
@@ -94,14 +94,15 @@ class Runner:
         ctx.job_seq += 1
         job = SlowJob(job_id=f"{ctx.interview_id}:j{ctx.job_seq}", kind="agent_turn", trigger=effect.trigger,
                       evidence_version=None, issued_at=now)
-        ctx.pending_jobs[:] = [j for j in ctx.pending_jobs if j.kind != "agent_turn"] + [job]
+        set_turn_job(ctx, job)
         return job
 
     def run_job(self, ctx: InterviewContext, job: SlowJob) -> list[Event]:
         """Run one job through its port with retries: ``[AgentTurn]`` or ``[AgentFailed]``, both with the ``job_id``.
 
-        Synchronous; holds no lock and touches no checkpoint. The result events carry ``job.issued_at``, the
-        time the turn was asked for, as the inline path does."""
+        Synchronous; holds no lock and touches no checkpoint (``JobRunner`` runs it in its own thread pool). The
+        events carry ``job.issued_at`` only as a placeholder: ``SessionStore.send`` stamps every event it applies
+        with its clock, so a result counts from the moment it is applied, not from when the turn was asked for."""
         if job.kind != "agent_turn":
             raise ValueError(f"run_job does not run {job.kind!r} jobs")
         now = job.issued_at
