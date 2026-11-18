@@ -104,6 +104,10 @@ class EvaluationContract(BaseModel):
     interview_id: str
     scorecard: ScoreCard
     source: str = "inspector-agent"
+    # v2: which grader produced this (the report and the BE's data pool record it). The defaults keep an older
+    # grader (``LiveInspector``) working until it fills them in.
+    model: str = "unknown"
+    prompt_version: str = "unknown"
     report_markdown: dict[str, str] = Field(default_factory=dict)  # {"vi": ..., "en": ...}
 
 

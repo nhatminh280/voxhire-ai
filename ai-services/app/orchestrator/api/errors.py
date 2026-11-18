@@ -40,6 +40,15 @@ class Forbidden(Exception):
     """Right key, but not allowed to call this route, send this event type or act as this ``actor`` (403)."""
 
 
+class NotReady(Exception):
+    """The session exists but has no such document yet (404). ``reason`` is a fixed word; ``grading`` is where its
+    grading stands for HR (``queued`` | ``running`` | ``failed``), ``None`` when no grading is on the way."""
+
+    def __init__(self, reason: str, grading: str | None = None) -> None:
+        super().__init__(reason)
+        self.reason, self.grading = reason, grading
+
+
 class Conflict(Exception):
     """The ``session_id`` exists and the body is not the same one (409)."""
 
@@ -128,6 +137,8 @@ async def call(coro, *, fixed_500: bool = False) -> Any:
         return await coro
     except KeyError as exc:
         raise HTTPException(404, f"unknown session: {exc.args[0] if exc.args else ''}") from exc
+    except NotReady as exc:
+        raise HTTPException(404, {"reason": exc.reason, "grading": exc.grading}) from exc
     except BadRequest as exc:
         raise HTTPException(422, exc.errors) from exc
     except ValidationError as exc:

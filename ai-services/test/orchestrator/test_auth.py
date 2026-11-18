@@ -108,6 +108,11 @@ def test_actor_limits_boundaries_pass():
     assert check_actor({"type": "hr_decision", "choice": "cancel", "actor": actor})["actor"] == "hr:" + "a" * 128
 
 
+def test_review_submitted_keeps_the_actor_as_kind_colon_id():
+    out = check_actor({"type": "review_submitted", "decisions": [], "actor": HR})
+    assert out == {"type": "review_submitted", "decisions": [], "actor": "hr:u1"}  # who decided the marks is reported
+
+
 def test_actor_dropped_for_other_events():
     event = {"type": "hr_question_added", "id": "q1", "text": "t", "phase": "qa", "actor": HR}
     out = check_actor(event)

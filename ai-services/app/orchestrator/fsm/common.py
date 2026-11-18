@@ -97,6 +97,16 @@ class Rejected(Exception):
     """Raised by a handler when its event is not legal in the current state."""
 
 
+class PartlyRejected(Exception):
+    """Raised by a handler that applied its event but refused a part of it (a ``review_submitted`` naming a mark the
+    session does not have). The context keeps what the handler did and ``effects`` are kept; the reason (counts only,
+    never a value) goes to the call's ``rejected`` list."""
+
+    def __init__(self, reason: str, effects: list[Effect]) -> None:
+        super().__init__(reason)
+        self.effects = effects
+
+
 Handler = Callable[[InterviewContext, Event, TimingRules], list[Effect]]
 
 

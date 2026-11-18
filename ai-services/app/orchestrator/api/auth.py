@@ -114,8 +114,8 @@ def _actor_errors(actor: Any) -> list[dict]:
 def check_actor(event: dict) -> dict:
     """Validate ``actor`` for the types that need one and return the event the FSM gets (a copy).
 
-    Wrong shape -> ``BadRequest``; a ``kind`` the type does not allow -> ``Forbidden``. ``hr_decision`` keeps the actor as
-    ``"kind:id"`` (``HrDecision.actor`` is a str); other types lose the key. Types with no rule pass through unchanged.
+    Wrong shape -> ``BadRequest``; a ``kind`` the type does not allow -> ``Forbidden``. ``hr_decision`` and ``review_submitted`` keep
+    the actor as ``"kind:id"`` (their ``actor`` is a str); other types lose the key. Types with no rule pass through unchanged.
     """
     allowed = ACTOR_KINDS.get(event.get("type"))  # type: ignore[arg-type]
     if allowed is None:
@@ -127,7 +127,7 @@ def check_actor(event: dict) -> dict:
     if actor["kind"] not in allowed:
         raise Forbidden("actor.kind may not send this event type")
     out = {k: v for k, v in event.items() if k != "actor"}
-    if event["type"] == "hr_decision":
+    if event["type"] in ("hr_decision", "review_submitted"):
         out["actor"] = f"{actor['kind']}:{actor['id']}"
     return out
 

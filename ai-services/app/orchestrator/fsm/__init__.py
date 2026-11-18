@@ -31,6 +31,7 @@ from app.orchestrator.fsm.common import (
     observe_cap_s,
     phase_of,
     planned_qa,
+    PartlyRejected,
     PRE_SESSION,
     RE_ASK_MOVES,
     REFUSAL_MOVES,
@@ -146,6 +147,7 @@ __all__ = [
     "ai_speaks",
     "observe_cap_s",
     "Step",
+    "PartlyRejected",
     "Rejected",
     "Handler",
     "new_context",
@@ -209,6 +211,7 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     handler = _HANDLERS.get(event.type)
     if handler is None:
         return Step(ctx=new, effects=effects, rejected=f"no handler for {event.type!r}")
+    partly: str | None = None  # the handler applied the event but refused a part of it
     before = new.model_copy(deep=True)
     try:
         handled = handler(new, event, rules)
@@ -220,11 +223,14 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
     except Rejected as exc:
         _forget_answered_job(before, event)
         return Step(ctx=before, effects=effects, rejected=str(exc))
+    except PartlyRejected as exc:
+        effects += exc.effects
+        partly = str(exc)
     _note_evaluating(new, start[0], event.ts)
     _grade_when_due(new, event.ts, rules)
     _drop_moved_turn_jobs(new, start)
     _stamp_request(new, effects, event.ts)
-    return Step(ctx=new, effects=effects)
+    return Step(ctx=new, effects=effects, rejected=partly)
 
 
 def _note_evaluating(c: InterviewContext, before: S, at: float) -> None:

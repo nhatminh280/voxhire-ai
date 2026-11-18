@@ -103,6 +103,21 @@ def add_v2_routes(app: FastAPI, store: SessionStore, keys: ServiceKeys, *, asr_l
         logger.info("vocabulary served: %d terms, phase %s", len(vocab.terms), vocab.phase)  # counts only
         return _vocabulary_json(vocab)
 
+    @app.get("/sessions/{session_id}/report")
+    async def get_report(session_id: str, _: Caller = backend_only) -> dict[str, Any]:
+        """The newest report (the one the ``report.*`` webhooks carry), to pull again after a gap in ``seq``. Backend only:
+        it quotes the candidate. No report yet: 404 with ``{"reason", "grading"}`` (``queued`` | ``running`` | ``failed``)."""
+        report = await call(store.report(session_id))
+        logger.info("report served: evidence_version %d", report.evidence_version)  # ids and counts only
+        return report.model_dump(mode="json")
+
+    @app.get("/sessions/{session_id}/evidence")
+    async def get_evidence(session_id: str, _: Caller = backend_only) -> dict[str, Any]:
+        """The newest evidence pack (what the grader read), for the BE's data pool. No candidate identity; backend only."""
+        evidence = await call(store.evidence(session_id))
+        logger.info("evidence served: version %d, %d turns", evidence.evidence_version, len(evidence.transcript))
+        return evidence.model_dump(mode="json")
+
     @app.post("/internal/sweep")
     async def sweep_now(_: Caller = backend_only) -> dict[str, int]:
         """Run one sweeper round now (tests, operations); the result is counts only."""

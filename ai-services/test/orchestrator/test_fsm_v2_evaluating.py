@@ -265,7 +265,7 @@ def test_evaluation_done_completes():
     c = _graded(_screening_ended(), SCREENING_END + WAIT)
     evaluation = EvaluationContract(interview_id=c.interview_id, scorecard=_card())
     step = transition(c, _done(c, SCREENING_END + 90, evaluation=evaluation), RULES)
-    assert step.rejected is None and step.effects == []  # the report webhooks are Task 7's
+    assert step.rejected is None and [e.type for e in step.effects] == ["report_changed"]  # the report webhooks (Task 7)
     done = step.ctx
     assert done.state == S.completed and done.evaluation == evaluation and done.evaluated_version == 1
     assert done.pending_jobs == [] and done.report is None

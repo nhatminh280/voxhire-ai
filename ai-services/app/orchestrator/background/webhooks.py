@@ -2,12 +2,15 @@
 
 A pure function: ``build_webhooks`` reads ``before`` / ``after`` and the runner's trace and returns the messages
 in send order. It stores and delivers nothing (the outbox does), and it never puts quiz answers, hidden tests,
-candidate text, CV/JD, recording URLs or keys into a message: the only free text is the fixed ``NotifyHr`` message.
+CV/JD, recording URLs or keys into a message. The only free text is the fixed ``NotifyHr`` message, except in the two
+HR-only messages of the report (the transcript and the report, which quotes it).
 Per call the order is: for each trace step ``state_changed``, ``notice``, ``hr_reminder``, ``timer_warning``; then
 ``progress`` when it changed and no warning carried it; then, diffed from the two contexts, ``part_closed`` for each
 newly closed quiz / problem; then ``answer_recorded`` for each main question whose answer is newly finished
 (``screening``/``ai`` only; ids and times, never candidate or question text); then ``checkpoint`` for each proctor
-mark that is new or changed (diffed by id).
+mark that is new or changed (diffed by id); then, for each ``report_changed`` effect, ``session.transcript_ready`` (once,
+with the first report, so the BE holds the transcript the report's citations point to) and ``report.ready`` /
+``report.updated`` carrying the report as the context ``after`` holds it.
 """
 
 from __future__ import annotations
@@ -153,6 +156,20 @@ def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
     return record
 
 
+def _report_items(after: InterviewContext, cause: str) -> list[tuple[str, dict[str, Any]]]:
+    """The messages of one ``report_changed`` effect. ``ready`` = no report before: the transcript the report cites
+    goes first (``live``: the one the session kept), then ``report.ready``; any other cause is ``report.updated``."""
+    from app.orchestrator.evidence_pack import build_evidence  # lazy: evidence_pack imports this module
+
+    report = after.report_v2.model_dump(mode="json")
+    if cause != "ready":
+        return [("report.updated", {"report": report, "cause": cause})]
+    transcript = build_evidence(after, after.report_v2.evidence_version).transcript
+    return [("session.transcript_ready", {"transcript": [t.model_dump(mode="json") for t in transcript],
+                                          "transcript_source": after.report_v2.transcript_source}),
+            ("report.ready", {"report": report, "evidence_version": after.report_v2.evidence_version})]
+
+
 def build_webhooks(before: InterviewContext, after: InterviewContext, trace: list[dict[str, Any]], *,
                    start_seq: int, ts: float) -> list[dict[str, Any]]:
     """The webhooks of one call, ``seq`` = ``start_seq + 1, + 2...``; a v1 context (``before.spec is None``) makes none."""
@@ -187,6 +204,10 @@ def build_webhooks(before: InterviewContext, after: InterviewContext, trace: lis
     for cp in after.proctor_checkpoints:  # silent marks, HR only; the mark holds counts, kind and times, never speech
         if seen.get(cp.checkpoint_id) != cp:
             items.append(("session.checkpoint", {"checkpoint": cp.model_dump()}))
+    for step in trace:
+        for e in step["effects"]:
+            if e["type"] == "report_changed" and after.report_v2 is not None:
+                items.extend(_report_items(after, e["cause"]))
     return [
         {"event_id": f"{session_id}:{seq}", "seq": seq, "type": kind, "session_id": session_id,
          "application_id": application_id, "ts": ts, "data": data}

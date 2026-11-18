@@ -146,8 +146,20 @@ from app.contracts.evidence import (  # noqa: F401
     EvidenceIntegrity,
     SessionEvidence,
 )
+from app.contracts.report_v2 import (  # noqa: F401
+    CheckpointDecisionValue,
+    ReportCitation,
+    ReportCriterion,
+    ReportOverall,
+    ReportCheckpoint,
+    ReportIntegrity,
+    ReportMarkdown,
+    ReportGrader,
+    ReportV2,
+)
 from app.contracts.events import (  # noqa: F401
     EVENT_ID_PATTERN,
+    CheckpointDecision,
     Start,
     PlanReady,
     AssignmentReady,
@@ -213,6 +225,7 @@ from app.contracts.effects import (  # noqa: F401
     RequestAgentTurn,
     ForwardSignal,
     RunEvaluation,
+    ReportChanged,
     Effect,
     InterviewContext,
     LlmCallLog,

@@ -15,6 +15,7 @@ from app.contracts.assignment import AssignmentContract, HrLiveQuestion
 from app.contracts.transcript import TranscriptContract
 from app.contracts.proctoring import ProctorCheckpoint, ProctorContext, ProctorEpisode, ProctorSignal, RiskScore, SignalRecord
 from app.contracts.evaluation import EvaluationContract, EvidenceFlag, FinalReport
+from app.contracts.report_v2 import CheckpointDecisionValue, ReportV2
 from app.contracts.orchestration import EvidenceGap, InterviewRequest
 from app.contracts.session_v2 import AsrLogEntry, Attempt, ClosedPart, JudgeRecord, ProblemResult, QuestionLog, QuizResult, RunResult, SessionCreate, SlowJob
 from app.contracts.events import RecordingReadyRecord, WorkerClosedRecord
@@ -101,10 +102,18 @@ class RunEvaluation(BaseModel):
     type: Literal["run_evaluation"] = "run_evaluation"
 
 
+class ReportChanged(BaseModel):
+    """v2: the session's report (``InterviewContext.report_v2``) came out or changed; the webhook is ``report.ready``
+    (``cause == "ready"``, no report existed before) or ``report.updated`` with this ``cause`` (spec 5.3)."""
+
+    type: Literal["report_changed"] = "report_changed"
+    cause: Literal["ready", "review", "judge_late", "checkpoint_late", "rescore"]
+
+
 Effect = Annotated[
     Union[
         CallPlanning, CallAssignment, CreateLink, NotifyHr, HrReminder, PartIntro,
-        TimerWarning, Say, ReplyRetracted, RequestAgentTurn, ForwardSignal, RunEvaluation,
+        TimerWarning, Say, ReplyRetracted, RequestAgentTurn, ForwardSignal, RunEvaluation, ReportChanged,
     ],
     Field(discriminator="type"),
 ]
@@ -146,6 +155,7 @@ class InterviewContext(BaseModel):
     late_join_s: float | None = None     # #19, #26
     precheck_started_at: float | None = None
     consent_at: float | None = None      # recording consent given (identity, rủi ro #17)
+    data_use_consent: bool = False       # v2: the candidate's separate "use my data to improve the AI" tick (latest precheck_result)
     quiz_draft: dict[int, str] = Field(default_factory=dict)
     quiz_result: QuizResult | None = None
     qa_last_question: bool = False  # the agent says "câu cuối nhé" on its next turn (#9)
@@ -162,6 +172,10 @@ class InterviewContext(BaseModel):
     judge_results: dict[str, JudgeRecord] = Field(default_factory=dict)  # v2: newest judge result per closed problem (key = index as str); not a live field
     proctor_checkpoints: list[ProctorCheckpoint] = Field(default_factory=list)  # v2: silent marks by ``checkpoint_id``, first-seen order; not a live field
     worker_closed: list[WorkerClosedRecord] = Field(default_factory=list)  # v2: jobs that closed, newest 50; not a live field
+    report_v2: ReportV2 | None = None      # v2: the newest report HR reads (built when a grading is applied; not a live field)
+    checkpoint_decisions: dict[str, CheckpointDecisionValue] = Field(default_factory=dict)  # v2: HR's call per ``checkpoint_id``; not a live field
+    reviewed_by: str | None = None         # v2: ``"kind:id"`` of whoever decided a mark last (not a live field)
+    reviewed_at: float | None = None       # v2: when (session clock) (not a live field)
     recording: RecordingReadyRecord | None = None  # v2: newest ``recording_ready`` (URLs, never logged or sent on); not a live field
     post_problem_open: bool = False  # waiting for the complexity answer (I14.6)
     silence_due: float | None = None        # when the next silence nudge is due (I21.4)

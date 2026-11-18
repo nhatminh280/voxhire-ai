@@ -14,6 +14,7 @@ from app.contracts.planning import PlanContract
 from app.contracts.assignment import AssignmentContract
 from app.contracts.proctoring import ProctorCheckpoint, ProctorEpisode, ProctorSignal, RiskScore
 from app.contracts.evaluation import EvaluationContract, IntegrityReview
+from app.contracts.report_v2 import CheckpointDecisionValue
 from app.contracts.session_v2 import ASR_MAX_SEGMENTS, AsrSegment, QuestionDraft, TestFailure, _JudgeData, clean_asr
 
 
@@ -100,6 +101,9 @@ class PrecheckResult(_Event):
     type: Literal["precheck_result"] = "precheck_result"
     passed: bool
     consent: bool = False  # the candidate ticked "tôi đồng ý cho ghi hình" (identity, 2026-10-21)
+    # v2: a separate tick, "use my data (personal details removed) to improve the AI". Never implied by ``consent``;
+    # a missing field is False. The latest precheck_result wins. Goes to the report, never into the evidence pack.
+    data_use_consent: bool = False
     detail: str = ""
 
 
@@ -232,9 +236,28 @@ class HrDecision(_Event):
     new_scheduled_at: float | None = None  # required for ``reschedule``
 
 
+class CheckpointDecision(BaseModel):
+    """v2: HR's call on one proctoring mark. It only records the call: no score and no verdict changes."""
+
+    checkpoint_id: str = Field(..., min_length=1, max_length=256)
+    decision: CheckpointDecisionValue
+
+
 class ReviewSubmitted(_Event):
+    """HR reviewed proctoring marks. v1: ``review`` (a batch of episodes, settles ``awaiting_review``). v2 (spec 5.1):
+    ``decisions`` by ``checkpoint_id`` in ``completed``; ``actor`` is ``"kind:id"`` (the HTTP door fills it from the
+    authenticated user). The HR's free-text ``note`` is kept by the BE, so it is not part of this event."""
+
     type: Literal["review_submitted"] = "review_submitted"
-    review: IntegrityReview
+    review: IntegrityReview | None = None
+    decisions: list[CheckpointDecision] = Field(default_factory=list, max_length=1000)
+    actor: str | None = Field(None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_shape(self) -> "ReviewSubmitted":
+        if (self.review is None) == (not self.decisions):
+            raise ValueError("a review_submitted carries either a v1 review or v2 decisions")
+        return self
 
 
 class EvaluationDone(_Event):

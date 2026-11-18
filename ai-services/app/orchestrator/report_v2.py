@@ -1,0 +1,171 @@
+"""The v2 report HR reads, built by code from the grader's verdict and the session's evidence (spec 8.2).
+
+Pure: no I/O, no clock, no LLM. ``build_report_v2`` is called when a grading result is applied, with the evidence rebuilt
+at the version that was graded (``build_evidence(ctx, ctx.evaluated_version)``; any change the grader should have seen
+moves the version and the older result is refused as stale, so the rebuild is what was graded).
+
+What comes from where:
+
+* ``criteria`` are the five fixed columns (``ScoreColumn``), scores 0 to 5 as the grader gave them. A column the grader did
+  not return is ``assessed: false`` with score 0. ``weight`` is the session's own weight (``evidence.weights``, 4.1)
+  normalised to sum 1; an oa session has none, so the grader's weights stand. ``overall`` and ``recommendation`` are
+  computed here with the Inspector's fixed rules, from the criteria shown, so the three always agree.
+* A citation is kept only if its quote is found in one candidate turn of this evidence version (``turn`` points there);
+  otherwise it is dropped and the score stays.
+* ``integrity`` is built from the proctoring marks and HR's calls (``build_integrity``), never from the grader, and it has
+  no say in any score (``affects_score`` is false).
+* ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from app.agents.inspector.domain.rules import overall_from, recommendation_for, verified_quote
+from app.contracts import (
+    CompetencyScore,
+    EvaluationContract,
+    InterviewContext,
+    ReportCheckpoint,
+    ReportCitation,
+    ReportCriterion,
+    ReportGrader,
+    ReportIntegrity,
+    ReportMarkdown,
+    ReportOverall,
+    ReportV2,
+    ScoreColumn,
+    SessionEvidence,
+)
+
+COLUMNS = tuple(c.value for c in ScoreColumn)  # the five criteria, in the order HR sees them
+
+
+def build_integrity(ctx: InterviewContext) -> ReportIntegrity:
+    """The integrity part of the report from the session's marks and HR's calls (a merged-away mark is left out).
+
+    ``review`` is ``done`` when every shown mark has a decision (a session with none is done at once) and ``pending``
+    otherwise, so a mark that arrives after the report puts it back to ``pending``."""
+    marks = [cp for cp in ctx.proctor_checkpoints if cp.superseded_by is None]
+    shown = [ReportCheckpoint(checkpoint_id=cp.checkpoint_id, kind=cp.kind, start_s=cp.start_s, end_s=cp.end_s,
+                              note=cp.note, decision=ctx.checkpoint_decisions.get(cp.checkpoint_id))
+             for cp in marks]
+    counts: dict[str, int] = {}
+    for mark in shown:
+        counts[mark.kind] = counts.get(mark.kind, 0) + 1
+    done = all(mark.decision is not None for mark in shown)
+    return ReportIntegrity(review="done" if done else "pending", reviewed_by=ctx.reviewed_by,
+                           reviewed_at=ctx.reviewed_at, counts=counts, checkpoints=shown)
+
+
+def _weights(evidence: SessionEvidence, found: dict[str, CompetencyScore]) -> dict[str, float]:
+    """Weight per column, summing to 1: the session's weights when it has any, else the grader's; equal when neither
+    gives a positive one."""
+    raw = {key: (evidence.weights.get(key, 0.0) if evidence.weights else (found[key].weight if key in found else 0.0))
+           for key in COLUMNS}
+    total = sum(raw.values())
+    if total <= 0:
+        return {key: 1 / len(COLUMNS) for key in COLUMNS}
+    return {key: value / total for key, value in raw.items()}
+
+
+def _citations(quote: str | None, evidence: SessionEvidence) -> list[ReportCitation]:
+    """The quote tied to the first candidate turn that holds it; none when no single turn does (a mismatch is dropped)."""
+    if not quote:
+        return []
+    for turn in evidence.transcript:
+        if turn.speaker != "candidate":
+            continue
+        kept = verified_quote(quote, [turn.text])
+        if kept is not None:
+            return [ReportCitation(quote=kept, turn=turn.turn, start_s=turn.start_s)]
+    return []
+
+
+def _criteria(evaluation: EvaluationContract, evidence: SessionEvidence) -> list[ReportCriterion]:
+    found = {c.name: c for c in evaluation.scorecard.competencies}
+    weights = _weights(evidence, found)
+    out: list[ReportCriterion] = []
+    for key in COLUMNS:
+        comp = found.get(key)
+        out.append(ReportCriterion(
+            key=key, score=comp.score if comp is not None else 0.0, weight=round(weights[key], 4),
+            assessed=comp.assessed if comp is not None else False, rationale=comp.rationale if comp is not None else "",
+            citations=_citations(comp.evidence if comp is not None else None, evidence)))
+    return out
+
+
+def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, Any]:
+    """The part that differs by ``report_type`` (8.2). Descriptive: it carries what the session recorded and the
+    grader's remarks; the grader returns no per-question score, so none is invented."""
+    card = evaluation.scorecard
+    out: dict[str, Any] = {}
+    if evidence.session_type in ("oa", "human") and evidence.coding:
+        out["coding"] = [{
+            "problem_id": item.problem_id, "version": item.version, "title": item.title, "language": item.language,
+            "closed_reason": item.closed_reason,
+            "judge": None if item.judge is None else {
+                "status": item.judge.status, "score": item.judge.score, "judge_version": item.judge.judge_version,
+                "groups": {name: {"passed": g.passed, "total": g.total} for name, g in item.judge.groups.items()}},
+        } for item in evidence.coding]
+        if card.coding_eval is not None:
+            out["code_review"] = card.coding_eval.model_dump(mode="json")
+    if evidence.session_type == "oa" and evidence.quiz is not None:
+        by_skill: dict[str, dict[str, int]] = {}
+        for item in evidence.quiz.items:
+            row = by_skill.setdefault(item.skill, {"correct": 0, "total": 0})
+            row["total"] += 1
+            row["correct"] += int(item.correct)
+        out["quiz"] = {"correct": evidence.quiz.correct, "total": evidence.quiz.total, "by_skill": by_skill}
+    if evidence.session_type in ("screening", "human") and evidence.questions:
+        out["questions"] = [{
+            "id": q.id, "competency": q.competency, "source": q.source, "asked": q.asked,
+            "asked_at_s": q.asked_at_s, "answer_start_s": q.answer_start_s, "answer_end_s": q.answer_end_s,
+            "follow_ups": [{"text": f.text, "asked_at_s": f.asked_at_s} for f in q.follow_ups],
+        } for q in evidence.questions]
+    if evidence.session_type == "human" or evidence.mode == "quan_sat":
+        out["summary"] = card.summary  # the grader's summary of the conversation the interviewer ran
+    return out
+
+
+_LABELS = {
+    "vi": {"title": "Báo cáo đánh giá", "overall": "Điểm tổng", "recommendation": "Đề xuất", "criteria": "Tiêu chí",
+           "none": "chưa đánh giá", "weight": "trọng số"},
+    "en": {"title": "Evaluation report", "overall": "Overall score", "recommendation": "Recommendation",
+           "criteria": "Criteria", "none": "not assessed", "weight": "weight"},
+}
+
+
+def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, recommendation: str) -> str:
+    """A short fixed rendering of the criteria; the grader's own text is used instead when it sent one."""
+    words = _LABELS[lang]
+    lines = [f"# {words['title']}", "",
+             f"**{words['overall']}:** {overall.score:.1f}/{overall.max}",
+             f"**{words['recommendation']}:** {recommendation}", "", f"## {words['criteria']}", ""]
+    for c in criteria:
+        score = f"{c.score:.1f}/{c.max}" if c.assessed else words["none"]
+        lines.append(f"- **{c.key}** ({words['weight']} {c.weight:.2f}): {score}")
+        if c.rationale:
+            lines.append(f"  - {c.rationale}")
+        lines.extend(f"  - \"{cite.quote}\"" for cite in c.citations)
+    return "\n".join(lines)
+
+
+def build_report_v2(evaluation: EvaluationContract, evidence: SessionEvidence, ctx: InterviewContext) -> ReportV2:
+    """The report of ``evaluation`` over ``evidence`` (the version it graded), with ``ctx`` giving the proctoring marks,
+    HR's calls and the candidate's data-use consent as they are now."""
+    criteria = _criteria(evaluation, evidence)
+    score = overall_from([CompetencyScore(name=c.key, score=c.score, weight=c.weight, assessed=c.assessed)
+                          for c in criteria])
+    overall = ReportOverall(score=score)
+    recommendation = recommendation_for(score)
+    own = evaluation.report_markdown
+    markdown = ReportMarkdown(**{lang: own.get(lang) or _render(lang, criteria, overall, recommendation.value)
+                                 for lang in ("vi", "en")})
+    return ReportV2(
+        session_id=evidence.session_id, report_type=evidence.session_type, evidence_version=evidence.evidence_version,
+        transcript_source=evidence.transcript_source, complete=evidence.complete, criteria=criteria, overall=overall,
+        recommendation=recommendation, sections=_sections(evaluation, evidence), integrity=build_integrity(ctx),
+        markdown=markdown, data_use_consent=ctx.data_use_consent,
+        grader=ReportGrader(model=evaluation.model, prompt_version=evaluation.prompt_version,
+                            source=evaluation.source))

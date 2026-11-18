@@ -38,7 +38,9 @@ from app.contracts import (
     InterviewContext,
     InterviewRequest,
     InterviewState as S,
+    ReportV2,
     SessionCreate,
+    SessionEvidence,
     SlowJob,
     TranscriptTurn,
     Variant,
@@ -48,7 +50,7 @@ from app.contracts import (
 from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.api.auth import allowed_for_session
 from app.orchestrator.config import JobSettings, TimingRules
-from app.orchestrator.api.errors import BadRequest, Conflict, UnsafeId, safe_errors
+from app.orchestrator.api.errors import BadRequest, Conflict, NotReady, UnsafeId, safe_errors
 from app.orchestrator.evidence_pack import build_evidence
 from app.orchestrator.fsm import (
     ai_speaks, evidence_due, grading_job, hr_reminder_due, mic_line_due, observe_marks, silent)
@@ -496,6 +498,38 @@ class SessionStore(SweepMixin):
         terms = await asyncio.to_thread(build_vocabulary, jd=ctx.request.jd, cv=ctx.request.cv, plan=ctx.plan,
                                         assignment=ctx.assignment, phase=phase)
         return SessionVocabulary(interview_id=interview_id, phase=phase, terms=terms)
+
+    async def _v2_ctx(self, interview_id: str) -> InterviewContext:
+        """The ctx of a v2 session, read under its lock like ``vocabulary``; an ended session is not kept open.
+        ``KeyError`` for an unknown id or a v1 session (it has no v2 documents)."""
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            session = await self._open(interview_id)
+            ctx = await self._ctx(session)
+            if ctx.state.value in END_STATES:
+                self._sessions.pop(interview_id, None)
+        if ctx.spec is None:
+            raise KeyError(interview_id)
+        return ctx
+
+    async def report(self, interview_id: str) -> ReportV2:
+        """The newest v2 report (``GET /sessions/{id}/report``); read-only. Before the first one: ``NotReady`` with the
+        grading's state for HR: ``failed`` once the session failed, ``queued`` while it is ``evaluating`` (waiting for
+        its evidence or for a grader; the queue does not tell a claimed job from a waiting one on this path, so
+        ``running`` is not reported), ``None`` when no grading is on the way."""
+        ctx = await self._v2_ctx(interview_id)
+        if ctx.report_v2 is None:
+            raise NotReady("report_not_ready", "failed" if ctx.state == S.failed
+                           else "queued" if ctx.state == S.evaluating else None)
+        return ctx.report_v2
+
+    async def evidence(self, interview_id: str) -> SessionEvidence:
+        """The newest evidence pack (``GET /sessions/{id}/evidence``), packed from the ctx as it is now at
+        ``ctx.evidence_version``; ``NotReady`` before the first packing."""
+        ctx = await self._v2_ctx(interview_id)
+        if ctx.evidence_version < 1:
+            raise NotReady("evidence_not_ready")
+        return await asyncio.to_thread(build_evidence, ctx, ctx.evidence_version)
 
     async def asr_log(self, interview_id: str) -> dict[str, Any]:
         """Raw STT segments and fixer replacements of the session, for the dev-only route; read-only.
