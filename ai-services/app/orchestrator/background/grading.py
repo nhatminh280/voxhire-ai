@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import json
 import logging
 import threading
 import time
@@ -34,6 +33,7 @@ from app.contracts import EvaluationContract, SessionEvidence, SlowJob
 from app.orchestrator.background.sweeper import log_failure_count
 from app.orchestrator.config import GraderSettings
 from app.orchestrator.ports import InspectorPort, RateLimited
+from app.orchestrator.store.jsonb import jsonb_dumps, jsonb_safe
 
 if TYPE_CHECKING:
     from psycopg_pool import ConnectionPool
@@ -141,7 +141,7 @@ class MemoryGradingQueue:
             self._rows[job.job_id] = {
                 "job_id": job.job_id, "session_id": sid, "evidence_version": version, "priority": priority,
                 "status": "queued", "attempts": 0, "lease_until": None,
-                "evidence": evidence.model_dump(mode="json"), "created_at": now, "updated_at": now,
+                "evidence": jsonb_safe(evidence.model_dump(mode="json")), "created_at": now, "updated_at": now,
                 "last_error_code": None, "first_tried_at": None}
         return True
 
@@ -235,7 +235,7 @@ class PostgresGradingQueue:
                 "created_at, updated_at) VALUES (%s, %s, %s, %s, 'queued', 0, %s::jsonb, to_timestamp(%s), "
                 "to_timestamp(%s)) ON CONFLICT DO NOTHING",
                 (job.job_id, evidence.session_id, job.evidence_version, priority,
-                 json.dumps(evidence.model_dump(mode="json")), now, now),
+                 jsonb_dumps(evidence.model_dump(mode="json")), now, now),
             )
             if cur.rowcount != 1:
                 return False

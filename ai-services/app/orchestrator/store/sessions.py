@@ -285,6 +285,9 @@ class SessionStore(SweepMixin):
         self.grading: GradingQueue = grading if grading is not None else MemoryGradingQueue(clock=clock)
         self._queued: dict[str, str] = {}
         self._ungraded: set[str] = set()
+        # The job ``_queue_grading`` failed to put, per id, with its failed tries in a row: the sweep fails the grading
+        # once they reach ``ENQUEUE_MAX_FAILURES`` (final review C1), so a job that can never be queued ends.
+        self._enqueue_failures: dict[str, tuple[SlowJob, int]] = {}
         self.grading_wake: asyncio.Event | None = None
 
     # ----- public API ------------------------------------------------------------------
@@ -596,7 +599,7 @@ class SessionStore(SweepMixin):
         later ``create_v2``; nor ``_waiting``, which the waiting call itself counts down). A worker call still waiting for
         its turn is woken: it finds no checkpoint, saves no reply and ends with ``KeyError``."""
         for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._webhook_hw, self._indexed,
-                       self._watch, self._turn_jobs, self._views, self._queued):
+                       self._watch, self._turn_jobs, self._views, self._queued, self._enqueue_failures):
             per_id.pop(sid, None)
         for ids in (self._unindexed, self._unsynced, self._ungraded, self._finished_marked):
             ids.discard(sid)
@@ -953,12 +956,15 @@ class SessionStore(SweepMixin):
         repair round. Only in ``evaluating`` / ``completed``: a job left behind in a session that failed or was
         canceled meanwhile is never graded. ``enqueue`` is idempotent per evidence version, so putting it again after a
         restart is safe. A failure never fails the call (the job is in the checkpoint): the id goes into ``_ungraded``,
-        which keeps its row open so the next sweep tries again; logged at ERROR with the class name only, throttled."""
+        which keeps its row open so the next sweep tries again; logged at ERROR with the class name only, throttled.
+        The failed tries of the same job are counted (``_enqueue_failures``): at ``ENQUEUE_MAX_FAILURES`` in a row the
+        sweep fails the grading (``_reindex_failed``)."""
         sid = ctx.interview_id
         job = grading_job(ctx) if ctx.state in _GRADED_STATES else None
         if job is None:
             self._queued.pop(sid, None)
             self._ungraded.discard(sid)
+            self._enqueue_failures.pop(sid, None)
             return True
         if self._queued.get(sid) == job.job_id:
             return True
@@ -968,6 +974,8 @@ class SessionStore(SweepMixin):
                                                                  priority))
         except Exception as exc:
             self._ungraded.add(sid)
+            last = self._enqueue_failures.get(sid)
+            self._enqueue_failures[sid] = (job, last[1] + 1 if last is not None and last[0].job_id == job.job_id else 1)
             failures = self._sweep_failures[f"grade:{sid}"] = self._sweep_failures.get(f"grade:{sid}", 0) + 1
             if log_failure_count(failures):
                 logger.error("session %s: grading job %s not queued (%s), %d in a row", sid, job.job_id,
@@ -975,6 +983,7 @@ class SessionStore(SweepMixin):
             return False
         self._queued[sid] = job.job_id
         self._ungraded.discard(sid)
+        self._enqueue_failures.pop(sid, None)
         self._sweep_failures.pop(f"grade:{sid}", None)
         if self.grading_wake is not None:
             self.grading_wake.set()

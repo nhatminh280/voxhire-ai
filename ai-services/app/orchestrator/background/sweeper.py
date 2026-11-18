@@ -24,6 +24,9 @@ from app.orchestrator.fsm.common import ENDED
 logger = logging.getLogger("app.orchestrator.sweeper")
 
 RETENTION_BATCH = 100  # finished sessions looked at per query of the retention sweep
+# Failed tries in a row to put one grading job in the queue before its grading fails (``enqueue_failed``, final review
+# C1): about 10 s of sweeps. A queue that is down for longer fails the session; HR rescores it (Claude chọn).
+ENQUEUE_MAX_FAILURES = 3
 
 _IN_SESSION = frozenset({S.in_quiz, S.in_qa, S.in_coding, S.in_closing})
 # States with a room, where a worker should be sending events (spec 3.6): the device check and the parts.
@@ -205,7 +208,12 @@ class SweepMixin:
         grading job are queued. After a restart every row is in ``_unindexed``, so a job that never reached the
         grading queue is put here. A session that ended is not kept in memory (as in
         ``_view``). A failure is logged like a failed tick: the 1st, 10th, 100th... in a row, then the count starts
-        again."""
+        again.
+
+        A grading job that failed to be put ``ENQUEUE_MAX_FAILURES`` times in a row (evidence the queue refuses, a queue
+        down that long) is answered with ``evaluation_failed`` (``enqueue_failed``), outside the lock like a grader's
+        result: the session goes to ``failed`` (a regrade in ``completed`` keeps its report) and HR can rescore or
+        cancel it, instead of waiting in ``evaluating`` forever."""
         for session_id in sorted(self._unindexed | self._unsynced | self._ungraded):
             key = f"reindex:{session_id}"  # ids have no ':', so this never meets a tick's count
             try:
@@ -217,11 +225,20 @@ class SweepMixin:
                     await self._sync_outbox(session, ctx)  # a failure stays in ``_unsynced`` and keeps the row open
                     await self._queue_grading(ctx)  # ... in ``_ungraded`` likewise
                     await self._index(ctx)
+                failed = self._enqueue_failures.get(session_id)
+                if failed is not None and failed[1] >= ENQUEUE_MAX_FAILURES:
+                    job = failed[0]
+                    logger.error("sweep: grading job %s of session %s not queued %d times in a row, grading failed "
+                                 "(enqueue_failed)", job.job_id, session_id, failed[1])
+                    await self.send(session_id, {"type": "evaluation_failed", "job_id": job.job_id,
+                                                 "evidence_version": job.evidence_version, "error": "enqueue_failed"},
+                                    caller="job")
                 self._sweep_failures.pop(key, None)
             except KeyError:  # no checkpoint any more: there is no row to keep
                 self._unindexed.discard(session_id)
                 self._unsynced.discard(session_id)
                 self._ungraded.discard(session_id)
+                self._enqueue_failures.pop(session_id, None)
                 self._indexed.pop(session_id, None)
                 self._sweep_failures.pop(f"sync:{session_id}", None)
                 self._sweep_failures.pop(key, None)

@@ -11,10 +11,11 @@ All methods are synchronous; callers use ``asyncio.to_thread``.
 from __future__ import annotations
 
 import copy
-import json
 import threading
 import time
 from typing import TYPE_CHECKING, NamedTuple, Protocol
+
+from app.orchestrator.store.jsonb import jsonb_dumps, jsonb_safe
 
 if TYPE_CHECKING:
     from psycopg_pool import ConnectionPool
@@ -100,7 +101,7 @@ class MemoryRegistry:
 
     def save_reply(self, session_id: str, event_id: str, reply: dict) -> None:
         with self._lock:
-            self._replies[(session_id, event_id)] = copy.deepcopy(reply)
+            self._replies[(session_id, event_id)] = jsonb_safe(reply)
 
     def get_reply(self, session_id: str, event_id: str) -> dict | None:
         with self._lock:
@@ -202,7 +203,7 @@ class PostgresRegistry:
                 f"INSERT INTO {_SCHEMA}.event_replies (session_id, event_id, reply, created_at) "
                 "VALUES (%s, %s, %s::jsonb, %s) ON CONFLICT (session_id, event_id) DO UPDATE SET "
                 "reply = EXCLUDED.reply, created_at = EXCLUDED.created_at",
-                (session_id, event_id, json.dumps(reply), time.time()),
+                (session_id, event_id, jsonb_dumps(reply), time.time()),
             )
 
     def get_reply(self, session_id: str, event_id: str) -> dict | None:

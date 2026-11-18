@@ -12,9 +12,10 @@ All methods are synchronous; callers use ``asyncio.to_thread``. Webhook bodies a
 from __future__ import annotations
 
 import copy
-import json
 import threading
 from typing import TYPE_CHECKING, NamedTuple, Protocol
+
+from app.orchestrator.store.jsonb import jsonb_dumps, jsonb_safe
 
 if TYPE_CHECKING:
     from psycopg_pool import ConnectionPool
@@ -97,7 +98,7 @@ class MemoryOutbox:
                 if key in self._rows or key in self._dead:
                     continue
                 self._rows[key] = WebhookRow(
-                    hook["session_id"], hook["seq"], hook["event_id"], hook["type"], copy.deepcopy(hook),
+                    hook["session_id"], hook["seq"], hook["event_id"], hook["type"], jsonb_safe(hook),
                     0, now, None)
                 self._status[key] = "pending"
                 added += 1
@@ -203,7 +204,7 @@ class PostgresOutbox:
                     "SELECT %s, %s, %s, %s, %s::jsonb, %s, %s WHERE NOT EXISTS "
                     f"(SELECT 1 FROM {_SCHEMA}.webhook_dead WHERE session_id = %s AND seq = %s) "
                     "ON CONFLICT (session_id, seq) DO NOTHING",
-                    (hook["session_id"], hook["seq"], hook["event_id"], hook["type"], json.dumps(hook), now, now,
+                    (hook["session_id"], hook["seq"], hook["event_id"], hook["type"], jsonb_dumps(hook), now, now,
                      hook["session_id"], hook["seq"]),
                 )
                 added += cur.rowcount
