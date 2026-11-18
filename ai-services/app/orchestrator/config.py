@@ -150,7 +150,7 @@ class GraderSettings(BaseModel):
     attempt_timeout_s: float = 300.0  # GRADER_ATTEMPT_TIMEOUT_S: one attempt is given up after this long
     max_attempts: int = 3             # GRADER_MAX_ATTEMPTS: failed attempts before ``evaluation_failed``
     lease_s: float = 360.0            # GRADER_LEASE_S: a claimed job nobody finished is claimed again after this long
-    max_age_s: float = 3600.0         # GRADER_MAX_AGE_S: a job tried and not graded this long after it was queued fails
+    max_age_s: float = 3600.0         # GRADER_MAX_AGE_S: a job not graded this long after its first try ended fails
 
 
 def grader_settings(env: Mapping[str, str]) -> GraderSettings:

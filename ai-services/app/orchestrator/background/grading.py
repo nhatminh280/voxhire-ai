@@ -10,8 +10,10 @@ refuses a result whose job was replaced (stale), so a job graded twice still giv
 Row states: ``queued`` (``lease_until`` = not before, or null), ``running`` (``lease_until`` = lease end; an expired
 lease is claimed again and the lost run counts as a failed attempt, ``lease_expired``), ``done``, ``failed`` (attempts
 spent, or too old), ``superseded`` (a newer evidence version of the session was queued before this one ran).
-``attempts`` counts failed attempts; a rate limit (``RateLimited``) waits without counting one, but a job that was
-tried and is still not graded ``GRADER_MAX_AGE_S`` after it was queued fails (``max_age``). Times are epoch seconds on the app's clock (never the database clock).
+``attempts`` counts failed attempts; a rate limit (``RateLimited``) waits without counting one, but a job still not
+graded ``GRADER_MAX_AGE_S`` after its first try ended without a result (``first_tried_at``: a failed or rate-limited
+attempt, or a lost lease) fails (``max_age``). Time spent waiting in the queue, or a hand-back at shutdown
+(``release``), does not start that clock. Times are epoch seconds on the app's clock (never the database clock).
 Queue methods are synchronous; callers use ``asyncio.to_thread``.
 """
 
@@ -59,6 +61,7 @@ class GradingJob(NamedTuple):
     evidence: SessionEvidence
     created_at: float
     last_error_code: str | None = None
+    first_tried_at: float | None = None  # when its first try ended without a result; None: never tried
 
 
 class GradingRow(NamedTuple):
@@ -75,6 +78,7 @@ class GradingRow(NamedTuple):
     created_at: float
     updated_at: float
     last_error_code: str | None
+    first_tried_at: float | None
 
 
 class GradingQueue(Protocol):
@@ -87,8 +91,8 @@ class GradingQueue(Protocol):
     def claim(self, n: int, now: float) -> list[GradingJob]:
         """Up to ``n`` jobs ready at ``now`` (queued and due, or running with an expired lease), by ``priority`` then
         age; each is ``running`` until ``now + lease_s``. Two claims never get the same job while its lease holds. An
-        expired lease counts as a failed attempt (``lease_expired``): its run was lost, maybe because it kills its
-        process."""
+        expired lease counts as a failed attempt (``lease_expired``, and sets ``first_tried_at`` if unset): its run
+        was lost, maybe because it kills its process."""
         ...
 
     def finish(self, job_id: str) -> None:
@@ -97,7 +101,12 @@ class GradingQueue(Protocol):
 
     def fail(self, job_id: str, error_code: str, retry_at: float | None, *, counts: bool = True) -> None:
         """A running job's attempt failed: back to ``queued`` until ``retry_at``, or ``failed`` with ``None``.
-        ``counts=False`` (a rate limit, a shutdown) leaves ``attempts`` as it is."""
+        ``counts=False`` (a rate limit) leaves ``attempts`` as it is. Sets ``first_tried_at`` if unset."""
+        ...
+
+    def release(self, job_id: str) -> None:
+        """Hand a running job back untried (shutdown): ``queued`` and claimable at once; nothing is counted or
+        recorded."""
         ...
 
     def counts(self) -> dict[str, int]:
@@ -128,7 +137,7 @@ class MemoryGradingQueue:
                 "job_id": job.job_id, "session_id": sid, "evidence_version": version, "priority": priority,
                 "status": "queued", "attempts": 0, "lease_until": None,
                 "evidence": evidence.model_dump(mode="json"), "created_at": now, "updated_at": now,
-                "last_error_code": None}
+                "last_error_code": None, "first_tried_at": None}
         return True
 
     def claim(self, n: int, now: float) -> list[GradingJob]:
@@ -137,7 +146,8 @@ class MemoryGradingQueue:
                            key=lambda r: (r["priority"], r["created_at"], r["job_id"]))[:max(n, 0)]
             for row in ready:
                 if row["status"] == "running":  # its lease ran out
-                    row.update(attempts=row["attempts"] + 1, last_error_code="lease_expired")
+                    row.update(attempts=row["attempts"] + 1, last_error_code="lease_expired",
+                               first_tried_at=row["first_tried_at"] if row["first_tried_at"] is not None else now)
                 row.update(status="running", lease_until=now + self._lease_s, updated_at=now)
             rows = [copy.deepcopy(r) for r in ready]
         return [_job(r) for r in rows]
@@ -153,9 +163,16 @@ class MemoryGradingQueue:
             row = self._rows.get(job_id)
             if row is None or row["status"] != "running":
                 return
+            now = self._clock()
             row.update(status="failed" if retry_at is None else "queued", lease_until=retry_at,
-                       attempts=row["attempts"] + (1 if counts else 0), last_error_code=error_code,
-                       updated_at=self._clock())
+                       attempts=row["attempts"] + (1 if counts else 0), last_error_code=error_code, updated_at=now,
+                       first_tried_at=row["first_tried_at"] if row["first_tried_at"] is not None else now)
+
+    def release(self, job_id: str) -> None:
+        with self._lock:
+            row = self._rows.get(job_id)
+            if row is not None and row["status"] == "running":
+                row.update(status="queued", lease_until=None, updated_at=self._clock())
 
     def counts(self) -> dict[str, int]:
         with self._lock:
@@ -192,6 +209,7 @@ class PostgresGradingQueue:
                 "lease_until timestamptz, evidence jsonb NOT NULL, created_at timestamptz NOT NULL, "
                 "updated_at timestamptz NOT NULL, last_error_code text, UNIQUE (session_id, evidence_version))"
             )
+            conn.execute(f"ALTER TABLE {self._t} ADD COLUMN IF NOT EXISTS first_tried_at timestamptz")
             conn.execute(
                 f"CREATE INDEX IF NOT EXISTS grading_jobs_ready ON {self._t} (priority, created_at) "
                 "WHERE status IN ('queued', 'running')"
@@ -228,11 +246,14 @@ class PostgresGradingQueue:
                 f"UPDATE {self._t} AS g SET status = 'running', lease_until = to_timestamp(%s), "
                 "updated_at = to_timestamp(%s), "  # SET reads the old row: an expired lease counts as an attempt
                 "attempts = g.attempts + CASE WHEN g.status = 'running' THEN 1 ELSE 0 END, "
-                "last_error_code = CASE WHEN g.status = 'running' THEN 'lease_expired' ELSE g.last_error_code END "
+                "last_error_code = CASE WHEN g.status = 'running' THEN 'lease_expired' ELSE g.last_error_code END, "
+                "first_tried_at = CASE WHEN g.status = 'running' THEN COALESCE(g.first_tried_at, to_timestamp(%s)) "
+                "ELSE g.first_tried_at END "
                 "FROM picked WHERE g.job_id = picked.job_id "
                 "RETURNING g.job_id, g.session_id, g.evidence_version, g.priority, g.attempts, g.evidence, "
-                "extract(epoch FROM g.created_at)::float8 AS created_at, g.last_error_code",
-                (now, now, n, now + self._lease_s, now),
+                "extract(epoch FROM g.created_at)::float8 AS created_at, g.last_error_code, "
+                "extract(epoch FROM g.first_tried_at)::float8 AS first_tried_at",
+                (now, now, n, now + self._lease_s, now, now),
             ).fetchall()
         jobs = [_job(r) for r in rows]
         return sorted(jobs, key=lambda j: (j.priority, j.created_at, j.job_id))
@@ -246,12 +267,22 @@ class PostgresGradingQueue:
             )
 
     def fail(self, job_id: str, error_code: str, retry_at: float | None, *, counts: bool = True) -> None:
+        now = self._clock()
         with self._pool.connection() as conn:
             conn.execute(
                 f"UPDATE {self._t} SET status = %s, lease_until = to_timestamp(%s), attempts = attempts + %s, "
-                "last_error_code = %s, updated_at = to_timestamp(%s) WHERE job_id = %s AND status = 'running'",
-                ("failed" if retry_at is None else "queued", retry_at, 1 if counts else 0, error_code,
-                 self._clock(), job_id),
+                "last_error_code = %s, updated_at = to_timestamp(%s), "
+                "first_tried_at = COALESCE(first_tried_at, to_timestamp(%s)) WHERE job_id = %s AND status = 'running'",
+                ("failed" if retry_at is None else "queued", retry_at, 1 if counts else 0, error_code, now, now,
+                 job_id),
+            )
+
+    def release(self, job_id: str) -> None:
+        with self._pool.connection() as conn:
+            conn.execute(
+                f"UPDATE {self._t} SET status = 'queued', lease_until = NULL, updated_at = to_timestamp(%s) "
+                "WHERE job_id = %s AND status = 'running'",
+                (self._clock(), job_id),
             )
 
     def counts(self) -> dict[str, int]:
@@ -271,7 +302,8 @@ def _ready(status: str, lease_until: float | None, now: float) -> bool:
 
 def _job(r: dict[str, Any]) -> GradingJob:
     return GradingJob(r["job_id"], r["session_id"], r["evidence_version"], r["priority"], r["attempts"],
-                      SessionEvidence.model_validate(r["evidence"]), float(r["created_at"]), r["last_error_code"])
+                      SessionEvidence.model_validate(r["evidence"]), float(r["created_at"]), r["last_error_code"],
+                      None if r["first_tried_at"] is None else float(r["first_tried_at"]))
 
 
 def backoff_s(failed: int) -> float:
@@ -389,19 +421,18 @@ class GraderLoop:
             await asyncio.wait([asyncio.wrap_future(f) for f in calls])
 
     async def close(self) -> None:
-        """At shutdown: claim nothing more, cancel the job tasks and hand their jobs back at once (not counted), so the
-        next process need not wait out the lease. A call already inside the LLM cannot be stopped; its thread ends on
-        its own and its result is dropped."""
+        """At shutdown: claim nothing more, cancel the job tasks and hand their jobs back at once (``release``: not
+        counted, no error recorded, the age clock not started), so the next process need not wait out the lease. A call
+        already inside the LLM cannot be stopped; its thread ends on its own and its result is dropped."""
         self._closed = True
         tasks = dict(self._tasks)
         for task in tasks.values():
             task.cancel()
         if tasks:
             await asyncio.wait(list(tasks.values()))
-        now = self._clock()
         for job_id in tasks:
             try:
-                await asyncio.to_thread(self._queue.fail, job_id, "shutdown", now, counts=False)
+                await asyncio.to_thread(self._queue.release, job_id)
             except Exception as exc:  # its lease runs out instead
                 logger.warning("grading: job %s not handed back at shutdown (%s)", job_id, type(exc).__name__)
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -442,9 +473,9 @@ class GraderLoop:
         if job.attempts >= self._settings.max_attempts:  # spent: lost leases, or a crash before it could answer
             await self._give_up(job, job.last_error_code or "max_attempts", counts=False)
             return
-        # Tried, and still not graded long after it was queued (rate limits, which count no attempt): give up. A job
-        # that only waited in a long queue (never tried) is not failed for that.
-        if job.last_error_code is not None and self._clock() - job.created_at >= self._settings.max_age_s:
+        # Still not graded long after its first try ended without a result (rate limits count no attempt): give up.
+        # Waiting in a long queue, or a hand-back at shutdown, does not start this clock.
+        if job.first_tried_at is not None and self._clock() - job.first_tried_at >= self._settings.max_age_s:
             logger.warning("grading: job %s of session %s too old, last error %s (max_age)", job.job_id,
                            job.session_id, job.last_error_code)
             self._errors["max_age"] += 1

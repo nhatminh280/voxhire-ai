@@ -202,9 +202,11 @@ def test_expired_lease_is_claimed_again(queue_env):
     queue.enqueue(job(p + "s1", 1, 1), evidence(p + "s1", 1), 0)
     (first,) = queue.claim(5, clock())
     assert queue.claim(5, clock() + SETTINGS.lease_s - 1) == []  # leased: nobody else takes it
+    assert first.first_tried_at is None  # a claim alone starts no age clock
     (again,) = queue.claim(5, clock() + SETTINGS.lease_s)  # its grader died: the lease ran out
     # a lost lease counts as a failed attempt: a job that kills its process is not retried forever
     assert (again.job_id, again.attempts, again.last_error_code) == (first.job_id, 1, "lease_expired")
+    assert again.first_tried_at == clock() + SETTINGS.lease_s
     queue.finish(first.job_id)
     assert queue.claim(5, clock() + 10 * SETTINGS.lease_s) == []
     # a failed attempt waits for its retry time, and counts
@@ -213,13 +215,19 @@ def test_expired_lease_is_claimed_again(queue_env):
     queue.fail(j.job_id, "timeout", clock() + 30)
     assert queue.claim(5, clock() + 29) == []
     (retry,) = queue.claim(5, clock() + 30)
-    assert (retry.attempts, retry.last_error_code) == (1, "timeout")
+    assert (retry.attempts, retry.last_error_code, retry.first_tried_at) == (1, "timeout", clock())
     queue.fail(retry.job_id, "rate_limited", clock() + 40, counts=False)
     (retry,) = queue.claim(5, clock() + 40)
     assert retry.attempts == 1
-    queue.fail(retry.job_id, "shutdown", clock() + 40, counts=False)  # handed back: claimable at once, not counted
+    queue.release(retry.job_id)  # handed back at shutdown: claimable at once, nothing counted or recorded
     (retry,) = queue.claim(5, clock() + 40)
-    assert retry.attempts == 1
+    assert (retry.attempts, retry.last_error_code, retry.first_tried_at) == (1, "rate_limited", clock())
+    queue.enqueue(job(p + "s3", 1, 1), evidence(p + "s3", 1), 0)
+    (fresh,) = queue.claim(5, clock() + 50)
+    queue.release(fresh.job_id)
+    (fresh,) = queue.claim(5, clock() + 50)
+    assert (fresh.job_id, fresh.attempts, fresh.last_error_code, fresh.first_tried_at) == (p + "s3:j1", 0, None, None)
+    queue.finish(fresh.job_id)
     queue.fail(retry.job_id, "timeout", None)  # given up
     assert queue.claim(5, clock() + 10 * SETTINGS.lease_s) == []
     assert queue.counts() == {"queued": 0, "running": 0}
@@ -395,6 +403,39 @@ async def test_backlog_alone_does_not_fail_a_job_by_age(tmp_path):
     assert await loop.run_once() == 1
     await asyncio.wait_for(loop.settle(), WAIT_S)
     assert await state_of(store, sid) == "completed"
+
+
+async def test_old_backlog_job_handed_back_at_shutdown_keeps_its_retries(tmp_path):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    clock.advance(2 * SETTINGS.max_age_s)  # waited 2 h in a long queue
+    stopped = GatedInspector()
+    deploy = GraderLoop(store.grading, store, lambda: stopped, SETTINGS, clock=clock)
+    assert await deploy.run_once() == 1
+    await started(stopped, 1)
+    await asyncio.wait_for(deploy.close(), WAIT_S)  # a deploy: the job goes back, untried
+    stopped.release.set()
+    inspector = GatedInspector(failures=[RuntimeError("x"), RuntimeError("y")], gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)
+    for wait in (30, 120, 0):  # all three attempts, as for any job
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+        clock.advance(wait)
+    assert len(inspector.calls) == 3 and await state_of(store, sid) == "completed"
+
+
+async def test_old_backlog_job_with_one_transient_error_keeps_its_retries(tmp_path):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    clock.advance(2 * SETTINGS.max_age_s)
+    inspector = GatedInspector(failures=[RuntimeError("x")], gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    clock.advance(30)
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert len(inspector.calls) == 2 and await state_of(store, sid) == "completed"
 
 
 async def test_spent_budget_is_a_counted_failure(tmp_path):
