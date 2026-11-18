@@ -372,9 +372,6 @@ class SessionStore(SweepMixin):
             if ev.type == "job_lost" and all(j.job_id != ev.job_id for j in self._lost_turn_jobs(interview_id, ctx, now)):
                 view = await self._view(session, index=True)  # it ran on, or its result came first
                 return view.model_copy(update={"rejected": ["job_lost: not due"]})
-            if ev.type == "tick" and caller == "sweeper" and self._tick_not_due(ctx, now):
-                return (await self._reply(interview_id, await self._view(session, index=True), backend=True,
-                                          event_id=ev.event_id)).model_copy(update={"idle": True})
             first: Event | None = None  # held lines applied on their own before this event
             if interview_id in self._held or ev.type == "candidate_spoke":
                 due = ctx.deadline is not None and now >= ctx.deadline
@@ -653,14 +650,14 @@ class SessionStore(SweepMixin):
         return [j for j in ctx.pending_jobs if j.kind == "agent_turn" and now >= j.issued_at + timeout
                 and not self.jobs.is_running(interview_id, j.job_id)]
 
-    def _tick_not_due(self, ctx: InterviewContext, now: float) -> bool:
-        """A sweeper tick for a session with a pending AI-turn job whose row was due for that job only: a tick would
-        reach an AI session the sweeper never ticks in a part (it would ignore the "do not talk over the candidate"
-        rule), so nothing is applied."""
-        if not any(j.kind == "agent_turn" for j in ctx.pending_jobs):
-            return False
+    def _sweeper_ticks(self, ctx: InterviewContext, now: float) -> bool:
+        """Whether the sweeper may tick this session now: a tick is due (``tick_due_at``). A screening/ai session inside a
+        part has none, because a tick would ignore the "do not talk over the candidate" rule (nudges, warnings); its row
+        is due for a lost AI-turn job only, or is stale. Read under the lock, in ``_sweep_lost_job``."""
+        if not ai_speaks(ctx):
+            return True  # everything else keeps the old rule: the row said a tick is due, the FSM checks
         due = tick_due_at(ctx, self._rules)
-        return due is None or now < due
+        return due is not None and now >= due
 
     def _track_turn_job(self, ctx: InterviewContext) -> None:
         """Under the lock, from the ctx a view is built of: remember the session's pending AI-turn job, and wake the

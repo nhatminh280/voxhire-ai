@@ -172,23 +172,56 @@ def test_sweep_due_at_includes_the_job_timeout():
     assert sweep_due_at(c, RULES, 60.0) is None
 
 
-async def test_sweeper_tick_does_not_reach_an_ai_session_for_its_job(shared, clock):
-    """The row is due for the job only: the tick the sweeper sends with it must change nothing (the silence nudge of
-    an AI session is the worker's)."""
-    store, gate, job = await _opening_job_in_flight(shared)
+async def _silent_candidate_in_qa(shared, clock) -> tuple[SessionStore, GatedInterview]:
+    """Q&A with the first question delivered and no job pending; the gate is shut for the next job."""
+    store, gate, _ = await _opening_job_in_flight(shared)
     gate.release.set()
     await asyncio.wait_for(store.jobs.settle(SID), BOUND)
     await store.send(SID, {"type": "tick"}, caller="worker")
     gate.release.clear()
-    clock.advance(RULES.qa_silence_s + 1)  # the silence nudge is due, but a worker's to make
+    return store, gate
+
+
+async def test_sweeper_never_ticks_an_ai_part(shared, clock):
+    """``tick_due_at`` is ``None`` inside an AI part: a due row there (stale, or for a job that is gone) is rewritten,
+    not ticked, though the silence nudge is due. The nudge is the worker's."""
+    store, gate = await _silent_candidate_in_qa(shared, clock)
+    shared.registry.upsert_open(SID, "in_qa", clock(), "screening")  # a stale row, due
+    clock.advance(RULES.qa_silence_s + 1)  # the nudge is due
     assert (await _ctx(store)).pending_jobs == []
-    view = await store.send(SID, {"type": "tick"}, caller="sweeper")
-    assert view.idle is False  # no pending job: the old rule, the tick is applied (a nudge job starts)
+    assert (await store.sweep_due()).ticked == 0  # (the silent worker is noticed, as ever)
+    assert (await _ctx(store)).pending_jobs == []
+    await store.sweep_due()  # the rewrite of the stale row
+    assert shared.registry.due(clock()) == []
+    ticked = await store.send(SID, {"type": "tick"}, caller="backend")  # any other caller's tick does start it
+    assert not ticked.idle
     (nudge,) = (await _ctx(store)).pending_jobs
     assert nudge.trigger == "qa_silence"
-    clock.advance(1)
-    stale = await store.send(SID, {"type": "tick"}, caller="sweeper")
-    assert stale.idle and (await _ctx(store)).pending_jobs == [nudge]  # a pending job, no tick due: nothing applied
+
+
+async def test_job_landing_between_the_job_check_and_the_tick_is_no_tick(shared, clock, monkeypatch):
+    """A job runs past its timeout, so its row is due. The sweep sees it running and leaves it; its result lands
+    before the sweeper's tick, which then finds no pending job but a nudge due: still nothing is applied."""
+    store, gate = await _silent_candidate_in_qa(shared, clock)
+    await store.send(SID, {"type": "candidate_spoke", "text": "em dung index"}, caller="backend")
+    await gate.wait_entered()
+    (job,) = (await _ctx(store)).pending_jobs
+    clock.advance(TIMEOUT_S)  # past the timeout; the job is running in this process
+    real = store._sweep_lost_job
+
+    async def check_then_land(session_id):
+        await real(session_id)  # sees the job running: nothing lost
+        assert (await _ctx(store)).pending_jobs == [job]
+        gate.release.set()
+        await asyncio.wait_for(store.jobs.settle(SID), BOUND)  # the result lands now
+        clock.advance(RULES.qa_silence_s + 1)  # ... and the nudge it leaves behind is due when the tick comes
+
+    monkeypatch.setattr(store, "_sweep_lost_job", check_then_land)
+    gate.calls.clear()
+    await store.sweep_due()
+    ctx = await _ctx(store)
+    assert ctx.pending_jobs == [] and gate.calls == []  # no nudge job was asked for
+    assert ctx.transcript.turns[-1].role == "agent"
 
 
 def _lost(c, job, at):

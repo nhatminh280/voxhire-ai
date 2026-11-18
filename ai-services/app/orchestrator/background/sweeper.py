@@ -86,9 +86,9 @@ class SweepMixin:
         ticked = 0
         for session_id in ids:
             try:
-                await self._sweep_lost_job(session_id)
-                view = await self.send(session_id, {"type": "tick"}, caller="sweeper")
-                ticked += 0 if view.idle else 1  # a stale row (the session was not due after all) is not a tick
+                if await self._sweep_lost_job(session_id):
+                    view = await self.send(session_id, {"type": "tick"}, caller="sweeper")
+                    ticked += 0 if view.idle else 1  # a stale row (the session was not due after all) is not a tick
                 self._sweep_failures.pop(session_id, None)
             except KeyError:  # no checkpoint any more: nothing to tick, and the row would be tried every round
                 self._indexed.pop(session_id, None)
@@ -102,19 +102,26 @@ class SweepMixin:
                                  failures)
         return SweepResult(ticked=ticked, worker_lost=await self._sweep_worker_lost())
 
-    async def _sweep_lost_job(self, session_id: str) -> None:
+    async def _sweep_lost_job(self, session_id: str) -> bool:
         """Send ``job_lost`` for the session's AI-turn job when nobody in this process runs it and it is past its
         timeout (the server restarted, or the job was cancelled at shutdown); the first loss issues the turn again,
         the second is an agent failure (FSM). The store decides again under the lock, so a job that finished or
-        started running meanwhile is left alone. A failure (no checkpoint, a bad write) is the caller's to handle."""
+        started running meanwhile is left alone. Returns whether the sweeper may tick the session (``_sweeper_ticks``,
+        decided under the same lock: a result landing after it cannot make a tick due). A failure (no checkpoint, a bad
+        write) is the caller's to handle."""
         async with self._lock(session_id):
             ctx = await self._ctx(await self._open(session_id))
-            lost = self._lost_turn_jobs(session_id, ctx, self._clock())
+            now = self._clock()
+            lost = self._lost_turn_jobs(session_id, ctx, now)
+            ticks = self._sweeper_ticks(ctx, now)
+            if not ticks and not any(j.kind == "agent_turn" for j in ctx.pending_jobs):
+                self._unindexed.add(session_id)  # a stale row (its job is gone): the next round rewrites it
         for job in lost:
             view = await self.send(session_id, {"type": "job_lost", "job_id": job.job_id}, caller="sweeper")
             if not view.rejected:
                 logger.warning("sweep: job %s of session %s lost (attempt %d), %s", job.job_id, session_id,
                                job.attempt, "failed" if job.attempt >= 2 else "issued again")
+        return ticks
 
     async def _sweep_worker_lost(self) -> int:
         """Send ``worker_lost`` to each watched session whose worker has been quiet long enough; how many were applied.
