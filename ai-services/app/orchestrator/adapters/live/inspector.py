@@ -54,13 +54,15 @@ from app.infra.llm import get_agent_runner
 from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
 from app.llm.client import LlmClient
-from app.llm.errors import LlmBudgetExceeded, LlmTransportError
+from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmTransportError
 from app.llm.settings import LlmSettings, load_settings
 from app.orchestrator.adapters.mock.inspector import MockInspector
-from app.orchestrator.ports import RateLimited
+from app.orchestrator.ports import ProviderUnavailable, RateLimited
 from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
 
 logger = logging.getLogger(__name__)
+
+_REFUSED_STATUS = frozenset({401, 402, 403})  # the provider refuses every call: auth or no credit, not this session
 
 NOT_ASSESSED = "không được đánh giá trong buổi này"
 _LANGUAGES = ("vi", "en")
@@ -462,14 +464,15 @@ class LiveInspector:
         """v2 (``InspectorPort.evaluate_session``): grade one session from its content only.
 
         One JSON call through ``LlmClient``, so the session Budget and CallLogger apply (B7). OA numbers come from the
-        quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``; any other
-        failure propagates as an ordinary error, including a spent budget. Runs in a worker thread, not in an event loop.
+        quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``; a 401, 402 or
+        403 (no credit, a bad key) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits);
+        any other failure propagates as an ordinary error, including a spent budget. Runs in a worker thread, not in an event loop.
         """
         if get_agent_runner("inspector") is not None:  # LLM_PROVIDER=mock: the fixed mock grade, no model call
             return MockInspector().evaluate_session(evidence)
-        client = self._session_llm()
-        model = client.settings.for_agent("inspector").model
         try:
+            client = self._session_llm()  # settings load and the model lookup can raise LlmConfigError too
+            model = client.settings.for_agent("inspector").model
             sheet, _ = client.call_with_record(
                 "inspector",
                 build_messages(evidence),
@@ -479,7 +482,13 @@ class LiveInspector:
         except LlmTransportError as exc:
             if exc.status_code == 429:
                 raise RateLimited() from exc
+            if exc.status_code in _REFUSED_STATUS:
+                logger.warning("inspector %s: provider refuses every call status=%s", evidence.session_id, exc.status_code)
+                raise ProviderUnavailable() from exc
             raise
+        except LlmConfigError as exc:  # e.g. the API key is missing: the same for every session
+            logger.warning("inspector %s: provider refuses every call status=config", evidence.session_id)
+            raise ProviderUnavailable() from exc
         contract = build_contract(evidence, sheet, model=model)
         sc = contract.scorecard
         logger.info(

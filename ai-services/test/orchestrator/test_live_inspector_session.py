@@ -18,9 +18,9 @@ from app.contracts import (
     ScoreColumn,
     SessionEvidence,
 )
-from app.llm.errors import LlmBudgetExceeded, LlmTransportError
+from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmTransportError
 from app.orchestrator.adapters.live.inspector import LiveInspector
-from app.orchestrator.ports import RateLimited
+from app.orchestrator.ports import ProviderUnavailable, RateLimited
 
 
 @pytest.fixture(autouse=True)
@@ -121,6 +121,44 @@ def test_provider_429_becomes_rate_limited():
     llm = FakeLlm(error=LlmTransportError("HTTP 429: slow down", status_code=429))
     with pytest.raises(RateLimited):
         LiveInspector(llm=llm).evaluate_session(screening())
+
+
+@pytest.mark.parametrize("status", [401, 402, 403])
+def test_provider_refusing_every_call_becomes_provider_unavailable(status):
+    # I5: no credit / a bad key: every session would be refused, so the queue must wait, not count an attempt.
+    original = LlmTransportError(f"HTTP {status}: refused", status_code=status)
+    with pytest.raises(ProviderUnavailable) as info:
+        LiveInspector(llm=FakeLlm(error=original)).evaluate_session(screening())
+    assert info.value.__cause__ is original
+    assert not isinstance(info.value, RateLimited)
+
+
+def test_missing_api_key_becomes_provider_unavailable():
+    original = LlmConfigError("environment variable for the API key is not set")
+    with pytest.raises(ProviderUnavailable) as info:
+        LiveInspector(llm=FakeLlm(error=original)).evaluate_session(screening())
+    assert info.value.__cause__ is original
+
+
+def test_429_stays_rate_limited_and_500_stays_the_original_error():
+    with pytest.raises(RateLimited):
+        LiveInspector(llm=FakeLlm(error=LlmTransportError("x", status_code=429))).evaluate_session(screening())
+    original = LlmTransportError("HTTP 500: boom", status_code=500)
+    with pytest.raises(LlmTransportError) as info:
+        LiveInspector(llm=FakeLlm(error=original)).evaluate_session(screening())
+    assert info.value is original
+
+
+def test_provider_unavailable_logs_one_warning_with_the_session_id_and_status_only(caplog):
+    secret = "sk-SECRET-KEY-VALUE"
+    error = LlmTransportError(f"HTTP 401: bad key {secret}", status_code=401)
+    with caplog.at_level(logging.INFO, logger="app.orchestrator.adapters.live.inspector"):
+        with pytest.raises(ProviderUnavailable):
+            LiveInspector(llm=FakeLlm(error=error)).evaluate_session(screening())
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    text = warnings[0].getMessage()
+    assert "s-1" in text and "401" in text and secret not in text
 
 
 def test_other_transport_error_stays_an_ordinary_error():
