@@ -8,6 +8,7 @@ from app.agents.inspector.domain.session_eval import (
     PROMPT_VERSION,
     SessionSheet,
     SheetColumn,
+    SheetQuestion,
     build_contract,
     build_messages,
 )
@@ -200,3 +201,76 @@ def test_oa_user_message_lists_ac_per_problem():
     status = json.loads(user)["code_status"]
     assert {"problem_id": "p1", "ac": False} in status
     assert {"problem_id": "p2", "ac": None} in status  # no judge result: neither AC nor not
+
+
+def _q(question_id, score, quote=None) -> SheetQuestion:
+    return SheetQuestion(question_id=question_id, score=score, rationale="r", evidence=quote)
+
+
+def screening_ai_with_questions() -> SessionEvidence:
+    """q1 asked (has an id), q2 not asked, q3 asked but with no id."""
+    base = screening()
+    questions = [
+        EvidenceQuestion(id="q1", text="Cau 1", competency="problem_solving", source="hr", asked=True, asked_at_s=40),
+        EvidenceQuestion(id="q2", text="Cau 2", competency="communication", source="hr", asked=False),
+        EvidenceQuestion(id=None, text="Cau 3", competency="communication", source="hr", asked=True, asked_at_s=60),
+    ]
+    return base.model_copy(update={"questions": questions})
+
+
+def test_question_scores_only_for_asked_questions_with_an_id():
+    sheet = SessionSheet(
+        headline="h", summary="s",
+        questions=[_q("q1", 4, "Toi do log truoc"), _q("q2", 3), _q(None, 2), _q("q9", 5)],
+    )
+    contract = build_contract(screening_ai_with_questions(), sheet, model="m")
+    assert [(r.question_id, r.score) for r in contract.question_scores] == [("q1", 4)]
+    assert contract.question_scores[0].evidence == "Toi do log truoc"
+
+
+def test_question_quote_that_does_not_match_is_dropped_but_score_kept():
+    sheet = SessionSheet(questions=[_q("q1", 4, "khong co trong transcript")])
+    (row,) = build_contract(screening_ai_with_questions(), sheet, model="m").question_scores
+    assert row.evidence is None and row.score == 4
+
+
+def test_question_scores_empty_outside_screening_ai():
+    sheet = SessionSheet(questions=[_q("q1", 4)])
+    quan_sat = screening_ai_with_questions().model_copy(update={"mode": "quan_sat"})
+    assert build_contract(quan_sat, sheet, model="m").question_scores == []
+    assert build_contract(oa(), sheet, model="m").question_scores == []
+
+
+def test_question_scores_do_not_change_the_overall_score():
+    columns = _sheet(_col("problem_solving", 4.0, quote="chay lai test"))
+    without = build_contract(screening_ai_with_questions(), columns, model="m")
+    with_rows = build_contract(
+        screening_ai_with_questions(),
+        columns.model_copy(update={"questions": [_q("q1", 1)]}),
+        model="m",
+    )
+    assert with_rows.question_scores and not without.question_scores
+    assert with_rows.scorecard.overall_score == without.scorecard.overall_score
+
+
+def test_bad_question_row_is_dropped_alone():
+    rows = [{"question_id": "q1", "score": 9}, {"question_id": "q1", "score": 3}]
+    sheet = SessionSheet.model_validate({"questions": rows})
+    assert [r.score for r in sheet.questions] == [3]
+
+
+def test_first_row_wins_for_a_repeated_question():
+    sheet = SessionSheet(questions=[_q("q1", 2), _q("q1", 5)])
+    assert [r.score for r in build_contract(screening_ai_with_questions(), sheet, model="m").question_scores] == [2]
+
+
+def test_v2_markdown_has_no_recommendation_label():
+    contract = build_contract(screening(), _sheet(_col("problem_solving", 4.0, quote="chay lai test")), model="m")
+    assert "Khuyến nghị:" not in contract.report_markdown["vi"]
+    assert "**Recommendation:**" not in contract.report_markdown["en"]
+    assert "Điểm tổng:" in contract.report_markdown["vi"]  # the overall stays; the Orchestrator rewrites its value
+
+
+def test_question_instructions_only_for_screening_ai():
+    assert "question_id" in build_messages(screening_ai_with_questions())[0]["content"]
+    assert "question_id" not in build_messages(oa())[0]["content"]

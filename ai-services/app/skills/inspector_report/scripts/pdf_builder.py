@@ -818,8 +818,12 @@ def build_markdown(
     integ: IntegritySummary | None,
     language: str = "en",
     coverage: CoverageSummary | None = None,
+    show_recommendation: bool = True,
 ) -> str:
     """Markdown report for DB storage, preview, and full-text search.
+
+    ``show_recommendation=False`` leaves the Recommendation label out of the header (v2 reports: the Orchestrator writes
+    the pass / fail result by HR's threshold there instead).
 
     Section order: summary, competency profile, coding assessment (when
     present), strengths & concerns, integrity (when ``integ`` is given),
@@ -837,12 +841,13 @@ def build_markdown(
     idx  = 1 if lang == "vi" else 0
     rec_lbl   = _REC.get(sc.recommendation.value, ("—", "—", None))[idx]
     track_lbl = _TRACK.get(_track_val(sc), ("Technical", "Kỹ thuật"))[idx]
+    rec_seg   = f"**{t['md_rec']}:** {rec_lbl}  ·  " if show_recommendation else ""
 
     lines = [
         f"# {t['md_title']}  —  {sc.candidate_name}",
         f"**{t['md_position']}:** {sc.position or '—'}  ·  "
         f"**{t['track']}:** {track_lbl}  ·  "
-        f"**{t['md_rec']}:** {rec_lbl}  ·  "
+        f"{rec_seg}"
         f"**{t['md_overall']}:** {sc.overall_score:.1f} / 5",
         "",
         f"> *{sc.headline}*",

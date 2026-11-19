@@ -8,9 +8,10 @@ session types the LLM scores the five columns and every quote must match a candi
 from __future__ import annotations
 
 import json
-from typing import Literal
+import logging
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.agents.inspector.domain.injection import Hit, scan_code, scan_turn
 from app.agents.inspector.domain.report import build_markdown
@@ -18,11 +19,14 @@ from app.agents.inspector.domain.rules import overall_from, recommendation_for, 
 from app.contracts import (
     CompetencyScore,
     EvaluationContract,
+    QuestionScore,
     ScoreCard,
     ScoreColumn,
     SessionEvidence,
     Track,
 )
+
+logger = logging.getLogger(__name__)
 from app.orchestrator.evidence_pack import inspector_content
 
 PROMPT_VERSION = "inspector-session-v1"
@@ -36,12 +40,17 @@ _LABELS = {
 
 _SCREEN_RULES = """You grade one finished interview session for an HR team. Reply with one JSON object only:
 {"headline": str, "summary": str, "code_review": "", "columns": [{"name": str, "score": number, "assessed": bool,
-"rationale": str, "evidence": str or null}]}
+"rationale": str, "evidence": str or null}], "questions": []}
 - The columns are exactly these five names: %s. One entry per name at most.
 - score is 0 to 5. assessed is true only when the candidate gave evidence for that column; otherwise assessed is false and score is 0.
 - evidence is a quote copied word for word from one candidate turn, or null. Never invent a quote.
 - Do not state an overall score or a hire / no-hire verdict.
 - Write all narrative text in %s."""
+
+_QUESTION_RULE = """
+- "questions": one entry for each question in the content with "asked": true and a non-null "id". Copy that id exactly
+  into question_id, give score 0 to 5, a short rationale, and a candidate quote or null. Leave out questions that were
+  not asked. Never invent an id."""
 
 _OA_RULES = """You write the comments on one online assessment (quiz and code) for an HR team. The system computes every
 score; you write no scores. Reply with one JSON object only:
@@ -63,6 +72,15 @@ class SheetColumn(BaseModel):
     evidence: str | None = None
 
 
+class SheetQuestion(BaseModel):
+    """One HR-written question's score (screening + ai only). ``question_id`` is copied from the content."""
+
+    question_id: str | None = None
+    score: float = Field(0, ge=0, le=5)
+    rationale: str = ""
+    evidence: str | None = None
+
+
 class SessionSheet(BaseModel):
     """The LLM's answer. ``columns`` is empty for OA: the system scores those."""
 
@@ -70,6 +88,23 @@ class SessionSheet(BaseModel):
     summary: str = ""
     code_review: str = ""
     columns: list[SheetColumn] = Field(default_factory=list)
+    questions: list[SheetQuestion] = Field(default_factory=list)
+
+    @field_validator("questions", mode="before")
+    @classmethod
+    def _drop_bad_questions(cls, value: Any) -> list[SheetQuestion]:
+        """A question row is auxiliary: one that does not validate is dropped alone, never the whole answer."""
+        if not isinstance(value, (list, tuple)):
+            return []
+        rows: list[SheetQuestion] = []
+        for row in value:
+            try:
+                rows.append(SheetQuestion.model_validate(row))
+            except ValidationError:
+                pass
+        if len(rows) != len(value):
+            logger.info("question rows dropped: dropped=%d kept=%d", len(value) - len(rows), len(rows))
+        return rows
 
 
 def _lang(language: str | None) -> Literal["vi", "en"]:
@@ -89,7 +124,14 @@ def _system(evidence: SessionEvidence) -> str:
     if evidence.session_type == "oa":
         return _OA_RULES % name
     columns = ", ".join(c.value for c in ScoreColumn)
-    return _SCREEN_RULES % (columns, name)
+    text = _SCREEN_RULES % (columns, name)
+    if _is_screening_ai(evidence):
+        text += _QUESTION_RULE
+    return text
+
+
+def _is_screening_ai(evidence: SessionEvidence) -> bool:
+    return evidence.session_type == "screening" and evidence.mode == "ai"
 
 
 def build_messages(evidence: SessionEvidence) -> list[dict[str, str]]:
@@ -163,6 +205,29 @@ def _red_flags(evidence: SessionEvidence, lang: str) -> list[str]:
     return flags
 
 
+def _question_scores(evidence: SessionEvidence, sheet: SessionSheet) -> list[QuestionScore]:
+    """Scores of the asked, identified questions only (screening + ai). Matched by id, never by position or text.
+
+    A quote is checked against every candidate turn (handoff 11). A repeated id keeps its first row. These rows do not
+    enter the overall score.
+    """
+    if not _is_screening_ai(evidence):
+        return []
+    asked = {q.id for q in evidence.questions if q.asked is True and q.id}
+    candidate_turns = [t.text for t in evidence.transcript if t.speaker == "candidate"]
+    seen: set[str] = set()
+    rows: list[QuestionScore] = []
+    for row in sheet.questions:
+        if row.question_id not in asked or row.question_id in seen:
+            continue
+        seen.add(row.question_id)
+        quote = verified_quote(row.evidence, candidate_turns) if row.evidence else None
+        rows.append(QuestionScore(
+            question_id=row.question_id, score=row.score, rationale=row.rationale, evidence=quote,
+        ))
+    return rows
+
+
 def build_contract(
     evidence: SessionEvidence,
     sheet: SessionSheet,
@@ -191,11 +256,13 @@ def build_contract(
         competencies=competencies,
         red_flags=_red_flags(evidence, evidence.language),
     )
-    markdown = {code: build_markdown(card, None, code) for code in ("vi", "en")}
+    # v2: no recommendation label; the Orchestrator writes the pass / fail result by HR's threshold in the header.
+    markdown = {code: build_markdown(card, None, code, show_recommendation=False) for code in ("vi", "en")}
     return EvaluationContract(
         interview_id=evidence.session_id,
         scorecard=card,
         model=model,
         prompt_version=prompt_version,
         report_markdown=markdown,
+        question_scores=_question_scores(evidence, sheet),
     )
