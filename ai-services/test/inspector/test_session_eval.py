@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v6"
+    assert PROMPT_VERSION == "inspector-session-v7"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -378,6 +378,32 @@ def test_screening_ai_prompt_has_no_human_rule_and_scores_asked_dont_know_as_one
     assert "asked is null" not in system
     assert "scores 1; 0 is never used for an asked question" in system  # F2: real run gave 0.0 to "không biết"
     assert "scores 1; 0 is never used" not in build_messages(oa())[0]["content"]
+
+
+def _flat(evidence) -> str:
+    return " ".join(build_messages(evidence)[0]["content"].split())
+
+
+def test_screening_ai_prompt_floors_a_probed_unanswered_column_at_1_to_2():
+    # Review Minor 1: the same floor as the human rule, so the column is never scored 0 while assessed.
+    assert "the column IS assessed (assessed true) with a low score (1–2, never 0)" in _flat(screening_ai_with_questions())
+
+
+def test_human_rule_names_the_rule_it_replaces():
+    # Review Minor 2: "the question-based rule above" was ambiguous: the assessed rule is the one that does not apply.
+    human = screening().model_copy(update={"session_type": "human", "mode": None})
+    for evidence in (screening().model_copy(update={"mode": "quan_sat"}), human):
+        flat = _flat(evidence)
+        assert 'The "assessed:" rule above, which counts asked questions, does not apply' in flat
+        assert "question-based rule" not in flat
+
+
+def test_oa_prompt_length_rules_do_not_contradict():
+    # Review Minor 8: the summary is 2 to 4 sentences; the 30-word cap is for each code_review comment only.
+    flat = _flat(oa())
+    assert "in 2 to 4 sentences" in flat
+    assert "Keep each comment on a problem in code_review to 30 words or less" in flat
+    assert "Keep each comment to 30 words" not in flat
 
 
 def test_oa_prompt_does_not_ask_for_a_headline_that_is_thrown_away():
