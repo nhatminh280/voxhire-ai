@@ -43,10 +43,14 @@ _JUDGE_REASON = {
     "judge_error": {"vi": "judge lỗi", "en": "judge error"},
     "timeout": {"vi": "hết giờ", "en": "judge timed out"},
     "none": {"vi": "chưa có kết quả", "en": "no judge result"},
+    "no_tests": {"vi": "không có test nào chạy", "en": "no tests ran"},
+    "no_code": {"vi": "không nộp code", "en": "no code submitted"},
 }
+# Code-made coverage flags are a system gap, not candidate behaviour: the prefix says so (M-4).
 _JUDGE_FLAG = {
-    "vi": "Bài {i}: {reason}, không tính vào điểm giải quyết vấn đề. Điểm buổi này chỉ tính các bài đã có điểm.",
-    "en": "Problem {i}: {reason}; it is not in the problem-solving score. The score covers only the problems that have one.",
+    "vi": "[Hệ thống] Bài {i}: {reason}, không tính vào điểm giải quyết vấn đề. Điểm buổi này chỉ tính các bài đã có điểm.",
+    "en": "[System] Problem {i}: {reason}; it is not in the problem-solving score. "
+          "The score covers only the problems that have one.",
 }
 
 _SCREEN_RULES = """You grade one finished interview session for an HR team. Reply with one JSON object only:
@@ -189,12 +193,24 @@ def _lang(language: str | None) -> Literal["vi", "en"]:
     return "vi" if str(language or "").lower().startswith("vi") else "en"
 
 
+def _no_tests_ran(judge) -> bool:
+    """True when the judge's groups hold no test at all (none, or every group 0/0): there is nothing to score or pass."""
+    return sum(g.total for g in judge.groups.values()) == 0
+
+
+def _judge_score(item) -> float | None:
+    """The judge's 0-100 score when it counts toward problem_solving, else None (no judge, a failed or late judge,
+    no score, or no test ran). ``_oa_columns`` and ``_judge_flags`` both read this, so score and flag always agree."""
+    judge = item.judge
+    if judge is None or judge.status != "ok" or judge.score is None or _no_tests_ran(judge):
+        return None
+    return judge.score
+
+
 def _ac(item) -> bool | None:
     """True: every judge group passed. False: some did not. None: no judge result (not AC, not failed)."""
     judge = item.judge
-    if judge is None or judge.status != "ok" or not judge.groups:
-        return None
-    if sum(g.total for g in judge.groups.values()) == 0:  # no test ran at all: not AC
+    if judge is None or judge.status != "ok" or _no_tests_ran(judge):  # no test ran at all: not AC
         return None
     return all(g.passed == g.total for g in judge.groups.values())
 
@@ -239,7 +255,7 @@ def _oa_columns(evidence: SessionEvidence, lang: str) -> dict[str, CompetencySco
             score=round(quiz.correct / quiz.total * 5, 2),
             rationale=_LABELS["quiz"][lang].format(c=quiz.correct, t=quiz.total),
         )
-    judged = [c.judge.score for c in evidence.coding if c.judge is not None and c.judge.status == "ok" and c.judge.score is not None]
+    judged = [score for score in map(_judge_score, evidence.coding) if score is not None]
     if judged:
         average = sum(judged) / len(judged)
         cols[ScoreColumn.problem_solving.value] = CompetencyScore(
@@ -293,9 +309,16 @@ def _judge_flags(evidence: SessionEvidence, lang: str) -> list[str]:
     """One red flag per OA problem without a judge score: the verdict then covers only the problems that have one."""
     flags = []
     for i, item in enumerate(evidence.coding, start=1):
-        if item.judge is not None and item.judge.status == "ok" and item.judge.score is not None:
+        if _judge_score(item) is not None:
             continue
-        status = item.judge.status if item.judge is not None else "none"
+        if item.judge is None:
+            status = "none"
+        elif item.judge.status == "ok":
+            status = "no_tests" if _no_tests_ran(item.judge) else "none"  # ok without a score: no result
+        else:
+            status = item.judge.status
+        if status in ("none", "no_tests") and not (item.final_code or "").strip():
+            status = "no_code"  # nothing was submitted: say that, not "no result"
         reason = _JUDGE_REASON.get(status, _JUDGE_REASON["none"])[lang]
         flags.append(_JUDGE_FLAG[lang].format(i=i, reason=reason))
     return flags

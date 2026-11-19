@@ -434,3 +434,71 @@ def test_a_judge_with_no_tests_is_not_ac():
     ev = ev.model_copy(update={"coding": [p1]})
     code_status = json.loads(build_messages(ev)[1]["content"])["code_status"]
     assert code_status == [{"problem_id": "p1", "ac": None}]
+
+
+# ----- judge coverage (M-4 / M-5 / M-6 / M-7) ------------------------------------------------------------------
+
+
+def _flags(evidence) -> list[str]:
+    return build_contract(evidence, SessionSheet(), model="m").scorecard.red_flags
+
+
+def _oa_second(judge: EvidenceJudge | None, *, code: str | None, language: str = "vi"):
+    ev = _oa_with_second_judge(judge)
+    second = ev.coding[1].model_copy(update={"final_code": code})
+    return ev.model_copy(update={"coding": [ev.coding[0], second], "language": language})
+
+
+def _zero_tests() -> EvidenceJudge:
+    return EvidenceJudge(status="ok", groups={"sample": EvidenceJudgeGroup(passed=0, total=0)}, score=0, judge_version="1.0.0")
+
+
+def test_judge_coverage_flag_is_marked_as_a_system_gap():
+    # M-4 and the judge=None path of M-7: the flag is not candidate behaviour.
+    (flag,) = _flags(_oa_second(None, code="print(2)"))
+    assert flag.startswith("[Hệ thống] Bài 2: chưa có kết quả")
+    (flag_en,) = _flags(_oa_second(None, code="print(2)", language="en"))
+    assert flag_en.startswith("[System] Problem 2: no judge result;")
+
+
+def test_a_problem_without_code_says_no_code_submitted():
+    # M-5: empty / None / blank final_code is "no code", not "no result". Scoring is unchanged: left out of the score.
+    for code in (None, "", "  \n"):
+        contract = build_contract(_oa_second(None, code=code), SessionSheet(), model="m")
+        (flag,) = contract.scorecard.red_flags
+        assert "không nộp code" in flag and "chưa có kết quả" not in flag
+        assert "1/2" in _by_name(contract)["problem_solving"].rationale
+    (flag_en,) = _flags(_oa_second(None, code=None, language="en"))
+    assert "no code submitted" in flag_en and "no judge result" not in flag_en
+
+
+def test_english_oa_labels_and_flags():
+    contract = build_contract(_oa_second(None, code="print(2)", language="en"), SessionSheet(), model="m")
+    cols = _by_name(contract)
+    assert cols["technical_depth"].rationale == "Quiz: 1/2 correct"
+    assert cols["problem_solving"].rationale == "Judge average 88/100 (1/2 problems scored)"
+    assert cols["domain_knowledge"].rationale == "not assessed in this session"
+    assert contract.scorecard.red_flags == [
+        "[System] Problem 2: no judge result; it is not in the problem-solving score. "
+        "The score covers only the problems that have one."
+    ]
+
+
+def test_a_problem_with_no_tests_run_is_left_out_and_flagged_not_scored_zero():
+    # M-6: groups that total 0 tests means no tests ran, whatever score the judge wrote; `_ac` and the score agree.
+    mixed = _oa_second(_zero_tests(), code="print(2)")
+    contract = build_contract(mixed, SessionSheet(), model="m")
+    cols = _by_name(contract)
+    assert cols["problem_solving"].score == pytest.approx(4.4) and "1/2" in cols["problem_solving"].rationale
+    (flag,) = contract.scorecard.red_flags
+    assert flag.startswith("[Hệ thống] Bài 2:") and "không có test nào chạy" in flag
+    # Only problem with 0/0: problem_solving is unassessed (never 0.0 assessed).
+    only = oa().model_copy(update={"coding": [oa().coding[0].model_copy(update={"judge": _zero_tests()})]})
+    solo = build_contract(only, SessionSheet(), model="m")
+    assert not _by_name(solo)["problem_solving"].assessed
+    assert any("không có test nào chạy" in f for f in solo.scorecard.red_flags)
+
+
+def test_no_tests_run_without_code_says_no_code_submitted():
+    (flag,) = _flags(_oa_second(_zero_tests(), code=None))
+    assert "không nộp code" in flag
