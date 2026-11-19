@@ -34,7 +34,7 @@ from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.background.webhooks import build_webhooks
 from app.orchestrator.evidence_pack import build_evidence, inspector_content
 from app.orchestrator.fsm import transition
-from app.orchestrator.report_v2 import build_integrity, build_report_v2
+from app.orchestrator.report_v2 import build_integrity, build_report_v2, column_check
 from app.orchestrator.store.runner import Runner
 from test.orchestrator.test_evidence_pack import _screening_ai
 from test.orchestrator.factories import RULES, S, V2_T0, at_state, make_spec, v2_apply, v2_ctx
@@ -167,6 +167,42 @@ def _with_threshold(threshold: float, **comps: float) -> ReportV2:
     ctx = _graded_report_ctx(_card(**comps))
     ctx = ctx.model_copy(update={"spec": ctx.spec.model_copy(update={"pass_threshold": threshold})})
     return build_report_v2(_evaluation(_card(**comps)), build_evidence(ctx, 1), ctx)
+
+
+def _report_under_weights(weights: dict[str, float], **comps: float) -> tuple[ReportV2, tuple[int, int]]:
+    """The report (and ``column_check``) of the screening session's evidence with ``weights`` put in it."""
+    ctx = _graded_report_ctx(_card(**comps))
+    evidence = build_evidence(ctx, 1).model_copy(update={"weights": weights})
+    evaluation = _evaluation(_card(**comps))
+    return build_report_v2(evaluation, evidence, ctx), column_check(evaluation, evidence)
+
+
+def test_zero_weight_columns_do_not_count_in_the_overall():
+    report, (unknown, assessed) = _report_under_weights({"problem_solving": 0.5, "communication": 0.5},
+                                                        problem_solving=2.0, communication=4.0, technical_depth=5.0)
+    assert report.overall.score == 3.0  # technical_depth (5.0) is assessed but weighs 0
+    assert (unknown, assessed) == (0, 2)
+    by = {c.key: c for c in report.criteria}
+    assert by["technical_depth"].assessed and by["technical_depth"].score == 5.0 and by["technical_depth"].weight == 0
+
+
+def test_only_zero_weight_columns_assessed_is_a_bad_result():
+    rows = [CompetencyScore(name="problem_solving", score=0.0, weight=0.2, assessed=False),
+            CompetencyScore(name="technical_depth", score=0.0, weight=0.2, assessed=False),
+            CompetencyScore(name="communication", score=3.5, weight=0.2)]
+    card = ScoreCard(track=Track.tech, overall_score=3, recommendation=Recommendation.hire, competencies=rows)
+    ctx = _graded_report_ctx(card)
+    evidence = build_evidence(ctx, 1).model_copy(update={"weights": {"problem_solving": 1.0}})
+    assert column_check(_evaluation(card), evidence) == (0, 0)  # the grader refuses it: bad_result
+    report = build_report_v2(_evaluation(card), evidence, ctx)
+    assert report.overall.score == 0.0 and report.verdict == "fail"  # never communication's 3.5 and a pass
+
+
+def test_session_without_weights_keeps_equal_weights():
+    report, (unknown, assessed) = _report_under_weights({}, problem_solving=2.0, communication=4.0,
+                                                        technical_depth=5.0)
+    assert report.overall.score == 3.67  # the grader's equal weights (0.2 each) over the three assessed columns
+    assert (unknown, assessed) == (0, 3)
 
 
 def test_default_threshold_is_3():

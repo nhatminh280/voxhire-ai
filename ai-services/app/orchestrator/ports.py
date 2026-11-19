@@ -51,13 +51,24 @@ class RateLimited(Exception):
         self.retry_after_s = retry_after_s
 
 
+class ProviderUnavailable(Exception):
+    """The AI provider refuses every call for now (no credit, a bad or missing key): it is not the session's fault, and
+    every other session would be refused the same. The grading queue waits until it is fixed: nothing is counted as an
+    attempt and the job does not age. ``retry_after_s``: how long to wait before the next try, when known."""
+
+    def __init__(self, retry_after_s: float | None = None) -> None:
+        super().__init__("provider unavailable")
+        self.retry_after_s = retry_after_s
+
+
 class InspectorPort(Protocol):
     def evaluate(self, inp: InspectorInput) -> EvaluationContract: ...
 
     def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
         """v2: grade one session's evidence (spec 8.1); reads ``inspector_content(evidence)`` only, never
         ``integrity`` (rule #12). Synchronous: the grading loop calls it in its own thread, never under a session lock.
-        Raises ``RateLimited`` on a provider rate limit (the attempt is not counted, the job's age still is)."""
+        Raises ``RateLimited`` on a provider rate limit (the attempt is not counted, the job's age still is), and
+        ``ProviderUnavailable`` when the provider refuses every call (neither is counted: the queue pauses)."""
         ...
 
 

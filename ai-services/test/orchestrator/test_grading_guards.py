@@ -121,6 +121,27 @@ async def test_a_result_with_no_usable_column_is_a_bad_result(card, tmp_path, ca
     assert len(lines) == 3 and all("Technical" not in line and "problem," not in line for line in lines)
 
 
+async def test_only_unweighted_columns_assessed_is_a_bad_result(tmp_path):
+    """Review I1: the session weighs problem_solving only; the grader assessed communication alone (weight 0)."""
+    b = _memory()
+    store = _store(b, tmp_path)
+    sid = "s-zero-weight"
+    await _evaluating(store, b.clock, sid)
+    (row,) = b.queue._rows.values()
+    row["evidence"]["weights"] = {"problem_solving": 1.0}
+    card = ScoreCard.model_construct(**{**dict(_card()), "competencies": [
+        c.model_copy(update={"assessed": c.name == "communication"}) for c in _card().competencies]})
+    loop = GraderLoop(store.grading, store, lambda: _Grader(card), SETTINGS, clock=b.clock)
+    for wait in (30, 120, 0):  # an attempt each, with the usual backoff
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+        b.clock.advance(wait)
+    assert await state_of(store, sid) == "failed"  # no report, no pass
+    assert (await ctx_of(store, sid)).report_v2 is None
+    (done,) = b.queue.rows()
+    assert (done.status, done.attempts, done.last_error_code) == ("failed", 3, "bad_result")
+
+
 async def test_the_grader_port_never_sees_the_proctoring_marks(tmp_path):
     b = _memory()
     store = _store(b, tmp_path)
