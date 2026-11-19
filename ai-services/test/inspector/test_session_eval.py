@@ -380,6 +380,13 @@ def test_screening_ai_prompt_has_no_human_rule_and_scores_asked_dont_know_as_one
     assert "scores 1; 0 is never used" not in build_messages(oa())[0]["content"]
 
 
+def test_oa_prompt_does_not_ask_for_a_headline_that_is_thrown_away():
+    # M-2: the OA reply shape is summary + code_review; a headline field would be discarded.
+    system = build_messages(oa())[0]["content"]
+    assert '"summary": str, "code_review": str' in system
+    assert "headline" not in system
+
+
 def test_duplicate_column_keeps_the_first_row():
     sheet = _sheet(_col("problem_solving", 4.0, quote="chay lai test"), _col("problem_solving", 1.0, quote="chay lai test"))
     cols = _by_name(build_contract(screening(), sheet, model="m"))

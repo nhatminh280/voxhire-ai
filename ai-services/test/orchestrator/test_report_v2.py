@@ -355,6 +355,34 @@ def test_oa_report_without_code_remarks_has_no_code_review_note(summary):
     assert "code_review_note" not in _oa_report(summary).sections
 
 
+def _oa_report_from_sheet(sheet) -> ReportV2:
+    """An oa report from the real grader contract: ``build_contract(evidence, sheet)`` -> ``build_report_v2``."""
+    from app.agents.inspector.domain.session_eval import build_contract
+
+    ctx = v2_apply(_oa_ended(), _judge(END + 30, 0), _judge(END + 31, 1))
+    evidence = build_evidence(ctx, 1)
+    return build_report_v2(build_contract(evidence, sheet, model="m"), evidence, ctx)
+
+
+def test_oa_report_shows_the_overview_as_summary_and_the_code_remarks_as_code_review_note():
+    # M-2 / M-3: the LLM `summary` (quiz + code overview) is the card headline -> sections.summary;
+    # the LLM `code_review` is the card summary -> sections.code_review_note.
+    from app.agents.inspector.domain.session_eval import SessionSheet
+
+    sections = _oa_report_from_sheet(
+        SessionSheet(summary="Quiz đúng 1/2; bài 1 đạt 88 điểm.", code_review="Code gọn, đặt tên tốt.")).sections
+    assert sections["summary"] == "Quiz đúng 1/2; bài 1 đạt 88 điểm."
+    assert sections["code_review_note"] == "Code gọn, đặt tên tốt."
+
+
+def test_quiz_only_oa_report_has_a_summary_and_no_code_review_note():
+    from app.agents.inspector.domain.session_eval import SessionSheet
+
+    sections = _oa_report_from_sheet(SessionSheet(summary="Quiz đúng 1/2.", code_review="")).sections
+    assert sections["summary"] == "Quiz đúng 1/2."
+    assert "code_review_note" not in sections
+
+
 def test_screening_report_has_no_code_review_note():
     card = _card(technical_depth=(4.0, QUOTE_A), problem_solving=3.0, communication=3.5)
     report = _graded_report_ctx(card.model_copy(update={"summary": "Tóm tắt buổi"})).report_v2
