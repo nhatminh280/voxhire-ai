@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
+from typing import Any
 
 from agent_framework.exceptions import ChatClientException
 from agent_framework.openai import OpenAIChatCompletionClient
@@ -507,3 +509,22 @@ class LiveInspector:
         if self._budget is None or self._logger is None:
             raise ValueError("LiveInspector needs the session Budget and CallLogger")
         return LlmClient(self._settings or load_settings(), self._budget, self._logger)
+
+
+def inspector_for_grading(factory: Callable[[], Any]) -> Callable[[], Any]:
+    """The grading loop's way to get an Inspector: ``factory().inspector`` (``factory`` is the ports factory).
+
+    Building the ports loads the LLM settings, so a missing or broken config raises ``LlmConfigError`` there, before
+    ``evaluate_session`` runs. That is the same for every session: it becomes ``ProviderUnavailable`` (the queue waits,
+    no attempt is counted), as it does inside ``evaluate_session``. Other errors pass through. The grading loop itself
+    stays free of ``app.llm``; ``factory`` behaves as before for every other caller.
+    """
+
+    def make() -> Any:
+        try:
+            return factory().inspector
+        except LlmConfigError as exc:
+            logger.warning("inspector: building the ports failed: config error (provider_unavailable)")
+            raise ProviderUnavailable() from exc
+
+    return make

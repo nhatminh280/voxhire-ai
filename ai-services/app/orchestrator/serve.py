@@ -332,6 +332,7 @@ def main() -> None:
     import uvicorn
     from dotenv import load_dotenv
 
+    from app.orchestrator.adapters.live.inspector import inspector_for_grading
     from app.orchestrator.adapters.live.session_ports import live_session_ports
 
     load_dotenv()  # DSN or LLM key may live in .env (git-ignored)
@@ -378,7 +379,8 @@ def main() -> None:
     store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox, jobs=jobs,
                          grading=queue, retention_days=retention)
     # v2 only (v1 grades inside the step): the Inspector is made per job, so each grading has its own budget
-    grader = GraderLoop(queue, store, lambda: store.ports_factory().inspector, grading) if contract == "v2" else None
+    grader = (GraderLoop(queue, store, inspector_for_grading(lambda: store.ports_factory()), grading)
+              if contract == "v2" else None)
     app = build_app(store, contract=contract, keys=keys, glue=glue,
                     asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown, sender=sender, grader=grader)
     uvicorn.run(app, host=host, port=port)

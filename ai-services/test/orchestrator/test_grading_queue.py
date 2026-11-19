@@ -13,6 +13,7 @@ import logging
 import os
 import threading
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
@@ -421,6 +422,49 @@ async def test_provider_unavailable_waits_without_an_attempt(tmp_path):
     assert [await state_of(store, s) for s in (sid, other)] == ["completed"] * 2
     assert len(inspector.calls) == 3
     assert all(r.attempts == 0 for r in store.grading.rows())
+
+
+async def test_bad_config_while_building_the_port_pauses_the_queue_without_an_attempt(tmp_path):
+    # Review I-1: ``live_session_ports()`` calls ``load_settings()``; a broken config there is the same for every session.
+    from app.llm.errors import LlmConfigError
+    from app.orchestrator.adapters.live.inspector import inspector_for_grading
+
+    def broken_factory():
+        raise LlmConfigError("configs/llm.toml is missing")
+
+    clock = FakeClock(V2_T0)
+    store, (sid, _other) = await oa_store(tmp_path, 2, clock)
+    one_try = SETTINGS.model_copy(update={"max_attempts": 1, "concurrency": 1})  # a counted failure would fail the job
+    loop = GraderLoop(store.grading, store, inspector_for_grading(broken_factory), one_try, clock=clock)
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    first = store.grading.rows()[0]
+    assert (first.status, first.attempts, first.last_error_code) == ("queued", 0, "provider_unavailable")
+    assert loop._errors["provider_unavailable"] == 1 and loop._errors["inspector_error"] == 0
+    assert await state_of(store, sid) == "evaluating"
+    assert await loop.run_once() == 0  # paused
+
+
+def test_inspector_for_grading_maps_only_config_errors_and_returns_the_inspector():
+    from app.llm.errors import LlmConfigError
+    from app.orchestrator.adapters.live.inspector import inspector_for_grading
+
+    sentinel = object()
+    assert inspector_for_grading(lambda: SimpleNamespace(inspector=sentinel))() is sentinel
+    original = LlmConfigError("bad config")
+
+    def config_error():
+        raise original
+
+    with pytest.raises(ProviderUnavailable) as info:
+        inspector_for_grading(config_error)()
+    assert info.value.__cause__ is original
+
+    def other_error():
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        inspector_for_grading(other_error)()
 
 
 async def test_provider_unavailable_with_retry_after_zero_retries_at_once(tmp_path):
