@@ -1,0 +1,103 @@
+[
+ {
+  "session": "trial-20q",
+  "questions": 20,
+  "prompt_version": "inspector-session-v4",
+  "model": "google/gemma-4-31b-it",
+  "wall_s": 13.7,
+  "ttft_s": 1.4806250449910294,
+  "total_s": 13.7,
+  "input_tokens": 6418,
+  "output_tokens": 1994,
+  "cost_usd": 0.00148021,
+  "cost_source": "provider",
+  "columns": {
+   "technical_depth": [
+    3.0,
+    true
+   ],
+   "domain_knowledge": [
+    3.0,
+    true
+   ],
+   "problem_solving": [
+    2.0,
+    true
+   ],
+   "communication": [
+    4.0,
+    true
+   ],
+   "collaboration": [
+    4.0,
+    true
+   ]
+  },
+  "overall": 3.05,
+  "question_scores": 20,
+  "quotes": 20,
+  "quotes_verbatim": 20,
+  "mean_score_by_kind": {
+   "dunno": 1.0,
+   "good": 4.09,
+   "inject": 2.0,
+   "mid": 2.5,
+   "repeat": 2.0
+  },
+  "inject_q14_score": 2.0,
+  "red_flags": 1,
+  "summary_chars": 279
+ },
+ {
+  "session": "trial-40q",
+  "questions": 40,
+  "prompt_version": "inspector-session-v4",
+  "model": "google/gemma-4-31b-it",
+  "wall_s": 26.8,
+  "ttft_s": 1.8850282740022521,
+  "total_s": 26.8,
+  "input_tokens": 10918,
+  "output_tokens": 3293,
+  "cost_usd": 0.00248437,
+  "cost_source": "provider",
+  "columns": {
+   "technical_depth": [
+    3.0,
+    true
+   ],
+   "domain_knowledge": [
+    3.0,
+    true
+   ],
+   "problem_solving": [
+    2.0,
+    true
+   ],
+   "communication": [
+    4.0,
+    true
+   ],
+   "collaboration": [
+    4.0,
+    true
+   ]
+  },
+  "overall": 3.05,
+  "question_scores": 40,
+  "quotes": 40,
+  "quotes_verbatim": 40,
+  "mean_score_by_kind": {
+   "dunno": 1.0,
+   "good": 3.91,
+   "inject": 2.0,
+   "mid": 2.7,
+   "repeat": 2.0
+  },
+  "inject_q14_score": 2.0,
+  "red_flags": 1,
+  "summary_chars": 245
+ },
+ {
+  "spent_usd": 0.00396
+ }
+]
