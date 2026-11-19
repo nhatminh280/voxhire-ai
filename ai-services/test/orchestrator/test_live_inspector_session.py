@@ -23,6 +23,14 @@ from app.orchestrator.adapters.live.inspector import LiveInspector
 from app.orchestrator.ports import RateLimited
 
 
+@pytest.fixture(autouse=True)
+def _real_path(monkeypatch):
+    """The tests here are the real path: a machine with LLM_PROVIDER=mock must not switch them to the mock."""
+    from app.orchestrator.adapters.live import inspector as live
+
+    monkeypatch.setattr(live, "get_agent_runner", lambda agent: None)
+
+
 class FakeLlm:
     """Stands in for LlmClient: records the call, returns a fixed sheet or raises."""
 
@@ -144,6 +152,7 @@ def test_log_has_ids_and_counts_only(caplog):
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "s-1" in text
     assert secret not in text
+    assert "rec=" not in text  # the v2 log shows no 5-level label
 
 
 def test_mock_provider_grades_with_the_mock_and_makes_no_call(monkeypatch):

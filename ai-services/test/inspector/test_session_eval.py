@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v4"
+    assert PROMPT_VERSION == "inspector-session-v5"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -320,3 +320,71 @@ def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule()
     assert "assessed false is only" in system and "for a column no question touched" in system  # overall_from drops unassessed columns
     assert "and links it to real use" in system
     assert "and knows what to prioritise" in system
+
+
+def test_null_narrative_fields_become_empty_strings():
+    sheet = SessionSheet.model_validate({"headline": None, "summary": "s", "code_review": None, "columns": []})
+    assert sheet.headline == "" and sheet.code_review == "" and sheet.summary == "s"
+
+
+def test_missing_assessed_is_inferred_from_the_score():
+    assert SheetColumn.model_validate({"name": "problem_solving", "score": 4, "rationale": "r"}).assessed is True
+    assert SheetColumn.model_validate({"name": "communication", "score": 0}).assessed is False
+    assert SheetColumn.model_validate({"name": "communication", "score": 3, "assessed": None}).assessed is True
+
+
+def test_quan_sat_and_human_prompts_say_the_transcript_is_the_only_record():
+    human = screening().model_copy(update={"session_type": "human", "mode": None})
+    for evidence in (screening().model_copy(update={"mode": "quan_sat"}), human):
+        system = build_messages(evidence)[0]["content"]
+        assert "the transcript is the only record" in system
+        assert "asked is null" in system
+
+
+def test_duplicate_column_keeps_the_first_row():
+    sheet = _sheet(_col("problem_solving", 4.0, quote="chay lai test"), _col("problem_solving", 1.0, quote="chay lai test"))
+    cols = _by_name(build_contract(screening(), sheet, model="m"))
+    assert cols["problem_solving"].score == pytest.approx(4.0)
+
+
+def test_oa_quiz_summary_is_the_headline_and_code_review_is_the_summary():
+    sc = build_contract(oa(), SessionSheet(summary="Quiz 1/2, bai 1 dat 88.", code_review="Code gon."), model="m").scorecard
+    assert sc.headline == "Quiz 1/2, bai 1 dat 88."
+    assert sc.summary == "Code gon."
+
+
+def _oa_with_second_judge(judge: EvidenceJudge | None):
+    two = oa()
+    second = two.coding[1].model_copy(update={"judge": judge})
+    return two.model_copy(update={"coding": [two.coding[0], second]})
+
+
+@pytest.mark.parametrize("status, reason", [("judge_error", "judge lỗi"), ("timeout", "hết giờ")])
+def test_failed_judge_is_counted_out_and_flagged_with_its_reason(status, reason):
+    ev = _oa_with_second_judge(EvidenceJudge(status=status, groups={}, score=None, judge_version="1.0.0"))
+    contract = build_contract(ev, SessionSheet(), model="m")
+    cols = _by_name(contract)
+    assert cols["problem_solving"].score == pytest.approx(4.4)
+    assert "1/2" in cols["problem_solving"].rationale
+    assert any("Bài 2" in f and reason in f for f in contract.scorecard.red_flags)
+
+
+def test_two_judged_problems_are_averaged():
+    ev = _oa_with_second_judge(EvidenceJudge(
+        status="ok", groups={"sample": EvidenceJudgeGroup(passed=1, total=1)}, score=60, judge_version="1.0.0",
+    ))
+    cols = _by_name(build_contract(ev, SessionSheet(), model="m"))
+    assert cols["problem_solving"].score == pytest.approx(3.7)  # (88 + 60) / 2 / 20
+    assert "2/2" in cols["problem_solving"].rationale
+
+
+def test_a_judge_with_no_tests_is_not_ac():
+    import json
+
+    ev = oa()
+    p1 = ev.coding[0].model_copy(update={"judge": EvidenceJudge(
+        status="ok", groups={"sample": EvidenceJudgeGroup(passed=0, total=0)}, score=None, judge_version="1.0.0",
+    )})
+    ev = ev.model_copy(update={"coding": [p1]})
+    code_status = json.loads(build_messages(ev)[1]["content"])["code_status"]
+    assert code_status == [{"problem_id": "p1", "ac": None}]

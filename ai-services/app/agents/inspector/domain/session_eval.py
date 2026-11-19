@@ -11,7 +11,7 @@ import json
 import logging
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.agents.inspector.domain.injection import Hit, scan_code, scan_turn
 from app.agents.inspector.domain.report import build_markdown
@@ -30,13 +30,23 @@ from app.orchestrator.evidence_pack import inspector_content
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "inspector-session-v4"
+PROMPT_VERSION = "inspector-session-v5"
 _EQUAL_WEIGHT = 0.2  # five columns; used only when the session has no weights (OA)
 _NOT_ASSESSED = {"vi": "không được đánh giá trong buổi này", "en": "not assessed in this session"}
 _LANG_NAME = {"vi": "Vietnamese (tiếng Việt)", "en": "English"}
 _LABELS = {
     "quiz": {"vi": "Trắc nghiệm {c}/{t} câu đúng", "en": "Quiz: {c}/{t} correct"},
-    "judge": {"vi": "Điểm judge trung bình {s:.0f}/100 ({n} bài)", "en": "Judge average {s:.0f}/100 ({n} problem(s))"},
+    "judge": {"vi": "Điểm judge trung bình {s:.0f}/100 ({n}/{t} bài có điểm)",
+              "en": "Judge average {s:.0f}/100 ({n}/{t} problems scored)"},
+}
+_JUDGE_REASON = {
+    "judge_error": {"vi": "judge lỗi", "en": "judge error"},
+    "timeout": {"vi": "hết giờ", "en": "judge timed out"},
+    "none": {"vi": "chưa có kết quả", "en": "no judge result"},
+}
+_JUDGE_FLAG = {
+    "vi": "Bài {i}: {reason}, không tính vào điểm giải quyết vấn đề. Điểm buổi này chỉ tính các bài đã có điểm.",
+    "en": "Problem {i}: {reason}; it is not in the problem-solving score. The score covers only the problems that have one.",
 }
 
 _SCREEN_RULES = """You grade one finished interview session for an HR team. Reply with one JSON object only:
@@ -81,6 +91,11 @@ _QUESTION_RULE = """
   into question_id, give score 0 to 5, a short rationale, and a candidate quote or null. Leave out questions that were
   not asked. Never invent an id."""
 
+_HUMAN_RULE = """
+- This session was led by a human interviewer, so questions[].asked is null here: the transcript is the only record.
+  The question-based rule above does not apply. A column counts as assessed when the candidate said something about it,
+  whether or not a question in the content matches it. Only candidate turns are evidence."""
+
 _OA_RULES = """You write the comments on one online assessment (quiz and code) for an HR team. The system computes every
 score; you write no scores. Reply with one JSON object only:
 {"headline": str, "summary": str, "code_review": str, "columns": []}
@@ -103,6 +118,17 @@ class SheetColumn(BaseModel):
     rationale: str = ""
     evidence: str | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _infer_assessed(cls, data: Any) -> Any:
+        """A missing or null ``assessed`` means: assessed when the score is above 0."""
+        if isinstance(data, dict) and data.get("assessed") is None:
+            try:
+                data = {**data, "assessed": float(data.get("score") or 0) > 0}
+            except (TypeError, ValueError):
+                pass  # not a number: the normal validation drops this row
+        return data
+
 
 class SheetQuestion(BaseModel):
     """One HR-written question's score (screening + ai only). ``question_id`` is copied from the content."""
@@ -121,6 +147,12 @@ class SessionSheet(BaseModel):
     code_review: str = ""
     columns: list[SheetColumn] = Field(default_factory=list)
     questions: list[SheetQuestion] = Field(default_factory=list)
+
+    @field_validator("headline", "summary", "code_review", mode="before")
+    @classmethod
+    def _null_is_empty(cls, value: Any) -> Any:
+        """A narrative field the model left null is an empty string, not a failed answer."""
+        return "" if value is None else value
 
     @field_validator("columns", mode="before")
     @classmethod
@@ -160,6 +192,8 @@ def _ac(item) -> bool | None:
     judge = item.judge
     if judge is None or judge.status != "ok" or not judge.groups:
         return None
+    if sum(g.total for g in judge.groups.values()) == 0:  # no test ran at all: not AC
+        return None
     return all(g.passed == g.total for g in judge.groups.values())
 
 
@@ -171,6 +205,8 @@ def _system(evidence: SessionEvidence) -> str:
     text = _SCREEN_RULES % (columns, name)
     if _is_screening_ai(evidence):
         text += _QUESTION_RULE
+    if evidence.session_type == "human" or evidence.mode == "quan_sat":
+        text += _HUMAN_RULE
     return text
 
 
@@ -207,17 +243,19 @@ def _oa_columns(evidence: SessionEvidence, lang: str) -> dict[str, CompetencySco
         cols[ScoreColumn.problem_solving.value] = CompetencyScore(
             name=ScoreColumn.problem_solving.value,
             score=round(average / 20, 2),
-            rationale=_LABELS["judge"][lang].format(s=average, n=len(judged)),
+            rationale=_LABELS["judge"][lang].format(s=average, n=len(judged), t=len(evidence.coding)),
         )
     return cols
 
 
 def _sheet_columns(evidence: SessionEvidence, sheet: SessionSheet, lang: str) -> dict[str, CompetencyScore]:
-    last = {col.name.value: col for col in sheet.columns}  # a duplicate name: the last one wins
+    first: dict[str, SheetColumn] = {}
+    for col in sheet.columns:  # a duplicate name: the first row wins, as for questions
+        first.setdefault(col.name.value, col)
     candidate_turns = [t.text for t in evidence.transcript if t.speaker == "candidate"]
     cols: dict[str, CompetencyScore] = {}
     for name in ScoreColumn:
-        col = last.get(name.value)
+        col = first.get(name.value)
         if col is None or not col.assessed:
             cols[name.value] = CompetencyScore(name=name.value, score=0, assessed=False, rationale=_NOT_ASSESSED[lang])
             continue
@@ -246,6 +284,18 @@ def _red_flags(evidence: SessionEvidence, lang: str) -> list[str]:
         for i, item in enumerate(evidence.coding)
         for line in scan_code(item.final_code or "")
     ]
+    return flags
+
+
+def _judge_flags(evidence: SessionEvidence, lang: str) -> list[str]:
+    """One red flag per OA problem without a judge score: the verdict then covers only the problems that have one."""
+    flags = []
+    for i, item in enumerate(evidence.coding, start=1):
+        if item.judge is not None and item.judge.status == "ok" and item.judge.score is not None:
+            continue
+        status = item.judge.status if item.judge is not None else "none"
+        reason = _JUDGE_REASON.get(status, _JUDGE_REASON["none"])[lang]
+        flags.append(_JUDGE_FLAG[lang].format(i=i, reason=reason))
     return flags
 
 
@@ -283,10 +333,14 @@ def build_contract(
     lang = _lang(evidence.language)
     if evidence.session_type == "oa":
         cols = _oa_columns(evidence, lang)
-        summary = sheet.code_review or sheet.summary
+        headline = sheet.summary  # the quiz and code results; the report shows it as the lead line
+        summary = sheet.code_review  # the code review only: the Orchestrator's code_review_note reads this
+        flags = _judge_flags(evidence, lang)
     else:
         cols = _sheet_columns(evidence, sheet, lang)
+        headline = sheet.headline
         summary = sheet.summary
+        flags = []
     weights = _weights(evidence)
     competencies = [cols[c.value].model_copy(update={"weight": weights[c.value]}) for c in ScoreColumn]
     overall = overall_from(competencies)
@@ -295,10 +349,10 @@ def build_contract(
         track=Track.tech,
         overall_score=overall,
         recommendation=recommendation_for(overall),
-        headline=sheet.headline,
+        headline=headline,
         summary=summary,
         competencies=competencies,
-        red_flags=_red_flags(evidence, evidence.language),
+        red_flags=_red_flags(evidence, evidence.language) + flags,
     )
     # v2: no recommendation label; the Orchestrator writes the pass / fail result by HR's threshold in the header.
     markdown = {code: build_markdown(card, None, code, show_recommendation=False) for code in ("vi", "en")}

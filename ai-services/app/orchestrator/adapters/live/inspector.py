@@ -483,12 +483,11 @@ class LiveInspector:
         contract = build_contract(evidence, sheet, model=model)
         sc = contract.scorecard
         logger.info(
-            "inspector %s: graded session_type=%s assessed=%d/5 overall=%.2f rec=%s red_flags=%d",
+            "inspector %s: graded session_type=%s assessed=%d/5 overall=%.2f red_flags=%d",
             evidence.session_id,
             evidence.session_type,
             sum(1 for c in sc.competencies if c.assessed),
             sc.overall_score,
-            sc.recommendation.value,
             len(sc.red_flags),
         )
         return contract
