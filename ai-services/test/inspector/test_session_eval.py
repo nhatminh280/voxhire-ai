@@ -531,7 +531,7 @@ def test_no_tests_run_without_code_says_no_code_submitted():
 
 
 def test_a_judge_without_groups_but_with_a_score_is_scored():
-    # The API contract's own example: status ok, groups {}, score 88. Trust the judge's score; `_ac` is unknown (None).
+    # The API contract's own example: status ok, groups {}, score 88. Trust the judge's score; `_ac` comes from it (False).
     import json
 
     judge = EvidenceJudge(status="ok", groups={}, score=88, judge_version="1.0.0")
@@ -540,7 +540,16 @@ def test_a_judge_without_groups_but_with_a_score_is_scored():
     solving = _by_name(contract)["problem_solving"]
     assert solving.assessed and solving.score == pytest.approx(4.4)
     assert contract.scorecard.red_flags == []
-    assert json.loads(build_messages(ev)[1]["content"])["code_status"] == [{"problem_id": "p1", "ac": None}]
+    assert json.loads(build_messages(ev)[1]["content"])["code_status"] == [{"problem_id": "p1", "ac": False}]  # 88 < 100
+
+
+def test_empty_groups_ac_is_read_from_the_score():
+    import json
+
+    for score, ac in ((100, True), (88, False), (0, False)):
+        judge = EvidenceJudge(status="ok", groups={}, score=score, judge_version="1.0.0")
+        ev = oa().model_copy(update={"coding": [oa().coding[0].model_copy(update={"judge": judge})]})
+        assert json.loads(build_messages(ev)[1]["content"])["code_status"] == [{"problem_id": "p1", "ac": ac}]
 
 
 def test_empty_groups_without_a_score_is_no_result_not_no_tests():

@@ -211,10 +211,13 @@ def _judge_score(item) -> float | None:
 
 
 def _ac(item) -> bool | None:
-    """True: every judge group passed. False: some did not. None: unknown (the problem is not scored, or the judge
-    sent no groups, so there is nothing to check)."""
-    if _judge_score(item) is None or not item.judge.groups:
+    """True: every judge group passed. False: some did not. None: the problem is not scored (no result to comment on).
+    A scored problem whose judge sent no groups is read from its score: 100 is a pass, anything lower is not."""
+    score = _judge_score(item)
+    if score is None:
         return None
+    if not item.judge.groups:
+        return score == 100
     return all(g.passed == g.total for g in item.judge.groups.values())
 
 
