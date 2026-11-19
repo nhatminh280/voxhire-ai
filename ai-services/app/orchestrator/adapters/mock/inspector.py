@@ -12,6 +12,7 @@ from app.contracts import (
     CompetencyScore,
     EvaluationContract,
     InspectorInput,
+    QuestionScore,
     Recommendation,
     ScoreCard,
     ScoreColumn,
@@ -62,7 +63,8 @@ class MockInspector:
 
     def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
         """v2: fixed scores (3.0 per column, the session's weights or equal ones); coding correctness from the judge
-        groups. Never reads ``integrity`` (rule #12)."""
+        groups; a screening where the AI asks gets a fixed 3.0 for every asked question. Never reads ``integrity``
+        (rule #12)."""
         weights = evidence.weights or {c.value: 1.0 for c in ScoreColumn}
         total_w = sum(weights.values()) or 1.0
         comps = [CompetencyScore(name=c.value, score=3.0, weight=weights.get(c.value, 0.0) / total_w,
@@ -75,7 +77,12 @@ class MockInspector:
         card = ScoreCard(position=evidence.job.position, track=Track.tech, overall_score=3.0,
                          recommendation=Recommendation.lean_hire, headline="Mock Inspector", competencies=comps,
                          coding_eval=coding)
-        return EvaluationContract(interview_id=evidence.session_id, scorecard=card, source="mock-inspector")
+        per_question = [QuestionScore(question_id=q.id, score=3.0, rationale="mock: luật cố định")
+                        for q in evidence.questions
+                        if q.id is not None and q.asked is True
+                        and evidence.session_type == "screening" and evidence.mode == "ai"]
+        return EvaluationContract(interview_id=evidence.session_id, scorecard=card, source="mock-inspector",
+                                  question_scores=per_question)
 
 
 def _first_mention(inp: InspectorInput, skill: str) -> str | None:

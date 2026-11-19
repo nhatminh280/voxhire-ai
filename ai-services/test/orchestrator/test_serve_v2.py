@@ -82,6 +82,13 @@ def test_missing_or_wrong_key_401(client_asr):
             assert "be-secret" not in r.text and "wk-secret" not in r.text  # nothing about the keys
 
 
+def test_threshold_out_of_range_is_422(client):
+    for bad in (-1, 5.5):
+        assert client.post("/sessions", json={**BODY, "pass_threshold": bad}, headers=HB).status_code == 422
+    assert client.get(f"/sessions/{SID}", headers=HB).status_code == 404  # nothing was created
+    assert client.post("/sessions", json={**BODY, "pass_threshold": 4.0}, headers=HB).status_code == 200
+
+
 def test_authentication_comes_before_the_body(client):
     r = client.post("/sessions", content=b"{not json", headers={"X-Contract-Version": "2.0",
                                                                 "Content-Type": "application/json"})

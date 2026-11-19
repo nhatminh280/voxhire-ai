@@ -8,25 +8,36 @@ What comes from where:
 
 * ``criteria`` are the five fixed columns (``ScoreColumn``), scores 0 to 5 as the grader gave them. A column the grader did
   not return is ``assessed: false`` with score 0. ``weight`` is the session's own weight (``evidence.weights``, 4.1)
-  normalised to sum 1; an oa session has none, so the grader's weights stand. ``overall`` and ``recommendation`` are
-  computed here with the Inspector's fixed rules, from the criteria shown, so the three always agree.
+  normalised to sum 1; an oa session has none, so the grader's weights stand. ``overall`` is computed here with the
+  Inspector's fixed rule, from the criteria shown; ``verdict`` is ``pass`` when it is at or above the session's
+  ``pass_threshold`` (HR's bar, ``ctx.spec``), else ``fail``, so the three always agree.
 * A citation is kept only if its quote is found in candidate turns of this evidence version (``turn`` points there); a
   quote that spans turns (the Inspector's multi-fragment form) gives one citation per fragment; otherwise it is dropped
   and the score stays.
+* ``sections["questions"]`` of a ``screening`` session where the AI asks (``mode`` ai) gives each asked question the
+  grader's ``score`` (0 to 5, ``None`` when it sent none), ``rationale`` and ``citations`` (checked like the criteria's);
+  a row with an unknown or repeated id or for a question not asked is dropped. They do not enter ``overall`` or
+  ``verdict``. Any other session ignores ``question_scores``.
 * ``integrity`` is built from the proctoring marks and HR's calls (``build_integrity``), never from the grader, and it has
   no say in any score (``affects_score`` is false).
-* ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria.
+* ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria. The
+  grader's own 5-level recommendation label (``**Recommendation:**`` / ``**Khuyến nghị:**`` in the Inspector's header
+  line) is replaced by the verdict and the threshold, so the text never contradicts ``verdict``; a text whose header is
+  not recognised gets the verdict line in front.
 """
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import Any
 
-from app.agents.inspector.domain.rules import overall_from, recommendation_for, verified_quote
+from app.agents.inspector.domain.rules import overall_from, verified_quote
 from app.contracts import (
     CompetencyScore,
     EvaluationContract,
     InterviewContext,
+    QuestionScore,
     ReportCheckpoint,
     ReportCitation,
     ReportCriterion,
@@ -38,6 +49,8 @@ from app.contracts import (
     ScoreColumn,
     SessionEvidence,
 )
+
+logger = logging.getLogger("app.orchestrator.report_v2")
 
 COLUMNS = tuple(c.value for c in ScoreColumn)  # the five criteria, in the order HR sees them
 
@@ -129,9 +142,34 @@ def _criteria(evaluation: EvaluationContract, evidence: SessionEvidence) -> list
     return out
 
 
+def _question_scores(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, QuestionScore]:
+    """The grader's per-question rows that can stand, by question id: the first row of an id, for a question that
+    exists in the evidence and was asked (``asked is True``). An unknown id, a repeat or a row for a question not asked
+    is dropped (only the count is logged)."""
+    asked = {q.id for q in evidence.questions if q.id is not None and q.asked is True}
+    kept: dict[str, QuestionScore] = {}
+    for row in evaluation.question_scores:
+        if row.question_id in asked and row.question_id not in kept:
+            kept[row.question_id] = row
+    dropped = len(evaluation.question_scores) - len(kept)
+    if dropped:
+        logger.info("question scores dropped: session=%s dropped=%d kept=%d", evidence.session_id, dropped, len(kept))
+    return kept
+
+
+def _question_fields(row: QuestionScore | None, evidence: SessionEvidence) -> dict[str, Any]:
+    """``score`` / ``rationale`` / ``citations`` of an asked question; empty ones when the grader left it out."""
+    if row is None:
+        return {"score": None, "rationale": "", "citations": []}
+    return {"score": row.score, "rationale": row.rationale,
+            "citations": [c.model_dump(mode="json") for c in _citations(row.evidence, evidence)]}
+
+
 def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, Any]:
     """The part that differs by ``report_type`` (8.2). Descriptive: it carries what the session recorded and the
-    grader's remarks; the grader returns no per-question score, so none is invented."""
+    grader's remarks. In a screening where the AI asks (``mode`` ai) each asked question also has the grader's score,
+    remark and checked citations (``score`` is ``None`` when the grader gave none); the 5 fixed criteria alone decide
+    ``overall`` and ``verdict``."""
     card = evaluation.scorecard
     out: dict[str, Any] = {}
     if evidence.session_type in ("oa", "human") and evidence.coding:
@@ -152,10 +190,13 @@ def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict
             row["correct"] += int(item.correct)
         out["quiz"] = {"correct": evidence.quiz.correct, "total": evidence.quiz.total, "by_skill": by_skill}
     if evidence.session_type in ("screening", "human") and evidence.questions:
+        scored = evidence.session_type == "screening" and evidence.mode == "ai"
+        rows = _question_scores(evaluation, evidence) if scored else {}
         out["questions"] = [{
             "id": q.id, "competency": q.competency, "source": q.source, "asked": q.asked,
             "asked_at_s": q.asked_at_s, "answer_start_s": q.answer_start_s, "answer_end_s": q.answer_end_s,
             "follow_ups": [{"text": f.text, "asked_at_s": f.asked_at_s} for f in q.follow_ups],
+            **(_question_fields(rows.get(q.id or ""), evidence) if scored and q.asked is True else {}),
         } for q in evidence.questions]
     if evidence.session_type == "human" or evidence.mode == "quan_sat":
         out["summary"] = card.summary  # the grader's summary of the conversation the interviewer ran
@@ -163,25 +204,75 @@ def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict
 
 
 _LABELS = {
-    "vi": {"title": "Báo cáo đánh giá", "overall": "Điểm tổng", "recommendation": "Đề xuất", "criteria": "Tiêu chí",
-           "none": "chưa đánh giá", "weight": "trọng số"},
-    "en": {"title": "Evaluation report", "overall": "Overall score", "recommendation": "Recommendation",
-           "criteria": "Criteria", "none": "not assessed", "weight": "weight"},
+    "vi": {"title": "Báo cáo đánh giá", "overall": "Điểm tổng", "verdict": "Kết quả", "criteria": "Tiêu chí",
+           "none": "chưa đánh giá", "weight": "trọng số", "pass": "Đạt", "fail": "Chưa đạt",
+           "threshold": "ngưỡng", "questions": "Câu hỏi"},
+    "en": {"title": "Evaluation report", "overall": "Overall score", "verdict": "Result",
+           "criteria": "Criteria", "none": "not assessed", "weight": "weight", "pass": "Pass", "fail": "Fail",
+           "threshold": "threshold", "questions": "Questions"},
 }
 
 
-def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, recommendation: str) -> str:
-    """A short fixed rendering of the criteria; the grader's own text is used instead when it sent one."""
+def _num(value: float) -> str:
+    """Up to two decimals, at least one: 3.0, 3.5, 3.25, 2.97 (so a threshold or a score is never shown rounded away)."""
+    text = f"{value:.2f}"
+    return text[:-1] if text.endswith("0") else text
+
+
+def _verdict_line(lang: str, verdict: str, threshold: float) -> str:
+    words = _LABELS[lang]
+    return f"**{words['verdict']}:** {words[verdict]} ({words['threshold']} {_num(threshold)})"
+
+
+# The Inspector's header line joins segments with "  ·  "; the recommendation and the overall are two of them.
+_REC_SEGMENT = re.compile(r"(?:  ·  )?\*\*(?:Recommendation|Khuyến nghị):\*\*[^\n]*?(?=  ·  |$)", re.MULTILINE)
+_OVERALL_SEGMENT = re.compile(r"(\*\*(?:Overall Score|Điểm tổng):\*\*)[^\n]*?(?=  ·  |$)", re.MULTILINE)
+
+
+def _header_end(own: str) -> int:
+    """Where the header block ends: at the first blank line or the first ``## `` section, whichever comes first."""
+    ends = [i for i in (own.find("\n\n"), own.find("\n## ")) if i != -1]
+    return min(ends) if ends else len(own)
+
+
+def _with_verdict(lang: str, own: str, overall: ReportOverall, verdict: str, threshold: float) -> str:
+    """The grader's text with, in its header block only, the overall replaced by ``overall`` and its recommendation
+    label swapped for the verdict line (the line goes in front when the header has no label); the body is left as it
+    is."""
+    line = _verdict_line(lang, verdict, threshold)
+    cut = _header_end(own)
+    head, body = own[:cut], own[cut:]
+    head = _OVERALL_SEGMENT.sub(lambda m: f"{m.group(1)} {_num(overall.score)} / {_num(overall.max)}", head, count=1)
+    match = _REC_SEGMENT.search(head)
+    if match is None:
+        logger.warning("report markdown header has no recommendation label, verdict line prepended: lang=%s", lang)
+        return f"{line}\n\n{head}{body}"
+    joiner = "  ·  " if match.group(0).startswith("  ·  ") else ""
+    return head[:match.start()] + joiner + line + head[match.end():] + body
+
+
+def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, verdict: str,
+            threshold: float, questions: list[dict[str, Any]]) -> str:
+    """A short fixed rendering of the criteria (and of the scored questions); the grader's own text is used instead
+    when it sent one."""
     words = _LABELS[lang]
     lines = [f"# {words['title']}", "",
-             f"**{words['overall']}:** {overall.score:.1f}/{overall.max}",
-             f"**{words['recommendation']}:** {recommendation}", "", f"## {words['criteria']}", ""]
+             f"**{words['overall']}:** {_num(overall.score)}/{_num(overall.max)}",
+             _verdict_line(lang, verdict, threshold), "", f"## {words['criteria']}", ""]
     for c in criteria:
-        score = f"{c.score:.1f}/{c.max}" if c.assessed else words["none"]
+        score = f"{_num(c.score)}/{_num(c.max)}" if c.assessed else words["none"]
         lines.append(f"- **{c.key}** ({words['weight']} {c.weight:.2f}): {score}")
         if c.rationale:
             lines.append(f"  - {c.rationale}")
         lines.extend(f"  - \"{cite.quote}\"" for cite in c.citations)
+    if questions:
+        lines += ["", f"## {words['questions']}", ""]
+        for q in questions:
+            score = words["none"] if q["score"] is None else f"{_num(q['score'])}/5"
+            lines.append(f"- **{q['id']}**: {score}")
+            if q["rationale"]:
+                lines.append(f"  - {q['rationale']}")
+            lines.extend(f"  - \"{cite['quote']}\"" for cite in q["citations"])
     return "\n".join(lines)
 
 
@@ -192,14 +283,19 @@ def build_report_v2(evaluation: EvaluationContract, evidence: SessionEvidence, c
     score = overall_from([CompetencyScore(name=c.key, score=c.score, weight=c.weight, assessed=c.assessed)
                           for c in criteria])
     overall = ReportOverall(score=score)
-    recommendation = recommendation_for(score)
+    threshold = ctx.spec.pass_threshold if ctx.spec is not None else 3.0
+    verdict = "pass" if overall.score >= threshold else "fail"
+    sections = _sections(evaluation, evidence)
+    scored = [q for q in sections.get("questions", []) if "score" in q]  # asked, in an ai screening
     own = evaluation.report_markdown
-    markdown = ReportMarkdown(**{lang: own.get(lang) or _render(lang, criteria, overall, recommendation.value)
-                                 for lang in ("vi", "en")})
+    markdown = ReportMarkdown(**{
+        lang: (_with_verdict(lang, own[lang], overall, verdict, threshold) if own.get(lang)
+               else _render(lang, criteria, overall, verdict, threshold, scored))
+        for lang in ("vi", "en")})
     return ReportV2(
         session_id=evidence.session_id, report_type=evidence.session_type, evidence_version=evidence.evidence_version,
         transcript_source=evidence.transcript_source, complete=evidence.complete, criteria=criteria, overall=overall,
-        recommendation=recommendation, sections=_sections(evaluation, evidence), integrity=build_integrity(ctx),
-        markdown=markdown, data_use_consent=ctx.data_use_consent,
+        verdict=verdict, pass_threshold=threshold, sections=sections,
+        integrity=build_integrity(ctx), markdown=markdown, data_use_consent=ctx.data_use_consent,
         grader=ReportGrader(model=evaluation.model, prompt_version=evaluation.prompt_version,
                             source=evaluation.source))
