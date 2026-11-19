@@ -5,6 +5,12 @@ events of one session run one at a time and different sessions run in parallel. 
 synchronous: every call into it goes through ``asyncio.to_thread``. Time comes from the
 server clock only (the body's ``ts`` is overwritten), so a replayed or forged ``ts`` cannot
 move a deadline. After a restart a session is re-opened from its checkpoints (R17).
+
+v2 (plan đợt 3): an AI turn is a job. The step only records it; ``JobRunner`` runs it in its own thread pool once
+the lock is free, and its result comes back through ``send(caller="job")``. A worker call whose step started one
+waits for it outside the lock, so the lock is never held while the LLM runs. ``get`` takes no lock: it serves the
+view the last call built. A grading job (``kind="evaluation"``) goes to the durable grading queue instead, with its
+evidence packed; ``GraderLoop`` grades it and answers through ``send(caller="job")`` too.
 """
 
 from __future__ import annotations
@@ -25,13 +31,17 @@ from app.contracts import (
     ASR_MAX_SEGMENTS,
     EVENT_ADAPTER,
     EXTERNAL_EVENTS,
+    JOB_EVENTS,
     STORE_EVENTS,
     AsrLogEntry,
     Event,
     InterviewContext,
     InterviewRequest,
     InterviewState as S,
+    ReportV2,
     SessionCreate,
+    SessionEvidence,
+    SlowJob,
     TranscriptTurn,
     Variant,
     clean_asr,
@@ -39,11 +49,16 @@ from app.contracts import (
 )
 from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.api.auth import allowed_for_session
-from app.orchestrator.config import TimingRules
-from app.orchestrator.api.errors import BadRequest, Conflict, UnsafeId, safe_errors
-from app.orchestrator.fsm import ai_speaks, hr_reminder_due, mic_line_due, observe_marks, silent
+from app.orchestrator.config import JobSettings, TimingRules
+from app.orchestrator.api.errors import BadRequest, Conflict, NotReady, UnsafeId, safe_errors
+from app.orchestrator.evidence_pack import build_evidence
+from app.orchestrator.fsm import (
+    ai_speaks, evidence_due, grading_job, hr_reminder_due, mic_line_due, observe_marks, silent)
+from app.orchestrator.fsm.common import ENDED
 from app.orchestrator.store.graph import Session, WebhookHistoryGap
+from app.orchestrator.store.jobs import JobRunner
 from app.orchestrator.hr_decision import hr_decision_of
+from app.orchestrator.background.grading import GradingQueue, MemoryGradingQueue
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox
 from app.orchestrator.ports import Ports
 from app.orchestrator.progress import hr_questions_of, progress_of, progress_v2
@@ -63,6 +78,7 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the id names a report fi
 _REPORT_STATES = frozenset({S.completed.value, S.awaiting_review.value})
 _HOLD_STATES = frozenset({S.in_qa.value, S.in_coding.value, S.disconnected.value})
 _HELD_EPS_S = 0.001  # a held line due at a deadline is stamped this much before it (Claude chọn)
+_GRADED_STATES = frozenset({S.evaluating, S.completed})  # a pending grading job elsewhere (failed, canceled) is left
 # Events the backend sends (the worker never does): the backend cannot speak, so what they make the
 # FSM do waits in the outbox until the worker's next call. Top-level type only: a follow-up event
 # the glue adds inside a worker's call stays worker-delivered.
@@ -112,7 +128,8 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
 
     Mirrors what a tick does in the FSM: fire the deadline, send a silence nudge (``silence_due``),
     show the 2' warning, send the quan_sat cap warnings (``observe_marks``), say the "mic is off" line (S2), remind HR of a session that waits for them (v2, 24 / 48 / 72 h)
-    and open coding once the last Q&A answer is heard (``qa_end_due``, R5). The warning and the nudge stop in a review window (``post_problem_open``) and after
+    and open coding once the last Q&A answer is heard (``qa_end_due``, R5); v2 ``evaluating``: issue the grading job
+    once the evidence is due (``evidence_due``). The warning and the nudge stop in a review window (``post_problem_open``) and after
     the Q&A ran out (``qa_time_up``); the nudge also while the candidate's mic is muted.
     """
     due: list[float] = []
@@ -133,16 +150,37 @@ def next_due(ctx: InterviewContext, rules: TimingRules) -> float | None:
     reminder = hr_reminder_due(ctx, rules)
     if reminder is not None:
         due.append(reminder)  # v2 awaiting_hr: the next 24 / 48 / 72 h reminder
+    evidence = evidence_due(ctx, rules)
+    if evidence is not None:
+        due.append(evidence)  # v2 evaluating: pack the evidence and issue the grading job
     if (ctx.deadline is not None and ctx.state in _IN_SESSION and not ctx.warned and not quiet):
         due.append(ctx.deadline - rules.warn_before_s)
     due += [at for _, at in observe_marks(ctx, rules)]  # v2 quan_sat: the 15' / 5' before the cap
     return min(due) if due else None
 
 
-def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
+def job_lost_at(ctx: InterviewContext, job_timeout_s: float) -> float | None:
+    """v2: when the earliest pending AI-turn job of a session still open is taken for lost if nobody runs it (it was
+    issued ``job_timeout_s`` before), or ``None`` (no such job). Whether one runs is the store's to know, not the ctx's."""
+    if ctx.state.value in END_STATES:
+        return None
+    return min((j.issued_at + job_timeout_s for j in ctx.pending_jobs if j.kind == "agent_turn"), default=None)
+
+
+def sweep_due_at(ctx: InterviewContext, rules: TimingRules, job_timeout_s: float | None = None) -> float | None:
+    """When the sweeper must look at this session although no worker may be around, or ``None``: the next tick
+    (``tick_due_at``) or, with ``job_timeout_s``, the moment its pending AI-turn job is taken for lost (``job_lost_at``).
+    A job that is due does not mean a tick is: the sweeper sends ``job_lost`` and ticks only what a tick is due for."""
+    due = [at for at in (tick_due_at(ctx, rules),
+                         None if job_timeout_s is None else job_lost_at(ctx, job_timeout_s)) if at is not None]
+    return min(due) if due else None
+
+
+def tick_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """When the sweeper must tick this session although no worker may be around, or ``None`` (C1, spec 3.6).
 
-    A session that is being evaluated has no due time here (wave 3 adds the evidence deadline); a v2 session that waits
+    A v2 session being evaluated is due when its evidence is (``evidence_due``, every type: nobody else ticks it then),
+    and not after its grading job is issued; a v1 one never. A v2 session that waits
     for HR is due at its next 24 / 48 / 72 h reminder and never scores by itself. A v1 session is swept only while ``disconnected``: its rejoin window must run out
     even when the candidate closed the tab, and in-session states have a worker ticking them. A v2 ``screening``/``ai``
     session is swept at ``scheduled``, ``precheck`` and ``disconnected`` (in a part the worker ticks; a sweeper tick
@@ -152,6 +190,8 @@ def sweep_due_at(ctx: InterviewContext, rules: TimingRules) -> float | None:
     """
     if ctx.state == S.awaiting_hr and ctx.spec is not None:
         return hr_reminder_due(ctx, rules)
+    if ctx.state == S.evaluating:
+        return evidence_due(ctx, rules)
     if ctx.state.value in END_STATES:
         return None
     if ctx.spec is None:
@@ -170,7 +210,8 @@ class SessionStore(SweepMixin):
                  clock: Callable[[], float] = time.time, rules: TimingRules | None = None,
                  report_dir: Path | None = Path("logs/orchestrator-reports"),
                  skip_idle_ticks: bool = True, registry: Registry | None = None,
-                 outbox: Outbox | None = None) -> None:
+                 outbox: Outbox | None = None, jobs: JobSettings | None = None,
+                 grading: GradingQueue | None = None, retention_days: int = 30) -> None:
         self.ports_factory = ports_factory  # glue takes ports from here, then wraps the assignment
         self._checkpointer = checkpointer
         self._clock = clock
@@ -199,6 +240,11 @@ class SessionStore(SweepMixin):
         # C1: ids whose ``open_sessions`` row could not be written (the registry was down); ``sweep_due`` writes
         # them again first, so one failed write cannot strand a session. In memory: a restart reads the registry.
         self._unindexed: set[str] = set()
+        # v2 retention (Task 9): a finished session is deleted ``retention_days`` after it finished (``sweep_retention``).
+        # ``_finished_marked``: ids whose ``finished_sessions`` mark this process wrote, so it clears it when the state
+        # leaves (a failed session rescored); a mark it forgot (restart) is checked by the sweep itself.
+        self._retention_s = retention_days * 86_400.0
+        self._finished_marked: set[str] = set()
         self._sweep_failures: dict[str, int] = {}  # consecutive failed sweeps per id (log rate only)
         # Spec 3.6: v2 sessions in a room, with the time of their worker's last event. Only the worker's own
         # calls move ``last_at``; read and written in the event loop, the checks that act on it under the session lock.
@@ -215,6 +261,38 @@ class SessionStore(SweepMixin):
         self.webhook_wake: asyncio.Event | None = None
         # What ``_index`` wrote last per id, so an unchanged row is not written again (F28): ``None`` = dropped.
         self._indexed: dict[str, tuple[str, float | None, str | None] | None] = {}
+        # v2 AI-turn jobs: run outside the lock in their own pool (``ORCH_LLM_WORKERS``); the pool's threads are made
+        # on first use. ``serve`` closes it at shutdown.
+        self._job_settings = jobs or JobSettings()
+        self.jobs = JobRunner(lambda sid: self._sessions[sid].runner, self.send, self._job_settings.llm_workers)
+        # Worker calls waiting outside the lock for the AI turn their step started, per id (event loop only). Such a
+        # worker is alive (no ``worker_lost``), and the turn's line is its reply, not a mailbox line (I1).
+        self._waiting: dict[str, int] = {}
+        # The session's current AI-turn job (the one pending in its ctx), as of the last view, under the lock: a waiting
+        # worker call waits for this one only, never for a job that was dropped or replaced (its result is refused).
+        # ``_turn_moved`` wakes the waiters when it changes (made on first wait, inside the running loop).
+        self._turn_jobs: dict[str, str] = {}
+        self._turn_moved: dict[str, asyncio.Event] = {}
+        # How many times each id was deleted (``_purge``), in the event loop: a worker call that waited outside the lock
+        # compares it with the count when its wait began, so it learns of a DELETE without reading the checkpoint (M1).
+        # Per id ever deleted, like ``_locks``.
+        self._purges: dict[str, int] = {}
+        # What ``get`` serves without the lock: the view as of the last call that built one (written by ``_view``,
+        # under the lock), with no actions. Dropped when a call fails after its event was applied, so the next
+        # ``get`` reads the checkpoint again. Per id ever seen, like ``_locks``.
+        self._views: dict[str, SessionView] = {}
+        # v2 grading jobs (plan đợt 3, Task 6): ``_queue_grading`` puts the pending one of a session in ``grading`` with
+        # its evidence, under the lock; ``GraderLoop`` takes it from there. ``_queued``: the job last put (or found
+        # there) per id, so a call does not write it again. ``_ungraded``: ids whose job could not be put (the queue
+        # was down; or a restart has not checked yet): like ``_unsynced``, it keeps the row open and the sweep tries
+        # again. ``grading_wake``: set after a put, awaited by the grading loop (made by it, inside the running loop).
+        self.grading: GradingQueue = grading if grading is not None else MemoryGradingQueue(clock=clock)
+        self._queued: dict[str, str] = {}
+        self._ungraded: set[str] = set()
+        # The job ``_queue_grading`` failed to put, per id, with its failed tries in a row: the sweep fails the grading
+        # once they reach ``ENQUEUE_MAX_FAILURES`` (final review C1), so a job that can never be queued ends.
+        self._enqueue_failures: dict[str, tuple[SlowJob, int]] = {}
+        self.grading_wake: asyncio.Event | None = None
 
     # ----- public API ------------------------------------------------------------------
 
@@ -264,37 +342,48 @@ class SessionStore(SweepMixin):
 
     async def send(self, interview_id: str, event: dict, *, follow_up: EventHook | None = None,
                    action_filter: ActionFilter | None = None,
-                   caller: Literal["backend", "worker", "sweeper"] | None = None) -> SessionView:
+                   caller: Literal["backend", "worker", "sweeper", "job"] | None = None) -> SessionView:
         """Apply one external event (stamped with the server clock) and return the actions.
 
         ``caller`` says who sends. ``None`` is the v1 rule: a backend event (``BACKEND_EVENTS``) by its type.
         ``"backend"`` and ``"sweeper"`` (v2) always put the actions in the outbox (``actions == []`` and ``queued``);
         ``"worker"`` always takes the outbox first, then its own actions, and empties it. ``send`` trusts
         ``caller``: who may send which event type and ``actor`` is checked by the HTTP layer (``auth``).
+        ``"job"`` is in-process only (``JobRunner``; HTTP never passes it): the result of a slow job (``JOB_EVENTS``,
+        with its ``job_id``), applied under the lock, its actions put in the outbox as for ``"backend"``. No other
+        caller may send a job result with a ``job_id``.
         An event with an ``event_id`` already seen (reply stored, or id in the checkpoint after a crash) is
         answered with ``duplicate=True`` and never applied twice, also after a 500 or a crash between the two
         checkpoint writes of one event (the actions of that first attempt are then lost: ``actions == []``); an event the session type does not accept
         is a ``BadRequest`` and is not applied. Replies are saved in ``self.registry`` (F17: not in the checkpoint).
         I1: in Q&A or the review window, a ``candidate_spoke`` that arrives while the outbox holds a
         ``say`` only gets the outbox; its text is held and becomes the start of the next
-        ``candidate_spoke``, so it never answers a question not yet heard. A held line is applied on
-        its own before any event that finds the deadline due (stamped just before the deadline) and
-        before a ``candidate_left``. With an item open, the line is applied at once, after the outbox.
+        ``candidate_spoke``, so it never answers a question not yet heard. A pending AI turn that runs with no
+        worker call waiting for it counts as such a ``say``: its line will reach the worker through the outbox.
+        A held line is applied on its own before any event that finds the deadline due (stamped just before the
+        deadline) and before a ``candidate_left``. With an item open, the line is applied at once, after the outbox.
+
+        v2 AI turns: the steps of the call record them as jobs, and ``JobRunner`` starts them before the lock is let go.
+        A call that is not ``"backend"``/``"sweeper"``/``"job"`` and started one waits for it outside the lock, at most
+        ``ORCH_REPLY_WAIT_S`` (a job's follow-up job too), then takes what reached the outbox meanwhile after its own
+        actions: the worker gets the line in the same reply as before. Past the wait it gets what there is, and the
+        line comes with its next call. The saved reply (``event_id``) is the one after the wait.
 
         v2 worker clock (spec 3.6): every call with ``caller="worker"`` restarts the session's silence time when it
         starts and again when it ends (an idle tick too); ``worker_lost`` (``STORE_EVENTS``) is accepted from ``caller="sweeper"`` only, and is applied
-        only if, under the session's lock, the silence is still long enough (the worker may have called first).
-        An event not applied for that reason comes back with ``rejected`` set.
+        only if, under the session's lock, the silence is still long enough (the worker may have called first) and no
+        worker call is waiting for its AI turn. An event not applied for that reason comes back with ``rejected`` set.
 
         ``KeyError`` (no such session) and ``ValueError`` (bad id or event; ``BadRequest`` for an event) come
         from the checks before the event is applied. Anything that fails after that is a ``RuntimeError``: the
         event is already in the checkpoint, so it is a server fault, not a bad request.
         """
         self._check_id(interview_id)
-        ev = self._parse(self._stamp(event), store_ok=caller == "sweeper")  # validate before waiting for the lock
+        # validate before waiting for the lock
+        ev = self._parse(self._stamp(event), store_ok=caller == "sweeper", job=caller == "job")
         async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
             # Stamp again: events queued on the lock must not carry a time older than the
-            # follow-ups of the call ahead of them (ts must never go backwards).
+            # follow-ups of the call ahead of them (ts must never go backwards). A job's result counts from now too.
             now = self._clock()
             ev = ev.model_copy(update={"ts": now})
             session = await self._open(interview_id)
@@ -308,14 +397,18 @@ class SessionStore(SweepMixin):
             if ctx.spec is not None and not allowed_for_session(ev.type, ctx.spec):
                 raise BadRequest([{"loc": ["type"], "type": "not_for_session_type"}],
                                  f"event {ev.type!r} is not for this session type")
-            backend = ev.type in BACKEND_EVENTS if caller is None else caller in ("backend", "sweeper")
+            backend = ev.type in BACKEND_EVENTS if caller is None else caller in ("backend", "sweeper", "job")
             lost_stage: int | None = None
             if ev.type == "worker_lost":
-                checked = self._check_worker_lost(interview_id, ctx, ev, now)
+                # a worker call waiting for its AI turn is a live worker
+                checked = None if self._waiting.get(interview_id) else self._check_worker_lost(interview_id, ctx, ev, now)
                 if checked is None:  # the worker called first, or there is nothing more to say
                     view = await self._view(session, index=True)
                     return view.model_copy(update={"rejected": ["worker_lost: not due"]})
                 ev, lost_stage = checked
+            if ev.type == "job_lost" and all(j.job_id != ev.job_id for j in self._lost_turn_jobs(interview_id, ctx, now)):
+                view = await self._view(session, index=True)  # it ran on, or its result came first
+                return view.model_copy(update={"rejected": ["job_lost: not due"]})
             first: Event | None = None  # held lines applied on their own before this event
             if interview_id in self._held or ev.type == "candidate_spoke":
                 due = ctx.deadline is not None and now >= ctx.deadline
@@ -328,7 +421,7 @@ class SessionStore(SweepMixin):
                     first = self._parse(body)  # without asr: a held line is never lost over audit data
                     if held_asr:
                         first = first.model_copy(update={"asr": clean_asr(held_asr)})
-                elif ev.type == "candidate_spoke" and not due and self._say_queued(interview_id) \
+                elif ev.type == "candidate_spoke" and not due and self._line_pending(interview_id, ctx) \
                         and (ctx.state == S.in_qa or (ctx.state == S.in_coding and ctx.post_problem_open)):
                     # I1: hand over the queued question first; this line waits (not applied, not lost)
                     self._held.setdefault(interview_id, []).append(ev.text)
@@ -371,19 +464,34 @@ class SessionStore(SweepMixin):
                     for extra in extras:
                         extra = extra.model_copy(update={"ts": self._clock()})
                         trace += await asyncio.to_thread(session.send, extra)
+                started = await self._start_jobs(interview_id, session, trace)
                 view = await self._view(session, trace=trace, action_filter=action_filter, index=True)
-                return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
+                if not started or backend:
+                    return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
+                taken = self._deliver(interview_id, view, backend=False)
+                self._waiting[interview_id] = self._waiting.get(interview_id, 0) + 1  # until the wait ends
+                purges = self._purges.get(interview_id, 0)
             except Exception as exc:
+                self._views.pop(interview_id, None)  # the next ``get`` reads the checkpoint, not a stale view
                 self._unindexed.add(interview_id)  # the event may be in the checkpoint: the sweep rewrites the row
                 self._unsynced.add(interview_id)  # ... and copies its webhooks
                 raise RuntimeError(f"session {interview_id!r}: event {ev.type!r} was applied but "
                                    f"the call failed: {type(exc).__name__}: {exc}") from exc
+        return await self._reply_after_turn(interview_id, taken, caller=caller, event_id=ev.event_id, purges=purges)
 
     async def get(self, interview_id: str, *, caller: str | None = None) -> SessionView:
-        """The session view. ``caller="worker"`` (the worker-key GET over HTTP) is a sighting of the worker: it
-        restarts the worker-lost watch like the end of a worker call (spec 3.6, the keepalive of a worker that is
-        waiting on a long turn). Nothing else changes: no event, no FSM step, no checkpoint, no webhook."""
+        """The session view, without the lock: the one the last call built (``_views``), so a ``get`` never waits for
+        a step. A session no call has built a view of since the start (a restart) is read once from its checkpoint,
+        under the lock. ``caller="worker"`` (the worker-key GET over HTTP) is a sighting of the worker: it restarts
+        the worker-lost watch like the end of a worker call (spec 3.6, the keepalive of a worker that is waiting on a
+        long turn). Nothing else changes: no event, no FSM step, no checkpoint, no webhook."""
         self._check_id(interview_id)
+        watch = self._watch.get(interview_id)
+        if caller == "worker" and watch is not None:
+            watch.last_at, watch.stage = self._clock(), 0
+        view = self._views.get(interview_id)
+        if view is not None:
+            return view
         async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
             return await self._view(await self._open(interview_id))
 
@@ -404,6 +512,38 @@ class SessionStore(SweepMixin):
         terms = await asyncio.to_thread(build_vocabulary, jd=ctx.request.jd, cv=ctx.request.cv, plan=ctx.plan,
                                         assignment=ctx.assignment, phase=phase)
         return SessionVocabulary(interview_id=interview_id, phase=phase, terms=terms)
+
+    async def _v2_ctx(self, interview_id: str) -> InterviewContext:
+        """The ctx of a v2 session, read under its lock like ``vocabulary``; an ended session is not kept open.
+        ``KeyError`` for an unknown id or a v1 session (it has no v2 documents)."""
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            session = await self._open(interview_id)
+            ctx = await self._ctx(session)
+            if ctx.state.value in END_STATES:
+                self._sessions.pop(interview_id, None)
+        if ctx.spec is None:
+            raise KeyError(interview_id)
+        return ctx
+
+    async def report(self, interview_id: str) -> ReportV2:
+        """The newest v2 report (``GET /sessions/{id}/report``); read-only. Before the first one: ``NotReady`` with the
+        grading's state for HR: ``failed`` once the session failed, ``queued`` while it is ``evaluating`` (waiting for
+        its evidence or for a grader; the queue does not tell a claimed job from a waiting one on this path, so
+        ``running`` is not reported), ``None`` when no grading is on the way."""
+        ctx = await self._v2_ctx(interview_id)
+        if ctx.report_v2 is None:
+            raise NotReady("report_not_ready", "failed" if ctx.state == S.failed
+                           else "queued" if ctx.state == S.evaluating else None)
+        return ctx.report_v2
+
+    async def evidence(self, interview_id: str) -> SessionEvidence:
+        """The newest evidence pack (``GET /sessions/{id}/evidence``), packed from the ctx as it is now at
+        ``ctx.evidence_version``; ``NotReady`` before the first packing."""
+        ctx = await self._v2_ctx(interview_id)
+        if ctx.evidence_version < 1:
+            raise NotReady("evidence_not_ready")
+        return await asyncio.to_thread(build_evidence, ctx, ctx.evidence_version)
 
     async def asr_log(self, interview_id: str) -> dict[str, Any]:
         """Raw STT segments and fixer replacements of the session, for the dev-only route; read-only.
@@ -427,6 +567,66 @@ class SessionStore(SweepMixin):
                 "current": dump(ctx.asr_log, ctx.transcript.turns if ctx.transcript else []),
                 "history": [dump(a.asr_log, a.transcript.turns) for a in ctx.history]}
 
+    async def delete(self, interview_id: str) -> dict[str, int]:
+        """Delete a finished v2 session and everything stored for it (``DELETE /sessions/{id}``, spec 1); afterwards
+        every call with this id is a ``KeyError`` (404). ``KeyError`` for an unknown id or a v1 session; ``Conflict``
+        (409) while the session is not ``completed`` / ``canceled`` / ``failed``. Returns the rows removed per store."""
+        self._check_id(interview_id)
+        async with self._lock(interview_id):
+            ctx = await self._ctx(await self._open(interview_id))
+            if ctx.spec is None:
+                raise KeyError(interview_id)  # v1 has no such route
+            if ctx.state not in ENDED:
+                raise Conflict(f"session is {ctx.state.value}: only a finished session can be deleted")
+            return await self._purge(interview_id)
+
+    async def _purge(self, interview_id: str) -> dict[str, int]:
+        """Remove every trace of the session; under its lock. Everything that can be rebuilt goes first (the caches of
+        the session and its view, the AI-turn jobs), then the stores, and the checkpoint last: a failure half way leaves
+        the session whole enough for a second ``DELETE`` (or the retention sweep, which keeps its finished mark until
+        the very last step) to finish the job. Each step is safe to repeat. Logs: ids and row counts only."""
+        sid = interview_id
+        self._sessions.pop(sid, None)
+        self._views.pop(sid, None)
+        self.jobs.cancel(sid)
+        counts = {"grading": await asyncio.to_thread(self.grading.purge, sid),
+                  "webhooks": await asyncio.to_thread(self.webhook_outbox.purge, sid)}
+        counts["report_file"] = await asyncio.to_thread(self._remove_report, sid)
+        await asyncio.to_thread(self._checkpointer.delete_thread, sid)
+        self._purges[sid] = self._purges.get(sid, 0) + 1  # the session is gone: a worker call still waiting saves nothing
+        counts["registry"] = await asyncio.to_thread(self.registry.purge, sid)
+        self._forget(sid)
+        logger.info("session %s deleted: %d grading, %d webhook, %d registry, %d report file row(s)", sid,
+                    counts["grading"], counts["webhooks"], counts["registry"], counts["report_file"])
+        return counts
+
+    def _forget(self, sid: str) -> None:
+        """Drop the memory the store keeps for ``sid`` (not its lock: a call queued on it must meet the same lock as a
+        later ``create_v2``; nor ``_waiting``, which the waiting call itself counts down). A worker call still waiting for
+        its turn is woken: it finds no checkpoint, saves no reply and ends with ``KeyError``."""
+        for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._webhook_hw, self._indexed,
+                       self._watch, self._turn_jobs, self._views, self._queued, self._enqueue_failures):
+            per_id.pop(sid, None)
+        for ids in (self._unindexed, self._unsynced, self._ungraded, self._finished_marked):
+            ids.discard(sid)
+        for key in (sid, f"sync:{sid}", f"grade:{sid}", f"index:{sid}", f"reindex:{sid}", f"worker:{sid}"):
+            self._sweep_failures.pop(key, None)
+        moved = self._turn_moved.pop(sid, None)
+        if moved is not None:
+            moved.set()
+
+    def _remove_report(self, interview_id: str) -> int:
+        """Delete the v1 report file ``_write_report`` wrote for this id, if there is one (a v2 session finished
+        before final review M4 may have one); how many files went."""
+        if self._report_dir is None:
+            return 0
+        path = self._report_dir / f"{interview_id}.json"
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return 0
+        return 1
+
     # ----- internals -------------------------------------------------------------------
 
     def _lock(self, interview_id: str) -> asyncio.Lock:
@@ -445,15 +645,23 @@ class SessionStore(SweepMixin):
         return {**event, "ts": self._clock()}
 
     @staticmethod
-    def _parse(event: dict, store_ok: bool = False) -> Event:
-        """Validate ``event``; ``store_ok`` also lets through the events only the store makes (``STORE_EVENTS``)."""
+    def _parse(event: dict, store_ok: bool = False, job: bool = False) -> Event:
+        """Validate ``event``; ``store_ok`` also lets through the events only the store makes (``STORE_EVENTS``).
+
+        ``job``: only a job's result (``JOB_EVENTS``), and it must carry its ``job_id``. Without ``job`` a result
+        type with a ``job_id`` is refused, so no outside caller can answer a pending job (``worker_closed.job_id``
+        is the worker's LiveKit job, another thing)."""
         try:
             ev = EVENT_ADAPTER.validate_python(event)
         except ValidationError as exc:  # a ValueError too; ``str(exc)`` would repeat the input, so it is not used
             raise BadRequest(safe_errors(exc, Event), "bad event") from exc
-        if ev.type not in (EXTERNAL_EVENTS | STORE_EVENTS if store_ok else EXTERNAL_EVENTS):
+        allowed = JOB_EVENTS if job else EXTERNAL_EVENTS | STORE_EVENTS if store_ok else EXTERNAL_EVENTS
+        if ev.type not in allowed:
             raise BadRequest([{"loc": ["type"], "type": "value_error"}],
                              f"{ev.type!r} is produced by the runner, not sent from outside")
+        if ev.type in JOB_EVENTS and job != (getattr(ev, "job_id", None) is not None):
+            raise BadRequest([{"loc": ["job_id"], "type": "value_error"}],
+                             "a job's result carries its job_id, and only a job's result does")
         return ev
 
     async def _seen(self, interview_id: str, event_id: str, session: Session,
@@ -472,10 +680,11 @@ class SessionStore(SweepMixin):
             # The event reached the checkpoint but its step failed or the process died before it ran: finish
             # that step once (as ``Session.send`` does), so the event is applied once and the view is current.
             try:
-                await asyncio.to_thread(session.finish_pending)
+                trace = await asyncio.to_thread(session.finish_pending)
             except Exception as exc:
                 raise RuntimeError(f"session {interview_id!r}: event {event_id!r} is waiting in a step that "
                                    f"failed again: {type(exc).__name__}: {exc}") from exc
+            await self._start_jobs(interview_id, session, trace)  # the AI turn that step asked for (no one waits)
             return (await self._view(session, index=True)).model_copy(update={"duplicate": True})
         if event_id in ctx.applied_event_ids:
             return (await self._view(session, index=True)).model_copy(update={"duplicate": True})
@@ -483,8 +692,11 @@ class SessionStore(SweepMixin):
 
     async def _reply(self, interview_id: str, view: SessionView, *, backend: bool,
                      event_id: str | None) -> SessionView:
-        """``_deliver``, then save the reply under ``event_id``; a failed save only logs (the id is in the checkpoint)."""
-        view = self._deliver(interview_id, view, backend=backend)
+        """``_deliver``, then save the reply under ``event_id``."""
+        return await self._save_reply(interview_id, self._deliver(interview_id, view, backend=backend), event_id)
+
+    async def _save_reply(self, interview_id: str, view: SessionView, event_id: str | None) -> SessionView:
+        """Save ``view`` as the reply to ``event_id``; a failed save only logs (the id is in the checkpoint)."""
         if event_id is not None:
             try:  # plain JSON, so every registry stores the same thing
                 await asyncio.to_thread(self.registry.save_reply, interview_id, event_id, view.model_dump(mode="json"))
@@ -492,6 +704,62 @@ class SessionStore(SweepMixin):
                 logger.warning("session %s: reply of event %s not saved (%s)", interview_id, event_id,
                                type(exc).__name__)
         return view
+
+    async def _start_jobs(self, interview_id: str, session: Session, trace: list[dict[str, Any]]) -> bool:
+        """Under the lock, after the steps of a call: start the AI-turn jobs they issued (trace ``job_started``) that
+        are still pending (a later step of the call may have replaced one). ``True`` if one was started."""
+        issued = {t["job_started"] for t in trace if t.get("job_started") is not None}
+        if not issued:
+            return False
+        ctx = await self._ctx(session)
+        jobs = [j for j in ctx.pending_jobs if j.kind == "agent_turn" and j.job_id in issued]
+        for job in jobs:
+            self.jobs.start(interview_id, job, ctx)
+        return bool(jobs)
+
+    async def _reply_after_turn(self, interview_id: str, taken: SessionView, *, caller: str | None,
+                                event_id: str | None, purges: int) -> SessionView:
+        """The end of a call whose step started an AI turn: ``taken`` is its reply so far (outbox, then its own
+        actions), already out of the outbox. Wait outside the lock until the session has no job running, at most
+        ``ORCH_REPLY_WAIT_S``; then, under the lock, add what reached the outbox meanwhile (the turn's line) after
+        ``taken``'s actions, take the newest view for the rest, and save that as the reply.
+
+        ``purges``: the session's delete count when the wait began; a ``DELETE`` meanwhile (``_purge``) ends the call
+        with ``KeyError`` and saves nothing. Cancelled or failed before the reply is saved (the request went away,
+        shutdown, a bug): the actions it holds go back to the front of the outbox, so the worker's next call still gets
+        them, in order. The job itself goes on."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + self._job_settings.reply_wait_s
+        holding = taken.actions  # out of the outbox, not handed to anyone yet
+        try:
+            while (left := end - loop.time()) > 0:
+                job_id = self._turn_jobs.get(interview_id)
+                task = self.jobs.task(interview_id, job_id) if job_id is not None else None
+                if task is None:
+                    break  # no current turn job running (done, dropped or replaced): nothing more to wait for
+                moved = asyncio.ensure_future(self._turn_moved.setdefault(interview_id, asyncio.Event()).wait())
+                try:  # the job ends, or the current turn job changes (applied, dropped, replaced, a follow-up)
+                    await asyncio.wait({task, moved}, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    moved.cancel()  # never the job itself
+            async with self._lock(interview_id), self._worker_call_ends(interview_id, caller):
+                if self._purges.get(interview_id, 0) != purges:  # deleted while this call waited: save nothing
+                    holding = []
+                    raise KeyError(interview_id)
+                holding = taken.actions + self._outbox.pop(interview_id, [])
+                newest = self._views.get(interview_id, taken)
+                view = newest.model_copy(update={"actions": holding, "rejected": taken.rejected,
+                                                 "retracted": taken.retracted})
+                holding = []  # from here the saved reply has them: a resend gets them, the outbox must not
+                return await self._save_reply(interview_id, view, event_id)
+        except BaseException:
+            if holding:
+                self._outbox[interview_id] = holding + self._outbox.get(interview_id, [])
+            raise
+        finally:
+            self._waiting[interview_id] -= 1
+            if not self._waiting[interview_id]:
+                del self._waiting[interview_id]
 
     def _deliver(self, interview_id: str, view: SessionView, *, backend: bool) -> SessionView:
         """Outbox step of ``send``, under the interview's lock: queue (backend) or drain (worker)."""
@@ -508,6 +776,46 @@ class SessionStore(SweepMixin):
 
     def _say_queued(self, interview_id: str) -> bool:
         return any("say" in a for a in self._outbox.get(interview_id, []))
+
+    def _lost_turn_jobs(self, interview_id: str, ctx: InterviewContext, now: float) -> list[SlowJob]:
+        """The AI-turn jobs of ``ctx`` taken for lost: pending, past ``ORCH_AGENT_JOB_TIMEOUT_S`` and run by no one in
+        this process (a restart, a cancelled job). A job still running is never lost, however late: the LLM client's
+        own timeouts bound it. Under the session's lock when the answer is acted on."""
+        timeout = self._job_settings.agent_job_timeout_s
+        return [j for j in ctx.pending_jobs if j.kind == "agent_turn" and now >= j.issued_at + timeout
+                and not self.jobs.is_running(interview_id, j.job_id)]
+
+    def _sweeper_ticks(self, ctx: InterviewContext, now: float) -> bool:
+        """Whether the sweeper may tick this session now: a tick is due (``tick_due_at``). A screening/ai session inside a
+        part has none, because a tick would ignore the "do not talk over the candidate" rule (nudges, warnings); its row
+        is due for a lost AI-turn job only, or is stale. Read under the lock, in ``_sweep_lost_job``."""
+        if not ai_speaks(ctx):
+            return True  # everything else keeps the old rule: the row said a tick is due, the FSM checks
+        due = tick_due_at(ctx, self._rules)
+        return due is not None and now >= due
+
+    def _track_turn_job(self, ctx: InterviewContext) -> None:
+        """Under the lock, from the ctx a view is built of: remember the session's pending AI-turn job, and wake the
+        waiting worker calls when it changed."""
+        sid = ctx.interview_id
+        turn = next((j.job_id for j in ctx.pending_jobs if j.kind == "agent_turn"), None)
+        if turn == self._turn_jobs.get(sid):
+            return
+        if turn is None:
+            del self._turn_jobs[sid]
+        else:
+            self._turn_jobs[sid] = turn
+        moved = self._turn_moved.pop(sid, None)
+        if moved is not None:
+            moved.set()
+
+    def _line_pending(self, interview_id: str, ctx: InterviewContext) -> bool:
+        """I1: an agent line the worker has not been handed yet will reach it through the outbox: a ``say`` waits
+        there, or the pending AI turn is running and no worker call is waiting for it (its line goes to the outbox)."""
+        if self._say_queued(interview_id):
+            return True
+        return not self._waiting.get(interview_id) and any(
+            self.jobs.is_running(interview_id, j.job_id) for j in ctx.pending_jobs if j.kind == "agent_turn")
 
     def _take_held(self, interview_id: str, text: str | None = None) -> tuple[str, list[dict]]:
         """Held lines (arrival order) plus ``text``, as one utterance, with the held ASR segments; the held
@@ -583,16 +891,22 @@ class SessionStore(SweepMixin):
         state = ctx.state.value
         if index:  # before the report: a failing report write must not skip the row (C1)
             await self._sync_outbox(session, ctx)  # first: a row is dropped only once its webhooks are queued
+            await self._queue_grading(ctx)  # ... and its grading job is in the queue
             await self._index(ctx)
-        if state in _REPORT_STATES:
+        if state in _REPORT_STATES and ctx.spec is None:  # v1 only: a v2 report lives in the ctx (M4)
             await asyncio.to_thread(self._write_report, ctx)
         if state in END_STATES:
             self._sessions.pop(session.interview_id, None)  # next call attaches again
-        return SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
+        view = SessionView(interview_id=session.interview_id, state=state, created=created, actions=actions,
                            rejected=[t["rejected"] for t in trace if t["rejected"] is not None],
                            retracted=sum(fx["lines"] for t in trace for fx in t["effects"]
                                          if fx.get("type") == "reply_retracted"),
                            progress=progress, hr_questions=hr_questions_of(ctx), last_seq=ctx.webhook_seq, **extra)
+        self._track_turn_job(ctx)
+        # what ``get`` serves until the next view: the state now, nothing to do (actions are a call's own)
+        self._views[session.interview_id] = view.model_copy(update={"created": False, "actions": [], "rejected": [],
+                                                                    "retracted": 0})
+        return view
 
     async def _sync_outbox(self, session: Session, ctx: InterviewContext) -> bool:
         """Copy the webhooks the checkpoint holds and the queue does not into ``webhook_outbox``; ``False`` on failure.
@@ -644,13 +958,54 @@ class SessionStore(SweepMixin):
                              type(exc).__name__, failures)
             return False
 
+    async def _queue_grading(self, ctx: InterviewContext) -> bool:
+        """Put the session's pending grading job in the grading queue with its evidence (``build_evidence`` at the job's
+        version), at priority 0 for the first report and 1 for a regrade; ``False`` on failure. Under the lock, after the
+        steps of a call (every call that may change the state builds its view with ``index=True``), and in the sweep's
+        repair round. Only in ``evaluating`` / ``completed``: a job left behind in a session that failed or was
+        canceled meanwhile is never graded. ``enqueue`` is idempotent per evidence version, so putting it again after a
+        restart is safe. A failure never fails the call (the job is in the checkpoint): the id goes into ``_ungraded``,
+        which keeps its row open so the next sweep tries again; logged at ERROR with the class name only, throttled.
+        The failed tries of the same job are counted (``_enqueue_failures``): at ``ENQUEUE_MAX_FAILURES`` in a row the
+        sweep fails the grading (``_reindex_failed``)."""
+        sid = ctx.interview_id
+        job = grading_job(ctx) if ctx.state in _GRADED_STATES else None
+        if job is None:
+            self._queued.pop(sid, None)
+            self._ungraded.discard(sid)
+            self._enqueue_failures.pop(sid, None)
+            return True
+        if self._queued.get(sid) == job.job_id:
+            return True
+        priority = 0 if job.trigger == "first" else 1
+        try:
+            await asyncio.to_thread(lambda: self.grading.enqueue(job, build_evidence(ctx, job.evidence_version),
+                                                                 priority))
+        except Exception as exc:
+            self._ungraded.add(sid)
+            last = self._enqueue_failures.get(sid)
+            self._enqueue_failures[sid] = (job, last[1] + 1 if last is not None and last[0].job_id == job.job_id else 1)
+            failures = self._sweep_failures[f"grade:{sid}"] = self._sweep_failures.get(f"grade:{sid}", 0) + 1
+            if log_failure_count(failures):
+                logger.error("session %s: grading job %s not queued (%s), %d in a row", sid, job.job_id,
+                             type(exc).__name__, failures)
+            return False
+        self._queued[sid] = job.job_id
+        self._ungraded.discard(sid)
+        self._enqueue_failures.pop(sid, None)
+        self._sweep_failures.pop(f"grade:{sid}", None)
+        if self.grading_wake is not None:
+            self.grading_wake.set()
+        return True
+
     async def _index(self, ctx: InterviewContext) -> None:
         """Keep the ``open_sessions`` row of this session in step with its ctx (spec 3.6).
 
         A failing registry does not fail the call (the event is already in the checkpoint): the id goes into
         ``_unindexed`` and is logged at ERROR (class name only, throttled); the next sweep round writes the row again.
-        A session whose webhooks are not all queued yet (``_unsynced``) keeps its row, written as an open one, so a
-        restart or the next sweep can still find it. A row equal to the last one written is not written again; the
+        A session whose webhooks are not all queued yet (``_unsynced``), or whose grading job is not in the grading
+        queue yet (``_ungraded``), keeps its row, written as an open one, so a restart or the next sweep can still find
+        it. A row equal to the last one written is not written again; the
         remembered write is updated only after the registry took it, and ``_watch`` is kept up to date regardless."""
         sid = ctx.interview_id
         if ctx.spec is not None and ctx.state in _ROOM_STATES:
@@ -661,15 +1016,21 @@ class SessionStore(SweepMixin):
                 watch.stage = 1
         else:
             self._watch.pop(sid, None)
-        drop = ctx.state in (S.completed, S.canceled) and sid not in self._unsynced
+        drop = ctx.state in (S.completed, S.canceled) and sid not in self._unsynced and sid not in self._ungraded
         if drop:
             wanted = None
         else:
-            wanted = (ctx.state.value, sweep_due_at(ctx, self._rules),
+            wanted = (ctx.state.value, sweep_due_at(ctx, self._rules, self._job_settings.agent_job_timeout_s),
                       ctx.spec.session_type.value if ctx.spec is not None else None)
         if sid in self._indexed and self._indexed[sid] == wanted and sid not in self._unindexed:
             return
         try:
+            if ctx.spec is not None and ctx.state in ENDED:  # first: the row dropped below stays findable for retention
+                await asyncio.to_thread(self.registry.mark_finished, sid, ctx.state.value, self._clock())
+                self._finished_marked.add(sid)
+            elif sid in self._finished_marked:  # a failed session HR rescored: it is working again
+                await asyncio.to_thread(self.registry.clear_finished, sid)
+                self._finished_marked.discard(sid)
             if wanted is None:
                 await asyncio.to_thread(self.registry.drop_open, sid)
             else:
@@ -685,7 +1046,9 @@ class SessionStore(SweepMixin):
                              type(exc).__name__, failures)
 
     def _write_report(self, ctx: InterviewContext) -> None:
-        """Save the report for HR once; rewritten only if it changed (e.g. after the human review)."""
+        """Save the v1 report for HR once; rewritten only if it changed (e.g. after the human review). A v2 session
+        never writes one: its report is served from the ctx, and the file would keep grader rationales and candidate
+        quotes nothing reads."""
         document = ctx.report or ctx.evaluation
         if self._report_dir is None or document is None:
             return

@@ -1,0 +1,212 @@
+{
+  "calls": {
+    "burst.get.running": {
+      "n": 409,
+      "p50": 0.002843827001925092,
+      "p95": 0.3856024265973245,
+      "max": 0.7269593380042352,
+      "worst_session_p95": 0.5832394388038664
+    },
+    "burst.get.running@grading": {
+      "n": 109,
+      "p50": 0.10333493100188207,
+      "p95": 0.6992823039996436,
+      "max": 0.7269593380042352,
+      "worst_session_p95": NaN
+    },
+    "burst.get.ended": {
+      "n": 18561,
+      "p50": 0.003990041004726663,
+      "p95": 0.010432119997858535,
+      "max": 0.051591832998383325,
+      "worst_session_p95": 0.014078526200319168
+    },
+    "burst.get.ended@grading": {
+      "n": 18538,
+      "p50": 0.003989375501987524,
+      "p95": 0.010416119548972345,
+      "max": 0.051591832998383325,
+      "worst_session_p95": 0.014078526200319168
+    },
+    "burst.tick": {
+      "n": 409,
+      "p50": 0.009425299002032261,
+      "p95": 1.7467937207984503,
+      "max": 2.273377339995932,
+      "worst_session_p95": 1.4332233241977517
+    },
+    "burst.tick@grading": {
+      "n": 110,
+      "p50": 1.156394210000144,
+      "p95": 2.1849943180011904,
+      "max": 2.273377339995932,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke": {
+      "n": 100,
+      "p50": 3.1376700434993836,
+      "p95": 3.6996171598999354,
+      "max": 3.999540106000495,
+      "worst_session_p95": NaN
+    },
+    "burst.spoke@grading": {
+      "n": 100,
+      "p50": 3.1376700434993836,
+      "p95": 3.6996171598999354,
+      "max": 3.999540106000495,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke": {
+      "n": 162,
+      "p50": 0.021204804001172306,
+      "p95": 1.0448821233476338,
+      "max": 2.2406317889981437,
+      "worst_session_p95": NaN
+    },
+    "burst.agent_spoke@grading": {
+      "n": 62,
+      "p50": 1.0299182835005922,
+      "p95": 1.7522863130507176,
+      "max": 2.2406317889981437,
+      "worst_session_p95": NaN
+    }
+  },
+  "window": {
+    "start_after_barrier_s": 0.0,
+    "length_s": 934.2010561619973
+  },
+  "slow_calls": {
+    "n": 385,
+    "by_kind": {
+      "burst.tick": 101,
+      "burst.get.running": 31,
+      "burst.spoke": 100,
+      "burst.agent_spoke": 62,
+      "burst.closed": 91
+    },
+    "first_start_s": 0.0002751159991021268,
+    "last_end_s": 7.164692908998404
+  },
+  "cpu_cores": {
+    "whole_run": 0.07201310215991412,
+    "first_30s_after_barrier": 0.26347873320487897,
+    "grading_window": 0.060043056728743216
+  },
+  "checkpointer": {
+    "calls": {
+      "get_tuple": {
+        "n": 8420,
+        "p50": 0.0001680310015217401,
+        "p95": 0.00029954215206089423,
+        "max": 0.029660674001206644
+      },
+      "put": {
+        "n": 2124,
+        "p50": 0.00012960200183442794,
+        "p95": 0.00022785785004089112,
+        "max": 0.005345210003724787
+      },
+      "put_writes": {
+        "n": 4048,
+        "p50": 7.480450221919455e-05,
+        "p95": 0.00016221289733948647,
+        "max": 0.004981828999007121
+      }
+    },
+    "total": 14592,
+    "peak_started_per_s": 1191
+  },
+  "args": {
+    "steady": 0,
+    "burst": 100,
+    "sessions": null,
+    "agent_delay": 6.0,
+    "grade_delay": "25..50",
+    "grader_concurrency": 4,
+    "llm_workers": 8,
+    "reply_wait": 30.0,
+    "backend": "memory",
+    "pg_pool_size": null,
+    "duration": 150.0,
+    "tail": 30.0,
+    "get_period": 5.0,
+    "ramp": 10.0,
+    "settle": 10.0,
+    "warmup_timeout": 300.0,
+    "timeout": 1500.0,
+    "qa_silence_s": 3600,
+    "seed": 7,
+    "out": "evaluation/load/runs/b-c4-memory.json"
+  },
+  "wall_s": 959.7585043099971,
+  "timeouts": 0,
+  "failures": {},
+  "burst": {
+    "sessions": 100,
+    "ended": 100,
+    "ready": 100,
+    "end_spread_s": 3.7815989579976304,
+    "end_to_ready": {
+      "n": 100,
+      "p50": 465.1338481729981,
+      "p95": 876.3975571909951,
+      "max": 927.0713384459959
+    },
+    "barrier_to_last_ready_s": 934.2010561619973
+  },
+  "event_loop_lag_s": {
+    "all": {
+      "n": 18965,
+      "p50": 0.00039091899379854744,
+      "p95": 0.0016943646041909205,
+      "max": 0.6125827019961434
+    },
+    "grading_window": {
+      "n": 18367,
+      "p50": 0.00038748299557482546,
+      "p95": 0.0016652177968353476,
+      "max": 0.6125827019961434
+    }
+  },
+  "queue_max": {
+    "queued": 96,
+    "running": 4
+  },
+  "webhooks": {
+    "session.state_changed": 400,
+    "session.notice": 100,
+    "session.progress": 300,
+    "session.transcript_ready": 100,
+    "report.ready": 100
+  },
+  "interview_calls": 200,
+  "inspector_calls": 100,
+  "settings": {
+    "grader": {
+      "concurrency": 4,
+      "attempt_timeout_s": 300.0,
+      "max_attempts": 3,
+      "lease_s": 360.0,
+      "max_age_s": 3600.0
+    },
+    "jobs": {
+      "llm_workers": 8,
+      "reply_wait_s": 30.0,
+      "agent_job_timeout_s": 60.0
+    }
+  },
+  "steady_spoke": null,
+  "not_ready": {},
+  "teardown": {
+    "cancelled": 0,
+    "deleted": 0
+  },
+  "logs": {},
+  "meta": {
+    "commit": "2e9e809",
+    "date": "2026-11-19 03:00",
+    "cpus": 20,
+    "python": "3.12.3",
+    "machine": "Linux-7.0.0-43-generic-x86_64-with-glibc2.39"
+  }
+}

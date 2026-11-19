@@ -1,0 +1,428 @@
+"""The v2 report (spec 8.2, plan đợt 3 Task 7): built by code when a grading is applied, the webhooks that carry it, HR's
+calls on proctoring marks by ``checkpoint_id``, and the Decision 9 fields (``data_use_consent``, ``grader``).
+
+Pure FSM and webhook tests: no LLM, no clock but event timestamps.
+"""
+
+import pytest
+
+from app.contracts import (
+    AgentTurn,
+    CandidateJoined,
+    CompetencyScore,
+    EvaluationContract,
+    EvaluationFailed,
+    PrecheckResult,
+    ProctorCheckpoint,
+    ProctorCheckpoints,
+    Recommendation,
+    ReviewSubmitted,
+    ScoreCard,
+    SessionEvidence,
+    Tick,
+    Track,
+    TranscriptContract,
+    TranscriptTurn,
+)
+from app.orchestrator.adapters.mock import mock_ports
+from app.orchestrator.background.webhooks import build_webhooks
+from app.orchestrator.evidence_pack import build_evidence, inspector_content
+from app.orchestrator.fsm import transition
+from app.orchestrator.report_v2 import build_integrity, build_report_v2
+from app.orchestrator.store.runner import Runner
+from test.orchestrator.factories import RULES, S, V2_T0, at_state, v2_apply, v2_ctx
+from test.orchestrator.test_fsm_v2_evaluating import (
+    END,
+    JUDGE_WAIT,
+    SCREENING_END,
+    WAIT,
+    _done,
+    _graded,
+    _grading_jobs,
+    _judge,
+    _oa_ended,
+    _rescore,
+    _screening_ended,
+)
+
+SID = "s-screening"
+
+
+def _joined() -> CandidateJoined:
+    return CandidateJoined(ts=V2_T0)
+
+QUOTE_A = "Em dùng index cho cột email"
+QUOTE_B = "Em viết test trước khi sửa"
+
+
+def _turns() -> TranscriptContract:
+    return TranscriptContract(interview_id=SID, turns=[
+        TranscriptTurn(role="agent", content="Bạn tối ưu truy vấn thế nào?", ts=V2_T0 + 100),
+        TranscriptTurn(role="candidate", content=QUOTE_A + " rồi đo lại bằng explain.", ts=V2_T0 + 160),
+        TranscriptTurn(role="agent", content="Còn kiểm thử?", ts=V2_T0 + 170),
+        TranscriptTurn(role="candidate", content=QUOTE_B + " nhé.", ts=V2_T0 + 230),
+    ])
+
+
+def _card(**comps: float | tuple) -> ScoreCard:
+    """A score card with the given columns; a tuple is ``(score, evidence quote)``."""
+    rows = []
+    for name, value in comps.items():
+        score, quote = value if isinstance(value, tuple) else (value, None)
+        rows.append(CompetencyScore(name=name, score=score, weight=0.2, rationale=f"vì {name}", evidence=quote))
+    return ScoreCard(track=Track.tech, overall_score=3, recommendation=Recommendation.hire, competencies=rows)
+
+
+def _evaluation(card: ScoreCard | None = None, **over) -> EvaluationContract:
+    card = card or _card(technical_depth=(4.0, QUOTE_A), problem_solving=(3.0, "câu không có trong lời chép"),
+                         communication=3.5)
+    return EvaluationContract(interview_id=SID, scorecard=card, **over)
+
+
+def _mark(n: int, kind: str = "tab_switch", start: float = 10.0, **over) -> ProctorCheckpoint:
+    return ProctorCheckpoint(checkpoint_id=f"{SID}:{n}", kind=kind, start_ts=V2_T0 + start, end_ts=V2_T0 + start + 3,
+                             start_s=start, end_s=start + 3, note="ghi chú", session_id=SID, **over)
+
+
+def _marks(ts: float, *marks: ProctorCheckpoint) -> ProctorCheckpoints:
+    return ProctorCheckpoints(ts=ts, checkpoints=list(marks))
+
+
+def _ended_with_transcript():
+    c = _screening_ended()
+    return c.model_copy(update={"transcript": _turns(), "t0": V2_T0})
+
+
+def _graded_report_ctx(card: ScoreCard | None = None, **over):
+    """A completed screening session whose first grading is applied; ``over`` is passed to ``EvaluationContract``."""
+    c = _graded(_ended_with_transcript(), SCREENING_END + WAIT)
+    return v2_apply(c, _done(c, SCREENING_END + 60, evaluation=_evaluation(card, **over)))
+
+
+def _completed(*marks: ProctorCheckpoint, **over):
+    c = _ended_with_transcript()
+    if marks:
+        c = v2_apply(c, _marks(V2_T0 + 5, *marks))
+    c = _graded(c, SCREENING_END + WAIT)
+    return v2_apply(c, _done(c, SCREENING_END + 60, evaluation=_evaluation(**over)))
+
+
+# ----- the report from the grader's verdict ----------------------------------------------------------------
+
+
+def test_report_has_the_five_fixed_criteria_with_checked_citations():
+    done = _graded_report_ctx()
+    report = done.report_v2
+    assert [c.key for c in report.criteria] == ["technical_depth", "domain_knowledge", "problem_solving",
+                                                "communication", "collaboration"]
+    by = {c.key: c for c in report.criteria}
+    assert (by["technical_depth"].score, by["technical_depth"].max, by["technical_depth"].assessed) == (4.0, 5, True)
+    assert by["technical_depth"].rationale == "vì technical_depth"
+    (cite,) = by["technical_depth"].citations
+    assert cite.turn == 1 and cite.quote == QUOTE_A and cite.start_s == 160.0  # the candidate's turn, from t0
+    assert by["problem_solving"].score == 3.0 and by["problem_solving"].citations == []  # a quote that is not there is dropped
+    assert (by["domain_knowledge"].assessed, by["domain_knowledge"].score, by["collaboration"].assessed) == (False, 0.0, False)
+    assert report.report_type == "screening" and report.evidence_version == 1 and report.session_id == SID
+    assert report.transcript_source == "live" and report.complete is True and report.report_version == "1"
+
+
+def test_a_quote_spanning_two_turns_gives_one_citation_per_fragment():
+    spanning = f"{QUOTE_A} ... {QUOTE_B}"  # the Inspector verifies this against the two turns together (rule 3)
+    card = _card(technical_depth=(4.0, spanning), problem_solving=(3.0, f"{QUOTE_A} ... câu nào đó không có trong lời chép"),
+                 communication=3.5)
+    by = {c.key: c for c in _graded_report_ctx(card).report_v2.criteria}
+    cites = by["technical_depth"].citations
+    assert [(c.quote, c.turn, c.start_s) for c in cites] == [(QUOTE_A, 1, 160.0), (QUOTE_B, 3, 230.0)]
+    assert by["technical_depth"].score == 4.0
+    assert by["problem_solving"].citations == [] and by["problem_solving"].score == 3.0  # one fragment missing: dropped
+
+
+def test_report_weights_are_the_sessions_normalised_to_one():
+    report = _graded_report_ctx().report_v2
+    evidence = build_evidence(_graded_report_ctx(), 1)
+    assert sum(c.weight for c in report.criteria) == pytest.approx(1.0, abs=1e-3)
+    assert {c.key: c.weight for c in report.criteria if c.weight} == pytest.approx(evidence.weights, abs=1e-3)
+
+
+def test_overall_and_recommendation_come_from_the_fixed_rules_over_the_criteria_shown():
+    all_five = _card(technical_depth=4.5, domain_knowledge=4.5, problem_solving=4.5, communication=4.5,
+                     collaboration=4.5)
+    done = _graded_report_ctx(all_five)
+    assert done.report_v2.overall.score == 4.5 and done.report_v2.overall.max == 5
+    assert done.report_v2.recommendation == Recommendation.strong_hire  # the card said ``hire``: the rule decides
+    weak = _graded_report_ctx(_card(technical_depth=1.0, problem_solving=1.0, communication=1.0))
+    assert weak.report_v2.recommendation == Recommendation.strong_no_hire and weak.report_v2.overall.score == 1.0
+
+
+def test_sections_follow_the_report_type():
+    screening = _graded_report_ctx().report_v2
+    assert screening.report_type == "screening" and [q["id"] for q in screening.sections["questions"]]
+    assert "coding" not in screening.sections and "quiz" not in screening.sections
+    oa_c = v2_apply(_oa_ended(), _judge(END + 30, 0), _judge(END + 31, 1))
+    oa_c = _graded(oa_c, END + 31)
+    oa = v2_apply(oa_c, _done(oa_c, END + 60)).report_v2
+    assert oa.report_type == "oa" and [p["problem_id"] for p in oa.sections["coding"]] == ["p1", "p2"]
+    assert oa.sections["coding"][0]["judge"]["score"] == 88 and "questions" not in oa.sections
+
+
+def test_report_markdown_both_languages():
+    done = _graded_report_ctx(report_markdown={"vi": "# Báo cáo của bộ chấm", "en": "# The grader's report"})
+    assert done.report_v2.markdown.vi == "# Báo cáo của bộ chấm"  # the grader's own text, untouched
+    assert done.report_v2.markdown.en == "# The grader's report"
+    mixed = _graded_report_ctx(report_markdown={"vi": "chỉ tiếng Việt"}).report_v2.markdown
+    assert mixed.vi == "chỉ tiếng Việt" and mixed.en.startswith("# Evaluation report")  # the missing one is rendered
+    fixed = _graded_report_ctx().report_v2.markdown  # no text from the grader: a fixed rendering of the criteria
+    assert fixed.vi.startswith("# Báo cáo đánh giá") and fixed.en.startswith("# Evaluation report")
+    for text, words in ((fixed.vi, "Điểm tổng"), (fixed.en, "Overall score")):
+        assert words in text and "technical_depth" in text and QUOTE_A in text and "vì technical_depth" in text
+    assert "Nguyen Van A" not in fixed.vi + fixed.en  # no candidate identity in the evidence, none in the text
+
+
+def test_report_carries_data_use_consent_and_grader_version():
+    ctx = v2_apply(v2_ctx(), _joined(), PrecheckResult(ts=V2_T0 + 60, passed=True, consent=True,
+                                                         data_use_consent=True))
+    assert ctx.data_use_consent is True
+    ended = v2_apply(ctx, AgentTurn(ts=SCREENING_END, trigger="qa_start", text=None))
+    graded = _graded(ended, SCREENING_END + WAIT)
+    done = v2_apply(graded, _done(graded, SCREENING_END + 60,
+                                  evaluation=_evaluation(model="gemma-4-31b", prompt_version="inspector-v3",
+                                                         source="live-inspector")))
+    report = done.report_v2
+    assert report.data_use_consent is True
+    assert (report.grader.model, report.grader.prompt_version, report.grader.source) == (
+        "gemma-4-31b", "inspector-v3", "live-inspector")
+    old = _graded_report_ctx().report_v2.grader  # an older grader that fills nothing in
+    assert (old.model, old.prompt_version, old.source) == ("unknown", "unknown", "inspector-agent")
+
+
+def test_data_use_consent_defaults_false_and_is_separate_from_recording_consent():
+    assert PrecheckResult(ts=V2_T0, passed=True, consent=True).data_use_consent is False  # a missing field is false
+    ctx = v2_apply(v2_ctx(), _joined(), PrecheckResult(ts=V2_T0 + 60, passed=True, consent=True))
+    assert ctx.consent_at == V2_T0 + 60 and ctx.data_use_consent is False  # recording yes, data use no
+    ticked = v2_apply(v2_ctx(), _joined(), PrecheckResult(ts=V2_T0 + 20, passed=False, consent=False,
+                                                          data_use_consent=True))
+    assert ticked.consent_at is None and ticked.data_use_consent is True  # data use alone starts nothing
+    assert ticked.state == S.precheck
+    latest = v2_apply(ticked, PrecheckResult(ts=V2_T0 + 60, passed=True, consent=True, data_use_consent=False))
+    assert latest.data_use_consent is False  # several precheck_result events: the newest wins
+    assert latest.consent_at == V2_T0 + 60
+    from app.orchestrator.fsm import LIVE_FIELDS
+    assert "data_use_consent" in LIVE_FIELDS  # a rescheduled attempt asks again
+
+
+def test_evidence_pack_never_carries_the_consent_flag():
+    ctx = v2_apply(v2_ctx(), _joined(), PrecheckResult(ts=V2_T0 + 60, passed=True, consent=True,
+                                                         data_use_consent=True))
+    evidence = build_evidence(ctx, 1)
+    assert "data_use_consent" not in SessionEvidence.model_fields
+    assert "data_use_consent" not in evidence.model_dump_json() and "data_use_consent" not in inspector_content(evidence)
+
+
+# ----- integrity: built by code, no say in a score -----------------------------------------------------------
+
+
+def test_integrity_never_changes_scores():
+    plain = _completed()
+    marked = _completed(_mark(1), _mark(2, "gaze_away", 30.0))
+    a, b = plain.report_v2, marked.report_v2
+    assert (a.criteria, a.overall, a.recommendation) == (b.criteria, b.overall, b.recommendation)
+    assert b.integrity.affects_score is False and a.integrity.affects_score is False
+    decided = v2_apply(marked, ReviewSubmitted(ts=SCREENING_END + 100, actor="hr:u1", decisions=[
+        {"checkpoint_id": f"{SID}:1", "decision": "confirmed"}, {"checkpoint_id": f"{SID}:2", "decision": "confirmed"}]))
+    c = decided.report_v2
+    assert (c.criteria, c.overall, c.recommendation) == (b.criteria, b.overall, b.recommendation)  # a review moves nothing
+    assert c.integrity.review == "done" and c.integrity.affects_score is False
+    # the grader's input has no mark either, so the marks cannot reach the score through it (rule #12)
+    assert "proctor" not in str(inspector_content(build_evidence(marked, 1))).lower()
+    assert "checkpoint" not in str(inspector_content(build_evidence(marked, 1))).lower()
+
+
+def test_integrity_is_built_from_the_marks():
+    ctx = _completed(_mark(1), _mark(2, "gaze_away", 30.0), _mark(3, "tab_switch", 50.0, superseded_by=f"{SID}:1"))
+    integrity = ctx.report_v2.integrity
+    assert [m.checkpoint_id for m in integrity.checkpoints] == [f"{SID}:1", f"{SID}:2"]  # a merged-away mark is not shown
+    assert integrity.counts == {"tab_switch": 1, "gaze_away": 1}
+    assert (integrity.review, integrity.reviewed_by, integrity.reviewed_at) == ("pending", None, None)
+    assert [m.decision for m in integrity.checkpoints] == [None, None]
+    first = integrity.checkpoints[0]
+    assert (first.kind, first.start_s, first.end_s, first.note) == ("tab_switch", 10.0, 13.0, "ghi chú")
+    assert build_integrity(_completed()).review == "done"  # no marks: done at once
+    assert build_integrity(_completed()).checkpoints == [] and build_integrity(_completed()).counts == {}
+
+
+# ----- review by checkpoint_id ------------------------------------------------------------------------------
+
+
+def _review(ts: float, *pairs: tuple[int, str], actor: str = "hr:u1") -> ReviewSubmitted:
+    return ReviewSubmitted(ts=ts, actor=actor, decisions=[{"checkpoint_id": f"{SID}:{n}", "decision": d}
+                                                          for n, d in pairs])
+
+
+def test_review_sets_decisions_and_is_done_when_every_mark_has_one():
+    ctx = _completed(_mark(1), _mark(2, "gaze_away", 30.0))
+    step = transition(ctx, _review(SCREENING_END + 100, (1, "dismissed")), RULES)
+    assert step.rejected is None and [e.type for e in step.effects] == ["report_changed"]
+    assert step.effects[0].cause == "review"
+    part = step.ctx.report_v2.integrity
+    assert part.review == "pending" and [m.decision for m in part.checkpoints] == ["dismissed", None]
+    assert (part.reviewed_by, part.reviewed_at) == ("hr:u1", SCREENING_END + 100)
+    done = v2_apply(step.ctx, _review(SCREENING_END + 200, (2, "confirmed"), actor="hr:u2")).report_v2.integrity
+    assert done.review == "done" and [m.decision for m in done.checkpoints] == ["dismissed", "confirmed"]
+    assert (done.reviewed_by, done.reviewed_at) == ("hr:u2", SCREENING_END + 200)
+    changed = v2_apply(step.ctx, _review(SCREENING_END + 300, (1, "confirmed")))  # HR may change their mind
+    assert changed.report_v2.integrity.checkpoints[0].decision == "confirmed"
+    assert changed.state == S.completed  # the review never changes the state, a verdict or the end reason
+
+
+def test_review_with_an_unknown_id_skips_it_and_applies_the_rest():
+    ctx = _completed(_mark(1))
+    step = transition(ctx, ReviewSubmitted(ts=SCREENING_END + 100, actor="hr:u1", decisions=[
+        {"checkpoint_id": f"{SID}:1", "decision": "confirmed"}, {"checkpoint_id": "other:9", "decision": "dismissed"}]),
+        RULES)
+    assert step.rejected == "review_submitted: 1 checkpoint_id not in the report"  # a count, never the id
+    assert step.ctx.report_v2.integrity.checkpoints[0].decision == "confirmed" and step.ctx.report_v2.integrity.review == "done"
+    assert [e.cause for e in step.effects] == ["review"]
+    only_unknown = transition(ctx, _review(SCREENING_END + 100, (7, "confirmed")), RULES)
+    assert only_unknown.rejected == "review_submitted: 1 checkpoint_id not in the report"
+    assert only_unknown.ctx.report_v2 == ctx.report_v2 and only_unknown.effects == []
+    merged = _completed(_mark(1), _mark(2, "tab_switch", 50.0, superseded_by=f"{SID}:1"))
+    assert transition(merged, _review(SCREENING_END + 100, (2, "confirmed")), RULES).rejected  # not shown, not reviewable
+
+
+def test_review_is_refused_while_evaluating_and_in_the_v1_shape():
+    evaluating = _screening_ended()
+    step = transition(evaluating, _review(SCREENING_END + 5, (1, "confirmed")), RULES)
+    assert step.rejected is not None and step.ctx.state == S.evaluating and step.effects == []
+    done = _completed(_mark(1))
+    v1 = ReviewSubmitted.model_construct(ts=SCREENING_END + 100, type="review_submitted", event_id=None,
+                                         review=object(), decisions=[], actor=None)
+    assert transition(done, v1, RULES).rejected == "a v2 review_submitted carries decisions by checkpoint_id"
+    with pytest.raises(ValueError):
+        ReviewSubmitted(ts=1, actor="hr:u1")  # neither shape
+    with pytest.raises(ValueError):
+        ReviewSubmitted(ts=1, actor="hr:u1", decisions=[{"checkpoint_id": "a", "decision": "maybe"}])
+
+
+def test_repeating_a_decision_changes_nothing_and_tells_nobody():
+    ctx = v2_apply(_completed(_mark(1)), _review(SCREENING_END + 100, (1, "confirmed")))
+    step = transition(ctx, _review(SCREENING_END + 200, (1, "confirmed"), actor="hr:u9"), RULES)
+    assert step.rejected is None and step.effects == []
+    assert step.ctx.report_v2.integrity.reviewed_by == "hr:u1"
+
+
+# ----- a mark that arrives after the report -----------------------------------------------------------------
+
+
+def test_a_late_mark_puts_the_review_back_to_pending():
+    ctx = v2_apply(_completed(_mark(1)), _review(SCREENING_END + 100, (1, "confirmed")))
+    assert ctx.report_v2.integrity.review == "done"
+    step = transition(ctx, _marks(SCREENING_END + 500, _mark(2, "gaze_away", 40.0)), RULES)
+    assert [e.cause for e in step.effects] == ["checkpoint_late"]
+    part = step.ctx.report_v2.integrity
+    assert part.review == "pending" and part.counts == {"tab_switch": 1, "gaze_away": 1}
+    assert [m.decision for m in part.checkpoints] == ["confirmed", None]  # the earlier call stands
+    assert (step.ctx.report_v2.criteria, step.ctx.report_v2.overall) == (ctx.report_v2.criteria, ctx.report_v2.overall)
+    same = transition(step.ctx, _marks(SCREENING_END + 600, _mark(2, "gaze_away", 40.0)), RULES)
+    assert same.effects == []  # the same mark again is no news
+    grown = transition(ctx, _marks(SCREENING_END + 600, _mark(1, "tab_switch", 10.0).model_copy(update={"end_s": 20.0})),
+                       RULES)
+    assert [e.cause for e in grown.effects] == ["checkpoint_late"]
+    assert grown.ctx.report_v2.integrity.checkpoints[0].decision is None  # HR decided on a shorter mark: ask again
+    assert grown.ctx.report_v2.integrity.review == "pending"
+
+
+def test_a_mark_before_the_report_is_in_the_first_report_and_tells_nobody_extra():
+    evaluating = _screening_ended()
+    step = transition(evaluating, _marks(SCREENING_END + 2, _mark(1)), RULES)
+    assert step.effects == [] and step.ctx.report_v2 is None  # no report yet: nothing to update
+    graded = _graded(step.ctx, SCREENING_END + WAIT)
+    done = v2_apply(graded, _done(graded, SCREENING_END + 60))
+    assert [m.checkpoint_id for m in done.report_v2.integrity.checkpoints] == [f"{SID}:1"]
+    assert done.report_v2.integrity.review == "pending"
+
+
+# ----- the webhooks -----------------------------------------------------------------------------------------
+
+
+def _run(ctx, event, start_seq=0):
+    """One event through the runner and the webhook builder: ``(ctx after, hooks)``."""
+    runner = Runner(mock_ports(), RULES)
+    after, trace = runner.process(ctx, [event])
+    return after, build_webhooks(ctx, after, trace, start_seq=start_seq, ts=event.ts)
+
+
+def _types(hooks):
+    return [(h["type"], h["data"].get("cause")) for h in hooks]
+
+
+def test_first_report_sends_transcript_ready_then_report_ready():
+    c = _graded(_ended_with_transcript(), SCREENING_END + WAIT)
+    done, hooks = _run(c, _done(c, SCREENING_END + 60, evaluation=_evaluation()), start_seq=7)
+    assert _types(hooks) == [("session.state_changed", None), ("session.transcript_ready", None), ("report.ready", None)]
+    assert [h["seq"] for h in hooks] == [8, 9, 10] and [h["event_id"] for h in hooks][-1] == f"{SID}:10"
+    state, transcript, ready = hooks
+    assert state["data"]["to"] == "completed" and state["data"]["reason"] == "evaluation_done"
+    assert transcript["data"]["transcript_source"] == "live"
+    assert [t["turn"] for t in transcript["data"]["transcript"]] == [0, 1, 2, 3]  # the turns the report's citations point to
+    assert transcript["data"]["transcript"][1]["speaker"] == "candidate"
+    assert ready["data"]["evidence_version"] == 1 and ready["data"]["report"]["session_id"] == SID
+    assert ready["data"]["report"] == done.report_v2.model_dump(mode="json")
+    cite = ready["data"]["report"]["criteria"][0]["citations"][0]
+    assert transcript["data"]["transcript"][cite["turn"]]["text"].startswith(QUOTE_A)
+    assert all(h["application_id"] == "app-1" and h["session_id"] == SID for h in hooks)
+
+
+def test_late_judge_regrade_sends_report_updated_judge_late():
+    first = _graded(_oa_ended(), END + JUDGE_WAIT)  # graded without problem 2's judge result
+    done = v2_apply(first, _done(first, END + JUDGE_WAIT + 10))
+    late = v2_apply(done, _judge(END + JUDGE_WAIT + 20, 1))
+    (job,) = _grading_jobs(late)
+    assert job.trigger == "judge_late"
+    after, hooks = _run(late, _done(late, END + JUDGE_WAIT + 40, job=job))
+    assert _types(hooks) == [("report.updated", "judge_late")]  # no state change, no second transcript_ready
+    assert hooks[0]["data"]["report"]["evidence_version"] == 2
+    assert after.report_v2.evidence_version == 2
+
+
+def test_hr_rescore_sends_report_updated_rescore_and_a_failed_one_only_a_notice():
+    done = _completed()
+    regrade = v2_apply(done, _rescore(SCREENING_END + 3600))
+    after, hooks = _run(regrade, _done(regrade, SCREENING_END + 3700))
+    assert _types(hooks) == [("report.updated", "rescore")]
+    again = v2_apply(done, _rescore(SCREENING_END + 3600))
+    failed, hooks = _run(again, EvaluationFailed(ts=SCREENING_END + 3700, job_id=_grading_jobs(again)[0].job_id,
+                                                  evidence_version=2, error="timeout"))
+    assert [(h["type"], h["data"].get("kind")) for h in hooks] == [("session.notice", "rescore_failed")]
+    assert failed.report_v2 == done.report_v2  # the old report stays
+
+
+def test_rescore_from_failed_sends_report_ready_because_there_was_no_report():
+    c = _graded(_screening_ended(), SCREENING_END + WAIT)
+    failed = v2_apply(c, EvaluationFailed(ts=SCREENING_END + 60, job_id=_grading_jobs(c)[0].job_id,
+                                           evidence_version=1, error="timeout"))
+    assert failed.state == S.failed and failed.report_v2 is None
+    regrade = v2_apply(failed, _rescore(SCREENING_END + 3600))
+    done, hooks = _run(regrade, _done(regrade, SCREENING_END + 3700))
+    assert _types(hooks) == [("session.state_changed", None), ("session.transcript_ready", None), ("report.ready", None)]
+    assert done.report_v2.evidence_version == 2
+
+
+def test_review_and_late_checkpoint_webhooks_and_transcript_ready_only_once():
+    ctx = _completed(_mark(1))
+    reviewed, hooks = _run(ctx, _review(SCREENING_END + 100, (1, "dismissed")))
+    assert _types(hooks) == [("report.updated", "review")]
+    assert hooks[0]["data"]["report"]["integrity"]["checkpoints"][0]["decision"] == "dismissed"
+    assert hooks[0]["data"]["report"]["integrity"]["review"] == "done"
+    late, hooks = _run(reviewed, _marks(SCREENING_END + 500, _mark(2, "gaze_away", 40.0)), start_seq=1)
+    assert _types(hooks) == [("session.checkpoint", None), ("report.updated", "checkpoint_late")]  # the mark first (F14)
+    assert [h["seq"] for h in hooks] == [2, 3]
+    assert hooks[1]["data"]["report"]["integrity"]["review"] == "pending"
+    _, rejected = _run(late, _review(SCREENING_END + 600, (9, "confirmed")))
+    assert rejected == []  # nothing applied, nothing sent
+
+
+def test_a_v1_session_makes_no_report_effect():
+    ctx = at_state(S.in_qa)
+    assert ctx.report_v2 is None and ctx.data_use_consent is False
+    step = transition(ctx, Tick(ts=ctx.deadline - 1), RULES)
+    assert step.ctx.report_v2 is None and not [e for e in step.effects if e.type == "report_changed"]

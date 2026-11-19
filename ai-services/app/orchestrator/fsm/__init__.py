@@ -18,7 +18,11 @@ from app.orchestrator.fsm.common import (
     ai_speaks,
     asked_main_count,
     CODING_SIDE_TRIGGERS,
+    _drop_moved_turn_jobs,
     ENDED,
+    _forget_answered_job,
+    GRADING_TRIGGERS,
+    grading_job,
     Handler,
     IN_SESSION,
     is_v2,
@@ -27,13 +31,17 @@ from app.orchestrator.fsm.common import (
     observe_cap_s,
     phase_of,
     planned_qa,
+    PartlyRejected,
     PRE_SESSION,
     RE_ASK_MOVES,
     REFUSAL_MOVES,
     Rejected,
     required_left,
     S,
+    set_turn_job,
     silent,
+    STALE_EVIDENCE,
+    STALE_JOB,
     Step,
     THANKS,
 )
@@ -43,9 +51,13 @@ from app.orchestrator.fsm.lifecycle import (
     AI_DEGRADED,
     _assignment_ready,
     _evaluation_done,
+    _evaluation_failed,
+    evidence_due,
+    _grade_when_due,
     _hr,
     _hr_reminder,
     hr_reminder_due,
+    _job_lost,
     _joined,
     _left,
     _link_ready,
@@ -116,6 +128,9 @@ __all__ = [
     "QA_OPENING_TRIGGERS",
     "CLOSING_TRIGGERS",
     "THANKS",
+    "STALE_JOB",
+    "STALE_EVIDENCE",
+    "GRADING_TRIGGERS",
     "TIME_UP",
     "REJOIN",
     "MIC_OFF",
@@ -126,16 +141,20 @@ __all__ = [
     "MAX_WORKER_CLOSED",
     "MAX_HR_LIVE_QUESTIONS",
     "is_v2",
+    "set_turn_job",
     "observe",
     "silent",
     "ai_speaks",
     "observe_cap_s",
     "Step",
+    "PartlyRejected",
     "Rejected",
     "Handler",
     "new_context",
     "transition",
     "hr_reminder_due",
+    "evidence_due",
+    "grading_job",
     "mic_line_due",
     "phase_of",
     "planned_qa",
@@ -166,23 +185,33 @@ def new_context(interview_id: str, request: InterviewRequest,
 
 
 def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
-    """Apply one event. Deadlines reached by ``event.ts`` fire first, except for ``worker_lost`` (no clock event)."""
+    """Apply one event. Deadlines reached by ``event.ts`` fire first, except for ``worker_lost`` and ``job_lost`` (no
+    clock events). v2 ``evaluating``: the grading job is recorded once the evidence is due, before the event (time
+    ran out) or after it (the event brought the last of it)."""
     new = ctx.model_copy(deep=True)
     start = (new.state, new.problem_index)
     # worker_lost is no clock event: in screening/ai only the worker (and its "do not talk over the candidate" rule)
-    # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did
-    effects = [] if event.type == "worker_lost" else _advance(new, event.ts, rules)
+    # moves the part clocks, and in oa / quan_sat the sweeper's own tick of the same round already did; job_lost
+    # (the store's, for an AI turn nobody runs) moves no clock either
+    clock = event.type not in ("worker_lost", "job_lost")
+    effects = _advance(new, event.ts, rules) if clock else []
+    _note_evaluating(new, start[0], event.ts)
+    if clock:
+        _grade_when_due(new, event.ts, rules)
+    _drop_moved_turn_jobs(new, start)
     if event.type == "tick":
         effects += _hr_reminder(new, event.ts, rules)
         effects += _end_last_answer_wait(new, event.ts, rules, start)
         effects += _silence_nudge(new, event.ts, rules, effects, start)
         effects += _mic_nudge(new, event.ts, rules, effects, start)
+        _drop_moved_turn_jobs(new, start)
         _stamp_request(new, effects, event.ts)
         return Step(ctx=new, effects=effects)
     _stamp_request(new, effects, event.ts)
     handler = _HANDLERS.get(event.type)
     if handler is None:
         return Step(ctx=new, effects=effects, rejected=f"no handler for {event.type!r}")
+    partly: str | None = None  # the handler applied the event but refused a part of it
     before = new.model_copy(deep=True)
     try:
         handled = handler(new, event, rules)
@@ -192,9 +221,22 @@ def transition(ctx: InterviewContext, event: Event, rules: TimingRules) -> Step:
                        if not (e.type == "request_agent_turn" and e.trigger == "coding_speech")]
         effects += handled
     except Rejected as exc:
+        _forget_answered_job(before, event)
         return Step(ctx=before, effects=effects, rejected=str(exc))
+    except PartlyRejected as exc:
+        effects += exc.effects
+        partly = str(exc)
+    _note_evaluating(new, start[0], event.ts)
+    _grade_when_due(new, event.ts, rules)
+    _drop_moved_turn_jobs(new, start)
     _stamp_request(new, effects, event.ts)
-    return Step(ctx=new, effects=effects)
+    return Step(ctx=new, effects=effects, rejected=partly)
+
+
+def _note_evaluating(c: InterviewContext, before: S, at: float) -> None:
+    """v2: the step entered ``evaluating`` (a deadline, the last submit, HR's choice): remember when it ran."""
+    if is_v2(c) and c.state == S.evaluating and before != S.evaluating:
+        c.evaluating_since = at
 
 
 def _stamp_request(c: InterviewContext, effects: list[Effect], at: float) -> None:
@@ -228,6 +270,7 @@ _HANDLERS: dict[str, Handler] = {
     "hr_decision": _hr,
     "hr_question_added": _hr_question,
     "evaluation_done": _evaluation_done,
+    "evaluation_failed": _evaluation_failed,
     "review_submitted": _review_submitted,
     "agent_failed": _agent_failed,
     "worker_degraded": _worker_degraded,
@@ -235,6 +278,7 @@ _HANDLERS: dict[str, Handler] = {
     "interviewer_left": _interviewer_presence,
     "interviewer_spoke": _interviewer_spoke,
     "worker_lost": _worker_lost,
+    "job_lost": _job_lost,
     "proctor_checkpoints": _proctor_checkpoints,
     "worker_closed": _worker_closed,
     "recording_ready": _recording_ready,

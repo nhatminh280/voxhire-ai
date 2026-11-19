@@ -210,9 +210,24 @@ def v2_ctx(spec: SessionCreate | None = None, **over) -> InterviewContext:
     return ctx.model_copy(update=over) if over else ctx
 
 
+def run_turn_jobs_now(runner: Runner, ctx: InterviewContext,
+                      trace: list[dict]) -> tuple[InterviewContext, list[dict]]:
+    """Test shortcut for pure-runner tests (no store): run each pending v2 ``agent_turn`` job at once and apply its
+    result in the same call. The server never does this: ``SessionStore`` runs the job in ``JobRunner`` once the
+    lock is free and applies the result as a later event. A turn may ask for the next one (a part opens)."""
+    while (job := next((j for j in ctx.pending_jobs if j.kind == "agent_turn"), None)) is not None:
+        ctx, more = runner.process(ctx, runner.run_job(ctx, job))
+        trace = trace + more
+    return ctx, trace
+
+
 def run_event(ctx: InterviewContext, event) -> tuple[InterviewContext, list[dict]]:
-    """One event through the real runner with mock ports (follow-up events included): ``(ctx, trace)``."""
-    return Runner(mock_ports(), RULES).process(ctx, [event])
+    """One event through the real runner with mock ports (follow-up events included): ``(ctx, trace)``.
+
+    A v2 AI turn is a job; this helper runs it inside the same call (``run_turn_jobs_now``), unlike the store."""
+    runner = Runner(mock_ports(), RULES)
+    ctx, trace = runner.process(ctx, [event])
+    return run_turn_jobs_now(runner, ctx, trace)
 
 
 def oa_in_coding() -> InterviewContext:

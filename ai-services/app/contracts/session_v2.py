@@ -428,6 +428,19 @@ class AsrLogEntry(BaseModel):
     segments: list[AsrSegment] = Field(..., min_length=1)
 
 
+class SlowJob(BaseModel):
+    """v2: slow work the runner recorded instead of doing it inside the step (an AI turn, a scoring).
+
+    Its result comes back as an event with this ``job_id`` and applies only while the job is still pending."""
+
+    job_id: str  # ``{interview_id}:j{n}``, ``n`` counted per session (``InterviewContext.job_seq``)
+    kind: Literal["agent_turn", "evaluation"]
+    trigger: str | None  # agent_turn: the trigger of the requested turn
+    evidence_version: int | None  # evaluation: the evidence the scoring reads
+    issued_at: float  # session clock of the step that issued it
+    attempt: int = 1
+
+
 class Attempt(BaseModel):
     """A previous attempt kept when HR reschedules a partial session (#27)."""
 

@@ -8,6 +8,7 @@ import uuid
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
+from app.contracts import SlowJob
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.config import TimingRules
 from app.orchestrator.api.errors import BadRequest
@@ -1056,10 +1057,19 @@ async def test_reopen_watches_only_v2_sessions_in_the_room(saver, clock, tmp_pat
 # ----- the pure function ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("state", ["evaluating", "awaiting_review", "awaiting_hr", "completed", "failed", "canceled"])
+@pytest.mark.parametrize("state", ["awaiting_review", "awaiting_hr", "completed", "failed", "canceled"])
 def test_sweep_due_at_is_none_in_end_states(state):
     ctx = v2_ctx(state=S(state), deadline=V2_T0 + 5)
     assert sweep_due_at(ctx, RULES) is None
+
+
+def test_sweep_due_at_in_evaluating_is_the_evidence_due_until_the_grading_job():
+    # wave 3: evaluating waits for the evidence (test_fsm_v2_evaluating); its deadline is not one
+    ctx = v2_ctx(state=S.evaluating, deadline=V2_T0 + 5, ended_at=V2_T0)
+    assert sweep_due_at(ctx, RULES) == V2_T0 + RULES.evidence_wait_s
+    graded = ctx.model_copy(update={"pending_jobs": [SlowJob(job_id="s-screening:j1", kind="evaluation",
+                                                             trigger="first", evidence_version=1, issued_at=V2_T0)]})
+    assert sweep_due_at(graded, RULES) is None
 
 
 def test_sweep_due_at_v2_screening_ai_only_scheduled_precheck_and_disconnected():

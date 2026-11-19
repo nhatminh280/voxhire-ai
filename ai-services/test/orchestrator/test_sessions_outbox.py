@@ -157,6 +157,7 @@ async def test_restart_repairs_missing_webhooks(saver, clock, tmp_path):
     await first.create_v2(SPEC)
     await first.send(SID, JOINED)
     await first.send(SID, PRECHECK)
+    await first.jobs.settle(SID)  # the opening question's job lands as a later step of its own
     top = (await _state(first, SID)).webhook_seq
     assert top > 1
     partial = MemoryOutbox()  # what a crash left: only the first message was copied
@@ -198,6 +199,7 @@ async def test_idle_ticks_do_not_rewrite_the_registry_row(store, monkeypatch):
     await store.create_v2(SPEC)
     await store.send(SID, JOINED)
     await store.send(SID, PRECHECK)
+    await store.jobs.settle(SID)  # the opening question's job has landed: its pending time left the row (a write)
     writes = []
     real = store.registry.upsert_open
     monkeypatch.setattr(store.registry, "upsert_open", lambda *a, **k: (writes.append(a), real(*a, **k)))

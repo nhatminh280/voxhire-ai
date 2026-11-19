@@ -1,0 +1,154 @@
+{
+  "calls": {
+    "steady.get.running": {
+      "n": 600,
+      "p50": 0.0025328224983240943,
+      "p95": 0.003341050248491228,
+      "max": 0.03749309299746528,
+      "worst_session_p95": 0.00691744024734362
+    },
+    "steady.tick": {
+      "n": 599,
+      "p50": 0.008315973005665,
+      "p95": 0.011401276999094993,
+      "max": 0.050380755004880484,
+      "worst_session_p95": 0.017432297148479842
+    },
+    "steady.spoke": {
+      "n": 115,
+      "p50": 6.0452755090009305,
+      "p95": 6.059982064297946,
+      "max": 6.072194588996354,
+      "worst_session_p95": 6.065928367996821
+    },
+    "steady.agent_spoke": {
+      "n": 147,
+      "p50": 0.01924612800212344,
+      "p95": 0.026022759400075295,
+      "max": 0.05572207600198453,
+      "worst_session_p95": 0.044840837801893914
+    }
+  },
+  "window": null,
+  "slow_calls": {
+    "n": 0,
+    "by_kind": {},
+    "first_start_s": null,
+    "last_end_s": null
+  },
+  "cpu_cores": {
+    "whole_run": 0.09996030497764043,
+    "first_30s_after_barrier": null,
+    "grading_window": null
+  },
+  "checkpointer": {
+    "calls": {
+      "get_tuple": {
+        "n": 5373,
+        "p50": 0.00020977699750801548,
+        "p95": 0.00031140020146267486,
+        "max": 0.0022783909953432158
+      },
+      "put": {
+        "n": 954,
+        "p50": 0.000117532501462847,
+        "p95": 0.0001914649023092351,
+        "max": 0.00042965800093952566
+      },
+      "put_writes": {
+        "n": 1868,
+        "p50": 7.490150164812803e-05,
+        "p95": 0.00017761935087037272,
+        "max": 0.0012030149955535308
+      }
+    },
+    "total": 8195,
+    "peak_started_per_s": 0
+  },
+  "args": {
+    "steady": 20,
+    "burst": 0,
+    "sessions": null,
+    "agent_delay": 6.0,
+    "grade_delay": "25..50",
+    "grader_concurrency": 4,
+    "llm_workers": 8,
+    "reply_wait": 30.0,
+    "backend": "memory",
+    "pg_pool_size": null,
+    "duration": 150.0,
+    "tail": 30.0,
+    "get_period": 5.0,
+    "ramp": 10.0,
+    "settle": 10.0,
+    "warmup_timeout": 300.0,
+    "timeout": 1500.0,
+    "qa_silence_s": 3600,
+    "seed": 7,
+    "out": "evaluation/load/runs/a-memory.json"
+  },
+  "wall_s": 159.58454615400115,
+  "timeouts": 0,
+  "failures": {},
+  "burst": {
+    "sessions": 0,
+    "ended": 0,
+    "ready": 0,
+    "end_spread_s": null,
+    "end_to_ready": {
+      "n": 0,
+      "p50": NaN,
+      "p95": NaN,
+      "max": NaN
+    },
+    "barrier_to_last_ready_s": null
+  },
+  "event_loop_lag_s": {
+    "all": {
+      "n": 3652,
+      "p50": 0.00037684900162275603,
+      "p95": 0.0015875743978540377,
+      "max": 0.012888731998100408
+    },
+    "grading_window": null
+  },
+  "queue_max": {
+    "queued": 0,
+    "running": 0
+  },
+  "webhooks": {
+    "session.state_changed": 40,
+    "session.notice": 40,
+    "session.progress": 20
+  },
+  "interview_calls": 135,
+  "inspector_calls": 0,
+  "settings": {
+    "grader": {
+      "concurrency": 4,
+      "attempt_timeout_s": 300.0,
+      "max_attempts": 3,
+      "lease_s": 360.0,
+      "max_age_s": 3600.0
+    },
+    "jobs": {
+      "llm_workers": 8,
+      "reply_wait_s": 30.0,
+      "agent_job_timeout_s": 60.0
+    }
+  },
+  "steady_spoke": null,
+  "not_ready": {},
+  "teardown": {
+    "cancelled": 20,
+    "deleted": 0
+  },
+  "logs": {},
+  "meta": {
+    "commit": "2e9e809",
+    "date": "2026-11-19 03:06",
+    "cpus": 20,
+    "python": "3.12.3",
+    "machine": "Linux-7.0.0-43-generic-x86_64-with-glibc2.39"
+  }
+}

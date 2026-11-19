@@ -242,15 +242,15 @@ def test_cancel_during_the_session_is_still_rejected():
 def test_rescore_from_failed_goes_evaluating_without_inspector():
     failed = _failed()
     step = transition(failed, _hr(V2_T0 + 900, HrChoice.rescore), RULES)
-    assert step.rejected is None and step.effects == []  # v2: no RunEvaluation; wave 3 starts the Inspector
+    assert step.rejected is None and step.effects == []  # v2: no RunEvaluation; a grading job instead
     assert step.ctx.state == S.evaluating and step.ctx.complete == failed.complete and step.ctx.deadline is None
 
 
-def test_rescore_of_completed_is_rejected_in_wave_2():
+def test_rescore_of_completed_regrades_and_stays_completed():
     c = v2_ctx().model_copy(update={"state": S.completed, "deadline": None})
     step = transition(c, _hr(V2_T0 + 900, HrChoice.rescore), RULES)
-    assert step.rejected == "rescore of a report comes with the Inspector (wave 3)"
-    assert step.ctx.state == S.completed
+    assert step.rejected is None and step.ctx.state == S.completed  # wave 3: a regrade job (test_fsm_v2_evaluating)
+    assert [j.trigger for j in step.ctx.pending_jobs] == ["rescore"]
 
 
 def test_rescore_in_awaiting_hr_is_rejected():

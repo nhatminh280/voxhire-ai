@@ -6,6 +6,8 @@ so it can change without touching the FSM.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from pydantic import BaseModel
 
 from app.contracts import (
@@ -100,6 +102,137 @@ class TimingRules(BaseModel):
     hr_reminder_hours: tuple[int, ...] = (24, 48, 72)  # v2 §3.2: HR is reminded this long after awaiting_hr began, then left alone
     quiz_grace_s: int = 3          # v2 §5.1: an answer sent this long after the quiz timed out still counts
     mic_muted_s: int = 5           # S2: own mic muted this long while an answer is awaited -> one fixed line
+    evidence_wait_s: float = 10.0  # ORCH_EVIDENCE_WAIT_S, v2 §8.1: evaluating waits this long for ``worker_closed``
+    judge_wait_s: float = 120.0    # ORCH_JUDGE_WAIT_S, v2 §8.1: ... and this long after a close for its ``judge_result``
+
+
+class JobSettings(BaseModel):
+    """v2 slow jobs (plan đợt 3): the AI-turn thread pool and how long a worker call waits for its turn."""
+
+    llm_workers: int = 8       # ORCH_LLM_WORKERS: threads that run AI-turn jobs, apart from the default pool
+    reply_wait_s: float = 30.0  # ORCH_REPLY_WAIT_S: a worker call waits this long (outside the lock) for its AI turn
+    agent_job_timeout_s: float = 60.0  # ORCH_AGENT_JOB_TIMEOUT_S: an AI-turn job nobody runs after this long is lost
+
+
+def job_settings(env: Mapping[str, str]) -> JobSettings:
+    """``JobSettings`` from env; empty or blank values fall back to the defaults. A bad value is a ``ValueError``
+    that names the variable (``ORCH_LLM_WORKERS`` a whole number >= 1, ``ORCH_REPLY_WAIT_S`` seconds >= 0,
+    ``ORCH_AGENT_JOB_TIMEOUT_S`` seconds > 0)."""
+    default = JobSettings()
+    raw_workers = env.get("ORCH_LLM_WORKERS", "").strip()
+    raw_wait = env.get("ORCH_REPLY_WAIT_S", "").strip()
+    raw_timeout = env.get("ORCH_AGENT_JOB_TIMEOUT_S", "").strip()
+    try:
+        workers = int(raw_workers) if raw_workers else default.llm_workers
+        if workers < 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_LLM_WORKERS must be a whole number >= 1, got {raw_workers!r}") from None
+    try:
+        wait = float(raw_wait) if raw_wait else default.reply_wait_s
+        if not 0 <= wait < float("inf"):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_REPLY_WAIT_S must be seconds >= 0, got {raw_wait!r}") from None
+    try:
+        timeout = float(raw_timeout) if raw_timeout else default.agent_job_timeout_s
+        if not 0 < timeout < float("inf"):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_AGENT_JOB_TIMEOUT_S must be seconds > 0, got {raw_timeout!r}") from None
+    return JobSettings(llm_workers=workers, reply_wait_s=wait, agent_job_timeout_s=timeout)
+
+
+class GraderSettings(BaseModel):
+    """v2 grading queue (plan đợt 3, Task 6): how many sessions are graded at once and how each attempt is bounded."""
+
+    concurrency: int = 4              # GRADER_CONCURRENCY: Inspector calls running at once (one thread each)
+    attempt_timeout_s: float = 300.0  # GRADER_ATTEMPT_TIMEOUT_S: one attempt is given up after this long
+    max_attempts: int = 3             # GRADER_MAX_ATTEMPTS: failed attempts before ``evaluation_failed``
+    lease_s: float = 360.0            # GRADER_LEASE_S: a claimed job nobody finished is claimed again after this long
+    max_age_s: float = 3600.0         # GRADER_MAX_AGE_S: a job not graded this long after its first try ended fails
+
+
+def grader_settings(env: Mapping[str, str]) -> GraderSettings:
+    """``GraderSettings`` from env; empty or blank values fall back to the defaults. A bad value is a ``ValueError``
+    that names the variable (``GRADER_CONCURRENCY`` / ``GRADER_MAX_ATTEMPTS`` whole numbers >= 1, the two times
+    seconds > 0, ``GRADER_MAX_AGE_S`` too). The lease must outlast an attempt, else a job still running would be
+    claimed again."""
+    default = GraderSettings()
+    values: dict[str, float] = {}
+    for name, field, whole in (("GRADER_CONCURRENCY", "concurrency", True),
+                               ("GRADER_ATTEMPT_TIMEOUT_S", "attempt_timeout_s", False),
+                               ("GRADER_MAX_ATTEMPTS", "max_attempts", True),
+                               ("GRADER_LEASE_S", "lease_s", False),
+                               ("GRADER_MAX_AGE_S", "max_age_s", False)):
+        raw = env.get(name, "").strip()
+        if not raw:
+            values[field] = getattr(default, field)
+            continue
+        try:
+            value = int(raw) if whole else float(raw)
+            if not 0 < value < float("inf"):
+                raise ValueError
+        except ValueError:
+            kind = "a whole number >= 1" if whole else "seconds > 0"
+            raise ValueError(f"{name} must be {kind}, got {raw!r}") from None
+        values[field] = value
+    if values["lease_s"] <= values["attempt_timeout_s"]:
+        raise ValueError("GRADER_LEASE_S must be longer than GRADER_ATTEMPT_TIMEOUT_S")
+    return GraderSettings(**values)
+
+
+def retention_days(env: Mapping[str, str]) -> int:
+    """``ORCH_RETENTION_DAYS`` (spec 1): how many days a finished session (``completed`` / ``canceled`` / ``failed``)
+    stays before the sweeper deletes it; 30 when empty or blank. A bad value (not a whole number >= 1) is a
+    ``ValueError`` that names the variable."""
+    raw = env.get("ORCH_RETENTION_DAYS", "").strip()
+    if not raw:
+        return 30
+    try:
+        days = int(raw)
+        if days < 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_RETENTION_DAYS must be a whole number >= 1, got {raw!r}") from None
+    return days
+
+
+SAVER_SHARDS = 8  # ORCH_SAVER_SHARDS default: one checkpoint lock per shard (final review I3; Claude chọn)
+
+
+def saver_shards(env: Mapping[str, str]) -> int:
+    """``ORCH_SAVER_SHARDS``: how many Postgres checkpoint savers (each with its own lock) share the pool; a session's
+    calls always go to the same one (``store/saver.py``). ``SAVER_SHARDS`` when empty or blank; a bad value (not a
+    whole number >= 1) is a ``ValueError`` that names the variable."""
+    raw = env.get("ORCH_SAVER_SHARDS", "").strip()
+    if not raw:
+        return SAVER_SHARDS
+    try:
+        shards = int(raw)
+        if shards < 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"ORCH_SAVER_SHARDS must be a whole number >= 1, got {raw!r}") from None
+    return shards
+
+
+def evaluation_waits(env: Mapping[str, str], rules: TimingRules) -> TimingRules:
+    """``rules`` with the v2 evidence waits from env (``ORCH_EVIDENCE_WAIT_S``, ``ORCH_JUDGE_WAIT_S``, seconds >= 0);
+    empty or blank values keep the defaults. A bad value is a ``ValueError`` that names the variable."""
+    update: dict[str, float] = {}
+    for name, field in (("ORCH_EVIDENCE_WAIT_S", "evidence_wait_s"), ("ORCH_JUDGE_WAIT_S", "judge_wait_s")):
+        raw = env.get(name, "").strip()
+        if not raw:
+            continue
+        try:
+            value = float(raw)
+            if not 0 <= value < float("inf"):
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{name} must be seconds >= 0, got {raw!r}") from None
+        update[field] = value
+    return rules.model_copy(update=update) if update else rules
 
 
 class InterviewRules(BaseModel):

@@ -104,6 +104,10 @@ class EvaluationContract(BaseModel):
     interview_id: str
     scorecard: ScoreCard
     source: str = "inspector-agent"
+    # v2: which grader produced this (the report and the BE's data pool record it). The defaults keep an older
+    # grader (``LiveInspector``) working until it fills them in.
+    model: str = "unknown"
+    prompt_version: str = "unknown"
     report_markdown: dict[str, str] = Field(default_factory=dict)  # {"vi": ..., "en": ...}
 
 
@@ -150,6 +154,7 @@ class FinalReport(BaseModel):
     late_join_s: float | None = None  # joined this many seconds after the scheduled time (#19)
     hr_auto_decided: bool = False     # the system chose "score what exists" after 24 h (#20)
     agent_notes: list[str] = Field(default_factory=list)  # I21.6 "ghi chú cho HR" from the Interview Agent
+    report_markdown: dict[str, str] = Field(default_factory=dict)  # Inspector's {"vi": ..., "en": ...}, kept as is
 
     @model_validator(mode="after")
     def _validity_consistent(self) -> "FinalReport":

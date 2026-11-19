@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal
@@ -23,16 +24,18 @@ from pydantic import BaseModel, ValidationError
 
 from app.contracts import InterviewRequest
 from app.orchestrator.api.auth import ServiceKeys
-from app.orchestrator.config import TimingRules
+from app.orchestrator.config import (SAVER_SHARDS, TimingRules, evaluation_waits, grader_settings, job_settings,
+                                     retention_days, saver_shards)
 from app.orchestrator.api.errors import FAILED_AFTER_APPLY, BadRequest, call, safe_errors  # noqa: F401  (FAILED_AFTER_APPLY: re-exported)
+from app.orchestrator.background.grading import GraderLoop, GradingQueue, MemoryGradingQueue, PostgresGradingQueue
 from app.orchestrator.background.outbox import MemoryOutbox, Outbox, PostgresOutbox
 from app.orchestrator.store.registry import MemoryRegistry, PostgresRegistry, Registry
+from app.orchestrator.store.saver import ShardedSaver
 from app.orchestrator.store.sessions import V1_VIEW_FIELDS, SessionStore, SessionView, SessionVocabulary
 from app.orchestrator.background.sweeper import log_failure_count
 from app.orchestrator.background.webhook_sender import WebhookConfig, WebhookSender
 
 if TYPE_CHECKING:  # runtime imports stay lazy (psycopg is only needed with a DSN)
-    from langgraph.checkpoint.postgres import PostgresSaver
     from psycopg_pool import ConnectionPool
 
 logger = logging.getLogger(__name__)
@@ -40,6 +43,7 @@ logger = logging.getLogger(__name__)
 GLUE_OFF_MESSAGE = "voxhire_detail chỉ nhận khi ORCHESTRATOR_VOXHIRE_GLUE=1"
 _SCHEMA = "orchestrator"  # own schema in VoxHire's Postgres; backend tables stay untouched
 SWEEP_S = 5.0  # C1 / X3 (spec 3.6): how often the server ticks the sessions that are due, worker or not
+RETENTION_SWEEP_S = 3600.0  # spec 1: how often the sweeper looks for finished sessions older than ORCH_RETENTION_DAYS
 DELIVER_S = 1.0  # spec 5.3: the longest the webhook sender waits before it looks at the outbox (a copy wakes it sooner)
 
 
@@ -52,14 +56,20 @@ class CreateBody(BaseModel):
     default_level: Literal["intern", "junior", "mid", "senior"] = "junior"  # glue only: VoxHire has no level yet
 
 
-async def _sweeper(store: SessionStore) -> None:
-    """C1 / X3: read the open rows (``reopen``), then tick what is due every ``SWEEP_S`` until cancelled.
+async def _sweeper(store: SessionStore, sweep_s: float | None = None, retention_s: float | None = None,
+                   clock: Callable[[], float] = time.monotonic) -> None:
+    """C1 / X3: read the open rows (``reopen``), then tick what is due every ``sweep_s`` until cancelled; about every
+    ``retention_s`` (first round included) it also deletes the finished sessions past their retention (``clock``: the
+    sweeper's own, apart from the store's). The periods default to ``SWEEP_S`` / ``RETENTION_SWEEP_S``, read when it starts.
 
     ``reopen`` seeds the repair sets and the room watches, so it is tried again every round until it works once
     (T10): one failure at startup must not leave a restarted session without a watch or its webhooks uncopied.
     A failing step is logged (class name only) and the loop goes on; INFO only when a round did something."""
+    sweep_s = SWEEP_S if sweep_s is None else sweep_s
+    retention_s = RETENTION_SWEEP_S if retention_s is None else retention_s
     opened = False
     failures = 0
+    next_retention = float("-inf")
     while True:
         if not opened:
             try:
@@ -72,13 +82,19 @@ async def _sweeper(store: SessionStore) -> None:
                 if log_failure_count(failures):
                     logger.error("sweep: reading the open sessions failed (%s), %d in a row", type(exc).__name__,
                                  failures)
-        await asyncio.sleep(SWEEP_S)
+        await asyncio.sleep(sweep_s)
         try:
             result = await store.sweep_due()
             if result.ticked or result.worker_lost:
                 logger.info("sweep: ticked %d session(s), worker lost in %d", result.ticked, result.worker_lost)
         except Exception as exc:
             logger.error("sweep failed (%s)", type(exc).__name__)
+        if clock() >= next_retention:
+            next_retention = clock() + retention_s  # a failing round is tried again in an hour, not every round
+            try:
+                await store.sweep_retention()
+            except Exception as exc:
+                logger.error("retention sweep failed (%s)", type(exc).__name__)
 
 
 async def _deliverer(sender: WebhookSender, store: SessionStore) -> None:
@@ -105,12 +121,15 @@ async def _deliverer(sender: WebhookSender, store: SessionStore) -> None:
 def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys: ServiceKeys | None = None,
               glue: bool = False, asr_log_route: bool = False,
               on_shutdown: Callable[[], None] | None = None, sweep: bool = True,
-              sender: WebhookSender | None = None) -> FastAPI:
+              sender: WebhookSender | None = None, grader: GraderLoop | None = None) -> FastAPI:
     """The contract endpoints over ``store``; ``on_shutdown`` (e.g. pool.close) runs at app shutdown.
 
     ``sweep`` runs the background sweeper (C1): it ticks the sessions that are due although no worker is left to tick
     them. Cancelled at shutdown, before ``on_shutdown``. ``sender`` (v2) runs the webhook delivery loop (``_deliverer``)
-    the same way; without it webhooks are queued and not sent.
+    the same way; without it webhooks are queued and not sent. ``grader`` (v2) runs the grading loop (``GraderLoop``)
+    the same way; without it grading jobs wait in ``store.grading``. At shutdown, after the loops and before
+    ``on_shutdown``, the grader hands its running jobs back to the queue, and the store's AI-turn jobs
+    (``store.jobs``) are cancelled; both thread pools are stopped.
 
     ``contract="v2"`` needs ``keys`` (else ``ValueError``) and serves the v2 routes (``serve_v2``); the glue is v1 only.
     ``asr_log_route`` registers the dev-only ``GET /sessions/{id}/asr-log`` (raw candidate text: off by default)."""
@@ -124,12 +143,17 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
         tasks = [asyncio.create_task(_sweeper(store))] if sweep else []
         if sender is not None:
             tasks.append(asyncio.create_task(_deliverer(sender, store)))
+        if grader is not None:
+            tasks.append(asyncio.create_task(grader.run()))
         try:
             yield
         finally:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if grader is not None:
+                await grader.close()  # its running jobs go back to the queue, for the next process
+            await store.jobs.close()  # a job still out stays pending in its ctx
         if on_shutdown is not None:
             await asyncio.to_thread(on_shutdown)
 
@@ -211,8 +235,13 @@ def build_app(store: SessionStore, *, contract: Literal["v1", "v2"] = "v1", keys
     return app
 
 
-def postgres_checkpointer(dsn: str) -> tuple["PostgresSaver", "ConnectionPool"]:
-    """Saver on Postgres in schema ``orchestrator``; returns it with its pool (close the pool at shutdown)."""
+def postgres_checkpointer(dsn: str, shards: int = SAVER_SHARDS) -> tuple[BaseCheckpointSaver, "ConnectionPool"]:
+    """Saver on Postgres in schema ``orchestrator``; returns it with its pool (close the pool at shutdown).
+
+    ``shards`` (``ORCH_SAVER_SHARDS``) ``PostgresSaver``s share the pool, each with its own lock, a session's calls on
+    one of them (``ShardedSaver``): one saver's lock would make every session's checkpoint I/O wait in one line
+    (final review I3). The pool holds at least one connection per shard (4 at least, the library's default); with one
+    shard it is the plain ``PostgresSaver``."""
     import psycopg
     from langgraph.checkpoint.postgres import PostgresSaver
     from psycopg.rows import dict_row
@@ -221,18 +250,18 @@ def postgres_checkpointer(dsn: str) -> tuple["PostgresSaver", "ConnectionPool"]:
     with psycopg.connect(dsn, autocommit=True) as conn:  # schema first: the pool's search_path needs it
         conn.execute(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}")
     pool = ConnectionPool(
-        dsn, open=True,
+        dsn, open=True, min_size=4, max_size=max(4, shards),
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row,
                 "options": f"-c search_path={_SCHEMA}"},
     )
     try:
         pool.wait(timeout=10)  # unreachable database: fail here, not at the first request
-        saver = PostgresSaver(pool)
-        saver.setup()
+        savers = [PostgresSaver(pool) for _ in range(shards)]
+        savers[0].setup()  # one set of tables for all of them
     except Exception:
         pool.close()
         raise
-    return saver, pool
+    return (savers[0] if shards == 1 else ShardedSaver(savers)), pool
 
 
 VOICE_QA_SILENCE_S = 30  # R6 (Claude chọn): thesis 20 s + slack, counted from the end of playout (agent_spoke)
@@ -311,6 +340,11 @@ def main() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
     host, port, dsn, glue, rules = _server_config(os.environ)
     contract, keys = _contract_config(os.environ)  # v2 without both keys: refuse to start
+    jobs = job_settings(os.environ)  # ORCH_LLM_WORKERS / ORCH_REPLY_WAIT_S; a bad value: refuse to start
+    rules = evaluation_waits(os.environ, rules)  # ORCH_EVIDENCE_WAIT_S / ORCH_JUDGE_WAIT_S; a bad value: refuse too
+    grading = grader_settings(os.environ)  # GRADER_*; a bad value: refuse too
+    retention = retention_days(os.environ)  # ORCH_RETENTION_DAYS; a bad value: refuse too
+    shards = saver_shards(os.environ)  # ORCH_SAVER_SHARDS; a bad value: refuse too
     webhook_config = _webhook_config(os.environ) if contract == "v2" else None  # a URL without a key: refuse too
     if contract == "v2" and glue:
         logging.warning("ORCHESTRATOR_VOXHIRE_GLUE is ignored under ORCHESTRATOR_CONTRACT=v2")
@@ -318,28 +352,35 @@ def main() -> None:
     saver: BaseCheckpointSaver
     registry: Registry
     outbox: Outbox
+    queue: GradingQueue
     if dsn:
-        saver, pool = postgres_checkpointer(dsn)
+        saver, pool = postgres_checkpointer(dsn, shards)
         on_shutdown = pool.close
         registry = PostgresRegistry(pool)
         registry.setup()
         outbox = PostgresOutbox(pool)
         outbox.setup()
+        queue = PostgresGradingQueue(pool, lease_s=grading.lease_s)
+        queue.setup()
     else:
         from langgraph.checkpoint.memory import MemorySaver
         logging.warning("ORCHESTRATOR_DSN is empty: sessions live in memory and are lost on restart")
         saver = MemorySaver()
         registry = MemoryRegistry()
         outbox = MemoryOutbox()
+        queue = MemoryGradingQueue(lease_s=grading.lease_s)
     sender: WebhookSender | None = None
     if contract == "v2":
         if webhook_config is None:
             logging.warning("BACKEND_WEBHOOK_URL is empty: webhooks are queued, not sent")
         else:
             sender = WebhookSender(outbox, webhook_config)
-    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox)
+    store = SessionStore(live_session_ports, saver, rules=rules, registry=registry, outbox=outbox, jobs=jobs,
+                         grading=queue, retention_days=retention)
+    # v2 only (v1 grades inside the step): the Inspector is made per job, so each grading has its own budget
+    grader = GraderLoop(queue, store, lambda: store.ports_factory().inspector, grading) if contract == "v2" else None
     app = build_app(store, contract=contract, keys=keys, glue=glue,
-                    asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown, sender=sender)
+                    asr_log_route=_asr_log_route(os.environ), on_shutdown=on_shutdown, sender=sender, grader=grader)
     uvicorn.run(app, host=host, port=port)
 
 

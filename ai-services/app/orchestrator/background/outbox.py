@@ -3,7 +3,7 @@
 Delivery is in order per session: ``due`` gives only the lowest-``seq`` pending row of each session, so a row that
 waits for a retry holds back its own session and no other. A row that gave up moves to the dead-letter table and
 the next ``seq`` of that session becomes due. Sent and dead rows stay (``high_water`` needs them); deleting old
-ones is a later job.
+ones is a later job; ``purge`` deletes every row of one session (its ``DELETE`` or its retention, plan đợt 3 Task 9).
 ``next_attempt_at`` and ``now`` are epoch seconds on the app's clock (never the database clock).
 Inserting the same ``(session_id, seq)`` twice is a no-op, so the store may copy the same message again after a crash.
 All methods are synchronous; callers use ``asyncio.to_thread``. Webhook bodies are plain JSON envelopes.
@@ -12,14 +12,21 @@ All methods are synchronous; callers use ``asyncio.to_thread``. Webhook bodies a
 from __future__ import annotations
 
 import copy
-import json
 import threading
 from typing import TYPE_CHECKING, NamedTuple, Protocol
+
+from app.orchestrator.store.jsonb import jsonb_dumps, jsonb_safe
 
 if TYPE_CHECKING:
     from psycopg_pool import ConnectionPool
 
 _SCHEMA = "orchestrator"
+TO_DEAD_SQL = (
+    f"WITH moved AS (DELETE FROM {_SCHEMA}.webhook_outbox WHERE session_id = %s AND seq = %s AND status = 'pending' "
+    "RETURNING session_id, seq, event_id, type, body, attempts) "
+    f"INSERT INTO {_SCHEMA}.webhook_dead (session_id, seq, event_id, type, body, reason, attempts, failed_at) "
+    "SELECT session_id, seq, event_id, type, body, %s, attempts, %s FROM moved ON CONFLICT (session_id, seq) DO NOTHING"
+)
 
 
 class WebhookRow(NamedTuple):
@@ -68,6 +75,11 @@ class Outbox(Protocol):
 
     def pending_count(self) -> int: ...
 
+    def purge(self, session_id: str) -> int:
+        """Delete every row of the session, outbox (any status) and dead-letter; how many went. A sender still
+        holding one of them finds it gone: its ``mark_*`` / ``to_dead`` calls do nothing."""
+        ...
+
 
 class MemoryOutbox:
     """In-process outbox (tests, dev without a DSN). Lost on restart."""
@@ -86,7 +98,7 @@ class MemoryOutbox:
                 if key in self._rows or key in self._dead:
                     continue
                 self._rows[key] = WebhookRow(
-                    hook["session_id"], hook["seq"], hook["event_id"], hook["type"], copy.deepcopy(hook),
+                    hook["session_id"], hook["seq"], hook["event_id"], hook["type"], jsonb_safe(hook),
                     0, now, None)
                 self._status[key] = "pending"
                 added += 1
@@ -144,6 +156,15 @@ class MemoryOutbox:
         with self._lock:
             return sum(1 for s in self._status.values() if s == "pending")
 
+    def purge(self, session_id: str) -> int:
+        with self._lock:
+            keys = [k for k in (*self._rows, *self._dead) if k[0] == session_id]
+            for key in keys:
+                self._rows.pop(key, None)
+                self._status.pop(key, None)
+                self._dead.pop(key, None)
+        return len(keys)
+
 
 class PostgresOutbox:
     """Outbox in schema ``orchestrator``; ``pool`` comes from ``postgres_checkpointer`` (autocommit, dict rows)."""
@@ -183,7 +204,7 @@ class PostgresOutbox:
                     "SELECT %s, %s, %s, %s, %s::jsonb, %s, %s WHERE NOT EXISTS "
                     f"(SELECT 1 FROM {_SCHEMA}.webhook_dead WHERE session_id = %s AND seq = %s) "
                     "ON CONFLICT (session_id, seq) DO NOTHING",
-                    (hook["session_id"], hook["seq"], hook["event_id"], hook["type"], json.dumps(hook), now, now,
+                    (hook["session_id"], hook["seq"], hook["event_id"], hook["type"], jsonb_dumps(hook), now, now,
                      hook["session_id"], hook["seq"]),
                 )
                 added += cur.rowcount
@@ -229,19 +250,10 @@ class PostgresOutbox:
             )
 
     def to_dead(self, session_id: str, seq: int, reason: str, now: float) -> None:
-        with self._pool.connection() as conn, conn.transaction():
-            conn.execute(
-                f"INSERT INTO {_SCHEMA}.webhook_dead "
-                "(session_id, seq, event_id, type, body, reason, attempts, failed_at) "
-                "SELECT session_id, seq, event_id, type, body, %s, attempts, %s "
-                f"FROM {_SCHEMA}.webhook_outbox WHERE session_id = %s AND seq = %s AND status = 'pending' "
-                "ON CONFLICT (session_id, seq) DO NOTHING",
-                (reason, now, session_id, seq),
-            )
-            conn.execute(
-                f"DELETE FROM {_SCHEMA}.webhook_outbox WHERE session_id = %s AND seq = %s AND status = 'pending'",
-                (session_id, seq),
-            )
+        # One statement: the DELETE locks the pending row first, so a ``purge`` of the session waits for it and then
+        # sees (and deletes) the dead row, or finds the row gone first and nothing is moved.
+        with self._pool.connection() as conn:
+            conn.execute(TO_DEAD_SQL, (session_id, seq, reason, now))
 
     def dead(self, session_id: str) -> list[WebhookRow]:
         with self._pool.connection() as conn:
@@ -259,6 +271,13 @@ class PostgresOutbox:
                 f"SELECT COUNT(*) AS n FROM {_SCHEMA}.webhook_outbox WHERE status = 'pending'"
             ).fetchone()
         return int(row["n"])
+
+    def purge(self, session_id: str) -> int:
+        rows = 0
+        with self._pool.connection() as conn, conn.transaction():
+            for table in ("webhook_outbox", "webhook_dead"):
+                rows += conn.execute(f"DELETE FROM {_SCHEMA}.{table} WHERE session_id = %s", (session_id,)).rowcount
+        return rows
 
 
 def _row(r: dict) -> WebhookRow:

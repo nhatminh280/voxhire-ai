@@ -10,11 +10,13 @@ from app.contracts import (
     NotifyHr,
     ProctorCheckpoints,
     ProctorContext,
+    ReportChanged,
     SignalReceived,
     SignalRecord,
 )
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm.common import _expect, IN_SESSION, is_v2, phase_of, Rejected, S
+from app.orchestrator.report_v2 import build_integrity
 
 
 MAX_CHECKPOINTS = 1000  # per session (Claude chọn); a worker pushes at most 100 per event
@@ -62,8 +64,15 @@ def _proctor_checkpoints(c: InterviewContext, e: ProctorCheckpoints, r: TimingRu
         raise Rejected("too many checkpoints")
     for cid, cp in latest.items():
         if cid in index:
+            if c.proctor_checkpoints[index[cid]] != cp:
+                c.checkpoint_decisions.pop(cid, None)  # the mark grew or was merged: HR's call was on another mark
             c.proctor_checkpoints[index[cid]] = cp
         else:
             c.proctor_checkpoints.append(cp)
-    # wave 3: in ``completed`` a new mark sets ``integrity.review = pending`` + ``report.updated cause=checkpoint_late``
+    if c.state == S.completed and c.report_v2 is not None:
+        # a mark after the report: ``integrity.review`` goes back to ``pending`` and HR is told (spec 8.2); no score moves
+        integrity = build_integrity(c)
+        if integrity != c.report_v2.integrity:
+            c.report_v2 = c.report_v2.model_copy(update={"integrity": integrity})
+            return [ReportChanged(cause="checkpoint_late")]
     return []

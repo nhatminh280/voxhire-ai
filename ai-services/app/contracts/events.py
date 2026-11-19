@@ -14,6 +14,7 @@ from app.contracts.planning import PlanContract
 from app.contracts.assignment import AssignmentContract
 from app.contracts.proctoring import ProctorCheckpoint, ProctorEpisode, ProctorSignal, RiskScore
 from app.contracts.evaluation import EvaluationContract, IntegrityReview
+from app.contracts.report_v2 import CheckpointDecisionValue
 from app.contracts.session_v2 import ASR_MAX_SEGMENTS, AsrSegment, QuestionDraft, TestFailure, _JudgeData, clean_asr
 
 
@@ -64,6 +65,18 @@ class CandidateRejoined(_Event):
     type: Literal["candidate_rejoined"] = "candidate_rejoined"
 
 
+class JobLost(_Event):
+    """v2, internal: the store found AI-turn job ``job_id`` pending past its timeout with no process running it
+    (a restart, a cancelled job). Only the sweeper makes it (``STORE_EVENTS``); no HTTP caller may send it.
+
+    The first loss issues the turn again as a new job (``attempt`` 2, same trigger); a second loss is an agent failure
+    (``AgentFailed(error="job_lost")``, the v1 rule). A job that is no longer pending is refused as stale.
+    """
+
+    type: Literal["job_lost"] = "job_lost"
+    job_id: str
+
+
 class CandidateRejoinStarted(_Event):
     """BE: the candidate asked for a join token again (v2, spec 3.5); holds the rejoin window, no field of its own."""
 
@@ -88,6 +101,9 @@ class PrecheckResult(_Event):
     type: Literal["precheck_result"] = "precheck_result"
     passed: bool
     consent: bool = False  # the candidate ticked "tôi đồng ý cho ghi hình" (identity, 2026-10-21)
+    # v2: a separate tick, "use my data (personal details removed) to improve the AI". Never implied by ``consent``;
+    # a missing field is False. The latest precheck_result wins. Goes to the report, never into the evidence pack.
+    data_use_consent: bool = False
     detail: str = ""
 
 
@@ -160,6 +176,7 @@ class AgentTurn(_Event):
     text: str | None = None  # None: nothing to say (in Q&A: no questions left)
     log: QuestionDraft | None = None  # set when ``text`` is a question
     end_qa: bool = False  # no main questions left: end the Q&A part
+    job_id: str | None = None  # v2: the job this reply answers; applied only while that job is pending
 
 
 def flatten_files(files: dict[str, str]) -> str:
@@ -219,23 +236,58 @@ class HrDecision(_Event):
     new_scheduled_at: float | None = None  # required for ``reschedule``
 
 
+class CheckpointDecision(BaseModel):
+    """v2: HR's call on one proctoring mark. It only records the call: no score and no verdict changes."""
+
+    checkpoint_id: str = Field(..., min_length=1, max_length=256)
+    decision: CheckpointDecisionValue
+
+
 class ReviewSubmitted(_Event):
+    """HR reviewed proctoring marks. v1: ``review`` (a batch of episodes, settles ``awaiting_review``). v2 (spec 5.1):
+    ``decisions`` by ``checkpoint_id`` in ``completed``; ``actor`` is ``"kind:id"`` (the HTTP door fills it from the
+    authenticated user). The HR's free-text ``note`` is kept by the BE, so it is not part of this event."""
+
     type: Literal["review_submitted"] = "review_submitted"
-    review: IntegrityReview
+    review: IntegrityReview | None = None
+    decisions: list[CheckpointDecision] = Field(default_factory=list, max_length=1000)
+    actor: str | None = Field(None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_shape(self) -> "ReviewSubmitted":
+        if (self.review is None) == (not self.decisions):
+            raise ValueError("a review_submitted carries either a v1 review or v2 decisions")
+        return self
 
 
 class EvaluationDone(_Event):
-    """Inspector + Proctor outputs, collected in parallel during ``evaluating``."""
+    """Inspector + Proctor outputs, collected in parallel during ``evaluating``.
+
+    v2: the result of grading job ``job_id`` over the evidence at ``evidence_version``; no Proctor ``risk`` (the
+    integrity part of the report is built by code from the marks)."""
 
     type: Literal["evaluation_done"] = "evaluation_done"
     evaluation: EvaluationContract
-    risk: RiskScore
+    risk: RiskScore | None = None  # v1: always set
+    job_id: str | None = None  # v2: the grading job this result answers; applied only while that job is pending
+    evidence_version: int | None = Field(None, ge=1)  # v2: the evidence the grading read
+
+
+class EvaluationFailed(_Event):
+    """v2, internal: grading job ``job_id`` failed every attempt (spec 8.1). ``error`` is a short code, never a text
+    the model wrote."""
+
+    type: Literal["evaluation_failed"] = "evaluation_failed"
+    job_id: str
+    evidence_version: int = Field(..., ge=1)
+    error: str = Field(..., pattern=r"^[a-z0-9_.-]{1,64}$")
 
 
 class AgentFailed(_Event):
     type: Literal["agent_failed"] = "agent_failed"
     agent: str
     error: str
+    job_id: str | None = None  # v2: the job that failed; applied only while that job is pending
 
 
 class Tick(_Event):
@@ -360,8 +412,8 @@ Event = Annotated[
         Start, PlanReady, AssignmentReady, LinkReady, CandidateJoined, CandidateLeft,
         CandidateRejoined, PrecheckResult, QuizAnswered, PartSubmitted, CandidateSpoke,
         AgentTurn, CodeSnapshot, CodeRun, SignalReceived, EpisodesDetected, HrDecision,
-        ReviewSubmitted, EvaluationDone, AgentFailed, Tick, AgentSpoke, CandidateMic,
-        HrQuestionAdded, WorkerDegraded, WorkerLost, CandidateRejoinStarted, JudgeResult,
+        ReviewSubmitted, EvaluationDone, EvaluationFailed, AgentFailed, Tick, AgentSpoke, CandidateMic,
+        HrQuestionAdded, WorkerDegraded, WorkerLost, JobLost, CandidateRejoinStarted, JudgeResult,
         EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
         ProctorCheckpoints, WorkerClosed, RecordingReady,
     ],
@@ -380,7 +432,10 @@ EXTERNAL_EVENTS = frozenset({
     "proctor_checkpoints", "worker_closed", "recording_ready",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
-STORE_EVENTS = frozenset({"worker_lost"})
+STORE_EVENTS = frozenset({"worker_lost", "job_lost"})
+# v2: results of a slow job (they carry its ``job_id``). Only the store's JobRunner sends them, in process
+# (``SessionStore.send(caller="job")``); never HTTP. The grading results: ``evaluation_done`` / ``evaluation_failed``.
+JOB_EVENTS = frozenset({"agent_turn", "agent_failed", "evaluation_done", "evaluation_failed"})
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
 QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait", "skip_refused",

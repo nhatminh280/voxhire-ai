@@ -15,7 +15,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
 
-from app.contracts import EVENT_ADAPTER, EXTERNAL_EVENTS, STORE_EVENTS, Event, InterviewContext, InterviewRequest, Start, Variant
+from app.contracts import (EVENT_ADAPTER, EXTERNAL_EVENTS, JOB_EVENTS, STORE_EVENTS, Event, InterviewContext,
+                           InterviewRequest, Start, Variant)
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm import new_context
 from app.orchestrator.ports import Ports
@@ -67,7 +68,7 @@ def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
         ctx = InterviewContext.model_validate(state["ctx"])
         events = [EVENT_ADAPTER.validate_python(e) for e in state["pending"]]
         before = ctx
-        ctx, trace = runner.process(ctx, events)
+        ctx, trace = runner.process(ctx, events)  # v2 AI turns stay in ctx.pending_jobs: JobRunner runs them
         ctx = record_event_ids(ctx, events)
         hooks = build_webhooks(before, ctx, trace, start_seq=before.webhook_seq, ts=events[0].ts)
         ctx = ctx.model_copy(update={"webhook_seq": before.webhook_seq + len(hooks)})
@@ -83,18 +84,22 @@ def build_graph(runner: Runner, checkpointer: BaseCheckpointSaver):
 
 
 class Session:
-    """Drive one interview: ``send`` an external event, read ``ctx`` and ``last_trace``."""
+    """Drive one interview: ``send`` an external event, read ``ctx`` and ``last_trace``.
 
-    def __init__(self, interview_id: str, graph) -> None:
+    ``runner`` is the one the graph drives; ``JobRunner`` calls its ``run_job`` outside the graph (v2)."""
+
+    def __init__(self, interview_id: str, graph, runner: Runner) -> None:
         self.interview_id = interview_id
         self._graph = graph
+        self.runner = runner
         self._config = {"configurable": {"thread_id": interview_id}}
 
     @classmethod
     def create(cls, interview_id: str, request: InterviewRequest, variant: Variant, ports: Ports,
                rules: TimingRules | None = None, checkpointer: BaseCheckpointSaver | None = None) -> "Session":
-        graph = build_graph(Runner(ports, rules or TimingRules()), checkpointer or MemorySaver())
-        session = cls(interview_id, graph)
+        runner = Runner(ports, rules or TimingRules())
+        graph = build_graph(runner, checkpointer or MemorySaver())
+        session = cls(interview_id, graph, runner)
         if graph.get_state(session._config).values:
             raise ValueError(f"session {interview_id!r} already exists: use Session.attach")
         ctx = new_context(interview_id, request, variant)
@@ -109,7 +114,8 @@ class Session:
 
         The graph stops at ``wait`` at once, so the runner does not run. ``ValueError`` if it exists.
         """
-        session = cls(interview_id, build_graph(Runner(ports, rules), checkpointer))
+        runner = Runner(ports, rules)
+        session = cls(interview_id, build_graph(runner, checkpointer), runner)
         if session._graph.get_state(session._config).values:
             raise ValueError(f"session {interview_id!r} already exists: use Session.attach")
         session._graph.invoke({"ctx": ctx.model_dump(mode="json"), "pending": [], "trace": []}, session._config)
@@ -119,13 +125,15 @@ class Session:
     def attach(cls, interview_id: str, ports: Ports, checkpointer: BaseCheckpointSaver,
                rules: TimingRules | None = None) -> "Session":
         """Re-open a session from its checkpoints (e.g. after the process crashed)."""
-        session = cls(interview_id, build_graph(Runner(ports, rules or TimingRules()), checkpointer))
+        runner = Runner(ports, rules or TimingRules())
+        session = cls(interview_id, build_graph(runner, checkpointer), runner)
         if not session._graph.get_state(session._config).values:
             raise ValueError(f"no session {interview_id!r} in this checkpointer")
         return session
 
     def send(self, event: Event) -> list[dict[str, Any]]:
-        if event.type not in EXTERNAL_EVENTS | STORE_EVENTS:
+        job_result = event.type in JOB_EVENTS and getattr(event, "job_id", None) is not None  # v2: JobRunner sends it
+        if event.type not in EXTERNAL_EVENTS | STORE_EVENTS and not job_result:
             raise ValueError(f"{event.type!r} is produced by the runner, not sent from outside")
         recovered = self.finish_pending()
         self._graph.invoke(Command(resume=event.model_dump(mode="json")), self._config)
