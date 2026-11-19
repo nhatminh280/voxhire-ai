@@ -465,6 +465,8 @@ class LiveInspector:
         quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``; any other
         failure propagates as an ordinary error, including a spent budget. Runs in a worker thread, not in an event loop.
         """
+        if get_agent_runner("inspector") is not None:  # LLM_PROVIDER=mock: the fixed mock grade, no model call
+            return MockInspector().evaluate_session(evidence)
         client = self._session_llm()
         model = client.settings.for_agent("inspector").model
         try:

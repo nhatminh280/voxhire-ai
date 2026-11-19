@@ -18,7 +18,6 @@ import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.contracts import EvaluationContract, SlowJob
-from app.orchestrator.adapters.live.inspector import LiveInspector
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.inspector import MockInspector
 from app.orchestrator.background.grading import GraderLoop, MemoryGradingQueue, PostgresGradingQueue

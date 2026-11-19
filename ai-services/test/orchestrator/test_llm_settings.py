@@ -73,8 +73,11 @@ def test_shipped_config_is_valid():
     }
     assert s.budget_usd == 5.0
     assert s.for_agent("interview").timeout_s == 10
-    for name in ("planning", "assignment", "inspector", "coding_assistant"):
+    for name in ("planning", "assignment", "coding_assistant"):
         assert s.for_agent(name).timeout_s == 60
+    # Inspector: one call writes every score of a long session (C1, 20/11); under the 300 s attempt timeout.
+    inspector = s.for_agent("inspector")
+    assert (inspector.timeout_s, inspector.max_tokens, inspector.temperature) == (180, 8192, 0)
     for name in s.agents:
         a = s.for_agent(name)
         assert a.base_url == "https://openrouter.ai/api/v1"

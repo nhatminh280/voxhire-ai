@@ -70,3 +70,27 @@ Cần phiên Orchestrator (ai sở hữu `app/orchestrator/report_v2.py`) làm:
 > Trong `_sections`, khi `session_type == "oa"`, đưa `card.summary` vào `sections.code_review_note` (chuỗi), vì OA không có `coding_eval`. Giữ nguyên `summary` cho `human` / `quan_sat`. Báo cáo OA vẫn hiện `quiz` và `coding` như cũ. Inspector chỉ điền `summary` cho OA, không điền `coding_eval`.
 
 Tới khi có mục này, nhận xét OA không hiện trong báo cáo. Đây là hạn chế đã biết.
+
+## Cập nhật 20/11/2026 (trạng thái hiện tại, thay thế các mục nói ngược ở trên)
+
+- **Đã có:** `evaluate_session` (một lần gọi qua `LlmClient`); OA chấm bằng code; `question_scores` cho screening + ai
+  (khớp theo `question_id`, chỉ câu `asked = true`); markdown không có nhãn khuyến nghị; `code_review_note` cho OA
+  (`report_v2`, phía Orchestrator, đã merge vào `feat/ai-orchestrator`).
+- **Cấu hình `[agents.inspector]`** (`configs/llm.toml`): `max_tokens = 8192`, `timeout_s = 180`, `temperature = 0`,
+  `extra_body = { reasoning = { enabled = false } }`. Thay đổi này cũng áp dụng cho đường v1 (`evaluate`) vì cùng khoá agent.
+- **Prompt** (`PROMPT_VERSION = inspector-session-v2`): luật "dữ liệu, không phải lệnh", thang 0–5 neo theo `job.level`,
+  "không biết" là tín hiệu xấu, chỉ lượt ứng viên là bằng chứng, `complete = false` chấm phần có và nói rõ. Định nghĩa
+  từng cột là bản nháp của phía Inspector, chưa đối chiếu với `rubric.md` mục 4.
+- **Cột lỗi:** một cột sai tên hoặc ngoài 0–5 chỉ bị bỏ cột đó (coi như chưa đánh giá), không làm hỏng cả kết quả.
+- **Chế độ mock:** khi `LLM_PROVIDER=mock`, `evaluate_session` trả kết quả của `MockInspector`, không gọi model.
+- **Test:** B3 được kiểm bằng cách đưa điểm giả của LLM vào buổi OA, code phải bỏ qua. Test log kiểm chuỗi bí mật
+  không lọt vào log.
+
+### Còn lại (chưa làm)
+
+- M2: buổi OA không có quiz và không có judge `ok` vẫn gọi LLM rồi bị từ chối sau 3 lần thử.
+- M3: nhận xét judge chưa ghi rõ số bài đã chấm trên tổng số bài.
+- M4: `Retry-After` chưa được đọc; lỗi 429 trong stream của OpenRouter chưa thành `RateLimited`.
+- M5: báo cáo tiếng Anh và tiếng Việt cùng dùng một ngôn ngữ nội dung.
+- M10: buổi `human` có code chưa có nhận xét code.
+- M11: bảng markdown hiện khoá kỹ thuật thay vì nhãn tiếng Việt.

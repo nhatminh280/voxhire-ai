@@ -81,12 +81,17 @@ def test_screening_grades_through_the_llm_and_returns_five_columns():
     assert llm.calls[0]["agent"] == "inspector" and llm.calls[0]["interview_id"] == "s-1"
 
 
-def test_oa_never_calls_the_llm_for_numbers_and_still_gets_a_comment():
-    llm = FakeLlm(SessionSheet(summary="Quiz 1/2.", code_review="Code gọn."))
+def test_oa_never_takes_llm_numbers_and_still_gets_a_comment():
+    liar = SessionSheet(summary="Quiz 1/2.", code_review="Code gọn.", columns=[
+        SheetColumn(name=ScoreColumn.technical_depth, score=5, assessed=True, rationale="x"),
+        SheetColumn(name=ScoreColumn.collaboration, score=5, assessed=True, rationale="x"),
+    ])
+    llm = FakeLlm(liar)
     contract = LiveInspector(llm=llm).evaluate_session(oa())
     cols = {c.name: c for c in contract.scorecard.competencies}
     assert cols["technical_depth"].score == pytest.approx(2.5)
     assert cols["problem_solving"].score == pytest.approx(4.4)
+    assert not cols["collaboration"].assessed
     assert contract.scorecard.summary == "Code gọn."
     assert len(llm.calls) == 1  # one call: the comment
 
@@ -130,9 +135,22 @@ def test_real_path_needs_budget_and_logger():
 
 def test_log_has_ids_and_counts_only(caplog):
     secret = "bi mat ung vien ABC123"
-    llm = FakeLlm()
+    answer = SessionSheet(headline=secret, summary=secret, columns=[
+        SheetColumn(name=ScoreColumn.problem_solving, score=3, assessed=True, rationale=secret),
+    ])
+    llm = FakeLlm(answer)
     with caplog.at_level(logging.INFO, logger="app.orchestrator.adapters.live.inspector"):
         LiveInspector(llm=llm).evaluate_session(screening(text=secret))
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "s-1" in text
     assert secret not in text
+
+
+def test_mock_provider_grades_with_the_mock_and_makes_no_call(monkeypatch):
+    from app.orchestrator.adapters.live import inspector as live
+
+    monkeypatch.setattr(live, "get_agent_runner", lambda agent: object())  # LLM_PROVIDER=mock
+    llm = FakeLlm(error=AssertionError("the real model must not be called in mock mode"))
+    contract = LiveInspector(llm=llm).evaluate_session(screening())
+    assert contract.interview_id == "s-1"
+    assert llm.calls == []
