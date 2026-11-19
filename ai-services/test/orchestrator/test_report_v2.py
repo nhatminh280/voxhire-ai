@@ -276,6 +276,31 @@ def test_sections_follow_the_report_type():
     assert oa.sections["coding"][0]["judge"]["score"] == 88 and "questions" not in oa.sections
 
 
+def _oa_report(summary: str) -> ReportV2:
+    """An oa report whose grader card carries ``summary`` (the Inspector's code remarks; no ``coding_eval``)."""
+    ctx = v2_apply(_oa_ended(), _judge(END + 30, 0), _judge(END + 31, 1))
+    card = _card(technical_depth=4.0, problem_solving=3.0, communication=3.5).model_copy(update={"summary": summary})
+    return build_report_v2(_evaluation(card), build_evidence(ctx, 1), ctx)
+
+
+def test_oa_report_carries_the_graders_code_remarks():
+    sections = _oa_report("Code rõ ràng, thiếu xử lý trường hợp biên.").sections
+    assert sections["code_review_note"] == "Code rõ ràng, thiếu xử lý trường hợp biên."
+    assert "summary" not in sections and "code_review" not in sections  # no coding_eval: nothing else changes
+    assert [p["problem_id"] for p in sections["coding"]] == ["p1", "p2"]
+
+
+@pytest.mark.parametrize("summary", ["", "   "])
+def test_oa_report_without_code_remarks_has_no_code_review_note(summary):
+    assert "code_review_note" not in _oa_report(summary).sections
+
+
+def test_screening_report_has_no_code_review_note():
+    card = _card(technical_depth=(4.0, QUOTE_A), problem_solving=3.0, communication=3.5)
+    report = _graded_report_ctx(card.model_copy(update={"summary": "Tóm tắt buổi"})).report_v2
+    assert report.report_type == "screening" and "code_review_note" not in report.sections
+
+
 # ----- per-question scores (screening + ai only) ----------------------------------------------------------
 
 

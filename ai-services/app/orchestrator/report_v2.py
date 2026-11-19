@@ -200,6 +200,8 @@ def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict
         } for q in evidence.questions]
     if evidence.session_type == "human" or evidence.mode == "quan_sat":
         out["summary"] = card.summary  # the grader's summary of the conversation the interviewer ran
+    if evidence.session_type == "oa" and card.summary.strip():
+        out["code_review_note"] = card.summary  # oa: the grader's code remarks (it leaves coding_eval empty)
     return out
 
 
