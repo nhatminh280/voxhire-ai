@@ -168,6 +168,8 @@ class SessionCreate(BaseModel):
     candidate: CandidateInfo
     job: JobInfo
     hr_notes: str = Field("", max_length=2000)
+    # HR's bar for this session (0-5): the report says pass when the overall score is at or above it.
+    pass_threshold: float = Field(3.0, ge=0, le=5)
     screening: ScreeningBlock | None = None
     oa: OaBlock | None = None
     human: HumanBlock | None = None

@@ -16,6 +16,7 @@ from app.contracts import (
     ProctorCheckpoint,
     ProctorCheckpoints,
     Recommendation,
+    ReportV2,
     ReviewSubmitted,
     ScoreCard,
     SessionEvidence,
@@ -30,7 +31,7 @@ from app.orchestrator.evidence_pack import build_evidence, inspector_content
 from app.orchestrator.fsm import transition
 from app.orchestrator.report_v2 import build_integrity, build_report_v2
 from app.orchestrator.store.runner import Runner
-from test.orchestrator.factories import RULES, S, V2_T0, at_state, v2_apply, v2_ctx
+from test.orchestrator.factories import RULES, S, V2_T0, at_state, make_spec, v2_apply, v2_ctx
 from test.orchestrator.test_fsm_v2_evaluating import (
     END,
     JUDGE_WAIT,
@@ -123,7 +124,7 @@ def test_report_has_the_five_fixed_criteria_with_checked_citations():
     assert by["problem_solving"].score == 3.0 and by["problem_solving"].citations == []  # a quote that is not there is dropped
     assert (by["domain_knowledge"].assessed, by["domain_knowledge"].score, by["collaboration"].assessed) == (False, 0.0, False)
     assert report.report_type == "screening" and report.evidence_version == 1 and report.session_id == SID
-    assert report.transcript_source == "live" and report.complete is True and report.report_version == "1"
+    assert report.transcript_source == "live" and report.complete is True and report.report_version == "2"
 
 
 def test_a_quote_spanning_two_turns_gives_one_citation_per_fragment():
@@ -144,14 +145,45 @@ def test_report_weights_are_the_sessions_normalised_to_one():
     assert {c.key: c.weight for c in report.criteria if c.weight} == pytest.approx(evidence.weights, abs=1e-3)
 
 
-def test_overall_and_recommendation_come_from_the_fixed_rules_over_the_criteria_shown():
+def test_overall_comes_from_the_fixed_rules_and_verdict_from_the_threshold():
     all_five = _card(technical_depth=4.5, domain_knowledge=4.5, problem_solving=4.5, communication=4.5,
                      collaboration=4.5)
     done = _graded_report_ctx(all_five)
     assert done.report_v2.overall.score == 4.5 and done.report_v2.overall.max == 5
-    assert done.report_v2.recommendation == Recommendation.strong_hire  # the card said ``hire``: the rule decides
+    assert (done.report_v2.verdict, done.report_v2.pass_threshold) == ("pass", 3.0)
     weak = _graded_report_ctx(_card(technical_depth=1.0, problem_solving=1.0, communication=1.0))
-    assert weak.report_v2.recommendation == Recommendation.strong_no_hire and weak.report_v2.overall.score == 1.0
+    assert weak.report_v2.verdict == "fail" and weak.report_v2.overall.score == 1.0
+    assert "recommendation" not in ReportV2.model_fields
+
+
+def _with_threshold(threshold: float, **comps: float) -> ReportV2:
+    """The report of a graded session whose spec carries ``pass_threshold`` (built straight from the context)."""
+    ctx = _graded_report_ctx(_card(**comps))
+    ctx = ctx.model_copy(update={"spec": ctx.spec.model_copy(update={"pass_threshold": threshold})})
+    return build_report_v2(_evaluation(_card(**comps)), build_evidence(ctx, 1), ctx)
+
+
+def test_default_threshold_is_3():
+    assert make_spec().pass_threshold == 3.0
+    assert _graded_report_ctx().report_v2.pass_threshold == 3.0
+
+
+def test_score_equal_to_threshold_passes():
+    report = _with_threshold(3.5, technical_depth=3.5, problem_solving=3.5, communication=3.5)
+    assert report.overall.score == 3.5 and report.verdict == "pass" and report.pass_threshold == 3.5
+
+
+def test_score_below_threshold_fails():
+    report = _with_threshold(3.5, technical_depth=3.0, problem_solving=3.0, communication=3.0)
+    assert report.overall.score == 3.0 and report.verdict == "fail" and report.pass_threshold == 3.5
+    assert _with_threshold(0.0, technical_depth=0.0, problem_solving=0.0, communication=0.0).verdict == "pass"
+
+
+def test_report_markdown_shows_verdict_and_threshold():
+    ok = _with_threshold(3.0, technical_depth=4.0, problem_solving=4.0, communication=4.0).markdown
+    assert "**Kết quả:** Đạt (ngưỡng 3.0)" in ok.vi and "**Result:** Pass (threshold 3.0)" in ok.en
+    no = _with_threshold(4.5, technical_depth=4.0, problem_solving=4.0, communication=4.0).markdown
+    assert "**Kết quả:** Chưa đạt (ngưỡng 4.5)" in no.vi and "**Result:** Fail (threshold 4.5)" in no.en
 
 
 def test_sections_follow_the_report_type():
@@ -225,12 +257,12 @@ def test_integrity_never_changes_scores():
     plain = _completed()
     marked = _completed(_mark(1), _mark(2, "gaze_away", 30.0))
     a, b = plain.report_v2, marked.report_v2
-    assert (a.criteria, a.overall, a.recommendation) == (b.criteria, b.overall, b.recommendation)
+    assert (a.criteria, a.overall, a.verdict) == (b.criteria, b.overall, b.verdict)
     assert b.integrity.affects_score is False and a.integrity.affects_score is False
     decided = v2_apply(marked, ReviewSubmitted(ts=SCREENING_END + 100, actor="hr:u1", decisions=[
         {"checkpoint_id": f"{SID}:1", "decision": "confirmed"}, {"checkpoint_id": f"{SID}:2", "decision": "confirmed"}]))
     c = decided.report_v2
-    assert (c.criteria, c.overall, c.recommendation) == (b.criteria, b.overall, b.recommendation)  # a review moves nothing
+    assert (c.criteria, c.overall, c.verdict) == (b.criteria, b.overall, b.verdict)  # a review moves nothing
     assert c.integrity.review == "done" and c.integrity.affects_score is False
     # the grader's input has no mark either, so the marks cannot reach the score through it (rule #12)
     assert "proctor" not in str(inspector_content(build_evidence(marked, 1))).lower()

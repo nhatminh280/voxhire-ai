@@ -322,6 +322,19 @@ def test_qa_question_and_context_extras_default_to_none():
     assert fields["spec"].default is None and fields["create_hash"].default is None
 
 
+def test_pass_threshold_defaults_to_3_and_is_kept():
+    assert SessionCreate(**BASE).pass_threshold == 3.0
+    assert SessionCreate(**{**BASE, "pass_threshold": 4.5}).pass_threshold == 4.5
+    assert SessionCreate(**{**BASE, "pass_threshold": 0}).pass_threshold == 0
+    assert SessionCreate(**{**BASE, "pass_threshold": 5}).pass_threshold == 5
+
+
+@pytest.mark.parametrize("bad", [-0.1, 5.1, 100, "cao"])
+def test_pass_threshold_out_of_range_is_rejected(bad):
+    with pytest.raises(ValidationError):
+        SessionCreate(**{**BASE, "pass_threshold": bad})
+
+
 def test_hash_ignores_key_order_and_defaults():
     base = {k: v for k, v in BASE.items() if k != "hr_notes"}
     a = session_body_hash(SessionCreate(**base))

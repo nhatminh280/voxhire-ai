@@ -3,7 +3,7 @@
 Part of the ``app.contracts`` package; see ``app/contracts/__init__.py``.
 
 Built by code from the grader's ``EvaluationContract`` and the session's evidence (``orchestrator/report_v2.py``). The
-``integrity`` part is built from the proctoring marks only: it never changes a score or the recommendation.
+``integrity`` part is built from the proctoring marks only: it never changes a score or the verdict.
 """
 
 from __future__ import annotations
@@ -11,8 +11,6 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-
-from app.contracts.enums import Recommendation
 
 CheckpointDecisionValue = Literal["confirmed", "dismissed"]
 
@@ -74,7 +72,7 @@ class ReportGrader(BaseModel):
 
 
 class ReportV2(BaseModel):
-    report_version: str = "1"
+    report_version: str = "2"
     session_id: str
     report_type: Literal["oa", "screening", "human"]
     evidence_version: int = Field(..., ge=1)
@@ -82,7 +80,9 @@ class ReportV2(BaseModel):
     complete: bool = True
     criteria: list[ReportCriterion]
     overall: ReportOverall
-    recommendation: Recommendation
+    # ``pass`` when ``overall.score`` is at or above ``pass_threshold`` (HR's bar for the session, 0-5), else ``fail``.
+    verdict: Literal["pass", "fail"]
+    pass_threshold: float = Field(..., ge=0, le=5)
     sections: dict[str, Any] = Field(default_factory=dict)
     integrity: ReportIntegrity
     markdown: ReportMarkdown

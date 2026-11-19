@@ -8,8 +8,9 @@ What comes from where:
 
 * ``criteria`` are the five fixed columns (``ScoreColumn``), scores 0 to 5 as the grader gave them. A column the grader did
   not return is ``assessed: false`` with score 0. ``weight`` is the session's own weight (``evidence.weights``, 4.1)
-  normalised to sum 1; an oa session has none, so the grader's weights stand. ``overall`` and ``recommendation`` are
-  computed here with the Inspector's fixed rules, from the criteria shown, so the three always agree.
+  normalised to sum 1; an oa session has none, so the grader's weights stand. ``overall`` is computed here with the
+  Inspector's fixed rule, from the criteria shown; ``verdict`` is ``pass`` when it is at or above the session's
+  ``pass_threshold`` (HR's bar, ``ctx.spec``), else ``fail``, so the three always agree.
 * A citation is kept only if its quote is found in candidate turns of this evidence version (``turn`` points there); a
   quote that spans turns (the Inspector's multi-fragment form) gives one citation per fragment; otherwise it is dropped
   and the score stays.
@@ -22,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agents.inspector.domain.rules import overall_from, recommendation_for, verified_quote
+from app.agents.inspector.domain.rules import overall_from, verified_quote
 from app.contracts import (
     CompetencyScore,
     EvaluationContract,
@@ -163,19 +164,22 @@ def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict
 
 
 _LABELS = {
-    "vi": {"title": "Báo cáo đánh giá", "overall": "Điểm tổng", "recommendation": "Đề xuất", "criteria": "Tiêu chí",
-           "none": "chưa đánh giá", "weight": "trọng số"},
-    "en": {"title": "Evaluation report", "overall": "Overall score", "recommendation": "Recommendation",
-           "criteria": "Criteria", "none": "not assessed", "weight": "weight"},
+    "vi": {"title": "Báo cáo đánh giá", "overall": "Điểm tổng", "verdict": "Kết quả", "criteria": "Tiêu chí",
+           "none": "chưa đánh giá", "weight": "trọng số", "pass": "Đạt", "fail": "Chưa đạt",
+           "threshold": "ngưỡng"},
+    "en": {"title": "Evaluation report", "overall": "Overall score", "verdict": "Result",
+           "criteria": "Criteria", "none": "not assessed", "weight": "weight", "pass": "Pass", "fail": "Fail",
+           "threshold": "threshold"},
 }
 
 
-def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, recommendation: str) -> str:
+def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, verdict: str,
+            threshold: float) -> str:
     """A short fixed rendering of the criteria; the grader's own text is used instead when it sent one."""
     words = _LABELS[lang]
     lines = [f"# {words['title']}", "",
              f"**{words['overall']}:** {overall.score:.1f}/{overall.max}",
-             f"**{words['recommendation']}:** {recommendation}", "", f"## {words['criteria']}", ""]
+             f"**{words['verdict']}:** {words[verdict]} ({words['threshold']} {threshold:.1f})", "", f"## {words['criteria']}", ""]
     for c in criteria:
         score = f"{c.score:.1f}/{c.max}" if c.assessed else words["none"]
         lines.append(f"- **{c.key}** ({words['weight']} {c.weight:.2f}): {score}")
@@ -192,14 +196,15 @@ def build_report_v2(evaluation: EvaluationContract, evidence: SessionEvidence, c
     score = overall_from([CompetencyScore(name=c.key, score=c.score, weight=c.weight, assessed=c.assessed)
                           for c in criteria])
     overall = ReportOverall(score=score)
-    recommendation = recommendation_for(score)
+    threshold = ctx.spec.pass_threshold if ctx.spec is not None else 3.0
+    verdict = "pass" if overall.score >= threshold else "fail"
     own = evaluation.report_markdown
-    markdown = ReportMarkdown(**{lang: own.get(lang) or _render(lang, criteria, overall, recommendation.value)
+    markdown = ReportMarkdown(**{lang: own.get(lang) or _render(lang, criteria, overall, verdict, threshold)
                                  for lang in ("vi", "en")})
     return ReportV2(
         session_id=evidence.session_id, report_type=evidence.session_type, evidence_version=evidence.evidence_version,
         transcript_source=evidence.transcript_source, complete=evidence.complete, criteria=criteria, overall=overall,
-        recommendation=recommendation, sections=_sections(evaluation, evidence), integrity=build_integrity(ctx),
-        markdown=markdown, data_use_consent=ctx.data_use_consent,
+        verdict=verdict, pass_threshold=threshold, sections=_sections(evaluation, evidence),
+        integrity=build_integrity(ctx), markdown=markdown, data_use_consent=ctx.data_use_consent,
         grader=ReportGrader(model=evaluation.model, prompt_version=evaluation.prompt_version,
                             source=evaluation.source))
