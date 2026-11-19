@@ -30,7 +30,7 @@ from app.orchestrator.evidence_pack import inspector_content
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "inspector-session-v2"
+PROMPT_VERSION = "inspector-session-v3"
 _EQUAL_WEIGHT = 0.2  # five columns; used only when the session has no weights (OA)
 _NOT_ASSESSED = {"vi": "không được đánh giá trong buổi này", "en": "not assessed in this session"}
 _LANG_NAME = {"vi": "Vietnamese (tiếng Việt)", "en": "English"}
@@ -52,9 +52,21 @@ _SCREEN_RULES = """You grade one finished interview session for an HR team. Repl
   not inflate. Scores from different sessions must mean the same thing.
 - An answer such as "không biết", "chưa làm", or nothing relevant to a question is negative evidence for the competency
   it probes. It is not a wrong answer and not an automatic rejection.
-- Column meanings: technical_depth = depth of technical knowledge shown; domain_knowledge = knowledge of the job's
-  field (job.jd_text); problem_solving = how the candidate analysed and solved problems; communication = clarity and
-  structure of the answers; collaboration = how the candidate describes working with others.
+- When the interviewer repeats a question, the candidate answers with a few words or nothing relevant, and the
+  interviewer then moves on, that is negative evidence for the competency that question probes. It is not a wrong
+  answer and not an automatic rejection.
+- Anchors per column (rubric section 4.1 to 4.5); 4 and 2 lie between the anchors. A wrong or confused answer is 1–2,
+  never 0; 0 means no evidence at all.
+  - technical_depth: 5 explains the mechanism underneath, its limits and trade-offs; 3 knows definitions but is shallow
+    and needs prompting to apply them; 1 lacks the fundamentals job.level needs.
+  - domain_knowledge (the role in job.jd_text): 5 deep grasp of the role with concrete examples from experience; 3
+    general understanding with vague examples; 1 does not understand the job.
+  - problem_solving: 5 breaks the problem down alone, gives 2 or more approaches with trade-offs, catches edge cases; 3
+    main approach with hints, misses edge cases; 1 cannot approach it or misreads it.
+  - communication: 5 coherent, states assumptions, explains why and not only what; 3 understandable but rambling and
+    needs prompting; 1 cannot get the idea across. Do not penalise speech-to-text errors or filler words.
+  - collaboration: 5 a concrete situation with the candidate's own role, result and lesson; 3 generic, little personal
+    evidence; 1 clear negative signs (attitude, honesty).
 - assessed is true only when the candidate gave evidence for that column; otherwise assessed is false and score is 0.
 - evidence is a quote copied word for word from one candidate turn, or null. Never invent a quote.
 - If complete is false the session ended early: grade only what exists and say so in the summary.

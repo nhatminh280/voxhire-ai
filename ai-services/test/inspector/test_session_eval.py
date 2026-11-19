@@ -301,3 +301,19 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
     assert "job.level" in system
     assert "30 words" in system and "25 words" in system
     assert "complete" in system  # a partial session is graded and says so
+
+
+def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
+    from app.agents.inspector.domain.session_eval import PROMPT_VERSION
+
+    assert PROMPT_VERSION == "inspector-session-v3"
+    system = build_messages(screening_ai_with_questions())[0]["content"]
+    for anchor in (
+        "5 explains the mechanism underneath",  # technical_depth
+        "5 breaks the problem down alone",  # problem_solving
+        "5 a concrete situation with the candidate's own role",  # collaboration
+        "A wrong or confused answer is 1–2,",
+        "never 0; 0 means no evidence",
+    ):
+        assert anchor in system
+    assert "repeats a question" in system and "not an automatic rejection" in system
