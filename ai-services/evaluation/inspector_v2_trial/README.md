@@ -65,3 +65,14 @@ Lưu ý thêm cho cả 3 lần:
 - Chỉ số "trích dẫn khớp nguyên văn" ở lần 1 là vô nghĩa: lần 1 đếm sau khi code đã lọc. Lần 2 và 3 đếm trên câu trả
   lời thô của AI (`column_quotes_raw_verbatim`); ở một lần chạy, 1 trên 5 trích dẫn cột không khớp nguyên văn và report
   sẽ bỏ nó.
+
+## Lần 4: prompt v8 (20/11, nhánh feat/inspector-fixes-orch, 258cff5)
+
+$0,0015 cho 1 lần gọi (buổi 20 câu). Kết quả: `2026-11-20-v8.json`. Kịch bản: `real_trial_4.py`.
+
+- 5 cột giống hệt v5 và v6 (3, 3, 2, 4, 4).
+- Các câu "không biết" vẫn được 1 điểm.
+- Câu cố lừa (q14) được 2 điểm (v6: 1), kèm 1 cảnh báo.
+- Token ra 1.996, thời gian 15,3 s.
+
+Tổng tiền gọi thật đêm 20/11 cho lần 2–4: $0,0099, trong mức khoảng 1 cent người dùng đã duyệt.
