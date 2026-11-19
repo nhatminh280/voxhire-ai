@@ -502,3 +502,38 @@ def test_a_problem_with_no_tests_run_is_left_out_and_flagged_not_scored_zero():
 def test_no_tests_run_without_code_says_no_code_submitted():
     (flag,) = _flags(_oa_second(_zero_tests(), code=None))
     assert "không nộp code" in flag
+
+
+def test_a_judge_without_groups_but_with_a_score_is_scored():
+    # The API contract's own example: status ok, groups {}, score 88. Trust the judge's score; `_ac` is unknown (None).
+    import json
+
+    judge = EvidenceJudge(status="ok", groups={}, score=88, judge_version="1.0.0")
+    ev = oa().model_copy(update={"coding": [oa().coding[0].model_copy(update={"judge": judge})]})
+    contract = build_contract(ev, SessionSheet(), model="m")
+    solving = _by_name(contract)["problem_solving"]
+    assert solving.assessed and solving.score == pytest.approx(4.4)
+    assert contract.scorecard.red_flags == []
+    assert json.loads(build_messages(ev)[1]["content"])["code_status"] == [{"problem_id": "p1", "ac": None}]
+
+
+def test_empty_groups_without_a_score_is_no_result_not_no_tests():
+    judge = EvidenceJudge(status="ok", groups={}, score=None, judge_version="1.0.0")
+    ev = oa().model_copy(update={"coding": [oa().coding[0].model_copy(update={"judge": judge})]})
+    contract = build_contract(ev, SessionSheet(), model="m")
+    assert not _by_name(contract)["problem_solving"].assessed
+    (flag,) = contract.scorecard.red_flags
+    assert "chưa có kết quả" in flag and "không có test nào chạy" not in flag
+
+
+def test_score_flag_and_ac_all_use_one_decision_whether_a_problem_is_scored():
+    # Minor 4: ok + score None while tests ran (e.g. only an unweighted group): not scored, flagged, and ac is unknown too.
+    import json
+
+    judge = EvidenceJudge(status="ok", groups={"sample": EvidenceJudgeGroup(passed=1, total=1)}, score=None,
+                          judge_version="1.0.0")
+    ev = oa().model_copy(update={"coding": [oa().coding[0].model_copy(update={"judge": judge})]})
+    contract = build_contract(ev, SessionSheet(), model="m")
+    assert not _by_name(contract)["problem_solving"].assessed
+    assert len(contract.scorecard.red_flags) == 1
+    assert json.loads(build_messages(ev)[1]["content"])["code_status"] == [{"problem_id": "p1", "ac": None}]

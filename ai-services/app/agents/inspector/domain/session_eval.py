@@ -194,13 +194,15 @@ def _lang(language: str | None) -> Literal["vi", "en"]:
 
 
 def _no_tests_ran(judge) -> bool:
-    """True when the judge's groups hold no test at all (none, or every group 0/0): there is nothing to score or pass."""
-    return sum(g.total for g in judge.groups.values()) == 0
+    """True when the judge reports groups and every one of them holds 0 tests: nothing ran, so there is nothing to
+    score or pass. No groups at all is not this: the field is optional, so the judge's own score is trusted."""
+    return bool(judge.groups) and sum(g.total for g in judge.groups.values()) == 0
 
 
 def _judge_score(item) -> float | None:
-    """The judge's 0-100 score when it counts toward problem_solving, else None (no judge, a failed or late judge,
-    no score, or no test ran). ``_oa_columns`` and ``_judge_flags`` both read this, so score and flag always agree."""
+    """The one decision whether a problem is scored. Its 0-100 judge score when status is ok, the score is set and
+    tests did not all fail to run; else None (no judge, a failed or late judge, no score, or no test ran). The score
+    (``_oa_columns``), the coverage flag (``_judge_flags``) and ``_ac`` all read this, so they never disagree."""
     judge = item.judge
     if judge is None or judge.status != "ok" or judge.score is None or _no_tests_ran(judge):
         return None
@@ -208,11 +210,11 @@ def _judge_score(item) -> float | None:
 
 
 def _ac(item) -> bool | None:
-    """True: every judge group passed. False: some did not. None: no judge result (not AC, not failed)."""
-    judge = item.judge
-    if judge is None or judge.status != "ok" or _no_tests_ran(judge):  # no test ran at all: not AC
+    """True: every judge group passed. False: some did not. None: unknown (the problem is not scored, or the judge
+    sent no groups, so there is nothing to check)."""
+    if _judge_score(item) is None or not item.judge.groups:
         return None
-    return all(g.passed == g.total for g in judge.groups.values())
+    return all(g.passed == g.total for g in item.judge.groups.values())
 
 
 def _system(evidence: SessionEvidence) -> str:

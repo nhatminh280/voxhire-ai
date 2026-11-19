@@ -393,6 +393,17 @@ def test_oa_report_shows_the_overview_as_summary_and_the_code_remarks_as_code_re
     assert sections["code_review_note"] == "Code gọn, đặt tên tốt."
 
 
+def test_oa_report_from_the_contract_example_judge_shape_is_scored():
+    # I-3: the fixture's judge is {"status": "ok", "groups": {}, "score": 88} (the API contract's example): it must be
+    # scored, not flagged as "no tests ran", so the report has assessed columns and a non-zero overall.
+    from app.agents.inspector.domain.session_eval import SessionSheet
+
+    report = _oa_report_from_sheet(SessionSheet(summary="s", code_review="c"))
+    assessed = {c.key: c for c in report.criteria if c.assessed}
+    assert "problem_solving" in assessed and assessed["problem_solving"].score == pytest.approx(4.4)
+    assert report.overall.score > 0
+
+
 def test_quiz_only_oa_report_has_a_summary_and_no_code_review_note():
     from app.agents.inspector.domain.session_eval import SessionSheet
 
