@@ -21,7 +21,7 @@ from app.contracts import EvaluationContract, SlowJob
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.inspector import MockInspector
 from app.orchestrator.background.grading import (
-    PROVIDER_DOWN_S, GraderLoop, MemoryGradingQueue, PostgresGradingQueue)
+    PROVIDER_DOWN_S, GraderLoop, MemoryGradingQueue, PostgresGradingQueue, backoff_s)
 from app.orchestrator.config import GraderSettings, grader_settings
 from app.orchestrator.evidence_pack import build_evidence
 from app.orchestrator.ports import ProviderUnavailable, RateLimited
@@ -464,20 +464,50 @@ async def test_provider_outage_longer_than_max_age_does_not_fail_the_job(tmp_pat
     assert row.attempts == (1 if earlier_failure else 0)
 
 
-def test_provider_unavailable_leaves_first_tried_at_unset(queue_env):
+async def test_ordinary_failure_after_an_outage_restarts_the_age_clock(tmp_path):
+    """One ordinary failure (age clock started), an outage past max_age_s, then another ordinary failure after
+    recovery: the job is not given up as ``max_age``; it gets its remaining attempts."""
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    inspector = GatedInspector(failures=[RuntimeError("x"), ProviderUnavailable(retry_after_s=4000), RuntimeError("y")],
+                               gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)
+    assert await loop.run_once() == 1  # attempt 1 fails: first_tried_at is set
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert store.grading.rows()[0].first_tried_at is not None
+    clock.advance(30)
+    assert await loop.run_once() == 1  # the outage begins
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    (row,) = store.grading.rows()
+    assert (row.attempts, row.first_tried_at, row.last_error_code) == (1, None, "provider_unavailable")
+    clock.advance(4000)  # past max_age_s since the first failure
+    assert await loop.run_once() == 1  # the provider is back, an ordinary failure
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert await state_of(store, sid) == "evaluating"
+    (row,) = store.grading.rows()
+    assert (row.status, row.attempts, row.last_error_code) == ("queued", 2, "inspector_error")
+    assert row.first_tried_at == clock()  # the clock restarted here
+    clock.advance(backoff_s(2))
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert await state_of(store, sid) == "completed"
+    assert loop._errors["max_age"] == 0
+
+
+def test_provider_unavailable_resets_first_tried_at(queue_env):
     make, clock, p = queue_env
     queue = make()
     queue.enqueue(job(p + "s1", 1, 1), evidence(p + "s1", 1), 0)
     (j,) = queue.claim(5, clock())
-    queue.fail(j.job_id, "provider_unavailable", clock() + 300, counts=False, ages=False)
-    (again,) = queue.claim(5, clock() + 300)
+    queue.fail(j.job_id, "provider_unavailable", clock() + 300, counts=False, restart_age=True)
+    (again,) = queue.claim(5, clock() + 300)  # never set: stays unset
     assert (again.attempts, again.last_error_code, again.first_tried_at) == (0, "provider_unavailable", None)
     queue.fail(again.job_id, "timeout", clock() + 330)  # an ordinary failure starts the age clock as ever
     (third,) = queue.claim(5, clock() + 330)
     assert (third.attempts, third.first_tried_at) == (1, clock())
-    queue.fail(third.job_id, "provider_unavailable", clock() + 700, counts=False, ages=False)
-    (fourth,) = queue.claim(5, clock() + 700)  # one already set is left as it is
-    assert (fourth.attempts, fourth.first_tried_at) == (1, clock())
+    queue.fail(third.job_id, "provider_unavailable", clock() + 700, counts=False, restart_age=True)
+    (fourth,) = queue.claim(5, clock() + 700)  # one already set is reset
+    assert (fourth.attempts, fourth.first_tried_at) == (1, None)
 
 
 async def test_backlog_alone_does_not_fail_a_job_by_age(tmp_path):

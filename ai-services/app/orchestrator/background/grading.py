@@ -13,9 +13,9 @@ spent, or too old), ``superseded`` (a newer evidence version of the session was 
 ``attempts`` counts failed attempts; a rate limit (``RateLimited``) waits without counting one, but a job still not
 graded ``GRADER_MAX_AGE_S`` after its first try ended without a result (``first_tried_at``: a failed or rate-limited
 attempt, or a lost lease) fails (``max_age``). A provider that refuses every call (``ProviderUnavailable``: no credit,
-a bad key) pauses the whole queue and counts neither an attempt nor age (it does not set ``first_tried_at``, and a job
-whose last error is ``provider_unavailable`` is never given up as too old): the sessions are graded by themselves once
-it is fixed. Time spent waiting in the queue, or a hand-back at shutdown
+a bad key) pauses the whole queue and counts neither an attempt nor age (it resets ``first_tried_at`` to null, so the
+age clock restarts at the next failed try after recovery; ``attempts`` still bound the job): the sessions are graded by
+themselves once it is fixed. Time spent waiting in the queue, or a hand-back at shutdown
 (``release``), does not start that clock. Times are epoch seconds on the app's clock (never the database clock).
 Queue methods are synchronous; callers use ``asyncio.to_thread``.
 """
@@ -109,10 +109,11 @@ class GradingQueue(Protocol):
         ...
 
     def fail(self, job_id: str, error_code: str, retry_at: float | None, *, counts: bool = True,
-             ages: bool = True) -> None:
+             restart_age: bool = False) -> None:
         """A running job's attempt failed: back to ``queued`` until ``retry_at``, or ``failed`` with ``None``.
         ``counts=False`` (a rate limit) leaves ``attempts`` as it is. Sets ``first_tried_at`` if unset, unless
-        ``ages=False`` (the provider refuses every call: the outage must not age the job)."""
+        ``restart_age=True`` (the provider refuses every call): it is reset to null, the outage is not the job's age and
+        the clock starts again at the next failed try."""
         ...
 
     def release(self, job_id: str) -> None:
@@ -175,7 +176,7 @@ class MemoryGradingQueue:
                 row.update(status="done", lease_until=None, updated_at=self._clock())
 
     def fail(self, job_id: str, error_code: str, retry_at: float | None, *, counts: bool = True,
-             ages: bool = True) -> None:
+             restart_age: bool = False) -> None:
         with self._lock:
             row = self._rows.get(job_id)
             if row is None or row["status"] != "running":
@@ -183,7 +184,8 @@ class MemoryGradingQueue:
             now = self._clock()
             row.update(status="failed" if retry_at is None else "queued", lease_until=retry_at,
                        attempts=row["attempts"] + (1 if counts else 0), last_error_code=error_code, updated_at=now,
-                       first_tried_at=row["first_tried_at"] if row["first_tried_at"] is not None or not ages else now)
+                       first_tried_at=None if restart_age else
+                       row["first_tried_at"] if row["first_tried_at"] is not None else now)
 
     def release(self, job_id: str) -> None:
         with self._lock:
@@ -291,15 +293,15 @@ class PostgresGradingQueue:
             )
 
     def fail(self, job_id: str, error_code: str, retry_at: float | None, *, counts: bool = True,
-             ages: bool = True) -> None:
+             restart_age: bool = False) -> None:
         now = self._clock()
         with self._pool.connection() as conn:
             conn.execute(
                 f"UPDATE {self._t} SET status = %s, lease_until = to_timestamp(%s), attempts = attempts + %s, "
                 "last_error_code = %s, updated_at = to_timestamp(%s), "
-                "first_tried_at = CASE WHEN %s THEN COALESCE(first_tried_at, to_timestamp(%s)) ELSE first_tried_at END "
+                "first_tried_at = CASE WHEN %s THEN NULL ELSE COALESCE(first_tried_at, to_timestamp(%s)) END "
                 "WHERE job_id = %s AND status = 'running'",
-                ("failed" if retry_at is None else "queued", retry_at, 1 if counts else 0, error_code, now, ages, now,
+                ("failed" if retry_at is None else "queued", retry_at, 1 if counts else 0, error_code, now, restart_age, now,
                  job_id),
             )
 
@@ -521,9 +523,7 @@ class GraderLoop:
             return
         # Still not graded long after its first try ended without a result (rate limits count no attempt): give up.
         # Waiting in a long queue, or a hand-back at shutdown, does not start this clock.
-        # A provider outage is not the job's age: while the last error is ``provider_unavailable`` it is not given up.
-        if (job.first_tried_at is not None and job.last_error_code != "provider_unavailable"
-                and self._clock() - job.first_tried_at >= self._settings.max_age_s):
+        if job.first_tried_at is not None and self._clock() - job.first_tried_at >= self._settings.max_age_s:
             logger.warning("grading: job %s of session %s too old, last error %s (max_age)", job.job_id,
                            job.session_id, job.last_error_code)
             self._errors["max_age"] += 1
@@ -559,7 +559,7 @@ class GraderLoop:
             logger.warning("grading: job %s of session %s not graded: the provider refuses every call, queue paused "
                            "%.0f s (provider_unavailable)", job.job_id, job.session_id, wait)
             await asyncio.to_thread(self._queue.fail, job.job_id, "provider_unavailable", retry_at,
-                                    counts=False, ages=False)
+                                    counts=False, restart_age=True)
             return
         except Exception as exc:
             logger.warning("grading: job %s of session %s attempt %d failed (%s)", job.job_id, job.session_id,
