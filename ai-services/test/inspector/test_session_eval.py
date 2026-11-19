@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v5"
+    assert PROMPT_VERSION == "inspector-session-v6"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -339,6 +339,25 @@ def test_quan_sat_and_human_prompts_say_the_transcript_is_the_only_record():
         system = build_messages(evidence)[0]["content"]
         assert "the transcript is the only record" in system
         assert "asked is null" in system
+
+
+def test_human_led_prompts_score_a_probed_but_unanswered_column_low():
+    # I-1: a probed column answered with "không biết" must stay assessed (low), else overall_from drops it and the overall rises.
+    human = screening().model_copy(update={"session_type": "human", "mode": None})
+    quan_sat = screening().model_copy(update={"mode": "quan_sat"})
+    for evidence in (quan_sat, human):
+        system = " ".join(build_messages(evidence)[0]["content"].split())  # line breaks in the prompt do not matter
+        assert "an interviewer turn probed it or the candidate spoke to it" in system
+        assert "is assessed with a low score (1–2)" in system
+        assert "assessed false only when nothing in the transcript touched the column" in system
+
+
+def test_screening_ai_prompt_has_no_human_rule_and_scores_asked_dont_know_as_one():
+    system = " ".join(build_messages(screening_ai_with_questions())[0]["content"].split())
+    assert "the transcript is the only record" not in system
+    assert "asked is null" not in system
+    assert "scores 1; 0 is never used for an asked question" in system  # F2: real run gave 0.0 to "không biết"
+    assert "scores 1; 0 is never used" not in build_messages(oa())[0]["content"]
 
 
 def test_duplicate_column_keeps_the_first_row():

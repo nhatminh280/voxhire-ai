@@ -30,7 +30,7 @@ from app.orchestrator.evidence_pack import inspector_content
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "inspector-session-v5"
+PROMPT_VERSION = "inspector-session-v6"
 _EQUAL_WEIGHT = 0.2  # five columns; used only when the session has no weights (OA)
 _NOT_ASSESSED = {"vi": "không được đánh giá trong buổi này", "en": "not assessed in this session"}
 _LANG_NAME = {"vi": "Vietnamese (tiếng Việt)", "en": "English"}
@@ -89,12 +89,17 @@ _SCREEN_RULES = """You grade one finished interview session for an HR team. Repl
 _QUESTION_RULE = """
 - "questions": one entry for each question in the content with "asked": true and a non-null "id". Copy that id exactly
   into question_id, give score 0 to 5, a short rationale, and a candidate quote or null. Leave out questions that were
-  not asked. Never invent an id."""
+  not asked. Never invent an id.
+- An asked question the candidate answered with "không biết", with nothing relevant, or under the repeated-question
+  pattern scores 1; 0 is never used for an asked question (0 only means no evidence, and an asked question has some)."""
 
 _HUMAN_RULE = """
 - This session was led by a human interviewer, so questions[].asked is null here: the transcript is the only record.
-  The question-based rule above does not apply. A column counts as assessed when the candidate said something about it,
-  whether or not a question in the content matches it. Only candidate turns are evidence."""
+  The question-based rule above does not apply. A column counts as assessed when an interviewer turn probed it or the
+  candidate spoke to it, whether or not a question in the content matches it. A probed column the candidate answered
+  with "không biết", with nothing relevant, or under the repeated-question pattern is assessed with a low score (1–2),
+  never left unassessed. Set assessed false only when nothing in the transcript touched the column (then score 0).
+  Only candidate turns are evidence."""
 
 _OA_RULES = """You write the comments on one online assessment (quiz and code) for an HR team. The system computes every
 score; you write no scores. Reply with one JSON object only:
