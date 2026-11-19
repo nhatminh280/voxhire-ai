@@ -37,3 +37,31 @@ nguyên văn lời ứng viên.
 - Một lần chạy mỗi buổi, temperature 0: chưa đo độ ổn định khi chấm lại, chưa so với nhãn người chấm theo rubric.
 - Thời gian phụ thuộc nhà cung cấp OpenRouter lúc chạy; ước tính trước đó (80–130 s cho 40 câu) quá bi quan.
 - Chưa thử buổi `oa`, `quan_sat`, `human`, buổi tiếng Anh, buổi kết thúc sớm (`complete=false`).
+
+## Lần 2: các loại buổi chưa thử và độ ổn định (20/11, code Inspector 5393cdd, prompt v5)
+
+Tổng $0,0063 cho 7 lần gọi. Kết quả: `2026-11-20-5393cdd.json`. Kịch bản: `real_trial_2.py`.
+
+| Buổi | Token vào | Token ra | Thời gian | Kết quả |
+|---|---|---|---|---|
+| quan_sat 10 câu (HR hỏi) | 4.253 | 541 | 6,7 s | đủ 5 cột, không có điểm từng câu (đúng) |
+| OA (quiz 6/10, bài 2 lỗi judge) | 1.048 | 115 | 1,7 s | điểm do code tính, 1 cảnh báo cho bài 2 |
+| Tiếng Anh 8 câu | 3.056 | 716 | 6,8 s | nhận xét tiếng Anh, 8/8 điểm câu |
+| Kết thúc sớm (6/20 câu) | 3.954 | 739 | 11,2 s | chỉ 6 câu đã hỏi được chấm, collaboration không đánh giá (không có câu nào) |
+| 20 câu × 3 lần | ~6.417 | 1.630–1.937 | 16–27 s | 5 cột và 20 điểm câu **giống hệt nhau** cả 3 lần |
+
+Phát hiện: câu trả lời "không biết" bị chấm **0** ở điểm từng câu (q6, q13, q19), trái với luật "0 = không có bằng
+chứng". Đã sửa ở prompt v6.
+
+## Lần 3: prompt v6 (20/11, nhánh feat/inspector-fixes-orch)
+
+Tổng $0,0021 cho 2 lần gọi. Kết quả: `2026-11-20-v6.json`. Kịch bản: `real_trial_3.py`.
+
+- 20 câu: các câu "không biết" giờ được **1** (q6, q13, q19). Các câu khác giữ nguyên điểm so với v5.
+- quan_sat 10 câu: vẫn đủ 5 cột, không cột nào bị bỏ.
+
+Lưu ý thêm cho cả 3 lần:
+- Tất cả là buổi giả, một ứng viên.
+- Chỉ số "trích dẫn khớp nguyên văn" ở lần 1 là vô nghĩa: lần 1 đếm sau khi code đã lọc. Lần 2 và 3 đếm trên câu trả
+  lời thô của AI (`column_quotes_raw_verbatim`); ở một lần chạy, 1 trên 5 trích dẫn cột không khớp nguyên văn và report
+  sẽ bỏ nó.

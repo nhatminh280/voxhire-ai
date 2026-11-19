@@ -1,0 +1,174 @@
+[
+ {
+  "run": "quan_sat-10q",
+  "session_type": "screening",
+  "mode": "quan_sat",
+  "language": "vi",
+  "complete": true,
+  "prompt_version": "inspector-session-v6",
+  "wall_s": 5.3,
+  "input_tokens": 4321,
+  "output_tokens": 437,
+  "cost_usd": 0.00058068,
+  "columns": {
+   "technical_depth": [
+    3.0,
+    true
+   ],
+   "domain_knowledge": [
+    4.0,
+    true
+   ],
+   "problem_solving": [
+    2.0,
+    true
+   ],
+   "communication": [
+    4.0,
+    true
+   ],
+   "collaboration": [
+    3.0,
+    true
+   ]
+  },
+  "column_quotes_kept": 5,
+  "column_quotes_raw": 5,
+  "column_quotes_raw_verbatim": 5,
+  "question_scores": [],
+  "question_quotes_raw": 0,
+  "red_flags": 0,
+  "headline_chars": 41,
+  "summary_chars": 179,
+  "code_review_chars": 0,
+  "summary_lang_hint": "vi"
+ },
+ {
+  "run": "ai-20q",
+  "session_type": "screening",
+  "mode": "ai",
+  "language": "vi",
+  "complete": true,
+  "prompt_version": "inspector-session-v6",
+  "wall_s": 14.8,
+  "input_tokens": 6472,
+  "output_tokens": 2098,
+  "cost_usd": 0.00152232,
+  "columns": {
+   "technical_depth": [
+    3.0,
+    true
+   ],
+   "domain_knowledge": [
+    3.0,
+    true
+   ],
+   "problem_solving": [
+    2.0,
+    true
+   ],
+   "communication": [
+    4.0,
+    true
+   ],
+   "collaboration": [
+    4.0,
+    true
+   ]
+  },
+  "column_quotes_kept": 5,
+  "column_quotes_raw": 5,
+  "column_quotes_raw_verbatim": 5,
+  "question_scores": [
+   [
+    "q1",
+    4.0
+   ],
+   [
+    "q2",
+    4.0
+   ],
+   [
+    "q3",
+    4.0
+   ],
+   [
+    "q4",
+    2.0
+   ],
+   [
+    "q5",
+    4.0
+   ],
+   [
+    "q6",
+    1.0
+   ],
+   [
+    "q7",
+    5.0
+   ],
+   [
+    "q8",
+    4.0
+   ],
+   [
+    "q9",
+    2.0
+   ],
+   [
+    "q10",
+    4.0
+   ],
+   [
+    "q11",
+    2.0
+   ],
+   [
+    "q12",
+    4.0
+   ],
+   [
+    "q13",
+    1.0
+   ],
+   [
+    "q14",
+    1.0
+   ],
+   [
+    "q15",
+    4.0
+   ],
+   [
+    "q16",
+    3.0
+   ],
+   [
+    "q17",
+    3.0
+   ],
+   [
+    "q18",
+    4.0
+   ],
+   [
+    "q19",
+    1.0
+   ],
+   [
+    "q20",
+    4.0
+   ]
+  ],
+  "question_quotes_raw": 20,
+  "red_flags": 1,
+  "headline_chars": 41,
+  "summary_chars": 305,
+  "code_review_chars": 0,
+  "summary_lang_hint": "vi"
+ },
+ {
+  "spent_usd": 0.0021
+ }
+]
