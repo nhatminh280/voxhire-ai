@@ -16,11 +16,16 @@ What comes from where:
   and the score stays.
 * ``integrity`` is built from the proctoring marks and HR's calls (``build_integrity``), never from the grader, and it has
   no say in any score (``affects_score`` is false).
-* ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria.
+* ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria. The
+  grader's own 5-level recommendation label (``**Recommendation:**`` / ``**Khuyến nghị:**`` in the Inspector's header
+  line) is replaced by the verdict and the threshold, so the text never contradicts ``verdict``; a text whose header is
+  not recognised gets the verdict line in front.
 """
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import Any
 
 from app.agents.inspector.domain.rules import overall_from, verified_quote
@@ -39,6 +44,8 @@ from app.contracts import (
     ScoreColumn,
     SessionEvidence,
 )
+
+logger = logging.getLogger("app.orchestrator.report_v2")
 
 COLUMNS = tuple(c.value for c in ScoreColumn)  # the five criteria, in the order HR sees them
 
@@ -173,13 +180,41 @@ _LABELS = {
 }
 
 
+def _num(value: float) -> str:
+    """Up to two decimals, at least one: 3.0, 3.5, 3.25, 2.97 (so a threshold or a score is never shown rounded away)."""
+    text = f"{value:.2f}"
+    return text[:-1] if text.endswith("0") else text
+
+
+def _verdict_line(lang: str, verdict: str, threshold: float) -> str:
+    words = _LABELS[lang]
+    return f"**{words['verdict']}:** {words[verdict]} ({words['threshold']} {_num(threshold)})"
+
+
+# The Inspector's header line joins segments with "  ·  "; the recommendation segment is one of them.
+_REC_SEGMENT = re.compile(r"(?:  ·  )?\*\*(?:Recommendation|Khuyến nghị):\*\*[^\n]*?(?=  ·  |$)", re.MULTILINE)
+
+
+def _with_verdict(lang: str, own: str, verdict: str, threshold: float) -> str:
+    """The grader's text with its recommendation label swapped for the verdict line; the rest is left as it is."""
+    line = _verdict_line(lang, verdict, threshold)
+    matches = list(_REC_SEGMENT.finditer(own))
+    if not matches:
+        logger.warning("report markdown header not recognised, verdict line prepended: lang=%s", lang)
+        return f"{line}\n\n{own}"
+    first = matches[0]
+    joiner = "  ·  " if first.group(0).startswith("  ·  ") else ""
+    head = own[:first.start()] + joiner + line
+    return head + _REC_SEGMENT.sub("", own[first.end():])  # a second label, if any, goes too
+
+
 def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, verdict: str,
             threshold: float) -> str:
     """A short fixed rendering of the criteria; the grader's own text is used instead when it sent one."""
     words = _LABELS[lang]
     lines = [f"# {words['title']}", "",
-             f"**{words['overall']}:** {overall.score:.1f}/{overall.max}",
-             f"**{words['verdict']}:** {words[verdict]} ({words['threshold']} {threshold:.1f})", "", f"## {words['criteria']}", ""]
+             f"**{words['overall']}:** {_num(overall.score)}/{overall.max}",
+             _verdict_line(lang, verdict, threshold), "", f"## {words['criteria']}", ""]
     for c in criteria:
         score = f"{c.score:.1f}/{c.max}" if c.assessed else words["none"]
         lines.append(f"- **{c.key}** ({words['weight']} {c.weight:.2f}): {score}")
@@ -199,8 +234,10 @@ def build_report_v2(evaluation: EvaluationContract, evidence: SessionEvidence, c
     threshold = ctx.spec.pass_threshold if ctx.spec is not None else 3.0
     verdict = "pass" if overall.score >= threshold else "fail"
     own = evaluation.report_markdown
-    markdown = ReportMarkdown(**{lang: own.get(lang) or _render(lang, criteria, overall, verdict, threshold)
-                                 for lang in ("vi", "en")})
+    markdown = ReportMarkdown(**{
+        lang: (_with_verdict(lang, own[lang], verdict, threshold) if own.get(lang)
+               else _render(lang, criteria, overall, verdict, threshold))
+        for lang in ("vi", "en")})
     return ReportV2(
         session_id=evidence.session_id, report_type=evidence.session_type, evidence_version=evidence.evidence_version,
         transcript_source=evidence.transcript_source, complete=evidence.complete, criteria=criteria, overall=overall,

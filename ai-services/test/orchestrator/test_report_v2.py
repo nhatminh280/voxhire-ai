@@ -25,6 +25,7 @@ from app.contracts import (
     TranscriptContract,
     TranscriptTurn,
 )
+from app.agents.inspector.domain.report import build_markdown
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.background.webhooks import build_webhooks
 from app.orchestrator.evidence_pack import build_evidence, inspector_content
@@ -179,6 +180,43 @@ def test_score_below_threshold_fails():
     assert _with_threshold(0.0, technical_depth=0.0, problem_solving=0.0, communication=0.0).verdict == "pass"
 
 
+def _report_with_grader_markdown(threshold: float, markdown: dict[str, str], **comps: float) -> ReportV2:
+    ctx = _graded_report_ctx(_card(**comps))
+    ctx = ctx.model_copy(update={"spec": ctx.spec.model_copy(update={"pass_threshold": threshold})})
+    return build_report_v2(_evaluation(_card(**comps), report_markdown=markdown), build_evidence(ctx, 1), ctx)
+
+
+def test_grader_markdown_loses_its_recommendation_label_and_gets_the_verdict_line():
+    comps = {"technical_depth": 3.2, "problem_solving": 3.2, "communication": 3.2}
+    card = _card(**comps).model_copy(update={"candidate_name": "An", "position": "Backend"})
+    own = {lang: build_markdown(card, None, lang) for lang in ("vi", "en")}
+    assert "Recommendation" in own["en"] and "Khuyến nghị" in own["vi"]  # the grader's header line carries one
+    report = _report_with_grader_markdown(4.0, own, **comps)
+    assert report.verdict == "fail"
+    for lang, label, verdict in (("vi", "Khuyến nghị", "**Kết quả:** Chưa đạt (ngưỡng 4.0)"),
+                                 ("en", "Recommendation", "**Result:** Fail (threshold 4.0)")):
+        text = getattr(report.markdown, lang)
+        assert label not in text and verdict in text
+        assert "LEAN HIRE" not in text and "Cân nhắc" not in text
+        assert text.count("**") == own[lang].count("**") - 2 + 2  # one label out, one in; nothing else touched
+        assert "Position" in text or "Vị trí" in text  # the rest of the header stays
+
+
+def test_unrecognised_grader_markdown_gets_the_verdict_line_in_front_and_nothing_else_changes():
+    own = {"vi": "# Báo cáo\n\nNội dung của bộ chấm.", "en": "# Report\n\nGrader text."}
+    report = _report_with_grader_markdown(3.0, own, technical_depth=4.0, problem_solving=4.0, communication=4.0)
+    assert report.markdown.vi == "**Kết quả:** Đạt (ngưỡng 3.0)\n\n" + own["vi"]
+    assert report.markdown.en == "**Result:** Pass (threshold 3.0)\n\n" + own["en"]
+
+
+def test_threshold_and_overall_show_up_to_two_decimals_without_trailing_zeros():
+    report = _with_threshold(3.25, technical_depth=2.97, problem_solving=2.97, communication=2.97)
+    assert report.overall.score == 2.97 and report.verdict == "fail"
+    assert "2.97/5" in report.markdown.vi and "(ngưỡng 3.25)" in report.markdown.vi
+    assert "(threshold 3.25)" in report.markdown.en
+    assert "(ngưỡng 3.5)" in _with_threshold(3.5, technical_depth=1.0, problem_solving=1.0, communication=1.0).markdown.vi
+
+
 def test_report_markdown_shows_verdict_and_threshold():
     ok = _with_threshold(3.0, technical_depth=4.0, problem_solving=4.0, communication=4.0).markdown
     assert "**Kết quả:** Đạt (ngưỡng 3.0)" in ok.vi and "**Result:** Pass (threshold 3.0)" in ok.en
@@ -199,10 +237,11 @@ def test_sections_follow_the_report_type():
 
 def test_report_markdown_both_languages():
     done = _graded_report_ctx(report_markdown={"vi": "# Báo cáo của bộ chấm", "en": "# The grader's report"})
-    assert done.report_v2.markdown.vi == "# Báo cáo của bộ chấm"  # the grader's own text, untouched
-    assert done.report_v2.markdown.en == "# The grader's report"
+    # the grader's own text is kept; a header without a recommendation label gets the verdict line in front
+    assert done.report_v2.markdown.vi == "**Kết quả:** Đạt (ngưỡng 3.0)\n\n# Báo cáo của bộ chấm"
+    assert done.report_v2.markdown.en == "**Result:** Pass (threshold 3.0)\n\n# The grader's report"
     mixed = _graded_report_ctx(report_markdown={"vi": "chỉ tiếng Việt"}).report_v2.markdown
-    assert mixed.vi == "chỉ tiếng Việt" and mixed.en.startswith("# Evaluation report")  # the missing one is rendered
+    assert mixed.vi.endswith("chỉ tiếng Việt") and mixed.en.startswith("# Evaluation report")  # the missing one is rendered
     fixed = _graded_report_ctx().report_v2.markdown  # no text from the grader: a fixed rendering of the criteria
     assert fixed.vi.startswith("# Báo cáo đánh giá") and fixed.en.startswith("# Evaluation report")
     for text, words in ((fixed.vi, "Điểm tổng"), (fixed.en, "Overall score")):
