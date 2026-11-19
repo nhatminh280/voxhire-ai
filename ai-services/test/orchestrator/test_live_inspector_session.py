@@ -123,7 +123,7 @@ def test_provider_429_becomes_rate_limited():
         LiveInspector(llm=llm).evaluate_session(screening())
 
 
-@pytest.mark.parametrize("status", [401, 402, 403])
+@pytest.mark.parametrize("status", [401, 402])
 def test_provider_refusing_every_call_becomes_provider_unavailable(status):
     # I5: no credit / a bad key: every session would be refused, so the queue must wait, not count an attempt.
     original = LlmTransportError(f"HTTP {status}: refused", status_code=status)
@@ -131,6 +131,14 @@ def test_provider_refusing_every_call_becomes_provider_unavailable(status):
         LiveInspector(llm=FakeLlm(error=original)).evaluate_session(screening())
     assert info.value.__cause__ is original
     assert not isinstance(info.value, RateLimited)
+
+
+def test_403_is_a_per_session_refusal_and_stays_the_original_error():
+    # On OpenRouter 403 means this input was flagged by moderation: one session's problem, not a provider outage.
+    original = LlmTransportError("HTTP 403: input flagged", status_code=403)
+    with pytest.raises(LlmTransportError) as info:
+        LiveInspector(llm=FakeLlm(error=original)).evaluate_session(screening())
+    assert info.value is original
 
 
 def test_missing_api_key_becomes_provider_unavailable():

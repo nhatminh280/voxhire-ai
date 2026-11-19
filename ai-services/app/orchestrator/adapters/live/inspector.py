@@ -64,7 +64,7 @@ from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
 
 logger = logging.getLogger(__name__)
 
-_REFUSED_STATUS = frozenset({401, 402, 403})  # the provider refuses every call: auth or no credit, not this session
+_REFUSED_STATUS = frozenset({401, 402})  # bad key / no credit: every call is refused. Not 403: on OpenRouter it is one input flagged
 
 NOT_ASSESSED = "không được đánh giá trong buổi này"
 _LANGUAGES = ("vi", "en")
@@ -466,9 +466,10 @@ class LiveInspector:
         """v2 (``InspectorPort.evaluate_session``): grade one session from its content only.
 
         One JSON call through ``LlmClient``, so the session Budget and CallLogger apply (B7). OA numbers come from the
-        quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``; a 401, 402 or
-        403 (no credit, a bad key) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits);
-        any other failure propagates as an ordinary error, including a spent budget. Runs in a worker thread, not in an event loop.
+        quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``. A 401 or 402
+        (a bad key, no credit) or a missing-key ``LlmConfigError`` becomes ``ProviderUnavailable`` (the queue waits); 403
+        is not in that set (on OpenRouter it is one flagged input). Any other failure propagates as an ordinary error,
+        including a spent budget. Runs in a worker thread, not in an event loop.
         """
         if get_agent_runner("inspector") is not None:  # LLM_PROVIDER=mock: the fixed mock grade, no model call
             return MockInspector().evaluate_session(evidence)
