@@ -221,6 +221,11 @@ def _num(value: float) -> str:
     return text[:-1] if text.endswith("0") else text
 
 
+def _max(value: float) -> str:
+    """A scale's top as written: 5, not 5.0."""
+    return f"{value:g}"
+
+
 def _verdict_line(lang: str, verdict: str, threshold: float) -> str:
     words = _LABELS[lang]
     return f"**{words['verdict']}:** {words[verdict]} ({words['threshold']} {_num(threshold)})"
@@ -238,19 +243,25 @@ def _header_end(own: str) -> int:
 
 
 def _with_verdict(lang: str, own: str, overall: ReportOverall, verdict: str, threshold: float) -> str:
-    """The grader's text with, in its header block only, the overall replaced by ``overall`` and its recommendation
-    label swapped for the verdict line (the line goes in front when the header has no label); the body is left as it
-    is."""
+    """The grader's text with, in its header block only, the overall replaced by ``overall`` and the verdict line put
+    in the header line: in place of an old recommendation label (v1 / older reports), else right after the overall,
+    else at the end of the line that joins segments with "  ·  " (v2: the Inspector prints no label, handoff 11).
+    Only a header with no such line gets the verdict line in front, with a warning. The body is left as it is."""
     line = _verdict_line(lang, verdict, threshold)
     cut = _header_end(own)
     head, body = own[:cut], own[cut:]
-    head = _OVERALL_SEGMENT.sub(lambda m: f"{m.group(1)} {_num(overall.score)} / {_num(overall.max)}", head, count=1)
+    head = _OVERALL_SEGMENT.sub(lambda m: f"{m.group(1)} {_num(overall.score)} / {_max(overall.max)}", head, count=1)
     match = _REC_SEGMENT.search(head)
-    if match is None:
-        logger.warning("report markdown header has no recommendation label, verdict line prepended: lang=%s", lang)
-        return f"{line}\n\n{head}{body}"
-    joiner = "  ·  " if match.group(0).startswith("  ·  ") else ""
-    return head[:match.start()] + joiner + line + head[match.end():] + body
+    if match is not None:
+        joiner = "  ·  " if match.group(0).startswith("  ·  ") else ""
+        return head[:match.start()] + joiner + line + head[match.end():] + body
+    after = _OVERALL_SEGMENT.search(head)
+    if after is None:
+        after = re.search(r"^[^\n]*  ·  [^\n]*$", head, re.MULTILINE)  # the segments line, at its end
+    if after is not None:
+        return head[:after.end()] + "  ·  " + line + head[after.end():] + body
+    logger.warning("report markdown has no header line, verdict line prepended: lang=%s", lang)
+    return f"{line}\n\n{head}{body}"
 
 
 def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, verdict: str,
@@ -259,10 +270,10 @@ def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, 
     when it sent one."""
     words = _LABELS[lang]
     lines = [f"# {words['title']}", "",
-             f"**{words['overall']}:** {_num(overall.score)}/{_num(overall.max)}",
+             f"**{words['overall']}:** {_num(overall.score)}/{_max(overall.max)}",
              _verdict_line(lang, verdict, threshold), "", f"## {words['criteria']}", ""]
     for c in criteria:
-        score = f"{_num(c.score)}/{_num(c.max)}" if c.assessed else words["none"]
+        score = f"{_num(c.score)}/{_max(c.max)}" if c.assessed else words["none"]
         lines.append(f"- **{c.key}** ({words['weight']} {c.weight:.2f}): {score}")
         if c.rationale:
             lines.append(f"  - {c.rationale}")

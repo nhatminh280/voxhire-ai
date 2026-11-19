@@ -685,3 +685,26 @@ class _LosingQueue:
 
     def __getattr__(self, name):
         return getattr(self._queue, name)
+
+
+class _InspectorWithoutSessions:
+    """An Inspector that cannot grade v2 sessions (no ``evaluate_session``): the ``InspectorNotReady`` path."""
+
+
+async def test_an_inspector_without_evaluate_session_fails_the_job_clearly(tmp_path, caplog):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    loop = GraderLoop(store.grading, store, _InspectorWithoutSessions, SETTINGS, clock=clock)
+    with caplog.at_level(logging.INFO, logger="app.orchestrator.grading"):
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+        clock.advance(10_000)
+        assert await loop.run_once() == 0  # once per job, no retries
+    view = await store.get(sid)
+    assert view.state == "failed"
+    lines = [r.getMessage() for r in caplog.records if "inspector_not_ready" in r.getMessage()]
+    assert len(lines) == 1 and sid in lines[0]
+    hooks = [r.body for r in store.webhook_outbox._rows.values() if r.type == "session.state_changed"]
+    assert hooks[-1]["data"]["to"] == "failed"
+    (row,) = store.grading.rows()
+    assert (row.status, row.last_error_code) == ("failed", "inspector_not_ready")
