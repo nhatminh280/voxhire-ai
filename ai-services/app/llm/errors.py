@@ -25,7 +25,14 @@ class LlmOutputError(LlmError):
 
 class LlmTransportError(LlmError):
     """Network error, transport-level timeout, any HTTP error status, or a
-    provider error sent in the middle of a stream."""
+    provider error sent in the middle of a stream.
+
+    ``status_code`` is the HTTP status when the provider sent one (e.g. 429), else None.
+    """
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class LlmTimeout(LlmError):

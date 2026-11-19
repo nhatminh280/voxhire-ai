@@ -202,7 +202,9 @@ class LlmClient:
         """Translate SDK and network errors; the API key is scrubbed."""
         if isinstance(exc, LlmError):
             return exc
+        status: int | None = None
         if isinstance(exc, openai.APIStatusError):
+            status = exc.status_code
             reason = f"HTTP {exc.status_code}: {exc.message}"
         elif isinstance(exc, openai.APITimeoutError | httpx.TimeoutException):
             reason = f"request timed out: {exc}"
@@ -216,7 +218,7 @@ class LlmClient:
             reason = f"malformed stream data: {exc}"
         else:
             return exc
-        return LlmTransportError(reason.replace(key, "***")[:500])
+        return LlmTransportError(reason.replace(key, "***")[:500], status_code=status)
 
     @staticmethod
     def _build_messages(

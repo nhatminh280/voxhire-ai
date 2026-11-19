@@ -17,6 +17,11 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import ValidationError
 
 from app.agents.inspector.agent import run_inspector_agent
+from app.agents.inspector.domain.session_eval import (
+    SessionSheet,
+    build_contract,
+    build_messages,
+)
 from app.agents.inspector.domain.metered_client import (
     build_metered_chat_client,
     metered_chat_options,
@@ -41,15 +46,18 @@ from app.contracts import (
     InspectorInput,
     ScoreCard,
     ScoreColumn,
+    SessionEvidence,
     SkillFinding,
     Track,
 )
 from app.infra.llm import get_agent_runner
 from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
+from app.llm.client import LlmClient
 from app.llm.errors import LlmBudgetExceeded, LlmTransportError
 from app.llm.settings import LlmSettings, load_settings
 from app.orchestrator.adapters.mock.inspector import MockInspector
+from app.orchestrator.ports import RateLimited
 from app.schemas.evaluation import EvaluationRequest, EvaluationResponse
 
 logger = logging.getLogger(__name__)
@@ -391,11 +399,13 @@ class LiveInspector:
         call_logger: CallLogger | None = None,
         settings: LlmSettings | None = None,
         language: str = "vi",
+        llm: LlmClient | None = None,
     ) -> None:
         self._budget = budget
         self._logger = call_logger
         self._settings = settings
         self._language = language
+        self._llm = llm  # injected by tests; the real path builds an LlmClient per call
 
     def evaluate(self, inp: InspectorInput) -> EvaluationContract:
         """Score one finished interview. Agent errors propagate to the caller.
@@ -447,3 +457,43 @@ class LiveInspector:
             scorecard=sc,
             report_markdown=markdown,
         )
+
+    def evaluate_session(self, evidence: SessionEvidence) -> EvaluationContract:
+        """v2 (``InspectorPort.evaluate_session``): grade one session from its content only.
+
+        One JSON call through ``LlmClient``, so the session Budget and CallLogger apply (B7). OA numbers come from the
+        quiz and the judge; the LLM writes only the comment there. A provider 429 becomes ``RateLimited``; any other
+        failure propagates as an ordinary error, including a spent budget. Runs in a worker thread, not in an event loop.
+        """
+        client = self._session_llm()
+        model = client.settings.for_agent("inspector").model
+        try:
+            sheet, _ = client.call_with_record(
+                "inspector",
+                build_messages(evidence),
+                SessionSheet,
+                interview_id=evidence.session_id,
+            )
+        except LlmTransportError as exc:
+            if exc.status_code == 429:
+                raise RateLimited() from exc
+            raise
+        contract = build_contract(evidence, sheet, model=model)
+        sc = contract.scorecard
+        logger.info(
+            "inspector %s: graded session_type=%s assessed=%d/5 overall=%.2f rec=%s red_flags=%d",
+            evidence.session_id,
+            evidence.session_type,
+            sum(1 for c in sc.competencies if c.assessed),
+            sc.overall_score,
+            sc.recommendation.value,
+            len(sc.red_flags),
+        )
+        return contract
+
+    def _session_llm(self) -> LlmClient:
+        if self._llm is not None:
+            return self._llm
+        if self._budget is None or self._logger is None:
+            raise ValueError("LiveInspector needs the session Budget and CallLogger")
+        return LlmClient(self._settings or load_settings(), self._budget, self._logger)

@@ -398,3 +398,25 @@ def test_every_log_line_has_a_call_id(tmp_path):
 
 def ok_handler_for_ids():
     return answering([ANSWER], usage=USAGE)
+
+
+def test_transport_error_keeps_the_http_status(tmp_path):
+    """The status code survives so the Inspector can tell a provider 429 from other failures."""
+
+    def handler(request):
+        return httpx.Response(429, json={"error": {"message": "slow down"}})
+
+    client, _ = make_client(tmp_path, handler)
+    with pytest.raises(LlmTransportError) as info:
+        client.call("interview", MESSAGES, Reply)
+    assert info.value.status_code == 429
+
+
+def test_network_error_has_no_status_code(tmp_path):
+    def handler(request):
+        raise httpx.ConnectError("refused")
+
+    client, _ = make_client(tmp_path, handler)
+    with pytest.raises(LlmTransportError) as info:
+        client.call("interview", MESSAGES, Reply)
+    assert info.value.status_code is None
