@@ -571,3 +571,37 @@ def test_the_app_delivers_queued_webhooks_in_the_background():
         while outbox.pending_count() and time.monotonic() < end:
             time.sleep(0.01)
         assert outbox.pending_count() == 0 and len(got) >= 1
+
+
+def test_main_gives_the_grader_loop_its_inspector_through_inspector_for_grading(monkeypatch):
+    """Pins the wiring in ``serve.main``: a config error while the grader builds the ports is ``ProviderUnavailable``
+    (the queue waits), not an ``LlmConfigError`` that would be counted as a failed attempt. The old plain lambda fails it."""
+    import dotenv
+    import uvicorn
+
+    from app.llm.errors import LlmConfigError
+    from app.orchestrator import serve
+    from app.orchestrator.adapters.live import session_ports
+    from app.orchestrator.ports import ProviderUnavailable
+
+    def broken_ports():
+        raise LlmConfigError("configs/llm.toml is missing")
+
+    seen: dict = {}
+
+    class RecordingLoop:
+        def __init__(self, queue, store, inspector, settings, **kw):
+            seen["inspector"] = inspector
+
+    for name in ("ORCHESTRATOR_DSN", "BACKEND_WEBHOOK_URL", "BACKEND_WEBHOOK_KEY", "ORCHESTRATOR_VOXHIRE_GLUE"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in ENV_V2.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)  # never read a real .env in tests
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)  # build the app, do not serve
+    monkeypatch.setattr(session_ports, "live_session_ports", broken_ports)
+    monkeypatch.setattr(serve, "GraderLoop", RecordingLoop)
+    serve.main()
+    with pytest.raises(ProviderUnavailable) as info:
+        seen["inspector"]()
+    assert isinstance(info.value.__cause__, LlmConfigError)

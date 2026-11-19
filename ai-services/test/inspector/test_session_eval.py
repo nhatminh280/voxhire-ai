@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v7"
+    assert PROMPT_VERSION == "inspector-session-v8"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -368,7 +368,9 @@ def test_human_led_prompts_score_a_probed_but_unanswered_column_low():
     for evidence in (quan_sat, human):
         system = " ".join(build_messages(evidence)[0]["content"].split())  # line breaks in the prompt do not matter
         assert "an interviewer turn probed it or the candidate spoke to it" in system
-        assert "is assessed with a low score (1–2)" in system
+        assert "When that is the only evidence for the column, its score is 1–2: a floor, never 0" in system
+        assert "when the column also has other answers, weigh all of them together by the anchors" in system  # not a cap
+        assert "assessed with a low score (1–2)" not in system
         assert "assessed false only when nothing in the transcript touched the column" in system
 
 
@@ -385,8 +387,11 @@ def _flat(evidence) -> str:
 
 
 def test_screening_ai_prompt_floors_a_probed_unanswered_column_at_1_to_2():
-    # Review Minor 1: the same floor as the human rule, so the column is never scored 0 while assessed.
-    assert "the column IS assessed (assessed true) with a low score (1–2, never 0)" in _flat(screening_ai_with_questions())
+    # Review Minor 1 + r2 M-2: a floor for a column whose only evidence is "không biết", not a cap on a mixed column.
+    flat = _flat(screening_ai_with_questions())
+    assert "When that is the only evidence for the column, its score is 1–2: a floor, never 0." in flat
+    assert "When the column also has other answers, weigh all of them together by the anchors." in flat  # not a cap
+    assert "with a low score (1–2" not in flat
 
 
 def test_human_rule_names_the_rule_it_replaces():

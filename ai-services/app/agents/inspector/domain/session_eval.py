@@ -30,7 +30,7 @@ from app.orchestrator.evidence_pack import inspector_content
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "inspector-session-v7"
+PROMPT_VERSION = "inspector-session-v8"
 _EQUAL_WEIGHT = 0.2  # five columns; used only when the session has no weights (OA)
 _NOT_ASSESSED = {"vi": "không được đánh giá trong buổi này", "en": "not assessed in this session"}
 _LANG_NAME = {"vi": "Vietnamese (tiếng Việt)", "en": "English"}
@@ -81,9 +81,10 @@ _SCREEN_RULES = """You grade one finished interview session for an HR team. Repl
     needs prompting; 1 cannot get the idea across. Do not penalise speech-to-text errors or filler words.
   - collaboration: 5 a concrete situation with the candidate's own role, result and lesson; 3 generic, little personal
     evidence; 1 clear negative signs (attitude, honesty).
-- assessed: if questions for a column were asked and the candidate said "không biết", answered with nothing relevant,
-  or the repeated-question rule applies, the column IS assessed (assessed true) with a low score (1–2, never 0).
-  assessed false is only for a column no question touched, and then score is 0.
+- assessed: if questions for a column were asked, the column IS assessed (assessed true) even when the candidate said
+  "không biết", answered with nothing relevant, or the repeated-question rule applies. When that is the only evidence
+  for the column, its score is 1–2: a floor, never 0. When the column also has other answers, weigh all of them
+  together by the anchors. assessed false is only for a column no question touched, and then score is 0.
 - evidence is a quote copied word for word from one candidate turn, or null. Never invent a quote.
 - If complete is false the session ended early: grade only what exists and say so in the summary.
 - Keep each rationale to 30 words or less and each quote to 25 words or less.
@@ -100,9 +101,10 @@ _QUESTION_RULE = """
 _HUMAN_RULE = """
 - This session was led by a human interviewer, so questions[].asked is null here: the transcript is the only record.
   The "assessed:" rule above, which counts asked questions, does not apply. A column counts as assessed when an interviewer turn probed it or the
-  candidate spoke to it, whether or not a question in the content matches it. A probed column the candidate answered
-  with "không biết", with nothing relevant, or under the repeated-question pattern is assessed with a low score (1–2),
-  never left unassessed. Set assessed false only when nothing in the transcript touched the column (then score 0).
+  candidate spoke to it, whether or not a question in the content matches it. A probed column is assessed even when the candidate
+  answered with "không biết", with nothing relevant, or under the repeated-question pattern. When that is the only
+  evidence for the column, its score is 1–2: a floor, never 0; when the column also has other answers, weigh all of
+  them together by the anchors. It is never left unassessed. Set assessed false only when nothing in the transcript touched the column (then score 0).
   Only candidate turns are evidence."""
 
 _OA_RULES = """You write the comments on one online assessment (quiz and code) for an HR team. The system computes every
