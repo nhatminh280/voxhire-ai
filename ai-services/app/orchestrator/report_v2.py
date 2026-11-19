@@ -118,14 +118,26 @@ def _citations(quote: str | None, evidence: SessionEvidence) -> list[ReportCitat
     return [ReportCitation(quote=kept, turn=turn, start_s=start_s) for kept, turn, start_s in found]  # type: ignore[misc]
 
 
-def column_check(evaluation: EvaluationContract) -> tuple[int, int]:
+def _counted_columns(evidence: SessionEvidence) -> set[str] | None:
+    """The columns that may decide the overall and the verdict: those with a positive weight in the session's own
+    weights (4.1). ``None`` when the session has no weights (oa): every column counts, as the grader weighted them.
+    A column the session does not weigh must not be able to carry a pass or a fail (review I1)."""
+    if not evidence.weights:
+        return None
+    return {key for key in COLUMNS if evidence.weights.get(key, 0.0) > 0}
+
+
+def column_check(evaluation: EvaluationContract, evidence: SessionEvidence) -> tuple[int, int]:
     """``(unknown, assessed)``: how many of the grader's competency names are not score columns, and how many columns
-    it assessed. A result with an unknown name or no assessed column would turn into an ``overall`` of 0 and a silent
-    ``strong_no_hire`` (``_criteria`` keys by exact name), so the grading loop refuses it (``bad_result``, final review
-    I2)."""
+    it assessed that count (assessed, and weighted above 0 when the session has weights, ``_counted_columns``). A result
+    with an unknown name or no counted assessed column would turn into an ``overall`` of 0 and a silent
+    ``strong_no_hire`` (``_criteria`` keys by exact name), or into a verdict decided by a column the session does not
+    weigh, so the grading loop refuses it (``bad_result``, final review I2, review I1)."""
+    counted = _counted_columns(evidence)
     names = [str(getattr(c.name, "value", c.name)) for c in evaluation.scorecard.competencies]
     unknown = sum(1 for name in names if name not in COLUMNS)
-    assessed = sum(1 for c, name in zip(evaluation.scorecard.competencies, names) if name in COLUMNS and c.assessed)
+    assessed = sum(1 for c, name in zip(evaluation.scorecard.competencies, names)
+                   if name in COLUMNS and c.assessed and (counted is None or name in counted))
     return unknown, assessed
 
 
@@ -293,8 +305,9 @@ def build_report_v2(evaluation: EvaluationContract, evidence: SessionEvidence, c
     """The report of ``evaluation`` over ``evidence`` (the version it graded), with ``ctx`` giving the proctoring marks,
     HR's calls and the candidate's data-use consent as they are now."""
     criteria = _criteria(evaluation, evidence)
+    counted = _counted_columns(evidence)  # a column with weight 0 shows in the report but never decides it
     score = overall_from([CompetencyScore(name=c.key, score=c.score, weight=c.weight, assessed=c.assessed)
-                          for c in criteria])
+                          for c in criteria if counted is None or c.key in counted])
     overall = ReportOverall(score=score)
     threshold = ctx.spec.pass_threshold if ctx.spec is not None else 3.0
     verdict = "pass" if overall.score >= threshold else "fail"

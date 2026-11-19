@@ -546,7 +546,7 @@ class GraderLoop:
             code = "inspector_error"
         else:
             self._durations.append(max(0.0, self._clock() - started))
-            unknown, assessed = column_check(evaluation)
+            unknown, assessed = column_check(evaluation, job.evidence)
             if unknown or not assessed:  # it would read as a confident strong_no_hire: an attempt that failed
                 logger.warning("grading: job %s of session %s: result refused, %d unknown competency name(s), %d "
                                "column(s) assessed (bad_result)", job.job_id, job.session_id, unknown, assessed)
