@@ -5,12 +5,15 @@ Part of the ``app.contracts`` package; see ``app/contracts/__init__.py``.
 
 from __future__ import annotations
 
-from typing import Literal
+import logging
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.contracts.enums import Recommendation, ScoreColumn, SessionValidity, Track
 from app.contracts.proctoring import ProctorEpisode, RiskScore
+
+logger = logging.getLogger("app.contracts.evaluation")
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +97,15 @@ class ScoreCard(BaseModel):
         return self
 
 
+class QuestionScore(BaseModel):
+    """The grader's score for one HR-written question the AI asked (screening + ai only)."""
+
+    question_id: str
+    score: float = Field(..., ge=0, le=5)
+    rationale: str = ""
+    evidence: str | None = Field(None, description="Quote; must appear in transcript.")
+
+
 class EvaluationContract(BaseModel):
     """Output of the Inspector: a content-only scorecard.
 
@@ -109,6 +121,28 @@ class EvaluationContract(BaseModel):
     model: str = "unknown"
     prompt_version: str = "unknown"
     report_markdown: dict[str, str] = Field(default_factory=dict)  # {"vi": ..., "en": ...}
+    # v2 screening + ai: a score per asked HR question (does not enter the overall score). Empty for an older result.
+    question_scores: list[QuestionScore] = Field(default_factory=list)
+
+    @field_validator("question_scores", mode="before")
+    @classmethod
+    def _drop_bad_question_scores(cls, value: Any) -> list[QuestionScore]:
+        """A per-question row is auxiliary: one that does not validate (a score outside 0-5, NaN, a missing or non-string
+        id, a row that is not an object) is dropped alone, so it cannot cost the whole result (the five criteria, the
+        verdict). Only the count is logged; a value that is not a list gives no rows."""
+        if not isinstance(value, (list, tuple)):
+            if value is not None:
+                logger.info("question_scores is not a list: dropped=all")
+            return []
+        rows: list[QuestionScore] = []
+        for row in value:
+            try:
+                rows.append(QuestionScore.model_validate(row))
+            except ValidationError:
+                pass
+        if len(rows) != len(value):
+            logger.info("question_scores rows dropped: dropped=%d kept=%d", len(value) - len(rows), len(rows))
+        return rows
 
 
 class EvidenceFlag(BaseModel):

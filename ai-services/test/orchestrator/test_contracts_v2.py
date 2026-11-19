@@ -322,6 +322,19 @@ def test_qa_question_and_context_extras_default_to_none():
     assert fields["spec"].default is None and fields["create_hash"].default is None
 
 
+def test_pass_threshold_defaults_to_3_and_is_kept():
+    assert SessionCreate(**BASE).pass_threshold == 3.0
+    assert SessionCreate(**{**BASE, "pass_threshold": 4.5}).pass_threshold == 4.5
+    assert SessionCreate(**{**BASE, "pass_threshold": 0}).pass_threshold == 0
+    assert SessionCreate(**{**BASE, "pass_threshold": 5}).pass_threshold == 5
+
+
+@pytest.mark.parametrize("bad", [-0.1, 5.1, 100, "cao"])
+def test_pass_threshold_out_of_range_is_rejected(bad):
+    with pytest.raises(ValidationError):
+        SessionCreate(**{**BASE, "pass_threshold": bad})
+
+
 def test_hash_ignores_key_order_and_defaults():
     base = {k: v for k, v in BASE.items() if k != "hr_notes"}
     a = session_body_hash(SessionCreate(**base))
@@ -371,3 +384,9 @@ def test_safe_errors_never_returns_a_client_dict_key():
     assert safe_errors(exc.value, CodeSnapshot) == [{"loc": ["files", "[key]"], "type": "string_type"}]
     # without a root nothing the client could have chosen survives (only FastAPI's own first part does)
     assert safe_errors(exc.value) == [{"loc": ["[key]", "[key]"], "type": "string_type"}]
+
+
+def test_pass_threshold_is_rounded_to_two_decimals_so_the_shown_one_is_the_compared_one():
+    assert SessionCreate(**{**BASE, "pass_threshold": 3.333}).pass_threshold == 3.33
+    assert SessionCreate(**{**BASE, "pass_threshold": 3.999}).pass_threshold == 4.0
+    assert SessionCreate(**{**BASE, "pass_threshold": 3.75}).pass_threshold == 3.75

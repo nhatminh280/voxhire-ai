@@ -11,11 +11,14 @@ from app.contracts import (
     CandidateJoined,
     CompetencyScore,
     EvaluationContract,
+    EvaluationDone,
     EvaluationFailed,
     PrecheckResult,
     ProctorCheckpoint,
     ProctorCheckpoints,
+    QuestionScore,
     Recommendation,
+    ReportV2,
     ReviewSubmitted,
     ScoreCard,
     SessionEvidence,
@@ -24,13 +27,15 @@ from app.contracts import (
     TranscriptContract,
     TranscriptTurn,
 )
+from app.agents.inspector.domain.report import build_markdown
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.background.webhooks import build_webhooks
 from app.orchestrator.evidence_pack import build_evidence, inspector_content
 from app.orchestrator.fsm import transition
 from app.orchestrator.report_v2 import build_integrity, build_report_v2
 from app.orchestrator.store.runner import Runner
-from test.orchestrator.factories import RULES, S, V2_T0, at_state, v2_apply, v2_ctx
+from test.orchestrator.test_evidence_pack import _screening_ai
+from test.orchestrator.factories import RULES, S, V2_T0, at_state, make_spec, v2_apply, v2_ctx
 from test.orchestrator.test_fsm_v2_evaluating import (
     END,
     JUDGE_WAIT,
@@ -123,7 +128,7 @@ def test_report_has_the_five_fixed_criteria_with_checked_citations():
     assert by["problem_solving"].score == 3.0 and by["problem_solving"].citations == []  # a quote that is not there is dropped
     assert (by["domain_knowledge"].assessed, by["domain_knowledge"].score, by["collaboration"].assessed) == (False, 0.0, False)
     assert report.report_type == "screening" and report.evidence_version == 1 and report.session_id == SID
-    assert report.transcript_source == "live" and report.complete is True and report.report_version == "1"
+    assert report.transcript_source == "live" and report.complete is True and report.report_version == "2"
 
 
 def test_a_quote_spanning_two_turns_gives_one_citation_per_fragment():
@@ -144,14 +149,120 @@ def test_report_weights_are_the_sessions_normalised_to_one():
     assert {c.key: c.weight for c in report.criteria if c.weight} == pytest.approx(evidence.weights, abs=1e-3)
 
 
-def test_overall_and_recommendation_come_from_the_fixed_rules_over_the_criteria_shown():
+def test_overall_comes_from_the_fixed_rules_and_verdict_from_the_threshold():
     all_five = _card(technical_depth=4.5, domain_knowledge=4.5, problem_solving=4.5, communication=4.5,
                      collaboration=4.5)
     done = _graded_report_ctx(all_five)
     assert done.report_v2.overall.score == 4.5 and done.report_v2.overall.max == 5
-    assert done.report_v2.recommendation == Recommendation.strong_hire  # the card said ``hire``: the rule decides
+    assert (done.report_v2.verdict, done.report_v2.pass_threshold) == ("pass", 3.0)
     weak = _graded_report_ctx(_card(technical_depth=1.0, problem_solving=1.0, communication=1.0))
-    assert weak.report_v2.recommendation == Recommendation.strong_no_hire and weak.report_v2.overall.score == 1.0
+    assert weak.report_v2.verdict == "fail" and weak.report_v2.overall.score == 1.0
+    assert "recommendation" not in ReportV2.model_fields
+
+
+def _with_threshold(threshold: float, **comps: float) -> ReportV2:
+    """The report of a graded session whose spec carries ``pass_threshold`` (built straight from the context)."""
+    ctx = _graded_report_ctx(_card(**comps))
+    ctx = ctx.model_copy(update={"spec": ctx.spec.model_copy(update={"pass_threshold": threshold})})
+    return build_report_v2(_evaluation(_card(**comps)), build_evidence(ctx, 1), ctx)
+
+
+def test_default_threshold_is_3():
+    assert make_spec().pass_threshold == 3.0
+    assert _graded_report_ctx().report_v2.pass_threshold == 3.0
+
+
+def test_score_equal_to_threshold_passes():
+    report = _with_threshold(3.5, technical_depth=3.5, problem_solving=3.5, communication=3.5)
+    assert report.overall.score == 3.5 and report.verdict == "pass" and report.pass_threshold == 3.5
+
+
+def test_score_below_threshold_fails():
+    report = _with_threshold(3.5, technical_depth=3.0, problem_solving=3.0, communication=3.0)
+    assert report.overall.score == 3.0 and report.verdict == "fail" and report.pass_threshold == 3.5
+    assert _with_threshold(0.0, technical_depth=0.0, problem_solving=0.0, communication=0.0).verdict == "pass"
+
+
+def _report_with_grader_markdown(threshold: float, markdown: dict[str, str], **comps: float) -> ReportV2:
+    ctx = _graded_report_ctx(_card(**comps))
+    ctx = ctx.model_copy(update={"spec": ctx.spec.model_copy(update={"pass_threshold": threshold})})
+    return build_report_v2(_evaluation(_card(**comps), report_markdown=markdown), build_evidence(ctx, 1), ctx)
+
+
+def test_grader_markdown_loses_its_recommendation_label_and_gets_the_verdict_line():
+    comps = {"technical_depth": 3.2, "problem_solving": 3.2, "communication": 3.2}
+    card = _card(**comps).model_copy(update={"candidate_name": "An", "position": "Backend"})
+    own = {lang: build_markdown(card, None, lang) for lang in ("vi", "en")}
+    assert "Recommendation" in own["en"] and "Khuyến nghị" in own["vi"]  # the grader's header line carries one
+    report = _report_with_grader_markdown(4.0, own, **comps)
+    assert report.verdict == "fail"
+    for lang, label, verdict in (("vi", "Khuyến nghị", "**Kết quả:** Chưa đạt (ngưỡng 4.0)"),
+                                 ("en", "Recommendation", "**Result:** Fail (threshold 4.0)")):
+        text = getattr(report.markdown, lang)
+        assert label not in text and verdict in text
+        assert "LEAN HIRE" not in text and "Cân nhắc" not in text
+        assert text.count("**") == own[lang].count("**") - 2 + 2  # one label out, one in; nothing else touched
+        assert "Position" in text or "Vị trí" in text  # the rest of the header stays
+
+
+def test_unrecognised_grader_markdown_gets_the_verdict_line_in_front_and_nothing_else_changes():
+    own = {"vi": "# Báo cáo\n\nNội dung của bộ chấm.", "en": "# Report\n\nGrader text."}
+    report = _report_with_grader_markdown(3.0, own, technical_depth=4.0, problem_solving=4.0, communication=4.0)
+    assert report.markdown.vi == "**Kết quả:** Đạt (ngưỡng 3.0)\n\n" + own["vi"]
+    assert report.markdown.en == "**Result:** Pass (threshold 3.0)\n\n" + own["en"]
+
+
+def test_grader_header_overall_is_replaced_by_the_one_the_verdict_compares():
+    comps = {"technical_depth": 2.97, "problem_solving": 2.97, "communication": 2.97}
+    card = _card(**comps).model_copy(update={"overall_score": 2.97, "candidate_name": "An", "position": "Backend"})
+    own = {lang: build_markdown(card, None, lang) for lang in ("vi", "en")}
+    assert "3.0 / 5" in own["en"] and "3.0 / 5" in own["vi"]  # the grader's own header rounds 2.97 up to 3.0
+    report = _report_with_grader_markdown(3.0, own, **comps)
+    assert report.overall.score == 2.97 and report.verdict == "fail"
+    for lang, label in (("vi", "Điểm tổng"), ("en", "Overall Score")):
+        text = getattr(report.markdown, lang)
+        assert f"**{label}:** 2.97 / 5" in text and "3.0 / 5" not in text
+        assert text.count(f"**{label}:**") == 1
+
+
+def test_only_the_header_is_rewritten_and_body_labels_survive():
+    body = "## Bước tiếp theo\n**Khuyến nghị:** mời vòng 2\n\n**Recommendation:** invite to round 2\n"
+    comps = {"technical_depth": 4.0, "problem_solving": 4.0, "communication": 4.0}
+    card = _card(**comps).model_copy(update={"candidate_name": "An", "position": "Backend"})
+    own = {lang: build_markdown(card, None, lang) + "\n" + body for lang in ("vi", "en")}
+    report = _report_with_grader_markdown(3.0, own, **comps)
+    for lang, label in (("vi", "Khuyến nghị"), ("en", "Recommendation")):
+        text = getattr(report.markdown, lang)
+        assert text.endswith(body) and text.count(f"**{label}:**") == 1  # the body line is untouched, the header's is gone
+        head = text.split("\n## ")[0]
+        assert f"**{label}:**" not in head
+    assert report.markdown.vi.count("**Kết quả:**") == 1 and report.markdown.en.count("**Result:**") == 1
+
+
+def test_a_header_without_the_label_gets_the_verdict_line_once_and_the_body_is_not_touched():
+    # What the Inspector prints after handoff 11: no recommendation in the header, a label in free text below.
+    own = {"vi": "# Báo cáo  —  An\n**Vị trí:** Backend  ·  **Điểm tổng:** 3.0 / 5\n\n## Tóm tắt\n**Khuyến nghị:** mời vòng 2",
+           "en": "# Report  —  An\n**Position:** Backend  ·  **Overall Score:** 3.0 / 5\n\n## Summary\n**Recommendation:** invite"}
+    report = _report_with_grader_markdown(3.0, own, technical_depth=4.0, problem_solving=4.0, communication=4.0)
+    vi, en = report.markdown.vi, report.markdown.en
+    assert vi.count("**Kết quả:**") == 1 and en.count("**Result:**") == 1
+    assert vi.endswith("## Tóm tắt\n**Khuyến nghị:** mời vòng 2") and en.endswith("## Summary\n**Recommendation:** invite")
+    assert "**Điểm tổng:** 4.0 / 5" in vi and "**Overall Score:** 4.0 / 5" in en  # the overall is the report's
+
+
+def test_threshold_and_overall_show_up_to_two_decimals_without_trailing_zeros():
+    report = _with_threshold(3.25, technical_depth=2.97, problem_solving=2.97, communication=2.97)
+    assert report.overall.score == 2.97 and report.verdict == "fail"
+    assert "2.97/5" in report.markdown.vi and "(ngưỡng 3.25)" in report.markdown.vi
+    assert "(threshold 3.25)" in report.markdown.en
+    assert "(ngưỡng 3.5)" in _with_threshold(3.5, technical_depth=1.0, problem_solving=1.0, communication=1.0).markdown.vi
+
+
+def test_report_markdown_shows_verdict_and_threshold():
+    ok = _with_threshold(3.0, technical_depth=4.0, problem_solving=4.0, communication=4.0).markdown
+    assert "**Kết quả:** Đạt (ngưỡng 3.0)" in ok.vi and "**Result:** Pass (threshold 3.0)" in ok.en
+    no = _with_threshold(4.5, technical_depth=4.0, problem_solving=4.0, communication=4.0).markdown
+    assert "**Kết quả:** Chưa đạt (ngưỡng 4.5)" in no.vi and "**Result:** Fail (threshold 4.5)" in no.en
 
 
 def test_sections_follow_the_report_type():
@@ -165,12 +276,173 @@ def test_sections_follow_the_report_type():
     assert oa.sections["coding"][0]["judge"]["score"] == 88 and "questions" not in oa.sections
 
 
+# ----- per-question scores (screening + ai only) ----------------------------------------------------------
+
+
+def _scored_report(scores: list[QuestionScore] | None, asked=(True, True), *, mode: str | None = "ai",
+                   session_type: str = "screening", **over) -> ReportV2:
+    """The report of a graded screening session whose evidence says which HR questions were asked (``asked``, in
+    order; ``None`` for a quan_sat session) and whose grader sent ``scores``."""
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    questions = [q.model_copy(update={"asked": a}) for q, a in zip(ev.questions, asked)]
+    ev = ev.model_copy(update={"questions": questions, "mode": mode, "session_type": session_type})
+    extra = {} if scores is None else {"question_scores": scores}
+    return build_report_v2(_evaluation(**extra, **over), ev, ctx)
+
+
+def _by_id(report: ReportV2) -> dict[str, dict]:
+    return {q["id"]: q for q in report.sections["questions"]}
+
+
+def test_ai_screening_report_has_per_question_scores():
+    spanning = f"{QUOTE_A} ... {QUOTE_B}"
+    report = _scored_report([
+        QuestionScore(question_id="q1", score=4.5, rationale="trả lời chắc", evidence=QUOTE_A),
+        QuestionScore(question_id="q2", score=2.0, rationale="còn thiếu ý", evidence=spanning)])
+    rows = _by_id(report)
+    assert (rows["q1"]["score"], rows["q1"]["rationale"]) == (4.5, "trả lời chắc")
+    (cite,) = rows["q1"]["citations"]
+    assert cite["turn"] == 1 and cite["quote"] == QUOTE_A and cite["start_s"] == 160.0
+    assert rows["q2"]["score"] == 2.0 and [c["turn"] for c in rows["q2"]["citations"]] == [1, 3]  # one per fragment
+    assert rows["q1"]["asked"] is True and rows["q1"]["competency"] == "problem_solving"  # the descriptive part stays
+    plain = _scored_report(None)
+    assert (report.overall, report.verdict) == (plain.overall, plain.verdict)  # the five columns decide, not these
+    assert [c.model_dump() for c in report.criteria] == [c.model_dump() for c in plain.criteria]
+
+
+def test_unknown_or_duplicate_question_id_is_dropped(caplog):
+    caplog.set_level("INFO", logger="app.orchestrator.report_v2")
+    report = _scored_report([
+        QuestionScore(question_id="q1", score=4.0, rationale="đầu tiên"),
+        QuestionScore(question_id="q1", score=1.0, rationale="trùng"),
+        QuestionScore(question_id="q9", score=5.0, rationale="lạ"),
+        QuestionScore(question_id="q2", score=3.0)])
+    rows = _by_id(report)
+    assert (rows["q1"]["score"], rows["q1"]["rationale"]) == (4.0, "đầu tiên")  # the first row of a duplicate stays
+    assert rows["q2"]["score"] == 3.0 and "q9" not in rows and len(rows) == 2
+    assert "dropped=2" in caplog.text and "lạ" not in caplog.text and "trùng" not in caplog.text  # a count, no text
+
+
+def test_unasked_question_has_no_score():
+    report = _scored_report([QuestionScore(question_id="q1", score=4.0, rationale="tốt"),
+                             QuestionScore(question_id="q2", score=5.0, rationale="không hỏi mà có điểm")],
+                            asked=(True, False))
+    rows = _by_id(report)
+    assert rows["q1"]["score"] == 4.0
+    assert rows["q2"]["asked"] is False and not {"score", "rationale", "citations"} & set(rows["q2"])
+    # an asked question the grader left out has the fields, empty
+    gap = _by_id(_scored_report([QuestionScore(question_id="q1", score=4.0)]))["q2"]
+    assert (gap["score"], gap["rationale"], gap["citations"]) == (None, "", [])
+
+
+def test_unverified_question_quote_dropped_score_kept():
+    report = _scored_report([QuestionScore(question_id="q1", score=3.5, rationale="ổn",
+                                           evidence="câu này ứng viên chưa hề nói"),
+                             QuestionScore(question_id="q2", score=4.0, evidence=f"{QUOTE_A} ... không có trong lời chép")])
+    rows = _by_id(report)
+    assert (rows["q1"]["score"], rows["q1"]["rationale"], rows["q1"]["citations"]) == (3.5, "ổn", [])
+    assert (rows["q2"]["score"], rows["q2"]["citations"]) == (4.0, [])
+
+
+@pytest.mark.parametrize("mode, session_type", [("quan_sat", "screening"), ("quan_sat", "human")])
+@pytest.mark.parametrize("asked", [(None, None), (True, True)])
+def test_non_ai_session_ignores_question_scores(mode, session_type, asked):
+    # With asked=True only the mode check keeps the fields out.
+    report = _scored_report([QuestionScore(question_id="q1", score=4.0, rationale="x", evidence=QUOTE_A)],
+                            asked=asked, mode=mode, session_type=session_type)
+    assert report.sections["questions"] and all(
+        not {"score", "rationale", "citations"} & set(q) for q in report.sections["questions"])
+
+
+def test_mock_inspector_scores_every_asked_question_of_an_ai_screening_only():
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    ev = ev.model_copy(update={"questions": [ev.questions[0].model_copy(update={"asked": True}),
+                                             ev.questions[1].model_copy(update={"asked": False})]})
+    got = mock_ports().inspector.evaluate_session(ev)
+    assert [(r.question_id, r.score) for r in got.question_scores] == [("q1", 3.0)]
+    report = build_report_v2(got, ev, ctx)
+    assert _by_id(report)["q1"]["score"] == 3.0 and "score" not in _by_id(report)["q2"]
+    assert mock_ports().inspector.evaluate_session(ev.model_copy(update={"mode": "quan_sat"})).question_scores == []
+
+
+_BAD_ROWS = [
+    {"question_id": "q1", "score": 5.5, "rationale": "quá thang"},
+    {"question_id": "q2", "score": -1},
+    {"score": 3.0, "rationale": "thiếu id"},
+    {"question_id": "q2", "score": float("nan")},
+    {"question_id": 7, "score": 3.0},
+    {"question_id": "q1", "score": float("inf")},
+    "không phải object",
+    {"question_id": "q1", "score": 4.0, "rationale": "dòng tốt", "evidence": QUOTE_A},
+]
+
+
+def test_a_bad_question_row_is_dropped_alone_and_the_result_still_builds(caplog):
+    caplog.set_level("INFO", logger="app.contracts.evaluation")
+    card = _card(technical_depth=(4.0, QUOTE_A), problem_solving=3.0, communication=3.5).model_dump(mode="json")
+    evaluation = EvaluationContract.model_validate({"interview_id": SID, "scorecard": card,
+                                                    "question_scores": _BAD_ROWS})
+    assert [(r.question_id, r.score) for r in evaluation.question_scores] == [("q1", 4.0)]
+    assert "dropped=7" in caplog.text and "thiếu id" not in caplog.text
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    ev = ev.model_copy(update={"questions": [q.model_copy(update={"asked": True}) for q in ev.questions]})
+    report = build_report_v2(evaluation, ev, ctx)
+    plain = build_report_v2(_evaluation(), ev, ctx)
+    rows = _by_id(report)
+    assert rows["q1"]["score"] == 4.0 and rows["q2"]["score"] is None
+    assert (report.overall, report.verdict) == (plain.overall, plain.verdict)
+
+
+@pytest.mark.parametrize("value", [None, "q1:4", {"question_id": "q1", "score": 4}, 5])
+def test_question_scores_that_is_not_a_list_gives_no_rows(value):
+    card = _card(technical_depth=4.0, problem_solving=3.0, communication=3.5).model_dump(mode="json")
+    got = EvaluationContract.model_validate({"interview_id": SID, "scorecard": card, "question_scores": value})
+    assert got.question_scores == []
+
+
+def test_a_bad_question_row_does_not_fail_the_evaluation_done_event():
+    """The grader's result is parsed as ``EvaluationDone.evaluation``; a bad auxiliary row must not fail that parse."""
+    card = _card(technical_depth=4.0, problem_solving=3.0, communication=3.5).model_dump(mode="json")
+    event = EvaluationDone.model_validate({
+        "ts": V2_T0, "job_id": "j1", "evidence_version": 1,
+        "evaluation": {"interview_id": SID, "scorecard": card, "question_scores": _BAD_ROWS}})
+    assert [r.question_id for r in event.evaluation.question_scores] == ["q1"]
+
+
+def test_per_question_scores_with_asked_from_real_answer_records():
+    ctx = _screening_ai()  # q1 asked and answered ("Toi do log truoc."), q2 never asked
+    ev = build_evidence(ctx, 1)
+    assert [q.asked for q in ev.questions] == [True, False]
+    card = _card(technical_depth=4.0, problem_solving=3.0, communication=3.5)
+    evaluation = EvaluationContract(interview_id=SID, scorecard=card, question_scores=[
+        QuestionScore(question_id="q1", score=4.0, rationale="rõ", evidence="Toi do log truoc"),
+        QuestionScore(question_id="q2", score=5.0)])
+    rows = _by_id(build_report_v2(evaluation, ev, ctx))
+    assert rows["q1"]["score"] == 4.0 and [c["quote"] for c in rows["q1"]["citations"]] == ["Toi do log truoc"]
+    assert "score" not in rows["q2"]
+
+
+def test_old_evaluation_without_question_scores_still_builds():
+    old = EvaluationContract.model_validate({"interview_id": SID, "scorecard": _card(technical_depth=4.0,
+                                             problem_solving=3.0, communication=3.0).model_dump(mode="json")})
+    assert old.question_scores == []
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    ev = ev.model_copy(update={"questions": [q.model_copy(update={"asked": True}) for q in ev.questions]})
+    rows = build_report_v2(old, ev, ctx).sections["questions"]
+    assert [(q["score"], q["citations"]) for q in rows] == [(None, []), (None, [])]
+
+
 def test_report_markdown_both_languages():
     done = _graded_report_ctx(report_markdown={"vi": "# Báo cáo của bộ chấm", "en": "# The grader's report"})
-    assert done.report_v2.markdown.vi == "# Báo cáo của bộ chấm"  # the grader's own text, untouched
-    assert done.report_v2.markdown.en == "# The grader's report"
+    # the grader's own text is kept; a header without a recommendation label gets the verdict line in front
+    assert done.report_v2.markdown.vi == "**Kết quả:** Đạt (ngưỡng 3.0)\n\n# Báo cáo của bộ chấm"
+    assert done.report_v2.markdown.en == "**Result:** Pass (threshold 3.0)\n\n# The grader's report"
     mixed = _graded_report_ctx(report_markdown={"vi": "chỉ tiếng Việt"}).report_v2.markdown
-    assert mixed.vi == "chỉ tiếng Việt" and mixed.en.startswith("# Evaluation report")  # the missing one is rendered
+    assert mixed.vi.endswith("chỉ tiếng Việt") and mixed.en.startswith("# Evaluation report")  # the missing one is rendered
     fixed = _graded_report_ctx().report_v2.markdown  # no text from the grader: a fixed rendering of the criteria
     assert fixed.vi.startswith("# Báo cáo đánh giá") and fixed.en.startswith("# Evaluation report")
     for text, words in ((fixed.vi, "Điểm tổng"), (fixed.en, "Overall score")):
@@ -225,12 +497,12 @@ def test_integrity_never_changes_scores():
     plain = _completed()
     marked = _completed(_mark(1), _mark(2, "gaze_away", 30.0))
     a, b = plain.report_v2, marked.report_v2
-    assert (a.criteria, a.overall, a.recommendation) == (b.criteria, b.overall, b.recommendation)
+    assert (a.criteria, a.overall, a.verdict) == (b.criteria, b.overall, b.verdict)
     assert b.integrity.affects_score is False and a.integrity.affects_score is False
     decided = v2_apply(marked, ReviewSubmitted(ts=SCREENING_END + 100, actor="hr:u1", decisions=[
         {"checkpoint_id": f"{SID}:1", "decision": "confirmed"}, {"checkpoint_id": f"{SID}:2", "decision": "confirmed"}]))
     c = decided.report_v2
-    assert (c.criteria, c.overall, c.recommendation) == (b.criteria, b.overall, b.recommendation)  # a review moves nothing
+    assert (c.criteria, c.overall, c.verdict) == (b.criteria, b.overall, b.verdict)  # a review moves nothing
     assert c.integrity.review == "done" and c.integrity.affects_score is False
     # the grader's input has no mark either, so the marks cannot reach the score through it (rule #12)
     assert "proctor" not in str(inspector_content(build_evidence(marked, 1))).lower()
@@ -426,3 +698,52 @@ def test_a_v1_session_makes_no_report_effect():
     assert ctx.report_v2 is None and ctx.data_use_consent is False
     step = transition(ctx, Tick(ts=ctx.deadline - 1), RULES)
     assert step.ctx.report_v2 is None and not [e for e in step.effects if e.type == "report_changed"]
+
+
+# ----- fixes of the final review ----------------------------------------------------------------------------
+
+
+def test_an_old_report_with_a_recommendation_and_no_verdict_still_loads():
+    dump = _graded_report_ctx(_card(technical_depth=4.0, problem_solving=4.0, communication=4.0)).report_v2.model_dump()
+    for key in ("verdict", "pass_threshold"):
+        dump.pop(key)
+    dump["recommendation"] = "hire"
+    old = ReportV2.model_validate(dump)
+    assert (old.verdict, old.pass_threshold) == ("pass", 3.0) and "recommendation" not in old.model_dump()
+    low = {**dump, "overall": {**dump["overall"], "score": 2.9}, "recommendation": "no_hire"}
+    assert ReportV2.model_validate(low).verdict == "fail"
+    assert ReportV2.model_validate({**dump, "overall": {**dump["overall"], "score": 3.0}}).verdict == "pass"
+
+
+def test_a_non_default_threshold_is_the_same_in_report_ready_and_in_a_later_report_updated():
+    c = _screening_ended()
+    c = c.model_copy(update={"spec": c.spec.model_copy(update={"pass_threshold": 3.75})})
+    c = _graded(c, SCREENING_END + WAIT)
+    comps = {"technical_depth": 3.5, "problem_solving": 3.5, "communication": 3.5}
+    done, hooks = _run(c, _done(c, SCREENING_END + 60, evaluation=_evaluation(_card(**comps))))
+    ready = hooks[-1]
+    assert ready["type"] == "report.ready"
+    assert (ready["data"]["report"]["pass_threshold"], ready["data"]["report"]["verdict"]) == (3.75, "fail")
+    regrade = v2_apply(done, _rescore(SCREENING_END + 3600))
+    better = {"technical_depth": 3.75, "problem_solving": 3.75, "communication": 3.75}
+    after, hooks = _run(regrade, _done(regrade, SCREENING_END + 3700, evaluation=_evaluation(_card(**better))))
+    (updated,) = hooks
+    assert updated["type"] == "report.updated" and updated["data"]["cause"] == "rescore"
+    assert (updated["data"]["report"]["pass_threshold"], updated["data"]["report"]["verdict"]) == (3.75, "pass")
+    assert after.report_v2.pass_threshold == 3.75
+
+
+def test_fallback_markdown_lists_the_asked_questions_with_scores_of_an_ai_screening():
+    report = _scored_report([QuestionScore(question_id="q1", score=4.25, rationale="chắc"),
+                             QuestionScore(question_id="q2", score=2.0)])
+    vi = report.markdown.vi
+    assert "## Câu hỏi" in vi and "q1" in vi and "4.25/5" in vi and "q2" in vi and "2.0/5" in vi
+    assert "## Questions" in report.markdown.en and "4.25/5" in report.markdown.en
+    gap = _scored_report([QuestionScore(question_id="q1", score=4.0)], asked=(True, False)).markdown.vi
+    assert "q1" in gap and "q2" not in gap  # a question not asked is not listed
+
+
+def test_fallback_markdown_shows_criterion_scores_with_two_decimals_and_no_questions_section_elsewhere():
+    report = _with_threshold(3.0, technical_depth=3.25, problem_solving=3.25, communication=3.25)
+    assert "3.25/5" in report.markdown.vi and "3.2/5" not in report.markdown.vi.replace("3.25/5", "")
+    assert "Câu hỏi" not in _scored_report(None, mode="quan_sat", asked=(None, None)).markdown.vi
