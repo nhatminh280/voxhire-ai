@@ -585,27 +585,6 @@ async def test_regrade_that_missed_the_queue_keeps_the_session_row(tmp_path):
     assert sorted(r.priority for r in good.rows()) == [0, 1]
 
 
-async def test_live_inspector_without_evaluate_session_fails_clearly(tmp_path, caplog):
-    if hasattr(LiveInspector, "evaluate_session"):
-        pytest.skip("LiveInspector grades sessions now (Task 10 handoff)")
-    clock = FakeClock(V2_T0)
-    store, (sid,) = await oa_store(tmp_path, 1, clock)
-    loop = GraderLoop(store.grading, store, LiveInspector, SETTINGS, clock=clock)
-    with caplog.at_level(logging.INFO, logger="app.orchestrator.grading"):
-        assert await loop.run_once() == 1
-        await asyncio.wait_for(loop.settle(), WAIT_S)
-        clock.advance(10_000)
-        assert await loop.run_once() == 0  # once per job, no retries
-    view = await store.get(sid)
-    assert view.state == "failed"
-    lines = [r.getMessage() for r in caplog.records if "inspector_not_ready" in r.getMessage()]
-    assert len(lines) == 1 and sid in lines[0]
-    hooks = [r.body for r in store.webhook_outbox._rows.values() if r.type == "session.state_changed"]
-    assert hooks[-1]["data"]["to"] == "failed"
-    (row,) = store.grading.rows()
-    assert (row.status, row.last_error_code) == ("failed", "inspector_not_ready")
-
-
 async def test_summary_line_has_counts_and_timings_only(tmp_path, caplog):
     clock = FakeClock(V2_T0)
     store, ids = await oa_store(tmp_path, 2, clock)
