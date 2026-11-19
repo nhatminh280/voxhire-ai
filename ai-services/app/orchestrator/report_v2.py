@@ -206,10 +206,10 @@ def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict
 _LABELS = {
     "vi": {"title": "Báo cáo đánh giá", "overall": "Điểm tổng", "verdict": "Kết quả", "criteria": "Tiêu chí",
            "none": "chưa đánh giá", "weight": "trọng số", "pass": "Đạt", "fail": "Chưa đạt",
-           "threshold": "ngưỡng"},
+           "threshold": "ngưỡng", "questions": "Câu hỏi"},
     "en": {"title": "Evaluation report", "overall": "Overall score", "verdict": "Result",
            "criteria": "Criteria", "none": "not assessed", "weight": "weight", "pass": "Pass", "fail": "Fail",
-           "threshold": "threshold"},
+           "threshold": "threshold", "questions": "Questions"},
 }
 
 
@@ -224,36 +224,55 @@ def _verdict_line(lang: str, verdict: str, threshold: float) -> str:
     return f"**{words['verdict']}:** {words[verdict]} ({words['threshold']} {_num(threshold)})"
 
 
-# The Inspector's header line joins segments with "  ·  "; the recommendation segment is one of them.
+# The Inspector's header line joins segments with "  ·  "; the recommendation and the overall are two of them.
 _REC_SEGMENT = re.compile(r"(?:  ·  )?\*\*(?:Recommendation|Khuyến nghị):\*\*[^\n]*?(?=  ·  |$)", re.MULTILINE)
+_OVERALL_SEGMENT = re.compile(r"(\*\*(?:Overall Score|Điểm tổng):\*\*)[^\n]*?(?=  ·  |$)", re.MULTILINE)
 
 
-def _with_verdict(lang: str, own: str, verdict: str, threshold: float) -> str:
-    """The grader's text with its recommendation label swapped for the verdict line; the rest is left as it is."""
+def _header_end(own: str) -> int:
+    """Where the header block ends: at the first blank line or the first ``## `` section, whichever comes first."""
+    ends = [i for i in (own.find("\n\n"), own.find("\n## ")) if i != -1]
+    return min(ends) if ends else len(own)
+
+
+def _with_verdict(lang: str, own: str, overall: ReportOverall, verdict: str, threshold: float) -> str:
+    """The grader's text with, in its header block only, the overall replaced by ``overall`` and its recommendation
+    label swapped for the verdict line (the line goes in front when the header has no label); the body is left as it
+    is."""
     line = _verdict_line(lang, verdict, threshold)
-    matches = list(_REC_SEGMENT.finditer(own))
-    if not matches:
-        logger.warning("report markdown header not recognised, verdict line prepended: lang=%s", lang)
-        return f"{line}\n\n{own}"
-    first = matches[0]
-    joiner = "  ·  " if first.group(0).startswith("  ·  ") else ""
-    head = own[:first.start()] + joiner + line
-    return head + _REC_SEGMENT.sub("", own[first.end():])  # a second label, if any, goes too
+    cut = _header_end(own)
+    head, body = own[:cut], own[cut:]
+    head = _OVERALL_SEGMENT.sub(lambda m: f"{m.group(1)} {_num(overall.score)} / {_num(overall.max)}", head, count=1)
+    match = _REC_SEGMENT.search(head)
+    if match is None:
+        logger.warning("report markdown header has no recommendation label, verdict line prepended: lang=%s", lang)
+        return f"{line}\n\n{head}{body}"
+    joiner = "  ·  " if match.group(0).startswith("  ·  ") else ""
+    return head[:match.start()] + joiner + line + head[match.end():] + body
 
 
 def _render(lang: str, criteria: list[ReportCriterion], overall: ReportOverall, verdict: str,
-            threshold: float) -> str:
-    """A short fixed rendering of the criteria; the grader's own text is used instead when it sent one."""
+            threshold: float, questions: list[dict[str, Any]]) -> str:
+    """A short fixed rendering of the criteria (and of the scored questions); the grader's own text is used instead
+    when it sent one."""
     words = _LABELS[lang]
     lines = [f"# {words['title']}", "",
-             f"**{words['overall']}:** {_num(overall.score)}/{overall.max}",
+             f"**{words['overall']}:** {_num(overall.score)}/{_num(overall.max)}",
              _verdict_line(lang, verdict, threshold), "", f"## {words['criteria']}", ""]
     for c in criteria:
-        score = f"{c.score:.1f}/{c.max}" if c.assessed else words["none"]
+        score = f"{_num(c.score)}/{_num(c.max)}" if c.assessed else words["none"]
         lines.append(f"- **{c.key}** ({words['weight']} {c.weight:.2f}): {score}")
         if c.rationale:
             lines.append(f"  - {c.rationale}")
         lines.extend(f"  - \"{cite.quote}\"" for cite in c.citations)
+    if questions:
+        lines += ["", f"## {words['questions']}", ""]
+        for q in questions:
+            score = words["none"] if q["score"] is None else f"{_num(q['score'])}/5"
+            lines.append(f"- **{q['id']}**: {score}")
+            if q["rationale"]:
+                lines.append(f"  - {q['rationale']}")
+            lines.extend(f"  - \"{cite['quote']}\"" for cite in q["citations"])
     return "\n".join(lines)
 
 
@@ -266,15 +285,17 @@ def build_report_v2(evaluation: EvaluationContract, evidence: SessionEvidence, c
     overall = ReportOverall(score=score)
     threshold = ctx.spec.pass_threshold if ctx.spec is not None else 3.0
     verdict = "pass" if overall.score >= threshold else "fail"
+    sections = _sections(evaluation, evidence)
+    scored = [q for q in sections.get("questions", []) if "score" in q]  # asked, in an ai screening
     own = evaluation.report_markdown
     markdown = ReportMarkdown(**{
-        lang: (_with_verdict(lang, own[lang], verdict, threshold) if own.get(lang)
-               else _render(lang, criteria, overall, verdict, threshold))
+        lang: (_with_verdict(lang, own[lang], overall, verdict, threshold) if own.get(lang)
+               else _render(lang, criteria, overall, verdict, threshold, scored))
         for lang in ("vi", "en")})
     return ReportV2(
         session_id=evidence.session_id, report_type=evidence.session_type, evidence_version=evidence.evidence_version,
         transcript_source=evidence.transcript_source, complete=evidence.complete, criteria=criteria, overall=overall,
-        verdict=verdict, pass_threshold=threshold, sections=_sections(evaluation, evidence),
+        verdict=verdict, pass_threshold=threshold, sections=sections,
         integrity=build_integrity(ctx), markdown=markdown, data_use_consent=ctx.data_use_consent,
         grader=ReportGrader(model=evaluation.model, prompt_version=evaluation.prompt_version,
                             source=evaluation.source))

@@ -212,6 +212,44 @@ def test_unrecognised_grader_markdown_gets_the_verdict_line_in_front_and_nothing
     assert report.markdown.en == "**Result:** Pass (threshold 3.0)\n\n" + own["en"]
 
 
+def test_grader_header_overall_is_replaced_by_the_one_the_verdict_compares():
+    comps = {"technical_depth": 2.97, "problem_solving": 2.97, "communication": 2.97}
+    card = _card(**comps).model_copy(update={"overall_score": 2.97, "candidate_name": "An", "position": "Backend"})
+    own = {lang: build_markdown(card, None, lang) for lang in ("vi", "en")}
+    assert "3.0 / 5" in own["en"] and "3.0 / 5" in own["vi"]  # the grader's own header rounds 2.97 up to 3.0
+    report = _report_with_grader_markdown(3.0, own, **comps)
+    assert report.overall.score == 2.97 and report.verdict == "fail"
+    for lang, label in (("vi", "Điểm tổng"), ("en", "Overall Score")):
+        text = getattr(report.markdown, lang)
+        assert f"**{label}:** 2.97 / 5" in text and "3.0 / 5" not in text
+        assert text.count(f"**{label}:**") == 1
+
+
+def test_only_the_header_is_rewritten_and_body_labels_survive():
+    body = "## Bước tiếp theo\n**Khuyến nghị:** mời vòng 2\n\n**Recommendation:** invite to round 2\n"
+    comps = {"technical_depth": 4.0, "problem_solving": 4.0, "communication": 4.0}
+    card = _card(**comps).model_copy(update={"candidate_name": "An", "position": "Backend"})
+    own = {lang: build_markdown(card, None, lang) + "\n" + body for lang in ("vi", "en")}
+    report = _report_with_grader_markdown(3.0, own, **comps)
+    for lang, label in (("vi", "Khuyến nghị"), ("en", "Recommendation")):
+        text = getattr(report.markdown, lang)
+        assert text.endswith(body) and text.count(f"**{label}:**") == 1  # the body line is untouched, the header's is gone
+        head = text.split("\n## ")[0]
+        assert f"**{label}:**" not in head
+    assert report.markdown.vi.count("**Kết quả:**") == 1 and report.markdown.en.count("**Result:**") == 1
+
+
+def test_a_header_without_the_label_gets_the_verdict_line_once_and_the_body_is_not_touched():
+    # What the Inspector prints after handoff 11: no recommendation in the header, a label in free text below.
+    own = {"vi": "# Báo cáo  —  An\n**Vị trí:** Backend  ·  **Điểm tổng:** 3.0 / 5\n\n## Tóm tắt\n**Khuyến nghị:** mời vòng 2",
+           "en": "# Report  —  An\n**Position:** Backend  ·  **Overall Score:** 3.0 / 5\n\n## Summary\n**Recommendation:** invite"}
+    report = _report_with_grader_markdown(3.0, own, technical_depth=4.0, problem_solving=4.0, communication=4.0)
+    vi, en = report.markdown.vi, report.markdown.en
+    assert vi.count("**Kết quả:**") == 1 and en.count("**Result:**") == 1
+    assert vi.endswith("## Tóm tắt\n**Khuyến nghị:** mời vòng 2") and en.endswith("## Summary\n**Recommendation:** invite")
+    assert "**Điểm tổng:** 4.0 / 5" in vi and "**Overall Score:** 4.0 / 5" in en  # the overall is the report's
+
+
 def test_threshold_and_overall_show_up_to_two_decimals_without_trailing_zeros():
     report = _with_threshold(3.25, technical_depth=2.97, problem_solving=2.97, communication=2.97)
     assert report.overall.score == 2.97 and report.verdict == "fail"
@@ -308,9 +346,11 @@ def test_unverified_question_quote_dropped_score_kept():
 
 
 @pytest.mark.parametrize("mode, session_type", [("quan_sat", "screening"), ("quan_sat", "human")])
-def test_non_ai_session_ignores_question_scores(mode, session_type):
+@pytest.mark.parametrize("asked", [(None, None), (True, True)])
+def test_non_ai_session_ignores_question_scores(mode, session_type, asked):
+    # With asked=True only the mode check keeps the fields out.
     report = _scored_report([QuestionScore(question_id="q1", score=4.0, rationale="x", evidence=QUOTE_A)],
-                            asked=(None, None), mode=mode, session_type=session_type)
+                            asked=asked, mode=mode, session_type=session_type)
     assert report.sections["questions"] and all(
         not {"score", "rationale", "citations"} & set(q) for q in report.sections["questions"])
 
@@ -658,3 +698,52 @@ def test_a_v1_session_makes_no_report_effect():
     assert ctx.report_v2 is None and ctx.data_use_consent is False
     step = transition(ctx, Tick(ts=ctx.deadline - 1), RULES)
     assert step.ctx.report_v2 is None and not [e for e in step.effects if e.type == "report_changed"]
+
+
+# ----- fixes of the final review ----------------------------------------------------------------------------
+
+
+def test_an_old_report_with_a_recommendation_and_no_verdict_still_loads():
+    dump = _graded_report_ctx(_card(technical_depth=4.0, problem_solving=4.0, communication=4.0)).report_v2.model_dump()
+    for key in ("verdict", "pass_threshold"):
+        dump.pop(key)
+    dump["recommendation"] = "hire"
+    old = ReportV2.model_validate(dump)
+    assert (old.verdict, old.pass_threshold) == ("pass", 3.0) and "recommendation" not in old.model_dump()
+    low = {**dump, "overall": {**dump["overall"], "score": 2.9}, "recommendation": "no_hire"}
+    assert ReportV2.model_validate(low).verdict == "fail"
+    assert ReportV2.model_validate({**dump, "overall": {**dump["overall"], "score": 3.0}}).verdict == "pass"
+
+
+def test_a_non_default_threshold_is_the_same_in_report_ready_and_in_a_later_report_updated():
+    c = _screening_ended()
+    c = c.model_copy(update={"spec": c.spec.model_copy(update={"pass_threshold": 3.75})})
+    c = _graded(c, SCREENING_END + WAIT)
+    comps = {"technical_depth": 3.5, "problem_solving": 3.5, "communication": 3.5}
+    done, hooks = _run(c, _done(c, SCREENING_END + 60, evaluation=_evaluation(_card(**comps))))
+    ready = hooks[-1]
+    assert ready["type"] == "report.ready"
+    assert (ready["data"]["report"]["pass_threshold"], ready["data"]["report"]["verdict"]) == (3.75, "fail")
+    regrade = v2_apply(done, _rescore(SCREENING_END + 3600))
+    better = {"technical_depth": 3.75, "problem_solving": 3.75, "communication": 3.75}
+    after, hooks = _run(regrade, _done(regrade, SCREENING_END + 3700, evaluation=_evaluation(_card(**better))))
+    (updated,) = hooks
+    assert updated["type"] == "report.updated" and updated["data"]["cause"] == "rescore"
+    assert (updated["data"]["report"]["pass_threshold"], updated["data"]["report"]["verdict"]) == (3.75, "pass")
+    assert after.report_v2.pass_threshold == 3.75
+
+
+def test_fallback_markdown_lists_the_asked_questions_with_scores_of_an_ai_screening():
+    report = _scored_report([QuestionScore(question_id="q1", score=4.25, rationale="chắc"),
+                             QuestionScore(question_id="q2", score=2.0)])
+    vi = report.markdown.vi
+    assert "## Câu hỏi" in vi and "q1" in vi and "4.25/5" in vi and "q2" in vi and "2.0/5" in vi
+    assert "## Questions" in report.markdown.en and "4.25/5" in report.markdown.en
+    gap = _scored_report([QuestionScore(question_id="q1", score=4.0)], asked=(True, False)).markdown.vi
+    assert "q1" in gap and "q2" not in gap  # a question not asked is not listed
+
+
+def test_fallback_markdown_shows_criterion_scores_with_two_decimals_and_no_questions_section_elsewhere():
+    report = _with_threshold(3.0, technical_depth=3.25, problem_solving=3.25, communication=3.25)
+    assert "3.25/5" in report.markdown.vi and "3.2/5" not in report.markdown.vi.replace("3.25/5", "")
+    assert "Câu hỏi" not in _scored_report(None, mode="quan_sat", asked=(None, None)).markdown.vi

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 CheckpointDecisionValue = Literal["confirmed", "dismissed"]
 
@@ -90,3 +90,18 @@ class ReportV2(BaseModel):
     # pool only when it is true.
     data_use_consent: bool = False
     grader: ReportGrader
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_the_recommendation_dump(cls, data: Any) -> Any:
+        """A đợt-3 dump (a ``recommendation``, no ``verdict`` / ``pass_threshold``) still loads: the bar was 3.0, so
+        the verdict follows from ``overall.score``; the old label is dropped."""
+        if not isinstance(data, dict) or "recommendation" not in data:
+            return data
+        data = {k: v for k, v in data.items() if k != "recommendation"}
+        if "verdict" not in data and "pass_threshold" not in data:
+            score = (data.get("overall") or {}).get("score")
+            if isinstance(score, (int, float)):
+                data["pass_threshold"] = 3.0
+                data["verdict"] = "pass" if score >= 3.0 else "fail"
+        return data

@@ -11,7 +11,7 @@ import logging
 from enum import Enum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.contracts.enums import GuardResult, QuestionSource, ScoreColumn, SessionPhase, Variant
 from app.contracts.planning import PlanContract
@@ -173,6 +173,12 @@ class SessionCreate(BaseModel):
     screening: ScreeningBlock | None = None
     oa: OaBlock | None = None
     human: HumanBlock | None = None
+
+    @field_validator("pass_threshold")
+    @classmethod
+    def _two_decimals(cls, value: float) -> float:
+        """The report shows the threshold with two decimals, so the one compared is the one HR reads."""
+        return round(value, 2)
 
     @model_validator(mode="after")
     def _consistent(self) -> "SessionCreate":

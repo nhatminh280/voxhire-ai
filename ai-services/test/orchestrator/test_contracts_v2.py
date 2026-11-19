@@ -384,3 +384,9 @@ def test_safe_errors_never_returns_a_client_dict_key():
     assert safe_errors(exc.value, CodeSnapshot) == [{"loc": ["files", "[key]"], "type": "string_type"}]
     # without a root nothing the client could have chosen survives (only FastAPI's own first part does)
     assert safe_errors(exc.value) == [{"loc": ["[key]", "[key]"], "type": "string_type"}]
+
+
+def test_pass_threshold_is_rounded_to_two_decimals_so_the_shown_one_is_the_compared_one():
+    assert SessionCreate(**{**BASE, "pass_threshold": 3.333}).pass_threshold == 3.33
+    assert SessionCreate(**{**BASE, "pass_threshold": 3.999}).pass_threshold == 4.0
+    assert SessionCreate(**{**BASE, "pass_threshold": 3.75}).pass_threshold == 3.75
