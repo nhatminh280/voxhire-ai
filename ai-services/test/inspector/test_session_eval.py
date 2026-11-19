@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v3"
+    assert PROMPT_VERSION == "inspector-session-v4"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -317,3 +317,6 @@ def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule()
     ):
         assert anchor in system
     assert "repeats a question" in system and "not an automatic rejection" in system
+    assert "assessed false is only" in system and "for a column no question touched" in system  # overall_from drops unassessed columns
+    assert "and links it to real use" in system
+    assert "and knows what to prioritise" in system
