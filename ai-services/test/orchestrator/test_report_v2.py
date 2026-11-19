@@ -11,6 +11,7 @@ from app.contracts import (
     CandidateJoined,
     CompetencyScore,
     EvaluationContract,
+    EvaluationDone,
     EvaluationFailed,
     PrecheckResult,
     ProctorCheckpoint,
@@ -33,6 +34,7 @@ from app.orchestrator.evidence_pack import build_evidence, inspector_content
 from app.orchestrator.fsm import transition
 from app.orchestrator.report_v2 import build_integrity, build_report_v2
 from app.orchestrator.store.runner import Runner
+from test.orchestrator.test_evidence_pack import _screening_ai
 from test.orchestrator.factories import RULES, S, V2_T0, at_state, make_spec, v2_apply, v2_ctx
 from test.orchestrator.test_fsm_v2_evaluating import (
     END,
@@ -323,6 +325,64 @@ def test_mock_inspector_scores_every_asked_question_of_an_ai_screening_only():
     report = build_report_v2(got, ev, ctx)
     assert _by_id(report)["q1"]["score"] == 3.0 and "score" not in _by_id(report)["q2"]
     assert mock_ports().inspector.evaluate_session(ev.model_copy(update={"mode": "quan_sat"})).question_scores == []
+
+
+_BAD_ROWS = [
+    {"question_id": "q1", "score": 5.5, "rationale": "quá thang"},
+    {"question_id": "q2", "score": -1},
+    {"score": 3.0, "rationale": "thiếu id"},
+    {"question_id": "q2", "score": float("nan")},
+    {"question_id": 7, "score": 3.0},
+    {"question_id": "q1", "score": float("inf")},
+    "không phải object",
+    {"question_id": "q1", "score": 4.0, "rationale": "dòng tốt", "evidence": QUOTE_A},
+]
+
+
+def test_a_bad_question_row_is_dropped_alone_and_the_result_still_builds(caplog):
+    caplog.set_level("INFO", logger="app.contracts.evaluation")
+    card = _card(technical_depth=(4.0, QUOTE_A), problem_solving=3.0, communication=3.5).model_dump(mode="json")
+    evaluation = EvaluationContract.model_validate({"interview_id": SID, "scorecard": card,
+                                                    "question_scores": _BAD_ROWS})
+    assert [(r.question_id, r.score) for r in evaluation.question_scores] == [("q1", 4.0)]
+    assert "dropped=7" in caplog.text and "thiếu id" not in caplog.text
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    ev = ev.model_copy(update={"questions": [q.model_copy(update={"asked": True}) for q in ev.questions]})
+    report = build_report_v2(evaluation, ev, ctx)
+    plain = build_report_v2(_evaluation(), ev, ctx)
+    rows = _by_id(report)
+    assert rows["q1"]["score"] == 4.0 and rows["q2"]["score"] is None
+    assert (report.overall, report.verdict) == (plain.overall, plain.verdict)
+
+
+@pytest.mark.parametrize("value", [None, "q1:4", {"question_id": "q1", "score": 4}, 5])
+def test_question_scores_that_is_not_a_list_gives_no_rows(value):
+    card = _card(technical_depth=4.0, problem_solving=3.0, communication=3.5).model_dump(mode="json")
+    got = EvaluationContract.model_validate({"interview_id": SID, "scorecard": card, "question_scores": value})
+    assert got.question_scores == []
+
+
+def test_a_bad_question_row_does_not_fail_the_evaluation_done_event():
+    """The grader's result is parsed as ``EvaluationDone.evaluation``; a bad auxiliary row must not fail that parse."""
+    card = _card(technical_depth=4.0, problem_solving=3.0, communication=3.5).model_dump(mode="json")
+    event = EvaluationDone.model_validate({
+        "ts": V2_T0, "job_id": "j1", "evidence_version": 1,
+        "evaluation": {"interview_id": SID, "scorecard": card, "question_scores": _BAD_ROWS}})
+    assert [r.question_id for r in event.evaluation.question_scores] == ["q1"]
+
+
+def test_per_question_scores_with_asked_from_real_answer_records():
+    ctx = _screening_ai()  # q1 asked and answered ("Toi do log truoc."), q2 never asked
+    ev = build_evidence(ctx, 1)
+    assert [q.asked for q in ev.questions] == [True, False]
+    card = _card(technical_depth=4.0, problem_solving=3.0, communication=3.5)
+    evaluation = EvaluationContract(interview_id=SID, scorecard=card, question_scores=[
+        QuestionScore(question_id="q1", score=4.0, rationale="rõ", evidence="Toi do log truoc"),
+        QuestionScore(question_id="q2", score=5.0)])
+    rows = _by_id(build_report_v2(evaluation, ev, ctx))
+    assert rows["q1"]["score"] == 4.0 and [c["quote"] for c in rows["q1"]["citations"]] == ["Toi do log truoc"]
+    assert "score" not in rows["q2"]
 
 
 def test_old_evaluation_without_question_scores_still_builds():
