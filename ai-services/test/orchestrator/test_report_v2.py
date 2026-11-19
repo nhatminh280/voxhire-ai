@@ -4,6 +4,8 @@ calls on proctoring marks by ``checkpoint_id``, and the Decision 9 fields (``dat
 Pure FSM and webhook tests: no LLM, no clock but event timestamps.
 """
 
+import logging
+
 import pytest
 
 from app.contracts import (
@@ -248,6 +250,28 @@ def test_a_header_without_the_label_gets_the_verdict_line_once_and_the_body_is_n
     assert vi.count("**Kết quả:**") == 1 and en.count("**Result:**") == 1
     assert vi.endswith("## Tóm tắt\n**Khuyến nghị:** mời vòng 2") and en.endswith("## Summary\n**Recommendation:** invite")
     assert "**Điểm tổng:** 4.0 / 5" in vi and "**Overall Score:** 4.0 / 5" in en  # the overall is the report's
+
+
+def test_a_v2_header_without_the_label_gets_the_verdict_in_its_header_line_and_no_warning(caplog):
+    # The normal v2 case (handoff 11): the Inspector prints no recommendation label, so the verdict joins the header line.
+    own = {"vi": "# Báo cáo  —  An\n**Vị trí:** Backend  ·  **Điểm tổng:** 3.0 / 5\n\n> *x*\n\n## Tóm tắt\nNội dung",
+           "en": "# Report  —  An\n**Position:** Backend  ·  **Overall Score:** 3.0 / 5\n\n> *x*\n\n## Summary\nText"}
+    with caplog.at_level(logging.WARNING):
+        report = _report_with_grader_markdown(3.0, own, technical_depth=4.0, problem_solving=4.0, communication=4.0)
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+    vi, en = report.markdown.vi.split("\n"), report.markdown.en.split("\n")
+    assert vi[0] == "# Báo cáo  —  An" and en[0] == "# Report  —  An"  # the title stays first
+    assert vi[1] == "**Vị trí:** Backend  ·  **Điểm tổng:** 4.0 / 5  ·  **Kết quả:** Đạt (ngưỡng 3.0)"
+    assert en[1] == "**Position:** Backend  ·  **Overall Score:** 4.0 / 5  ·  **Result:** Pass (threshold 3.0)"
+    assert report.markdown.vi.endswith("## Tóm tắt\nNội dung") and report.markdown.en.endswith("## Summary\nText")
+
+
+def test_a_header_line_without_overall_or_label_gets_the_verdict_at_its_end():
+    own = {"vi": "# Báo cáo\n**Vị trí:** Backend  ·  **Lĩnh vực:** Kỹ thuật\n\nNội dung",
+           "en": "# Report\n**Position:** Backend  ·  **Track:** Tech\n\nText"}
+    report = _report_with_grader_markdown(3.0, own, technical_depth=2.0, problem_solving=2.0, communication=2.0)
+    assert report.markdown.vi.split("\n")[1] == "**Vị trí:** Backend  ·  **Lĩnh vực:** Kỹ thuật  ·  **Kết quả:** Chưa đạt (ngưỡng 3.0)"
+    assert report.markdown.en.split("\n")[1] == "**Position:** Backend  ·  **Track:** Tech  ·  **Result:** Fail (threshold 3.0)"
 
 
 def test_threshold_and_overall_show_up_to_two_decimals_without_trailing_zeros():
