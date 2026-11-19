@@ -333,6 +333,26 @@ def test_missing_assessed_is_inferred_from_the_score():
     assert SheetColumn.model_validate({"name": "communication", "score": 3, "assessed": None}).assessed is True
 
 
+def test_assessed_has_no_false_default_in_the_json_schema():
+    # M-1: the schema must not advertise `default: false`; a missing value is inferred from the score by code.
+    prop = SheetColumn.model_json_schema()["properties"]["assessed"]
+    assert prop.get("default") is not False
+    assert prop.get("default") is None
+
+
+@pytest.mark.parametrize("raw, score, expected", [
+    ({}, 4, True),  # missing: score > 0
+    ({}, 0, False),
+    ({"assessed": None}, 3, True),  # null: same as missing
+    ({"assessed": None}, 0, False),
+    ({"assessed": True}, 0, True),  # an explicit value wins over the score
+    ({"assessed": False}, 4, False),
+])
+def test_assessed_inference_in_one_place(raw, score, expected):
+    col = SheetColumn.model_validate({"name": "communication", "score": score, **raw})
+    assert col.assessed is expected
+
+
 def test_quan_sat_and_human_prompts_say_the_transcript_is_the_only_record():
     human = screening().model_copy(update={"session_type": "human", "mode": None})
     for evidence in (screening().model_copy(update={"mode": "quan_sat"}), human):

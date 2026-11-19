@@ -119,20 +119,17 @@ class SheetColumn(BaseModel):
 
     name: ScoreColumn
     score: float = Field(0, ge=0, le=5)
-    assessed: bool = False
+    assessed: bool | None = None  # None (missing or null) is resolved to ``score > 0`` by ``_infer_assessed``
     rationale: str = ""
     evidence: str | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _infer_assessed(cls, data: Any) -> Any:
-        """A missing or null ``assessed`` means: assessed when the score is above 0."""
-        if isinstance(data, dict) and data.get("assessed") is None:
-            try:
-                data = {**data, "assessed": float(data.get("score") or 0) > 0}
-            except (TypeError, ValueError):
-                pass  # not a number: the normal validation drops this row
-        return data
+    @model_validator(mode="after")
+    def _infer_assessed(self) -> SheetColumn:
+        """The one place a missing or null ``assessed`` becomes a value: assessed when the score is above 0.
+        An explicit true or false from the model wins."""
+        if self.assessed is None:
+            self.assessed = self.score > 0
+        return self
 
 
 class SheetQuestion(BaseModel):
