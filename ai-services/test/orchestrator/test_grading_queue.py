@@ -20,10 +20,11 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.contracts import EvaluationContract, SlowJob
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.adapters.mock.inspector import MockInspector
-from app.orchestrator.background.grading import GraderLoop, MemoryGradingQueue, PostgresGradingQueue
+from app.orchestrator.background.grading import (
+    PROVIDER_DOWN_S, GraderLoop, MemoryGradingQueue, PostgresGradingQueue)
 from app.orchestrator.config import GraderSettings, grader_settings
 from app.orchestrator.evidence_pack import build_evidence
-from app.orchestrator.ports import RateLimited
+from app.orchestrator.ports import ProviderUnavailable, RateLimited
 from app.orchestrator.store.registry import MemoryRegistry
 from app.orchestrator.store.sessions import SessionStore
 from test.orchestrator.factories import RULES, V2_T0, FakeClock, make_spec, v2_ctx
@@ -392,6 +393,91 @@ async def test_endless_rate_limits_end_at_the_job_age_limit(tmp_path):
     assert await state_of(store, sid) == "failed"
     (row,) = store.grading.rows()
     assert (row.status, row.last_error_code) == ("failed", "max_age")
+
+
+async def test_provider_unavailable_waits_without_an_attempt(tmp_path):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    inspector = GatedInspector(failures=[ProviderUnavailable()], gated=False)
+    one_try = SETTINGS.model_copy(update={"max_attempts": 1})  # any counted failure would fail it
+    loop = GraderLoop(store.grading, store, lambda: inspector, one_try, clock=clock)
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    (row,) = store.grading.rows()
+    assert (row.status, row.attempts, row.last_error_code, row.first_tried_at) == ("queued", 0, "provider_unavailable",
+                                                                                   None)
+    assert row.lease_until == pytest.approx(clock() + PROVIDER_DOWN_S)  # 300 s: no retry-after given
+    assert loop._errors["provider_unavailable"] == 1
+    assert await state_of(store, sid) == "evaluating"
+    assert (await ctx_of(store, sid)).end_reason is None  # no evaluation_failed was sent
+    clock.advance(PROVIDER_DOWN_S - 1)
+    assert await loop.run_once() == 0  # the loop takes no new claim before then
+    clock.advance(1)
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert await state_of(store, sid) == "completed"
+    assert len(inspector.calls) == 2
+
+
+async def test_provider_unavailable_pauses_every_session_and_uses_retry_after(tmp_path, caplog):
+    clock = FakeClock(V2_T0)
+    store, ids = await oa_store(tmp_path, 2, clock)
+    inspector = GatedInspector(failures=[ProviderUnavailable(retry_after_s=45)], gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS.model_copy(update={"concurrency": 1}),
+                      clock=clock)
+    with caplog.at_level(logging.WARNING, logger="app.orchestrator.grading"):
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+    (line,) = [r.getMessage() for r in caplog.records if "provider_unavailable" in r.getMessage()]
+    assert "45 s" in line and ids[0] in line  # job id, session id and the pause: nothing else
+    clock.advance(44)
+    assert await loop.run_once() == 0  # no job of any session starts meanwhile
+    clock.advance(1)
+    while await loop.run_once():
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert [await state_of(store, sid) for sid in ids] == ["completed"] * 2
+    assert all(r.attempts == 0 for r in store.grading.rows())
+
+
+@pytest.mark.parametrize("earlier_failure", [False, True], ids=["fresh", "after-an-ordinary-failure"])
+async def test_provider_outage_longer_than_max_age_does_not_fail_the_job(tmp_path, earlier_failure):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    outage = [ProviderUnavailable(retry_after_s=600)] * 8  # 80 minutes of "no credit": past max_age_s (1 h)
+    inspector = GatedInspector(failures=[RuntimeError("x"), *outage] if earlier_failure else outage, gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)
+    if earlier_failure:  # first_tried_at is set by it, long before the outage ends
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+        clock.advance(30)
+    for _ in range(8):
+        assert await loop.run_once() == 1
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+        assert await state_of(store, sid) == "evaluating"
+        clock.advance(600)
+    assert clock() - V2_T0 > SETTINGS.max_age_s
+    assert await loop.run_once() == 1  # the provider is back
+    await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert await state_of(store, sid) == "completed"
+    (row,) = store.grading.rows()
+    assert (row.status, row.last_error_code) == ("done", "provider_unavailable")
+    assert row.attempts == (1 if earlier_failure else 0)
+
+
+def test_provider_unavailable_leaves_first_tried_at_unset(queue_env):
+    make, clock, p = queue_env
+    queue = make()
+    queue.enqueue(job(p + "s1", 1, 1), evidence(p + "s1", 1), 0)
+    (j,) = queue.claim(5, clock())
+    queue.fail(j.job_id, "provider_unavailable", clock() + 300, counts=False, ages=False)
+    (again,) = queue.claim(5, clock() + 300)
+    assert (again.attempts, again.last_error_code, again.first_tried_at) == (0, "provider_unavailable", None)
+    queue.fail(again.job_id, "timeout", clock() + 330)  # an ordinary failure starts the age clock as ever
+    (third,) = queue.claim(5, clock() + 330)
+    assert (third.attempts, third.first_tried_at) == (1, clock())
+    queue.fail(third.job_id, "provider_unavailable", clock() + 700, counts=False, ages=False)
+    (fourth,) = queue.claim(5, clock() + 700)  # one already set is left as it is
+    assert (fourth.attempts, fourth.first_tried_at) == (1, clock())
 
 
 async def test_backlog_alone_does_not_fail_a_job_by_age(tmp_path):
