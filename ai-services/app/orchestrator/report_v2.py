@@ -14,6 +14,10 @@ What comes from where:
 * A citation is kept only if its quote is found in candidate turns of this evidence version (``turn`` points there); a
   quote that spans turns (the Inspector's multi-fragment form) gives one citation per fragment; otherwise it is dropped
   and the score stays.
+* ``sections["questions"]`` of a ``screening`` session where the AI asks (``mode`` ai) gives each asked question the
+  grader's ``score`` (0 to 5, ``None`` when it sent none), ``rationale`` and ``citations`` (checked like the criteria's);
+  a row with an unknown or repeated id or for a question not asked is dropped. They do not enter ``overall`` or
+  ``verdict``. Any other session ignores ``question_scores``.
 * ``integrity`` is built from the proctoring marks and HR's calls (``build_integrity``), never from the grader, and it has
   no say in any score (``affects_score`` is false).
 * ``markdown`` is the grader's own text when it sent one for a language, else a short fixed rendering of the criteria. The
@@ -33,6 +37,7 @@ from app.contracts import (
     CompetencyScore,
     EvaluationContract,
     InterviewContext,
+    QuestionScore,
     ReportCheckpoint,
     ReportCitation,
     ReportCriterion,
@@ -137,9 +142,34 @@ def _criteria(evaluation: EvaluationContract, evidence: SessionEvidence) -> list
     return out
 
 
+def _question_scores(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, QuestionScore]:
+    """The grader's per-question rows that can stand, by question id: the first row of an id, for a question that
+    exists in the evidence and was asked (``asked is True``). An unknown id, a repeat or a row for a question not asked
+    is dropped (only the count is logged)."""
+    asked = {q.id for q in evidence.questions if q.id is not None and q.asked is True}
+    kept: dict[str, QuestionScore] = {}
+    for row in evaluation.question_scores:
+        if row.question_id in asked and row.question_id not in kept:
+            kept[row.question_id] = row
+    dropped = len(evaluation.question_scores) - len(kept)
+    if dropped:
+        logger.info("question scores dropped: session=%s dropped=%d kept=%d", evidence.session_id, dropped, len(kept))
+    return kept
+
+
+def _question_fields(row: QuestionScore | None, evidence: SessionEvidence) -> dict[str, Any]:
+    """``score`` / ``rationale`` / ``citations`` of an asked question; empty ones when the grader left it out."""
+    if row is None:
+        return {"score": None, "rationale": "", "citations": []}
+    return {"score": row.score, "rationale": row.rationale,
+            "citations": [c.model_dump(mode="json") for c in _citations(row.evidence, evidence)]}
+
+
 def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict[str, Any]:
     """The part that differs by ``report_type`` (8.2). Descriptive: it carries what the session recorded and the
-    grader's remarks; the grader returns no per-question score, so none is invented."""
+    grader's remarks. In a screening where the AI asks (``mode`` ai) each asked question also has the grader's score,
+    remark and checked citations (``score`` is ``None`` when the grader gave none); the 5 fixed criteria alone decide
+    ``overall`` and ``verdict``."""
     card = evaluation.scorecard
     out: dict[str, Any] = {}
     if evidence.session_type in ("oa", "human") and evidence.coding:
@@ -160,10 +190,13 @@ def _sections(evaluation: EvaluationContract, evidence: SessionEvidence) -> dict
             row["correct"] += int(item.correct)
         out["quiz"] = {"correct": evidence.quiz.correct, "total": evidence.quiz.total, "by_skill": by_skill}
     if evidence.session_type in ("screening", "human") and evidence.questions:
+        scored = evidence.session_type == "screening" and evidence.mode == "ai"
+        rows = _question_scores(evaluation, evidence) if scored else {}
         out["questions"] = [{
             "id": q.id, "competency": q.competency, "source": q.source, "asked": q.asked,
             "asked_at_s": q.asked_at_s, "answer_start_s": q.answer_start_s, "answer_end_s": q.answer_end_s,
             "follow_ups": [{"text": f.text, "asked_at_s": f.asked_at_s} for f in q.follow_ups],
+            **(_question_fields(rows.get(q.id or ""), evidence) if scored and q.asked is True else {}),
         } for q in evidence.questions]
     if evidence.session_type == "human" or evidence.mode == "quan_sat":
         out["summary"] = card.summary  # the grader's summary of the conversation the interviewer ran

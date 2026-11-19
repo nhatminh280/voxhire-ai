@@ -94,6 +94,15 @@ class ScoreCard(BaseModel):
         return self
 
 
+class QuestionScore(BaseModel):
+    """The grader's score for one HR-written question the AI asked (screening + ai only)."""
+
+    question_id: str
+    score: float = Field(..., ge=0, le=5)
+    rationale: str = ""
+    evidence: str | None = Field(None, description="Quote; must appear in transcript.")
+
+
 class EvaluationContract(BaseModel):
     """Output of the Inspector: a content-only scorecard.
 
@@ -109,6 +118,8 @@ class EvaluationContract(BaseModel):
     model: str = "unknown"
     prompt_version: str = "unknown"
     report_markdown: dict[str, str] = Field(default_factory=dict)  # {"vi": ..., "en": ...}
+    # v2 screening + ai: a score per asked HR question (does not enter the overall score). Empty for an older result.
+    question_scores: list[QuestionScore] = Field(default_factory=list)
 
 
 class EvidenceFlag(BaseModel):

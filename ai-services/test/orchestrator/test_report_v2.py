@@ -15,6 +15,7 @@ from app.contracts import (
     PrecheckResult,
     ProctorCheckpoint,
     ProctorCheckpoints,
+    QuestionScore,
     Recommendation,
     ReportV2,
     ReviewSubmitted,
@@ -233,6 +234,106 @@ def test_sections_follow_the_report_type():
     oa = v2_apply(oa_c, _done(oa_c, END + 60)).report_v2
     assert oa.report_type == "oa" and [p["problem_id"] for p in oa.sections["coding"]] == ["p1", "p2"]
     assert oa.sections["coding"][0]["judge"]["score"] == 88 and "questions" not in oa.sections
+
+
+# ----- per-question scores (screening + ai only) ----------------------------------------------------------
+
+
+def _scored_report(scores: list[QuestionScore] | None, asked=(True, True), *, mode: str | None = "ai",
+                   session_type: str = "screening", **over) -> ReportV2:
+    """The report of a graded screening session whose evidence says which HR questions were asked (``asked``, in
+    order; ``None`` for a quan_sat session) and whose grader sent ``scores``."""
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    questions = [q.model_copy(update={"asked": a}) for q, a in zip(ev.questions, asked)]
+    ev = ev.model_copy(update={"questions": questions, "mode": mode, "session_type": session_type})
+    extra = {} if scores is None else {"question_scores": scores}
+    return build_report_v2(_evaluation(**extra, **over), ev, ctx)
+
+
+def _by_id(report: ReportV2) -> dict[str, dict]:
+    return {q["id"]: q for q in report.sections["questions"]}
+
+
+def test_ai_screening_report_has_per_question_scores():
+    spanning = f"{QUOTE_A} ... {QUOTE_B}"
+    report = _scored_report([
+        QuestionScore(question_id="q1", score=4.5, rationale="trả lời chắc", evidence=QUOTE_A),
+        QuestionScore(question_id="q2", score=2.0, rationale="còn thiếu ý", evidence=spanning)])
+    rows = _by_id(report)
+    assert (rows["q1"]["score"], rows["q1"]["rationale"]) == (4.5, "trả lời chắc")
+    (cite,) = rows["q1"]["citations"]
+    assert cite["turn"] == 1 and cite["quote"] == QUOTE_A and cite["start_s"] == 160.0
+    assert rows["q2"]["score"] == 2.0 and [c["turn"] for c in rows["q2"]["citations"]] == [1, 3]  # one per fragment
+    assert rows["q1"]["asked"] is True and rows["q1"]["competency"] == "problem_solving"  # the descriptive part stays
+    plain = _scored_report(None)
+    assert (report.overall, report.verdict) == (plain.overall, plain.verdict)  # the five columns decide, not these
+    assert [c.model_dump() for c in report.criteria] == [c.model_dump() for c in plain.criteria]
+
+
+def test_unknown_or_duplicate_question_id_is_dropped(caplog):
+    caplog.set_level("INFO", logger="app.orchestrator.report_v2")
+    report = _scored_report([
+        QuestionScore(question_id="q1", score=4.0, rationale="đầu tiên"),
+        QuestionScore(question_id="q1", score=1.0, rationale="trùng"),
+        QuestionScore(question_id="q9", score=5.0, rationale="lạ"),
+        QuestionScore(question_id="q2", score=3.0)])
+    rows = _by_id(report)
+    assert (rows["q1"]["score"], rows["q1"]["rationale"]) == (4.0, "đầu tiên")  # the first row of a duplicate stays
+    assert rows["q2"]["score"] == 3.0 and "q9" not in rows and len(rows) == 2
+    assert "dropped=2" in caplog.text and "lạ" not in caplog.text and "trùng" not in caplog.text  # a count, no text
+
+
+def test_unasked_question_has_no_score():
+    report = _scored_report([QuestionScore(question_id="q1", score=4.0, rationale="tốt"),
+                             QuestionScore(question_id="q2", score=5.0, rationale="không hỏi mà có điểm")],
+                            asked=(True, False))
+    rows = _by_id(report)
+    assert rows["q1"]["score"] == 4.0
+    assert rows["q2"]["asked"] is False and not {"score", "rationale", "citations"} & set(rows["q2"])
+    # an asked question the grader left out has the fields, empty
+    gap = _by_id(_scored_report([QuestionScore(question_id="q1", score=4.0)]))["q2"]
+    assert (gap["score"], gap["rationale"], gap["citations"]) == (None, "", [])
+
+
+def test_unverified_question_quote_dropped_score_kept():
+    report = _scored_report([QuestionScore(question_id="q1", score=3.5, rationale="ổn",
+                                           evidence="câu này ứng viên chưa hề nói"),
+                             QuestionScore(question_id="q2", score=4.0, evidence=f"{QUOTE_A} ... không có trong lời chép")])
+    rows = _by_id(report)
+    assert (rows["q1"]["score"], rows["q1"]["rationale"], rows["q1"]["citations"]) == (3.5, "ổn", [])
+    assert (rows["q2"]["score"], rows["q2"]["citations"]) == (4.0, [])
+
+
+@pytest.mark.parametrize("mode, session_type", [("quan_sat", "screening"), ("quan_sat", "human")])
+def test_non_ai_session_ignores_question_scores(mode, session_type):
+    report = _scored_report([QuestionScore(question_id="q1", score=4.0, rationale="x", evidence=QUOTE_A)],
+                            asked=(None, None), mode=mode, session_type=session_type)
+    assert report.sections["questions"] and all(
+        not {"score", "rationale", "citations"} & set(q) for q in report.sections["questions"])
+
+
+def test_mock_inspector_scores_every_asked_question_of_an_ai_screening_only():
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    ev = ev.model_copy(update={"questions": [ev.questions[0].model_copy(update={"asked": True}),
+                                             ev.questions[1].model_copy(update={"asked": False})]})
+    got = mock_ports().inspector.evaluate_session(ev)
+    assert [(r.question_id, r.score) for r in got.question_scores] == [("q1", 3.0)]
+    report = build_report_v2(got, ev, ctx)
+    assert _by_id(report)["q1"]["score"] == 3.0 and "score" not in _by_id(report)["q2"]
+    assert mock_ports().inspector.evaluate_session(ev.model_copy(update={"mode": "quan_sat"})).question_scores == []
+
+
+def test_old_evaluation_without_question_scores_still_builds():
+    old = EvaluationContract.model_validate({"interview_id": SID, "scorecard": _card(technical_depth=4.0,
+                                             problem_solving=3.0, communication=3.0).model_dump(mode="json")})
+    assert old.question_scores == []
+    ctx = _graded_report_ctx()
+    ev = build_evidence(ctx, 1)
+    ev = ev.model_copy(update={"questions": [q.model_copy(update={"asked": True}) for q in ev.questions]})
+    rows = build_report_v2(old, ev, ctx).sections["questions"]
+    assert [(q["score"], q["citations"]) for q in rows] == [(None, []), (None, [])]
 
 
 def test_report_markdown_both_languages():
