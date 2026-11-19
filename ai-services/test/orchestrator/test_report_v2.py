@@ -180,7 +180,9 @@ def _report_under_weights(weights: dict[str, float], **comps: float) -> tuple[Re
 def test_zero_weight_columns_do_not_count_in_the_overall():
     report, (unknown, assessed) = _report_under_weights({"problem_solving": 0.5, "communication": 0.5},
                                                         problem_solving=2.0, communication=4.0, technical_depth=5.0)
-    assert report.overall.score == 3.0  # technical_depth (5.0) is assessed but weighs 0
+    # a weight-0 column adds nothing to a weighted mean, so the overall is 3.0 with or without the filter; what pins
+    # the rule is the count: technical_depth is assessed but not counted (2, not 3), and it is still shown
+    assert report.overall.score == 3.0
     assert (unknown, assessed) == (0, 2)
     by = {c.key: c for c in report.criteria}
     assert by["technical_depth"].assessed and by["technical_depth"].score == 5.0 and by["technical_depth"].weight == 0
@@ -196,6 +198,22 @@ def test_only_zero_weight_columns_assessed_is_a_bad_result():
     assert column_check(_evaluation(card), evidence) == (0, 0)  # the grader refuses it: bad_result
     report = build_report_v2(_evaluation(card), evidence, ctx)
     assert report.overall.score == 0.0 and report.verdict == "fail"  # never communication's 3.5 and a pass
+
+
+def test_a_weight_that_shows_as_zero_does_not_count():
+    """Review M5: communication weighs 0.001 / 100.001, shown as 0.0; it must not carry the verdict alone."""
+    rows = [CompetencyScore(name="technical_depth", score=0.0, weight=0.2, assessed=False),
+            CompetencyScore(name="problem_solving", score=0.0, weight=0.2, assessed=False),
+            CompetencyScore(name="communication", score=4.0, weight=0.2)]
+    card = ScoreCard(track=Track.tech, overall_score=3, recommendation=Recommendation.hire, competencies=rows)
+    ctx = _graded_report_ctx(card)
+    evidence = build_evidence(ctx, 1).model_copy(update={"weights": {"technical_depth": 100.0,
+                                                                     "communication": 0.001}})
+    assert column_check(_evaluation(card), evidence) == (0, 0)  # the grader refuses it: bad_result
+    report = build_report_v2(_evaluation(card), evidence, ctx)
+    by = {c.key: c for c in report.criteria}
+    assert by["communication"].weight == 0 and by["communication"].assessed
+    assert report.overall.score == 0.0 and report.verdict == "fail"  # never communication's 4.0 and a pass
 
 
 def test_session_without_weights_keeps_equal_weights():

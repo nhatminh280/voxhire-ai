@@ -15,7 +15,8 @@ graded ``GRADER_MAX_AGE_S`` after its first try ended without a result (``first_
 attempt, or a lost lease) fails (``max_age``). A provider that refuses every call (``ProviderUnavailable``: no credit,
 a bad key) pauses the whole queue and counts neither an attempt nor age (it resets ``first_tried_at`` to null, so the
 age clock restarts at the next failed try after recovery; ``attempts`` still bound the job): the sessions are graded by
-themselves once it is fixed. Time spent waiting in the queue, or a hand-back at shutdown
+themselves once it is fixed. A provider that alternates 429 and refusals therefore keeps a job waiting with no bound
+(chosen: wait until the provider is fixed). Time spent waiting in the queue, or a hand-back at shutdown
 (``release``), does not start that clock. Times are epoch seconds on the app's clock (never the database clock).
 Queue methods are synchronous; callers use ``asyncio.to_thread``.
 """
@@ -301,8 +302,8 @@ class PostgresGradingQueue:
                 "last_error_code = %s, updated_at = to_timestamp(%s), "
                 "first_tried_at = CASE WHEN %s THEN NULL ELSE COALESCE(first_tried_at, to_timestamp(%s)) END "
                 "WHERE job_id = %s AND status = 'running'",
-                ("failed" if retry_at is None else "queued", retry_at, 1 if counts else 0, error_code, now, restart_age, now,
-                 job_id),
+                ("failed" if retry_at is None else "queued", retry_at, 1 if counts else 0, error_code, now,
+                 restart_age, now, job_id),
             )
 
     def release(self, job_id: str) -> None:
@@ -388,7 +389,7 @@ class GraderLoop:
         self._calls: set[Future] = set()  # Inspector calls whose thread has not ended
         self._lingering: set[Future] = set()  # ... of them, the ones whose attempt timed out (their task is over)
         self._tasks: dict[str, asyncio.Task[None]] = {}  # job_id -> the task that grades and answers it
-        self._paused_until = 0.0  # a rate limit holds every new claim until then
+        self._paused_until = 0.0  # a rate limit or a provider outage holds every new claim until then
         self._closed = False
         self._failures = {"claim": 0, "summary": 0, "round": 0}  # consecutive failures per step (log rate only)
         # what the summary line reports, since the last one
@@ -552,7 +553,7 @@ class GraderLoop:
             await asyncio.to_thread(self._queue.fail, job.job_id, "rate_limited", retry_at, counts=False)
             return
         except ProviderUnavailable as exc:
-            wait = exc.retry_after_s or PROVIDER_DOWN_S
+            wait = exc.retry_after_s if exc.retry_after_s is not None else PROVIDER_DOWN_S  # as ``RateLimited``
             retry_at = self._clock() + wait
             self._paused_until = max(self._paused_until, retry_at)  # every session is refused the same
             self._errors["provider_unavailable"] += 1
