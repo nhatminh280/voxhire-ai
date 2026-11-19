@@ -9,7 +9,8 @@ What comes from where:
 * ``criteria`` are the five fixed columns (``ScoreColumn``), scores 0 to 5 as the grader gave them. A column the grader did
   not return is ``assessed: false`` with score 0. ``weight`` is the session's own weight (``evidence.weights``, 4.1)
   normalised to sum 1; an oa session has none, so the grader's weights stand. ``overall`` is computed here with the
-  Inspector's fixed rule, from the criteria shown; ``verdict`` is ``pass`` when it is at or above the session's
+  Inspector's fixed rule, from the criteria shown, and only from those with a shown weight above 0 when the session has
+  weights (a column it does not weigh never decides the overall or the verdict); ``verdict`` is ``pass`` when it is at or above the session's
   ``pass_threshold`` (HR's bar, ``ctx.spec``), else ``fail``, so the three always agree.
 * A citation is kept only if its quote is found in candidate turns of this evidence version (``turn`` points there); a
   quote that spans turns (the Inspector's multi-fragment form) gives one citation per fragment; otherwise it is dropped
@@ -119,12 +120,14 @@ def _citations(quote: str | None, evidence: SessionEvidence) -> list[ReportCitat
 
 
 def _counted_columns(evidence: SessionEvidence) -> set[str] | None:
-    """The columns that may decide the overall and the verdict: those with a positive weight in the session's own
-    weights (4.1). ``None`` when the session has no weights (oa): every column counts, as the grader weighted them.
-    A column the session does not weigh must not be able to carry a pass or a fail (review I1)."""
+    """The columns that may decide the overall and the verdict: those whose weight, normalised and rounded as the report
+    shows it (``_criteria``), is above 0. ``None`` when the session has no weights (oa): every column counts, as the
+    grader weighted them. A column the session does not weigh, or weighs so little that it shows as 0, must not be able
+    to carry a pass or a fail (review I1, M5)."""
     if not evidence.weights:
         return None
-    return {key for key in COLUMNS if evidence.weights.get(key, 0.0) > 0}
+    total = sum(evidence.weights.get(key, 0.0) for key in COLUMNS)
+    return {key for key in COLUMNS if total > 0 and round(evidence.weights.get(key, 0.0) / total, 4) > 0}
 
 
 def column_check(evaluation: EvaluationContract, evidence: SessionEvidence) -> tuple[int, int]:

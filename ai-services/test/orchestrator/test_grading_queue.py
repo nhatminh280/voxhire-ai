@@ -397,26 +397,42 @@ async def test_endless_rate_limits_end_at_the_job_age_limit(tmp_path):
 
 async def test_provider_unavailable_waits_without_an_attempt(tmp_path):
     clock = FakeClock(V2_T0)
-    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    store, (sid, other) = await oa_store(tmp_path, 2, clock)
     inspector = GatedInspector(failures=[ProviderUnavailable()], gated=False)
-    one_try = SETTINGS.model_copy(update={"max_attempts": 1})  # any counted failure would fail it
+    one_try = SETTINGS.model_copy(update={"max_attempts": 1, "concurrency": 1})  # any counted failure would fail it
     loop = GraderLoop(store.grading, store, lambda: inspector, one_try, clock=clock)
     assert await loop.run_once() == 1
     await asyncio.wait_for(loop.settle(), WAIT_S)
-    (row,) = store.grading.rows()
-    assert (row.status, row.attempts, row.last_error_code, row.first_tried_at) == ("queued", 0, "provider_unavailable",
-                                                                                   None)
-    assert row.lease_until == pytest.approx(clock() + PROVIDER_DOWN_S)  # 300 s: no retry-after given
+    first, second = store.grading.rows()
+    assert first.session_id == sid and second.session_id == other
+    assert (first.status, first.attempts, first.last_error_code, first.first_tried_at) == (
+        "queued", 0, "provider_unavailable", None)
+    assert first.lease_until == pytest.approx(clock() + PROVIDER_DOWN_S)  # 300 s: no retry-after given
+    assert (second.status, second.lease_until, second.last_error_code) == ("queued", None, None)  # untouched
     assert loop._errors["provider_unavailable"] == 1
     assert await state_of(store, sid) == "evaluating"
     assert (await ctx_of(store, sid)).end_reason is None  # no evaluation_failed was sent
     clock.advance(PROVIDER_DOWN_S - 1)
-    assert await loop.run_once() == 0  # the loop takes no new claim before then
+    assert await loop.run_once() == 0  # the loop pause: the second session, due and free, is not claimed either
+    assert len(inspector.calls) == 1
     clock.advance(1)
+    while await loop.run_once():
+        await asyncio.wait_for(loop.settle(), WAIT_S)
+    assert [await state_of(store, s) for s in (sid, other)] == ["completed"] * 2
+    assert len(inspector.calls) == 3
+    assert all(r.attempts == 0 for r in store.grading.rows())
+
+
+async def test_provider_unavailable_with_retry_after_zero_retries_at_once(tmp_path):
+    clock = FakeClock(V2_T0)
+    store, (sid,) = await oa_store(tmp_path, 1, clock)
+    inspector = GatedInspector(failures=[ProviderUnavailable(retry_after_s=0)], gated=False)
+    loop = GraderLoop(store.grading, store, lambda: inspector, SETTINGS, clock=clock)  # read as ``RateLimited`` does
+    assert await loop.run_once() == 1
+    await asyncio.wait_for(loop.settle(), WAIT_S)
     assert await loop.run_once() == 1
     await asyncio.wait_for(loop.settle(), WAIT_S)
     assert await state_of(store, sid) == "completed"
-    assert len(inspector.calls) == 2
 
 
 async def test_provider_unavailable_pauses_every_session_and_uses_retry_after(tmp_path, caplog):
