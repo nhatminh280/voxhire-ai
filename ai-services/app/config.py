@@ -18,6 +18,7 @@ _DOTENV_SECRET_FIELDS = {
     "livekit_api_secret",
     "stt_api_key",
     "stt_vi_api_key",
+    "assemblyai_api_key",
     "kokoro_api_key",
     "tts_vi_api_key",
     "internal_service_key",
@@ -145,6 +146,11 @@ class Settings(BaseSettings):
     stt_vi_base_url: str = "http://localhost:9000/v1"
     stt_vi_api_key: str = Field("", repr=False)
     stt_vi_model: str = "whisper-1"
+
+    # Post-session report transcript: each candidate turn's audio is re-transcribed in the background with AssemblyAI
+    # (batch). ASSEMBLYAI_API_KEY is env-only. Off by default; the live transcript is used when off or on failure.
+    assemblyai_api_key: str = Field("", repr=False)
+    stt_report_batch: bool = False
 
     # Interview worker — TTS (English kokoro-fastapi). URL/model/voice in
     # configs/ai-services.yml. KOKORO_API_KEY is env-only.
