@@ -13,7 +13,7 @@ from livekit.plugins import openai as lk_openai
 
 from app.agents.interview.stt_probe import ProbedSTT
 from app.asr_fix import dual_stt
-from app.asr_fix.dual_stt import VAD_SILENCE_S, DualPromptSTT, guard_broken, second_wait_s
+from app.asr_fix.dual_stt import VAD_SILENCE_S, DualPromptSTT, _guard_reason, guard_broken, guard_reason, second_wait_s
 from app.asr_fix.prompt import LIST_FRAME, NATURAL_FRAME, build_whisper_prompt
 
 SECRET = "ung vien noi mot dieu rat bi mat ve du an"  # chữ của ứng viên: không bao giờ vào log
@@ -127,6 +127,21 @@ def test_guard_long_boundary_is_exactly_one_and_a_half():
     assert guard_broken(" ".join(["a"] * 19), plain)
     assert not guard_broken(" ".join(["a"] * 9), " ".join(["a"] * 6))
     assert guard_broken(" ".join(["a"] * 10), " ".join(["a"] * 6))
+
+
+def test_commit_time_guard_allows_a_word_slack_but_the_dual_path_does_not():
+    plain19 = " ".join(["a"] * 19)  # m-stt4 Q2b: các mẩu ghép có 19 chữ (lặp/restart tính hai lần), bản cả lượt 15 chữ
+    whole15 = " ".join(["a"] * 15)
+    assert dual_stt.SHORT_SLACK_WORDS == 2
+    assert guard_reason(whole15, plain19) is None  # 15 >= 0,8 * 19 - 2 = 13,2
+    assert _guard_reason(whole15, plain19) == "short" and guard_broken(whole15, plain19)  # đường kép giữ luật cũ: 15 < 15,2
+    assert guard_reason(" ".join(["a"] * 13), plain19) == "short"  # 13 < 13,2
+    assert guard_reason(" ".join(["a"] * 14), plain19) is None
+    assert guard_reason("a", " ".join(["a"] * 5)) == "short"  # 1 < 0,8 * 5 - 2 = 2
+    assert guard_reason("a a", " ".join(["a"] * 5)) is None
+    assert guard_reason(" ".join(["a"] * 19), " ".join(["a"] * 12)) == "long"  # 19 > 1,5 * 12: không đổi
+    assert guard_reason(" ".join(["a"] * 18), " ".join(["a"] * 12)) is None
+    assert guard_reason(_frame_phrases()[1], plain19) == "echo"
 
 
 def test_guard_ratio_is_the_measured_value():

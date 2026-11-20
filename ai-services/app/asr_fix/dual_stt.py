@@ -24,6 +24,7 @@ from app.asr_fix.prompt import LIST_FRAME, NATURAL_FRAME
 logger = logging.getLogger("interview-agent")
 
 GUARD_RATIO = 0.8  # (Claude chọn) chỉnh trên nửa tune của vòng lop1: số chữ có prompt phải nằm trong [0,8; 1,5] lần số chữ không prompt
+SHORT_SLACK_WORDS = 2  # (Claude chọn) chỉ cho guard lúc chốt lượt: các mẩu ghép đếm lặp/restart hai lần mà bản cả lượt bỏ (m-stt4 Q2b: 15 vs 19 chữ, "Redis" đúng hơn "Reddit" mà bị chặn; 9 lượt thật, tỉ lệ chỉ 0,79 lọt dưới 0,8), nên nới số chữ tuyệt đối thay vì hạ tỉ lệ
 # Hạn chờ bản còn lại (Task 9b fix 1, theo quyết định "nhanh nhất có thể, chọn theo số đo"): LiveKit chốt lượt ở speech-end + ngưỡng
 # im lặng (config silence_threshold_ms, mặc định 1,5 s); speech-end được lùi về trước đúng khoảng im lặng của VAD (Silero mặc định
 # 0,55 s) nên yêu cầu STT bắt đầu khi lượt đã trôi ~0,55 s. Cửa sổ còn lại của STT: W = ngưỡng - VAD_SILENCE_S (~0,95 s). Sau kết quả
@@ -72,13 +73,13 @@ def _echoes_prompt(prompted_words: list[str]) -> bool:
     return any(f" {' '.join(p)} " in haystack for p in _frame_phrases())
 
 
-def _guard_reason(prompted: str, plain: str, ratio: float = GUARD_RATIO) -> str | None:
-    """None khi bản có prompt dùng được, không thì "echo" | "short" | "long"."""
+def _guard_reason(prompted: str, plain: str, ratio: float = GUARD_RATIO, *, short_slack: float = 0.0) -> str | None:
+    """None khi bản có prompt dùng được, không thì "echo" | "short" | "long"; "short" cho phép thiếu `short_slack` chữ."""
     p_words, plain_words = _words(prompted), _words(plain)
     if _echoes_prompt(p_words):
         return "echo"
     if plain_words:
-        if len(p_words) < ratio * len(plain_words):
+        if len(p_words) < ratio * len(plain_words) - short_slack:
             return "short"
         if len(p_words) > round(_LONG_SUM - ratio, 6) * len(plain_words):
             return "long"
@@ -87,8 +88,9 @@ def _guard_reason(prompted: str, plain: str, ratio: float = GUARD_RATIO) -> str 
 
 def guard_reason(prompted: str, plain: str, ratio: float = GUARD_RATIO) -> str | None:
     """Như `_guard_reason`, cho chỗ khác dùng: từ 20/11 bản cả lượt (một yêu cầu có prompt) được chặn lúc chốt lượt, so với
-    chữ gốc các mẩu của chính lượt đó (voice/agent.py)."""
-    return _guard_reason(prompted, plain, ratio)
+    chữ gốc các mẩu của chính lượt đó (voice/agent.py). Khác `_guard_reason` ở chỗ cho phép ngắn hơn SHORT_SLACK_WORDS chữ
+    (các mẩu có thể đếm lặp/restart hai lần)."""
+    return _guard_reason(prompted, plain, ratio, short_slack=SHORT_SLACK_WORDS)
 
 
 def guard_broken(prompted: str, plain: str, ratio: float = GUARD_RATIO) -> bool:
