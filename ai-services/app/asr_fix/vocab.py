@@ -20,7 +20,9 @@ MAX_TERMS = 60  # (Claude chọn) prompt Whisper cắt tiếp theo token ở Tas
 ONSETS = ("ngh", "gh", "kh", "nh", "ng", "ph", "th", "tr", "ch", "gi", "qu",
           "b", "c", "d", "g", "h", "k", "l", "m", "n", "p", "q", "r", "s", "t", "v", "x")
 NUCLEI = ("ieu", "yeu", "oai", "oay", "uay", "uoi", "uou", "uya", "uye", "uyu",  # ba chữ: iêu yêu oai oay uay uôi ươu ...
-          "ie", "ye", "uo", "ue", "oo", "eu",  # bản không dấu của iê yê uô/ươ quê xoong êu (Task 1, 20/11)
+          # bản không dấu của iê yê uô/ươ quê êu (Task 1, 20/11); "oo" (xoong) bỏ sau review cuối: boot/loop/root thành
+          # âm tiết Việt
+          "ie", "ye", "uo", "ue", "eu",
           "ai", "ao", "au", "ay", "eo", "ia", "iu", "oa", "oe", "oi", "ua", "ui", "uy", "a", "e", "i", "o", "u", "y")
 CODAS = ("ch", "ng", "nh", "c", "m", "n", "p", "t")
 VI_SYLLABLE = re.compile(f"(?:{'|'.join(ONSETS)})?(?:{'|'.join(NUCLEI)})(?:{'|'.join(CODAS)})?")

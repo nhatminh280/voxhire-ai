@@ -175,3 +175,10 @@ def test_title_case_tech_names_that_look_vietnamese_stay():
 def test_weak_title_word_next_to_unaccented_vietnamese_is_dropped():
     assert extract_terms("Toi biet Python Nam nay") == ["Python"]
     assert extract_terms("Sinh Vien nam cuoi") == []
+
+
+def test_double_o_english_words_are_not_vietnamese_syllables():
+    # "oo" (the unaccented "xoong") made boot / loop / root read as Vietnamese: dropped (final review, 20/11)
+    for tok in ("boot", "loop", "root", "noon", "moon", "boom", "soon"):
+        assert not is_vi_syllable(tok), tok
+    assert extract_terms("boot loop, root") == ["boot loop", "root"]
