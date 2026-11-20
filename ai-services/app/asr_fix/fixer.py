@@ -78,10 +78,13 @@ class AsrFixer:
         """Dựng khoá âm ngoài vòng sự kiện (G2P chậm) rồi thay từ vựng một lần."""
         self._vocab = await asyncio.to_thread(Vocabulary, list(terms))
 
-    async def fix(self, text: str, *, question: str = "", earlier: Sequence[str] = ()) -> FixResult:
-        """Sửa `text` (một đoạn STT). `question`: câu agent vừa nói; `earlier`: chữ đã sửa của các đoạn trước trong lượt."""
+    async def fix(self, text: str, *, question: str = "", earlier: Sequence[str] = (),
+                  count_in_flight: bool = True) -> FixResult:
+        """Sửa `text` (một đoạn STT). `question`: câu agent vừa nói; `earlier`: chữ đã sửa của các đoạn trước trong lượt.
+        `count_in_flight=False`: không tính vào `in_flight` (bản cả lượt sửa ở nền, chưa phải chữ đang chờ gửi đi)."""
         started = self._clock()
-        self.in_flight += 1
+        step = 1 if count_in_flight else 0
+        self.in_flight += step
         try:
             return await asyncio.wait_for(self._fix(text, question, earlier, started), self._total_cap_s)
         except asyncio.TimeoutError:
@@ -90,7 +93,7 @@ class AsrFixer:
             logger.warning("asr fix failed: %s", type(exc).__name__)  # tên lỗi thôi, không có chữ
             return self._failed(text, started, "error")
         finally:
-            self.in_flight -= 1
+            self.in_flight -= step
 
     def _ms(self, started: float) -> int:
         return _ceil_ms(self._clock() - started)

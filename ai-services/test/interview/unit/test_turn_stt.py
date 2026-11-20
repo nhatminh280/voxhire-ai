@@ -10,7 +10,18 @@ from livekit import rtc
 from livekit.agents import stt
 from livekit.agents.types import NOT_GIVEN
 
-from app.agents.interview.voice.turn_stt import MAX_TURN_AUDIO_S, PRE_ROLL_S, TurnTranscriber
+from livekit.agents import APIConnectionError, APIStatusError
+
+from app.agents.interview.voice.turn_stt import (
+    MAX_TURN_AUDIO_S,
+    MIN_SINGLE_SEGMENT_S,
+    PRE_ROLL_S,
+    RATE_LIMIT_PAUSE_S,
+    TurnTranscriber,
+    WholeTurn,
+)
+from app.asr_fix.fixer import FixResult
+from app.contracts import AsrReplacement, AsrSegment
 
 LOGGER = "interview-agent"
 SECRET = "noi dung bi mat cua ung vien"  # must never reach a log line
@@ -35,6 +46,7 @@ class FakeSTT(stt.STT):
         self.hang, self.error, self.text, self.no_alternatives = hang, error, text, no_alternatives
         self.buffers: list = []
         self.languages: list = []
+        self.options: list = []
 
     @property
     def model(self) -> str:
@@ -51,6 +63,7 @@ class FakeSTT(stt.STT):
     async def _recognize_impl(self, buffer, *, language=None, conn_options):
         self.buffers.append(buffer)
         self.languages.append(language)
+        self.options.append(conn_options)
         if self.hang is not None:
             await self.hang.wait()
         if self.error is not None:
@@ -89,7 +102,7 @@ async def test_two_segments_done_in_time_gives_the_whole_turn(caplog):
     _segment(tt, 5)
     await _settle()
     assert fake.calls == 1
-    assert tt.take() == "whole:1100"  # 5 + 1 + 5 frames of 100 ms
+    assert tt.take() == WholeTurn(text="whole:1100", raw="whole:1100")  # 5 + 1 + 5 frames of 100 ms; no fix
     assert fake.languages == ["vi"]
     assert re.fullmatch(r"turn stt: whole \(2 segments, \d+ ms\)", _lines(caplog)[0])
     await tt.aclose()
@@ -102,7 +115,7 @@ async def test_whole_turn_runs_again_from_the_third_segment_and_uses_all_the_aud
         _segment(tt, 5)
     await _settle()
     assert fake.calls == 1  # the second segment's run was replaced before it even started
-    assert tt.take() == "whole:1500"
+    assert tt.take().text == "whole:1500"
     assert fake.languages == [NOT_GIVEN]  # no language: not passed on
     await tt.aclose()
 
@@ -154,7 +167,7 @@ async def test_a_later_segment_replaces_a_stale_run():
     await _settle()
     _segment(tt)  # START makes the old run stale, END starts a fresh one over everything
     await _settle()
-    assert tt.take() == "whole:1500"
+    assert tt.take().text == "whole:1500"
     await tt.aclose()
 
 
@@ -280,7 +293,7 @@ async def test_take_logs_counts_only(caplog):
     _segment(tt)
     _segment(tt)
     await _settle()
-    assert tt.take() == SECRET
+    assert tt.take().text == SECRET
     failing = TurnTranscriber(FakeSTT(error=RuntimeError(SECRET)), language="vi")
     _segment(failing)
     _segment(failing)
@@ -291,3 +304,237 @@ async def test_take_logs_counts_only(caplog):
     assert len(_lines(caplog)) == 2
     await tt.aclose()
     await failing.aclose()
+
+
+# ---------- final review: one-segment turns, no retries, stale runs cancelled, the 429 breaker ----------
+
+async def test_one_long_segment_is_transcribed_whole(caplog):
+    fake = FakeSTT()
+    tt = TurnTranscriber(fake, language="vi")
+    _segment(tt, 50)  # 5 s: long enough for the prompted STT to matter
+    await _settle()
+    assert fake.calls == 1
+    assert tt.take().text == "whole:5000"
+    assert re.fullmatch(r"turn stt: whole \(1 segments, \d+ ms\)", _lines(caplog)[0])
+    assert MIN_SINGLE_SEGMENT_S == 4.0
+
+    _segment(tt, 20)  # 2 s: the plain segment text is as good
+    await _settle()
+    assert fake.calls == 1
+    assert tt.take() is None
+    assert _lines(caplog)[-1] == "turn stt: fallback (single)"
+    await tt.aclose()
+
+
+async def test_whole_turn_request_is_sent_without_retries():
+    fake = FakeSTT()
+    tt = TurnTranscriber(fake, language="vi")
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    assert [o.max_retry for o in fake.options] == [0]  # a retry only lands after the turn was delivered anyway
+    await tt.aclose()
+
+
+async def test_new_speech_cancels_the_running_run(caplog):
+    hang = asyncio.Event()
+    fake = FakeSTT(hang=hang)
+    tt = TurnTranscriber(fake, language="vi")
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    running = tt._task
+    tt.speech_started()  # the run no longer covers the turn: useless, not only stale
+    await _settle()
+    assert running.cancelled()
+    assert tt.take() is None
+    assert _lines(caplog) == ["turn stt: fallback (stale)"]
+    await tt.aclose()
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize("error", [
+    APIStatusError("rate limited", status_code=429),
+    "chained",
+])
+async def test_a_429_pauses_the_whole_turn_for_60_s(error, caplog):
+    if error == "chained":  # what STT.recognize raises after its own retries: the 429 is the cause
+        try:
+            try:
+                raise APIStatusError("rate limited", status_code=429)
+            except APIStatusError as inner:
+                raise APIConnectionError("failed to recognize speech after 1 attempts") from inner
+        except APIConnectionError as outer:
+            error = outer
+    clock = _Clock()
+    fake = FakeSTT(error=error)
+    tt = TurnTranscriber(fake, language="vi", clock=clock)
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    assert tt.take() is None  # this turn: the segment text
+    paused = [r for r in caplog.records if r.getMessage() == "turn stt: paused 60 s after 429"]
+    assert len(paused) == 1 and RATE_LIMIT_PAUSE_S == 60.0
+
+    fake.error = None
+    for wait in (0.0, 59.0):  # inside the pause: no request at all, the segment text is used
+        clock.now += wait
+        _segment(tt)
+        _segment(tt)
+        await _settle()
+        assert fake.calls == 1
+        assert tt.take() is None
+        assert _lines(caplog)[-1] == "turn stt: fallback (paused)"
+
+    clock.now += 1.5  # 60.5 s after the 429: whole turns again
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    assert fake.calls == 2
+    assert tt.take() is not None
+    assert len([r for r in caplog.records if "paused" in r.getMessage() and "after" in r.getMessage()]) == 1
+    await tt.aclose()
+
+
+async def test_other_errors_do_not_pause(caplog):
+    fake = FakeSTT(error=APIStatusError("server", status_code=500))
+    tt = TurnTranscriber(fake, language="vi", clock=_Clock())
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    assert tt.take() is None
+    fake.error = None
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    assert fake.calls == 2 and tt.take() is not None
+    assert not any("paused" in r.getMessage() for r in caplog.records)
+    await tt.aclose()
+
+
+async def test_aclose_waits_for_runs_cancelled_earlier():
+    """A run cancelled by a reset may still be unwinding (an HTTP request being torn down): aclose waits for it too, so
+    no "Task was destroyed but it is pending" at shutdown."""
+    unwound = asyncio.Event()
+
+    class SlowCancel(FakeSTT):
+        async def _recognize_impl(self, buffer, *, language=None, conn_options):
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.05)  # cleanup on cancel takes a moment
+                unwound.set()
+                raise
+
+    tt = TurnTranscriber(SlowCancel(), language="vi")
+    _segment(tt)
+    _segment(tt)
+    await asyncio.sleep(0)
+    old = tt._task
+    tt.reset()
+    await tt.aclose()
+    assert old.done() and unwound.is_set()
+
+
+# ---------- final review: the ASR fix runs inside the whole-turn run ----------
+
+def _fix_result(raw: str) -> FixResult:
+    fixed = raw.replace("whole", "fixed")
+    reps = [AsrReplacement(original="whole", replacement="fixed", layer="match", score=0.9)]
+    return FixResult(text=fixed, segment=AsrSegment(raw=raw, replacements=reps), suspects=1, llm="off", llm_ms=None,
+                     total_ms=12)
+
+
+async def test_take_returns_the_fixed_words_when_stt_and_fix_are_done():
+    seen: list[str] = []
+
+    async def fix(text):
+        seen.append(text)
+        return _fix_result(text)
+
+    fake = FakeSTT()
+    tt = TurnTranscriber(fake, language="vi")
+    tt.use_fix(fix)
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    whole = tt.take()
+    assert seen == ["whole:1000"]
+    assert whole.text == "fixed:1000" and whole.raw == "whole:1000" and whole.fix.total_ms == 12
+    await tt.aclose()
+
+
+async def test_a_fix_still_running_falls_back_and_is_cancelled(caplog):
+    gate, cancelled = asyncio.Event(), []
+
+    async def fix(text):
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            cancelled.append(1)
+            raise
+        return _fix_result(text)
+
+    tt = TurnTranscriber(FakeSTT(), language="vi")
+    tt.use_fix(fix)
+    _segment(tt)
+    _segment(tt)
+    await _settle()  # the STT is done, the fix is not
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    assert tt.take() is None
+    assert loop.time() - t0 < 0.05
+    assert _lines(caplog) == ["turn stt: fallback (late_fix)"]
+    await _settle()
+    assert cancelled == [1]
+    await tt.aclose()
+
+
+async def test_no_fix_for_empty_words_and_a_broken_fix_keeps_the_raw_words(caplog):
+    calls: list = []
+
+    async def fix(text):
+        calls.append(text)
+        raise RuntimeError(SECRET)
+
+    tt = TurnTranscriber(FakeSTT(text="  "), language="vi")
+    tt.use_fix(fix)
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    assert tt.take() is None and calls == []  # nothing to fix
+
+    tt = TurnTranscriber(FakeSTT(), language="vi")
+    tt.use_fix(fix)
+    _segment(tt)
+    _segment(tt)
+    await _settle()
+    assert tt.take() == WholeTurn(text="whole:1000", raw="whole:1000")  # a bug in the fix never costs the words
+    assert any(r.getMessage() == "turn stt fix failed: RuntimeError" for r in caplog.records)
+    assert SECRET not in "\n".join(r.getMessage() for r in caplog.records)
+    await tt.aclose()
+
+
+async def test_discard_keeps_only_the_lead_in():
+    hang = asyncio.Event()
+    fake = FakeSTT(hang=hang)
+    tt = TurnTranscriber(fake, language="vi", min_segments=1)
+    _segment(tt, 30)  # 3 s that never reached LiveKit, its run started
+    await _settle()
+    running = tt._task
+    tt.discard()
+    await _settle()
+    assert running.cancelled()
+    assert abs(tt.buffered_seconds - PRE_ROLL_S) < 1e-6  # the tail stays as the lead-in of the next segment
+    _segment(tt, 5)
+    hang.set()
+    await _settle()
+    assert tt.take().text == "whole:1500"  # the lead-in + the new segment, as if the first had never opened
+    await tt.aclose()

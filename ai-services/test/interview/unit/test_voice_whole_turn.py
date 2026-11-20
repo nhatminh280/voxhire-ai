@@ -17,7 +17,7 @@ from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.voice import agent as voice_agent
 from app.agents.interview.voice import stt as voice_stt
 from app.agents.interview.voice.agent import OrchestratorVoiceAgent, _build_orchestrator_session
-from app.agents.interview.voice.turn_stt import TurnTranscriber
+from app.agents.interview.voice.turn_stt import TurnTranscriber, WholeTurn
 from app.asr_fix.dual_stt import DualPromptSTT
 from app.asr_fix.fixer import FixResult
 from app.config import Settings, settings
@@ -44,7 +44,7 @@ def _seg(text: str) -> list:
 
 
 class FakeTurnStt:
-    """Records every call; ``take()`` hands back ``whole`` once (as the real one, it resets)."""
+    """Records every call; ``take()`` hands back ``whole`` once (as the real one, it resets), as a turn with no fix."""
 
     def __init__(self, whole: str | None = None) -> None:
         self.whole = whole
@@ -61,13 +61,19 @@ class FakeTurnStt:
     def speech_ended(self) -> None:
         self.calls.append("end")
 
-    def take(self) -> str | None:
+    def take(self) -> WholeTurn | None:
         self.calls.append("take")
         whole, self.whole = self.whole, None
-        return whole
+        return None if whole is None else WholeTurn(whole, whole)
 
     def reset(self) -> None:
         self.calls.append("reset")
+
+    def discard(self) -> None:
+        self.calls.append("discard")
+
+    def use_fix(self, fix) -> None:
+        self.calls.append("use_fix")
 
     async def aclose(self) -> None:
         self.calls.append("aclose")
@@ -81,22 +87,28 @@ def _result(raw: str, text: str) -> FixResult:
 
 
 class FakeFixer:
-    """Swaps "phát a pi" for "FastAPI"; ``gate`` (an Event) holds a fix open, ``in_flight`` counts like the real one."""
+    """Swaps "phát a pi" for "FastAPI"; ``gate`` (an Event) holds a fix open, ``in_flight`` counts like the real one;
+    ``whole_gate`` holds only the uncounted fixes (the whole turn's, in the transcriber's background run)."""
 
     def __init__(self) -> None:
         self.calls: list[tuple] = []
+        self.counted: list[bool] = []
         self.in_flight = 0
         self.gate: asyncio.Event | None = None
+        self.whole_gate: asyncio.Event | None = None
 
-    async def fix(self, text, *, question="", earlier=()):
+    async def fix(self, text, *, question="", earlier=(), count_in_flight=True):
         self.calls.append((text, question, list(earlier)))
-        self.in_flight += 1
+        self.counted.append(count_in_flight)
+        self.in_flight += count_in_flight
         try:
             if self.gate is not None:
                 await self.gate.wait()
+            if self.whole_gate is not None and not count_in_flight:
+                await self.whole_gate.wait()
             return _result(text, text.replace("phát a pi", "FastAPI"))
         finally:
-            self.in_flight -= 1
+            self.in_flight -= count_in_flight
 
 
 class FakeProbe:
@@ -135,6 +147,64 @@ def _livekit_text(*segments: str) -> str:
     return " ".join(s.strip() for s in segments)
 
 
+# ---------- audio-driven scripts (the real TurnTranscriber) ----------
+
+def _frame(seconds: float = 0.1) -> rtc.AudioFrame:
+    n = int(16000 * seconds)
+    return rtc.AudioFrame(data=bytes(n * 2), sample_rate=16000, num_channels=1, samples_per_channel=n)
+
+
+async def _audio():
+    while True:
+        yield _frame()
+
+
+def _script_audio(monkeypatch, items) -> None:
+    """``Agent.default.stt_node`` as StreamAdapter drives it: an int pulls that many 100 ms frames of the audio (each one
+    reaches the transcriber), a callable is called (the probe moves), anything else is yielded."""
+    async def fake_stt_node(agent, audio, model_settings):
+        it = audio.__aiter__()
+        try:
+            for item in items:
+                if isinstance(item, int):
+                    for _ in range(item):
+                        await it.__anext__()
+                elif callable(item):
+                    item()
+                else:
+                    yield item
+        finally:
+            await it.aclose()
+
+    monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+
+
+def _aseg(text: str | None, frames: int = 5) -> list:
+    """One VAD segment with its audio, then its FINAL (none for ``None``: the STT came back empty)."""
+    return [_ev(_S), frames, _ev(_E)] + ([] if text is None else [_fin(text)])
+
+
+async def _run_audio(voice) -> list:
+    out = [e async for e in voice.stt_node(_audio(), None)]
+    await asyncio.sleep(0.05)  # the whole-turn run (STT, then the fix) finishes in the background
+    return out
+
+
+class WholeSTT(stt.STT):
+    """The whole-turn STT: ``text``, or ``whole:<ms of audio it got>``; ``gate`` holds it open."""
+
+    def __init__(self, text: str | None = None) -> None:
+        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
+        self.text = text
+        self.seconds: list[float] = []
+
+    async def _recognize_impl(self, buffer, *, language=None, conn_options):
+        seconds = buffer.samples_per_channel / buffer.sample_rate
+        self.seconds.append(round(seconds, 3))
+        text = f"whole:{round(seconds * 1000)}" if self.text is None else self.text
+        return stt.SpeechEvent(type=_F, alternatives=[stt.SpeechData(language="vi", text=text)])
+
+
 @pytest.fixture(autouse=True)
 def _info(caplog):
     caplog.set_level(logging.INFO, logger=LOGGER)
@@ -149,24 +219,27 @@ def _no_candidate_text(caplog) -> None:
 # ---------- delivery ----------
 
 async def test_whole_turn_text_replaces_the_joined_segments(monkeypatch, caplog):
-    _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
+    _script_audio(monkeypatch, _aseg(SEG1) + [2] + _aseg(SEG2))
     fixer, got = FakeFixer(), []
-    voice = _voice(FakeTurnStt(WHOLE), got, fixer=fixer)
-    await _run(voice)
+    voice = _voice(TurnTranscriber(WholeSTT(WHOLE), language=None), got, fixer=fixer)
+    await _run_audio(voice)
     fixed = _livekit_text(" em dùng FastAPI", SEG2)  # what LiveKit holds: the segments' fixed words, joined
     await _turn(voice, fixed)
     assert fixer.calls[-1] == (WHOLE, "Bạn dùng framework nào?", [])  # the fixer ran on the whole-turn words
     text, asr = got[0]
     assert text == "em dùng FastAPI bằng async ạ"
     assert len(asr) == 1 and asr[0]["raw"] == WHOLE and asr[0]["replacements"][0]["replacement"] == "FastAPI"
-    assert any(r.getMessage().startswith("asr fix turn: whole,") for r in caplog.records)
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("asr fix turn:")] == [
+        "asr fix turn: whole, 1 replaced, llm off, 7 ms"]
+    # the whole turn's fix has no "asr fix:" line of its own: those stay one per segment (live-session metrics)
+    assert len([r for r in caplog.records if r.getMessage().startswith("asr fix:")]) == 2
     _no_candidate_text(caplog)
 
     # nothing replaced: no audit trail, as for the joined segments
-    _script(monkeypatch, _seg(" xin chào") + _seg(" anh"))
+    _script_audio(monkeypatch, _aseg(" xin chào") + _aseg(" anh"))
     got.clear()
-    voice = _voice(FakeTurnStt("xin chào anh ạ"), got, fixer=FakeFixer())
-    await _run(voice)
+    voice = _voice(TurnTranscriber(WholeSTT("xin chào anh ạ"), language=None), got, fixer=FakeFixer())
+    await _run_audio(voice)
     await _turn(voice, "xin chào anh")
     assert got == [("xin chào anh ạ", None)]
 
@@ -236,7 +309,7 @@ async def test_held_finals_are_taken_with_livekit_text(monkeypatch):
     await _run(voice)
     assert voice.undelivered_finals() == 2
     await _turn(voice, _livekit_text(" em dùng FastAPI", SEG2))
-    assert got[0][0] == "em dùng FastAPI bằng async ạ"
+    assert got[0][0] == WHOLE  # the fake transcriber fixes nothing
     assert voice.undelivered_finals() == 0
 
 
@@ -586,3 +659,116 @@ async def test_close_turn_stt_closes_the_transcriber_and_its_stt(monkeypatch):
     await voice_stt._close_turn_stt(turn)
     assert task.cancelled() and closed == ["stt"]
     await voice_stt._close_turn_stt(None)  # nothing built: nothing to do
+
+
+# ---------- final review C1: a segment that never commits must not lead the next whole turn ----------
+
+ANSWER = [0] + _aseg(" em chào anh") + [2] + _aseg(" em là Minh")  # 1.2 s of answer audio
+ANSWER_TEXT = "em chào anh em là Minh"
+
+
+@pytest.mark.parametrize("probe", [True, False], ids=["probe", "no_probe"])
+async def test_a_cough_that_came_back_empty_does_not_lead_the_next_turn(monkeypatch, probe):
+    """Cough, its STT returns nothing (no FINAL, no commit), 3 s of silence, then a two-segment answer: the whole turn
+    hears the answer and a 1 s lead-in only. With the probe the cough is let go as soon as its result is known; without
+    it, at the next START."""
+    stt_, got = WholeSTT(), []
+    _script_audio(monkeypatch, _aseg(None) + [30] + ANSWER)
+    voice = _voice(TurnTranscriber(stt_, language=None), got, segment_stt=FakeProbe() if probe else None)
+    await _run_audio(voice)
+    await _turn(voice, ANSWER_TEXT)
+    assert stt_.seconds == [2.2]  # 1.0 s lead-in + 1.2 s of answer; 4.7 s with the cough and the silence
+    assert got == [("whole:2200", "no-asr")]
+
+
+async def test_a_dropped_invented_segment_does_not_lead_the_next_turn(monkeypatch, caplog):
+    stt_, got = WholeSTT(), []
+    _script_audio(monkeypatch, _aseg(" Cảm ơn các bạn đã theo dõi.") + [30] + ANSWER)
+    voice = _voice(TurnTranscriber(stt_, language=None), got, segment_stt=FakeProbe())
+    await _run_audio(voice)
+    await _turn(voice, ANSWER_TEXT)
+    assert any(r.getMessage().startswith("dropped a hallucinated STT transcript") for r in caplog.records)
+    assert stt_.seconds == [2.2]
+    assert got == [("whole:2200", "no-asr")]
+
+
+@pytest.mark.parametrize("probe", [True, False], ids=["probe", "no_probe"])
+async def test_an_empty_segment_inside_a_turn_with_words_stays(monkeypatch, probe):
+    """A cough between two kept segments is part of the open turn: nothing is dropped."""
+    stt_, got = WholeSTT(), []
+    _script_audio(monkeypatch, _aseg(" em chào anh") + [2] + _aseg(None, 3) + [2] + _aseg(" em là Minh"))
+    turn = TurnTranscriber(stt_, language=None)
+    voice = _voice(turn, got, segment_stt=FakeProbe() if probe else None)
+    await _run_audio(voice)
+    await _turn(voice, ANSWER_TEXT)
+    assert stt_.seconds[-1] == 1.7
+    assert got == [("whole:1700", "no-asr")]
+
+
+async def test_an_empty_segment_after_a_reset_drops_nothing_of_the_new_buffer(monkeypatch):
+    """The empty segment ended before the take: its audio went with the old buffer, the new one is left alone."""
+    fake = FakeTurnStt()
+    _script_audio(monkeypatch, _aseg(None) + [2, _ev(_S)])
+    voice = _voice(fake, [])
+    gen = voice.stt_node(_audio(), None)
+    await gen.__anext__()  # START
+    await gen.__anext__()  # END: no FINAL will come
+    await _turn(voice, "")  # LiveKit commits nothing: take() resets (a new buffer)
+    fake.calls.clear()
+    _ = [e async for e in gen]  # the next START shows the segment was empty
+    assert fake.calls == ["push", "push", "start"]
+
+
+# ---------- final review I2: the fix runs in the whole-turn run, never on the commit path ----------
+
+async def test_the_whole_turn_fix_runs_before_the_commit(monkeypatch, caplog):
+    _script_audio(monkeypatch, _aseg(SEG1) + [2] + _aseg(SEG2))
+    fixer, got = FakeFixer(), []
+    voice = _voice(TurnTranscriber(WholeSTT(WHOLE), language=None), got, fixer=fixer)
+    await _run_audio(voice)
+    assert fixer.calls[-1][0] == WHOLE and fixer.counted == [True, True, False]  # the whole fix is not "in flight"
+    n = len(fixer.calls)
+    fixer.gate = asyncio.Event()  # any fix awaited from here on would hang the turn
+    await _turn(voice, _livekit_text(" em dùng FastAPI", SEG2))
+    assert len(fixer.calls) == n
+    assert got[0][0] == "em dùng FastAPI bằng async ạ"
+
+
+async def test_a_slow_whole_turn_fix_falls_back(monkeypatch, caplog):
+    _script_audio(monkeypatch, _aseg(SEG1) + [2] + _aseg(SEG2))
+    fixer, got = FakeFixer(), []
+    fixer.whole_gate = asyncio.Event()  # the whole turn's fix hangs; the segments' fixes do not
+    voice = _voice(TurnTranscriber(WholeSTT(WHOLE), language=None), got, fixer=fixer)
+    await _run_audio(voice)
+    fixed = _livekit_text(" em dùng FastAPI", SEG2)
+    await _turn(voice, fixed)
+    text, asr = got[0]
+    assert text == fixed and len(asr) == 2  # the joined segments, as without the whole turn
+    assert any(r.getMessage() == "turn stt: fallback (late_fix)" for r in caplog.records)
+
+
+# ---------- final review I4: one long segment gets the whole-turn STT too ----------
+
+async def test_one_long_segment_uses_the_whole_turn(monkeypatch, caplog):
+    stt_, got = WholeSTT(), []
+    _script_audio(monkeypatch, _aseg(" em chào anh", 50))
+    voice = _voice(TurnTranscriber(stt_, language=None), got)
+    await _run_audio(voice)
+    await _turn(voice, "em chào anh")
+    assert got == [("whole:5000", "no-asr")]
+
+    _script_audio(monkeypatch, _aseg(" em là Minh", 20))
+    await _run_audio(voice)
+    await _turn(voice, "em là Minh")
+    assert got[-1] == ("em là Minh", "no-asr")
+    assert any(r.getMessage() == "turn stt: fallback (single)" for r in caplog.records)
+
+
+async def test_with_the_probe_an_empty_result_is_let_go_before_the_next_start(monkeypatch):
+    """No waiting for the next START (which may come after more than ``MAX_TURN_AUDIO_S`` of silence): the first frame
+    after the empty result lets the buffer go; while the request runs, nothing happens."""
+    probe, fake = FakeProbe(in_flight=1), FakeTurnStt()
+    _script_audio(monkeypatch, _aseg(None, 1) + [1, lambda: setattr(probe, "in_flight", 0), 2, _ev(_S)])
+    voice = _voice(fake, [], segment_stt=probe)
+    await _run_audio(voice)
+    assert fake.calls == ["start", "push", "end", "push", "push", "discard", "push", "start"]

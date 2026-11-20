@@ -174,6 +174,20 @@ async def test_in_flight_counts_running_fixes_and_resets_on_cancel():
     assert f.in_flight == 0
 
 
+async def test_an_uncounted_fix_never_shows_in_flight():
+    # bản cả lượt sửa chữ ở nền, trước lúc LiveKit giao lượt: không được tính là "STT đang chạy" (review cuối 20/11)
+    f = await _fixer(["pandas"], corrector=FakeCorrector(sleep=5), llm_timeout_s=5, total_cap_s=10)
+    t = asyncio.create_task(f.fix(SENTENCE, count_in_flight=False))
+    await asyncio.sleep(0.05)
+    assert not t.done() and f.in_flight == 0
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    assert f.in_flight == 0
+    r = await (await _fixer(["FastAPI"])).fix("em dùng phát a pi", count_in_flight=False)
+    assert r.text == "em dùng FastAPI"
+
+
 async def test_in_flight_is_zero_after_a_normal_fix():
     f = await _fixer(["FastAPI"])
     await f.fix("em dùng phát a pi")
