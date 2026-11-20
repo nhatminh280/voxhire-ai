@@ -37,6 +37,7 @@ from app.contracts import (
     SessionType,
     SlowJob,
     TranscriptTurn,
+    TurnPart,
 )
 from app.orchestrator.config import TimingRules
 from app.orchestrator.utterance import is_unclear
@@ -221,8 +222,10 @@ def _expect(c: InterviewContext, *states: InterviewState) -> None:
         raise Rejected(f"'{c.state.value}' does not accept this event (allowed in: {allowed})")
 
 
-def _append_turn(c: InterviewContext, role: str, text: str, ts: float, name: str | None = None) -> int:
-    c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c), name=name))
+def _append_turn(c: InterviewContext, role: str, text: str, ts: float, name: str | None = None,
+                 parts: list[TurnPart] | None = None) -> int:
+    c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c), name=name,
+                                             parts=list(parts or [])))
     return len(c.transcript.turns) - 1
 
 

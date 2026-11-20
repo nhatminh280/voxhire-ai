@@ -41,7 +41,7 @@ def test_empty_configured_key_never_matches():
 
 def test_lists_are_disjoint_and_match_the_spec():
     assert BACKEND_EVENTS_V2.isdisjoint(WORKER_EVENTS_V2)
-    assert len(BACKEND_EVENTS_V2) == 12 and len(WORKER_EVENTS_V2) == 13
+    assert len(BACKEND_EVENTS_V2) == 12 and len(WORKER_EVENTS_V2) == 14
     for internal in ("worker_lost", "evaluation_done", "code_snapshot", "signal_received", "agent_failed"):
         assert internal not in BACKEND_EVENTS_V2 | WORKER_EVENTS_V2
 

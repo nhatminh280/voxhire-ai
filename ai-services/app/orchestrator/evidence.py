@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from app.contracts import EvidenceFlag, ProctorEpisode, ScoreCard, TranscriptContract
+from app.contracts import EvidenceFlag, ProctorEpisode, ScoreCard, TranscriptContract, post_session_text
 
 
 def _norm(text: str) -> str:
@@ -46,14 +46,15 @@ def answer_window(transcript: TranscriptContract, turn_index: int) -> tuple[floa
 
 
 def evidence_flags(transcript: TranscriptContract, scorecard: ScoreCard,
-                   episodes: list[ProctorEpisode]) -> list[EvidenceFlag]:
+                   episodes: list[ProctorEpisode], report_texts: dict[str, str] | None = None) -> list[EvidenceFlag]:
+    """``report_texts``: the re-transcribed pieces; a quote is located in the post-session text the Inspector read."""
     flags: list[EvidenceFlag] = []
     for comp in scorecard.competencies:
         quote = comp.evidence or ""
         if not _norm(quote):
             continue
         idx = next((i for i, t in enumerate(transcript.turns)
-                    if t.role == "candidate" and _holds(quote, t.content)), None)
+                    if t.role == "candidate" and _holds(quote, post_session_text(t, report_texts or {}))), None)
         if idx is None:
             continue
         start, end = answer_window(transcript, idx)

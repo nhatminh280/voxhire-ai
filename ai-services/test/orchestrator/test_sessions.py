@@ -703,6 +703,48 @@ async def test_held_lines_apply_once_in_arrival_order(store, clock):
     assert lines.count("em nộp bài nhé dạ độ phức tạp O(n) ạ") == 1 and store._held == {}
 
 
+async def _held_then_answered(store, clock, early, answer):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)  # the review question waits in the outbox
+    await store.send("i1", early)  # held, the question goes out
+    assert store._held == {"i1": [early["text"]]}
+    await store.send("i1", answer)
+    assert store._held == {} and store._held_parts == {}
+    turns = [t for t in (await _state(store)).transcript.turns if t.role == "candidate"]
+    assert len(turns) == 1
+    return turns[0]
+
+
+async def test_held_lines_carry_their_parts(store, clock):
+    early = {**EARLY, "parts": [{"ref": "a1", "text": "em nộp bài nhé"}]}
+    answer = {**ANSWER, "parts": [{"ref": "a2", "text": "dạ độ phức tạp"}, {"ref": "a3", "text": "O(n) ạ"}]}
+    turn = await _held_then_answered(store, clock, early, answer)
+    assert turn.content == "em nộp bài nhé dạ độ phức tạp O(n) ạ"
+    assert [(p.ref, p.text) for p in turn.parts] == [
+        ("a1", "em nộp bài nhé"), ("a2", "dạ độ phức tạp"), ("a3", "O(n) ạ")]
+    assert " ".join(p.text for p in turn.parts) == turn.content
+
+
+async def test_a_held_line_without_parts_is_one_piece_with_no_ref(store, clock):
+    answer = {**ANSWER, "parts": [{"ref": "a2", "text": "dạ độ phức tạp O(n) ạ"}]}
+    turn = await _held_then_answered(store, clock, EARLY, answer)
+    assert [(p.ref, p.text) for p in turn.parts] == [(None, "em nộp bài nhé"), ("a2", "dạ độ phức tạp O(n) ạ")]
+
+
+async def test_held_lines_with_no_parts_at_all_stay_legacy(store, clock):
+    turn = await _held_then_answered(store, clock, EARLY, ANSWER)
+    assert turn.parts == []
+
+
+async def test_held_line_applied_alone_at_candidate_left_keeps_its_parts(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", {**EARLY, "parts": [{"ref": "a1", "text": "em nộp bài nhé"}]})
+    await store.send("i1", {"type": "candidate_left"})
+    turns = [t for t in (await _state(store)).transcript.turns if t.role == "candidate"]
+    assert [(p.ref, p.text) for p in turns[0].parts] == [("a1", "em nộp bài nhé")]
+
+
 async def test_two_early_lines_both_held(store, clock):
     await _in_coding(store, clock)
     await _review_reaches_worker_first(store, clock)

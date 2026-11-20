@@ -21,6 +21,7 @@ from app.contracts import (
     RequestAgentTurn,
     Say,
     SessionPhase,
+    TurnPart,
 )
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm.common import (
@@ -249,6 +250,9 @@ def _merge_into_last(c: InterviewContext, e: CandidateSpoke) -> int | None:
         c.qa_last_asked = False
     n = len(turns) - last - 1
     del turns[last + 1:]
+    if turns[last].parts or e.parts:  # pieces stay in order; a side without pieces is one piece nobody can revise
+        turns[last].parts = (turns[last].parts or [TurnPart(ref=None, text=turns[last].content)]) \
+            + (e.parts or [TurnPart(ref=None, text=e.text)])
     turns[last].content += " " + e.text
     turns[last].ts = e.ts
     return n
@@ -259,14 +263,14 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
     if silent(c):
         if not observe(c):
             raise Rejected("an oa session has no conversation")
-        _append_turn(c, "candidate", e.text, e.ts)  # quan_sat: only the transcript, nobody answers
+        _append_turn(c, "candidate", e.text, e.ts, parts=e.parts)  # quan_sat: only the transcript, nobody answers
         _log_asr(c, e)
         c.last_candidate_at = e.ts
         return []
     if c.state == S.in_closing:
         retracted = _merge_into_last(c, e) if e.merge else None  # M8: one question in fragments, one answer
         if retracted is None:
-            _append_turn(c, "candidate", e.text, e.ts)
+            _append_turn(c, "candidate", e.text, e.ts, parts=e.parts)
         _log_asr(c, e)
         c.last_candidate_at, c.silence_due = e.ts, None
         head: list[Effect] = [ReplyRetracted(lines=retracted)] if retracted else []
@@ -276,7 +280,7 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
     retracted = _merge_into_last(c, e) if e.merge else None
     if retracted is None:
-        _append_turn(c, "candidate", e.text, e.ts)
+        _append_turn(c, "candidate", e.text, e.ts, parts=e.parts)
     _log_asr(c, e)
     effects = _react_to_speech(c, e, r, answers_review, c.transcript.turns[-1].content)
     return [ReplyRetracted(lines=retracted), *effects] if retracted else effects

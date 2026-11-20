@@ -11,7 +11,7 @@ mọi mốc thời gian lấy từ `event.ts`. Trước khi xử lý sự kiện
 ## Phase -> file
 | File | Nội dung |
 |---|---|
-| `lifecycle.py` | Vòng đời chung: `_start`..`_link_ready` (v1), `_joined`, `_precheck`, `_left`/`_rejoined`/`_continue`, `_to_awaiting_hr`, `_hr`/`_hr_v2` (HR quyết), `_worker_lost`, `_evaluation_done` / `_evaluation_failed` + `evidence_due` (v2 `evaluating` có hạn, job chấm), `_review_submitted`, `_advance` + `_on_deadline` (hạn) |
+| `lifecycle.py` | Vòng đời chung: `_start`..`_link_ready` (v1), `_joined`, `_precheck`, `_left`/`_rejoined`/`_continue`, `_to_awaiting_hr`, `_hr`/`_hr_v2` (HR quyết), `_worker_lost`, `_worker_closed`, `_transcript_revised` (chữ chép lại cho báo cáo, nhận đến job chấm đầu), `_evaluation_done` / `_evaluation_failed` + `evidence_due` (v2 `evaluating` có hạn, job chấm), `_review_submitted`, `_advance` + `_on_deadline` (hạn) |
 | `phase1_oa.py` | Phase 1 OA: quiz (`_quiz_answered`), `_submitted`, từng bài code (`_start_problem`, `_submit_problem`), `_snapshot`, `_code_run`, `_judge_result` |
 | `phase2_ai.py` | Phase 2 chế độ AI: `_spoke`, `_agent_turn`, `_agent_spoke`, `_mic`, nhắc im lặng / micro, `_qa_time_up`, `_hr_question` |
 | `quan_sat.py` | Phase 2 người + Phase 3 (AI không nói): `_interviewer_spoke`, `_section_switched`, `_end_requested`, trần giờ (`_observe_warn`) |

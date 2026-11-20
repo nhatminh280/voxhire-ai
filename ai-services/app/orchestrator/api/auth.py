@@ -33,7 +33,7 @@ BACKEND_EVENTS_V2 = frozenset({
 WORKER_EVENTS_V2 = frozenset({
     "candidate_joined", "candidate_left", "candidate_rejoined", "tick", "candidate_spoke", "agent_spoke",
     "candidate_mic", "interviewer_joined", "interviewer_left", "interviewer_spoke", "proctor_checkpoints",
-    "worker_closed", "worker_degraded",
+    "worker_closed", "worker_degraded", "transcript_revised",
 })
 
 # 2.1: ``actor.kind`` allowed per event type (the BE fills ``actor`` from the authenticated user).
@@ -56,6 +56,7 @@ SESSION_EVENTS: dict[str, frozenset[tuple[str, str | None]]] = {
     "agent_spoke": frozenset({("screening", "ai")}),
     "candidate_mic": frozenset({("screening", "ai")}),
     "candidate_spoke": frozenset({("screening", "ai"), ("screening", "quan_sat"), ("human", "quan_sat")}),
+    "transcript_revised": frozenset({("screening", "ai")}),
     "judge_result": frozenset({("oa", None), ("human", "quan_sat")}),
     "section_switched": frozenset({("human", "quan_sat")}),
     "end_requested": frozenset({("screening", "quan_sat"), ("human", "quan_sat")}),

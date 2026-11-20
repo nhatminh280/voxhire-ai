@@ -172,6 +172,7 @@ class InterviewContext(BaseModel):
     judge_results: dict[str, JudgeRecord] = Field(default_factory=dict)  # v2: newest judge result per closed problem (key = index as str); not a live field
     proctor_checkpoints: list[ProctorCheckpoint] = Field(default_factory=list)  # v2: silent marks by ``checkpoint_id``, first-seen order; not a live field
     worker_closed: list[WorkerClosedRecord] = Field(default_factory=list)  # v2: jobs that closed, newest 50; not a live field
+    report_texts: dict[str, str] = Field(default_factory=dict)  # v2: re-transcribed piece text by part ``ref`` (``transcript_revised``), at most REPORT_TEXTS_MAX; the post-session text only, not a live field
     report_v2: ReportV2 | None = None      # v2: the newest report HR reads (built when a grading is applied; not a live field)
     checkpoint_decisions: dict[str, CheckpointDecisionValue] = Field(default_factory=dict)  # v2: HR's call per ``checkpoint_id``; not a live field
     reviewed_by: str | None = None         # v2: ``"kind:id"`` of whoever decided a mark last (not a live field)

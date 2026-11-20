@@ -38,7 +38,9 @@ from app.contracts import (
     SlowJob,
     Start,
     TimerWarning,
+    REPORT_TEXTS_MAX,
     TranscriptContract,
+    TranscriptRevised,
     WorkerClosed,
     WorkerClosedRecord,
     WorkerDegraded,
@@ -560,6 +562,22 @@ def _worker_closed(c: InterviewContext, e: WorkerClosed, r: TimingRules) -> list
     return []
 
 
+def _transcript_revised(c: InterviewContext, e: TranscriptRevised, r: TimingRules) -> list[Effect]:
+    """v2: the re-transcribed text of one candidate piece, kept by ``ref`` for the post-session text (evidence, report,
+    ``session.transcript_ready``); the live text in the transcript is never touched. Refused once the first grading job
+    was issued (``evidence_version`` counts from that moment), so the grade and the quotes of the report read the same
+    text; refused when ``REPORT_TEXTS_MAX`` pieces are already kept (a piece already there may still be replaced).
+    No effect: silent in every state."""
+    if not is_v2(c):
+        raise Rejected("transcript_revised is for v2 sessions")
+    if c.evidence_version >= 1 or grading_job(c) is not None:
+        raise Rejected("transcript_revised is late: grading already started")
+    if e.ref not in c.report_texts and len(c.report_texts) >= REPORT_TEXTS_MAX:
+        raise Rejected("transcript_revised is full: too many revised pieces")
+    c.report_texts[e.ref] = e.text
+    return []
+
+
 def _recording_ready(c: InterviewContext, e: RecordingReady, r: TimingRules) -> list[Effect]:
     """v2 (spec 5.1): the egress finished. Only while ``evaluating`` / ``completed``; the newest one is kept.
     The URLs are secrets: nothing here logs them, and the rejection text carries no value.
@@ -645,7 +663,7 @@ def _evaluation_done(c: InterviewContext, e: EvaluationDone, r: TimingRules) -> 
     if e.risk is None:
         raise Rejected("a v1 evaluation carries the Proctor's risk")
     c.evaluation, c.risk = e.evaluation, e.risk
-    c.evidence_flags = evidence_flags(c.transcript, e.evaluation.scorecard, e.risk.episodes)
+    c.evidence_flags = evidence_flags(c.transcript, e.evaluation.scorecard, e.risk.episodes, c.report_texts)
     c.report = build_report(c)
     if e.risk.episodes:
         c.state = S.awaiting_review  # a human reviews the flagged episodes on video (#14, #21)

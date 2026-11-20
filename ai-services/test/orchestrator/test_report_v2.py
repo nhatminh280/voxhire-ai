@@ -27,7 +27,9 @@ from app.contracts import (
     Tick,
     Track,
     TranscriptContract,
+    TranscriptRevised,
     TranscriptTurn,
+    TurnPart,
 )
 from app.agents.inspector.domain.report import build_markdown
 from app.orchestrator.adapters.mock import mock_ports
@@ -784,6 +786,27 @@ def test_first_report_sends_transcript_ready_then_report_ready():
     cite = ready["data"]["report"]["criteria"][0]["citations"][0]
     assert transcript["data"]["transcript"][cite["turn"]]["text"].startswith(QUOTE_A)
     assert all(h["application_id"] == "app-1" and h["session_id"] == SID for h in hooks)
+
+
+def test_transcript_ready_webhook_sends_post_session_text_and_no_parts():
+    live = QUOTE_A + " rồi đo lại bằng explain."
+    revised = "Em dùng index cho cột email, rồi đo lại bằng EXPLAIN ANALYZE."
+    c = _ended_with_transcript()
+    turns = list(c.transcript.turns)
+    pieces = [TurnPart(ref="p1", text=QUOTE_A), TurnPart(ref="p2", text="rồi đo lại bằng explain.")]
+    turns[1] = turns[1].model_copy(update={"parts": pieces})
+    c = c.model_copy(update={"transcript": c.transcript.model_copy(update={"turns": turns})})
+    c = v2_apply(c, TranscriptRevised(ts=SCREENING_END + 1, ref="p1", text="Em dùng index cho cột email,"),
+                 TranscriptRevised(ts=SCREENING_END + 2, ref="p2", text="rồi đo lại bằng EXPLAIN ANALYZE."))
+    c = _graded(c, SCREENING_END + WAIT)
+    done, hooks = _run(c, _done(c, SCREENING_END + 60, evaluation=_evaluation()))
+    transcript = next(h for h in hooks if h["type"] == "session.transcript_ready")["data"]["transcript"]
+    assert transcript[1]["text"] == revised  # the post-session text, not the live one
+    assert done.transcript.turns[1].content == live  # the live text is still what was said
+    assert all("parts" not in t for t in transcript)  # the wire shape is unchanged
+    assert set(transcript[1]) == {"turn", "speaker", "name", "text", "start_s", "end_s", "section"}
+    ready = next(h for h in hooks if h["type"] == "report.ready")["data"]["report"]
+    assert "parts" not in str(ready) and "report_texts" not in str(ready)
 
 
 def test_late_judge_regrade_sends_report_updated_judge_late():

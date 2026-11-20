@@ -15,6 +15,7 @@ from app.contracts.assignment import AssignmentContract
 from app.contracts.proctoring import ProctorCheckpoint, ProctorEpisode, ProctorSignal, RiskScore
 from app.contracts.evaluation import EvaluationContract, IntegrityReview
 from app.contracts.report_v2 import CheckpointDecisionValue
+from app.contracts.transcript import PART_REF_PATTERN, TurnPart
 from app.contracts.session_v2 import ASR_MAX_SEGMENTS, AsrSegment, QuestionDraft, TestFailure, _JudgeData, clean_asr
 
 
@@ -129,11 +130,20 @@ class CandidateSpoke(_Event):
     merge: bool = False
     # ASR fixer: the raw STT segments behind ``text`` and what was replaced; None when the worker sends none
     asr: list[AsrSegment] | None = Field(None, max_length=ASR_MAX_SEGMENTS)
+    # The committed pieces of ``text`` (each with the ref a later ``transcript_revised`` names); None: the worker sends none
+    parts: list[TurnPart] | None = Field(None, max_length=20)
 
     @field_validator("asr", mode="before")
     @classmethod
     def _clean_asr(cls, value: Any) -> Any:
         return clean_asr(value)  # oversize asr is trimmed, malformed asr dropped: never a reason to refuse the turn
+
+    @model_validator(mode="after")
+    def _parts_match_text(self) -> "CandidateSpoke":
+        # pieces that do not add up to ``text`` are not trusted: the text stands as one piece nobody can revise
+        if self.parts is not None and " ".join(p.text for p in self.parts) != self.text:
+            self.parts = [TurnPart(ref=None, text=self.text)]
+        return self
 
 
 INTERVIEWER_ID_PATTERN = r"^(iv|hr)-[A-Za-z0-9_.-]{1,160}$"  # spec 6.2: the interviewer's LiveKit identity
@@ -364,6 +374,16 @@ class WorkerClosed(_Event):
     job_id: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
+class TranscriptRevised(_Event):
+    """Worker (v2): the re-transcribed text of one committed piece (``ref`` of a ``candidate_spoke`` part), for the
+    post-session text only (the evidence, the report, ``session.transcript_ready``). Kept until the first grading job is
+    issued; the live conversation never sees it. Never changes the state and makes nobody speak."""
+
+    type: Literal["transcript_revised"] = "transcript_revised"
+    ref: str = Field(..., pattern=PART_REF_PATTERN)
+    text: str = Field(..., max_length=4000)
+
+
 RecordingUrl = Annotated[str, StringConstraints(pattern=r"^https?://", max_length=2048)]
 
 
@@ -415,7 +435,7 @@ Event = Annotated[
         ReviewSubmitted, EvaluationDone, EvaluationFailed, AgentFailed, Tick, AgentSpoke, CandidateMic,
         HrQuestionAdded, WorkerDegraded, WorkerLost, JobLost, CandidateRejoinStarted, JudgeResult,
         EndRequested, SectionSwitched, InterviewerJoined, InterviewerLeft, InterviewerSpoke,
-        ProctorCheckpoints, WorkerClosed, RecordingReady,
+        ProctorCheckpoints, WorkerClosed, RecordingReady, TranscriptRevised,
     ],
     Field(discriminator="type"),
 ]
@@ -429,7 +449,7 @@ EXTERNAL_EVENTS = frozenset({
     "signal_received", "hr_decision", "review_submitted", "agent_failed", "tick", "agent_spoke",
     "candidate_mic", "hr_question_added", "worker_degraded", "candidate_rejoin_started", "judge_result",
     "end_requested", "section_switched", "interviewer_joined", "interviewer_left", "interviewer_spoke",
-    "proctor_checkpoints", "worker_closed", "recording_ready",
+    "proctor_checkpoints", "worker_closed", "recording_ready", "transcript_revised",
 })
 # Events only the SessionStore makes (the sweeper); never from HTTP, a scenario file or the manual prompt.
 STORE_EVENTS = frozenset({"worker_lost", "job_lost"})

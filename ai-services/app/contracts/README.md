@@ -15,7 +15,7 @@ Mọi tin đi giữa các thành phần là một model ở đây. Từng là m�
 | `enums.py`, `values.py` | enum, giá trị nhỏ (`Competency`, `JdSkill`) |
 | `planning.py` | `PlanContract`, `AssignmentDirective`, `HrOverrides` |
 | `assignment.py` | `QuizQuestion`, `QaQuestion`, `CodingProblem`, `AssignmentContract` |
-| `transcript.py` | `TranscriptTurn`, `TranscriptContract` |
+| `transcript.py` | `TranscriptTurn` (+ `parts: [TurnPart]`, các mảnh ứng viên), `TranscriptContract`, `post_session_text` (chữ sau buổi: mảnh chép lại ghép với mảnh sống) |
 | `proctoring.py` | `ProctorSignal`, `ProctorCheckpoint`, `RiskScore` |
 | `evaluation.py` | `EvaluationContract`, `ScoreCard`, `FinalReport` |
 | `evidence.py` | `SessionEvidence` (bằng chứng của một buổi v2 cho người chấm; không tên ứng viên) |

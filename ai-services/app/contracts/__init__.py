@@ -63,6 +63,10 @@ from app.contracts.assignment import (  # noqa: F401
 )
 from app.contracts.transcript import (  # noqa: F401
     TranscriptTurn,
+    TurnPart,
+    post_session_text,
+    PART_REF_PATTERN,
+    REPORT_TEXTS_MAX,
     TranscriptContract,
 )
 from app.contracts.proctoring import (  # noqa: F401
@@ -200,6 +204,7 @@ from app.contracts.events import (  # noqa: F401
     JobLost,
     ProctorCheckpoints,
     WorkerClosed,
+    TranscriptRevised,
     RecordingUrl,
     RecordingComposite,
     RecordingTrack,

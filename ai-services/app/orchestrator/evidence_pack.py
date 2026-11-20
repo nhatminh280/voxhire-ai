@@ -30,6 +30,7 @@ from app.contracts import (
     EndReason,
     InterviewContext,
     SessionEvidence,
+    post_session_text,
 )
 from app.orchestrator.background.webhooks import answer_record, t0_of
 from app.orchestrator.fsm import ai_speaks, planned_qa
@@ -105,7 +106,8 @@ def _transcript(ctx: InterviewContext, t0: float) -> list[EvidenceTurn]:
     for i, turn in enumerate(ctx.transcript.turns):
         start = turn.ts if turn.ts is None else min(turn.ts, first_heard.get(i, turn.ts))
         out.append(EvidenceTurn(
-            turn=i, speaker=turn.role, name=turn.name if turn.role == "interviewer" else None, text=turn.content,
+            turn=i, speaker=turn.role, name=turn.name if turn.role == "interviewer" else None,
+            text=post_session_text(turn, ctx.report_texts),
             start_s=_secs(t0, start), end_s=_secs(t0, turn.ts),
             section=turn.phase.value if turn.phase is not None else None,
         ))

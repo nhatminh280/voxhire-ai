@@ -72,6 +72,7 @@ from app.orchestrator.fsm.lifecycle import (
     remaining_s,
     _review_submitted,
     _start,
+    _transcript_revised,
     _worker_closed,
     _worker_degraded,
     WORKER_LOST,
@@ -281,6 +282,7 @@ _HANDLERS: dict[str, Handler] = {
     "job_lost": _job_lost,
     "proctor_checkpoints": _proctor_checkpoints,
     "worker_closed": _worker_closed,
+    "transcript_revised": _transcript_revised,
     "recording_ready": _recording_ready,
     "candidate_rejoin_started": _rejoin_started,
 }

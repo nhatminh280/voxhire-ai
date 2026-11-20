@@ -374,6 +374,7 @@ async def test_reused_event_id_with_other_body_returns_old_reply(store):
 @pytest.mark.parametrize("session_type,event", [
     ("screening", {"type": "quiz_answered", "index": 0, "choice": "A", "event_id": "b-1"}),
     ("oa", {"type": "hr_question_added", "id": "q9", "text": "hoi them", "phase": "qa", "event_id": "b-1"}),
+    ("oa", {"type": "transcript_revised", "ref": "a1", "text": "x", "event_id": "b-1"}),
 ])
 async def test_event_not_for_session_type_is_bad_request(store, session_type, event):
     spec = make_spec(session_type)
@@ -507,3 +508,19 @@ async def test_view_last_seq_is_the_newest_webhook_seq(store):
     assert (await store.get(SID)).last_seq == view.last_seq
     again = await store.send(SID, PRECHECK)
     assert again.last_seq >= view.last_seq
+
+
+async def test_transcript_revised_through_the_store_keeps_the_live_text(store):
+    await _in_qa(store)
+    spoke = {"type": "candidate_spoke", "text": "em dùng ai pi", "event_id": "w-1",
+             "parts": [{"ref": "a1", "text": "em dùng"}, {"ref": "a2", "text": "ai pi"}]}
+    await store.send(SID, spoke, caller="worker")
+    view = await store.send(SID, {"type": "transcript_revised", "ref": "a2", "text": "API", "event_id": "w-2"},
+                            caller="worker")
+    assert view.rejected == []
+    ctx = await _state(store, SID)
+    turn = next(t for t in reversed(ctx.transcript.turns) if t.role == "candidate")
+    assert turn.content == "em dùng ai pi" and ctx.report_texts == {"a2": "API"}
+    assert [(p.ref, p.text) for p in turn.parts] == [("a1", "em dùng"), ("a2", "ai pi")]
+    assert "parts" not in view.model_dump() and "report_texts" not in view.model_dump()
+    assert "parts" not in str(await store.asr_log(SID))  # the dev route shows ``text`` only

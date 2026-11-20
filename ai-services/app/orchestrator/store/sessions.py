@@ -43,6 +43,7 @@ from app.contracts import (
     SessionEvidence,
     SlowJob,
     TranscriptTurn,
+    TurnPart,
     Variant,
     clean_asr,
     session_body_hash,
@@ -237,6 +238,8 @@ class SessionStore(SweepMixin):
         self._held_at: dict[str, float] = {}
         # ASR segments (dicts) of the held lines, flat in arrival order; present only when a held line had any.
         self._held_asr: dict[str, list[dict]] = {}
+        # Pieces (``TurnPart``) of the held lines, flat in arrival order: a line sent without pieces is one piece with no ref.
+        self._held_parts: dict[str, list[TurnPart]] = {}
         # C1: ids whose ``open_sessions`` row could not be written (the registry was down); ``sweep_due`` writes
         # them again first, so one failed write cannot strand a session. In memory: a restart reads the registry.
         self._unindexed: set[str] = set()
@@ -416,15 +419,19 @@ class SessionStore(SweepMixin):
                     # before the deadline fires (it may end the session) or the candidate leaves
                     at = min(now, ctx.deadline - _HELD_EPS_S) if due else now
                     text, held_asr = self._take_held(interview_id)
+                    held_parts = self._take_held_parts(interview_id)
                     body = {"type": "candidate_spoke", "text": text,
                             "ts": max(at, self._held_at.pop(interview_id, at))}
                     first = self._parse(body)  # without asr: a held line is never lost over audit data
                     if held_asr:
                         first = first.model_copy(update={"asr": clean_asr(held_asr)})
+                    if held_parts is not None:
+                        first = first.model_copy(update={"parts": held_parts})
                 elif ev.type == "candidate_spoke" and not due and self._line_pending(interview_id, ctx) \
                         and (ctx.state == S.in_qa or (ctx.state == S.in_coding and ctx.post_problem_open)):
                     # I1: hand over the queued question first; this line waits (not applied, not lost)
                     self._held.setdefault(interview_id, []).append(ev.text)
+                    self._held_parts.setdefault(interview_id, []).extend(ev.parts or [TurnPart(ref=None, text=ev.text)])
                     if ev.asr:
                         held = self._held_asr.setdefault(interview_id, [])
                         held.extend(x.model_dump(mode="json") for x in ev.asr)
@@ -435,12 +442,16 @@ class SessionStore(SweepMixin):
                 elif ev.type == "candidate_spoke" and interview_id in self._held:
                     self._held_at.pop(interview_id, None)
                     text, held_asr = self._take_held(interview_id, ev.text)
-                    update: dict[str, Any] = {"text": text}
+                    held_parts = self._take_held_parts(interview_id, ev.parts or [TurnPart(ref=None, text=ev.text)])
+                    update: dict[str, Any] = {"text": text, "parts": held_parts}  # held pieces, then this event's own
                     asr = clean_asr(held_asr + [x.model_dump(mode="json") for x in ev.asr or []])
                     if asr:  # held segments first, then this event's own, trimmed to the cap
                         update["asr"] = asr
                     ev = ev.model_copy(update=update)
                     event = {**event, "text": ev.text}
+                    event.pop("parts", None)
+                    if held_parts is not None:
+                        event["parts"] = [x.model_dump(mode="json") for x in held_parts]
                     if asr:
                         event["asr"] = [x.model_dump(mode="json") for x in asr]
             if ev.type == "tick" and self._skip_idle_ticks and first is None:  # a due deadline is never idle
@@ -466,6 +477,9 @@ class SessionStore(SweepMixin):
                         trace += await asyncio.to_thread(session.send, extra)
                 started = await self._start_jobs(interview_id, session, trace)
                 view = await self._view(session, trace=trace, action_filter=action_filter, index=True)
+                if ev.type == "transcript_revised":  # the outcome only (stored, or why not) and the size, never the words
+                    logger.info("session %s transcript revised: %s, %d chars", interview_id,
+                                view.rejected[0] if view.rejected else "stored", len(ev.text))
                 if not started or backend:
                     return await self._reply(interview_id, view, backend=backend, event_id=ev.event_id)
                 taken = self._deliver(interview_id, view, backend=False)
@@ -604,7 +618,7 @@ class SessionStore(SweepMixin):
         """Drop the memory the store keeps for ``sid`` (not its lock: a call queued on it must meet the same lock as a
         later ``create_v2``; nor ``_waiting``, which the waiting call itself counts down). A worker call still waiting for
         its turn is woken: it finds no checkpoint, saves no reply and ends with ``KeyError``."""
-        for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._webhook_hw, self._indexed,
+        for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._held_parts, self._webhook_hw, self._indexed,
                        self._watch, self._turn_jobs, self._views, self._queued, self._enqueue_failures):
             per_id.pop(sid, None)
         for ids in (self._unindexed, self._unsynced, self._ungraded, self._finished_marked):
@@ -767,6 +781,7 @@ class SessionStore(SweepMixin):
             self._held.pop(interview_id, None)
             self._held_at.pop(interview_id, None)
             self._held_asr.pop(interview_id, None)
+            self._held_parts.pop(interview_id, None)
         if backend:
             if view.actions:
                 self._outbox.setdefault(interview_id, []).extend(view.actions)  # no empty entries
@@ -822,6 +837,12 @@ class SessionStore(SweepMixin):
         entries are removed."""
         line = " ".join(self._held.pop(interview_id) + ([text] if text is not None else []))
         return line, self._held_asr.pop(interview_id, [])
+
+    def _take_held_parts(self, interview_id: str, last: list[TurnPart] | None = None) -> list[TurnPart] | None:
+        """Pieces of the held lines plus ``last`` (the closing event's), removed from the hold. ``None`` when no piece has
+        a ref: nobody can revise the turn, so it stays a legacy one (empty ``parts``)."""
+        parts = self._held_parts.pop(interview_id, []) + (last or [])
+        return parts if any(p.ref is not None for p in parts) else None
 
     def _is_idle(self, ctx: InterviewContext, now: float) -> bool:
         due = next_due(ctx, self._rules)
