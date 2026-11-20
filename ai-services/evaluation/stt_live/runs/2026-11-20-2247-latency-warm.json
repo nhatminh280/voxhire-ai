@@ -1,0 +1,1382 @@
+[
+ {
+  "id": "nguoi1_l01",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 27.0,
+  "s": 0.844,
+  "enc_s": 0.0,
+  "bytes": 109941,
+  "hyp": "API đặc lịch của em chậm hẳn vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở log lên xem trước thì thấy một câu SQL với cả bản trong PostgreSQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200 ms. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "nguoi1_l01",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 27.0,
+  "s": 0.901,
+  "enc_s": 0.061,
+  "bytes": 110036,
+  "hyp": "API đặt lịch của em chậm hẳn vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở log lên xem trước thì thấy một câu SQL với cả bản trong PostgreSQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200 ms. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "nguoi1_l01",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 27.0,
+  "s": 1.332,
+  "enc_s": 0.0,
+  "bytes": 864078,
+  "hyp": "API đặt lịch chậm vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở log lên xem trước thì thấy 1 câu SQL với cả bản trong PostgreSQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200 ms. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai 1 lần là rất nguy hiểm."
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 23.7,
+  "s": 0.889,
+  "enc_s": 0.046,
+  "bytes": 96086,
+  "hyp": "Trước khi làm Backend, em phụ gia đình bán các thi dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất phần đơn. Em xây dựng lập trình, em dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật."
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 23.7,
+  "s": 0.982,
+  "enc_s": 0.0,
+  "bytes": 758478,
+  "hyp": "Trước khi làm Backend, em phụ gia đình bán các thi dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất tuần đơn. Em xây dựng lập trình, dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật."
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 23.7,
+  "s": 0.87,
+  "enc_s": 0.0,
+  "bytes": 96225,
+  "hyp": "Trước khi làm Backend, em phụ gia đình bán các thi dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất tuần đơn. Em xây dựng lập trình, em dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 24.18,
+  "s": 1.288,
+  "enc_s": 0.0,
+  "bytes": 773838,
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịch theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matplotlib. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy định kỳ."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 24.18,
+  "s": 0.854,
+  "enc_s": 0.0,
+  "bytes": 98461,
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịch theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matplotlib. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy địch kỳ."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 24.18,
+  "s": 1.057,
+  "enc_s": 0.049,
+  "bytes": 98572,
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịp theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matplotlib. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy địch kỳ."
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 19.74,
+  "s": 0.783,
+  "enc_s": 0.0,
+  "bytes": 80337,
+  "hyp": "Cái này em cân nhắc theo kết thúc dữ liệu, dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian và lợi ích, pandas chạy trên 1 máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50mb một ngày thì em chuyển sang Spark, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 19.74,
+  "s": 0.914,
+  "enc_s": 0.042,
+  "bytes": 80383,
+  "hyp": "Cái này em cân nhắc theo kết thúc dữ liệu, dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian và lợi ích, pandas chạy trên 1 máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50mb một ngày thì em chuyển sang Spark, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 19.74,
+  "s": 0.998,
+  "enc_s": 0.0,
+  "bytes": 631758,
+  "hyp": "Cái này em cân nhắc theo kỹ liệu, dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian và lợi ích, pandas chạy trên 1 máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50mb một ngày thì em chuyển sang Spark, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 26.16,
+  "s": 0.91,
+  "enc_s": 0.056,
+  "bytes": 106560,
+  "hyp": "Với hệ thống RAG, em chia việc đánh giá ra 2 phần, hoặc thì kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm tổng bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào những tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu."
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 26.16,
+  "s": 1.317,
+  "enc_s": 0.0,
+  "bytes": 837198,
+  "hyp": "Với hệ thống RAG, em chia việc đánh giá ra 2 phần, phần thì kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm toàn bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào những tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu."
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 26.16,
+  "s": 0.937,
+  "enc_s": 0.0,
+  "bytes": 106291,
+  "hyp": "Với hệ thống RAG, em chia việc đánh giá ra 2 phần, phần thì kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm tổng bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào những tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu."
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 20.94,
+  "s": 0.976,
+  "enc_s": 0.0,
+  "bytes": 670158,
+  "hyp": "Em phai tôn một mô hình nhỏ ở VTOP 2.1 với chưa tới 500 mô hình dữ liệu. Ban đầu mô hình thật thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ."
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 20.94,
+  "s": 0.977,
+  "enc_s": 0.0,
+  "bytes": 85034,
+  "hyp": "Em phai tôn một mô hình nhỏ bằng VITOP 2.1 với chưa tới 500 mô hình dữ liệu, ban đầu mô hình học thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ."
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 20.94,
+  "s": 0.992,
+  "enc_s": 0.043,
+  "bytes": 85391,
+  "hyp": "Em phai tôn một mô hình nhỏ và vai thấp 2.1 với chưa tới 500 mô hình dữ liệu. Ban đầu mô hình thật thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ."
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 22.08,
+  "s": 0.855,
+  "enc_s": 0.0,
+  "bytes": 89362,
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thường nốt cho thật chuẩn và em làm do việc cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết rong nền bằng React 18 và Tyscript đóng gói tầng Vite. Em dùng Node.js chủ yếu để chạy công cụ đóng gói, còn Frontend thì em chưa tự viết bao giờ. Em thích ngồi với đoạn backend kiểu như thống nhất API trước khi bắt tay vào viết."
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 22.08,
+  "s": 0.832,
+  "enc_s": 0.047,
+  "bytes": 89546,
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thường nốt cho thật chuẩn và em làm gia viên cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết rong nền bằng React 18 và Tyscript đóng gói tầng Vite. Em dùng Node.js chủ yếu để chạy công cụ đóng gói, còn Frontend thì em chưa tự biết bao giờ. Em thích ngồi với đoạn backend kiểu như thống nhất API trước khi bắt tay vào viết."
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 22.08,
+  "s": 0.955,
+  "enc_s": 0.0,
+  "bytes": 706638,
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thận nốt cho thật chuẩn và em làm do việc cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết wrong end bằng React 18 và Tyscript đóng gói bằng Vite. Em dùng Node.js chủ yếu để chạy công cụ đóng gói còn Frontend Server thì em chưa tự viết bao giờ. Em thích ngồi với đòi backend kiểu như thống nhất API trước khi bắt tay vào viết."
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 19.92,
+  "s": 0.745,
+  "enc_s": 0.05,
+  "bytes": 81229,
+  "hyp": "Trang quán chị đăng hẹn của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ Redux mà chỉ chia nhỏ phần dạng thái, sao cho gọn, sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy núm trường cầm."
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 19.92,
+  "s": 0.897,
+  "enc_s": 0.0,
+  "bytes": 637518,
+  "hyp": "Trang quan chị đăng hẹn của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ Redux mà chỉ chia nhỏ phần dạy thái, sao cho gọn, sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy nút trường cầm."
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 19.92,
+  "s": 0.687,
+  "enc_s": 0.0,
+  "bytes": 81571,
+  "hyp": "Trang quán chị đơn hàng của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ Redux mà chỉ chia nhỏ phần dạy thái, sao cho gọn, sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy nút trường cầm."
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 26.16,
+  "s": 0.984,
+  "enc_s": 0.0,
+  "bytes": 837198,
+  "hyp": "Có lần sau khi deploy lên reverse, các bot trong Kubernetes bị khởi động lại liên tục, em không quay lại bảng cũ ngay mà mở Grafana lên xem trước, thì thấy mộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp, em sửa trong HEMS và thêm cảnh báo rằng bằng Prometheus, kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút."
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 26.16,
+  "s": 1.022,
+  "enc_s": 0.0,
+  "bytes": 106574,
+  "hyp": "Có lần sau khi deploy lên reverse, các bot trong Kubernetes bị khởi động lại liên tục, em không quay lại bảng cũ ngay mà mở ra Grafana lên xem trước, thì thấy mộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp, em sửa trong HEMS và thêm cảnh báo rằng bằng Prometheus, kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút."
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 26.16,
+  "s": 0.856,
+  "enc_s": 0.059,
+  "bytes": 106727,
+  "hyp": "Có lần sau khi deploy lên reverse, các bot trong Kubernetes bị khởi động lại liên tục, em không quay lại bảng cũ ngay mà mở Raffaena lên xem trước, thì thấy mộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp, em sửa trong HEMS và thêm cảnh báo rằng bằng Prometheus, kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút."
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 22.26,
+  "s": 0.859,
+  "enc_s": 0.0,
+  "bytes": 90552,
+  "hyp": "Em làm DevOps được 4 năm chủ yếu với Teraform và Kubernetes 1.28. Em đang tập viết công cụ CLI nòi bộ bằng Rust vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học Rust, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng nội đến rác rào mà vẫn chưa hiểu. Em chưa đưa công cụ nào lên chạy thật, thì thử trên máy cá nhân, nhưng em sẵn sàng học thêm."
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 22.26,
+  "s": 0.862,
+  "enc_s": 0.055,
+  "bytes": 90809,
+  "hyp": "Em làm DevOps được 4 năm, chủ yếu với Teraform và Kubernetes 10.28. Em đang tập viết công cụ CLI nòi bộ bằng REST vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học REST, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng nội đến rác rào mà vẫn chưa hiểu. Em chưa đưa công cụ nào lên chạy thật, đi thử trên máy cá nhân, nhưng em sẵn sàng học thêm."
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 22.26,
+  "s": 1.149,
+  "enc_s": 0.0,
+  "bytes": 712398,
+  "hyp": "Em làm DevOps được 4 năm, chủ yếu với Teraform và Kubernetes tầng 1.28. Em đang tập viết công cụ CLI nòi bộ bằng Rust vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học Rust, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng nội đến rác rào mà vẫn chưa hiểu. Em chưa đưa công cụ nào lên chạy thật, đi thử trên máy cá nhân, nhưng em sẵn sàng học thêm."
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 8.16,
+  "s": 0.504,
+  "enc_s": 0.016,
+  "bytes": 32850,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 8.16,
+  "s": 0.686,
+  "enc_s": 0.0,
+  "bytes": 261198,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 8.16,
+  "s": 0.499,
+  "enc_s": 0.0,
+  "bytes": 32648,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 7.02,
+  "s": 0.63,
+  "enc_s": 0.0,
+  "bytes": 224718,
+  "hyp": "Thêm thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 7.02,
+  "s": 0.498,
+  "enc_s": 0.0,
+  "bytes": 27753,
+  "hyp": "Em thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 7.02,
+  "s": 0.497,
+  "enc_s": 0.014,
+  "bytes": 27932,
+  "hyp": "Thêm thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 5.82,
+  "s": 0.454,
+  "enc_s": 0.0,
+  "bytes": 23007,
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 5.82,
+  "s": 0.485,
+  "enc_s": 0.012,
+  "bytes": 23178,
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 5.82,
+  "s": 0.608,
+  "enc_s": 0.0,
+  "bytes": 186318,
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 5.34,
+  "s": 0.487,
+  "enc_s": 0.012,
+  "bytes": 21278,
+  "hyp": "Phần tính tóm má trận em làm ăn NumPy nhanh hơn vòng lập thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 5.34,
+  "s": 0.584,
+  "enc_s": 0.0,
+  "bytes": 170958,
+  "hyp": "Phần tính toán má trận em là mạng NumPy nhanh hơn vòng lập thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 5.34,
+  "s": 0.437,
+  "enc_s": 0.0,
+  "bytes": 21316,
+  "hyp": "Phần tính tóm má trận em làm ăn NumPy nhanh hơn vòng lập thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 4.26,
+  "s": 0.594,
+  "enc_s": 0.0,
+  "bytes": 136398,
+  "hyp": "Em viết reget để tách số điện thoại và email ra khỏi cục y chú."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 4.26,
+  "s": 0.415,
+  "enc_s": 0.0,
+  "bytes": 16780,
+  "hyp": "Em viết reget để tách số điện thoại và email ra khỏi cục y chú."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 4.26,
+  "s": 0.408,
+  "enc_s": 0.01,
+  "bytes": 16878,
+  "hyp": "Em viết reget để tắt số điện thoại và email ra khỏi cục y chú."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 6.42,
+  "s": 0.494,
+  "enc_s": 0.0,
+  "bytes": 26202,
+  "hyp": "Hệ thống hỏi đáp đòi bỏ em dùng RAG, tìm hẹ tài liệu liên quan rồi mới đưa cho LLM trả lời."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 6.42,
+  "s": 0.504,
+  "enc_s": 0.013,
+  "bytes": 26202,
+  "hyp": "Hệ thống hỏi đắc đòi bỏ em dùng RAG, tìm hẹ tài liệu liên quan rồi mới đưa cho LLM trả lời."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 6.42,
+  "s": 0.662,
+  "enc_s": 0.0,
+  "bytes": 205518,
+  "hyp": "Hệ thống hỏi đáp đòi bỏ em dùng RAG, tìm hẹ tài liệu liên quan rồi mới đưa cho LLM trả lời."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 4.86,
+  "s": 0.44,
+  "enc_s": 0.013,
+  "bytes": 19493,
+  "hyp": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 4.86,
+  "s": 0.767,
+  "enc_s": 0.0,
+  "bytes": 155598,
+  "hyp": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 4.86,
+  "s": 0.612,
+  "enc_s": 0.0,
+  "bytes": 19459,
+  "hyp": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 5.58,
+  "s": 0.936,
+  "enc_s": 0.0,
+  "bytes": 178638,
+  "hyp": "Em chuyển trang quản trị Cymes.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 5.58,
+  "s": 0.467,
+  "enc_s": 0.0,
+  "bytes": 22699,
+  "hyp": "Em chuyển trang quản trị Cynet.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 5.58,
+  "s": 0.461,
+  "enc_s": 0.015,
+  "bytes": 22778,
+  "hyp": "Em chuyển trang quản trị Cynet.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 5.82,
+  "s": 0.427,
+  "enc_s": 0.0,
+  "bytes": 23195,
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 5.82,
+  "s": 0.51,
+  "enc_s": 0.02,
+  "bytes": 23291,
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 5.82,
+  "s": 0.858,
+  "enc_s": 0.0,
+  "bytes": 186318,
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 6.96,
+  "s": 0.539,
+  "enc_s": 0.014,
+  "bytes": 28320,
+  "hyp": "Em đóng gói ứng dụng của Docker rồi chỉ khai lên Kubernetes. Mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 6.96,
+  "s": 0.679,
+  "enc_s": 0.0,
+  "bytes": 222798,
+  "hyp": "Em đóng gói ứng dụng của Docker rồi chỉ khai lên Kubernetes. Mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 6.96,
+  "s": 0.452,
+  "enc_s": 0.0,
+  "bytes": 28219,
+  "hyp": "Em đóng gói ứng dụng của Docker rồi chỉ khai lên Kubernetes. Mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "live-A1",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 18.43,
+  "s": 0.893,
+  "enc_s": 0.0,
+  "bytes": 884780,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi tự xin tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc."
+ },
+ {
+  "id": "live-A1",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 18.43,
+  "s": 0.687,
+  "enc_s": 0.0,
+  "bytes": 71272,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi xin tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc."
+ },
+ {
+  "id": "live-A1",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 18.43,
+  "s": 0.664,
+  "enc_s": 0.042,
+  "bytes": 70996,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi xin tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc."
+ },
+ {
+  "id": "live-A3",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 27.42,
+  "s": 0.753,
+  "enc_s": 0.0,
+  "bytes": 109305,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một cái code SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "live-A3",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 27.42,
+  "s": 1.142,
+  "enc_s": 0.063,
+  "bytes": 108226,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "live-A3",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 27.42,
+  "s": 1.065,
+  "enc_s": 0.0,
+  "bytes": 1316396,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "m3-T1",
+  "form": "opus-c0",
+  "rep": 0,
+  "audio_s": 17.2,
+  "s": 0.686,
+  "enc_s": 0.037,
+  "bytes": 65033,
+  "hyp": "Backend developer có API để viết API cho hãng thắng đặc lực, tựa năng nhanh và tựa sinh tài liệu. Dữ liệu chính của dữ liệu em nằm trong FreeSQL. Em có tạo index cho những cộng thay lọc. Thứ hai, em xét quả."
+ },
+ {
+  "id": "m3-T1",
+  "form": "wav",
+  "rep": 0,
+  "audio_s": 17.2,
+  "s": 1.249,
+  "enc_s": 0.0,
+  "bytes": 825644,
+  "hyp": "Bắt API để viết API cho hệ thống đặc lực, tự nhiên nó nhanh và tự xin tài liệu. Dữ liệu chính của dữ liệu em nằm trong FreeSQL, em có tạo index cho những cộng thay lọc. Thứ hai, em xét kết quả."
+ },
+ {
+  "id": "m3-T1",
+  "form": "opus-ff",
+  "rep": 0,
+  "audio_s": 17.2,
+  "s": 0.687,
+  "enc_s": 0.0,
+  "bytes": 67093,
+  "hyp": "Backend developer có API để viết API cho hãng thắng đặc lực, tựa năng nhanh và tựa sinh tài liệu. Dữ liệu chính của dữ liệu em nằm trong FreeSQL. Em có tài khoản index cho những cộng thay lọc. Câu 2. Em xét kết quả."
+ },
+ {
+  "id": "nguoi1_l01",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 27.0,
+  "s": 0.769,
+  "enc_s": 0.0,
+  "bytes": 109941,
+  "hyp": "API đặc lịch của em chậm hẳn vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở log lên xem trước thì thấy một câu SQL với cả bản trong PostgreSQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200 ms. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "nguoi1_l01",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 27.0,
+  "s": 0.854,
+  "enc_s": 0.063,
+  "bytes": 110036,
+  "hyp": "API đặt lịch của em chậm hẳn vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở log lên xem trước thì thấy một câu SQL với cả bản trong PostgreSQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200 ms. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "nguoi1_l01",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 27.0,
+  "s": 0.968,
+  "enc_s": 0.0,
+  "bytes": 864078,
+  "hyp": "API đặt lịch chậm vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở log lên xem trước thì thấy 1 câu SQL với cả bản trong PostgreSQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200 ms. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai 1 lần là rất nguy hiểm."
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 23.7,
+  "s": 0.942,
+  "enc_s": 0.048,
+  "bytes": 96086,
+  "hyp": "Trước khi làm Backend, em phụ gia đình bán các thi dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất phần đơn. Em xây dựng lập trình, em dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật."
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 23.7,
+  "s": 1.169,
+  "enc_s": 0.0,
+  "bytes": 758478,
+  "hyp": "Trước khi làm Backend, em phụ gia đình bán các thi dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất tuần đơn. Em xây dựng lập trình, dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật."
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 23.7,
+  "s": 0.97,
+  "enc_s": 0.0,
+  "bytes": 96225,
+  "hyp": "Trước khi làm Backend, em phụ gia đình bán các thi dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất tuần đơn. Em xây dựng lập trình, em dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 24.18,
+  "s": 1.339,
+  "enc_s": 0.0,
+  "bytes": 773838,
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịch theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matplotlib. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy định kỳ."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 24.18,
+  "s": 0.931,
+  "enc_s": 0.0,
+  "bytes": 98461,
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịch theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matplotlib. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy địch kỳ."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 24.18,
+  "s": 1.033,
+  "enc_s": 0.051,
+  "bytes": 98572,
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịp theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matplotlib. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy địch kỳ."
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 19.74,
+  "s": 1.047,
+  "enc_s": 0.0,
+  "bytes": 80337,
+  "hyp": "Cái này em cân nhắc theo kết thúc dữ liệu, dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian và lợi ích, pandas chạy trên 1 máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50mb một ngày thì em chuyển sang Spark, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 19.74,
+  "s": 0.827,
+  "enc_s": 0.038,
+  "bytes": 80383,
+  "hyp": "Cái này em cân nhắc theo kết thúc dữ liệu, dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian và lợi ích, pandas chạy trên 1 máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50mb một ngày thì em chuyển sang Spark, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 19.74,
+  "s": 0.954,
+  "enc_s": 0.0,
+  "bytes": 631758,
+  "hyp": "Cái này em cân nhắc theo kỹ liệu, dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian và lợi ích, pandas chạy trên 1 máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50mb một ngày thì em chuyển sang Spark, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 26.16,
+  "s": 0.926,
+  "enc_s": 0.055,
+  "bytes": 106560,
+  "hyp": "Với hệ thống RAG, em chia việc đánh giá ra 2 phần, hoặc thì kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm tổng bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào những tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu."
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 26.16,
+  "s": 1.657,
+  "enc_s": 0.0,
+  "bytes": 837198,
+  "hyp": "Với hệ thống RAG, em chia việc đánh giá ra 2 phần, phần thì kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm toàn bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào những tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu."
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 26.16,
+  "s": 0.86,
+  "enc_s": 0.0,
+  "bytes": 106291,
+  "hyp": "Với hệ thống RAG, em chia việc đánh giá ra 2 phần, phần thì kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm tổng bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào những tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu."
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 20.94,
+  "s": 1.072,
+  "enc_s": 0.0,
+  "bytes": 670158,
+  "hyp": "Em phai tôn một mô hình nhỏ ở VTOP 2.1 với chưa tới 500 mô hình dữ liệu. Ban đầu mô hình thật thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ."
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 20.94,
+  "s": 0.88,
+  "enc_s": 0.0,
+  "bytes": 85034,
+  "hyp": "Em phai tôn một mô hình nhỏ bằng VITOP 2.1 với chưa tới 500 mô hình dữ liệu, ban đầu mô hình học thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ."
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 20.94,
+  "s": 1.569,
+  "enc_s": 0.043,
+  "bytes": 85391,
+  "hyp": "Em phai tôn một mô hình nhỏ và vai thấp 2.1 với chưa tới 500 mô hình dữ liệu. Ban đầu mô hình thật thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ."
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 22.08,
+  "s": 0.865,
+  "enc_s": 0.0,
+  "bytes": 89362,
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thường nốt cho thật chuẩn và em làm do việc cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết rong nền bằng React 18 và Tyscript đóng gói tầng Vite. Em dùng Node.js chủ yếu để chạy công cụ đóng gói, còn Frontend thì em chưa tự viết bao giờ. Em thích ngồi với đoạn backend kiểu như thống nhất API trước khi bắt tay vào viết."
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 22.08,
+  "s": 0.855,
+  "enc_s": 0.042,
+  "bytes": 89546,
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thường nốt cho thật chuẩn và em làm gia viên cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết rong nền bằng React 18 và Tyscript đóng gói tầng Vite. Em dùng Node.js chủ yếu để chạy công cụ đóng gói, còn Frontend thì em chưa tự biết bao giờ. Em thích ngồi với đoạn backend kiểu như thống nhất API trước khi bắt tay vào viết."
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 22.08,
+  "s": 1.431,
+  "enc_s": 0.0,
+  "bytes": 706638,
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thận nốt cho thật chuẩn và em làm do việc cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết wrong end bằng React 18 và Tyscript đóng gói bằng Vite. Em dùng Node.js chủ yếu để chạy công cụ đóng gói còn Frontend Server thì em chưa tự viết bao giờ. Em thích ngồi với đòi backend kiểu như thống nhất API trước khi bắt tay vào viết."
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 19.92,
+  "s": 0.87,
+  "enc_s": 0.04,
+  "bytes": 81229,
+  "hyp": "Trang quán chị đăng hẹn của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ Redux mà chỉ chia nhỏ phần dạng thái, sao cho gọn, sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy núm trường cầm."
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 19.92,
+  "s": 1.256,
+  "enc_s": 0.0,
+  "bytes": 637518,
+  "hyp": "Trang quan chị đăng hẹn của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ Redux mà chỉ chia nhỏ phần dạy thái, sao cho gọn, sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy nút trường cầm."
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 19.92,
+  "s": 0.999,
+  "enc_s": 0.0,
+  "bytes": 81571,
+  "hyp": "Trang quán chị đơn hàng của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ Redux mà chỉ chia nhỏ phần dạy thái, sao cho gọn, sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy nút trường cầm."
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 26.16,
+  "s": 1.463,
+  "enc_s": 0.0,
+  "bytes": 837198,
+  "hyp": "Có lần sau khi deploy lên reverse, các bot trong Kubernetes bị khởi động lại liên tục, em không quay lại bảng cũ ngay mà mở Grafana lên xem trước, thì thấy mộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp, em sửa trong HEMS và thêm cảnh báo rằng bằng Prometheus, kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút."
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 26.16,
+  "s": 1.057,
+  "enc_s": 0.0,
+  "bytes": 106574,
+  "hyp": "Có lần sau khi deploy lên reverse, các bot trong Kubernetes bị khởi động lại liên tục, em không quay lại bảng cũ ngay mà mở ra Grafana lên xem trước, thì thấy mộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp, em sửa trong HEMS và thêm cảnh báo rằng bằng Prometheus, kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút."
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 26.16,
+  "s": 0.933,
+  "enc_s": 0.053,
+  "bytes": 106727,
+  "hyp": "Có lần sau khi deploy lên reverse, các bot trong Kubernetes bị khởi động lại liên tục, em không quay lại bảng cũ ngay mà mở Raffaena lên xem trước, thì thấy mộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp, em sửa trong HEMS và thêm cảnh báo rằng bằng Prometheus, kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút."
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 22.26,
+  "s": 0.764,
+  "enc_s": 0.0,
+  "bytes": 90552,
+  "hyp": "Em làm DevOps được 4 năm chủ yếu với Teraform và Kubernetes 1.28. Em đang tập viết công cụ CLI nòi bộ bằng Rust vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học Rust, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng nội đến rác rào mà vẫn chưa hiểu. Em chưa đưa công cụ nào lên chạy thật, thì thử trên máy cá nhân, nhưng em sẵn sàng học thêm."
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 22.26,
+  "s": 0.908,
+  "enc_s": 0.044,
+  "bytes": 90809,
+  "hyp": "Em làm DevOps được 4 năm, chủ yếu với Teraform và Kubernetes 10.28. Em đang tập viết công cụ CLI nòi bộ bằng REST vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học REST, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng nội đến rác rào mà vẫn chưa hiểu. Em chưa đưa công cụ nào lên chạy thật, đi thử trên máy cá nhân, nhưng em sẵn sàng học thêm."
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 22.26,
+  "s": 1.122,
+  "enc_s": 0.0,
+  "bytes": 712398,
+  "hyp": "Em làm DevOps được 4 năm, chủ yếu với Teraform và Kubernetes tầng 1.28. Em đang tập viết công cụ CLI nòi bộ bằng Rust vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học Rust, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng nội đến rác rào mà vẫn chưa hiểu. Em chưa đưa công cụ nào lên chạy thật, đi thử trên máy cá nhân, nhưng em sẵn sàng học thêm."
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 8.16,
+  "s": 0.562,
+  "enc_s": 0.022,
+  "bytes": 32850,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 8.16,
+  "s": 0.826,
+  "enc_s": 0.0,
+  "bytes": 261198,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 8.16,
+  "s": 0.489,
+  "enc_s": 0.0,
+  "bytes": 32648,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 7.02,
+  "s": 0.669,
+  "enc_s": 0.0,
+  "bytes": 224718,
+  "hyp": "Thêm thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 7.02,
+  "s": 0.434,
+  "enc_s": 0.0,
+  "bytes": 27753,
+  "hyp": "Em thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 7.02,
+  "s": 0.47,
+  "enc_s": 0.022,
+  "bytes": 27932,
+  "hyp": "Thêm thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 5.82,
+  "s": 0.496,
+  "enc_s": 0.0,
+  "bytes": 23007,
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 5.82,
+  "s": 0.751,
+  "enc_s": 0.023,
+  "bytes": 23178,
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 5.82,
+  "s": 0.82,
+  "enc_s": 0.0,
+  "bytes": 186318,
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 5.34,
+  "s": 0.515,
+  "enc_s": 0.022,
+  "bytes": 21278,
+  "hyp": "Phần tính tóm má trận em làm ăn NumPy nhanh hơn vòng lập thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 5.34,
+  "s": 0.653,
+  "enc_s": 0.0,
+  "bytes": 170958,
+  "hyp": "Phần tính toán má trận em là mạng NumPy nhanh hơn vòng lập thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 5.34,
+  "s": 1.125,
+  "enc_s": 0.0,
+  "bytes": 21316,
+  "hyp": "Phần tính tóm má trận em làm ăn NumPy nhanh hơn vòng lập thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 4.26,
+  "s": 0.692,
+  "enc_s": 0.0,
+  "bytes": 136398,
+  "hyp": "Em viết reget để tách số điện thoại và email ra khỏi cục y chú."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 4.26,
+  "s": 0.424,
+  "enc_s": 0.0,
+  "bytes": 16780,
+  "hyp": "Em viết reget để tách số điện thoại và email ra khỏi cục y chú."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 4.26,
+  "s": 0.425,
+  "enc_s": 0.008,
+  "bytes": 16878,
+  "hyp": "Em viết reget để tắt số điện thoại và email ra khỏi cục y chú."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 6.42,
+  "s": 0.484,
+  "enc_s": 0.0,
+  "bytes": 26202,
+  "hyp": "Hệ thống hỏi đáp đòi bỏ em dùng RAG, tìm hẹ tài liệu liên quan rồi mới đưa cho LLM trả lời."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 6.42,
+  "s": 0.533,
+  "enc_s": 0.016,
+  "bytes": 26202,
+  "hyp": "Hệ thống hỏi đắc đòi bỏ em dùng RAG, tìm hẹ tài liệu liên quan rồi mới đưa cho LLM trả lời."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 6.42,
+  "s": 0.911,
+  "enc_s": 0.0,
+  "bytes": 205518,
+  "hyp": "Hệ thống hỏi đáp đòi bỏ em dùng RAG, tìm hẹ tài liệu liên quan rồi mới đưa cho LLM trả lời."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 4.86,
+  "s": 0.536,
+  "enc_s": 0.01,
+  "bytes": 19493,
+  "hyp": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 4.86,
+  "s": 0.597,
+  "enc_s": 0.0,
+  "bytes": 155598,
+  "hyp": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 4.86,
+  "s": 0.423,
+  "enc_s": 0.0,
+  "bytes": 19459,
+  "hyp": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 5.58,
+  "s": 0.879,
+  "enc_s": 0.0,
+  "bytes": 178638,
+  "hyp": "Em chuyển trang quản trị Cymes.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 5.58,
+  "s": 0.455,
+  "enc_s": 0.0,
+  "bytes": 22699,
+  "hyp": "Em chuyển trang quản trị Cynet.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 5.58,
+  "s": 0.578,
+  "enc_s": 0.031,
+  "bytes": 22778,
+  "hyp": "Em chuyển trang quản trị Cynet.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 5.82,
+  "s": 0.574,
+  "enc_s": 0.0,
+  "bytes": 23195,
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 5.82,
+  "s": 0.605,
+  "enc_s": 0.013,
+  "bytes": 23291,
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 5.82,
+  "s": 1.07,
+  "enc_s": 0.0,
+  "bytes": 186318,
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 6.96,
+  "s": 0.793,
+  "enc_s": 0.016,
+  "bytes": 28320,
+  "hyp": "Em đóng gói ứng dụng của Docker rồi chỉ khai lên Kubernetes. Mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 6.96,
+  "s": 0.803,
+  "enc_s": 0.0,
+  "bytes": 222798,
+  "hyp": "Em đóng gói ứng dụng của Docker rồi chỉ khai lên Kubernetes. Mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 6.96,
+  "s": 0.696,
+  "enc_s": 0.0,
+  "bytes": 28219,
+  "hyp": "Em đóng gói ứng dụng của Docker rồi chỉ khai lên Kubernetes. Mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "live-A1",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 18.43,
+  "s": 2.28,
+  "enc_s": 0.0,
+  "bytes": 884780,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi tự xin tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc."
+ },
+ {
+  "id": "live-A1",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 18.43,
+  "s": 1.396,
+  "enc_s": 0.0,
+  "bytes": 71272,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi xin tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc."
+ },
+ {
+  "id": "live-A1",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 18.43,
+  "s": 1.002,
+  "enc_s": 0.048,
+  "bytes": 70996,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi xin tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc."
+ },
+ {
+  "id": "live-A3",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 27.42,
+  "s": 0.953,
+  "enc_s": 0.0,
+  "bytes": 109305,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một cái code SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "live-A3",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 27.42,
+  "s": 0.988,
+  "enc_s": 0.066,
+  "bytes": 108226,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "live-A3",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 27.42,
+  "s": 1.904,
+  "enc_s": 0.0,
+  "bytes": 1316396,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "m3-T1",
+  "form": "opus-c0",
+  "rep": 1,
+  "audio_s": 17.2,
+  "s": 0.791,
+  "enc_s": 0.035,
+  "bytes": 65033,
+  "hyp": "Backend developer có API để viết API cho hãng thắng đặc lực, tựa năng nhanh và tựa sinh tài liệu. Dữ liệu chính của dữ liệu em nằm trong FreeSQL. Em có tạo index cho những cộng thay lọc. Thứ hai, em xét quả."
+ },
+ {
+  "id": "m3-T1",
+  "form": "wav",
+  "rep": 1,
+  "audio_s": 17.2,
+  "s": 1.748,
+  "enc_s": 0.0,
+  "bytes": 825644,
+  "hyp": "Bắt API để viết API cho hệ thống đặc lực, tự nhiên nó nhanh và tự xin tài liệu. Dữ liệu chính của dữ liệu em nằm trong FreeSQL, em có tạo index cho những cộng thay lọc. Thứ hai, em xét kết quả."
+ },
+ {
+  "id": "m3-T1",
+  "form": "opus-ff",
+  "rep": 1,
+  "audio_s": 17.2,
+  "s": 0.764,
+  "enc_s": 0.0,
+  "bytes": 67093,
+  "hyp": "Backend developer có API để viết API cho hãng thắng đặc lực, tựa năng nhanh và tựa sinh tài liệu. Dữ liệu chính của dữ liệu em nằm trong FreeSQL. Em có tài khoản index cho những cộng thay lọc. Câu 2. Em xét kết quả."
+ }
+]
