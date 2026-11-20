@@ -1630,32 +1630,36 @@ async def test_the_wiring_hands_the_driver_the_fixers_count_only_with_a_fixer(mo
     await rig.finish(task)
 
 
-# ---------- layer 1 in the worker: dual STT (Task 9b) ----------
+# ---------- layer 1 in the worker: the whole-turn request's vocabulary prompt (Task 9b; one request since 20/11) ----------
 
-class _PromptSTT(stt.STT):
-    """Built by the faked ``build_stt``: remembers the prompt it was given."""
+class _FakeTurnClient:
+    """Built by the faked ``build_whole_turn_client``: remembers the prompts it was given and its close."""
 
-    def __init__(self) -> None:
-        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
-        self.prompts: list[str] = []
+    def __init__(self, language) -> None:
+        self.language = language
+        self.prompts: list = []
+        self.closed = 0
 
-    def update_options(self, *, prompt=None, **_kw) -> None:
-        self.prompts.append(prompt)
+    def set_prompt(self, text) -> None:
+        self.prompts.append(text)
 
-    async def _recognize_impl(self, buffer, *, language=None, conn_options):
+    async def transcribe(self, ogg: bytes) -> str:
         raise NotImplementedError
 
+    async def aclose(self) -> None:
+        self.closed += 1
 
-def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
-    built: list[_PromptSTT] = []
 
-    def fake_build_stt(settings, language=None):
-        built.append(_PromptSTT())
+def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True, start_exc: BaseException | None = None):
+    built: list[_FakeTurnClient] = []
+
+    def fake_client(settings, language):
+        built.append(_FakeTurnClient(language))
         return built[-1]
 
-    monkeypatch.setattr(voice_stt, "build_stt", fake_build_stt)
+    monkeypatch.setattr(voice_stt, "build_whole_turn_client", fake_client)
     monkeypatch.setattr(voice_session.phonetic, "keys", lambda texts: ["k"] * len(texts))
-    rig = _Rig(monkeypatch)
+    rig = _Rig(monkeypatch, start_exc=start_exc)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", fixer_on)  # after the rig, which switches both off
     monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", style)
     seen: dict = {}
@@ -1669,22 +1673,21 @@ def _layer1_rig(monkeypatch, *, style: str, fixer_on: bool = True):
 
 
 async def test_vocabulary_updates_prompt_only_when_enabled(monkeypatch):
-    from app.asr_fix.dual_stt import DualPromptSTT
     from app.asr_fix.prompt import build_whisper_prompt
 
-    # "natural": the fixer gets the terms, then the whole-turn STT's prompted request gets the prompt built from the
-    # same terms (once); the session's segment STT gets nothing (it is built with the config only)
+    # "natural": the fixer gets the terms, then the whole-turn client gets the prompt built from the same terms (once);
+    # the session's segment STT gets nothing (it is built with the config only)
     rig, built, seen = _layer1_rig(monkeypatch, style="natural")
     task = rig.run()
     await rig.until("bootstrap:scheduled")
-    fixer, dual = rig.session.agent._fixer, rig.session.agent._turn_stt.stt
-    assert isinstance(dual, DualPromptSTT) and len(built) == 2 and seen == {}  # plain + prompted, from build_stt
+    fixer, client = rig.session.agent._fixer, rig.session.agent._turn_stt.client
+    assert client is built[0] and len(built) == 1 and seen == {}
     on_vocabulary = rig.driver.kwargs["on_vocabulary"]
     assert on_vocabulary != fixer.set_vocabulary
     await on_vocabulary(["FastAPI", "Redis"])
     assert list(fixer.terms) == ["FastAPI", "Redis"]
-    assert built[1].prompts == [build_whisper_prompt(["FastAPI", "Redis"], "natural")] and built[0].prompts == []
-    assert built[1].prompts[0].startswith("Trong buổi phỏng vấn")
+    assert client.prompts == [build_whisper_prompt(["FastAPI", "Redis"], "natural")]
+    assert client.prompts[0].startswith("Trong buổi phỏng vấn")
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -1693,18 +1696,18 @@ async def test_vocabulary_updates_prompt_only_when_enabled(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     await rig.driver.kwargs["on_vocabulary"](["Redis"])
-    assert built[1].prompts == ["Phỏng vấn tuyển dụng IT. Thuật ngữ: Redis."]
+    assert built[0].prompts == ["Phỏng vấn tuyển dụng IT. Thuật ngữ: Redis."]
     rig.session.emit("close", None)
     await rig.finish(task)
 
-    # "off": no wrapper, the vocabulary goes to the fixer only; the whole-turn STT is the plain one, no prompt
+    # "off": the vocabulary goes to the fixer only; the whole-turn client still runs, with no prompt
     rig, built, seen = _layer1_rig(monkeypatch, style="off")
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     fixer = rig.session.agent._fixer
     assert rig.driver.kwargs["on_vocabulary"] == fixer.set_vocabulary
-    assert seen == {} and len(built) == 1 and rig.session.agent._turn_stt.stt is built[0]
-
+    await rig.driver.kwargs["on_vocabulary"](["Redis"])
+    assert seen == {} and len(built) == 1 and rig.session.agent._turn_stt.client is built[0] and built[0].prompts == []
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -1714,7 +1717,7 @@ async def test_layer1_needs_a_fixer(monkeypatch):
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     assert "on_vocabulary" not in rig.driver.kwargs and seen == {}
-    assert len(built) == 1 and rig.session.agent._turn_stt.stt is built[0]  # the whole-turn STT, plain
+    assert len(built) == 1 and rig.session.agent._turn_stt.client is built[0]  # the whole turn, never a prompt
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -1722,22 +1725,21 @@ async def test_layer1_needs_a_fixer(monkeypatch):
 def test_layer1_not_for_other_languages(monkeypatch):
     monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
     monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "natural")
-    assert voice_stt._build_dual_stt("en", voice_stt._build_asr_fixer("en")) is None
+    assert voice_stt._build_asr_fixer("en") is None  # no fixer: no on_vocabulary, so no prompt reaches the client
 
 
 def test_whisper_prompt_setting_defaults_natural():  # on since Task 12 (live gate passed 13/11); "off" is still accepted
     assert Settings.model_fields["asr_fix_whisper_prompt"].default == "natural"
 
 
-async def test_the_dual_stt_is_the_whole_turn_one_never_the_sessions(monkeypatch):
-    """Since 20/11 the segments get no prompt: the dual is only the whole-turn STT (not in the probe, not in flight)."""
-    from app.asr_fix.dual_stt import DualPromptSTT
-
+async def test_the_whole_turn_client_is_never_the_sessions_stt(monkeypatch):
+    """Since 20/11 the segments get no prompt: the prompt goes only to the whole-turn client (not in the probe, not in
+    flight), built for the session's language."""
     rig, built, seen = _layer1_rig(monkeypatch, style="natural")
     task = rig.run()
     await rig.until("bootstrap:scheduled")
     assert seen == {}  # _build_orchestrator_session(config): no inner STT handed over
-    assert isinstance(rig.session.agent._turn_stt.stt, DualPromptSTT)
+    assert rig.session.agent._turn_stt.client is built[0] and built[0].language == "vi"
     rig.session.emit("close", None)
     await rig.finish(task)
 
@@ -1750,52 +1752,22 @@ async def test_the_dual_stt_is_the_whole_turn_one_never_the_sessions(monkeypatch
     await rig.finish(task)
 
 
-async def test_dual_window_follows_the_session_silence_threshold(monkeypatch):
-    rig, built, seen = _layer1_rig(monkeypatch, style="natural")
-    task = rig.run()
-    await rig.until("bootstrap:scheduled")
-    assert abs(rig.session.agent._turn_stt.stt._window_s - 0.95) < 1e-9  # silence_threshold_ms 1500 - the VAD's 0,55 s
-    rig.session.emit("close", None)
-    await rig.finish(task)
-    dual = voice_stt._build_dual_stt("vi", voice_stt._build_asr_fixer("vi"), 2.05)
-    assert abs(dual._window_s - 1.5) < 1e-9
-
-
-async def test_dual_is_closed_when_the_driver_fails_to_start(monkeypatch):
-    closed: list[str] = []
-    real_aclose = voice_stt.DualPromptSTT.aclose
-
-    async def aclose(self):
-        closed.append("dual")
-        await real_aclose(self)
-
-    monkeypatch.setattr(voice_stt.DualPromptSTT, "aclose", aclose)
-    _rig, _built, _seen = _layer1_rig(monkeypatch, style="natural")
-    rig = _Rig(monkeypatch, start_exc=RuntimeError("boom"))  # a second rig resets both settings, so turn layer 1 back on
-    monkeypatch.setattr(agent_mod.settings, "asr_fix_enabled", True)
-    monkeypatch.setattr(agent_mod.settings, "asr_fix_whisper_prompt", "natural")
+async def test_whole_turn_client_is_closed_when_the_driver_fails_to_start(monkeypatch):
+    rig, built, _seen = _layer1_rig(monkeypatch, style="natural", start_exc=RuntimeError("boom"))
     task = rig.run()
     with pytest.raises(RuntimeError):
         await rig.finish(task)
-    assert closed == ["dual"]
+    assert [c.closed for c in built] == [1]
 
 
 async def test_whole_turn_stt_is_closed_with_the_session(monkeypatch):
-    closed: list[str] = []
-    real_aclose = voice_stt.DualPromptSTT.aclose
-
-    async def aclose(self):
-        closed.append("dual")
-        await real_aclose(self)
-
-    monkeypatch.setattr(voice_stt.DualPromptSTT, "aclose", aclose)
-    rig, _built, _seen = _layer1_rig(monkeypatch, style="natural")
+    rig, built, _seen = _layer1_rig(monkeypatch, style="natural")
     task = rig.run()
     await rig.until("bootstrap:scheduled")
-    assert closed == []
+    assert built[0].closed == 0
     rig.session.emit("close", None)
     assert await rig.finish(task) is True
-    assert closed == ["dual"]  # once, after the leave
+    assert built[0].closed == 1  # once, after the leave
 
 
 # ---------- live run g2: a FINAL yielded after LiveKit's commit must keep the turn pending ----------

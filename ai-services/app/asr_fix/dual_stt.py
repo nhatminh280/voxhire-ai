@@ -85,6 +85,12 @@ def _guard_reason(prompted: str, plain: str, ratio: float = GUARD_RATIO) -> str 
     return None
 
 
+def guard_reason(prompted: str, plain: str, ratio: float = GUARD_RATIO) -> str | None:
+    """Như `_guard_reason`, cho chỗ khác dùng: từ 20/11 bản cả lượt (một yêu cầu có prompt) được chặn lúc chốt lượt, so với
+    chữ gốc các mẩu của chính lượt đó (voice/agent.py)."""
+    return _guard_reason(prompted, plain, ratio)
+
+
 def guard_broken(prompted: str, plain: str, ratio: float = GUARD_RATIO) -> bool:
     """True khi bản có prompt trông hỏng: vọng lại prompt, hoặc dài/ngắn lệch quá so với bản không prompt (bản không prompt
     rỗng thì chỉ xét tiếng vọng)."""

@@ -239,8 +239,9 @@ class Settings(BaseSettings):
     # Bật từ Task 12 (cổng live qua 13/11, người dùng duyệt "lớp 1 + lớp 2, không lớp 3"): sửa lỗi ASR (thuật ngữ tiếng Anh)
     # trong lời ứng viên tiếng Việt. Buổi tiếng Anh không bị ảnh hưởng (chỉ dựng bộ sửa khi language == "vi")
     asr_fix_enabled: bool = True
-    # Bật từ Task 12: lớp 1, gọi Groq hai lần (có / không prompt từ vựng) và chặn câu hỏng. Từ 20/11 chỉ cho bản cả lượt
-    # (stt_whole_turn), mẩu theo VAD không còn prompt. Chỉ có tác dụng khi asr_fix_enabled bật và buổi là tiếng Việt
+    # Bật từ Task 12: lớp 1, prompt từ vựng cho Groq và chặn câu hỏng. Từ 20/11 chỉ cho bản cả lượt (stt_whole_turn): một
+    # yêu cầu có prompt, chặn so với chữ các mẩu lúc chốt lượt; mẩu theo VAD không có prompt. Chỉ có tác dụng khi
+    # asr_fix_enabled bật và buổi là tiếng Việt
     asr_fix_whisper_prompt: Literal["off", "list", "natural"] = "natural"
     # (Claude chọn) lớp 3: LLM nhỏ đề xuất thay thế từ ngữ cảnh. Tắt khi model rỗng (không dựng corrector); chọn model bằng
     # evaluation/asr_fix/llm_bench.py. Khoá mặc định là khoá Groq đã có (STT_VI_API_KEY, Task 0), nên base_url mặc định là Groq.

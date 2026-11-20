@@ -45,7 +45,7 @@ from app.agents.interview.voice.stt import (
     _build_turn_stt,
     _close_turn_stt,
     _vocabulary_handler,
-    _whole_turn_dual,
+    _whole_turn_client,
 )
 from app.asr_fix import phonetic
 from app.config import settings
@@ -124,9 +124,10 @@ async def _run_orchestrator_session(
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
-    # the whole-turn re-transcription (None when stt_whole_turn is off): its own STT, the dual (layer 1, vocabulary
-    # prompt) when the fixer exists and the style is not "off"; never the session's, so it is not a segment in flight
-    turn_stt = _build_turn_stt(config.language, fixer, config.silence_threshold_ms / 1000.0)
+    # the whole-turn re-transcription (None when stt_whole_turn is off): its own client (one request per run, the
+    # vocabulary prompt when the fixer exists and the style is not "off"); never the session's STT, so it is not a
+    # segment in flight
+    turn_stt = _build_turn_stt(config.language)
     t0_box: list[Callable[[], float | None]] = [lambda: None]  # v2: the proctor t0 exists after its wiring below
     driver = OrchestratorDriver(
         v2.client if v2 is not None else OrchestratorClient(settings.orchestrator_url),
@@ -141,7 +142,7 @@ async def _run_orchestrator_session(
         # live run g2: a FINAL yielded to LiveKit and not delivered yet is a turn on its way (fixer or not)
         undelivered_finals=lambda: voice.undelivered_finals(),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
-        **({"on_vocabulary": _vocabulary_handler(fixer, _whole_turn_dual(turn_stt)),
+        **({"on_vocabulary": _vocabulary_handler(fixer, _whole_turn_client(turn_stt)),
             "asr_in_flight": lambda: fixer.in_flight} if fixer is not None else {}),
         **({"contract": "v2", "event_ids": v2.event_ids, "t0": lambda: t0_box[0](),
             "candidate_in_room": lambda: candidate_present(ctx.room, interview_id)} if v2 is not None else {}),

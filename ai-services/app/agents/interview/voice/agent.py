@@ -18,6 +18,7 @@ from app.agents.interview.room.wiring import _build_turn_handling
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.voice.turn_stt import PRE_ROLL_S, TurnTranscriber, WholeTurn
+from app.asr_fix.dual_stt import guard_reason
 from app.asr_fix.fixer import AsrFixer, FixResult
 from app.config import settings
 from app.contracts import ASR_MAX_RAW, AsrSegment
@@ -270,7 +271,10 @@ class OrchestratorVoiceAgent(Agent):
         """Why the whole-turn text cannot stand for this turn (a code for the log), or None. It must hear exactly
         LiveKit's turn: every FINAL of the turn from its buffer (``other_turn``: one came from an earlier buffer, whose
         audio it never had) and every FINAL of its buffer in the turn (``split``: one was stepped over, a turn LiveKit
-        dropped, or is held for the next turn)."""
+        dropped, or is held for the next turn). Then the dual's guard, with no second request (Task 5, 20/11): its raw
+        words against the raw words of those FINALs, the plain reference of the same audio (``guard_echo``: the prompt
+        read back, ``guard_short`` / ``guard_long``: words lost or made up). The fixed words would skew the count (one
+        "FastAPI" for three heard words). Plain code: nothing is awaited at the commit."""
         if not text.strip():
             return "empty_turn"  # LiveKit committed no words: no answer appears from the whole-turn run alone
         if is_hallucination(whole.raw):
@@ -279,7 +283,9 @@ class OrchestratorVoiceAgent(Agent):
             return "other_turn"
         if len(taken) != in_buffer:
             return "split"
-        return None
+        plain = " ".join(h.seg.segment.raw if h.seg is not None else h.text for h in taken)
+        broken = guard_reason(whole.raw, plain)
+        return None if broken is None else f"guard_{broken}"
 
     def _deliver_whole(self, whole: WholeTurn) -> Awaitable[None]:
         """The whole-turn words go on in place of LiveKit's, already fixed in the transcriber's run (nothing is awaited
@@ -487,7 +493,9 @@ class OrchestratorVoiceAgent(Agent):
             if reason is None:
                 self._spawn(self._deliver_whole(whole))
                 return
-            logger.info("turn stt: whole not used (%s)", reason)
+            # a broken whole-turn text is a fallback like a late one; a turn it did not hear exactly is "not used"
+            logger.info("turn stt: fallback (%s)" if reason.startswith("guard_") else "turn stt: whole not used (%s)",
+                        reason)
         if is_hallucination(text):  # R1 lớp C: lọt qua stt_node (turn ghép) thì chặn ở đây
             logger.info("dropped a hallucinated turn (%d chars)", len(text))
             self._call_hook(self._on_drop_turn, "on_drop_turn")

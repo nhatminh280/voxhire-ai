@@ -17,11 +17,13 @@ from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.voice import agent as voice_agent
 from app.agents.interview.voice import stt as voice_stt
 from app.agents.interview.voice.agent import OrchestratorVoiceAgent, _build_orchestrator_session
+from app.agents.interview.voice.turn_client import WholeTurnClient
 from app.agents.interview.voice.turn_stt import TurnTranscriber, WholeTurn
 from app.asr_fix.dual_stt import DualPromptSTT
 from app.asr_fix.fixer import FixResult
 from app.config import Settings, settings
 from app.contracts import AsrReplacement, AsrSegment
+from test.interview.unit.test_turn_stt import ogg_seconds
 
 WAIT = 2.0
 LOGGER = "interview-agent"
@@ -190,19 +192,20 @@ async def _run_audio(voice) -> list:
     return out
 
 
-class WholeSTT(stt.STT):
-    """The whole-turn STT: ``text``, or ``whole:<ms of audio it got>``; ``gate`` holds it open."""
+class WholeClient:
+    """The whole-turn client: ``text``, or ``<words> <ms of audio it got>`` (the ogg decoded back, to 0.1 s; the words
+    LiveKit's turn has, so the commit's guard lets it through), or ``whole:<ms>`` with no words."""
 
-    def __init__(self, text: str | None = None) -> None:
-        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
-        self.text = text
+    def __init__(self, text: str | None = None, *, words: str = "") -> None:
+        self.text, self.words = text, words
         self.seconds: list[float] = []
 
-    async def _recognize_impl(self, buffer, *, language=None, conn_options):
-        seconds = buffer.samples_per_channel / buffer.sample_rate
-        self.seconds.append(round(seconds, 3))
-        text = f"whole:{round(seconds * 1000)}" if self.text is None else self.text
-        return stt.SpeechEvent(type=_F, alternatives=[stt.SpeechData(language="vi", text=text)])
+    async def transcribe(self, ogg: bytes) -> str:
+        self.seconds.append(ogg_seconds(ogg))
+        ms = round(self.seconds[-1] * 1000)
+        if self.text is not None:
+            return self.text
+        return f"{self.words} {ms}" if self.words else f"whole:{ms}"
 
 
 @pytest.fixture(autouse=True)
@@ -221,7 +224,7 @@ def _no_candidate_text(caplog) -> None:
 async def test_whole_turn_text_replaces_the_joined_segments(monkeypatch, caplog):
     _script_audio(monkeypatch, _aseg(SEG1) + [2] + _aseg(SEG2))
     fixer, got = FakeFixer(), []
-    voice = _voice(TurnTranscriber(WholeSTT(WHOLE), language=None), got, fixer=fixer)
+    voice = _voice(TurnTranscriber(WholeClient(WHOLE)), got, fixer=fixer)
     await _run_audio(voice)
     fixed = _livekit_text(" em dùng FastAPI", SEG2)  # what LiveKit holds: the segments' fixed words, joined
     await _turn(voice, fixed)
@@ -238,7 +241,7 @@ async def test_whole_turn_text_replaces_the_joined_segments(monkeypatch, caplog)
     # nothing replaced: no audit trail, as for the joined segments
     _script_audio(monkeypatch, _aseg(" xin chào") + _aseg(" anh"))
     got.clear()
-    voice = _voice(TurnTranscriber(WholeSTT("xin chào anh ạ"), language=None), got, fixer=FakeFixer())
+    voice = _voice(TurnTranscriber(WholeClient("xin chào anh ạ")), got, fixer=FakeFixer())
     await _run_audio(voice)
     await _turn(voice, "xin chào anh")
     assert got == [("xin chào anh ạ", None)]
@@ -610,47 +613,37 @@ def test_segment_stt_has_no_prompt(monkeypatch):
     assert list(inspect.signature(_build_orchestrator_session).parameters) == ["config"]
 
 
-def test_flag_off_builds_no_turn_stt(monkeypatch):
-    built: list = []
-
-    def fake_build_stt(s, language=None):
-        built.append(_PromptSTT())
-        return built[-1]
-
-    monkeypatch.setattr(voice_stt, "build_stt", fake_build_stt)
+async def test_flag_off_builds_no_turn_stt(monkeypatch):
     monkeypatch.setattr(settings, "asr_fix_enabled", True)
     monkeypatch.setattr(settings, "asr_fix_whisper_prompt", "natural")
     assert Settings.model_fields["stt_whole_turn"].default is True
     monkeypatch.setattr(settings, "stt_whole_turn", False)
-    assert voice_stt._build_turn_stt("vi", voice_stt._build_asr_fixer("vi")) is None and built == []
+    assert voice_stt._build_turn_stt("vi") is None
 
     monkeypatch.setattr(settings, "stt_whole_turn", True)
-    # with a fixer and a prompt style: the dual STT (prompt + guard), its own clients, not the session's
-    turn = voice_stt._build_turn_stt("vi", voice_stt._build_asr_fixer("vi"), 2.05)
-    assert isinstance(turn, TurnTranscriber) and isinstance(turn.stt, DualPromptSTT) and len(built) == 2
-    assert abs(turn.stt._window_s - 1.5) < 1e-9  # the session's silence threshold, as the segment dual had
-    # no fixer: the plain STT
-    turn = voice_stt._build_turn_stt("vi", None)
-    assert isinstance(turn, TurnTranscriber) and turn.stt is built[-1] and len(built) == 3
+    # its own client (one request per run) on the session STT's endpoint, never the session's STT
+    turn = voice_stt._build_turn_stt("vi")
+    assert isinstance(turn, TurnTranscriber) and isinstance(turn.client, WholeTurnClient)
+    assert (turn.client.model, turn.client.language) == (settings.stt_vi_model, "vi")
+    assert voice_stt._whole_turn_client(turn) is turn.client  # layer 1 on: the prompt goes there
     monkeypatch.setattr(settings, "asr_fix_whisper_prompt", "off")
-    turn = voice_stt._build_turn_stt("vi", voice_stt._build_asr_fixer("vi"))
-    assert turn.stt is built[-1] and not isinstance(turn.stt, DualPromptSTT)
+    assert voice_stt._whole_turn_client(turn) is None  # off: no prompt
+    assert voice_stt._whole_turn_client(None) is None
+    await turn.client.aclose()
 
 
-async def test_close_turn_stt_closes_the_transcriber_and_its_stt(monkeypatch):
+async def test_close_turn_stt_closes_the_transcriber_and_its_client(monkeypatch):
     closed: list = []
+    hang = asyncio.Event()
 
-    class Closing(_PromptSTT):
+    class Hanging(WholeClient):
+        async def transcribe(self, ogg):
+            await hang.wait()
+
         async def aclose(self) -> None:
             closed.append("stt")
 
-    hang = asyncio.Event()
-
-    class Hanging(Closing):
-        async def _recognize_impl(self, buffer, *, language=None, conn_options):
-            await hang.wait()
-
-    turn = TurnTranscriber(Hanging(), language=None, min_segments=1)
+    turn = TurnTranscriber(Hanging(), min_segments=1)
     turn.speech_started()
     turn.push(rtc.AudioFrame(data=bytes(320), sample_rate=16000, num_channels=1, samples_per_channel=160))
     turn.speech_ended()
@@ -672,37 +665,37 @@ async def test_a_cough_that_came_back_empty_does_not_lead_the_next_turn(monkeypa
     """Cough, its STT returns nothing (no FINAL, no commit), 3 s of silence, then a two-segment answer: the whole turn
     hears the answer and a 1 s lead-in only. With the probe the cough is let go as soon as its result is known; without
     it, at the next START."""
-    stt_, got = WholeSTT(), []
+    stt_, got = WholeClient(words=ANSWER_TEXT), []
     _script_audio(monkeypatch, _aseg(None) + [30] + ANSWER)
-    voice = _voice(TurnTranscriber(stt_, language=None), got, segment_stt=FakeProbe() if probe else None)
+    voice = _voice(TurnTranscriber(stt_), got, segment_stt=FakeProbe() if probe else None)
     await _run_audio(voice)
     await _turn(voice, ANSWER_TEXT)
     assert stt_.seconds == [2.2]  # 1.0 s lead-in + 1.2 s of answer; 4.7 s with the cough and the silence
-    assert got == [("whole:2200", "no-asr")]
+    assert got == [(f"{ANSWER_TEXT} 2200", "no-asr")]
 
 
 async def test_a_dropped_invented_segment_does_not_lead_the_next_turn(monkeypatch, caplog):
-    stt_, got = WholeSTT(), []
+    stt_, got = WholeClient(words=ANSWER_TEXT), []
     _script_audio(monkeypatch, _aseg(" Cảm ơn các bạn đã theo dõi.") + [30] + ANSWER)
-    voice = _voice(TurnTranscriber(stt_, language=None), got, segment_stt=FakeProbe())
+    voice = _voice(TurnTranscriber(stt_), got, segment_stt=FakeProbe())
     await _run_audio(voice)
     await _turn(voice, ANSWER_TEXT)
     assert any(r.getMessage().startswith("dropped a hallucinated STT transcript") for r in caplog.records)
     assert stt_.seconds == [2.2]
-    assert got == [("whole:2200", "no-asr")]
+    assert got == [(f"{ANSWER_TEXT} 2200", "no-asr")]
 
 
 @pytest.mark.parametrize("probe", [True, False], ids=["probe", "no_probe"])
 async def test_an_empty_segment_inside_a_turn_with_words_stays(monkeypatch, probe):
     """A cough between two kept segments is part of the open turn: nothing is dropped."""
-    stt_, got = WholeSTT(), []
+    stt_, got = WholeClient(words=ANSWER_TEXT), []
     _script_audio(monkeypatch, _aseg(" em chào anh") + [2] + _aseg(None, 3) + [2] + _aseg(" em là Minh"))
-    turn = TurnTranscriber(stt_, language=None)
+    turn = TurnTranscriber(stt_)
     voice = _voice(turn, got, segment_stt=FakeProbe() if probe else None)
     await _run_audio(voice)
     await _turn(voice, ANSWER_TEXT)
     assert stt_.seconds[-1] == 1.7
-    assert got == [("whole:1700", "no-asr")]
+    assert got == [(f"{ANSWER_TEXT} 1700", "no-asr")]
 
 
 async def test_an_empty_segment_after_a_reset_drops_nothing_of_the_new_buffer(monkeypatch):
@@ -724,7 +717,7 @@ async def test_an_empty_segment_after_a_reset_drops_nothing_of_the_new_buffer(mo
 async def test_the_whole_turn_fix_runs_before_the_commit(monkeypatch, caplog):
     _script_audio(monkeypatch, _aseg(SEG1) + [2] + _aseg(SEG2))
     fixer, got = FakeFixer(), []
-    voice = _voice(TurnTranscriber(WholeSTT(WHOLE), language=None), got, fixer=fixer)
+    voice = _voice(TurnTranscriber(WholeClient(WHOLE)), got, fixer=fixer)
     await _run_audio(voice)
     assert fixer.calls[-1][0] == WHOLE and fixer.counted == [True, True, False]  # the whole fix is not "in flight"
     n = len(fixer.calls)
@@ -738,7 +731,7 @@ async def test_a_slow_whole_turn_fix_falls_back(monkeypatch, caplog):
     _script_audio(monkeypatch, _aseg(SEG1) + [2] + _aseg(SEG2))
     fixer, got = FakeFixer(), []
     fixer.whole_gate = asyncio.Event()  # the whole turn's fix hangs; the segments' fixes do not
-    voice = _voice(TurnTranscriber(WholeSTT(WHOLE), language=None), got, fixer=fixer)
+    voice = _voice(TurnTranscriber(WholeClient(WHOLE)), got, fixer=fixer)
     await _run_audio(voice)
     fixed = _livekit_text(" em dùng FastAPI", SEG2)
     await _turn(voice, fixed)
@@ -750,12 +743,12 @@ async def test_a_slow_whole_turn_fix_falls_back(monkeypatch, caplog):
 # ---------- final review I4: one long segment gets the whole-turn STT too ----------
 
 async def test_one_long_segment_uses_the_whole_turn(monkeypatch, caplog):
-    stt_, got = WholeSTT(), []
+    stt_, got = WholeClient(words="em chào anh"), []
     _script_audio(monkeypatch, _aseg(" em chào anh", 50))
-    voice = _voice(TurnTranscriber(stt_, language=None), got)
+    voice = _voice(TurnTranscriber(stt_), got)
     await _run_audio(voice)
     await _turn(voice, "em chào anh")
-    assert got == [("whole:5000", "no-asr")]
+    assert got == [("em chào anh 5000", "no-asr")]
 
     _script_audio(monkeypatch, _aseg(" em là Minh", 20))
     await _run_audio(voice)
@@ -796,15 +789,79 @@ async def test_a_late_let_go_of_an_empty_segment_refuses_the_next_buffer(monkeyp
     quick empty result (the lead-in still covers any speech since) keeps the whole turn."""
     clock, probe = _Clock(), FakeProbe()
     monkeypatch.setattr(voice_agent, "time", SimpleNamespace(monotonic=clock))
-    stt_, got = WholeSTT(), []
+    stt_, got = WholeClient(words=ANSWER_TEXT), []
     _script_audio(monkeypatch, [_ev(_S), 5, lambda: setattr(probe, "in_flight", 1), _ev(_E),
                                 clock.after(wait_s), 15, lambda: setattr(probe, "in_flight", 0), 1]
                   + ANSWER[1:])
-    voice = _voice(TurnTranscriber(stt_, language=None), got, segment_stt=probe)
+    voice = _voice(TurnTranscriber(stt_), got, segment_stt=probe)
     await _run_audio(voice)
     await _turn(voice, ANSWER_TEXT)
     if used:
-        assert got == [("whole:2200", "no-asr")]
+        assert got == [(f"{ANSWER_TEXT} 2200", "no-asr")]
     else:
         assert got == [(ANSWER_TEXT, "no-asr")]  # LiveKit's complete words, not the clipped whole turn
         assert any(r.getMessage() == "turn stt: whole not used (late_start)" for r in caplog.records)
+
+
+# ---------- Task 5: the dual's guard runs at the commit, against LiveKit's own segment words ----------
+
+GUARD_TURN = ["em chào anh", "em là Minh năm nay hai mươi tuổi"]  # 10 words, LiveKit's two segments
+
+
+@pytest.mark.parametrize("whole, reason", [
+    ("Trong buổi phỏng vấn, ứng viên nói về em chào anh em là Minh năm nay", "echo"),  # the prompt read back
+    ("em chào anh em là Minh", "short"),  # 6 < 0.8 x 10: words lost
+    ("em chào anh em là Minh năm nay hai mươi tuổi " * 2, "long"),  # 20 > 1.5 x 10: words made up
+], ids=["echo", "short", "long"])
+async def test_a_broken_whole_turn_falls_back_at_the_commit(monkeypatch, caplog, whole, reason):
+    _script(monkeypatch, _seg(" " + GUARD_TURN[0]) + _seg(" " + GUARD_TURN[1]))
+    got: list = []
+    voice = _voice(FakeTurnStt(whole), got)
+    await _run(voice)
+    await _turn(voice, _livekit_text(*GUARD_TURN))
+    assert got == [(_livekit_text(*GUARD_TURN), "no-asr")]
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("turn stt: fallback")] == [
+        f"turn stt: fallback (guard_{reason})"]
+    assert voice.undelivered_finals() == 0
+    _no_candidate_text(caplog)
+    assert not any("Minh" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("whole", [
+    "em chào anh em là Minh năm nay hai mươi tuổi ạ",  # 11 words
+    "em chào anh em là Minh năm nay hai",  # 9 words: at 0.8 x 10 not yet short
+    " ".join(["từ"] * 15),  # 1.5 x 10: not yet long
+])
+async def test_a_whole_turn_within_the_guard_is_used(monkeypatch, caplog, whole):
+    _script(monkeypatch, _seg(" " + GUARD_TURN[0]) + _seg(" " + GUARD_TURN[1]))
+    got: list = []
+    voice = _voice(FakeTurnStt(whole), got)
+    await _run(voice)
+    await _turn(voice, _livekit_text(*GUARD_TURN))
+    assert got == [(whole, "no-asr")]
+    assert not any("guard" in r.getMessage() for r in caplog.records)
+
+
+async def test_the_guard_compares_with_the_segments_raw_words_not_the_fixed_ones(monkeypatch, caplog):
+    """The fixer turns " phát a pi" (3 words) into "FastAPI" (1): against LiveKit's fixed text (5 words) the whole turn
+    (8 words) would read as "long"; against the segments' raw words (7) it is fine."""
+    _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
+    got: list = []
+    voice = _voice(FakeTurnStt(WHOLE), got, fixer=FakeFixer())
+    await _run(voice)
+    await _turn(voice, _livekit_text(" em dùng FastAPI", SEG2))
+    assert got[0][0] == WHOLE
+    assert not any("guard" in r.getMessage() for r in caplog.records)
+
+
+async def test_the_guard_never_awaits(monkeypatch):
+    """The guard is plain code on the commit path: on_user_turn_completed hands the turn on without yielding."""
+    _script(monkeypatch, _seg(" " + GUARD_TURN[0]) + _seg(" " + GUARD_TURN[1]))
+    got: list = []
+    voice = _voice(FakeTurnStt("em chào anh"), got)
+    await _run(voice)
+    coro = voice.on_user_turn_completed(None, SimpleNamespace(text_content=_livekit_text(*GUARD_TURN)))
+    with pytest.raises(StopIteration):
+        coro.send(None)  # done in one step: nothing awaited
+    await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), WAIT)
+    assert got == [(_livekit_text(*GUARD_TURN), "no-asr")]
