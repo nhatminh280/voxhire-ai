@@ -87,3 +87,24 @@ Bản chép cuối tới sau lời nói cuối: p50 0,56 s, p90 ~1,7 s (từ Vi�
 **Kết luận chung của vòng 20/11:** chính xác nhất là gửi **cả lượt** cho model gửi file (AssemblyAI STT-3.7 + keyterms, rồi Groq +
 prompt). Nghe trực tiếp nhanh nhưng kém hơn; Deepgram + keyterm kém nhất. Lỗi lớn nhất của hệ thống hiện tại là cắt mẩu + prompt trên
 mẩu ngắn, không phải nhà cung cấp. Lưu ý như trên: một người, câu đọc sẵn, cỡ mẫu nhỏ, chưa tính khoảng tin cậy.
+
+## Thời gian chép lại cả lượt (`latency_bench.py`, `latency_warm.py`, `whole_turn_replay.py`, 20/11)
+
+Buổi m-stt3 (sau Task 1–4): cả hai lượt dài `turn stt: fallback (late)`. Ngân sách thật không phải 1,5 s: LiveKit lùi mốc
+"ngừng nói" về trước đúng khoảng im lặng của VAD (silero 0,55 s, `audio_recognition.py:1425`) rồi chốt lượt 1,5 s sau mốc
+đó; lượt chép lại bắt đầu ở END của VAD nên chỉ còn **~0,95 s**. 23 mục (13 câu ≥ 10 s: kit dài, 3 câu trả lời 20/11,
+2 lượt m-stt3; 10 câu kit 4–10 s), Groq whisper-large-v3, có prompt; tỉ lệ xong trong 0,95 s (tất cả / câu ≥ 10 s):
+
+| Cách gửi | Kịp 0,95 s | Câu ≥ 10 s p90 | WER | Thuật ngữ |
+|---|---|---|---|---|
+| DualPromptSTT, 2 yêu cầu wav (trước Task 5) | 36% / 3% | 1,46 s | 13,6% | 82/96 |
+| 1 yêu cầu wav | 45–52% / 7–15% | 1,33–1,75 s | 13,6% | 82/96 |
+| 1 yêu cầu flac | 58% / 30% | 1,27 s | 13,6% | 82/96 |
+| 1 yêu cầu opus 32 kbit/s (ffmpeg) | 80–95% / 69–92% | 0,95–1,05 s | 13,2% | 81/96 |
+| opus complexity 0, nén lúc END | 84% / 73% | 1,06 s | 14,1% | 78/96 |
+| **Task 5: `OpusTurnAudio` + `WholeTurnClient`** (phát theo thời gian thật) | **97% / 96%** | **0,86 s** (max 1,13) | **13,2%** | **81/96** |
+
+Task 5: END → chữ p50 0,63 s; `ogg_bytes()` p90 5,8 ms; nén trong `push` p99 ≤ 1,8 ms mỗi khung 20 ms. Kết nối giữ sẵn
+không nhanh hơn rõ (thời gian nằm ở tải lên + Groq xử lý). Lưu ý: chưa tính bước sửa chữ (5–50 ms, LLM tắt) chạy sau STT
+trong cùng lượt nền; khoá Groq hiện ~20 yêu cầu/phút (429 khi đo dồn), cần nâng gói trước khi chạy nhiều buổi.
+Caveat: một người nói (nguoi1), mic laptop; số trong một vòng đo, so trong cùng vòng.
