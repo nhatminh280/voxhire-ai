@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from app.asr_fix.vocab import MAX_TERMS, build_vocabulary, extract_terms
+from app.asr_fix.vocab import MAX_TERMS, build_vocabulary, extract_terms, is_vi_syllable
 from app.contracts import (
     AssignmentContract,
     CodingProblem,
@@ -150,3 +150,20 @@ def test_stopword_list_keeps_upper_case_and_tech_words():
 def test_markdown_and_ellipsis_glued_tokens_split_cleanly():
     t = "Qdrant… `docker` **Redis** “Kafka” \"Git\" • Linux | Nginx"
     assert extract_terms(t) == ["Qdrant", "docker", "Redis", "Kafka", "Git", "Linux", "Nginx"]
+
+
+def test_unaccented_vietnamese_cv_is_not_vocabulary():
+    assert extract_terms("Sinh vien nam cuoi, biet Python va SQL.") == ["Python", "SQL"]
+
+
+def test_vietnamese_diphthongs_are_syllables():
+    for tok in ("vien", "biet", "cuoi", "nguoi", "khuyen", "thuong", "ruou", "tieu", "yeu", "hoai", "khuya"):
+        assert is_vi_syllable(tok), tok
+
+
+def test_title_case_tech_words_stay():
+    assert extract_terms("Go, Rust, Vue, Docker") == ["Go", "Rust", "Vue", "Docker"]
+
+
+def test_weak_title_word_is_dropped_only_at_phrase_start():
+    assert extract_terms("Dung Python, Giai Two Sum") == ["Python", "Two Sum"]

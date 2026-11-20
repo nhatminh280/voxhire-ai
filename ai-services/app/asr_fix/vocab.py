@@ -1,4 +1,6 @@
-# phần VI_SYLLABLE (ONSETS .. is_vi_syllable) chép từ evaluation/stt/score_sets.py @ f3e7c93, không sửa logic
+# phần VI_SYLLABLE (ONSETS .. is_vi_syllable) chép từ evaluation/stt/score_sets.py @ f3e7c93; từ 20/11 NUCLEI ở đây có
+# thêm nguyên âm đôi/ba không dấu (ie, uo, ieu, ...) nên đã khác score_sets.py: CV "Sinh vien nam cuoi, biet Python" từng
+# cho ra thuật ngữ "vien", "biet", "cuoi" vì regex không biết các nguyên âm đôi này.
 """Từ vựng kỹ thuật của một buổi, dựng từ JD, CV, kế hoạch và đề bài; lớp sửa lỗi ASR và prompt Whisper dùng chung.
 
 Chỉ chữ do HR/Planning/Assignment viết, không có chữ ứng viên. Thứ tự là thứ tự ưu tiên: khi quá `max_terms` thì
@@ -17,7 +19,9 @@ MAX_TERMS = 60  # (Claude chọn) prompt Whisper cắt tiếp theo token ở Tas
 # Âm tiết tiếng Việt không dấu: [phụ âm đầu] nguyên âm [phụ âm cuối]; phụ âm đầu dài đứng trước.
 ONSETS = ("ngh", "gh", "kh", "nh", "ng", "ph", "th", "tr", "ch", "gi", "qu",
           "b", "c", "d", "g", "h", "k", "l", "m", "n", "p", "q", "r", "s", "t", "v", "x")
-NUCLEI = ("ai", "ao", "au", "ay", "eo", "ia", "iu", "oa", "oe", "oi", "ua", "ui", "uy", "a", "e", "i", "o", "u", "y")
+NUCLEI = ("ieu", "yeu", "oai", "oay", "uay", "uoi", "uou", "uya", "uye", "uyu",  # ba chữ: iêu yêu oai oay uay uôi ươu ...
+          "ie", "ye", "uo", "ue", "oo", "eu",  # bản không dấu của iê yê uô/ươ quê xoong êu (Task 1, 20/11)
+          "ai", "ao", "au", "ay", "eo", "ia", "iu", "oa", "oe", "oi", "ua", "ui", "uy", "a", "e", "i", "o", "u", "y")
 CODAS = ("ch", "ng", "nh", "c", "m", "n", "p", "t")
 VI_SYLLABLE = re.compile(f"(?:{'|'.join(ONSETS)})?(?:{'|'.join(NUCLEI)})(?:{'|'.join(CODAS)})?")
 
@@ -49,8 +53,23 @@ other more most some one least well very just only per via etc
 """.split())
 
 
+# Tên công nghệ viết hoa chữ đầu mà trùng âm tiết Việt không dấu ("Go" = "gỏ", "Git" = "gít", "Vue" = "vuê"): vẫn là
+# thuật ngữ. (Claude chọn: brief chỉ có "Go"; "Git", "Vue" thêm vì test cũ và test mới đều giữ chúng.)
+TECH_TITLE_ALLOW = frozenset({"Go", "Git", "Vue"})
+
+
+def _is_weak(tok: str) -> bool:
+    """Chữ chỉ hoa chữ đầu mà phần còn lại là âm tiết Việt không dấu ("Sinh" đầu câu): nhiều khả năng là chữ thường của
+    câu, không phải tên công nghệ."""
+    return (tok.isalpha() and tok[:1].isupper() and tok[1:].islower() and tok not in TECH_TITLE_ALLOW
+            and is_vi_syllable(tok.lower()))
+
+
 def _is_term(tok: str) -> bool:
-    """Token ASCII đáng là thuật ngữ: có chữ hoa, chữ số hoặc `.+#/_-`, hay chữ thường không phải âm tiết Việt."""
+    """Token ASCII đáng là thuật ngữ: có chữ hoa, chữ số hoặc `.+#/_-`, hay chữ thường không phải âm tiết Việt.
+
+    Token "yếu" (`_is_weak`) vẫn qua đây để còn đứng trong cụm ("Two Sum"); `extract_terms` bỏ chúng ở đầu cụm.
+    """
     if _TOKEN.fullmatch(tok) is None:
         return False
     if tok.lower() in STOPWORDS and not tok.isupper():
@@ -71,6 +90,8 @@ def extract_terms(text: str) -> list[str]:
         run: list[str] = []
 
         def flush() -> None:
+            while run and _is_weak(run[0]):  # "Sinh vien ..." đầu câu: bỏ chữ yếu ở đầu cụm
+                run.pop(0)
             if 2 <= len(run) <= _MAX_PHRASE:
                 out.append(" ".join(run))
             else:
