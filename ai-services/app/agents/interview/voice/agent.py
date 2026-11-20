@@ -17,7 +17,7 @@ from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.room.wiring import _build_turn_handling
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
-from app.agents.interview.voice.turn_stt import TurnTranscriber, WholeTurn
+from app.agents.interview.voice.turn_stt import PRE_ROLL_S, TurnTranscriber, WholeTurn
 from app.asr_fix.fixer import AsrFixer, FixResult
 from app.config import settings
 from app.contracts import ASR_MAX_RAW, AsrSegment
@@ -37,6 +37,9 @@ _ORCH_USER_QUIET_S = 3.0  # R7: the candidate counts as busy this long after the
 # segments commits 1.5 s after its last one, long after the first FINAL (review I1). Claude chọn: 8 s.
 UNDELIVERED_TTL_S = 8.0
 _BUSY_RECHECK_S = 1.0  # a busy candidate / STT holds the expiry; it is looked at again this often
+# An empty segment let go of more than PRE_ROLL_S minus this after its END: the lead-in kept may miss the answer's onset
+# (re-review of the final fix wave). Claude chọn per the controller: 0.5 s of margin for VAD's START delay.
+_LATE_DROP_MARGIN_S = 0.5
 _OPEN_SPEECH_MAX_S = 60.0  # a START_OF_SPEECH without its end holds the expiry at most this long (a lost END event)
 
 
@@ -195,10 +198,15 @@ class OrchestratorVoiceAgent(Agent):
     def _drop_uncommitted(self) -> None:
         """A segment ended with no FINAL kept (its STT came back empty, or its words were dropped as invented): LiveKit
         got nothing from it. When the buffer it went to holds no kept FINAL either, that buffer is only this noise (a
-        cough, an echo of the agent): it must not lead the next turn's whole-turn audio (final review C1)."""
+        cough, an echo of the agent): it must not lead the next turn's whole-turn audio (final review C1).
+        Let go of late (its request ran long), the kept lead-in may no longer reach back to where the answer began:
+        StreamAdapter holds the next START until that request returns. That buffer is never used (``late_start``).
+        ``_activity_at`` is still the segment's END here: every caller runs before the next START."""
         if self._end_gen != self._turn_gen or any(h.gen == self._turn_gen for h in self._held):
             return  # it went with an earlier buffer, or it is part of a turn with words
         self._reset_turn_buffer(keep_lead_in=True)
+        if time.monotonic() - self._activity_at > PRE_ROLL_S - _LATE_DROP_MARGIN_S:
+            self._late_gen = self._turn_gen
 
     async def _fix_whole(self, text: str) -> FixResult:
         """The fix chained onto each whole-turn run (in its background task, before the commit; final review I2): no

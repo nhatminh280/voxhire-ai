@@ -772,3 +772,39 @@ async def test_with_the_probe_an_empty_result_is_let_go_before_the_next_start(mo
     voice = _voice(fake, [], segment_stt=probe)
     await _run_audio(voice)
     assert fake.calls == ["start", "push", "end", "push", "push", "discard", "push", "start"]
+
+
+class _Clock:
+    """``time.monotonic`` of the voice agent only (the event loop keeps the real one)."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def after(self, seconds: float):
+        def step() -> None:
+            self.now += seconds
+        return step
+
+
+@pytest.mark.parametrize("wait_s, used", [(1.6, False), (0.3, True)], ids=["slow_request", "quick_drop"])
+async def test_a_late_let_go_of_an_empty_segment_refuses_the_next_buffer(monkeypatch, caplog, wait_s, used):
+    """Re-review: StreamAdapter holds the next START until the cough's request returns. When it returns late, the
+    answer may have begun more than the kept lead-in earlier: the next buffer misses its onset and is never used. A
+    quick empty result (the lead-in still covers any speech since) keeps the whole turn."""
+    clock, probe = _Clock(), FakeProbe()
+    monkeypatch.setattr(voice_agent, "time", SimpleNamespace(monotonic=clock))
+    stt_, got = WholeSTT(), []
+    _script_audio(monkeypatch, [_ev(_S), 5, lambda: setattr(probe, "in_flight", 1), _ev(_E),
+                                clock.after(wait_s), 15, lambda: setattr(probe, "in_flight", 0), 1]
+                  + ANSWER[1:])
+    voice = _voice(TurnTranscriber(stt_, language=None), got, segment_stt=probe)
+    await _run_audio(voice)
+    await _turn(voice, ANSWER_TEXT)
+    if used:
+        assert got == [("whole:2200", "no-asr")]
+    else:
+        assert got == [(ANSWER_TEXT, "no-asr")]  # LiveKit's complete words, not the clipped whole turn
+        assert any(r.getMessage() == "turn stt: whole not used (late_start)" for r in caplog.records)
