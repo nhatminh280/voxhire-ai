@@ -99,6 +99,13 @@ class FakeFixer:
             self.in_flight -= 1
 
 
+class FakeProbe:
+    """The session's segment STT probe as the agent reads it: requests running, results with words returned."""
+
+    def __init__(self, in_flight: int = 0, finals_out: int = 0) -> None:
+        self.in_flight, self.finals_out = in_flight, finals_out
+
+
 def _script(monkeypatch, events) -> None:
     async def fake_stt_node(agent, audio, model_settings):
         for ev in events:
@@ -107,12 +114,12 @@ def _script(monkeypatch, events) -> None:
     monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
 
 
-def _voice(turn_stt, got, *, fixer=None, busy=lambda: False, **kw):
+def _voice(turn_stt, got, *, fixer=None, busy=lambda: False, segment_stt=None, **kw):
     async def on_turn(text, asr="no-asr"):
         got.append((text, asr))
 
     return OrchestratorVoiceAgent(on_turn, fixer=fixer, last_question=lambda: "Bạn dùng framework nào?",
-                                  busy=busy, turn_stt=turn_stt, **kw)
+                                  busy=busy, turn_stt=turn_stt, segment_stt=segment_stt, **kw)
 
 
 async def _run(voice) -> list:
@@ -240,8 +247,8 @@ async def test_a_final_still_on_its_way_rejects_the_whole_turn(monkeypatch, capl
     events = _seg(" em chào anh") + [_ev(_S), _ev(_E), _fin(" em là Minh")]
     _script(monkeypatch, events)
     got: list = []
-    busy = {"on": True}  # the last segment's STT request is still running
-    voice = _voice(FakeTurnStt("em chào anh em là Minh"), got, busy=lambda: busy["on"])
+    probe = FakeProbe(in_flight=1, finals_out=1)  # the last segment's STT request is still running
+    voice = _voice(FakeTurnStt("em chào anh em là Minh"), got, segment_stt=probe)
     gen = voice.stt_node(None, None)
     for _ in range(5):  # up to the second END: its FINAL has not come yet
         await gen.__anext__()
@@ -256,18 +263,21 @@ async def test_a_final_still_on_its_way_rejects_the_whole_turn(monkeypatch, capl
     # the last segment ended with no FINAL and nothing runs any more (a cough): the whole turn is used
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh") + [_ev(_S), _ev(_E)])
     got.clear()
-    voice = _voice(FakeTurnStt("em chào anh em là Minh ạ"), got)  # busy: False, nothing runs
+    # nothing runs and both results with words were seen
+    probe = FakeProbe()
+    voice = _voice(FakeTurnStt("em chào anh em là Minh ạ"), got, segment_stt=probe)
     gen = voice.stt_node(None, None)
     for _ in range(8):  # up to the last END: the stream is still open, its FINAL never comes
         await gen.__anext__()
+    probe.finals_out = 2  # the third request came back empty
     await _turn(voice, "em chào anh em là Minh")
     assert got == [("em chào anh em là Minh ạ", "no-asr")]
     await gen.aclose()
 
-    # no busy hook: no telling whether a request still runs, so the whole turn is not used
+    # no probe: no telling whether a request still runs, so the whole turn is not used
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh") + [_ev(_S), _ev(_E)])
     got.clear()
-    voice = _voice(FakeTurnStt("em chào anh em là Minh ạ"), got, busy=None)
+    voice = _voice(FakeTurnStt("em chào anh em là Minh ạ"), got)
     gen = voice.stt_node(None, None)
     for _ in range(8):
         await gen.__anext__()
@@ -280,10 +290,13 @@ async def test_a_final_still_being_fixed_rejects_the_whole_turn(monkeypatch, cap
     """The last FINAL is out of the STT but the stt_node still fixes it: LiveKit's turn does not have it yet."""
     _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
     fixer, got = FakeFixer(), []
-    voice = _voice(FakeTurnStt(WHOLE), got, fixer=fixer)  # busy: False, only the fixer runs
+    # no request runs, both results are out: only the fixer still holds the second FINAL
+    probe = FakeProbe()
+    voice = _voice(FakeTurnStt(WHOLE), got, fixer=fixer, segment_stt=probe)
     gen = voice.stt_node(None, None)
     for _ in range(5):  # up to the second END
         await gen.__anext__()
+    probe.finals_out = 2
     fixer.gate = asyncio.Event()
     fixing = asyncio.create_task(gen.__anext__())  # the second FINAL, held in its fix
     await asyncio.sleep(0.01)
@@ -294,6 +307,91 @@ async def test_a_final_still_being_fixed_rejects_the_whole_turn(monkeypatch, cap
     fixer.gate.set()
     await asyncio.wait_for(fixing, WAIT)
     await gen.aclose()
+
+
+async def test_a_final_just_out_of_the_stt_rejects_the_whole_turn(monkeypatch, caplog):
+    """The probe no longer counts the request but its FINAL has not reached the stt_node (dev dump, channel, tee):
+    LiveKit's turn lacks its words. Counting results with words, not requests running, sees it."""
+    _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
+    got: list = []
+    probe = FakeProbe()
+    voice = _voice(FakeTurnStt("em chào anh em là Minh"), got, segment_stt=probe)
+    gen = voice.stt_node(None, None)
+    for _ in range(5):  # up to the second END: its FINAL is returned but not seen
+        await gen.__anext__()
+    probe.finals_out = 2  # both requests returned words, none runs any more
+    await _turn(voice, "em chào anh")
+    assert got == [("em chào anh", "no-asr")]
+    assert any(r.getMessage() == "turn stt: whole not used (pending)" for r in caplog.records)
+    await gen.aclose()
+
+
+async def test_a_reset_while_a_segment_is_on_its_way_refuses_the_next_buffer(monkeypatch, caplog):
+    """Review I1: take() resets while seg B's request runs. StreamAdapter holds the next START until it returns, so the
+    new buffer (not open, trimmed to the pre-roll) can miss the head of seg C, whose FINAL still gets the new number."""
+    turn_stt = FakeTurnStt("em chào anh")
+    probe = FakeProbe()
+    _script(monkeypatch, _seg(" em chào anh") + [_ev(_S), _ev(_E)] + _seg(" em là Minh") + _seg(" năm nay hai mươi"))
+    got: list = []
+    voice = _voice(turn_stt, got, segment_stt=probe)
+    gen = voice.stt_node(None, None)
+    for _ in range(5):  # A done, B ended, its request still running
+        await gen.__anext__()
+    probe.in_flight, probe.finals_out = 1, 1
+    await _turn(voice, "em chào anh")  # the commit lands now: pending, the whole turn is not used
+    probe.in_flight = 0  # B came back empty; C and D follow
+    probe.finals_out = 3
+    rest = [e async for e in gen]
+    assert len(rest) == 6
+    turn_stt.whole = "năm nay hai mươi"  # what a run over the trimmed buffer could hear: C's words missing
+    await _turn(voice, "em là Minh năm nay hai mươi")
+    assert got[-1] == ("em là Minh năm nay hai mươi", "no-asr")
+    assert any(r.getMessage() == "turn stt: whole not used (late_start)" for r in caplog.records)
+
+    # the buffer after that one is fresh again: the whole turn is used
+    _script(monkeypatch, _seg(" xin chào") + _seg(" anh"))
+    await _run(voice)
+    probe.finals_out = 5
+    turn_stt.whole = "xin chào anh ạ"
+    await _turn(voice, "xin chào anh")
+    assert got[-1] == ("xin chào anh ạ", "no-asr")
+
+
+async def test_a_reset_inside_an_open_segment_refuses_the_next_buffer(monkeypatch, caplog):
+    """LiveKit commits while the candidate already speaks again (START seen, END not): the reset closes the buffer and
+    that segment's audio is trimmed, but its FINAL comes after the take, with the new number."""
+    turn_stt = FakeTurnStt("em chào anh ạ")
+    probe = FakeProbe()
+    _script(monkeypatch, _seg(" em chào anh") + [_ev(_S), _ev(_E), _fin(" em là Minh")] + _seg(" năm nay hai mươi"))
+    got: list = []
+    voice = _voice(turn_stt, got, segment_stt=probe)
+    gen = voice.stt_node(None, None)
+    for _ in range(4):  # A done, B open
+        await gen.__anext__()
+    probe.finals_out = 1
+    await _turn(voice, "em chào anh")
+    assert got == [("em chào anh ạ", "no-asr")]  # nothing was on its way: this turn's whole text is fine
+    probe.finals_out = 3
+    _ = [e async for e in gen]
+    turn_stt.whole = "năm nay hai mươi"
+    await _turn(voice, "em là Minh năm nay hai mươi")
+    assert got[-1] == ("em là Minh năm nay hai mươi", "no-asr")
+    assert any(r.getMessage() == "turn stt: whole not used (late_start)" for r in caplog.records)
+
+
+async def test_the_result_count_starts_over_with_each_stt_node(monkeypatch):
+    """Results the probe counted for an earlier stream (whose FINALs never reached this stt_node) do not read as
+    pending forever."""
+    _script(monkeypatch, _seg(" xin chào") + _seg(" anh"))
+    got: list = []
+    probe = FakeProbe(finals_out=7)
+    voice = _voice(FakeTurnStt("xin chào anh ạ"), got, segment_stt=probe)
+    gen = voice.stt_node(None, None)
+    await gen.__anext__()  # the stream starts: the count is taken as the base
+    probe.finals_out = 9
+    _ = [e async for e in gen]
+    await _turn(voice, "xin chào anh")
+    assert got == [("xin chào anh ạ", "no-asr")]
 
 
 async def test_a_final_of_the_buffer_left_out_of_the_turn_rejects_the_whole_turn(monkeypatch, caplog):

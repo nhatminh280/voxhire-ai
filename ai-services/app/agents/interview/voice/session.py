@@ -194,9 +194,9 @@ async def _run_orchestrator_session(
                                    on_drop_turn=driver.note_dropped_turn,
                                    fixer=fixer, last_question=lambda: driver.last_said,
                                    # candidate speaking / an STT request running: the tracked FINALs do not expire
-                                   # (and a segment's FINAL may still come: the whole-turn text waits for it)
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0,
-                                   turn_stt=turn_stt)
+                                   # the segment probe's counts say whether a segment's words are still on their way
+                                   turn_stt=turn_stt, segment_stt=getattr(session, "stt", None))
     closed = asyncio.Event()
     # v2: the proctoring close push (+ worker_closed) starts on its own event, set only AFTER the leave sequence has sent
     # (or skipped) candidate_left: both use the driver's send lock and candidate_left waits for it only 0.5 s

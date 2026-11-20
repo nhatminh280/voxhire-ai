@@ -83,7 +83,8 @@ class OrchestratorVoiceAgent(Agent):
                  *, fixer: AsrFixer | None = None,
                  last_question: Callable[[], str] = lambda: "",
                  busy: Callable[[], bool] | None = None,
-                 turn_stt: TurnTranscriber | None = None) -> None:
+                 turn_stt: TurnTranscriber | None = None,
+                 segment_stt: ProbedSTT | None = None) -> None:
         super().__init__(instructions="")
         # ``on_turn(text)``; with a ``fixer`` it is ``on_turn(text, asr)`` (what the fixer changed, or None)
         self._on_turn = on_turn
@@ -113,6 +114,14 @@ class OrchestratorVoiceAgent(Agent):
         self._end_gen = 0
         self._final_due = False  # a segment ended, and neither its FINAL nor the next START has come yet
         self._turn_stt_failed: set[str] = set()  # transcriber calls that raised once (logged once each)
+        # The session's segment STT probe (``in_flight``, ``finals_out``): with the FINALs this stt_node has seen
+        # (held or dropped, ``_finals_seen``; ``_results_base`` lines the two counts up when a stream starts), it says
+        # whether a segment's words are still on their way to LiveKit. Without it an ended segment with no FINAL yet
+        # counts as on its way.
+        self._segment_stt = segment_stt
+        self._finals_seen = 0
+        self._results_base = 0
+        self._late_gen: int | None = None  # a buffer begun while words were on their way: its start may be missing
 
     @staticmethod
     def _call_hook(hook: Callable[[], None] | None, name: str) -> None:
@@ -176,8 +185,17 @@ class OrchestratorVoiceAgent(Agent):
 
     def _reset_turn_buffer(self) -> None:
         """Drop the whole-turn audio and run: a new buffer begins (the FINALs held so far are not in it)."""
+        on_way = self._segment_words_on_way()
         self._turn_stt_do("reset")
+        self._new_buffer(on_way)
+
+    def _new_buffer(self, on_way: bool) -> None:
+        """Number the buffer that begins at a reset. Begun while a segment is open or its words are on their way, it
+        may miss audio its FINALs will claim: the buffer (not open) keeps only the pre-roll, and StreamAdapter holds the
+        next START until the running request returns (review I1). Such a buffer is never used (``late_start``)."""
         self._turn_gen += 1
+        if on_way or self._speech_open_at is not None:
+            self._late_gen = self._turn_gen
 
     async def _feed_turn_stt(self, audio) -> AsyncIterator:  # noqa: ANN001
         """The candidate audio, unchanged, each frame also kept by the whole-turn transcriber."""
@@ -185,13 +203,15 @@ class OrchestratorVoiceAgent(Agent):
             self._turn_stt_do("push", frame)
             yield frame
 
-    def _last_final_pending(self) -> bool:
-        """The buffer's last segment ended and neither its FINAL nor a new START came: while its STT request (or fix)
-        may still run, LiveKit's turn lacks its words but the whole-turn run may have them (live run g2: a FINAL can
-        reach LiveKit just after its commit). Nothing running means it came back empty. No busy hook: no telling."""
-        if not self._final_due or self._end_gen != self._turn_gen:
-            return False
-        return self._busy is None or self._busy_now()
+    def _segment_words_on_way(self) -> bool:
+        """A segment's words may still reach LiveKit: its request runs (dev dump included), or a result with words was
+        returned that this stt_node has not held or dropped yet (channel, tee, fix). LiveKit's turn then lacks words
+        the whole-turn run may have (live run g2: a FINAL can reach LiveKit just after its commit). Counting results,
+        not only requests running, also covers the window after the request ends and before the FINAL is seen."""
+        probe = self._segment_stt
+        if probe is None:
+            return self._final_due
+        return probe.in_flight > 0 or probe.finals_out - self._results_base > self._finals_seen
 
     def _take_whole(self) -> tuple[str | None, int]:
         """The turn was delivered: the whole-turn text if already done (never waits) and the number of the buffer it
@@ -199,16 +219,18 @@ class OrchestratorVoiceAgent(Agent):
         gen = self._turn_gen
         if self._turn_stt is None:
             return None, gen
-        pending = self._last_final_pending()
+        pending = self._segment_words_on_way()
+        late = self._late_gen == gen
         try:
             whole = self._turn_stt.take()
         except Exception as exc:  # noqa: BLE001
             logger.warning("turn stt take failed: %s", type(exc).__name__)
             whole = None
             self._turn_stt_do("reset")
-        self._turn_gen += 1
-        if whole is not None and pending:
-            logger.info("turn stt: whole not used (pending)")
+        self._new_buffer(pending)
+        reason = "pending" if pending else "late_start" if late else None
+        if whole is not None and reason is not None:
+            logger.info("turn stt: whole not used (%s)", reason)
             whole = None
         return (whole.strip() or None) if whole is not None else None, gen
 
@@ -369,6 +391,8 @@ class OrchestratorVoiceAgent(Agent):
                 logger.info(line)
 
         source = audio if self._turn_stt is None else self._feed_turn_stt(audio)
+        if self._segment_stt is not None:  # a new stream: results counted for an earlier one never come here
+            self._results_base = self._segment_stt.finals_out - self._finals_seen
         try:
             async for ev in Agent.default.stt_node(self, source, model_settings):
                 if not isinstance(ev, str):
@@ -392,6 +416,7 @@ class OrchestratorVoiceAgent(Agent):
                 if text and is_hallucination(text):
                     logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
                     self._final_due = False  # it never reaches LiveKit
+                    self._finals_seen += 1
                     self._call_hook(self._on_drop, "on_drop")
                     continue
                 seg = None
@@ -400,6 +425,7 @@ class OrchestratorVoiceAgent(Agent):
                 if text:  # what LiveKit now holds for its turn: the fixed words, or the raw ones
                     self._track_yielded(ev if isinstance(ev, str) else ev.alternatives[0].text, seg)
                     self._final_due = False  # held from here: deliver_turn sees it (not before: still being fixed)
+                    self._finals_seen += 1
                 if text and self._on_text is not None:
                     try:
                         self._on_text()

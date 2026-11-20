@@ -270,3 +270,35 @@ async def test_a_dump_failure_never_breaks_stt(tmp_path, caplog):
     assert out.alternatives[0].text == SECRET
     assert any("stt audio dump failed" in m for m in _lines(caplog))
     assert all(SECRET not in m for m in _lines(caplog))
+
+
+# ----- what the voice agent reads to know a segment's words may still be on their way (whole-turn STT) -------------
+
+async def test_finals_out_counts_only_results_with_words():
+    probe = ProbedSTT(FakeSTT(result=_event("xin chao")))
+    await probe.recognize(_audio())
+    empty = ProbedSTT(FakeSTT(result=_event("")))
+    await empty.recognize(_audio())
+    assert probe.finals_out == 1 and empty.finals_out == 0
+
+
+async def test_a_request_counts_in_flight_until_it_returns_dump_included(tmp_path, monkeypatch):
+    """The dev dump runs after the request: until it returns StreamAdapter has neither the FINAL nor the next START."""
+    import threading
+
+    from app.agents.interview import stt_probe
+
+    writing, release = threading.Event(), threading.Event()
+
+    def slow_dump(folder, buffer, row) -> None:
+        writing.set()
+        release.wait(2.0)
+
+    monkeypatch.setattr(stt_probe, "_write_dump", slow_dump)
+    probe = ProbedSTT(FakeSTT(result=_event("xin chao")), dump_dir=tmp_path)
+    task = asyncio.create_task(probe.recognize(_audio()))
+    await asyncio.wait_for(asyncio.to_thread(writing.wait, 2.0), 2.0)
+    assert probe.in_flight == 1 and probe.finals_out == 1  # the words are out of Groq, not yet in StreamAdapter
+    release.set()
+    await asyncio.wait_for(task, 2.0)
+    assert probe.in_flight == 0

@@ -61,7 +61,8 @@ class ProbedSTT(stt.STT):
         super().__init__(capabilities=inner.capabilities)
         self._inner = inner
         self._dump_dir = Path(dump_dir) if dump_dir else None  # dev only, see the module docstring
-        self._in_flight = 0  # recognize requests running now (any outcome decrements)
+        self._in_flight = 0  # recognize requests running now (any outcome decrements, once the call returns)
+        self._finals_out = 0  # results with words returned so far (StreamAdapter turns each into one FINAL)
         # keep the inner label so metrics and error events read as before
         self._label = inner.label
         # the inner STT emits its own metrics; emitting again here would double them
@@ -73,6 +74,12 @@ class ProbedSTT(stt.STT):
     def in_flight(self) -> int:
         """G2: how many ``recognize`` requests are running (a candidate segment is being transcribed)."""
         return self._in_flight
+
+    @property
+    def finals_out(self) -> int:
+        """How many results with words have been returned (counted before the call returns): the voice agent compares
+        it with the FINALs it has seen to know a segment's words are still on their way (whole-turn STT)."""
+        return self._finals_out
 
     @property
     def wrapped_stt(self) -> stt.STT:
@@ -130,9 +137,10 @@ class ProbedSTT(stt.STT):
             chars = len(text or "")
             if not text:
                 outcome = "empty"
+            else:
+                self._finals_out += 1
             return event
         finally:
-            self._in_flight -= 1
             ms = round((time.perf_counter() - t0) * 1000)
             logger.info(
                 "stt request: %s after %d ms (%.2f s audio, %d chars)",
@@ -147,6 +155,10 @@ class ProbedSTT(stt.STT):
                     await asyncio.to_thread(_write_dump, self._dump_dir, buffer, row)
                 except Exception as exc:  # noqa: BLE001 - a debug dump must never break STT
                     logger.warning("stt audio dump failed: %s", type(exc).__name__)
+                finally:
+                    self._in_flight -= 1  # only now does StreamAdapter get the result (and send the next START)
+            else:
+                self._in_flight -= 1
 
     async def _recognize_impl(
         self,
