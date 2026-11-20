@@ -1235,3 +1235,154 @@ async def test_ai_mode_keepalive_is_stopped_when_the_path_raises_before_the_leav
     await asyncio.sleep(0)
     assert driver._keepalive_task is None and driver.ended
     assert len(ctx.shutdowns) == 1
+
+
+# ---------- report STT (AssemblyAI) on the voice path: refs on the turns, revisions before worker_closed ----------
+
+class HangingAssembly:
+    """``AssemblyAIClient`` stand-in: each ``transcribe`` waits for ``gate`` (never set: AssemblyAI hangs)."""
+
+    def __init__(self, text: str = "em dùng FastAPI và Redis") -> None:
+        self.text = text
+        self.gate = asyncio.Event()
+        self.calls: list[list[str]] = []
+        self.closed = False
+
+    async def transcribe(self, audio: bytes, keyterms: list[str], language: str = "vi") -> str:
+        self.calls.append(list(keyterms))
+        await self.gate.wait()
+        return self.text
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def report_setup(monkeypatch, script=None):
+    """screening/ai with STT_REPORT_BATCH and a key: the real report transcriber on a fake AssemblyAI; returns the
+    voice agent and the transcriber as built (``box``)."""
+    from app.agents.interview.voice import report_stt as rs
+
+    monkeypatch.setattr(rs.settings, "stt_report_batch", True)
+    monkeypatch.setattr(rs.settings, "assemblyai_api_key", "k")
+    monkeypatch.setattr(rs.settings, "stt_whole_turn", True)
+    aai = HangingAssembly()
+    monkeypatch.setattr(rs, "AssemblyAIClient", lambda key: aai)
+    box: dict = {}
+    real_build, real_voice = voice_session.build_report_stt, voice_session.OrchestratorVoiceAgent
+
+    def build(*a, **k):
+        box["report"] = real_build(*a, **k)
+        return box["report"]
+
+    def make_voice(*a, **k):
+        box["voice"] = real_voice(*a, **k)
+        return box["voice"]
+
+    monkeypatch.setattr(voice_session, "build_report_stt", build)
+    monkeypatch.setattr(voice_session, "OrchestratorVoiceAgent", make_voice)
+    client, ctx, session = ai_setup(monkeypatch, "in_qa", script=script or {
+        "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")], "tick": [view("in_qa")]})
+    ctx.room.remote_participants[CAND] = person(CAND)
+    client.vocab_terms = ["FastAPI", "Redis"]
+    return client, ctx, session, aai, box
+
+
+def _leave(ctx, session) -> None:
+    del ctx.room.remote_participants[CAND]
+    ctx.room.emit("participant_disconnected", person(CAND, reason=CLIENT_INITIATED))
+    session.emit("close", None)
+
+
+async def test_leave_drains_report_stt_before_worker_closed(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    client, ctx, session, aai, box = report_setup(monkeypatch)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
+    report = box["report"]
+    await until(lambda: report._keyterms == ["FastAPI", "Redis"])  # the session vocabulary reaches the keyterms
+    report.submit("AJ_job-1-t1", b"OggS-turn")
+    await until(lambda: aai.calls)
+    assert aai.calls == [["FastAPI", "Redis"]]
+    _leave(ctx, session)
+    await asyncio.sleep(0.05)
+    assert "worker_closed" not in types(client)  # the leave waits for the revision still on its way
+    aai.gate.set()  # AssemblyAI answers inside the drain
+    await finish(task)
+    await until(lambda: "worker_closed" in types(client))
+    events = types(client)
+    assert events.index("candidate_left") < events.index("transcript_revised") < events.index("worker_closed")
+    (revised,) = [e for e in client.events if e["type"] == "transcript_revised"]
+    assert revised["ref"] == "AJ_job-1-t1" and revised["text"] == aai.text and revised["event_id"]
+    assert "report stt: drain 1/1" in [r.getMessage() for r in caplog.records]
+    assert aai.closed
+    assert not any(aai.text in r.getMessage() for r in caplog.records)
+
+
+async def test_drain_bounded_when_assemblyai_hangs(monkeypatch, caplog):
+    from app.agents.interview.voice import report_stt as rs
+
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    monkeypatch.setattr(rs, "REPORT_DRAIN_S", 0.1)
+    monkeypatch.setattr(rs, "REPORT_CLOSE_WAIT_S", 0.1)
+    client, ctx, session, aai, box = report_setup(monkeypatch)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
+    box["report"].submit("AJ_job-1-t1", b"OggS-turn")
+    await until(lambda: aai.calls)
+    _leave(ctx, session)
+    await finish(task)  # never set: AssemblyAI hangs for ever
+    await until(lambda: "worker_closed" in types(client))
+    assert "transcript_revised" not in types(client)  # the turn keeps the live text
+    assert "report stt: drain 0/1" in [r.getMessage() for r in caplog.records]
+    assert aai.closed
+
+
+async def test_a_turn_carries_its_ref_while_assemblyai_hangs(monkeypatch, caplog):
+    """The reply path never waits on the report STT: with a request to AssemblyAI hanging, the next turn goes out at
+    once with its piece, and is answered."""
+    from app.agents.interview.voice import report_stt as rs
+
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    monkeypatch.setattr(rs, "REPORT_DRAIN_S", 0.1)
+    monkeypatch.setattr(rs, "REPORT_CLOSE_WAIT_S", 0.1)
+    client, ctx, session, aai, box = report_setup(monkeypatch, script={
+        "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")], "tick": [view("in_qa")],
+        "candidate_spoke": [view("in_qa", [{"say": "Cảm ơn bạn"}])]})
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client) and box.get("voice") is not None)
+    box["report"].submit("AJ_job-1-t0", b"OggS-earlier")  # hangs for ever
+    await until(lambda: aai.calls)
+    box["voice"].deliver_turn("em chào anh")  # no take before it: no audio, the ref still goes
+    await until(lambda: "candidate_spoke" in types(client))
+    (spoke,) = [e for e in client.events if e["type"] == "candidate_spoke"]
+    assert spoke["text"] == "em chào anh" and spoke["parts"] == [{"ref": "AJ_job-1-t1", "text": "em chào anh"}]
+    await until(lambda: "Cảm ơn bạn" in session.said)
+    assert "report stt: skipped (no_audio)" in [r.getMessage() for r in caplog.records]
+    session.emit("close", None)
+    await finish(task)
+
+
+async def test_report_stt_is_off_by_default_and_turns_carry_no_parts(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    box: dict = {}
+    real_voice = voice_session.OrchestratorVoiceAgent
+
+    def make_voice(*a, **k):
+        box["voice"] = real_voice(*a, **k)
+        box["kw"] = k
+        return box["voice"]
+
+    monkeypatch.setattr(voice_session, "OrchestratorVoiceAgent", make_voice)
+    client, ctx, session = ai_setup(monkeypatch, "in_qa", script={
+        "candidate_left": [view("disconnected")], "candidate_rejoined": [view("in_qa")], "tick": [view("in_qa")]})
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client) and box.get("voice") is not None)
+    assert box["kw"]["report_stt"] is None and box["kw"]["turn_refs"] is None
+    box["voice"].deliver_turn("em chào anh")
+    await until(lambda: "candidate_spoke" in types(client))
+    (spoke,) = [e for e in client.events if e["type"] == "candidate_spoke"]
+    assert "parts" not in spoke
+    session.emit("close", None)
+    await finish(task)
+    assert not [r for r in caplog.records if r.getMessage().startswith("report stt")]

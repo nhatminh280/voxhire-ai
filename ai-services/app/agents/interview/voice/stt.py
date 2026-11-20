@@ -2,6 +2,7 @@
 hook."""
 import logging
 
+from app.agents.interview.voice.report_stt import ReportTranscriber
 from app.agents.interview.voice.turn_client import WholeTurnClient, build_whole_turn_client
 from app.agents.interview.voice.turn_stt import TurnTranscriber
 from app.asr_fix.fixer import AsrFixer
@@ -24,14 +25,15 @@ def _build_asr_fixer(language: str | None) -> AsrFixer | None:
                     llm_timeout_s=settings.asr_fix_llm_timeout_s)
 
 
-def _build_turn_stt(language: str | None) -> TurnTranscriber | None:
+def _build_turn_stt(language: str | None, *, keep_audio: bool = False) -> TurnTranscriber | None:
     """The whole-turn re-transcription of a session (``stt_whole_turn``; None when off). Its client is its own, never
     the session's STT (so it never counts as a segment in flight, and its errors never reach the session's STT error
     count), on the same endpoint, model and language. The vocabulary prompt reaches it through ``_vocabulary_handler``
-    (layer 1: a fixer and a prompt style other than "off"); otherwise it sends none."""
+    (layer 1: a fixer and a prompt style other than "off"); otherwise it sends none. ``keep_audio``: each take keeps
+    the turn's audio for the report STT."""
     if not settings.stt_whole_turn:
         return None
-    return TurnTranscriber(build_whole_turn_client(settings, language))
+    return TurnTranscriber(build_whole_turn_client(settings, language), keep_audio=keep_audio)
 
 
 def _whole_turn_client(turn_stt: TurnTranscriber | None) -> WholeTurnClient | None:
@@ -52,15 +54,24 @@ async def _close_turn_stt(turn_stt: TurnTranscriber | None) -> None:
         logger.warning("turn stt close failed: %s", type(exc).__name__)
 
 
-def _vocabulary_handler(fixer: AsrFixer, client: WholeTurnClient | None):
-    """``on_vocabulary`` of the driver: the fixer's vocabulary, and (layer 1 on) the prompt built from the same terms,
-    set on the whole-turn client (the segments get no prompt)."""
-    if client is None:
-        return fixer.set_vocabulary
+def _vocabulary_handler(fixer: AsrFixer | None, client: WholeTurnClient | None,
+                        report: ReportTranscriber | None = None):
+    """``on_vocabulary`` of the driver: the fixer's vocabulary, (layer 1 on) the prompt built from the same terms, set
+    on the whole-turn client (the segments get no prompt), and the report STT's keyterms. None when there is nothing to
+    feed (no fixer, no report STT): the driver then fetches no vocabulary."""
+    if report is None:
+        if fixer is None:
+            return None
+        if client is None:
+            return fixer.set_vocabulary
     style = settings.asr_fix_whisper_prompt
 
     async def on_vocabulary(terms: list[str]) -> None:
-        await fixer.set_vocabulary(terms)
-        client.set_prompt(build_whisper_prompt(terms, style))
+        if report is not None:
+            report.set_keyterms(terms)  # first: plain code, a failing fixer below must not cost the keyterms
+        if fixer is not None:
+            await fixer.set_vocabulary(terms)
+            if client is not None:
+                client.set_prompt(build_whisper_prompt(terms, style))
 
     return on_vocabulary

@@ -156,6 +156,14 @@ def _asr_body(asr: list[dict] | None) -> dict:
         return {}
 
 
+def _parts_body(texts: list[str], refs: list[str | None]) -> dict:
+    """``parts`` of a candidate_spoke: one piece per committed turn it carries (its ref, its text as sent), in order,
+    so the pieces joined with a space are the event's text. None at all when no piece has a ref (report STT off)."""
+    if not any(refs):
+        return {}
+    return {"parts": [{"ref": ref, "text": text} for text, ref in zip(texts, refs)]}
+
+
 def _never_raise(fn):
     """Entry points run as background tasks: log anything unexpected instead of raising."""
     @functools.wraps(fn)
@@ -310,6 +318,7 @@ class OrchestratorDriver:
         self._turn_open = False
         self._merge_buf: list[str] = []
         self._merge_asr: list[dict] = []  # the held fragments' asr segments, in order (parallel to _merge_buf)
+        self._merge_refs: list[str | None] = []  # the held fragments' refs (report STT), parallel to _merge_buf
         # ASR fixer vocabulary: the session's terms fetched in the background (refresh_vocabulary), pushed to
         # ``on_vocabulary`` when they change; ``_bg`` keeps the fetch tasks alive until they finish.
         self._on_vocabulary = on_vocabulary
@@ -915,10 +924,12 @@ class OrchestratorDriver:
             logger.info("held candidate text dropped (%d chars)", sum(len(t) for t in self._merge_buf))
         self._merge_buf.clear()
         self._merge_asr.clear()
+        self._merge_refs.clear()
 
     @_never_raise
-    async def on_candidate_turn(self, text: str, asr: list[dict] | None = None) -> None:
-        """``asr``: what the ASR fixer changed in this turn's segments (audit trail for the server)."""
+    async def on_candidate_turn(self, text: str, asr: list[dict] | None = None, ref: str | None = None) -> None:
+        """``asr``: what the ASR fixer changed in this turn's segments (audit trail for the server). ``ref``: the
+        voice agent's name for this committed turn (report STT), sent as its piece (``parts``)."""
         if self.ended or not text.strip():
             if not self.ended and self._cut_pending():
                 # R4b: an empty turn is not a reason to forget the cut reply. The check scheduled at the cut
@@ -933,6 +944,7 @@ class OrchestratorDriver:
         if self._turn_open:  # S4: a reply is still being made: this is part of the same utterance
             self._merge_buf.append(text)
             self._merge_asr.extend(asr or [])
+            self._merge_refs.append(ref)
             # The held text is already taken by the merge, so it is no unsent FINAL any more (a stale flag
             # would keep the turn pending). Not _close_turn_speech(): R4 keeps _turn_speech_at across holds
             # on purpose.
@@ -959,7 +971,7 @@ class OrchestratorDriver:
             if self.ended:
                 return
             logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
-            resp = await self._send_turn(text, merge=merge, asr=asr)
+            resp = await self._send_turn(text, merge=merge, asr=asr, ref=ref)
         finally:
             if self._turn_open:  # every normal path closed it already; this covers an exception / cancel
                 self._turn_open = False
@@ -972,8 +984,8 @@ class OrchestratorDriver:
             return await self._turn_failed()
         self._turn_failures = 0
 
-    async def _send_turn(self, text: str, merge: bool = False,
-                         asr: list[dict] | None = None) -> tuple[dict, bool] | None:
+    async def _send_turn(self, text: str, merge: bool = False, asr: list[dict] | None = None,
+                         ref: str | None = None) -> tuple[dict, bool] | None:
         """Send the turn, then each merged continuation, under one hold of the send lock.
 
         Returns ``(response, False)``, ``(held response, True)`` when a merge send failed, or None when
@@ -982,7 +994,8 @@ class OrchestratorDriver:
         the first send as the continuation of the previous turn (R4)."""
         started = self._clock()
         fragments = 1
-        body = {"type": "candidate_spoke", "text": text, **({"merge": True} if merge else {}), **_asr_body(asr)}
+        body = {"type": "candidate_spoke", "text": text, **({"merge": True} if merge else {}), **_asr_body(asr),
+                **_parts_body([text], [ref])}
         async with self._send_lock:
             try:
                 resp = await self._post(body)
@@ -999,8 +1012,10 @@ class OrchestratorDriver:
             while self._merge_buf:
                 held, self._merge_buf = self._merge_buf, []
                 held_asr, self._merge_asr = self._merge_asr, []
+                held_refs, self._merge_refs = self._merge_refs, []
                 fragments += len(held)
-                merge_body = {"type": "candidate_spoke", "text": " ".join(held), "merge": True, **_asr_body(held_asr)}
+                merge_body = {"type": "candidate_spoke", "text": " ".join(held), "merge": True, **_asr_body(held_asr),
+                              **_parts_body(held, held_refs)}
                 try:
                     nxt = await self._post(merge_body)
                 except Exception as exc:  # noqa: BLE001 - the held response is still the answer so far

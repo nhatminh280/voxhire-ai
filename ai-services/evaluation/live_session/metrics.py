@@ -70,6 +70,10 @@ COMPARISON metrics
                    logs ``asr fix turn: whole, N replaced, llm X, T ms`` (its fix ran inside the whole-turn run) and
                    no ``asr fix:`` line: it counts as a turn line and as ``whole_lines``, its N as ``whole_replaced``
                    (not in ``replaced``, which stays per segment).
+  report stt       The worker's report STT lines (AssemblyAI, after the session; voice/report_stt.py): ``report stt: ok
+                   T ms, K KB`` (count, T p50/p95, K summed), ``failed (<code>)`` and ``skipped (<reason>)`` (counts per
+                   code / reason), ``revision rejected`` / ``revision not sent``, and the leave's ``drain D/N`` (D of
+                   the N still running finished in the bound, summed). Absent from results saved before it.
 """
 from __future__ import annotations
 
@@ -248,6 +252,13 @@ _RX = {
     "asr_turn": re.compile(r"^asr fix turn: (?:(\d+) segments, last (\d+) ms|whole, )"),
     # voice/agent.py _deliver_whole; "whole, T ms" (no replaced count) is the line of the branch's first version
     "asr_whole": re.compile(r"^asr fix turn: whole, (?:(\d+) replaced, llm \S+, )?(\d+) ms"),
+    # app/agents/interview/voice/report_stt.py and voice/agent.py
+    "report_ok": re.compile(r"^report stt: ok (\d+) ms, (\d+) KB"),
+    "report_failed": re.compile(r"^report stt: failed \(([^)]+)\)"),
+    "report_skipped": re.compile(r"^report stt: skipped \(([^)]+)\)"),
+    "report_rejected": re.compile(r"^report stt: revision rejected"),
+    "report_not_sent": re.compile(r"^report stt: revision not sent"),
+    "report_drain": re.compile(r"^report stt: drain (\d+)/(\d+)"),
     "thanks": re.compile(r'"type":\s*"say",\s*"text":\s*"' + THANKS_PREFIX),
 }
 
@@ -428,6 +439,28 @@ def asr_fix_stats(events: list[Event]) -> dict:
             "fix_ms_p50": _r(percentile(ms, 50), 0), "fix_ms_p95": _r(percentile(ms, 95), 0), "_ms": ms}
 
 
+def report_stt_stats(events: list[Event]) -> dict:
+    """Counts and times of the worker's ``report stt:`` lines (see the module docstring); no text."""
+    def per(key: str) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for _, m in _grab(events, key, "worker"):
+            out[m.group(1)] = out.get(m.group(1), 0) + 1
+        return out
+
+    ok = _grab(events, "report_ok", "worker")
+    ms = [float(m.group(1)) for _, m in ok]
+    drains = _grab(events, "report_drain", "worker")
+    return {"ok": len(ok), "failed": per("report_failed"), "skipped": per("report_skipped"),
+            "rejected": len(_grab(events, "report_rejected", "worker")),
+            "not_sent": len(_grab(events, "report_not_sent", "worker")),
+            "drained": sum(int(m.group(1)) for _, m in drains), "drain_total": sum(int(m.group(2)) for _, m in drains),
+            "kb_total": sum(int(m.group(2)) for _, m in ok),
+            "ms_p50": _r(percentile(ms, 50), 0), "ms_p95": _r(percentile(ms, 95), 0), "_ms": ms}
+
+
+_REPORT_COUNTS = ("ok", "rejected", "not_sent", "drained", "drain_total", "kb_total")
+
+
 # ---------------------------------------------------------------------------------------------- latency
 
 
@@ -569,6 +602,8 @@ def compute(ev: Evidence) -> dict:
     reply_start = reply_start_latencies(ev.timeline)
     asr = asr_fix_stats(events)
     asr_ms = asr.pop("_ms")
+    report = report_stt_stats(events)
+    report_ms = report.pop("_ms")
     compare = {
         "answered_in_s": {"n": len(answered), "p50": _r(percentile(answered, 50)), "p95": _r(percentile(answered, 95))},
         "reply_start_s": {"n": len(reply_start), "p50": _r(percentile(reply_start, 50)),
@@ -578,6 +613,7 @@ def compute(ev: Evidence) -> dict:
         "hallucinations_dropped": len(_grab(events, "halluc_stt", "worker")) + len(_grab(events, "halluc_turn", "worker")),
         "stt": stt_stats(events),
         "asr": asr,
+        "report_stt": report,
         "signals_received": len(_grab(events, "violation", "worker")),
         "reminders_spoken": len(_grab(events, "reminder", "worker")),  # sentinel: must be 0
         "checkpoints_pushed": proctor_push_counts(events)[0],
@@ -594,7 +630,7 @@ def compute(ev: Evidence) -> dict:
         notes.append("lost-turn causes: " + ", ".join(lost["causes"]))
     stt_ms = compare["stt"].pop("_ms")
     raw = {"answered_in_s": answered, "reply_start_s": reply_start, "stt_ms": stt_ms,  # for pooling runs
-           "asr_fix_ms": asr_ms}
+           "asr_fix_ms": asr_ms, "report_stt_ms": report_ms}
     return {"unacceptable": unacceptable, "unacceptable_total": total, "compare": compare, "notes": notes,
             "raw": raw}
 
@@ -612,6 +648,7 @@ def combine(parts: list[dict]) -> dict:
     reply = [x for p in parts for x in p["raw"]["reply_start_s"]]
     stt_ms = [x for p in parts for x in p["raw"]["stt_ms"]]
     asr_ms = [x for p in parts for x in p["raw"].get("asr_fix_ms", [])]  # results saved before the ASR fix lack it
+    report_ms = [x for p in parts for x in p["raw"].get("report_stt_ms", [])]  # ... before the report STT too
     cs = [p["compare"] for p in parts]
     costs = [c["cost_usd"] for c in cs if c["cost_usd"] is not None]
     compare = {
@@ -626,6 +663,15 @@ def combine(parts: list[dict]) -> dict:
                 "whole_replaced")
     compare["asr"] = {k: sum(c.get("asr", {}).get(k, 0) for c in cs) for k in asr_keys}
     compare["asr"].update(fix_ms_p50=_r(percentile(asr_ms, 50), 0), fix_ms_p95=_r(percentile(asr_ms, 95), 0))
+    reports = [c.get("report_stt", {}) for c in cs]
+    compare["report_stt"] = {k: sum(r.get(k, 0) for r in reports) for k in _REPORT_COUNTS}
+    for key in ("failed", "skipped"):
+        merged: dict[str, int] = {}
+        for r in reports:
+            for code, n in r.get(key, {}).items():
+                merged[code] = merged.get(code, 0) + n
+        compare["report_stt"][key] = merged
+    compare["report_stt"].update(ms_p50=_r(percentile(report_ms, 50), 0), ms_p95=_r(percentile(report_ms, 95), 0))
     for k in ("cut_offs", "replays", "hallucinations_dropped", "signals_received", "reminders_spoken", "checkpoints_pushed",
               "checkpoints_push_failed", "safe_path", "turns_sent", "turns_merged"):
         # results saved before silent proctoring lack the new keys; their "received" count had another name
@@ -633,7 +679,7 @@ def combine(parts: list[dict]) -> dict:
     notes = [n for p in parts for n in p.get("notes", [])]
     return {"unacceptable": u, "unacceptable_total": sum(p["unacceptable_total"] for p in parts), "compare": compare,
             "notes": notes, "raw": {"answered_in_s": answered, "reply_start_s": reply, "stt_ms": stt_ms,
-                                                        "asr_fix_ms": asr_ms}}
+                                                        "asr_fix_ms": asr_ms, "report_stt_ms": report_ms}}
 
 
 def to_markdown(m: dict, title: str = "Session metrics") -> str:
@@ -664,6 +710,15 @@ def to_markdown(m: dict, title: str = "Session metrics") -> str:
             f"{f['llm_ok']} / {f['llm_timeout']} / {f['llm_error']} / {f['failed']} |",
             f"| asr replaced | {f['replaced']} |",
             f"| asr fix lines / turn lines (whole) | {f['fix_lines']} / {f['turn_lines']} ({f.get('whole_lines', 0)}) |",
+        ]
+    report = c.get("report_stt")
+    if report is not None:
+        rows += [
+            f"| report stt ok / failed / skipped / rejected / not sent | {report['ok']} / "
+            f"{sum(report['failed'].values())} / {sum(report['skipped'].values())} / {report['rejected']} / "
+            f"{report['not_sent']} |",
+            f"| report stt ms p50 / p95 | {cell(report['ms_p50'])} / {cell(report['ms_p95'])} |",
+            f"| report stt drain done / total | {report['drained']} / {report['drain_total']} |",
         ]
     rows += [
         f"| proctoring signals received / reminders spoken (must be 0) | "

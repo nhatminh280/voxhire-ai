@@ -1,5 +1,6 @@
 """AssemblyAIClient: upload, create, poll, read the text, delete the transcript (fake transport, no network)."""
 import json
+import logging
 
 import httpx
 import pytest
@@ -132,3 +133,19 @@ def test_report_settings_default_off_and_the_key_is_hidden():
     s = Settings(_env_file=None, assemblyai_api_key="FAKE-AAI-KEY")
     assert s.stt_report_batch is False
     assert "FAKE-AAI-KEY" not in repr(s) and s.assemblyai_api_key == "FAKE-AAI-KEY"
+
+
+async def test_a_refused_delete_logs_its_status_only(caplog):
+    caplog.set_level(logging.WARNING)
+    api = Api()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            return httpx.Response(500, json={"error": "candidate words could be here"})
+        return api(request)
+
+    client = AssemblyAIClient("key", poll_s=0.0, transport=httpx.MockTransport(handler))
+    assert await client.transcribe(AUDIO, []) == "xin chào"  # the text is kept: the delete is best effort
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines == ["assemblyai delete failed: http_500"]
+    await client.aclose()

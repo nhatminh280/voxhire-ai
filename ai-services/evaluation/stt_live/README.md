@@ -108,3 +108,36 @@ Task 5: END → chữ p50 0,63 s; `ogg_bytes()` p90 5,8 ms; nén trong `push` p9
 không nhanh hơn rõ (thời gian nằm ở tải lên + Groq xử lý). Lưu ý: chưa tính bước sửa chữ (5–50 ms, LLM tắt) chạy sau STT
 trong cùng lượt nền; khoá Groq hiện ~20 yêu cầu/phút (429 khi đo dồn), cần nâng gói trước khi chạy nhiều buổi.
 Caveat: một người nói (nguoi1), mic laptop; số trong một vòng đo, so trong cùng vòng.
+
+## Chép lại cho báo cáo (AssemblyAI, phần 2)
+
+Thiết kế: `docs/orchestrator/thiet-ke-stt-bao-cao.md` (cách 1). Ở buổi `ai` tiếng Việt, mỗi lượt ứng viên được chốt có một mã
+`ref` (`<job>-t<n>`, duy nhất trong buổi). Âm thanh ogg/opus của lượt (bộ đệm cả lượt của phần 1, `OpusTurnAudio`) được gửi
+**nền** lên AssemblyAI STT-3.7 (`keyterms_prompt` = từ vựng buổi, tối đa 2 yêu cầu cùng lúc, xoá transcript bên AssemblyAI ngay
+khi lấy chữ); chữ về thì worker gửi `transcript_revised {ref, text}`, Orchestrator dùng nó cho mọi thứ HR thấy sau buổi. Cuộc trò
+chuyện vẫn dùng chữ Groq; việc gửi chạy sau khi lượt đã đi (không thêm độ trễ trả lời), và chờ ứng viên im mới gửi để không chiếm
+khoá gửi của driver đúng lúc lượt sau chốt. Không gửi khi âm thanh không chắc là đúng lượt (`pending`, `late_start`, `other_turn`,
+`split`), lượt > 90 s hoặc không có âm thanh (`no_audio`), lượt rỗng. Lúc rời phòng chờ tối đa `REPORT_DRAIN_S` = 4 s trước
+`worker_closed`, quá thì huỷ (lượt đó giữ chữ Groq).
+
+**Bật:** `STT_REPORT_BATCH=1` và `ASSEMBLYAI_API_KEY=<khoá>` trong môi trường của worker (mặc định tắt; tắt thì hành vi và log y
+như trước). Chỉ chạy khi cả bốn điều kiện: buổi `mode == "ai"`, tiếng Việt, cờ bật, có khoá (và `stt_whole_turn` bật, vì âm
+thanh lấy từ bộ đệm cả lượt). Trước khi chạy với ứng viên thật: nạp tiền tài khoản AssemblyAI (tài khoản thử giới hạn số yêu cầu
+đồng thời).
+
+**Log của worker** (chỉ mã, số đếm, thời gian, cỡ; không có lời ứng viên; `evaluation/live_session/metrics.py` đếm chúng):
+
+| Dòng | Nghĩa |
+|---|---|
+| `report stt: on` / `report stt: off (<lý do>)` | lúc dựng buổi, chỉ khi cờ bật (`not_ai`, `not_vi`, `no_key`, `no_turn_audio`) |
+| `report stt: ok <ms> ms, <KB> KB` | AssemblyAI trả chữ cho một lượt |
+| `report stt: failed (<mã>)` | lỗi (`http_<status>`, `rate_limited`, `timeout`, `error`): lượt giữ chữ Groq |
+| `report stt: skipped (<lý do>)` | không gửi / không dùng: lý do âm thanh ở trên, `empty`, `hallucination`, `too_long` (> 4000 ký tự), `closed` |
+| `report stt: revision rejected` / `revision not sent` | server từ chối (đã bắt đầu chấm, ref đã có) / gửi hỏng |
+| `report stt: drain <xong>/<tổng>` | lúc rời phòng: bao nhiêu lượt còn dở đã xong trong hạn |
+
+**Chi phí:** 0,21 USD mỗi giờ lời ứng viên (STT-3.7 gửi file, giá 20/11), ~0,04 USD mỗi buổi 30 phút.
+
+Kiểm trước khi làm (`aai_opus_check.py`, lần chạy `runs/2026-11-21-0135-aai-opus-check.json`, 23 câu, 1 lượt): wav WER 10,9 %,
+thuật ngữ 80/96, p50 6,3 s, max 9,6 s; opus WER 11,9 %, 77/96, p50 5,6 s, max 7,8 s. Lệch 1,0 điểm (ngưỡng dừng là > 1): dùng
+opus, vẫn tốt hơn Groq cả lượt trực tiếp (13,2 %). Caveat: một người nói, câu đọc sẵn, cỡ mẫu nhỏ, một lần chạy.

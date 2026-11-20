@@ -64,8 +64,11 @@ class TurnTranscriber:
     or a first one of ``MIN_SINGLE_SEGMENT_S``)."""
 
     def __init__(self, client: WholeTurnClient, *, clock: Callable[[], float] = time.monotonic,
-                 min_segments: int = MIN_SEGMENTS) -> None:
+                 min_segments: int = MIN_SEGMENTS, keep_audio: bool = False) -> None:
         self._client = client
+        # report STT (``report_stt``): each take keeps the delivered turn's audio for one ``take_audio``
+        self._keep_audio = keep_audio
+        self._kept: OpusTurnAudio | None = None
         self._clock = clock
         self._min_segments = min_segments
         self._fix: Callable[[str], Awaitable[FixResult]] | None = None
@@ -135,6 +138,7 @@ class TurnTranscriber:
     def take(self) -> WholeTurn | None:
         """The turn was delivered: the whole turn if its run (STT and fix) is already done and still current, else
         ``None``. Never waits. Always resets for the next turn."""
+        self._kept = None  # never an earlier turn's audio, whatever happens below
         whole, reason, ms = None, "", 0
         task = self._task
         if self._long:
@@ -152,8 +156,21 @@ class TurnTranscriber:
             logger.info("turn stt: fallback (%s)", reason)
         else:
             logger.info("turn stt: whole (%d segments, %d ms)", self._segments, ms)
+        if self._keep_audio:
+            # the turn's buffer is kept as it is (no mux here, on the commit path) and a fresh one takes its place:
+            # the reset below then acts on the fresh one, as it would have on the old one (it drops the pre-roll too)
+            self._kept = None if self._long or not self._audio.is_open else self._audio
+            self._audio = OpusTurnAudio()
         self.reset()
         return whole
+
+    def take_audio(self) -> bytes | None:
+        """The ogg of the turn the last ``take()`` delivered (muxed now), once: ``None`` after the first read, without
+        ``keep_audio``, for a turn past ``MAX_TURN_AUDIO_S`` (its audio was dropped) or one with no audio."""
+        kept, self._kept = self._kept, None
+        if kept is None:
+            return None
+        return kept.ogg_bytes() or None
 
     def reset(self) -> None:
         """Drop the audio, the segment count and the running task (turn delivered, interrupted or discarded)."""

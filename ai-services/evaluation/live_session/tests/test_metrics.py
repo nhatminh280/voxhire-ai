@@ -466,3 +466,47 @@ def test_combine_and_markdown_read_a_result_saved_before_silent_proctoring():
     run = M.combine([old, old])
     assert run["compare"]["signals_received"] == 4 and run["compare"]["checkpoints_pushed"] == 0
     assert "| proctoring checkpoints pushed / failed | 0 / 0 |" in M.to_markdown(run)
+
+
+def test_report_stt_lines_are_counted():
+    """The report STT's worker lines (voice/report_stt.py, voice/agent.py): SYNTHETIC, from the format strings."""
+    lines = [
+        (1, "worker", "INFO", "report stt: on"),
+        (2, "worker", "INFO", "report stt: ok 5600 ms, 42 KB"),
+        (3, "worker", "INFO", "report stt: ok 7800 ms, 120 KB"),
+        (4, "worker", "INFO", "report stt: ok 4400 ms, 10 KB"),
+        (5, "worker", "INFO", "report stt: failed (rate_limited)"),
+        (6, "worker", "INFO", "report stt: failed (http_401)"),
+        (7, "worker", "INFO", "report stt: skipped (split)"),
+        (8, "worker", "INFO", "report stt: skipped (pending)"),
+        (9, "worker", "INFO", "report stt: skipped (split)"),
+        (10, "worker", "INFO", "report stt: revision rejected"),
+        (11, "worker", "WARNING", "report stt: revision not sent (RuntimeError)"),
+        (12, "worker", "INFO", "report stt: drain 1/3"),
+        (13, "orchestrator", "INFO", "report stt: ok 1 ms, 1 KB"),  # wrong service
+    ]
+    m = M.compute(M.Evidence(_synthetic(lines)))
+    r = m["compare"]["report_stt"]
+    assert r["ok"] == 3 and r["ms_p50"] == 5600 and r["kb_total"] == 172
+    assert r["failed"] == {"rate_limited": 1, "http_401": 1}
+    assert r["skipped"] == {"split": 2, "pending": 1}
+    assert r["rejected"] == 1 and r["not_sent"] == 1
+    assert r["drained"] == 1 and r["drain_total"] == 3
+    md = M.to_markdown(m)
+    assert "| report stt ok / failed / skipped / rejected / not sent | 3 / 2 / 3 / 1 / 1 |" in md
+    assert "| report stt drain done / total | 1 / 3 |" in md
+    pooled = M.combine([m, m])["compare"]["report_stt"]
+    assert pooled["ok"] == 6 and pooled["failed"] == {"rate_limited": 2, "http_401": 2} and pooled["ms_p50"] == 5600
+    assert pooled["drained"] == 2 and pooled["drain_total"] == 6
+
+
+def test_report_stt_absent_from_old_results_and_logs():
+    m = M.compute(M.Evidence(_ev("run10_two_reminders.log")))
+    r = m["compare"]["report_stt"]
+    assert r["ok"] == 0 and r["failed"] == {} and r["ms_p50"] is None
+    old = dict(m, compare={k: v for k, v in m["compare"].items() if k != "report_stt"})
+    old["raw"] = {k: v for k, v in m["raw"].items() if k != "report_stt_ms"}
+    run = M.combine([old, old])  # results saved before the report STT lack the key
+    assert run["compare"]["report_stt"]["ok"] == 0
+    assert "report stt" not in M.to_markdown(old)
+    assert "| report stt ok / failed / skipped / rejected / not sent | 0 / 0 / 0 / 0 / 0 |" in M.to_markdown(run)

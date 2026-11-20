@@ -76,6 +76,9 @@ class AssemblyAIClient:
 
     async def _delete(self, transcript_id: str) -> None:
         try:
-            await self._http.delete(f"/v2/transcript/{transcript_id}")
+            resp = await self._http.delete(f"/v2/transcript/{transcript_id}")
         except Exception as exc:  # noqa: BLE001 - best effort, the report already has its text
             logger.warning("assemblyai delete failed: %s", type(exc).__name__)
+            return
+        if resp.status_code >= 400:  # the transcript may still be on AssemblyAI: the status only, never the body
+            logger.warning("assemblyai delete failed: http_%d", resp.status_code)

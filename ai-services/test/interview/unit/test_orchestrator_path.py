@@ -3225,3 +3225,71 @@ async def test_turn_state_ignores_a_failing_undelivered_hook():
 
     rig.driver._undelivered_finals = boom
     assert rig.driver._stt_busy() is False and rig.driver.turn_has_text is False
+
+
+# ---------- report STT: each committed turn's pieces (ref + live text) go with candidate_spoke ----------
+
+async def test_candidate_spoke_carries_parts():
+    rig = Rig()
+    await rig.driver.on_candidate_turn("em chào anh", ref="AJ_1-t1")
+    await rig.driver.on_candidate_turn("t", [SEG_A], ref="AJ_1-t2")
+    await rig.driver.on_candidate_turn("không ref")  # the report STT off: no parts, the event as before
+    sent = _spoke_events(rig.client)
+    assert sent[0] == {"type": "candidate_spoke", "text": "em chào anh",
+                       "parts": [{"ref": "AJ_1-t1", "text": "em chào anh"}]}
+    assert sent[1] == {"type": "candidate_spoke", "text": "t", "asr": [SEG_A],
+                       "parts": [{"ref": "AJ_1-t2", "text": "t"}]}
+    assert sent[2] == {"type": "candidate_spoke", "text": "không ref"}
+
+
+async def test_merge_buffer_sends_all_pieces_in_order_and_text_is_their_join():
+    from app.contracts.events import CandidateSpoke
+
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp ABC"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo", ref="j-t1"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn(" bạn nghe ", ref="j-t2")  # held while the reply is being made
+    await rig.driver.on_candidate_turn("mình rõ không", [SEG_C], ref="j-t3")
+    await first
+    sent = _spoke_events(rig.client)
+    assert sent[0]["parts"] == [{"ref": "j-t1", "text": "Alo"}]
+    merged = sent[1]
+    assert merged["merge"] is True and merged["text"] == " bạn nghe  mình rõ không"
+    assert merged["parts"] == [{"ref": "j-t2", "text": " bạn nghe "}, {"ref": "j-t3", "text": "mình rõ không"}]
+    assert " ".join(p["text"] for p in merged["parts"]) == merged["text"]
+    # the server keeps them (its check: the pieces joined are the text)
+    parsed = CandidateSpoke.model_validate({**merged, "ts": 1.0})
+    assert [p.ref for p in parsed.parts] == ["j-t2", "j-t3"]
+    assert rig.driver._merge_buf == [] and rig.driver._merge_refs == []
+
+
+async def test_a_held_piece_without_a_ref_goes_ref_less_and_none_at_all_sends_no_parts():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]),
+                                   {**view("in_qa", [{"say": "Đáp ABC"}]), "retracted": 1},
+                                   view("in_qa", [{"say": "Đáp D"}]),
+                                   {**view("in_qa", [{"say": "Đáp DEF"}]), "retracted": 1}]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A", ref="j-t1"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B")
+    await rig.driver.on_candidate_turn("C", ref="j-t3")
+    await first
+    assert _spoke_events(rig.client)[1]["parts"] == [{"ref": None, "text": "B"}, {"ref": "j-t3", "text": "C"}]
+    first = asyncio.create_task(rig.driver.on_candidate_turn("D"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("E")
+    await rig.driver.on_candidate_turn("F")
+    await first
+    assert "parts" not in _spoke_events(rig.client)[2] and "parts" not in _spoke_events(rig.client)[3]
+
+
+async def test_dropped_held_fragments_drop_their_refs():
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Đáp A"}]), httpx.ReadTimeout("slow")]})
+    rig.client.delay = 0.05
+    first = asyncio.create_task(rig.driver.on_candidate_turn("A", ref="j-t1"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("B", ref="j-t2")
+    await first
+    assert rig.driver._merge_buf == [] and rig.driver._merge_refs == []
