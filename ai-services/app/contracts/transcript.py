@@ -21,7 +21,9 @@ REPORT_TEXTS_MAX = 400  # ``InterviewContext.report_texts``: revised pieces kept
 
 class TurnPart(BaseModel):
     """One committed piece of a candidate turn, as the worker heard it (live text). ``ref`` names it for
-    ``transcript_revised``; a piece without one (an old worker, a merged-in line with no pieces) is never revised."""
+    ``transcript_revised``; a piece without one (an old worker, a merged-in line with no pieces) is never revised.
+    A ``ref`` must be unique within the SESSION (across worker jobs): the worker prefixes it with its job id. The
+    Orchestrator keeps the first revision of a ref and refuses any later one, so a repeated ref can never move text."""
 
     ref: str | None = Field(None, pattern=PART_REF_PATTERN)
     text: str

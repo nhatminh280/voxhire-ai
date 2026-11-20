@@ -105,6 +105,7 @@ LIVE_FIELDS = (
     "disconnected_at", "rejoin_hold_until", "awaiting_hr_since", "hr_reminders_sent", "failed_at", "joined_early_at", "hr_reason", "question_log", "episodes", "signals", "complete",
     "hr_auto_decided", "end_reason", "silence_due", "last_candidate_at", "latest_code_at",
     "turn_requested_at", "mic_muted_at", "mic_line_said", "hr_questions", "asr_log", "data_use_consent",
+    "report_texts",  # the revisions belong to the attempt's transcript, which is archived with it
 )
 
 MAX_WORKER_CLOSED = 50  # newest jobs kept (Claude chọn)
@@ -566,13 +567,15 @@ def _transcript_revised(c: InterviewContext, e: TranscriptRevised, r: TimingRule
     """v2: the re-transcribed text of one candidate piece, kept by ``ref`` for the post-session text (evidence, report,
     ``session.transcript_ready``); the live text in the transcript is never touched. Refused once the first grading job
     was issued (``evidence_version`` counts from that moment), so the grade and the quotes of the report read the same
-    text; refused when ``REPORT_TEXTS_MAX`` pieces are already kept (a piece already there may still be replaced).
-    No effect: silent in every state."""
+    text; refused when ``REPORT_TEXTS_MAX`` pieces are already kept, and when the ``ref`` is already kept (first wins:
+    refs are unique per session, so a repeat can never move text). No effect: silent in every state."""
     if not is_v2(c):
         raise Rejected("transcript_revised is for v2 sessions")
     if c.evidence_version >= 1 or grading_job(c) is not None:
         raise Rejected("transcript_revised is late: grading already started")
-    if e.ref not in c.report_texts and len(c.report_texts) >= REPORT_TEXTS_MAX:
+    if e.ref in c.report_texts:
+        raise Rejected("transcript_revised is a duplicate: this ref is already revised")
+    if len(c.report_texts) >= REPORT_TEXTS_MAX:
         raise Rejected("transcript_revised is full: too many revised pieces")
     c.report_texts[e.ref] = e.text
     return []

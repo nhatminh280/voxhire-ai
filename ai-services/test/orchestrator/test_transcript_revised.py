@@ -33,7 +33,7 @@ from app.contracts import (
 from app.orchestrator.api.auth import WORKER_EVENTS_V2, allowed_for_session
 from app.orchestrator.evidence import evidence_flags
 from app.orchestrator.evidence_pack import build_evidence
-from app.orchestrator.fsm import transition
+from app.orchestrator.fsm import LIVE_FIELDS, transition
 from test.orchestrator.factories import RULES, S, T0, V2_T0, apply, at_state, make_spec, v2_apply, v2_ctx
 
 JOIN = CandidateJoined(ts=V2_T0)
@@ -74,6 +74,25 @@ def test_spoke_parts_not_matching_text_become_one_unknown_piece():
     assert CandidateSpoke(ts=1.0, text="em dùng index").parts is None  # an old worker sends none
 
 
+def test_oversize_or_malformed_parts_never_refuse_the_turn():
+    one_unknown = [TurnPart(ref=None, text="em dùng index")]
+    too_many = [{"ref": f"a{i}", "text": "x"} for i in range(21)]
+    bad_ref = [{"ref": "t 1", "text": "em dùng"}, {"ref": "t2", "text": "index"}]
+    no_text = [{"ref": "t1"}]
+    for bad in (too_many, bad_ref, no_text, "not a list", [5]):
+        e = CandidateSpoke.model_validate({"ts": 1.0, "text": "em dùng index", "parts": bad})
+        assert e.text == "em dùng index" and e.parts == one_unknown, bad
+    good = [{"ref": "t1", "text": "em dùng"}, {"ref": "t2", "text": "index"}]
+    assert [p.ref for p in CandidateSpoke.model_validate({"ts": 1.0, "text": "em dùng index", "parts": good}).parts] \
+        == ["t1", "t2"]
+    twenty = [{"ref": f"a{i}", "text": "x"} for i in range(20)]
+    text = " ".join(["x"] * 20)
+    assert len(CandidateSpoke.model_validate({"ts": 1.0, "text": text, "parts": twenty}).parts) == 20
+    ctx = _step(_in_qa(), CandidateSpoke.model_validate({"ts": T0 + 140, "text": "em dùng index", "parts": bad_ref})).ctx
+    turn = ctx.transcript.turns[-1]
+    assert turn.content == "em dùng index" and [(p.ref, p.text) for p in turn.parts] == [(None, "em dùng index")]
+
+
 def test_part_ref_and_revision_pattern_and_limits():
     with pytest.raises(ValidationError):
         TurnPart(ref="có dấu cách", text="x")
@@ -81,8 +100,6 @@ def test_part_ref_and_revision_pattern_and_limits():
         TranscriptRevised(ts=1.0, ref="a" * 81, text="x")
     with pytest.raises(ValidationError):
         TranscriptRevised(ts=1.0, ref="a1", text="x" * 4001)
-    with pytest.raises(ValidationError):
-        CandidateSpoke(ts=1.0, text="x", parts=[TurnPart(ref=None, text="")] * 21)
     e = EVENT_ADAPTER.validate_python({"type": "transcript_revised", "ts": 1.0, "ref": "p-1.2:3", "text": "ok"})
     assert isinstance(e, TranscriptRevised) and "transcript_revised" in EXTERNAL_EVENTS
 
@@ -166,8 +183,7 @@ def test_transcript_revised_stored_until_first_grading_job():
     evaluating = _screening_ended()
     assert evaluating.state == S.evaluating and evaluating.evidence_version == 0
     again = _step(evaluating, _revised("a1", "v1"))
-    again = _step(again.ctx, _revised("a1", "v2"))  # the newest text of a ref wins
-    assert again.ctx.report_texts == {"a1": "v2"}
+    assert again.ctx.report_texts == {"a1": "v1"}
     graded = v2_apply(evaluating, Tick(ts=V2_T0 + 100 + RULES.evidence_wait_s))
     assert graded.evidence_version == 1 and any(j.kind == "evaluation" for j in graded.pending_jobs)
     late = transition(graded, _revised("a2", "quá trễ", ts=V2_T0 + 200), RULES)
@@ -185,7 +201,37 @@ def test_report_texts_capped():
     full = transition(ctx, _revised("one-more"), RULES)
     assert full.rejected is not None and "transcript_revised" in full.rejected
     assert len(full.ctx.report_texts) == REPORT_TEXTS_MAX and "one-more" not in full.ctx.report_texts
-    assert _step(ctx, _revised("r7", "đổi")).ctx.report_texts["r7"] == "đổi"  # a ref already kept may be replaced
+
+
+def test_a_ref_already_revised_is_refused_first_wins():
+    first = _step(v2_ctx(), _revised("a1", "bản đầu")).ctx
+    dup = transition(first, _revised("a1", "bản sau", ts=V2_T0 + 9), RULES)
+    assert dup.rejected is not None and "transcript_revised" in dup.rejected
+    assert dup.ctx.report_texts == {"a1": "bản đầu"}  # a repeated ref can never move text
+    assert _step(first, _revised("a2", "khác")).ctx.report_texts == {"a1": "bản đầu", "a2": "khác"}
+    full = v2_ctx(report_texts={f"r{i}": "x" for i in range(REPORT_TEXTS_MAX)})
+    assert transition(full, _revised("r7", "đổi"), RULES).rejected is not None  # not replaced when full either
+
+
+def test_a_reschedule_resets_the_revisions_with_the_transcript():
+    from app.contracts import HrChoice, HrDecision
+    c = v2_apply(v2_ctx(), Tick(ts=V2_T0 + 300))  # no_show: awaiting_hr
+    assert c.state == S.awaiting_hr
+    c = _step(c, _revised("a1", "chữ cũ")).ctx
+    assert c.report_texts == {"a1": "chữ cũ"}
+    c = v2_apply(c, HrDecision(ts=V2_T0 + 5000, choice=HrChoice.reschedule, actor="hr:u1",
+                               new_scheduled_at=V2_T0 + 90_000))
+    assert c.state == S.scheduled and c.report_texts == {}
+
+
+def test_a_reschedule_after_a_played_attempt_resets_the_revisions():
+    from app.contracts import HrChoice, HrDecision
+    ctx = _step(_in_qa(), CandidateSpoke(ts=T0 + 140, text="A", parts=_parts(("a1", "A")))).ctx
+    ctx = ctx.model_copy(update={"report_texts": {"a1": "A+"}})
+    assert "report_texts" in LIVE_FIELDS
+    from app.orchestrator.fsm.lifecycle import _reset_live
+    _reset_live(ctx)
+    assert ctx.report_texts == {} and ctx.transcript.turns == []
 
 
 # ----- the post-session text --------------------------------------------------------------------------------

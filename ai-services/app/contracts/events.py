@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
 from app.contracts.enums import HrChoice, SessionPhase
 from app.contracts.planning import PlanContract
@@ -123,6 +123,10 @@ class PartSubmitted(_Event):
     problem_index: int | None = Field(None, ge=0)
 
 
+MAX_TURN_PARTS = 20
+_PARTS_ADAPTER: TypeAdapter[list[TurnPart]] = TypeAdapter(list[TurnPart])
+
+
 class CandidateSpoke(_Event):
     type: Literal["candidate_spoke"] = "candidate_spoke"
     text: str
@@ -131,12 +135,27 @@ class CandidateSpoke(_Event):
     # ASR fixer: the raw STT segments behind ``text`` and what was replaced; None when the worker sends none
     asr: list[AsrSegment] | None = Field(None, max_length=ASR_MAX_SEGMENTS)
     # The committed pieces of ``text`` (each with the ref a later ``transcript_revised`` names); None: the worker sends none
-    parts: list[TurnPart] | None = Field(None, max_length=20)
+    parts: list[TurnPart] | None = Field(None, max_length=MAX_TURN_PARTS)
 
     @field_validator("asr", mode="before")
     @classmethod
     def _clean_asr(cls, value: Any) -> Any:
         return clean_asr(value)  # oversize asr is trimmed, malformed asr dropped: never a reason to refuse the turn
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clean_parts(cls, data: Any) -> Any:
+        # like ``asr``: oversize or malformed pieces are never a reason to lose the candidate's live answer; the text
+        # then stands as one piece nobody can revise
+        if isinstance(data, dict) and data.get("parts") is not None:
+            try:
+                parts = _PARTS_ADAPTER.validate_python(data["parts"])
+                ok = len(parts) <= MAX_TURN_PARTS
+            except ValidationError:
+                ok = False
+            if not ok:
+                data = {**data, "parts": [{"ref": None, "text": data.get("text")}]}
+        return data
 
     @model_validator(mode="after")
     def _parts_match_text(self) -> "CandidateSpoke":
