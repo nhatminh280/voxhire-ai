@@ -53,22 +53,27 @@ other more most some one least well very just only per via etc
 """.split())
 
 
-# Tên công nghệ viết hoa chữ đầu mà trùng âm tiết Việt không dấu ("Go" = "gỏ", "Git" = "gít", "Vue" = "vuê"): vẫn là
-# thuật ngữ. (Claude chọn: brief chỉ có "Go"; "Git", "Vue" thêm vì test cũ và test mới đều giữ chúng.)
+# Tên công nghệ viết hoa chữ đầu mà trùng âm tiết Việt không dấu ("Go" = "gỏ", "Git" = "gít", "Vue" = "vuê"): luôn là
+# thuật ngữ, không xét hàng xóm. (Claude chọn: thêm "Git", "Vue" ngoài "Go" của brief.)
 TECH_TITLE_ALLOW = frozenset({"Go", "Git", "Vue"})
 
 
 def _is_weak(tok: str) -> bool:
-    """Chữ chỉ hoa chữ đầu mà phần còn lại là âm tiết Việt không dấu ("Sinh" đầu câu): nhiều khả năng là chữ thường của
-    câu, không phải tên công nghệ."""
+    """Chữ chỉ hoa chữ đầu mà phần còn lại là âm tiết Việt không dấu ("Sinh", "Bun", "Root"): có thể là chữ đầu câu
+    tiếng Việt, có thể là tên công nghệ; `_neighbour_is_vi` quyết định."""
     return (tok.isalpha() and tok[:1].isupper() and tok[1:].islower() and tok not in TECH_TITLE_ALLOW
             and is_vi_syllable(tok.lower()))
+
+
+def _neighbour_is_vi(tok: str) -> bool:
+    """Hàng xóm cho thấy câu đang là tiếng Việt không dấu: chữ thường là âm tiết Việt, hoặc một chữ yếu khác."""
+    return _is_weak(tok) or (tok.isascii() and tok.isalpha() and tok.islower() and is_vi_syllable(tok))
 
 
 def _is_term(tok: str) -> bool:
     """Token ASCII đáng là thuật ngữ: có chữ hoa, chữ số hoặc `.+#/_-`, hay chữ thường không phải âm tiết Việt.
 
-    Token "yếu" (`_is_weak`) vẫn qua đây để còn đứng trong cụm ("Two Sum"); `extract_terms` bỏ chúng ở đầu cụm.
+    Chữ yếu (`_is_weak`) qua đây; `extract_terms` loại nó khi hàng xóm cùng đoạn là tiếng Việt không dấu.
     """
     if _TOKEN.fullmatch(tok) is None:
         return False
@@ -90,8 +95,6 @@ def extract_terms(text: str) -> list[str]:
         run: list[str] = []
 
         def flush() -> None:
-            while run and _is_weak(run[0]):  # "Sinh vien ..." đầu câu: bỏ chữ yếu ở đầu cụm
-                run.pop(0)
             if 2 <= len(run) <= _MAX_PHRASE:
                 out.append(" ".join(run))
             else:
@@ -101,7 +104,8 @@ def extract_terms(text: str) -> list[str]:
         parts = re.split(r"(\s+)", seg.strip())  # chữ, dấu cách, chữ, ...
         for i in range(0, len(parts), 2):
             tok = parts[i]
-            if not _is_term(tok):
+            near = [parts[j] for j in (i - 2, i + 2) if 0 <= j < len(parts)]  # hàng xóm cách một dấu cách
+            if not _is_term(tok) or (_is_weak(tok) and any(_neighbour_is_vi(n) for n in near)):
                 flush()
             elif run and parts[i - 1] != " ":  # cách nhau nhiều hơn một dấu cách (hay tab): không liền nhau
                 flush()

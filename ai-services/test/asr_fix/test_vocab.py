@@ -165,5 +165,13 @@ def test_title_case_tech_words_stay():
     assert extract_terms("Go, Rust, Vue, Docker") == ["Go", "Rust", "Vue", "Docker"]
 
 
-def test_weak_title_word_is_dropped_only_at_phrase_start():
-    assert extract_terms("Dung Python, Giai Two Sum") == ["Python", "Two Sum"]
+def test_title_case_tech_names_that_look_vietnamese_stay():
+    assert extract_terms("Bun, Gin, Lua, Vim, Pip, Nim") == ["Bun", "Gin", "Lua", "Vim", "Pip", "Nim"]
+    assert extract_terms("Python, Lua, Bun") == ["Python", "Lua", "Bun"]
+    assert extract_terms("Root cause analysis") == ["Root cause analysis"]
+    assert extract_terms("Two Sum") == ["Two Sum"]
+
+
+def test_weak_title_word_next_to_unaccented_vietnamese_is_dropped():
+    assert extract_terms("Toi biet Python Nam nay") == ["Python"]
+    assert extract_terms("Sinh Vien nam cuoi") == []
