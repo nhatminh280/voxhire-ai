@@ -44,13 +44,17 @@ _JUDGE_REASON = {
     "timeout": {"vi": "hết giờ", "en": "judge timed out"},
     "none": {"vi": "chưa có kết quả", "en": "no judge result"},
     "no_tests": {"vi": "không có test nào chạy", "en": "no tests ran"},
-    "no_code": {"vi": "không nộp code", "en": "no code submitted"},
 }
 # Code-made coverage flags are a system gap, not candidate behaviour: the prefix says so (M-4).
 _JUDGE_FLAG = {
     "vi": "[Hệ thống] Bài {i}: {reason}, không tính vào điểm giải quyết vấn đề. Điểm buổi này chỉ tính các bài đã có điểm.",
     "en": "[System] Problem {i}: {reason}; it is not in the problem-solving score. "
           "The score covers only the problems that have one.",
+}
+# No code with the judge result: the candidate's own gap, so no "[Hệ thống]" prefix; it scores 0 (user 21/11).
+_NO_CODE_FLAG = {
+    "vi": "Bài {i}: không nộp code, tính 0 điểm giải quyết vấn đề.",
+    "en": "Problem {i}: no code submitted; it scores 0 in problem solving.",
 }
 
 _SCREEN_RULES = """You grade one finished interview session for an HR team. Reply with one JSON object only:
@@ -212,12 +216,29 @@ def _judge_score(item) -> float | None:
     return judge.score
 
 
+def _no_code(item) -> bool:
+    """True when BE sent the judge result and its code is empty: the candidate submitted nothing. Without a judge result
+    the code has not arrived either (v2: BE is the only code source and sends it with ``judge_result``), so that is
+    "no result yet", not "no code"."""
+    return item.judge is not None and not (item.final_code or "").strip()
+
+
+def _problem_score(item) -> float | None:
+    """The 0-100 score a problem counts with: the judge's score; 0 when no code was submitted and the judge gave no
+    score (user 21/11: skipping a problem must not beat a wrong attempt); else None, left out of the score."""
+    score = _judge_score(item)
+    if score is None and _no_code(item):
+        return 0.0
+    return score
+
+
 def _ac(item) -> bool | None:
-    """True: every judge group passed. False: some did not. None: the problem is not scored (no result to comment on).
-    A scored problem whose judge sent no groups is read from its score: 100 is a pass, anything lower is not."""
+    """True: every judge group passed. False: some did not, or no code was submitted. None: the problem is not scored
+    (no result to comment on). A scored problem whose judge sent no groups is read from its score: 100 is a pass,
+    anything lower is not."""
     score = _judge_score(item)
     if score is None:
-        return None
+        return False if _no_code(item) else None
     if not item.judge.groups:
         return score == 100
     return all(g.passed == g.total for g in item.judge.groups.values())
@@ -263,7 +284,7 @@ def _oa_columns(evidence: SessionEvidence, lang: str) -> dict[str, CompetencySco
             score=round(quiz.correct / quiz.total * 5, 2),
             rationale=_LABELS["quiz"][lang].format(c=quiz.correct, t=quiz.total),
         )
-    judged = [score for score in map(_judge_score, evidence.coding) if score is not None]
+    judged = [score for score in map(_problem_score, evidence.coding) if score is not None]
     if judged:
         average = sum(judged) / len(judged)
         cols[ScoreColumn.problem_solving.value] = CompetencyScore(
@@ -314,10 +335,14 @@ def _red_flags(evidence: SessionEvidence, lang: str) -> list[str]:
 
 
 def _judge_flags(evidence: SessionEvidence, lang: str) -> list[str]:
-    """One red flag per OA problem without a judge score: the verdict then covers only the problems that have one."""
+    """One red flag per OA problem without a judge score: no code submitted (scored 0), or a system gap (the verdict then
+    covers only the problems that have a score)."""
     flags = []
     for i, item in enumerate(evidence.coding, start=1):
         if _judge_score(item) is not None:
+            continue
+        if _no_code(item):
+            flags.append(_NO_CODE_FLAG[lang].format(i=i))
             continue
         if item.judge is None:
             status = "none"
@@ -325,8 +350,6 @@ def _judge_flags(evidence: SessionEvidence, lang: str) -> list[str]:
             status = "no_tests" if _no_tests_ran(item.judge) else "none"  # ok without a score: no result
         else:
             status = item.judge.status
-        if status in ("none", "no_tests") and not (item.final_code or "").strip():
-            status = "no_code"  # nothing was submitted: say that, not "no result"
         reason = _JUDGE_REASON.get(status, _JUDGE_REASON["none"])[lang]
         flags.append(_JUDGE_FLAG[lang].format(i=i, reason=reason))
     return flags

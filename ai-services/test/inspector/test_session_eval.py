@@ -438,7 +438,7 @@ def _oa_with_second_judge(judge: EvidenceJudge | None):
 
 @pytest.mark.parametrize("status, reason", [("judge_error", "judge lỗi"), ("timeout", "hết giờ")])
 def test_failed_judge_is_counted_out_and_flagged_with_its_reason(status, reason):
-    ev = _oa_with_second_judge(EvidenceJudge(status=status, groups={}, score=None, judge_version="1.0.0"))
+    ev = _oa_second(EvidenceJudge(status=status, groups={}, score=None, judge_version="1.0.0"), code="print(2)")
     contract = build_contract(ev, SessionSheet(), model="m")
     cols = _by_name(contract)
     assert cols["problem_solving"].score == pytest.approx(4.4)
@@ -492,15 +492,50 @@ def test_judge_coverage_flag_is_marked_as_a_system_gap():
     assert flag_en.startswith("[System] Problem 2: no judge result;")
 
 
-def test_a_problem_without_code_says_no_code_submitted():
-    # M-5: empty / None / blank final_code is "no code", not "no result". Scoring is unchanged: left out of the score.
-    for code in (None, "", "  \n"):
+def test_a_judged_problem_without_code_scores_zero():
+    # User 21/11 (option 2): BE sent the judge result and the code is empty / None / blank -> the candidate submitted
+    # nothing, so the problem scores 0 instead of being left out. The flag is candidate behaviour, not "[Hệ thống]".
+    for status in ("judge_error", "timeout"):
+        for code in (None, "", "  \n"):
+            judge = EvidenceJudge(status=status, groups={}, score=None, judge_version="1.0.0")
+            contract = build_contract(_oa_second(judge, code=code), SessionSheet(), model="m")
+            solving = _by_name(contract)["problem_solving"]
+            assert solving.score == pytest.approx(2.2)  # (88 + 0) / 2 / 20
+            assert "2/2" in solving.rationale
+            (flag,) = contract.scorecard.red_flags
+            assert flag == "Bài 2: không nộp code, tính 0 điểm giải quyết vấn đề."
+    judge = EvidenceJudge(status="judge_error", groups={}, score=None, judge_version="1.0.0")
+    (flag_en,) = _flags(_oa_second(judge, code=None, language="en"))
+    assert flag_en == "Problem 2: no code submitted; it scores 0 in problem solving."
+
+
+def test_skipping_a_problem_never_beats_a_wrong_attempt():
+    wrong = EvidenceJudge(status="ok", groups={"basic": EvidenceJudgeGroup(passed=0, total=3)}, score=0,
+                          judge_version="1.0.0")
+    attempted = _by_name(build_contract(_oa_second(wrong, code="print(0)"), SessionSheet(), model="m"))
+    skipped_judge = EvidenceJudge(status="judge_error", groups={}, score=None, judge_version="1.0.0")
+    skipped = _by_name(build_contract(_oa_second(skipped_judge, code=""), SessionSheet(), model="m"))
+    assert skipped["problem_solving"].score <= attempted["problem_solving"].score
+
+
+def test_a_problem_without_a_judge_result_is_left_out_even_without_code():
+    # v2: the code arrives only with the judge result, so no result + no code is "no result yet", not "no code".
+    for code in (None, ""):
         contract = build_contract(_oa_second(None, code=code), SessionSheet(), model="m")
         (flag,) = contract.scorecard.red_flags
-        assert "không nộp code" in flag and "chưa có kết quả" not in flag
+        assert flag.startswith("[Hệ thống] Bài 2: chưa có kết quả") and "không nộp code" not in flag
+        assert _by_name(contract)["problem_solving"].score == pytest.approx(4.4)
         assert "1/2" in _by_name(contract)["problem_solving"].rationale
-    (flag_en,) = _flags(_oa_second(None, code=None, language="en"))
-    assert "no code submitted" in flag_en and "no judge result" not in flag_en
+
+
+def test_a_problem_without_code_is_not_ac():
+    import json
+
+    judge = EvidenceJudge(status="judge_error", groups={}, score=None, judge_version="1.0.0")
+    code_status = json.loads(build_messages(_oa_second(judge, code=None))[1]["content"])["code_status"]
+    assert code_status[1] == {"problem_id": code_status[1]["problem_id"], "ac": False}
+    no_result = json.loads(build_messages(_oa_second(None, code=None))[1]["content"])["code_status"]
+    assert no_result[1]["ac"] is None
 
 
 def test_english_oa_labels_and_flags():
@@ -530,9 +565,11 @@ def test_a_problem_with_no_tests_run_is_left_out_and_flagged_not_scored_zero():
     assert any("không có test nào chạy" in f for f in solo.scorecard.red_flags)
 
 
-def test_no_tests_run_without_code_says_no_code_submitted():
-    (flag,) = _flags(_oa_second(_zero_tests(), code=None))
-    assert "không nộp code" in flag
+def test_no_tests_run_without_code_scores_zero():
+    contract = build_contract(_oa_second(_zero_tests(), code=None), SessionSheet(), model="m")
+    (flag,) = contract.scorecard.red_flags
+    assert flag == "Bài 2: không nộp code, tính 0 điểm giải quyết vấn đề."
+    assert _by_name(contract)["problem_solving"].score == pytest.approx(2.2)
 
 
 def test_a_judge_without_groups_but_with_a_score_is_scored():
