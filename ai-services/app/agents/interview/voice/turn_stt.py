@@ -50,6 +50,11 @@ class TurnTranscriber:
         self._task: asyncio.Task[_Outcome] | None = None
 
     @property
+    def stt(self) -> stt.STT:
+        """The whole-turn STT (its own, never the session's): the caller sets its prompt and closes it."""
+        return self._stt
+
+    @property
     def buffered_seconds(self) -> float:
         """Seconds of audio currently kept (never above ``MAX_TURN_AUDIO_S``)."""
         return self._buffered_s

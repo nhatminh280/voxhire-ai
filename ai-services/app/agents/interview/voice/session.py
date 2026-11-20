@@ -41,8 +41,10 @@ from app.agents.interview.voice.agent import (
 )
 from app.agents.interview.voice.stt import (
     _build_asr_fixer,
-    _build_dual_stt,
+    _build_turn_stt,
+    _close_turn_stt,
     _vocabulary_handler,
+    _whole_turn_dual,
 )
 from app.asr_fix import phonetic
 from app.config import settings
@@ -121,7 +123,9 @@ async def _run_orchestrator_session(
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
-    dual = _build_dual_stt(config.language, fixer, config.silence_threshold_ms / 1000.0)  # layer 1; None unless the fixer exists and the style is not "off"
+    # the whole-turn re-transcription (None when stt_whole_turn is off): its own STT, the dual (layer 1, vocabulary
+    # prompt) when the fixer exists and the style is not "off"; never the session's, so it is not a segment in flight
+    turn_stt = _build_turn_stt(config.language, fixer, config.silence_threshold_ms / 1000.0)
     t0_box: list[Callable[[], float | None]] = [lambda: None]  # v2: the proctor t0 exists after its wiring below
     driver = OrchestratorDriver(
         v2.client if v2 is not None else OrchestratorClient(settings.orchestrator_url),
@@ -136,8 +140,8 @@ async def _run_orchestrator_session(
         # live run g2: a FINAL yielded to LiveKit and not delivered yet is a turn on its way (fixer or not)
         undelivered_finals=lambda: voice.undelivered_finals(),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
-        **({"on_vocabulary": _vocabulary_handler(fixer, dual), "asr_in_flight": lambda: fixer.in_flight}
-           if fixer is not None else {}),
+        **({"on_vocabulary": _vocabulary_handler(fixer, _whole_turn_dual(turn_stt)),
+            "asr_in_flight": lambda: fixer.in_flight} if fixer is not None else {}),
         **({"contract": "v2", "event_ids": v2.event_ids, "t0": lambda: t0_box[0](),
             "candidate_in_room": lambda: candidate_present(ctx.room, interview_id)} if v2 is not None else {}),
     )
@@ -149,15 +153,13 @@ async def _run_orchestrator_session(
         view = (await driver.start(body)) if v2 is None else v2.view
     except OrchestratorUnavailable as exc:
         logger.warning("orchestrator unavailable for interview %s: %s", interview_id, exc)
-        if dual is not None:
-            await dual.aclose()
+        await _close_turn_stt(turn_stt)
         return False
-    except BaseException:  # the session never got the dual: close its two clients before the error goes on
-        if dual is not None:
-            await dual.aclose()
+    except BaseException:  # nothing runs the whole-turn STT yet: close its clients before the error goes on
+        await _close_turn_stt(turn_stt)
         raise
 
-    session = _build_orchestrator_session(config, **({"stt_inner": dual} if dual is not None else {}))
+    session = _build_orchestrator_session(config)
     driver.session = session
     user_busy.attach(session)
     agent_busy.attach(session)
@@ -192,7 +194,9 @@ async def _run_orchestrator_session(
                                    on_drop_turn=driver.note_dropped_turn,
                                    fixer=fixer, last_question=lambda: driver.last_said,
                                    # candidate speaking / an STT request running: the tracked FINALs do not expire
-                                   busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0)
+                                   # (and a segment's FINAL may still come: the whole-turn text waits for it)
+                                   busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0,
+                                   turn_stt=turn_stt)
     closed = asyncio.Event()
     # v2: the proctoring close push (+ worker_closed) starts on its own event, set only AFTER the leave sequence has sent
     # (or skipped) candidate_left: both use the driver's send lock and candidate_left waits for it only 0.5 s
@@ -213,7 +217,8 @@ async def _run_orchestrator_session(
 
     @session.on("close")
     def _on_close(_ev) -> None:  # noqa: ANN001 (livekit event type)
-        voice.clear_undelivered()  # nothing yielded is coming any more (and its timer must not outlive the session)
+        # nothing yielded is coming any more (and its timer must not outlive the session); the whole-turn run is dropped
+        voice.clear_undelivered()
         closed.set()  # reload / leave: R13a, handled after the loop
 
     # R13b (controller ruling, corrected): a network drop while the AgentSession is still open.
@@ -373,6 +378,7 @@ async def _run_orchestrator_session(
     except BaseException:
         if v2 is not None:  # M3: the job failed before the leave: nothing else would stop the keepalive
             driver.mark_ended()
+        await _close_turn_stt(turn_stt)  # never raises: the error goes on as it was
         raise
     finally:
         if rejoin_timer is not None:
@@ -380,19 +386,22 @@ async def _run_orchestrator_session(
         if closed_wait is not None:
             closed_wait.cancel()
 
-    # R13a: leave the room, tell the server, then end the job.
-    if v2 is None:
-        await _leave_orchestrator_room(ctx, driver)
-    else:  # F6: candidate_left only if the candidate is the one who left, not when this worker was kicked
-        try:
-            await _leave_orchestrator_room(
-                ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S
-            )
-        finally:
-            driver.mark_ended()  # M3: also when the leave itself was cut short: the keepalive must not outlive the job
-            proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
-    if background:  # let an in-flight drop/rejoin finish before cancelling what is left
-        await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)
-    for task in list(background):
-        task.cancel()
+    try:
+        # R13a: leave the room, tell the server, then end the job.
+        if v2 is None:
+            await _leave_orchestrator_room(ctx, driver)
+        else:  # F6: candidate_left only if the candidate is the one who left, not when this worker was kicked
+            try:
+                await _leave_orchestrator_room(
+                    ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S
+                )
+            finally:
+                driver.mark_ended()  # M3: also when the leave was cut short: the keepalive must not outlive the job
+                proctor_closed.set()  # candidate_left is out (or skipped): now the last marks and worker_closed
+        if background:  # let an in-flight drop/rejoin finish before cancelling what is left
+            await asyncio.wait(set(background), timeout=_ORCH_BACKGROUND_WAIT_S)
+        for task in list(background):
+            task.cancel()
+    finally:
+        await _close_turn_stt(turn_stt)  # after the leave: the session (and its stt_node) is gone by now
     return True
