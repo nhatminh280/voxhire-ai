@@ -66,7 +66,10 @@ COMPARISON metrics
   asr fix          ``asr fix: N replaced, M suspect, llm X, T ms total`` and ``asr fix: failed, T ms total``
                    (worker; not the guard's ``asr fix: vi word list missing``): T ms p50/p95, layer-3 outcomes
                    (ok / timeout / error; ``failed`` = the fix itself failed), replacements summed. ``asr fix
-                   turn: N segments, last T ms`` lines are only counted.
+                   turn: N segments, last T ms`` lines are only counted. A turn delivered from the whole-turn STT
+                   logs ``asr fix turn: whole, N replaced, llm X, T ms`` (its fix ran inside the whole-turn run) and
+                   no ``asr fix:`` line: it counts as a turn line and as ``whole_lines``, its N as ``whole_replaced``
+                   (not in ``replaced``, which stays per segment).
 """
 from __future__ import annotations
 
@@ -242,7 +245,9 @@ _RX = {
     # list missing, ..." line matches neither alternative
     "asr_fix": re.compile(r"^asr fix: (?:(\d+) replaced, (\d+) suspect, llm (\S+)(?: ms)?, (\d+) ms total"
                           r"|failed, (\d+) ms total)"),
-    "asr_turn": re.compile(r"^asr fix turn: (\d+) segments, last (\d+) ms"),
+    "asr_turn": re.compile(r"^asr fix turn: (?:(\d+) segments, last (\d+) ms|whole, )"),
+    # voice/agent.py _deliver_whole; "whole, T ms" (no replaced count) is the line of the branch's first version
+    "asr_whole": re.compile(r"^asr fix turn: whole, (?:(\d+) replaced, llm \S+, )?(\d+) ms"),
     "thanks": re.compile(r'"type":\s*"say",\s*"text":\s*"' + THANKS_PREFIX),
 }
 
@@ -417,7 +422,9 @@ def asr_fix_stats(events: list[Event]) -> dict:
             counts["llm_ok"] += 1
         elif llm in ("timeout", "error"):
             counts["llm_" + llm] += 1
+    whole = _grab(events, "asr_whole", "worker")
     return {**counts, "fix_lines": lines, "turn_lines": len(_grab(events, "asr_turn", "worker")),
+            "whole_lines": len(whole), "whole_replaced": sum(int(m.group(1) or 0) for _, m in whole),
             "fix_ms_p50": _r(percentile(ms, 50), 0), "fix_ms_p95": _r(percentile(ms, 95), 0), "_ms": ms}
 
 
@@ -615,7 +622,8 @@ def combine(parts: list[dict]) -> dict:
         "cost_usd": round(sum(costs), 6) if costs else None,
     }
     compare["stt"].update(ms_p50=_r(percentile(stt_ms, 50), 0), ms_p95=_r(percentile(stt_ms, 95), 0))
-    asr_keys = ("llm_ok", "llm_timeout", "llm_error", "failed", "replaced", "fix_lines", "turn_lines")
+    asr_keys = ("llm_ok", "llm_timeout", "llm_error", "failed", "replaced", "fix_lines", "turn_lines", "whole_lines",
+                "whole_replaced")
     compare["asr"] = {k: sum(c.get("asr", {}).get(k, 0) for c in cs) for k in asr_keys}
     compare["asr"].update(fix_ms_p50=_r(percentile(asr_ms, 50), 0), fix_ms_p95=_r(percentile(asr_ms, 95), 0))
     for k in ("cut_offs", "replays", "hallucinations_dropped", "signals_received", "reminders_spoken", "checkpoints_pushed",
@@ -655,7 +663,7 @@ def to_markdown(m: dict, title: str = "Session metrics") -> str:
             f"| asr_fix llm ok / timeout / error / failed | "
             f"{f['llm_ok']} / {f['llm_timeout']} / {f['llm_error']} / {f['failed']} |",
             f"| asr replaced | {f['replaced']} |",
-            f"| asr fix lines / turn lines | {f['fix_lines']} / {f['turn_lines']} |",
+            f"| asr fix lines / turn lines (whole) | {f['fix_lines']} / {f['turn_lines']} ({f.get('whole_lines', 0)}) |",
         ]
     rows += [
         f"| proctoring signals received / reminders spoken (must be 0) | "

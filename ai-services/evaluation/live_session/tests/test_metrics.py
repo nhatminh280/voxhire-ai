@@ -361,6 +361,26 @@ def test_asr_fix_lines_are_counted():
     assert "asr replaced | 2" in M.to_markdown(M.compute(M.Evidence(_synthetic(lines))))
 
 
+def test_whole_turn_fix_lines_are_turn_lines_not_fix_lines():
+    """The whole-turn STT's fix (voice/agent.py ``_deliver_whole``) logs one ``asr fix turn: whole, ...`` line and no
+    ``asr fix:`` line: fix_lines stays one per segment, the turn counts once, its replacements apart (final review)."""
+    lines = [
+        (1, "worker", "INFO", _fix_line("off", replaced=1, total_ms=20)),  # the segments' own fixes
+        (2, "worker", "INFO", _fix_line("off", replaced=0, total_ms=10)),
+        (3, "worker", "INFO", "asr fix turn: whole, 2 replaced, llm off, 15 ms"),
+        (4, "worker", "INFO", "asr fix turn: 2 segments, last 10 ms"),
+        (5, "worker", "INFO", "asr fix turn: whole, 0 replaced, llm timeout, 900 ms"),
+        (6, "worker", "INFO", "asr fix turn: whole, 40 ms"),  # the line of the branch's first version: counted too
+    ]
+    a = M.compute(M.Evidence(_synthetic(lines)))["compare"]["asr"]
+    assert a["fix_lines"] == 2 and a["replaced"] == 1 and a["fix_ms_p50"] == 15
+    assert a["turn_lines"] == 4 and a["whole_lines"] == 3 and a["whole_replaced"] == 2
+    md = M.to_markdown(M.compute(M.Evidence(_synthetic(lines))))
+    assert "asr fix lines / turn lines (whole) | 2 / 4 (3) |" in md
+    pooled = M.combine([M.compute(M.Evidence(_synthetic(lines)))] * 2)["compare"]["asr"]
+    assert pooled["whole_lines"] == 6 and pooled["whole_replaced"] == 4
+
+
 def test_asr_fix_real_log_lines_are_matched():
     for line, key in ((_fix_line("ok", llm_ms=210, total_ms=250), "llm_ok"), (_fix_line("error"), "llm_error"),
                       (_fix_line("off", replaced=0), None), (_fix_line("skipped", replaced=0), None)):
