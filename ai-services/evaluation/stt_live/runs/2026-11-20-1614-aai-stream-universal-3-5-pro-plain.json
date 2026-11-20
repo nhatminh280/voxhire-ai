@@ -1,0 +1,280 @@
+[
+ {
+  "id": "nguoi1_l01",
+  "hyp": "có lần API đặc lực của em chậm hẳn vào giờ cao điểm có lúc mất hơn ba giây mới trả về em không đóng mò mà mở lắp lên xem trước thì thấy một câu SQL với cả bảng trong Postgres vì chưa có index em thêm index khoảng thời gian giảm còn hai trăm miligây sau đó. em kết danh sách bác sĩ bằng Reddit nhưng em không kết dữ liệu thanh toán vì một vì sai một lần là rất nguy hiểm.",
+  "n_turns": 2,
+  "final_after_speech_s": 0.16,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l02",
+  "hyp": "trước khi làm bắt em em phụ gia đình bán gác xây dựng gần bốn năm nên em quen với việc tính tổng kho và đói sốt tuần đơn à em sẽ lập trình em dùng những chi gì đó em viết dịch vụ bằng python ba chấm mười hai và pass API đóng gói bằng Docker đặt cache cho những dữ liệu ít đổi em chưa làm Kafka kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật",
+  "n_turns": 1,
+  "final_after_speech_s": 1.32,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l03",
+  "hyp": "dự án em thích nhất là phân tích doanh số theo khu vực cho một chủ đáng lẽ em xử lý khoảng hai triệu dòng bằng badass rồi để bản đồ nhiệt theo từng quận để quản lý nhìn ra chỗ nào bán yếu phần dữ liệu cis thì em đọc bằng gel pandas vẽ bản đồ bằng matplotlib và còn báo cáo cuối cùng em gửi quản lý mỗi tuần em dùng Jupiter để thử trước rồi mới chuyển thành chương trình chạy định kỳ",
+  "n_turns": 1,
+  "final_after_speech_s": 1.77,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l04",
+  "hyp": "cái này em cân nhắc thêm cái thức dữ liệu dưới và chịu dòng em không dùng spark vì dựng cluster tốn thời gian lợi ích mà đã chạy trên một máy là đủ à những khi dữ liệu đến liên tục từ capca và vượt năm mươi megabit một ngày thì em chuyển sang spot còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.11,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l05",
+  "hyp": "với hệ thống rác em chia việc đánh giá ra hai phần phần tìm kiếm em đo đòn tài liệu đúng có nằm trong năm kết quả đầu không dùng embedding và fs phần trả lời của elm thì em kiếm tổng bộ ba một trăm câu hỏi do người thật viết em không tin hoàn toàn vào điểm tự động vì vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy nên mỗi tuần em vẫn đọc tai hai mươi câu",
+  "n_turns": 1,
+  "final_after_speech_s": 1.66,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l06",
+  "hyp": "em phải tuân một mô hình nhỏ bằng bay thấp hai một với chưa tới năm trăm mẫu dữ liệu ban đầu mô hình học thuộc cái tập hướng luyện nên điểm trên dữ liệu mới rất thấp em giải quyết bằng lora chỉ khi hướng luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. À, em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm khá rõ.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.26,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l07",
+  "hyp": "em chưa ghi tay từ nhỏ nên quen tập tự nói cho thực chuẩn và em làm nhân viên cũng vậy chỉnh từng ti tiết một hiện em viết rong nghẹn bằng react mười tám và TypeScript đóng gói bằng vai em dùng nó chia chủ yếu để chạy công cụ đóng gói còn phần server thì em chưa từng viết bao giờ em thích ngồi với đầu bắt end kiểu như thống nhất api trước khi bắt tay vào viết",
+  "n_turns": 1,
+  "final_after_speech_s": 1.81,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l08",
+  "hyp": "chào anh chị đơn hàng của em bắt đầu tải mất gần sáu giây em lo trước thì thấy win đầu quá nặng em chuyển sang netcs để render từ phía máy chủ và tách kết quả lớn ra tại sao em không bỏ rời đất mà chỉ chỉ chia nhỏ phần dạng thái sao cho gọn sau cùng thời gian tải còn khoảng hai giây nhờ GraphQL chỉ lấy đúng trường cần",
+  "n_turns": 1,
+  "final_after_speech_s": 1.6,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l09",
+  "hyp": "có lần sau khi deploy lên production các pod trong Kubernetes được khởi động lại liên tục em không quay lại bản cũ ngay mà mở ra panel lên xem trước thì thấy bộ nhớ tăng đều rồi bị cắt. nguyên nhân là một đoạn cấu hình bị giới hạn bộ nhớ quá thấp. sửa trong hem. và thêm cảnh báo rằng. bằng Prometheus kiểu như báo ngay khi bot khởi động lại quá ba lần trong một phút.",
+  "n_turns": 5,
+  "final_after_speech_s": 0.61,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l10",
+  "hyp": "em làm để bóp được bốn năm chủ yếu với terraform và cùng với đất tẻ một hai tám em đề cập viết công cụ ci của ai nào bộ bằng red vì nó nhanh và ít lỗi bộ nhớ hồi mới học red em lõi viên dịch chút mấy tiếng nói với đồng đội đến rác cào mà vẫn chưa hiểu. em chưa đưa công cụ nào lên chạy thật thì thử trên máy cá nhân nhưng em sẵn sàng học thêm.",
+  "n_turns": 2,
+  "final_after_speech_s": 0.51,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s01",
+  "hyp": "em dùng FastAPI để viết API cho hệ thống đặc lập vì nó nhanh và tự sinh tài liệu Swagger.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.93,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s02",
+  "hyp": "dữ liệu chính của dự án em nằm trong post tree sql. em có tạo index. qua những cột hay lọc.",
+  "n_turns": 3,
+  "final_after_speech_s": -0.44,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s03",
+  "hyp": "em hay dùng acid aqua trong bài thân để các re wet không phải chờ nhau.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.25,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s04",
+  "hyp": "em thêm một lớp mid-dowel để kiểm tra cwt trước khi reset đi vào các endpoint.",
+  "n_turns": 1,
+  "final_after_speech_s": -0.19,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s05",
+  "hyp": "em kết kết quả truy vấn nặng trong Reddit hết hạn sau mười phút.",
+  "n_turns": 1,
+  "final_after_speech_s": -0.4,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s06",
+  "hyp": "em chưa dùng nghề đấy.",
+  "n_turns": 1,
+  "final_after_speech_s": -0.81,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s07",
+  "hyp": "em không dùng ORM mà viết SQL thường. vì em muốn kiểm soát từng câu truy vấn.",
+  "n_turns": 2,
+  "final_after_speech_s": -0.55,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s08",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s09",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s10",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s11",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s12",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s13",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s14",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s15",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s16",
+  "hyp": "dưới liệu nách này của em không chạy bằng spark mà dùng bandat vì nó chỉ có vài trăm dòng.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.55,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s17",
+  "hyp": "dạ đúng rồi.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.56,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s18",
+  "hyp": "Quán cà phê là nơi em viết ứng dụng quản lý đơn hàng đầu tiên bằng Python.",
+  "n_turns": 1,
+  "final_after_speech_s": 1.68,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s19",
+  "hyp": "hệ thống hỏi đáp đòi bộ em dùng Brad tìm hệ tài liệu liên quan rồi mới đưa cho em em trả lời.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.56,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s20",
+  "hyp": "em dùng nan chain để nói các bước cởi mô hình nhưng phần quan trọng thì em tự viết rơm.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.71,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s21",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s22",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s23",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s24",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s25",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s26",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s27",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s28",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s29",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s30",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s31",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s32",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s33",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s34",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s35",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s36",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s37",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s38",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s39",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s40",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "live-A1-joined",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "live-A2-joined",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "live-A3-joined",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ }
+]

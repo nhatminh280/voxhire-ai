@@ -48,3 +48,42 @@ lọt các câu viết lại.
 
 **Lưu ý:** một người nói, đọc câu soạn sẵn (không nói tự nhiên), 3 câu / 10 mẩu: cỡ mẫu rất nhỏ, chỉ dùng để chỉ hướng; buổi kiểm
 tay trước nói tự nhiên và tệ hơn nhiều. Groq không tất định tuyệt đối dù temperature 0. Tiền STT vòng này < 0,01 USD.
+
+## So ba bên, gửi file (`paid_bench.py`, 20/11)
+
+Cùng âm thanh: 50 câu kit của `nguoi1` (Gradio 13/11) và ba câu live ở trên (ghép / từng mẩu). Mỗi bên chạy không từ vựng và có
+từ vựng của buổi (`manifests.vocab_for`, bộ dựng từ vựng thật từ JD + CV hồ sơ kit): Groq qua prompt Whisper (lớp 1, natural),
+Deepgram qua `keyterm`, AssemblyAI qua `keyterms_prompt`. WER sau ghép mảnh thuật ngữ (`metrics.scored_wer`), thuật ngữ đúng =
+`term_counts`. Kết quả thô: `runs/2026-11-20-1604-paid-bench.json`.
+
+| Bên (model chạy thật) | Kit 50 câu: WER / thuật ngữ, không từ vựng | Kit: có từ vựng | Live ghép (3): không / có | Live từng mẩu (3): không / có |
+|---|---|---|---|---|
+| Groq `whisper-large-v3` | 16,4 % / 51 % | 13,1 % / 83 % | 15,3 % / 12,4 % | 18,2 % / 26,3 % |
+| Deepgram `nova-3` (`general-nova-3`, vi) | 15,9 % / 39 % | **27,0 %** / 64 % | 19,0 % / 29,9 % | 18,2 % / 38,7 % |
+| AssemblyAI `assemblyai-stt-3-7` (vi) | 15,3 % / 58 % | **10,0 % / 86 %** | 12,4 % / 12,4 % | 21,9 % / 21,2 % |
+
+- Groq lặp lại đúng số vòng 13/11 (16,4 % / 13,1 %): bộ đo ổn định.
+- AssemblyAI STT-3.7 + keyterms tốt nhất trên câu nguyên vẹn, hơn Groq + prompt ~3 điểm WER; Deepgram + keyterm làm hỏng WER
+  (một phần do `smart_format` đổi số thành chữ, "110" thành "một trăm mười": chưa tách riêng ảnh hưởng này).
+- Gửi từng mẩu thì cả ba đều tệ: **cắt mẩu là vấn đề chính, không tự hết khi đổi nhà cung cấp gửi file.**
+
+**Lưu ý:** một người nói, câu đọc sẵn, mic laptop; 50 câu, chưa tính khoảng tin cậy. Giá (theo trang hãng, 20/11): Groq ~0,11 USD/giờ,
+AssemblyAI STT-3.7 gửi file 0,21 USD/giờ, nghe trực tiếp 0,30–0,45 USD/giờ.
+
+## AssemblyAI nghe trực tiếp (`aai_stream_bench.py`, 20/11)
+
+v3 websocket như `livekit-plugins-assemblyai` 1.6.9 (`speech_model=universal-3-5-pro`, `language_codes=["vi"]`,
+`format_turns`), âm thanh gửi theo tốc độ thật (50 ms), rồi 2,5 s im. Tài khoản dùng thử từ chối nhiều luồng ("Too many concurrent
+sessions", kể cả khi chạy lần lượt), nên chỉ 22 câu (không từ vựng) / 20 câu (có từ vựng) chạy được; so trên **đúng các câu đó**:
+
+| Cùng câu | Không từ vựng (22) | Có từ vựng (20) |
+|---|---|---|
+| AssemblyAI nghe trực tiếp | 22,2 % | 15,8 % |
+| AssemblyAI gửi file (STT-3.7) | 15,5 % | 11,4 % |
+| Groq gửi file (cả câu) | 16,9 % | 14,5 % |
+
+Bản chép cuối tới sau lời nói cuối: p50 0,56 s, p90 ~1,7 s (từ Việt Nam). 17/22 câu ra một lượt, có câu bị tách 2–5 lượt.
+
+**Kết luận chung của vòng 20/11:** chính xác nhất là gửi **cả lượt** cho model gửi file (AssemblyAI STT-3.7 + keyterms, rồi Groq +
+prompt). Nghe trực tiếp nhanh nhưng kém hơn; Deepgram + keyterm kém nhất. Lỗi lớn nhất của hệ thống hiện tại là cắt mẩu + prompt trên
+mẩu ngắn, không phải nhà cung cấp. Lưu ý như trên: một người, câu đọc sẵn, cỡ mẫu nhỏ, chưa tính khoảng tin cậy.

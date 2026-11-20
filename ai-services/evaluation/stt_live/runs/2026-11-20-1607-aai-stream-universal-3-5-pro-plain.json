@@ -1,0 +1,244 @@
+[
+ {
+  "id": "nguoi1_l01",
+  "hyp": "có lần API đặc lực của em chậm hẳn vào giờ cao điểm có lúc mất hơn ba giây mới trả về em không đóng mò mà mở lắp lên xem trước thì thấy một câu SQL với cả bảng trong Postgres vì chưa có index em thêm index khoảng thời gian giảm còn hai trăm miligây sau đó. em kết danh sách bác sĩ bằng Reddit nhưng em không kết dữ liệu thanh toán vì một vì sai một lần là rất nguy hiểm.",
+  "n_turns": 2,
+  "final_after_speech_s": 0.15,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l02",
+  "hyp": "trước khi làm bắt em em phụ gia đình bán gác xây dựng gần bốn năm nên em quen với việc tính tổng kho và đói sốt tuần đơn à em sẽ lập trình em dùng những chi gì đó em viết dịch vụ bằng python ba chấm mười hai và pass API đóng gói bằng Docker đặt cache cho những dữ liệu ít đổi em chưa làm Kafka kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật",
+  "n_turns": 1,
+  "final_after_speech_s": 1.34,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l03",
+  "hyp": "dự án em thích nhất là phân tích doanh số theo khu vực cho một chủ đáng lẽ em xử lý khoảng hai triệu dòng bằng badass rồi để bản đồ nhiệt theo từng quận để quản lý nhìn ra chỗ nào bán yếu phần dữ liệu cis thì em đọc bằng gel pandas vẽ bản đồ bằng matplotlib và còn báo cáo cuối cùng em gửi quản lý mỗi tuần em dùng Jupiter để thử trước rồi mới chuyển thành chương trình chạy định kỳ",
+  "n_turns": 1,
+  "final_after_speech_s": 1.75,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l04",
+  "hyp": "cái này em cân nhắc thêm cái thức dữ liệu dưới và chịu dòng em không dùng spark vì dựng cluster tốn thời gian lợi ích mà đã chạy trên một máy là đủ à những khi dữ liệu đến liên tục từ capca và vượt năm mươi megabit một ngày thì em chuyển sang spot còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.11,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l05",
+  "hyp": "với hệ thống rác em chia việc đánh giá ra hai phần phần tìm kiếm em đo đòn tài liệu đúng có nằm trong năm kết quả đầu không dùng embedding và fs phần trả lời của elm thì em kiếm tổng bộ ba một trăm câu hỏi do người thật viết em không tin hoàn toàn vào điểm tự động vì vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy nên mỗi tuần em vẫn đọc tai hai mươi câu",
+  "n_turns": 1,
+  "final_after_speech_s": 1.72,
+  "language": null
+ },
+ {
+  "id": "nguoi1_l06",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_l07",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_l08",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_l09",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_l10",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s01",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s02",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s03",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s04",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s05",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s06",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s07",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s08",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s09",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s10",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s11",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s12",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s13",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s14",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s15",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s16",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s17",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s18",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s19",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s20",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s21",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s22",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s23",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s24",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s25",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s26",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s27",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s28",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s29",
+  "hyp": "em xóa cache của trình duyệt rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.57,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s30",
+  "hyp": "em không dùng thư vị giao diện có sẵn mà tự viết CSS vì khách hàng muốn thiết kế riêng.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.21,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s31",
+  "hyp": "dạ em chưa làm việc với NetJS.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.26,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s32",
+  "hyp": "em chơi đàn piano từ nhỏ nên đọc nốt rất nhanh em thấy nó giúp em kiên nhẫn khi làm giao diện.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.62,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s33",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s34",
+  "hyp": "quy trình CICD của em chạy trên Git Hub Action mỗi lần merge là tự động chạy test.",
+  "n_turns": 1,
+  "final_after_speech_s": 0.61,
+  "language": null
+ },
+ {
+  "id": "nguoi1_s35",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s36",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s37",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s38",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s39",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "nguoi1_s40",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "live-A1-joined",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "live-A2-joined",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ },
+ {
+  "id": "live-A3-joined",
+  "error": "Unauthorized Connection: Too many concurrent sessions"
+ }
+]
