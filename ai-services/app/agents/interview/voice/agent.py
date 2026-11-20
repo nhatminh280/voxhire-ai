@@ -342,12 +342,14 @@ class OrchestratorVoiceAgent(Agent):
         whether its audio may go to AssemblyAI. It may only when the buffer heard exactly this turn (the checks of
         ``_whole_mismatch`` and ``_take_whole``, whatever the whole-turn text; and ``no_finals``: none of the FINALs
         held was taken by the turn, so nothing ties its words to the buffer, e.g. they expired and the buffer was
-        reset): a revision on the wrong turn is worse than the live text. Plain code: nothing is awaited at the
+        reset; ``speaking``: a VAD segment is open as the turn is taken, so the buffer may hold the start of the next
+        utterance): a revision on the wrong turn is worse than the live text. Plain code: nothing is awaited at the
         commit."""
         if self._report_stt is None or not text.strip():
             return None, False
         ref = self._turn_refs.next()
-        skip = audio_skip or self._buffer_mismatch(taken, in_buffer, gen) or (None if taken else "no_finals")
+        skip = (audio_skip or ("speaking" if self._speech_open_at is not None else None)
+                or self._buffer_mismatch(taken, in_buffer, gen) or (None if taken else "no_finals"))
         if skip is not None:
             logger.info("report stt: skipped (%s)", skip)
             return ref, False

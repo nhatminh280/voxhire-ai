@@ -12,7 +12,9 @@ Pin tests (green as soon as the module exists; they guard v1 staying as it was):
 import asyncio
 import json
 import logging
+import tempfile
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -1247,17 +1249,27 @@ class HangingAssembly:
         self.gate = asyncio.Event()
         self.calls: list[list[str]] = []
         self.closed = False
+        self.left: list[str] = []  # the ids it says AssemblyAI still holds when stopped
 
     async def transcribe(self, audio: bytes, keyterms: list[str], language: str = "vi") -> str:
         self.calls.append(list(keyterms))
         await self.gate.wait()
         return self.text
 
+    async def delete(self, transcript_id: str) -> bool:
+        return True
+
+    async def wait_cleanups(self, timeout_s: float) -> None:
+        return None
+
+    def stop(self) -> list[str]:
+        return list(self.left)
+
     async def aclose(self) -> None:
         self.closed = True
 
 
-def report_setup(monkeypatch, script=None):
+def report_setup(monkeypatch, script=None, aai=None):
     """screening/ai with STT_REPORT_BATCH and a key: the real report transcriber on a fake AssemblyAI; returns the
     voice agent and the transcriber as built (``box``)."""
     from app.agents.interview.voice import report_stt as rs
@@ -1265,9 +1277,12 @@ def report_setup(monkeypatch, script=None):
     monkeypatch.setattr(rs.settings, "stt_report_batch", True)
     monkeypatch.setattr(rs.settings, "assemblyai_api_key", "k")
     monkeypatch.setattr(rs.settings, "stt_whole_turn", True)
-    aai = HangingAssembly()
+    # never the developer's real file: a sweep there would "delete" its ids through the fake
+    pending_path = Path(tempfile.mkdtemp()) / "pending.jsonl"
+    monkeypatch.setattr(rs.settings, "stt_report_pending_path", str(pending_path))
+    aai = aai or HangingAssembly()
     monkeypatch.setattr(rs, "AssemblyAIClient", lambda key: aai)
-    box: dict = {}
+    box: dict = {"pending_path": pending_path}
     real_build, real_voice = voice_session.build_report_stt, voice_session.OrchestratorVoiceAgent
 
     def build(*a, **k):
@@ -1335,6 +1350,73 @@ async def test_drain_bounded_when_assemblyai_hangs(monkeypatch, caplog):
     assert "transcript_revised" not in types(client)  # the turn keeps the live text
     assert "report stt: drain 0/1" in [r.getMessage() for r in caplog.records]
     assert aai.closed
+
+
+class SlowCleanups(HangingAssembly):
+    """AssemblyAI hangs; the cleanups of the cancelled requests use their whole window; ``left`` stays undeleted."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.left = ["tr1"]
+        self.cleanup_wait: list[str] = []
+        self.windows: list[float] = []
+
+    async def wait_cleanups(self, timeout_s: float) -> None:
+        self.windows.append(timeout_s)
+        self.cleanup_wait.append("start")
+        await asyncio.sleep(timeout_s)
+        self.cleanup_wait.append("end")
+
+
+def _pending_ids(box) -> list[str]:
+    path = box["pending_path"]
+    return [json.loads(line)["id"] for line in path.read_text().splitlines()] if path.exists() else []
+
+
+async def test_the_cleanup_window_never_delays_worker_closed(monkeypatch, caplog):
+    from app.agents.interview.voice import report_stt as rs
+
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    monkeypatch.setattr(rs, "REPORT_DRAIN_S", 0.1)
+    monkeypatch.setattr(rs, "REPORT_CLEANUP_UNTIL_S", 1.0)
+    aai = SlowCleanups()
+    client, ctx, session, aai, box = report_setup(monkeypatch, aai=aai)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
+    box["report"].submit("AJ_job-1-t1", b"OggS-turn")
+    await until(lambda: aai.calls)
+    _leave(ctx, session)
+    await until(lambda: "worker_closed" in types(client))
+    assert aai.cleanup_wait == ["start"]  # worker_closed went out while the cleanups still had their window
+    await finish(task)
+    assert aai.cleanup_wait == ["start", "end"] and aai.closed
+    assert _pending_ids(box) == ["tr1"]  # what is still on AssemblyAI is kept for the next sweep
+    assert "report stt: pending delete saved 1" in [r.getMessage() for r in caplog.records]
+
+
+async def test_entrypoint_cancelled_in_the_drain_still_sends_worker_closed(monkeypatch, caplog):
+    """(LiveKit started the shutdown: its 15 s ran out during the drain.) The finally still sets proctor_closed, so
+    worker_closed goes out; the turns keep the live text; the AssemblyAI ids left are saved; the cancel goes on."""
+    from app.agents.interview.voice import report_stt as rs
+
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    monkeypatch.setattr(rs, "REPORT_DRAIN_S", 30.0)
+    aai = SlowCleanups()
+    client, ctx, session, aai, box = report_setup(monkeypatch, aai=aai)
+    task = run(ctx)
+    await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
+    box["report"].submit("AJ_job-1-t1", b"OggS-turn")
+    await until(lambda: aai.calls)
+    _leave(ctx, session)
+    await until(lambda: box["report"]._drained_at is not None)  # in the drain
+    assert "worker_closed" not in types(client)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, WAIT)
+    await until(lambda: "worker_closed" in types(client))
+    assert "transcript_revised" not in types(client)
+    assert aai.windows == [0.0]  # cancelled: no cleanup window
+    assert _pending_ids(box) == ["tr1"] and aai.closed
 
 
 async def test_a_turn_carries_its_ref_while_assemblyai_hangs(monkeypatch, caplog):

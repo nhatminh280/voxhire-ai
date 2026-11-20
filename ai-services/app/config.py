@@ -151,6 +151,9 @@ class Settings(BaseSettings):
     # (batch). ASSEMBLYAI_API_KEY is env-only. Off by default; the live transcript is used when off or on failure.
     assemblyai_api_key: str = Field("", repr=False)
     stt_report_batch: bool = False
+    # AssemblyAI transcript ids the worker could not delete before it stopped (one JSON line per id, ids only), deleted
+    # by the next session's sweep; shared by the worker processes (fcntl lock). Empty: not kept (only counted).
+    stt_report_pending_path: str = "logs/assemblyai-pending-delete.jsonl"
 
     # Interview worker — TTS (English kokoro-fastapi). URL/model/voice in
     # configs/ai-services.yml. KOKORO_API_KEY is env-only.

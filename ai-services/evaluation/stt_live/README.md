@@ -117,8 +117,20 @@ Thiết kế: `docs/orchestrator/thiet-ke-stt-bao-cao.md` (cách 1). Ở buổi 
 khi lấy chữ); chữ về thì worker gửi `transcript_revised {ref, text}`, Orchestrator dùng nó cho mọi thứ HR thấy sau buổi. Cuộc trò
 chuyện vẫn dùng chữ Groq; việc gửi chạy sau khi lượt đã đi (không thêm độ trễ trả lời), và chờ ứng viên im mới gửi để không chiếm
 khoá gửi của driver đúng lúc lượt sau chốt. Không gửi khi âm thanh không chắc là đúng lượt (`pending`, `late_start`, `other_turn`,
-`split`), lượt > 90 s hoặc không có âm thanh (`no_audio`), lượt rỗng. Lúc rời phòng chờ tối đa `REPORT_DRAIN_S` = 4 s trước
-`worker_closed`, quá thì huỷ (lượt đó giữ chữ Groq).
+`split`, `speaking`: ứng viên đã nói tiếp lúc chốt lượt nên bộ đệm có thể chứa đầu câu sau), lượt > 90 s hoặc không có âm thanh
+(`no_audio`), lượt rỗng. Lúc rời phòng chờ tối đa `REPORT_DRAIN_S` = 4 s trước `worker_closed`, quá thì huỷ (lượt đó giữ chữ Groq).
+
+**Xoá bản bên AssemblyAI.** AssemblyAI chỉ xoá được transcript khi nó đã xong (`completed` / `error`): `DELETE` lúc còn
+`queued` / `processing` trả 400 và không xoá gì (đã thử thật). Nên yêu cầu nào bị huỷ (drain, đóng) hoặc quá hạn sau khi đã có id
+thì id được giao cho một **cleanup** (task riêng, việc huỷ yêu cầu không chạm tới nó): hỏi lại tới khi xong rồi `DELETE`, không gửi
+chữ nào; tối đa `CLEANUP_MAX_S` = 30 s. Cleanup chạy tiếp trong lúc rời phòng, không bao giờ làm `worker_closed` chờ; lúc đóng worker
+chờ nó tới `REPORT_CLEANUP_UNTIL_S` = 11 s sau khi drain bắt đầu (trong 15 s LiveKit cho entrypoint), không chờ nếu entrypoint đang
+bị huỷ. Id nào còn chưa xoá được (cleanup chưa xong, `DELETE` hỏng) được ghi thêm vào **file chờ xoá**
+`STT_REPORT_PENDING_PATH` (mặc định `logs/assemblyai-pending-delete.jsonl`, mỗi dòng một `{"id": "..."}`, chỉ id, quyền 600;
+để rỗng = không ghi, chỉ đếm). Mỗi buổi report STT mới chạy nền một lần quét: khoá file (`fcntl.flock`, nhiều worker dùng chung),
+lấy các id ra, xoá từng cái (200 là xong; 400/404 chỉ tính là xong khi `GET` cũng nói id không còn, vì 400 cũng là câu trả lời cho
+transcript đang xử lý), ghi lại những cái còn lại. Khoá chỉ giữ trong lúc đọc/ghi file, không giữ qua lúc gọi mạng. Chỉ xoá id
+worker đã ghi. Lưu ý: container `interview-agent` không mount `logs/` ra ngoài, file mất khi container bị tạo lại.
 
 **Bật:** `STT_REPORT_BATCH=1` và `ASSEMBLYAI_API_KEY=<khoá>` trong môi trường của worker (mặc định tắt; tắt thì hành vi và log y
 như trước). Chỉ chạy khi cả bốn điều kiện: buổi `mode == "ai"`, tiếng Việt, cờ bật, có khoá (và `stt_whole_turn` bật, vì âm
@@ -135,6 +147,10 @@ thanh lấy từ bộ đệm cả lượt). Trước khi chạy với ứng viê
 | `report stt: skipped (<lý do>)` | không gửi / không dùng: lý do âm thanh ở trên, `empty`, `hallucination`, `too_long` (> 4000 ký tự), `closed` |
 | `report stt: revision rejected` / `revision not sent` | server từ chối (đã bắt đầu chấm, ref đã có) / gửi hỏng |
 | `report stt: drain <xong>/<tổng>` | lúc rời phòng: bao nhiêu lượt còn dở đã xong trong hạn |
+| `report stt: cleanup (<kết quả>)` | một id giao cho cleanup: `deleted`, `gone` (AssemblyAI không còn id), `failed` (`DELETE` bị từ chối), `gave_up` (quá 30 s chưa xong) |
+| `report stt: undeletable (no_id)` | yêu cầu tạo transcript bị huỷ / quá hạn trước khi có trả lời: không biết id, không xoá được |
+| `report stt: pending delete saved <n>` / `not saved <n> (<lý do>)` | lúc đóng: số id ghi vào file chờ xoá / không ghi được (`no_file`, `TimeoutError`, ...) |
+| `report stt: sweep <xoá>/<tổng>` | lần quét file chờ xoá đầu buổi (chỉ khi file có id) |
 
 **Chi phí:** 0,21 USD mỗi giờ lời ứng viên (STT-3.7 gửi file, giá 20/11), ~0,04 USD mỗi buổi 30 phút.
 

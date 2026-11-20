@@ -500,6 +500,34 @@ def test_report_stt_lines_are_counted():
     assert pooled["drained"] == 2 and pooled["drain_total"] == 6
 
 
+def test_report_stt_assemblyai_copy_lines_are_counted():
+    """AssemblyAI's copy (app/infra/stt/assemblyai.py, voice/report_stt.py): SYNTHETIC, from the format strings."""
+    lines = [
+        (1, "worker", "INFO", "report stt: cleanup (deleted)"),
+        (2, "worker", "INFO", "report stt: cleanup (deleted)"),
+        (3, "worker", "INFO", "report stt: cleanup (gone)"),
+        (4, "worker", "INFO", "report stt: cleanup (gave_up)"),
+        (5, "worker", "INFO", "report stt: cleanup (failed)"),
+        (6, "worker", "INFO", "report stt: undeletable (no_id)"),
+        (7, "worker", "INFO", "report stt: pending delete saved 2"),
+        (8, "worker", "WARNING", "report stt: pending delete not saved 3 (TimeoutError)"),
+        (9, "worker", "INFO", "report stt: sweep 3/4"),
+        (10, "worker", "INFO", "report stt: skipped (speaking)"),
+    ]
+    m = M.compute(M.Evidence(_synthetic(lines)))
+    r = m["compare"]["report_stt"]
+    assert r["cleanup"] == {"deleted": 2, "gone": 1, "gave_up": 1, "failed": 1}
+    assert r["undeletable"] == {"no_id": 1} and r["skipped"] == {"speaking": 1}
+    assert r["pending_saved"] == 2 and r["pending_lost"] == 3 and r["swept"] == 3 and r["sweep_total"] == 4
+    md = M.to_markdown(m)
+    assert ("| report stt AssemblyAI copy: cleanup deleted / not deleted, pending saved / not saved, no id | "
+            "3 / 2, 2 / 3, 1 |") in md
+    assert "| report stt sweep deleted / total | 3 / 4 |" in md
+    pooled = M.combine([m, m])["compare"]["report_stt"]
+    assert pooled["cleanup"]["deleted"] == 4 and pooled["undeletable"] == {"no_id": 2}
+    assert pooled["pending_saved"] == 4 and pooled["swept"] == 6 and pooled["sweep_total"] == 8
+
+
 def test_report_stt_absent_from_old_results_and_logs():
     m = M.compute(M.Evidence(_ev("run10_two_reminders.log")))
     r = m["compare"]["report_stt"]
@@ -510,3 +538,8 @@ def test_report_stt_absent_from_old_results_and_logs():
     assert run["compare"]["report_stt"]["ok"] == 0
     assert "report stt" not in M.to_markdown(old)
     assert "| report stt ok / failed / skipped / rejected / not sent | 0 / 0 / 0 / 0 / 0 |" in M.to_markdown(run)
+    # a result saved before the AssemblyAI-copy keys: its markdown still renders
+    early = dict(m, compare=dict(m["compare"], report_stt={k: v for k, v in r.items() if k in (
+        "ok", "failed", "skipped", "rejected", "not_sent", "drained", "drain_total", "kb_total", "ms_p50", "ms_p95")}))
+    assert "| report stt sweep deleted / total | 0 / 0 |" in M.to_markdown(early)
+    assert M.combine([early, early])["compare"]["report_stt"]["cleanup"] == {}

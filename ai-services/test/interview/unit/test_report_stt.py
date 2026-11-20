@@ -5,14 +5,20 @@ Fakes only (no network): a scripted client stands in for ``AssemblyAIClient``, a
 """
 
 import asyncio
+import fcntl
+import json
 import logging
+import threading
 
+import httpx
 import pytest
 
 from app.agents.interview.voice import report_stt as rs
 from app.agents.interview.voice.report_stt import ReportTranscriber, TurnRefs, build_report_stt, quiet_send
 from app.contracts.transcript import PART_REF_PATTERN
-from app.infra.stt.assemblyai import ReportSttError
+from app.infra.stt.assemblyai import AssemblyAIClient, ReportSttError
+from app.infra.stt.pending_deletes import PendingDeletes
+from test.interview.unit.test_assemblyai_client import Aai
 
 LOGGER = "interview-agent"
 SECRET = "noi dung bi mat cua ung vien"  # the candidate's words: never in a log line
@@ -21,7 +27,8 @@ OGG = b"OggS" + bytes(2044)  # 2 KB
 
 class FakeClient:
     """``transcribe`` answers ``text`` (or raises ``error``); ``gate`` holds every call open; ``running`` counts the
-    calls in progress, ``peak`` the most at once."""
+    calls in progress, ``peak`` the most at once. ``left``: the ids it says AssemblyAI still holds at ``stop``;
+    ``deletes`` answers the sweep's DELETEs (id -> True / False, default True)."""
 
     def __init__(self, text: str = SECRET, *, error: BaseException | None = None,
                  gate: asyncio.Event | None = None) -> None:
@@ -29,6 +36,22 @@ class FakeClient:
         self.calls: list[tuple[bytes, list[str], str]] = []
         self.running = self.peak = 0
         self.closed = False
+        self.left: list[str] = []
+        self.deletes: dict[str, bool] = {}
+        self.deleted: list[str] = []
+        self.waits: list[float] = []
+        self.stopped = False
+
+    async def delete(self, transcript_id: str) -> bool:
+        self.deleted.append(transcript_id)
+        return self.deletes.get(transcript_id, True)
+
+    async def wait_cleanups(self, timeout_s: float) -> None:
+        self.waits.append(timeout_s)
+
+    def stop(self) -> list[str]:
+        self.stopped = True
+        return list(self.left)
 
     async def transcribe(self, audio: bytes, keyterms: list[str], language: str = "vi") -> str:
         self.calls.append((audio, keyterms, language))
@@ -278,7 +301,8 @@ async def test_quiet_send_waits_while_the_candidate_is_busy(monkeypatch):
 # ---------- when it is on ----------
 
 @pytest.fixture
-def on(monkeypatch):
+def on(monkeypatch, tmp_path):
+    monkeypatch.setattr(rs.settings, "stt_report_pending_path", str(tmp_path / "pending.jsonl"))
     monkeypatch.setattr(rs.settings, "stt_report_batch", True)
     monkeypatch.setattr(rs.settings, "assemblyai_api_key", "k")
     monkeypatch.setattr(rs.settings, "stt_whole_turn", True)
@@ -312,3 +336,279 @@ async def test_disabled_when_flag_off_or_no_key_or_not_ai_or_not_vi(monkeypatch,
     caplog.clear()
     assert build_report_stt("vi", "ai", Sent()) is None
     assert _lines(caplog) == []
+
+
+# ---------- AssemblyAI's copy at the end: cleanup window, pending-delete file, sweep ----------
+
+def _pending(tmp_path, **kw) -> PendingDeletes:
+    return PendingDeletes(tmp_path / "pending.jsonl", **kw)
+
+
+def _file_ids(tmp_path) -> list[str]:
+    path = tmp_path / "pending.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line)["id"] for line in path.read_text().splitlines()]
+
+
+async def test_close_saves_the_ids_left_to_the_pending_file(tmp_path, caplog):
+    client = FakeClient()
+    client.left = ["tr1", "tr2"]
+    rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
+    await rt.aclose()
+    assert client.stopped and client.closed
+    assert (tmp_path / "pending.jsonl").read_text() == '{"id": "tr1"}\n{"id": "tr2"}\n'  # ids, nothing else
+    assert _lines(caplog) == ["report stt: pending delete saved 2"]
+    await rt.aclose()  # a second close does nothing more
+    assert _file_ids(tmp_path) == ["tr1", "tr2"]
+
+
+async def test_close_with_nothing_left_writes_nothing(tmp_path, caplog):
+    rt = ReportTranscriber(FakeClient(), Sent(), pending=_pending(tmp_path))
+    await rt.aclose()
+    assert not (tmp_path / "pending.jsonl").exists() and _lines(caplog) == []
+
+
+async def test_ids_left_without_a_file_or_with_a_locked_one_are_counted(tmp_path, caplog):
+    client = FakeClient()
+    client.left = ["tr1", "tr2"]
+    await ReportTranscriber(client, Sent()).aclose()
+    assert _lines(caplog) == ["report stt: pending delete not saved 2 (no_file)"]
+    caplog.clear()
+    path = tmp_path / "pending.jsonl"
+    path.write_text("")
+    with open(path, "a") as other:
+        fcntl.flock(other.fileno(), fcntl.LOCK_EX)
+        await ReportTranscriber(client, Sent(), pending=_pending(tmp_path, lock_wait_s=0.05)).aclose()
+    assert _lines(caplog) == ["report stt: pending delete not saved 2 (TimeoutError)"]
+    assert client.closed
+
+
+async def test_cleanup_window_after_a_drain(monkeypatch):
+    now = [100.0]
+    client = FakeClient()
+    rt = ReportTranscriber(client, Sent(), clock=lambda: now[0])
+    await rt.drain(4.0)
+    now[0] += 6.0  # the background wait of the leave
+    await rt.aclose()
+    assert client.waits == [pytest.approx(rs.REPORT_CLEANUP_UNTIL_S - 6.0)]
+    # past the window: no wait at all
+    client = FakeClient()
+    rt = ReportTranscriber(client, Sent(), clock=lambda: now[0])
+    await rt.drain(4.0)
+    now[0] += 60.0
+    await rt.aclose()
+    assert client.waits == [0.0]
+    # no drain before (the job failed): the short close wait
+    client = FakeClient()
+    await ReportTranscriber(client, Sent()).aclose()
+    assert client.waits == [rs.REPORT_CLOSE_WAIT_S]
+
+
+async def test_close_while_the_job_is_cancelled_saves_at_once_and_goes_on(tmp_path):
+    """LiveKit's 15 s ran out: the entrypoint is cancelled. The close does not wait for the cleanups, saves the ids
+    left, and the cancellation goes on."""
+    class SlowCleanups(FakeClient):
+        async def wait_cleanups(self, timeout_s: float) -> None:
+            self.waits.append(timeout_s)
+            await asyncio.sleep(timeout_s)
+
+    client = SlowCleanups()
+    client.left = ["tr7"]
+    rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
+    await rt.drain(0.0)
+    started = asyncio.get_running_loop().time()
+    task = asyncio.create_task(rt.aclose())
+    await asyncio.sleep(0.05)  # waiting for the cleanups (up to REPORT_CLEANUP_UNTIL_S)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert asyncio.get_running_loop().time() - started < 1.0
+    assert _file_ids(tmp_path) == ["tr7"] and client.closed
+
+    # cancelled before the close even began: no wait at all
+    client = SlowCleanups()
+    client.left = ["tr8"]
+    rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
+
+    async def cancelled_then_close() -> None:
+        try:
+            await asyncio.sleep(10)
+        finally:
+            await rt.aclose()
+
+    task = asyncio.create_task(cancelled_then_close())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert client.waits == [0.0] and _file_ids(tmp_path) == ["tr7", "tr8"]
+
+
+async def test_drain_cancels_the_request_cleanup_deletes_and_no_revision_is_sent(tmp_path, caplog):
+    """The real client on a stateful fake AssemblyAI: a request cancelled by the drain while processing sends no
+    revision; its cleanup keeps polling past the drain (which does not wait for it) and deletes once final."""
+    caplog.set_level(logging.INFO, logger="app.infra.stt.assemblyai")
+    aai = Aai()
+    client = AssemblyAIClient("key", poll_s=0.005, transport=httpx.MockTransport(aai))
+    sent = Sent()
+    rt = ReportTranscriber(client, sent, pending=_pending(tmp_path))
+    rt.submit("job1-t1", OGG)
+    while not aai.status:
+        await asyncio.sleep(0.005)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    await rt.drain(0.05)
+    assert loop.time() - started < 0.3  # the drain's own bound: the cleanup is not waited for
+    assert _lines(caplog)[-1] == "report stt: drain 0/1"
+    assert aai.deletes() == [] and client.undeleted() == ["tr1"]  # still processing: no DELETE (it would be a 400)
+    aai.finish("tr1")
+    await rt.aclose()  # the window lets the cleanup finish
+    assert aai.deletes() == ["/v2/transcript/tr1"] and aai.status == {}
+    assert sent.events == []  # no revision from a cancelled request
+    assert "report stt: cleanup (deleted)" in _lines(caplog)
+    assert _file_ids(tmp_path) == []
+    _no_words(caplog)
+
+
+async def test_a_cleanup_unfinished_at_close_goes_to_the_pending_file(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(rs, "REPORT_CLEANUP_UNTIL_S", 0.1)
+    aai = Aai()
+    client = AssemblyAIClient("key", poll_s=0.005, transport=httpx.MockTransport(aai))
+    rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
+    rt.submit("job1-t1", OGG)
+    while not aai.status:
+        await asyncio.sleep(0.005)
+    await rt.drain(0.0)
+    await asyncio.wait_for(rt.aclose(), 2.0)  # AssemblyAI never finishes: bounded by the window
+    assert _file_ids(tmp_path) == ["tr1"] and aai.deletes() == []
+    assert "report stt: pending delete saved 1" in _lines(caplog)
+
+
+async def test_sweep_deletes_the_recorded_ids_and_keeps_the_failures(tmp_path, caplog):
+    _pending(tmp_path).add(["a1", "b2", "c3", "d4"])
+    client = FakeClient()
+    client.deletes = {"b2": False}
+    rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
+    assert rt.start_sweep() is None  # never awaited by the session start
+    await asyncio.wait_for(rt._sweep, 2.0)
+    assert client.deleted == ["a1", "b2", "c3", "d4"]  # only what the file recorded
+    assert _file_ids(tmp_path) == ["b2"]
+    assert "report stt: sweep 3/4" in _lines(caplog)
+    await rt.aclose()
+    assert _file_ids(tmp_path) == ["b2"]  # not saved twice
+
+
+async def test_sweep_with_the_real_client_treats_400_404_on_a_gone_id_as_done(tmp_path, caplog):
+    aai = Aai()
+    aai.status.update({"done1": "completed", "proc1": "processing", "err1": "completed"})
+    inner = aai.__call__
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE" and request.url.path.endswith("/err1"):
+            return httpx.Response(500)
+        if request.url.path.endswith("/gone404"):
+            return httpx.Response(404)
+        return await inner(request)
+
+    _pending(tmp_path).add(["done1", "gone1", "gone404", "proc1", "err1"])
+    rt = ReportTranscriber(AssemblyAIClient("key", transport=httpx.MockTransport(handler)), Sent(),
+                           pending=_pending(tmp_path))
+    rt.start_sweep()
+    await asyncio.wait_for(rt._sweep, 2.0)
+    assert _file_ids(tmp_path) == ["proc1", "err1"]  # still processing (a 400 that deletes nothing), refused
+    assert "report stt: sweep 3/5" in _lines(caplog)
+    assert aai.status == {"proc1": "processing", "err1": "completed"}
+    await rt.aclose()
+
+
+async def test_two_sweeps_at_once_lose_no_id(tmp_path):
+    ids = [f"id{n}" for n in range(30)]
+    _pending(tmp_path).add(ids)
+    clients, sweeps = [], []
+    class Slow(FakeClient):
+        async def delete(self, transcript_id: str) -> bool:
+            await asyncio.sleep(0.001)  # the two sweeps interleave
+            return await super().delete(transcript_id)
+
+    for _ in range(2):
+        client = Slow()
+        client.deletes = {i: False for i in ids[::3]}  # every third one is refused
+        clients.append(client)
+        sweeps.append(ReportTranscriber(client, Sent(), pending=_pending(tmp_path)))
+    for rt in sweeps:
+        rt.start_sweep()
+    await asyncio.wait_for(asyncio.gather(*(rt._sweep for rt in sweeps)), 5.0)
+    tried = clients[0].deleted + clients[1].deleted
+    assert set(tried) == set(ids)  # a refused id added back may be claimed again by the later sweep: never lost
+    assert all(tried.count(i) == 1 for i in ids if i not in ids[::3])  # a deleted one is never tried twice
+    assert sorted(_file_ids(tmp_path)) == sorted(ids[::3])  # the refused ones, once each
+    for rt in sweeps:
+        await rt.aclose()
+    assert sorted(_file_ids(tmp_path)) == sorted(ids[::3])
+
+
+async def test_a_sweep_cut_short_by_the_close_saves_what_it_claimed(tmp_path):
+    _pending(tmp_path).add(["a1", "b2", "c3"])
+
+    class Slow(FakeClient):
+        async def delete(self, transcript_id: str) -> bool:
+            self.deleted.append(transcript_id)
+            if transcript_id == "b2":
+                await asyncio.Event().wait()  # hangs
+            return True
+
+    client = Slow()
+    rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
+    rt.start_sweep()
+    while client.deleted != ["a1", "b2"]:
+        await asyncio.sleep(0.005)
+    assert _file_ids(tmp_path) == []  # claimed: out of the file while the sweep runs
+    await asyncio.wait_for(rt.aclose(), 3.0)
+    assert _file_ids(tmp_path) == ["b2", "c3"]  # a1 was deleted; the rest go back
+
+
+async def test_a_claim_still_in_its_thread_at_close_is_not_lost(tmp_path, monkeypatch):
+    _pending(tmp_path).add(["a1", "b2"])
+    started, release = threading.Event(), threading.Event()
+    real_claim = PendingDeletes.claim
+
+    def slow_claim(self, limit=200):
+        started.set()
+        release.wait(5)
+        return real_claim(self, limit)
+
+    monkeypatch.setattr(PendingDeletes, "claim", slow_claim)
+    client = FakeClient()
+    rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
+    rt.start_sweep()
+    await asyncio.to_thread(started.wait, 5)
+    closing = asyncio.create_task(rt.aclose())  # the sweep is cancelled while its claim runs
+    await asyncio.sleep(0.05)
+    release.set()
+    await asyncio.wait_for(closing, 3.0)
+    assert sorted(_file_ids(tmp_path)) == ["a1", "b2"] and client.deleted == []
+
+
+async def test_build_starts_the_sweep_in_the_background(monkeypatch, on, tmp_path):
+    PendingDeletes(tmp_path / "pending.jsonl").add(["old1"])
+    deleted: list[str] = []
+
+    class Client(FakeClient):
+        def __init__(self, key: str) -> None:
+            super().__init__()
+
+        async def delete(self, transcript_id: str) -> bool:
+            deleted.append(transcript_id)
+            return True
+
+    monkeypatch.setattr(rs, "AssemblyAIClient", Client)
+    rt = build_report_stt("vi", "ai", Sent())
+    await asyncio.wait_for(rt._sweep, 2.0)
+    assert deleted == ["old1"] and _file_ids(tmp_path) == []
+    await rt.aclose()
+    # no path: no file, no sweep
+    monkeypatch.setattr(rs.settings, "stt_report_pending_path", " ")
+    rt = build_report_stt("vi", "ai", Sent())
+    assert rt._pending is None and rt._sweep is None
+    await rt.aclose()

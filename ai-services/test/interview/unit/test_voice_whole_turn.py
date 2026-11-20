@@ -995,6 +995,22 @@ async def test_late_start_turn_is_not_submitted(monkeypatch, caplog):
     assert _report_lines(caplog) == ["report stt: skipped (pending)", "report stt: skipped (late_start)"]
 
 
+async def test_a_turn_taken_while_the_candidate_speaks_again_is_not_submitted(monkeypatch, caplog):
+    """A VAD segment is open as the turn is taken: the buffer may hold the start of the next utterance, so its audio
+    is not this turn's. The ref still goes (the turn keeps the live text)."""
+    _script(monkeypatch, _seg(" em chào anh") + [_ev(_S)])
+    got, report = [], FakeReport()
+    voice = _rvoice(AudioTurnStt(None), got, report)
+    gen = voice.stt_node(None, None)
+    for _ in range(4):  # START, END, FINAL, then the next START: a segment is open
+        await gen.__anext__()
+    assert voice._speech_open_at is not None
+    await _turn(voice, "em chào anh")
+    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == []
+    assert _report_lines(caplog) == ["report stt: skipped (speaking)"]
+    await gen.aclose()
+
+
 async def test_split_turn_is_not_submitted(monkeypatch, caplog):
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
     got, report = [], FakeReport()

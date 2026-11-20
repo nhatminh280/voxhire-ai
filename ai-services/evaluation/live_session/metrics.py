@@ -73,7 +73,11 @@ COMPARISON metrics
   report stt       The worker's report STT lines (AssemblyAI, after the session; voice/report_stt.py): ``report stt: ok
                    T ms, K KB`` (count, T p50/p95, K summed), ``failed (<code>)`` and ``skipped (<reason>)`` (counts per
                    code / reason), ``revision rejected`` / ``revision not sent``, and the leave's ``drain D/N`` (D of
-                   the N still running finished in the bound, summed). Absent from results saved before it.
+                   the N still running finished in the bound, summed). AssemblyAI's copy (app/infra/stt/assemblyai.py):
+                   ``cleanup (<outcome>)`` per transcript handed to a cleanup (deleted / gone / failed / gave_up),
+                   ``undeletable (no_id)`` (a create cut short: an id never learnt), ``pending delete saved N`` / ``not
+                   saved N (<why>)`` (ids left at the close, summed) and a session's ``sweep D/N`` (D of the N ids an
+                   earlier worker left deleted, summed). Absent from results saved before it.
 """
 from __future__ import annotations
 
@@ -259,6 +263,12 @@ _RX = {
     "report_rejected": re.compile(r"^report stt: revision rejected"),
     "report_not_sent": re.compile(r"^report stt: revision not sent"),
     "report_drain": re.compile(r"^report stt: drain (\d+)/(\d+)"),
+    # app/infra/stt/assemblyai.py (cleanup, no id) and voice/report_stt.py (pending-delete file, sweep)
+    "report_cleanup": re.compile(r"^report stt: cleanup \(([^)]+)\)"),
+    "report_undeletable": re.compile(r"^report stt: undeletable \(([^)]+)\)"),
+    "report_pending_saved": re.compile(r"^report stt: pending delete saved (\d+)"),
+    "report_pending_lost": re.compile(r"^report stt: pending delete not saved (\d+)"),
+    "report_sweep": re.compile(r"^report stt: sweep (\d+)/(\d+)"),
     "thanks": re.compile(r'"type":\s*"say",\s*"text":\s*"' + THANKS_PREFIX),
 }
 
@@ -447,18 +457,25 @@ def report_stt_stats(events: list[Event]) -> dict:
             out[m.group(1)] = out.get(m.group(1), 0) + 1
         return out
 
+    def total(key: str, group: int = 1) -> int:
+        return sum(int(m.group(group)) for _, m in _grab(events, key, "worker"))
+
     ok = _grab(events, "report_ok", "worker")
     ms = [float(m.group(1)) for _, m in ok]
-    drains = _grab(events, "report_drain", "worker")
     return {"ok": len(ok), "failed": per("report_failed"), "skipped": per("report_skipped"),
             "rejected": len(_grab(events, "report_rejected", "worker")),
             "not_sent": len(_grab(events, "report_not_sent", "worker")),
-            "drained": sum(int(m.group(1)) for _, m in drains), "drain_total": sum(int(m.group(2)) for _, m in drains),
+            "drained": total("report_drain"), "drain_total": total("report_drain", 2),
             "kb_total": sum(int(m.group(2)) for _, m in ok),
+            "cleanup": per("report_cleanup"), "undeletable": per("report_undeletable"),
+            "pending_saved": total("report_pending_saved"), "pending_lost": total("report_pending_lost"),
+            "swept": total("report_sweep"), "sweep_total": total("report_sweep", 2),
             "ms_p50": _r(percentile(ms, 50), 0), "ms_p95": _r(percentile(ms, 95), 0), "_ms": ms}
 
 
-_REPORT_COUNTS = ("ok", "rejected", "not_sent", "drained", "drain_total", "kb_total")
+_REPORT_COUNTS = ("ok", "rejected", "not_sent", "drained", "drain_total", "kb_total", "pending_saved", "pending_lost",
+                  "swept", "sweep_total")
+_REPORT_PER_CODE = ("failed", "skipped", "cleanup", "undeletable")
 
 
 # ---------------------------------------------------------------------------------------------- latency
@@ -665,7 +682,7 @@ def combine(parts: list[dict]) -> dict:
     compare["asr"].update(fix_ms_p50=_r(percentile(asr_ms, 50), 0), fix_ms_p95=_r(percentile(asr_ms, 95), 0))
     reports = [c.get("report_stt", {}) for c in cs]
     compare["report_stt"] = {k: sum(r.get(k, 0) for r in reports) for k in _REPORT_COUNTS}
-    for key in ("failed", "skipped"):
+    for key in _REPORT_PER_CODE:
         merged: dict[str, int] = {}
         for r in reports:
             for code, n in r.get(key, {}).items():
@@ -719,6 +736,14 @@ def to_markdown(m: dict, title: str = "Session metrics") -> str:
             f"{report['not_sent']} |",
             f"| report stt ms p50 / p95 | {cell(report['ms_p50'])} / {cell(report['ms_p95'])} |",
             f"| report stt drain done / total | {report['drained']} / {report['drain_total']} |",
+        ]
+        cleanup = report.get("cleanup", {})  # absent from results saved before the cleanup
+        done = cleanup.get("deleted", 0) + cleanup.get("gone", 0)
+        rows += [
+            f"| report stt AssemblyAI copy: cleanup deleted / not deleted, pending saved / not saved, no id | "
+            f"{done} / {sum(cleanup.values()) - done}, {report.get('pending_saved', 0)} / "
+            f"{report.get('pending_lost', 0)}, {sum(report.get('undeletable', {}).values())} |",
+            f"| report stt sweep deleted / total | {report.get('swept', 0)} / {report.get('sweep_total', 0)} |",
         ]
     rows += [
         f"| proctoring signals received / reminders spoken (must be 0) | "

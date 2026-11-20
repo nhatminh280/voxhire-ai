@@ -419,9 +419,19 @@ async def _run_orchestrator_session(
                     ctx, driver, candidate_gone=candidate_out, close_timeout_s=V2_CLOSE_TIMEOUT_S
                 )
                 # report STT: no turn can commit any more; the revisions still on their way go out BEFORE worker_closed
-                # (the server packs the evidence after it), bounded by REPORT_DRAIN_S, the rest keep the live text.
-                # Budget (after ctx.shutdown() above, LiveKit gives the entrypoint 15 s): this 4 s + the background
-                # wait 5 s + the report close 1 s = 10 s; worker_closed (push 5 s + 4 s) starts at +4 s, ends by +13 s.
+                # (the server packs the evidence after it), bounded by REPORT_DRAIN_S, the rest keep the live text
+                # (their AssemblyAI ids go to the cleanup, which worker_closed never waits for: it goes from its own
+                # task once proctor_closed is set below).
+                # Budget: LiveKit gives the entrypoint 15 s from the start of the shutdown, then cancels it. Started by
+                # our ctx.shutdown() above: this 4 s + the background wait 5 s + the report close (cleanups up to
+                # 11 s after the drain began, then <= 2,5 s of file work) <= ~13,5 s; worker_closed (push 5 s + 4 s)
+                # starts at +4 s. Started by LiveKit (room gone, worker shutting down): the disconnect 5 s +
+                # candidate_left 4 s came first, 5 + 4 + 4 + 5 + 1 = 19 s > 15 s, so the entrypoint can be cancelled.
+                # Then the turns already sent keep their live (Groq) text, the finally below still sets proctor_closed
+                # (the push and worker_closed go from their own task; proctor_v2's shutdown callback awaits them after
+                # the entrypoint), and the report close saves the AssemblyAI ids left to the pending-delete file at
+                # once. A cancel still in the loop above never sets proctor_closed: that shutdown callback sends
+                # worker_closed.
                 await drain_report_stt(report_stt)
             finally:
                 driver.mark_ended()  # M3: also when the leave was cut short: the keepalive must not outlive the job
