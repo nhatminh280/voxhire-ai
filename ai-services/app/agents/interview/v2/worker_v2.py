@@ -35,6 +35,7 @@ from app.agents.interview.orchestrator_path import (
     OrchestratorUnavailable,
     _why,
 )
+from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.v2.proctor_v2 import wire_proctoring_v2
 from app.agents.interview.v2.room_v2 import (
     _SESSION_ID,
@@ -370,7 +371,10 @@ async def _run_silent(
         wire_interviewer_presence(ctx.room, sid, driver.send_event)
         if mode is not WorkerMode.oa:
             reporter = DegradedReporter(driver.send_event)
-            adapter = StreamAdapter(stt=build_stt(settings, language), vad=silero.VAD.load())
+            speaker_stt = build_stt(settings, language)
+            if settings.stt_audio_dump_dir:  # dev only: save each segment STT gets (ProbedSTT); off = unchanged
+                speaker_stt = ProbedSTT(speaker_stt, dump_dir=settings.stt_audio_dump_dir)
+            adapter = StreamAdapter(stt=speaker_stt, vad=silero.VAD.load())
 
             async def on_final(speaker: Any, text: str) -> None:
                 logger.info("v2 job %s: %s turn heard, %d chars", sid, speaker.role, len(text))  # counts only

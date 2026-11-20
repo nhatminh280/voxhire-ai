@@ -230,6 +230,9 @@ class Settings(BaseSettings):
     orch_key_worker: str = Field("", repr=False)
     # (Claude chọn) S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
     orchestrator_vad_min_speech_s: float = 0.25
+    # Dev only, empty = off (Claude chọn 20/11): save each STT segment (wav) + its result in this dir to replay offline
+    # (``ProbedSTT``). Holds the speakers' voices and words: never set it for real candidates.
+    stt_audio_dump_dir: str = ""
     # Bật từ Task 12 (cổng live qua 13/11, người dùng duyệt "lớp 1 + lớp 2, không lớp 3"): sửa lỗi ASR (thuật ngữ tiếng Anh)
     # trong lời ứng viên tiếng Việt. Buổi tiếng Anh không bị ảnh hưởng (chỉ dựng bộ sửa khi language == "vi")
     asr_fix_enabled: bool = True

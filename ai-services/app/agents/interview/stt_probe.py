@@ -9,13 +9,24 @@ wraps the inner STT and logs one start line and one end line per request.
 Diagnostics only: the result, errors and cancellation pass through unchanged,
 and retries and metrics stay with the inner STT. Logs carry numbers and codes
 only, never transcript text.
+
+Dev only, off by default: with ``dump_dir`` (``STT_AUDIO_DUMP_DIR``) each request
+also saves the exact audio segment STT got as a wav, plus one line in
+``segments.jsonl`` with the outcome and the returned text, so a live session can
+be replayed offline (to the same STT or another one). The files hold the
+speaker's voice and words: the dir is 0700, the files 0600, never for real runs.
 """
 
 import asyncio
+import itertools
+import json
 import logging
+import os
 import time
+from pathlib import Path
 from typing import Any
 
+from livekit import rtc
 from livekit.agents import stt
 from livekit.agents.types import (
     DEFAULT_API_CONNECT_OPTIONS,
@@ -27,14 +38,29 @@ from livekit.agents.utils import AudioBuffer
 from livekit.agents.utils.audio import calculate_audio_duration
 
 logger = logging.getLogger("interview-agent")
+_DUMP_SEQ = itertools.count(1)  # one sequence per process: two probes never write the same file name
+
+
+def _write_dump(folder: Path, buffer: AudioBuffer, row: dict[str, Any]) -> None:
+    """Save one segment (wav, 0600) and append its row to ``segments.jsonl``."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    name = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{next(_DUMP_SEQ):04d}.wav"
+    data = rtc.combine_audio_frames(buffer).to_wav_bytes()
+    fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    fd = os.open(folder / "segments.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"file": name, **row}, ensure_ascii=False) + "\n")
 
 
 class ProbedSTT(stt.STT):
     """Delegating proxy around an STT that logs each ``recognize`` request."""
 
-    def __init__(self, inner: stt.STT) -> None:
+    def __init__(self, inner: stt.STT, dump_dir: str | Path | None = None) -> None:
         super().__init__(capabilities=inner.capabilities)
         self._inner = inner
+        self._dump_dir = Path(dump_dir) if dump_dir else None  # dev only, see the module docstring
         self._in_flight = 0  # recognize requests running now (any outcome decrements)
         # keep the inner label so metrics and error events read as before
         self._label = inner.label
@@ -86,7 +112,7 @@ class ProbedSTT(stt.STT):
         audio_s = calculate_audio_duration(buffer)
         logger.info("stt request: start (%.2f s audio)", audio_s)
         t0 = time.perf_counter()
-        outcome, chars = "ok", 0
+        outcome, chars, text = "ok", 0, ""
         self._in_flight += 1
         try:
             event = await self._inner.recognize(
@@ -107,13 +133,20 @@ class ProbedSTT(stt.STT):
             return event
         finally:
             self._in_flight -= 1
+            ms = round((time.perf_counter() - t0) * 1000)
             logger.info(
                 "stt request: %s after %d ms (%.2f s audio, %d chars)",
                 outcome,
-                round((time.perf_counter() - t0) * 1000),
+                ms,
                 audio_s,
                 chars,
             )
+            if self._dump_dir is not None and outcome != "cancelled":
+                row = {"ts": time.time(), "audio_s": round(audio_s, 3), "ms": ms, "outcome": outcome, "text": text or ""}
+                try:
+                    await asyncio.to_thread(_write_dump, self._dump_dir, buffer, row)
+                except Exception as exc:  # noqa: BLE001 - a debug dump must never break STT
+                    logger.warning("stt audio dump failed: %s", type(exc).__name__)
 
     async def _recognize_impl(
         self,

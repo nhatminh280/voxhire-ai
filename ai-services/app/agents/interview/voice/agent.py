@@ -322,7 +322,8 @@ def _build_orchestrator_session(config: SessionConfig, stt_inner: DualPromptSTT 
     """STT + TTS + VAD only: the words come from the Orchestrator, so no llm, no MCP. ``stt_inner``: the layer-1 dual STT
     (it sits inside the probe, so one segment is still one request in flight)."""
     return AgentSession(
-        stt=ProbedSTT(stt_inner if stt_inner is not None else build_stt(settings, config.language)),
+        stt=ProbedSTT(stt_inner if stt_inner is not None else build_stt(settings, config.language),
+                      dump_dir=settings.stt_audio_dump_dir or None),
         tts=build_tts(settings, config.language),
         vad=silero.VAD.load(min_speech_duration=settings.orchestrator_vad_min_speech_s),
         turn_handling=_build_turn_handling(config),

@@ -221,3 +221,52 @@ async def test_in_flight_counts_concurrent_requests():
     hang.set()
     await asyncio.gather(*tasks)
     assert probe.in_flight == 0
+
+
+# ----- dev-only audio dump (STT_AUDIO_DUMP_DIR): the exact segment sent to STT, to replay offline ---------------------
+
+
+async def test_dump_writes_each_segment_as_wav_with_its_result(tmp_path):
+    import json
+    import os
+    import wave
+
+    probe = ProbedSTT(FakeSTT(result=_event("xin chao")), dump_dir=tmp_path / "dump")
+    await probe.recognize(_audio(0.5))
+    await probe.recognize(_audio(1.0))
+    wavs = sorted((tmp_path / "dump").glob("*.wav"))
+    assert len(wavs) == 2
+    assert oct(os.stat(tmp_path / "dump").st_mode & 0o777) == "0o700"
+    assert all(oct(os.stat(w).st_mode & 0o777) == "0o600" for w in wavs)
+    with wave.open(str(wavs[0])) as w:
+        assert w.getframerate() == 16000 and w.getnchannels() == 1
+        assert w.getnframes() == 8000  # 0.5 s at 16 kHz: the buffer as STT got it
+    rows = [json.loads(line) for line in (tmp_path / "dump" / "segments.jsonl").read_text().splitlines()]
+    assert [r["file"] for r in rows] == [w.name for w in wavs]
+    assert rows[0]["audio_s"] == pytest.approx(0.5) and rows[0]["outcome"] == "ok" and rows[0]["text"] == "xin chao"
+
+
+async def test_dump_keeps_empty_and_failed_segments(tmp_path):
+    import json
+
+    await ProbedSTT(FakeSTT(result=_event("")), dump_dir=tmp_path).recognize(_audio(0.3))
+    with pytest.raises(RuntimeError):
+        await ProbedSTT(FakeSTT(result=RuntimeError("boom")), dump_dir=tmp_path).recognize(_audio(0.3))
+    rows = [json.loads(line) for line in (tmp_path / "segments.jsonl").read_text().splitlines()]
+    assert [r["outcome"] for r in rows] == ["empty", "error RuntimeError"]
+    assert len(list(tmp_path.glob("*.wav"))) == 2
+
+
+async def test_no_dump_without_a_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    await ProbedSTT(FakeSTT(result=_event("abc"))).recognize(_audio(0.5))
+    assert list(tmp_path.rglob("*")) == []
+
+
+async def test_a_dump_failure_never_breaks_stt(tmp_path, caplog):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")  # a file where the dump dir should be: makedirs fails
+    out = await ProbedSTT(FakeSTT(result=_event(SECRET)), dump_dir=blocker / "dump").recognize(_audio(0.5))
+    assert out.alternatives[0].text == SECRET
+    assert any("stt audio dump failed" in m for m in _lines(caplog))
+    assert all(SECRET not in m for m in _lines(caplog))
