@@ -48,6 +48,7 @@ from app.agents.interview.v2.speakers_v2 import DegradedReporter, SpeakerTranscr
 from app.config import settings
 from app.infra.stt import build_stt
 from app.orchestrator.actions import END_STATES
+from app.orchestrator.utterance import is_hallucination
 
 logger = logging.getLogger("interview-agent")
 
@@ -65,6 +66,10 @@ ABSENT_GRACE_S = 30.0
 _PART_STATES = frozenset({"in_quiz", "in_qa", "in_coding", "in_closing"})
 _BACKGROUND_WAIT_S = 3.0  # bound for in-flight drop / rejoin calls at cleanup
 _JOB_ID_FALLBACK = "job"
+# quan_sat VAD (silero defaults: 0.05 s speech, 0.55 s silence): a segment needs 0.25 s of speech (no "à" / cough) and
+# is cut only after 1.2 s of silence, since nobody waits for an AI reply
+_VAD_MIN_SPEECH_S = 0.25
+_VAD_MIN_SILENCE_S = 1.2
 
 
 @dataclass(frozen=True)
@@ -374,9 +379,16 @@ async def _run_silent(
             speaker_stt = build_stt(settings, language)
             if settings.stt_audio_dump_dir:  # dev only: save each segment STT gets (ProbedSTT); off = unchanged
                 speaker_stt = ProbedSTT(speaker_stt, dump_dir=settings.stt_audio_dump_dir)
-            adapter = StreamAdapter(stt=speaker_stt, vad=silero.VAD.load())
+            # nobody waits for an AI reply here, so a longer pause is free: fewer cuts mid-sentence, fewer fragments
+            adapter = StreamAdapter(
+                stt=speaker_stt,
+                vad=silero.VAD.load(min_speech_duration=_VAD_MIN_SPEECH_S, min_silence_duration=_VAD_MIN_SILENCE_S),
+            )
 
             async def on_final(speaker: Any, text: str) -> None:
+                if is_hallucination(text):  # a phrase Whisper invents on silence / noise: never reaches the orchestrator
+                    logger.info("v2 job %s: dropped a hallucinated STT transcript (%d chars)", sid, len(text))
+                    return
                 logger.info("v2 job %s: %s turn heard, %d chars", sid, speaker.role, len(text))  # counts only
                 await driver.on_observed_turn(
                     speaker.role,

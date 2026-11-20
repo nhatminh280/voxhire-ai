@@ -585,6 +585,40 @@ async def test_quan_sat_finals_go_to_the_orchestrator_per_speaker(monkeypatch):
     await finish(task)
 
 
+async def test_quan_sat_vad_waits_longer(monkeypatch):
+    client, built = quan_sat_setup(monkeypatch)
+    loads: list[dict] = []
+    monkeypatch.setattr(worker_v2.silero.VAD, "load", staticmethod(lambda **k: loads.append(k) or "vad-obj"))
+    ctx = FakeCtx()
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: FakeTranscriber.instances)
+    assert loads == [{"min_speech_duration": 0.25, "min_silence_duration": 1.2}]  # nobody waits for a reply here
+    client.script["tick"] = [view("awaiting_hr")]
+    await finish(task)
+
+
+async def test_quan_sat_drops_hallucinated_finals(monkeypatch, caplog):
+    client, _ = quan_sat_setup(monkeypatch)
+    ctx = FakeCtx()
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: FakeTranscriber.instances)
+    (tr,) = FakeTranscriber.instances
+    await until(lambda: "tick" in types(client))
+    ghost = "Hãy đăng ký kênh để ủng hộ mình nhé!"
+    with caplog.at_level(logging.INFO):
+        await tr.on_final(Speaker("candidate", CAND, "An"), ghost)
+        await tr.on_final(Speaker("candidate", CAND, "An"), "em xin chào")
+    spoke = [e for e in client.events if e["type"] in ("candidate_spoke", "interviewer_spoke")]
+    assert [e["text"] for e in spoke] == ["em xin chào"]  # the invented line never reached the orchestrator
+    dropped = [r for r in caplog.records if "hallucinated" in r.getMessage()]
+    assert len(dropped) == 1 and str(len(ghost)) in dropped[0].getMessage()
+    assert "ủng hộ" not in caplog.text  # counts only, never the words
+    client.script["tick"] = [view("awaiting_hr")]
+    await finish(task)
+
+
 async def test_quan_sat_presence_and_hr_only_marks_are_wired(monkeypatch):
     client, _ = quan_sat_setup(monkeypatch)
     ctx = FakeCtx()
