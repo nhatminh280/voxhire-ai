@@ -2139,3 +2139,31 @@ async def test_proctoring_through_the_real_orchestrator_wiring_is_silent_and_pus
     await until(lambda: len(upserts[-1][1]) == 6, bound=5.0)
     assert {cp.kind for cp in upserts[-1][1]} == {"tab_switch"}
     assert rig.backend.ended == []  # the close did not end the interview either
+
+
+async def test_only_a_probed_session_stt_counts_segment_words(monkeypatch):
+    """The voice agent reads ``in_flight`` / ``finals_out`` of the session's STT: anything but the probe goes as None
+    (final review minor 4), and the agent then falls back to its own "a FINAL is due" view."""
+    from app.agents.interview.stt_probe import ProbedSTT
+
+    for kind in ("plain", "none", "probe"):
+        rig = _Rig(monkeypatch)
+        stt_ = {"plain": _PromptLessSTT(), "none": None, "probe": ProbedSTT(_PromptLessSTT())}[kind]
+        probed = kind == "probe"
+        if stt_ is not None:
+            rig.session.stt = stt_
+        task = rig.run()
+        await rig.until("bootstrap:scheduled")
+        voice = rig.session.agent
+        assert (voice._segment_stt is stt_) if probed else voice._segment_stt is None
+        assert voice._segment_words_on_way() is False
+        rig.session.emit("close", None)
+        await rig.finish(task)
+
+
+class _PromptLessSTT(stt.STT):
+    def __init__(self) -> None:
+        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
+
+    async def _recognize_impl(self, buffer, *, language=None, conn_options):
+        raise NotImplementedError

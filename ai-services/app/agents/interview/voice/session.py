@@ -22,6 +22,7 @@ from app.agents.interview.room.wiring import (
     _wire_proctoring,
     _wire_transcript,
 )
+from app.agents.interview.stt_probe import ProbedSTT
 from app.agents.interview.v2.proctor_v2 import wire_proctoring_v2
 from app.agents.interview.v2.room_v2 import HrMirrorV2
 from app.agents.interview.v2.speakers_v2 import wire_interviewer_presence
@@ -189,6 +190,8 @@ async def _run_orchestrator_session(
         else:
             await driver.on_candidate_turn(text, asr)
 
+    # only the probe has the counts: any other STT goes as None (the agent then reads "a FINAL is due" itself)
+    probe = session.stt if isinstance(getattr(session, "stt", None), ProbedSTT) else None
     voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
                                    on_drop_turn=driver.note_dropped_turn,
@@ -196,7 +199,7 @@ async def _run_orchestrator_session(
                                    # candidate speaking / an STT request running: the tracked FINALs do not expire
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0,
                                    # the segment probe's counts say whether a segment's words are still on their way
-                                   turn_stt=turn_stt, segment_stt=getattr(session, "stt", None))
+                                   turn_stt=turn_stt, segment_stt=probe)
     closed = asyncio.Event()
     # v2: the proctoring close push (+ worker_closed) starts on its own event, set only AFTER the leave sequence has sent
     # (or skipped) candidate_left: both use the driver's send lock and candidate_left waits for it only 0.5 s
