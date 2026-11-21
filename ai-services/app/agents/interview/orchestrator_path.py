@@ -379,7 +379,7 @@ class OrchestratorDriver:
         self._cut_replaying = False  # the replay is speaking: a soft clear must not cancel its task
         self._say_cut_by_user = False  # the last say was cut by the candidate (not a window cut)
         self._cut_held = False  # R4c: the pending reply was held, never played (not cut by the candidate)
-        self._cut_lost = False  # R4c: LiveKit lost the turn that held it: the replay has no ttl
+        self._cut_lost = False  # R4c: LiveKit lost the turn that held it: the replay's ttl is HELD_LOST_MAX_S
 
     # ----- v2: mode, view, public sends -----
 
@@ -486,8 +486,8 @@ class OrchestratorDriver:
 
     def note_turn_lost(self) -> None:
         """R4c: FINALs yielded to LiveKit expired undelivered (LiveKit lost that turn). With a cut or held reply
-        pending, the turn closes like a dropped one, so the reply can be replayed (a held one at once and past
-        CONTINUATION_TTL_S); otherwise nothing changes."""
+        pending, the turn closes like a dropped one, so the reply can be replayed (a held one at once, with
+        HELD_LOST_MAX_S in place of CONTINUATION_TTL_S); otherwise nothing changes."""
         if self._cut_pending():
             self._cut_lost = self._cut_held
             self.note_dropped_turn()
