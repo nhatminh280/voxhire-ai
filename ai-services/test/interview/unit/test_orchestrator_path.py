@@ -2696,7 +2696,7 @@ async def test_held_reply_replayed_after_a_lost_final_expires(fast_cut, monkeypa
 
 
 async def test_held_reply_rechecks_end_at_the_held_cap(fast_cut, monkeypatch, caplog):
-    """Still busy until HELD_LOST_MAX_S after the hold (a held reply has no 10 s ttl): the checks stop with one
+    """Still busy until HELD_REPLY_MAX_S after the hold (a held reply has no 10 s ttl): the checks stop with one
     ``ttl`` line, the reply is not played, the continuation stays for a late real turn."""
     monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 5.0)
     rig, _ = _resume_rig(_resumes, busy=True)
@@ -2708,7 +2708,7 @@ async def test_held_reply_rechecks_end_at_the_held_cap(fast_cut, monkeypatch, ca
         rig.clock.t = 10.5 + op.CONTINUATION_TTL_S + 0.1
         await asyncio.sleep(0.5)  # more than one round of grace + quiet-wait: the guard ran
         assert not task.done() and "cut reply not replayed: ttl" not in _messages(caplog)  # 10 s: still held
-        rig.clock.t = 10.5 + op.HELD_LOST_MAX_S + 0.1
+        rig.clock.t = 10.5 + op.HELD_REPLY_MAX_S + 0.1
         await _settle(rig)
     assert rig.said == [] and rig.driver._cut_reply is None and rig.driver._continuation
     assert _messages(caplog).count("cut reply not replayed: ttl") == 1
@@ -2846,7 +2846,7 @@ async def test_held_reply_lost_turn_still_waits_while_livekit_says_speaking(fast
 
 async def test_a_lost_held_reply_is_not_replayed_past_its_hard_cap(fast_cut, caplog):
     """The lost-turn path has no 10 s ttl, but a hard cap: a check that gave up "busy" leaves the reply pending,
-    and an empty hook HELD_LOST_MAX_S after the hold must not ask the question that late."""
+    and an empty hook HELD_REPLY_MAX_S after the hold must not ask the question that late."""
     rig, _ = _resume_rig(_resumes)
     await rig.driver.on_candidate_turn("A")
     rig.driver.note_user_text()
@@ -2855,7 +2855,7 @@ async def test_a_lost_held_reply_is_not_replayed_past_its_hard_cap(fast_cut, cap
     await _settle(rig)
     assert rig.said == [] and rig.driver._cut_reply is not None
     rig.session.user_state = "listening"
-    rig.clock.t = 10.5 + op.HELD_LOST_MAX_S + 1.0
+    rig.clock.t = 10.5 + op.HELD_REPLY_MAX_S + 1.0
     with caplog.at_level(logging.INFO, logger=op.logger.name):
         rig.driver.note_segment_empty()
         await _settle(rig)

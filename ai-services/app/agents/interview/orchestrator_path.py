@@ -62,13 +62,13 @@ _CUT_POLL_S = 0.25
 # changes the part (new state, or a new current coding problem): the server could not take it back. A held reply
 # (never heard) is released by the signals that held it, not by user_busy's quiet tail: a segment coming back empty or
 # dropped, an empty turn, or the words LiveKit lost (``note_turn_lost``), check at once, without the grace.
-# R4c: a held reply has no CONTINUATION_TTL_S (the candidate never heard the question: better late than silent); the
-# replay guard refuses it ("ttl") only this long after the hold, so a late hook cannot ask it arbitrarily late. A
-# reply the candidate cut keeps CONTINUATION_TTL_S.
-HELD_LOST_MAX_S = 30.0  # (Claude chọn)
+# R4c: the ttl of every held, never-played reply, measured from the hold, in place of CONTINUATION_TTL_S (the
+# candidate never heard the question: better late than silent); past it the replay guard refuses it ("ttl"), so a
+# late hook cannot ask it arbitrarily late. A reply the candidate cut keeps CONTINUATION_TTL_S.
+HELD_REPLY_MAX_S = 30.0  # (Claude chọn)
 # R4b / R4c: a check refused "busy" looks again after the grace while the reply is pending (no hook may follow: a
 # noise LiveKit drops silently, an undelivered FINAL that expires). The replay guard ends it with "ttl" (after
-# CONTINUATION_TTL_S, or HELD_LOST_MAX_S for a held reply); this cap on the task's own clock ends each check task's
+# CONTINUATION_TTL_S, or HELD_REPLY_MAX_S for a held reply); this cap on the task's own clock ends each check task's
 # re-checks in any case (a later hook may start a new one, still under the guard).
 CUT_RECHECK_MAX_S = CONTINUATION_TTL_S  # (Claude chọn)
 # C1: end states after which the worker leaves but does not end the backend interview: the candidate left and
@@ -491,7 +491,7 @@ class OrchestratorDriver:
     def note_turn_lost(self) -> None:
         """R4c: FINALs yielded to LiveKit expired undelivered (LiveKit lost that turn). With a cut or held reply
         pending, the turn closes like a dropped one, so the reply can be replayed (a held one at once, with
-        HELD_LOST_MAX_S in place of CONTINUATION_TTL_S); otherwise nothing changes."""
+        HELD_REPLY_MAX_S in place of CONTINUATION_TTL_S); otherwise nothing changes."""
         if self._cut_pending():
             self.note_dropped_turn()
 
@@ -592,7 +592,7 @@ class OrchestratorDriver:
         def guard() -> bool:
             nonlocal refused
             now_cut = self._cut_reply
-            ttl = HELD_LOST_MAX_S if self._cut_held else CONTINUATION_TTL_S  # R4c: a held reply was never heard
+            ttl = HELD_REPLY_MAX_S if self._cut_held else CONTINUATION_TTL_S  # R4c: a held reply was never heard
             if (now_cut is not None and self._continuation
                     and self._clock() - self._cut_seen_at > ttl):
                 # M3: past the continuation window the replay would answer a stale moment: no replay. The
