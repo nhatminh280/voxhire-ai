@@ -54,6 +54,11 @@ CUT_RECOVERY_GRACE_S = 1.5  # (Claude chọn)
 # waits for the quiet instead of giving up: re-checks every _CUT_POLL_S, at most this long past the grace.
 CUT_RECOVERY_BUSY_MAX_S = 4.0  # (Claude chọn)
 _CUT_POLL_S = 0.25
+# R4c: the reply to a turn arrives (~2 s of Orchestrator / LLM) while the candidate, who only paused, has spoken
+# again since the turn closed and still is (livekit "speaking", an STT request for it running, or its text on the
+# way). It is not played over them: it is held like a reply cut at once (gap 0, R4), so their next turn goes out
+# with merge, and replayed once by R4b when that speech brings nothing real. A silent candidate (user_busy's quiet
+# tail included) hears the reply at once, as before.
 # C1: end states after which the worker leaves but does not end the backend interview: the candidate left and
 # did not come back, so HR decides (a clean leave and a network drop behave the same).
 NO_BACKEND_END = frozenset({"awaiting_hr"})
@@ -498,8 +503,9 @@ class OrchestratorDriver:
         """One check task at a time: after the grace, replay the cut reply if the candidate stayed quiet."""
         if self.ended or not self._cut_pending():
             return
-        if self._cut_task is not None and not self._cut_task.done():
-            return  # already waiting
+        task = self._cut_task
+        if task is not None and not task.done() and not task.cancelling():
+            return  # already waiting (one just cancelled by _clear_cut is not: R4c holds in the same step)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # no loop (a sync caller outside the event loop): nothing to schedule on
@@ -1198,6 +1204,8 @@ class OrchestratorDriver:
             if reply:
                 self._reply_issued_at = self._reply_playing_at = None  # a new reply: its own window
                 self._clear_cut()  # R4b: the reply it replaces is not replayed
+                if speak and not self.ended and self._speaking_again():
+                    skip_say = self._hold_reply(gen, actions)  # R4c: only the says are held
             for i, action in enumerate(actions):
                 if action.get("end"):
                     if not self._end_sent:
@@ -1286,6 +1294,32 @@ class OrchestratorDriver:
         if task is not None and not task.done():
             await asyncio.shield(task)
 
+    def _speaking_again(self) -> bool:
+        """R4c: the candidate began speaking after their turn closed (and it was not undone as noise) and still
+        is: livekit's state says "speaking", an STT request for it is running, or its text is on its way. Not
+        ``user_busy`` (its quiet tail is still true when most replies arrive). Never raises."""
+        if self._turn_speech_at is None:
+            return False
+        try:
+            speaking = getattr(self.session, "user_state", None) == "speaking"
+        except Exception:  # noqa: BLE001 - a session in an odd state counts as not speaking
+            speaking = False
+        return speaking or self._stt_busy() or self.turn_has_text
+
+    def _hold_reply(self, gen: int, actions: list[dict]) -> bool:
+        """R4c: hold the reply's says as if the candidate cut it at once (R4, gap 0): their next turn goes out with
+        merge, and R4b replays the says once if nothing real follows. The open turn's start and text stay. True
+        when there were says to hold."""
+        says = [a["say"] for a in actions if "say" in a]
+        if not says:
+            return False
+        self._continuation, self._cut_gap_s, self._cut_seen_at = True, 0.0, self._clock()
+        self._cut_candidate_at = self._turn_speech_at
+        self._cut_reply = (gen, says)
+        logger.info("reply held: the candidate is speaking again")  # no text
+        self._schedule_cut_check()
+        return True
+
     def _cut_window(self, reply: bool) -> tuple[float, float] | None:
         """``(gap, candidate_start)``: seconds from the reply's playback start to the candidate starting
         to speak, and when that was; None when this say is not part of a reply. Fallbacks: no "speaking"
@@ -1330,9 +1364,15 @@ class OrchestratorDriver:
             # event gave it); anything recorded before the cut (a noise, a turn already
             # consumed) does not belong to this turn
             user_at, issued = self._user_speaking_at, self._reply_issued_at
+            resumed_at, resumed_text = self._turn_speech_at, self._turn_has_text
             self._close_turn_speech()
             if user_at is not None and issued is not None and user_at >= issued:
                 self._turn_speech_at = self._cut_candidate_at
+            elif resumed_at is not None:
+                # the candidate resumed after their turn closed but before this say was issued: that speech is
+                # the continuation, and the merge expiry counts from its start, not from the observed cut
+                self._turn_speech_at = self._cut_candidate_at = resumed_at
+                self._turn_has_text = resumed_text
             self._continuation, self._cut_gap_s, self._cut_seen_at = True, gap, self._clock()
             logger.info("reply cut off by the candidate %.1f s after playback began: "
                         "their next turn may continue the answer", gap)

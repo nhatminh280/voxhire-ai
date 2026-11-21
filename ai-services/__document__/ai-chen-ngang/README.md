@@ -32,3 +32,7 @@ Hai file chi tiết bên cạnh:
 **Đề xuất:** làm **A + B** trước. Chỉ sửa worker, không làm chậm AI, nhắm đúng lỗi đã thấy. Sau đó chạy lại buổi thử có người. Nếu vẫn còn ca ứng viên nghỉ lâu mà không nói tiếp thì mới làm **C**, kèm một bộ dữ liệu nhỏ tự gán nhãn để đo (dùng lại khung `livekit/eot-bench`).
 
 Việc riêng đáng biết: thời gian từ lúc ứng viên ngừng nói đến lúc AI nói là ~3,5 s, phần lớn là chờ Orchestrator/LLM (~2 s), không phải 1,5 s chờ hết lượt.
+
+## Đã làm
+
+- 21/11, A + B (commit `fix(interview): không phát câu trả lời khi ứng viên đang nói tiếp (R4c) + giữ mốc nói tiếp khi bị cắt`, nhánh `feat/khong-chen-ngang`): quy tắc **R4c** trong `orchestrator_path.py`. Câu trả lời về mà ứng viên đã nói tiếp và vẫn đang nói (hoặc chữ còn đang về) thì không phát, log `reply held: the candidate is speaking again`; lượt sau đi với `merge`; phần nói tiếp chỉ là tiếng động thì phát lại câu đã giữ (R4b). B: ứng viên nói tiếp trước khi câu bị cắt kịp phát thì mốc nói tiếp được giữ, phần nối dài hơn 10 s vẫn ghép. Chưa thử có người.
