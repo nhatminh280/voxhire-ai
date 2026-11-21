@@ -2796,27 +2796,61 @@ async def test_a_cut_reply_still_waits_for_the_quiet_tail(fast_cut):
 
 
 async def test_held_reply_replayed_once_after_livekit_lost_the_text(fast_cut, caplog):
-    """The resumed words were kept (text flag) and yielded to LiveKit, which lost that turn: when the undelivered
-    FINAL expires the agent calls ``note_turn_lost``; the held reply is played once, no "text" loop."""
-    def held_on_text(rig: Rig) -> None:
-        rig.driver.note_user_speaking()
-        rig.session.user_state = "listening"
-        rig.driver.note_user_text()
+    """Held while the candidate speaks (t=10.5); they go on 2 s, the FINAL is kept (text flag) and yielded to
+    LiveKit, which loses that turn: the undelivered FINAL expires 8 s later (UNDELIVERED_TTL_S) and the agent calls
+    ``note_turn_lost``, past CONTINUATION_TTL_S from the hold. The held question is asked once (their words are
+    gone: better than silence), no "text" loop, no "ttl"."""
+    def held_while_speaking(rig: Rig) -> None:
+        _resumes(rig)
         rig.driver._undelivered_finals = lambda: rig.pending
 
-    rig, responses = _resume_rig(held_on_text)
-    rig.pending = 1
+    rig, responses = _resume_rig(held_while_speaking)
+    rig.pending = 0
     with caplog.at_level(logging.INFO, logger=op.logger.name):
         await rig.driver.on_candidate_turn("A")
+        assert rig.said == []
+        rig.clock.t = 12.5  # 2 s more speech, then the FINAL is kept and yielded
+        rig.session.user_state = "listening"
+        rig.driver.note_user_text()
+        rig.pending = 1
         await _settle(rig)  # refused "text": the turn is on its way
         assert rig.said == []
-        rig.pending = 0  # UNDELIVERED_TTL_S: LiveKit lost it
+        rig.clock.t = 12.5 + 8.0 + 0.3  # UNDELIVERED_TTL_S after the FINAL (+ the timer's slack): LiveKit lost it
+        assert rig.clock.t - rig.driver._cut_seen_at > op.CONTINUATION_TTL_S
+        rig.pending = 0
         rig.driver.note_turn_lost()
         await _settle(rig)
     assert rig.said == _says(responses[0])
     messages = _messages(caplog)
-    assert messages.count("cut reply not replayed: text") == 1
+    assert messages.count("cut reply not replayed: text") == 1 and "cut reply not replayed: ttl" not in messages
     assert messages.count(f"cut reply replayed after a dropped or empty turn ({len(rig.said)} says)") == 1
+
+
+async def test_held_reply_lost_turn_still_waits_while_livekit_says_speaking(fast_cut, monkeypatch):
+    """The lost-turn release keeps the guard's other checks: the candidate speaks again -> it waits, then plays."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+    rig, responses = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    rig.driver.note_user_text()
+    rig.clock.t = 30.0
+    rig.driver.note_turn_lost()  # LiveKit still says "speaking"
+    await asyncio.sleep(0.15)
+    assert rig.said == []
+    rig.session.user_state = "listening"
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_a_cut_reply_keeps_its_ttl_when_livekit_lost_the_turn(fast_cut, caplog):
+    """R4b unchanged: the candidate heard part of a reply they cut; past the ttl it is not replayed."""
+    rig = await _cut_two_says()
+    rig.driver.note_user_text()
+    await _settle(rig)  # refused "text"
+    rig.clock.t = 0.2 + op.CONTINUATION_TTL_S + 1.0
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_turn_lost()
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: ttl" in _messages(caplog)
 
 
 def test_turn_lost_with_nothing_pending_changes_nothing():
@@ -2829,14 +2863,19 @@ def test_turn_lost_with_nothing_pending_changes_nothing():
     assert rig.driver._cut_task is None and not rig.driver._continuation
 
 
-async def test_held_while_speaking_keeps_the_grace_after_an_empty_segment(fast_cut, monkeypatch):
-    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)
-    rig, _ = _resume_rig(_resumes)
+async def test_held_while_speaking_rechecks_at_once_after_an_empty_segment(fast_cut, monkeypatch):
+    """F2: held while LiveKit said "speaking"; that segment comes back empty: checked at once, without the grace,
+    and released only once LiveKit is not "speaking" any more."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)  # the grace would hang the test
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+    rig, responses = _resume_rig(_resumes)
     await rig.driver.on_candidate_turn("A")
-    rig.session.user_state = "listening"
-    rig.driver.note_segment_empty()
+    rig.driver.note_segment_empty()  # LiveKit still says "speaking"
     await asyncio.sleep(0.15)
-    assert rig.said == []  # LiveKit saw speech: real words may still start inside the grace
+    assert rig.said == []
+    rig.session.user_state = "listening"
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
 
 
 class _ResumeDuringSend(_RealClient):

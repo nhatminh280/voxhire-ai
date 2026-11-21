@@ -59,8 +59,9 @@ _CUT_POLL_S = 0.25
 # way). It is not played over them: it is held like a reply cut at once (gap 0, R4), so their next turn goes out
 # with merge, and replayed once by R4b when that speech brings nothing real. A silent candidate (user_busy's quiet
 # tail included) hears the reply at once, as before. A held reply (never heard) is released by the signals that held
-# it, not by user_busy's quiet tail. Held only on words on their way (livekit not "speaking"): the segment coming
-# back empty or dropped, or the words LiveKit lost (``note_turn_lost``), check at once, without the grace.
+# it, not by user_busy's quiet tail: a segment coming back empty or dropped, or the words LiveKit lost
+# (``note_turn_lost``), check at once, without the grace. After a lost turn the held question is asked even past
+# CONTINUATION_TTL_S (the candidate's words are gone: better than silence); a reply they cut keeps its ttl.
 # R4b / R4c: a check refused "busy" looks again after the grace while the reply is pending (no hook may follow: a
 # noise LiveKit drops silently, an undelivered FINAL that expires). The replay's CONTINUATION_TTL_S guard ends it
 # ("ttl"); this cap on the task's own clock is the backstop.
@@ -373,7 +374,7 @@ class OrchestratorDriver:
         self._cut_replaying = False  # the replay is speaking: a soft clear must not cancel its task
         self._say_cut_by_user = False  # the last say was cut by the candidate (not a window cut)
         self._cut_held = False  # R4c: the pending reply was held, never played (not cut by the candidate)
-        self._held_on_words = False  # R4c: the held reply rests on words on their way only (livekit not "speaking")
+        self._cut_lost = False  # R4c: LiveKit lost the turn that held it: the replay has no ttl
 
     # ----- v2: mode, view, public sends -----
 
@@ -480,16 +481,16 @@ class OrchestratorDriver:
 
     def note_turn_lost(self) -> None:
         """R4c: FINALs yielded to LiveKit expired undelivered (LiveKit lost that turn). With a cut or held reply
-        pending, the turn closes like a dropped one, so the reply can be replayed; otherwise nothing changes."""
+        pending, the turn closes like a dropped one, so the reply can be replayed (a held one at once and past
+        CONTINUATION_TTL_S); otherwise nothing changes."""
         if self._cut_pending():
+            self._cut_lost = self._cut_held
             self.note_dropped_turn()
 
     def _words_settled(self) -> None:
-        """A segment came back empty or dropped. R4c: a reply held only on words on their way (livekit was not
-        "speaking") is checked at once: the wait still pending is replaced by one with no grace (once per hold; the
-        quiet checks still apply). Otherwise make sure a check is pending."""
-        if self._held_on_words and self._cut_pending():
-            self._held_on_words = False
+        """A segment came back empty or dropped. R4c: a held reply is checked at once: the wait still pending is
+        replaced by one with no grace (the quiet checks still apply). Otherwise make sure a check is pending."""
+        if self._cut_held and self._cut_pending():
             task = self._cut_task
             if task is not None and not task.done() and not self._cut_replaying:
                 task.cancel()
@@ -503,7 +504,7 @@ class OrchestratorDriver:
         """Forget the cut reply and cancel a check still waiting. A replay already speaking is only
         cancelled with ``force`` (the call ended)."""
         self._cut_reply = None
-        self._cut_held = self._held_on_words = False
+        self._cut_held = self._cut_lost = False
         task = self._cut_task
         if task is not None and not task.done() and task is not asyncio.current_task() \
                 and (force or not self._cut_replaying):
@@ -583,7 +584,7 @@ class OrchestratorDriver:
         def guard() -> bool:
             nonlocal refused
             now_cut = self._cut_reply
-            if (now_cut is not None and self._continuation
+            if (now_cut is not None and self._continuation and not self._cut_lost
                     and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
                 # M3: past the continuation window the replay would answer a stale moment: no replay. The
                 # continuation stays: on_candidate_turn applies the merge TTL from the speech start, and a
@@ -1364,7 +1365,7 @@ class OrchestratorDriver:
         self._continuation, self._cut_gap_s, self._cut_seen_at = True, 0.0, self._clock()
         self._cut_candidate_at = self._turn_speech_at
         self._cut_reply = (gen, says)
-        self._cut_held, self._held_on_words = True, not self._livekit_speaking()
+        self._cut_held = True
         logger.info("reply held: the candidate is speaking again")  # no text
         self._schedule_cut_check()
         return True
