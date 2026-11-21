@@ -1,0 +1,36 @@
+// Phase state → label + available actions (SOW-08 §3). Pure, unit-tested.
+export const PHASE_TITLE = { oa: 'Online assessment', screening: 'Screening', interview: 'Interview' }
+export const STATE_LABEL = {
+  not_set_up: 'Not set up', ready: 'Ready', invited: 'Invited', expired: 'Expired', in_progress: 'In progress',
+  evaluating: 'Evaluating', done: 'Done', canceled: 'Canceled', skipped: 'Skipped',
+}
+
+export function actions(s, caseCompleted = false) {
+  if (caseCompleted) return []
+  const a = []
+  switch (s.state) {
+    case 'not_set_up': case 'ready': a.push('save', 'invite', 'skip'); break
+    case 'invited': a.push('timeline', 'cancel', 'people'); if (s.reschedule_request) a.push('answer_request'); break
+    case 'expired': a.push('timeline', 'cancel', 'skip'); break
+    case 'canceled': a.push('save', 'invite', 'skip'); break
+    case 'in_progress': a.push('watch', 'end'); if (s.type === 'oa') a.push('extend'); break
+    case 'done':
+      a.push('report', 'evaluate')
+      if (s.hr_decision === 'pass') a.push('schedule_next')
+      if (s.hr_decision === 'fail') a.push('close_case')
+      break
+    case 'skipped': a.push('unskip'); break
+    default:
+  }
+  return a
+}
+
+export const editable = (s) => ['not_set_up', 'ready', 'canceled', 'expired'].includes(s.state)
+
+export function stepClass(s) {
+  if (s.state === 'skipped') return 'skip'
+  if (s.state === 'done' && s.hr_decision === 'fail') return 'fail'
+  if (s.state === 'done') return 'done'
+  if (['invited', 'in_progress', 'evaluating', 'expired'].includes(s.state)) return 'run'
+  return ''
+}

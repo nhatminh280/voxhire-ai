@@ -1,0 +1,12 @@
+Subject: New time: {{ phase_name }} — {{ position }}
+Hello {{ name }},
+
+The {{ phase_name }} has moved to a new time.
+
+New time: {{ when }}
+{% if reason %}Reason: {{ reason }}
+{% endif %}{% if link %}
+Your new link (the old one no longer works):
+{{ link }}
+{% endif %}
+{{ company }} HR team

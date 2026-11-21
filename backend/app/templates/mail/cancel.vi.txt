@@ -1,0 +1,6 @@
+Subject: Đã hủy: {{ phase_name }} — {{ position }}
+Chào {{ name }},
+
+{{ phase_name }} dự kiến vào {{ when }} đã bị hủy. Phòng Nhân sự sẽ liên hệ nếu có giờ mới.
+
+Phòng Nhân sự {{ company }}

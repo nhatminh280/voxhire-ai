@@ -1,0 +1,19 @@
+Subject: {{ phase_name }} — {{ position }} tại {{ company }}
+Chào {{ name }},
+
+Bạn được mời tham gia {{ phase_name }} cho vị trí {{ position }} tại {{ company }}.
+
+Thời gian: {{ when }}
+Thời lượng: {{ minutes }} phút
+{% if prepare %}Vui lòng chuẩn bị: {{ prepare }}
+{% endif %}
+Đường dẫn riêng của bạn (vui lòng không chia sẻ):
+{{ link }}
+
+Không tham gia được vào giờ này? Hãy báo cho chúng tôi và đề xuất giờ khác:
+{{ reschedule_link }}
+
+Buổi làm bài được ghi hình; bản ghi, transcript và hình ảnh được lưu 90 ngày.
+
+Trân trọng,
+Phòng Nhân sự {{ company }}

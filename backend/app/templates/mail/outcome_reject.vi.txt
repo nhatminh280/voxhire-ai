@@ -1,0 +1,10 @@
+Subject: Kết quả ứng tuyển vị trí {{ position }} tại VoxHire
+Chào {{ candidate_name }},
+
+Cảm ơn bạn đã quan tâm đến vị trí {{ position }} và dành thời gian cho chúng tôi.
+
+Sau khi cân nhắc kỹ, chúng tôi quyết định chưa thể tiếp tục với hồ sơ của bạn ở thời điểm này. Chúc bạn nhiều thành công và mong sẽ có dịp hợp tác trong tương lai.
+
+Trân trọng,
+Nguyễn Linh
+Trưởng phòng Nhân sự, VoxHire

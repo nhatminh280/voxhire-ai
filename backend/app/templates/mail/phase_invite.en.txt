@@ -1,0 +1,19 @@
+Subject: {{ phase_name }} — {{ position }} at {{ company }}
+Hello {{ name }},
+
+You are invited to the {{ phase_name }} for the {{ position }} position at {{ company }}.
+
+When: {{ when }}
+Duration: {{ minutes }} minutes
+{% if prepare %}Please prepare: {{ prepare }}
+{% endif %}
+Your personal link (do not share it):
+{{ link }}
+
+Can't make this time? Tell us here and propose other times:
+{{ reschedule_link }}
+
+The session is recorded; recordings, transcripts and images are kept for 90 days.
+
+Best regards,
+{{ company }} HR team

@@ -1,0 +1,6 @@
+Subject: We received your request — {{ phase_name }}
+Hello {{ name }},
+
+We received your request for another time for the {{ phase_name }}. HR will reply soon. Until then your current link stays valid.
+
+{{ company }} HR team

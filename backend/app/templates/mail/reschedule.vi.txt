@@ -1,0 +1,12 @@
+Subject: Giờ mới: {{ phase_name }} — {{ position }}
+Chào {{ name }},
+
+{{ phase_name }} đã được dời sang giờ mới.
+
+Giờ mới: {{ when }}
+{% if reason %}Lý do: {{ reason }}
+{% endif %}{% if link %}
+Đường dẫn mới của bạn (đường dẫn cũ không còn dùng được):
+{{ link }}
+{% endif %}
+Phòng Nhân sự {{ company }}

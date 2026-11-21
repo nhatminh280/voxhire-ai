@@ -1,0 +1,45 @@
+// Complete + outcome mail (SOW-07 §5.1, Q10): nothing is mailed until HR clicks Complete & send.
+import { useEffect, useState } from 'react'
+import { errText, hr } from '../../lib/api.js'
+import { fmtTime } from '../../lib/format.js'
+import { Button, Field, Modal, Segmented, useToast } from '../../components/ui.jsx'
+
+export default function CompleteDialog({ caseId, initial = 'hire', initialNote = '', onClose, onDone }) {
+  const toast = useToast()
+  const [decision, setDecision] = useState(initial)
+  const [note, setNote] = useState(initialNote)
+  const [mail, setMail] = useState(null)
+  const [send, setSend] = useState(true)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    hr.get(`/cases/${caseId}/outcome-mail?decision=${decision}`).then(setMail).catch((e) => toast(errText(e), true))
+  }, [caseId, decision]) // eslint-disable-line
+  const submit = async () => {
+    setBusy(true)
+    try {
+      const r = await hr.post(`/cases/${caseId}/complete`, { decision, note, send_mail: send, subject: mail.subject, body: mail.body })
+      toast(`Case completed · mail ${r.mail_status}`); onDone?.(r)
+    } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
+  }
+  return (
+    <Modal caps="Close the case" title="Complete…" onClose={onClose} wide
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!mail || (decision === 'reject' && !note.trim())} onClick={submit}>{send ? 'Complete & send' : 'Complete without mail'}</Button></>}>
+      <div className="col gap-16">
+        <div className="row wrap">
+          <Field label="Decision"><Segmented value={decision} onChange={setDecision} options={[['hire', 'Hire'], ['reject', 'Reject']]} /></Field>
+          <span className="muted-2 small right">Hold is not an outcome — it has no Complete.</span>
+        </div>
+        <Field label={`Internal note${decision === 'reject' ? ' (required, never mailed)' : ' (never mailed)'}`}><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        {mail?.already_sent_at && <div className="alert warn small">An outcome mail was already sent on {fmtTime(mail.already_sent_at)}.</div>}
+        {mail && (
+          <div className="cradle col gap-8">
+            <div className="row"><span className="caps">template</span><span className="pill ai">{mail.template}</span><span className="right label-mono-sm muted">To: {mail.to || '— no email on the case'}</span></div>
+            <Field label="Subject"><input className="input" value={mail.subject} onChange={(e) => setMail({ ...mail, subject: e.target.value })} /></Field>
+            <Field label="Body (exactly what will be sent — no scores, AI text or integrity data)"><textarea className="textarea" style={{ minHeight: 200 }} value={mail.body} onChange={(e) => setMail({ ...mail, body: e.target.value })} /></Field>
+            <label className="check"><input type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} />Send the mail to the candidate <span className="muted-2 small">(untick if already told by phone — logged)</span></label>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}

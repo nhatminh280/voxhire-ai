@@ -1,0 +1,10 @@
+Subject: Your application for {{ position }} at VoxHire
+Dear {{ candidate_name }},
+
+Thank you for the time you spent with us during the interviews for the {{ position }} position.
+
+We are happy to tell you that we would like to move forward with you. Our HR team will contact you in the next few days about the offer and the next steps.
+
+Best regards,
+Linh Nguyen
+HR Manager, VoxHire
