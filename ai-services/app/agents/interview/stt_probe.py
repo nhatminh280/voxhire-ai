@@ -69,8 +69,8 @@ class ProbedSTT(stt.STT):
         self._in_flight = 0  # recognize requests running now (any outcome decrements, once the call returns)
         self._finals_out = 0  # results with words returned so far (StreamAdapter turns each into one FINAL)
         self._keep_audio = keep_audio
-        # report STT: a result's ``finals_out`` number -> its audio and the length of the text it returned
-        self._audio: dict[int, tuple[rtc.AudioFrame, int]] = {}
+        # report STT: a result's ``finals_out`` number -> its audio and the text it returned (memory only, never logged)
+        self._audio: dict[int, tuple[rtc.AudioFrame, str]] = {}
         # keep the inner label so metrics and error events read as before
         self._label = inner.label
         # the inner STT emits its own metrics; emitting again here would double them
@@ -101,9 +101,9 @@ class ProbedSTT(stt.STT):
         if not on:
             self._audio.clear()
 
-    def pop_audio(self, n: int) -> tuple[rtc.AudioFrame, int] | None:
-        """The audio of result ``n`` (its ``finals_out`` number) and the length of the text it returned (the caller
-        checks it against its FINAL), once; every older one goes with it (its FINAL has been seen or never comes).
+    def pop_audio(self, n: int) -> tuple[rtc.AudioFrame, str] | None:
+        """The audio of result ``n`` (its ``finals_out`` number) and the text it returned (the caller checks it against
+        its FINAL), once; every older one goes with it (its FINAL has been seen or never comes).
         None when not kept."""
         kept = self._audio.pop(n, None)
         for k in [k for k in self._audio if k < n]:
@@ -169,7 +169,7 @@ class ProbedSTT(stt.STT):
             else:
                 self._finals_out += 1
                 if self._keep_audio:  # before StreamAdapter gets the result: its FINAL finds it
-                    self._keep(self._finals_out, buffer, chars)
+                    self._keep(self._finals_out, buffer, text)
             return event
         finally:
             ms = round((time.perf_counter() - t0) * 1000)
@@ -191,9 +191,9 @@ class ProbedSTT(stt.STT):
             else:
                 self._in_flight -= 1
 
-    def _keep(self, n: int, buffer: AudioBuffer, chars: int) -> None:
+    def _keep(self, n: int, buffer: AudioBuffer, text: str) -> None:
         try:
-            self._audio[n] = (rtc.combine_audio_frames(buffer), chars)
+            self._audio[n] = (rtc.combine_audio_frames(buffer), text)
         except Exception as exc:  # noqa: BLE001 - the report's audio must never break STT (the turn is then no_audio)
             logger.warning("stt audio keep failed: %s", type(exc).__name__)
             return

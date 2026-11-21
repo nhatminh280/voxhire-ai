@@ -876,8 +876,8 @@ def _afr(seconds: float = 0.5, rate: int = 16000) -> rtc.AudioFrame:
 
 
 class AudioProbe(FakeProbe):
-    """``FakeProbe`` that also hands out each result's audio once, as ``(frame, chars)`` (``audios``: result number ->
-    ``(frame, the text that result returned)``) and records the numbers popped; ``keep_audio`` as the agent sets it."""
+    """``FakeProbe`` that also hands out each result's audio once, as ``(frame, the text that result returned)``
+    (``audios``: result number -> that pair) and records the numbers popped; ``keep_audio`` as the agent sets it."""
 
     def __init__(self, audios: dict | None = None, **kw) -> None:
         super().__init__(**kw)
@@ -887,8 +887,7 @@ class AudioProbe(FakeProbe):
 
     def pop_audio(self, n: int):
         self.pops.append(n)
-        kept = self.audios.pop(n, None)
-        return None if kept is None else (kept[0], len(kept[1]))
+        return self.audios.pop(n, None)
 
 
 class FakeReport:
@@ -1078,12 +1077,14 @@ async def test_hallucinated_final_audio_not_attached_to_next(monkeypatch, caplog
 
 
 
-async def test_pop_with_mismatched_length_gives_no_audio(monkeypatch, caplog):
-    """The numbering drifted (the probe's result 1 is another segment's): its text length differs from the FINAL's, so
-    the FINAL gets no audio and the turn is skipped, never sent with another segment's audio."""
+async def test_pop_with_mismatched_text_gives_no_audio(monkeypatch, caplog):
+    """The numbering drifted (the probe's result 1 is another segment's): its text differs from the FINAL's, even at
+    the same length, so the FINAL gets no audio and the turn is skipped, never sent with another segment's audio."""
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
     got, report = [], FakeReport()
-    probe = AudioProbe({1: (A1, " một đoạn khác hẳn"), 2: (A2, " em là Minh")})
+    other = " em chào chị"  # another segment's words, exactly as long
+    assert len(other) == len(" em chào anh")
+    probe = AudioProbe({1: (A1, other), 2: (A2, " em là Minh")})
     voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=probe)
     await _run(voice)
     assert [h.audio for h in voice._held] == [None, A2]
@@ -1091,7 +1092,7 @@ async def test_pop_with_mismatched_length_gives_no_audio(monkeypatch, caplog):
     assert got == [("em chào anh em là Minh", "no-asr", "job1-t1")] and report.submitted == []
     assert _report_lines(caplog) == ["report stt: audio mismatch", "report stt: skipped (no_audio)"]
     _no_candidate_text(caplog)
-    assert not any("Minh" in r.getMessage() or "khác" in r.getMessage() for r in caplog.records)
+    assert not any("Minh" in r.getMessage() or "chị" in r.getMessage() for r in caplog.records)
 
 
 async def test_real_probe_numbering_matches_agent(monkeypatch):

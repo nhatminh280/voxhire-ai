@@ -331,10 +331,10 @@ async def test_probe_keeps_audio_per_nonempty_result_keyed_by_finals_out():
     await probe.recognize(_audio(0.2))  # empty: StreamAdapter drops it, nothing is kept
     await probe.recognize([_audio(0.3), _audio(0.4)])  # a buffer of several frames: one frame
     assert probe.finals_out == 2
-    (first, chars1), (second, chars2) = probe.pop_audio(1), probe.pop_audio(2)
+    (first, text1), (second, text2) = probe.pop_audio(1), probe.pop_audio(2)
     assert isinstance(first, rtc.AudioFrame) and first.samples_per_channel == 8000
     assert second.samples_per_channel == 4800 + 6400  # 0.3 s + 0.4 s at 16 kHz
-    assert (chars1, chars2) == (len("xin chao"), len("anh"))  # the length of the text it returned, for the FINAL
+    assert (text1, text2) == ("xin chao", "anh")  # the text it returned, for the FINAL to match
     assert probe.pop_audio(2) is None  # taken once
 
 
