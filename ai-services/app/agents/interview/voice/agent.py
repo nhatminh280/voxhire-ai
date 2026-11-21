@@ -371,16 +371,25 @@ class OrchestratorVoiceAgent(Agent):
         except Exception as exc:  # noqa: BLE001 - submit never raises; a bug must not reach the event loop
             logger.warning("report stt: skipped (%s)", type(exc).__name__)
 
-    def _pop_audio(self, n: int) -> rtc.AudioFrame | None:
-        """Report STT on: the audio the probe kept for its result ``n`` (the FINAL just seen), or None. A dict
-        operation: nothing is awaited."""
+    def _pop_audio(self, n: int, chars: int) -> rtc.AudioFrame | None:
+        """Report STT on: the audio the probe kept for its result ``n`` (the FINAL just seen, ``chars`` long as the STT
+        returned it), or None. The result's text must be as long as the FINAL's: else the numbering drifted and the
+        audio may be another segment's, so none (the turn is then skipped ``no_audio``). A dict operation: nothing is
+        awaited."""
         if self._report_stt is None or self._segment_stt is None:
             return None
         try:
-            return self._segment_stt.pop_audio(n)
+            kept = self._segment_stt.pop_audio(n)
         except Exception as exc:  # noqa: BLE001 - a bug must never break the stt_node: the turn is then no_audio
             logger.warning("report stt: audio not taken (%s)", type(exc).__name__)
             return None
+        if kept is None:
+            return None
+        frame, kept_chars = kept
+        if kept_chars != chars:
+            logger.info("report stt: audio mismatch")
+            return None
+        return frame
 
     @staticmethod
     def _report_lost(entries: list[_Held]) -> None:
@@ -528,7 +537,7 @@ class OrchestratorVoiceAgent(Agent):
                 if text:
                     _log(meter.final(len(text)))
                     # the probe numbers its results with words as StreamAdapter forwards them: this FINAL's is next
-                    audio = self._pop_audio(self._results_base + self._finals_seen + 1)
+                    audio = self._pop_audio(self._results_base + self._finals_seen + 1, len(text))
                 if text and is_hallucination(text):
                     logger.info("dropped a hallucinated STT transcript (%d chars)", len(text))
                     self._final_due = False  # it never reaches LiveKit

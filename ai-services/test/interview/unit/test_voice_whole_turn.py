@@ -876,8 +876,8 @@ def _afr(seconds: float = 0.5, rate: int = 16000) -> rtc.AudioFrame:
 
 
 class AudioProbe(FakeProbe):
-    """``FakeProbe`` that also hands out each result's audio once (``audios``: result number -> frame) and records
-    the numbers popped; ``keep_audio`` as the agent sets it."""
+    """``FakeProbe`` that also hands out each result's audio once, as ``(frame, chars)`` (``audios``: result number ->
+    ``(frame, the text that result returned)``) and records the numbers popped; ``keep_audio`` as the agent sets it."""
 
     def __init__(self, audios: dict | None = None, **kw) -> None:
         super().__init__(**kw)
@@ -887,7 +887,8 @@ class AudioProbe(FakeProbe):
 
     def pop_audio(self, n: int):
         self.pops.append(n)
-        return self.audios.pop(n, None)
+        kept = self.audios.pop(n, None)
+        return None if kept is None else (kept[0], len(kept[1]))
 
 
 class FakeReport:
@@ -920,12 +921,13 @@ def _report_lines(caplog) -> list[str]:
 
 
 A1, A2, A3 = _afr(0.5), _afr(0.7), _afr(0.9)
+HALLU = " Hãy đăng ký kênh để ủng hộ mình nhé!"  # a FINAL the stt_node drops as invented
 
 
 async def test_turn_submits_its_finals_audio_in_order(monkeypatch, caplog):
     _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
     got, report = [], FakeReport()
-    probe = AudioProbe({1: A1, 2: A2})
+    probe = AudioProbe({1: (A1, SEG1), 2: (A2, SEG2)})
     turn_stt = FakeTurnStt(WHOLE)
     voice = _rvoice(turn_stt, got, report, segment_stt=probe)
     assert probe.keep_audio is True  # the report STT is on: the probe keeps each segment's audio
@@ -935,7 +937,7 @@ async def test_turn_submits_its_finals_audio_in_order(monkeypatch, caplog):
     assert report.submitted == [("job1-t1", [A1, A2])]  # the audio of the turn's own FINALs, in order
     # the next turn: the next ref, its own audio
     _script(monkeypatch, _seg(" xin chào") + _seg(" anh"))
-    probe.audios, probe.finals_out = {3: A3, 4: A1}, 2  # the probe counted the first stream's two results
+    probe.audios, probe.finals_out = {3: (A3, " xin chào"), 4: (A1, " anh")}, 2  # the probe counted the first stream's two results
     turn_stt.whole = "xin chào anh ạ"
     await _run(voice)
     await _turn(voice, "xin chào anh")
@@ -948,7 +950,7 @@ async def test_turn_submits_its_finals_audio_in_order(monkeypatch, caplog):
 async def test_with_the_fixer_the_ref_goes_with_the_asr_trail(monkeypatch):
     _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, fixer=FakeFixer(), segment_stt=AudioProbe({1: A1, 2: A2}))
+    voice = _rvoice(FakeTurnStt(None), got, report, fixer=FakeFixer(), segment_stt=AudioProbe({1: (A1, SEG1), 2: (A2, SEG2)}))
     await _run(voice)
     fixed = _livekit_text(" em dùng FastAPI", SEG2)
     await _turn(voice, fixed)
@@ -964,7 +966,7 @@ async def test_the_finals_number_is_taken_before_its_fix(monkeypatch):
     got, report = [], FakeReport()
     fixer = FakeFixer()
     fixer.gate = asyncio.Event()
-    probe = AudioProbe({1: A1, 2: A2})
+    probe = AudioProbe({1: (A1, SEG1), 2: (A2, " x")})
     voice = _rvoice(FakeTurnStt(None), got, report, fixer=fixer, segment_stt=probe)
     run = asyncio.create_task(_run(voice))
     await asyncio.sleep(0.01)
@@ -980,7 +982,7 @@ async def test_turn_committed_while_next_words_on_way_still_submitted(monkeypatc
     still running (formerly ``pending``, skipped). Each turn now sends the audio of its own FINALs."""
     _script(monkeypatch, _seg(" em chào anh") + [_ev(_S), _ev(_E), _fin(" em là Minh")])
     got, report = [], FakeReport()
-    probe = AudioProbe({1: A1, 2: A2})
+    probe = AudioProbe({1: (A1, " em chào anh"), 2: (A2, " em là Minh")})
     voice = _rvoice(FakeTurnStt("em chào anh em là Minh"), got, report, segment_stt=probe)
     gen = voice.stt_node(None, None)
     for _ in range(5):
@@ -1000,7 +1002,7 @@ async def test_turn_committed_while_next_words_on_way_still_submitted(monkeypatc
 
 async def test_late_start_buffer_turn_still_submitted(monkeypatch, caplog):
     turn_stt = FakeTurnStt("em chào anh")
-    probe = AudioProbe({1: A1, 2: A2, 3: A3})
+    probe = AudioProbe({1: (A1, " em chào anh"), 2: (A2, " em là Minh"), 3: (A3, " năm nay hai mươi")})
     _script(monkeypatch, _seg(" em chào anh") + [_ev(_S), _ev(_E)] + _seg(" em là Minh") + _seg(" năm nay hai mươi"))
     got, report = [], FakeReport()
     voice = _rvoice(turn_stt, got, report, segment_stt=probe)
@@ -1024,7 +1026,7 @@ async def test_a_turn_taken_while_the_candidate_speaks_again_is_submitted(monkey
     turn's own segments, so its audio goes."""
     _script(monkeypatch, _seg(" em chào anh") + [_ev(_S)])
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " em chào anh")}))
     gen = voice.stt_node(None, None)
     for _ in range(4):  # START, END, FINAL, then the next START: a segment is open
         await gen.__anext__()
@@ -1039,7 +1041,7 @@ async def test_a_final_held_for_the_next_turn_goes_with_it(monkeypatch, caplog):
     """Formerly ``split`` (the second FINAL's audio was in this turn's buffer): each turn now has its own audio."""
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " em chào anh"), 2: (A2, " em là Minh")}))
     await _run(voice)
     await _turn(voice, "em chào anh")
     await _turn(voice, "em là Minh")
@@ -1051,7 +1053,7 @@ async def test_a_turn_with_a_final_from_an_earlier_buffer_is_submitted(monkeypat
     """Formerly ``other_turn`` (one FINAL's audio went to an earlier whole-turn buffer): the FINALs carry their own."""
     _script(monkeypatch, _seg(" chuyện cũ"))
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2, 3: A3}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " chuyện cũ"), 2: (A2, " em chào anh"), 3: (A3, " em là Minh")}))
     await _run(voice)
     await _turn(voice, "")  # LiveKit committed nothing: no ref, nothing to send
     assert got == [("", "no-asr", None)] and report.submitted == []
@@ -1065,9 +1067,9 @@ async def test_a_turn_with_a_final_from_an_earlier_buffer_is_submitted(monkeypat
 
 
 async def test_hallucinated_final_audio_not_attached_to_next(monkeypatch, caplog):
-    _script(monkeypatch, _seg(" Hãy đăng ký kênh để ủng hộ mình nhé!") + _seg(" em chào anh"))
+    _script(monkeypatch, _seg(HALLU) + _seg(" em chào anh"))
     got, report = [], FakeReport()
-    probe = AudioProbe({1: A1, 2: A2})
+    probe = AudioProbe({1: (A1, HALLU), 2: (A2, " em chào anh")})
     voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=probe)
     await _run(voice)
     await _turn(voice, "em chào anh")
@@ -1075,12 +1077,63 @@ async def test_hallucinated_final_audio_not_attached_to_next(monkeypatch, caplog
     assert report.submitted == [("job1-t1", [A2])]
 
 
+
+async def test_pop_with_mismatched_length_gives_no_audio(monkeypatch, caplog):
+    """The numbering drifted (the probe's result 1 is another segment's): its text length differs from the FINAL's, so
+    the FINAL gets no audio and the turn is skipped, never sent with another segment's audio."""
+    _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
+    got, report = [], FakeReport()
+    probe = AudioProbe({1: (A1, " một đoạn khác hẳn"), 2: (A2, " em là Minh")})
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=probe)
+    await _run(voice)
+    assert [h.audio for h in voice._held] == [None, A2]
+    await _turn(voice, "em chào anh em là Minh")
+    assert got == [("em chào anh em là Minh", "no-asr", "job1-t1")] and report.submitted == []
+    assert _report_lines(caplog) == ["report stt: audio mismatch", "report stt: skipped (no_audio)"]
+    _no_candidate_text(caplog)
+    assert not any("Minh" in r.getMessage() or "khác" in r.getMessage() for r in caplog.records)
+
+
+async def test_real_probe_numbering_matches_agent(monkeypatch):
+    """Contract: a real ``ProbedSTT`` (scripted inner STT, an empty result and an invented one among them), driven as
+    StreamAdapter drives it (one ``recognize`` per segment, only results with words forwarded as FINALs), over two
+    streams: each kept FINAL carries its own segment's audio, numbered by the agent's ``_results_base +
+    _finals_seen + 1``."""
+    from test.interview.unit.test_stt_probe import SeqSTT
+
+    def stream(probe, segments):
+        async def fake_stt_node(agent, audio, model_settings):
+            for _text, seconds in segments:
+                yield _ev(_S)
+                yield _ev(_E)
+                ev = await probe.recognize(_afr(seconds))
+                if ev.alternatives and ev.alternatives[0].text:  # StreamAdapter drops an empty result
+                    yield ev
+
+        monkeypatch.setattr(Agent, "default", SimpleNamespace(stt_node=fake_stt_node))
+
+    first = [(" em chào anh", 0.5), ("", 0.3), (HALLU, 0.4), (" em là Minh", 0.7)]
+    second = [("", 0.2), (" năm nay", 0.9), (" hai mươi", 1.1)]
+    probe = ProbedSTT(SeqSTT(*[t for t, _ in first + second]))
+    got, report = [], FakeReport()
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=probe)
+    assert probe.keep_audio is True
+    stream(probe, first)
+    await _run(voice)
+    assert [h.audio.samples_per_channel for h in voice._held] == [8000, 11200]  # 0.5 s and 0.7 s, not the 0.4 s
+    await _turn(voice, "em chào anh em là Minh")
+    stream(probe, second)  # a new stream: _results_base lines the counts up again
+    await _run(voice)
+    await _turn(voice, "năm nay hai mươi")
+    assert [(ref, [f.samples_per_channel for f in frames]) for ref, frames in report.submitted] == [
+        ("job1-t1", [8000, 11200]), ("job1-t2", [14400, 17600])]
+
 async def test_not_exact_run_skipped_split(monkeypatch, caplog):
     """LiveKit's text is not an ordered run of the FINALs (a G2 commit with interim words): the turn may hold words
     whose audio is not among the FINALs taken."""
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " em chào anh"), 2: (A2, " em là Minh")}))
     await _run(voice)
     await _turn(voice, "em chào anh à em là Minh")
     assert got == [("em chào anh à em là Minh", "no-asr", "job1-t1")] and report.submitted == []
@@ -1090,7 +1143,7 @@ async def test_not_exact_run_skipped_split(monkeypatch, caplog):
 async def test_final_without_audio_skipped_no_audio(monkeypatch, caplog):
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1}))  # none kept for result 2
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " em chào anh")}))  # none kept for result 2
     await _run(voice)
     await _turn(voice, "em chào anh em là Minh")
     assert got == [("em chào anh em là Minh", "no-asr", "job1-t1")] and report.submitted == []
@@ -1104,14 +1157,15 @@ async def test_turn_over_90s_skipped_long(monkeypatch, caplog):
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
     got, report = [], FakeReport()
     long1, long2 = _afr(50.0, 8000), _afr(40.5, 8000)
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: long1, 2: long2}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (long1, " em chào anh"), 2: (long2, " em là Minh")}))
     await _run(voice)
     await _turn(voice, "em chào anh em là Minh")
     assert got == [("em chào anh em là Minh", "no-asr", "job1-t1")] and report.submitted == []
     assert _report_lines(caplog) == ["report stt: skipped (long)"]
     # exactly 90 s still goes
     _script(monkeypatch, _seg(" xin chào") + _seg(" anh"))
-    voice._segment_stt.audios, voice._segment_stt.finals_out = {3: _afr(50.0, 8000), 4: _afr(40.0, 8000)}, 2
+    voice._segment_stt.audios = {3: (_afr(50.0, 8000), " xin chào"), 4: (_afr(40.0, 8000), " anh")}
+    voice._segment_stt.finals_out = 2
     await _run(voice)
     await _turn(voice, "xin chào anh")
     assert [r for r, _ in report.submitted] == ["job1-t2"]
@@ -1121,7 +1175,7 @@ async def test_turn_without_finals_skipped_no_finals(monkeypatch, caplog):
     """LiveKit commits words the agent holds no FINAL for (they expired, were cleared): no audio is tied to them."""
     _script(monkeypatch, _seg(" em chào anh"))
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " em chào anh")}))
     await _run(voice)
     voice.clear_undelivered()  # the held FINAL is forgotten
     await _turn(voice, "em chào anh")
@@ -1132,7 +1186,7 @@ async def test_turn_without_finals_skipped_no_finals(monkeypatch, caplog):
 async def test_hallucinated_turn_has_no_ref_and_submits_nothing(monkeypatch, caplog):
     _script(monkeypatch, _seg(" Cảm ơn các bạn") + _seg(" đã theo dõi."))
     got, report = [], FakeReport()
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " Cảm ơn các bạn"), 2: (A2, " đã theo dõi.")}))
     await _run(voice)
     await _turn(voice, "Cảm ơn các bạn đã theo dõi.")
     assert got == [] and report.submitted == []  # a dropped (invented) turn reaches nobody
@@ -1143,7 +1197,7 @@ async def test_turn_commit_does_not_await_report_stt(monkeypatch):
     on_user_turn_completed, which finishes in one step."""
     _script(monkeypatch, _seg(" " + GUARD_TURN[0]) + _seg(" " + GUARD_TURN[1]))
     got, report = [], FakeReport(block=True)
-    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: (A1, " " + GUARD_TURN[0]), 2: (A2, " " + GUARD_TURN[1])}))
     await _run(voice)
     coro = voice.on_user_turn_completed(None, SimpleNamespace(text_content=_livekit_text(*GUARD_TURN)))
     with pytest.raises(StopIteration):
@@ -1168,7 +1222,7 @@ async def test_report_off_sends_no_ref(monkeypatch):
 async def test_report_off_probe_keeps_nothing(monkeypatch):
     _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
     got: list = []
-    probe = AudioProbe({1: A1, 2: A2})
+    probe = AudioProbe({1: (A1, SEG1), 2: (A2, SEG2)})
     voice = _voice(FakeTurnStt(None), got, segment_stt=probe)
     await _run(voice)
     assert probe.keep_audio is False and probe.pops == []

@@ -231,6 +231,8 @@ class ReportTranscriber:
             except Exception as exc:  # noqa: BLE001 - a bad frame must cost only this turn's revision
                 logger.info("report stt: failed (%s)", type(exc).__name__)
                 return
+            finally:
+                frames = None  # the raw PCM is not held through the request: only the ogg from here
             started = self._clock()
             try:
                 text = await self._client.transcribe(ogg, list(self._keyterms), language="vi")
