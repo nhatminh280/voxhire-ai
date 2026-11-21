@@ -153,6 +153,8 @@ async def _run_orchestrator_session(
         stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
         # live run g2: a FINAL yielded to LiveKit and not delivered yet is a turn on its way (fixer or not)
         undelivered_finals=lambda: voice.undelivered_finals(),
+        # R4c: the STT stream's VAD segment is open (the session's VAD may already have ended): a held reply waits
+        speech_open=lambda: voice.speech_open(),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
         **({"on_vocabulary": on_vocabulary} if on_vocabulary is not None else {}),
         **({"asr_in_flight": lambda: fixer.in_flight} if fixer is not None else {}),

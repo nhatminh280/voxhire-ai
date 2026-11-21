@@ -188,6 +188,12 @@ class OrchestratorVoiceAgent(Agent):
         self._expire_if_idle()
         return len(self._held)
 
+    def speech_open(self) -> bool:
+        """R4c: a VAD segment of the STT stream is open (START seen, END not yet; a lost END stops counting after
+        ``_OPEN_SPEECH_MAX_S``). The driver reads it: the session's VAD can end before this one."""
+        at = self._speech_open_at
+        return at is not None and time.monotonic() - at < _OPEN_SPEECH_MAX_S
+
     def clear_undelivered(self) -> None:
         """Forget the tracked FINALs without a word (the session closed: nothing is lost any more), and the open turn's
         whole-turn audio and run with them."""

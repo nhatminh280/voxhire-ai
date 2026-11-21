@@ -100,6 +100,19 @@ def test_cut_halluc_safe_path_counts_synthetic():
     assert c["cut_offs"] == 1 and c["hallucinations_dropped"] == 2 and c["replays"] == 1 and c["safe_path"] == 1
 
 
+def test_reply_held_lines_counted_next_to_cuts():
+    ev = _synthetic([
+        (1, "worker", "INFO", "reply held: the candidate is speaking again"),
+        (2, "worker", "INFO", "cut reply not replayed: busy"),  # refusals are not counted
+        (3, "worker", "INFO", "cut reply not replayed: busy"),
+        (4, "worker", "INFO", "cut reply replayed after a dropped or empty turn (1 says)"),
+        (5, "worker", "INFO", "reply held: the candidate is speaking again"),
+    ])
+    m = M.compute(M.Evidence(ev))
+    assert m["compare"]["reply_held"] == 2 and m["compare"]["replays"] == 1 and m["compare"]["cut_offs"] == 0
+    assert "| cut_offs / reply_held / replays | 0 / 2 / 1 |" in M.to_markdown(m)
+
+
 def test_error_lines_and_tracebacks_counted():
     ev = _synthetic([
         (1, "orchestrator", "ERROR", "backend end_interview failed twice: interview x stays un-ended"),

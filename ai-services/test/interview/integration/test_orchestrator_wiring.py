@@ -7,6 +7,7 @@ hand. Every wait is bounded so a bug in the wiring cannot hang the suite.
 import asyncio
 import json
 import logging
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -736,6 +737,11 @@ async def test_hallucination_filter_is_wired_to_note_dropped_transcript(monkeypa
     assert voice._on_drop == rig.driver.note_dropped_transcript
     assert voice._on_drop_turn == rig.driver.note_dropped_turn
     assert voice._on_lost == rig.driver.note_turn_lost  # R4c: FINALs LiveKit lost release a held reply
+    speech_open = rig.driver.kwargs["speech_open"]  # R4c: the driver reads the agent's open VAD segment
+    assert speech_open() is False
+    voice._speech_open_at = time.monotonic()
+    assert speech_open() is True
+    voice._speech_open_at = None
 
     async def fake_stt_node(agent, audio, model_settings):
         yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
@@ -1897,6 +1903,21 @@ async def test_on_lost_not_called_when_finals_are_delivered_stepped_over_or_clea
     voice.clear_undelivered()
     await asyncio.sleep(0.2)
     assert lost == []
+
+
+async def test_speech_open_follows_the_stt_stream_segment(monkeypatch):
+    """R4c (final review I2): open from the stream's START to its END; a lost END stops counting after
+    _OPEN_SPEECH_MAX_S."""
+    voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0))
+    assert voice.speech_open() is False
+    _script_stt(monkeypatch, [stt.SpeechEvent(type=_S)])
+    agen = voice.stt_node(None, None)
+    await agen.__anext__()
+    assert voice.speech_open() is True
+    voice._speech_open_at -= voice_agent._OPEN_SPEECH_MAX_S + 1
+    assert voice.speech_open() is False
+    await agen.aclose()
+    assert voice.speech_open() is False
 
 
 async def test_undelivered_finals_is_checked_on_every_read(monkeypatch):

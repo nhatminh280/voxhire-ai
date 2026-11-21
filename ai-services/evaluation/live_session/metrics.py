@@ -54,7 +54,8 @@ COMPARISON metrics
   reply latency    ``answered_in_s``: the worker's ``candidate turn answered in X s`` (p50/p95). With the bot
                    timeline also ``reply_start_s``: end of a candidate utterance (last frame of a
                    speech clip not followed by another clip within 3 s) to the next agent speech start.
-  cut_offs / replays   ``reply cut off`` lines; ``cut reply replayed`` lines.
+  cut_offs / reply_held / replays   ``reply cut off`` lines; ``reply held`` lines (R4c, one per hold; the refusals
+                   ``cut reply not replayed: ...`` are not counted); ``cut reply replayed`` lines.
   hallucinations   ``dropped a hallucinated STT transcript`` and ``... turn`` lines.
   stt              ``stt request`` outcomes (ok, empty, error, cancelled, unfinished = start without outcome)
                    and ms p50/p95 of the finished ones; ``stt empty`` segment lines.
@@ -236,6 +237,7 @@ _RX = {
     "answered": re.compile(r"^candidate turn answered in ([\d.]+) s"),
     "merged_after": re.compile(r"^candidate turn merged after reply started"),
     "cut": re.compile(r"^reply cut off by the candidate"),
+    "reply_held": re.compile(r"^reply held: the candidate is speaking again"),
     "replay": re.compile(r"cut reply replayed"),
     "halluc_stt": re.compile(r"^dropped a hallucinated STT transcript"),
     "halluc_turn": re.compile(r"^dropped a hallucinated turn(?: \((\d+) chars\))?"),
@@ -626,6 +628,7 @@ def compute(ev: Evidence) -> dict:
         "reply_start_s": {"n": len(reply_start), "p50": _r(percentile(reply_start, 50)),
                           "p95": _r(percentile(reply_start, 95))},
         "cut_offs": len(_grab(events, "cut", "worker")),
+        "reply_held": len(_grab(events, "reply_held", "worker")),
         "replays": len(_grab(events, "replay", "worker")),
         "hallucinations_dropped": len(_grab(events, "halluc_stt", "worker")) + len(_grab(events, "halluc_turn", "worker")),
         "stt": stt_stats(events),
@@ -689,7 +692,7 @@ def combine(parts: list[dict]) -> dict:
                 merged[code] = merged.get(code, 0) + n
         compare["report_stt"][key] = merged
     compare["report_stt"].update(ms_p50=_r(percentile(report_ms, 50), 0), ms_p95=_r(percentile(report_ms, 95), 0))
-    for k in ("cut_offs", "replays", "hallucinations_dropped", "signals_received", "reminders_spoken", "checkpoints_pushed",
+    for k in ("cut_offs", "reply_held", "replays", "hallucinations_dropped", "signals_received", "reminders_spoken", "checkpoints_pushed",
               "checkpoints_push_failed", "safe_path", "turns_sent", "turns_merged"):
         # results saved before silent proctoring lack the new keys; their "received" count had another name
         compare[k] = sum(c.get(k, c.get("reminders_received", 0) if k == "signals_received" else 0) for c in cs)
@@ -714,7 +717,7 @@ def to_markdown(m: dict, title: str = "Session metrics") -> str:
     rows += [
         f"| answered_in_s p50 / p95 (n) | {cell(a['p50'])} / {cell(a['p95'])} ({a['n']}) |",
         f"| reply_start_s p50 / p95 (n) | {cell(r['p50'])} / {cell(r['p95'])} ({r['n']}) |",
-        f"| cut_offs / replays | {c['cut_offs']} / {c['replays']} |",
+        f"| cut_offs / reply_held / replays | {c['cut_offs']} / {c.get('reply_held', 0)} / {c['replays']} |",
         f"| hallucinations dropped | {c['hallucinations_dropped']} |",
         f"| stt ok / empty / error / cancelled / unfinished | "
         f"{s['ok']} / {s['empty']} / {s['error']} / {s['cancelled']} / {s['unfinished']} |",
