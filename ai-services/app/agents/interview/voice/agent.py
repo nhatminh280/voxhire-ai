@@ -99,7 +99,8 @@ class OrchestratorVoiceAgent(Agent):
                  turn_stt: TurnTranscriber | None = None,
                  segment_stt: ProbedSTT | None = None,
                  report_stt: ReportTranscriber | None = None,
-                 turn_refs: TurnRefs | None = None) -> None:
+                 turn_refs: TurnRefs | None = None,
+                 on_lost: Callable[[], None] | None = None) -> None:
         super().__init__(instructions="")
         # ``on_turn(text)``; with a ``fixer`` it is ``on_turn(text, asr)`` (what the fixer changed, or None); with the
         # report STT each turn also gets ``ref=`` (the name its later ``transcript_revised`` uses)
@@ -108,6 +109,7 @@ class OrchestratorVoiceAgent(Agent):
         self._on_text = on_text  # R4: a kept (non-hallucinated) transcript arrived
         self._on_drop = on_drop  # R4: one FINAL was dropped as a hallucination (the turn may go on)
         self._on_drop_turn = on_drop_turn  # R4b: a whole turn was dropped as a hallucination
+        self._on_lost = on_lost  # R4c: tracked FINALs expired undelivered (LiveKit lost that turn)
         self._fixer = fixer
         self._last_question = last_question  # the line the agent spoke last: context for the fixer
         # The FINALs yielded to LiveKit that no deliver_turn has taken yet, with or without a fixer (live run g2: a
@@ -465,6 +467,19 @@ class OrchestratorVoiceAgent(Agent):
         self._held = []
         self._arm_undelivered_timer()
         self._reset_turn_buffer()  # LiveKit lost that turn: its audio must not join the next one
+        self._notify_lost()
+
+    def _notify_lost(self) -> None:
+        """R4c: tell the driver the turn is lost. The driver's own read (``undelivered_finals``, inside its checks)
+        can get here, so the hook runs on the next loop step, never inside that read."""
+        if self._on_lost is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no loop (a sync caller): call it now
+            self._call_hook(self._on_lost, "on_lost")
+            return
+        loop.call_soon(self._call_hook, self._on_lost, "on_lost")
 
     def _on_undelivered_timer(self) -> None:
         self._undelivered_handle = None

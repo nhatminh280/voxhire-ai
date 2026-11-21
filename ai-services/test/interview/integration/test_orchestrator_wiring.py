@@ -162,6 +162,9 @@ class _Driver:
     def note_dropped_turn(self) -> None:
         self.noted.append("drop_turn")
 
+    def note_turn_lost(self) -> None:
+        self.noted.append("lost")
+
     def note_segment_empty(self) -> None:
         self.noted.append("empty")
 
@@ -732,6 +735,7 @@ async def test_hallucination_filter_is_wired_to_note_dropped_transcript(monkeypa
     voice = rig.session.agent
     assert voice._on_drop == rig.driver.note_dropped_transcript
     assert voice._on_drop_turn == rig.driver.note_dropped_turn
+    assert voice._on_lost == rig.driver.note_turn_lost  # R4c: FINALs LiveKit lost release a held reply
 
     async def fake_stt_node(agent, audio, model_settings):
         yield " Hãy subscribe cho kênh Ghiền Mì Gõ"
@@ -1861,6 +1865,38 @@ async def test_undelivered_final_expires_and_logs_counts_only(monkeypatch, caplo
     assert [r.getMessage() for r in warnings] == [
         f"candidate text not delivered: 2 segments, {len(SEG1) + len(SEG2)} chars"]
     assert not any("chỉ mục" in r.getMessage() or "explain" in r.getMessage() for r in caplog.records)
+
+
+async def test_expired_finals_call_on_lost_once_after_the_read(monkeypatch):
+    """R4c: the expiry tells the driver the turn is lost. The driver's own read can expire them (inside its checks),
+    so the hook runs on the next loop step, never inside that read."""
+    monkeypatch.setattr(voice_agent, "UNDELIVERED_TTL_S", 0.05)
+    lost: list[int] = []
+    voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0), on_lost=lambda: lost.append(1))
+    await _yield_final(monkeypatch, voice, SEG1)
+    voice._undelivered_handle.cancel()  # no timer: the read expires them
+    await asyncio.sleep(0.1)
+    assert voice.undelivered_finals() == 0 and lost == []
+    await asyncio.sleep(0)
+    assert lost == [1]
+    await _yield_final(monkeypatch, voice, SEG2)
+    await asyncio.sleep(0.2)  # the timer path
+    assert lost == [1, 1]
+
+
+async def test_on_lost_not_called_when_finals_are_delivered_stepped_over_or_cleared(monkeypatch):
+    monkeypatch.setattr(voice_agent, "UNDELIVERED_TTL_S", 0.05)
+    lost: list[int] = []
+    voice = OrchestratorVoiceAgent(lambda text: asyncio.sleep(0), on_lost=lambda: lost.append(1))
+    await _yield_final(monkeypatch, voice, SEG1)
+    voice.deliver_turn(SEG1.strip())
+    await _yield_final(monkeypatch, voice, " một câu cũ bị bỏ")
+    await _yield_final(monkeypatch, voice, SEG2)
+    voice.deliver_turn(SEG2.strip())  # steps over the old one (reported), not an expiry
+    await _yield_final(monkeypatch, voice, SEG1)
+    voice.clear_undelivered()
+    await asyncio.sleep(0.2)
+    assert lost == []
 
 
 async def test_undelivered_finals_is_checked_on_every_read(monkeypatch):

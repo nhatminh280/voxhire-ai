@@ -211,7 +211,7 @@ async def _run_orchestrator_session(
     probe = session.stt if isinstance(getattr(session, "stt", None), ProbedSTT) else None
     voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
-                                   on_drop_turn=driver.note_dropped_turn,
+                                   on_drop_turn=driver.note_dropped_turn, on_lost=driver.note_turn_lost,
                                    fixer=fixer, last_question=lambda: driver.last_said,
                                    # candidate speaking / an STT request running: the tracked FINALs do not expire
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0,

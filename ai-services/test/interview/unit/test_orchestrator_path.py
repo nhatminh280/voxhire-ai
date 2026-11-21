@@ -2739,7 +2739,7 @@ async def test_held_on_words_replays_at_once_when_the_segment_comes_back_empty(f
     assert rig.said == _says(responses[0])
 
 
-async def test_held_on_words_still_waits_while_the_candidate_is_busy(fast_cut, monkeypatch):
+async def test_held_on_words_still_waits_while_another_segment_is_transcribed(fast_cut, monkeypatch):
     monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)
 
     def held_on_stt(rig: Rig) -> None:
@@ -2747,15 +2747,86 @@ async def test_held_on_words_still_waits_while_the_candidate_is_busy(fast_cut, m
         rig.session.user_state = "listening"
         rig.in_flight = 1
 
-    rig, responses = _resume_rig(held_on_stt, busy=True)
+    rig, responses = _resume_rig(held_on_stt)
+    await rig.driver.on_candidate_turn("A")
+    rig.driver.note_segment_empty()  # one segment came back empty, another one's STT still runs
+    await asyncio.sleep(0.15)
+    assert rig.said == []
+    rig.in_flight = 0
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_held_reply_released_by_its_own_signals_not_the_quiet_tail(fast_cut, monkeypatch):
+    """A cough while the reply was being made: held on its STT. It comes back empty, LiveKit is not "speaking",
+    no STT runs: played at once, although user_busy's 3 s quiet tail is still on."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)  # waiting out the tail would hang the test
+
+    def cough(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"
+        rig.in_flight = 1
+
+    rig, responses = _resume_rig(cough, busy=True)
     await rig.driver.on_candidate_turn("A")
     rig.in_flight = 0
     rig.driver.note_segment_empty()
-    await asyncio.sleep(0.15)
-    assert rig.said == []  # the quiet tail still holds it
-    rig.busy = False
     await _settle(rig)
+    assert rig.busy and rig.said == _says(responses[0])
+
+
+async def test_held_while_speaking_released_when_livekit_stops_not_after_the_tail(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+    rig, responses = _resume_rig(_resumes, busy=True)
+    await rig.driver.on_candidate_turn("A")
+    await asyncio.sleep(0.15)  # past the grace: LiveKit still says "speaking"
+    assert rig.said == []
+    rig.session.user_state = "listening"  # the resumed speech was a noise LiveKit dropped with no event
+    await _settle(rig)
+    assert rig.busy and rig.said == _says(responses[0])
+
+
+async def test_a_cut_reply_still_waits_for_the_quiet_tail(fast_cut):
+    """R4b unchanged: the candidate heard part of a reply they cut; its replay waits for user_busy's quiet."""
+    rig = await _cut_two_says(busy=True)
+    rig.session.user_state = "listening"
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một"]
+
+
+async def test_held_reply_replayed_once_after_livekit_lost_the_text(fast_cut, caplog):
+    """The resumed words were kept (text flag) and yielded to LiveKit, which lost that turn: when the undelivered
+    FINAL expires the agent calls ``note_turn_lost``; the held reply is played once, no "text" loop."""
+    def held_on_text(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"
+        rig.driver.note_user_text()
+        rig.driver._undelivered_finals = lambda: rig.pending
+
+    rig, responses = _resume_rig(held_on_text)
+    rig.pending = 1
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        await _settle(rig)  # refused "text": the turn is on its way
+        assert rig.said == []
+        rig.pending = 0  # UNDELIVERED_TTL_S: LiveKit lost it
+        rig.driver.note_turn_lost()
+        await _settle(rig)
     assert rig.said == _says(responses[0])
+    messages = _messages(caplog)
+    assert messages.count("cut reply not replayed: text") == 1
+    assert messages.count(f"cut reply replayed after a dropped or empty turn ({len(rig.said)} says)") == 1
+
+
+def test_turn_lost_with_nothing_pending_changes_nothing():
+    rig = Rig()
+    rig.clock.t = 3.0
+    rig.driver.note_user_speaking()
+    rig.driver.note_user_text()
+    rig.driver.note_turn_lost()
+    assert rig.driver._turn_speech_at == 3.0 and rig.driver._turn_has_text
+    assert rig.driver._cut_task is None and not rig.driver._continuation
 
 
 async def test_held_while_speaking_keeps_the_grace_after_an_empty_segment(fast_cut, monkeypatch):
