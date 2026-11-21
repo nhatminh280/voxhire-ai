@@ -2048,6 +2048,7 @@ def fast_cut(monkeypatch):
     monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 0.05)
     monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 0.3)
     monkeypatch.setattr(op, "_CUT_POLL_S", 0.02)
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 0.0)  # one look, then give up (the re-check tests raise it)
 
 
 async def _cut_two_says(**kw) -> Rig:
@@ -2668,6 +2669,103 @@ async def test_held_reply_not_replayed_after_end_or_drop(fast_cut, how):
         rig.driver.away = True
     await asyncio.wait([task], timeout=3)
     assert task.done() and rig.said == []
+
+
+def _held_on_a_final(rig: Rig) -> None:
+    """Resumed and stopped; a FINAL was yielded to LiveKit and is not delivered (``rig.pending`` of them)."""
+    rig.driver.note_user_speaking()
+    rig.session.user_state = "listening"
+    rig.driver._undelivered_finals = lambda: rig.pending
+
+
+async def test_held_reply_replayed_after_a_lost_final_expires(fast_cut, monkeypatch, caplog):
+    """The check gives up while a FINAL is undelivered (busy); LiveKit loses it and the count expires with no
+    driver hook. The check looks again and the held reply is played."""
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 5.0)
+    rig, responses = _resume_rig(_held_on_a_final)
+    rig.pending = 1
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        assert rig.said == [] and rig.driver._cut_reply is not None
+        await asyncio.sleep(0.5)  # past the grace and the quiet-wait cap: refused "busy"
+        assert rig.said == [] and "cut reply not replayed: busy" in _messages(caplog)
+        rig.pending = 0  # UNDELIVERED_TTL_S expiry: silent
+        await _settle(rig)
+    assert rig.said == _says(responses[0])
+    assert not rig.driver._continuation and rig.driver._cut_reply is None
+
+
+async def test_held_reply_rechecks_end_at_the_continuation_ttl(fast_cut, monkeypatch, caplog):
+    """Still busy until CONTINUATION_TTL_S after the hold: the checks stop with one ``ttl`` line, the reply is not
+    played, the continuation stays for a late real turn."""
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 5.0)
+    rig, _ = _resume_rig(_resumes, busy=True)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        await asyncio.sleep(0.5)
+        task = rig.driver._cut_task
+        assert task is not None and not task.done() and rig.said == []  # looking again, not given up
+        rig.clock.t = 10.5 + op.CONTINUATION_TTL_S + 0.1
+        await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is None and rig.driver._continuation
+    assert _messages(caplog).count("cut reply not replayed: ttl") == 1
+
+
+async def test_rechecks_stop_at_the_cap_even_if_the_clock_stands_still(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 0.5)
+    rig, _ = _resume_rig(_resumes, busy=True)  # busy for good, the injected clock never moves
+    await rig.driver.on_candidate_turn("A")
+    await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is not None  # a later hook can still schedule a check
+
+
+@pytest.mark.parametrize("hook", ["segment_empty", "dropped_transcript"])
+async def test_held_on_words_replays_at_once_when_the_segment_comes_back_empty(fast_cut, monkeypatch, hook):
+    """Held only because the resumed segment's STT was running (LiveKit not "speaking"): when it comes back empty,
+    the check runs at once, not after the grace."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)  # the grace would hang the test
+
+    def held_on_stt(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"
+        rig.in_flight = 1
+
+    rig, responses = _resume_rig(held_on_stt)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.said == []
+    rig.in_flight = 0
+    (rig.driver.note_segment_empty if hook == "segment_empty" else rig.driver.note_dropped_transcript)()
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_held_on_words_still_waits_while_the_candidate_is_busy(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)
+
+    def held_on_stt(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"
+        rig.in_flight = 1
+
+    rig, responses = _resume_rig(held_on_stt, busy=True)
+    await rig.driver.on_candidate_turn("A")
+    rig.in_flight = 0
+    rig.driver.note_segment_empty()
+    await asyncio.sleep(0.15)
+    assert rig.said == []  # the quiet tail still holds it
+    rig.busy = False
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_held_while_speaking_keeps_the_grace_after_an_empty_segment(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)
+    rig, _ = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    rig.session.user_state = "listening"
+    rig.driver.note_segment_empty()
+    await asyncio.sleep(0.15)
+    assert rig.said == []  # LiveKit saw speech: real words may still start inside the grace
 
 
 class _ResumeDuringSend(_RealClient):
