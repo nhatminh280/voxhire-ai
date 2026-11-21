@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from livekit import rtc
 
-from app.agents.interview.voice.turn_audio import BIT_RATE, PRE_ROLL_S, OpusTurnAudio
+from app.agents.interview.voice.turn_audio import BIT_RATE, PRE_ROLL_S, OpusTurnAudio, join_turn_audio
 
 TOL = 0.03  # the encoder's lookahead and the last part frame (< 20 ms) not emitted yet
 _rng = np.random.default_rng(7)
@@ -134,3 +134,16 @@ def test_open_twice_keeps_the_turn():
     audio.open()  # a second START in the same turn
     _push(audio, 0.5)
     assert abs(_decoded(audio.ogg_bytes())[0] - 1.0) < TOL
+
+
+# ---------- the report STT's audio of a turn: its segments joined ----------
+
+def test_join_turn_audio_joins_the_segments_with_a_gap():
+    ogg = join_turn_audio([_frame(1.0, rate=24000), _frame(1.0, rate=24000)])
+    assert ogg.startswith(b"OggS")
+    seconds, codec, channels = _decoded(ogg)
+    assert abs(seconds - 2.3) <= 0.1 and codec == "opus" and channels == 1  # 1.0 + 0.3 of silence + 1.0
+
+
+def test_join_turn_audio_of_nothing_is_empty():
+    assert join_turn_audio([]) == b""

@@ -302,3 +302,64 @@ async def test_a_request_counts_in_flight_until_it_returns_dump_included(tmp_pat
     release.set()
     await asyncio.wait_for(task, 2.0)
     assert probe.in_flight == 0
+
+
+# ----- the report STT: each result with words keeps its audio until the voice agent's FINAL takes it ------------------
+
+class SeqSTT(FakeSTT):
+    """Answers the texts in order, one per request."""
+
+    def __init__(self, *texts: str) -> None:
+        super().__init__()
+        self.texts = list(texts)
+
+    async def _recognize_impl(self, buffer, *, language=None, conn_options):
+        return _event(self.texts.pop(0))
+
+
+async def test_probe_keeps_no_audio_by_default():
+    probe = ProbedSTT(SeqSTT("xin chao", "anh"))
+    assert probe.keep_audio is False
+    await probe.recognize(_audio(0.5))
+    await probe.recognize(_audio(0.5))
+    assert probe.pop_audio(1) is None and probe.pop_audio(2) is None
+
+
+async def test_probe_keeps_audio_per_nonempty_result_keyed_by_finals_out():
+    probe = ProbedSTT(SeqSTT("xin chao", "", "anh"), keep_audio=True)
+    await probe.recognize(_audio(0.5))
+    await probe.recognize(_audio(0.2))  # empty: StreamAdapter drops it, nothing is kept
+    await probe.recognize([_audio(0.3), _audio(0.4)])  # a buffer of several frames: one frame
+    assert probe.finals_out == 2
+    first, second = probe.pop_audio(1), probe.pop_audio(2)
+    assert isinstance(first, rtc.AudioFrame) and first.samples_per_channel == 8000
+    assert second.samples_per_channel == 4800 + 6400  # 0.3 s + 0.4 s at 16 kHz
+    assert probe.pop_audio(2) is None  # taken once
+
+
+async def test_keep_audio_can_be_turned_on_after_construction():
+    probe = ProbedSTT(SeqSTT("xin chao", "anh"))
+    await probe.recognize(_audio(0.5))
+    probe.keep_audio = True
+    await probe.recognize(_audio(0.5))
+    assert probe.pop_audio(1) is None and probe.pop_audio(2) is not None
+
+
+async def test_pop_audio_drops_older_entries():
+    probe = ProbedSTT(SeqSTT("a", "b", "c"), keep_audio=True)
+    for _ in range(3):
+        await probe.recognize(_audio(0.1))
+    assert probe.pop_audio(2) is not None
+    assert probe.pop_audio(1) is None  # older than the one taken: never coming
+    assert probe.pop_audio(3) is not None
+
+
+async def test_keep_audio_cap_drops_oldest():
+    from app.agents.interview.stt_probe import KEEP_AUDIO_MAX
+
+    assert KEEP_AUDIO_MAX == 32
+    probe = ProbedSTT(SeqSTT(*["x"] * 33), keep_audio=True)
+    for _ in range(33):
+        await probe.recognize(_audio(0.05))
+    assert probe.pop_audio(1) is None  # the oldest went first
+    assert probe.pop_audio(2) is not None and probe.pop_audio(33) is not None

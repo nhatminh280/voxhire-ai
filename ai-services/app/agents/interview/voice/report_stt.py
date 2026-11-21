@@ -2,6 +2,10 @@
 background and its text goes to the Orchestrator as ``transcript_revised {ref, text}``, for what HR sees after the
 session (evidence, report). The live conversation keeps the live STT's words.
 
+The audio of a turn is the audio of its own segments (the ones whose FINALs make its words, kept by the segment STT's
+probe), joined with 0.3 s of silence (``turn_audio.JOIN_GAP_S``) and encoded to ogg/opus in a thread, inside the turn's
+task (spec "Bổ sung 21/11": a turn committed while its next segment's words were on their way is no longer skipped).
+
 Nothing here is on the reply path: ``submit`` only starts a task; the send of a revision waits until the candidate is
 quiet, so it never holds the driver's send lock when a turn commits. At most ``max_in_flight`` requests run at once, the
 rest wait their turn. A failure (an error code, 429, a timeout) only costs that turn its revision: it keeps the live
@@ -14,14 +18,18 @@ still not deleted then are appended to the pending-delete file (``STT_REPORT_PEN
 sweeps that file in the background (claims the ids, deletes them, adds back the ones AssemblyAI still holds).
 
 On only for an AI-mode Vietnamese session with ``STT_REPORT_BATCH`` and ``ASSEMBLYAI_API_KEY`` set, and the whole-turn
-audio kept (``stt_whole_turn``). Logs carry codes, counts, sizes and times only, never the candidate's words.
+STT on (``stt_whole_turn``: the gate as it was when that buffer was the audio; kept). Logs carry codes, counts, sizes and
+times only, never the candidate's words.
 """
 import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
 
+from livekit import rtc
+
 from app.agents.interview.orchestrator_path import _EVENT_ID_UNSAFE
+from app.agents.interview.voice.turn_audio import join_turn_audio
 from app.config import settings
 from app.infra.stt.assemblyai import AssemblyAIClient, ReportSttError
 from app.infra.stt.pending_deletes import LOCK_WAIT_S, PendingDeletes
@@ -43,6 +51,7 @@ FILE_OP_WAIT_S = LOCK_WAIT_S + 0.5  # the close waits this long for a sweep's fi
 MAX_IN_FLIGHT = 2  # requests to AssemblyAI at once per worker (the trial account limits concurrency)
 REVISION_MAX_CHARS = 4000  # ``TranscriptRevised.text`` max_length on the server
 QUIET_POLL_S = 0.25  # a revision waiting for the candidate to be quiet looks again this often
+MAX_REPORT_AUDIO_S = 90.0  # a turn with more audio is not sent (as the whole-turn STT's MAX_TURN_AUDIO_S)
 _REF_JOB_MAX = 64  # job id part of a ref: ``<job>-t<n>`` stays inside the 80 chars of ``PART_REF_PATTERN``
 
 Send = Callable[[dict], Awaitable[object]]
@@ -104,13 +113,13 @@ class ReportTranscriber:
         """The session vocabulary (the driver's terms), sent as keyterms with every request from now on."""
         self._keyterms = list(terms)
 
-    def submit(self, ref: str, ogg: bytes) -> None:
-        """Re-transcribe one committed turn (its ogg) in the background. Never waits, never raises."""
+    def submit(self, ref: str, frames: list[rtc.AudioFrame]) -> None:
+        """Re-transcribe one committed turn (its segments' audio) in the background. Never waits, never raises."""
         try:
             if self._closed:
                 logger.info("report stt: skipped (closed)")
                 return
-            self._spawn(self._turn(ref, ogg))
+            self._spawn(self._turn(ref, frames))
         except Exception as exc:  # noqa: BLE001 - a bug here must never cost the candidate's turn
             logger.warning("report stt: skipped (%s)", type(exc).__name__)
 
@@ -213,9 +222,15 @@ class ReportTranscriber:
         self._cancelled.add(task)
         task.add_done_callback(self._cancelled.discard)
 
-    async def _turn(self, ref: str, ogg: bytes) -> None:
-        """One turn: its request (in a slot), then its revision, sent after the slot is free."""
+    async def _turn(self, ref: str, frames: list[rtc.AudioFrame]) -> None:
+        """One turn, in a slot (in submit order, at most ``max_in_flight`` at once): its audio encoded in a thread, its
+        request; then its revision, sent after the slot is free."""
         async with self._slots:
+            try:
+                ogg = await asyncio.to_thread(join_turn_audio, frames)
+            except Exception as exc:  # noqa: BLE001 - a bad frame must cost only this turn's revision
+                logger.info("report stt: failed (%s)", type(exc).__name__)
+                return
             started = self._clock()
             try:
                 text = await self._client.transcribe(ogg, list(self._keyterms), language="vi")

@@ -25,15 +25,14 @@ def _build_asr_fixer(language: str | None) -> AsrFixer | None:
                     llm_timeout_s=settings.asr_fix_llm_timeout_s)
 
 
-def _build_turn_stt(language: str | None, *, keep_audio: bool = False) -> TurnTranscriber | None:
+def _build_turn_stt(language: str | None) -> TurnTranscriber | None:
     """The whole-turn re-transcription of a session (``stt_whole_turn``; None when off). Its client is its own, never
     the session's STT (so it never counts as a segment in flight, and its errors never reach the session's STT error
     count), on the same endpoint, model and language. The vocabulary prompt reaches it through ``_vocabulary_handler``
-    (layer 1: a fixer and a prompt style other than "off"); otherwise it sends none. ``keep_audio``: each take keeps
-    the turn's audio for the report STT."""
+    (layer 1: a fixer and a prompt style other than "off"); otherwise it sends none."""
     if not settings.stt_whole_turn:
         return None
-    return TurnTranscriber(build_whole_turn_client(settings, language), keep_audio=keep_audio)
+    return TurnTranscriber(build_whole_turn_client(settings, language))
 
 
 def _whole_turn_client(turn_stt: TurnTranscriber | None) -> WholeTurnClient | None:

@@ -8,10 +8,12 @@ import asyncio
 import fcntl
 import json
 import logging
+import re
 import threading
 
 import httpx
 import pytest
+from livekit import rtc
 
 from app.agents.interview.voice import report_stt as rs
 from app.agents.interview.voice.report_stt import ReportTranscriber, TurnRefs, build_report_stt, quiet_send
@@ -22,7 +24,14 @@ from test.interview.unit.test_assemblyai_client import Aai
 
 LOGGER = "interview-agent"
 SECRET = "noi dung bi mat cua ung vien"  # the candidate's words: never in a log line
-OGG = b"OggS" + bytes(2044)  # 2 KB
+
+
+def _frame(seconds: float = 0.5, rate: int = 16000) -> rtc.AudioFrame:
+    n = round(rate * seconds)
+    return rtc.AudioFrame(data=bytes(n * 2), sample_rate=rate, num_channels=1, samples_per_channel=n)
+
+
+FRAMES = [_frame()]  # one segment's audio: the agent's turn
 
 
 class FakeClient:
@@ -103,13 +112,14 @@ async def _settle(rt: ReportTranscriber) -> None:
 async def test_submit_sends_revision_with_ref(caplog):
     client, sent = FakeClient(f"  {SECRET} "), Sent()
     rt = ReportTranscriber(client, sent)
-    assert rt.submit("job1-t1", OGG) is None  # never waits, returns nothing
+    assert rt.submit("job1-t1", FRAMES) is None  # never waits, returns nothing
     assert sent.events == []  # nothing has run yet: the commit path saw no work
     await _settle(rt)
     assert sent.events == [{"type": "transcript_revised", "ref": "job1-t1", "text": SECRET}]
-    assert client.calls == [(OGG, [], "vi")]
+    ((audio, terms, language),) = client.calls
+    assert audio.startswith(b"OggS") and terms == [] and language == "vi"  # the turn's audio, as ogg/opus
     ok = [line for line in _lines(caplog) if line.startswith("report stt: ok ")]
-    assert len(ok) == 1 and ok[0].endswith(" ms, 2 KB")
+    assert len(ok) == 1 and re.fullmatch(r"report stt: ok \d+ ms, \d+ KB", ok[0])
     _no_words(caplog)
 
 
@@ -119,7 +129,7 @@ async def test_submit_sends_revision_with_ref(caplog):
 async def test_empty_or_hallucinated_text_sends_nothing(text, reason, caplog):
     sent = Sent()
     rt = ReportTranscriber(FakeClient(text), sent)
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     await _settle(rt)
     assert sent.events == []
     assert f"report stt: skipped ({reason})" in _lines(caplog)
@@ -128,7 +138,7 @@ async def test_empty_or_hallucinated_text_sends_nothing(text, reason, caplog):
 async def test_a_text_of_exactly_the_cap_is_sent():
     sent = Sent()
     rt = ReportTranscriber(FakeClient("a" * 4000), sent)
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     await _settle(rt)
     assert len(sent.events) == 1 and len(sent.events[0]["text"]) == 4000
 
@@ -140,7 +150,7 @@ async def test_a_text_of_exactly_the_cap_is_sent():
 async def test_client_error_sends_nothing_and_does_not_raise(error, code, caplog):
     sent = Sent()
     rt = ReportTranscriber(FakeClient(error=error), sent)
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     await _settle(rt)
     assert sent.events == []
     assert f"report stt: failed ({code})" in _lines(caplog)
@@ -149,7 +159,7 @@ async def test_client_error_sends_nothing_and_does_not_raise(error, code, caplog
 
 async def test_a_failed_or_refused_send_is_logged_and_does_not_raise(caplog):
     rt = ReportTranscriber(FakeClient(), Sent(reply=False))
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     await _settle(rt)
     assert "report stt: revision not sent" in _lines(caplog)
 
@@ -157,12 +167,12 @@ async def test_a_failed_or_refused_send_is_logged_and_does_not_raise(caplog):
         raise RuntimeError(SECRET)
 
     rt = ReportTranscriber(FakeClient(), boom)
-    rt.submit("job1-t2", OGG)
+    rt.submit("job1-t2", FRAMES)
     await _settle(rt)
     assert "report stt: revision not sent (RuntimeError)" in _lines(caplog)
 
     rt = ReportTranscriber(FakeClient(), Sent(reply={"state": "evaluating", "rejected": "transcript_revised"}))
-    rt.submit("job1-t3", OGG)
+    rt.submit("job1-t3", FRAMES)
     await _settle(rt)
     assert "report stt: revision rejected" in _lines(caplog)
     _no_words(caplog)
@@ -173,21 +183,22 @@ async def test_at_most_two_in_flight():
     client, sent = FakeClient(gate=gate), Sent()
     rt = ReportTranscriber(client, sent)
     for n in range(5):
-        rt.submit(f"job1-t{n + 1}", OGG)
+        rt.submit(f"job1-t{n + 1}", FRAMES)
     await asyncio.sleep(0.05)
     assert client.running == 2 and len(client.calls) == 2  # the other three wait their turn
     gate.set()
     await _settle(rt)
     assert client.peak == 2 and len(client.calls) == 5
-    assert [e["ref"] for e in sent.events] == [f"job1-t{n + 1}" for n in range(5)]
+    # two requests in flight finish in any order (each turn's audio is encoded in its own thread first)
+    assert sorted(e["ref"] for e in sent.events) == [f"job1-t{n + 1}" for n in range(5)]
 
 
 async def test_drain_waits_then_cancels_after_timeout(caplog):
     client, sent = FakeClient(gate=asyncio.Event()), Sent()  # AssemblyAI never answers
     rt = ReportTranscriber(client, sent)
-    rt.submit("job1-t1", OGG)
-    rt.submit("job1-t2", OGG)
-    rt.submit("job1-t3", OGG)
+    rt.submit("job1-t1", FRAMES)
+    rt.submit("job1-t2", FRAMES)
+    rt.submit("job1-t3", FRAMES)
     loop = asyncio.get_running_loop()
     started = loop.time()
     await asyncio.wait_for(rt.drain(0.1), 1.0)
@@ -195,7 +206,7 @@ async def test_drain_waits_then_cancels_after_timeout(caplog):
     assert _lines(caplog)[-1] == "report stt: drain 0/3"
     await asyncio.sleep(0.01)
     assert client.running == 0 and sent.events == []  # cancelled: nothing more is sent
-    rt.submit("job1-t4", OGG)  # after the drain nothing new starts
+    rt.submit("job1-t4", FRAMES)  # after the drain nothing new starts
     assert "report stt: skipped (closed)" in _lines(caplog)
     await rt.aclose()
     assert client.closed
@@ -204,8 +215,8 @@ async def test_drain_waits_then_cancels_after_timeout(caplog):
     caplog.clear()
     client, sent = FakeClient(), Sent()
     rt = ReportTranscriber(client, sent)
-    rt.submit("job1-t1", OGG)
-    rt.submit("job1-t2", OGG)
+    rt.submit("job1-t1", FRAMES)
+    rt.submit("job1-t2", FRAMES)
     await asyncio.wait_for(rt.drain(1.0), 2.0)
     assert len(sent.events) == 2 and _lines(caplog)[-1] == "report stt: drain 2/2"
 
@@ -219,7 +230,7 @@ async def test_drain_waits_then_cancels_after_timeout(caplog):
 async def test_aclose_cancels_what_is_left_and_closes_the_client():
     client = FakeClient(gate=asyncio.Event())
     rt = ReportTranscriber(client, Sent())
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     await asyncio.sleep(0.01)
     await asyncio.wait_for(rt.aclose(), 2.0)
     assert client.running == 0 and client.closed
@@ -229,13 +240,13 @@ async def test_keyterms_passed_to_client():
     client = FakeClient()
     rt = ReportTranscriber(client, Sent())
     rt.set_keyterms(["FastAPI", "Redis"])
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     await _settle(rt)
     rt2 = ReportTranscriber(client, Sent())
     terms = ["PostgreSQL"]
     rt2.set_keyterms(terms)
     terms.append("later")  # the caller's list is copied
-    rt2.submit("job1-t2", OGG)
+    rt2.submit("job1-t2", FRAMES)
     await _settle(rt2)
     assert [c[1] for c in client.calls] == [["FastAPI", "Redis"], ["PostgreSQL"]]
 
@@ -248,8 +259,69 @@ async def test_submit_never_raises(monkeypatch, caplog):
         raise RuntimeError("no loop")
 
     monkeypatch.setattr(rt, "_spawn", broken)
-    assert rt.submit("job1-t1", OGG) is None
+    assert rt.submit("job1-t1", FRAMES) is None
     assert "report stt: skipped (RuntimeError)" in _lines(caplog)
+
+
+
+async def test_submit_frames_encoded_off_loop_and_uploaded(monkeypatch):
+    """The turn's frames are joined and encoded in a thread, inside the turn's task: the upload gets one ogg/opus."""
+    seen: list[bool] = []
+    real = rs.join_turn_audio
+
+    def join(frames):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return real(frames)
+
+    monkeypatch.setattr(rs, "join_turn_audio", join)
+    client, sent = FakeClient(), Sent()
+    rt = ReportTranscriber(client, sent)
+    rt.submit("job1-t1", [_frame(1.0, 24000), _frame(1.0, 24000)])
+    assert seen == []  # nothing encoded in submit (the commit path)
+    await _settle(rt)
+    assert seen == [False]  # off the event loop's thread
+    assert client.calls[0][0].startswith(b"OggS") and len(sent.events) == 1
+
+
+async def test_encode_error_costs_only_that_turn(monkeypatch, caplog):
+    real = rs.join_turn_audio
+
+    def join(frames):
+        if frames == ["bad"]:
+            raise ValueError(SECRET)
+        return real(frames)
+
+    monkeypatch.setattr(rs, "join_turn_audio", join)
+    client, sent = FakeClient(), Sent()
+    rt = ReportTranscriber(client, sent)
+    rt.submit("job1-t1", ["bad"])
+    rt.submit("job1-t2", FRAMES)
+    await _settle(rt)
+    assert [e["ref"] for e in sent.events] == ["job1-t2"] and len(client.calls) == 1
+    assert "report stt: failed (ValueError)" in _lines(caplog)
+    _no_words(caplog)
+
+
+async def test_drain_covers_turn_still_encoding(monkeypatch, caplog):
+    encoding, release = threading.Event(), threading.Event()
+    real = rs.join_turn_audio
+
+    def slow_join(frames):
+        encoding.set()
+        release.wait(2.0)
+        return real(frames)
+
+    monkeypatch.setattr(rs, "join_turn_audio", slow_join)
+    sent = Sent()
+    rt = ReportTranscriber(FakeClient(), sent)
+    rt.submit("job1-t1", FRAMES)
+    await asyncio.wait_for(asyncio.to_thread(encoding.wait, 2.0), 2.0)
+    drain = asyncio.create_task(rt.drain(2.0))
+    await asyncio.sleep(0.05)
+    assert not drain.done()  # the drain waits for the turn still encoding
+    release.set()
+    await asyncio.wait_for(drain, 3.0)
+    assert len(sent.events) == 1 and _lines(caplog)[-1] == "report stt: drain 1/1"
 
 
 # ---------- refs ----------
@@ -453,7 +525,7 @@ async def test_drain_cancels_the_request_cleanup_deletes_and_no_revision_is_sent
     client = AssemblyAIClient("key", poll_s=0.005, transport=httpx.MockTransport(aai))
     sent = Sent()
     rt = ReportTranscriber(client, sent, pending=_pending(tmp_path))
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     while not aai.status:
         await asyncio.sleep(0.005)
     loop = asyncio.get_running_loop()
@@ -476,7 +548,7 @@ async def test_a_cleanup_unfinished_at_close_goes_to_the_pending_file(tmp_path, 
     aai = Aai()
     client = AssemblyAIClient("key", poll_s=0.005, transport=httpx.MockTransport(aai))
     rt = ReportTranscriber(client, Sent(), pending=_pending(tmp_path))
-    rt.submit("job1-t1", OGG)
+    rt.submit("job1-t1", FRAMES)
     while not aai.status:
         await asyncio.sleep(0.005)
     await rt.drain(0.0)

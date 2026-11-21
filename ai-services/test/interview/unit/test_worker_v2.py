@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from livekit import rtc
 from livekit.agents import AutoSubscribe
 
 from app.agents.interview import agent as agent_mod
@@ -1302,6 +1303,12 @@ def report_setup(monkeypatch, script=None, aai=None):
     return client, ctx, session, aai, box
 
 
+def _turn_frames() -> list:
+    """One turn's audio as the voice agent submits it: its segments' frames."""
+    n = 8000
+    return [rtc.AudioFrame(data=bytes(n * 2), sample_rate=16000, num_channels=1, samples_per_channel=n)]
+
+
 def _leave(ctx, session) -> None:
     del ctx.room.remote_participants[CAND]
     ctx.room.emit("participant_disconnected", person(CAND, reason=CLIENT_INITIATED))
@@ -1315,7 +1322,7 @@ async def test_leave_drains_report_stt_before_worker_closed(monkeypatch, caplog)
     await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
     report = box["report"]
     await until(lambda: report._keyterms == ["FastAPI", "Redis"])  # the session vocabulary reaches the keyterms
-    report.submit("AJ_job-1-t1", b"OggS-turn")
+    report.submit("AJ_job-1-t1", _turn_frames())
     await until(lambda: aai.calls)
     assert aai.calls == [["FastAPI", "Redis"]]
     _leave(ctx, session)
@@ -1342,7 +1349,7 @@ async def test_drain_bounded_when_assemblyai_hangs(monkeypatch, caplog):
     client, ctx, session, aai, box = report_setup(monkeypatch)
     task = run(ctx)
     await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
-    box["report"].submit("AJ_job-1-t1", b"OggS-turn")
+    box["report"].submit("AJ_job-1-t1", _turn_frames())
     await until(lambda: aai.calls)
     _leave(ctx, session)
     await finish(task)  # never set: AssemblyAI hangs for ever
@@ -1383,7 +1390,7 @@ async def test_the_cleanup_window_never_delays_worker_closed(monkeypatch, caplog
     client, ctx, session, aai, box = report_setup(monkeypatch, aai=aai)
     task = run(ctx)
     await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
-    box["report"].submit("AJ_job-1-t1", b"OggS-turn")
+    box["report"].submit("AJ_job-1-t1", _turn_frames())
     await until(lambda: aai.calls)
     _leave(ctx, session)
     await until(lambda: "worker_closed" in types(client))
@@ -1405,7 +1412,7 @@ async def test_entrypoint_cancelled_in_the_drain_still_sends_worker_closed(monke
     client, ctx, session, aai, box = report_setup(monkeypatch, aai=aai)
     task = run(ctx)
     await until(lambda: "candidate_rejoined" in types(client) and box.get("report") is not None)
-    box["report"].submit("AJ_job-1-t1", b"OggS-turn")
+    box["report"].submit("AJ_job-1-t1", _turn_frames())
     await until(lambda: aai.calls)
     _leave(ctx, session)
     await until(lambda: box["report"]._drained_at is not None)  # in the drain
@@ -1432,14 +1439,14 @@ async def test_a_turn_carries_its_ref_while_assemblyai_hangs(monkeypatch, caplog
         "candidate_spoke": [view("in_qa", [{"say": "Cảm ơn bạn"}])]})
     task = run(ctx)
     await until(lambda: "candidate_rejoined" in types(client) and box.get("voice") is not None)
-    box["report"].submit("AJ_job-1-t0", b"OggS-earlier")  # hangs for ever
+    box["report"].submit("AJ_job-1-t0", _turn_frames())  # hangs for ever
     await until(lambda: aai.calls)
-    box["voice"].deliver_turn("em chào anh")  # no take before it: no audio, the ref still goes
+    box["voice"].deliver_turn("em chào anh")  # no FINAL held before it: no audio, the ref still goes
     await until(lambda: "candidate_spoke" in types(client))
     (spoke,) = [e for e in client.events if e["type"] == "candidate_spoke"]
     assert spoke["text"] == "em chào anh" and spoke["parts"] == [{"ref": "AJ_job-1-t1", "text": "em chào anh"}]
     await until(lambda: "Cảm ơn bạn" in session.said)
-    assert "report stt: skipped (no_audio)" in [r.getMessage() for r in caplog.records]
+    assert "report stt: skipped (no_finals)" in [r.getMessage() for r in caplog.records]
     session.emit("close", None)
     await finish(task)
 

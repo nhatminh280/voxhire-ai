@@ -867,36 +867,39 @@ async def test_the_guard_never_awaits(monkeypatch):
     assert got == [(_livekit_text(*GUARD_TURN), "no-asr")]
 
 
-# ---------- report STT: every committed turn gets a ref; its audio goes to AssemblyAI only when it is the turn's ----------
+# ---------- report STT: every committed turn gets a ref; its own segments' audio goes to AssemblyAI ----------
 
-class AudioTurnStt(FakeTurnStt):
-    """``FakeTurnStt`` that also keeps each take's audio (``ogg-<n>``, n = the take's number) for one ``take_audio``."""
+def _afr(seconds: float = 0.5, rate: int = 16000) -> rtc.AudioFrame:
+    """One segment's audio as the probe keeps it (``combine_audio_frames`` of the request's buffer)."""
+    n = round(rate * seconds)
+    return rtc.AudioFrame(data=bytes(n * 2), sample_rate=rate, num_channels=1, samples_per_channel=n)
 
-    def __init__(self, whole: str | None = None) -> None:
-        super().__init__(whole)
-        self.takes = 0
-        self.kept: bytes | None = None
 
-    def take(self) -> WholeTurn | None:
-        self.takes += 1
-        self.kept = f"ogg-{self.takes}".encode()
-        return super().take()
+class AudioProbe(FakeProbe):
+    """``FakeProbe`` that also hands out each result's audio once (``audios``: result number -> frame) and records
+    the numbers popped; ``keep_audio`` as the agent sets it."""
 
-    def take_audio(self) -> bytes | None:
-        kept, self.kept = self.kept, None
-        return kept
+    def __init__(self, audios: dict | None = None, **kw) -> None:
+        super().__init__(**kw)
+        self.audios = dict(audios or {})
+        self.keep_audio = False
+        self.pops: list[int] = []
+
+    def pop_audio(self, n: int):
+        self.pops.append(n)
+        return self.audios.pop(n, None)
 
 
 class FakeReport:
-    """The ``ReportTranscriber`` as the agent sees it: ``submit`` records; ``block`` makes it never return (a submit
-    that waited would hang the commit)."""
+    """The ``ReportTranscriber`` as the agent sees it: ``submit`` records; ``block`` makes it raise (a submit that ran
+    on the commit path would then break the turn)."""
 
     def __init__(self, block: bool = False) -> None:
-        self.submitted: list[tuple[str, bytes]] = []
+        self.submitted: list[tuple[str, list]] = []
         self.block = block
 
-    def submit(self, ref: str, ogg: bytes) -> None:
-        self.submitted.append((ref, ogg))
+    def submit(self, ref: str, frames: list) -> None:
+        self.submitted.append((ref, frames))
         if self.block:
             raise AssertionError("submit ran on the commit path")
 
@@ -916,69 +919,88 @@ def _report_lines(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.getMessage().startswith("report stt:")]
 
 
-async def test_committed_turn_gets_a_ref_and_submits_audio(monkeypatch, caplog):
+A1, A2, A3 = _afr(0.5), _afr(0.7), _afr(0.9)
+
+
+async def test_turn_submits_its_finals_audio_in_order(monkeypatch, caplog):
     _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
     got, report = [], FakeReport()
-    turn_stt = AudioTurnStt(WHOLE)
-    voice = _rvoice(turn_stt, got, report)
+    probe = AudioProbe({1: A1, 2: A2})
+    turn_stt = FakeTurnStt(WHOLE)
+    voice = _rvoice(turn_stt, got, report, segment_stt=probe)
+    assert probe.keep_audio is True  # the report STT is on: the probe keeps each segment's audio
     await _run(voice)
     await _turn(voice, _livekit_text(SEG1, SEG2))
     assert got == [(WHOLE, "no-asr", "job1-t1")]  # the whole-turn words go on, with the turn's ref
-    assert report.submitted == [("job1-t1", b"ogg-1")]
+    assert report.submitted == [("job1-t1", [A1, A2])]  # the audio of the turn's own FINALs, in order
     # the next turn: the next ref, its own audio
     _script(monkeypatch, _seg(" xin chào") + _seg(" anh"))
+    probe.audios, probe.finals_out = {3: A3, 4: A1}, 2  # the probe counted the first stream's two results
     turn_stt.whole = "xin chào anh ạ"
     await _run(voice)
     await _turn(voice, "xin chào anh")
     assert got[-1] == ("xin chào anh ạ", "no-asr", "job1-t2")
-    assert report.submitted[-1] == ("job1-t2", b"ogg-2")
+    assert report.submitted[-1] == ("job1-t2", [A3, A1])
+    assert probe.pops == [1, 2, 3, 4]
     assert _report_lines(caplog) == []  # a submitted turn logs nothing here (the transcriber logs its outcome)
 
 
 async def test_with_the_fixer_the_ref_goes_with_the_asr_trail(monkeypatch):
     _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
     got, report = [], FakeReport()
-    voice = _rvoice(AudioTurnStt(None), got, report, fixer=FakeFixer())
+    voice = _rvoice(FakeTurnStt(None), got, report, fixer=FakeFixer(), segment_stt=AudioProbe({1: A1, 2: A2}))
     await _run(voice)
     fixed = _livekit_text(" em dùng FastAPI", SEG2)
     await _turn(voice, fixed)
     text, asr, ref = got[0]
     assert text == fixed and len(asr) == 2 and ref == "job1-t1"
-    assert report.submitted == [("job1-t1", b"ogg-1")]
+    assert report.submitted == [("job1-t1", [A1, A2])]
 
 
-async def test_pending_turn_is_not_submitted(monkeypatch, caplog):
+async def test_the_finals_number_is_taken_before_its_fix(monkeypatch):
+    """The FINAL's number is read before the fix is awaited: a FINAL of a later stream counted meanwhile (the probe
+    moves on) does not shift it."""
+    _script(monkeypatch, _seg(SEG1))
+    got, report = [], FakeReport()
+    fixer = FakeFixer()
+    fixer.gate = asyncio.Event()
+    probe = AudioProbe({1: A1, 2: A2})
+    voice = _rvoice(FakeTurnStt(None), got, report, fixer=fixer, segment_stt=probe)
+    run = asyncio.create_task(_run(voice))
+    await asyncio.sleep(0.01)
+    assert probe.pops == [1]  # popped as the FINAL arrived, before its fix
+    fixer.gate.set()
+    await asyncio.wait_for(run, WAIT)
+    await _turn(voice, "em dùng FastAPI")
+    assert report.submitted == [("job1-t1", [A1])]
+
+
+async def test_turn_committed_while_next_words_on_way_still_submitted(monkeypatch, caplog):
+    """Live m-stt5b: the candidate paused mid-answer, LiveKit committed the turn while the next segment's request was
+    still running (formerly ``pending``, skipped). Each turn now sends the audio of its own FINALs."""
     _script(monkeypatch, _seg(" em chào anh") + [_ev(_S), _ev(_E), _fin(" em là Minh")])
     got, report = [], FakeReport()
-    probe = FakeProbe(in_flight=1, finals_out=1)  # the last segment's words are still on their way
-    voice = _rvoice(AudioTurnStt("em chào anh em là Minh"), got, report, segment_stt=probe)
+    probe = AudioProbe({1: A1, 2: A2})
+    voice = _rvoice(FakeTurnStt("em chào anh em là Minh"), got, report, segment_stt=probe)
     gen = voice.stt_node(None, None)
     for _ in range(5):
         await gen.__anext__()
+    probe.in_flight = 1  # the last segment's words are on their way
     await _turn(voice, "em chào anh")
-    assert got == [("em chào anh", "no-asr", "job1-t1")]  # the ref still goes (the turn keeps the live text)
-    assert report.submitted == []  # its audio holds words the turn does not
-    assert _report_lines(caplog) == ["report stt: skipped (pending)"]
-    await gen.aclose()
+    assert got == [("em chào anh", "no-asr", "job1-t1")]
+    assert report.submitted == [("job1-t1", [A1])]
+    assert "turn stt: whole not used (pending)" in [r.getMessage() for r in caplog.records]  # unchanged
+    probe.in_flight, probe.finals_out = 0, 2
+    _ = [e async for e in gen]  # segment 2's FINAL arrives: the next turn
+    await _turn(voice, "em là Minh")
+    assert got[-1] == ("em là Minh", "no-asr", "job1-t2")
+    assert report.submitted[-1] == ("job1-t2", [A2])
+    assert _report_lines(caplog) == []
 
 
-async def test_pending_turn_without_a_whole_turn_text_is_not_submitted_either(monkeypatch, caplog):
-    """The audio check does not depend on the whole-turn text: no run (one segment) is no reason to send it."""
-    _script(monkeypatch, _seg(" em chào anh") + [_ev(_S), _ev(_E), _fin(" em là Minh")])
-    got, report = [], FakeReport()
-    voice = _rvoice(AudioTurnStt(None), got, report, segment_stt=FakeProbe(in_flight=1, finals_out=1))
-    gen = voice.stt_node(None, None)
-    for _ in range(5):
-        await gen.__anext__()
-    await _turn(voice, "em chào anh")
-    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == []
-    assert _report_lines(caplog) == ["report stt: skipped (pending)"]
-    await gen.aclose()
-
-
-async def test_late_start_turn_is_not_submitted(monkeypatch, caplog):
-    turn_stt = AudioTurnStt("em chào anh")
-    probe = FakeProbe()
+async def test_late_start_buffer_turn_still_submitted(monkeypatch, caplog):
+    turn_stt = FakeTurnStt("em chào anh")
+    probe = AudioProbe({1: A1, 2: A2, 3: A3})
     _script(monkeypatch, _seg(" em chào anh") + [_ev(_S), _ev(_E)] + _seg(" em là Minh") + _seg(" năm nay hai mươi"))
     got, report = [], FakeReport()
     voice = _rvoice(turn_stt, got, report, segment_stt=probe)
@@ -987,129 +1009,169 @@ async def test_late_start_turn_is_not_submitted(monkeypatch, caplog):
         await gen.__anext__()
     probe.in_flight, probe.finals_out = 1, 1
     await _turn(voice, "em chào anh")  # pending
-    probe.in_flight, probe.finals_out = 0, 3
+    probe.in_flight, probe.finals_out = 0, 3  # the empty segment counted nothing
     _ = [e async for e in gen]
-    await _turn(voice, "em là Minh năm nay hai mươi")  # its buffer began while words were on their way
+    turn_stt.whole = "em là Minh năm nay hai mươi"
+    await _turn(voice, "em là Minh năm nay hai mươi")  # its whole-turn buffer began while words were on their way
     assert [g[2] for g in got] == ["job1-t1", "job1-t2"]
-    assert report.submitted == []
-    assert _report_lines(caplog) == ["report stt: skipped (pending)", "report stt: skipped (late_start)"]
+    assert report.submitted == [("job1-t1", [A1]), ("job1-t2", [A2, A3])]
+    assert "turn stt: whole not used (late_start)" in [r.getMessage() for r in caplog.records]  # unchanged
+    assert _report_lines(caplog) == []
 
 
-async def test_a_turn_taken_while_the_candidate_speaks_again_is_not_submitted(monkeypatch, caplog):
-    """A VAD segment is open as the turn is taken: the buffer may hold the start of the next utterance, so its audio
-    is not this turn's. The ref still goes (the turn keeps the live text)."""
+async def test_a_turn_taken_while_the_candidate_speaks_again_is_submitted(monkeypatch, caplog):
+    """A VAD segment is open as the turn is taken (formerly ``speaking``): the next utterance's audio is not in the
+    turn's own segments, so its audio goes."""
     _script(monkeypatch, _seg(" em chào anh") + [_ev(_S)])
     got, report = [], FakeReport()
-    voice = _rvoice(AudioTurnStt(None), got, report)
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1}))
     gen = voice.stt_node(None, None)
     for _ in range(4):  # START, END, FINAL, then the next START: a segment is open
         await gen.__anext__()
     assert voice._speech_open_at is not None
     await _turn(voice, "em chào anh")
-    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == []
-    assert _report_lines(caplog) == ["report stt: skipped (speaking)"]
+    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == [("job1-t1", [A1])]
+    assert _report_lines(caplog) == []
     await gen.aclose()
 
 
-async def test_split_turn_is_not_submitted(monkeypatch, caplog):
+async def test_a_final_held_for_the_next_turn_goes_with_it(monkeypatch, caplog):
+    """Formerly ``split`` (the second FINAL's audio was in this turn's buffer): each turn now has its own audio."""
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
     got, report = [], FakeReport()
-    voice = _rvoice(AudioTurnStt(None), got, report)
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
     await _run(voice)
-    await _turn(voice, "em chào anh")  # the second FINAL is held for the next turn, its audio is in this buffer
-    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == []
-    assert _report_lines(caplog) == ["report stt: skipped (split)"]
+    await _turn(voice, "em chào anh")
+    await _turn(voice, "em là Minh")
+    assert report.submitted == [("job1-t1", [A1]), ("job1-t2", [A2])]
+    assert _report_lines(caplog) == []
 
 
-async def test_other_turn_turn_is_not_submitted(monkeypatch, caplog):
-    turn_stt = AudioTurnStt()
+async def test_a_turn_with_a_final_from_an_earlier_buffer_is_submitted(monkeypatch, caplog):
+    """Formerly ``other_turn`` (one FINAL's audio went to an earlier whole-turn buffer): the FINALs carry their own."""
     _script(monkeypatch, _seg(" chuyện cũ"))
     got, report = [], FakeReport()
-    voice = _rvoice(turn_stt, got, report)
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2, 3: A3}))
     await _run(voice)
     await _turn(voice, "")  # LiveKit committed nothing: no ref, nothing to send
     assert got == [("", "no-asr", None)] and report.submitted == []
     _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
+    voice._segment_stt.finals_out = 1
     await _run(voice)
-    await _turn(voice, "chuyện cũ em chào anh em là Minh")  # one FINAL's audio went with the earlier buffer
+    await _turn(voice, "chuyện cũ em chào anh em là Minh")
     assert got[-1] == ("chuyện cũ em chào anh em là Minh", "no-asr", "job1-t1")
-    assert report.submitted == []
-    assert _report_lines(caplog) == ["report stt: skipped (other_turn)"]
-
-
-@pytest.mark.parametrize("whole", [None, "em chào anh em là Minh"], ids=["single_or_late", "guard_short"])
-async def test_fallback_single_and_guard_turns_are_submitted(monkeypatch, caplog, whole):
-    """No whole-turn text in time (single, late, paused) or one the guard refused: the audio is still exactly the
-    turn's, so it goes."""
-    _script(monkeypatch, _seg(" " + GUARD_TURN[0]) + _seg(" " + GUARD_TURN[1]))
-    got, report = [], FakeReport()
-    voice = _rvoice(AudioTurnStt(whole), got, report)
-    await _run(voice)
-    await _turn(voice, _livekit_text(*GUARD_TURN))
-    assert got == [(_livekit_text(*GUARD_TURN), "no-asr", "job1-t1")]
-    assert report.submitted == [("job1-t1", b"ogg-1")]
+    assert report.submitted == [("job1-t1", [A1, A2, A3])]
     assert _report_lines(caplog) == []
 
 
-async def test_no_audio_and_hallucinated_turns(monkeypatch, caplog):
-    # no audio kept (a turn past 90 s): the ref goes, nothing is submitted
-    _script(monkeypatch, _seg(" em chào anh"))
+async def test_hallucinated_final_audio_not_attached_to_next(monkeypatch, caplog):
+    _script(monkeypatch, _seg(" Hãy đăng ký kênh để ủng hộ mình nhé!") + _seg(" em chào anh"))
     got, report = [], FakeReport()
-    turn_stt = AudioTurnStt()
-    turn_stt.take_audio = lambda: None
-    voice = _rvoice(turn_stt, got, report)
+    probe = AudioProbe({1: A1, 2: A2})
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=probe)
     await _run(voice)
     await _turn(voice, "em chào anh")
-    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == []
+    assert probe.pops == [1, 2]  # the dropped FINAL's audio was taken and discarded
+    assert report.submitted == [("job1-t1", [A2])]
+
+
+async def test_not_exact_run_skipped_split(monkeypatch, caplog):
+    """LiveKit's text is not an ordered run of the FINALs (a G2 commit with interim words): the turn may hold words
+    whose audio is not among the FINALs taken."""
+    _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
+    got, report = [], FakeReport()
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
+    await _run(voice)
+    await _turn(voice, "em chào anh à em là Minh")
+    assert got == [("em chào anh à em là Minh", "no-asr", "job1-t1")] and report.submitted == []
+    assert _report_lines(caplog) == ["report stt: skipped (split)"]
+
+
+async def test_final_without_audio_skipped_no_audio(monkeypatch, caplog):
+    _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
+    got, report = [], FakeReport()
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1}))  # none kept for result 2
+    await _run(voice)
+    await _turn(voice, "em chào anh em là Minh")
+    assert got == [("em chào anh em là Minh", "no-asr", "job1-t1")] and report.submitted == []
     assert _report_lines(caplog) == ["report stt: skipped (no_audio)"]
-    # a dropped (invented) turn reaches nobody: no ref, nothing submitted
+
+
+async def test_turn_over_90s_skipped_long(monkeypatch, caplog):
+    from app.agents.interview.voice.report_stt import MAX_REPORT_AUDIO_S
+
+    assert MAX_REPORT_AUDIO_S == 90.0
+    _script(monkeypatch, _seg(" em chào anh") + _seg(" em là Minh"))
+    got, report = [], FakeReport()
+    long1, long2 = _afr(50.0, 8000), _afr(40.5, 8000)
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: long1, 2: long2}))
+    await _run(voice)
+    await _turn(voice, "em chào anh em là Minh")
+    assert got == [("em chào anh em là Minh", "no-asr", "job1-t1")] and report.submitted == []
+    assert _report_lines(caplog) == ["report stt: skipped (long)"]
+    # exactly 90 s still goes
+    _script(monkeypatch, _seg(" xin chào") + _seg(" anh"))
+    voice._segment_stt.audios, voice._segment_stt.finals_out = {3: _afr(50.0, 8000), 4: _afr(40.0, 8000)}, 2
+    await _run(voice)
+    await _turn(voice, "xin chào anh")
+    assert [r for r, _ in report.submitted] == ["job1-t2"]
+
+
+async def test_turn_without_finals_skipped_no_finals(monkeypatch, caplog):
+    """LiveKit commits words the agent holds no FINAL for (they expired, were cleared): no audio is tied to them."""
+    _script(monkeypatch, _seg(" em chào anh"))
+    got, report = [], FakeReport()
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1}))
+    await _run(voice)
+    voice.clear_undelivered()  # the held FINAL is forgotten
+    await _turn(voice, "em chào anh")
+    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == []
+    assert _report_lines(caplog) == ["report stt: skipped (no_finals)"]
+
+
+async def test_hallucinated_turn_has_no_ref_and_submits_nothing(monkeypatch, caplog):
     _script(monkeypatch, _seg(" Cảm ơn các bạn") + _seg(" đã theo dõi."))
-    got.clear()
-    voice = _rvoice(AudioTurnStt(), got, report)
+    got, report = [], FakeReport()
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
     await _run(voice)
     await _turn(voice, "Cảm ơn các bạn đã theo dõi.")
-    assert got == [] and report.submitted == []
+    assert got == [] and report.submitted == []  # a dropped (invented) turn reaches nobody
 
 
 async def test_turn_commit_does_not_await_report_stt(monkeypatch):
-    """The submit (and the mux of the turn's audio) runs after the turn has been handed on: a submit that would block
-    the loop for ever is never reached inside on_user_turn_completed, which finishes in one step."""
+    """The submit runs after the turn has been handed on: a submit that would break the commit is never reached inside
+    on_user_turn_completed, which finishes in one step."""
     _script(monkeypatch, _seg(" " + GUARD_TURN[0]) + _seg(" " + GUARD_TURN[1]))
     got, report = [], FakeReport(block=True)
-    turn_stt = AudioTurnStt()
-    muxed: list[int] = []
-    real = turn_stt.take_audio
-    turn_stt.take_audio = lambda: muxed.append(1) or real()
-    voice = _rvoice(turn_stt, got, report)
+    voice = _rvoice(FakeTurnStt(None), got, report, segment_stt=AudioProbe({1: A1, 2: A2}))
     await _run(voice)
     coro = voice.on_user_turn_completed(None, SimpleNamespace(text_content=_livekit_text(*GUARD_TURN)))
     with pytest.raises(StopIteration):
         coro.send(None)  # done in one step: nothing awaited
-    assert muxed == [] and report.submitted == []  # neither ran on the commit path
+    assert report.submitted == []  # not on the commit path
     await asyncio.sleep(0)  # the turn's own task runs first, then the submit
     await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), WAIT)
     assert got == [(_livekit_text(*GUARD_TURN), "no-asr", "job1-t1")]
-    assert muxed == [1] and report.submitted == [("job1-t1", b"ogg-1")]  # the blocking submit raised: caught
+    assert report.submitted == [("job1-t1", [A1, A2])]  # the blocking submit raised: caught
 
 
 async def test_report_off_sends_no_ref(monkeypatch):
     """Without the report STT the agent is exactly as before: no ref, ``on_turn`` with its old arguments."""
     _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
     got: list = []
-    voice = _voice(AudioTurnStt(WHOLE), got)
+    voice = _voice(FakeTurnStt(WHOLE), got)
     await _run(voice)
     await _turn(voice, _livekit_text(SEG1, SEG2))
     assert got == [(WHOLE, "no-asr")]
 
 
-async def test_a_turn_none_of_whose_finals_is_held_is_not_submitted(monkeypatch, caplog):
-    """LiveKit commits words the agent holds no FINAL for (they expired, the buffer was reset): nothing ties the
-    buffer's audio to them, so it is not sent."""
-    _script(monkeypatch, _seg(" em chào anh"))
-    got, report = [], FakeReport()
-    voice = _rvoice(AudioTurnStt(), got, report)
+async def test_report_off_probe_keeps_nothing(monkeypatch):
+    _script(monkeypatch, _seg(SEG1) + _seg(SEG2))
+    got: list = []
+    probe = AudioProbe({1: A1, 2: A2})
+    voice = _voice(FakeTurnStt(None), got, segment_stt=probe)
     await _run(voice)
-    voice.clear_undelivered()  # the held FINAL is forgotten (and its buffer reset)
-    await _turn(voice, "em chào anh")
-    assert got == [("em chào anh", "no-asr", "job1-t1")] and report.submitted == []
-    assert _report_lines(caplog) == ["report stt: skipped (no_finals)"]
+    assert probe.keep_audio is False and probe.pops == []
+    assert [h.audio for h in voice._held] == [None, None]
+    await _turn(voice, _livekit_text(SEG1, SEG2))
+    assert got == [(_livekit_text(SEG1, SEG2), "no-asr")] and probe.pops == []

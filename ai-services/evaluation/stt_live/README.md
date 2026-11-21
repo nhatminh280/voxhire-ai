@@ -112,13 +112,17 @@ Caveat: một người nói (nguoi1), mic laptop; số trong một vòng đo, so
 ## Chép lại cho báo cáo (AssemblyAI, phần 2)
 
 Thiết kế: `docs/orchestrator/thiet-ke-stt-bao-cao.md` (cách 1). Ở buổi `ai` tiếng Việt, mỗi lượt ứng viên được chốt có một mã
-`ref` (`<job>-t<n>`, duy nhất trong buổi). Âm thanh ogg/opus của lượt (bộ đệm cả lượt của phần 1, `OpusTurnAudio`) được gửi
-**nền** lên AssemblyAI STT-3.7 (`keyterms_prompt` = từ vựng buổi, tối đa 2 yêu cầu cùng lúc, xoá transcript bên AssemblyAI ngay
-khi lấy chữ); chữ về thì worker gửi `transcript_revised {ref, text}`, Orchestrator dùng nó cho mọi thứ HR thấy sau buổi. Cuộc trò
-chuyện vẫn dùng chữ Groq; việc gửi chạy sau khi lượt đã đi (không thêm độ trễ trả lời), và chờ ứng viên im mới gửi để không chiếm
-khoá gửi của driver đúng lúc lượt sau chốt. Không gửi khi âm thanh không chắc là đúng lượt (`pending`, `late_start`, `other_turn`,
-`split`, `speaking`: ứng viên đã nói tiếp lúc chốt lượt nên bộ đệm có thể chứa đầu câu sau), lượt > 90 s hoặc không có âm thanh
-(`no_audio`), lượt rỗng. Lúc rời phòng chờ tối đa `REPORT_DRAIN_S` = 4 s trước `worker_closed`, quá thì huỷ (lượt đó giữ chữ Groq).
+`ref` (`<job>-t<n>`, duy nhất trong buổi). Âm thanh của lượt là **các đoạn của chính lượt đó** (đoạn VAD đã sinh ra các FINAL
+làm nên chữ của lượt, đúng âm thanh STT đoạn đã nhận; probe STT đoạn giữ tạm, tối đa 32 đoạn), ghép theo thứ tự, cách nhau 0,3 s
+im lặng, mã hoá ogg/opus (`join_turn_audio`, trong thread, trong tác vụ của lượt), rồi gửi **nền** lên AssemblyAI STT-3.7
+(`keyterms_prompt` = từ vựng buổi, tối đa 2 yêu cầu cùng lúc, xoá transcript bên AssemblyAI ngay khi lấy chữ); chữ về thì
+worker gửi `transcript_revised {ref, text}`, Orchestrator dùng nó cho mọi thứ HR thấy sau buổi. Cuộc trò chuyện vẫn dùng chữ
+Groq; việc gửi chạy sau khi lượt đã đi (không thêm độ trễ trả lời), và chờ ứng viên im mới gửi để không chiếm khoá gửi của driver
+đúng lúc lượt sau chốt. Vì âm thanh đi theo từng FINAL, lượt chốt lúc chữ đoạn sau còn đang về vẫn được gửi
+(trước 21/11 bị bỏ: `pending`, `late_start`, `other_turn`, `speaking`; buổi m-stt5b mất đúng 2 câu dài nhất). Còn bỏ qua khi: lượt
+không lấy được FINAL nào (`no_finals`), các FINAL lấy được không ghép đúng thành chữ của lượt (`split`), một FINAL thiếu âm thanh
+(`no_audio`), tổng âm thanh > 90 s (`long`); lượt rỗng không có ref. Lúc rời phòng chờ tối đa `REPORT_DRAIN_S` = 4 s trước
+`worker_closed`, quá thì huỷ (lượt đó giữ chữ Groq).
 
 **Xoá bản bên AssemblyAI.** AssemblyAI chỉ xoá được transcript khi nó đã xong (`completed` / `error`): `DELETE` lúc còn
 `queued` / `processing` trả 400 và không xoá gì (đã thử thật). Nên yêu cầu nào bị huỷ (drain, đóng) hoặc quá hạn sau khi đã có id
@@ -133,9 +137,9 @@ transcript đang xử lý), ghi lại những cái còn lại. Khoá chỉ giữ
 worker đã ghi. Lưu ý: container `interview-agent` không mount `logs/` ra ngoài, file mất khi container bị tạo lại.
 
 **Bật:** `STT_REPORT_BATCH=1` và `ASSEMBLYAI_API_KEY=<khoá>` trong môi trường của worker (mặc định tắt; tắt thì hành vi và log y
-như trước). Chỉ chạy khi cả bốn điều kiện: buổi `mode == "ai"`, tiếng Việt, cờ bật, có khoá (và `stt_whole_turn` bật, vì âm
-thanh lấy từ bộ đệm cả lượt). Trước khi chạy với ứng viên thật: nạp tiền tài khoản AssemblyAI (tài khoản thử giới hạn số yêu cầu
-đồng thời).
+như trước). Chỉ chạy khi cả bốn điều kiện: buổi `mode == "ai"`, tiếng Việt, cờ bật, có khoá (và `stt_whole_turn` bật: điều kiện
+giữ nguyên từ khi âm thanh còn lấy từ bộ đệm cả lượt). Trước khi chạy với ứng viên thật: nạp tiền tài khoản AssemblyAI (tài
+khoản thử giới hạn số yêu cầu đồng thời).
 
 **Log của worker** (chỉ mã, số đếm, thời gian, cỡ; không có lời ứng viên; `evaluation/live_session/metrics.py` đếm chúng):
 
@@ -143,8 +147,8 @@ thanh lấy từ bộ đệm cả lượt). Trước khi chạy với ứng viê
 |---|---|
 | `report stt: on` / `report stt: off (<lý do>)` | lúc dựng buổi, chỉ khi cờ bật (`not_ai`, `not_vi`, `no_key`, `no_turn_audio`) |
 | `report stt: ok <ms> ms, <KB> KB` | AssemblyAI trả chữ cho một lượt |
-| `report stt: failed (<mã>)` | lỗi (`http_<status>`, `rate_limited`, `timeout`, `error`): lượt giữ chữ Groq |
-| `report stt: skipped (<lý do>)` | không gửi / không dùng: lý do âm thanh ở trên, `empty`, `hallucination`, `too_long` (> 4000 ký tự), `closed` |
+| `report stt: failed (<mã>)` | lỗi (`http_<status>`, `rate_limited`, `timeout`, `error`; tên lớp lỗi khi mã hoá âm thanh hỏng): lượt giữ chữ Groq |
+| `report stt: skipped (<lý do>)` | không gửi / không dùng: `no_finals`, `split`, `no_audio`, `long` (ở trên), `empty`, `hallucination`, `too_long` (> 4000 ký tự), `closed` |
 | `report stt: revision rejected` / `revision not sent` | server từ chối (đã bắt đầu chấm, ref đã có) / gửi hỏng |
 | `report stt: drain <xong>/<tổng>` | lúc rời phòng: bao nhiêu lượt còn dở đã xong trong hạn |
 | `report stt: cleanup (<kết quả>)` | một id giao cho cleanup: `deleted`, `gone` (AssemblyAI không còn id), `failed` (`DELETE` bị từ chối), `gave_up` (quá 30 s chưa xong) |

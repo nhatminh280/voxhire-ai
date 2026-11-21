@@ -15,6 +15,10 @@ also saves the exact audio segment STT got as a wav, plus one line in
 ``segments.jsonl`` with the outcome and the returned text, so a live session can
 be replayed offline (to the same STT or another one). The files hold the
 speaker's voice and words: the dir is 0700, the files 0600, never for real runs.
+
+Report STT (``keep_audio``, AI-mode Vietnamese sessions): each result with words also keeps its segment's audio, in
+memory, until the voice agent's FINAL for it takes it (``pop_audio``): a committed turn is re-transcribed from the audio
+of its own segments.
 """
 
 import asyncio
@@ -39,6 +43,7 @@ from livekit.agents.utils.audio import calculate_audio_duration
 
 logger = logging.getLogger("interview-agent")
 _DUMP_SEQ = itertools.count(1)  # one sequence per process: two probes never write the same file name
+KEEP_AUDIO_MAX = 32  # segments' audio kept at most (oldest dropped first): usually 1-2 wait for their FINAL
 
 
 def _write_dump(folder: Path, buffer: AudioBuffer, row: dict[str, Any]) -> None:
@@ -57,12 +62,14 @@ def _write_dump(folder: Path, buffer: AudioBuffer, row: dict[str, Any]) -> None:
 class ProbedSTT(stt.STT):
     """Delegating proxy around an STT that logs each ``recognize`` request."""
 
-    def __init__(self, inner: stt.STT, dump_dir: str | Path | None = None) -> None:
+    def __init__(self, inner: stt.STT, dump_dir: str | Path | None = None, *, keep_audio: bool = False) -> None:
         super().__init__(capabilities=inner.capabilities)
         self._inner = inner
         self._dump_dir = Path(dump_dir) if dump_dir else None  # dev only, see the module docstring
         self._in_flight = 0  # recognize requests running now (any outcome decrements, once the call returns)
         self._finals_out = 0  # results with words returned so far (StreamAdapter turns each into one FINAL)
+        self._keep_audio = keep_audio
+        self._audio: dict[int, rtc.AudioFrame] = {}  # report STT: a result's ``finals_out`` number -> its audio
         # keep the inner label so metrics and error events read as before
         self._label = inner.label
         # the inner STT emits its own metrics; emitting again here would double them
@@ -80,6 +87,26 @@ class ProbedSTT(stt.STT):
         """How many results with words have been returned (counted before the call returns): the voice agent compares
         it with the FINALs it has seen to know a segment's words are still on their way (whole-turn STT)."""
         return self._finals_out
+
+    @property
+    def keep_audio(self) -> bool:
+        """Report STT: each result with words keeps its segment's audio for ``pop_audio``. Settable once the probe
+        exists (the session builds it before the voice agent turns this on); off drops what is kept."""
+        return self._keep_audio
+
+    @keep_audio.setter
+    def keep_audio(self, on: bool) -> None:
+        self._keep_audio = on
+        if not on:
+            self._audio.clear()
+
+    def pop_audio(self, n: int) -> rtc.AudioFrame | None:
+        """The audio of result ``n`` (its ``finals_out`` number), once; every older one goes with it (its FINAL has
+        been seen or never comes). None when not kept."""
+        frame = self._audio.pop(n, None)
+        for k in [k for k in self._audio if k < n]:
+            del self._audio[k]
+        return frame
 
     @property
     def wrapped_stt(self) -> stt.STT:
@@ -139,6 +166,8 @@ class ProbedSTT(stt.STT):
                 outcome = "empty"
             else:
                 self._finals_out += 1
+                if self._keep_audio:  # before StreamAdapter gets the result: its FINAL finds it
+                    self._keep(self._finals_out, buffer)
             return event
         finally:
             ms = round((time.perf_counter() - t0) * 1000)
@@ -159,6 +188,15 @@ class ProbedSTT(stt.STT):
                     self._in_flight -= 1  # only now does StreamAdapter get the result (and send the next START)
             else:
                 self._in_flight -= 1
+
+    def _keep(self, n: int, buffer: AudioBuffer) -> None:
+        try:
+            self._audio[n] = rtc.combine_audio_frames(buffer)
+        except Exception as exc:  # noqa: BLE001 - the report's audio must never break STT (the turn is then no_audio)
+            logger.warning("stt audio keep failed: %s", type(exc).__name__)
+            return
+        while len(self._audio) > KEEP_AUDIO_MAX:
+            del self._audio[next(iter(self._audio))]  # numbers only grow: the first is the oldest
 
     async def _recognize_impl(
         self,

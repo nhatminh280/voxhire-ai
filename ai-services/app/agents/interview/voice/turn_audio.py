@@ -9,6 +9,9 @@ Before the turn opens only the last ``PRE_ROLL_S`` of raw frames is kept (the le
 turn's first START a fresh encoder takes them, then every frame pushed while the turn is open. ``ogg_bytes()`` muxes
 the packets so far into a new in-memory ogg file without flushing the live encoder: it can be taken at every END
 while the turn keeps growing (the last < 20 ms the encoder still holds is silence after the END).
+
+The report STT's upload of a turn (``join_turn_audio``) is the same opus, made from the audio of the turn's own
+segments joined with a short silence (measured on m-stt5b, 21/11: AssemblyAI 12.5-13.1% WER, 30/34 terms).
 """
 import io
 from collections import deque
@@ -21,6 +24,8 @@ from livekit import rtc
 PRE_ROLL_S = 1.0  # audio kept before the turn's first START_OF_SPEECH (lead-in the VAD may have clipped)
 BIT_RATE = 32000  # bit/s, mono
 _OPUS_RATES = (8000, 12000, 16000, 24000, 48000)  # what libopus takes; any other rate is resampled to 48 kHz
+JOIN_GAP_S = 0.3  # silence between two segments of a joined turn (the gap measured on m-stt5b)
+_PIECE_S = 0.02  # a joined turn reaches the encoder in pieces of this length, as live frames do
 _EPS = 1e-6
 
 
@@ -142,3 +147,30 @@ class OpusTurnAudio:
         codec.options = {"application": "voip"}
         codec.open()
         self._codec = codec
+
+
+def join_turn_audio(frames: list[rtc.AudioFrame], gap_s: float = JOIN_GAP_S) -> bytes:
+    """One ogg/opus file of ``frames`` (a turn's segments) in order, ``gap_s`` of silence between two (at the rate of
+    the frame before it); ``b""`` for none. Encoding takes CPU time: off the event loop (the report STT's thread)."""
+    if not frames:
+        return b""
+    audio = OpusTurnAudio()
+    audio.open()
+    for k, frame in enumerate(frames):
+        if k:
+            rate = frames[k - 1].sample_rate
+            n = round(rate * gap_s)
+            _push_pieces(audio, rtc.AudioFrame(data=bytes(n * 2), sample_rate=rate, num_channels=1,
+                                               samples_per_channel=n))
+        _push_pieces(audio, frame)
+    return audio.ogg_bytes()
+
+
+def _push_pieces(audio: OpusTurnAudio, frame: rtc.AudioFrame) -> None:
+    ch = frame.num_channels
+    step = max(1, round(frame.sample_rate * _PIECE_S))
+    pcm = np.frombuffer(frame.data, dtype=np.int16)
+    for i in range(0, frame.samples_per_channel, step):
+        piece = pcm[i * ch:(i + step) * ch]
+        audio.push(rtc.AudioFrame(data=piece.tobytes(), sample_rate=frame.sample_rate, num_channels=ch,
+                                  samples_per_channel=len(piece) // ch))

@@ -137,8 +137,8 @@ async def _run_orchestrator_session(
         lambda event: driver.send_event(event), busy=user_busy, ended=lambda: driver.ended)) if v2 is not None else None
     # the whole-turn re-transcription (None when stt_whole_turn is off): its own client (one request per run, the
     # vocabulary prompt when the fixer exists and the style is not "off"); never the session's STT, so it is not a
-    # segment in flight. With the report STT each take also keeps the turn's audio.
-    turn_stt = _build_turn_stt(config.language, keep_audio=report_stt is not None)
+    # segment in flight.
+    turn_stt = _build_turn_stt(config.language)
     on_vocabulary = _vocabulary_handler(fixer, _whole_turn_client(turn_stt), report_stt)
     t0_box: list[Callable[[], float | None]] = [lambda: None]  # v2: the proctor t0 exists after its wiring below
     driver = OrchestratorDriver(
@@ -206,7 +206,8 @@ async def _run_orchestrator_session(
         else:
             await driver.on_candidate_turn(text, asr, **kw)
 
-    # only the probe has the counts: any other STT goes as None (the agent then reads "a FINAL is due" itself)
+    # only the probe has the counts: any other STT goes as None (the agent then reads "a FINAL is due" itself). With
+    # the report STT the agent turns on the probe's audio keeping (each segment's audio, for the turn's report upload)
     probe = session.stt if isinstance(getattr(session, "stt", None), ProbedSTT) else None
     voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
