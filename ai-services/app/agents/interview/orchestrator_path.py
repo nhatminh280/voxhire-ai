@@ -61,10 +61,15 @@ _CUT_POLL_S = 0.25
 # tail included) hears the reply at once, as before. A held reply (never heard) is released by the signals that held
 # it, not by user_busy's quiet tail: a segment coming back empty or dropped, or the words LiveKit lost
 # (``note_turn_lost``), check at once, without the grace. After a lost turn the held question is asked even past
-# CONTINUATION_TTL_S (the candidate's words are gone: better than silence); a reply they cut keeps its ttl.
+# CONTINUATION_TTL_S (the candidate's words are gone: better than silence), up to HELD_LOST_MAX_S; a reply they cut
+# keeps its ttl.
+# R4c lost-turn path: the replay guard refuses ("ttl") a held reply whose turn LiveKit lost once this long after the
+# hold (measured from the hold, like the ttl): a later hook must not ask the question arbitrarily late.
+HELD_LOST_MAX_S = 30.0  # (Claude chọn)
 # R4b / R4c: a check refused "busy" looks again after the grace while the reply is pending (no hook may follow: a
-# noise LiveKit drops silently, an undelivered FINAL that expires). The replay's CONTINUATION_TTL_S guard ends it
-# ("ttl"); this cap on the task's own clock is the backstop.
+# noise LiveKit drops silently, an undelivered FINAL that expires). The replay guard ends it with "ttl" (after
+# CONTINUATION_TTL_S, or HELD_LOST_MAX_S on the lost-turn path); this cap on the task's own clock ends each check
+# task's re-checks in any case (a later hook may start a new one, still under the guard).
 CUT_RECHECK_MAX_S = CONTINUATION_TTL_S  # (Claude chọn)
 # C1: end states after which the worker leaves but does not end the backend interview: the candidate left and
 # did not come back, so HR decides (a clean leave and a network drop behave the same).
@@ -584,8 +589,9 @@ class OrchestratorDriver:
         def guard() -> bool:
             nonlocal refused
             now_cut = self._cut_reply
-            if (now_cut is not None and self._continuation and not self._cut_lost
-                    and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
+            ttl = HELD_LOST_MAX_S if self._cut_lost else CONTINUATION_TTL_S  # R4c: lost turn, held reply
+            if (now_cut is not None and self._continuation
+                    and self._clock() - self._cut_seen_at > ttl):
                 # M3: past the continuation window the replay would answer a stale moment: no replay. The
                 # continuation stays: on_candidate_turn applies the merge TTL from the speech start, and a
                 # long real answer (several segments, a late hook) must still merge

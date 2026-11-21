@@ -2841,6 +2841,25 @@ async def test_held_reply_lost_turn_still_waits_while_livekit_says_speaking(fast
     assert rig.said == _says(responses[0])
 
 
+async def test_a_lost_held_reply_is_not_replayed_past_its_hard_cap(fast_cut, caplog):
+    """The lost-turn path has no 10 s ttl, but a hard cap: a check that gave up "busy" leaves the reply pending,
+    and an empty hook HELD_LOST_MAX_S after the hold must not ask the question that late."""
+    rig, _ = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    rig.driver.note_user_text()
+    rig.clock.t = 21.0
+    rig.driver.note_turn_lost()  # LiveKit still says "speaking": the check gives up "busy"
+    await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is not None
+    rig.session.user_state = "listening"
+    rig.clock.t = 10.5 + op.HELD_LOST_MAX_S + 1.0
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_segment_empty()
+        await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is None
+    assert _messages(caplog).count("cut reply not replayed: ttl") == 1
+
+
 async def test_a_cut_reply_keeps_its_ttl_when_livekit_lost_the_turn(fast_cut, caplog):
     """R4b unchanged: the candidate heard part of a reply they cut; past the ttl it is not replayed."""
     rig = await _cut_two_says()
