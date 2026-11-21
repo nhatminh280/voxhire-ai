@@ -1,5 +1,0 @@
-[
-  {"kind": "phone_detected",   "start_s": 180, "end_s": 200, "note": "holds phone in view, reads screen"},
-  {"kind": "multiple_faces",   "start_s": 300, "end_s": 330, "note": "friend enters frame and whispers"},
-  {"kind": "gaze_away",        "start_s": 420, "end_s": 440, "note": "looks to the right monitor"}
-]
