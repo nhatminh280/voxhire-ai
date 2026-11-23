@@ -57,12 +57,12 @@ needs `--human-prefix <its id prefix>`.
 - `results.jsonl`: one row per generation (move, kind, question text, guard verdict, derived fields).
 - `metrics.md`: numbers only, per version, for person sessions (all of them, then apart: independent sessions and
   the shared-script ones m-stt4/m-stt5b/m-stt6/m-r4c) and for all. Columns: the logged v7 reply, v7 replayed, v8
-  replayed. Rows: share of the "dựa vào đâu / tiêu chí / vì sao chọn" frame, share equal to one of the seven example
+  replayed. Rows: share of the "dựa vào đâu / tiêu chí / căn cứ" frame, share equal to one of the seven example
   questions in the v8 prompt, kind distribution (regex), v8's declared kind (fill rate on dig/clarify, distribution,
-  agreement with the regex), same kind as the previous follow-up (in the session, and under the same main question),
-  guard block rate and F-types / hard rules, leak check, words, move mix. Header notes: only the `interview` agent
-  is replayed (no fallback model), the guard sees the kinds line only for v8, and how many points were left off the
-  judge page and why. Only this file's numbers may be copied into the repo.
+  agreement with the regex, the largest share of one declared kind), same kind as the previous follow-up (in the
+  session, and under the same main question), guard block rate and F-types / hard rules, leak check, words, move
+  mix. Header notes: only the `interview` agent is replayed (no fallback model), the guard sees the kinds line only
+  for v8, and how many points were left off the judge page and why. Only this file's numbers may be copied into the repo.
 - `judge.html`: the blind page, see below.
 - `key.json`: which line (1 or 2) of each point on the page is v7 or v8. Not in the page.
 - `calls.jsonl`: the LLM client's call log (contexts and answers).
@@ -71,7 +71,11 @@ Metric notes. The frame/kind classifier is a regex (`classify.py`, from the rese
 effect, not exact counts. Template, kind, repeat and leak metrics use follow-ups only (`dig`/`clarify`/`challenge`).
 "Same kind as previous" compares with the session's last earlier follow-up in the log (drafts, so a regenerated one
 counts once). **Leak check**: Latin-script technical tokens in the question that the candidate's turns, the main
-question, the CV line and the earlier agent lines never used.
+question, the CV line and the earlier agent lines never used. A lower-case token that is a syllable of the ASR-fix
+Vietnamese word list (`app/asr_fix/data/vi_words.txt`, git-ignored; "theo", "chia", "truy") does not count; the
+list also holds a few loanwords ("code", "min"), which are then missed. **Template** = only the unwanted frame
+("dựa vào đâu", "tiêu chí", "căn cứ", "cơ sở nào", "dựa trên … để quyết định"); a plain "vì sao bạn dùng X" is
+kind `why_chose`, not the template.
 
 ## The blind page
 

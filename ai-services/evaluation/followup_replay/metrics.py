@@ -64,6 +64,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     hard = Counter(c for r in blocked for c in r["guard_reasons"] if not c.startswith("llm"))
     words = [r["words"] for r in follow]
     kinds = Counter(r["kind_regex"] or "other" for r in follow)
+    declared_count = Counter(r["kind"] for r in declared)
+    top = min(declared_count.items(), key=lambda kv: (-kv[1], kv[0])) if declared_count else None
     return {
         "points": len({r["point_id"] for r in rows}),
         "outputs": len(rows), "errors": len(rows) - len(valid), "valid": len(valid), "follow": len(follow),
@@ -71,7 +73,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "kind_share": {k: kinds[k] / len(follow) for k in (*KIND_CODES, "other") if follow and kinds[k]},
         "verbatim_share": _share(sum(bool(r["verbatim"]) for r in follow), len(follow)),
         "model_kind_share": _share(len(declared), len(kinded)),
-        "declared_kinds": dict(Counter(r["kind"] for r in declared)),
+        "declared_kinds": dict(declared_count),
+        "max_declared_kind": (top[0], top[1] / len(declared)) if top else None,  # (kind, share of declared kinds)
         "kind_agree": (sum(r["kind"] == r["kind_regex"] for r in comparable), len(comparable)),
         "same_prev": (sum(bool(r["same_prev"]) for r in prev), len(prev)),
         "same_prev_main": (sum(bool(r["same_prev_main"]) for r in prev_main), len(prev_main)),
@@ -118,7 +121,8 @@ def _table(rows: list[dict[str, Any]], versions: tuple[str, ...]) -> str:
     add("điểm", lambda s: str(s["points"]))
     add("số câu (lỗi gọi)", lambda s: f"{s['outputs']} ({s['errors']})")
     add("câu hỏi tiếp (dig/clarify/challenge)", lambda s: str(s["follow"]))
-    add("**khuôn \"dựa vào đâu / tiêu chí / vì sao chọn\"**", lambda s: _pct(s["template_share"]))
+    add("**khuôn \"dựa vào đâu / tiêu chí / căn cứ\"** (không tính \"vì sao dùng X\")",
+        lambda s: _pct(s["template_share"]))
     for k in (*KIND_CODES, "other"):
         add(f"kiểu {k} (regex)", lambda s, k=k: _pct(s["kind_share"].get(k)))
     add("nguyên văn một câu ví dụ trong prompt v8", lambda s: _pct(s["verbatim_share"]))
@@ -126,6 +130,8 @@ def _table(rows: list[dict[str, Any]], versions: tuple[str, ...]) -> str:
         only8 = lambda fn: "| " + " | ".join(fn(sums[v]) if v == "v8" else "-" for v in cols) + " |"  # noqa: E731
         lines.append("| model tự gắn kind (trên dig/clarify) " + only8(lambda s: _pct(s["model_kind_share"])))
         lines.append("| kind model đã chọn (số lượng) " + only8(lambda s: _counts(s["declared_kinds"])))
+        lines.append("| kiểu chiếm nhiều nhất (kind model chọn) " + only8(
+            lambda s: f"{s['max_declared_kind'][0]} {_pct(s['max_declared_kind'][1])}" if s["max_declared_kind"] else "-"))
         lines.append("| kind model khớp regex (trong số hai bên đều có kiểu) " + only8(lambda s: _ratio(s["kind_agree"])))
     add("cùng kiểu với câu hỏi tiếp trước (buổi)", lambda s: _ratio(s["same_prev"]))
     add("cùng kiểu với câu trước (cùng câu chính)", lambda s: _ratio(s["same_prev_main"]))

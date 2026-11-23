@@ -69,6 +69,20 @@ def test_v8_prompt_drops_the_three_template_cues():
     assert "không kiểu nào hợp" in v8  # clarify may leave kind empty
 
 
+def test_v8_kinds_order_steps_last_why_chose_open_and_balance_rule():
+    v8 = prompts.load_interview_prompt("v8", "qa")
+    rows = [ln for ln in v8.splitlines() if ln.startswith("- ") and ln.split(":", 1)[0][2:] in KINDS]
+    assert [ln.split(":", 1)[0][2:] for ln in rows] == [
+        "difficulty", "why_chose", "result", "example", "own_role", "how_it_works", "steps"]
+    line = dict((ln.split(":", 1)[0][2:], ln) for ln in rows)
+    assert "tối đa một lần mỗi câu chính" in line["steps"] and "chung chung" in line["steps"]
+    why = line["why_chose"]
+    assert "đã dùng" in why and "con số cấu hình nhỏ" in why  # a used technology/tool/approach, never a config number
+    assert "dựa vào đâu" in why and "tiêu chí" in why  # named only as wording to avoid
+    assert "CHỈ khi họ đã nói là tự chọn" not in why  # no longer limited to a stated choice
+    assert "quá hai lần" in v8 and "Kiểu hỏi tiếp đã dùng" in v8
+
+
 # --- Turn.kind ------------------------------------------------------------------------------------
 
 def test_turn_kind_optional_and_invalid_becomes_none():

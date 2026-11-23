@@ -23,8 +23,8 @@ def test_derive_fields_template_kind_words_leak_and_repeat():
 
 
 def test_derive_fields_verbatim_prompt_example():
-    f = M.derive_fields(_point([]), "dig", "Điều gì khiến bạn chọn cách đó?")
-    assert f["verbatim"] is True
+    f = M.derive_fields(_point([]), "dig", "Vì sao bạn dùng cái đó cho việc này?")
+    assert f["verbatim"] is True and f["kind_regex"] == "why_chose" and f["template"] is False
 
 
 def test_derive_fields_no_earlier_follow_up_means_no_repeat_value():
@@ -118,6 +118,18 @@ def test_summarize_verbatim_and_kind_fill_use_dig_and_clarify_only():
     assert s["model_kind_share"] == 3 / 4                         # dig/clarify only: 3 of 4 filled
     assert s["declared_kinds"] == {"steps": 1, "own_role": 1, "difficulty": 1}
     assert s["kind_agree"] == (1, 2)                              # comparable: steps=steps, own_role!=result
+    assert s["max_declared_kind"] == ("difficulty", 1 / 3)        # ties: first by name; share of declared kinds
+
+
+def test_max_declared_kind_share_row_is_v8_only():
+    rows = [_row("v8", kind=k, kind_regex=k) for k in ("steps", "steps", "steps", "result")]
+    assert M.summarize(rows)["max_declared_kind"] == ("steps", 0.75)
+    assert M.summarize([_row("v7")])["max_declared_kind"] is None
+    md = M.format_metrics(rows + [_row("v7")], meta={"points": 1, "runs": 1, "spent_usd": 0.0, "stopped": False},
+                          sets=("all",))
+    row = next(ln for ln in md.splitlines() if ln.startswith("| kiểu chiếm nhiều nhất"))
+    assert "steps 75%" in row and row.count("| -") >= 1
+    assert "không tính" in md and "vì sao chọn\"" not in md  # template label no longer counts a plain "vì sao"
 
 
 def test_format_metrics_reports_new_rows_notes_and_shared_script_sessions():

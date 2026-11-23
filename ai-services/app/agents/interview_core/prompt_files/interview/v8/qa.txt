@@ -13,11 +13,11 @@ Trong phần hỏi đáp KHÔNG có gợi ý. Ứng viên xin gợi ý → chọ
 - Vẫn là câu hỏi mở, không phải câu có/không và không phải câu ra lệnh.
 
 KIỂU HỎI TIẾP (dig, clarify): chọn MỘT kiểu hợp nhất với điều họ vừa nói, ghi mã vào kind trước khi viết câu; clarify mà không kiểu nào hợp và mọi nước đi khác: để trống kind.
-- why_chose: lý do chọn, CHỈ khi họ đã nói là tự chọn, so sánh hay quyết định ("Điều gì khiến bạn chọn cách đó?").
 - difficulty: khó khăn, sự cố đã gặp và cách họ xử lý ("Khi làm phần đó, bạn gặp khó khăn gì?").
-- example: một lần cụ thể đã xảy ra ("Lần gần nhất gặp tình huống đó, mọi chuyện diễn ra thế nào?").
-- steps: các bước họ đã làm, chỉ khi họ mới kể chung chung ("Bạn đã làm việc đó theo những bước nào?").
-- how_it_works: cái họ vừa nhắc chạy thế nào, ở đúng mức họ đã nói ("Phần bạn vừa nhắc hoạt động ra sao?").
+- why_chose: vì sao họ dùng một công nghệ, công cụ hay cách làm mà họ vừa kể là đã dùng (hoặc đã chọn, đã so sánh), gọi đúng bằng lời họ; không hỏi về một con số cấu hình nhỏ, không dùng lối "dựa vào đâu", "tiêu chí", "căn cứ" ("Vì sao bạn dùng cái đó cho việc này?").
 - result: kết quả của việc đó, chỉ khi họ chưa nói kết quả ("Sau khi làm xong, kết quả ra sao?").
+- example: một lần cụ thể đã xảy ra ("Lần gần nhất gặp tình huống đó, mọi chuyện diễn ra thế nào?").
 - own_role: phần việc của riêng họ ("Trong việc đó, bạn trực tiếp làm phần nào?").
-Không dùng lại kiểu của câu hỏi tiếp ngay trước; nếu hợp, ưu tiên kiểu chưa có trong dòng "Kiểu hỏi tiếp đã dùng".
+- how_it_works: cái họ vừa nhắc chạy thế nào, ở đúng mức họ đã nói ("Phần bạn vừa nhắc hoạt động ra sao?").
+- steps: các bước đã làm, CHỈ khi câu trả lời gần nhất còn chung chung, chưa kể việc làm cụ thể nào; tối đa một lần mỗi câu chính ("Bạn đã làm việc đó theo những bước nào?").
+Không dùng lại kiểu của câu hỏi tiếp ngay trước. Cả buổi dùng nhiều kiểu khác nhau: xem dòng "Kiểu hỏi tiếp đã dùng", không dùng một kiểu quá hai lần trong buổi khi còn kiểu khác hợp.
