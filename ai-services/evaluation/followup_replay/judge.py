@@ -13,7 +13,7 @@ from typing import Any
 
 from evaluation.followup_replay.points import Point
 
-ANSWER_CHARS = 500  # the candidate's last answer is cut here on the page
+ANSWER_CHARS = 500  # the page shows this many characters from the END of the candidate's last answer
 
 
 def spread(points: list[Point], limit: int | None = None) -> list[Point]:
@@ -34,17 +34,18 @@ def spread(points: list[Point], limit: int | None = None) -> list[Point]:
 def assign(points: list[Point], picks: dict[str, dict[str, str]], seed: int) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
     """Page items in the given order and the key. ``picks[point_id]`` = {"v7": question, "v8": question}.
 
-    Which version is line 1 is random per point (seeded); a point missing one version is left out.
+    Which version is line 1 is shuffled (seeded) with the two sides balanced to within one; a point missing one
+    version is left out.
     """
     rng = random.Random(seed)
     items: list[dict[str, Any]] = []
     key: dict[str, dict[str, str]] = {}
-    for p in points:
-        pick = picks.get(p.id) or {}
-        if "v7" not in pick or "v8" not in pick:
-            continue
-        order = ["v7", "v8"]
-        rng.shuffle(order)
+    eligible = [p for p in points if {"v7", "v8"} <= set(picks.get(p.id) or {})]
+    flips = [True] * ((len(eligible) + 1) // 2) + [False] * (len(eligible) // 2)  # v7 is line 1 half the time
+    rng.shuffle(flips)
+    for p, v7_first in zip(eligible, flips):
+        pick = picks[p.id]
+        order = ["v7", "v8"] if v7_first else ["v8", "v7"]
         key[p.id] = {"1": order[0], "2": order[1]}
         items.append({"id": p.id, "main": p.parsed.main_question, "answer": p.parsed.last_answer,
                       "said": p.parsed.said_follow_ups[:], "first": pick[order[0]], "second": pick[order[1]]})
@@ -132,8 +133,8 @@ def _radios(point_id: str, name: str, title: str, options) -> str:
 def _card(n: int, it: dict[str, Any]) -> str:
     esc = html.escape
     answer = it["answer"]
-    if len(answer) > ANSWER_CHARS:
-        answer = answer[:ANSWER_CHARS].rstrip() + "…"
+    if len(answer) > ANSWER_CHARS:  # the follow-up reacts to the end of the answer, so keep the end
+        answer = "…" + answer[-ANSWER_CHARS:].lstrip()
     said = ""
     if it["said"]:
         lis = "".join(f"<li>{esc(s)}</li>" for s in it["said"])
@@ -154,7 +155,8 @@ def _card(n: int, it: dict[str, Any]) -> str:
 
 def build_html(items: list[dict[str, Any]], title: str) -> str:
     """One self-contained page (inline CSS and JS, no network): cards, choices saved in localStorage, JSON export."""
-    store = hashlib.sha1("|".join(i["id"] for i in items).encode()).hexdigest()[:10]
+    # the saved choices belong to these exact lines: a rerun with other lines gets a fresh store
+    store = hashlib.sha1("\x1f".join(f"{i['id']}\x1e{i['first']}\x1e{i['second']}" for i in items).encode()).hexdigest()[:10]
     cards = "".join(_card(n, it) for n, it in enumerate(items, 1))
     return (
         "<!doctype html>\n<html lang=\"vi\"><head><meta charset=\"utf-8\">"

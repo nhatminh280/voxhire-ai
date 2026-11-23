@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from app.agents.interview_core.prompts import load_interview_prompt
+
 # (kind, pattern); the kind codes are the v8 ``FollowUpKind`` values.
 _KINDS: tuple[tuple[str, str], ...] = (
     ("why_chose",
@@ -72,3 +74,21 @@ def leak_tokens(question: str, known_text: str) -> list[str]:
             continue
         out.append(low)
     return out
+
+
+_EXAMPLE_LINE = re.compile(r'^- (?:why_chose|difficulty|example|steps|how_it_works|result|own_role):.*?\("([^"]+)"\)', re.M)
+
+
+def _normalize(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
+
+
+def prompt_examples() -> list[str]:
+    """The seven example questions quoted in the v8 Q&A prompt, one per kind (read from the prompt file itself)."""
+    return _EXAMPLE_LINE.findall(load_interview_prompt("v8", "qa"))
+
+
+def is_verbatim_example(question: str | None, examples: list[str] | None = None) -> bool:
+    """The question equals one of the prompt's example questions (ignoring case, punctuation and spacing)."""
+    norm = _normalize(question or "")
+    return bool(norm) and norm in {_normalize(e) for e in (examples if examples is not None else prompt_examples())}

@@ -39,7 +39,7 @@ From `ai-services/`, with the key in `.env` (loaded by the app's LLM client; nev
 | `--seed N` | seed of the page shuffle and of the run picked per point (default 7) |
 | `--log PATH` | a log to read, repeatable (default: this checkout's and `~/Desktop/VoxHire`'s `ai-services/logs/llm-calls.jsonl`) |
 | `--human-prefix P` | an extra interview-id prefix to count as a person (repeatable) |
-| `--out DIR` | output folder (default `out/`) |
+| `--out DIR` | output folder (default: a new `out/run-<timestamp>/`); a folder that already holds a `results.jsonl` is refused, never overwritten |
 
 Logs are read once per `call_id` (test stubs on `example.test` are dropped); points with an identical context are
 kept once.
@@ -52,13 +52,17 @@ research, section 2). Everything else is simulated: `qa-sim-*` / `qa-runs-out` /
 simulator), `smoke*`, `t-1`, and the other uuid sessions (the scripted bot suite of 10-13/11). A new live session
 needs `--human-prefix <its id prefix>`.
 
-## Output (all under `out/`, git-ignored: it holds candidate words)
+## Output (a new `out/run-<timestamp>/` per run, git-ignored: it holds candidate words)
 
 - `results.jsonl`: one row per generation (move, kind, question text, guard verdict, derived fields).
-- `metrics.md`: numbers only, per version, for person sessions and for all. Columns: the logged v7 reply, v7
-  replayed, v8 replayed. Rows: share of the "dựa vào đâu / tiêu chí / vì sao chọn" frame, kind distribution,
-  same kind as the previous follow-up (in the session, and under the same main question), guard block rate and
-  F-types / hard rules, leak check, words, move mix. Only this file's numbers may be copied into the repo.
+- `metrics.md`: numbers only, per version, for person sessions (all of them, then apart: independent sessions and
+  the shared-script ones m-stt4/m-stt5b/m-stt6/m-r4c) and for all. Columns: the logged v7 reply, v7 replayed, v8
+  replayed. Rows: share of the "dựa vào đâu / tiêu chí / vì sao chọn" frame, share equal to one of the seven example
+  questions in the v8 prompt, kind distribution (regex), v8's declared kind (fill rate on dig/clarify, distribution,
+  agreement with the regex), same kind as the previous follow-up (in the session, and under the same main question),
+  guard block rate and F-types / hard rules, leak check, words, move mix. Header notes: only the `interview` agent
+  is replayed (no fallback model), the guard sees the kinds line only for v8, and how many points were left off the
+  judge page and why. Only this file's numbers may be copied into the repo.
 - `judge.html`: the blind page, see below.
 - `key.json`: which line (1 or 2) of each point on the page is v7 or v8. Not in the page.
 - `calls.jsonl`: the LLM client's call log (contexts and answers).
@@ -72,10 +76,10 @@ question, the CV line and the earlier agent lines never used.
 ## The blind page
 
 `judge.html` is one local file (inline CSS and JS, no network), Vietnamese, light and dark, fine at phone width. Per
-point: the main question, the candidate's last answer (cut at 500 characters), the follow-ups already said, and two
-follow-ups labelled 1 and 2 in shuffled order. Choices per point: "tự nhiên hơn" (1 / 2 / ngang nhau), "bám câu trả lời"
+point: the main question, the end of the candidate's last answer (the last 500 characters, "…" in front when cut), the follow-ups already said, and two
+follow-ups labelled 1 and 2 in shuffled order (v7 is line 1 for half of the points, within one). Choices per point: "tự nhiên hơn" (1 / 2 / ngang nhau), "bám câu trả lời"
 (1 / 2 / cả hai / không), "lộ ý / gợi ý đáp án" (1 / 2 / không), plus a free note. Answers are saved in the browser
-(`localStorage`); "Xuất kết quả" downloads `ket-qua-cham-mu.json` (`point`, `natural`, `grounded`, `leak`, `note`).
+(`localStorage`, keyed by the points and the exact lines shown, so a rerun with other lines starts clean); "Xuất kết quả" downloads `ket-qua-cham-mu.json` (`point`, `natural`, `grounded`, `leak`, `note`).
 Map the 1/2 answers back to versions with `key.json`.
 
 Points are ordered person sessions first, one point per session in turn. For each point and version the page shows

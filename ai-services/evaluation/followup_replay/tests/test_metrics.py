@@ -14,12 +14,17 @@ def test_derive_fields_template_kind_words_leak_and_repeat():
     pt = _point([(1, "steps"), (2, "why_chose")])
     f = M.derive_fields(pt, "dig", "Bạn dựa vào đâu để chọn Zorbex hay Kafka?")
     assert f["template"] is True and f["kind_regex"] == "why_chose"
-    assert f["words"] == 9
+    assert f["words"] == 9 and f["verbatim"] is False
     assert f["leak"] == ["kafka"]
     assert f["same_prev"] is True            # the last earlier follow-up was why_chose too
     assert f["same_prev_main"] is True       # and one of them was under the same main (K2)
     g = M.derive_fields(pt, "dig", "Khi làm phần đó, bạn gặp khó khăn gì?")
     assert g["same_prev"] is False and g["same_prev_main"] is False and g["leak"] == []
+
+
+def test_derive_fields_verbatim_prompt_example():
+    f = M.derive_fields(_point([]), "dig", "Điều gì khiến bạn chọn cách đó?")
+    assert f["verbatim"] is True
 
 
 def test_derive_fields_no_earlier_follow_up_means_no_repeat_value():
@@ -29,11 +34,11 @@ def test_derive_fields_no_earlier_follow_up_means_no_repeat_value():
 
 def test_derive_fields_not_a_follow_up_has_no_text_metrics():
     f = M.derive_fields(_point([(2, "steps")]), "next", "Sang câu kế tiếp nhé.")
-    assert f["template"] is None and f["kind_regex"] is None and f["leak"] is None and f["same_prev"] is None
+    assert f["verbatim"] is None and f["template"] is None and f["kind_regex"] is None and f["leak"] is None and f["same_prev"] is None
 
 
 def _row(version, move="dig", **kw):
-    base = dict(point_id="p1", version=version, run=1, human=True, move=move, kind="", error="",
+    base = dict(point_id="p1", version=version, run=1, human=True, shared=False, verbatim=False, move=move, kind="", error="",
                 guard_called=True, guard_ok=True, guard_reasons=[], words=10, template=False, kind_regex=None,
                 leak=[], same_prev=None, same_prev_main=None)
     base.update(kw)
@@ -98,3 +103,30 @@ def test_format_metrics_human_only_set():
     md = M.format_metrics([r for r in ROWS if r["human"]], meta={"points": 2, "runs": 1, "spent_usd": 0.0, "stopped": True},
                           sets=("human",))
     assert "người thật" in md and "tất cả" not in md and "DỪNG" in md
+
+
+def test_summarize_verbatim_and_kind_fill_use_dig_and_clarify_only():
+    rows = [
+        _row("v8", kind="steps", kind_regex="steps", verbatim=True),
+        _row("v8", move="clarify", kind="", kind_regex="result"),
+        _row("v8", move="challenge", kind="", kind_regex=None),   # a challenge never carries a kind
+        _row("v8", kind="own_role", kind_regex="result"),         # model and regex disagree
+        _row("v8", kind="difficulty", kind_regex=None),           # regex has no opinion: not comparable
+    ]
+    s = M.summarize(rows)
+    assert s["verbatim_share"] == 1 / 5
+    assert s["model_kind_share"] == 3 / 4                         # dig/clarify only: 3 of 4 filled
+    assert s["declared_kinds"] == {"steps": 1, "own_role": 1, "difficulty": 1}
+    assert s["kind_agree"] == (1, 2)                              # comparable: steps=steps, own_role!=result
+
+
+def test_format_metrics_reports_new_rows_notes_and_shared_script_sessions():
+    rows = ROWS + [_row("v7", shared=True), _row("v8", shared=True, human=True)]
+    meta = {"points": 3, "runs": 1, "spent_usd": 0.0, "stopped": False,
+            "judge": {"eligible": 5, "missing_version": 2, "over_cap": 1, "shown": 4}}
+    md = M.format_metrics(rows, meta)
+    assert "chung kịch bản" in md and "độc lập" in md
+    assert "nguyên văn" in md and "model tự gắn kind" in md and "khớp regex" in md
+    assert "chỉ agent `interview`" in md and "không chạy model dự phòng" in md
+    assert "guard chỉ thấy dòng kiểu hỏi tiếp ở v8" in md
+    assert "4 điểm" in md and "2 điểm thiếu" in md and "1 điểm vượt" in md

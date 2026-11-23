@@ -187,3 +187,32 @@ def test_main_set_human_and_limit(tmp_path, capsys):
            client_factory=_factory(client))
     rows = [json.loads(l) for l in (out / "results.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2 and all(r["human"] for r in rows)
+
+
+def test_main_refuses_to_overwrite_an_existing_results_file(tmp_path, capsys):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "results.jsonl").write_text('{"keep": 1}\n', encoding="utf-8")
+    code = R.main(["--log", str(_logs(tmp_path, 2)), "--out", str(out), "--runs", "1"], client_factory=_factory(FakeClient()))
+    assert code == 2 and (out / "results.jsonl").read_text(encoding="utf-8") == '{"keep": 1}\n'
+
+
+def test_default_out_is_a_new_timestamped_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "OUT_DIR", tmp_path / "out")
+    R.main(["--log", str(_logs(tmp_path, 2)), "--runs", "1", "--judge-points", "1"], client_factory=_factory(FakeClient()))
+    R.main(["--log", str(_logs(tmp_path, 2)), "--runs", "1", "--judge-points", "1"], client_factory=_factory(FakeClient()))
+    runs = sorted((tmp_path / "out").glob("run-*"))
+    assert runs and all((r / "metrics.md").exists() for r in runs)
+
+
+def test_metrics_report_says_what_was_dropped_from_the_page(tmp_path):
+    out = tmp_path / "out"
+    R.main(["--log", str(_logs(tmp_path, 3)), "--out", str(out), "--runs", "1", "--judge-points", "2"], client_factory=_factory(FakeClient()))
+    md = (out / "metrics.md").read_text(encoding="utf-8")
+    assert "2 điểm" in md and "1 điểm vượt" in md
+
+
+def test_shared_script_sessions_are_flagged(tmp_path):
+    from evaluation.followup_replay import points as P
+    assert P.is_shared_script("m-stt5b-1795247485") and P.is_shared_script("m-r4c-1795449095")
+    assert not P.is_shared_script("m-ai-1795161928") and not P.is_shared_script("f2032b32-c55b")

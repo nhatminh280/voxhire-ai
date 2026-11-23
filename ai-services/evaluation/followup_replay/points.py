@@ -29,6 +29,9 @@ HUMAN_PREFIXES: tuple[str, ...] = (
     "1b60afab", "bc6aa93b", "87601e34", "a07417a6",
 )
 
+# Sessions that read one shared script (research section 2): not independent of each other, so reported apart.
+SHARED_SCRIPT_PREFIXES: tuple[str, ...] = ("m-stt4", "m-stt5", "m-stt6", "m-r4c")
+
 _MAIN = re.compile(r'▶ \*\*K(\d+)[^*]*\*\* — câu chính: "(.*?)"(?: · [✓▶○]|\.\s*$)', re.M)
 _CV = re.compile(r"^- \*\*CV:\*\* (.*)$", re.M)
 _TURNS_AT = "\n\n**Lượt thoại**\n"
@@ -107,6 +110,11 @@ def is_human(interview_id: str | None, prefixes: Iterable[str] = HUMAN_PREFIXES)
     return bool(interview_id) and any(interview_id.startswith(p) for p in prefixes)
 
 
+def is_shared_script(interview_id: str | None) -> bool:
+    """True for the live sessions that all followed one shared script."""
+    return bool(interview_id) and interview_id.startswith(SHARED_SCRIPT_PREFIXES)
+
+
 @dataclass
 class Point:
     id: str
@@ -119,6 +127,10 @@ class Point:
     main_number: int | None
     earlier: list[tuple[int | None, str]]  # follow-ups of the session before this one: (main number, kind)
     parsed: ParsedContext
+
+    @property
+    def shared(self) -> bool:
+        return is_shared_script(self.interview_id)
 
     @property
     def context(self) -> str:

@@ -55,3 +55,17 @@ def test_leak_tokens_ignore_vietnamese_plain_words_and_short_ones():
 def test_leak_tokens_case_insensitive_and_dedup():
     assert C.leak_tokens("Redis hoặc redis và REDIS?", "") == ["redis"]
     assert C.leak_tokens("Bạn dùng Redis?", "mình xài REDIS") == []
+
+
+def test_prompt_examples_are_the_seven_quoted_questions_of_v8():
+    ex = C.prompt_examples()
+    assert len(ex) == 7
+    assert "Điều gì khiến bạn chọn cách đó?" in ex and "Trong việc đó, bạn trực tiếp làm phần nào?" in ex
+
+
+def test_is_verbatim_example_ignores_case_and_punctuation():
+    ex = C.prompt_examples()
+    assert C.is_verbatim_example("điều gì khiến bạn chọn cách đó ?", ex)
+    assert C.is_verbatim_example("  Sau khi làm xong, kết quả ra sao?  ", ex)
+    assert not C.is_verbatim_example("Điều gì khiến bạn chọn Zorbex?", ex)
+    assert not C.is_verbatim_example("", ex)

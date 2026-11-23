@@ -80,3 +80,31 @@ def test_html_labels_are_in_vietnamese_with_the_requested_choices():
     html = J.build_html(items, title="Chấm mù")
     for text in ("tự nhiên hơn", "bám câu trả lời", "lộ ý / gợi ý đáp án", "ngang nhau", "cả hai"):
         assert text in html
+
+
+def test_assign_balances_which_version_is_line_one():
+    pts = [_point(n) for n in range(1, 7)]
+    picks = {f"p{n}": {"v7": f"Câu bên A số {n}?", "v8": f"Câu bên B số {n}?"} for n in range(1, 7)}
+    for seed in (1, 2, 3, 4):
+        _, key = J.assign(pts, picks, seed=seed)
+        assert sum(k["1"] == "v7" for k in key.values()) == 3
+    _, key = J.assign(pts[:5], {k: picks[k] for k in ("p1", "p2", "p3", "p4", "p5")}, seed=1)
+    assert sum(k["1"] == "v7" for k in key.values()) in (2, 3)
+
+
+def test_long_answer_keeps_its_end():
+    long_ctx = make_context(k=2, turns=[("agent", MAIN), ("cand", "ĐẦU " + "x " * 600 + "CUỐI cùng")])
+    pt = P.Point(id="pl", interview_id="s", ts=1.0, human=True, user_message=long_ctx, logged_move="dig",
+                 logged_question="x", main_number=2, earlier=[], parsed=P.parse_context(long_ctx))
+    items, _ = J.assign([pt], {"pl": {"v7": "A?", "v8": "B?"}}, seed=1)
+    html = J.build_html(items, title="t")
+    assert "CUỐI cùng" in html and "ĐẦU" not in html and "…" in html
+
+
+def test_store_key_changes_when_the_lines_change():
+    a, _ = J.assign([_point(1)], PICKS, seed=2)
+    other = {"p1": {"v7": "Câu khác hẳn 1?", "v8": "Câu khác hẳn 2?"}}
+    b, _ = J.assign([_point(1)], other, seed=2)
+    key = lambda items: re.search(r"var ID='([0-9a-f]+)'", J.build_html(items, "t")).group(1)
+    assert key(a) != key(b)
+    assert key(a) == key(J.assign([_point(1)], PICKS, seed=2)[0])

@@ -18,6 +18,7 @@ import json
 import random
 import sys
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -48,6 +49,16 @@ DEFAULT_BUDGET_USD = 0.8
 Row = dict[str, Any]
 
 
+def _new_run_dir(base: Path) -> Path:
+    """``base/run-<date>-<time>`` (a ``-2``, ``-3`` suffix if that name is taken): a run never reuses a folder."""
+    stamp = time.strftime("run-%Y%m%d-%H%M%S")
+    path, n = base / stamp, 1
+    while path.exists():
+        n += 1
+        path = base / f"{stamp}-{n}"
+    return path
+
+
 def _earlier_questions(point: pts.Point) -> list[str]:
     """Agent lines from the current main question on (what ``agent._earlier_questions`` hands to the guard)."""
     lines = point.parsed.agent_lines
@@ -65,7 +76,8 @@ def replay_one(client, point: pts.Point, version: str, run_no: int) -> Row:
     messages = [{"role": "system", "content": load_interview_prompt(version, "qa")}, {"role": "user", "content": user}]
     moves = moves_for(version, "qa")
     interview_id = f"replay-{point.id}"
-    row: Row = {"point_id": point.id, "version": version, "run": run_no, "human": point.human, "move": "", "kind": "",
+    row: Row = {"point_id": point.id, "version": version, "run": run_no, "human": point.human,
+                "shared": point.shared, "move": "", "kind": "",
                 "question": "", "error": "", "guard_called": False, "guard_ok": True, "guard_reasons": [],
                 "guard_reason": "", "guard_error": "", "latency_s": 0.0}
     for attempt in range(1, ATTEMPTS + 1):
@@ -163,7 +175,8 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
     parser.add_argument("--log", action="append", default=None,
                         help="llm-calls.jsonl to read (repeatable; default: this checkout's and the main one's)")
     parser.add_argument("--human-prefix", action="append", default=[], help="extra interview-id prefix counted as a person")
-    parser.add_argument("--out", default=str(OUT_DIR), help="output folder (default out/, git-ignored)")
+    parser.add_argument("--out", default=None,
+                        help="output folder (default: a new out/run-<timestamp>/, git-ignored); never overwritten")
     args = parser.parse_args(argv)
 
     logs = [Path(p) for p in (args.log or DEFAULT_LOGS)]
@@ -171,7 +184,10 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
     for m in missing:
         print(f"log not found, skipped: {m}")
     logs = [p for p in logs if p.is_file()]
-    out = Path(args.out)
+    out = Path(args.out) if args.out else _new_run_dir(OUT_DIR)
+    if (out / "results.jsonl").is_file() and (out / "results.jsonl").stat().st_size:
+        print(f"{out / 'results.jsonl'} already holds a run: pick another --out (nothing was changed)")
+        return 2
     out.mkdir(parents=True, exist_ok=True)
 
     all_points = pts.build_points(logs, (*pts.HUMAN_PREFIXES, *args.human_prefix))
@@ -198,14 +214,15 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
 
     rows, stopped = replay(chosen, args.runs, client, spent, args.budget, args.workers, on_row)
 
+    picks = pick_for_judge(chosen, rows, args.seed)
+    eligible = [p for p in chosen if {"v7", "v8"} <= set(picks.get(p.id, {}))]
+    items, key = judge.assign(eligible[:args.judge_points], picks, args.seed)
     every = rows + metrics.logged_rows(chosen)
     sets = ("human", "all") if args.which == "all" else ("human",)
-    meta = {"points": len(chosen), "runs": args.runs, "spent_usd": spent(), "stopped": stopped}
+    meta = {"points": len(chosen), "runs": args.runs, "spent_usd": spent(), "stopped": stopped,
+            "judge": {"shown": len(items), "missing_version": len(chosen) - len(eligible),
+                      "over_cap": max(0, len(eligible) - args.judge_points)}}
     (out / "metrics.md").write_text(metrics.format_metrics(every, meta, sets), encoding="utf-8")
-
-    items, key = judge.assign(chosen, pick_for_judge(chosen, rows, args.seed), args.seed)
-    items = items[:args.judge_points]
-    key = {i["id"]: key[i["id"]] for i in items}
     (out / "judge.html").write_text(judge.build_html(items, "Chấm mù: câu hỏi tiếp"), encoding="utf-8")
     (out / "key.json").write_text(json.dumps({"seed": args.seed, "points": key}, indent=2), encoding="utf-8")
 
