@@ -92,6 +92,8 @@ class GenerationFailed(Exception):
 MIN_CALL_WINDOW_S = 4.0
 
 _RETRYABLE = (LlmTimeout, LlmTransportError, LlmOutputError)
+# The provider may be at fault: the next call of that agent goes elsewhere.
+_STALLS = (LlmTimeout, LlmTransportError)
 
 
 def generate(
@@ -105,12 +107,16 @@ def generate(
     """Ask the model until one answer validates or the budget runs out.
 
     Call k uses `agents[min(spent, len(agents) - 1)]`, `spent` counting every
-    generation call already made this turn. Config and budget errors from
-    the LLM layer propagate at once.
+    generation call already made this turn. After a timeout or transport
+    error, the next call of the same agent rotates its pinned provider order
+    by one and ignores the provider that failed, when its name is known; an
+    invalid answer changes nothing. Config and budget errors from the LLM
+    layer propagate at once.
     """
     errors: list[str] = []
     call_ids: list[str] = []
     latency = 0.0
+    steer: dict[str, tuple[int, tuple[str, ...]]] = {}  # agent -> rotate, ignore
     while (
         budget.generation_left() > 0
         and budget.time_left() >= MIN_CALL_WINDOW_S
@@ -118,14 +124,19 @@ def generate(
         spent = budget.generation_spent()
         agent = agents[min(spent, len(agents) - 1)]
         budget.spend_generation()
+        rotate, ignore = steer.get(agent, (0, ()))
         try:
             answer, record = client.call_with_record(
-                agent, messages, result_type, interview_id=interview_id
+                agent, messages, result_type, interview_id=interview_id,
+                provider_rotate=rotate, provider_ignore=ignore,
             )
         except _RETRYABLE as exc:
             _note(exc, errors, call_ids)
             if exc.record is not None:
                 latency += exc.record.total_s
+            if isinstance(exc, _STALLS):
+                failed = exc.record.provider if exc.record else None
+                steer[agent] = (rotate + 1, ignore + ((failed,) if failed else ()))
             continue
         call_ids.append(record.call_id)
         latency += record.total_s

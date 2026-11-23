@@ -176,3 +176,126 @@ def test_failed_attempts_latency_is_reported():
     with pytest.raises(GenerationFailed) as info:
         generate(client, AGENTS, MESSAGES, Out, "iv1", budget)
     assert info.value.latency_s > 0
+
+
+PINNED = {"order": ["friendli", "coreweave"], "allow_fallbacks": True}
+
+
+class _Stall(httpx.SyncByteStream):
+    """A stream that names its provider in a contentless chunk, then times out."""
+
+    def __init__(self, provider):
+        self._provider = provider
+
+    def __iter__(self):
+        head = {"id": "x", "object": "chat.completion.chunk", "created": 0, "model": "m",
+                "provider": self._provider,
+                "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]}
+        yield f"data: {json.dumps(head)}\n\n".encode()
+        raise httpx.ReadTimeout("silent")
+
+
+def routed(plan, clock=None, step_s=0.0):
+    """Handler per call index: ("ok"|"bad", provider), ("stall", provider|None) or "http500".
+    Records each request's model and `provider` routing (None when absent)."""
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append((body["model"], body.get("provider")))
+        if clock is not None:
+            clock.now += step_s
+        step = plan[min(len(seen) - 1, len(plan) - 1)]
+        if step == "http500":
+            return httpx.Response(500, json={"error": "boom"})
+        kind, provider = step
+        if kind == "stall":
+            if provider is None:  # no response at all: nothing names the provider
+                raise httpx.ReadTimeout("no headers", request=request)
+            return httpx.Response(200, stream=_Stall(provider),
+                                  headers={"content-type": "text/event-stream"})
+        text = GOOD if kind == "ok" else "không phải json"
+        return sse_response(sse_chunks([text], USAGE, provider=provider))
+
+    handler.seen = seen
+    return handler
+
+
+def make_pinned_client(handler):
+    def agent(model, extra):
+        return AgentLlmSettings(base_url="https://openrouter.ai/api/v1", api_key_env="TEST_KEY", model=model,
+                                max_tokens=100, timeout_s=10, first_token_timeout_s=4, extra_body=extra)
+
+    settings = LlmSettings(
+        agents={"interview": agent("google/gemma", {"provider": PINNED, "reasoning": {"enabled": False}}),
+                "interview_fallback": agent("minimax/minimax-m3", {"reasoning": {"enabled": False}})},
+        prices={"google/gemma": Price(input_per_m=0.2, output_per_m=0.4),
+                "minimax/minimax-m3": Price(input_per_m=0.2, output_per_m=0.4)},
+    )
+    return LlmClient(settings, Budget(5.0), http_client=fake_http(handler), env={"TEST_KEY": "k"})
+
+
+def run_pinned(handler, budget=None, agents=AGENTS):
+    budget = budget or TurnBudget(InterviewRules(), Clock())
+    return generate(make_pinned_client(handler), agents, MESSAGES, Out, "iv1", budget)
+
+
+def test_retry_after_first_token_timeout_rotates_provider_order():
+    handler = routed([("stall", None), ("ok", "CoreWeave")])
+    result = run_pinned(handler)
+    assert result.record.provider == "CoreWeave"
+    assert result.errors[0].startswith("LlmTimeout: ")
+    assert handler.seen == [
+        ("google/gemma", PINNED),
+        ("google/gemma", {"order": ["coreweave", "friendli"], "allow_fallbacks": True}),
+    ]
+
+
+def test_retry_ignores_known_stalled_provider():
+    handler = routed([("stall", "Friendli"), ("ok", "CoreWeave")])
+    result = run_pinned(handler)
+    assert result.record.provider == "CoreWeave"
+    assert handler.seen[1] == (
+        "google/gemma", {"order": ["coreweave", "friendli"], "allow_fallbacks": True, "ignore": ["friendli"]})
+
+
+def test_retry_after_transport_error_rotates_provider_order():
+    handler = routed(["http500", ("ok", "CoreWeave")])
+    run_pinned(handler)
+    assert handler.seen[1] == ("google/gemma", {"order": ["coreweave", "friendli"], "allow_fallbacks": True})
+
+
+def test_output_error_retry_keeps_provider_order():
+    handler = routed([("bad", "Friendli"), ("ok", "Friendli")])
+    result = run_pinned(handler)
+    assert result.errors[0].startswith("LlmOutputError: ")
+    assert handler.seen == [("google/gemma", PINNED), ("google/gemma", PINNED)]
+
+
+def test_second_stall_of_the_same_agent_rotates_again_and_ignores_both():
+    handler = routed([("stall", "Friendli"), ("stall", "DeepInfra"), ("ok", "CoreWeave")])
+    run_pinned(handler, agents=("interview",) * 3)
+    assert handler.seen[2] == (
+        "google/gemma", {"order": ["friendli", "coreweave"], "allow_fallbacks": True,
+                         "ignore": ["friendli", "DeepInfra"]})
+
+
+def test_fallback_agent_without_provider_is_unchanged():
+    handler = routed([("stall", "Friendli"), ("stall", None), ("ok", None)])
+    result = run_pinned(handler)
+    assert result.record.model == "minimax/minimax-m3"
+    assert result.record.provider is None
+    assert handler.seen[2] == ("minimax/minimax-m3", None)
+
+
+def test_turn_budget_still_bounds_retries():
+    clock = Clock()
+    handler = routed([("stall", "Friendli")], clock=clock, step_s=6.0)
+    budget = TurnBudget(InterviewRules(), clock)
+    with pytest.raises(GenerationFailed) as info:
+        run_pinned(handler, budget)
+    # 6 s + 6 s spent: 3 s left < MIN_CALL_WINDOW_S, so the fallback never runs
+    assert [model for model, _ in handler.seen] == ["google/gemma", "google/gemma"]
+    assert handler.seen[1][1]["ignore"] == ["friendli"]
+    assert len(info.value.call_ids) == 2
+    assert budget.generation_left() == 1

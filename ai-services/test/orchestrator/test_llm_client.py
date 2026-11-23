@@ -1,6 +1,7 @@
 """LlmClient success path: stream, parse, price, log."""
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -244,3 +245,101 @@ def test_settings_property_is_read_only(tmp_path):
     assert client.settings.for_agent("interview").model == "m"
     with pytest.raises(AttributeError):
         client.settings = None
+
+
+PINNED = {"order": ["friendli", "coreweave"], "allow_fallbacks": True}
+
+
+def body_handler(bodies, provider=None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return sse_response(sse_chunks([ANSWER], USAGE, provider=provider))
+
+    return handler
+
+
+def test_provider_logged_from_stream_chunk(tmp_path):
+    client, _ = make_client(tmp_path, body_handler([], provider="Friendli"))
+    _, record = client.call_with_record("interview", MESSAGES, Reply)
+    assert record.provider == "Friendli"  # as returned, not lower-cased
+    (line,) = log_lines(tmp_path)
+    assert line["provider"] == "Friendli"
+
+
+def test_provider_absent_logs_none(tmp_path):
+    # A non-OpenRouter server (self-hosted vLLM) names no provider.
+    client, _ = make_client(tmp_path, ok_handler())
+    _, record = client.call_with_record("interview", MESSAGES, Reply)
+    assert record.provider is None
+    (line,) = log_lines(tmp_path)
+    assert line["provider"] is None
+
+
+def test_pinned_provider_sent_in_extra_body_for_interview_and_guard(tmp_path):
+    from app.llm.settings import load_settings
+
+    shipped = load_settings(
+        Path(__file__).resolve().parents[3] / "configs" / "llm.toml"
+    )
+    for name, agent in shipped.agents.items():
+        expected = PINNED if name in ("interview", "guard") else None
+        assert agent.extra_body.get("provider") == expected, name
+    bodies = []
+    settings = shipped.model_copy(
+        update={"log_path": str(tmp_path / "calls.jsonl")}
+    )
+    client = LlmClient(
+        settings,
+        Budget(5.0),
+        CallLogger(tmp_path / "calls.jsonl", True),
+        http_client=fake_http(body_handler(bodies)),
+        env={"OPENROUTER_API_KEY": "k"},
+    )
+    for agent in ("interview", "guard", "interview_fallback"):
+        client.call(agent, MESSAGES, Reply)
+    interview, guard, fallback = bodies
+    assert interview["provider"] == guard["provider"] == PINNED
+    assert interview["reasoning"] == guard["reasoning"] == {"enabled": False}
+    assert "provider" not in fallback
+
+
+def test_provider_override_rotates_order_and_ignores_by_config_name(tmp_path):
+    bodies = []
+    client, _ = make_client(
+        tmp_path, body_handler(bodies),
+        agents={"interview": agent_cfg(extra_body={"provider": PINNED})},
+    )
+    client.call_with_record("interview", MESSAGES, Reply, provider_rotate=1)
+    client.call_with_record(
+        "interview", MESSAGES, Reply,
+        provider_rotate=1, provider_ignore=("Friendli",),
+    )
+    client.call_with_record(
+        "interview", MESSAGES, Reply,
+        provider_rotate=2, provider_ignore=("Friendli", "DeepInfra", "friendli"),
+    )
+    client.call_with_record("interview", MESSAGES, Reply)
+    rotated, ignored, twice, plain = (b["provider"] for b in bodies)
+    assert rotated == {"order": ["coreweave", "friendli"], "allow_fallbacks": True}
+    assert ignored == {"order": ["coreweave", "friendli"], "allow_fallbacks": True,
+                       "ignore": ["friendli"]}
+    assert twice == {"order": ["friendli", "coreweave"], "allow_fallbacks": True,
+                     "ignore": ["friendli", "DeepInfra"]}
+    assert plain == PINNED
+    assert client.settings.for_agent("interview").extra_body == {"provider": PINNED}
+
+
+def test_agents_without_provider_unchanged(tmp_path):
+    bodies = []
+    extra = {"reasoning": {"enabled": False}}
+    client, _ = make_client(
+        tmp_path, body_handler(bodies),
+        agents={"interview": agent_cfg(extra_body=extra)},
+    )
+    client.call_with_record(
+        "interview", MESSAGES, Reply,
+        provider_rotate=1, provider_ignore=("Friendli",),
+    )
+    (body,) = bodies
+    assert "provider" not in body and "ignore" not in body
+    assert body["reasoning"] == {"enabled": False}

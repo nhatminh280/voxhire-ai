@@ -420,3 +420,31 @@ def test_network_error_has_no_status_code(tmp_path):
     with pytest.raises(LlmTransportError) as info:
         client.call("interview", MESSAGES, Reply)
     assert info.value.status_code is None
+
+
+def test_provider_of_a_stalled_call_is_logged(tmp_path):
+    # A chunk with no content names the provider, then the stream goes silent.
+    head = json.dumps({
+        "id": "x", "object": "chat.completion.chunk", "created": 0,
+        "model": "m", "provider": "Friendli",
+        "choices": [{"index": 0, "delta": {"role": "assistant"},
+                     "finish_reason": None}],
+    })
+    client = _stream_client(
+        tmp_path, _Closable(head=f"data: {head}\n\n".encode()),
+        timeout_s=5, first_token_timeout_s=0.2,
+    )
+    with pytest.raises(LlmTimeout, match="first token") as info:
+        client.call("interview", MESSAGES, Reply)
+    assert info.value.record.provider == "Friendli"
+    (line,) = log_lines(tmp_path)
+    assert line["provider"] == "Friendli"
+
+
+def test_http_error_logs_no_provider(tmp_path):
+    client, _ = make_client(
+        tmp_path, lambda request: httpx.Response(500, json={"error": "x"})
+    )
+    with pytest.raises(LlmTransportError) as info:
+        client.call("interview", MESSAGES, Reply)
+    assert info.value.record.provider is None
