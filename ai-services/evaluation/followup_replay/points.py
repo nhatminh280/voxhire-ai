@@ -151,6 +151,8 @@ class _Call:
     move: str
     question: str
     kind: str
+    system: str = ""   # the logged system prompt (``provider_check`` replays it as logged)
+    agent: str = "interview"
 
 
 def _calls(paths: Iterable[str | Path]) -> Iterator[_Call]:
@@ -175,6 +177,7 @@ def _calls(paths: Iterable[str | Path]) -> Iterator[_Call]:
                 seen.add(cid)
                 msgs = d.get("request_messages") or []
                 user = msgs[1].get("content", "") if len(msgs) > 1 else ""
+                system = msgs[0].get("content", "") if msgs else ""
                 if not (user.endswith(TAIL) and _TURNS_AT in user and _ASKED.search(user)):
                     continue  # not a Q&A context
                 try:
@@ -184,7 +187,8 @@ def _calls(paths: Iterable[str | Path]) -> Iterator[_Call]:
                 if not isinstance(reply, dict):
                     continue
                 yield _Call(d.get("interview_id") or "", float(d.get("ts") or 0.0), user, len(msgs),
-                            str(reply.get("move") or ""), str(reply.get("question") or ""), str(reply.get("kind") or ""))
+                            str(reply.get("move") or ""), str(reply.get("question") or ""), str(reply.get("kind") or ""),
+                            system, d["agent"])
 
 
 def _main_of(user: str) -> int | None:
