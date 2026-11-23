@@ -98,6 +98,9 @@ def leak_tokens(question: str, known_text: str) -> list[str]:
 _EXAMPLE_LINE = re.compile(r'^- (?:why_chose|difficulty|example|steps|how_it_works|result|own_role):.*?\("([^"]+)"\)', re.M)
 
 
+_X_WORDS = 8  # the focus "X" of a prompt example stands for one to this many words
+
+
 def _normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
 
@@ -107,7 +110,53 @@ def prompt_examples() -> list[str]:
     return _EXAMPLE_LINE.findall(load_interview_prompt("v8", "qa"))
 
 
+@cache
+def _frame(example: str) -> re.Pattern[str]:
+    """An example as a pattern over normalized text; its "X" (the focus) is any one to ``_X_WORDS`` words."""
+    parts = [r"\S+(?: \S+){0,%d}" % (_X_WORDS - 1) if w == "x" else re.escape(w) for w in _normalize(example).split()]
+    return re.compile(" ".join(parts))
+
+
 def is_verbatim_example(question: str | None, examples: list[str] | None = None) -> bool:
-    """The question equals one of the prompt's example questions (ignoring case, punctuation and spacing)."""
+    """The question is one of the prompt's example questions (ignoring case, punctuation and spacing), with any short
+    detail in place of its "X"."""
     norm = _normalize(question or "")
-    return bool(norm) and norm in {_normalize(e) for e in (examples if examples is not None else prompt_examples())}
+    return bool(norm) and any(_frame(e).fullmatch(norm) for e in (examples if examples is not None else prompt_examples()))
+
+
+# "Bạn có thể … không?" / "… được không?": a yes/no question in disguise (a plain "có … không" is not counted).
+_YES_NO = re.compile(r"(\bcó thể\b.*\bkhông|\bđược không)\s*(ạ|nhỉ|nhé|vậy)?\s*\?*\s*$")
+
+
+def is_disguised_yes_no(question: str | None) -> bool:
+    """The follow-up asks "can you … ?" instead of asking directly ("… như thế nào?", "… gì?")."""
+    return bool(_YES_NO.search(" ".join((question or "").lower().split())))
+
+
+_ALPHA = re.compile(r"[^\W\d_]+")
+READABLE_MIN_WORDS = 6
+READABLE_SHARE = 0.85
+
+
+def _alpha_tokens(text: str | None) -> list[str]:
+    return _ALPHA.findall(unicodedata.normalize("NFC", text or "").lower())
+
+
+def readable(answer: str | None) -> bool:
+    """A candidate answer clean enough to judge a follow-up on: at least ``READABLE_MIN_WORDS`` alphabetic tokens
+    (lower-cased, digits and punctuation dropped), and at least ``READABLE_SHARE`` of them are either a syllable of
+    the ASR-fix word list (multi-syllable entries split into syllables) or a Latin word (ASCII letters: tech terms).
+    Without the word list no Vietnamese syllable is known, so almost nothing passes."""
+    tokens = _alpha_tokens(answer)
+    if len(tokens) < READABLE_MIN_WORDS:
+        return False
+    syllables = _vi_syllables(VI_WORDS_PATH)
+    known = sum(t.isascii() or t in syllables for t in tokens)
+    return known / len(tokens) >= READABLE_SHARE
+
+
+def focus_grounding(focus: str | None, answer: str | None) -> tuple[int, int]:
+    """(words of ``focus`` found among the words of ``answer``, words of ``focus``), lower-case, punctuation dropped."""
+    words = re.findall(r"\w+", unicodedata.normalize("NFC", focus or "").lower())
+    said = set(re.findall(r"\w+", unicodedata.normalize("NFC", answer or "").lower()))
+    return sum(w in said for w in words), len(words)

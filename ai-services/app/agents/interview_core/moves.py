@@ -19,7 +19,8 @@ CODE_MOVES = (
 _V6_EXTRA = {"qa": ("hint_request", "redirect_trick"), "code": ("redirect_trick",)}
 FOLLOW_UP_KINDS: tuple[str, ...] = get_args(FollowUpKind)
 KIND_MOVES = ("dig", "clarify")  # the only moves whose kind is kept
-KIND_VERSIONS = ("v8",)  # versions whose Q&A turn carries a kind
+KIND_VERSIONS = ("v8",)  # versions whose Q&A turn carries a focus and a kind
+FOCUS_MAX_CHARS = 120
 
 
 def moves_for(version: str, phase: str) -> tuple[str, ...]:
@@ -48,19 +49,27 @@ def _known_kind(value: Any) -> Any:
     return code if code in FOLLOW_UP_KINDS else None
 
 
+def _short_focus(value: Any) -> str | None:
+    """The detail the model will ask about, trimmed; anything else (empty, not a string) is no focus."""
+    if not isinstance(value, str):
+        return None
+    return " ".join(value.split())[:FOCUS_MAX_CHARS].strip() or None
+
+
 def _kind_required(schema: dict[str, Any]) -> None:
-    """List every property in ``required`` (kind too): grammar-constrained providers stop at the last required key.
-    The pydantic default stays None, so a reply without kind still validates."""
+    """List every property in ``required`` (focus and kind too): grammar-constrained providers stop at the last
+    required key. The pydantic defaults stay None, so a reply without them still validates."""
     schema["required"] = list(schema["properties"])
 
 
 @cache
 def turn_model(moves: tuple[str, ...], kinds: bool = False) -> type[BaseModel]:
-    """Lớp `Turn` với `move` chỉ nhận các nước đi trong tuple; `kinds`: thêm `kind` (v8). Cache theo tham số."""
+    """Lớp `Turn` với `move` chỉ nhận các nước đi trong tuple; `kinds`: thêm `focus` và `kind` (v8). Cache theo tham số."""
     fields: dict[str, Any] = {"move": (Literal[moves], ...)}  # type: ignore[valid-type]
     if not kinds:
         return create_model("Turn", **fields, question=(str, ...))
-    # kind before question: chosen first, so it steers the question instead of labelling it
+    # focus and kind before question: chosen first, so they steer the question instead of labelling it
+    fields["focus"] = (Annotated[str | None, BeforeValidator(_short_focus)], None)
     fields["kind"] = (Annotated[FollowUpKind | None, BeforeValidator(_known_kind)], None)
     return create_model("Turn", __config__=ConfigDict(json_schema_extra=_kind_required), **fields,
                         question=(str, ...))

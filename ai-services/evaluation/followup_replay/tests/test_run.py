@@ -35,7 +35,8 @@ class FakeClient:
         if self.fail_on == "gen":
             raise ValueError("bad output")
         if "kind" in result_type.model_fields:
-            return result_type(move="dig", kind="steps", question="Bạn đã làm theo những bước nào để chọn Zorbex?"), rec
+            return result_type(move="dig", focus="dùng Zorbex", kind="steps",
+                               question="Bạn đã làm theo những bước nào để chọn Zorbex?"), rec
         return result_type(move="dig", question="Bạn dựa vào đâu để chọn Zorbex?"), rec
 
 
@@ -67,6 +68,7 @@ def test_replay_one_swaps_only_the_system_prompt_and_adds_the_kinds_line_for_v8(
         "\n\n**Lượt thoại**", "\n- **Kiểu hỏi tiếp đã dùng:** why_chose, steps (gần nhất: steps).\n\n**Lượt thoại**")
     assert a7 == "interview" and r7["version"] == "v7" and r8["kind"] == "steps" and r7["kind"] == ""
     assert r8["kind_regex"] == "steps" and r7["template"] is True and r7["human"] is True
+    assert r8["focus"] == "dùng Zorbex" and (r8["focus_found"], r8["focus_words"]) == (2, 2) and r7["focus"] == ""
     assert r7["guard_called"] and r7["guard_ok"] and r7["error"] == ""
     assert all(c[3] == f"replay-{pt.id}" for c in client.calls)            # never the real session id
 
@@ -173,6 +175,9 @@ def test_main_writes_the_outputs_and_prints_no_candidate_words(tmp_path, capsys)
     key = json.loads((out / "key.json").read_text(encoding="utf-8"))
     assert len(key["points"]) == 2 and all(sorted(v.values()) == ["v7", "v8"] for v in key["points"].values())
     assert "v7" not in html and json.dumps(key["points"]) not in html
+    pairs = [json.loads(l) for l in (out / "pairs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [p["point_id"] for p in pairs] == list(key["points"])
+    assert all("v7" not in json.dumps(p) and "v8" not in json.dumps(p) for p in pairs)
 
 
 def test_main_set_human_and_limit(tmp_path, capsys):
@@ -216,3 +221,31 @@ def test_shared_script_sessions_are_flagged(tmp_path):
     from evaluation.followup_replay import points as P
     assert P.is_shared_script("m-stt5b-1795247485") and P.is_shared_script("m-r4c-1795449095")
     assert not P.is_shared_script("m-ai-1795161928") and not P.is_shared_script("f2032b32-c55b")
+
+
+def test_main_set_clean_keeps_shared_script_and_recent_person_sessions(tmp_path, monkeypatch, capsys):
+    from evaluation.followup_replay import points as P
+    monkeypatch.setattr(P, "readable", lambda text: "lộn xộn" not in text)
+    after, before = P.CLEAN_SINCE + 100, P.CLEAN_SINCE - 100
+    log = tmp_path / "log.jsonl"
+    lines = [log_line(iid="m-stt6-1", ts=before, context=make_context(k=1, turns=default_turns())),
+             log_line(iid="m-live-2", ts=after, context=make_context(k=2, turns=default_turns())),
+             log_line(iid="m-live-3", ts=before, context=make_context(k=3, turns=default_turns())),
+             log_line(iid="bot-4", ts=after, context=make_context(k=4, turns=default_turns())),
+             log_line(iid="m-r4c-5", ts=after, context=make_context(k=5, turns=default_turns(answer="lộn xộn quá")))]
+    log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+    assert R.main(["--log", str(log), "--out", str(out), "--runs", "1", "--set", "clean"],
+                  client_factory=_factory(FakeClient())) == 0
+    rows = [json.loads(l) for l in (out / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2 * 2  # m-stt6-1 and m-live-2, both versions
+    md = (out / "metrics.md").read_text(encoding="utf-8")
+    assert "## Bộ sạch" in md and "2026-11-21" in md and "85%" in md
+
+
+def test_main_set_clean_without_the_word_list_stops(tmp_path, monkeypatch, capsys):
+    from evaluation.followup_replay import classify as C
+    monkeypatch.setattr(C, "VI_WORDS_PATH", tmp_path / "missing.txt")
+    code = R.main(["--log", str(_logs(tmp_path, 1)), "--out", str(tmp_path / "out"), "--set", "clean"],
+                  client_factory=_factory(FakeClient()))
+    assert code == 1 and "vi_words" in capsys.readouterr().out

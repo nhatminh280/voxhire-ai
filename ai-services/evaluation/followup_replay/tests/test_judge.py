@@ -108,3 +108,21 @@ def test_store_key_changes_when_the_lines_change():
     key = lambda items: re.search(r"var ID='([0-9a-f]+)'", J.build_html(items, "t")).group(1)
     assert key(a) != key(b)
     assert key(a) == key(J.assign([_point(1)], PICKS, seed=2)[0])
+
+
+def test_pairs_follow_the_page_lines_and_hold_no_version():
+    pts = [_point(n) for n in range(1, 5)]
+    long_ctx = make_context(k=2, turns=[("agent", MAIN), ("cand", "ĐẦU " + "x " * 600 + "CUỐI cùng")])
+    pts.append(P.Point(id="p5", interview_id="s", ts=9.0, human=True, user_message=long_ctx, logged_move="dig",
+                       logged_question="x", main_number=2, earlier=[], parsed=P.parse_context(long_ctx)))
+    items, key = J.assign(pts, PICKS, seed=5)
+    pairs = J.pairs(items)
+    assert [p["point_id"] for p in pairs] == [i["id"] for i in items]
+    for p, it in zip(pairs, items):
+        assert set(p) == {"point_id", "main_question", "last_answer", "earlier_follow_ups", "A", "B"}
+        assert (p["A"], p["B"]) == (it["first"], it["second"])   # A is line 1 of the page, B line 2
+        assert p["main_question"] == MAIN
+        assert PICKS[p["point_id"]][key[p["point_id"]]["1"]] == p["A"]
+    last = pairs[-1]["last_answer"]
+    assert last.startswith("…") and last.endswith("CUỐI cùng") and "ĐẦU" not in last and len(last) <= J.ANSWER_CHARS + 1
+    assert "v7" not in json.dumps(pairs) and "v8" not in json.dumps(pairs)

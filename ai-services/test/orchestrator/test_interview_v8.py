@@ -21,7 +21,7 @@ from app.orchestrator.config import InterviewRules
 from test.orchestrator.factories import apply
 from test.orchestrator.llm_fakes import sse_chunks, sse_response
 from test.orchestrator.test_interview_context import QA0, _at, _gen, _main, _q02, _qa_base
-from test.orchestrator.test_live_interview import GOOD, Q0, USAGE, make_live, qa
+from test.orchestrator.test_live_interview import BAD, GOOD, Q0, USAGE, make_live, qa
 
 R7 = InterviewRules(prompt_version="v7")
 R8 = InterviewRules(prompt_version="v8")
@@ -64,9 +64,32 @@ def test_v8_prompt_drops_the_three_template_cues():
     assert "chung chung" in lines["- steps"]  # only when told in general terms (no F1 repeat)
     leak = next(ln for ln in v8.splitlines() if "những thứ đó chính là đáp án" in ln)
     assert leak.startswith("- Mọi câu hỏi tiếp (dig, clarify, mọi kiểu)")  # not challenge / lower
-    header = next(ln for ln in v8.splitlines() if ln.startswith("KIỂU HỎI TIẾP"))
+    header = next(ln for ln in v8.splitlines() if ln.startswith("CÁCH HỎI"))
     assert "clarify" in header and "để trống kind" in header
-    assert "không kiểu nào hợp" in v8  # clarify may leave kind empty
+    assert "không cách nào hợp" in v8  # clarify may leave kind empty
+
+
+def test_v8_prompt_picks_one_concrete_detail_first():
+    """Focus first: one concrete detail of the last answer, in their words; the kinds only say how to ask about it."""
+    v8 = prompts.load_interview_prompt("v8", "qa")
+    lines = v8.splitlines()
+    focus = next(ln for ln in lines if ln.startswith("CHI TIẾT ĐỂ HỎI"))
+    assert "focus" in focus and "GẦN NHẤT" in focus and "chính lời họ" in focus
+    assert "để trống focus" in focus  # other moves
+    assert lines.index(focus) < lines.index(next(ln for ln in lines if ln.startswith("CÁCH HỎI")))
+    # thin, garbled or off-topic answer: no dig, ask again, never invent a detail
+    thin = next(ln for ln in lines if ln.startswith("- Câu trả lời gần nhất quá ngắn"))
+    assert "KHÔNG dig" in thin and "clarify hoặc rephrase" in thin and "không tự nghĩ ra" in thin
+    # disguised yes/no is named and banned, direct forms given
+    open_q = next(ln for ln in lines if ln.startswith("- Vẫn là câu hỏi mở"))
+    assert '"Bạn có thể … không?"' in open_q and '"… được không?"' in open_q and "như thế nào?" in open_q
+    # every kind example asks about X, the focus, instead of a generic "phần đó / việc đó"
+    for ln in lines:
+        if ln.startswith("- ") and ln.split(":", 1)[0][2:] in KINDS:
+            example = ln.rsplit('("', 1)[1]
+            assert " X" in example or example.startswith("X "), ln
+            assert "phần đó" not in example and "việc đó" not in example
+            assert "có thể" not in example and "được không" not in example
 
 
 def test_v8_kinds_order_steps_last_why_chose_open_and_balance_rule():
@@ -111,15 +134,27 @@ V7_QA_SCHEMA = {
 }
 
 
-def test_v8_turn_schema_requires_kind_before_question():
-    """Grammar-constrained providers stop at the last required key: kind must be required and come first."""
+def test_v8_turn_schema_requires_focus_and_kind_before_question():
+    """Grammar-constrained providers stop at the last required key: focus and kind must be required and come first."""
     schema = moves.turn_model(moves.moves_for("v8", "qa"), kinds=True).model_json_schema()
-    assert list(schema["properties"]) == ["move", "kind", "question"]
-    assert schema["required"] == ["move", "kind", "question"]
+    assert list(schema["properties"]) == ["move", "focus", "kind", "question"]
+    assert schema["required"] == ["move", "focus", "kind", "question"]
     assert {"type": "null"} in schema["properties"]["kind"]["anyOf"]  # null for non-dig/clarify moves
+    assert {"type": "null"} in schema["properties"]["focus"]["anyOf"]
+    assert {"type": "string"} in schema["properties"]["focus"]["anyOf"]
     assert json.dumps(moves.turn_model(moves.moves_for("v7", "qa")).model_json_schema()) == json.dumps(V7_QA_SCHEMA)
     turn = moves.turn_model(moves.moves_for("v8", "qa"), kinds=True)
-    assert turn.model_validate_json('{"move": "next", "question": "x"}').kind is None  # missing key still validates
+    missing = turn.model_validate_json('{"move": "next", "question": "x"}')  # missing keys still validate
+    assert missing.kind is None and missing.focus is None
+
+
+def test_turn_focus_optional_trimmed_and_invalid_becomes_none():
+    turn = moves.turn_model(moves.moves_for("v8", "qa"), kinds=True)
+    assert turn(move="dig", question="x", focus="  ba giây  ").focus == "ba giây"
+    assert len(turn(move="dig", question="x", focus="chữ " * 100).focus) <= moves.FOCUS_MAX_CHARS == 120
+    for bad in ("", "   ", 3, ["a"], {"k": 1}, None):
+        assert turn(move="dig", question="x", focus=bad).focus is None
+    assert "focus" not in moves.turn_model(moves.moves_for("v7", "qa")).model_json_schema()["properties"]
 
 
 class KindFake:
@@ -173,6 +208,21 @@ def test_kind_saved_with_the_question_log_and_old_logs_load():
     fake = KindFake([{"move": "dig", "question": GOOD, "kind": "steps"}])
     reply = make_live(fake, R7).next_turn(qa(), "qa_answer")
     assert reply.text == GOOD and reply.log.kind is None and "kind" not in _schema(fake.gen_requests[0])
+
+
+def test_focus_steers_the_turn_but_is_never_logged(caplog):
+    focus = "ba lần đo zeta"  # not in the context or the questions, so any hit is a leak
+    fake = KindFake([{"move": "dig", "focus": focus, "kind": "how_it_works", "question": BAD},
+                     {"move": "dig", "focus": focus, "kind": "how_it_works", "question": GOOD}])
+    with caplog.at_level("DEBUG"):
+        reply = make_live(fake, R8).next_turn(qa(), "qa_answer")
+    assert reply.text == GOOD and reply.log.kind == "how_it_works"
+    assert "focus" not in reply.log.model_dump() and focus not in json.dumps(reply.log.model_dump(mode="json"),
+                                                                           ensure_ascii=False)
+    assert focus not in caplog.text
+    echo = json.loads(fake.gen_requests[1]["messages"][2]["content"])  # the blocked draft, as the model wrote it
+    assert list(echo) == ["move", "focus", "kind", "question"] and echo["focus"] == focus
+    assert "focus" in _schema(fake.gen_requests[0])
 
 
 # --- context line ---------------------------------------------------------------------------------

@@ -7,30 +7,40 @@ from collections import Counter
 from typing import Any
 
 from evaluation.followup_replay.classify import (
-    follow_up_kind, is_basis_template, is_verbatim_example, leak_tokens, prompt_examples)
+    focus_grounding, follow_up_kind, is_basis_template, is_disguised_yes_no, is_verbatim_example, leak_tokens,
+    prompt_examples, readable)
 from evaluation.followup_replay.points import Point
 
 FOLLOW_MOVES = ("dig", "clarify", "challenge")  # moves whose line is a follow-up question about the answer
 KIND_CODES = ("why_chose", "difficulty", "example", "steps", "how_it_works", "result", "own_role")
-KIND_MOVES = ("dig", "clarify")  # the only moves that carry a kind
+KIND_MOVES = ("dig", "clarify")  # the only moves that carry a kind (and a focus)
+ASK_AGAIN_MOVES = ("clarify", "rephrase")  # the right answer to a thin or garbled answer
 _EXAMPLES = prompt_examples()
 VERSIONS = ("logged", "v7", "v8")
 VERSION_LABEL = {"logged": "log gốc (v7 thật)", "v7": "v7 chạy lại", "v8": "v8 chạy lại"}
 
 
-def derive_fields(point: Point, move: str, question: str) -> dict[str, Any]:
-    """Text metrics of one output in the context of its point (None where the move is not a follow-up)."""
+def derive_fields(point: Point, move: str, question: str, focus: str | None = None) -> dict[str, Any]:
+    """Text metrics of one output in the context of its point (None where the move is not a follow-up).
+
+    ``thin_answer`` belongs to the point (its last answer is not ``readable``); ``focus_found`` / ``focus_words``
+    count the focus words found in the last answer, for a dig/clarify with a focus.
+    """
     words = len(question.split())
+    found, total = focus_grounding(focus, point.parsed.last_answer) if focus and move in KIND_MOVES else (None, None)
+    base = {"words": words, "thin_answer": not readable(point.parsed.last_answer), "focus_found": found,
+            "focus_words": total}
     if move not in FOLLOW_MOVES:
-        return {"words": words, "verbatim": None, "template": None, "kind_regex": None, "leak": None, "same_prev": None,
-                "same_prev_main": None}
+        return {**base, "verbatim": None, "template": None, "yes_no": None, "kind_regex": None, "leak": None,
+                "same_prev": None, "same_prev_main": None}
     kind = follow_up_kind(question)
     prev = point.earlier[-1][1] if point.earlier else None
     under_main = [k for n, k in point.earlier if n is not None and n == point.main_number]
     return {
-        "words": words,
+        **base,
         "verbatim": is_verbatim_example(question, _EXAMPLES),
         "template": is_basis_template(question),
+        "yes_no": is_disguised_yes_no(question),
         "kind_regex": kind,
         "leak": leak_tokens(question, point.parsed.known_text),
         "same_prev": None if prev is None else kind == prev,
@@ -41,7 +51,7 @@ def derive_fields(point: Point, move: str, question: str) -> dict[str, Any]:
 def logged_rows(points: list[Point]) -> list[dict[str, Any]]:
     """The question the live v7 agent really drafted at each point, in the same row layout (no guard, no cost)."""
     return [{"point_id": p.id, "version": "logged", "run": 0, "human": p.human, "shared": p.shared, "move": p.logged_move, "kind": "",
-             "error": "", "guard_called": False, "guard_ok": True, "guard_reasons": [],
+             "focus": "", "error": "", "guard_called": False, "guard_ok": True, "guard_reasons": [],
              **derive_fields(p, p.logged_move, p.logged_question)} for p in points]
 
 
@@ -66,10 +76,16 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     kinds = Counter(r["kind_regex"] or "other" for r in follow)
     declared_count = Counter(r["kind"] for r in declared)
     top = min(declared_count.items(), key=lambda kv: (-kv[1], kv[0])) if declared_count else None
+    focused = [r for r in valid if r.get("focus_words")]
+    thin = [r for r in valid if r.get("thin_answer")]
     return {
         "points": len({r["point_id"] for r in rows}),
         "outputs": len(rows), "errors": len(rows) - len(valid), "valid": len(valid), "follow": len(follow),
         "template_share": _share(sum(bool(r["template"]) for r in follow), len(follow)),
+        "yes_no_share": _share(sum(bool(r.get("yes_no")) for r in follow), len(follow)),
+        "focus_fill": (sum(bool(r.get("focus")) for r in kinded), len(kinded)),
+        "focus_grounded": (sum(r["focus_found"] for r in focused), sum(r["focus_words"] for r in focused)),
+        "thin_asked_again": (sum(r["move"] in ASK_AGAIN_MOVES for r in thin), len(thin)),
         "kind_share": {k: kinds[k] / len(follow) for k in (*KIND_CODES, "other") if follow and kinds[k]},
         "verbatim_share": _share(sum(bool(r["verbatim"]) for r in follow), len(follow)),
         "model_kind_share": _share(len(declared), len(kinded)),
@@ -123,9 +139,10 @@ def _table(rows: list[dict[str, Any]], versions: tuple[str, ...]) -> str:
     add("câu hỏi tiếp (dig/clarify/challenge)", lambda s: str(s["follow"]))
     add("**khuôn \"dựa vào đâu / tiêu chí / căn cứ\"** (không tính \"vì sao dùng X\")",
         lambda s: _pct(s["template_share"]))
+    add("**câu có/không trá hình** (\"có thể … không?\", \"… được không?\")", lambda s: _pct(s["yes_no_share"]))
     for k in (*KIND_CODES, "other"):
         add(f"kiểu {k} (regex)", lambda s, k=k: _pct(s["kind_share"].get(k)))
-    add("nguyên văn một câu ví dụ trong prompt v8", lambda s: _pct(s["verbatim_share"]))
+    add("nguyên văn khung một câu ví dụ trong prompt v8 (X = 1–8 từ bất kỳ)", lambda s: _pct(s["verbatim_share"]))
     if "v8" in cols:  # only v8 asks the model for a kind
         only8 = lambda fn: "| " + " | ".join(fn(sums[v]) if v == "v8" else "-" for v in cols) + " |"  # noqa: E731
         lines.append("| model tự gắn kind (trên dig/clarify) " + only8(lambda s: _pct(s["model_kind_share"])))
@@ -133,6 +150,9 @@ def _table(rows: list[dict[str, Any]], versions: tuple[str, ...]) -> str:
         lines.append("| kiểu chiếm nhiều nhất (kind model chọn) " + only8(
             lambda s: f"{s['max_declared_kind'][0]} {_pct(s['max_declared_kind'][1])}" if s["max_declared_kind"] else "-"))
         lines.append("| kind model khớp regex (trong số hai bên đều có kiểu) " + only8(lambda s: _ratio(s["kind_agree"])))
+        lines.append("| model ghi focus (trên dig/clarify) " + only8(lambda s: _ratio(s["focus_fill"])))
+        lines.append("| **từ của focus có trong câu trả lời cuối** " + only8(lambda s: _ratio(s["focus_grounded"])))
+    add("câu trả lời mỏng/khó đọc → clarify/rephrase", lambda s: _ratio(s["thin_asked_again"]))
     add("cùng kiểu với câu hỏi tiếp trước (buổi)", lambda s: _ratio(s["same_prev"]))
     add("cùng kiểu với câu trước (cùng câu chính)", lambda s: _ratio(s["same_prev_main"]))
     add("guard chặn", lambda s: _ratio(s["guard_blocked"]) if s["guard_blocked"][1] else "-")
@@ -146,15 +166,19 @@ def _table(rows: list[dict[str, Any]], versions: tuple[str, ...]) -> str:
 
 
 def format_metrics(rows: list[dict[str, Any]], meta: dict[str, Any], sets: tuple[str, ...] = ("human", "all")) -> str:
-    """The ``metrics.md`` text: tables per set (người thật, độc lập / kịch bản chung, tất cả), versions as columns."""
+    """The ``metrics.md`` text: tables per set (bộ sạch; người thật, độc lập / kịch bản chung; tất cả), versions as
+    columns. ``meta["set_note"]``, when given, says which points were picked."""
     out = [
         "# Replay câu hỏi thêm: v7 so với v8",
         "",
+        *([f"- bộ điểm: {meta['set_note']}."] if meta.get("set_note") else []),
         f"- điểm: {meta['points']} · số lần chạy mỗi điểm: {meta['runs']} · chi phí: {meta['spent_usd']:.4f} USD"
         + (" · **DỪNG vì hết ngân sách**" if meta.get("stopped") else ""),
         "- chỉ agent `interview` (gemma, configs/llm.toml) được chạy lại; không chạy model dự phòng `interview_fallback`.",
         "- guard chỉ thấy dòng kiểu hỏi tiếp ở v8 (v7 không có dòng đó, như khi chạy thật).",
         "- \"lộ từ kỹ thuật lạ\" = câu hỏi có từ kỹ thuật (Latin) mà ứng viên, câu chính, CV và các câu agent đã nói chưa hề dùng.",
+        "- \"từ của focus có trong câu trả lời cuối\" = số từ của focus (v8) tìm thấy trong câu trả lời cuối của ứng viên, "
+        "cộng gộp; \"mỏng/khó đọc\" = câu trả lời cuối không qua luật đọc được (< 6 từ hoặc < 85% từ là âm tiết tiếng Việt / từ Latin).",
         "- số liệu chỉ để so sánh trong cùng một lần chạy; regex cho cỡ của hiệu ứng, không phải con số chính xác.",
     ]
     judge = meta.get("judge")
@@ -162,6 +186,15 @@ def format_metrics(rows: list[dict[str, Any]], meta: dict[str, Any], sets: tuple
         out.append(f"- trang chấm mù: {judge['shown']} điểm; bỏ {judge['missing_version']} điểm thiếu câu dig/clarify "
                    f"của một phiên bản, {judge['over_cap']} điểm vượt giới hạn `--judge-points`.")
     out.append("")
+    if "clean" in sets:
+        out += ["## Bộ sạch", ""]
+        if rows and all(r.get("shared") for r in rows):
+            out += ["_Mọi điểm đều từ các buổi đọc chung một kịch bản: các điểm không độc lập với nhau._", ""]
+        out.append(_table(rows, VERSIONS))
+        if any(r.get("shared") for r in rows) and not all(r.get("shared") for r in rows):
+            out += ["### Bộ sạch, các buổi độc lập", "", _table([r for r in rows if not r.get("shared")], VERSIONS),
+                    "### Bộ sạch, các buổi dùng chung kịch bản (m-stt4, m-stt5b, m-stt6, m-r4c)", "",
+                    _table([r for r in rows if r.get("shared")], VERSIONS)]
     if "human" in sets:
         people = [r for r in rows if r["human"]]
         out += ["## Buổi người thật", "", _table(people, VERSIONS)]

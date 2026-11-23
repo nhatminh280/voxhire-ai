@@ -52,6 +52,19 @@ def assign(points: list[Point], picks: dict[str, dict[str, str]], seed: int) -> 
     return items, key
 
 
+def answer_tail(answer: str) -> str:
+    """The end of the candidate's answer (the follow-up reacts to the end), "…" in front when cut."""
+    if len(answer) <= ANSWER_CHARS:
+        return answer
+    return "…" + answer[-ANSWER_CHARS:].lstrip()
+
+
+def pairs(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The page's points as rows for a blind judge: line 1 of the page is A, line 2 is B (``key.json`` maps them)."""
+    return [{"point_id": it["id"], "main_question": it["main"], "last_answer": answer_tail(it["answer"]),
+             "earlier_follow_ups": it["said"], "A": it["first"], "B": it["second"]} for it in items]
+
+
 _CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5d6678;--line:#d9dde5;--accent:#2457c5;--soft:#eaf0fc;--q:#fff8e6}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171d;--card:#1d222b;--ink:#e6e9ef;--mute:#9aa3b5;--line:#343b49;--accent:#7aa2f7;--soft:#232c40;--q:#2a2619}}
@@ -132,9 +145,7 @@ def _radios(point_id: str, name: str, title: str, options) -> str:
 
 def _card(n: int, it: dict[str, Any]) -> str:
     esc = html.escape
-    answer = it["answer"]
-    if len(answer) > ANSWER_CHARS:  # the follow-up reacts to the end of the answer, so keep the end
-        answer = "…" + answer[-ANSWER_CHARS:].lstrip()
+    answer = answer_tail(it["answer"])
     said = ""
     if it["said"]:
         lis = "".join(f"<li>{esc(s)}</li>" for s in it["said"])

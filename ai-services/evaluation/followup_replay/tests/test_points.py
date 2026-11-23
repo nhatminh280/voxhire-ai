@@ -124,3 +124,23 @@ def test_a_call_without_logged_messages_is_skipped(tmp_path):
     d = json.loads(log_line(iid="s1", ts=1.0, context=make_context(turns=default_turns())))
     d["request_messages"] = None
     assert P.build_points([_write(tmp_path, "a.jsonl", [json.dumps(d)])], ()) == []
+
+
+def _clean_point(iid, ts, answer):
+    ctx = make_context(turns=[("agent", MAIN), ("cand", answer)])
+    return P.Point(id=iid, interview_id=iid, ts=ts, human=P.is_human(iid), user_message=ctx + TAIL, logged_move="dig",
+                   logged_question="x", main_number=2, earlier=[], parsed=P.parse_context(ctx))
+
+
+def test_clean_set_is_shared_script_or_recent_person_sessions_with_a_readable_answer(monkeypatch):
+    monkeypatch.setattr(P, "readable", lambda text: "đọc được" in text)
+    ok, garbled = "câu trả lời đọc được", "câu trả lời lộn xộn"
+    after, before = P.CLEAN_SINCE + 60, P.CLEAN_SINCE - 60
+    assert P.is_clean(_clean_point("m-stt5b-1", before, ok))           # shared script: any date
+    assert P.is_clean(_clean_point("m-live-2", after, ok))             # a person, on/after 21/11
+    assert not P.is_clean(_clean_point("m-live-3", before, ok))        # a person, before 21/11
+    assert not P.is_clean(_clean_point("qa-sim-4", after, ok))         # simulated
+    assert not P.is_clean(_clean_point("m-r4c-5", after, garbled))     # unreadable last answer
+    import datetime
+    assert datetime.datetime.fromtimestamp(P.CLEAN_SINCE, datetime.timezone(datetime.timedelta(hours=7))).isoformat() \
+        == "2026-11-21T00:00:00+07:00"

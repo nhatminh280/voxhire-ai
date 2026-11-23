@@ -34,7 +34,7 @@ from app.llm.errors import LlmBudgetExceeded, LlmConfigError, LlmOutputError, Ll
 from app.llm.settings import load_settings
 from app.orchestrator.config import InterviewRules
 
-from evaluation.followup_replay import judge, metrics, points as pts
+from evaluation.followup_replay import classify, judge, metrics, points as pts
 
 HERE = Path(__file__).resolve().parent
 OUT_DIR = HERE / "out"
@@ -77,7 +77,7 @@ def replay_one(client, point: pts.Point, version: str, run_no: int) -> Row:
     moves = moves_for(version, "qa")
     interview_id = f"replay-{point.id}"
     row: Row = {"point_id": point.id, "version": version, "run": run_no, "human": point.human,
-                "shared": point.shared, "move": "", "kind": "",
+                "shared": point.shared, "move": "", "focus": "", "kind": "",
                 "question": "", "error": "", "guard_called": False, "guard_ok": True, "guard_reasons": [],
                 "guard_reason": "", "guard_error": "", "latency_s": 0.0}
     for attempt in range(1, ATTEMPTS + 1):
@@ -95,9 +95,9 @@ def replay_one(client, point: pts.Point, version: str, run_no: int) -> Row:
                 return row
     else:
         return row
-    row.update(move=answer.move, kind=getattr(answer, "kind", None) or "", question=answer.question,
-               latency_s=record.total_s)
-    row.update(metrics.derive_fields(point, row["move"], row["question"]))
+    row.update(move=answer.move, focus=getattr(answer, "focus", None) or "", kind=getattr(answer, "kind", None) or "",
+               question=answer.question, latency_s=record.total_s)
+    row.update(metrics.derive_fields(point, row["move"], row["question"], row["focus"]))
     if row["move"] in NO_GUARD_MOVES:
         return row
     context = pts.insert_kinds_line(point.context, point.earlier_kinds) if kinds else point.context
@@ -164,8 +164,9 @@ def make_live_client(out_dir: Path, cap_usd: float):
 
 def main(argv: list[str] | None = None, client_factory=None) -> int:
     parser = argparse.ArgumentParser(description="Replay logged Q&A follow-up points through prompts v7 and v8.")
-    parser.add_argument("--set", choices=("human", "all"), default="human", dest="which",
-                        help="human: points from sessions a person took part in; all: also simulated sessions")
+    parser.add_argument("--set", choices=("human", "clean", "all"), default="human", dest="which",
+                        help="human: points from sessions a person took part in; clean: shared-script and recent person "
+                             "sessions with a readable last answer (README); all: also simulated sessions")
     parser.add_argument("--runs", type=int, default=3, help="generations per point and version (default 3)")
     parser.add_argument("--budget", type=float, default=DEFAULT_BUDGET_USD, help="USD cap for all calls (default 0.8)")
     parser.add_argument("--limit", type=int, default=None, help="only the first N points (spread across sessions)")
@@ -190,8 +191,14 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
         return 2
     out.mkdir(parents=True, exist_ok=True)
 
+    if args.which == "clean" and not classify.VI_WORDS_PATH.is_file():
+        print(f"--set clean needs the ASR-fix word list (vi_words): {classify.VI_WORDS_PATH} is missing")
+        return 1
     all_points = pts.build_points(logs, (*pts.HUMAN_PREFIXES, *args.human_prefix))
-    chosen = [p for p in all_points if p.human or args.which == "all"]
+    if args.which == "clean":
+        chosen = [p for p in all_points if pts.is_clean(p)]
+    else:
+        chosen = [p for p in all_points if p.human or args.which == "all"]
     chosen = judge.spread(chosen, args.limit)
     sessions = len({p.interview_id for p in chosen})
     print(f"points in logs: {len(all_points)} (person sessions {sum(p.human for p in all_points)}); "
@@ -218,18 +225,23 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
     eligible = [p for p in chosen if {"v7", "v8"} <= set(picks.get(p.id, {}))]
     items, key = judge.assign(eligible[:args.judge_points], picks, args.seed)
     every = rows + metrics.logged_rows(chosen)
-    sets = ("human", "all") if args.which == "all" else ("human",)
+    sets = {"all": ("human", "all"), "clean": ("clean",)}.get(args.which, ("human",))
     meta = {"points": len(chosen), "runs": args.runs, "spent_usd": spent(), "stopped": stopped,
+            "set_note": pts.CLEAN_RULE if args.which == "clean" else "",
             "judge": {"shown": len(items), "missing_version": len(chosen) - len(eligible),
                       "over_cap": max(0, len(eligible) - args.judge_points)}}
     (out / "metrics.md").write_text(metrics.format_metrics(every, meta, sets), encoding="utf-8")
     (out / "judge.html").write_text(judge.build_html(items, "Chấm mù: câu hỏi tiếp"), encoding="utf-8")
-    (out / "key.json").write_text(json.dumps({"seed": args.seed, "points": key}, indent=2), encoding="utf-8")
+    (out / "key.json").write_text(json.dumps({"seed": args.seed, "pairs": "A = dòng 1, B = dòng 2", "points": key},
+                                             indent=2, ensure_ascii=False), encoding="utf-8")
+    with (out / "pairs.jsonl").open("w", encoding="utf-8") as f:
+        for pair in judge.pairs(items):
+            f.write(json.dumps(pair, ensure_ascii=False) + "\n")
 
     errors = sum(bool(r["error"]) for r in rows)
     print(f"{len(rows)} outputs ({errors} errors), spent ${spent():.4f} of ${args.budget:.2f}"
           + ("  STOPPED: budget reached" if stopped else ""))
-    print(f"judge page: {len(items)} points; files in {out}: results.jsonl metrics.md judge.html key.json")
+    print(f"judge page: {len(items)} points; files in {out}: results.jsonl metrics.md judge.html pairs.jsonl key.json")
     return 0
 
 
