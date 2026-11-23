@@ -1,0 +1,74 @@
+"""Regex classifier of follow-up questions into the v8 kinds, and the leak check.
+
+The frames come from the research scan (``__document__/cau-hoi-them/tim-hieu-2026-11-23.md`` section 2); they give
+the size of an effect, not exact numbers (one known false positive: "hình ảnh cơ sở nào"). The first matching kind
+wins, so the order below matters. Pure: text in, labels out.
+"""
+
+from __future__ import annotations
+
+import re
+
+# (kind, pattern); the kind codes are the v8 ``FollowUpKind`` values.
+_KINDS: tuple[tuple[str, str], ...] = (
+    ("why_chose",
+     r"dựa vào đâu|dựa trên (cơ sở|tiêu chí|đâu|yếu tố|điều gì)|tiêu chí|căn cứ|cơ sở nào"
+     r"|(vì sao|tại sao|lý do)[^?]{0,40}(chọn|quyết định|dùng|sử dụng|ưu tiên|đặt|lại là|chứ không)"
+     r"|(chọn|quyết định|đặt)[^?]{0,30}(vì sao|tại sao|thế nào|như thế nào|dựa)|yếu tố nào"
+     r"|điều gì (khiến|giúp) bạn (chọn|quyết định)"),
+    ("example", r"ví dụ|kể (lại )?(một|cụ thể)|trường hợp cụ thể|lần nào|một lần|lần gần nhất"),
+    ("difficulty", r"khó khăn|thách thức|vướng|trở ngại|gặp (vấn đề|lỗi|sự cố)|khó nhất"),
+    ("own_role", r"vai trò|phần (việc )?của bạn|bạn trực tiếp|bạn phụ trách|bạn tự|chính bạn|phần việc nào"),
+    ("result", r"kết quả|hiệu quả|cải thiện|giảm (được|bao)|tăng (được|bao)|tác động|ảnh hưởng"),
+    ("steps", r"(những|các|mấy) bước|quy trình|trình tự|theo thứ tự|bước cụ thể"),
+    ("how_it_works", r"hoạt động|cơ chế|xử lý (thế nào|ra sao|như thế nào)|(như thế nào|thế nào|ra sao|bằng cách nào|cách nào)"),
+)
+_COMPILED = tuple((kind, re.compile(pat)) for kind, pat in _KINDS)
+
+# Latin-script word: not glued to a Vietnamese letter (so "bạn" yields nothing), at least 2 characters.
+_LATIN = re.compile(r"(?<!\w)[A-Za-z][A-Za-z0-9_+#]+(?!\w)")
+# Plain Vietnamese syllables written without any diacritic: not technical terms.
+_VN_PLAIN = frozenset("""
+anh bao bay bai ban cao cau cha chi cho chu chung con cua dan day gian hai han hay khoa khi lan lau mat nghe nhan
+nhanh ngang phong quan sao tranh thanh thang tin trong
+""".split())
+_MIN_PLAIN_LEN = 4  # a lower-case plain word shorter than this is almost always Vietnamese or a stop word
+
+
+def follow_up_kind(question: str | None) -> str | None:
+    """The v8 kind this question reads like, or None when no frame matches."""
+    text = (question or "").lower()
+    for kind, pattern in _COMPILED:
+        if pattern.search(text):
+            return kind
+    return None
+
+
+def is_basis_template(question: str | None) -> bool:
+    """The "dựa vào đâu / tiêu chí / vì sao chọn" frame the research counted as the template."""
+    return follow_up_kind(question) == "why_chose"
+
+
+def _technical(token: str) -> bool:
+    low = token.lower()
+    if low in _VN_PLAIN:
+        return False
+    # an acronym, camelCase, digit or symbol is technical at any length; plain lower-case words from 4 letters
+    return (len(token) >= _MIN_PLAIN_LEN or any(c.isupper() for c in token[1:]) or token.isupper()
+            or any(not c.isalpha() for c in token))
+
+
+def leak_tokens(question: str, known_text: str) -> list[str]:
+    """Technical-looking Latin tokens of ``question`` (lower-cased, first-seen order) that ``known_text`` never uses.
+
+    ``known_text`` is what the candidate could have heard or said: their turns, the main question, the CV line.
+    """
+    known = {m.group(0).lower() for m in _LATIN.finditer(known_text or "")}
+    out: list[str] = []
+    for m in _LATIN.finditer(question or ""):
+        token = m.group(0)
+        low = token.lower()
+        if low in known or low in out or not _technical(token):
+            continue
+        out.append(low)
+    return out
