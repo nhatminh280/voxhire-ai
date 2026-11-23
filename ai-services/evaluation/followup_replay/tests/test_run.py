@@ -249,3 +249,29 @@ def test_main_set_clean_without_the_word_list_stops(tmp_path, monkeypatch, capsy
     code = R.main(["--log", str(_logs(tmp_path, 1)), "--out", str(tmp_path / "out"), "--set", "clean"],
                   client_factory=_factory(FakeClient()))
     assert code == 1 and "vi_words" in capsys.readouterr().out
+
+
+def test_main_versions_picks_the_compared_pair(tmp_path):
+    out = tmp_path / "out"
+    client = FakeClient()
+    assert R.main(["--log", str(_logs(tmp_path, 3)), "--out", str(out), "--runs", "1", "--versions", "v7,v9"],
+                  client_factory=_factory(client)) == 0
+    rows = [json.loads(l) for l in (out / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {r["version"] for r in rows} == {"v7", "v9"} and len(rows) == 3 * 2
+    v9 = next(r for r in rows if r["version"] == "v9")
+    assert v9["focus"] == "dùng Zorbex" and v9["kind"] == "steps" and v9["verbatim"] is None  # v9 has no examples
+    systems = {c[1][0]["content"] for c in client.calls if c[2] != "GuardVerdict"}
+    assert systems == {load_interview_prompt("v7", "qa"), load_interview_prompt("v9", "qa")}
+    key = json.loads((out / "key.json").read_text(encoding="utf-8"))
+    assert key["versions"] == ["v7", "v9"] and all(sorted(v.values()) == ["v7", "v9"] for v in key["points"].values())
+    md = (out / "metrics.md").read_text(encoding="utf-8")
+    assert "v7 so với v9" in md and "v9 chạy lại" in md and "v8" not in md
+    html = (out / "judge.html").read_text(encoding="utf-8")
+    assert "v9" not in html and "v7" not in html
+
+
+@pytest.mark.parametrize("bad", ["v7", "v7,v99", "v7,v7", "v7,v8,v9"])
+def test_main_versions_must_be_two_known_versions(bad, tmp_path):
+    with pytest.raises(SystemExit):
+        R.main(["--log", str(_logs(tmp_path, 1)), "--out", str(tmp_path / "o"), "--versions", bad],
+               client_factory=_factory(FakeClient()))

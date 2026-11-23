@@ -19,7 +19,7 @@ CODE_MOVES = (
 _V6_EXTRA = {"qa": ("hint_request", "redirect_trick"), "code": ("redirect_trick",)}
 FOLLOW_UP_KINDS: tuple[str, ...] = get_args(FollowUpKind)
 KIND_MOVES = ("dig", "clarify")  # the only moves whose kind is kept
-KIND_VERSIONS = ("v8",)  # versions whose Q&A turn carries a focus and a kind
+KIND_VERSIONS = ("v8", "v9")  # versions whose Q&A turn carries a focus and a kind
 FOCUS_MAX_CHARS = 120
 
 
@@ -30,7 +30,7 @@ def moves_for(version: str, phase: str) -> tuple[str, ...]:
     base = QA_MOVES if phase == "qa" else CODE_MOVES
     if version == "v5":
         return base
-    if version in ("v6", "v7", "v8"):
+    if version in ("v6", "v7", "v8", "v9"):
         return base + _V6_EXTRA[phase]
     raise ValueError(f"unknown interview prompt version: {version!r}")
 

@@ -182,3 +182,22 @@ def test_format_metrics_clean_set_section():
     md = M.format_metrics(rows, meta={"points": 2, "runs": 1, "spent_usd": 0.0, "set_note": "LUẬT BỘ SẠCH"},
                           sets=("clean",))
     assert "## Bộ sạch" in md and "LUẬT BỘ SẠCH" in md and "chung kịch bản" in md and "người thật" not in md
+
+
+def test_verbatim_frame_needs_examples_in_the_rows_own_version():
+    from evaluation.followup_replay import classify as C
+    assert C.prompt_examples("v7") == [] and C.prompt_examples("v9") == [] and len(C.prompt_examples("v8")) == 7
+    q = "Vì sao bạn dùng Zorbex cho việc này?"
+    assert M.derive_fields(_point([]), "dig", q, version="v8")["verbatim"] is True
+    assert M.derive_fields(_point([]), "dig", q, version="v9")["verbatim"] is None
+    assert M.logged_rows([_point([])])[0]["verbatim"] is None  # the live reply is v7: no examples
+    rows = [_row("v7", verbatim=None), _row("v9", verbatim=None, kind="steps", focus="Zorbex", focus_found=1,
+                                                   focus_words=1)]
+    assert M.summarize(rows)["verbatim_share"] is None
+    md = M.format_metrics(rows, meta={"points": 1, "runs": 1, "spent_usd": 0.0}, sets=("all",), versions=("v7", "v9"))
+    assert "v7 so với v9" in md and "v9 chạy lại" in md
+    row = next(ln for ln in md.splitlines() if ln.startswith("| nguyên văn"))
+    assert row.endswith("| - | - |")
+    focus = next(ln for ln in md.splitlines() if ln.startswith("| model ghi focus"))
+    assert focus.endswith("| - | 1/1 (100%) |")  # v9 carries a focus, v7 does not
+    assert "dòng kiểu hỏi tiếp ở v9" in md

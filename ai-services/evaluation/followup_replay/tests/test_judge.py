@@ -126,3 +126,12 @@ def test_pairs_follow_the_page_lines_and_hold_no_version():
     last = pairs[-1]["last_answer"]
     assert last.startswith("…") and last.endswith("CUỐI cùng") and "ĐẦU" not in last and len(last) <= J.ANSWER_CHARS + 1
     assert "v7" not in json.dumps(pairs) and "v8" not in json.dumps(pairs)
+
+
+def test_assign_uses_the_given_version_names():
+    pts = [_point(n) for n in range(1, 5)]
+    picks = {f"p{n}": {"v7": f"A{n}?", "v9": f"B{n}?"} for n in range(1, 5)}
+    items, key = J.assign(pts, picks, seed=2, versions=("v7", "v9"))
+    assert len(items) == 4 and all(sorted(k.values()) == ["v7", "v9"] for k in key.values())
+    assert sum(k["1"] == "v7" for k in key.values()) == 2
+    assert J.assign(pts, picks, seed=2)[0] == []  # default pair v7/v8: no point has both

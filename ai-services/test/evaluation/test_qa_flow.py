@@ -240,7 +240,7 @@ def test_main_prints_flags_only_and_writes_text_to_the_file(spec, tmp_path, caps
     assert data["runs"][0]["text"].startswith("Bạn nói rõ thêm") and "summary" in data
 
 
-@pytest.mark.parametrize("argv, version", [([], "v7"), (["--prompt", "v8"], "v8")])
+@pytest.mark.parametrize("argv, version", [([], "v7"), (["--prompt", "v8"], "v8"), (["--prompt", "v9"], "v9")])
 def test_main_runs_the_chosen_prompt_version(argv, version, tmp_path, monkeypatch):
     seen = []
 
@@ -253,4 +253,4 @@ def test_main_runs_the_chosen_prompt_version(argv, version, tmp_path, monkeypatc
     assert run.main(["--cases", str(CASES), "--runs", "1", "--out", str(out), "--group", "no_content", *argv]) == 0
     assert seen == [version] and json.loads(out.read_text(encoding="utf-8"))["prompt_version"] == version
     with pytest.raises(SystemExit):
-        run.main(["--prompt", "v9"])
+        run.main(["--prompt", "v99"])

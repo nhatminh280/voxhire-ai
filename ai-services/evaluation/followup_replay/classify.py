@@ -105,9 +105,15 @@ def _normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
 
 
-def prompt_examples() -> list[str]:
-    """The seven example questions quoted in the v8 Q&A prompt, one per kind (read from the prompt file itself)."""
-    return _EXAMPLE_LINE.findall(load_interview_prompt("v8", "qa"))
+@cache
+def _examples(version: str) -> tuple[str, ...]:
+    return tuple(_EXAMPLE_LINE.findall(load_interview_prompt(version, "qa")))
+
+
+def prompt_examples(version: str = "v8") -> list[str]:
+    """The example questions quoted in a version's Q&A prompt, one per kind (read from the prompt file itself):
+    seven in v8, none in v7 or v9."""
+    return list(_examples(version))
 
 
 @cache

@@ -1,4 +1,4 @@
-# Follow-up replay: prompt v7 vs v8
+# Follow-up replay: prompt v7 vs v8 (or any two versions)
 
 Replays logged Q&A follow-up decisions through two prompt versions and measures what changes. Each point is a
 real moment from `llm-calls.jsonl` where the interview agent chose `dig` or `clarify` (first draft, not a
@@ -28,6 +28,10 @@ From `ai-services/`, with the key in `.env` (loaded by the app's LLM client; nev
 .venv/bin/python -m evaluation.followup_replay.run --set clean --runs 3 --budget 0.3 --judge-points 40 \
   $(for f in ~/Desktop/VoxHire-wt/*/ai-services/logs/llm-calls.jsonl ~/Desktop/VoxHire/ai-services/logs/llm-calls.jsonl; do echo --log $f; done)
 
+# clean set, v7 against v9 (round 4: v7 plus minimal edits); same cost
+.venv/bin/python -m evaluation.followup_replay.run --set clean --versions v7,v9 --runs 3 --budget 0.3 --judge-points 40 \
+  $(for f in ~/Desktop/VoxHire-wt/*/ai-services/logs/llm-calls.jsonl ~/Desktop/VoxHire/ai-services/logs/llm-calls.jsonl; do echo --log $f; done)
+
 # full run: every log of the main checkout and the worktrees (88 person points, 166 in all), about 0.45 USD
 .venv/bin/python -m evaluation.followup_replay.run --set all --runs 3 --budget 0.8 --judge-points 40 \
   $(for f in ~/Desktop/VoxHire-wt/*/ai-services/logs/llm-calls.jsonl ~/Desktop/VoxHire/ai-services/logs/llm-calls.jsonl; do echo --log $f; done)
@@ -36,6 +40,7 @@ From `ai-services/`, with the key in `.env` (loaded by the app's LLM client; nev
 | option | meaning |
 |---|---|
 | `--set human\|clean\|all` | `human` (default): points from sessions a person took part in; `clean`: see below; `all`: also simulated ones |
+| `--versions A,B` | the two prompt versions compared (default `v7,v8`); metrics, results and `key.json` use these names. A version with kinds (v8, v9) gets the kinds line and the `focus`/`kind` schema |
 | `--runs N` | generations per point and version (default 3) |
 | `--budget USD` | cap for every call, generation and guard (default 0.8); the run stops there, round by round |
 | `--limit N` | only the first N points, spread over sessions (person sessions first) |
@@ -81,7 +86,7 @@ the retired `adaptive-interview-agents` repo, not built by this app's context bu
 - `metrics.md`: numbers only, per version, for person sessions (all of them, then apart: independent sessions and
   the shared-script ones m-stt4/m-stt5b/m-stt6/m-r4c) and for all. Columns: the logged v7 reply, v7 replayed, v8
   replayed. Rows: share of the "dựa vào đâu / tiêu chí / căn cứ" frame, share equal to one of the seven example
-  questions in the v8 prompt (its "X", the focus, matches any 1–8 words), kind distribution (regex), v8's declared kind (fill rate on dig/clarify, distribution,
+  questions in the v8 prompt (its "X", the focus, matches any 1–8 words; "-" for a version whose prompt has no example, such as v7 or v9), kind distribution (regex), v8's declared kind (fill rate on dig/clarify, distribution,
   agreement with the regex, the largest share of one declared kind), same kind as the previous follow-up (in the
   session, and under the same main question), guard block rate and F-types / hard rules, leak check, words, move
   mix; and the round-3 rows: share of disguised yes/no follow-ups ("có thể … không?", "… được không?"), v8's focus
