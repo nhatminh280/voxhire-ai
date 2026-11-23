@@ -323,8 +323,9 @@ def test_provider_override_rotates_order_and_ignores_by_config_name(tmp_path):
     assert rotated == {"order": ["coreweave", "friendli"], "allow_fallbacks": True}
     assert ignored == {"order": ["coreweave", "friendli"], "allow_fallbacks": True,
                        "ignore": ["friendli"]}
+    # "DeepInfra" is not in the pinned order: a display name is not a slug, so it is dropped
     assert twice == {"order": ["friendli", "coreweave"], "allow_fallbacks": True,
-                     "ignore": ["friendli", "DeepInfra"]}
+                     "ignore": ["friendli"]}
     assert plain == PINNED
     assert client.settings.for_agent("interview").extra_body == {"provider": PINNED}
 

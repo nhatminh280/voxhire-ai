@@ -82,10 +82,11 @@ def _steer(
 ) -> dict[str, Any]:
     """Route a retry away from a provider that just failed (OpenRouter).
 
-    `order` is rotated left by `rotate`; each name in `ignore` joins
-    `provider.ignore`, spelled as in `order` when it matches there (names
-    compare case-insensitively). Only agents whose config pins a `provider`
-    routing are changed; `allow_fallbacks` and the rest are kept.
+    `order` is rotated left by `rotate`; each name in `ignore` that matches
+    an `order` entry (case-insensitively) joins `provider.ignore` spelled as
+    in `order`. Other names are dropped: OpenRouter returns display names
+    ("DeepInfra") but routes by slug. Only agents whose config pins a
+    `provider` routing are changed; `allow_fallbacks` and the rest are kept.
     """
     route = extra_body.get("provider")
     if not isinstance(route, dict) or not (rotate or ignore):
@@ -98,9 +99,9 @@ def _steer(
     skip = list(route.get("ignore") or [])
     for name in ignore:
         low = name.lower()
-        if any(p.lower() == low for p in skip):
-            continue
-        skip.append(next((p for p in order if p.lower() == low), name))
+        slug = next((p for p in order if p.lower() == low), None)
+        if slug is not None and all(p.lower() != low for p in skip):
+            skip.append(slug)
     if skip:
         route["ignore"] = skip
     return {**extra_body, "provider": route}

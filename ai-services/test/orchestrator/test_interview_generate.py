@@ -273,11 +273,18 @@ def test_output_error_retry_keeps_provider_order():
 
 
 def test_second_stall_of_the_same_agent_rotates_again_and_ignores_both():
-    handler = routed([("stall", "Friendli"), ("stall", "DeepInfra"), ("ok", "CoreWeave")])
+    handler = routed([("stall", "Friendli"), ("stall", "CoreWeave"), ("ok", "DeepInfra")])
     run_pinned(handler, agents=("interview",) * 3)
     assert handler.seen[2] == (
         "google/gemma", {"order": ["friendli", "coreweave"], "allow_fallbacks": True,
-                         "ignore": ["friendli", "DeepInfra"]})
+                         "ignore": ["friendli", "coreweave"]})
+
+
+def test_stalled_provider_outside_the_pinned_order_is_not_ignored():
+    # OpenRouter fell back to a provider outside the order; its display name is no slug to send back.
+    handler = routed([("stall", "DeepInfra"), ("ok", "CoreWeave")])
+    run_pinned(handler)
+    assert handler.seen[1] == ("google/gemma", {"order": ["coreweave", "friendli"], "allow_fallbacks": True})
 
 
 def test_fallback_agent_without_provider_is_unchanged():
