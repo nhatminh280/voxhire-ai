@@ -15,8 +15,14 @@ default, pinned, default, pinned, so time-of-day effects land on both arms:
 
 Every output goes through the real guard (`run_guard`) on the same arm as its generation; `next` replies skip the
 guard, as in the live agent. One attempt per call, no retry, so stalls and timeouts show up as errors. The served
-provider of each call comes from the SSE chunks (`LlmCallLog.provider`). Both arms repeat the same prompt, so run 2
-may benefit from provider-side prompt caching on both sides alike.
+provider of each call comes from the SSE chunks (`LlmCallLog.provider`).
+
+**Run 1 is the fair comparison.** From run 2 on, the same prompt is sent again, so provider-side prompt caching can
+speed up the repeat, and it can favour the pinned arm (it keeps landing on the same provider, whose cache it hits;
+default routing may land on another one). So `metrics.md` splits the latency rows by run, marks run 1 as cold, and
+tells you not to compare arm speed on run 2. Latency rows also come in a "including failed calls" form (p90 / max over
+every call that has a duration, timeouts included), because the plain rows leave out failed calls, which would make a
+stalling arm look faster.
 
 ## Run
 
@@ -40,8 +46,18 @@ calls stay sequential).
 - `results.jsonl`: one row per generation, with the question text. Candidate words are here, keep it local.
 - `calls-default.jsonl`, `calls-pinned.jsonl`: the LLM client's call logs (content off).
 - `metrics.md`: numbers only, per arm: served-provider counts (question and guard), ttft and total median / p90 /
-  max, errors and timeouts, move distribution, guard block rate and F-types, question length in words, share of the
-  "dựa vào đâu / tiêu chí / vì sao chọn" template, cost. If no pinned call names a provider, a warning heads the page.
+  max (overall and per run, plus p90 / max including failed calls), errors and timeouts, move distribution, guard LLM
+  block rate (of guard LLM calls) and hard-rule block rate (no guard call is made for those) with F-types, question
+  length in words, share of the "dựa vào đâu / tiêu chí / vì sao chọn" template, cost. If no pinned call names a
+  provider, a warning heads the page; if the budget stopped the run, the rows per arm are stated.
+
+Rebuild `metrics.md` of an existing run from its `results.jsonl` (numbers only, no API call; works on rows written
+by the earlier version too):
+
+```bash
+.venv/bin/python -m evaluation.provider_check.metrics evaluation/provider_check/out/run-<timestamp>
+```
+(Rebuilt this way the budget-stop note is not shown; the run's own `metrics.md` has it.)
 
 Stdout has counts and USD only.
 

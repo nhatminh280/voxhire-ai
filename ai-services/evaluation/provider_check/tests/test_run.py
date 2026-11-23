@@ -10,8 +10,9 @@ from evaluation.provider_check import picks, run as R
 class FakeClient:
     """One arm's client: records its calls in ``log`` (shared, to see the interleaving)."""
 
-    def __init__(self, arm, log, provider, fail=None, guard_ok=True, budget_after=None):
+    def __init__(self, arm, log, provider, fail=None, guard_ok=True, budget_after=None, question=None):
         self.arm, self.log, self.provider, self.fail = arm, log, provider, fail
+        self.question = question or "Bạn dựa vào đâu để chọn Zorbex?"
         self.guard_ok, self.budget_after, self.n = guard_ok, budget_after, 0
         self.lock = threading.Lock()
 
@@ -30,7 +31,7 @@ class FakeClient:
             err.record = SimpleNamespace(call_id=f"{self.arm}{n}", provider=self.provider, ttft_s=None, total_s=4.0,
                                          cost_usd=0.0)
             raise err
-        return result_type(move="dig", question="Bạn dựa vào đâu để chọn Zorbex?"), rec
+        return result_type(move="dig", question=self.question), rec
 
 
 def _points(tmp_path, n=2):
@@ -119,3 +120,13 @@ def test_main_refuses_a_folder_that_already_holds_a_run(tmp_path):
     out.mkdir()
     (out / "results.jsonl").write_text("x\n", encoding="utf-8")
     assert R.main(["--log", str(path), "--out", str(out)], client_factory=lambda *_: None) == 2
+
+
+def test_a_hard_rule_block_makes_no_guard_call_and_the_row_says_so(tmp_path):
+    _, (pt, *_) = _points(tmp_path, 1)
+    log = []
+    rows = list(R.replay_point(_clients(log, question="Bạn chọn Zorbex vì sao? Và sao nữa?"), pt, 1, lambda: 0.0, 1.0))
+    assert [ag for _, ag, _, _ in log].count("guard") == 0
+    for r in rows:
+        assert not r["guard_called"] and r["guard_provider"] is None and r["guard_total_s"] is None
+        assert not r["guard_ok"] and r["guard_reasons"] == ["not_one_question"]

@@ -100,7 +100,7 @@ def _one(tap: _Tap, arm: str, point: CheckPoint, run_no: int, order: int) -> Row
     outcome = run_guard(answer.question, answer.move, moves, _earlier_questions(point), point.context, tap,
                         InterviewRules(prompt_version=PROMPT_VERSION), interview_id)
     guard_record = tap.records.get(outcome.call_id)
-    row.update(guard_called=True, guard_ok=outcome.ok, guard_reasons=list(outcome.reasons),
+    row.update(guard_called=outcome.called_llm, guard_ok=outcome.ok, guard_reasons=list(outcome.reasons),
                guard_reason=outcome.llm_reason, guard_error=outcome.error.split(":")[0],
                guard_provider=getattr(guard_record, "provider", None), guard_total_s=outcome.latency_s)
     return row
