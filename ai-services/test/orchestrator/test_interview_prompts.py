@@ -56,7 +56,7 @@ def test_v5_is_the_benchmarked_text_plus_r2_skip_line():
         assert prompts.load_interview_prompt("v5", phase) == expected
 
 
-@pytest.mark.parametrize("version", ["v5", "v6", "v7"])
+@pytest.mark.parametrize("version", ["v5", "v6", "v7", "v8"])
 @pytest.mark.parametrize("phase", ["qa", "code"])
 def test_prompt_forbids_next_on_skip_request(version, phase):
     text = prompts.load_interview_prompt(version, phase)
@@ -104,7 +104,7 @@ def test_v7_is_v6_plus_two_v5_lines():
     assert prompts.load_interview_prompt("v7", "code") == prompts.load_interview_prompt("v6", "code")
 
 
-@pytest.mark.parametrize("version", ["v5", "v6", "v7"])
+@pytest.mark.parametrize("version", ["v5", "v6", "v7", "v8"])
 def test_qa_prompt_has_the_thin_answer_line_right_after_next(version):  # Q3
     lines = prompts.load_interview_prompt(version, "qa").splitlines()
     i = next(k for k, ln in enumerate(lines) if ln.startswith(NEXT_ROW_START))

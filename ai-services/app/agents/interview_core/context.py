@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from app.contracts import CodingMode, Difficulty, InterviewContext, InterviewState, QuestionLog, SessionPhase, TranscriptTurn
 from app.agents.interview_core.detect import detect
+from app.agents.interview_core.moves import has_kinds
 from app.agents.interview_core.policy import counted_followups, followup_limit
 from app.agents.interview_core.scripted import qa_progress
 from app.orchestrator.fsm import RE_ASK_MOVES, planned_qa
@@ -18,6 +19,7 @@ _LEVEL = {Difficulty.easy: "dễ", Difficulty.medium: "vừa", Difficulty.hard: 
 _CODE_PHASES = (SessionPhase.coding, SessionPhase.project)
 _NOT_ASKED = ("hint", "think_aloud", "explain", "review")  # own counters or scripted lines, not "đã hỏi"
 _CV_FALLBACK_CHARS = 300
+_KINDS_SHOWN = 12  # Claude chọn: the kinds line stays short in a long session
 
 
 def build_context(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
@@ -69,6 +71,9 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> str:
     if p.current_main and p.current_main.probe:
         head.append(f"- Hướng hỏi tiếp gợi ý: {p.current_main.probe}")
     head.append(_status(ctx, trigger, rules, p))
+    kinds = _kinds_used(ctx, rules)
+    if kinds:
+        head.append(kinds)
 
     turns = _qa_turns(ctx, trigger, p)
 
@@ -109,6 +114,16 @@ def _status(ctx: InterviewContext, trigger: str, rules: InterviewRules, p) -> st
     if ctx.qa_last_question:
         parts.append("câu cuối")
     return f"- **Trạng thái:** {' · '.join(parts)}."
+
+
+def _kinds_used(ctx: InterviewContext, rules: InterviewRules) -> str | None:
+    """v8: follow-up kinds asked so far in the whole session, oldest first; codes only, never candidate words."""
+    if not has_kinds(rules.prompt_version, "qa"):
+        return None
+    used = [q.kind for q in ctx.question_log if q.phase == SessionPhase.qa and q.kind][-_KINDS_SHOWN:]
+    if not used:
+        return None
+    return f"- **Kiểu hỏi tiếp đã dùng:** {', '.join(used)} (gần nhất: {used[-1]})."
 
 
 def _qa_turns(ctx: InterviewContext, trigger: str, p) -> list[tuple[str, int, bool]]:

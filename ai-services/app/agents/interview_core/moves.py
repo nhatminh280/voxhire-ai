@@ -1,8 +1,10 @@
 """Nước đi theo phần và schema JSON của lượt (một lớp `Turn` mỗi tuple)."""
 from functools import cache
-from typing import Literal
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel, BeforeValidator, create_model
+
+from app.contracts import FollowUpKind
 
 QA_MOVES = (
     "clarify", "dig", "challenge", "lower", "next",
@@ -15,6 +17,9 @@ CODE_MOVES = (
     "nudge", "redirect", "refer_hr",
 )
 _V6_EXTRA = {"qa": ("hint_request", "redirect_trick"), "code": ("redirect_trick",)}
+FOLLOW_UP_KINDS: tuple[str, ...] = get_args(FollowUpKind)
+KIND_MOVES = ("dig", "clarify")  # the only moves whose kind is kept
+KIND_VERSIONS = ("v8",)  # versions whose Q&A turn carries a kind
 
 
 def moves_for(version: str, phase: str) -> tuple[str, ...]:
@@ -24,16 +29,28 @@ def moves_for(version: str, phase: str) -> tuple[str, ...]:
     base = QA_MOVES if phase == "qa" else CODE_MOVES
     if version == "v5":
         return base
-    if version in ("v6", "v7"):
+    if version in ("v6", "v7", "v8"):
         return base + _V6_EXTRA[phase]
     raise ValueError(f"unknown interview prompt version: {version!r}")
 
 
+def has_kinds(version: str, phase: str) -> bool:
+    """The Q&A turn of this version carries a follow-up kind."""
+    return version in KIND_VERSIONS and phase == "qa"
+
+
+def _known_kind(value: Any) -> Any:
+    """An unknown kind (or none) is no kind, never a validation error: the fallback model may omit it."""
+    return value if isinstance(value, str) and value in FOLLOW_UP_KINDS else None
+
+
 @cache
-def turn_model(moves: tuple[str, ...]) -> type[BaseModel]:
-    """Lớp `Turn` với `move` chỉ nhận các nước đi trong tuple; cache theo tuple."""
-    return create_model(
-        "Turn",
-        move=(Literal[moves], ...),  # type: ignore[valid-type]
-        question=(str, ...),
-    )
+def turn_model(moves: tuple[str, ...], kinds: bool = False) -> type[BaseModel]:
+    """Lớp `Turn` với `move` chỉ nhận các nước đi trong tuple; `kinds`: thêm `kind` (v8). Cache theo tham số."""
+    fields: dict[str, Any] = {
+        "move": (Literal[moves], ...),  # type: ignore[valid-type]
+        "question": (str, ...),
+    }
+    if kinds:
+        fields["kind"] = (Annotated[FollowUpKind | None, BeforeValidator(_known_kind)], None)
+    return create_model("Turn", **fields)

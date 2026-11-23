@@ -1,7 +1,7 @@
 # Q&A flow simulator
 
-Replays single Q&A decision points through the real interview agent (`LiveInterview`, prompt v7, real LLM)
-to compare two versions of the code, e.g. before and after D4/D5 (commit `999d0e9` vs HEAD).
+Replays single Q&A decision points through the real interview agent (`LiveInterview`, prompt v7 or
+`--prompt v8`, real LLM) to compare two versions of the code, e.g. before and after D4/D5 (commit `999d0e9` vs HEAD).
 
 Each case in `cases.json` freezes one moment: the current main question (junior AI Engineer plan, 6 main
 questions), the follow-ups already said under it (the quota, 1/2 or 2/2) and the candidate's last words. The
