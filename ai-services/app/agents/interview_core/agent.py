@@ -191,7 +191,7 @@ class LiveInterview:
             first_reasons = list(outcome.reasons)
             messages = messages + [
                 {"role": "assistant",
-                 "content": json.dumps({"move": move, "question": text, **({"kind": kind} if kind else {})},
+                 "content": json.dumps({"move": move, **({"kind": kind} if kind else {}), "question": text},
                                        ensure_ascii=False)},
                 {"role": "user", "content": _regen_message(outcome)},
             ]

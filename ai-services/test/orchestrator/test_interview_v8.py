@@ -59,6 +59,14 @@ def test_v8_prompt_drops_the_three_template_cues():
                  "không phải câu có/không và không phải câu ra lệnh"):
         assert kept in v8
     assert "không giả định họ đã" in v8.lower()
+    lines = {ln.split(":", 1)[0]: ln for ln in v8.splitlines() if ln.startswith("- ")}
+    assert "biết là ổn" not in lines["- result"] and "chưa nói" in lines["- result"]  # no slide back to "dựa vào đâu"
+    assert "chung chung" in lines["- steps"]  # only when told in general terms (no F1 repeat)
+    leak = next(ln for ln in v8.splitlines() if "những thứ đó chính là đáp án" in ln)
+    assert leak.startswith("- Mọi câu hỏi tiếp (dig, clarify, mọi kiểu)")  # not challenge / lower
+    header = next(ln for ln in v8.splitlines() if ln.startswith("KIỂU HỎI TIẾP"))
+    assert "clarify" in header and "để trống kind" in header
+    assert "không kiểu nào hợp" in v8  # clarify may leave kind empty
 
 
 # --- Turn.kind ------------------------------------------------------------------------------------
@@ -75,6 +83,29 @@ def test_turn_kind_optional_and_invalid_becomes_none():
     assert all(k in enum for k in KINDS)
     assert "kind" not in moves.turn_model(qa_moves).model_json_schema()["properties"]  # v7 schema unchanged
     assert moves.turn_model(qa_moves, kinds=True) is turn
+    # model spellings of a known code are normalised, not dropped
+    for spelled, code in ((" Difficulty ", "difficulty"), ("how-it-works", "how_it_works"),
+                          ("own role", "own_role"), ("WHY_CHOSE", "why_chose")):
+        assert turn(move="dig", question="Vì sao?", kind=spelled).kind == code
+
+
+V7_QA_SCHEMA = {
+    "properties": {"move": {"enum": ["clarify", "dig", "challenge", "lower", "next", "rephrase", "nudge", "redirect",
+                                     "refer_hr", "hint_request", "redirect_trick"], "title": "Move", "type": "string"},
+                   "question": {"title": "Question", "type": "string"}},
+    "required": ["move", "question"], "title": "Turn", "type": "object",
+}
+
+
+def test_v8_turn_schema_requires_kind_before_question():
+    """Grammar-constrained providers stop at the last required key: kind must be required and come first."""
+    schema = moves.turn_model(moves.moves_for("v8", "qa"), kinds=True).model_json_schema()
+    assert list(schema["properties"]) == ["move", "kind", "question"]
+    assert schema["required"] == ["move", "kind", "question"]
+    assert {"type": "null"} in schema["properties"]["kind"]["anyOf"]  # null for non-dig/clarify moves
+    assert json.dumps(moves.turn_model(moves.moves_for("v7", "qa")).model_json_schema()) == json.dumps(V7_QA_SCHEMA)
+    turn = moves.turn_model(moves.moves_for("v8", "qa"), kinds=True)
+    assert turn.model_validate_json('{"move": "next", "question": "x"}').kind is None  # missing key still validates
 
 
 class KindFake:

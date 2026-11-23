@@ -2,7 +2,7 @@
 from functools import cache
 from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, BeforeValidator, create_model
+from pydantic import BaseModel, BeforeValidator, ConfigDict, create_model
 
 from app.contracts import FollowUpKind
 
@@ -40,17 +40,27 @@ def has_kinds(version: str, phase: str) -> bool:
 
 
 def _known_kind(value: Any) -> Any:
-    """An unknown kind (or none) is no kind, never a validation error: the fallback model may omit it."""
-    return value if isinstance(value, str) and value in FOLLOW_UP_KINDS else None
+    """An unknown kind (or none) is no kind, never a validation error: the fallback model may omit it.
+    Spellings of a known code (" Own role", "how-it-works") are normalised first."""
+    if not isinstance(value, str):
+        return None
+    code = value.strip().lower().replace("-", "_").replace(" ", "_")
+    return code if code in FOLLOW_UP_KINDS else None
+
+
+def _kind_required(schema: dict[str, Any]) -> None:
+    """List every property in ``required`` (kind too): grammar-constrained providers stop at the last required key.
+    The pydantic default stays None, so a reply without kind still validates."""
+    schema["required"] = list(schema["properties"])
 
 
 @cache
 def turn_model(moves: tuple[str, ...], kinds: bool = False) -> type[BaseModel]:
     """Lớp `Turn` với `move` chỉ nhận các nước đi trong tuple; `kinds`: thêm `kind` (v8). Cache theo tham số."""
-    fields: dict[str, Any] = {
-        "move": (Literal[moves], ...),  # type: ignore[valid-type]
-        "question": (str, ...),
-    }
-    if kinds:
-        fields["kind"] = (Annotated[FollowUpKind | None, BeforeValidator(_known_kind)], None)
-    return create_model("Turn", **fields)
+    fields: dict[str, Any] = {"move": (Literal[moves], ...)}  # type: ignore[valid-type]
+    if not kinds:
+        return create_model("Turn", **fields, question=(str, ...))
+    # kind before question: chosen first, so it steers the question instead of labelling it
+    fields["kind"] = (Annotated[FollowUpKind | None, BeforeValidator(_known_kind)], None)
+    return create_model("Turn", __config__=ConfigDict(json_schema_extra=_kind_required), **fields,
+                        question=(str, ...))
