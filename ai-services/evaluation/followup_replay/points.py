@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,7 +18,7 @@ from app.agents.interview_core.agent import TAIL
 from app.agents.interview_core.context import _KINDS_SHOWN
 from app.agents.interview_core.moves import FOLLOW_UP_KINDS
 
-from evaluation.followup_replay.classify import follow_up_kind
+from evaluation.followup_replay.classify import follow_up_kind, readable
 
 FOLLOW_MOVES = ("dig", "clarify")  # the moves that carry a kind (``moves.KIND_MOVES``)
 KINDS_LABEL = "- **Kiểu hỏi tiếp đã dùng:** "
@@ -31,6 +32,14 @@ HUMAN_PREFIXES: tuple[str, ...] = (
 
 # Sessions that read one shared script (research section 2): not independent of each other, so reported apart.
 SHARED_SCRIPT_PREFIXES: tuple[str, ...] = ("m-stt4", "m-stt5", "m-stt6", "m-r4c")
+
+# The clean set: person sessions from the day the live STT got good (Groq large-v3 + whole-turn re-STT, 21/11, Vietnam
+# time) and the shared-script sessions (a person reading a written script), with a readable last answer
+# (``classify.readable``). Older person sessions are mostly garbled STT, so a follow-up there cannot be judged.
+CLEAN_SINCE = datetime(2026, 11, 21, tzinfo=timezone(timedelta(hours=7))).timestamp()
+CLEAN_RULE = ("buổi dùng chung kịch bản (m-stt4, m-stt5b, m-stt6, m-r4c) và buổi người thật từ 2026-11-21 (giờ VN), "
+              "chỉ giữ điểm có câu trả lời cuối đọc được: ≥ 6 từ và ≥ 85% từ là âm tiết trong danh sách từ tiếng Việt "
+              "của asr_fix hoặc từ Latin")
 
 _MAIN = re.compile(r'▶ \*\*K(\d+)[^*]*\*\* — câu chính: "(.*?)"(?: · [✓▶○]|\.\s*$)', re.M)
 _CV = re.compile(r"^- \*\*CV:\*\* (.*)$", re.M)
@@ -232,3 +241,9 @@ def build_points(paths: Iterable[str | Path], human_prefixes: Iterable[str] = HU
                             logged_move=c.move, logged_question=c.question, main_number=_main_of(c.user),
                             earlier=earlier, parsed=parsed))
     return points
+
+
+def is_clean(point: Point) -> bool:
+    """The point belongs to the clean set (``CLEAN_RULE``)."""
+    recent = point.human and point.ts >= CLEAN_SINCE
+    return (point.shared or recent) and readable(point.parsed.last_answer)

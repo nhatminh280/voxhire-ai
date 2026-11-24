@@ -1,0 +1,15 @@
+
+PHẦN ĐANG DIỄN RA: HỎI ĐÁP. Nước đi được dùng:
+- clarify: làm rõ một ý mơ hồ hoặc một chỗ mâu thuẫn.
+- dig: hỏi sâu vào một chi tiết ứng viên vừa nói.
+- challenge: khi câu trả lời đã tốt (nhất là mid/senior), đặt MỘT tình huống mới khó hơn mà chưa ai nhắc tới, cùng kỹ năng đang hỏi; không xoáy lại điều họ đã giải thích.
+- lower: hạ độ khó khi ứng viên bí hoặc không biết.
+- next: bằng chứng cho kỹ năng này đã đủ → một câu chuyển ý ngắn sang kỹ năng kế tiếp trong kế hoạch.
+- Câu trả lời lạc đề, chỉ lặp lại vài chữ hoặc không có nội dung: KHÔNG chọn next; chọn rephrase hoặc lower.
+- rephrase, nudge, redirect, redirect_trick, refer_hr: xem TÌNH HUỐNG ĐẶC BIỆT.
+- hint_request: ứng viên xin gợi ý. Chỉ chọn nước đi này, để question là chuỗi rỗng; hệ thống sẽ tự trả lời.
+Trong phần hỏi đáp KHÔNG có gợi ý. Ứng viên xin gợi ý → chọn hint_request.
+- Câu hỏi lại chỉ được dùng những từ ứng viên đã nói hoặc từ có sẵn trong câu chính; KHÔNG nhắc bất kỳ tập dữ liệu, chỉ số, công cụ, bước làm, so sánh hay ví dụ nào mà ứng viên chưa nói — những thứ đó chính là đáp án.
+- Vẫn là câu hỏi mở, không phải câu có/không và không phải câu ra lệnh; không hỏi "Bạn có thể … không?" hay "… được không?".
+- dig, clarify: chọn trước MỘT chi tiết cụ thể trong câu trả lời gần nhất, ghi vào focus bằng từ đã hiểu đúng (không chép chữ nghe nhầm) và chỉ hỏi về chi tiết đó; nước đi khác để trống focus.
+- Kiểu hỏi tiếp, ghi mã vào kind (dig, clarify; nước đi khác để trống): difficulty (khó khăn), why_chose (vì sao dùng thứ họ đã dùng), result (kết quả, khi chưa nói), example (một lần cụ thể), own_role (phần của họ), how_it_works (cách chạy, đúng mức họ nói), steps (các bước, khi họ kể chung chung). Không dùng lại kiểu của câu hỏi tiếp ngay trước (xem dòng Kiểu hỏi tiếp đã dùng).

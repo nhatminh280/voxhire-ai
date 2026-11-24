@@ -27,7 +27,7 @@ def test_ports_use_live_interview_on_v7():
     ports = live_session_ports()
     assert isinstance(ports, Ports)
     assert isinstance(ports.interview, LiveInterview)
-    assert ports.interview._rules.prompt_version == "v7"
+    assert ports.interview._rules.prompt_version == "v9"
 
 
 def test_each_session_gets_own_budget_and_client_but_one_logger():

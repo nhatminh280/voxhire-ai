@@ -23,8 +23,20 @@ def test_derive_fields_template_kind_words_leak_and_repeat():
 
 
 def test_derive_fields_verbatim_prompt_example():
-    f = M.derive_fields(_point([]), "dig", "Điều gì khiến bạn chọn cách đó?")
-    assert f["verbatim"] is True
+    f = M.derive_fields(_point([]), "dig", "Vì sao bạn dùng Zorbex cho việc này?")
+    assert f["verbatim"] is True and f["kind_regex"] == "why_chose" and f["template"] is False
+
+
+def test_derive_fields_yes_no_focus_and_thin_answer(monkeypatch):
+    monkeypatch.setattr(M, "readable", lambda text: False)
+    f = M.derive_fields(_point([]), "dig", "Bạn có thể nói rõ hơn về Zorbex không?", focus="chỉ mục Quibble")
+    assert f["yes_no"] is True and f["thin_answer"] is True
+    assert (f["focus_found"], f["focus_words"]) == (3, 3)
+    g = M.derive_fields(_point([]), "dig", "Bạn đo Zorbex thế nào?", focus="chia nhỏ văn bản")
+    assert g["yes_no"] is False and (g["focus_found"], g["focus_words"]) == (0, 4)
+    h = M.derive_fields(_point([]), "next", "Sang câu kế tiếp nhé.", focus="Zorbex")  # not a follow-up
+    assert h["yes_no"] is None and h["focus_words"] is None and h["thin_answer"] is True
+    assert M.derive_fields(_point([]), "dig", "Bạn đo Zorbex thế nào?")["focus_words"] is None  # no focus
 
 
 def test_derive_fields_no_earlier_follow_up_means_no_repeat_value():
@@ -40,7 +52,8 @@ def test_derive_fields_not_a_follow_up_has_no_text_metrics():
 def _row(version, move="dig", **kw):
     base = dict(point_id="p1", version=version, run=1, human=True, shared=False, verbatim=False, move=move, kind="", error="",
                 guard_called=True, guard_ok=True, guard_reasons=[], words=10, template=False, kind_regex=None,
-                leak=[], same_prev=None, same_prev_main=None)
+                leak=[], same_prev=None, same_prev_main=None, yes_no=False, thin_answer=False, focus="",
+                focus_found=None, focus_words=None)
     base.update(kw)
     return base
 
@@ -118,6 +131,18 @@ def test_summarize_verbatim_and_kind_fill_use_dig_and_clarify_only():
     assert s["model_kind_share"] == 3 / 4                         # dig/clarify only: 3 of 4 filled
     assert s["declared_kinds"] == {"steps": 1, "own_role": 1, "difficulty": 1}
     assert s["kind_agree"] == (1, 2)                              # comparable: steps=steps, own_role!=result
+    assert s["max_declared_kind"] == ("difficulty", 1 / 3)        # ties: first by name; share of declared kinds
+
+
+def test_max_declared_kind_share_row_is_v8_only():
+    rows = [_row("v8", kind=k, kind_regex=k) for k in ("steps", "steps", "steps", "result")]
+    assert M.summarize(rows)["max_declared_kind"] == ("steps", 0.75)
+    assert M.summarize([_row("v7")])["max_declared_kind"] is None
+    md = M.format_metrics(rows + [_row("v7")], meta={"points": 1, "runs": 1, "spent_usd": 0.0, "stopped": False},
+                          sets=("all",))
+    row = next(ln for ln in md.splitlines() if ln.startswith("| kiểu chiếm nhiều nhất"))
+    assert "steps 75%" in row and row.count("| -") >= 1
+    assert "không tính" in md and "vì sao chọn\"" not in md  # template label no longer counts a plain "vì sao"
 
 
 def test_format_metrics_reports_new_rows_notes_and_shared_script_sessions():
@@ -130,3 +155,49 @@ def test_format_metrics_reports_new_rows_notes_and_shared_script_sessions():
     assert "chỉ agent `interview`" in md and "không chạy model dự phòng" in md
     assert "guard chỉ thấy dòng kiểu hỏi tiếp ở v8" in md
     assert "4 điểm" in md and "2 điểm thiếu" in md and "1 điểm vượt" in md
+
+
+def test_summarize_yes_no_focus_and_thin_answers():
+    rows = [
+        _row("v8", yes_no=True, focus="Zorbex", focus_found=1, focus_words=1),
+        _row("v8", move="clarify", focus="chia nhỏ văn bản", focus_found=1, focus_words=4, thin_answer=True),
+        _row("v8", move="rephrase", thin_answer=True, yes_no=None),
+        _row("v8", move="dig", thin_answer=True),
+        _row("v8", move="challenge", yes_no=False),
+    ]
+    s = M.summarize(rows)
+    assert s["yes_no_share"] == 1 / 4                 # follow-ups: dig, clarify, dig, challenge
+    assert s["focus_fill"] == (2, 3)                  # dig/clarify with a focus
+    assert s["focus_grounded"] == (2, 5)              # focus words found in the last answer, pooled
+    assert s["thin_asked_again"] == (2, 3)            # thin/garbled answer → clarify or rephrase
+    md = M.format_metrics(rows + [_row("v7", yes_no=True)], meta={"points": 1, "runs": 1, "spent_usd": 0.0},
+                          sets=("all",))
+    assert "có/không trá hình" in md and "focus" in md and "mỏng" in md
+    row = next(ln for ln in md.splitlines() if ln.startswith("| model ghi focus"))
+    assert "2/3" in row and row.count("| -") == 1      # v8 only (the v7 column is empty)
+
+
+def test_format_metrics_clean_set_section():
+    rows = [_row("v7", shared=True), _row("v8", shared=True), _row("v8", shared=False)]
+    md = M.format_metrics(rows, meta={"points": 2, "runs": 1, "spent_usd": 0.0, "set_note": "LUẬT BỘ SẠCH"},
+                          sets=("clean",))
+    assert "## Bộ sạch" in md and "LUẬT BỘ SẠCH" in md and "chung kịch bản" in md and "người thật" not in md
+
+
+def test_verbatim_frame_needs_examples_in_the_rows_own_version():
+    from evaluation.followup_replay import classify as C
+    assert C.prompt_examples("v7") == [] and C.prompt_examples("v9") == [] and len(C.prompt_examples("v8")) == 7
+    q = "Vì sao bạn dùng Zorbex cho việc này?"
+    assert M.derive_fields(_point([]), "dig", q, version="v8")["verbatim"] is True
+    assert M.derive_fields(_point([]), "dig", q, version="v9")["verbatim"] is None
+    assert M.logged_rows([_point([])])[0]["verbatim"] is None  # the live reply is v7: no examples
+    rows = [_row("v7", verbatim=None), _row("v9", verbatim=None, kind="steps", focus="Zorbex", focus_found=1,
+                                                   focus_words=1)]
+    assert M.summarize(rows)["verbatim_share"] is None
+    md = M.format_metrics(rows, meta={"points": 1, "runs": 1, "spent_usd": 0.0}, sets=("all",), versions=("v7", "v9"))
+    assert "v7 so với v9" in md and "v9 chạy lại" in md
+    row = next(ln for ln in md.splitlines() if ln.startswith("| nguyên văn"))
+    assert row.endswith("| - | - |")
+    focus = next(ln for ln in md.splitlines() if ln.startswith("| model ghi focus"))
+    assert focus.endswith("| - | 1/1 (100%) |")  # v9 carries a focus, v7 does not
+    assert "dòng kiểu hỏi tiếp ở v9" in md

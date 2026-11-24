@@ -191,7 +191,7 @@ class LiveInterview:
             first_reasons = list(outcome.reasons)
             messages = messages + [
                 {"role": "assistant",
-                 "content": json.dumps({"move": move, **({"kind": kind} if kind else {}), "question": text},
+                 "content": json.dumps({"move": move, **_steering(gen.answer, move), "question": text},
                                        ensure_ascii=False)},
                 {"role": "user", "content": _regen_message(outcome)},
             ]
@@ -321,6 +321,15 @@ def _safe_line_text(ctx: InterviewContext) -> str:
 def _spoken(text: str, fields: dict[str, Any], guard: GuardResult, final_source: str) -> AgentReply:
     """A generated question that is said as written."""
     return AgentReply(text=text, log=QuestionDraft(**{**fields, "guard": guard, "final_source": final_source}))
+
+
+def _steering(answer: Any, move: str) -> dict[str, str]:
+    """v8 focus and kind of a dig/clarify draft, in schema order, for the echo the model sees on regeneration.
+    The focus holds candidate words: it goes back to the model only, never into the question log."""
+    if move not in KIND_MOVES:
+        return {}
+    fields = {"focus": getattr(answer, "focus", None), "kind": getattr(answer, "kind", None)}
+    return {k: v for k, v in fields.items() if v}
 
 
 def _regen_message(outcome: GuardOutcome) -> str:

@@ -31,25 +31,40 @@ def spread(points: list[Point], limit: int | None = None) -> list[Point]:
     return out[:limit] if limit is not None else out
 
 
-def assign(points: list[Point], picks: dict[str, dict[str, str]], seed: int) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
-    """Page items in the given order and the key. ``picks[point_id]`` = {"v7": question, "v8": question}.
+def assign(points: list[Point], picks: dict[str, dict[str, str]], seed: int,
+           versions: tuple[str, str] = ("v7", "v8")) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
+    """Page items in the given order and the key. ``picks[point_id]`` = {version: question} for the two ``versions``.
 
     Which version is line 1 is shuffled (seeded) with the two sides balanced to within one; a point missing one
     version is left out.
     """
+    a, b = versions
     rng = random.Random(seed)
     items: list[dict[str, Any]] = []
     key: dict[str, dict[str, str]] = {}
-    eligible = [p for p in points if {"v7", "v8"} <= set(picks.get(p.id) or {})]
-    flips = [True] * ((len(eligible) + 1) // 2) + [False] * (len(eligible) // 2)  # v7 is line 1 half the time
+    eligible = [p for p in points if {a, b} <= set(picks.get(p.id) or {})]
+    flips = [True] * ((len(eligible) + 1) // 2) + [False] * (len(eligible) // 2)  # a is line 1 half the time
     rng.shuffle(flips)
-    for p, v7_first in zip(eligible, flips):
+    for p, a_first in zip(eligible, flips):
         pick = picks[p.id]
-        order = ["v7", "v8"] if v7_first else ["v8", "v7"]
+        order = [a, b] if a_first else [b, a]
         key[p.id] = {"1": order[0], "2": order[1]}
         items.append({"id": p.id, "main": p.parsed.main_question, "answer": p.parsed.last_answer,
                       "said": p.parsed.said_follow_ups[:], "first": pick[order[0]], "second": pick[order[1]]})
     return items, key
+
+
+def answer_tail(answer: str) -> str:
+    """The end of the candidate's answer (the follow-up reacts to the end), "…" in front when cut."""
+    if len(answer) <= ANSWER_CHARS:
+        return answer
+    return "…" + answer[-ANSWER_CHARS:].lstrip()
+
+
+def pairs(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The page's points as rows for a blind judge: line 1 of the page is A, line 2 is B (``key.json`` maps them)."""
+    return [{"point_id": it["id"], "main_question": it["main"], "last_answer": answer_tail(it["answer"]),
+             "earlier_follow_ups": it["said"], "A": it["first"], "B": it["second"]} for it in items]
 
 
 _CSS = """
@@ -132,9 +147,7 @@ def _radios(point_id: str, name: str, title: str, options) -> str:
 
 def _card(n: int, it: dict[str, Any]) -> str:
     esc = html.escape
-    answer = it["answer"]
-    if len(answer) > ANSWER_CHARS:  # the follow-up reacts to the end of the answer, so keep the end
-        answer = "…" + answer[-ANSWER_CHARS:].lstrip()
+    answer = answer_tail(it["answer"])
     said = ""
     if it["said"]:
         lis = "".join(f"<li>{esc(s)}</li>" for s in it["said"])

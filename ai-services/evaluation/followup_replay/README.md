@@ -1,11 +1,12 @@
-# Follow-up replay: prompt v7 vs v8
+# Follow-up replay: prompt v7 vs v8 (or any two versions)
 
 Replays logged Q&A follow-up decisions through two prompt versions and measures what changes. Each point is a
 real moment from `llm-calls.jsonl` where the interview agent chose `dig` or `clarify` (first draft, not a
 regeneration). The exact user message (the context) is kept byte for byte; only the system prompt is swapped:
 
 - **v7**: the live prompt, context unchanged.
-- **v8**: `prompt_files/interview/v8` and its schema (`move`, `kind`, `question`). The context gets the line
+- **v8**: `prompt_files/interview/v8` and its schema (`move`, `focus`, `kind`, `question`; `focus` is the one concrete
+  detail of the last answer the follow-up asks about, in the candidate's words). The context gets the line
   `- **Kiểu hỏi tiếp đã dùng:** ... (gần nhất: ...).` where `context.py` puts it, built from the session's earlier
   follow-ups in the log (their logged `kind` when there is one, else the regex classifier in `classify.py`).
 
@@ -23,6 +24,14 @@ From `ai-services/`, with the key in `.env` (loaded by the app's LLM client; nev
 # dry run: 2 points, 1 run each, under 0.01 USD
 .venv/bin/python -m evaluation.followup_replay.run --limit 2 --runs 1
 
+# clean set: shared-script and recent person sessions with a readable last answer (30 points on 24/11), about 0.1 USD
+.venv/bin/python -m evaluation.followup_replay.run --set clean --runs 3 --budget 0.3 --judge-points 40 \
+  $(for f in ~/Desktop/VoxHire-wt/*/ai-services/logs/llm-calls.jsonl ~/Desktop/VoxHire/ai-services/logs/llm-calls.jsonl; do echo --log $f; done)
+
+# clean set, v7 against v9 (round 4: v7 plus minimal edits); same cost
+.venv/bin/python -m evaluation.followup_replay.run --set clean --versions v7,v9 --runs 3 --budget 0.3 --judge-points 40 \
+  $(for f in ~/Desktop/VoxHire-wt/*/ai-services/logs/llm-calls.jsonl ~/Desktop/VoxHire/ai-services/logs/llm-calls.jsonl; do echo --log $f; done)
+
 # full run: every log of the main checkout and the worktrees (88 person points, 166 in all), about 0.45 USD
 .venv/bin/python -m evaluation.followup_replay.run --set all --runs 3 --budget 0.8 --judge-points 40 \
   $(for f in ~/Desktop/VoxHire-wt/*/ai-services/logs/llm-calls.jsonl ~/Desktop/VoxHire/ai-services/logs/llm-calls.jsonl; do echo --log $f; done)
@@ -30,7 +39,8 @@ From `ai-services/`, with the key in `.env` (loaded by the app's LLM client; nev
 
 | option | meaning |
 |---|---|
-| `--set human\|all` | `human` (default): points from sessions a person took part in; `all`: also simulated ones |
+| `--set human\|clean\|all` | `human` (default): points from sessions a person took part in; `clean`: see below; `all`: also simulated ones |
+| `--versions A,B` | the two prompt versions compared (default `v7,v8`); metrics, results and `key.json` use these names. A version with kinds (v8, v9) gets the kinds line and the `focus`/`kind` schema |
 | `--runs N` | generations per point and version (default 3) |
 | `--budget USD` | cap for every call, generation and guard (default 0.8); the run stops there, round by round |
 | `--limit N` | only the first N points, spread over sessions (person sessions first) |
@@ -52,26 +62,52 @@ research, section 2). Everything else is simulated: `qa-sim-*` / `qa-runs-out` /
 simulator), `smoke*`, `t-1`, and the other uuid sessions (the scripted bot suite of 10-13/11). A new live session
 needs `--human-prefix <its id prefix>`.
 
+### The clean set (`--set clean`)
+
+Older person sessions carry garbled STT text, so a follow-up there cannot be judged. The clean set keeps:
+
+1. the shared-script sessions (`m-stt4`, `m-stt5b`, `m-stt6`, `m-r4c`: a person reading a written script), and
+2. person sessions whose call is on or after 2026-11-21 00:00 Vietnam time (`points.CLEAN_SINCE`: live STT on Groq
+   large-v3 plus whole-turn re-STT from that day),
+
+and of those only points whose **last candidate answer is readable** (`classify.readable`): at least 6 alphabetic
+tokens (lower-case, digits and punctuation dropped) and at least 85% of them are either a syllable of the ASR-fix word
+list `app/asr_fix/data/vi_words.txt` (multi-syllable entries split into syllables) or a Latin word (ASCII letters, for
+tech terms). The run stops if the word list is missing. The rule checks spelling, not sense: a garbled answer made
+of real syllables passes (on 24/11 it dropped 6 of 88 person points), so the date and the script do most of the work.
+On 24/11 the logs give 30 clean points, all from the four shared-script sessions (not independent of each other).
+
+A `--set bench` (the 30 hand-written cases of benchmark round 7) was not added: those contexts are written by hand in
+the retired `adaptive-interview-agents` repo, not built by this app's context builder.
+
 ## Output (a new `out/run-<timestamp>/` per run, git-ignored: it holds candidate words)
 
-- `results.jsonl`: one row per generation (move, kind, question text, guard verdict, derived fields).
+- `results.jsonl`: one row per generation (move, focus, kind, question text, guard verdict, derived fields).
 - `metrics.md`: numbers only, per version, for person sessions (all of them, then apart: independent sessions and
   the shared-script ones m-stt4/m-stt5b/m-stt6/m-r4c) and for all. Columns: the logged v7 reply, v7 replayed, v8
-  replayed. Rows: share of the "dựa vào đâu / tiêu chí / vì sao chọn" frame, share equal to one of the seven example
-  questions in the v8 prompt, kind distribution (regex), v8's declared kind (fill rate on dig/clarify, distribution,
-  agreement with the regex), same kind as the previous follow-up (in the session, and under the same main question),
-  guard block rate and F-types / hard rules, leak check, words, move mix. Header notes: only the `interview` agent
-  is replayed (no fallback model), the guard sees the kinds line only for v8, and how many points were left off the
-  judge page and why. Only this file's numbers may be copied into the repo.
+  replayed. Rows: share of the "dựa vào đâu / tiêu chí / căn cứ" frame, share equal to one of the seven example
+  questions in the v8 prompt (its "X", the focus, matches any 1–8 words; "-" for a version whose prompt has no example, such as v7 or v9), kind distribution (regex), v8's declared kind (fill rate on dig/clarify, distribution,
+  agreement with the regex, the largest share of one declared kind), same kind as the previous follow-up (in the
+  session, and under the same main question), guard block rate and F-types / hard rules, leak check, words, move
+  mix; and the round-3 rows: share of disguised yes/no follow-ups ("có thể … không?", "… được không?"), v8's focus
+  fill rate on dig/clarify, focus words found in the candidate's last answer (pooled), and the share of thin or
+  garbled last answers (not `readable`) that got clarify or rephrase. Header notes: only the `interview` agent is replayed (no fallback model), the guard sees the kinds line only
+  for v8, and how many points were left off the judge page and why. Only this file's numbers may be copied into the repo.
 - `judge.html`: the blind page, see below.
-- `key.json`: which line (1 or 2) of each point on the page is v7 or v8. Not in the page.
+- `pairs.jsonl`: the page's points for a blind (Claude) judge, one per line: `point_id`, `main_question`,
+  `last_answer` (its last 500 characters), `earlier_follow_ups`, `A` (line 1 of the page), `B` (line 2). No version.
+- `key.json`: which line (1 or 2, so A or B) of each point on the page is v7 or v8. Not in the page or the pairs.
 - `calls.jsonl`: the LLM client's call log (contexts and answers).
 
 Metric notes. The frame/kind classifier is a regex (`classify.py`, from the research scan); read it as the size of an
 effect, not exact counts. Template, kind, repeat and leak metrics use follow-ups only (`dig`/`clarify`/`challenge`).
 "Same kind as previous" compares with the session's last earlier follow-up in the log (drafts, so a regenerated one
 counts once). **Leak check**: Latin-script technical tokens in the question that the candidate's turns, the main
-question, the CV line and the earlier agent lines never used.
+question, the CV line and the earlier agent lines never used. A lower-case token that is a syllable of the ASR-fix
+Vietnamese word list (`app/asr_fix/data/vi_words.txt`, git-ignored; "theo", "chia", "truy") does not count; the
+list also holds a few loanwords ("code", "min"), which are then missed. **Template** = only the unwanted frame
+("dựa vào đâu", "tiêu chí", "căn cứ", "cơ sở nào", "dựa trên … để quyết định"); a plain "vì sao bạn dùng X" is
+kind `why_chose`, not the template.
 
 ## The blind page
 
