@@ -18,6 +18,8 @@ from app.agents.interview.domain.session_config import SessionConfig
 from app.agents.interview.room.wiring import _build_turn_handling
 from app.agents.interview.speech_meter import SpeechMeter
 from app.agents.interview.stt_probe import ProbedSTT
+from app.agents.interview.voice.quiet_check import QuietCheck
+from app.agents.interview.voice.quiet_stt import QuietTranscriber
 from app.agents.interview.voice.report_stt import MAX_REPORT_AUDIO_S, ReportTranscriber, TurnRefs
 from app.agents.interview.voice.turn_stt import PRE_ROLL_S, TurnTranscriber, WholeTurn
 from app.asr_fix.dual_stt import guard_reason
@@ -26,7 +28,7 @@ from app.config import settings
 from app.contracts import ASR_MAX_RAW, AsrSegment
 from app.infra.stt import build_stt
 from app.infra.tts import build_tts
-from app.orchestrator.utterance import is_hallucination
+from app.orchestrator.utterance import is_hallucination, is_unclear
 
 logger = logging.getLogger("interview-agent")
 
@@ -100,7 +102,9 @@ class OrchestratorVoiceAgent(Agent):
                  segment_stt: ProbedSTT | None = None,
                  report_stt: ReportTranscriber | None = None,
                  turn_refs: TurnRefs | None = None,
-                 on_lost: Callable[[], None] | None = None) -> None:
+                 on_lost: Callable[[], None] | None = None,
+                 quiet_stt: QuietTranscriber | None = None,
+                 agent_speaking: Callable[[], bool] | None = None) -> None:
         super().__init__(instructions="")
         # ``on_turn(text)``; with a ``fixer`` it is ``on_turn(text, asr)`` (what the fixer changed, or None); with the
         # report STT each turn also gets ``ref=`` (the name its later ``transcript_revised`` uses)
@@ -147,6 +151,14 @@ class OrchestratorVoiceAgent(Agent):
         self._turn_refs = turn_refs
         if self._report_stt is not None and segment_stt is not None:
             segment_stt.keep_audio = True
+        # Quiet check (``quiet_stt``): speech the VAD never opened a segment for (a whisper) is found by energy in the
+        # stt_node's frames, transcribed once and delivered as a turn. Both None: none (see ``_feed_quiet``).
+        self._quiet_stt = quiet_stt
+        self._quiet = QuietCheck() if quiet_stt is not None else None
+        self._agent_speaking = agent_speaking
+        self._quiet_running = False  # a quiet-check request is in flight
+        self._segment_epoch = 0  # one more at every START of a VAD segment: a result older than that is stale
+        self._quiet_failed: set[str] = set()  # quiet-check calls that raised once (logged once each)
         if turn_stt is not None and fixer is not None:  # the whole turn is fixed in its own run, before the commit
             self._turn_stt_do("use_fix", self._fix_whole)
 
@@ -259,6 +271,85 @@ class OrchestratorVoiceAgent(Agent):
                 self._final_due = False
                 self._drop_uncommitted()
             yield frame
+
+    def _quiet_do(self, name: str, *args):  # noqa: ANN202
+        """Call the QuietCheck (event loop only). A bug there must never break the audio or a turn: it then counts as
+        nothing found, one warning per call name."""
+        if self._quiet is None:
+            return None
+        try:
+            return getattr(self._quiet, name)(*args)
+        except Exception as exc:  # noqa: BLE001
+            if name not in self._quiet_failed:
+                self._quiet_failed.add(name)
+                logger.warning("quiet check %s failed: %s", name, type(exc).__name__)
+            return None
+
+    async def _feed_quiet(self, audio) -> AsyncIterator:  # noqa: ANN001
+        """The candidate audio, unchanged, each frame also seen by the QuietCheck; a region it returns goes to
+        ``_on_quiet_region``. Composes with ``_feed_turn_stt`` (either may wrap the other)."""
+        async for frame in audio:
+            now = time.monotonic()
+            speaking = False
+            if self._agent_speaking is not None:
+                try:
+                    speaking = bool(self._agent_speaking())
+                except Exception:  # noqa: BLE001 - a hook must never break the audio
+                    speaking = False
+            self._quiet_do("agent_speaking", speaking, now)
+            region = self._quiet_do("push", frame, now)
+            if region:
+                self._on_quiet_region(region)
+            yield frame
+
+    def _on_quiet_region(self, frames: list[rtc.AudioFrame]) -> None:
+        """A region of sound the VAD did not open a segment for: check it once, only when nothing else is on its way
+        (no FINAL held, no segment open, no segment STT request, no quiet check running)."""
+        probe = self._segment_stt
+        if (self._held or self._speech_open_at is not None or self._quiet_running
+                or (probe is not None and probe.in_flight > 0)):
+            return
+        self._quiet_running = True
+        self._spawn(self._quiet_check(frames, self._segment_epoch))
+
+    async def _quiet_check(self, frames: list[rtc.AudioFrame], epoch: int) -> None:
+        """Transcribe one region and deliver it when it is a trusted answer still current. The outcome (``ok``,
+        ``empty``, ``unsure``, ``hallucination``, ``filler``, ``stale``, ``error``) is logged with counts, never words."""
+        audio_s = sum(f.samples_per_channel / f.sample_rate for f in frames)
+        t0 = time.monotonic()
+        logger.info("quiet check: start (%.2f s audio)", audio_s)
+        text, outcome = "", "error"
+        try:
+            result = await self._quiet_stt.transcribe(frames)
+            text = result.text.strip()
+            if not text:
+                outcome = "empty"
+            elif not result.trusted:
+                outcome = "unsure"
+            elif is_hallucination(text):
+                outcome = "hallucination"
+            elif is_unclear(text):  # only fillers ("à à"): more often noise than an answer (Claude chọn, m-ngan2 replay)
+                outcome = "filler"
+            elif epoch != self._segment_epoch or self._held or self._agent_speaking_now():
+                outcome = "stale"  # the world moved on while the request ran: the normal path owns it
+            else:
+                outcome = "ok"
+        except Exception as exc:  # noqa: BLE001 - a failed request is no answer; the type only, no text
+            logger.warning("quiet check request failed: %s", type(exc).__name__)
+        finally:
+            self._quiet_running = False
+        logger.info("quiet check: %s after %d ms (%.2f s audio, %d chars)", outcome,
+                    (time.monotonic() - t0) * 1000, audio_s, len(text))
+        if outcome == "ok":
+            self.deliver_turn(text)
+
+    def _agent_speaking_now(self) -> bool:
+        if self._agent_speaking is None:
+            return False
+        try:
+            return bool(self._agent_speaking())
+        except Exception:  # noqa: BLE001
+            return False
 
     def _segment_words_on_way(self) -> bool:
         """A segment's words may still reach LiveKit: its request runs (dev dump included), or a result with words was
@@ -454,6 +545,8 @@ class OrchestratorVoiceAgent(Agent):
             return True
         if self._fixer is not None and self._fixer.in_flight > 0:
             return True
+        if self._quiet_running:  # a quiet-check request is an STT request in flight
+            return True
         if self._busy is not None:
             try:
                 return bool(self._busy())
@@ -520,6 +613,8 @@ class OrchestratorVoiceAgent(Agent):
 
         Whole-turn STT (only with a ``turn_stt``): every audio frame and each START / END also go to the transcriber.
 
+        Quiet check (only with a ``quiet_stt``): every audio frame also goes to the QuietCheck, each START / END too.
+
         Report STT: each FINAL with words takes its segment's audio from the probe (its result number, read before
         anything is awaited); a kept FINAL carries it, a dropped one lets it go.
         """
@@ -530,6 +625,8 @@ class OrchestratorVoiceAgent(Agent):
                 logger.info(line)
 
         source = audio if self._turn_stt is None else self._feed_turn_stt(audio)
+        if self._quiet is not None:  # the quiet check's tap, next to the whole-turn one
+            source = self._feed_quiet(source)
         if self._segment_stt is not None:  # a new stream: results counted for an earlier one never come here
             self._results_base = self._segment_stt.finals_out - self._finals_seen
         try:
@@ -541,11 +638,14 @@ class OrchestratorVoiceAgent(Agent):
                         if empty:
                             self._drop_uncommitted()
                         self._speech_open_at = self._activity_at = time.monotonic()
+                        self._segment_epoch += 1
+                        self._quiet_do("speech_started")
                         self._turn_stt_do("speech_started")
                         _log(meter.start())
                     elif ev.type == stt.SpeechEventType.END_OF_SPEECH:
                         self._speech_open_at, self._activity_at = None, time.monotonic()
                         self._end_gen, self._final_due = self._turn_gen, True
+                        self._quiet_do("speech_ended")
                         self._turn_stt_do("speech_ended")
                         _log(meter.end())
                 text = ev if isinstance(ev, str) else (

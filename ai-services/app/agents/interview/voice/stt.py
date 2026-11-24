@@ -2,6 +2,7 @@
 hook."""
 import logging
 
+from app.agents.interview.voice.quiet_stt import QuietTranscriber
 from app.agents.interview.voice.report_stt import ReportTranscriber
 from app.agents.interview.voice.turn_client import WholeTurnClient, build_whole_turn_client
 from app.agents.interview.voice.turn_stt import TurnTranscriber
@@ -51,6 +52,22 @@ async def _close_turn_stt(turn_stt: TurnTranscriber | None) -> None:
         await turn_stt.client.aclose()
     except Exception as exc:  # noqa: BLE001 - closing must not mask what ended the session
         logger.warning("turn stt close failed: %s", type(exc).__name__)
+
+
+def _build_quiet_stt(language: str | None) -> QuietTranscriber | None:
+    """The quiet check's transcriber of a session (``orchestrator_quiet_check``; None when off): its own client on the
+    session STT's endpoint, model and language."""
+    return QuietTranscriber(settings, language) if settings.orchestrator_quiet_check else None
+
+
+async def _close_quiet_stt(quiet_stt: QuietTranscriber | None) -> None:
+    """The session is over: close the quiet check's client (never raises)."""
+    if quiet_stt is None:
+        return
+    try:
+        await quiet_stt.aclose()
+    except Exception as exc:  # noqa: BLE001 - closing must not mask what ended the session
+        logger.warning("quiet stt close failed: %s", type(exc).__name__)
 
 
 def _vocabulary_handler(fixer: AsrFixer | None, client: WholeTurnClient | None,

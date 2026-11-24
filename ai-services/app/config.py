@@ -239,6 +239,9 @@ class Settings(BaseSettings):
     orch_key_worker: str = Field("", repr=False)
     # (Claude chọn) S3: 0,4 s bỏ "Có" (~0,3 s) và làm khoảng ngừng chịu được còn ~1,1 s; 0,25 s theo quyết định 3 (04/11)
     orchestrator_vad_min_speech_s: float = 0.25
+    # (Claude chọn 24/11) Quiet check: lời thì thầm mà Silero bỏ sót (không mở đoạn VAD) được tìm bằng năng lượng, nghe lại
+    # đúng một lần qua STT (verbose_json) và đưa đi như một lượt khi đủ chắc chắn (``QuietCheck``, ``QuietTranscriber``).
+    orchestrator_quiet_check: bool = True
     # Dev only, empty = off (Claude chọn 20/11): save each STT segment (wav) + its result in this dir to replay offline
     # (``ProbedSTT``). Holds the speakers' voices and words: never set it for real candidates.
     stt_audio_dump_dir: str = ""
