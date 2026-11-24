@@ -121,3 +121,15 @@ def test_real_sentences_near_the_new_inventions_are_kept(t):
 def test_a_short_greeting_alone_is_dropped_by_the_long_phrase():
     # lời chào ngắn bị bỏ cũng không sao: giới hạn đã chấp nhận, "xin chào tất cả các bạn" đủ phủ 60%
     assert is_hallucination("Dạ xin chào tất cả các bạn")
+
+
+def test_dang_ki_spelling_variant_is_hallucination():
+    assert is_hallucination("Các bạn hãy đăng kí cho kênh lalaschool Để không bỏ lỡ những video hấp dẫn")
+
+
+def test_dang_ky_cho_kenh_is_hallucination():
+    assert is_hallucination("Hãy đăng ký cho kênh để không bỏ lỡ những video mới nhé")
+
+
+def test_real_answer_with_dang_ki_is_kept():
+    assert not is_hallucination("Em đăng kí tài khoản rồi lưu token vào Redis để kiểm tra phiên đăng nhập")
