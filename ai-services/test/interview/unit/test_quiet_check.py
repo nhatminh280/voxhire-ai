@@ -128,16 +128,23 @@ def test_budget_per_wait():
     assert len(f.regions) == qc.MAX_CHECKS_PER_WAIT + 1
 
 
-def test_max_region_cut():
+def test_max_region_is_dropped_not_cut():
+    # a region that reaches MAX_REGION_S is treated as noise: nothing is returned, no budget spent (Claude chọn)
     f = Feeder()
     f.quiet(2.0)
-    start = f.t
-    f.feed(-35.0, 15.0)
-    assert f.regions
-    when, frames = f.regions[0]
-    assert qc.MAX_REGION_S == 6.0
-    assert abs((when - start) - qc.MAX_REGION_S) < 0.2
-    assert duration(frames) <= qc.MAX_REGION_S + qc.PRE_ROLL_S + 0.2
+    f.feed(-35.0, 20.0)
+    assert qc.MAX_REGION_S == 15.0
+    assert f.regions == []
+    assert f.check._checks == 0
+
+
+def test_long_whisper_with_its_own_ending_is_one_region():
+    f = Feeder()
+    f.quiet(2.0)
+    f.feed(-35.0, 10.0)  # a 10 s whispered answer, no 1.2 s pause inside
+    f.quiet(1.5)
+    assert len(f.regions) == 1
+    assert duration(f.regions[0][1]) >= 10.0
 
 
 def test_cancel_drops_open_region():
@@ -188,5 +195,4 @@ def test_noise_steps_up_and_stays():
     f = Feeder()
     f.quiet(3.0)
     f.feed(-38.0, 60.0)
-    assert len(f.regions) <= 2
-    assert all(when < 3.0 + 2 * qc.MAX_REGION_S + 1.0 for when, _ in f.regions)
+    assert f.regions == []  # dropped at MAX_REGION_S, the floor learns it: it never reopens a region

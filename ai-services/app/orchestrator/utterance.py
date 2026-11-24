@@ -43,6 +43,7 @@ WHOLE_TURN_HALLUCINATIONS: tuple[str, ...] = (
     "các bài học tiếp theo",
     "và các bài học tiếp theo",
     "xem phim này",  # (Claude chọn) buổi 2faca128; "các bạn" bị bỏ trước khi so nên mục không chứa nó
+    "hẹn gặp lại",  # (Claude chọn) phát lại m-ngan2 đầu-cuối ngoại tuyến: quiet check đưa "Hẹn gặp lại." ra từ tiếng ồn
 )
 
 # (Claude chọn) S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)

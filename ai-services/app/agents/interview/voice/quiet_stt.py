@@ -17,7 +17,8 @@ from app.infra.stt import stt_endpoint
 
 MIN_AVG_LOGPROB = -0.8  # a result whose worst segment is below this is not trusted
 MAX_NO_SPEECH_PROB = 0.5  # ... nor one whose most silent segment is above this
-_TIMEOUT = httpx.Timeout(15.0, connect=10.0)  # shorter than the whole-turn client: the AI is waiting for this
+# (Claude chọn) a later answer misses the 1.5-2 s goal anyway, and the AI waits meanwhile
+_TIMEOUT = httpx.Timeout(4.0, connect=3.0)
 
 
 @dataclass(frozen=True)

@@ -152,8 +152,9 @@ async def _run_orchestrator_session(
         unreachable_s=settings.orchestrator_unreachable_s,
         user_busy=user_busy,
         agent_busy=agent_busy,
-        # the fixer's time counts as an STT request in flight: a turn being corrected is a turn on its way
-        stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
+        # the fixer's time (and a quiet-check request) counts as an STT request in flight: a turn on its way
+        stt_in_flight=lambda: (_stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0)
+                               + voice.quiet_in_flight),
         # live run g2: a FINAL yielded to LiveKit and not delivered yet is a turn on its way (fixer or not)
         undelivered_finals=lambda: voice.undelivered_finals(),
         # R4c: the STT stream's VAD segment is open (the session's VAD may already have ended): a held reply waits
@@ -224,7 +225,7 @@ async def _run_orchestrator_session(
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0,
                                    # the segment probe's counts say whether a segment's words are still on their way
                                    turn_stt=turn_stt, segment_stt=probe,
-                                   # quiet check: whispers the VAD misses, heard once through the session's STT
+                                   # quiet check: whispers the VAD misses, heard once through its own STT client
                                    quiet_stt=quiet_stt, agent_speaking=agent_busy,
                                    # refs unique in the session: the job id in each (a redispatch restarts the count)
                                    report_stt=report_stt,
