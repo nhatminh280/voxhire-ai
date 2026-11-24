@@ -2,7 +2,7 @@
 with metrics and a blind page.
 
 Each logged decision point keeps its exact user message (the context); only the system prompt changes. A version
-with kinds (v8, v9) also gets the "kinds used" line the live agent would have shown, built from the session's earlier follow-ups in the
+with kinds (v8, v9, v10) also gets the "kinds used" line the live agent would have shown, built from the session's earlier follow-ups in the
 log. Every output goes through the real guard (hard rules, then the guard model) with the same context.
 
     cd ai-services
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from app.agents.interview_core.guard import run_guard
-from app.agents.interview_core.moves import has_kinds, moves_for, turn_model
+from app.agents.interview_core.moves import has_focus, has_kinds, moves_for, turn_model
 from app.agents.interview_core.prompts import load_interview_prompt
 from app.llm.budget import Budget
 from app.llm.calllog import CallLogger
@@ -84,7 +84,7 @@ def replay_one(client, point: pts.Point, version: str, run_no: int) -> Row:
     for attempt in range(1, ATTEMPTS + 1):
         row["attempts"] = attempt
         try:
-            answer, record = client.call_with_record("interview", messages, turn_model(moves, kinds),
+            answer, record = client.call_with_record("interview", messages, turn_model(moves, kinds, has_focus(version, "qa")),
                                                      interview_id=interview_id)
             row["error"] = ""
             break
@@ -256,8 +256,8 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
     (out / "key.json").write_text(json.dumps({"seed": args.seed, "versions": list(pair), "pairs": "A = dòng 1, B = dòng 2", "points": key},
                                              indent=2, ensure_ascii=False), encoding="utf-8")
     with (out / "pairs.jsonl").open("w", encoding="utf-8") as f:
-        for pair in judge.pairs(items):
-            f.write(json.dumps(pair, ensure_ascii=False) + "\n")
+        for entry in judge.pairs(items):
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     errors = sum(bool(r["error"]) for r in rows)
     print(f"{len(rows)} outputs ({errors} errors), spent ${spent():.4f} of ${args.budget:.2f}"

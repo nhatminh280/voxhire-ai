@@ -23,11 +23,11 @@ def _fresh_shared_logger(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
 
-def test_ports_use_live_interview_on_v7():
+def test_ports_use_live_interview_on_v10():
     ports = live_session_ports()
     assert isinstance(ports, Ports)
     assert isinstance(ports.interview, LiveInterview)
-    assert ports.interview._rules.prompt_version == "v9"
+    assert ports.interview._rules.prompt_version == "v10"
 
 
 def test_each_session_gets_own_budget_and_client_but_one_logger():

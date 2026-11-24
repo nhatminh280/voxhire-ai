@@ -117,7 +117,7 @@ def _status(ctx: InterviewContext, trigger: str, rules: InterviewRules, p) -> st
 
 
 def _kinds_used(ctx: InterviewContext, rules: InterviewRules) -> str | None:
-    """v8: follow-up kinds asked so far in the whole session, oldest first; codes only, never candidate words."""
+    """v8+: follow-up kinds asked so far in the whole session, oldest first; codes only, never candidate words."""
     if not has_kinds(rules.prompt_version, "qa"):
         return None
     used = [q.kind for q in ctx.question_log if q.phase == SessionPhase.qa and q.kind][-_KINDS_SHOWN:]

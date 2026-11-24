@@ -112,7 +112,7 @@ def _examples(version: str) -> tuple[str, ...]:
 
 def prompt_examples(version: str = "v8") -> list[str]:
     """The example questions quoted in a version's Q&A prompt, one per kind (read from the prompt file itself):
-    seven in v8, none in v7 or v9."""
+    seven in v8, none in v7, v9 or v10."""
     return list(_examples(version))
 
 

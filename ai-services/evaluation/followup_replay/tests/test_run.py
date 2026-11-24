@@ -275,3 +275,14 @@ def test_main_versions_must_be_two_known_versions(bad, tmp_path):
     with pytest.raises(SystemExit):
         R.main(["--log", str(_logs(tmp_path, 1)), "--out", str(tmp_path / "o"), "--versions", bad],
                client_factory=_factory(FakeClient()))
+
+
+def test_main_versions_v10_replays_without_focus(tmp_path):
+    out = tmp_path / "out"
+    client = FakeClient()
+    assert R.main(["--log", str(_logs(tmp_path, 2)), "--out", str(out), "--runs", "1", "--versions", "v9,v10"],
+                  client_factory=_factory(client)) == 0
+    rows = [json.loads(l) for l in (out / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+    v10 = next(r for r in rows if r["version"] == "v10")
+    assert v10["kind"] == "steps" and v10["focus"] == "" and v10["error"] == ""
+    assert any(r["version"] == "v9" and r["focus"] == "dùng Zorbex" for r in rows)
