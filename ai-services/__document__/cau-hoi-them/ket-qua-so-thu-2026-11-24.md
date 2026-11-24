@@ -39,3 +39,19 @@ không lỗi 14 / 13; khuôn 2% / 0%; lặp kiểu 3% / 3%; Guard chặn 4% / 4%
 chờ token đầu (hàng đợi của nơi chạy), dao động giữa các lần chạy. v10 bớt 6 token so với v9; so với v7 còn hơn ~11 token
 (trường `kind` và câu dài hơn). Chỉ so được trong cùng một lần chạy.
 Tổng chi phí so thử: ~0,89 USD.
+
+## Giả lập luồng hỏi đáp (`evaluation/qa_flow`), v7 vs v10, cùng một lần chạy (24/11)
+
+Mỗi bản 22 ca × 5 lần = 110 lần, gemma-4-31b qua OpenRouter (chưa ghim nơi chạy), 0,056 USD cả hai.
+Đo việc AI chuyển câu chính quá sớm (premature skip) và giữ sai (wrongful hold), thứ phép replay ở trên không đo.
+
+| | v7 | v10 |
+|---|---|---|
+| quota 1/2 (model quyết): chuyển câu quá sớm | 1/60 | 0/60 |
+| quota 2/2 (code quyết, như nhau): chuyển câu quá sớm / giữ sai | 10/30 / 0/20 | 10/30 / 0/20 |
+| nhóm lạc đề (off_topic): chuyển câu quá sớm | 11/30 | 10/30 |
+| lỗi gọi | 0 | 0 |
+| thời gian trung bình một lượt do model sinh (gen + guard, quota 1/2) | 2,03 s | 1,95 s |
+
+Đọc: v10 không làm luồng hỏi đáp xấu đi. Các lần chuyển câu sớm ở quota 2/2 do code quyết (hết lượt hỏi thêm), giống
+hệt ở cả hai bản. Ca tự đặt, ít lần chạy: chỉ là phép thử khói, so trong cùng lần chạy.
