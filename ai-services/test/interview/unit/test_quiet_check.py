@@ -135,6 +135,7 @@ def test_max_region_cut():
     f.feed(-35.0, 15.0)
     assert f.regions
     when, frames = f.regions[0]
+    assert qc.MAX_REGION_S == 6.0
     assert abs((when - start) - qc.MAX_REGION_S) < 0.2
     assert duration(frames) <= qc.MAX_REGION_S + qc.PRE_ROLL_S + 0.2
 
@@ -163,3 +164,29 @@ def test_stereo_16k_frames_of_odd_length():
             if out is not None:
                 f.regions.append((t, out))
     assert len(f.regions) == 1
+
+
+def test_misaligned_short_clicks_ignored():
+    # loud clicks shorter than MIN_ACTIVE_S must not pass just because they touch whole windows
+    for lead, click_s, db in ((2.0, 0.25, -25.0), (2.09, 0.12, -25.0), (2.05, 0.2, -25.0)):
+        f = Feeder()
+        f.quiet(lead)
+        f.feed(db, click_s)
+        f.quiet(2.0)
+        assert f.regions == [], (lead, click_s)
+
+
+def test_misaligned_quiet_word_still_returns_region():
+    f = Feeder()
+    f.quiet(2.05)
+    f.feed(-35.0, 0.4)
+    f.quiet(1.5)
+    assert len(f.regions) == 1
+
+
+def test_noise_steps_up_and_stays():
+    f = Feeder()
+    f.quiet(3.0)
+    f.feed(-38.0, 60.0)
+    assert len(f.regions) <= 2
+    assert all(when < 3.0 + 2 * qc.MAX_REGION_S + 1.0 for when, _ in f.regions)
