@@ -50,7 +50,7 @@ def live_session_ports() -> Ports:
     budget, call_log = Budget(settings.budget_usd), shared_call_logger()
     client = LlmClient(settings, budget, call_log)
     ports = mock_ports(LoggingNotifier())
-    ports.interview = LiveInterview(client, InterviewRules(prompt_version="v7"))
+    ports.interview = LiveInterview(client, InterviewRules(prompt_version="v9"))
     ports.inspector = LiveInspector(
         budget=budget, call_logger=call_log, settings=settings
     )
