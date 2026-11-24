@@ -39,7 +39,7 @@ def shared_call_logger() -> CallLogger:
 
 
 def live_session_ports() -> Ports:
-    """Fresh ports for one session: own LiveInterview, client and Budget; prompt v7 (R1).
+    """Fresh ports for one session: own LiveInterview, client and Budget; the live prompt (v9).
 
     The inspector is a LiveInspector sharing this session's Budget and the shared call log.
 

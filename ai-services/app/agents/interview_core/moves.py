@@ -19,7 +19,8 @@ CODE_MOVES = (
 _V6_EXTRA = {"qa": ("hint_request", "redirect_trick"), "code": ("redirect_trick",)}
 FOLLOW_UP_KINDS: tuple[str, ...] = get_args(FollowUpKind)
 KIND_MOVES = ("dig", "clarify")  # the only moves whose kind is kept
-KIND_VERSIONS = ("v8", "v9")  # versions whose Q&A turn carries a focus and a kind
+KIND_VERSIONS = ("v8", "v9", "v10")  # versions whose Q&A turn carries a kind
+FOCUS_VERSIONS = ("v8", "v9")  # versions whose Q&A turn also carries a focus (v10 drops it: output latency)
 FOCUS_MAX_CHARS = 120
 
 
@@ -30,7 +31,7 @@ def moves_for(version: str, phase: str) -> tuple[str, ...]:
     base = QA_MOVES if phase == "qa" else CODE_MOVES
     if version == "v5":
         return base
-    if version in ("v6", "v7", "v8", "v9"):
+    if version in ("v6", "v7", "v8", "v9", "v10"):
         return base + _V6_EXTRA[phase]
     raise ValueError(f"unknown interview prompt version: {version!r}")
 
@@ -38,6 +39,11 @@ def moves_for(version: str, phase: str) -> tuple[str, ...]:
 def has_kinds(version: str, phase: str) -> bool:
     """The Q&A turn of this version carries a follow-up kind."""
     return version in KIND_VERSIONS and phase == "qa"
+
+
+def has_focus(version: str, phase: str) -> bool:
+    """The Q&A turn of this version carries a focus (the detail the follow-up asks about) before the kind."""
+    return version in FOCUS_VERSIONS and phase == "qa"
 
 
 def _known_kind(value: Any) -> Any:
@@ -62,14 +68,20 @@ def _kind_required(schema: dict[str, Any]) -> None:
     schema["required"] = list(schema["properties"])
 
 
+def turn_model(moves: tuple[str, ...], kinds: bool = False, focus: bool = True) -> type[BaseModel]:
+    """Lớp `Turn` với `move` chỉ nhận các nước đi trong tuple; `kinds`: thêm `kind` và (khi `focus`) `focus` (v8, v9);
+    `focus=False` với `kinds`: chỉ `kind` (v10). Cache theo tham số đã chuẩn hóa (focus chỉ có nghĩa khi có kinds)."""
+    return _turn_model(tuple(moves), kinds, kinds and focus)
+
+
 @cache
-def turn_model(moves: tuple[str, ...], kinds: bool = False) -> type[BaseModel]:
-    """Lớp `Turn` với `move` chỉ nhận các nước đi trong tuple; `kinds`: thêm `focus` và `kind` (v8). Cache theo tham số."""
+def _turn_model(moves: tuple[str, ...], kinds: bool, focus: bool) -> type[BaseModel]:
     fields: dict[str, Any] = {"move": (Literal[moves], ...)}  # type: ignore[valid-type]
     if not kinds:
         return create_model("Turn", **fields, question=(str, ...))
-    # focus and kind before question: chosen first, so they steer the question instead of labelling it
-    fields["focus"] = (Annotated[str | None, BeforeValidator(_short_focus)], None)
+    # focus (v8, v9) and kind before question: chosen first, so they steer the question instead of labelling it
+    if focus:
+        fields["focus"] = (Annotated[str | None, BeforeValidator(_short_focus)], None)
     fields["kind"] = (Annotated[FollowUpKind | None, BeforeValidator(_known_kind)], None)
     return create_model("Turn", __config__=ConfigDict(json_schema_extra=_kind_required), **fields,
                         question=(str, ...))

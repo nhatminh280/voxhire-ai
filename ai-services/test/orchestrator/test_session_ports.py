@@ -23,7 +23,7 @@ def _fresh_shared_logger(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
 
-def test_ports_use_live_interview_on_v7():
+def test_ports_use_live_interview_on_v9():
     ports = live_session_ports()
     assert isinstance(ports, Ports)
     assert isinstance(ports.interview, LiveInterview)

@@ -40,7 +40,7 @@ From `ai-services/`, with the key in `.env` (loaded by the app's LLM client; nev
 | option | meaning |
 |---|---|
 | `--set human\|clean\|all` | `human` (default): points from sessions a person took part in; `clean`: see below; `all`: also simulated ones |
-| `--versions A,B` | the two prompt versions compared (default `v7,v8`); metrics, results and `key.json` use these names. A version with kinds (v8, v9) gets the kinds line and the `focus`/`kind` schema |
+| `--versions A,B` | the two prompt versions compared (default `v7,v8`); metrics, results and `key.json` use these names. A version with kinds (v8, v9, v10) gets the kinds line; v8 and v9 get the `focus`/`kind` schema, v10 only `kind` (no `focus`: fewer output tokens) |
 | `--runs N` | generations per point and version (default 3) |
 | `--budget USD` | cap for every call, generation and guard (default 0.8); the run stops there, round by round |
 | `--limit N` | only the first N points, spread over sessions (person sessions first) |
@@ -49,7 +49,7 @@ From `ai-services/`, with the key in `.env` (loaded by the app's LLM client; nev
 | `--seed N` | seed of the page shuffle and of the run picked per point (default 7) |
 | `--log PATH` | a log to read, repeatable (default: this checkout's and `~/Desktop/VoxHire`'s `ai-services/logs/llm-calls.jsonl`) |
 | `--human-prefix P` | an extra interview-id prefix to count as a person (repeatable) |
-| `--out DIR` | output folder (default: a new `out/run-<timestamp>/`); a folder that already holds a `results.jsonl` is refused, never overwritten |
+| `--out DIR` | output folder (default: a new `out/run-<timestamp>/`); a folder that already holds a `results.jsonl` is refused, never overwritten. Warning: every file here holds candidate text, so an `--out` outside the git-ignored `out/` can put it into git |
 
 Logs are read once per `call_id` (test stubs on `example.test` are dropped); points with an identical context are
 kept once.

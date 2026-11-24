@@ -61,8 +61,8 @@ from app.orchestrator.fsm import new_context
 HERE = Path(__file__).resolve().parent
 OUT_DIR = HERE / "out"
 DEFAULT_CASES = HERE / "cases.json"
-PROMPT_VERSION = "v7"  # live default; --prompt picks another
-PROMPT_VERSIONS = ("v7", "v8", "v9")
+PROMPT_VERSION = "v7"  # default of this tool (the live prompt is v9); --prompt picks another
+PROMPT_VERSIONS = ("v7", "v8", "v9", "v10")
 DEFAULT_CAP_USD = 1.0
 T0 = 3600.0          # scheduled time on the session clock
 STEP_S = 12.0        # seconds between two turns of the frozen conversation
