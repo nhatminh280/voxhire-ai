@@ -69,6 +69,12 @@ def test_admits_unknown_short_only(said, want):
     ("em chưa dùng Kafka, chỉ dùng RabbitMQ", False),
     ("chưa sử dụng ạ, em toàn dùng MySQL", False),
     ("em đã làm rồi, chưa dùng cái này", False),
+    # final review M4: reading / learning outside the phrase is content too
+    ("em chưa dùng, em có đọc qua", False),
+    ("chưa dùng nhưng em có tìm hiểu", False),
+    ("Chưa dùng, em mới đọc tài liệu thôi", False),
+    ("em chưa sử dụng, em có học qua", False),
+    ("Em chưa dùng ạ", True),
     ("Dạ em chưa dùng Redis ạ", True),
     ("em chưa có kinh nghiệm dùng Docker ạ", True),  # fix round 2: the verb belongs to the phrase
     ("em chưa có kinh nghiệm sử dụng Redis", True),

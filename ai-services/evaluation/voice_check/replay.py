@@ -283,7 +283,7 @@ async def run_replay(
     state = {"agent": False}
     tap = VoiceTap(embedder, sensor, feed, agent_speaking=lambda: state["agent"], clock=lambda: now[0] + offset,
                    max_queue=100_000, vad_tail_s=_VAD_MIN_SILENCE_S if observe else VAD_END_SILENCE_S,
-                   expects_agent_refs=not observe)
+                   expects_agent_refs=not observe, embed_defer_s=0.0)  # simulated time: no real-time hold
     quiet = QuietCheck(sample_rate_hint=sr) if quiet_check and not observe else None
     pending = sorted(events)
     t = 0.0
@@ -321,9 +321,11 @@ async def run_replay(
     if task is not None and not task.done():
         await task
     result_marks, stats, judged = judge_log(sensor.log, **params)
-    if stats != sensor.stats():  # the re-judged log must equal what the live sensor did
-        raise RuntimeError("replay: re-judged stats differ from the sensor's")
-    await tap.aclose()
+    try:
+        if stats != sensor.stats():  # the re-judged log must equal what the live sensor did
+            raise RuntimeError("replay: re-judged stats differ from the sensor's")
+    finally:
+        await tap.aclose()
     return Result(result_marks, stats, judged, sensor.log)
 
 

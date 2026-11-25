@@ -10,11 +10,14 @@ Công cụ `ai-services/evaluation/voice_check/replay.py` chạy lại **cùng m
 `QuietCheck` ở chế độ AI) trên bản ghi. Chỉ in **số** (giây của buổi, độ chắc, độ giống, số đếm): không chữ, không vector.
 
 - Âm thanh ứng viên cắt thành khung 10 ms, đưa vào với giờ giả. VAD là Silero chạy trên chính âm thanh đó; vùng nói nhỏ mà
-  VAD bỏ sót đi qua `QuietCheck` (thành đoạn `quiet`).
+  VAD bỏ sót đi qua `QuietCheck` (thành đoạn `quiet`; chỉ ở chế độ AI, chế độ quan sát không có `QuietCheck`).
 - **Chế độ AI** (mặc định, `--agent agent.wav`): VAD như worker giọng nói (`min_speech_duration` đọc từ
   `settings.orchestrator_vad_min_speech_s`, silence mặc định của Silero 0,55 s, cắt đuôi 0,55 s). Loại đoạn lấy từ `agent.wav`:
   cửa sổ 100 ms trên -45 dBFS = AI đang nói. Đoạn chồng lên lúc AI nói (hoặc bắt đầu trong 1,5 s sau đó) là `agent_speaking`,
   còn lại `answer`. 12 s đầu âm thanh AI (cắt khúc 3 s) là giọng tham chiếu. `--no-quiet` bỏ phần nói nhỏ.
+  Buổi thật (đường AI) hoãn việc nhúng một đoạn vừa dứt đến lúc AI bắt đầu nói hoặc `EMBED_DEFER_S` = 4 s sau khi đoạn dứt
+  (cái nào đến trước), để việc nhúng không rơi vào khoảng chờ trả lời; giờ của mốc vẫn là lúc đoạn bắt đầu. Replay dùng giờ
+  giả nên không hoãn (`embed_defer_s=0`); chế độ quan sát cũng nhúng ngay.
 - **Chế độ quan sát** (`--observe --interviewer iv.wav [--interviewer hr.wav]`, thay cho `--agent`): phát lại như
   `worker_v2` buổi `quan_sat`: hằng số VAD của chính module đó (`_VAD_MIN_SPEECH_S` 0,25 và `_VAD_MIN_SILENCE_S` 1,2, đọc từ
   mã, không chép số), cắt đuôi 1,2 s, **không** có phần nói nhỏ. "Người phỏng vấn đang nói" và giọng tham chiếu của họ lấy từ
@@ -111,7 +114,7 @@ Bản ghi là sinh trắc: **không vào git**, xoá sau khi đo.
 - **Ngưỡng có thể phải phụ thuộc độ dài đoạn.** Cùng một giọng: cosine giữa hai đoạn 3 s chỉ khoảng 0,70-0,75, còn đoạn 6 s
   khoảng 0,81-0,86. Một `mark_sim` cố định dễ nhầm đoạn ngắn hơn đoạn dài; xem `--all-judged` theo độ dài rồi quyết.
 - **Loại tiếng AI vọng phụ thuộc `agent_sim`, biên mỏng.** Tiếng vọng có vang: 0,38-0,48 so với giọng AI; người nhắc cùng giới so
-  với giọng TTS của AI: tới 0,41-0,46 (Task 5 đo tối đa 0,41 trên vector tham chiếu). Nâng `agent_sim` thì lọt tiếng vọng
+  với giọng TTS của AI: tới khoảng 0,41 (Task 5 đo trên vector tham chiếu của AI). Nâng `agent_sim` thì lọt tiếng vọng
   ít hơn nhưng có thể nuốt luôn người nhắc bài trong lúc AI nói.
 - **Người nhắc bài nói đủ 10 s một mình trước** (trước khi ứng viên trả lời đủ dài) thì bị học làm giọng ứng viên; theo dõi
   `candidate_flips` và `answer_clusters`.

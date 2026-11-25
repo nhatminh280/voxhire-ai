@@ -47,7 +47,10 @@ NO_EXPERIENCE = ("chưa dùng", "chưa từng dùng", "chưa sử dụng", "chư
                  "chưa làm phần này", "chưa từng làm", "chưa có kinh nghiệm", "chưa được làm", "chưa dùng bao giờ")
 # A1: a use word or a degree word OUTSIDE the matched phrase means the reply carries content ("em dùng rồi, chưa dùng
 # cluster thôi", "chưa dùng nhiều lắm", "chưa dùng Redis, em dùng Memcached"): the normal path reads it (review 26/11)
-NO_EXPERIENCE_CONTENT = ("dùng", "sử dụng", "làm", "có kinh nghiệm", "rồi", "nhiều", "lắm", "chỉ", "toàn")
+# Final review M4: "đọc / tìm hiểu / học" outside the phrase is partial knowledge a follow-up can use ("em chưa dùng, em có
+# đọc qua"), so the normal path reads it too
+NO_EXPERIENCE_CONTENT = ("dùng", "sử dụng", "làm", "có kinh nghiệm", "rồi", "nhiều", "lắm", "chỉ", "toàn",
+                         "đọc", "tìm hiểu", "học")
 # Removed from the reply before that check, but never a trigger: the verb that belongs to "chưa có kinh nghiệm",
 # "hoàn toàn" (completely) and "chỉ mục" (an index) are no content
 NO_EXPERIENCE_STRIP = ("chưa có kinh nghiệm làm việc", "chưa có kinh nghiệm làm", "chưa có kinh nghiệm dùng",

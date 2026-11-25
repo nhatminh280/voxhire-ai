@@ -24,6 +24,12 @@ Durations are SPEECH time, not the window the VAD / quiet check hands over: a VA
 speech stopped (silero ``min_silence_duration``) and its START comes late, so ``PRE_START_S`` of frames before START are
 kept and the trailing silence is cut; a quiet-check region carries ``PRE_ROLL_S`` before and ``END_QUIET_S`` after the
 sound, both cut. The 1 s rule and the embedded audio use that speech time only.
+
+The reply-latency window: a finished candidate segment is the moment the AI is about to answer, so on the ``ai`` path its
+embedding (about 200 ms of one core) is held back until the AI starts speaking (the speaking hook, or its first TTS frame)
+or ``EMBED_DEFER_S`` after the segment ended, whichever comes first. The mark's time stays the segment's start. The observe
+modes (``expects_agent_refs=False``: nobody replies there) embed at once. Held segments count toward ``max_queue`` and are
+dropped at ``aclose`` like queued ones.
 """
 import asyncio
 import logging
@@ -50,6 +56,7 @@ AGENT_REF_S = 12.0  # the AI's reference voice is taken from the first this-much
 AGENT_CHUNK_S = 3.0  # ... cut into chunks of this length, one reference each (Claude chọn)
 MAX_REF_SOURCES = 4  # observe modes: at most this many interviewers give reference voices (Claude chọn)
 PRE_START_S = 0.3  # frames kept from before a VAD START (it comes late: min_speech_duration, a running STT request) (Claude chọn)
+EMBED_DEFER_S = 4.0  # ai path: a finished segment is embedded when the AI starts speaking or this long after it ended (Claude chọn)
 VAD_END_SILENCE_S = 0.55  # the VAD's trailing silence when the session's VAD does not say (silero min_silence_duration)
 _EPS = 1e-6
 
@@ -153,6 +160,7 @@ class VoiceTap:
         max_queue: int = 4,
         vad_tail_s: float = VAD_END_SILENCE_S,
         expects_agent_refs: bool = True,
+        embed_defer_s: float = EMBED_DEFER_S,
     ) -> None:
         self._embedder = embedder
         self._sensor: VoiceSensor | None = sensor
@@ -163,6 +171,10 @@ class VoiceTap:
         # False in the observe modes: no TTS there, so no AI references to warn about
         self._expects_agent_refs = expects_agent_refs
         self._vad_tail_s = max(0.0, vad_tail_s)  # a VAD segment's trailing silence (cut from its speech time)
+        # the ai path holds a finished segment back from the reply window; the observe modes embed at once
+        self._defer_s = max(0.0, embed_defer_s) if expects_agent_refs else 0.0
+        self._held: deque[tuple[float, _Job]] = deque()  # (loop time it is due, job): ended segments waiting for the AI
+        self._timer: asyncio.TimerHandle | None = None
         self._jobs: deque[_Job] = deque()  # candidate segments waiting to be embedded (bounded)
         self._agent_jobs: deque[_Job] = deque()  # the AI's reference chunks (at most AGENT_REF_S / AGENT_CHUNK_S)
         self._task: asyncio.Task | None = None
@@ -226,6 +238,10 @@ class VoiceTap:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         finally:  # also when the caller itself is cancelled here: the cleanup is synchronous, the cancel goes on
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self._held.clear()
             self._jobs.clear()
             self._agent_jobs.clear()
             self._seg_frames, self._open = [], False
@@ -260,6 +276,8 @@ class VoiceTap:
             self._agent_seen = now
             if self._open:
                 self._overlap = True
+            if self._held:  # the AI is speaking: the reply window is over, embed what was held back
+                self._release_held()
 
     def _push(self, frame: rtc.AudioFrame, now: float) -> None:
         if self._closed:
@@ -335,18 +353,49 @@ class VoiceTap:
         if speech_s < sensor.min_segment_s:  # the sensor never judges it: no embedding, it is only counted
             self._sensor_add(VoiceSegment(start_ts, speech_s, kind, np.zeros(1, dtype=np.float32)))
             return
-        if len(self._jobs) >= self._max_queue:  # the embedder is behind: the oldest check is lost
-            self._jobs.popleft()
+        job = _Job(kind, start_ts, speech_s, frames, skip_s, min(speech_s, MAX_EMBED_S))
+        if len(self._jobs) + len(self._held) >= self._max_queue:  # the embedder is behind: the oldest check is lost
+            (self._jobs or self._held).popleft()
             self._dropped += 1
             if self._dropped == 1:
                 logger.warning("voice check: embedding queue full, dropping the oldest segment (max %d)",
                                self._max_queue)
-        self._jobs.append(_Job(kind, start_ts, speech_s, frames, skip_s, min(speech_s, MAX_EMBED_S)))
-        self._ensure_worker()
+        if self._defer_s > 0.0 and not self._agent_now:
+            self._held.append((asyncio.get_running_loop().time() + self._defer_s, job))
+            self._arm_timer()
+        else:
+            self._jobs.append(job)
+            self._ensure_worker()
+
+    def _arm_timer(self) -> None:
+        if self._timer is not None or not self._held or self._closed:
+            return
+        loop = asyncio.get_running_loop()
+        self._timer = loop.call_later(max(0.0, self._held[0][0] - loop.time()), self._on_timer)
+
+    def _on_timer(self) -> None:
+        self._timer = None
+        self._guarded("release_held", self._release_held, True)
+
+    def _release_held(self, due_only: bool = False) -> None:
+        """Hand the held segments to the embedding queue: all of them, or (the timer) only those past their time."""
+        if self._closed:
+            return
+        now = asyncio.get_running_loop().time() if due_only else 0.0
+        while self._held and (not due_only or self._held[0][0] <= now + _EPS):
+            self._jobs.append(self._held.popleft()[1])
+        if not self._held and self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        self._arm_timer()
+        if self._jobs:
+            self._ensure_worker()
 
     def _agent_frame(self, frame: rtc.AudioFrame, source: object) -> None:
         if self._closed:
             return
+        if self._held:  # the AI's voice is playing: nothing is waiting for a reply any more
+            self._release_held()
         buf = self._agent_bufs.get(source)
         if buf is None:
             if len(self._agent_bufs) >= MAX_REF_SOURCES:

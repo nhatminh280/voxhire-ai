@@ -25,6 +25,7 @@ from app.agents.interview.voice.session import _run_orchestrator_session
 from app.agents.interview.voice.voice_tap import (
     AGENT_ECHO_TAIL_S,
     AGENT_REF_S,
+    EMBED_DEFER_S,
     MAX_EMBED_S,
     PRE_START_S,
     VAD_END_SILENCE_S,
@@ -177,6 +178,7 @@ def _tap(embedder=None, sensor=None, feed=None, speaking=None, **kw) -> tuple[Vo
     embedder = embedder or FakeEmbedder()
     sensor = sensor if sensor is not None else RecSensor()
     feed = feed or FakeFeed()
+    kw.setdefault("embed_defer_s", 0.0)  # the hold-back has its own tests
     tap = VoiceTap(embedder, sensor, feed, agent_speaking=speaking or Agent_(), clock=wall, **kw)
     return tap, embedder, sensor, feed
 
@@ -657,6 +659,94 @@ async def test_close_cancels_the_worker_waiting_in_the_executor(gate):
     await asyncio.wait_for(tap.aclose(), 2.0)
     assert task.done()
     gate.set()
+
+
+# ---------- the embedding is held back from the reply window (ai path) ----------
+
+async def test_embedding_waits_for_the_ai_or_the_defer_time():
+    assert EMBED_DEFER_S == 4.0
+    tap, embedder, sensor, _ = _tap(embed_defer_s=0.3)
+    start_wall = wall() - 2.0 - TAIL
+    _speak(tap, 0.0, 2.0)
+    await asyncio.sleep(0.1)
+    assert embedder.calls == [] and sensor.segs == [] and len(tap._held) == 1  # still in the reply window
+    await asyncio.sleep(0.4)  # EMBED_DEFER_S (here 0.3 s) after the segment ended
+    await _settle(tap)
+    assert len(embedder.calls) == 1 and len(sensor.segs) == 1
+    assert sensor.segs[0].start_ts == pytest.approx(start_wall)  # the mark's time is still the segment start
+    assert tap._timer is None and not tap._held
+    await tap.aclose()
+
+
+async def test_embedding_starts_when_the_ai_speaks():
+    agent = Agent_()
+    tap, embedder, sensor, _ = _tap(speaking=agent, embed_defer_s=30.0)
+    t = _speak(tap, 0.0, 2.0)
+    tap._clock = lambda: wall() + 50.0  # the test clock does not move: the second segment gets a later wall time
+    t = _speak(tap, t + 1.0, 2.0)
+    await asyncio.sleep(0.1)
+    assert embedder.calls == [] and len(tap._held) == 2
+    agent.on = True  # the AI starts its reply: the hook is seen on the next candidate frame
+    tap.push(_frames(0.02)[0], t + 0.02)
+    await _settle(tap)
+    assert len(embedder.calls) == 2 and len(sensor.segs) == 2 and not tap._held and tap._timer is None
+    assert sensor.segs[0].start_ts < sensor.segs[1].start_ts  # in order
+    await tap.aclose()
+
+
+async def test_embedding_starts_at_the_first_tts_frame():
+    tap, embedder, sensor, _ = _tap(embed_defer_s=30.0)
+    _speak(tap, 0.0, 2.0)
+    await asyncio.sleep(0.05)
+    assert embedder.calls == []
+    tap.agent_frame(_frames(0.02)[0])
+    await _settle(tap)
+    assert len(embedder.calls) == 1 and len(sensor.segs) == 1
+    await tap.aclose()
+
+
+async def test_segment_ending_while_the_ai_speaks_is_embedded_at_once():
+    agent = Agent_()
+    agent.on = True
+    tap, embedder, sensor, _ = _tap(speaking=agent, embed_defer_s=30.0)
+    _speak(tap, 0.0, 2.0)
+    await _settle(tap)
+    assert len(embedder.calls) == 1 and not tap._held
+    await tap.aclose()
+
+
+async def test_close_drops_the_held_segments(caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    sensor = VoiceSensor(min_enroll_s=1.0)  # enrols at once, so a signal after close would reach the feed
+    tap, embedder, _, feed = _tap(FakeEmbedder([OTHER]), sensor, embed_defer_s=0.2)
+    t = 0.0
+    for _ in range(3):
+        t = _speak(tap, t + 1.0, 2.0)
+    assert len(tap._held) == 3
+    await tap.aclose()
+    assert not tap._held and tap._timer is None
+    await asyncio.sleep(0.4)  # past the defer time: nothing may start
+    assert embedder.calls == [] and feed.emitted == [] and feed.closed
+    [line] = [r.getMessage() for r in caplog.records if "session end" in r.getMessage()]
+    assert "segments=0" in line
+
+
+async def test_held_segments_count_toward_the_queue_bound():
+    tap, embedder, sensor, _ = _tap(embed_defer_s=30.0, max_queue=3)
+    t = 0.0
+    for i in range(5):
+        tap._clock = lambda s=wall() + 100 * i: s
+        t = _speak(tap, t + 1.0, 2.0)
+    assert len(tap._held) == 3 and tap._dropped == 2
+    await tap.aclose()
+
+
+async def test_observe_mode_embeds_at_once():
+    tap, embedder, sensor, _ = _tap(embed_defer_s=30.0, expects_agent_refs=False)
+    _speak(tap, 0.0, 2.0)
+    await _settle(tap)
+    assert len(embedder.calls) == 1 and len(sensor.segs) == 1 and not tap._held
+    await tap.aclose()
 
 
 async def test_aclose_does_not_swallow_a_cancel_aimed_at_the_caller():
