@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from app.agents.interview_core.text import contains_phrase, fold, has_vietnamese_marks
 from app.orchestrator.utterance import words
@@ -47,6 +48,10 @@ NO_EXPERIENCE = ("chưa dùng", "chưa từng dùng", "chưa sử dụng", "chư
 # A1: a use word or a degree word OUTSIDE the matched phrase means the reply carries content ("em dùng rồi, chưa dùng
 # cluster thôi", "chưa dùng nhiều lắm", "chưa dùng Redis, em dùng Memcached"): the normal path reads it (review 26/11)
 NO_EXPERIENCE_CONTENT = ("dùng", "sử dụng", "làm", "có kinh nghiệm", "rồi", "nhiều", "lắm", "chỉ", "toàn")
+# Removed from the reply before that check, but never a trigger: the verb that belongs to "chưa có kinh nghiệm",
+# "hoàn toàn" (completely) and "chỉ mục" (an index) are no content
+NO_EXPERIENCE_STRIP = ("chưa có kinh nghiệm làm việc", "chưa có kinh nghiệm làm", "chưa có kinh nghiệm dùng",
+                       "chưa có kinh nghiệm sử dụng", "hoàn toàn", "chỉ mục")
 SHORT_MAX_WORDS = 8
 # I1: "không biết" about the question itself, or hedged / carrying content, is not an admission: the model rephrases
 UNKNOWN_ABOUT_QUESTION = ("câu hỏi", "hỏi gì", "hỏi phần nào", "hỏi về", "ý anh", "ý chị", "ý bạn",
@@ -112,7 +117,7 @@ def admits_unknown(text: str) -> bool:
 def _without_phrases(text: str, phrases: tuple[str, ...]) -> str:
     """``text`` (lowercase; folded when it has no Vietnamese mark) with every matched phrase removed, longest first."""
     keep_marks = has_vietnamese_marks(text)
-    rest = text.lower() if keep_marks else fold(text)
+    rest = unicodedata.normalize("NFC", text).lower() if keep_marks else fold(text)
     for phrase in sorted(phrases, key=len, reverse=True):
         rest = re.sub(rf"(?<!\w){re.escape(phrase if keep_marks else fold(phrase))}(?!\w)", " ", rest)
     return rest
@@ -124,7 +129,7 @@ def no_experience(text: str) -> bool:
     ("em dùng rồi, chưa dùng cluster", "chưa dùng nhiều lắm") means the reply has content: not an admission."""
     if not _short_admission(text, NO_EXPERIENCE):
         return False
-    return not contains_phrase(_without_phrases(text, NO_EXPERIENCE), NO_EXPERIENCE_CONTENT)
+    return not contains_phrase(_without_phrases(text, NO_EXPERIENCE + NO_EXPERIENCE_STRIP), NO_EXPERIENCE_CONTENT)
 
 
 # Q1: the candidate puts a short question back to the agent ("Bạn muốn tôi chia sẻ điều gì?"). Whisper often drops the

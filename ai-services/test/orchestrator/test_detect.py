@@ -70,6 +70,12 @@ def test_admits_unknown_short_only(said, want):
     ("chưa sử dụng ạ, em toàn dùng MySQL", False),
     ("em đã làm rồi, chưa dùng cái này", False),
     ("Dạ em chưa dùng Redis ạ", True),
+    ("em chưa có kinh nghiệm dùng Docker ạ", True),  # fix round 2: the verb belongs to the phrase
+    ("em chưa có kinh nghiệm sử dụng Redis", True),
+    ("em chưa có kinh nghiệm làm phần này", True),
+    ("chưa có kinh nghiệm làm việc với Kafka", True),
+    ("Em hoàn toàn chưa dùng Redis", True),
+    ("em chưa dùng chỉ mục bao giờ", True),
     ("em chưa từng làm", True),
     ("không phải em chưa dùng đâu ạ", False),  # a denial
     ("em không biết ạ", False),  # knowledge gap, the other list
@@ -78,6 +84,12 @@ def test_admits_unknown_short_only(said, want):
 ])
 def test_no_experience(said, want):
     assert no_experience(said) is want
+
+
+def test_no_experience_reads_decomposed_text_like_composed_text():  # fix round 2
+    import unicodedata
+    assert no_experience(unicodedata.normalize("NFD", "Em chưa dùng ạ")) is True
+    assert no_experience(unicodedata.normalize("NFD", "em dùng rồi, chưa dùng cluster thôi")) is False
 
 
 # final review I2: an audio complaint is about hearing the question, not an admission

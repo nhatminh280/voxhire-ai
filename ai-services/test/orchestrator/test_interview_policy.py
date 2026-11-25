@@ -1651,3 +1651,9 @@ def test_the_answer_path_with_the_quota_spent_is_unchanged():
     assert _text(d) == BRIDGES[1] + Q1
     d = decide(qa(Variant.V3, "clarify", "dig", answer=FIFTEEN), "qa_answer", R7)
     assert _text(d) == BRIDGES[1] + Q1
+
+
+def test_no_experience_with_its_own_verb_moves_on_with_followups_off():  # fix round 2: no D4 re-ask
+    for said in ("em chưa có kinh nghiệm dùng Docker ạ", "Em hoàn toàn chưa dùng Redis"):
+        d = decide(_with_max(qa(Variant.V3, answer=said), 0), "qa_answer", R7)
+        assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown", said
