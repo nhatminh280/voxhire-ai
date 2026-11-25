@@ -241,17 +241,26 @@ def _no_answer(text: str) -> bool:
 
 
 def answer_texts(turns: list) -> list[str]:
-    """Candidate turns that count as separate answers for ``mostly_silent``.
+    """Candidate answers for ``mostly_silent``, one per question when the AI encouraged a "không biết".
 
-    KL: a "không biết" that the AI answered with its fixed encouragement is the first half of one answer
-    (the candidate then tries again or says it again), so that turn is not counted on its own."""
+    KL: a "không biết" that the AI answered with its fixed encouragement and the candidate turn that follows
+    the encouragement are one answer: it is the later turn (the try, or a second "không biết"), so a real
+    attempt counts as an answer and a repeated "không biết" as one non-answer. With no candidate turn right
+    after the encouragement (silence, then the AI moved on) the "không biết" stays on its own, so a session of
+    "không biết" + silence is still flagged. (Joining the words would make a short "không biết" + attempt look
+    like a short "không biết" again, so only the later turn is judged.)"""
     out = []
+    skip = -1
     for i, t in enumerate(turns):
-        if t.role != "candidate":
+        if t.role != "candidate" or i == skip:
             continue
-        nxt = turns[i + 1] if i + 1 < len(turns) else None
-        if nxt is not None and nxt.role == "agent" and nxt.content.strip() in ENCOURAGE_UNKNOWN:
-            continue
+        after = turns[i + 1] if i + 1 < len(turns) else None
+        if after is not None and after.role == "agent" and after.content.strip() in ENCOURAGE_UNKNOWN:
+            reply = turns[i + 2] if i + 2 < len(turns) else None
+            if reply is not None and reply.role == "candidate":
+                out.append(reply.content)
+                skip = i + 2
+                continue
         out.append(t.content)
     return out
 
