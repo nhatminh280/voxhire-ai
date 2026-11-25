@@ -25,6 +25,7 @@ _LABELS: dict[str, str] = {
     "multiple_faces": "Phát hiện nhiều khuôn mặt",
     "phone_detected": "Phát hiện điện thoại",
     "detection_unsupported": "Trình duyệt không hỗ trợ giám sát",
+    "other_voice": "Giọng người khác",
 }
 
 

@@ -62,14 +62,19 @@ class StableCheckpointBook:
         self._sid = session_id
         self._t0 = t0
         self._gap_s = gap_s
-        self._records: list[tuple[float, float, SignalRecord]] = []  # (server ts, browser ts, record)
+        # (server ts, browser ts, record, level): ``level`` only matters for ``other_voice`` (its note says how sure)
+        self._records: list[tuple[float, float, SignalRecord, str | None]] = []
         self._marks: dict[str, ProctorCheckpoint] = {}  # id -> last state; insertion order = opening order
         self._dirty: set[str] = set()
 
     def add(
-        self, kind: str, severity: str, server_ts: float | None, browser_ts: float | None, now: float
+        self, kind: str, severity: str, server_ts: float | None, browser_ts: float | None, now: float,
+        level: str | None = None,
     ) -> ProctorCheckpoint | None:
-        """Record a signal; the mark it opened or extended, None if it is not high."""
+        """Record a signal; the mark it opened or extended, None if it is not high.
+
+        ``level`` ("cao" / "vua") is the worker's confidence for an ``other_voice`` signal; other kinds ignore it.
+        """
         if severity != Severity.high.value:
             return None
         ts = _valid_ts(server_ts)
@@ -77,7 +82,7 @@ class StableCheckpointBook:
             ts = now
         order = _valid_ts(browser_ts)
         self._records.append((ts, ts if order is None else order, SignalRecord(
-            signal=ProctorSignal(kind=kind, severity=Severity.high, ts=ts))))
+            signal=ProctorSignal(kind=kind, severity=Severity.high, ts=ts)), level))
         self._records.sort(key=lambda r: (r[0], r[1]))  # stable: equal pairs keep arrival order
         self._rebuild()
         return next(
@@ -104,6 +109,11 @@ class StableCheckpointBook:
             self._dirty.add(cp.checkpoint_id)
 
     def _build(self, kind: str, checkpoint_id: str, start_ts: float, end_ts: float, n: int) -> ProctorCheckpoint:
+        note = note_for(kind, n, end_ts - start_ts)
+        if kind == "other_voice":
+            high = any(
+                r[3] == "cao" for r in self._records if r[2].signal.kind == kind and start_ts <= r[0] <= end_ts)
+            note += ", độ chắc cao" if high else ", độ chắc vừa"
         return ProctorCheckpoint(
             checkpoint_id=checkpoint_id,
             session_id=self._sid,
@@ -113,7 +123,7 @@ class StableCheckpointBook:
             start_s=max(0.0, round(start_ts - self._t0, 1)),
             end_s=max(0.0, round(end_ts - self._t0, 1)),
             n_signals=n,
-            note=note_for(kind, n, end_ts - start_ts),
+            note=note,
         )
 
     def all(self) -> list[ProctorCheckpoint]:
@@ -221,6 +231,53 @@ class DebouncedPusher:
             logger.info("proctoring checkpoints pushed: %d", len(cps))
 
 
+class LocalProctorFeed:
+    """Signals that start inside the worker (not relayed by the backend), e.g. ``other_voice`` from the voice sensor.
+
+    The voice path may emit before ``wire_proctoring_v2`` attaches its handler: up to ``MAX_BUFFERED`` signals wait
+    and are delivered on ``attach``. After ``close`` everything is dropped. A handler error never reaches the emitter.
+    """
+
+    MAX_BUFFERED = 50
+
+    def __init__(self) -> None:
+        self._handler: Callable[[str, float, str | None], None] | None = None
+        self._buffer: list[tuple[str, float, str | None]] = []
+        self._closed = False
+
+    def emit(self, kind: str, ts: float, level: str | None = None) -> None:
+        """Hand a signal to the handler (or keep it until one is attached); dropped after ``close``."""
+        if self._closed:
+            return
+        if self._handler is None:
+            if len(self._buffer) < self.MAX_BUFFERED:
+                self._buffer.append((kind, ts, level))
+            return
+        self._deliver(self._handler, kind, ts, level)
+
+    def attach(self, handler: Callable[[str, float, str | None], None]) -> None:
+        """Set the handler and deliver what was buffered (nothing after ``close``)."""
+        if self._closed:
+            return
+        self._handler = handler
+        pending, self._buffer = self._buffer, []
+        for kind, ts, level in pending:
+            self._deliver(handler, kind, ts, level)
+
+    def close(self) -> None:
+        """Drop the buffer and the handler; later signals are ignored."""
+        self._closed = True
+        self._handler = None
+        self._buffer = []
+
+    @staticmethod
+    def _deliver(handler: Callable[[str, float, str | None], None], kind: str, ts: float, level: str | None) -> None:
+        try:
+            handler(kind, ts, level)
+        except Exception as exc:  # noqa: BLE001 - the voice path must not feel a proctoring bug
+            logger.warning("proctoring local signal handler failed (%s)", type(exc).__name__)
+
+
 def safe_job_id(job_id: str) -> str:
     """``job_id`` as ``WorkerClosed`` accepts it (``^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$``): the event-id sanitiser
     of ``EventIds`` plus a letter or digit first; ``"job"`` when nothing is left."""
@@ -234,6 +291,7 @@ def wire_proctoring_v2(
     sid: str,
     send_event: SendEvent,
     job_id: str,
+    local: LocalProctorFeed | None = None,
 ) -> Callable[[], float]:
     """v2 twin of ``_wire_proctoring``: record the anti-cheat signals the backend relays into the room. Silent.
 
@@ -246,6 +304,9 @@ def wire_proctoring_v2(
     (the driver's send, behind its send lock); a rejection in a 200 reply (cap of 1000 marks per session) is logged
     as a count and not retried (F15). When the session closes (``closed`` or the job shutting down) ONE last push
     sends every mark, then ``worker_closed`` (also after a push that timed out: F18).
+
+    ``local`` (optional) carries signals that start in this worker (``other_voice``); they are recorded exactly like a
+    relayed high signal (the book, HR, the push), with a confidence level for the note, and dropped once closing starts.
 
     ``t0`` is ``proctor_t0`` of the room metadata, saved by the first job (as v1). Returns a function that reads it
     (the driver sends it in ``candidate_joined``). F17: after a reschedule a surviving room keeps its old ``t0``.
@@ -304,6 +365,8 @@ def wire_proctoring_v2(
     async def _final() -> None:
         nonlocal closing
         closing = True
+        if local is not None:
+            local.close()
         await pusher.final(FINAL_PUSH_TIMEOUT_S)
         try:
             sent = await asyncio.wait_for(
@@ -346,9 +409,28 @@ def wire_proctoring_v2(
         _publish_marks()
         _publish_count(force=True)
 
+    def _record(
+        kind: str, severity: str, server_ts: object, browser_ts: object, level: str | None
+    ) -> None:
+        # shared by relayed packets and worker-local signals: the book, HR live messages and the push
+        nonlocal last_kind
+        if closed.is_set() or closing or pusher.finished:
+            return
+        marks_before = len(book.all())
+        merged_before = marks_before - book.count()
+        cp = book.add(kind, severity, server_ts, browser_ts, time.time(), level)
+        if cp is None:
+            return  # info / low: not a mark
+        last_kind = kind
+        _publish_count()
+        if len(book.all()) > marks_before:
+            _to_hr({"type": "ui:proctor_checkpoint", "checkpoint": cp.model_dump(mode="json")})
+        elif len(book.all()) - book.count() > merged_before:
+            _publish_marks()  # a merge: HR's list loses a mark, show the new state
+        pusher.schedule()
+
     @ctx.room.on("data_received")
     def _on_data(packet) -> None:  # noqa: ANN001 (livekit DataPacket)
-        nonlocal last_kind
         try:
             msg = json.loads(bytes(packet.data).decode())
         except Exception:  # noqa: BLE001 - ignore non-JSON / unrelated packets
@@ -365,19 +447,13 @@ def wire_proctoring_v2(
         if not isinstance(kind, str) or not kind:
             return
         logger.info("proctoring violation: %s (%s)", kind[:40], str(severity)[:12])
-        if closed.is_set() or closing or pusher.finished:
-            return
-        marks_before = len(book.all())
-        merged_before = marks_before - book.count()
-        cp = book.add(kind, str(severity), msg.get("server_ts"), msg.get("ts"), time.time())
-        if cp is None:
-            return  # info / low: not a mark
-        last_kind = kind
-        _publish_count()
-        if len(book.all()) > marks_before:
-            _to_hr({"type": "ui:proctor_checkpoint", "checkpoint": cp.model_dump(mode="json")})
-        elif len(book.all()) - book.count() > merged_before:
-            _publish_marks()  # a merge: HR's list loses a mark, show the new state
-        pusher.schedule()
+        _record(kind, str(severity), msg.get("server_ts"), msg.get("ts"), None)
+
+    if local is not None:
+        def _on_local(kind: str, ts: float, level: str | None) -> None:
+            logger.info("proctoring local signal: %s (%s)", str(kind)[:40], str(level)[:12])
+            _record(kind, Severity.high.value, ts, None, level)
+
+        local.attach(_on_local)
 
     return lambda: t0

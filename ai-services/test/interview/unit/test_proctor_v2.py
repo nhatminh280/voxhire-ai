@@ -13,6 +13,7 @@ import pytest
 from app.agents.interview.v2 import proctor_v2
 from app.agents.interview.v2.proctor_v2 import (
     DebouncedPusher,
+    LocalProctorFeed,
     StableCheckpointBook,
     wire_proctoring_v2,
 )
@@ -302,6 +303,81 @@ async def test_final_is_bounded_by_its_timeout():
     assert time.monotonic() - t < 1.0
 
 
+# ---------- other_voice confidence ----------
+
+def _voice(b: StableCheckpointBook, ts: float, level: str | None):
+    return b.add("other_voice", "high", server_ts=ts, browser_ts=None, now=ts, level=level)
+
+
+def test_other_voice_note_has_level():
+    b = book()
+    assert _voice(b, 1010.0, "cao").note == "Giọng người khác (1 tín hiệu), độ chắc cao"
+    b2 = book()
+    assert _voice(b2, 1010.0, "vua").note == "Giọng người khác (1 tín hiệu), độ chắc vừa"
+    b3 = book()
+    assert _voice(b3, 1010.0, None).note.endswith(", độ chắc vừa")
+
+
+def test_episode_level_is_highest():
+    b = book()
+    _voice(b, 1010.0, "cao")
+    cp = _voice(b, 1015.0, "vua")
+    assert cp.n_signals == 2 and cp.note.endswith(", độ chắc cao")
+    b2 = book()
+    _voice(b2, 1010.0, "vua")
+    cp2 = _voice(b2, 1015.0, "cao")
+    assert cp2.note == "Giọng người khác (2 tín hiệu trong khoảng 5 giây), độ chắc cao"
+    # a separate later episode does not inherit the level
+    cp3 = _voice(b2, 1500.0, "vua")
+    assert cp3.note.endswith(", độ chắc vừa")
+    assert b2.all()[0].note.endswith(", độ chắc cao")
+
+
+def test_other_kinds_note_unchanged():
+    b = book()
+    cp = b.add("gaze_away", "high", server_ts=1010.0, browser_ts=None, now=1010.0, level="cao")
+    assert cp.note == "Nhìn ra ngoài màn hình (1 tín hiệu)"
+
+
+# ---------- LocalProctorFeed ----------
+
+def test_feed_buffers_before_attach():
+    feed = LocalProctorFeed()
+    for i in range(60):
+        feed.emit("other_voice", 1000.0 + i, "cao")
+    got: list = []
+    feed.attach(lambda kind, ts, level: got.append((kind, ts, level)))
+    assert len(got) == 50 and got[0] == ("other_voice", 1000.0, "cao")
+    feed.emit("other_voice", 2000.0, "vua")  # after attach: straight through
+    assert got[-1] == ("other_voice", 2000.0, "vua") and len(got) == 51
+
+
+def test_feed_drops_after_close():
+    feed = LocalProctorFeed()
+    got: list = []
+    feed.attach(lambda *a: got.append(a))
+    feed.emit("other_voice", 1000.0, "cao")
+    feed.close()
+    feed.emit("other_voice", 1001.0, "cao")
+    assert len(got) == 1
+    late = LocalProctorFeed()
+    late.emit("other_voice", 1000.0, "cao")
+    late.close()
+    late.attach(lambda *a: got.append(a))  # nothing buffered is delivered after close
+    late.emit("other_voice", 1002.0, "cao")
+    assert len(got) == 1
+
+
+def test_feed_handler_error_does_not_reach_the_emitter():
+    feed = LocalProctorFeed()
+
+    def boom(*_a):
+        raise RuntimeError("x")
+
+    feed.attach(boom)
+    feed.emit("other_voice", 1000.0, "cao")
+
+
 # ---------- wire_proctoring_v2 ----------
 
 class _Packet:
@@ -372,7 +448,7 @@ async def _close_rigs():
 
 class Rig:
     def __init__(self, sender: _Sender | None = None, metadata: str | None = None, job_id: str = "AJ_job1",
-                 with_api: bool = True) -> None:
+                 with_api: bool = True, local: LocalProctorFeed | None = None) -> None:
         self.room = _Room(metadata)
         self.closed = asyncio.Event()
         self.sender = sender or _Sender()
@@ -385,7 +461,7 @@ class Rig:
             extra["api"] = SimpleNamespace(room=SimpleNamespace(update_room_metadata=update_room_metadata))
         self.ctx = SimpleNamespace(room=self.room, add_shutdown_callback=self.shutdown_callbacks.append, **extra)
         _RIGS.append(self)
-        self.t0 = wire_proctoring_v2(self.ctx, self.closed, SID, self.sender, job_id)
+        self.t0 = wire_proctoring_v2(self.ctx, self.closed, SID, self.sender, job_id, local=local)
 
     def signal(self, kind: str = "tab_switch", severity: str = "high", ts: float | None = None,
                server_ts: float | None = None, identity: str | None = None) -> None:
@@ -616,3 +692,47 @@ async def test_no_room_api_still_works():
 
 def test_the_v1_push_to_the_backend_is_not_used_here():
     assert not hasattr(proctor_v2, "BackendClient")
+
+
+# ---------- worker-local signals ----------
+
+async def test_local_signal_reaches_book_hr_and_push(caplog):
+    caplog.set_level(logging.INFO, logger="interview-agent")
+    feed = LocalProctorFeed()
+    rig = Rig(local=feed)
+    rig.room.remote_participants.update({"hr-s1-1": object()})
+    now = time.time()
+    feed.emit("other_voice", now, "cao")
+    await _until(lambda: rig.sender.of_type("proctor_checkpoints"))
+    (cp,) = rig.sender.of_type("proctor_checkpoints")[0]["checkpoints"]
+    assert cp["kind"] == "other_voice" and cp["start_ts"] == now
+    assert cp["note"] == "Giọng người khác (1 tín hiệu), độ chắc cao"
+    await _until(lambda: rig.room.of_type("ui:proctor_checkpoint"))
+    count = rig.room.of_type("ui:proctor_count")[0][0]
+    assert count["count"] == 1 and count["kind"] == "other_voice"
+    assert "proctoring local signal: other_voice (cao)" in caplog.text
+
+
+async def test_local_signal_buffered_before_wire_is_delivered():
+    feed = LocalProctorFeed()
+    now = time.time()
+    feed.emit("other_voice", now, "vua")
+    rig = Rig(local=feed)
+    await _until(lambda: rig.sender.of_type("proctor_checkpoints"))
+    assert rig.sender.of_type("proctor_checkpoints")[0]["checkpoints"][0]["note"].endswith(", độ chắc vừa")
+
+
+async def test_local_signal_ignored_when_closing():
+    feed = LocalProctorFeed()
+    rig = Rig(local=feed)
+    await rig.close()
+    feed.emit("other_voice", time.time(), "cao")
+    await asyncio.sleep(0.05)
+    assert not rig.sender.of_type("proctor_checkpoints")
+
+
+async def test_relayed_other_voice_without_level_still_marks_vua():
+    rig = Rig()
+    rig.signal("other_voice", server_ts=time.time())
+    await _until(lambda: rig.sender.of_type("proctor_checkpoints"))
+    assert rig.sender.of_type("proctor_checkpoints")[0]["checkpoints"][0]["note"].endswith(", độ chắc vừa")
