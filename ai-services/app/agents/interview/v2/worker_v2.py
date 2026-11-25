@@ -9,7 +9,8 @@ a real room). The worker reads the session type / mode from ``GET /sessions/{id}
 - ``oa`` and ``quan_sat`` (silent modes): no ``AgentSession``. ``oa`` hears nothing; ``quan_sat`` runs one STT stream per
   speaker (``SpeakerTranscriber``); the candidate's own stream also feeds the other-voice sensor (``VoiceTap``, with
   ``PROCTOR_VOICE_CHECK`` and a model; never the interviewers', never in ``oa``). The worker ticks whatever anyone does
-  and the job lives until the Orchestrator says the session is over (F5): a candidate who leaves is told to the server (``candidate_left``), not to a window timer.
+  and the job lives until the Orchestrator says the session is over (F5): a candidate who leaves is told to the
+  server (``candidate_left``), not to a window timer.
 
 Every mode waits until the candidate is in the room before it bootstraps (F4). ``candidate_left`` is sent only when the
 candidate leaves, never because the worker itself was kicked or its room closed (F6). Logs carry ids, counts and
@@ -411,11 +412,14 @@ async def _run_silent(
             )
             transcriber.start()
             if local_feed is not None:
-                # the candidate's own stream feeds the sensor: nobody speaks for the AI here (no TTS), and the VAD's
-                # trailing silence is this session's. A prewarmed embedder is taken at once (no await); else the load is
-                # waited for at most ``VOICE_MODEL_LOAD_TIMEOUT_S`` (the STT already runs: it never waits for it)
+                # the candidate's own stream feeds the sensor. No TTS here, so no AI references; the "someone else is
+                # talking" hook is the interviewers' own VAD (their voice can leak into the candidate's mic: such
+                # segments never teach the candidate's voice). The VAD's trailing silence is this session's. A
+                # prewarmed embedder is taken at once (no await); else the load is waited for at most
+                # ``VOICE_MODEL_LOAD_TIMEOUT_S`` (the STT already runs: it never waits for it)
                 voice_tap = await voice_session._finish_voice_tap(
-                    voice_load, local_feed, lambda: False, None, vad_tail_s=_VAD_MIN_SILENCE_S
+                    voice_load, local_feed, transcriber.interviewer_speaking, None,
+                    vad_tail_s=_VAD_MIN_SILENCE_S, expects_agent_refs=False,
                 )
                 transcriber.set_voice_tap(voice_tap)
         gone = not candidate_present(ctx.room, sid)
@@ -440,7 +444,8 @@ async def _run_silent(
         for task in list(background):
             task.cancel()
         voice_session._cancel_voice_load(voice_load)
-        await voice_session._close_voice_tap(voice_tap)  # stats line, pending embeddings cancelled, vectors dropped; never raises
+        # stats line, pending embeddings cancelled, vectors dropped; never raises
+        await voice_session._close_voice_tap(voice_tap)
         if local_feed is not None:  # also when the tap never came up (idempotent)
             local_feed.close()
 

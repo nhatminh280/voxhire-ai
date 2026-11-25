@@ -512,6 +512,7 @@ class FakeTranscriber:
         self.room, self.sid, self.stt_factory = room, sid, stt_factory
         self.on_final, self.closed, self.on_failure = on_final, closed, on_failure
         self.started = False
+        self.interviewers_talking = False
         self.voice_tap = None  # set by ``set_voice_tap`` (only when the other-voice sensor is on)
         FakeTranscriber.instances.append(self)
 
@@ -520,6 +521,9 @@ class FakeTranscriber:
 
     def set_voice_tap(self, tap) -> None:
         self.voice_tap = tap
+
+    def interviewer_speaking(self) -> bool:
+        return self.interviewers_talking
 
 
 def quan_sat_setup(monkeypatch, state="in_qa", script=None):
@@ -706,7 +710,11 @@ async def test_quan_sat_local_feed_passed_to_proctoring(monkeypatch, voice_model
     (tr,) = FakeTranscriber.instances
     tap = tr.voice_tap
     assert isinstance(tap, VoiceTap) and tap._embedder is voice_model.embedder
-    assert tap._agent_speaking() is False  # nobody speaks for the AI here: nothing is ever "agent speaking"
+    # no AI voice here: "someone else is talking" is the interviewers' own VAD (their voice can leak into the mic)
+    assert tap._agent_speaking() is False
+    tr.interviewers_talking = True
+    assert tap._agent_speaking() is True
+    assert tap._expects_agent_refs is False  # no TTS references in the observe modes
     assert tap._vad_tail_s == worker_v2._VAD_MIN_SILENCE_S == 1.2  # this path's own VAD tail
     assert voice_model.loads == [voice_session.settings.proctor_voice_model]
 

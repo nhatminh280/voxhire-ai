@@ -9,6 +9,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -53,6 +54,10 @@ RATE = 16000
 
 def wall() -> float:
     return WALL_OFFSET + CLOCK.t
+
+
+def cosine_to(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
 
 
 def unit(*parts: float) -> np.ndarray:
@@ -697,10 +702,82 @@ async def test_enrolling_without_ai_reference_warns_once(caplog):
     await tap.aclose()
 
 
+async def test_observe_mode_enrolling_without_ai_reference_does_not_warn(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    tap, _, _, _ = _tap(FakeEmbedder([CAND]), VoiceSensor(), expects_agent_refs=False)
+    t = 0.0
+    for _ in range(6):
+        t = _speak(tap, t + 1.0, 3.0)
+    await _settle(tap)
+    assert tap._sensor.enrolled and not any("no AI reference" in r.getMessage() for r in caplog.records)
+    await tap.aclose()
+
+
+# ---------- observe modes: another person's voice leaking into the candidate's mic ----------
+
+async def _observe_run(interviewer_intro: bool):
+    """A quan_sat-like session on the real sensor: an interviewer's 13.5 s intro leaks into the candidate's mic (voice
+    OTHER, three segments), then the candidate answers (CAND, 12 s in four segments), then a prompter (OTHER) speaks
+    while nobody else is talking. ``interviewer_intro``: the tap is told the interviewer talks (the guard) or not."""
+    talking = Agent_()
+    vectors = [OTHER] * 3 + [CAND] * 4 + [OTHER]
+    tap, _, _, feed = _tap(FakeEmbedder(vectors), VoiceSensor(), speaking=talking, max_queue=20,
+                           expects_agent_refs=False)
+    t = 0.0
+    for _ in range(3):
+        talking.on = interviewer_intro
+        t = _speak(tap, t + 1.0, 4.5)
+    talking.on = False
+    t += 2.0  # more than the echo tail: the next segment is the candidate's own
+    for _ in range(4):
+        t = _speak(tap, t + 1.0, 3.0)
+    _speak(tap, t + 1.0, 3.0)  # the prompter
+    await _settle(tap)
+    return tap, feed
+
+
+async def test_interviewer_echo_is_never_learned_as_the_candidate():
+    tap, feed = await _observe_run(interviewer_intro=True)
+    stats = tap._sensor.stats()
+    # the candidate's voice is CAND (the answers), not the interviewer's long intro ...
+    assert stats["enrolled"] and cosine_to(tap._sensor._candidate, CAND) > 0.99
+    # ... so the candidate's own answers raise no mark and the prompter (nobody else talking) does: one "answer" mark.
+    # (The three echo segments are still judged, at enrolment, as agent_speaking; they never taught the voice.)
+    assert stats["signals_answer"] == 1 and stats["signals_agent_speaking"] == 3 and stats["candidate_flips"] == 0
+    await tap.aclose()
+
+
+async def test_without_the_guard_the_interviewer_echo_would_be_the_candidate():
+    tap, feed = await _observe_run(interviewer_intro=False)  # the hook never says an interviewer talks
+    stats = tap._sensor.stats()
+    assert cosine_to(tap._sensor._candidate, OTHER) > 0.99  # the wrong voice was learned (what the guard prevents) ...
+    assert stats["signals_answer"] == 4  # ... and each of the candidate's own answers was marked
+    await tap.aclose()
+
+
+async def test_a_prompter_while_nobody_else_speaks_is_marked():
+    talking = Agent_()
+    tap, _, sensor, feed = _tap(FakeEmbedder([CAND] * 5 + [OTHER]), VoiceSensor(), speaking=talking, max_queue=20,
+                                expects_agent_refs=False)
+    t = 0.0
+    for _ in range(5):
+        t = _speak(tap, t + 2.0, 3.0)
+    t = _speak(tap, t + 2.0, 3.0)
+    await _settle(tap)
+    assert [kind for kind, _, _ in feed.emitted] == ["other_voice"]
+    await tap.aclose()
+
+
 # ---------- session wiring ----------
 
 def _v2():
     return SimpleNamespace(view={"mode": "ai"}, job_id="job-1")
+
+
+def _fake_load(monkeypatch, sink: list) -> None:
+    """``VoiceEmbedder.load`` records its path in ``sink`` and answers a ``FakeEmbedder``."""
+    load = staticmethod(lambda path: sink.append(path) or FakeEmbedder())
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", load)
 
 
 def _start(v2, embedder=None):
@@ -732,7 +809,7 @@ async def test_no_load_when_the_model_is_missing(monkeypatch):
 
 async def test_tap_off_for_v1_and_when_switched_off(monkeypatch, model_file):
     loaded: list = []
-    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: loaded.append(path) or FakeEmbedder()))
+    _fake_load(monkeypatch, loaded)
     assert _start(None) == (None, None)  # v1 / legacy: unchanged
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
     assert _start(_v2()) == (None, None)
@@ -741,7 +818,7 @@ async def test_tap_off_for_v1_and_when_switched_off(monkeypatch, model_file):
 
 async def test_tap_on_when_the_model_loads(monkeypatch, model_file):
     seen: list = []
-    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or FakeEmbedder()))
+    _fake_load(monkeypatch, seen)
     load, feed = _start(_v2())
     assert isinstance(feed, LocalProctorFeed)
     session = SimpleNamespace(vad=SimpleNamespace(min_silence_duration=0.8))
@@ -946,7 +1023,7 @@ def test_prewarm_stores_the_embedder_in_the_process(monkeypatch, model_file, cap
 
 def test_prewarm_does_nothing_when_off_or_without_a_path(monkeypatch, model_file):
     seen: list = []
-    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or FakeEmbedder()))
+    _fake_load(monkeypatch, seen)
     proc = _proc()
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
     voice_session.prewarm_voice_embedder(proc)
@@ -973,6 +1050,22 @@ def test_prewarm_failure_logs_one_info_line_and_leaves_none(monkeypatch, model_f
     assert proc.userdata == {}
 
 
+def test_prewarm_gives_up_after_the_timeout(monkeypatch, model_file, caplog, gate):
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    monkeypatch.setattr(voice_session, "PREWARM_LOAD_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: gate.wait(5) and FakeEmbedder()))
+    proc = _proc()
+    started = time.monotonic()
+    voice_session.prewarm_voice_embedder(proc)
+    assert time.monotonic() - started < 2.0  # it did not wait for the load
+    assert proc.userdata == {}
+    lines = [r for r in caplog.records if "voice check" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].levelno == logging.INFO and "not loaded in" in lines[0].getMessage()
+    gate.set()
+    time.sleep(0.1)  # the late result is dropped
+    assert proc.userdata == {}
+
+
 def test_prewarmed_embedder_lookup_never_raises():
     assert voice_session._prewarmed_embedder(SimpleNamespace()) is None
     assert voice_session._prewarmed_embedder(SimpleNamespace(proc=SimpleNamespace(userdata=None))) is None
@@ -987,7 +1080,7 @@ def test_the_worker_registers_the_prewarm():
 
 async def test_prewarmed_embedder_is_taken_at_once_without_an_await(monkeypatch, model_file):
     loaded: list = []
-    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: loaded.append(path) or FakeEmbedder()))
+    _fake_load(monkeypatch, loaded)
     emb = FakeEmbedder()
     source, feed = voice_session._start_voice_load(_v2(), emb)
     assert source is emb and isinstance(feed, LocalProctorFeed)

@@ -587,6 +587,39 @@ async def test_no_tap_is_the_same_as_before(rigs):
     await _until(lambda: r.landed == [(Speaker("candidate", "candidate-s1", "An"), "ok")])
 
 
+async def test_interviewer_speaking_follows_the_interviewers_own_vad(rigs):
+    r = rig(rigs)
+    r.t.start()
+    assert r.t.interviewer_speaking() is False
+    cand, iv, hr = person("candidate-s1", "An"), person("iv-s1-1", "Ivy"), person("hr-s1-1", "Hana")
+    for who, sid in ((cand, "TR_c"), (iv, "TR_i"), (hr, "TR_h")):
+        r.subscribe(who, track(sid))
+    await _until(lambda: len(r.streams) == 3)
+    c, i, h = r.streams
+    c.say("", START)  # the candidate's own segment is not "someone else talking"
+    await asyncio.sleep(0.05)
+    assert r.t.interviewer_speaking() is False
+    i.say("", START)
+    await _until(lambda: r.t.interviewer_speaking())
+    h.say("", START)
+    i.say("", END)
+    await asyncio.sleep(0.05)
+    assert r.t.interviewer_speaking() is True  # HR still talks
+    h.say("", END)
+    await _until(lambda: not r.t.interviewer_speaking())
+
+
+async def test_interviewer_speaking_clears_when_their_stream_ends(rigs):
+    r = rig(rigs)
+    r.t.start()
+    r.subscribe(person("iv-s1-1", "Ivy"), track("TR_i"))
+    await _until(lambda: len(r.streams) == 1)
+    r.streams[0].say("", START)
+    await _until(lambda: r.t.interviewer_speaking())
+    r.streams[0].end_input()  # the mic goes: no END will come
+    await _until(lambda: not r.t.interviewer_speaking())
+
+
 # ---------- wire_interviewer_presence ----------
 
 class _Sender:

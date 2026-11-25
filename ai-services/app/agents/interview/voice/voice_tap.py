@@ -140,6 +140,7 @@ class VoiceTap:
         clock: Callable[[], float] = time.time,
         max_queue: int = 4,
         vad_tail_s: float = VAD_END_SILENCE_S,
+        expects_agent_refs: bool = True,
     ) -> None:
         self._embedder = embedder
         self._sensor: VoiceSensor | None = sensor
@@ -147,6 +148,8 @@ class VoiceTap:
         self._agent_speaking = agent_speaking
         self._clock = clock
         self._max_queue = max(1, max_queue)
+        # False in the observe modes: no TTS there, so no AI references to warn about
+        self._expects_agent_refs = expects_agent_refs
         self._vad_tail_s = max(0.0, vad_tail_s)  # a VAD segment's trailing silence (cut from its speech time)
         self._jobs: deque[_Job] = deque()  # candidate segments waiting to be embedded (bounded)
         self._agent_jobs: deque[_Job] = deque()  # the AI's reference chunks (at most AGENT_REF_S / AGENT_CHUNK_S)
@@ -387,7 +390,7 @@ class VoiceTap:
         if not was_enrolled and not self._enrol_checked and self._guarded("enrolled", lambda: sensor.enrolled):
             self._enrol_checked = True
             stats = self._guarded("stats", sensor.stats) or {}
-            if not stats.get("agent_refs", 1):
+            if self._expects_agent_refs and not stats.get("agent_refs", 1):
                 logger.warning("voice check: enrolled with no AI reference voice (agent_refs=0, segments=%s)",
                                stats.get("segments"))
         for signal in signals:

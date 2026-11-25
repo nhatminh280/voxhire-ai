@@ -10,9 +10,11 @@ Identities (spec 6.2): ``candidate-<sid>`` is the candidate; ``iv-<sid>-*`` and 
 tab that publishes a mic is transcribed as an interviewer, its name is the LiveKit name); ``agent-<sid>`` and strangers
 are never transcribed. Logs carry identities' roles, counts and exception class names only; never speech or names.
 
-Other-voice sensor (``voice_tap``, optional): the CANDIDATE's wire (never an interviewer's) also feeds a ``VoiceTap`` with
-each frame and the VAD's START / END events of its STT stream. Passive: the tap only copies references and every call into
-it is caught (one warning per call name), so audio, STT and finals are the same with it on, failing or absent.
+Other-voice sensor (``voice_tap``, optional): the CANDIDATE's wire (never an interviewer's) also feeds a
+``VoiceTap`` with each frame and the VAD's START / END events of its STT stream. Passive: the tap only copies
+references and every call into it is caught (one warning per call name), so audio, STT and finals are the same with
+it on, failing or absent. ``interviewer_speaking()`` tells whether any interviewer's own VAD segment is open (the
+tap's "someone else is talking" hook: their voice can leak into the candidate's mic through speakers); no await.
 """
 
 from __future__ import annotations
@@ -121,6 +123,11 @@ class SpeakerTranscriber:
         self._tasks: set[asyncio.Task] = set()
         self._voice_tap = voice_tap
         self._voice_failed: set[str] = set()
+        self._open_interviewers: set[int] = set()  # ids of the interviewer wires whose VAD segment is open
+
+    def interviewer_speaking(self) -> bool:
+        """True while any interviewer wire (iv-* / hr-*) has a VAD segment open (START seen, END not yet)."""
+        return bool(self._open_interviewers)
 
     def set_voice_tap(self, tap: Any) -> None:
         """Attach the voice tap once its model is ready (the transcriber may already be running)."""
@@ -256,15 +263,22 @@ class SpeakerTranscriber:
         finally:
             if wire.tapped:  # the stream is over: no voice segment is open any more
                 self._tap("speech_ended", time.monotonic())
+            else:
+                self._open_interviewers.discard(id(wire))
 
     async def _consume_events(self, stream: Any, wire: _Wire) -> None:
         async for event in stream:
             kind = getattr(event, "type", None)
-            if wire.tapped and self._voice_tap is not None:  # the VAD's segment, as the stt_node of the voice path sees it
-                if kind == SpeechEventType.START_OF_SPEECH:
-                    self._tap("speech_started", time.monotonic())
-                elif kind == SpeechEventType.END_OF_SPEECH:
-                    self._tap("speech_ended", time.monotonic())
+            if wire.tapped:
+                if self._voice_tap is not None:  # the VAD's segment, as the stt_node of the voice path sees it
+                    if kind == SpeechEventType.START_OF_SPEECH:
+                        self._tap("speech_started", time.monotonic())
+                    elif kind == SpeechEventType.END_OF_SPEECH:
+                        self._tap("speech_ended", time.monotonic())
+            elif kind == SpeechEventType.START_OF_SPEECH:  # an interviewer talks: the tap must not learn from the echo
+                self._open_interviewers.add(id(wire))
+            elif kind == SpeechEventType.END_OF_SPEECH:
+                self._open_interviewers.discard(id(wire))
             if kind != SpeechEventType.FINAL_TRANSCRIPT:
                 continue
             alternatives = getattr(event, "alternatives", None) or []
