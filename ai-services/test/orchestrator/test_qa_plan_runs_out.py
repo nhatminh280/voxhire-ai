@@ -48,11 +48,11 @@ def _at_last_main() -> tuple[Session, float]:
     s.send(PrecheckResult(ts=T0 + 1, passed=True, consent=True))
     s.send(PartSubmitted(ts=T0 + 2))  # Q&A opens, qa_start asks main 0
     assert len(s.ctx.assignment.qa_questions) == 3
-    s.send(CandidateSpoke(ts=T0 + 10, text="em không biết"))  # R3: straight to main 1
-    s.send(CandidateSpoke(ts=T0 + 20, text="em không biết"))  # main 2, the last one
+    for ts in (T0 + 10, T0 + 12, T0 + 20, T0 + 22):  # KL: the first "không biết" of a main is encouraged, the second
+        s.send(CandidateSpoke(ts=ts, text="em không biết"))  # R3: moves on; so main 1, then main 2, the last one
     mains = [q.main_index for q in s.ctx.question_log if q.main_index is not None]
     assert mains == [0, 1, 2] and s.ctx.state == S.in_qa and not s.ctx.qa_last_question
-    return s, T0 + 20
+    return s, T0 + 22
 
 
 def _qa_answers(s: Session) -> list[str]:
@@ -78,6 +78,9 @@ def test_quota_spent_on_last_main_waits_for_the_whole_answer():
 def test_unknown_on_last_main_waits_for_the_whole_answer():
     s, t = _at_last_main()
     t = t + 10
+    s.send(CandidateSpoke(ts=t, text="em không biết"))  # KL: encouraged first, the last main stays open
+    assert s.ctx.question_log[-1].move == "encourage_unknown" and s.ctx.qa_end_due is None
+    t = t + 5
     s.send(CandidateSpoke(ts=t, text="em không biết"))  # R3 on the last main: no main left, Q&A ends
     assert s.ctx.state == S.in_qa and s.ctx.qa_end_due == t + QUIET
     assert s.ctx.question_log[-1].move == "admits_unknown"

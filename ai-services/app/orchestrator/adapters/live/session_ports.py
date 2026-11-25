@@ -39,7 +39,7 @@ def shared_call_logger() -> CallLogger:
 
 
 def live_session_ports() -> Ports:
-    """Fresh ports for one session: own LiveInterview, client and Budget; prompt v7 (R1).
+    """Fresh ports for one session: own LiveInterview, client and Budget; the live prompt (v10).
 
     The inspector is a LiveInspector sharing this session's Budget and the shared call log.
 
@@ -50,7 +50,7 @@ def live_session_ports() -> Ports:
     budget, call_log = Budget(settings.budget_usd), shared_call_logger()
     client = LlmClient(settings, budget, call_log)
     ports = mock_ports(LoggingNotifier())
-    ports.interview = LiveInterview(client, InterviewRules(prompt_version="v7"))
+    ports.interview = LiveInterview(client, InterviewRules(prompt_version="v10"))
     ports.inspector = LiveInspector(
         budget=budget, call_logger=call_log, settings=settings
     )

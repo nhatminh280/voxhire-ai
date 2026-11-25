@@ -6,7 +6,7 @@ import re
 import threading
 import uuid
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -52,6 +52,7 @@ class _Progress:
     usage: Any = None
     ttft: float | None = None
     sent: bool = False  # the request may have reached the provider
+    provider: str | None = None  # serving provider named by OpenRouter
 
 
 _FENCE_TAG = re.compile(r"[A-Za-z0-9_+-]*")
@@ -74,6 +75,36 @@ def _strip_fence(text: str) -> str:
 def _usage_option(base_url: str) -> dict[str, Any]:
     """OpenRouter reports the cost of a call when asked; other providers (Groq...) may answer 400 to the unknown field."""
     return {"usage": {"include": True}} if "openrouter.ai" in base_url else {}
+
+
+def _steer(
+    extra_body: dict[str, Any], rotate: int, ignore: Sequence[str]
+) -> dict[str, Any]:
+    """Route a retry away from a provider that just failed (OpenRouter).
+
+    `order` is rotated left by `rotate`; each name in `ignore` that matches
+    an `order` entry (case-insensitively) joins `provider.ignore` spelled as
+    in `order`. Other names are dropped: OpenRouter returns display names
+    ("DeepInfra") but routes by slug. Only agents whose config pins a
+    `provider` routing are changed; `allow_fallbacks` and the rest are kept.
+    """
+    route = extra_body.get("provider")
+    if not isinstance(route, dict) or not (rotate or ignore):
+        return extra_body
+    route = dict(route)
+    order = list(route.get("order") or [])
+    if order and rotate:
+        k = rotate % len(order)
+        route["order"] = order = order[k:] + order[:k]
+    skip = list(route.get("ignore") or [])
+    for name in ignore:
+        low = name.lower()
+        slug = next((p for p in order if p.lower() == low), None)
+        if slug is not None and all(p.lower() != low for p in skip):
+            skip.append(slug)
+    if skip:
+        route["ignore"] = skip
+    return {**extra_body, "provider": route}
 
 
 class LlmClient:
@@ -129,9 +160,14 @@ class LlmClient:
         result_type: type[T],
         *,
         interview_id: str | None = None,
+        provider_rotate: int = 0,
+        provider_ignore: Sequence[str] = (),
     ) -> tuple[T, LlmCallLog]:
         """Ask `agent`'s model; return the answer and its call record.
 
+        `provider_rotate` / `provider_ignore` steer this one call away from
+        a provider that just failed (see `_steer`); agents without a pinned
+        `provider` in their config ignore them.
         Every failure raises an `LlmError` subclass (its `record` attribute
         holds the logged entry) and writes one log line.
         A call that may have reached the provider is charged: the tokens it
@@ -139,6 +175,9 @@ class LlmClient:
         (config, budget) are not charged.
         """
         cfg = self._settings.for_agent(agent)
+        steered = _steer(cfg.extra_body, provider_rotate, provider_ignore)
+        if steered is not cfg.extra_body:
+            cfg = cfg.model_copy(update={"extra_body": steered})
         ctx = (cfg, agent, interview_id, result_type, uuid.uuid4().hex)
         key = self._env.get(cfg.api_key_env)
         if not key:
@@ -333,6 +372,11 @@ class LlmClient:
         )
         try:
             for chunk in stream:
+                if progress.provider is None:  # OpenRouter-only field
+                    extra = getattr(chunk, "model_extra", None) or {}
+                    name = extra.get("provider")
+                    if isinstance(name, str) and name:
+                        progress.provider = name
                 if chunk.usage is not None:
                     progress.usage = chunk.usage
                 for choice in chunk.choices:
@@ -441,6 +485,7 @@ class LlmClient:
             error=str(err) if err else None,
             request_messages=messages,
             response_text=text if progress.sent else None,
+            provider=progress.provider,
             )
         self._logger.write(record)
         return record

@@ -2048,6 +2048,7 @@ def fast_cut(monkeypatch):
     monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 0.05)
     monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 0.3)
     monkeypatch.setattr(op, "_CUT_POLL_S", 0.02)
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 0.0)  # one look, then give up (the re-check tests raise it)
 
 
 async def _cut_two_says(**kw) -> Rig:
@@ -2458,6 +2459,606 @@ async def test_no_replay_while_busy_at_check_whatever_the_hook_timing(fast_cut):
     rig.driver.note_dropped_transcript()
     await _settle(rig)
     assert rig.said == ["Một"]
+
+
+# ---------- R4c: a reply is held while the candidate speaks again; B: the resume start survives a cut ----------
+
+HELD = "reply held: the candidate is speaking again"
+
+
+def _on_first_turn_sent(rig: Rig, during) -> list[dict]:
+    """``during()`` runs while the server makes the reply to the first candidate turn sent from now on (after the
+    commit, before the reply reaches the driver). Returns the list the candidate_spoke responses are kept in."""
+    send, responses = rig.client.send, []
+
+    async def wrapped(interview_id: str, event: dict) -> dict:
+        out = await send(interview_id, event)
+        if event["type"] == "candidate_spoke":
+            responses.append(out)
+            if len(responses) == 1:
+                during()
+        return out
+
+    rig.client.send = wrapped
+    return responses
+
+
+def _says(resp: dict) -> list[str]:
+    return [a["say"] for a in resp.get("actions") or [] if "say" in a]
+
+
+def _resume_rig(during, **kw) -> tuple[Rig, list[dict]]:
+    """Rig with a real mock Session: turn A commits at t=10 and ``during(rig)`` runs while its reply is made (at
+    t=10.5)."""
+    rig = Rig(**kw)
+    s, _ = _qa_session()
+    rig.client = rig.driver._client = _RealClient(s)
+    rig.clock.t = 9.0
+    rig.driver.note_user_speaking()  # turn A's own speech, before its commit
+
+    def run() -> None:
+        rig.clock.t = 10.5
+        during(rig)
+
+    responses = _on_first_turn_sent(rig, run)
+    rig.clock.t = 10.0
+    return rig, responses
+
+
+def _resumes(rig: Rig) -> None:
+    rig.driver.note_user_speaking()
+    rig.session.user_state = "speaking"  # livekit's AgentSession.user_state
+
+
+def _messages(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records]
+
+
+async def test_reply_held_while_candidate_speaks_again(fast_cut, caplog):
+    rig, responses = _resume_rig(_resumes, report_playout=True)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+    held = _says(responses[0])
+    assert held and rig.said == []  # nothing spoken over the candidate
+    assert HELD in _messages(caplog)
+    assert rig.driver._continuation and rig.driver._cut_reply == (rig.driver._responses, held)
+    assert rig.driver._cut_gap_s == 0.0 and rig.driver._cut_seen_at == 10.5
+    assert rig.driver._cut_candidate_at == 10.5 and rig.driver._turn_speech_at == 10.5
+    assert not any(e["type"] == "agent_spoke" for e in rig.client.events)  # nothing played: no agent_spoke
+    rig.session.user_state = "listening"
+    rig.driver.note_user_text()
+    rig.clock.t = 14.0
+    await rig.driver.on_candidate_turn("B")
+    assert [e.get("merge", False) for e in _spoke_events(rig.client)] == [False, True]
+    assert rig.client.candidate_turns() == ["A B"]  # the server folded the pause back and took the held reply back
+    assert rig.said == _says(responses[1]) and rig.said  # the reply to the merged turn is played
+
+
+@pytest.mark.parametrize("on_its_way", ["stt_in_flight", "undelivered_final", "kept_final"])
+async def test_reply_held_while_resumed_words_on_their_way(fast_cut, caplog, on_its_way):
+    def resumed_and_stopped(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"  # they stopped again: only their words are still coming
+        if on_its_way == "stt_in_flight":
+            rig.in_flight = 1
+        elif on_its_way == "undelivered_final":
+            rig.driver._undelivered_finals = lambda: 1
+        else:
+            rig.driver.note_user_text()
+
+    rig, responses = _resume_rig(resumed_and_stopped)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+    assert rig.said == [] and HELD in _messages(caplog)
+    assert rig.driver._cut_reply == (rig.driver._responses, _says(responses[0]))
+
+
+async def test_reply_plays_when_candidate_silent_in_quiet_tail(fast_cut, caplog):
+    def quiet_tail(rig: Rig) -> None:
+        rig.busy = True  # user_busy: they spoke less than 3 s ago (turn A itself), no new speech since the commit
+        rig.session.user_state = "listening"
+
+    rig, responses = _resume_rig(quiet_tail)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+    assert rig.said == _says(responses[0]) and rig.said  # played at once, as before R4c
+    assert HELD not in _messages(caplog) and not rig.driver._continuation
+
+
+async def test_reply_plays_when_resumed_speech_was_noise(fast_cut, caplog):
+    def noise(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.clock.t = 11.0
+        rig.driver.note_segment_empty()  # the segment ended with no transcript: not the start of a turn
+
+    rig, responses = _resume_rig(noise)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+    assert rig.said == _says(responses[0]) and rig.said
+    assert HELD not in _messages(caplog) and not rig.driver._continuation
+
+
+@pytest.mark.parametrize("hook", ["segment_empty", "dropped_transcript", "none"])
+async def test_held_reply_replayed_when_continuation_is_noise(fast_cut, caplog, hook):
+    rig, responses = _resume_rig(_resumes)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        assert rig.said == []
+        rig.session.user_state = "listening"
+        rig.clock.t = 11.5
+        if hook == "segment_empty":
+            rig.driver.note_segment_empty()
+        elif hook == "dropped_transcript":
+            rig.driver.note_dropped_transcript()  # "none": livekit dropped an empty recognition with no event
+        await _settle(rig)
+    held = _says(responses[0])
+    assert rig.said == held  # played once, after the quiet
+    assert f"cut reply replayed after a dropped or empty turn ({len(held)} says)" in _messages(caplog)
+    assert not rig.driver._continuation and rig.driver._cut_reply is None
+
+
+async def test_held_reply_not_replayed_after_merge(fast_cut, caplog):
+    rig, responses = _resume_rig(_resumes, busy=True)  # the check waits for the quiet while they speak
+    await rig.driver.on_candidate_turn("A")
+    await asyncio.sleep(0.1)  # past the grace: the check is in its quiet-wait
+    task = rig.driver._cut_task
+    assert task is not None and not task.done() and rig.said == []
+    rig.session.user_state = "listening"
+    rig.driver.note_user_text()
+    rig.clock.t = 14.0
+    await rig.driver.on_candidate_turn("B")  # merged and answered
+    rig.busy = False
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await asyncio.wait([task], timeout=3)
+        await _settle(rig)
+    assert rig.said == _says(responses[1])  # the held lines never play on top of the merged answer
+    assert not any("cut reply replayed" in m for m in _messages(caplog))
+    assert rig.driver._cut_reply is None
+
+
+@pytest.mark.parametrize("extra", [{"switch_mode": "coding"},
+                                   {"ui": {"type": "ui:problem", "payload": {"index": 0}}}])
+async def test_non_mergeable_reply_not_held(fast_cut, caplog, extra):
+    rig = Rig({"candidate_spoke": [view("in_qa", [{"say": "Một"}, extra])]})
+    _on_first_turn_sent(rig, lambda: _resumes(rig))
+    rig.clock.t = 10.0
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+    assert rig.said == ["Một"] and len(rig.calls) == 1  # runs as before R4c
+    assert HELD not in _messages(caplog) and not rig.driver._continuation
+
+
+async def test_hold_after_a_cut_still_schedules_its_own_check(fast_cut, monkeypatch, caplog):
+    """The previous reply was cut and its check still waits; the new response cancels it in the same step as the
+    hold. The hold must start a check of its own, or a held reply with no hook after it would never be replayed."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)
+    rig = _cut_rig(0.2, script={"candidate_spoke": [TWO_SAYS, view("in_qa", [{"say": "Ba"}])]})
+    await rig.driver.on_candidate_turn("A")
+    old = rig.driver._cut_task
+    assert rig.said == ["Một"] and old is not None and not old.done()
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 0.05)
+
+    def resumes_again() -> None:
+        rig.clock.t = 5.0
+        _resumes(rig)
+
+    _on_first_turn_sent(rig, resumes_again)
+    rig.clock.t = 4.0
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("B")  # the continuation; its reply arrives while they speak again
+        assert HELD in _messages(caplog) and rig.driver._cut_task is not old
+        rig.session.user_state = "listening"
+        await asyncio.wait([old], timeout=1)
+        await _settle(rig)
+    assert old.cancelled()
+    assert rig.said == ["Một", "Ba"]  # the held reply is replayed with no hook at all
+
+
+@pytest.mark.parametrize("how", ["mark_ended", "session_closed", "away"])
+async def test_held_reply_not_replayed_after_end_or_drop(fast_cut, how):
+    rig, _ = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    task = rig.driver._cut_task
+    assert task is not None
+    rig.session.user_state = "listening"
+    if how == "mark_ended":
+        rig.driver.mark_ended()
+    elif how == "session_closed":
+        await rig.driver.on_session_closed()
+    else:
+        rig.driver.away = True
+    await asyncio.wait([task], timeout=3)
+    assert task.done() and rig.said == []
+
+
+def _held_on_a_final(rig: Rig) -> None:
+    """Resumed and stopped; a FINAL was yielded to LiveKit and is not delivered (``rig.pending`` of them)."""
+    rig.driver.note_user_speaking()
+    rig.session.user_state = "listening"
+    rig.driver._undelivered_finals = lambda: rig.pending
+
+
+async def test_held_reply_replayed_after_a_lost_final_expires(fast_cut, monkeypatch, caplog):
+    """The check gives up while a FINAL is undelivered (busy); LiveKit loses it and the count expires with no
+    driver hook. The check looks again and the held reply is played."""
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 5.0)
+    rig, responses = _resume_rig(_held_on_a_final)
+    rig.pending = 1
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        assert rig.said == [] and rig.driver._cut_reply is not None
+        await asyncio.sleep(0.5)  # past the grace and the quiet-wait cap: refused "busy"
+        assert rig.said == [] and "cut reply not replayed: busy" in _messages(caplog)
+        rig.pending = 0  # UNDELIVERED_TTL_S expiry: silent
+        await _settle(rig)
+    assert rig.said == _says(responses[0])
+    assert not rig.driver._continuation and rig.driver._cut_reply is None
+
+
+async def test_held_reply_rechecks_end_at_the_held_cap(fast_cut, monkeypatch, caplog):
+    """Still busy until HELD_REPLY_MAX_S after the hold (a held reply has no 10 s ttl): the checks stop with one
+    ``ttl`` line, the reply is not played, the continuation stays for a late real turn."""
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 5.0)
+    rig, _ = _resume_rig(_resumes, busy=True)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        await asyncio.sleep(0.5)
+        task = rig.driver._cut_task
+        assert task is not None and not task.done() and rig.said == []  # looking again, not given up
+        rig.clock.t = 10.5 + op.CONTINUATION_TTL_S + 0.1
+        await asyncio.sleep(0.5)  # more than one round of grace + quiet-wait: the guard ran
+        assert not task.done() and "cut reply not replayed: ttl" not in _messages(caplog)  # 10 s: still held
+        rig.clock.t = 10.5 + op.HELD_REPLY_MAX_S + 0.1
+        await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is None and rig.driver._continuation
+    assert _messages(caplog).count("cut reply not replayed: ttl") == 1
+
+
+async def test_rechecks_stop_at_the_cap_even_if_the_clock_stands_still(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", 0.5)
+    rig, _ = _resume_rig(_resumes, busy=True)  # busy for good, the injected clock never moves
+    await rig.driver.on_candidate_turn("A")
+    await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is not None  # a later hook can still schedule a check
+
+
+@pytest.mark.parametrize("hook", ["segment_empty", "dropped_transcript"])
+async def test_held_on_words_replays_at_once_when_the_segment_comes_back_empty(fast_cut, monkeypatch, hook):
+    """Held only because the resumed segment's STT was running (LiveKit not "speaking"): when it comes back empty,
+    the check runs at once, not after the grace."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)  # the grace would hang the test
+
+    def held_on_stt(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"
+        rig.in_flight = 1
+
+    rig, responses = _resume_rig(held_on_stt)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.said == []
+    rig.in_flight = 0
+    (rig.driver.note_segment_empty if hook == "segment_empty" else rig.driver.note_dropped_transcript)()
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_held_on_words_still_waits_while_another_segment_is_transcribed(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 2.0)
+
+    def held_on_stt(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"
+        rig.in_flight = 1
+
+    rig, responses = _resume_rig(held_on_stt)
+    await rig.driver.on_candidate_turn("A")
+    rig.driver.note_segment_empty()  # one segment came back empty, another one's STT still runs
+    await asyncio.sleep(0.15)
+    assert rig.said == []
+    rig.in_flight = 0
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_held_reply_released_by_its_own_signals_not_the_quiet_tail(fast_cut, monkeypatch):
+    """A cough while the reply was being made: held on its STT. It comes back empty, LiveKit is not "speaking",
+    no STT runs: played at once, although user_busy's 3 s quiet tail is still on."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)  # waiting out the tail would hang the test
+
+    def cough(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"
+        rig.in_flight = 1
+
+    rig, responses = _resume_rig(cough, busy=True)
+    await rig.driver.on_candidate_turn("A")
+    rig.in_flight = 0
+    rig.driver.note_segment_empty()
+    await _settle(rig)
+    assert rig.busy and rig.said == _says(responses[0])
+
+
+async def test_held_while_speaking_released_when_livekit_stops_not_after_the_tail(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+    rig, responses = _resume_rig(_resumes, busy=True)
+    await rig.driver.on_candidate_turn("A")
+    await asyncio.sleep(0.15)  # past the grace: LiveKit still says "speaking"
+    assert rig.said == []
+    rig.session.user_state = "listening"  # the resumed speech was a noise LiveKit dropped with no event
+    await _settle(rig)
+    assert rig.busy and rig.said == _says(responses[0])
+
+
+async def test_a_cut_reply_still_waits_for_the_quiet_tail(fast_cut):
+    """R4b unchanged: the candidate heard part of a reply they cut; its replay waits for user_busy's quiet."""
+    rig = await _cut_two_says(busy=True)
+    rig.session.user_state = "listening"
+    rig.driver.note_dropped_transcript()
+    await _settle(rig)
+    assert rig.said == ["Một"]
+
+
+async def test_held_reply_replayed_once_after_livekit_lost_the_text(fast_cut, caplog):
+    """Held while the candidate speaks (t=10.5); they go on 2 s, the FINAL is kept (text flag) and yielded to
+    LiveKit, which loses that turn: the undelivered FINAL expires 8 s later (UNDELIVERED_TTL_S) and the agent calls
+    ``note_turn_lost``, past CONTINUATION_TTL_S from the hold. The held question is asked once (their words are
+    gone: better than silence), no "text" loop, no "ttl"."""
+    def held_while_speaking(rig: Rig) -> None:
+        _resumes(rig)
+        rig.driver._undelivered_finals = lambda: rig.pending
+
+    rig, responses = _resume_rig(held_while_speaking)
+    rig.pending = 0
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        assert rig.said == []
+        rig.clock.t = 12.5  # 2 s more speech, then the FINAL is kept and yielded
+        rig.session.user_state = "listening"
+        rig.driver.note_user_text()
+        rig.pending = 1
+        await _settle(rig)  # refused "text": the turn is on its way
+        assert rig.said == []
+        rig.clock.t = 12.5 + 8.0 + 0.3  # UNDELIVERED_TTL_S after the FINAL (+ the timer's slack): LiveKit lost it
+        assert rig.clock.t - rig.driver._cut_seen_at > op.CONTINUATION_TTL_S
+        rig.pending = 0
+        rig.driver.note_turn_lost()
+        await _settle(rig)
+    assert rig.said == _says(responses[0])
+    messages = _messages(caplog)
+    assert messages.count("cut reply not replayed: text") == 1 and "cut reply not replayed: ttl" not in messages
+    assert messages.count(f"cut reply replayed after a dropped or empty turn ({len(rig.said)} says)") == 1
+
+
+async def test_held_reply_lost_turn_still_waits_while_livekit_says_speaking(fast_cut, monkeypatch):
+    """The lost-turn release keeps the guard's other checks: the candidate speaks again -> it waits, then plays."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+    rig, responses = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    rig.driver.note_user_text()
+    rig.clock.t = 30.0
+    rig.driver.note_turn_lost()  # LiveKit still says "speaking"
+    await asyncio.sleep(0.15)
+    assert rig.said == []
+    rig.session.user_state = "listening"
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_a_lost_held_reply_is_not_replayed_past_its_hard_cap(fast_cut, caplog):
+    """The lost-turn path has no 10 s ttl, but a hard cap: a check that gave up "busy" leaves the reply pending,
+    and an empty hook HELD_REPLY_MAX_S after the hold must not ask the question that late."""
+    rig, _ = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    rig.driver.note_user_text()
+    rig.clock.t = 21.0
+    rig.driver.note_turn_lost()  # LiveKit still says "speaking": the check gives up "busy"
+    await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is not None
+    rig.session.user_state = "listening"
+    rig.clock.t = 10.5 + op.HELD_REPLY_MAX_S + 1.0
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_segment_empty()
+        await _settle(rig)
+    assert rig.said == [] and rig.driver._cut_reply is None
+    assert _messages(caplog).count("cut reply not replayed: ttl") == 1
+
+
+async def test_a_cut_reply_keeps_its_ttl_when_livekit_lost_the_turn(fast_cut, caplog):
+    """R4b unchanged: the candidate heard part of a reply they cut; past the ttl it is not replayed."""
+    rig = await _cut_two_says()
+    rig.driver.note_user_text()
+    await _settle(rig)  # refused "text"
+    rig.clock.t = 0.2 + op.CONTINUATION_TTL_S + 1.0
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        rig.driver.note_turn_lost()
+        await _settle(rig)
+    assert rig.said == ["Một"] and "cut reply not replayed: ttl" in _messages(caplog)
+
+
+def test_turn_lost_with_nothing_pending_changes_nothing():
+    rig = Rig()
+    rig.clock.t = 3.0
+    rig.driver.note_user_speaking()
+    rig.driver.note_user_text()
+    rig.driver.note_turn_lost()
+    assert rig.driver._turn_speech_at == 3.0 and rig.driver._turn_has_text
+    assert rig.driver._cut_task is None and not rig.driver._continuation
+
+
+async def test_held_while_speaking_rechecks_at_once_after_an_empty_segment(fast_cut, monkeypatch):
+    """F2: held while LiveKit said "speaking"; that segment comes back empty: checked at once, without the grace,
+    and released only once LiveKit is not "speaking" any more."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)  # the grace would hang the test
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+    rig, responses = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    rig.driver.note_segment_empty()  # LiveKit still says "speaking"
+    await asyncio.sleep(0.15)
+    assert rig.said == []
+    rig.session.user_state = "listening"
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_held_reply_replayed_after_a_long_resumed_speech_that_ends_empty(fast_cut, monkeypatch, caplog):
+    """M1: held while speaking; they speak 12 s more, the segment comes back empty: replayed, no 10 s ttl."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+    rig, responses = _resume_rig(_resumes)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+        rig.clock.t = 10.5 + 12.0
+        rig.session.user_state = "listening"
+        rig.driver.note_segment_empty()
+        await _settle(rig)
+    assert rig.said == _says(responses[0]) and "cut reply not replayed: ttl" not in _messages(caplog)
+
+
+async def test_empty_turn_rechecks_a_held_reply_at_once(fast_cut, monkeypatch):
+    """M2: the resumed speech became an empty LiveKit turn: the held reply is checked at once, not after the grace."""
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 30.0)
+    rig, responses = _resume_rig(_resumes)
+    await rig.driver.on_candidate_turn("A")
+    rig.session.user_state = "listening"
+    await rig.driver.on_candidate_turn("")
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+async def test_a_cut_reply_rechecks_after_busy_in_production_config(fast_cut, monkeypatch, caplog):
+    """R4b with the real re-check budget: busy at the grace and through the quiet-wait cap, quiet later -> the cut
+    reply is replayed once, with no hook."""
+    monkeypatch.setattr(op, "CUT_RECHECK_MAX_S", op.CONTINUATION_TTL_S)
+    rig = await _cut_two_says(busy=True)
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await asyncio.sleep(0.6)  # grace + cap passed at least once: refused "busy"
+        assert rig.said == ["Một"] and "cut reply not replayed: busy" in _messages(caplog)
+        rig.busy = False
+        await _settle(rig)
+    assert rig.said == ["Một", "Một", "Hai"]
+    assert _messages(caplog).count("cut reply replayed after a dropped or empty turn (2 says)") == 1
+
+
+# ---- final review I1: a reply that changes part is never held ----
+
+def _progress(phase: str, index: int | None) -> dict:
+    return {"phase": phase, "parts": [{"phase": phase, "status": "current", "index": index, "total": 3}]}
+
+
+@pytest.mark.parametrize("before,after", [
+    (view("in_qa"), view("in_closing", [{"say": "Bạn có câu hỏi nào không?"}])),
+    ({**view("in_coding"), "progress": _progress("coding", 1)},
+     {**view("in_coding", [{"say": "Bài tiếp theo"}]), "progress": _progress("coding", 2)}),
+])
+async def test_reply_that_changes_part_is_played_not_held(fast_cut, caplog, before, after):
+    """v2 strips switch_mode / ui, so the says of a part change look mergeable; the server would refuse the merge
+    (another phase / not a reply trigger) and the line would be lost. A new state or current part: played."""
+    rig = Rig({"candidate_spoke": [after]})
+    await rig.driver._handle(before)
+    _on_first_turn_sent(rig, lambda: _resumes(rig))
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+    assert rig.said == _says(after) and HELD not in _messages(caplog)
+
+
+async def test_next_main_question_in_qa_is_still_held(fast_cut, caplog):
+    """In Q&A the next main question is a reply trigger the server can take back: the index change does not count."""
+    rig = Rig({"candidate_spoke": [{**view("in_qa", [{"say": "Câu 2"}]), "progress": _progress("qa", 2)}]})
+    await rig.driver._handle({**view("in_qa"), "progress": _progress("qa", 1)})
+    _on_first_turn_sent(rig, lambda: _resumes(rig))
+    with caplog.at_level(logging.INFO, logger=op.logger.name):
+        await rig.driver.on_candidate_turn("A")
+    assert rig.said == [] and HELD in _messages(caplog)
+
+
+# ---- final review I2: a VAD segment still open counts as speaking ----
+
+async def test_open_segment_holds_and_keeps_holding_until_its_words_settle(fast_cut, monkeypatch):
+    monkeypatch.setattr(op, "CUT_RECOVERY_GRACE_S", 0.0)
+    monkeypatch.setattr(op, "CUT_RECOVERY_BUSY_MAX_S", 30.0)
+
+    def open_segment(rig: Rig) -> None:
+        rig.driver.note_user_speaking()
+        rig.session.user_state = "listening"  # the session VAD ended first
+        rig.segment_open = True  # the STT stream's own VAD segment is still open
+        rig.driver._speech_open = lambda: rig.segment_open
+
+    rig, responses = _resume_rig(open_segment)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.said == []  # held: the segment is open
+    await asyncio.sleep(0.1)
+    assert rig.said == []  # not released while it is open
+    rig.segment_open, rig.in_flight = False, 1  # the segment closes, its STT starts
+    await asyncio.sleep(0.1)
+    assert rig.said == []
+    rig.in_flight = 0
+    rig.driver.note_segment_empty()
+    await _settle(rig)
+    assert rig.said == _says(responses[0])
+
+
+def test_a_failing_open_segment_hook_counts_as_closed():
+    rig = Rig()
+
+    def boom() -> bool:
+        raise RuntimeError("probe gone")
+
+    rig.driver._speech_open = boom
+    rig.clock.t = 1.0
+    rig.driver.note_user_speaking()
+    assert rig.driver._segment_open() is False and rig.driver._speaking_again() is False
+
+
+class _ResumeDuringSend(_RealClient):
+    """The candidate's "speaking" fires at ``speak_at``: while the server makes the reply to turn A (before the
+    reply's first say is issued at ``issue_at``), or at the cut (after it)."""
+
+    def __init__(self, session, rig: Rig, speak_at: float, issue_at: float) -> None:
+        super().__init__(session)
+        self.rig, self.speak_at, self.issue_at, self.n = rig, speak_at, issue_at, 0
+
+    async def send(self, interview_id: str, event: dict) -> dict:
+        out = await super().send(interview_id, event)
+        if event["type"] == "candidate_spoke" and self.n == 0:
+            self.n += 1
+            if self.speak_at < self.issue_at:  # resumed before the say (livekit no longer "speaking" by then)
+                self.rig.clock.t = self.speak_at
+                self.rig.driver.note_user_speaking()
+            else:
+                self.rig.session.on_cut = self._speaks_then_cut
+            self.rig.clock.t = self.issue_at
+        return out
+
+    def _speaks_then_cut(self) -> None:
+        self.rig.clock.t = self.speak_at
+        self.rig.driver.note_user_speaking()
+        self.rig.clock.t = 11.2
+
+
+def _resume_cut_rig(speak_at: float) -> Rig:
+    rig = _cut_rig(11.2)  # the reply's first say is issued at 11.0 and cut at 11.2
+    s, _ = _qa_session()
+    rig.client = rig.driver._client = _ResumeDuringSend(s, rig, speak_at, 11.0)
+    rig.clock.t = 10.0
+    return rig
+
+
+async def test_cut_reply_merges_when_resumed_before_say_issued_long_continuation(caplog):
+    rig = _resume_cut_rig(10.8)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.driver._continuation
+    assert rig.driver._turn_speech_at == 10.8 and rig.driver._cut_candidate_at == 10.8
+    merges, expired = await _turn_b(rig, 11.2 + 10.5, caplog)  # one long segment, committed 10.5 s after the cut
+    assert merges == [False, True] and not expired
+    assert rig.client.candidate_turns() == ["A B"]
+
+
+async def test_cut_reply_resumed_after_say_issued_unchanged(caplog):
+    rig = _resume_cut_rig(11.1)
+    await rig.driver.on_candidate_turn("A")
+    assert rig.driver._continuation
+    assert rig.driver._turn_speech_at == 11.1 and rig.driver._cut_candidate_at == 11.1
+    merges, expired = await _turn_b(rig, 11.2 + 10.5, caplog)
+    assert merges == [False, True] and not expired
 
 
 # ---------- on_view: every server view reaches the room mirror ----------

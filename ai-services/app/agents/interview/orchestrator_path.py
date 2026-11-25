@@ -54,6 +54,23 @@ CUT_RECOVERY_GRACE_S = 1.5  # (Claude chọn)
 # waits for the quiet instead of giving up: re-checks every _CUT_POLL_S, at most this long past the grace.
 CUT_RECOVERY_BUSY_MAX_S = 4.0  # (Claude chọn)
 _CUT_POLL_S = 0.25
+# R4c: the reply to a turn arrives (~2 s of Orchestrator / LLM) while the candidate, who only paused, has spoken
+# again since the turn closed and still is (livekit "speaking", the STT stream's VAD segment still open, an STT
+# request for it running, or its text on the way). It is not played over them: it is held like a reply cut at once
+# (gap 0, R4), so their next turn goes out with merge, and replayed once by R4b when that speech brings nothing real.
+# A silent candidate (user_busy's quiet tail included) hears the reply at once, as before. Not held: a reply that
+# changes the part (new state, or a new current coding problem): the server could not take it back. A held reply
+# (never heard) is released by the signals that held it, not by user_busy's quiet tail: a segment coming back empty or
+# dropped, an empty turn, or the words LiveKit lost (``note_turn_lost``), check at once, without the grace.
+# R4c: the ttl of every held, never-played reply, measured from the hold, in place of CONTINUATION_TTL_S (the
+# candidate never heard the question: better late than silent); past it the replay guard refuses it ("ttl"), so a
+# late hook cannot ask it arbitrarily late. A reply the candidate cut keeps CONTINUATION_TTL_S.
+HELD_REPLY_MAX_S = 30.0  # (Claude chọn)
+# R4b / R4c: a check refused "busy" looks again after the grace while the reply is pending (no hook may follow: a
+# noise LiveKit drops silently, an undelivered FINAL that expires). The replay guard ends it with "ttl" (after
+# CONTINUATION_TTL_S, or HELD_REPLY_MAX_S for a held reply); this cap on the task's own clock ends each check task's
+# re-checks in any case (a later hook may start a new one, still under the guard).
+CUT_RECHECK_MAX_S = CONTINUATION_TTL_S  # (Claude chọn)
 # C1: end states after which the worker leaves but does not end the backend interview: the candidate left and
 # did not come back, so HR decides (a clean leave and a network drop behave the same).
 NO_BACKEND_END = frozenset({"awaiting_hr"})
@@ -261,7 +278,8 @@ class OrchestratorDriver:
                  undelivered_finals: Callable[[], int] | None = None,
                  contract: Literal["v1", "v2"] = "v1", event_ids: EventIds | None = None,
                  t0: Callable[[], float | None] = lambda: None,
-                 candidate_in_room: Callable[[], bool] = lambda: True) -> None:
+                 candidate_in_room: Callable[[], bool] = lambda: True,
+                 speech_open: Callable[[], bool] | None = None) -> None:
         self._client = client
         # v2: every event but ``tick`` carries an ``event_id`` (one EventIds per job, shared by all senders)
         self._v2 = contract == "v2"
@@ -289,6 +307,9 @@ class OrchestratorDriver:
         # after the VAD end with the text it has; a FINAL that arrives right after forms a second turn. While it
         # waits there the answer is not complete, even though the first turn already closed ``_turn_has_text``.
         self._undelivered_finals = undelivered_finals
+        # R4c (final review I2): the STT stream's own VAD segment is open (the voice agent's view). The session's VAD
+        # can end first, and the STT request only starts at the stream's END: in between only this shows the speech.
+        self._speech_open = speech_open
         self._clock = clock
         # R6: send agent_spoke when the agent finishes speaking, so the server counts the silence
         # window from then. Off by default (Claude chọn): the real worker turns it on.
@@ -361,6 +382,8 @@ class OrchestratorDriver:
         self._cut_task: asyncio.Task | None = None
         self._cut_replaying = False  # the replay is speaking: a soft clear must not cancel its task
         self._say_cut_by_user = False  # the last say was cut by the candidate (not a window cut)
+        self._cut_held = False  # R4c: the pending reply was held, never played (not cut by the candidate)
+        self._part: tuple | None = None  # R4c: the part the newest response stands in (``_part_of``)
 
     # ----- v2: mode, view, public sends -----
 
@@ -436,7 +459,7 @@ class OrchestratorDriver:
         a cough still continues the cut answer. R4b: the replay check starts at the cut itself; this only
         makes sure one is pending (it re-arms after a quiet-wait that gave up)."""
         self._undo_turn_start()
-        self._schedule_cut_check()
+        self._words_settled()
 
     def note_dropped_transcript(self) -> None:
         """R4b: a FINAL (or a whole turn) was filtered as an STT hallucination: it is not the start of the
@@ -444,7 +467,7 @@ class OrchestratorDriver:
         "on_drop clears the continuation when only one fragment is dropped"): real speech soon after still
         continues the cut answer; with silence the cut reply is replayed."""
         self._undo_turn_start()
-        self._schedule_cut_check()
+        self._words_settled()
 
     def _undo_turn_start(self) -> None:
         at = self._turn_speech_at
@@ -463,6 +486,24 @@ class OrchestratorDriver:
         now. The turn closes (its speech start is void, so a real turn later than CONTINUATION_TTL_S after
         the cut is not merged), ``_continuation`` stays, and the cut reply is replayed if it stays quiet."""
         self._close_turn_speech()
+        self._words_settled()
+
+    def note_turn_lost(self) -> None:
+        """R4c: FINALs yielded to LiveKit expired undelivered (LiveKit lost that turn). With a cut or held reply
+        pending, the turn closes like a dropped one, so the reply can be replayed (a held one at once, with
+        HELD_REPLY_MAX_S in place of CONTINUATION_TTL_S); otherwise nothing changes."""
+        if self._cut_pending():
+            self.note_dropped_turn()
+
+    def _words_settled(self) -> None:
+        """A segment came back empty or dropped. R4c: a held reply is checked at once: the wait still pending is
+        replaced by one with no grace (the quiet checks still apply). Otherwise make sure a check is pending."""
+        if self._cut_held and self._cut_pending():
+            task = self._cut_task
+            if task is not None and not task.done() and not self._cut_replaying:
+                task.cancel()
+            self._schedule_cut_check(0.0)
+            return
         self._schedule_cut_check()
 
     # ----- R4b: replay of a reply cut by a hallucinated / empty turn -----
@@ -471,6 +512,7 @@ class OrchestratorDriver:
         """Forget the cut reply and cancel a check still waiting. A replay already speaking is only
         cancelled with ``force`` (the call ended)."""
         self._cut_reply = None
+        self._cut_held = False
         task = self._cut_task
         if task is not None and not task.done() and task is not asyncio.current_task() \
                 and (force or not self._cut_replaying):
@@ -494,12 +536,21 @@ class OrchestratorDriver:
     def _cut_pending(self) -> bool:
         return self._continuation and self._cut_reply is not None
 
+    def _cut_busy(self) -> bool:
+        """The pending reply must still wait. R4b: a reply the candidate cut (they heard part of it) waits for the
+        quiet, user_busy's tail included. R4c: a held reply is released by the signals that held it: livekit not
+        "speaking" and no STT work (text pending is checked by the callers)."""
+        if self._cut_held:
+            return self._livekit_speaking() or self._segment_open() or self._stt_busy()
+        return self._user_busy() or self._stt_busy()
+
     def _schedule_cut_check(self, grace: float | None = None) -> None:
         """One check task at a time: after the grace, replay the cut reply if the candidate stayed quiet."""
         if self.ended or not self._cut_pending():
             return
-        if self._cut_task is not None and not self._cut_task.done():
-            return  # already waiting
+        task = self._cut_task
+        if task is not None and not task.done() and not task.cancelling():
+            return  # already waiting (one just cancelled by _clear_cut is not: R4c holds in the same step)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # no loop (a sync caller outside the event loop): nothing to schedule on
@@ -510,32 +561,40 @@ class OrchestratorDriver:
     @_never_raise
     async def _cut_check(self, grace: float) -> None:
         loop = asyncio.get_running_loop()
-        await asyncio.sleep(grace)
-        # user_busy outlasts the grace: wait for the quiet, but stop at once when real speech settles it.
-        busy = 0.0
-        last = loop.time()
-        while self._cut_pending() and not self._turn_has_text and not self.ended and not self.away:
-            if not (self._user_busy() or self._stt_busy()) or busy >= CUT_RECOVERY_BUSY_MAX_S:
-                break
-            await asyncio.sleep(_CUT_POLL_S)
-            now = loop.time()
-            busy += now - last
-            last = now
-        await self._replay_cut()
+        started = loop.time()
+        while True:
+            await asyncio.sleep(grace)
+            # user_busy outlasts the grace: wait for the quiet, but stop at once when real speech settles it.
+            busy = 0.0
+            last = loop.time()
+            while self._cut_pending() and not self._turn_has_text and not self.ended and not self.away:
+                if not self._cut_busy() or busy >= CUT_RECOVERY_BUSY_MAX_S:
+                    break
+                await asyncio.sleep(_CUT_POLL_S)
+                now = loop.time()
+                busy += now - last
+                last = now
+            if not await self._replay_cut() or loop.time() - started >= CUT_RECHECK_MAX_S:
+                return
+            grace = CUT_RECOVERY_GRACE_S  # refused "busy" and no hook may follow: look again
 
-    async def _replay_cut(self) -> None:
+    async def _replay_cut(self) -> bool:
         """Play the cut reply again, once, when nothing real followed the cut. The conditions are checked
         under the run lock (``guard``), so a response that lands while this waits for the line wins (M1).
-        Not a reply (``reply=False``): no new merge window."""
+        Not a reply (``reply=False``): no new merge window. True when it was refused "busy" and the reply is
+        still pending: the caller looks again (the ``ttl`` refusal ends that)."""
         cut = self._cut_reply
         if cut is None:
-            return
+            return False
         gen, texts = cut
+        refused = ""
 
         def guard() -> bool:
+            nonlocal refused
             now_cut = self._cut_reply
+            ttl = HELD_REPLY_MAX_S if self._cut_held else CONTINUATION_TTL_S  # R4c: a held reply was never heard
             if (now_cut is not None and self._continuation
-                    and self._clock() - self._cut_seen_at > CONTINUATION_TTL_S):
+                    and self._clock() - self._cut_seen_at > ttl):
                 # M3: past the continuation window the replay would answer a stale moment: no replay. The
                 # continuation stays: on_candidate_turn applies the merge TTL from the speech start, and a
                 # long real answer (several segments, a late hook) must still merge
@@ -555,12 +614,13 @@ class OrchestratorDriver:
                 reason = "ended"
             elif self.away:
                 reason = "away"
-            elif self._user_busy() or self._stt_busy():
+            elif self._cut_busy():
                 reason = "busy"
             else:
                 reason = ""
             if reason:
                 logger.info("cut reply not replayed: %s", reason)
+                refused = reason
                 return False
             self._continuation = False
             self._close_turn_speech()
@@ -577,6 +637,7 @@ class OrchestratorDriver:
             self._cut_replaying = False
         if spoke and self._report_playout and not self.ended:  # R6: as ``_handle`` does, off the run lock
             await self._send_and_handle({"type": "agent_spoke"})
+        return refused == "busy" and self._cut_pending() and not self.ended and not self.away
 
     # ----- events -----
 
@@ -636,6 +697,10 @@ class OrchestratorDriver:
         response to a candidate turn (R4): only its lines can make the next turn a continuation, and only
         when the response is a plain reply (``mergeable``)."""
         self._notify_view(resp)
+        prev, self._part = self._part, self._part_of(resp)
+        # R4c: a reply that changes the part (v2 strips switch_mode / ui, so it looks mergeable) is never held
+        same_part = prev is None or (prev[0] == self._part[0]
+                                     and (prev[1] is None or self._part[1] is None or prev[1] == self._part[1]))
         self._server_state = resp.get("state")
         if resp.get("rejected"):
             logger.info("orchestrator rejected: %s", resp["rejected"])
@@ -651,7 +716,8 @@ class OrchestratorDriver:
             self._responses += 1
             self._clear_cut()  # R4b: a newer response: the cut lines are stale (M1)
         actions = resp.get("actions") or []
-        spoke = await self.run(actions, speak=speak, gen=self._responses, reply=reply and mergeable(actions))
+        spoke = await self.run(actions, speak=speak, gen=self._responses,
+                               reply=reply and same_part and mergeable(actions))
         if spoke and self._report_playout and not self.ended:
             # R6: failure is harmless, it is optional
             await self._send_and_handle({"type": "agent_spoke"})
@@ -665,6 +731,18 @@ class OrchestratorDriver:
             logger.warning("orchestrator is disconnected while the candidate is present: rejoining")
             if not await self._send_and_handle({"type": "candidate_rejoined"}):
                 self._healed = False  # the send failed: the next disconnected reply may heal again
+
+    @staticmethod
+    def _part_of(resp: dict) -> tuple:
+        """R4c: ``(state, current item)``: the response's state and its progress's current part with its index,
+        except Q&A (the next main question is a reply the server can take back); None when the view has none."""
+        current = None
+        progress = resp.get("progress")
+        if isinstance(progress, dict):
+            for part in progress.get("parts") or []:
+                if isinstance(part, dict) and part.get("status") == "current" and part.get("phase") != "qa":
+                    current = (part.get("phase"), part.get("index"))
+        return resp.get("state"), current
 
     async def _send_and_handle(self, event: dict, *, speak: bool = True) -> bool:
         """Send, then run the response. False if the send failed (nothing ran)."""
@@ -933,9 +1011,12 @@ class OrchestratorDriver:
         if self.ended or not text.strip():
             if not self.ended and self._cut_pending():
                 # R4b: an empty turn is not a reason to forget the cut reply. The check scheduled at the cut
-                # decides (it waits for the quiet); make sure one is pending.
+                # decides (it waits for the quiet); make sure one is pending. R4c: a held reply re-checks at once.
                 self._undo_turn_start()
-                self._schedule_cut_check(0.0)
+                if self._cut_held:
+                    self._words_settled()
+                else:
+                    self._schedule_cut_check(0.0)
                 return
             self._continuation = False  # R4: the cut led to no turn
             self._close_turn_speech()  # the turn closed empty: the next speech starts a new one
@@ -1198,6 +1279,8 @@ class OrchestratorDriver:
             if reply:
                 self._reply_issued_at = self._reply_playing_at = None  # a new reply: its own window
                 self._clear_cut()  # R4b: the reply it replaces is not replayed
+                if speak and not self.ended and self._speaking_again():
+                    skip_say = self._hold_reply(gen, actions)  # R4c: only the says are held
             for i, action in enumerate(actions):
                 if action.get("end"):
                     if not self._end_sent:
@@ -1286,6 +1369,45 @@ class OrchestratorDriver:
         if task is not None and not task.done():
             await asyncio.shield(task)
 
+    def _speaking_again(self) -> bool:
+        """R4c: the candidate began speaking after their turn closed (and it was not undone as noise) and still
+        is: livekit's state says "speaking", an STT request for it is running, or its text is on its way. Not
+        ``user_busy`` (its quiet tail is still true when most replies arrive). Never raises."""
+        if self._turn_speech_at is None:
+            return False
+        return self._livekit_speaking() or self._segment_open() or self._stt_busy() or self.turn_has_text
+
+    def _segment_open(self) -> bool:
+        """The STT stream's VAD segment is open (``speech_open``). Never raises: a failing hook counts as closed."""
+        if self._speech_open is None:
+            return False
+        try:
+            return bool(self._speech_open())
+        except Exception:  # noqa: BLE001 - a hook must never break the hold checks
+            return False
+
+    def _livekit_speaking(self) -> bool:
+        """livekit's ``user_state`` is "speaking". Never raises: no session or an odd one counts as not speaking."""
+        try:
+            return getattr(self.session, "user_state", None) == "speaking"
+        except Exception:  # noqa: BLE001 - a session in an odd state counts as not speaking
+            return False
+
+    def _hold_reply(self, gen: int, actions: list[dict]) -> bool:
+        """R4c: hold the reply's says as if the candidate cut it at once (R4, gap 0): their next turn goes out with
+        merge, and R4b replays the says once if nothing real follows. The open turn's start and text stay. True
+        when there were says to hold."""
+        says = [a["say"] for a in actions if "say" in a]
+        if not says:
+            return False
+        self._continuation, self._cut_gap_s, self._cut_seen_at = True, 0.0, self._clock()
+        self._cut_candidate_at = self._turn_speech_at
+        self._cut_reply = (gen, says)
+        self._cut_held = True
+        logger.info("reply held: the candidate is speaking again")  # no text
+        self._schedule_cut_check()
+        return True
+
     def _cut_window(self, reply: bool) -> tuple[float, float] | None:
         """``(gap, candidate_start)``: seconds from the reply's playback start to the candidate starting
         to speak, and when that was; None when this say is not part of a reply. Fallbacks: no "speaking"
@@ -1330,9 +1452,15 @@ class OrchestratorDriver:
             # event gave it); anything recorded before the cut (a noise, a turn already
             # consumed) does not belong to this turn
             user_at, issued = self._user_speaking_at, self._reply_issued_at
+            resumed_at, resumed_text = self._turn_speech_at, self._turn_has_text
             self._close_turn_speech()
             if user_at is not None and issued is not None and user_at >= issued:
                 self._turn_speech_at = self._cut_candidate_at
+            elif resumed_at is not None:
+                # the candidate resumed after their turn closed but before this say was issued: that speech is
+                # the continuation, and the merge expiry counts from its start, not from the observed cut
+                self._turn_speech_at = self._cut_candidate_at = resumed_at
+                self._turn_has_text = resumed_text
             self._continuation, self._cut_gap_s, self._cut_seen_at = True, gap, self._clock()
             logger.info("reply cut off by the candidate %.1f s after playback began: "
                         "their next turn may continue the answer", gap)

@@ -213,11 +213,16 @@ def session_body_hash(spec: SessionCreate) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# Follow-up kinds the model picks for a dig/clarify line (prompt v8+); None for every other line.
+FollowUpKind = Literal["why_chose", "difficulty", "example", "steps", "how_it_works", "result", "own_role"]
+
+
 class QuestionDraft(BaseModel):
     """How the Interview port labels a question it asks (I15, claim B)."""
 
     source: QuestionSource
     move: str = ""  # follow-up move name; empty for a pre-written question
+    kind: FollowUpKind | None = None  # follow-up kind (v8+ dig/clarify), None otherwise and in older logs
     guard: GuardResult
     main_index: int | None = None  # 0-based main question number when the spoken line is a main question (also "câu cuối")
     draft_text: str = ""           # first LLM draft, kept when the guard replaced it
@@ -254,6 +259,7 @@ class QuestionLog(BaseModel):
     text: str
     source: QuestionSource
     move: str = ""
+    kind: FollowUpKind | None = None  # follow-up kind (v8+ dig/clarify), None otherwise and in older logs
     guard: GuardResult
     main_index: int | None = None  # 0-based main question number when the spoken line is a main question (also "câu cuối")
     draft_text: str = ""           # first LLM draft, kept when the guard replaced it

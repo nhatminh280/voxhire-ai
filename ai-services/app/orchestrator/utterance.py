@@ -11,6 +11,7 @@ from app.text_vi import fold, has_vietnamese_marks  # khớp cụm dùng chung, 
 HALLUCINATIONS: tuple[str, ...] = (
     "hãy subscribe cho kênh",
     "hãy đăng ký kênh",
+    "hãy đăng ký cho kênh",  # (Claude chọn) STT bịa, session m-ngan2 24/11: "Các bạn hãy đăng kí cho kênh lalaschool…"
     "nhớ đăng ký kênh",
     "nhấn đăng ký kênh",
     "đăng ký kênh của mình",
@@ -42,6 +43,7 @@ WHOLE_TURN_HALLUCINATIONS: tuple[str, ...] = (
     "các bài học tiếp theo",
     "và các bài học tiếp theo",
     "xem phim này",  # (Claude chọn) buổi 2faca128; "các bạn" bị bỏ trước khi so nên mục không chứa nó
+    "hẹn gặp lại",  # (Claude chọn) phát lại m-ngan2 đầu-cuối ngoại tuyến: quiet check đưa "Hẹn gặp lại." ra từ tiếng ồn
 )
 
 # (Claude chọn) S8: "Nhấn đăng ký kênh…" lọt buổi 04/11; tiểu từ không vào mẫu số (việc tồn Đợt 1)
@@ -65,14 +67,19 @@ def words(text: str) -> list[str]:
     return _PUNCT.sub(" ", unicodedata.normalize("NFC", text).lower()).split()
 
 
+def _canon(tokens: list[str]) -> list[str]:
+    """(Claude chọn) "kí" và "ký" là một từ; chỉ đổi dạng có dấu, dạng bỏ dấu "ki" giữ nguyên."""
+    return ["ký" if t == "kí" else t for t in tokens]
+
+
 def is_hallucination(text: str) -> bool:
     """True when known STT-invented phrases match and cover >= MIN_COVERAGE of the non-particle words."""
     # Có dấu tiếng Việt thì khớp có dấu; không thì khớp bỏ dấu (như text_vi.contains_phrase)
     prep = (lambda t: t) if has_vietnamese_marks(text) else fold
-    tokens = words(prep(text))
+    tokens = _canon(words(prep(text)))
     covered: set[int] = set()
     for phrase in HALLUCINATIONS:
-        ptoks = words(prep(phrase))
+        ptoks = _canon(words(prep(phrase)))
         for i in range(len(tokens) - len(ptoks) + 1):
             if tokens[i:i + len(ptoks)] == ptoks:
                 covered.update(range(i, i + len(ptoks)))  # hợp các vị trí, cụm chồng nhau không đếm đôi

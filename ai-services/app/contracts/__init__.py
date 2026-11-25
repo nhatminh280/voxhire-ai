@@ -113,6 +113,7 @@ from app.contracts.session_v2 import (  # noqa: F401
     JobInfo,
     SessionCreate,
     session_body_hash,
+    FollowUpKind,
     QuestionDraft,
     AgentReply,
     QuestionLog,

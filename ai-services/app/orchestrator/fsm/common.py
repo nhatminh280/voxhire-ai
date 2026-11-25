@@ -312,7 +312,8 @@ def _side_turns(c: InterviewContext) -> set[int]:
     return {
         q.turn_index for q in c.question_log
         if q.turn_index is not None and q.main_index is None
-        # answer_reask is a side line for counting, but it holds the pending question: a rejoin re-asks it
+        # answer_reask is a side line for counting, but it holds the pending question: a rejoin re-asks it.
+        # encourage_unknown (KL) is a plain side line: a rejoin skips it and re-asks the line before it
         and ((q.phase == SessionPhase.qa and q.move in QA_SIDE_MOVES - {"answer_reask"})
              or q.trigger in CODING_SIDE_TRIGGERS)
     }

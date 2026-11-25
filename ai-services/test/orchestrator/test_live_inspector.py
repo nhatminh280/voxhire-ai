@@ -731,6 +731,23 @@ def test_mostly_silent_session_prefixes_next_steps(spy_agent, inspector_input_fx
     assert steps.endswith("Vòng 2")
 
 
+def test_unknown_answered_by_the_encouragement_does_not_make_a_session_mostly_silent(spy_agent, inspector_input_fx):
+    from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+    real = "Em dùng index và EXPLAIN để xem kế hoạch chạy của truy vấn."
+    turns = []
+    for n in range(6):
+        turns.append(TranscriptTurn(role="agent", content="Câu hỏi?"))
+        if n % 2 == 0:
+            turns.append(TranscriptTurn(role="candidate", content=real))
+        else:  # KL: "không biết", the fixed encouragement, "không biết" again: one answer, not two silent ones
+            turns += [TranscriptTurn(role="candidate", content="Em không biết."),
+                      TranscriptTurn(role="agent", content=ENCOURAGE_UNKNOWN[0]),
+                      TranscriptTurn(role="candidate", content="Em không biết.")]
+    inp = inspector_input_fx.model_copy(
+        update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+    assert _live().evaluate(inp).scorecard.next_steps == "Vòng 2"  # 3 of 6, under the 60 % bar
+
+
 def test_normal_session_keeps_next_steps_and_flags(spy_agent, inspector_input_fx):
     sc = _live().evaluate(inspector_input_fx).scorecard
     assert sc.next_steps == "Vòng 2"
@@ -749,3 +766,19 @@ def test_flagged_sentence_is_kept_and_flagged(spy_agent, inspector_input_fx):
         f.endswith("Điểm không bị ảnh hưởng; HR nên xem lại câu này.")
         for f in sc.red_flags
     )
+
+
+def test_unknown_plus_silence_after_the_encouragement_still_gets_the_barely_answered_note(
+    spy_agent, inspector_input_fx
+):
+    from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+    turns = []
+    for _ in range(5):  # "không biết", encouragement, silence, the AI moves on
+        turns += [TranscriptTurn(role="agent", content="Câu hỏi?"),
+                  TranscriptTurn(role="candidate", content="Em không biết."),
+                  TranscriptTurn(role="agent", content=ENCOURAGE_UNKNOWN[0]),
+                  TranscriptTurn(role="agent", content="Không sao, mình sang câu tiếp theo nhé.")]
+    inp = inspector_input_fx.model_copy(
+        update={"transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+    steps = _live().evaluate(inp).scorecard.next_steps
+    assert steps.startswith("Nhiều câu ứng viên không trả lời hoặc trả lời rất ngắn (5/5).")

@@ -1,6 +1,6 @@
 {
   "name": "22_em_khong_biet",
-  "description": "Ứng viên trả lời em không biết cho câu hỏi đáp đầu: agent ghi nhận nhẹ nhàng và sang thẳng câu chính kế tiếp, không hỏi thêm; buổi vẫn hoàn tất (model chạy thật với LLM giả có kịch bản)",
+  "description": "Ứng viên trả lời em không biết cho câu hỏi đáp đầu: agent khích lệ một lần (KL), ứng viên nói lại không biết thì agent ghi nhận nhẹ nhàng và sang thẳng câu chính kế tiếp, không hỏi thêm; buổi vẫn hoàn tất (model chạy thật với LLM giả có kịch bản)",
   "request": {
     "candidate_name": "Ứng viên A",
     "position": "Backend Intern",
@@ -45,6 +45,11 @@
       "text": "dạ phần này em chưa tìm hiểu ạ"
     },
     {
+      "type": "candidate_spoke",
+      "ts": 3740,
+      "text": "dạ phần này em chưa tìm hiểu ạ"
+    },
+    {
       "do": "qa",
       "text": "mình sẽ thêm index cho cột đó"
     },
@@ -57,6 +62,7 @@
   "expect": {
     "state": "completed",
     "texts_contain": [
+      "Không sao, bạn thử suy nghĩ thêm một chút, hoặc đoán theo cách bạn hiểu cũng được nhé.",
       "Không sao, mình sang câu tiếp theo nhé. "
     ]
   }

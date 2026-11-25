@@ -19,7 +19,7 @@ Buổi 05–06/11 cho thấy năm vấn đề người dùng nhận ra ngay khi 
 
 - **D1. Không cho ứng viên tự xin chuyển câu.** Người dùng: "khi đi interview thì người ta làm gì cho chuyển câu, biết gì nói đó chứ". Ứng viên nói "chuyển câu", "câu khác", "bỏ qua" thì agent **không chuyển**, mà đáp một câu cố định khuyến khích nói những gì biết, rồi giữ nguyên câu hỏi.
 - **D2. Giữ nguyên việc agent tự đề nghị chuyển câu khi ứng viên im lâu.** Im 30 s thì nhắc; thêm 30 s thì hỏi "Bạn cần thêm thời gian, hay mình chuyển câu nhé?". Nếu ứng viên đồng ý ở đây thì chuyển như hiện tại.
-- **D3. "Em không biết" là một câu trả lời, và là tín hiệu trừ điểm.** Người dùng: "nói em không biết là em này không có tìm hiểu, không có trách nhiệm". Agent ghi nhận lịch sự rồi sang câu chính kế tiếp, không gặng hỏi. Lượt đó được gắn nhãn để Inspector tính là điểm yếu của năng lực câu hỏi đang đánh giá.
+- **D3. "Em không biết" là một câu trả lời, và là tín hiệu trừ điểm.** Người dùng: "nói em không biết là em này không có tìm hiểu, không có trách nhiệm". Agent ghi nhận lịch sự rồi sang câu chính kế tiếp, không gặng hỏi. Lượt đó được gắn nhãn để Inspector tính là điểm yếu của năng lực câu hỏi đang đánh giá. (25/11, luật KL: lần đầu được khích lệ một lần trên cùng câu, xem `docs/orchestrator/thiet-ke-khich-le-khi-khong-biet.md`.)
 
 ## 3. Yêu cầu
 
@@ -42,6 +42,7 @@ Buổi 05–06/11 cho thấy năm vấn đề người dùng nhận ra ngay khi 
 ### R3. "Em không biết" (D3)
 - Nhận diện bằng luật các cụm nhận là không biết hoặc chưa làm ("em không biết", "mình không biết", "chưa tìm hiểu", "chưa làm cái này", "không rõ phần này"…), khi câu nói ngắn và không có nội dung trả lời khác.
 - Agent đáp một câu cố định ngắn rồi hỏi luôn câu chính kế tiếp, giống câu nối chuyển câu hiện có, ví dụ "Không sao, mình sang câu tiếp theo nhé." + câu chính kế. Không hỏi tiếp, không gợi ý.
+- **Cập nhật 25/11 (luật KL):** "không biết" lần đầu của một câu chính (hoặc câu hỏi thêm của nó) nay được khích lệ một lần trên cùng câu; chỉ lần "không biết" thứ hai (hoặc im lặng) mới sang câu kế như mô tả trên. Xem `docs/orchestrator/thiet-ke-khich-le-khi-khong-biet.md`.
 - Lượt của ứng viên được gắn nhãn `admits_unknown`, kèm `competency` của câu chính, trong transcript gửi BE (trường `kind` / `tags` hiện có của `append_transcript_turn`) và trong báo cáo của Orchestrator.
 - Inspector: thêm vào prompt rằng một lượt `admits_unknown` là **tín hiệu trừ điểm** cho năng lực đó (ứng viên chưa tìm hiểu), nhưng không tự động loại ứng viên.
 

@@ -477,5 +477,6 @@ STORE_EVENTS = frozenset({"worker_lost", "job_lost"})
 JOB_EVENTS = frozenset({"agent_turn", "agent_failed", "evaluation_done", "evaluation_failed"})
 
 # Q&A lines that are not the question being waited on (Task 5 skips them when re-asking).
+# ``answer_reask`` is also a side line for counting but holds the pending question; ``encourage_unknown`` (KL) is not.
 QA_SIDE_MOVES = frozenset({"nudge", "unclear", "move_on_check", "audio_check", "wait", "skip_refused",
-                           "answer_reask"})
+                           "answer_reask", "encourage_unknown"})

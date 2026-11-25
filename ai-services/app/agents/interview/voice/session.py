@@ -49,7 +49,9 @@ from app.agents.interview.voice.report_stt import (
 )
 from app.agents.interview.voice.stt import (
     _build_asr_fixer,
+    _build_quiet_stt,
     _build_turn_stt,
+    _close_quiet_stt,
     _close_turn_stt,
     _vocabulary_handler,
     _whole_turn_client,
@@ -139,6 +141,7 @@ async def _run_orchestrator_session(
     # vocabulary prompt when the fixer exists and the style is not "off"); never the session's STT, so it is not a
     # segment in flight.
     turn_stt = _build_turn_stt(config.language)
+    quiet_stt = _build_quiet_stt(config.language)  # None when orchestrator_quiet_check is off
     on_vocabulary = _vocabulary_handler(fixer, _whole_turn_client(turn_stt), report_stt)
     t0_box: list[Callable[[], float | None]] = [lambda: None]  # v2: the proctor t0 exists after its wiring below
     driver = OrchestratorDriver(
@@ -149,10 +152,13 @@ async def _run_orchestrator_session(
         unreachable_s=settings.orchestrator_unreachable_s,
         user_busy=user_busy,
         agent_busy=agent_busy,
-        # the fixer's time counts as an STT request in flight: a turn being corrected is a turn on its way
-        stt_in_flight=lambda: _stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0),
+        # the fixer's time (and a quiet-check request) counts as an STT request in flight: a turn on its way
+        stt_in_flight=lambda: (_stt_in_flight(driver.session) + (fixer.in_flight if fixer is not None else 0)
+                               + voice.quiet_in_flight),
         # live run g2: a FINAL yielded to LiveKit and not delivered yet is a turn on its way (fixer or not)
         undelivered_finals=lambda: voice.undelivered_finals(),
+        # R4c: the STT stream's VAD segment is open (the session's VAD may already have ended): a held reply waits
+        speech_open=lambda: voice.speech_open(),
         report_playout=True,  # R6: the server counts the silence window from the end of playout
         **({"on_vocabulary": on_vocabulary} if on_vocabulary is not None else {}),
         **({"asr_in_flight": lambda: fixer.in_flight} if fixer is not None else {}),
@@ -168,10 +174,12 @@ async def _run_orchestrator_session(
     except OrchestratorUnavailable as exc:
         logger.warning("orchestrator unavailable for interview %s: %s", interview_id, exc)
         await _close_turn_stt(turn_stt)
+        await _close_quiet_stt(quiet_stt)
         await close_report_stt(report_stt)
         return False
     except BaseException:  # nothing runs the whole-turn STT yet: close its clients before the error goes on
         await _close_turn_stt(turn_stt)
+        await _close_quiet_stt(quiet_stt)
         await close_report_stt(report_stt)
         raise
 
@@ -211,12 +219,14 @@ async def _run_orchestrator_session(
     probe = session.stt if isinstance(getattr(session, "stt", None), ProbedSTT) else None
     voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
-                                   on_drop_turn=driver.note_dropped_turn,
+                                   on_drop_turn=driver.note_dropped_turn, on_lost=driver.note_turn_lost,
                                    fixer=fixer, last_question=lambda: driver.last_said,
                                    # candidate speaking / an STT request running: the tracked FINALs do not expire
                                    busy=lambda: user_busy.speaking_now() or _stt_in_flight(session) > 0,
                                    # the segment probe's counts say whether a segment's words are still on their way
                                    turn_stt=turn_stt, segment_stt=probe,
+                                   # quiet check: whispers the VAD misses, heard once through its own STT client
+                                   quiet_stt=quiet_stt, agent_speaking=agent_busy,
                                    # refs unique in the session: the job id in each (a redispatch restarts the count)
                                    report_stt=report_stt,
                                    turn_refs=TurnRefs(v2.job_id) if report_stt is not None else None)
@@ -401,7 +411,8 @@ async def _run_orchestrator_session(
     except BaseException:
         if v2 is not None:  # M3: the job failed before the leave: nothing else would stop the keepalive
             driver.mark_ended()
-        await _close_turn_stt(turn_stt)  # never raises: the error goes on as it was
+        await _close_turn_stt(turn_stt)
+        await _close_quiet_stt(quiet_stt)  # never raises: the error goes on as it was
         await close_report_stt(report_stt)  # never raises (bounded): the requests left are cancelled
         raise
     finally:
@@ -442,6 +453,7 @@ async def _run_orchestrator_session(
         for task in list(background):
             task.cancel()
     finally:
-        await _close_turn_stt(turn_stt)  # after the leave: the session (and its stt_node) is gone by now
+        await _close_turn_stt(turn_stt)
+        await _close_quiet_stt(quiet_stt)  # after the leave: the session (and its stt_node) is gone by now
         await close_report_stt(report_stt)
     return True

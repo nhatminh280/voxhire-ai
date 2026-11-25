@@ -38,7 +38,7 @@ from app.agents.interview_core.lines import (
     REGEN_REASONS,
     ask_back_fallback_line,
 )
-from app.agents.interview_core.moves import turn_model
+from app.agents.interview_core.moves import KIND_MOVES, has_focus, has_kinds, turn_model
 from app.agents.interview_core.policy import (
     Generate, Scripted, Silent, ANSWERS_QUESTION_NOTE, ask_back_free, answers_question_note, bridge_for, decide,
     thin_answer_reply,
@@ -118,7 +118,8 @@ class LiveInterview:
             {"role": "system", "content": load_interview_prompt(rules.prompt_version, decision.phase)},
             {"role": "user", "content": context_text + TAIL},
         ]
-        turn_type = turn_model(decision.moves)
+        turn_type = turn_model(decision.moves, has_kinds(rules.prompt_version, decision.phase),
+                               has_focus(rules.prompt_version, decision.phase))
         only = decision.moves[0] if len(decision.moves) == 1 else ""
         base: dict[str, Any] = {
             "source": _GENERATED, "prompt_version": rules.prompt_version,
@@ -147,7 +148,8 @@ class LiveInterview:
 
         while True:
             move, text = gen.answer.move, gen.answer.question
-            fields = {**base, "move": move, "draft_text": first_draft, "model": gen.record.model,
+            kind = getattr(gen.answer, "kind", None) if move in KIND_MOVES else None  # v8+ only
+            fields = {**base, "move": move, "kind": kind, "draft_text": first_draft, "model": gen.record.model,
                       "llm_call_ids": call_ids, "gen_latency_s": gen_latency,
                       "guard_latency_s": guard_latency, "guard_error": "; ".join(guard_errors),
                       "guard_reasons": list(first_reasons)}
@@ -190,7 +192,8 @@ class LiveInterview:
             first_reasons = list(outcome.reasons)
             messages = messages + [
                 {"role": "assistant",
-                 "content": json.dumps({"move": move, "question": text}, ensure_ascii=False)},
+                 "content": json.dumps({"move": move, **_steering(gen.answer, move), "question": text},
+                                       ensure_ascii=False)},
                 {"role": "user", "content": _regen_message(outcome)},
             ]
             try:
@@ -319,6 +322,16 @@ def _safe_line_text(ctx: InterviewContext) -> str:
 def _spoken(text: str, fields: dict[str, Any], guard: GuardResult, final_source: str) -> AgentReply:
     """A generated question that is said as written."""
     return AgentReply(text=text, log=QuestionDraft(**{**fields, "guard": guard, "final_source": final_source}))
+
+
+def _steering(answer: Any, move: str) -> dict[str, str]:
+    """v8+ focus (v8, v9 only) and kind of a dig/clarify draft, in schema order, for the echo the model sees on
+    regeneration; a v10 turn has no focus. The focus holds candidate words: it goes back to the model only,
+    never into the question log."""
+    if move not in KIND_MOVES:
+        return {}
+    fields = {"focus": getattr(answer, "focus", None), "kind": getattr(answer, "kind", None)}
+    return {k: v for k, v in fields.items() if v}
 
 
 def _regen_message(outcome: GuardOutcome) -> str:

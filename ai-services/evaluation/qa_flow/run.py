@@ -61,7 +61,8 @@ from app.orchestrator.fsm import new_context
 HERE = Path(__file__).resolve().parent
 OUT_DIR = HERE / "out"
 DEFAULT_CASES = HERE / "cases.json"
-PROMPT_VERSION = "v7"
+PROMPT_VERSION = "v7"  # default of this tool (the live prompt is v10); --prompt picks another
+PROMPT_VERSIONS = ("v7", "v8", "v9", "v10")
 DEFAULT_CAP_USD = 1.0
 T0 = 3600.0          # scheduled time on the session clock
 STEP_S = 12.0        # seconds between two turns of the frozen conversation
@@ -267,8 +268,8 @@ def _totals(rows: list[dict[str, Any]]) -> str:
 
 # --- live agent and CLI --------------------------------------------------------------------------
 
-def make_live_agent(label: str, cap_usd: float):
-    """Like ``live_session_ports()``: LlmClient(settings, Budget, CallLogger) behind LiveInterview v7.
+def make_live_agent(label: str, cap_usd: float, prompt: str = PROMPT_VERSION):
+    """Like ``live_session_ports()``: LlmClient(settings, Budget, CallLogger) behind LiveInterview (``prompt``).
 
     The call log goes under ``out/``. Returns the agent and a function that reads the USD spent.
     """
@@ -277,7 +278,7 @@ def make_live_agent(label: str, cap_usd: float):
     logger = CallLogger(OUT_DIR / f"calls-{re.sub(r'[^A-Za-z0-9_.-]', '_', label)}.jsonl",
                         log_content=settings.log_content)
     client = LlmClient(settings, budget, logger)
-    return LiveInterview(client, InterviewRules(prompt_version=PROMPT_VERSION)), lambda: budget.spent_usd
+    return LiveInterview(client, InterviewRules(prompt_version=prompt)), lambda: budget.spent_usd
 
 
 def _flags(row: dict[str, Any]) -> str:
@@ -295,10 +296,13 @@ def main(argv: list[str] | None = None, agent_factory=None) -> int:
     parser.add_argument("--label", default="run", help="name of this run, e.g. old or new")
     parser.add_argument("--budget", type=float, default=DEFAULT_CAP_USD, help="USD cap for all calls (default 1)")
     parser.add_argument("--group", action="append", help="only this group (repeatable)")
+    parser.add_argument("--prompt", choices=PROMPT_VERSIONS, default=PROMPT_VERSION,
+                        help=f"interview prompt version (default {PROMPT_VERSION})")
     args = parser.parse_args(argv)
 
     spec = load_cases(args.cases)
-    agent, spent = (agent_factory or make_live_agent)(args.label, args.budget)
+    agent, spent = (agent_factory or (lambda label, cap: make_live_agent(label, cap, args.prompt)))(
+        args.label, args.budget)
     out = Path(args.out) if args.out else OUT_DIR / f"results-{re.sub(r'[^A-Za-z0-9_.-]', '_', args.label)}.json"
 
     rows, stopped = run_all(spec, agent, args.runs, spent, args.budget, set(args.group or ()),
@@ -306,7 +310,7 @@ def main(argv: list[str] | None = None, agent_factory=None) -> int:
     by_quota = summarize(rows, key=lambda r: f"quota {r['quota']}/2")
     by_group = summarize(rows)
     by_group_quota = summarize(rows, key=lambda r: f"{r['group']} @ quota {r['quota']}/2")
-    print(f"\n[{args.label}] prompt {PROMPT_VERSION}, {len(rows)} runs, spent ${spent():.4f} of ${args.budget:.2f}"
+    print(f"\n[{args.label}] prompt {args.prompt}, {len(rows)} runs, spent ${spent():.4f} of ${args.budget:.2f}"
           + ("  STOPPED: budget reached" if stopped else ""))
     print("Headline: by follow-ups used. At 2/2 the code decides on both trees (no model call, so repeats add"
           " nothing; ab2 is the exception at HEAD); at 1/2 the model is asked, so only those runs measure the model.")
@@ -319,7 +323,7 @@ def main(argv: list[str] | None = None, agent_factory=None) -> int:
 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({
-        "label": args.label, "prompt_version": PROMPT_VERSION, "runs_per_case": args.runs,
+        "label": args.label, "prompt_version": args.prompt, "runs_per_case": args.runs,
         "cap_usd": args.budget, "spent_usd": spent(), "stopped_by_budget": stopped,
         "summary_by_quota": by_quota, "summary": by_group, "summary_by_group_quota": by_group_quota,
         "runs": rows,

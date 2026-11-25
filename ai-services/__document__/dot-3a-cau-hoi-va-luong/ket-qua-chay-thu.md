@@ -21,6 +21,8 @@
 | R6 đọc đề | Đạt | "Bài 1: Tính toán chỉ số đánh giá mô hình. Bạn cần viết hàm…". Không đọc ký hiệu markdown |
 | R7 F5 | Chưa hợp lệ | Người dùng vào lại sau khoảng 90 s, phòng LiveKit đã đóng, đúng giới hạn đã biết. Lưu số đếm vào metadata chạy đúng từ 1 đến 5 |
 
+Cập nhật 25/11 (luật KL): dòng R3 ở trên là hành vi lúc chạy thử; nay "không biết" lần đầu được khích lệ một lần, xem `docs/orchestrator/thiet-ke-khich-le-khi-khong-biet.md`.
+
 ## Lỗi
 1. **R4: hạn gộp tính đến mảnh cuối.** Lúc 18:54:12 ứng viên nói chen ngay khi agent bắt đầu phát, rồi nói liền khoảng 20 s, có một chỗ ngừng. Hạn 10 s được tính đến lúc bắt đầu đoạn nói **cuối** (`_user_speaking_at` là lần "speaking" gần nhất), nên log ghi "continuation expired" và lượt được gửi riêng. Câu đáp bị cắt không được rút lại.
 2. **R2: STT nghe sai làm trượt luật.** Thêm vào đó, prompt v7 (live) không cấm `next` khi ứng viên xin chuyển câu.

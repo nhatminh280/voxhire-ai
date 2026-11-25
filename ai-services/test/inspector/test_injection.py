@@ -241,3 +241,58 @@ def test_hit_red_flag_text_and_truncation():
 )
 def test_mostly_silent(answers, expected):
     assert mostly_silent(answers) == expected
+
+
+# --- KL: a "không biết" answered by the fixed encouragement is not a separate silent turn --------------
+
+def _turns(*pairs):
+    from app.contracts import TranscriptTurn
+    return [TranscriptTurn(role=r, content=c, ts=float(i)) for i, (r, c) in enumerate(pairs)]
+
+
+def test_unknown_answered_by_the_encouragement_is_not_counted_on_its_own():
+    from app.agents.inspector.domain.injection import answer_texts
+    from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+    real = "Em dùng index và EXPLAIN để xem kế hoạch chạy của truy vấn."
+    pairs = []
+    for n in range(6):  # six answers, three of them "em không biết" said twice (encouraged, then moved on)
+        if n % 2 == 0:
+            pairs += [("agent", "Câu hỏi?"), ("candidate", real)]
+        else:
+            pairs += [("agent", "Câu hỏi?"), ("candidate", "Em không biết."),
+                      ("agent", ENCOURAGE_UNKNOWN[0]), ("candidate", "Em không biết.")]
+    turns = _turns(*pairs)
+    assert sum(1 for t in turns if t.role == "candidate") == 9
+    assert mostly_silent([t.content for t in turns if t.role == "candidate"]) == (6, 9)  # the old count flips
+    texts = answer_texts(turns)
+    assert len(texts) == 6 and mostly_silent(texts) is None  # 3/6 is under 60 %
+
+
+def test_unknown_plus_silence_after_the_encouragement_is_still_a_non_answer():
+    from app.agents.inspector.domain.injection import answer_texts
+    from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+    pairs = []
+    for _ in range(5):  # "không biết", the encouragement, silence, then the AI moved on
+        pairs += [("agent", "Câu hỏi?"), ("candidate", "Em không biết."), ("agent", ENCOURAGE_UNKNOWN[0]),
+                  ("agent", "Không sao, mình sang câu tiếp theo nhé.")]
+    texts = answer_texts(_turns(*pairs))
+    assert texts == ["Em không biết."] * 5 and mostly_silent(texts) == (5, 5)  # same as before KL
+
+
+def test_unknown_plus_a_real_attempt_is_one_answer_containing_the_attempt():
+    from app.agents.inspector.domain.injection import answer_texts
+    from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+    attempt = "Chắc là dùng cache"  # three words: judged on the attempt, not on the earlier "không biết"
+    real = "Em dùng index và EXPLAIN để xem kế hoạch chạy của truy vấn."
+    turns = _turns(("agent", "Câu hỏi?"), ("candidate", "Em không biết."), ("agent", ENCOURAGE_UNKNOWN[1]),
+                   ("candidate", real))
+    assert answer_texts(turns) == [real]
+    turns = _turns(("agent", "Câu hỏi?"), ("candidate", "Em không biết."), ("agent", ENCOURAGE_UNKNOWN[1]),
+                   ("candidate", attempt), ("agent", "Câu 2?"), ("candidate", "Em không biết."))
+    assert answer_texts(turns) == [attempt, "Em không biết."]
+
+
+def test_other_agent_lines_do_not_hide_a_silent_turn():
+    from app.agents.inspector.domain.injection import answer_texts
+    turns = _turns(("candidate", "Dạ."), ("agent", "Bạn còn đó không?"), ("candidate", "Dạ."))
+    assert answer_texts(turns) == ["Dạ.", "Dạ."]

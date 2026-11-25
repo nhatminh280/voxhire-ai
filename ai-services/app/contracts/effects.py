@@ -236,3 +236,6 @@ class LlmCallLog(BaseModel):
     request_messages: list[dict[str, Any]] | None
     response_text: str | None
     call_id: str = ""  # links a QuestionDraft to its calls (filled by the LLM layer)
+    # Serving provider as OpenRouter names it ("Friendli"); None when the
+    # server names none (other base_url) or no chunk arrived.
+    provider: str | None = None

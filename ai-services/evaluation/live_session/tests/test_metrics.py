@@ -100,6 +100,19 @@ def test_cut_halluc_safe_path_counts_synthetic():
     assert c["cut_offs"] == 1 and c["hallucinations_dropped"] == 2 and c["replays"] == 1 and c["safe_path"] == 1
 
 
+def test_reply_held_lines_counted_next_to_cuts():
+    ev = _synthetic([
+        (1, "worker", "INFO", "reply held: the candidate is speaking again"),
+        (2, "worker", "INFO", "cut reply not replayed: busy"),  # refusals are not counted
+        (3, "worker", "INFO", "cut reply not replayed: busy"),
+        (4, "worker", "INFO", "cut reply replayed after a dropped or empty turn (1 says)"),
+        (5, "worker", "INFO", "reply held: the candidate is speaking again"),
+    ])
+    m = M.compute(M.Evidence(ev))
+    assert m["compare"]["reply_held"] == 2 and m["compare"]["replays"] == 1 and m["compare"]["cut_offs"] == 0
+    assert "| cut_offs / reply_held / replays | 0 / 2 / 1 |" in M.to_markdown(m)
+
+
 def test_error_lines_and_tracebacks_counted():
     ev = _synthetic([
         (1, "orchestrator", "ERROR", "backend end_interview failed twice: interview x stays un-ended"),
@@ -191,6 +204,29 @@ def test_move_on_after_silence_needs_a_nudge_first():
     assert M.wrong_move_ons(_cp(no_nudge, [])) == 1
     nudged = [_row(1, "qa_start", main=0), _row(35, "qa_silence", "nudge"), _row(70, "qa_silence", main=1)]
     assert M.wrong_move_ons(_cp(nudged, [])) == 0
+
+
+def test_encouragement_is_the_nudge_and_the_chance_for_the_move_on():  # KL
+    # silence right after the encouragement: moved on at the first tick, no nudge needed
+    silent = [_row(1, "qa_start", main=0), _row(35, "qa_answer", "encourage_unknown"),
+              _row(70, "qa_silence", "admits_unknown", main=1)]
+    assert M.wrong_move_ons(_cp(silent, [_turn("candidate", 30, words=3)])) == 0
+    # a short real attempt after the encouragement, then a normal move-on (not no_answer / admits_unknown)
+    attempt = [_row(1, "qa_start", main=0), _row(35, "qa_answer", "encourage_unknown"), _row(50, "qa_answer", main=1)]
+    short = [_turn("candidate", 30, words=3), _turn("candidate", 45, words=4)]
+    assert M.wrong_move_ons(_cp(attempt, short)) == 0
+    plain = [_row(1, "qa_start", main=0), _row(50, "qa_answer", main=1)]  # the same short answer, no encouragement
+    assert M.wrong_move_ons(_cp(plain, short)) == 1
+
+
+def test_encouragement_is_no_nudge_once_a_reask_came_after_it():  # KL fix round 1 (M5)
+    rows = [_row(1, "qa_start", main=0), _row(35, "qa_answer", "encourage_unknown"), _row(50, "rejoin", "reask"),
+            _row(55, "qa_silence", "admits_unknown", main=1)]
+    assert M.wrong_move_ons(_cp(rows, [_turn("candidate", 30, words=3)])) == 1
+    nudged = [*rows[:3], _row(52, "qa_silence", "nudge"), rows[3]]
+    assert M.wrong_move_ons(_cp(nudged, [_turn("candidate", 30, words=3)])) == 0  # a real nudge still counts
+    plain = [rows[0], rows[1], rows[3]]  # no re-ask: the encouragement is the nudge
+    assert M.wrong_move_ons(_cp(plain, [_turn("candidate", 30, words=3)])) == 0
 
 
 def test_not_measured_without_checkpoint():
