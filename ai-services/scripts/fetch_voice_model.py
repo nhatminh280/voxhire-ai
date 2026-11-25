@@ -10,9 +10,12 @@ Mô hình (Claude chọn, sau khi so các ứng viên trong bản phát hành sh
   URL      : https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/
              wespeaker_en_voxceleb_resnet34.onnx
   sha256   : 5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94 (khớp digest GitHub của asset)
-  Giấy phép: Apache License 2.0 (kho wenet-e2e/wespeaker: LICENSE; thẻ mô hình Wespeaker/wespeaker-voxceleb-resnet34 trên
-             Hugging Face ghi apache-2.0). Dữ liệu huấn luyện VoxCeleb: CC BY 4.0, cho phép dùng thương mại (tài liệu
-             pretrained của WeSpeaker nêu giấy phép của bộ dữ liệu). Cả hai đều cho phép dùng thương mại.
+  Giấy phép: CC BY 4.0 (Creative Commons Attribution 4.0 International). Tài liệu docs/pretrained.md của WeSpeaker nói mô
+             hình huấn luyện trên VoxCeleb theo giấy phép của bộ dữ liệu, tức CC BY 4.0; cho phép dùng thương mại với điều
+             kiện ghi công, dẫn giấy phép và nêu chỗ đã sửa. Apache-2.0 chỉ là giấy phép MÃ NGUỒN của WeSpeaker (thẻ mô hình
+             trên Hugging Face cũng ghi apache-2.0, nhưng không phải giấy phép của trọng số). Ghi công: WeSpeaker (wenet-e2e),
+             dữ liệu VoxCeleb (Nagrani, Chung, Zisserman và cộng sự); bản ONNX do k2-fsa/sherpa-onnx chuyển đổi. Trang nguồn
+             được ghim theo commit (không dùng nhánh master) và được kiểm lúc tải.
   Loại     : NeMo TitaNet-small (40 MB, vượt giới hạn 30 MB); 3D-Speaker CAM++ en-voxceleb (29,6 MB, sát giới hạn, bản
              sherpa-onnx không có digest giấy phép riêng).
 
@@ -30,9 +33,11 @@ MODEL_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-re
              "wespeaker_en_voxceleb_resnet34.onnx")
 MODEL_SHA256 = "5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94"
 MODEL_MAX_BYTES = 30_000_000  # the pinned file is ~26.5 MB; refuse anything much bigger before reading it all
-LICENSE_URL = "https://raw.githubusercontent.com/wenet-e2e/wespeaker/master/LICENSE"
-LICENSE_NAME = "Apache License 2.0"
-DATA_LICENSE_PAGE = "https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md"
+WESPEAKER_COMMIT = "9fecd6cb4f47475d01761d87c826298dff4ef18c"  # wenet-e2e/wespeaker master on 2026-11-26 (ghim, không dùng master)
+LICENSE_URL = f"https://raw.githubusercontent.com/wenet-e2e/wespeaker/{WESPEAKER_COMMIT}/docs/pretrained.md"
+LICENSE_NAME = "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+LICENSE_CREDIT_URL = "https://creativecommons.org/licenses/by/4.0/"
+CODE_LICENSE_URL = f"https://raw.githubusercontent.com/wenet-e2e/wespeaker/{WESPEAKER_COMMIT}/LICENSE"
 TIMEOUT = 120
 
 
@@ -42,12 +47,14 @@ def _get(url: str):
 
 
 def check_license() -> str:
-    """Trả về văn bản giấy phép đã xác nhận là Apache 2.0; ném RuntimeError nếu khác bảng."""
+    """Trả về đoạn giấy phép trong docs/pretrained.md; ném RuntimeError nếu không còn nói mô hình VoxCeleb theo CC BY 4.0."""
     with _get(LICENSE_URL) as resp:
-        text = resp.read(200_000).decode("utf-8", errors="replace")
-    if "Apache License" not in text or "Version 2.0" not in text:
-        raise RuntimeError("license text at the source differs from Apache 2.0; nothing written")
-    return text
+        text = resp.read(500_000).decode("utf-8", errors="replace")
+    flat = " ".join(text.split())
+    if "VoxCeleb" not in flat or "Creative Commons Attribution 4.0" not in flat or "license of" not in flat:
+        raise RuntimeError("WeSpeaker pretrained-model license text differs from CC BY 4.0 for VoxCeleb; nothing written")
+    start = flat.index("The pretrained model")
+    return flat[start:start + 400].split(" ## ")[0].strip()  # stop before the next heading
 
 
 def download() -> bytes:
@@ -76,13 +83,18 @@ def write_outputs(out: Path, model: bytes, license_text: str) -> None:
     """Ghi LICENSE trước, mô hình sau cùng (mô hình không bao giờ tồn tại mà thiếu LICENSE)."""
     out.mkdir(parents=True, exist_ok=True)
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    header = (f"Model: wespeaker_en_voxceleb_resnet34.onnx (WeSpeaker ResNet34, VoxCeleb), saved as voice_embed.onnx\n"
+    header = (f"Model: wespeaker_en_voxceleb_resnet34.onnx (WeSpeaker ResNet34 trained on VoxCeleb), saved as voice_embed.onnx\n"
               f"Source: {MODEL_URL}\n"
               f"Model sha256: {MODEL_SHA256}\n"
-              f"License: {LICENSE_NAME} (wenet-e2e/wespeaker; Hugging Face model card Wespeaker/wespeaker-voxceleb-resnet34)\n"
-              f"License text source: {LICENSE_URL}\n"
-              f"Training data: VoxCeleb, CC BY 4.0 (see {DATA_LICENSE_PAGE})\n"
+              f"License: {LICENSE_NAME}, {LICENSE_CREDIT_URL}\n"
+              "Credit: WeSpeaker (https://github.com/wenet-e2e/wespeaker) pretrained model; training data VoxCeleb "
+              "(A. Nagrani, J. S. Chung, A. Zisserman et al., https://www.robots.ox.ac.uk/~vgg/data/voxceleb/).\n"
+              "Changes: converted to ONNX by k2-fsa/sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx); "
+              "saved here under the name voice_embed.onnx, otherwise unmodified.\n"
+              f"License basis (WeSpeaker docs/pretrained.md at commit {WESPEAKER_COMMIT}): {LICENSE_URL}\n"
+              f"Note: Apache-2.0 ({CODE_LICENSE_URL}) is the license of WeSpeaker's source code, not of these weights.\n"
               f"Downloaded: {today}\n\n")
+    license_text = "Excerpt from WeSpeaker docs/pretrained.md:\n" + license_text + "\n"
     _write_atomic(out / "LICENSE-voice_embed.txt", (header + license_text).encode("utf-8"))
     _write_atomic(out / "voice_embed.onnx", model)
 

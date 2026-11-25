@@ -6,7 +6,7 @@ import os
 import numpy as np
 import pytest
 
-from app.proctor.voice_embed import VoiceEmbedder, cosine
+from app.proctor.voice_embed import VoiceEmbedder, _resample, cosine
 
 MODEL = os.environ.get("PROCTOR_VOICE_MODEL", "")
 needs_model = pytest.mark.skipif(not (MODEL and os.path.isfile(MODEL)), reason="PROCTOR_VOICE_MODEL not set")
@@ -30,7 +30,11 @@ def test_load_missing_returns_none(tmp_path, caplog):
 def test_load_empty_path_returns_none(caplog):
     with caplog.at_level(logging.INFO):
         assert VoiceEmbedder.load("") is None
+    assert [r.levelno for r in caplog.records if "voice" in r.getMessage().lower()] == [logging.INFO]
+    with caplog.at_level(logging.INFO):
+        caplog.clear()
         assert VoiceEmbedder.load(None) is None
+    assert len(caplog.records) == 1
 
 
 def test_load_unloadable_returns_none(tmp_path):
@@ -49,6 +53,52 @@ def test_cosine_basic():
 
 def test_cosine_zero_vector_is_zero():
     assert cosine(np.zeros(3, dtype=np.float32), np.ones(3, dtype=np.float32)) == 0.0
+
+
+def _tone(freq: float, rate: int, seconds: float = 1.0) -> np.ndarray:
+    return (np.sin(2 * np.pi * freq * np.arange(int(rate * seconds)) / rate) * 8000).astype(np.float32)
+
+
+def _rms(x: np.ndarray) -> float:
+    core = x[len(x) // 4: -len(x) // 4]  # ignore filter edge effects
+    return float(np.sqrt(np.mean(core ** 2)))
+
+
+def test_resample_identity_at_16k():
+    x = _tone(1000, 16000)
+    assert _resample(x, 16000, 16000) is x
+
+
+def test_resample_length_and_passband():
+    x = _tone(1000, 48000)
+    y = _resample(x, 48000, 16000)
+    assert len(y) == int(len(x) * 16 / 48)
+    assert abs(20 * np.log10(_rms(y) / _rms(x))) < 0.5
+
+
+def test_resample_attenuates_above_target_nyquist():
+    x = _tone(12000, 48000)
+    y = _resample(x, 48000, 16000)
+    assert 20 * np.log10(_rms(y) / _rms(x)) < -60
+
+
+def test_embed_rejects_non_int16():
+    emb = VoiceEmbedder(_FakeSession())
+    with pytest.raises(TypeError):
+        emb.embed(np.zeros(16000, dtype=np.float32), 16000)
+
+
+def test_embed_rejects_too_short():
+    emb = VoiceEmbedder(_FakeSession())
+    with pytest.raises(ValueError):
+        emb.embed(np.zeros(100, dtype=np.int16), 16000)
+
+
+class _FakeSession:
+    """Just enough of an onnxruntime session for the input-validation tests (never run)."""
+
+    def get_inputs(self):
+        return [type("I", (), {"name": "feats"})()]
 
 
 @needs_model

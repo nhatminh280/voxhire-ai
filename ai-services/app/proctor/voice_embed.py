@@ -68,7 +68,8 @@ class VoiceEmbedder:
             opts.inter_op_num_threads = 1
             session = ort.InferenceSession(path, sess_options=opts, providers=["CPUExecutionProvider"])
             embedder = cls(session)
-            embedder.embed(np.zeros(TARGET_RATE, dtype=np.int16), TARGET_RATE)  # fails now, not mid-session
+            noise = np.random.default_rng(0).integers(-300, 300, TARGET_RATE, dtype=np.int16)  # not silence: constant
+            embedder.embed(noise, TARGET_RATE)  # input could give a zero vector; fail now, not mid-session
             return embedder
         except Exception as exc:  # corrupt file, missing runtime or fbank library: sensor off, session unchanged
             logger.info("voice check: model unusable (%s), other_voice sensor off", type(exc).__name__)
@@ -85,7 +86,7 @@ class VoiceEmbedder:
         opts.mel_opts.num_bins = NUM_MEL_BINS
         opts.energy_floor = 0.0
         fbank = knf.OnlineFbank(opts)
-        fbank.accept_waveform(TARGET_RATE, wave.tolist())
+        fbank.accept_waveform(TARGET_RATE, np.ascontiguousarray(wave, dtype=np.float32))
         fbank.input_finished()
         frames = fbank.num_frames_ready
         if frames == 0:
@@ -94,8 +95,16 @@ class VoiceEmbedder:
         return feats - feats.mean(axis=0, keepdims=True)
 
     def embed(self, pcm: np.ndarray, sample_rate: int) -> np.ndarray:
-        """int16 mono PCM at `sample_rate` -> L2-normalised float32 vector. Raises ValueError on too-short audio."""
-        wave = np.asarray(pcm).astype(np.float32).reshape(-1)  # keep the int16 scale: the model expects it
+        """int16 mono PCM at `sample_rate` -> L2-normalised float32 vector.
+
+        Raises on unusable input (TypeError for a non-int16 array, ValueError for audio shorter than one 25 ms frame or
+        a degenerate result) and on any runtime failure of the model or feature library. Callers must catch
+        `Exception` and drop the check; none of these may reach the interview.
+        """
+        pcm = np.asarray(pcm)
+        if pcm.dtype != np.int16:
+            raise TypeError(f"embed needs int16 PCM, got {pcm.dtype}")  # float [-1, 1] would sit at the log floor
+        wave = pcm.astype(np.float32).reshape(-1)  # keep the int16 scale: the model expects it
         if sample_rate != TARGET_RATE:
             wave = _resample(wave, int(sample_rate), TARGET_RATE)
         if len(wave) < _MIN_SAMPLES:
