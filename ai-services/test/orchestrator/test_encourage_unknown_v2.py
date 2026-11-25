@@ -6,7 +6,7 @@ The spoken line, the logged moves and the evidence ``questions`` (``answer_recor
 
 import json
 
-from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN, UNKNOWN_ACK
+from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN, MOVE_ON_CHECK, QA_NUDGES, UNKNOWN_ACK
 from app.contracts import CandidateJoined, CandidateSpoke, PrecheckResult, Tick
 from app.orchestrator.adapters.live import scripted_live_interview
 from app.orchestrator.adapters.mock import mock_ports
@@ -113,3 +113,33 @@ def test_silence_after_the_encouragement_moves_on_at_the_first_tick_without_a_nu
     assert moves[-1] == "admits_unknown" and "nudge" not in moves
     assert ctx.question_log[-1].main_index == 1 and ctx.question_log[-1].trigger == "qa_silence"
     assert _agent_lines(ctx)[-1] == UNKNOWN_ACK + planned_qa(ctx)[1].text
+
+
+# --- A1 / C1 (design 26/11): "chưa dùng" is an answer; silence gets the normal ladder with follow-ups off ---------
+
+def test_no_experience_with_followups_off_moves_on_at_once_without_a_reask():
+    runner = _runner()
+    ctx = _no_followups(_to_qa(runner))
+    mains = [q.text for q in planned_qa(ctx)]
+    ctx = _send(runner, ctx, CandidateSpoke(ts=V2_T0 + 100, text="Em chưa dùng"))
+    log = ctx.question_log[-1]
+    assert log.move == "admits_unknown" and log.main_index == 1
+    assert _agent_lines(ctx)[-1] == UNKNOWN_ACK + mains[1]
+    assert "answer_reask" not in [q.move for q in ctx.question_log]
+    assert answers_finished(ctx) == 1
+
+
+def test_silence_with_followups_off_is_nudged_before_any_move_on():
+    runner = _runner()
+    ctx = _no_followups(_to_qa(runner))
+    mains = [q.text for q in planned_qa(ctx)]
+    assert ctx.silence_due is not None
+    ctx = _send(runner, ctx, Tick(ts=ctx.silence_due + 1))
+    log = ctx.question_log[-1]
+    assert log.move == "nudge" and log.main_index is None and log.trigger == "qa_silence"
+    assert _agent_lines(ctx)[-1] == QA_NUDGES[0]
+    assert answers_finished(ctx) == 0  # still question 0
+    ctx = _send(runner, ctx, Tick(ts=ctx.silence_due + 1))  # still silent: the check, then the move-on
+    assert ctx.question_log[-1].move in ("move_on_check", "audio_check") and ctx.question_log[-1].main_index is None
+    ctx = _send(runner, ctx, Tick(ts=ctx.silence_due + 1))
+    assert ctx.question_log[-1].main_index == 1 and _agent_lines(ctx)[-1].endswith(mains[1])

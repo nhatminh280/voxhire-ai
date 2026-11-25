@@ -37,8 +37,11 @@ WEAK_MAX_WORDS = 4
 POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # (Claude chọn) not counted toward WEAK_MAX_WORDS
 # R2, R3: the candidate may not ask to skip, but "em không biết" is an answer (D1, D3). Only short replies count,
 # so "em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn" (13 words) stays a real answer.
-UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này", "chưa tìm hiểu", "chưa làm cái này",
-           "chưa làm phần này", "chưa dùng bao giờ", "chưa từng làm", "không nhớ")
+# A1: "chưa dùng" answers an experience question ("Bạn đã dùng Redis chưa?"); it is not a knowledge gap, so it has its
+# own list: the policy moves on at once, with no encouragement to guess and no re-ask (live run 24/11).
+UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này", "chưa tìm hiểu", "chưa học", "không nhớ")
+NO_EXPERIENCE = ("chưa dùng", "chưa từng dùng", "chưa sử dụng", "chưa từng sử dụng", "chưa làm cái này",
+                 "chưa làm phần này", "chưa từng làm", "chưa có kinh nghiệm", "chưa được làm", "chưa dùng bao giờ")
 SHORT_MAX_WORDS = 8
 # I1: "không biết" about the question itself, or hedged / carrying content, is not an admission: the model rephrases
 UNKNOWN_ABOUT_QUESTION = ("câu hỏi", "hỏi gì", "hỏi phần nào", "hỏi về", "ý anh", "ý chị", "ý bạn",
@@ -86,14 +89,25 @@ def asks_to_skip(text: str) -> bool:
             and _is_short(text))
 
 
-def admits_unknown(text: str) -> bool:
-    """A short "em không biết / chưa tìm hiểu" reply: an answer, and a minus signal for the competency."""
-    if not contains_phrase(text, UNKNOWN) or not _is_short(text) or text.rstrip().endswith("?"):
+def _short_admission(text: str, phrases: tuple[str, ...]) -> bool:
+    """A short reply that holds one of ``phrases`` and is not a question, a hedge, a content answer or a denial."""
+    if not contains_phrase(text, phrases) or not _is_short(text) or text.rstrip().endswith("?"):
         return False
     if contains_phrase(text, UNKNOWN_ABOUT_QUESTION) or contains_phrase(text, UNKNOWN_HEDGES):
         return False
     spoken = [w for w in words(text) if w not in POLITE_PARTICLES]
     return spoken[:2] != ["không", "phải"]  # "không phải em không biết đâu": a denial
+
+
+def admits_unknown(text: str) -> bool:
+    """A short "em không biết / chưa tìm hiểu" reply: an answer, and a minus signal for the competency."""
+    return _short_admission(text, UNKNOWN)
+
+
+def no_experience(text: str) -> bool:
+    """A1: a short "em chưa dùng / chưa từng làm" reply: a complete answer to an experience question (a minus
+    signal too), with the same guards as ``admits_unknown``."""
+    return _short_admission(text, NO_EXPERIENCE)
 
 
 # Q1: the candidate puts a short question back to the agent ("Bạn muốn tôi chia sẻ điều gì?"). Whisper often drops the

@@ -565,6 +565,13 @@ def test_unknown_is_encouraged_without_calling_the_model():
     assert len(fake.gen_requests) == 0 and len(fake.guard_requests) == 0
 
 
+def test_no_experience_moves_on_without_calling_the_model():  # A1: "chưa dùng" is a complete answer
+    fake = Fake([GOOD])
+    reply = make_live(fake).next_turn(qa(answer="Em chưa dùng ạ"), "qa_answer")
+    assert reply.text == UNKNOWN_ACK + Q1 and reply.log.move == "admits_unknown" and reply.log.main_index == 1
+    assert len(fake.gen_requests) == 0 and len(fake.guard_requests) == 0
+
+
 def test_llm_next_with_enough_content_moves_on_as_before():
     reply = make_live(Fake([("next", "Sang câu khác.")])).next_turn(qa(answer=FIFTEEN), "qa_answer")
     assert reply.text == BRIDGES[1] + Q1
