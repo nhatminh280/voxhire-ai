@@ -20,7 +20,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
-from app.agents.interview_core.detect import POLITE_PARTICLES, admits_unknown, no_experience
+from app.agents.interview_core.detect import POLITE_PARTICLES, admits_unknown
 from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
 from app.orchestrator.utterance import words
 from app.text_vi import fold, has_vietnamese_marks
@@ -237,8 +237,7 @@ def _lang(language: str | None) -> str:
 
 def _no_answer(text: str) -> bool:
     spoken = [w for w in words(text) if w not in POLITE_PARTICLES]
-    # A1: a bare "em chưa dùng" is as thin an answer as a bare "không biết"
-    return len(spoken) <= SILENT_MAX_WORDS or admits_unknown(text) or no_experience(text)
+    return len(spoken) <= SILENT_MAX_WORDS or admits_unknown(text)
 
 
 def answer_texts(turns: list) -> list[str]:
@@ -270,8 +269,8 @@ def mostly_silent(answers: list[str]) -> tuple[int, int] | None:
     """``(non_answers, answers)`` when the candidate barely answered, else None.
 
     A non-answer has at most SILENT_MAX_WORDS words (polite particles not
-    counted) or is a short "em không biết" / "em chưa dùng"; it takes
-    SILENT_MIN_TURNS answers and a SILENT_MIN_RATIO share.
+    counted) or is a short "em không biết"; it takes SILENT_MIN_TURNS answers
+    and a SILENT_MIN_RATIO share.
     """
     n = len(answers)
     k = sum(1 for a in answers if _no_answer(a))

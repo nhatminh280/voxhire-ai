@@ -61,6 +61,16 @@ def test_admits_unknown_short_only(said, want):
     ("Em chưa dùng Redis nhưng em biết nó là cache trong bộ nhớ", False),  # hedge / content
     ("chưa dùng là sao ạ?", False),
     ("em chưa dùng nhưng chắc là cache", False),
+    # review 26/11 (I1): a use word or a degree word outside the phrase = content, the normal path reads it
+    ("em dùng rồi, chưa dùng cluster thôi", False),
+    ("em có dùng, chưa dùng cluster", False),
+    ("Em chưa dùng nhiều lắm ạ", False),
+    ("em chưa dùng Redis, em dùng Memcached", False),
+    ("em chưa dùng Kafka, chỉ dùng RabbitMQ", False),
+    ("chưa sử dụng ạ, em toàn dùng MySQL", False),
+    ("em đã làm rồi, chưa dùng cái này", False),
+    ("Dạ em chưa dùng Redis ạ", True),
+    ("em chưa từng làm", True),
     ("không phải em chưa dùng đâu ạ", False),  # a denial
     ("em không biết ạ", False),  # knowledge gap, the other list
     ("em chưa dùng Redis trong dự án nào nhưng em đã học lý thuyết về nó trên lớp và đọc tài liệu rất nhiều", False),

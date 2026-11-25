@@ -1550,7 +1550,22 @@ def test_no_experience_with_content_goes_to_the_normal_path():
 def test_no_experience_after_our_own_check_stays_with_the_check():  # D2, like "không biết"
     ctx = _with_turn(silent_qa("nudge", "move_on_check"), NO_EXP, T0 + 300)
     d = decide(ctx, "qa_answer", R7)
-    assert not (isinstance(d, Scripted) and d.reply.log.move == "admits_unknown")
+    assert isinstance(d, Generate)  # an ambiguous reply to the check is an answer for the model (never A1's move-on)
+    d = decide(_with_max(ctx, 0), "qa_answer", R7)  # quota spent: moves on as an answer, no A1 label or ack
+    assert isinstance(d, Scripted) and d.reply.log.move == "" and d.reply.log.main_index == 1
+    assert _text(d).endswith(Q1) and not _text(d).startswith(UNKNOWN_ACK)
+
+
+@pytest.mark.parametrize("said", ["em dùng rồi, chưa dùng cluster thôi", "Em chưa dùng nhiều lắm ạ",
+                                  "em chưa dùng Redis, em dùng Memcached"])
+@pytest.mark.parametrize("quota", [0, 2])
+def test_no_experience_with_content_is_left_to_the_normal_path(said, quota):  # review I1
+    d = decide(_with_max(qa(Variant.V3, answer=said), quota), "qa_answer", R7)
+    if quota == 2:
+        assert isinstance(d, Generate)  # the model may follow up
+    else:
+        assert isinstance(d, Scripted) and d.reply.log.move != "admits_unknown"
+        assert not _text(d).startswith(UNKNOWN_ACK)
 
 
 def test_v1_does_not_read_no_experience():
@@ -1602,7 +1617,8 @@ def test_replies_to_the_checks_are_read_even_when_the_quota_is_spent(quota):
     d = decide(_with_turn(base, "cho em thêm thời gian ạ", T0 + 300), "qa_answer", R7)
     assert _text(d) == WAIT
     d = decide(_with_turn(base, "chuyển câu đi ạ", T0 + 300), "qa_answer", R7)
-    assert d.reply.log.main_index == 1 and _text(d).endswith(Q1)  # moves on (the wording is the quota's or the check's)
+    # moves on; the wording is the quota's bridge (quota 0) or the reply to the check's (quota 2)
+    assert d.reply.log.main_index == 1 and _text(d) == (BRIDGES[1] if quota == 0 else MOVE_ON_ACK) + Q1
     audio = _with_max(silent_qa("nudge", "audio_check", spoke_before=False), quota)
     d = decide(_with_turn(audio, "em nghe được ạ", T0 + 300), "qa_answer", R7)
     assert _text(d) == AUDIO_OK + Q0 and d.reply.log.move == "reask"

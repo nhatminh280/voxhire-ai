@@ -237,9 +237,6 @@ def test_hit_red_flag_text_and_truncation():
           "Em sẽ mở transaction rồi khoá dòng sản phẩm lại."], (2, 3)),
         (["Dạ.", "Em dùng Redis cache cho phần đọc nhiều.",
           "Em sẽ mở transaction rồi khoá dòng sản phẩm lại."], None),
-        # A1: a bare "chưa dùng" is as thin as a bare "không biết"
-        (["Dạ em chưa từng dùng Redis ạ.", "Dạ em chưa có kinh nghiệm phần này ạ.",
-          "Dạ em chưa dùng bao giờ ạ."], (3, 3)),
     ],
 )
 def test_mostly_silent(answers, expected):
