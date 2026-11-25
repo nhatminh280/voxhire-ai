@@ -47,9 +47,9 @@ def test_pending_judged_once_at_enrolment():
     s = VoiceSensor()
     s.add(seg(0, 4.0, OTHER))
     s.add(seg(4, 3.0, CAND))
-    s.add(seg(7, 2.0, CAND))
-    assert not s.enrolled  # 9 s so far
-    sigs = s.add(seg(10, 3.0, CAND))  # candidate cluster 8 s vs 4 s, total 12 s -> enrolled
+    s.add(seg(7, 3.0, CAND))
+    assert not s.enrolled  # candidate cluster 6 s, total 10 s: not enough from one voice
+    sigs = s.add(seg(10, 4.0, CAND))  # candidate cluster 10 s -> enrolled
     assert s.enrolled
     assert [x.ts for x in sigs] == [0]
     assert isinstance(sigs[0], VoiceSignal)
@@ -83,9 +83,11 @@ def test_agent_echo_not_marked():
     s.add_agent(AGENT)
     echo = seg(t, 2.0, AGENT, SegmentKind.agent_speaking)
     assert s.add(echo) == []
-    # the same voice while the AI is silent is also not a stranger (echo tail)
-    assert s.add(seg(t + 2, 2.0, AGENT)) == []
-    # a different stranger is still caught
+    # the agent test only covers segments tagged agent_speaking: the same voice in a silent answer or quiet region
+    # (e.g. a phone app reading answers aloud with a TTS voice) is a stranger
+    assert [x.level for x in s.add(seg(t + 2, 2.0, AGENT))] == ["cao"]
+    assert [x.level for x in s.add(seg(t + 3, 2.0, AGENT, SegmentKind.quiet))] == ["cao"]
+    # a different stranger while the AI speaks is still caught
     assert len(s.add(seg(t + 4, 2.0, OTHER, SegmentKind.agent_speaking))) == 1
 
 
@@ -186,3 +188,81 @@ def test_thresholds_are_constructor_parameters():
     t = enroll(s)
     got = s.add(seg(t, 2.0, at_cos(0.55)))
     assert [x.level for x in got] == ["vua"]
+
+
+def test_prompter_larger_at_ten_seconds_does_not_enrol():
+    s = VoiceSensor()
+    sigs = []
+    sigs += s.add(seg(0, 3.0, OTHER))
+    sigs += s.add(seg(3, 3.0, OTHER))  # prompter 6 s
+    sigs += s.add(seg(6, 2.0, CAND))
+    sigs += s.add(seg(8, 2.0, CAND))  # candidate 4 s, total answer speech 10 s: still not enrolled
+    assert not s.enrolled and sigs == []
+    sigs += s.add(seg(10, 3.0, CAND))
+    assert not s.enrolled  # candidate 7 s
+    sigs += s.add(seg(13, 3.0, CAND))  # candidate 10 s, now the largest cluster with >= min_enroll_s
+    assert s.enrolled
+    assert [x.ts for x in sigs] == [0, 3]  # only the prompter's segments, never the candidate's
+    assert s.add(seg(16, 2.0, CAND)) == []
+    assert len(s.add(seg(18, 2.0, OTHER))) == 1
+
+
+def test_exact_mark_threshold_is_not_a_signal():
+    half = unit(1, 1, 1, 1)  # cosine with CAND is exactly 0.5
+    s = VoiceSensor(mark_sim=0.5)
+    t = enroll(s)
+    assert s.add(seg(t, 2.0, half)) == []
+    s2 = VoiceSensor(mark_sim=0.5000001)
+    t = enroll(s2)
+    assert len(s2.add(seg(t, 2.0, half))) == 1
+
+
+def test_exact_agent_threshold_is_an_echo():
+    ref = unit(0, 0, 0, 0, 1, 1, 1, 1)
+    voice = unit(0, 0, 0, 0, 1)  # cosine with ref is exactly 0.5; a stranger to the candidate
+    s = VoiceSensor(agent_sim=0.5)
+    t = enroll(s)
+    s.add_agent(ref)
+    assert s.add(seg(t, 2.0, voice, SegmentKind.agent_speaking)) == []
+    s2 = VoiceSensor(agent_sim=0.5000001)
+    t = enroll(s2)
+    s2.add_agent(ref)
+    assert len(s2.add(seg(t, 2.0, voice, SegmentKind.agent_speaking))) == 1
+
+
+def test_kind_given_as_plain_string_still_works():
+    s = VoiceSensor()
+    for i in range(4):
+        s.add(VoiceSegment(start_ts=3 * i, duration_s=3.0, kind="answer", vector=CAND))
+    assert s.enrolled
+
+
+def test_pending_dropped_counted():
+    s = VoiceSensor(max_pending=3)
+    for i in range(10):
+        s.add(seg(i, 1.0, OTHER, SegmentKind.quiet))
+    assert s.stats()["pending_dropped"] == 7
+
+
+def test_signals_counted_per_kind():
+    s = VoiceSensor()
+    t = enroll(s)
+    s.add(seg(t, 2.0, OTHER))
+    s.add(seg(t + 2, 2.0, OTHER, SegmentKind.quiet))
+    s.add(seg(t + 4, 2.0, OTHER, SegmentKind.quiet))
+    s.add(seg(t + 6, 2.0, OTHER, SegmentKind.agent_speaking))
+    st = s.stats()
+    assert (st["signals_answer"], st["signals_quiet"], st["signals_agent_speaking"], st["signals"]) == (1, 2, 1, 4)
+
+
+def test_answer_clusters_capped_and_largest_kept():
+    n = 200
+    eye = np.eye(n, dtype=np.float32)
+    s = VoiceSensor()
+    for i in range(4):
+        s.add(seg(3 * i, 3.0, eye[0]))  # candidate: 12 s in cluster 0
+    for i in range(1, 150):
+        s.add(seg(100 + i, 1.0, eye[i]))  # 149 distinct one-off voices
+    assert s.stats()["answer_clusters"] <= 64
+    assert s.add(seg(500, 2.0, eye[0])) == []  # the candidate's cluster survived
+    assert len(s.add(seg(502, 2.0, eye[199]))) == 1
