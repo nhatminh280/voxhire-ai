@@ -67,6 +67,7 @@ def unit(*parts: float) -> np.ndarray:
 
 
 CAND, OTHER, AGENT = unit(1), unit(0, 1), unit(0, 0, 1)
+INTERVIEWER = AGENT  # in the observe tests the interviewer's reference voice
 
 
 class FakeResampler:
@@ -766,6 +767,89 @@ async def test_a_prompter_while_nobody_else_speaks_is_marked():
     await _settle(tap)
     assert [kind for kind, _, _ in feed.emitted] == ["other_voice"]
     await tap.aclose()
+
+
+async def test_interviewer_references_make_their_echo_not_a_mark_but_a_prompter_still_is(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    talking = Agent_()
+    # the interviewer's own audio (3 s) is the reference; echo of it (voice INTERVIEWER) on the candidate's track while
+    # they talk; the candidate answers; a prompter (OTHER) speaks while the interviewer talks, then alone
+    vectors = [INTERVIEWER] + [INTERVIEWER] * 3 + [CAND] * 4 + [OTHER, OTHER]
+    tap, _, _, feed = _tap(FakeEmbedder(vectors), VoiceSensor(), speaking=talking, max_queue=20,
+                           expects_agent_refs=False)
+    for f in _frames(3.2, rate=24000):
+        tap.agent_frame(f, "iv-s1-1")
+    await _settle(tap)
+    t = 0.0
+    for _ in range(3):
+        talking.on = True
+        t = _speak(tap, t + 1.0, 4.5)
+    talking.on = False
+    t += 2.0
+    for _ in range(4):
+        t = _speak(tap, t + 1.0, 3.0)
+    talking.on = True  # the prompter speaks at the same time as the interviewer ...
+    t = _speak(tap, t + 2.0, 3.0)
+    talking.on = False
+    t = _speak(tap, t + 2.5, 3.0)  # ... and then alone
+    await _settle(tap)
+    stats = tap._sensor.stats()
+    assert stats["agent_refs"] == 1 and stats["enrolled"] and cosine_to(tap._sensor._candidate, CAND) > 0.99
+    # the three echo segments (agent_speaking, like the reference) are judged and let through; both prompter segments
+    # are marked: against the candidate and the reference they are a stranger
+    assert stats["signals_agent_speaking"] == 1 and stats["signals_answer"] == 1
+    assert not any("no AI reference" in r.getMessage() for r in caplog.records)
+    await tap.aclose()
+
+
+async def test_references_are_kept_per_source_and_the_first_12_s_each():
+    embedder = FakeEmbedder([AGENT])
+    tap, _, sensor, _ = _tap(embedder, VoiceSensor(), max_queue=20)
+    for source in ("iv-s1-1", "hr-s1-1"):
+        for f in _frames(14.0, rate=24000):
+            tap.agent_frame(f, source)
+    await _settle(tap)
+    assert sensor.stats()["agent_refs"] == 8  # 4 chunks of 3 s from each of the two interviewers
+    await tap.aclose()
+
+
+async def test_reference_sources_are_capped():
+    tap, _, sensor, _ = _tap(FakeEmbedder([AGENT]), VoiceSensor(), max_queue=20)
+    for n in range(7):
+        for f in _frames(3.2, rate=24000):
+            tap.agent_frame(f, f"iv-s1-{n}")
+    await _settle(tap)
+    assert sensor.stats()["agent_refs"] == voice_tap_module.MAX_REF_SOURCES
+    await tap.aclose()
+
+
+async def test_observe_mode_warns_about_missing_references_only_once_an_interviewer_spoke(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+
+    class FirstFails(FakeEmbedder):
+        def embed(self, pcm, sample_rate):
+            if not self.calls:
+                self.calls.append((len(pcm), sample_rate, "int16"))
+                raise ValueError("bad first")
+            return super().embed(pcm, sample_rate)
+
+    async def session(spoken_s: float):
+        tap, _, _, _ = _tap(FirstFails([CAND]), VoiceSensor(), max_queue=20, expects_agent_refs=False)
+        for f in _frames(spoken_s, rate=24000):
+            tap.agent_frame(f, "iv-s1-1")
+        await _settle(tap)
+        t = 0.0
+        for _ in range(6):
+            t = _speak(tap, t + 1.0, 3.0)
+        await _settle(tap)
+        await tap.aclose()
+
+    await session(0.0)  # no interviewer ever spoke: no warning
+    assert not any("no AI reference" in r.getMessage() for r in caplog.records)
+    await session(1.0)  # less than one chunk: no reference could exist yet
+    assert not any("no AI reference" in r.getMessage() for r in caplog.records)
+    await session(3.2)  # a chunk came in but its embedding failed: now it is worth one warning
+    assert sum("no AI reference" in r.getMessage() for r in caplog.records) == 1
 
 
 # ---------- session wiring ----------

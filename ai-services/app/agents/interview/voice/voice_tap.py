@@ -48,6 +48,7 @@ AGENT_ECHO_TAIL_S = 1.5  # a segment starting this soon after the AI stopped may
 MAX_EMBED_S = 6.0  # only the first part of a longer segment is embedded; the duration given to the sensor stays real (Claude chọn)
 AGENT_REF_S = 12.0  # the AI's reference voice is taken from the first this-much of its TTS audio (Claude chọn)
 AGENT_CHUNK_S = 3.0  # ... cut into chunks of this length, one reference each (Claude chọn)
+MAX_REF_SOURCES = 4  # observe modes: at most this many interviewers give reference voices (Claude chọn)
 PRE_START_S = 0.3  # frames kept from before a VAD START (it comes late: min_speech_duration, a running STT request) (Claude chọn)
 VAD_END_SILENCE_S = 0.55  # the VAD's trailing silence when the session's VAD does not say (silero min_silence_duration)
 _EPS = 1e-6
@@ -65,6 +66,17 @@ def _embed_pool() -> ThreadPoolExecutor:
         if _pool is None:
             _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice-embed")
         return _pool
+
+
+class _RefBuf:
+    """One reference-voice source's audio waiting to fill a chunk."""
+
+    __slots__ = ("frames", "buf_s", "total_s")
+
+    def __init__(self) -> None:
+        self.frames: list[rtc.AudioFrame] = []
+        self.buf_s = 0.0
+        self.total_s = 0.0
 
 
 class _Job(NamedTuple):
@@ -173,9 +185,8 @@ class VoiceTap:
         self._ring_s = 0.0
         self._seg_pre_s = 0.0  # ... of the open segment's frames, those from before its START
         # AI side
-        self._agent_buf: list[rtc.AudioFrame] = []
-        self._agent_buf_s = 0.0
-        self._agent_total_s = 0.0
+        self._agent_bufs: dict[object, _RefBuf] = {}  # per voice source (None: the AI's TTS; else an interviewer)
+        self._agent_heard_s = 0.0  # reference audio taken from every source together
 
     # ----- calls from the stt_node / tts_node (event loop) -----
 
@@ -198,9 +209,10 @@ class VoiceTap:
         length); ``now_mono`` defaults to the last frame's time."""
         self._guarded("quiet_region", self._quiet_region, frames, start_mono, now_mono)
 
-    def agent_frame(self, frame: rtc.AudioFrame) -> None:
-        """One frame of the AI's own TTS: the first ``AGENT_REF_S`` seconds become voice references."""
-        self._guarded("agent_frame", self._agent_frame, frame)
+    def agent_frame(self, frame: rtc.AudioFrame, source: object = None) -> None:
+        """One frame of the AI's own TTS (``source`` None) or of an interviewer's speech (observe modes: ``source`` is
+        that interviewer's identity): the first ``AGENT_REF_S`` seconds of each source become voice references."""
+        self._guarded("agent_frame", self._agent_frame, frame, source)
 
     async def aclose(self) -> None:
         """Cancel the pending embeddings, log the counts once, drop every vector and close the feed. Never raises;
@@ -216,7 +228,8 @@ class VoiceTap:
         finally:  # also when the caller itself is cancelled here: the cleanup is synchronous, the cancel goes on
             self._jobs.clear()
             self._agent_jobs.clear()
-            self._seg_frames, self._agent_buf, self._open = [], [], False
+            self._seg_frames, self._open = [], False
+            self._agent_bufs.clear()
             self._ring.clear()
             sensor, self._sensor = self._sensor, None
             if sensor is not None:
@@ -331,16 +344,24 @@ class VoiceTap:
         self._jobs.append(_Job(kind, start_ts, speech_s, frames, skip_s, min(speech_s, MAX_EMBED_S)))
         self._ensure_worker()
 
-    def _agent_frame(self, frame: rtc.AudioFrame) -> None:
-        if self._closed or self._agent_total_s >= AGENT_REF_S:
+    def _agent_frame(self, frame: rtc.AudioFrame, source: object) -> None:
+        if self._closed:
+            return
+        buf = self._agent_bufs.get(source)
+        if buf is None:
+            if len(self._agent_bufs) >= MAX_REF_SOURCES:
+                return
+            buf = self._agent_bufs[source] = _RefBuf()
+        if buf.total_s >= AGENT_REF_S:
             return
         dur = _duration(frame)
-        self._agent_buf.append(frame)
-        self._agent_buf_s += dur
-        self._agent_total_s += dur
-        if self._agent_buf_s + _EPS >= AGENT_CHUNK_S:
-            self._agent_jobs.append(_Job(None, 0.0, self._agent_buf_s, self._agent_buf))
-            self._agent_buf, self._agent_buf_s = [], 0.0
+        buf.frames.append(frame)
+        buf.buf_s += dur
+        buf.total_s += dur
+        self._agent_heard_s += dur
+        if buf.buf_s + _EPS >= AGENT_CHUNK_S:
+            self._agent_jobs.append(_Job(None, 0.0, buf.buf_s, buf.frames))
+            buf.frames, buf.buf_s = [], 0.0
             self._ensure_worker()
 
     def _ensure_worker(self) -> None:
@@ -390,7 +411,10 @@ class VoiceTap:
         if not was_enrolled and not self._enrol_checked and self._guarded("enrolled", lambda: sensor.enrolled):
             self._enrol_checked = True
             stats = self._guarded("stats", sensor.stats) or {}
-            if self._expects_agent_refs and not stats.get("agent_refs", 1):
+            # warn when references are expected (the AI path) or once enough reference audio came in (observe modes: an
+            # interviewer spoke at least one chunk) and still none exists; no interviewer ever spoke: no warning
+            expected = self._expects_agent_refs or self._agent_heard_s >= AGENT_CHUNK_S
+            if expected and not stats.get("agent_refs", 1):
                 logger.warning("voice check: enrolled with no AI reference voice (agent_refs=0, segments=%s)",
                                stats.get("segments"))
         for signal in signals:

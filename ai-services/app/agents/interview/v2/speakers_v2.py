@@ -15,6 +15,10 @@ Other-voice sensor (``voice_tap``, optional): the CANDIDATE's wire (never an int
 references and every call into it is caught (one warning per call name), so audio, STT and finals are the same with
 it on, failing or absent. ``interviewer_speaking()`` tells whether any interviewer's own VAD segment is open (the
 tap's "someone else is talking" hook: their voice can leak into the candidate's mic through speakers); no await.
+While an interviewer's segment is open, their frames also go to the tap as that interviewer's reference voice (the
+tap keeps the first 12 s of each; the same role the AI's TTS frames play on the ai path); the candidate's track
+never does. "Interviewer" is whatever the transcriber classifies as one, so an HR tab (``hr-*``) that publishes a
+mic counts like an ``iv-*`` link.
 """
 
 from __future__ import annotations
@@ -200,8 +204,11 @@ class SpeakerTranscriber:
     async def _pump(self, wire: _Wire) -> None:
         try:
             async for event in wire.audio:
-                if wire.tapped and self._voice_tap is not None:  # also while re-arming: the tap has its own segments
-                    self._tap("push", event.frame, time.monotonic())
+                if self._voice_tap is not None:
+                    if wire.tapped:  # also while re-arming: the tap has its own segments
+                        self._tap("push", event.frame, time.monotonic())
+                    elif id(wire) in self._open_interviewers:  # an interviewer talks: their voice, as a reference
+                        self._tap("agent_frame", event.frame, wire.speaker.identity)
                 stream = wire.stream
                 if stream is None:
                     continue  # re-arming: drop (and keep draining, so the audio queue never grows)
