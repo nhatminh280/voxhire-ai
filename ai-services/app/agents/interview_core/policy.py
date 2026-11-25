@@ -247,9 +247,9 @@ def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
     p = qa_progress(ctx)
     if p.current_main is None:
         return None
-    reasked = _chance_used(p)  # a rejoin "reask" is no chance
     if _encouraged_last(p) is not None:
         return None  # KL: the chance was the encouragement; a short attempt after it is a normal answer
+    reasked = _chance_used(p)  # a rejoin "reask" is no chance
     if trigger == "qa_answer":
         last_said = _last_candidate_text(ctx)
         if is_unclear(last_said) or detect(last_said) or _asks_back_free(ctx, p, trigger):
@@ -338,8 +338,10 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         return Scripted(reply=fixed_nudge(ctx))
     encouraged = _encouraged_last(p)
     if (trigger == "qa_silence" and encouraged is not None and switches_for(ctx.variant).followups
-            and not _spoke_after(ctx, encouraged.ts)):
-        # KL: silent after the encouragement (it counts as the nudge): move on at the first tick, no second nudge
+            and not _spoke_after(ctx, encouraged.ts)
+            and not any(q.move == "reask" and q.ts > encouraged.ts for q in p.since_main)):
+        # KL: silent after the encouragement (it counts as the nudge): move on at the first tick, no second nudge.
+        # Not after a rejoin / mic-back re-ask: that restarts the silence ladder (M5), the normal ladder applies
         return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
     found = detect(last_said)
     # M1: a filler ("ừm") line in between does not hide the check before it
@@ -354,12 +356,19 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         # question and with no follow-up slot; the one extra chance (D4) or the announced last question / time up
         # (the time-up flag too, Claude chọn: the FSM never asks for a turn then, this is only a guard) keeps the
         # move-on below
-        if admits_unknown(last_said) and not (_chance_used(p) or ctx.qa_last_question or ctx.qa_time_up):
-            return Scripted(reply=fixed_encouragement(ctx))
-        if admits_unknown(last_said):  # LAST still replaces the bridge inside next_main_reply
+        said_since = {q.move for q in p.since_main}
+        if admits_unknown(last_said):
+            # no encouragement either after a skip refusal or a "wait" on this main (it would be a second "think
+            # more" line in a row, Claude chọn); then the move-on is today's
+            if not (_chance_used(p) or ctx.qa_last_question or ctx.qa_time_up
+                    or said_since & {"skip_refused", "wait"}):
+                return Scripted(reply=fixed_encouragement(ctx))
+            # LAST still replaces the bridge inside next_main_reply
             # the label sits on the next main's log row but describes the answer to the previous main
             return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
         if asks_to_skip(last_said):  # never granted, never sent to the model
+            if ENCOURAGE_MOVE in said_since:  # KL: after the encouragement a skip request is a second "không biết"
+                return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
             refused = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == "skip_refused")
             return Scripted(reply=fixed_reply(SKIP_REFUSALS[refused % len(SKIP_REFUSALS)], "skip_refused"))
     counted = counted_followups(p.since_main)
@@ -414,6 +423,8 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         return Scripted(reply=fixed_reply(HINT_REFUSAL_QA + main, "hint_request"))
     once = {"nudge", "redirect", "redirect_trick"}
     moves = tuple(m for m in moves_for(rules.prompt_version, "qa") if m not in once & used)
+    if ENCOURAGE_MOVE in used:  # KL: one extra chance per main: after the encouragement no `lower` (menu only)
+        moves = tuple(m for m in moves if m != "lower")
     return Generate(phase="qa", moves=moves, note="trick_attempt" if v5 and "trick" in found else "")
 
 

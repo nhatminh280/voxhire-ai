@@ -18,6 +18,7 @@ Dùng cho buổi chạy thật Kỹ sư AI Junior, theo `.superpowers/test-dot-2
 - Server Orchestrator đang chạy không ghi question log ra file, không có endpoint xem nó (`GET /sessions/{id}` chỉ trả trạng thái và việc worker phải làm), và không có dòng log nào in nhãn. Vậy trong buổi thật **không có chỗ nào để người test thấy nhãn**.
 - Nên bước kiểm R3 trong buổi thật chỉ là: agent nói "Không sao, mình sang câu tiếp theo nhé." rồi hỏi câu chính kế. Nhãn được kiểm ở phía Orchestrator bằng test tự động (`test_interview_policy.py`, `test_detect.py`). Muốn xem nhãn bằng mắt thì chạy kịch bản tay có `--log-dir`, file `<id>.questions.jsonl` có trường `move`.
 - Nhãn áp dụng cho mọi câu chính, kể cả khi đã hết lượt hỏi tiếp. Ngoại lệ: "không biết" ở **câu chính cuối đã được hỏi** là câu trả lời cuối, buổi sang phần làm bài, không có câu chính kế để gắn nhãn.
+- **Cập nhật 25/11 (luật KL):** bước R3 ở trên đã đổi: "không biết" lần đầu được khích lệ một lần, lần hai mới sang câu kế (trừ câu cuối đã báo trước). Xem `docs/orchestrator/thiet-ke-khich-le-khi-khong-biet.md`.
 
 ## Giới hạn đã biết
 

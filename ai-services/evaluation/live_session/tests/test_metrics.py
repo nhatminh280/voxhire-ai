@@ -219,6 +219,16 @@ def test_encouragement_is_the_nudge_and_the_chance_for_the_move_on():  # KL
     assert M.wrong_move_ons(_cp(plain, short)) == 1
 
 
+def test_encouragement_is_no_nudge_once_a_reask_came_after_it():  # KL fix round 1 (M5)
+    rows = [_row(1, "qa_start", main=0), _row(35, "qa_answer", "encourage_unknown"), _row(50, "rejoin", "reask"),
+            _row(55, "qa_silence", "admits_unknown", main=1)]
+    assert M.wrong_move_ons(_cp(rows, [_turn("candidate", 30, words=3)])) == 1
+    nudged = [*rows[:3], _row(52, "qa_silence", "nudge"), rows[3]]
+    assert M.wrong_move_ons(_cp(nudged, [_turn("candidate", 30, words=3)])) == 0  # a real nudge still counts
+    plain = [rows[0], rows[1], rows[3]]  # no re-ask: the encouragement is the nudge
+    assert M.wrong_move_ons(_cp(plain, [_turn("candidate", 30, words=3)])) == 0
+
+
 def test_not_measured_without_checkpoint():
     m = M.compute(M.Evidence(_ev("run10_two_reminders.log")))
     u = m["unacceptable"]

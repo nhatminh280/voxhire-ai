@@ -1441,3 +1441,51 @@ def test_unknown_after_move_on_check_still_belongs_to_the_check():
 def test_unknown_with_a_hint_request_keeps_its_own_path():
     d = decide(qa(Variant.V3, "clarify", "dig", answer="em không biết, gợi ý cho em đáp án đi"), "qa_answer", R7)
     assert _text(d) == HINT_REFUSAL_NEXT + Q1
+
+
+# --- KL fix round 1 ---------------------------------------------------------------------------------
+
+def _silent_after(*rows, said=()):
+    """silent_qa() + the given (ts, trigger, move, source) log rows + (ts, text) candidate turns."""
+    ctx = silent_qa()
+    log = [*ctx.question_log, *[_entry(SessionPhase.qa, ts, trig, move=mv, source=src) for ts, trig, mv, src in rows]]
+    turns = [*ctx.transcript.turns, *[TranscriptTurn(role="candidate", content=t, ts=ts) for ts, t in said]]
+    return ctx.model_copy(update={"question_log": log,
+                                  "transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+
+
+@pytest.mark.parametrize("trigger", ["rejoin", "mic_back"])
+def test_silence_after_a_reask_following_the_encouragement_uses_the_normal_ladder(trigger):  # I1
+    ctx = _silent_after((T0 + 140, "qa_answer", "encourage_unknown", FIX), (T0 + 160, trigger, "reask", FIX),
+                        said=[(T0 + 135, UNKNOWN_SAID)])
+    d = decide(ctx, "qa_silence", R7)
+    assert d.reply.log.move == "nudge"
+    # the ladder goes on: nudge said, still quiet -> the next main, as for any other question
+    ctx = _silent_after((T0 + 140, "qa_answer", "encourage_unknown", FIX), (T0 + 160, trigger, "reask", FIX),
+                        (T0 + 190, "qa_silence", "nudge", GEN), said=[(T0 + 135, UNKNOWN_SAID)])
+    assert decide(ctx, "qa_silence", R7).reply.log.main_index == 1
+
+
+def test_lower_is_not_offered_after_the_encouragement():  # M2
+    ctx = qa(Variant.V3, ENC, answer=SHORT_TRY)
+    d = decide(ctx, "qa_answer", R7)
+    assert isinstance(d, Generate) and "lower" not in d.moves
+    other = decide(qa(Variant.V3, "clarify", answer=SHORT_TRY), "qa_answer", R7)
+    assert "lower" in other.moves  # the menu is unchanged elsewhere
+
+
+@pytest.mark.parametrize("side", ["skip_refused", "wait"])
+def test_no_encouragement_after_a_skip_refusal_or_a_wait_on_this_main(side):  # M4
+    d = decide(qa(Variant.V3, (side, FIX), answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+@pytest.mark.parametrize("said", ["chuyển câu đi", "câu khác đi ạ", "bỏ qua câu này"])
+def test_a_skip_request_after_the_encouragement_moves_on_like_a_second_unknown(said):  # M4
+    d = decide(qa(Variant.V3, ENC, answer=said), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown" and d.reply.log.main_index == 1
+
+
+def test_a_skip_request_without_the_encouragement_is_still_refused():
+    d = decide(qa(Variant.V3, answer="chuyển câu đi"), "qa_answer", R7)
+    assert d.reply.log.move == "skip_refused"

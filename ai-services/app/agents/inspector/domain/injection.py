@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from app.agents.interview_core.detect import POLITE_PARTICLES, admits_unknown
+from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
 from app.orchestrator.utterance import words
 from app.text_vi import fold, has_vietnamese_marks
 
@@ -237,6 +238,22 @@ def _lang(language: str | None) -> str:
 def _no_answer(text: str) -> bool:
     spoken = [w for w in words(text) if w not in POLITE_PARTICLES]
     return len(spoken) <= SILENT_MAX_WORDS or admits_unknown(text)
+
+
+def answer_texts(turns: list) -> list[str]:
+    """Candidate turns that count as separate answers for ``mostly_silent``.
+
+    KL: a "không biết" that the AI answered with its fixed encouragement is the first half of one answer
+    (the candidate then tries again or says it again), so that turn is not counted on its own."""
+    out = []
+    for i, t in enumerate(turns):
+        if t.role != "candidate":
+            continue
+        nxt = turns[i + 1] if i + 1 < len(turns) else None
+        if nxt is not None and nxt.role == "agent" and nxt.content.strip() in ENCOURAGE_UNKNOWN:
+            continue
+        out.append(t.content)
+    return out
 
 
 def mostly_silent(answers: list[str]) -> tuple[int, int] | None:

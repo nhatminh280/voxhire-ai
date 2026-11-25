@@ -455,3 +455,61 @@ def test_rejoin_after_the_unknown_encouragement_reasks_the_bare_main_and_the_cha
     s.send(CandidateSpoke(ts=T0 + 110, text="em vẫn không biết ạ"))  # the one chance was used before the leave
     assert s.ctx.question_log[-1].move == "admits_unknown"
     assert s.ctx.transcript.turns[-1].content.startswith(UNKNOWN_ACK)
+
+
+# KL fix round 1: the encouragement is a plain side line; a rejoin re-asks the line before it, and the
+# silence ladder restarts after any re-ask (M5) instead of moving on as "không biết" at once.
+
+LONG_ANSWER = "em dùng index cho cột đang lọc rồi xem kế hoạch thực thi của truy vấn"
+FOLLOW_UP = "Bạn nói rõ hơn về chỉ mục được không?"
+
+
+def _live_to_qa_with_followup():
+    from app.orchestrator.adapters.live import scripted_live_interview
+    from app.orchestrator.scenario import LiveInterviewSpec
+
+    spec = LiveInterviewSpec(turns=[{"move": "clarify", "question": FOLLOW_UP}], guards=[], prompt_version="v5")
+    return _to_qa(scripted_live_interview(spec))
+
+
+def test_rejoin_after_the_encouragement_on_a_followup_reasks_the_followup_not_the_main():
+    s, q0 = _live_to_qa_with_followup()
+    s.send(CandidateSpoke(ts=T0 + 20, text=LONG_ANSWER))
+    assert [q.move for q in s.ctx.question_log][-1] == "clarify"
+    s.send(CandidateSpoke(ts=T0 + 30, text="em không biết ạ"))
+    assert [q.move for q in s.ctx.question_log][-1] == "encourage_unknown"
+    s.send(CandidateLeft(ts=T0 + 40))
+    trace = s.send(CandidateRejoined(ts=T0 + 100))
+    assert says(trace) == [REJOIN, FOLLOW_UP]  # the open question, no spurious agent turn
+    assert [a for step in trace for a in step["effects"] if a["type"] == "request_agent_turn"] == []
+    moves = [q.move for q in s.ctx.question_log]
+    assert moves.count("encourage_unknown") == 1 and moves[-1] == "reask"
+
+
+def test_rejoin_after_the_encouragement_on_the_main_requests_no_agent_turn():
+    s, q0, trace = _answered_side_line_then_rejoin("em không biết ạ", "encourage_unknown")
+    assert says(trace) == [REJOIN, q0]
+    assert [a for step in trace for a in step["effects"] if a["type"] == "request_agent_turn"] == []
+
+
+def test_silence_after_a_rejoin_following_the_encouragement_nudges_first():
+    s, q0, _ = _answered_side_line_then_rejoin("em không biết ạ", "encourage_unknown")
+    s.send(Tick(ts=T0 + 100 + TimingRules().qa_silence_s + 1))
+    moves = [q.move for q in s.ctx.question_log]
+    assert moves[-2:] == ["reask", "nudge"], moves  # the normal ladder, not an at-once "admits_unknown"
+    assert "admits_unknown" not in moves
+
+
+def test_silence_after_a_mic_back_reask_following_the_encouragement_nudges_first():
+    from app.contracts import CandidateMic
+
+    s, q0 = _live_to_qa()
+    s.send(CandidateSpoke(ts=T0 + 20, text="em không biết ạ"))
+    assert [q.move for q in s.ctx.question_log][-1] == "encourage_unknown"
+    s.send(CandidateMic(ts=T0 + 25, muted=True))
+    s.send(Tick(ts=T0 + 31))  # the mic-off line
+    s.send(CandidateMic(ts=T0 + 40, muted=False))
+    assert [q.move for q in s.ctx.question_log][-1] == "reask"
+    s.send(Tick(ts=T0 + 40 + TimingRules().qa_silence_s + 1))
+    moves = [q.move for q in s.ctx.question_log]
+    assert moves[-2:] == ["reask", "nudge"] and "admits_unknown" not in moves, moves

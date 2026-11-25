@@ -285,10 +285,9 @@ def _resume(c: InterviewContext, e: CandidateRejoined | CandidateMic, r: TimingR
 
 def _bare_main(c: InterviewContext, i: int) -> str | None:
     """M5: turn ``i`` is the answer to a mic check ("nghe thấy bạn rồi" + question, a ``reask`` said
-    outside a rejoin), the D4 re-ask line ("Mình nhắc lại câu hỏi nhé: ...", ``answer_reask``) or the KL
-    encouragement (``encourage_unknown``): the bare current main question, else None."""
-    if not any(q.turn_index == i and q.move in ("reask", "answer_reask", "encourage_unknown")
-               and q.trigger == "qa_answer"
+    outside a rejoin) or the D4 re-ask line ("Mình nhắc lại câu hỏi nhé: ...", ``answer_reask``): the bare
+    current main question, else None."""
+    if not any(q.turn_index == i and q.move in ("reask", "answer_reask") and q.trigger == "qa_answer"
                for q in c.question_log):
         return None
     mains = [q.main_index for q in c.question_log if q.phase == SessionPhase.qa and q.main_index is not None]
@@ -307,20 +306,15 @@ def _bare_line(c: InterviewContext, i: int) -> str | None:
     return None
 
 
-# side lines that still hold the pending question; on a rejoin the bare main question is re-asked, also when the
-# encouragement answered a follow-up (Claude chọn: same rule as answer_reask)
-HOLDING_MOVES = frozenset({"answer_reask", "encourage_unknown"})
-
-
 def _side_turns(c: InterviewContext) -> set[int]:
     """Transcript turns of side lines (nudge, mic check...), never the pending question (R5).
     Told apart by move, not trigger: silence also pushes main questions. A line with ``main_index`` is never one."""
     return {
         q.turn_index for q in c.question_log
         if q.turn_index is not None and q.main_index is None
-        # answer_reask and encourage_unknown (KL) are side lines for counting, but they hold the pending
-        # question: a rejoin re-asks it
-        and ((q.phase == SessionPhase.qa and q.move in QA_SIDE_MOVES - HOLDING_MOVES)
+        # answer_reask is a side line for counting, but it holds the pending question: a rejoin re-asks it.
+        # encourage_unknown (KL) is a plain side line: a rejoin skips it and re-asks the line before it
+        and ((q.phase == SessionPhase.qa and q.move in QA_SIDE_MOVES - {"answer_reask"})
              or q.trigger in CODING_SIDE_TRIGGERS)
     }
 

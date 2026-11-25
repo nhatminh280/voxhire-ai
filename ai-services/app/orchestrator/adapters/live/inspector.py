@@ -30,6 +30,7 @@ from app.agents.inspector.domain.metered_client import (
 )
 from app.agents.inspector.domain.injection import (
     Hit,
+    answer_texts,
     mostly_silent,
     scan_code,
     scan_turn,
@@ -345,8 +346,7 @@ def _with_code_notes(
 ) -> ScoreCard:
     """Red flags for suspect sentences and the silent-session next step,
     added by code; scores and recommendation are left as they are."""
-    answers = [t.content for t in inp.transcript.turns if t.role == "candidate"]
-    silent = mostly_silent(answers)
+    silent = mostly_silent(answer_texts(inp.transcript.turns))
     if not hits and silent is None:
         return sc
     steps = sc.next_steps
