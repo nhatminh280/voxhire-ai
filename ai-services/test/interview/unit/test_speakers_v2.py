@@ -472,6 +472,121 @@ async def test_nothing_lands_after_close(rigs):
     assert r.landed == [] and len(r.streams) == 1
 
 
+
+# ---------- other-voice tap (quan_sat) ----------
+
+START, END = SpeechEventType.START_OF_SPEECH, SpeechEventType.END_OF_SPEECH
+
+
+class _Tap:
+    """Records every call it gets, in order; ``boom`` makes every call raise."""
+
+    def __init__(self, boom: bool = False) -> None:
+        self.calls: list[tuple] = []
+        self.boom = boom
+
+    def _rec(self, name):
+        def call(*args):
+            self.calls.append((name, args[0] if name == "push" else None))
+            if self.boom:
+                raise RuntimeError("tap bug")
+        return call
+
+    def __getattr__(self, name):
+        if name in ("push", "speech_started", "speech_ended"):
+            return self._rec(name)
+        raise AttributeError(name)
+
+    def names(self) -> list[str]:
+        return [c[0] for c in self.calls]
+
+
+async def test_quan_sat_candidate_track_tapped(rigs):
+    r = rig(rigs)
+    tap = _Tap()
+    r.t.set_voice_tap(tap)
+    r.t.start()
+    t = track("TR_c")
+    t.frames = ["f1", "f2"]
+    r.subscribe(person("candidate-s1", "An"), t)
+    await _until(lambda: len(r.streams) == 1 and len(r.streams[0].frames) == 2)
+    assert [c for c in tap.calls if c[0] == "push"] == [("push", "f1"), ("push", "f2")]  # every frame, by reference
+    r.streams[0].say("", START)
+    r.streams[0].say("", END)
+    r.streams[0].say("xin chao")
+    await _until(lambda: r.landed)
+    assert [n for n in tap.names() if n != "push"] == ["speech_started", "speech_ended"]  # the VAD's segment
+    assert r.landed[0][1] == "xin chao"  # the transcript is the same
+
+
+async def test_quan_sat_interviewer_track_not_tapped(rigs):
+    r = rig(rigs)
+    tap = _Tap()
+    r.t.set_voice_tap(tap)
+    r.t.start()
+    for sid, who in (("TR_i", "iv-s1-1"), ("TR_h", "hr-s1-1")):
+        t = track(sid)
+        t.frames = ["x1", "x2"]
+        r.subscribe(person(who, "Ivy"), t)
+    await _until(lambda: len(r.streams) == 2 and all(len(s.frames) == 2 for s in r.streams))
+    for stream in r.streams:
+        stream.say("", START)
+        stream.say("", END)
+        stream.say("hello")
+    await _until(lambda: len(r.landed) == 2)
+    r.streams[0].end_input()
+    await asyncio.sleep(0.05)
+    assert tap.calls == []  # neither their frames, nor their VAD events, nor the end of their stream
+
+
+async def test_tap_set_after_the_start_sees_the_next_frames_and_the_stream_end_closes_a_segment(rigs):
+    r = rig(rigs)
+    r.t.start()  # no tap yet: the model is still loading
+    t = track("TR_c")
+    r.subscribe(person("candidate-s1", "An"), t)
+    await _until(lambda: len(r.streams) == 1)
+    tap = _Tap()
+    r.t.set_voice_tap(tap)
+    r.streams[0].say("", START)  # a segment open when the stream ends
+    await _until(lambda: "speech_started" in tap.names())
+    r.streams[0].end_input()
+    await _until(lambda: "speech_ended" in tap.names())
+
+
+async def test_a_failing_tap_changes_nothing_and_warns_once_per_call_name(rigs, caplog):
+    r = rig(rigs)
+    r.t.set_voice_tap(_Tap(boom=True))
+    r.t.start()
+    t = track("TR_c")
+    t.frames = ["f1", "f2", "f3"]
+    r.subscribe(person("candidate-s1", "An"), t)
+    await _until(lambda: len(r.streams) == 1 and len(r.streams[0].frames) == 3)
+    with caplog.at_level(logging.WARNING, logger="interview-agent"):
+        for _ in range(3):
+            r.streams[0].say("", START)
+            r.streams[0].say("", END)
+        r.streams[0].say("em chao")
+        await _until(lambda: r.landed)
+    assert r.streams[0].frames == ["f1", "f2", "f3"] and r.failures == []
+    assert r.landed[0][1] == "em chao"
+    warned = [x.getMessage() for x in caplog.records if "voice tap" in x.getMessage()]
+    assert sorted(w.split()[2] for w in warned) == ["push", "speech_ended", "speech_started"]  # once per name
+    assert all("RuntimeError" in w and "tap bug" not in w for w in warned)  # the type only
+
+
+async def test_no_tap_is_the_same_as_before(rigs):
+    r = rig(rigs)
+    r.t.start()
+    t = track("TR_c")
+    t.frames = ["f1"]
+    r.subscribe(person("candidate-s1", "An"), t)
+    await _until(lambda: len(r.streams) == 1 and r.streams[0].frames == ["f1"])
+    r.streams[0].say("", START)
+    r.streams[0].say("", END)
+    r.streams[0].say("ok")
+    await _until(lambda: r.landed == [(Speaker("candidate", "candidate-s1", "An"), "ok")])
+
+
 # ---------- wire_interviewer_presence ----------
 
 class _Sender:

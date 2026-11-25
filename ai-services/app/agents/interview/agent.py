@@ -9,7 +9,7 @@ from app.agents.interview.lifecycle import load_mock_session, prepare_session
 from app.agents.interview.log_redact import install_log_redaction
 from app.agents.interview.v2.room_v2 import accept_job
 from app.agents.interview.v2.worker_v2 import reject_v2_job, run_v2_session
-from app.agents.interview.voice.session import _run_orchestrator_session
+from app.agents.interview.voice.session import _run_orchestrator_session, prewarm_voice_embedder
 from app.config import settings
 from app.infra.backend_client import BackendClient
 from app.infra.mcp_client import build_mcp_server
@@ -139,13 +139,17 @@ def _start_health_server() -> None:
     logger.info("health server listening on :%d", port)
 
 
+def build_worker_options() -> WorkerOptions:
+    """The worker's options; ``prewarm_fnc`` loads the other_voice model once per worker process (before any job)."""
+    return WorkerOptions(
+        entrypoint_fnc=entrypoint,
+        request_fnc=accept_job,
+        agent_name=settings.agent_name,
+        prewarm_fnc=prewarm_voice_embedder,
+    )
+
+
 if __name__ == "__main__":
     _bridge_livekit_env()
     _start_health_server()
-    cli.run_app(
-        WorkerOptions(
-            entrypoint_fnc=entrypoint,
-            request_fnc=accept_job,
-            agent_name=settings.agent_name,
-        )
-    )
+    cli.run_app(build_worker_options())

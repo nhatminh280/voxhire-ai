@@ -703,6 +703,12 @@ def _v2():
     return SimpleNamespace(view={"mode": "ai"}, job_id="job-1")
 
 
+def _start(v2, embedder=None):
+    """What the session does before its ``try``: decide, then begin the load. Returns ``(load, feed)``."""
+    source, feed = voice_session._start_voice_load(v2, embedder)
+    return voice_session._begin_voice_load(source), feed
+
+
 @pytest.fixture
 def model_file(tmp_path, monkeypatch):
     """A model path that exists (the load itself is faked) and the switch on."""
@@ -718,25 +724,25 @@ async def test_no_load_when_the_model_is_missing(monkeypatch):
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
     monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "")
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or None))
-    assert voice_session._start_voice_load(_v2()) == (None, None)
+    assert _start(_v2()) == (None, None)
     monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "/no/such/model.onnx")
-    assert voice_session._start_voice_load(_v2()) == (None, None)
+    assert _start(_v2()) == (None, None)
     assert seen == ["", "/no/such/model.onnx"]  # ``load`` is asked synchronously (it only logs one line)
 
 
 async def test_tap_off_for_v1_and_when_switched_off(monkeypatch, model_file):
     loaded: list = []
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: loaded.append(path) or FakeEmbedder()))
-    assert voice_session._start_voice_load(None) == (None, None)  # v1 / legacy: unchanged
+    assert _start(None) == (None, None)  # v1 / legacy: unchanged
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
-    assert voice_session._start_voice_load(_v2()) == (None, None)
+    assert _start(_v2()) == (None, None)
     assert loaded == []  # the model is not even loaded
 
 
 async def test_tap_on_when_the_model_loads(monkeypatch, model_file):
     seen: list = []
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or FakeEmbedder()))
-    load, feed = voice_session._start_voice_load(_v2())
+    load, feed = _start(_v2())
     assert isinstance(feed, LocalProctorFeed)
     session = SimpleNamespace(vad=SimpleNamespace(min_silence_duration=0.8))
     tap = await voice_session._finish_voice_tap(load, feed, lambda: False, session)
@@ -757,7 +763,7 @@ async def test_slow_or_failing_load_means_sensor_off(monkeypatch, model_file, ca
     caplog.set_level(logging.INFO, logger=LOGGER)
     monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 0.1)
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: gate.wait(5) and FakeEmbedder()))
-    load, feed = voice_session._start_voice_load(_v2())
+    load, feed = _start(_v2())
     assert await voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()) is None
     assert load.cancelled() or load.done()
     assert any("not ready" in r.getMessage() for r in caplog.records)
@@ -768,14 +774,14 @@ async def test_slow_or_failing_load_means_sensor_off(monkeypatch, model_file, ca
         raise RuntimeError("loader")
 
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(boom))
-    load, feed = voice_session._start_voice_load(_v2())
+    load, feed = _start(_v2())
     assert await voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()) is None
     assert any("load failed (RuntimeError)" in r.getMessage() for r in caplog.records)
 
 
 async def test_cancel_while_waiting_for_the_model_cancels_the_load(monkeypatch, model_file, gate):
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: gate.wait(5) and FakeEmbedder()))
-    load, feed = voice_session._start_voice_load(_v2())
+    load, feed = _start(_v2())
     waiting = asyncio.create_task(voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()))
     await asyncio.sleep(0.05)
     waiting.cancel()
@@ -905,21 +911,140 @@ async def test_cancel_during_the_model_load_leaks_nothing(monkeypatch, model_fil
     monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 30.0)
     rig, wired, agents, closed_quiet, run = _v2_rig(monkeypatch, loader=lambda path: gate.wait(5) and FakeEmbedder())
     loads: list = []
-    original = voice_session._start_voice_load
-    monkeypatch.setattr(voice_session, "_start_voice_load", lambda v2: loads.append(original(v2)) or loads[-1])
+    original = voice_session._begin_voice_load
+    monkeypatch.setattr(voice_session, "_begin_voice_load", lambda src: (loads.append(original(src)), loads[-1])[1])
     task = run()
     for _ in range(100):  # the session waits for the model, after the connect
         await asyncio.sleep(0.02)
         if "connect" in rig.log:
             break
     await asyncio.sleep(0.1)
-    assert not task.done() and not loads[0][0].done()
+    assert not task.done() and not loads[0].done()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert loads[0][0].cancelled()  # the load task is gone with the session
+    assert loads[0].cancelled()  # the load task is gone with the session
     assert closed_quiet == ["quiet-client"]  # the STT client was closed on the way out
     gate.set()
+
+
+# ---------- prewarm: the model is loaded once per worker process ----------
+
+def _proc():
+    return SimpleNamespace(userdata={})
+
+
+def test_prewarm_stores_the_embedder_in_the_process(monkeypatch, model_file, caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    emb, seen = FakeEmbedder(), []
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or emb))
+    proc = _proc()
+    voice_session.prewarm_voice_embedder(proc)
+    assert proc.userdata == {voice_session.VOICE_EMBEDDER_KEY: emb} and seen == [model_file]
+    assert voice_session._prewarmed_embedder(SimpleNamespace(proc=proc)) is emb
+
+
+def test_prewarm_does_nothing_when_off_or_without_a_path(monkeypatch, model_file):
+    seen: list = []
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or FakeEmbedder()))
+    proc = _proc()
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
+    voice_session.prewarm_voice_embedder(proc)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "")
+    voice_session.prewarm_voice_embedder(proc)
+    assert proc.userdata == {} and seen == []  # the model is not even loaded
+
+
+def test_prewarm_failure_logs_one_info_line_and_leaves_none(monkeypatch, model_file, caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER)
+
+    def boom(path):
+        raise RuntimeError("loader")
+
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(boom))
+    proc = _proc()
+    voice_session.prewarm_voice_embedder(proc)  # never raises: it must not stop the worker
+    assert proc.userdata == {}
+    lines = [r for r in caplog.records if "voice check" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].levelno == logging.INFO and "RuntimeError" in lines[0].getMessage()
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: None))  # an unusable model
+    voice_session.prewarm_voice_embedder(proc)
+    assert proc.userdata == {}
+
+
+def test_prewarmed_embedder_lookup_never_raises():
+    assert voice_session._prewarmed_embedder(SimpleNamespace()) is None
+    assert voice_session._prewarmed_embedder(SimpleNamespace(proc=SimpleNamespace(userdata=None))) is None
+    assert voice_session._prewarmed_embedder(SimpleNamespace(proc=_proc())) is None
+
+
+def test_the_worker_registers_the_prewarm():
+    from app.agents.interview.agent import build_worker_options
+
+    assert build_worker_options().prewarm_fnc is voice_session.prewarm_voice_embedder
+
+
+async def test_prewarmed_embedder_is_taken_at_once_without_an_await(monkeypatch, model_file):
+    loaded: list = []
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: loaded.append(path) or FakeEmbedder()))
+    emb = FakeEmbedder()
+    source, feed = voice_session._start_voice_load(_v2(), emb)
+    assert source is emb and isinstance(feed, LocalProctorFeed)
+    assert voice_session._begin_voice_load(source) is emb  # no task
+    coro = voice_session._finish_voice_tap(emb, feed, lambda: False, SimpleNamespace(), vad_tail_s=1.2)
+    with pytest.raises(StopIteration) as done:  # it finished at the first step: nothing was awaited
+        coro.send(None)
+    tap = done.value.value
+    assert isinstance(tap, VoiceTap) and tap._embedder is emb and tap._vad_tail_s == 1.2
+    assert loaded == []  # no load at all
+    await tap.aclose()
+
+
+async def test_prewarmed_embedder_still_needs_the_switch_and_a_v2_job(monkeypatch, model_file):
+    emb = FakeEmbedder()
+    assert voice_session._start_voice_load(None, emb) == (None, None)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
+    assert voice_session._start_voice_load(_v2(), emb) == (None, None)
+
+
+async def test_a_whole_session_uses_the_prewarmed_embedder_and_loads_nothing(monkeypatch, model_file):
+    loaded: list = []
+    rig, wired, agents, _, run = _v2_rig(monkeypatch, loader=lambda path: loaded.append(path) or FakeEmbedder())
+    emb = FakeEmbedder()
+    rig.ctx.proc = SimpleNamespace(userdata={voice_session.VOICE_EMBEDDER_KEY: emb})
+    begun: list = []
+    original = voice_session._begin_voice_load
+    monkeypatch.setattr(voice_session, "_begin_voice_load", lambda src: (begun.append(src), original(src))[1])
+    assert await asyncio.wait_for(run(), 5.0) is True
+    tap = agents[0]._voice_tap
+    assert isinstance(tap, VoiceTap) and tap._embedder is emb and isinstance(wired["local"], LocalProctorFeed)
+    assert loaded == [] and begun == [emb]  # no load task was ever made
+    assert tap._closed  # and it closes with the session as before
+
+
+async def test_without_a_prewarmed_embedder_the_session_falls_back_to_the_bounded_load(monkeypatch, model_file):
+    loaded: list = []
+    rig, wired, agents, _, run = _v2_rig(monkeypatch, loader=lambda path: loaded.append(path) or FakeEmbedder())
+    assert await asyncio.wait_for(run(), 5.0) is True  # ``ctx.proc`` is absent in this rig
+    assert loaded == [model_file] and isinstance(agents[0]._voice_tap, VoiceTap)
+
+
+async def test_a_sync_error_before_the_try_starts_no_load(monkeypatch, model_file):
+    """R2: the load task is made as the last statement before the ``try`` that cancels it, so an exception raised by the
+    code in between (here the keepalive start) cannot leave a load task behind."""
+    rig, wired, agents, closed_quiet, run = _v2_rig(monkeypatch, loader=lambda path: FakeEmbedder())
+    begun: list = []
+    original = voice_session._begin_voice_load
+    monkeypatch.setattr(voice_session, "_begin_voice_load", lambda src: begun.append(src) or original(src))
+
+    def boom(self) -> None:
+        raise RuntimeError("keepalive")
+
+    monkeypatch.setattr(_V2Driver, "start_keepalive", boom)
+    with pytest.raises(RuntimeError, match="keepalive"):
+        await asyncio.wait_for(run(), 5.0)
+    assert begun == []  # the load never started
 
 
 @pytest.mark.skipif(not os.environ.get("VOICE_TAP_REAL_RESAMPLER"), reason="starts livekit's native runtime (see FakeResampler)")

@@ -9,6 +9,10 @@ and a failure is reported through ``on_failure``.
 Identities (spec 6.2): ``candidate-<sid>`` is the candidate; ``iv-<sid>-*`` and ``hr-<sid>-*`` are interviewers (an HR
 tab that publishes a mic is transcribed as an interviewer, its name is the LiveKit name); ``agent-<sid>`` and strangers
 are never transcribed. Logs carry identities' roles, counts and exception class names only; never speech or names.
+
+Other-voice sensor (``voice_tap``, optional): the CANDIDATE's wire (never an interviewer's) also feeds a ``VoiceTap`` with
+each frame and the VAD's START / END events of its STT stream. Passive: the tap only copies references and every call into
+it is caught (one warning per call name), so audio, STT and finals are the same with it on, failing or absent.
 """
 
 from __future__ import annotations
@@ -75,6 +79,7 @@ class _Wire:
     def __init__(self, track: Any, speaker: Speaker) -> None:
         self.track = track
         self.speaker = speaker
+        self.tapped = speaker.role == "candidate"  # only the candidate's audio goes to the voice tap
         self.audio: Any = None
         self.stream: Any = None  # None while the STT stream is being re-armed: audio is dropped meanwhile
         self.pump: asyncio.Task | None = None
@@ -103,7 +108,7 @@ class SpeakerTranscriber:
     def __init__(self, room: Any, sid: str, stt_factory: Callable[[], Any],
                  on_final: Callable[[Speaker, str], Awaitable[None]], closed: asyncio.Event,
                  on_failure: Callable[[str], None], *, backoff_s: tuple[float, ...] = STT_BACKOFF_S,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep, voice_tap: Any = None) -> None:
         self._room = room
         self._sid = sid
         self._stt_factory = stt_factory
@@ -114,6 +119,25 @@ class SpeakerTranscriber:
         self._sleep = sleep
         self._wires: dict[str, _Wire] = {}
         self._tasks: set[asyncio.Task] = set()
+        self._voice_tap = voice_tap
+        self._voice_failed: set[str] = set()
+
+    def set_voice_tap(self, tap: Any) -> None:
+        """Attach the voice tap once its model is ready (the transcriber may already be running)."""
+        self._voice_tap = tap
+
+    def _tap(self, name: str, *args: Any) -> None:
+        """Call the voice tap (event loop only). The tap guards itself; this is the second net: a bug there must never
+        break the audio or a transcript, one warning per call name."""
+        tap = self._voice_tap
+        if tap is None:
+            return
+        try:
+            getattr(tap, name)(*args)
+        except Exception as exc:  # noqa: BLE001
+            if name not in self._voice_failed:
+                self._voice_failed.add(name)
+                logger.warning("voice tap %s failed: %s", name, type(exc).__name__)
 
     def start(self) -> None:
         """Listen for microphone tracks and wire those already in the room."""
@@ -169,6 +193,8 @@ class SpeakerTranscriber:
     async def _pump(self, wire: _Wire) -> None:
         try:
             async for event in wire.audio:
+                if wire.tapped and self._voice_tap is not None:  # also while re-arming: the tap has its own segments
+                    self._tap("push", event.frame, time.monotonic())
                 stream = wire.stream
                 if stream is None:
                     continue  # re-arming: drop (and keep draining, so the audio queue never grows)
@@ -225,8 +251,21 @@ class SpeakerTranscriber:
         return wire.stopped or self._closed.is_set()
 
     async def _consume(self, stream: Any, wire: _Wire) -> None:
+        try:
+            await self._consume_events(stream, wire)
+        finally:
+            if wire.tapped:  # the stream is over: no voice segment is open any more
+                self._tap("speech_ended", time.monotonic())
+
+    async def _consume_events(self, stream: Any, wire: _Wire) -> None:
         async for event in stream:
-            if getattr(event, "type", None) != SpeechEventType.FINAL_TRANSCRIPT:
+            kind = getattr(event, "type", None)
+            if wire.tapped and self._voice_tap is not None:  # the VAD's segment, as the stt_node of the voice path sees it
+                if kind == SpeechEventType.START_OF_SPEECH:
+                    self._tap("speech_started", time.monotonic())
+                elif kind == SpeechEventType.END_OF_SPEECH:
+                    self._tap("speech_ended", time.monotonic())
+            if kind != SpeechEventType.FINAL_TRANSCRIPT:
                 continue
             alternatives = getattr(event, "alternatives", None) or []
             text = str(getattr(alternatives[0], "text", "") or "").strip() if alternatives else ""

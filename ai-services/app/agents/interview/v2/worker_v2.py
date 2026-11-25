@@ -7,8 +7,9 @@ a real room). The worker reads the session type / mode from ``GET /sessions/{id}
 - ``screening``/``ai``: the voice path of v1 (``_run_orchestrator_session``), told it is v2: no backend, one driver and one
   ``EventIds`` per job (F2), the v2 proctoring / presence / HR mirror wired there.
 - ``oa`` and ``quan_sat`` (silent modes): no ``AgentSession``. ``oa`` hears nothing; ``quan_sat`` runs one STT stream per
-  speaker (``SpeakerTranscriber``). The worker ticks whatever anyone does and the job lives until the Orchestrator says the
-  session is over (F5): a candidate who leaves is told to the server (``candidate_left``), not to a window timer.
+  speaker (``SpeakerTranscriber``); the candidate's own stream also feeds the other-voice sensor (``VoiceTap``, with
+  ``PROCTOR_VOICE_CHECK`` and a model; never the interviewers', never in ``oa``). The worker ticks whatever anyone does
+  and the job lives until the Orchestrator says the session is over (F5): a candidate who leaves is told to the server (``candidate_left``), not to a window timer.
 
 Every mode waits until the candidate is in the room before it bootstraps (F4). ``candidate_left`` is sent only when the
 candidate leaves, never because the worker itself was kicked or its room closed (F6). Logs carry ids, counts and
@@ -321,7 +322,14 @@ async def _run_silent(
     driver.set_mode(view)
     mirror = HrMirrorV2(ctx.room, sid)
     driver.on_view = mirror.on_view
-    t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, sid, driver.send_event, job_id)
+    # other-voice sensor (quan_sat only; ``oa`` hears nothing): the process's prewarmed embedder, else a bounded load
+    voice_source, local_feed = (None, None)
+    if mode is not WorkerMode.oa:  # the quan_sat modes (screening_observe, human_observe)
+        voice_source, local_feed = voice_session._start_voice_load(view, voice_session._prewarmed_embedder(ctx))
+    t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, sid, driver.send_event, job_id,
+                                   **({"local": local_feed} if local_feed is not None else {}))
+    voice_load = None  # the embedder, or its load task (``_begin_voice_load``, right before the ``try``)
+    voice_tap = None
 
     gone = False  # the candidate is out of the room right now (F6: the only reason to send candidate_left on close)
     away = False
@@ -371,6 +379,7 @@ async def _run_silent(
         closed.set()  # the worker's own disconnect (kicked by a newer job, room closed): leave, say nothing about the candidate
 
     auto = AutoSubscribe.SUBSCRIBE_NONE if mode is WorkerMode.oa else AutoSubscribe.AUDIO_ONLY
+    voice_load = voice_session._begin_voice_load(voice_source)  # the last statement before the ``try`` that cancels it
     try:
         await ctx.connect(auto_subscribe=auto)
         wire_interviewer_presence(ctx.room, sid, driver.send_event)
@@ -397,9 +406,18 @@ async def _run_silent(
                     name=speaker.name,
                 )
 
-            SpeakerTranscriber(
+            transcriber = SpeakerTranscriber(
                 ctx.room, sid, lambda: adapter.stream(), on_final, closed, lambda code: reporter.report("stt", code)
-            ).start()
+            )
+            transcriber.start()
+            if local_feed is not None:
+                # the candidate's own stream feeds the sensor: nobody speaks for the AI here (no TTS), and the VAD's
+                # trailing silence is this session's. A prewarmed embedder is taken at once (no await); else the load is
+                # waited for at most ``VOICE_MODEL_LOAD_TIMEOUT_S`` (the STT already runs: it never waits for it)
+                voice_tap = await voice_session._finish_voice_tap(
+                    voice_load, local_feed, lambda: False, None, vad_tail_s=_VAD_MIN_SILENCE_S
+                )
+                transcriber.set_voice_tap(voice_tap)
         gone = not candidate_present(ctx.room, sid)
         fresh = await await_candidate_view(ctx.room, sid, view, driver.fetch_view, closed, driver.on_candidate_absent)
         if fresh is None:  # the session ended (or the job closed) before the candidate came: nothing to tell the server
@@ -421,6 +439,10 @@ async def _run_silent(
         proctor_closed.set()  # (a job that failed before the leave still closes its marks)
         for task in list(background):
             task.cancel()
+        voice_session._cancel_voice_load(voice_load)
+        await voice_session._close_voice_tap(voice_tap)  # stats line, pending embeddings cancelled, vectors dropped; never raises
+        if local_feed is not None:  # also when the tap never came up (idempotent)
+            local_feed.close()
 
 
 async def _tick_loop(driver: OrchestratorDriver, closed: asyncio.Event) -> None:
