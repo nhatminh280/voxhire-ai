@@ -1,24 +1,38 @@
 """Offline replay of the other_voice sensor on a recorded session (dev tool; the recordings are private, OUTSIDE git).
 
-Runs the real ``VoiceTap`` + ``VoiceSensor`` (so the numbers match the live worker) over wavs written by the hidden
-recorder (``rec.py``: one 16 kHz mono wav per participant, the same wall-clock start; ``events.jsonl`` has each file's
-``record_start`` t0). The candidate wav is cut into 10 ms frames and fed with simulated time; the VAD START/END come from
-Silero over the candidate audio (``min_speech_duration=0.25``, as in the worker); ``agent_speaking`` comes from the
-``--agent`` wav (and, in observe sessions, the ``--interviewer`` wavs): 100 ms windows above -45 dBFS = speaking, and
-that audio is the AI's (or the interviewers') reference voice, as live. The quiet check runs too (its regions are
-``quiet`` segments). Output is numbers only: session seconds (wav seconds + ``--offset``), level, similarity, counts.
-No text, no vectors.
+Runs the real ``VoiceTap`` + ``VoiceSensor`` (same code as the live worker) over wavs written by the hidden recorder
+(``rec.py``: one 16 kHz mono wav per participant, the same wall-clock start; ``events.jsonl`` has each file's
+``record_start`` t0). The candidate wav is cut into 10 ms frames and fed with simulated time; the VAD START/END come
+from Silero over the candidate audio (``min_speech_duration`` = ``settings.orchestrator_vad_min_speech_s``, as the
+voice worker).
+
+AI mode (default): ``agent_speaking`` comes from the ``--agent`` wav (100 ms windows above -45 dBFS = speaking); that
+audio is the AI's reference voice. The quiet check runs too (its regions are ``quiet`` segments; ``--no-quiet``
+leaves it out).
+
+``--observe`` replays a ``quan_sat`` session like ``worker_v2``: its VAD constants (``_VAD_MIN_SPEECH_S`` /
+``_VAD_MIN_SILENCE_S``, read from that module), a speech-time cut of ``_VAD_MIN_SILENCE_S``, no quiet check, and the
+"interviewer speaking" guard and reference voices taken from each ``--interviewer`` wav's own Silero segments (START to
+END).
+
+Output is numbers only: session seconds (wav seconds + ``--offset``), level, similarity, counts. No text, no vectors.
+Not modelled (differs from live): STT lag (live START/END come later); the quiet check's gating on in-flight STT
+requests (every region reaches the tap here); the AI's references are the recorded ``agent.wav`` (codec, room), live
+they are the clean TTS frames.
 
 Run from ai-services/:
   .venv/bin/python evaluation/voice_check/replay.py --candidate /tmp/v2check/rec-x/candidate.wav \
-      --agent /tmp/v2check/rec-x/agent.wav --model $PROCTOR_VOICE_MODEL [--offset 14.866] [--events .../events.jsonl] \
+      --agent /tmp/v2check/rec-x/agent.wav --model $PROCTOR_VOICE_MODEL [--offset 14.866] \
+      [--events /tmp/v2check/rec-x/events.jsonl] \
+      [--observe --interviewer iv.wav --interviewer hr.wav  (instead of --agent)] [--no-quiet] \
       [--mark-sim 0.35 --strong-sim 0.2 --agent-sim 0.5 --cluster-sim 0.5 --min-segment-s 1 --min-enroll-s 10] \
       [--labels labels.json] [--sweep]
 
 ``--labels``: a JSON list of ``{"start_s", "end_s", "who": "candidate" | "other"}`` windows (session seconds, written by
-hand while listening); then hits (an ``other`` window overlapped by a mark), misses and false marks (a mark overlapping no
-``other`` window) are counted. ``--sweep``: re-judges the same embedded segments over a grid of mark_sim x agent_sim and
-prints the signals per kind (no new embedding: fast).
+hand while listening); then hits (an ``other`` window overlapped by a mark), misses and false marks (a mark
+overlapping no ``other`` window) are counted; a mark covers the first ``MAX_EMBED_S`` of its speech (what was embedded).
+``--sweep``: re-judges the same embedded segments over a grid of mark_sim x agent_sim and prints the signals per kind
+(no new embedding: fast).
 """
 import argparse
 import asyncio
@@ -29,12 +43,16 @@ from pathlib import Path
 
 import numpy as np
 from livekit import rtc
+from livekit.agents import vad as lk_vad
+from livekit.plugins import silero
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.agents.interview.v2.proctor_v2 import LocalProctorFeed  # noqa: E402
 from app.agents.interview.voice.quiet_check import QuietCheck  # noqa: E402
-from app.agents.interview.voice.voice_tap import VAD_END_SILENCE_S, VoiceTap  # noqa: E402
+from app.agents.interview.v2.worker_v2 import _VAD_MIN_SILENCE_S, _VAD_MIN_SPEECH_S  # noqa: E402
+from app.agents.interview.voice.voice_tap import MAX_EMBED_S, VAD_END_SILENCE_S, VoiceTap  # noqa: E402
+from app.config import settings  # noqa: E402
 from app.proctor.voice import SegmentKind, VoiceSegment, VoiceSensor, VoiceSignal  # noqa: E402
 from app.proctor.voice_embed import VoiceEmbedder, cosine  # noqa: E402
 from evaluation.quiet_check.replay import (  # noqa: E402
@@ -43,7 +61,6 @@ from evaluation.quiet_check.replay import (  # noqa: E402
     agent_windows,
     read_wav,
     to_frames,
-    vad_events,
 )
 
 DEFAULT_SWEEP_MARK = (0.25, 0.30, 0.35, 0.40, 0.45, 0.50)
@@ -132,18 +149,43 @@ def judge_log(log: list[tuple[str, object]], **params: float) -> tuple[list[Mark
     return marks, sensor.stats(), sensor.judged
 
 
-class _CachingEmbedder:
-    """Keeps the vectors of audio already embedded (a re-run of the same wavs costs no new embedding). Memory only."""
+async def vad_events(
+    frames: list[rtc.AudioFrame], min_speech_s: float, min_silence_s: float | None = None
+) -> list[tuple[float, str]]:
+    """(time, "start" | "end") of Silero's speech segments over the audio, with the session's VAD settings
+    (``min_silence_s`` None: Silero's default, as the voice worker)."""
+    kwargs = {} if min_silence_s is None else {"min_silence_duration": min_silence_s}
+    stream = silero.VAD.load(min_speech_duration=min_speech_s, **kwargs).stream()
+    events: list[tuple[float, str]] = []
 
-    def __init__(self, inner) -> None:  # noqa: ANN001
-        self._inner = inner
-        self._cache: dict[tuple[int, int], np.ndarray] = {}
+    async def collect() -> None:
+        async for ev in stream:
+            if ev.type == lk_vad.VADEventType.START_OF_SPEECH:
+                events.append((ev.timestamp, "start"))
+            elif ev.type == lk_vad.VADEventType.END_OF_SPEECH:
+                events.append((ev.timestamp, "end"))
 
-    def embed(self, pcm: np.ndarray, sample_rate: int) -> np.ndarray:
-        key = (len(pcm), hash(pcm.tobytes()))
-        if key not in self._cache:
-            self._cache[key] = self._inner.embed(pcm, sample_rate)
-        return self._cache[key]
+    task = asyncio.create_task(collect())
+    for f in frames:
+        stream.push_frame(f)
+    stream.end_input()
+    await task
+    return events
+
+
+def intervals_from_events(events: list[tuple[float, str]]) -> list[tuple[float, float]]:
+    """START..END pairs (a START without an END stays open to the end)."""
+    out: list[tuple[float, float]] = []
+    start: float | None = None
+    for t, kind in sorted(events):
+        if kind == "start" and start is None:
+            start = t
+        elif kind == "end" and start is not None:
+            out.append((start, t))
+            start = None
+    if start is not None:
+        out.append((start, float("inf")))
+    return out
 
 
 def record_starts(path: Path) -> dict[str, float]:
@@ -182,11 +224,12 @@ def load_labels(path: Path) -> list[dict]:
 
 
 def score_labels(marks: list[Mark], labels: list[dict]) -> dict:
-    """Hits (``other`` windows overlapped by a mark), misses (not overlapped), false marks (overlap no ``other`` window)."""
+    """Hits (``other`` windows overlapped by a mark), misses (not overlapped), false marks (overlap no ``other``).
+    A mark covers its first ``MAX_EMBED_S`` of speech only: that is all that was embedded."""
     others = [w for w in labels if w["who"] == "other"]
 
     def overlaps(mark: Mark, win: dict) -> bool:
-        return mark.ts < win["end_s"] and mark.ts + mark.duration_s > win["start_s"]
+        return mark.ts < win["end_s"] and mark.ts + min(mark.duration_s, MAX_EMBED_S) > win["start_s"]
 
     hits = [w for w in others if any(overlaps(m, w) for m in marks)]
     misses = [w for w in others if w not in hits]
@@ -196,18 +239,25 @@ def score_labels(marks: list[Mark], labels: list[dict]) -> dict:
 
 @dataclass
 class Source:
-    """One reference-voice source: its frames and which 100 ms windows are audible."""
+    """One reference-voice source: its frames and when it is speaking: 100 ms energy windows (the AI's recorded wav) or
+    its own VAD segments (``intervals``: an interviewer in observe mode)."""
 
     key: object  # None: the AI's TTS; else an interviewer's name
     frames: list[rtc.AudioFrame]
     active: list[bool]
+    intervals: list[tuple[float, float]] | None = None
 
     def speaking_at(self, t: float) -> bool:
+        if self.intervals is not None:
+            return any(start < t <= end for start, end in self.intervals)
         w = int(max(0.0, t - FRAME_S) / AGENT_WINDOW_S)
         return w < len(self.active) and self.active[w]
 
 
-def make_source(key: object, pcm: np.ndarray, sr: int) -> Source:
+def make_source(key: object, pcm: np.ndarray, sr: int, vad: list[tuple[float, str]] | None = None) -> Source:
+    """``vad``: the source's own VAD events (observe mode); None: energy windows (AI mode)."""
+    if vad is not None:
+        return Source(key, to_frames(pcm, sr), [], intervals_from_events(vad))
     return Source(key, to_frames(pcm, sr), agent_windows(pcm, sr))
 
 
@@ -219,9 +269,12 @@ async def run_replay(
     events: list[tuple[float, str]],
     *,
     offset: float = 0.0,
+    observe: bool = False,
+    quiet_check: bool = True,
     **params: float,
 ) -> Result:
-    """Replay the candidate audio through the real tap + sensor with simulated time (session = wav + ``offset``)."""
+    """Replay the candidate audio through the real tap + sensor with simulated time (session = wav + ``offset``).
+    ``observe``: as ``worker_v2`` (speech-time cut of its VAD silence, no quiet check)."""
     frames = to_frames(cand_pcm, sr)
     sensor = RecordingSensor(**params)
     feed = LocalProctorFeed()
@@ -229,8 +282,9 @@ async def run_replay(
     now = [0.0]
     state = {"agent": False}
     tap = VoiceTap(embedder, sensor, feed, agent_speaking=lambda: state["agent"], clock=lambda: now[0] + offset,
-                   max_queue=100_000, vad_tail_s=VAD_END_SILENCE_S, expects_agent_refs=any(s.key is None for s in sources))
-    quiet = QuietCheck(sample_rate_hint=sr)
+                   max_queue=100_000, vad_tail_s=_VAD_MIN_SILENCE_S if observe else VAD_END_SILENCE_S,
+                   expects_agent_refs=not observe)
+    quiet = QuietCheck(sample_rate_hint=sr) if quiet_check and not observe else None
     pending = sorted(events)
     t = 0.0
     for i, frame in enumerate(frames):
@@ -243,17 +297,20 @@ async def run_replay(
                 if i < len(src.frames):
                     tap.agent_frame(src.frames[i], src.key)
         state["agent"] = speaking
-        quiet.agent_speaking(speaking, t)
+        if quiet is not None:
+            quiet.agent_speaking(speaking, t)
         tap.push(frame, t)
         while pending and pending[0][0] <= t:
             _, kind = pending.pop(0)
             if kind == "start":
-                quiet.speech_started()
+                if quiet is not None:
+                    quiet.speech_started()
                 tap.speech_started(t)
             else:
-                quiet.speech_ended()
+                if quiet is not None:
+                    quiet.speech_ended()
                 tap.speech_ended(t)
-        region = quiet.push(frame, t)
+        region = quiet.push(frame, t) if quiet is not None else None
         if region is not None:
             tap.quiet_region(region, None, t)
         task = tap._task  # noqa: SLF001 - dev tool: wait for the embedding, so the replay is deterministic
@@ -264,6 +321,8 @@ async def run_replay(
     if task is not None and not task.done():
         await task
     result_marks, stats, judged = judge_log(sensor.log, **params)
+    if stats != sensor.stats():  # the re-judged log must equal what the live sensor did
+        raise RuntimeError("replay: re-judged stats differ from the sensor's")
     await tap.aclose()
     return Result(result_marks, stats, judged, sensor.log)
 
@@ -315,13 +374,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--candidate", type=Path, required=True)
     ap.add_argument("--agent", type=Path, help="the AI's wav (its speaking windows + its reference voice)")
     ap.add_argument("--interviewer", type=Path, action="append", default=[],
-                    help="observe sessions: an interviewer's wav (iv.wav / hr.wav); repeat for each")
+                    help="observe sessions (needs --observe): an interviewer's wav (iv.wav / hr.wav); repeat for each")
+    ap.add_argument("--observe", action="store_true",
+                    help="replay a quan_sat session as worker_v2 does (its VAD, no quiet check, interviewer VAD guard)")
+    ap.add_argument("--no-quiet", action="store_true", help="AI mode: leave the quiet check out")
     ap.add_argument("--model", required=True, help="the speaker-embedding ONNX file")
     ap.add_argument("--offset", type=float, default=0.0, help="seconds added to wav time to get session time")
     ap.add_argument("--events", type=Path, help="the recorder's events.jsonl: aligns the wavs by their record_start t0")
     ap.add_argument("--labels", type=Path, help="JSON list of {start_s, end_s, who} windows (session seconds)")
     ap.add_argument("--all-judged", action="store_true",
-                    help="also list every judged segment with its cosine to the candidate (and to the AI) - numbers only")
+                    help="also list every judged segment with its cosine to the candidate (and the AI) - numbers only")
     ap.add_argument("--sweep", action="store_true", help="table of signals per kind over a mark_sim x agent_sim grid")
     ap.add_argument("--sweep-mark", type=_floats, default=list(DEFAULT_SWEEP_MARK))
     ap.add_argument("--sweep-agent", type=_floats, default=list(DEFAULT_SWEEP_AGENT))
@@ -337,23 +399,39 @@ async def amain(args: argparse.Namespace) -> int:
     if inner is None:
         print("model not loaded", file=sys.stderr)
         return 1
-    embedder = _CachingEmbedder(inner)
+    if args.observe and args.agent:
+        raise SystemExit("--observe replays interviewer wavs: use --interviewer, not --agent")
+    if args.observe and not args.interviewer:
+        raise SystemExit("--observe needs at least one --interviewer wav")
+    if args.interviewer and not args.observe:
+        raise SystemExit("--interviewer is for observe sessions: add --observe")
     params = {n: getattr(args, n) for n in
               ("mark_sim", "strong_sim", "agent_sim", "cluster_sim", "min_segment_s", "min_enroll_s")}
     wavs: list[tuple[object, str, Path]] = [(None, "agent", args.agent)] if args.agent else []
     wavs += [(p.stem, p.stem, p) for p in args.interviewer]
     pcm, sr = read_wav(args.candidate)
     starts = record_starts(args.events) if args.events else {}
+    min_speech, min_silence = (_VAD_MIN_SPEECH_S, _VAD_MIN_SILENCE_S) if args.observe else (
+        settings.orchestrator_vad_min_speech_s, None)
+    if args.events and "candidate" not in starts:
+        print("not aligned: candidate has no record_start in the events file")
     sources = []
     for key, who, path in wavs:
         apcm, asr = read_wav(path)
-        if args.events and "candidate" in starts and who in starts:
-            apcm = shift_pcm(apcm, asr, starts[who] - starts["candidate"])
-        sources.append(make_source(key, apcm, asr))
-    events = await vad_events(to_frames(pcm, sr))
+        if args.events:
+            if "candidate" in starts and who in starts:
+                delta = starts[who] - starts["candidate"]
+                apcm = shift_pcm(apcm, asr, delta)
+                print(f"aligned: {who} {delta:+.2f}s")
+            else:
+                print(f"not aligned: {who} (no record_start)")
+        vad = await vad_events(to_frames(apcm, asr), min_speech, min_silence) if args.observe else None
+        sources.append(make_source(key, apcm, asr, vad))
+    events = await vad_events(to_frames(pcm, sr), min_speech, min_silence)
     print(f"candidate {len(pcm) / sr:.1f}s @ {sr} Hz, VAD segments: {sum(1 for _, k in events if k == 'start')}, "
           f"reference sources: {len(sources)}, offset {args.offset:.2f}s")
-    result = await run_replay(pcm, sr, sources, embedder, events, offset=args.offset, **params)
+    result = await run_replay(pcm, sr, sources, inner, events, offset=args.offset, observe=args.observe,
+                              quiet_check=not args.no_quiet, **params)
     print(f"signals: {len(result.marks)}")
     for line in format_marks(result.marks):
         print(line)

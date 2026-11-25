@@ -45,17 +45,19 @@ def write_wav(path: Path, pcm: np.ndarray) -> None:
         w.writeframes(pcm.astype(np.int16).tobytes())
 
 
-def vad_events(segments: list[tuple[float, float]]) -> list[tuple[float, str]]:
-    """What silero would hand over: START 0.3 s into the speech, END 0.55 s after it stopped."""
+def vad_events(segments: list[tuple[float, float]], tail: float = 0.55) -> list[tuple[float, str]]:
+    """What silero would hand over: START 0.3 s into the speech, END ``tail`` s after it stopped."""
     out = []
     for s, e in segments:
-        out += [(s + 0.3, "start"), (e + 0.55, "end")]
+        out += [(s + 0.3, "start"), (e + tail, "end")]
     return out
 
 
 # candidate: A answers (enrols after 10 s), B cuts in at 17-20 s, A again; the AI speaks 26-32 and 33-38 s, its echo
 # is in the candidate's mic at 27-31 s, and B speaks over the AI at 34-37 s
 SEGMENTS = [(1, 5), (6, 10), (11, 15), (17, 20), (21, 24), (27, 31), (34, 37)]
+IV_SEGMENTS = [(26, 32), (33, 38)]  # the interviewer's own VAD segments (their wav is 39 s: the fake tells it apart)
+IV_LEN_S = 39
 LABELS = [
     {"start_s": 0.0, "end_s": 16.0, "who": "candidate"},
     {"start_s": 17.0, "end_s": 20.0, "who": "other"},
@@ -66,6 +68,10 @@ LABELS = [
 
 @pytest.fixture
 def session(tmp_path):
+    iv = np.zeros(IV_LEN_S * SR, dtype=np.int16)
+    place(iv, 26, tone(VOICE_AI, 6.0))
+    place(iv, 33, tone(VOICE_AI, 5.0))
+    write_wav(tmp_path / "iv.wav", iv)
     cand = np.zeros(40 * SR, dtype=np.int16)
     for s in (1, 6, 11, 21):
         place(cand, s, tone(VOICE_A, 4.0))
@@ -83,11 +89,18 @@ def session(tmp_path):
 
 @pytest.fixture(autouse=True)
 def fakes(monkeypatch):
-    async def fake_vad(frames):
-        return vad_events(SEGMENTS)
+    """Silero is faked: the events of the candidate wav (40 s) or of the interviewer wav (39 s), with the END delay the
+    caller asked for (silero's default 0.55 s when it passes none). ``calls`` keeps the VAD settings asked for."""
+    calls: list[tuple[float, float | None]] = []
+
+    async def fake_vad(frames, min_speech_s, min_silence_s=None):
+        calls.append((min_speech_s, min_silence_s))
+        segs = IV_SEGMENTS if len(frames) == IV_LEN_S * 100 else SEGMENTS
+        return vad_events(segs, 0.55 if min_silence_s is None else min_silence_s)
 
     monkeypatch.setattr(replay, "vad_events", fake_vad)
     monkeypatch.setattr(replay.VoiceEmbedder, "load", classmethod(lambda cls, path: FakeEmbedder()))
+    return calls
 
 
 def run(capsys, *argv: str) -> str:
@@ -95,7 +108,7 @@ def run(capsys, *argv: str) -> str:
     return capsys.readouterr().out
 
 
-def test_replay_reports_marks_numbers_only(session, capsys):
+def test_replay_reports_marks_numbers_only(session, capsys, fakes):
     out = run(capsys, "--candidate", str(session / "candidate.wav"), "--agent", str(session / "agent.wav"),
               "--model", "fake.onnx")
     signals = [line for line in out.splitlines() if line.startswith("signal ")]
@@ -105,11 +118,13 @@ def test_replay_reports_marks_numbers_only(session, capsys):
     assert "signals_answer=1" in out and "signals_agent_speaking=1" in out and "enrolled=1" in out
     # numbers only: no vector, no array, no text of any kind beyond the fixed labels
     assert "[" not in out and "array" not in out and "tensor" not in out
+    # the VAD runs with the voice worker's setting (silero's own silence default)
+    assert fakes == [(replay.settings.orchestrator_vad_min_speech_s, None)]
 
 
 def test_replay_without_agent_marks_the_echo(session, capsys):
     out = run(capsys, "--candidate", str(session / "candidate.wav"), "--model", "fake.onnx")
-    assert "signals_agent_speaking=2" in out or "signals_quiet=" in out
+    assert "signals_answer=3" in out and "signals_agent_speaking=0" in out  # no AI wav: nothing is agent_speaking
     assert sum(1 for line in out.splitlines() if line.startswith("signal ")) == 3  # the echo is now a stranger
 
 
@@ -186,3 +201,65 @@ def test_all_judged_lists_numbers(session, capsys):
     assert all(re.fullmatch(r"judged \d+: session\s+[\d.]+s  segment\s+[\d.]+s  kind=\w+  sim=-?[\d.]+"
                             r"(  agent_sim=-?[\d.]+)?", line) for line in judged)
     assert "[" not in out
+
+
+def _signal_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("signal ")]
+
+
+def test_sweep_cells_equal_separate_runs(session, capsys):
+    base = ["--candidate", str(session / "candidate.wav"), "--agent", str(session / "agent.wav"),
+            "--model", "fake.onnx"]
+    out = run(capsys, *base, "--sweep", "--sweep-mark", "0.0,0.35,0.6", "--sweep-agent", "0.5,1.01")
+    rows = {tuple(r.split()[1:3]): r.split()[3:7] for r in out.splitlines() if re.match(r"\s*sweep\s+\d", r)}
+    assert len(rows) == 6
+    for (mark, agent), counts in rows.items():
+        single = run(capsys, *base, "--mark-sim", mark, "--agent-sim", agent)
+        stats = dict(kv.split("=") for kv in re.search(r"^stats: (.*)$", single, re.M).group(1).split())
+        assert counts == [stats["signals_answer"], stats["signals_agent_speaking"], stats["signals_quiet"],
+                          stats["signals"]], (mark, agent)
+
+
+def test_observe_replays_like_worker_v2(session, capsys, fakes):
+    out = run(capsys, "--candidate", str(session / "candidate.wav"), "--interviewer", str(session / "iv.wav"),
+              "--observe", "--model", "fake.onnx", "--all-judged")
+    # the worker's VAD constants, for the candidate and for the interviewer wav alike
+    assert fakes == [(replay._VAD_MIN_SPEECH_S, replay._VAD_MIN_SILENCE_S)] * 2
+    assert replay._VAD_MIN_SILENCE_S > 0.55  # (otherwise this test would not tell the modes apart)
+    signals = _signal_lines(out)
+    assert len(signals) == 2 and "kind=answer" in signals[0] and "kind=agent_speaking" in signals[1]
+    assert "signals_quiet=0" in out and "reference sources: 1" in out
+    assert int(re.search(r"agent_refs=(\d+)", out).group(1)) >= 3  # the interviewer's own VAD segments gave references
+    # speech time = window - the worker's 1.2 s VAD silence (3.00 s here; the screening cut of 0.55 s would give 3.65)
+    assert re.search(r"judged \d+: session\s+34\.\d\ds  segment\s+3\.00s  kind=agent_speaking", out)
+
+
+def test_observe_flags_are_checked(session):
+    cand, iv, ag = (str(session / n) for n in ("candidate.wav", "iv.wav", "agent.wav"))
+    for argv in (["--interviewer", iv], ["--observe"], ["--observe", "--interviewer", iv, "--agent", ag]):
+        with pytest.raises(SystemExit):
+            replay.main(["--candidate", cand, "--model", "fake.onnx", *argv])
+
+
+def test_events_alignment_is_reported(session, capsys, tmp_path):
+    ev = tmp_path / "events.jsonl"
+    ev.write_text("\n".join(json.dumps(x) for x in [
+        {"ev": "record_start", "who": "candidate", "t0": 1000.0},
+        {"ev": "record_start", "who": "agent", "t0": 1000.0},
+    ]))
+    base = ["--candidate", str(session / "candidate.wav"), "--agent", str(session / "agent.wav"),
+            "--model", "fake.onnx", "--events", str(ev)]
+    assert "aligned: agent +0.00s" in run(capsys, *base)
+    ev.write_text(json.dumps({"ev": "record_start", "who": "candidate", "t0": 1000.0}))
+    assert "not aligned: agent (no record_start)" in run(capsys, *base)
+    ev.write_text(json.dumps({"ev": "record_start", "who": "agent", "t0": 1000.0}))
+    assert "not aligned: candidate has no record_start" in run(capsys, *base)
+
+
+def test_label_scoring_counts_only_the_embedded_part():
+    long_mark = replay.Mark(ts=10.0, duration_s=10.0, kind="answer", level="cao", similarity=0.1)
+    inside = {"start_s": 14.0, "end_s": 15.0, "who": "other"}  # within the first MAX_EMBED_S (6 s)
+    beyond = {"start_s": 18.0, "end_s": 19.0, "who": "other"}  # inside the segment, past what was embedded
+    assert replay.score_labels([long_mark], [inside])["hits"] == 1
+    sc = replay.score_labels([long_mark], [beyond])
+    assert sc["hits"] == 0 and len(sc["misses"]) == 1 and len(sc["false_marks"]) == 1
