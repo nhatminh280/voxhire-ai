@@ -24,6 +24,7 @@ from app.agents.interview_core.lines import (
     CODING_SAFE_LINE,
     CODING_SAFE_LINE_2,
     ANSWER_REASK,
+    ENCOURAGE_UNKNOWN,
     answer_reask_line,
     ask_back_fallback_line,
     HINT_REFUSAL_QA,
@@ -536,6 +537,32 @@ def test_no_content_after_the_reask_moves_on_as_no_answer_without_calling_the_mo
     reply = make_live(fake).next_turn(qa(answer="data file", log_extra=extra), "qa_answer")
     assert reply.text == UNKNOWN_ACK + Q1 and reply.log.move == "no_answer" and reply.log.main_index == 1
     assert len(fake.gen_requests) == 0
+
+
+def _encouraged_log():
+    return [_entry(SessionPhase.qa, T0 + 140, "qa_answer", move="encourage_unknown", source=QuestionSource.fixed)]
+
+
+def test_llm_next_after_the_unknown_encouragement_is_obeyed_not_turned_into_a_reask():
+    # KL: the chance was the encouragement, so a short attempt is a normal answer: the model's "next" moves on
+    fake = Fake([("next", "Sang câu khác.")])
+    reply = make_live(fake).next_turn(qa(answer="data file", log_extra=_encouraged_log()), "qa_answer")
+    assert reply.text == BRIDGES[1] + Q1 and reply.log.main_index == 1 and reply.log.move == "next"
+    assert len(fake.gen_requests) == 1
+
+
+def test_safe_fallback_after_the_unknown_encouragement_moves_on_normally():
+    reply = make_live(Fake([BAD, BAD2])).next_turn(qa(answer="data file", log_extra=_encouraged_log()), "qa_answer")
+    assert reply.text == BRIDGES[1] + Q1 and reply.log.final_source == "safe_fallback"
+    assert reply.log.move != "answer_reask" and reply.log.main_index == 1
+
+
+def test_unknown_is_encouraged_without_calling_the_model():
+    fake = Fake([GOOD])
+    reply = make_live(fake).next_turn(qa(answer="em không biết ạ"), "qa_answer")
+    assert reply.text == ENCOURAGE_UNKNOWN[0] and reply.log.move == "encourage_unknown"
+    assert reply.log.source == QuestionSource.fixed and reply.log.main_index is None
+    assert len(fake.gen_requests) == 0 and len(fake.guard_requests) == 0
 
 
 def test_llm_next_with_enough_content_moves_on_as_before():

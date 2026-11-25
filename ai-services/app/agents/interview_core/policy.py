@@ -21,6 +21,7 @@ from app.agents.interview_core.lines import (
     BRIDGES,
     CHECKPOINT,
     CODING_HINT_FALLBACK,
+    ENCOURAGE_UNKNOWN,
     HINT_REFUSAL_NEXT,
     HINT_REFUSAL_QA,
     MOVE_ON_ACK,
@@ -58,8 +59,10 @@ ANSWERS_QUESTION_NOTE = "answers_candidate_question"
 FREE_ANSWERS_PER_MAIN = 2
 # Q2: fewer words than this since the main question is "no content yet" (Claude chọn, tune after a real run).
 THIN_ANSWER_WORDS = 12
-# D4: the one extra chance of a main question is the re-ask, or a `lower` the model chose (final fix, Claude chọn)
-CHANCE_MOVES = frozenset({"answer_reask", "lower"})
+# D4: the one extra chance of a main question is the re-ask, or a `lower` the model chose (final fix, Claude chọn);
+# KL: or the encouragement said on the first "không biết" (design 25/11: one or the other, never both)
+ENCOURAGE_MOVE = "encourage_unknown"
+CHANCE_MOVES = frozenset({"answer_reask", "lower", ENCOURAGE_MOVE})
 
 
 class Silent(BaseModel):
@@ -175,6 +178,28 @@ def _chance_used(p: QaProgress) -> bool:
     return any(_is_chance(q) for q in p.since_main)
 
 
+def _encouraged_last(p: QaProgress) -> QuestionLog | None:
+    """KL: the latest chance line of this main question when it is the encouragement, else ``None``.
+    After it a short real attempt is a normal answer (never thin) and silence moves on at once. When a model
+    ``lower`` came after the encouragement the latest chance is that ``lower``, so the old D5 rules apply
+    (Claude chọn)."""
+    chances = [q for q in p.since_main if _is_chance(q)]
+    return chances[-1] if chances and chances[-1].move == ENCOURAGE_MOVE else None
+
+
+def _spoke_after(ctx: InterviewContext, ts: float) -> bool:
+    """Did the candidate say anything but filler after ``ts``?"""
+    turns = ctx.transcript.turns if ctx.transcript else []
+    return any(t.role == "candidate" and t.ts is not None and t.ts > ts and not is_unclear(t.content) for t in turns)
+
+
+def fixed_encouragement(ctx: InterviewContext) -> AgentReply:
+    """KL: fixed line for the first "không biết"; the variant is picked by the encouragements already said in Q&A,
+    so two in a row differ. It stays on the same main question and uses no follow-up slot."""
+    said = sum(1 for q in ctx.question_log if q.phase == SessionPhase.qa and q.move == ENCOURAGE_MOVE)
+    return fixed_reply(ENCOURAGE_UNKNOWN[said % len(ENCOURAGE_UNKNOWN)], ENCOURAGE_MOVE)
+
+
 def _is_silence_nudge(q: QuestionLog) -> bool:
     """Is this line the nudge said on silence? A ``nudge`` the model chose in reply to an answer
     (trigger ``qa_answer``) is a follow-up, not the silence nudge (live run h1, S6)."""
@@ -223,6 +248,8 @@ def thin_answer_reply(ctx: InterviewContext, trigger: str) -> AgentReply | None:
     if p.current_main is None:
         return None
     reasked = _chance_used(p)  # a rejoin "reask" is no chance
+    if _encouraged_last(p) is not None:
+        return None  # KL: the chance was the encouragement; a short attempt after it is a normal answer
     if trigger == "qa_answer":
         last_said = _last_candidate_text(ctx)
         if is_unclear(last_said) or detect(last_said) or _asks_back_free(ctx, p, trigger):
@@ -309,6 +336,11 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         if not switches_for(ctx.variant).followups:
             return Scripted(reply=fixed_reply(V1_NUDGE, "nudge"))
         return Scripted(reply=fixed_nudge(ctx))
+    encouraged = _encouraged_last(p)
+    if (trigger == "qa_silence" and encouraged is not None and switches_for(ctx.variant).followups
+            and not _spoke_after(ctx, encouraged.ts)):
+        # KL: silent after the encouragement (it counts as the nudge): move on at the first tick, no second nudge
+        return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
     found = detect(last_said)
     # M1: a filler ("ừm") line in between does not hide the check before it
     last_move = next((q.move for q in reversed(p.since_main) if q.move != "unclear"), "")
@@ -318,6 +350,12 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     # holds the skip phrase "bỏ qua").
     if (trigger == "qa_answer" and switches_for(ctx.variant).followups
             and last_move not in ("move_on_check", "audio_check") and not found):
+        # KL: the first "không biết" of a main question (or of its follow-ups) is encouraged once, on the same main
+        # question and with no follow-up slot; the one extra chance (D4) or the announced last question / time up
+        # (the time-up flag too, Claude chọn: the FSM never asks for a turn then, this is only a guard) keeps the
+        # move-on below
+        if admits_unknown(last_said) and not (_chance_used(p) or ctx.qa_last_question or ctx.qa_time_up):
+            return Scripted(reply=fixed_encouragement(ctx))
         if admits_unknown(last_said):  # LAST still replaces the bridge inside next_main_reply
             # the label sits on the next main's log row but describes the answer to the previous main
             return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))

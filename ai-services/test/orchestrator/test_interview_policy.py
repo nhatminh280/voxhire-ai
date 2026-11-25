@@ -367,8 +367,8 @@ def test_skip_request_after_move_on_check_with_filler_in_between_still_moves_on(
     assert _text(decide(ctx, "qa_answer", R7)) == MOVE_ON_ACK + Q1
 
 
-def test_admits_unknown_moves_to_next_main_with_ack():
-    d = decide(qa(Variant.V3, answer="em không biết ạ"), "qa_answer", R7)
+def test_admits_unknown_moves_to_next_main_with_ack():  # KL: the second one, after the encouragement
+    d = decide(qa(Variant.V3, ("encourage_unknown", FIX), answer="em không biết ạ"), "qa_answer", R7)
     assert _text(d) == UNKNOWN_ACK + Q1
     assert d.reply.log.main_index == 1 and d.reply.log.move == "admits_unknown"
 
@@ -382,7 +382,8 @@ def test_admits_unknown_when_next_main_is_last_uses_last_prefix():
 
 def test_admits_unknown_with_no_main_left_ends_qa():
     ctx = qa(Variant.V3, ("clarify", GEN), answer="em không biết ạ")
-    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 150, "qa_answer", source=PRE, main_index=1)]
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 150, "qa_answer", source=PRE, main_index=1),
+           _entry(SessionPhase.qa, T0 + 151, "qa_answer", move="encourage_unknown", source=FIX)]  # KL: second one
     assert decide(ctx.model_copy(update={"question_log": log}), "qa_answer", R7).reply.end_qa is True
 
 
@@ -394,7 +395,8 @@ def test_skip_refused_even_when_followup_quota_is_spent():
 
 
 def test_unknown_after_quota_spent_is_acknowledged_and_logged():
-    d = decide(qa(Variant.V3, "clarify", "dig", answer="em không biết ạ"), "qa_answer", R7)
+    d = decide(qa(Variant.V3, "clarify", "dig", ("encourage_unknown", FIX), answer="em không biết ạ"),
+               "qa_answer", R7)
     assert _text(d) == UNKNOWN_ACK + Q1
     assert d.reply.log.move == "admits_unknown" and d.reply.log.main_index == 1
 
@@ -928,7 +930,8 @@ def test_no_block_for_v1_and_for_silence():
 
 
 def test_unknown_and_skip_refusal_keep_their_own_paths_before_the_reask():  # Review Focus 4
-    d = decide(qa(Variant.V3, "clarify", "dig", answer="em không biết ạ"), "qa_answer", R7)
+    d = decide(qa(Variant.V3, "clarify", "dig", ("encourage_unknown", FIX), answer="em không biết ạ"),
+               "qa_answer", R7)
     assert d.reply.log.move == "admits_unknown" and _text(d) == UNKNOWN_ACK + Q1
     d = decide(qa(Variant.V3, "clarify", "dig", answer="chuyển câu đi"), "qa_answer", R7)
     assert d.reply.log.move == "skip_refused"
@@ -1270,3 +1273,171 @@ def test_silence_nudge_still_counts_on_second_silence_on_last_question():
     d = decide(ctx, "qa_silence", R7)
     assert isinstance(d, Scripted) and d.reply.end_qa
 
+
+
+# --- KL: encourage once when the candidate says "không biết" (design 25/11) ---------------------------
+
+ENC = ("encourage_unknown", FIX)
+UNKNOWN_SAID = "em không biết ạ"
+SHORT_TRY = "chắc là dùng cache ạ"
+
+
+def _enc_text(n):
+    from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+    return ENCOURAGE_UNKNOWN[n % len(ENCOURAGE_UNKNOWN)]
+
+
+def test_encourage_unknown_lines_are_the_two_approved_sentences():
+    from app.agents.interview_core.lines import ENCOURAGE_UNKNOWN
+    assert ENCOURAGE_UNKNOWN == (
+        "Không sao, bạn thử suy nghĩ thêm một chút, hoặc đoán theo cách bạn hiểu cũng được nhé.",
+        "Bạn cứ thử đoán xem, nói hướng nghĩ của mình cũng được, không cần đúng hoàn toàn đâu.")
+
+
+def test_encourage_unknown_is_a_side_uncounted_move():
+    assert "encourage_unknown" in QA_SIDE_MOVES and "encourage_unknown" in UNCOUNTED_MOVES
+
+
+def test_unknown_with_followups_off_is_encouraged_on_the_same_main_without_a_slot():
+    ctx = _with_max(qa(Variant.V3, answer=UNKNOWN_SAID), 0)
+    d = decide(ctx, "qa_answer", R7)
+    assert isinstance(d, Scripted) and _text(d) == _enc_text(0)
+    log = d.reply.log
+    assert log.move == "encourage_unknown" and log.main_index is None and log.source == FIX
+    assert d.reply.end_qa is False
+
+
+def test_unknown_with_followups_on_is_encouraged_and_the_quota_is_unchanged():
+    ctx = qa(Variant.V3, answer=UNKNOWN_SAID)
+    d = decide(ctx, "qa_answer", R7)
+    assert _text(d) == _enc_text(0) and d.reply.log.move == "encourage_unknown"
+    after = qa(Variant.V3, ENC, answer=SHORT_TRY)  # the encouragement is said, then a real attempt
+    from app.agents.interview_core.scripted import qa_progress
+    assert counted_followups(qa_progress(after).since_main) == []  # no slot used
+    assert isinstance(decide(after, "qa_answer", R7), Generate)  # both follow-ups are still there
+
+
+def test_second_unknown_after_the_encouragement_moves_on():
+    d = decide(qa(Variant.V3, ENC, answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.main_index == 1 and d.reply.log.move == "admits_unknown"
+
+
+def test_second_unknown_with_followups_off_moves_on_too():
+    d = decide(_with_max(qa(Variant.V3, ENC, answer=UNKNOWN_SAID), 0), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_short_real_attempt_after_the_encouragement_is_not_a_thin_answer():
+    ctx = _with_max(qa(Variant.V3, ENC, answer=SHORT_TRY), 0)  # quota 0, fewer than THIN_ANSWER_WORDS words
+    assert answer_words_since_main(ctx) < THIN_ANSWER_WORDS
+    assert thin_answer_reply(ctx, "qa_answer") is None
+    d = decide(ctx, "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.main_index == 1
+    assert d.reply.log.move not in ("no_answer", "admits_unknown", "answer_reask")
+
+
+def test_short_real_attempt_after_the_encouragement_with_the_quota_spent_moves_on_normally():
+    ctx = qa(Variant.V3, ENC, "clarify", "dig", answer=SHORT_TRY)
+    d = decide(ctx, "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.move not in ("no_answer", "answer_reask")
+
+
+def test_the_encouragement_never_leads_to_an_answer_reask():
+    for trigger in ("qa_answer", "qa_silence"):
+        ctx = qa(Variant.V3, ENC, answer=SHORT_TRY)
+        assert thin_answer_reply(ctx, trigger) is None
+
+
+def test_silence_right_after_the_encouragement_moves_on_without_a_nudge():
+    ctx = silent_qa()
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 140, "qa_answer", move="encourage_unknown", source=FIX)]
+    turns = [*ctx.transcript.turns, TranscriptTurn(role="candidate", content=UNKNOWN_SAID, ts=T0 + 135)]
+    ctx = ctx.model_copy(update={"question_log": log,
+                                 "transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+    d = decide(ctx, "qa_silence", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.move == "admits_unknown" and d.reply.log.main_index == 1
+
+
+def test_silence_after_filler_only_since_the_encouragement_still_moves_on():
+    ctx = silent_qa()
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 140, "qa_answer", move="encourage_unknown", source=FIX),
+           _entry(SessionPhase.qa, T0 + 150, "qa_answer", move="unclear", source=FIX)]
+    turns = [*ctx.transcript.turns, TranscriptTurn(role="candidate", content=UNKNOWN_SAID, ts=T0 + 135),
+             TranscriptTurn(role="candidate", content="ừm", ts=T0 + 145)]
+    ctx = ctx.model_copy(update={"question_log": log,
+                                 "transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+    d = decide(ctx, "qa_silence", R7)
+    assert d.reply.log.move == "admits_unknown" and _text(d) == UNKNOWN_ACK + Q1
+
+
+def test_silence_after_a_real_attempt_following_the_encouragement_nudges_as_usual():
+    ctx = silent_qa()
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 140, "qa_answer", move="encourage_unknown", source=FIX)]
+    turns = [*ctx.transcript.turns, TranscriptTurn(role="candidate", content=SHORT_TRY, ts=T0 + 145)]
+    ctx = ctx.model_copy(update={"question_log": log,
+                                 "transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+    d = decide(ctx, "qa_silence", R7)
+    assert d.reply.log.move == "nudge"
+
+
+def test_the_two_encouragements_alternate_across_main_questions():
+    first = decide(qa(Variant.V3, answer=UNKNOWN_SAID), "qa_answer", R7)
+    ctx = qa(Variant.V3, ENC, answer=UNKNOWN_SAID)
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 150, "qa_answer", source=PRE, main_index=1)]
+    second = decide(ctx.model_copy(update={"question_log": log}), "qa_answer", R7)
+    assert second.reply.log.move == "encourage_unknown"
+    assert _text(first) == _enc_text(0) and _text(second) == _enc_text(1) != _text(first)
+
+
+def test_answer_reask_already_said_then_unknown_moves_on_with_no_encouragement():
+    d = decide(qa(Variant.V3, ("answer_reask", FIX), answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_a_lower_the_model_chose_blocks_the_encouragement_too():
+    d = decide(qa(Variant.V3, "lower", answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_a_free_lower_is_no_chance_so_the_encouragement_still_comes():
+    d = decide(qa(Variant.V3, ("lower", GEN, "answers_candidate_question"), answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert d.reply.log.move == "encourage_unknown"
+
+
+def test_announced_last_question_gets_no_encouragement():
+    d = decide(qa(Variant.V3, last=True, answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == LAST + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_time_up_gets_no_encouragement():
+    ctx = qa(Variant.V3, answer=UNKNOWN_SAID).model_copy(update={"qa_time_up": True})
+    d = decide(ctx, "qa_answer", R7)
+    assert d.reply.log.move == "admits_unknown"
+
+
+def test_unknown_on_a_followup_is_encouraged_once_then_the_next_unknown_moves_on():
+    d = decide(qa(Variant.V3, "clarify", answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert d.reply.log.move == "encourage_unknown" and d.reply.log.main_index is None
+    d = decide(qa(Variant.V3, "clarify", ENC, "dig", answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_quota_spent_unknown_is_encouraged_first_too():
+    d = decide(qa(Variant.V3, "clarify", "dig", answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == _enc_text(0) and d.reply.log.move == "encourage_unknown"
+
+
+def test_v1_unknown_is_not_encouraged():
+    assert _text(decide(qa(Variant.V1, answer=UNKNOWN_SAID), "qa_answer", R7)) == Q1
+
+
+def test_unknown_after_move_on_check_still_belongs_to_the_check():
+    d = decide(qa(Variant.V3, ("nudge", GEN), ("move_on_check", FIX), answer=UNKNOWN_SAID), "qa_answer", R7)
+    assert _text(d) == MOVE_ON_ACK + Q1
+
+
+def test_unknown_with_a_hint_request_keeps_its_own_path():
+    d = decide(qa(Variant.V3, "clarify", "dig", answer="em không biết, gợi ý cho em đáp án đi"), "qa_answer", R7)
+    assert _text(d) == HINT_REFUSAL_NEXT + Q1

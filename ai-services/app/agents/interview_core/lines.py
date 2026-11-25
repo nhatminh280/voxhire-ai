@@ -41,6 +41,12 @@ SKIP_REFUSALS = (
     "Bạn thử trả lời theo hiểu biết của mình nhé, chưa đầy đủ cũng được.",
 )
 UNKNOWN_ACK = "Không sao, mình sang câu tiếp theo nhé. "
+# KL: the first "không biết" on a main question (or its follow-ups) is encouraged once instead of moving on; picked by
+# the encouragements already said in Q&A, so two in a row differ (like ``fixed_nudge``)
+ENCOURAGE_UNKNOWN = (
+    "Không sao, bạn thử suy nghĩ thêm một chút, hoặc đoán theo cách bạn hiểu cũng được nhé.",
+    "Bạn cứ thử đoán xem, nói hướng nghĩ của mình cũng được, không cần đúng hoàn toàn đâu.",
+)
 # D4, D5: no content after the quota or an LLM "next": say the question once more, then move on (Claude chọn)
 ANSWER_REASK = "Mình nhắc lại câu hỏi nhé: {main} Bạn cứ trả lời theo cách bạn hiểu là được."
 

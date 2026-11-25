@@ -444,3 +444,14 @@ def test_rejoin_after_answer_reask_reasks_the_bare_main_and_the_reask_stays_sing
     s.send(CandidateSpoke(ts=T0 + 110, text="vẫn là data file thôi"))
     assert s.ctx.question_log[-1].move == "no_answer"  # the one chance was used before the rejoin
     assert s.ctx.transcript.turns[-1].content.startswith(UNKNOWN_ACK)
+
+
+def test_rejoin_after_the_unknown_encouragement_reasks_the_bare_main_and_the_chance_stays_used():
+    # KL: the encouragement holds the pending question like answer_reask: a rejoin re-asks the main, once
+    s, q0, trace = _answered_side_line_then_rejoin("em không biết ạ", "encourage_unknown")
+    assert says(trace) == [REJOIN, q0]
+    assert [q.move for q in s.ctx.question_log].count("encourage_unknown") == 1
+    assert s.ctx.question_log[-1].move == "reask"
+    s.send(CandidateSpoke(ts=T0 + 110, text="em vẫn không biết ạ"))  # the one chance was used before the leave
+    assert s.ctx.question_log[-1].move == "admits_unknown"
+    assert s.ctx.transcript.turns[-1].content.startswith(UNKNOWN_ACK)

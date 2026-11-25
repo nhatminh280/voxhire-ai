@@ -37,7 +37,10 @@ UNACCEPTABLE errors (the release gate needs every one of them to be 0)
   wrong_move_ons   A move to a new main question with no content behind it. After an answer it is wrong when
                    the candidate said fewer than THIN_ANSWER_WORDS (12) words since the previous main
                    question and the move is not the sanctioned ``no_answer`` / ``admits_unknown``. After
-                   silence it is wrong when no nudge came since the previous main question. None when there
+                   silence it is wrong when no nudge came since the previous main question. KL: an
+                   ``encourage_unknown`` line since the previous main question counts as the one extra chance
+                   already given: it is a nudge for the silence rule, and a short real attempt after it is a
+                   normal answer, so the move-on is never wrong. None when there
                    is no checkpoint (reported as "not measured").
   ended_by_error   The checkpoint says ``failed`` or end reason ``agent_failed``. None without checkpoint.
   log_errors       Worker or orchestrator lines at ERROR/CRITICAL level plus lines holding a Traceback. The worker's
@@ -92,6 +95,7 @@ from typing import Any, Iterable
 
 THIN_ANSWER_WORDS = 12  # app/agents/interview_core/policy.py THIN_ANSWER_WORDS
 SANCTIONED_MOVES = frozenset({"no_answer", "admits_unknown"})
+NUDGE_MOVES = frozenset({"nudge", "encourage_unknown"})  # KL: the encouragement counts as the silence nudge
 VAD_MIN_S = 1.0  # shorter segments (a click, a cough) are noise, not a turn
 MATCH_S = 25.0  # a final / a delivery must follow a segment / a final this soon
 CLUSTER_S = 15.0
@@ -583,11 +587,12 @@ def wrong_move_ons(cp: dict | None) -> int | None:
         if prev_main_ts is not None:
             lo, hi = prev_main_ts, r.get("ts") or 0
             if str(r.get("trigger", "")).endswith("silence"):
-                nudged = any(q.get("move") == "nudge" and lo < (q.get("ts") or 0) < hi for q in rows)
+                nudged = any(q.get("move") in NUDGE_MOVES and lo < (q.get("ts") or 0) < hi for q in rows)
                 wrong += 0 if nudged else 1
             else:
                 words = sum(t.get("words", 0) for t in cand if lo < (t.get("ts") or 0) <= hi)
-                if words < THIN_ANSWER_WORDS and r.get("move") not in SANCTIONED_MOVES:
+                encouraged = any(q.get("move") == "encourage_unknown" and lo < (q.get("ts") or 0) < hi for q in rows)
+                if words < THIN_ANSWER_WORDS and r.get("move") not in SANCTIONED_MOVES and not encouraged:
                     wrong += 1
         prev_main_ts = r.get("ts") or 0
     return wrong
