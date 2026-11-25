@@ -1,6 +1,7 @@
 """One Orchestrator-driven interview: room wiring, the tick loop, the leave sequence."""
 import asyncio
 import logging
+import os
 from collections.abc import Callable
 
 from livekit import rtc
@@ -23,7 +24,7 @@ from app.agents.interview.room.wiring import (
     _wire_transcript,
 )
 from app.agents.interview.stt_probe import ProbedSTT
-from app.agents.interview.v2.proctor_v2 import wire_proctoring_v2
+from app.agents.interview.v2.proctor_v2 import LocalProctorFeed, wire_proctoring_v2
 from app.agents.interview.v2.room_v2 import HrMirrorV2
 from app.agents.interview.v2.speakers_v2 import wire_interviewer_presence
 from app.agents.interview.v2.worker_v2 import (
@@ -56,10 +57,13 @@ from app.agents.interview.voice.stt import (
     _vocabulary_handler,
     _whole_turn_client,
 )
+from app.agents.interview.voice.voice_tap import VoiceTap
 from app.asr_fix import phonetic
 from app.config import settings
 from app.infra.backend_client import BackendClient
 from app.orchestrator.config import TimingRules
+from app.proctor.voice import VoiceSensor
+from app.proctor.voice_embed import VoiceEmbedder
 
 logger = logging.getLogger("interview-agent")
 
@@ -103,6 +107,39 @@ async def _leave_orchestrator_room(
     except asyncio.TimeoutError:
         logger.warning("orchestrator candidate_left did not finish in %.0f s", bound)
     ctx.shutdown()
+
+
+async def _build_voice_tap(
+    v2: V2Start | None, agent_speaking: Callable[[], bool]
+) -> tuple[VoiceTap | None, LocalProctorFeed | None]:
+    """The other_voice sensor's tap and its worker-local feed, or ``(None, None)``: only v2 sessions, only when
+    ``proctor_voice_check`` is on and the model loads (a missing / unusable file logs one INFO line in ``load``). The
+    model loads in a thread so the loop never waits for it. Never raises: the session goes on without the sensor."""
+    if v2 is None or not settings.proctor_voice_check:
+        return None, None
+    try:
+        path = settings.proctor_voice_model
+        if not path or not os.path.isfile(path):
+            embedder = VoiceEmbedder.load(path)  # answers None at once (one INFO line): no thread hop, no delay
+        else:
+            embedder = await asyncio.to_thread(VoiceEmbedder.load, path)
+        if embedder is None:
+            return None, None
+        feed = LocalProctorFeed()
+        return VoiceTap(embedder, VoiceSensor(), feed, agent_speaking=agent_speaking), feed
+    except Exception as exc:  # noqa: BLE001 - the sensor is optional
+        logger.warning("voice check: setup failed (%s), other_voice sensor off", type(exc).__name__)
+        return None, None
+
+
+async def _close_voice_tap(tap: VoiceTap | None) -> None:
+    """Close the voice tap (pending embeddings cancelled, vectors dropped, feed closed). Never raises."""
+    if tap is None:
+        return
+    try:
+        await tap.aclose()
+    except Exception as exc:  # noqa: BLE001 - closing: the error that is going on matters more
+        logger.warning("voice check: close failed (%s)", type(exc).__name__)
 
 
 async def _cancel(task: asyncio.Task) -> None:
@@ -217,6 +254,7 @@ async def _run_orchestrator_session(
     # only the probe has the counts: any other STT goes as None (the agent then reads "a FINAL is due" itself). With
     # the report STT the agent turns on the probe's audio keeping (each segment's audio, for the turn's report upload)
     probe = session.stt if isinstance(getattr(session, "stt", None), ProbedSTT) else None
+    voice_tap, local_feed = await _build_voice_tap(v2, agent_busy)  # the other_voice sensor; None when it is off
     voice = OrchestratorVoiceAgent(on_turn, on_drop=driver.note_dropped_transcript,
                                    on_empty=driver.note_segment_empty, on_text=driver.note_user_text,
                                    on_drop_turn=driver.note_dropped_turn, on_lost=driver.note_turn_lost,
@@ -229,7 +267,8 @@ async def _run_orchestrator_session(
                                    quiet_stt=quiet_stt, agent_speaking=agent_busy,
                                    # refs unique in the session: the job id in each (a redispatch restarts the count)
                                    report_stt=report_stt,
-                                   turn_refs=TurnRefs(v2.job_id) if report_stt is not None else None)
+                                   turn_refs=TurnRefs(v2.job_id) if report_stt is not None else None,
+                                   voice_tap=voice_tap)
     closed = asyncio.Event()
     # v2: the proctoring close push (+ worker_closed) starts on its own event, set only AFTER the leave sequence has sent
     # (or skipped) candidate_left: both use the driver's send lock and candidate_left waits for it only 0.5 s
@@ -238,7 +277,8 @@ async def _run_orchestrator_session(
     if v2 is None:
         _wire_proctoring(ctx, closed, backend, interview_id)
     else:  # marks go only to the Orchestrator; the reader of the room's t0 feeds candidate_joined
-        t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, interview_id, driver.send_event, v2.job_id)
+        t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, interview_id, driver.send_event, v2.job_id,
+                                       **({"local": local_feed} if local_feed is not None else {}))
         wire_voice_reports(session, driver, closed)
 
         @ctx.room.on("disconnected")
@@ -413,6 +453,7 @@ async def _run_orchestrator_session(
             driver.mark_ended()
         await _close_turn_stt(turn_stt)
         await _close_quiet_stt(quiet_stt)  # never raises: the error goes on as it was
+        await _close_voice_tap(voice_tap)  # never raises
         await close_report_stt(report_stt)  # never raises (bounded): the requests left are cancelled
         raise
     finally:
@@ -455,5 +496,6 @@ async def _run_orchestrator_session(
     finally:
         await _close_turn_stt(turn_stt)
         await _close_quiet_stt(quiet_stt)  # after the leave: the session (and its stt_node) is gone by now
+        await _close_voice_tap(voice_tap)  # the pending embeddings are cancelled, the vectors dropped
         await close_report_stt(report_stt)
     return True

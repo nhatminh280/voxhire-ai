@@ -94,6 +94,8 @@ class VoiceSensor:
         self._seen = 0
         self._short = 0
         self._pending_dropped = 0
+        self._flips = 0
+        self._largest: _Cluster | None = None
         self._judged = 0
         self._signals = {kind: 0 for kind in SegmentKind}
 
@@ -142,6 +144,7 @@ class VoiceSensor:
             "pending": len(self._pending),
             "pending_dropped": self._pending_dropped,
             "answer_clusters": len(self._clusters),
+            "candidate_flips": self._flips,
             "agent_refs": len(self._agent_refs),
             "enrolled": int(self.enrolled),
         }
@@ -158,6 +161,9 @@ class VoiceSensor:
         else:
             best.add(vec, seg.duration_s)
         largest = max(self._clusters, key=lambda c: c.weight)
+        if self.enrolled and self._largest is not None and largest is not self._largest:
+            self._flips += 1  # the largest voice changed after enrolment: the candidate's voice may have been misread
+        self._largest = largest
         if len(self._clusters) > _MAX_CLUSTERS:  # drop the lightest (oldest on a tie), never the largest
             lightest = min((c for c in self._clusters if c is not largest), key=lambda c: c.weight)
             self._clusters.remove(lightest)

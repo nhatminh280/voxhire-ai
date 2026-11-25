@@ -266,3 +266,23 @@ def test_answer_clusters_capped_and_largest_kept():
     assert s.stats()["answer_clusters"] <= 64
     assert s.add(seg(500, 2.0, eye[0])) == []  # the candidate's cluster survived
     assert len(s.add(seg(502, 2.0, eye[199]))) == 1
+
+
+def test_candidate_flips_counts_largest_cluster_changes_after_enrolment():
+    s = VoiceSensor()
+    t = enroll(s)  # the candidate's cluster is the largest: 12 s
+    assert s.stats()["candidate_flips"] == 0
+    # a second voice grows past the candidate in the answer clusters: the largest changes once, then stays
+    for i in range(5):
+        s.add(seg(t + 3 * i, 3.0, OTHER))
+    assert s.stats()["candidate_flips"] == 1
+    s.add(seg(t + 20, 3.0, OTHER))
+    assert s.stats()["candidate_flips"] == 1
+
+
+def test_candidate_flips_zero_before_enrolment_and_counts_only():
+    s = VoiceSensor()
+    s.add(seg(0, 3.0, OTHER))  # the largest cluster appears: not a flip
+    s.add(seg(3, 5.0, CAND))  # and changes before enrolment: not counted either
+    assert s.stats()["candidate_flips"] == 0
+    assert all(isinstance(v, int) for v in s.stats().values())

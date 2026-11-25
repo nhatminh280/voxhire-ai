@@ -236,6 +236,8 @@ class LocalProctorFeed:
 
     The voice path may emit before ``wire_proctoring_v2`` attaches its handler: up to ``MAX_BUFFERED`` signals wait
     and are delivered on ``attach``. After ``close`` everything is dropped. A handler error never reaches the emitter.
+
+    Event-loop only: not thread-safe. Call ``emit`` from the event loop thread (never from an executor function).
     """
 
     MAX_BUFFERED = 50
@@ -243,6 +245,7 @@ class LocalProctorFeed:
     def __init__(self) -> None:
         self._handler: Callable[[str, float, str | None], None] | None = None
         self._buffer: list[tuple[str, float, str | None]] = []
+        self._dropped = 0  # signals emitted before ``attach`` that did not fit the buffer
         self._closed = False
 
     def emit(self, kind: str, ts: float, level: str | None = None) -> None:
@@ -252,6 +255,8 @@ class LocalProctorFeed:
         if self._handler is None:
             if len(self._buffer) < self.MAX_BUFFERED:
                 self._buffer.append((kind, ts, level))
+            else:
+                self._dropped += 1
             return
         self._deliver(self._handler, kind, ts, level)
 
@@ -260,15 +265,22 @@ class LocalProctorFeed:
         if self._closed:
             return
         self._handler = handler
+        self._log_dropped()
         pending, self._buffer = self._buffer, []
         for kind, ts, level in pending:
             self._deliver(handler, kind, ts, level)
 
     def close(self) -> None:
         """Drop the buffer and the handler; later signals are ignored."""
+        self._log_dropped()
         self._closed = True
         self._handler = None
         self._buffer = []
+
+    def _log_dropped(self) -> None:
+        if self._dropped:
+            logger.warning("proctoring local feed: %d signals dropped before a handler was attached", self._dropped)
+            self._dropped = 0
 
     @staticmethod
     def _deliver(handler: Callable[[str, float, str | None], None], kind: str, ts: float, level: str | None) -> None:
@@ -410,7 +422,7 @@ def wire_proctoring_v2(
         _publish_count(force=True)
 
     def _record(
-        kind: str, severity: str, server_ts: object, browser_ts: object, level: str | None
+        kind: str, severity: str, server_ts: float | None, browser_ts: float | None, level: str | None
     ) -> None:
         # shared by relayed packets and worker-local signals: the book, HR live messages and the push
         nonlocal last_kind

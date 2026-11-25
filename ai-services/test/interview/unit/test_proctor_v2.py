@@ -352,6 +352,29 @@ def test_feed_buffers_before_attach():
     assert got[-1] == ("other_voice", 2000.0, "vua") and len(got) == 51
 
 
+def test_feed_logs_a_count_when_the_pre_attach_buffer_dropped_signals(caplog):
+    caplog.set_level(logging.WARNING, logger="interview-agent")
+    feed = LocalProctorFeed()
+    for i in range(55):
+        feed.emit("other_voice", 1000.0 + i, "cao")
+    feed.attach(lambda *a: None)
+    msgs = [r.getMessage() for r in caplog.records if "dropped" in r.getMessage()]
+    assert len(msgs) == 1 and "5" in msgs[0]
+    quiet = LocalProctorFeed()
+    quiet.emit("other_voice", 1000.0, "cao")
+    quiet.attach(lambda *a: None)  # nothing dropped: nothing logged
+    assert len([r for r in caplog.records if "dropped" in r.getMessage()]) == 1
+
+
+def test_feed_logs_dropped_count_at_close_when_never_attached(caplog):
+    caplog.set_level(logging.WARNING, logger="interview-agent")
+    feed = LocalProctorFeed()
+    for i in range(52):
+        feed.emit("other_voice", 1000.0 + i, "cao")
+    feed.close()
+    assert len([r for r in caplog.records if "dropped" in r.getMessage()]) == 1
+
+
 def test_feed_drops_after_close():
     feed = LocalProctorFeed()
     got: list = []

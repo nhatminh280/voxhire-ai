@@ -4,7 +4,7 @@ import dataclasses
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from livekit import rtc
 from livekit.agents import (
@@ -29,6 +29,9 @@ from app.contracts import ASR_MAX_RAW, AsrSegment
 from app.infra.stt import build_stt
 from app.infra.tts import build_tts
 from app.orchestrator.utterance import is_hallucination, is_unclear
+
+if TYPE_CHECKING:
+    from app.agents.interview.voice.voice_tap import VoiceTap
 
 logger = logging.getLogger("interview-agent")
 
@@ -104,7 +107,8 @@ class OrchestratorVoiceAgent(Agent):
                  turn_refs: TurnRefs | None = None,
                  on_lost: Callable[[], None] | None = None,
                  quiet_stt: QuietTranscriber | None = None,
-                 agent_speaking: Callable[[], bool] | None = None) -> None:
+                 agent_speaking: Callable[[], bool] | None = None,
+                 voice_tap: "VoiceTap | None" = None) -> None:
         super().__init__(instructions="")
         # ``on_turn(text)``; with a ``fixer`` it is ``on_turn(text, asr)`` (what the fixer changed, or None); with the
         # report STT each turn also gets ``ref=`` (the name its later ``transcript_revised`` uses)
@@ -161,6 +165,10 @@ class OrchestratorVoiceAgent(Agent):
         self._agent_epoch = 0  # one more at every time the AI starts speaking (seen in the tap): same use
         self._agent_was_speaking = False
         self._quiet_failed: set[str] = set()  # quiet-check calls that raised once (logged once each)
+        # other_voice sensor (``voice_tap``): a passive tap on the candidate's frames, the VAD's START / END and the AI's
+        # TTS frames. It changes nothing the agent does; None: none (see ``_feed_voice``, ``tts_node``).
+        self._voice_tap = voice_tap
+        self._voice_failed: set[str] = set()  # tap calls that raised once (logged once each)
         if turn_stt is not None and fixer is not None:  # the whole turn is fixed in its own run, before the commit
             self._turn_stt_do("use_fix", self._fix_whole)
 
@@ -307,6 +315,41 @@ class OrchestratorVoiceAgent(Agent):
                 self._on_quiet_region(region)
             yield frame
 
+    def _voice_do(self, name: str, *args) -> None:  # noqa: ANN002
+        """Call the voice tap (event loop only). The tap guards itself; this is the second net: a bug there must never
+        break the audio or a turn, one warning per call name."""
+        tap = self._voice_tap
+        if tap is None:
+            return
+        try:
+            getattr(tap, name)(*args)
+        except Exception as exc:  # noqa: BLE001
+            if name not in self._voice_failed:
+                self._voice_failed.add(name)
+                logger.warning("voice tap %s failed: %s", name, type(exc).__name__)
+
+    async def _feed_voice(self, audio) -> AsyncIterator:  # noqa: ANN001
+        """The candidate audio, unchanged, each frame also seen by the voice tap. Composes with the other taps."""
+        async for frame in audio:
+            self._voice_do("push", frame, time.monotonic())
+            yield frame
+
+    async def _feed_agent_voice(self, frames) -> AsyncIterator:  # noqa: ANN001
+        """The AI's TTS frames, unchanged, each also seen by the voice tap (its reference voice)."""
+        try:
+            async for frame in frames:
+                self._voice_do("agent_frame", frame)
+                yield frame
+        finally:
+            close = getattr(frames, "aclose", None)
+            if close is not None:
+                await close()
+
+    def tts_node(self, text, model_settings):  # noqa: ANN001, ANN201
+        """As ``Agent.tts_node``; with a voice tap its frames also pass the tap on their way (nothing is changed)."""
+        frames = Agent.default.tts_node(self, text, model_settings)
+        return frames if self._voice_tap is None else self._feed_agent_voice(frames)
+
     @property
     def quiet_in_flight(self) -> int:
         """1 while a quiet-check request runs (the driver counts it as an STT request in flight), else 0."""
@@ -327,6 +370,9 @@ class OrchestratorVoiceAgent(Agent):
                 or (probe is not None and probe.in_flight > 0) or self._fix_or_words_on_way()):
             return
         self._quiet_running = True
+        if self._voice_tap is not None:  # the region's sound also goes to the voice sensor (never learns from it)
+            now = time.monotonic()
+            self._voice_do("quiet_region", frames, now - sum(f.samples_per_channel / f.sample_rate for f in frames), now)
         self._spawn(self._quiet_check(frames, self._segment_epoch, self._agent_epoch))
 
     async def _quiet_check(self, frames: list[rtc.AudioFrame], epoch: int, agent_epoch: int) -> None:
@@ -633,6 +679,9 @@ class OrchestratorVoiceAgent(Agent):
 
         Quiet check (only with a ``quiet_stt``): every audio frame also goes to the QuietCheck, each START / END too.
 
+        Voice tap (only with a ``voice_tap``): every audio frame, each START / END and each quiet-check region also go to
+        the other_voice sensor's tap, which only copies references and never waits (the embedding runs in a thread).
+
         Report STT: each FINAL with words takes its segment's audio from the probe (its result number, read before
         anything is awaited); a kept FINAL carries it, a dropped one lets it go.
         """
@@ -643,6 +692,8 @@ class OrchestratorVoiceAgent(Agent):
                 logger.info(line)
 
         source = audio if self._turn_stt is None else self._feed_turn_stt(audio)
+        if self._voice_tap is not None:  # the voice sensor's tap, next to the others
+            source = self._feed_voice(source)
         if self._quiet is not None:  # the quiet check's tap, next to the whole-turn one
             source = self._feed_quiet(source)
         if self._segment_stt is not None:  # a new stream: results counted for an earlier one never come here
@@ -658,12 +709,14 @@ class OrchestratorVoiceAgent(Agent):
                         self._speech_open_at = self._activity_at = time.monotonic()
                         self._segment_epoch += 1
                         self._quiet_do("speech_started")
+                        self._voice_do("speech_started", time.monotonic())
                         self._turn_stt_do("speech_started")
                         _log(meter.start())
                     elif ev.type == stt.SpeechEventType.END_OF_SPEECH:
                         self._speech_open_at, self._activity_at = None, time.monotonic()
                         self._end_gen, self._final_due = self._turn_gen, True
                         self._quiet_do("speech_ended")
+                        self._voice_do("speech_ended", time.monotonic())
                         self._turn_stt_do("speech_ended")
                         _log(meter.end())
                 text = ev if isinstance(ev, str) else (
@@ -701,6 +754,7 @@ class OrchestratorVoiceAgent(Agent):
             # stt_node goes on with the same LiveKit turn, and the session close resets it (``clear_undelivered``)
             self._speech_open_at, self._final_due = None, False
             self._quiet_do("speech_ended")  # no segment is open: the quiet check must not stay shut for the next stream
+            self._voice_do("speech_ended", time.monotonic())  # an open voice segment ends with its stream
             _log(meter.close())
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:  # noqa: ANN001
