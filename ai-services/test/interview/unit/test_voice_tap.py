@@ -25,8 +25,11 @@ from app.agents.interview.voice.voice_tap import (
     AGENT_ECHO_TAIL_S,
     AGENT_REF_S,
     MAX_EMBED_S,
+    PRE_START_S,
+    VAD_END_SILENCE_S,
     VoiceTap,
 )
+from app.agents.interview.voice.quiet_check import END_QUIET_S, PRE_ROLL_S
 from app.proctor.voice import SegmentKind, VoiceSensor
 from test.interview.integration.test_orchestrator_wiring import _Driver, _Rig
 from test.interview.unit.test_quiet_check import make_frame
@@ -191,14 +194,25 @@ def _frames(secs: float, rate: int = 48000, frame_s: float = 0.02) -> list[rtc.A
     return out
 
 
+TAIL = VAD_END_SILENCE_S  # the VAD ends a segment this long after the speech stopped
+
+
 def _speak(tap: VoiceTap, t: float, secs: float, rate: int = 48000) -> float:
-    """One VAD segment of ``secs`` seconds starting at mono ``t`` (frames every 20 ms); returns the END time."""
+    """One VAD segment holding ``secs`` seconds of speech (plus the VAD's trailing silence) starting at mono ``t``
+    (frames every 20 ms); returns the END time."""
     tap.speech_started(t)
-    for i, f in enumerate(_frames(secs, rate), start=1):
+    for i, f in enumerate(_frames(secs + TAIL, rate), start=1):
         tap.push(f, t + i * 0.02)
-    end = t + secs
+    end = t + secs + TAIL
     tap.speech_ended(end)
     return end
+
+
+def _region(tap: VoiceTap, start: float, speech: float = 1.2) -> float:
+    """A quiet-check region holding ``speech`` seconds of sound (with its pre-roll and quiet tail), starting at ``start``."""
+    frames = _frames(PRE_ROLL_S + speech + END_QUIET_S)
+    tap.quiet_region(frames, None, start + sum(f.samples_per_channel / f.sample_rate for f in frames))
+    return start + sum(f.samples_per_channel / f.sample_rate for f in frames)
 
 
 # ---------- through the stt_node ----------
@@ -226,12 +240,12 @@ async def test_segment_kinds_answer_vs_agent_speaking(monkeypatch):
     tap, _, sensor, _ = _tap(speaking=agent, max_queue=10)
     on, off = (lambda: setattr(agent, "on", True)), (lambda: setattr(agent, "on", False))
     items = [
-        5, _ev(_S), 150, _ev(_E),  # 1: the AI is silent: answer
-        on, 3, _ev(_S), 150, _ev(_E),  # 2: the AI speaks when it starts: agent_speaking
-        off, 200, _ev(_S), 150, _ev(_E),  # 3: the AI stopped 2 s before (> the tail): answer
-        on, 5, _ev(_S), 50, on, 100, off, _ev(_E),  # 4: the AI starts speaking inside the segment: agent_speaking
-        100, _ev(_S), 150, _ev(_E),  # 5: starts 1 s after the AI stopped (< the tail): agent_speaking
-        200, _ev(_S), 150, _ev(_E),  # 6: 2 s after: answer
+        5, _ev(_S), 205, _ev(_E),  # 1: the AI is silent: answer
+        on, 3, _ev(_S), 205, _ev(_E),  # 2: the AI speaks when it starts: agent_speaking
+        off, 200, _ev(_S), 205, _ev(_E),  # 3: the AI stopped 2 s before (> the tail): answer
+        on, 5, _ev(_S), 50, on, 155, off, _ev(_E),  # 4: the AI starts speaking inside the segment: agent_speaking
+        100, _ev(_S), 205, _ev(_E),  # 5: starts 1 s after the AI stopped (< the tail): agent_speaking
+        200, _ev(_S), 205, _ev(_E),  # 6: 2 s after: answer
     ]
     assert AGENT_ECHO_TAIL_S == 1.5
     _script(monkeypatch, items)
@@ -239,12 +253,12 @@ async def test_segment_kinds_answer_vs_agent_speaking(monkeypatch):
     await _settle(tap)
     A, G = SegmentKind.answer, SegmentKind.agent_speaking
     assert [s.kind for s in sensor.segs] == [A, G, A, G, G, A]
-    assert all(s.duration_s > 1.0 for s in sensor.segs)
+    assert all(s.duration_s >= 1.0 for s in sensor.segs)
     await tap.aclose()
 
 
 async def test_quiet_region_becomes_quiet_segment(monkeypatch):
-    tap, _, sensor, _ = _tap()
+    tap, embedder, sensor, _ = _tap()
     called_at: list[float] = []  # the simulated time the region was handed over (synchronously, inside the frame loop)
     original = tap.quiet_region
     tap.quiet_region = lambda *a, **k: (called_at.append(CLOCK.t), original(*a, **k))[1]
@@ -260,28 +274,48 @@ async def test_quiet_region_becomes_quiet_segment(monkeypatch):
     [seg] = sensor.segs
     region_s = sum(f.samples_per_channel / f.sample_rate for f in quiet.calls[0])
     assert seg.kind == SegmentKind.quiet
-    assert seg.duration_s == pytest.approx(region_s)
-    assert seg.start_ts == pytest.approx(WALL_OFFSET + called_at[0] - region_s, abs=0.02)
+    # the duration is the sound itself, not the region (its pre-roll and quiet tail are not speech) ...
+    assert seg.duration_s == pytest.approx(region_s - PRE_ROLL_S - END_QUIET_S)
+    assert seg.duration_s < 1.0 and embedder.calls == []  # 0.6 s of sound in a 2 s region: counted, never judged
+    # ... and it starts where the sound starts: the region's start plus its pre-roll
+    assert seg.start_ts == pytest.approx(WALL_OFFSET + called_at[0] - region_s + PRE_ROLL_S, abs=0.02)
+    await tap.aclose()
+
+
+async def test_quiet_region_with_long_enough_sound_is_judged_on_the_sound_only(monkeypatch):
+    tap, embedder, sensor, _ = _tap()
+    parts = [(-90.0, 120), (LOUD, 130), (-90.0, 140)]  # 1.3 s of sound: the region holds 1.3 + 0.3 + 1.2 s
+    _script(monkeypatch, [sum(n for _, n in parts)])
+    voice = _voice([], tap, quiet_stt=FakeQuiet())
+    await _drive(voice, 0, parts)
+    while voice._tasks:
+        await asyncio.wait_for(asyncio.gather(*list(voice._tasks)), 2.0)
+    await _settle(tap)
+    [seg] = sensor.segs
+    assert seg.kind == SegmentKind.quiet and seg.duration_s == pytest.approx(1.3, abs=0.15)
+    assert abs(embedder.calls[0][0] - seg.duration_s * RATE) < 0.02 * RATE  # only the sound was embedded
     await tap.aclose()
 
 
 async def test_wall_time_is_segment_start(monkeypatch):
     tap, _, sensor, _ = _tap()
     marks: list[float] = []
-    items = [7, lambda: marks.append(CLOCK.t), _ev(_S), 250, _ev(_E), 30]
+    items = [40, lambda: marks.append(CLOCK.t), _ev(_S), 305, _ev(_E), 30]
     _script(monkeypatch, items)
     await _drive(_voice([], tap), _total(items))
     await _settle(tap)
     [seg] = sensor.segs
-    # read when the segment ended, moved back by its length: the START moment, not the END or the embedding time
-    assert seg.start_ts == pytest.approx(WALL_OFFSET + marks[0], abs=1e-6)
-    assert seg.duration_s == pytest.approx(2.5, abs=0.03)
+    # read when the segment ended, moved back by its length: the START moment (and the PRE_START_S kept before it), not
+    # the END or the embedding time
+    assert seg.start_ts == pytest.approx(WALL_OFFSET + marks[0] - PRE_START_S, abs=0.02)
+    # speech time: the 3.05 s between START and END, 0.3 s kept from before START, minus the VAD's trailing silence
+    assert seg.duration_s == pytest.approx(3.05 + PRE_START_S - TAIL, abs=0.03)
     await tap.aclose()
 
 
 async def test_stream_end_closes_an_open_segment(monkeypatch):
     tap, _, sensor, _ = _tap()
-    items = [5, _ev(_S), 150]  # no END: the stream ends (the stt_node's finally)
+    items = [5, _ev(_S), 250]  # no END: the stream ends (the stt_node's finally)
     _script(monkeypatch, items)
     await _drive(_voice([], tap), _total(items))
     await _settle(tap)
@@ -354,7 +388,7 @@ async def test_signal_emitted_to_feed():
     await _settle(tap)
     [(kind, ts, level)] = feed.emitted
     assert (kind, level) == ("other_voice", "cao")
-    assert ts == pytest.approx(wall() - 2.0, abs=0.05)  # the segment's start on the wall clock
+    assert ts == pytest.approx(wall() - (2.0 + TAIL), abs=0.05)  # the segment's start on the wall clock
     await tap.aclose()
 
 
@@ -363,7 +397,7 @@ async def test_signal_emitted_to_feed():
 async def _scenario(monkeypatch, tap: VoiceTap | None, **voice_kw):
     """Three VAD segments, each followed by its FINAL; the turns delivered the way LiveKit commits them."""
     got: list = []
-    items = [20, _ev(_S), 150, _ev(_E), _fin("em chào anh"), 20, _ev(_S), 150, _ev(_E), _fin("em làm backend"),
+    items = [20, _ev(_S), 205, _ev(_E), _fin("em chào anh"), 20, _ev(_S), 205, _ev(_E), _fin("em làm backend"),
              20, _ev(_S), 90, _ev(_E), _fin("dạ")]
     _script(monkeypatch, items)
     CLOCK.t = 1000.0
@@ -451,6 +485,94 @@ async def test_embedder_always_gets_16k_int16_and_at_most_the_first_6_s():
     await tap.aclose()
 
 
+async def test_padded_sound_is_not_judged_but_real_speech_is():
+    """A 0.5 s sound inside a 1.05 s VAD segment (it ends 0.55 s after the speech) is a short sound: never embedded.
+    1.2 s of speech in the same kind of segment is judged on the speech, with a duration of 1.2 s."""
+    embedder = FakeEmbedder()
+    tap, _, sensor, _ = _tap(embedder, max_queue=10)
+    t = _speak(tap, 0.0, 0.5)
+    assert embedder.calls == [] and sensor.segs[0].duration_s == pytest.approx(0.5, abs=0.03)
+    _speak(tap, t + 1.0, 1.2)
+    await _settle(tap)
+    assert len(embedder.calls) == 1 and abs(embedder.calls[0][0] - 1.2 * RATE) < 0.03 * RATE  # the silence is cut
+    assert sensor.segs[1].duration_s == pytest.approx(1.2, abs=0.03)
+    await tap.aclose()
+
+
+async def test_vad_trailing_silence_comes_from_the_constructor():
+    tap, embedder, sensor, _ = _tap(vad_tail_s=0.8)
+    tap.speech_started(0.0)
+    for i, f in enumerate(_frames(2.0), start=1):
+        tap.push(f, i * 0.02)
+    tap.speech_ended(2.0)
+    await _settle(tap)
+    assert sensor.segs[0].duration_s == pytest.approx(1.2, abs=0.03)
+    await tap.aclose()
+
+
+async def test_frames_before_start_are_kept_and_the_start_moves_back():
+    tap, embedder, sensor, _ = _tap()
+    for i, f in enumerate(_frames(1.0), start=1):  # sound before the START that arrives late
+        tap.push(f, i * 0.02)
+    tap.speech_started(1.0)
+    for i, f in enumerate(_frames(1.0 + TAIL), start=1):
+        tap.push(f, 1.0 + i * 0.02)
+    end = 1.0 + 1.0 + TAIL
+    tap.speech_ended(end)
+    await _settle(tap)
+    [seg] = sensor.segs
+    assert seg.duration_s == pytest.approx(1.0 + PRE_START_S, abs=0.03)  # the ring is PRE_START_S, not the whole second
+    assert seg.start_ts == pytest.approx(wall() - (1.0 + TAIL) - PRE_START_S, abs=0.03)
+    assert abs(embedder.calls[0][0] - (1.0 + PRE_START_S) * RATE) < 0.03 * RATE
+    await tap.aclose()
+
+
+async def test_quiet_region_near_the_ai_is_agent_speaking():
+    agent = Agent_()
+    tap, embedder, sensor, _ = _tap(speaking=agent, max_queue=10)
+    agent.on = True
+    t = 0.0
+    for f in _frames(1.0):  # the AI speaks for 1 s
+        t += 0.02
+        tap.push(f, t)
+    agent.on = False
+    ai_stopped = t
+    for f in _frames(1.0):  # then 1 s of the candidate's silence
+        t += 0.02
+        tap.push(f, t)
+    _region(tap, t)  # a region starting about 1 s after the AI stopped: inside the echo tail
+    for f in _frames(2.0):  # 2 s more: past the tail
+        t += 0.02
+        tap.push(f, t)
+    _region(tap, t)
+    await _settle(tap)
+    assert [s.kind for s in sensor.segs] == [SegmentKind.agent_speaking, SegmentKind.quiet]
+    assert t - ai_stopped > AGENT_ECHO_TAIL_S
+    await tap.aclose()
+
+
+async def test_quiet_region_timing_and_ai_heard_during_it():
+    agent = Agent_()
+    tap, _, sensor, _ = _tap(speaking=agent)
+    t = 0.0
+    for f in _frames(3.0):
+        t += 0.02
+        tap.push(f, t)
+    frames = _frames(PRE_ROLL_S + 1.2 + END_QUIET_S)
+    total = sum(f.samples_per_channel / f.sample_rate for f in frames)
+    tap.quiet_region(frames, None, t + total)  # start unknown: the tap works it out inside its guard
+    await _settle(tap)
+    [seg] = sensor.segs
+    assert seg.kind == SegmentKind.quiet and seg.duration_s == pytest.approx(1.2, abs=0.01)
+    assert seg.start_ts == pytest.approx(wall() - total + PRE_ROLL_S, abs=1e-6)
+    agent.on = True  # the AI is heard while a region is handed over
+    tap.push(_frames(0.02)[0], t + 10)
+    tap.quiet_region(frames, t + 4.0, t + 4.0 + total)
+    await _settle(tap)
+    assert sensor.segs[1].kind == SegmentKind.agent_speaking
+    await tap.aclose()
+
+
 async def test_short_segment_is_not_embedded_only_counted():
     embedder = FakeEmbedder()
     tap, _, sensor, _ = _tap(embedder)
@@ -468,7 +590,7 @@ async def test_multichannel_frames_are_downmixed():
         tap.push(f, (i + 1) * 0.02)
     tap.speech_ended(2.0)
     await _settle(tap)
-    assert embedder.calls[0][1] == RATE and abs(embedder.calls[0][0] - 2 * RATE) < 0.03 * RATE
+    assert embedder.calls[0][1] == RATE and abs(embedder.calls[0][0] - (2.0 - TAIL) * RATE) < 0.03 * RATE
     await tap.aclose()
 
 
@@ -489,7 +611,7 @@ async def test_embed_queue_bounded(caplog, gate):
     gate.set()
     await _settle(tap)
     assert len(sensor.segs) == 1 + 4
-    assert [round(s.start_ts) for s in sensor.segs[1:]] == [round(x) - 2 for x in starts[-4:]]  # the newest four
+    assert [round(s.start_ts, 2) for s in sensor.segs[1:]] == [round(x - 2.0 - TAIL, 2) for x in starts[-4:]]  # newest four
     assert sum("queue full" in r.getMessage() for r in caplog.records) == 1  # one warning, the count at the end
     caplog.set_level(logging.INFO, logger=LOGGER)
     await tap.aclose()
@@ -531,6 +653,27 @@ async def test_close_cancels_the_worker_waiting_in_the_executor(gate):
     gate.set()
 
 
+async def test_aclose_does_not_swallow_a_cancel_aimed_at_the_caller():
+    tap, _, sensor, feed = _tap()
+
+    async def stubborn():  # a worker that takes a while to give way to its own cancel
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.3)
+
+    tap._task = asyncio.create_task(stubborn())
+    await asyncio.sleep(0)
+    closing = asyncio.create_task(tap.aclose())
+    await asyncio.sleep(0.05)  # aclose is waiting for the worker
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    assert closing.cancelled()
+    assert feed.closed and tap._sensor is None  # the cleanup still ran
+    await asyncio.sleep(0.4)
+
+
 async def test_enrolling_without_ai_reference_warns_once(caplog):
     caplog.set_level(logging.WARNING, logger=LOGGER)
     tap, _, _, _ = _tap(FakeEmbedder([CAND]), VoiceSensor())
@@ -560,47 +703,86 @@ def _v2():
     return SimpleNamespace(view={"mode": "ai"}, job_id="job-1")
 
 
-async def test_tap_off_when_model_missing(monkeypatch):
+@pytest.fixture
+def model_file(tmp_path, monkeypatch):
+    """A model path that exists (the load itself is faked) and the switch on."""
+    path = tmp_path / "model.onnx"
+    path.write_bytes(b"x")
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_model", str(path))
+    return str(path)
+
+
+async def test_no_load_when_the_model_is_missing(monkeypatch):
+    seen: list = []
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
     monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "")
-    assert await voice_session._build_voice_tap(_v2(), lambda: False) == (None, None)
-    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: None))
-    assert await voice_session._build_voice_tap(_v2(), lambda: False) == (None, None)
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or None))
+    assert voice_session._start_voice_load(_v2()) == (None, None)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "/no/such/model.onnx")
+    assert voice_session._start_voice_load(_v2()) == (None, None)
+    assert seen == ["", "/no/such/model.onnx"]  # ``load`` is asked synchronously (it only logs one line)
 
 
-async def test_tap_off_for_v1_and_when_switched_off(monkeypatch):
+async def test_tap_off_for_v1_and_when_switched_off(monkeypatch, model_file):
     loaded: list = []
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: loaded.append(path) or FakeEmbedder()))
-    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
-    assert await voice_session._build_voice_tap(None, lambda: False) == (None, None)  # v1 / legacy: unchanged
+    assert voice_session._start_voice_load(None) == (None, None)  # v1 / legacy: unchanged
     monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
-    assert await voice_session._build_voice_tap(_v2(), lambda: False) == (None, None)
+    assert voice_session._start_voice_load(_v2()) == (None, None)
     assert loaded == []  # the model is not even loaded
 
 
-async def test_tap_on_when_the_model_loads(monkeypatch, tmp_path):
-    model = tmp_path / "model.onnx"
-    model.write_bytes(b"x")  # a file that exists: the load goes to a thread
-    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
-    monkeypatch.setattr(voice_session.settings, "proctor_voice_model", str(model))
+async def test_tap_on_when_the_model_loads(monkeypatch, model_file):
     seen: list = []
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: seen.append(path) or FakeEmbedder()))
-    tap, feed = await voice_session._build_voice_tap(_v2(), lambda: False)
-    assert isinstance(tap, VoiceTap) and isinstance(feed, LocalProctorFeed) and seen == [str(model)]
+    load, feed = voice_session._start_voice_load(_v2())
+    assert isinstance(feed, LocalProctorFeed)
+    session = SimpleNamespace(vad=SimpleNamespace(min_silence_duration=0.8))
+    tap = await voice_session._finish_voice_tap(load, feed, lambda: False, session)
+    assert isinstance(tap, VoiceTap) and seen == [model_file]
+    assert tap._vad_tail_s == 0.8  # read from the session's VAD
     await tap.aclose()
     assert feed.emit("other_voice", 1.0, "cao") is None  # closed with the tap
 
 
-async def test_tap_setup_error_leaves_the_session_alone(monkeypatch, caplog):
-    caplog.set_level(logging.WARNING, logger=LOGGER)
-    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
+def test_vad_tail_comes_from_the_session_vad():
+    assert voice_session._vad_tail_s(SimpleNamespace(vad=SimpleNamespace(min_silence_duration=0.7))) == 0.7
+    assert voice_session._vad_tail_s(SimpleNamespace(vad=None)) == VAD_END_SILENCE_S
+    assert voice_session._vad_tail_s(SimpleNamespace()) == VAD_END_SILENCE_S
+    assert voice_session._vad_tail_s(SimpleNamespace(vad=SimpleNamespace(min_silence_duration=None))) == VAD_END_SILENCE_S
+
+
+async def test_slow_or_failing_load_means_sensor_off(monkeypatch, model_file, caplog, gate):
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: gate.wait(5) and FakeEmbedder()))
+    load, feed = voice_session._start_voice_load(_v2())
+    assert await voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()) is None
+    assert load.cancelled() or load.done()
+    assert any("not ready" in r.getMessage() for r in caplog.records)
+    assert feed.emit("other_voice", 1.0, "cao") is None  # the unused feed was closed
+    gate.set()
 
     def boom(path):
         raise RuntimeError("loader")
 
     monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(boom))
-    assert await voice_session._build_voice_tap(_v2(), lambda: False) == (None, None)
-    assert any("setup failed (RuntimeError)" in r.getMessage() for r in caplog.records)
+    load, feed = voice_session._start_voice_load(_v2())
+    assert await voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()) is None
+    assert any("load failed (RuntimeError)" in r.getMessage() for r in caplog.records)
+
+
+async def test_cancel_while_waiting_for_the_model_cancels_the_load(monkeypatch, model_file, gate):
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda path: gate.wait(5) and FakeEmbedder()))
+    load, feed = voice_session._start_voice_load(_v2())
+    waiting = asyncio.create_task(voice_session._finish_voice_tap(load, feed, lambda: False, SimpleNamespace()))
+    await asyncio.sleep(0.05)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert load.cancelled()  # nothing left waiting
+    gate.set()
 
 
 async def test_close_voice_tap_never_raises(caplog):
@@ -639,11 +821,12 @@ class _V2Driver(_Driver):
         self.ended = True
 
 
-async def _run_v2_session(monkeypatch, *, loader) -> tuple[dict, list]:
-    """One v2 session that ends at once; returns the keyword args ``wire_proctoring_v2`` got and the voice agent."""
+def _v2_rig(monkeypatch, *, loader, view=None):
+    """A v2 session on fakes; returns ``(rig, wired kwargs, agents built, closed quiet clients, start of the run)``."""
     rig = _Rig(monkeypatch)
     wired: dict = {}
     agents: list = []
+    closed_quiet: list = []
     monkeypatch.setattr(voice_session, "OrchestratorDriver",
                         lambda client, backend, iid, **kw: setattr(rig, "driver", _V2Driver(rig.log, kw)) or rig.driver)
     monkeypatch.setattr(voice_session, "wire_proctoring_v2", lambda *a, **kw: wired.update(kw) or (lambda: 1.0))
@@ -651,6 +834,12 @@ async def _run_v2_session(monkeypatch, *, loader) -> tuple[dict, list]:
     monkeypatch.setattr(voice_session, "HrMirrorV2", lambda room, sid: SimpleNamespace(on_view=None, republish=lambda: None))
     monkeypatch.setattr(voice_session, "wire_interviewer_presence", lambda *a, **k: None)
     monkeypatch.setattr(voice_session, "candidate_present", lambda room, sid: True)
+    monkeypatch.setattr(voice_session, "_build_quiet_stt", lambda language: "quiet-client")
+
+    async def close_quiet(client):
+        closed_quiet.append(client)
+
+    monkeypatch.setattr(voice_session, "_close_quiet_stt", close_quiet)
 
     async def view_now(room, sid, view, fetch, closed, on_absent=None):
         closed.set()  # nothing to run: the session ends right after the start
@@ -664,22 +853,73 @@ async def _run_v2_session(monkeypatch, *, loader) -> tuple[dict, list]:
     monkeypatch.setattr(voice_session, "OrchestratorVoiceAgent",
                         lambda *a, **kw: agents.append(original(*a, **kw)) or agents[-1])
     v2 = SimpleNamespace(view={"state": "scheduled", "mode": "ai"}, client=object(), event_ids=object(), job_id="job-1")
-    task = asyncio.create_task(_run_orchestrator_session(rig.ctx, rig.metadata, None, v2))
-    assert await asyncio.wait_for(task, 5.0) is True
+    run = lambda: asyncio.create_task(_run_orchestrator_session(rig.ctx, rig.metadata, None, v2))  # noqa: E731
+    return rig, wired, agents, closed_quiet, run
+
+
+async def _run_v2_session(monkeypatch, *, loader) -> tuple[dict, list]:
+    """One v2 session that ends at once; returns the keyword args ``wire_proctoring_v2`` got and the voice agent."""
+    _, wired, agents, _, run = _v2_rig(monkeypatch, loader=loader)
+    assert await asyncio.wait_for(run(), 5.0) is True
     return wired, agents
 
 
 async def test_tap_off_when_model_missing_wire_proctoring_gets_no_local_feed(monkeypatch):
-    wired, agents = await _run_v2_session(monkeypatch, loader=lambda path: None)
+    wired, agents = await _run_v2_session(monkeypatch, loader=lambda path: None)  # the model path is empty here
     assert "local" not in wired
     assert agents[0]._voice_tap is None
 
 
-async def test_tap_on_wires_the_feed_and_closes_it_with_the_session(monkeypatch):
+async def test_tap_on_wires_the_feed_and_closes_it_with_the_session(monkeypatch, model_file):
     wired, agents = await _run_v2_session(monkeypatch, loader=lambda path: FakeEmbedder())
     tap = agents[0]._voice_tap
     assert isinstance(tap, VoiceTap) and isinstance(wired["local"], LocalProctorFeed)
     assert tap._closed and tap._sensor is None  # closed on the way out: the vectors are gone
+
+
+async def test_slow_model_load_leaves_the_session_unchanged(monkeypatch, model_file, gate):
+    monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 0.1)
+    started = asyncio.get_running_loop().time()
+    wired, agents = await _run_v2_session(monkeypatch, loader=lambda path: gate.wait(5) and FakeEmbedder())
+    assert asyncio.get_running_loop().time() - started < 2.0  # it did not wait for the load
+    assert agents[0]._voice_tap is None  # sensor off; the feed given to the wiring is idle and closed
+    wired["local"].emit("other_voice", 1.0, "cao")
+    gate.set()
+
+
+async def test_exit_through_an_error_closes_the_tap_and_the_clients(monkeypatch, model_file):
+    rig, wired, agents, closed_quiet, run = _v2_rig(monkeypatch, loader=lambda path: FakeEmbedder())
+
+    async def broken(*a, **k):
+        raise RuntimeError("the view failed")
+
+    monkeypatch.setattr(voice_session, "await_candidate_view", broken)
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(run(), 5.0)
+    tap = agents[0]._voice_tap
+    assert isinstance(tap, VoiceTap) and tap._closed and tap._sensor is None
+    assert closed_quiet == ["quiet-client"]
+
+
+async def test_cancel_during_the_model_load_leaks_nothing(monkeypatch, model_file, gate):
+    monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 30.0)
+    rig, wired, agents, closed_quiet, run = _v2_rig(monkeypatch, loader=lambda path: gate.wait(5) and FakeEmbedder())
+    loads: list = []
+    original = voice_session._start_voice_load
+    monkeypatch.setattr(voice_session, "_start_voice_load", lambda v2: loads.append(original(v2)) or loads[-1])
+    task = run()
+    for _ in range(100):  # the session waits for the model, after the connect
+        await asyncio.sleep(0.02)
+        if "connect" in rig.log:
+            break
+    await asyncio.sleep(0.1)
+    assert not task.done() and not loads[0][0].done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert loads[0][0].cancelled()  # the load task is gone with the session
+    assert closed_quiet == ["quiet-client"]  # the STT client was closed on the way out
+    gate.set()
 
 
 @pytest.mark.skipif(not os.environ.get("VOICE_TAP_REAL_RESAMPLER"), reason="starts livekit's native runtime (see FakeResampler)")

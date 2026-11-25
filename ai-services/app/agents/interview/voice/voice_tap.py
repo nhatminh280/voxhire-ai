@@ -16,8 +16,14 @@ Hard rules (the audio path and every turn must be identical with the sensor off 
   carry counts and durations only.
 
 Segment kinds (a ruling): ``agent_speaking`` when the segment overlaps the AI's playback at any time or starts within
-``AGENT_ECHO_TAIL_S`` after the AI stopped (its echo can still be in the mic); ``answer`` otherwise; a quiet-check
-region is ``quiet``.
+``AGENT_ECHO_TAIL_S`` after the AI stopped (its echo can still be in the mic); ``answer`` otherwise. A quiet-check
+region is ``quiet``, unless the AI was heard during it or within ``AGENT_ECHO_TAIL_S`` before it (then ``agent_speaking``:
+low-level sound right after the AI is most likely its echo; such segments are judged the same but never teach the voice).
+
+Durations are SPEECH time, not the window the VAD / quiet check hands over: a VAD segment ends ``vad_tail_s`` after the
+speech stopped (silero ``min_silence_duration``) and its START comes late, so ``PRE_START_S`` of frames before START are
+kept and the trailing silence is cut; a quiet-check region carries ``PRE_ROLL_S`` before and ``END_QUIET_S`` after the
+sound, both cut. The 1 s rule and the embedded audio use that speech time only.
 """
 import asyncio
 import logging
@@ -32,6 +38,7 @@ import numpy as np
 from livekit import rtc
 
 from app.agents.interview.v2.proctor_v2 import LocalProctorFeed
+from app.agents.interview.voice.quiet_check import END_QUIET_S, PRE_ROLL_S
 from app.proctor.voice import SegmentKind, VoiceSegment, VoiceSensor
 from app.proctor.voice_embed import TARGET_RATE, VoiceEmbedder
 
@@ -41,6 +48,8 @@ AGENT_ECHO_TAIL_S = 1.5  # a segment starting this soon after the AI stopped may
 MAX_EMBED_S = 6.0  # only the first part of a longer segment is embedded; the duration given to the sensor stays real (Claude chọn)
 AGENT_REF_S = 12.0  # the AI's reference voice is taken from the first this-much of its TTS audio (Claude chọn)
 AGENT_CHUNK_S = 3.0  # ... cut into chunks of this length, one reference each (Claude chọn)
+PRE_START_S = 0.3  # frames kept from before a VAD START (it comes late: min_speech_duration, a running STT request) (Claude chọn)
+VAD_END_SILENCE_S = 0.55  # the VAD's trailing silence when the session's VAD does not say (silero min_silence_duration)
 _EPS = 1e-6
 
 
@@ -61,19 +70,22 @@ def _embed_pool() -> ThreadPoolExecutor:
 class _Job(NamedTuple):
     kind: SegmentKind | None  # None: an AI reference chunk
     start_ts: float
-    duration_s: float
+    duration_s: float  # speech time (what the sensor gets)
     frames: list[rtc.AudioFrame]
+    skip_s: float = 0.0  # audio cut from the start of ``frames`` before embedding
+    embed_s: float | None = None  # at most this much is embedded
 
 
 def _duration(frame: rtc.AudioFrame) -> float:
     return frame.samples_per_channel / frame.sample_rate
 
 
-def to_pcm16k(frames: list[rtc.AudioFrame], max_s: float | None = None) -> np.ndarray:
+def to_pcm16k(frames: list[rtc.AudioFrame], max_s: float | None = None, skip_s: float = 0.0) -> np.ndarray:
     """Mono int16 PCM at ``TARGET_RATE`` from frames of any rate / channel count (the one rate the embedder ever sees).
 
     Runs of frames with the same format are resampled with ``rtc.AudioResampler``; a 16 kHz mono run is used as is.
-    Raises on no audio. Meant for the executor (it touches no shared state)."""
+    ``skip_s`` seconds are cut from the start, then at most ``max_s`` are kept. Raises on no audio. Meant for the
+    executor (it touches no shared state)."""
     parts: list[np.ndarray] = []
     run: list[rtc.AudioFrame] = []
 
@@ -104,7 +116,7 @@ def to_pcm16k(frames: list[rtc.AudioFrame], max_s: float | None = None) -> np.nd
     flush_run()
     if not parts:
         raise ValueError("no audio")
-    pcm = np.concatenate(parts)
+    pcm = np.concatenate(parts)[int(skip_s * TARGET_RATE):]
     return pcm if max_s is None else pcm[: int(max_s * TARGET_RATE)]
 
 
@@ -127,6 +139,7 @@ class VoiceTap:
         agent_speaking: Callable[[], bool],
         clock: Callable[[], float] = time.time,
         max_queue: int = 4,
+        vad_tail_s: float = VAD_END_SILENCE_S,
     ) -> None:
         self._embedder = embedder
         self._sensor: VoiceSensor | None = sensor
@@ -134,6 +147,7 @@ class VoiceTap:
         self._agent_speaking = agent_speaking
         self._clock = clock
         self._max_queue = max(1, max_queue)
+        self._vad_tail_s = max(0.0, vad_tail_s)  # a VAD segment's trailing silence (cut from its speech time)
         self._jobs: deque[_Job] = deque()  # candidate segments waiting to be embedded (bounded)
         self._agent_jobs: deque[_Job] = deque()  # the AI's reference chunks (at most AGENT_REF_S / AGENT_CHUNK_S)
         self._task: asyncio.Task | None = None
@@ -150,8 +164,11 @@ class VoiceTap:
         self._start_mono = 0.0
         self._overlap = False
         self._seg_frames: list[rtc.AudioFrame] = []
-        self._seg_total_s = 0.0  # every frame of the open segment
-        self._seg_stored_s = 0.0  # ... of which kept (the first MAX_EMBED_S)
+        self._seg_total_s = 0.0  # every frame of the open segment (the pre-START ring included)
+        self._seg_stored_s = 0.0  # ... of which kept (enough for the first MAX_EMBED_S of speech)
+        self._ring: deque[tuple[rtc.AudioFrame, float]] = deque()  # the last PRE_START_S before a START (by reference)
+        self._ring_s = 0.0
+        self._seg_pre_s = 0.0  # ... of the open segment's frames, those from before its START
         # AI side
         self._agent_buf: list[rtc.AudioFrame] = []
         self._agent_buf_s = 0.0
@@ -171,9 +188,11 @@ class VoiceTap:
         """The VAD closed its segment (or the stream ended): the segment goes to the embedding queue."""
         self._guarded("speech_ended", self._speech_ended, now_mono)
 
-    def quiet_region(self, frames: list[rtc.AudioFrame], start_mono: float, now_mono: float | None = None) -> None:
-        """A quiet-check region (sound the VAD missed) that began at ``start_mono``; ``now_mono`` defaults to the last
-        frame's time."""
+    def quiet_region(
+        self, frames: list[rtc.AudioFrame], start_mono: float | None, now_mono: float | None = None
+    ) -> None:
+        """A quiet-check region (sound the VAD missed) that began at ``start_mono`` (None: ``now_mono`` minus its
+        length); ``now_mono`` defaults to the last frame's time."""
         self._guarded("quiet_region", self._quiet_region, frames, start_mono, now_mono)
 
     def agent_frame(self, frame: rtc.AudioFrame) -> None:
@@ -191,17 +210,17 @@ class VoiceTap:
             if task is not None and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-        except BaseException:  # noqa: BLE001 - closing: nothing may stop the rest
-            pass
-        self._jobs.clear()
-        self._agent_jobs.clear()
-        self._seg_frames, self._agent_buf, self._open = [], [], False
-        sensor, self._sensor = self._sensor, None
-        if sensor is not None:
-            stats = self._guarded("stats", sensor.stats) or {}
-            stats = {**stats, "queue_dropped": self._dropped, "embed_failed": self._embed_failures}
-            logger.info("voice check: session end, %s", " ".join(f"{k}={v}" for k, v in stats.items()))
-        self._guarded("feed.close", self._feed.close)
+        finally:  # also when the caller itself is cancelled here: the cleanup is synchronous, the cancel goes on
+            self._jobs.clear()
+            self._agent_jobs.clear()
+            self._seg_frames, self._agent_buf, self._open = [], [], False
+            self._ring.clear()
+            sensor, self._sensor = self._sensor, None
+            if sensor is not None:
+                stats = self._guarded("stats", sensor.stats) or {}
+                stats = {**stats, "queue_dropped": self._dropped, "embed_failed": self._embed_failures}
+                logger.info("voice check: session end, %s", " ".join(f"{k}={v}" for k, v in stats.items()))
+            self._guarded("feed.close", self._feed.close)
 
     # ----- internals -----
 
@@ -231,11 +250,15 @@ class VoiceTap:
             return
         self._last_mono = now
         self._poll_agent(now)
-        if not self._open:
-            return
         dur = _duration(frame)
+        if not self._open:  # the last PRE_START_S, by reference: a START comes late and would lose the head
+            self._ring.append((frame, dur))
+            self._ring_s += dur
+            while len(self._ring) > 1 and self._ring_s - self._ring[0][1] >= PRE_START_S:
+                self._ring_s -= self._ring.popleft()[1]
+            return
         self._seg_total_s += dur
-        if self._seg_stored_s < MAX_EMBED_S:  # past it the rest would never be embedded: not kept
+        if self._seg_stored_s < MAX_EMBED_S + self._vad_tail_s:  # past it the rest is never embedded: not kept
             self._seg_frames.append(frame)
             self._seg_stored_s += dur
 
@@ -249,7 +272,10 @@ class VoiceTap:
         tail = self._agent_seen is not None and now - self._agent_seen < AGENT_ECHO_TAIL_S
         self._open, self._start_mono = True, now
         self._overlap = self._agent_now or tail
-        self._seg_frames, self._seg_total_s, self._seg_stored_s = [], 0.0, 0.0
+        self._seg_frames = [f for f, _ in self._ring]
+        self._seg_total_s = self._seg_stored_s = self._seg_pre_s = self._ring_s
+        self._ring.clear()
+        self._ring_s = 0.0
 
     def _speech_ended(self, now: float) -> None:
         if self._closed or not self._open:
@@ -257,29 +283,41 @@ class VoiceTap:
         self._last_mono = now
         self._poll_agent(now)
         frames, total, start, overlap = self._seg_frames, self._seg_total_s, self._start_mono, self._overlap
+        pre_s = self._seg_pre_s
         self._open, self._seg_frames, self._seg_total_s, self._seg_stored_s = False, [], 0.0, 0.0
         if total <= 0.0 or not frames:
             return
         kind = SegmentKind.agent_speaking if overlap else SegmentKind.answer
-        self._submit(kind, self._wall_start(now, start), total, frames)
+        speech_s = total - self._vad_tail_s  # the VAD ends its segment this long after the speech stopped
+        self._submit(kind, self._wall_start(now, start) - pre_s, speech_s, frames)
 
-    def _quiet_region(self, frames: list[rtc.AudioFrame], start: float, now: float | None) -> None:
+    def _quiet_region(self, frames: list[rtc.AudioFrame], start: float | None, now: float | None) -> None:
         if self._closed or not frames:
             return
         now = self._last_mono if now is None else now
         total = sum(_duration(f) for f in frames)
-        self._submit(SegmentKind.quiet, self._wall_start(now, start), total, frames)
+        if start is None:
+            start = 0.0 if now is None else now - total
+        # the region carries PRE_ROLL_S before the sound and END_QUIET_S of quiet after it: neither is speech
+        speech_s = total - PRE_ROLL_S - END_QUIET_S
+        seen = self._agent_seen
+        near_ai = self._agent_now or (seen is not None and seen > start - AGENT_ECHO_TAIL_S)
+        kind = SegmentKind.agent_speaking if near_ai else SegmentKind.quiet
+        self._submit(kind, self._wall_start(now, start) + PRE_ROLL_S, speech_s, frames, skip_s=PRE_ROLL_S)
 
     def _wall_start(self, now: float | None, start: float) -> float:
         """Wall-clock time of a moment that was ``now - start`` seconds ago."""
         return self._clock() - (0.0 if now is None else now - start)
 
-    def _submit(self, kind: SegmentKind, start_ts: float, total: float, frames: list[rtc.AudioFrame]) -> None:
+    def _submit(
+        self, kind: SegmentKind, start_ts: float, speech_s: float, frames: list[rtc.AudioFrame], skip_s: float = 0.0
+    ) -> None:
         sensor = self._sensor
         if sensor is None:
             return
-        if total < sensor.min_segment_s:  # the sensor never judges it: no embedding, it is only counted
-            self._sensor_add(VoiceSegment(start_ts, total, kind, np.zeros(1, dtype=np.float32)))
+        speech_s = max(0.0, speech_s)
+        if speech_s < sensor.min_segment_s:  # the sensor never judges it: no embedding, it is only counted
+            self._sensor_add(VoiceSegment(start_ts, speech_s, kind, np.zeros(1, dtype=np.float32)))
             return
         if len(self._jobs) >= self._max_queue:  # the embedder is behind: the oldest check is lost
             self._jobs.popleft()
@@ -287,7 +325,7 @@ class VoiceTap:
             if self._dropped == 1:
                 logger.warning("voice check: embedding queue full, dropping the oldest segment (max %d)",
                                self._max_queue)
-        self._jobs.append(_Job(kind, start_ts, total, frames))
+        self._jobs.append(_Job(kind, start_ts, speech_s, frames, skip_s, min(speech_s, MAX_EMBED_S)))
         self._ensure_worker()
 
     def _agent_frame(self, frame: rtc.AudioFrame) -> None:
@@ -319,7 +357,7 @@ class VoiceTap:
             else:
                 return
             try:
-                vector = await loop.run_in_executor(_embed_pool(), self._embed, job.frames)
+                vector = await loop.run_in_executor(_embed_pool(), self._embed, job)
             except Exception as exc:  # noqa: BLE001 - a failing embedder only loses this check
                 self._embed_failures += 1
                 if "embed" not in self._failed:
@@ -335,9 +373,10 @@ class VoiceTap:
             else:
                 self._sensor_add(VoiceSegment(job.start_ts, job.duration_s, job.kind, vector))
 
-    def _embed(self, frames: list[rtc.AudioFrame]) -> np.ndarray:
-        """Executor thread: 16 kHz int16 PCM (the first ``MAX_EMBED_S`` s) -> vector. Touches nothing shared."""
-        return self._embedder.embed(to_pcm16k(frames, MAX_EMBED_S), TARGET_RATE)
+    def _embed(self, job: _Job) -> np.ndarray:
+        """Executor thread: 16 kHz int16 PCM of the job's speech (at most ``MAX_EMBED_S``) -> vector. Touches nothing
+        shared."""
+        return self._embedder.embed(to_pcm16k(job.frames, job.embed_s, job.skip_s), TARGET_RATE)
 
     def _sensor_add(self, seg: VoiceSegment) -> None:
         sensor = self._sensor

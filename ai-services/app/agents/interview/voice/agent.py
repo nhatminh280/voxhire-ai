@@ -315,6 +315,10 @@ class OrchestratorVoiceAgent(Agent):
                 self._on_quiet_region(region)
             yield frame
 
+    def set_voice_tap(self, tap: "VoiceTap | None") -> None:
+        """Attach the voice tap once it is ready (the model loads in the background); before the session starts."""
+        self._voice_tap = tap
+
     def _voice_do(self, name: str, *args) -> None:  # noqa: ANN002
         """Call the voice tap (event loop only). The tap guards itself; this is the second net: a bug there must never
         break the audio or a turn, one warning per call name."""
@@ -371,8 +375,7 @@ class OrchestratorVoiceAgent(Agent):
             return
         self._quiet_running = True
         if self._voice_tap is not None:  # the region's sound also goes to the voice sensor (never learns from it)
-            now = time.monotonic()
-            self._voice_do("quiet_region", frames, now - sum(f.samples_per_channel / f.sample_rate for f in frames), now)
+            self._voice_do("quiet_region", frames, None, time.monotonic())  # the tap works out the start, guarded
         self._spawn(self._quiet_check(frames, self._segment_epoch, self._agent_epoch))
 
     async def _quiet_check(self, frames: list[rtc.AudioFrame], epoch: int, agent_epoch: int) -> None:
