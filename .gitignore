@@ -36,4 +36,5 @@ tmp/
 # AI service (ai-services) — local and runtime files
 .local/
 ai-services/logs/
+ai-services/.venv
 ai-services/evaluation/qa_flow/out/
