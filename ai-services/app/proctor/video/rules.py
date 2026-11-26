@@ -38,20 +38,17 @@ class VideoRules:
     face_min_score: float = 0.6  # (Claude chọn) ... and with at least this detector score
     multi_face_min_s: float = 2.0  # (Claude chọn) two or more faces for at least this long make an event
     static_face_s: float = 30.0  # (Claude chọn) a face track present this long and hardly moving is a poster
-    static_face_move_rel: float = 0.15  # (Claude chọn) its 90th-percentile centre drift, divided by its median face height,
-    #                                     must stay below this. Relative, not absolute: a distant live face is small, and
-    #                                     2 % of the frame is within what a seated person holds; a poster's drift is
-    #                                     detector jitter only (about 0.02 of its height), a live head 0.1-0.2.
-    static_face_first_s: float = 10.0  # (Claude chọn) a track first seen more than this after the first face frame of the
-    #                                    phase is never static: a poster is there from the start, a person walks in
-    static_match_dist: float = 0.04  # (Claude chọn) max centre jump (frame fractions) between frames of one track
+    static_face_move_rel: float = 0.05  # (Claude chọn) the track's 90th-percentile drift from its median centre, divided
+    #                                     by its median face height, must stay below this to be static. Real people, even
+    #                                     very still ones, jitter well above 0.05 of their face height; a photo or poster
+    #                                     only shows detector jitter (about 0.02). Known limit: an extremely still human
+    #                                     (< 0.05 h) is taken as static; Task 7 measures it.
     static_size_ratio: float = 2.0  # (Claude chọn) a face joins a track only if its height is within this ratio
     static_drift_pct: float = 90.0  # (Claude chọn) percentile of the drift used (robust against a few jittery frames)
-    static_track_keep_s: float = 60.0  # (Claude chọn) a short track unseen this long is dropped (keeps matching cheap)
-    static_candidate_tie_frac: float = 0.9  # (Claude chọn) tracks with at least this share of the most frames tie for
-    #                                          "the candidate" (the track with the most frames, never static)
-    static_candidate_sole_frac: float = 0.5  # (Claude chọn) secondary guard: a still track that was the only face this
-    #                                          share of its time is the candidate (e.g. its track broke after a lean)
+    track_link_rel: float = 0.5  # (Claude chọn) a face joins the previous frame's track when its centre is within this
+    #                              x the track's median face height (Chebyshev)
+    track_link_gap_rel: float = 1.0  # (Claude chọn) the same after a dropout (up to track_gap_s)
+    track_gap_s: float = 2.0  # (Claude chọn) a track unseen longer than this cannot be linked again
     # phone
     phone_min_score: float = 0.5  # (Claude chọn)
     phone_k: int = 2  # (Claude chọn) at least k of the last n detector results above phone_min_score
@@ -69,6 +66,7 @@ class VideoRules:
     gaze_down_long_s: float = 15.0  # (Claude chọn) one gaze_down this long becomes a counted gaze_down_sustained
     gaze_down_window_s: float = 300.0  # (Claude chọn) rolling window for the share of time spent looking down
     gaze_down_frac: float = 0.20  # (Claude chọn) share of that window that makes gaze_down_sustained
+    gaze_down_min_run_s: float = 0.5  # (Claude chọn) only runs of down frames at least this long feed that window (no blinks)
     # presence / light / freeze
     face_absent_s: float = 5.0  # (Claude chọn)
     low_light_mean: float = 40.0  # (Claude chọn) median brightness (0-255) below this: "low_light", not "face_absent"
@@ -257,30 +255,31 @@ class _Track:
     """A face followed across frames by nearest centre."""
 
     def __init__(self, tid: int, box: FaceBox):
-        self.id, self.h = tid, box.h
+        self.id = tid
         self.cx, self.cy = _center(box)
-        self.first_ts = self.last_ts = 0.0
+        self.last_ts = 0.0
         self.presence_s = 0.0
-        self.frames = 0
-        self.sole = 0  # frames where it was the only valid face
         self.centers: list[tuple[float, float]] = []
         self.heights: list[float] = []
+
+    @property
+    def median_h(self) -> float:
+        return median(self.heights[-15:])  # recent faces: the size follows the person leaning in or out
 
 
 class _MultipleFaces(_SegmentRule):
     """Two or more valid faces (h >= face_min_h, score >= face_min_score) for >= multi_face_min_s of hit time; flicker up
     to flicker_s is tolerated; ends after flicker_s with fewer than two.
 
-    Static faces (posters): every valid face is linked into a track by nearest centre (within static_match_dist and a
-    height ratio of static_size_ratio, size order irrelevant). A track is a poster when it is present >= static_face_s,
-    its static_drift_pct percentile of centre drift (Chebyshev, from its median centre) divided by its median face height is
-    < static_face_move_rel, it first appeared within static_face_first_s of the phase's first face frame, and it was NOT
-    mostly the only face in the frame (>= static_candidate_sole_frac of its time: a still candidate whose track broke).
-    The candidate, the track with the most frames among those there from the start (`_candidate`), is never static. This is
-    judged over the whole session in `finish`. Known limit: an accomplice who is in view from the start and holds still is
-    indistinguishable from a poster and is reported uncounted. Each raw event is then re-cut on the faces left after removing poster
-    tracks: the parts with >= 2 left are normal counted events; if none is left but posters were involved, the raw event is
-    reported with details.static=True, counted False.
+    Static faces (posters): every valid face is linked to a track of the previous frame when its centre is within
+    track_link_rel x the track's median face height (track_link_gap_rel after a dropout of up to track_gap_s) and its height
+    is within static_size_ratio; assignment is greedy by distance, one face per track, so size order does not matter. One
+    rule only: a track present >= static_face_s whose static_drift_pct percentile of centre drift (Chebyshev, from its
+    median centre) divided by its median face height is < static_face_move_rel is static (a photo or poster, wherever and
+    whenever it appears). This is judged over the whole session in `finish`. Each raw event is then re-cut on the faces
+    left after removing static tracks: the parts with >= 2 left are normal counted events; if fewer than 2 are left in every
+    part but static faces were involved, the raw event is reported with details.static=True, counted False.
+    Known limit: an extremely still human (< static_face_move_rel of the face height) is taken as static.
     """
 
     def __init__(self, rules, out):
@@ -290,14 +289,11 @@ class _MultipleFaces(_SegmentRule):
         self._next_id = 0
         self._ids: dict[float, list[tuple[int, FaceBox]]] = {}  # frames with 2+ valid faces: (track id, box)
         self._raw: list[_Span] = []
-        self._first_face_ts: float | None = None  # the phase's first frame with a valid face
 
     def condition(self, f):
         return len(_valid_faces(f, self.rules)) >= 2
 
     def feed(self, f, period):
-        if self._first_face_ts is None and _valid_faces(f, self.rules):
-            self._first_face_ts = f.ts
         pairs = self._assign(f, _valid_faces(f, self.rules), period)
         if len(pairs) >= 2:
             self._ids[f.ts] = pairs
@@ -305,15 +301,18 @@ class _MultipleFaces(_SegmentRule):
 
     def _assign(self, f: FrameFeatures, faces: list[FaceBox], period: float) -> list[tuple[int, FaceBox]]:
         r = self.rules
-        self._tracks = [t for t in self._tracks if f.ts - t.last_ts <= r.static_track_keep_s
-                        or t.presence_s >= r.static_face_s]
+        self._tracks = [t for t in self._tracks if f.ts - t.last_ts <= r.track_gap_s or t.presence_s >= r.static_face_s]
         options = []
         for fi, b in enumerate(faces):
             cx, cy = _center(b)
             for t in self._tracks:
+                gap = f.ts - t.last_ts
+                if gap > r.track_gap_s + _EPS:
+                    continue
+                rel = r.track_link_rel if gap <= 1.5 * period else r.track_link_gap_rel
+                h = t.median_h
                 d = max(abs(cx - t.cx), abs(cy - t.cy))
-                ratio = b.h / t.h if t.h > 0 else math.inf
-                if d <= r.static_match_dist and 1.0 / r.static_size_ratio <= ratio <= r.static_size_ratio:
+                if d <= rel * h + _EPS and 1.0 / r.static_size_ratio <= b.h / h <= r.static_size_ratio:
                     options.append((d, fi, t.id))
         options.sort()
         taken_f, taken_t, link = set(), set(), {}
@@ -329,14 +328,11 @@ class _MultipleFaces(_SegmentRule):
                 t = by_id[link[fi]]
             else:
                 t = _Track(self._next_id, b)
-                t.first_ts = f.ts
                 self._next_id += 1
                 self._tracks.append(t)
             t.cx, t.cy = _center(b)
-            t.h, t.last_ts = b.h, f.ts
+            t.last_ts = f.ts
             t.presence_s += period
-            t.frames += 1
-            t.sole += len(faces) == 1
             t.centers.append((t.cx, t.cy))
             t.heights.append(b.h)
             pairs.append((t.id, b))
@@ -349,33 +345,12 @@ class _MultipleFaces(_SegmentRule):
         """The track's drift percentile from its median centre, divided by its median face height."""
         mx, my = median(c[0] for c in t.centers), median(c[1] for c in t.centers)
         drift = _percentile([max(abs(c[0] - mx), abs(c[1] - my)) for c in t.centers], self.rules.static_drift_pct)
-        return drift / median(t.heights) if t.heights else math.inf
-
-    def _late(self, t: _Track) -> bool:
-        return self._first_face_ts is None or t.first_ts - self._first_face_ts > self.rules.static_face_first_s + _EPS
-
-    def _candidate(self) -> int | None:
-        """The candidate's track: the one with the most frames among the tracks there from the start. Tracks within
-        static_candidate_tie_frac of the maximum are ties (a poster has more frames than a candidate who drops out now and
-        then); a tie goes to the track that moves more (a poster only jitters), then to the larger sole-face share."""
-        r = self.rules
-        cands = [t for t in self._tracks if not self._late(t)]
-        if not cands:
-            return None
-        top = max(t.frames for t in cands)
-        near = [t for t in cands if t.frames >= r.static_candidate_tie_frac * top - _EPS]
-        return max(near, key=lambda t: (self._rel_drift(t), t.sole / t.frames, -t.id)).id
+        return drift / median(t.heights)
 
     def _poster_ids(self) -> set[int]:
-        r, ids, candidate = self.rules, set(), self._candidate()
-        for t in self._tracks:
-            if t.id == candidate or self._late(t):
-                continue  # the candidate is never static; a face that walked in after the start is not a poster
-            if t.presence_s < r.static_face_s - _EPS or t.sole >= r.static_candidate_sole_frac * t.frames:
-                continue
-            if self._rel_drift(t) < r.static_face_move_rel:
-                ids.add(t.id)
-        return ids
+        r = self.rules
+        return {t.id for t in self._tracks
+                if t.presence_s >= r.static_face_s - _EPS and self._rel_drift(t) < r.static_face_move_rel}
 
     def _emit(self, span: _Span, faces_of, static: bool, posters: int = 0) -> None:
         hits = span.hits
@@ -702,14 +677,32 @@ class _Gaze(_Rule):
             if down:
                 self._down.append(_Down(ev.start_ts, ev.end_ts, ev.confidence, [f.ts for f in hits]))
 
+    def _down_runs(self) -> list[tuple[float, float]]:
+        """The off-and-down frames that sit in runs of consecutive frames at least gaze_down_min_run_s long: single-frame
+        readings (blinks, noise) do not feed the sustained-down window."""
+        r, out, run = self.rules, [], []
+
+        def close_run():
+            if sum(p for _, p in run) >= r.gaze_down_min_run_s - _EPS:
+                out.extend(run)
+
+        for ts, period in self._down_frames:
+            if run and ts - run[-1][0] > 1.5 * period + _EPS:
+                close_run()
+                run = []
+            run.append((ts, period))
+        close_run()
+        return out
+
     def _sustained(self) -> None:
         """gaze_down_sustained: one gaze_down >= gaze_down_long_s, or down time >= gaze_down_frac of any rolling
         gaze_down_window_s. The window sums the period of every off-and-down frame (not only frames inside an entered
         gaze_down event), so many short glances down add up. Overlapping triggers merge into one event. Confidence: the
         entered event's own confidence for a "long" trigger; 1.0 when a "frequent" trigger is involved (every counted
         frame met the down condition)."""
-        r, frames = self.rules, self._down_frames
+        r = self.rules
         pad = r.frame_period_s
+        frames = self._down_runs()
         episodes: list[list] = []  # [start, end, reasons, confidences of long members]
         for d in self._down:
             if d.end - d.start + pad >= r.gaze_down_long_s - _EPS:
