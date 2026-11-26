@@ -25,7 +25,10 @@ from ..security import Actor, actor
 router = APIRouter(prefix="/api/room", tags=["room"])
 SEVERITY = {"gaze_away": "high", "multiple_faces": "high", "phone_detected": "high", "tab_switch": "medium",
             "secondary_monitor": "medium", "device_change": "medium", "key_shortcut": "low", "paste_large": "medium",
-            "detection_unsupported": "low"}
+            "detection_unsupported": "low",
+            # found by the server video check (services.run_server_proctor)
+            "video_frozen": "high", "face_absent": "medium", "recording_gap": "medium", "speech_during_oa": "medium",
+            "other_voice": "medium", "gaze_down_sustained": "medium", "gaze_down": "low", "low_light": "low"}
 FRAME_KINDS = ("gaze_away", "multiple_faces", "phone_detected")
 
 

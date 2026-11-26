@@ -390,7 +390,7 @@ def evidence_ctx(db, s: PhaseSession) -> dict:
     lines = [{"speaker": l.speaker, "role": l.role, "text": l.text, "t": l.t}
              for l in db.scalars(select(TranscriptLine).where(TranscriptLine.session_id == s.id).order_by(TranscriptLine.t))]
     ctx = {"type": s.type, "mode": s.mode, "language": s.case.language, "position": s.case.position,
-           "events": evs, "transcript": lines}
+           "events": evs, "transcript": lines, "server_checking": bool((s.live or {}).get("server_checking"))}
     if s.type == "oa":
         ctx["oa"] = (s.oa_state or {}).get("result")
     elif s.type == "screening":
@@ -422,6 +422,9 @@ def run_post_session(sid: str, wait_s: float = 0):
             s = db.get(PhaseSession, sid)
             if s is None:
                 return
+            checking = server_proctor_enabled(s)
+            if checking:  # the report says "server check running" from its first moment
+                s.live = {**(s.live or {}), "server_checking": True}
             try:
                 ctx = evidence_ctx(db, s)
                 rep = evaluator.evaluate({**ctx, "session_id": s.id, "jd_text": s.case.jd_text}) if ai_assist(s) else evaluator.manual(ctx)
@@ -437,9 +440,220 @@ def run_post_session(sid: str, wait_s: float = 0):
             touch(s.case)
             case_id = s.case_id
         events.publish("report_ready", case_id=case_id, session_id=sid)
+        if checking:  # a separate job, after the report is out: it never delays it
+            start_server_proctor(sid)
         schedule_rollup(case_id)
     except Exception:  # noqa: BLE001
         logger.exception("post-session job failed for %s", sid)
+
+
+# ─── server video check (after the report; ai-services /bridge/proctor/analyze) ──────────────────────────────────────
+
+SERVER_PROCTOR_POLL_S = 10   # seconds between looks at the parts' status
+SERVER_PROCTOR_WAIT_S = 180  # give up waiting for a part to be `ready` after this long
+SERVER_THUMBS = 3            # thumbnails per server event
+_sleep = time.sleep          # replaced in tests
+_SP_LOCK = threading.Lock()
+_SP_ACTIVE: set[str] = set()  # sessions whose job is running in this process
+_SP_AGAIN: set[str] = set()   # a late part arrived while the job was running: one more pass
+
+
+def server_proctor_enabled(s: PhaseSession) -> bool:
+    """Phase 1/3, proctoring on, consent given, bridge configured (screening is never checked)."""
+    return (s.type in ("oa", "interview") and (s.structure or {}).get("proctoring", "standard") != "off"
+            and s.consent_at is not None and bool(config.AI_SERVICES_URL and config.AI_BRIDGE_KEY))
+
+
+def _server_proctor_running(sid: str) -> bool:
+    with _SP_LOCK:
+        return sid in _SP_ACTIVE
+
+
+def start_server_proctor(sid: str):
+    threading.Thread(target=run_server_proctor, args=(sid,), daemon=True).start()
+
+
+def run_server_proctor(sid: str, poll_s: float = SERVER_PROCTOR_POLL_S, wait_s: float = SERVER_PROCTOR_WAIT_S) -> None:
+    """Ask ai-services to re-check the phase's recorded video; store the server events and checks, make thumbnails, refresh
+    the report's integrity part. One job per session at a time: a second call while it runs only queues one more pass."""
+    with _SP_LOCK:
+        if sid in _SP_ACTIVE:
+            _SP_AGAIN.add(sid)
+            return
+        _SP_ACTIVE.add(sid)
+    try:
+        while True:
+            _server_proctor_pass(sid, poll_s, wait_s)
+            with _SP_LOCK:
+                if sid not in _SP_AGAIN:
+                    _SP_ACTIVE.discard(sid)
+                    return
+                _SP_AGAIN.discard(sid)
+    except BaseException:
+        with _SP_LOCK:
+            _SP_ACTIVE.discard(sid)
+            _SP_AGAIN.discard(sid)
+        raise
+
+
+def _part_view(p: RecordingPart) -> dict:
+    end = p.ended_at or p.last_chunk_at
+    return {"id": p.id, "path": f"{p.session_id}/rec/{p.id}.webm", "started_at": ts(p.started_at), "ended_at": ts(end)}
+
+
+def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
+    with db_session() as db:
+        s = db.get(PhaseSession, sid)
+        if s is None or not server_proctor_enabled(s):
+            return
+        s.live = {**(s.live or {}), "server_checking": True}
+    not_checked: list[str] = ["server_video"]
+    coverage: dict = {}
+    try:
+        waited = 0.0
+        while True:
+            with db_session() as db:
+                parts = [p for p in db.scalars(select(RecordingPart).where(RecordingPart.session_id == sid)
+                                               .order_by(RecordingPart.started_at)) if p.status != "deleted"]
+                busy = any(p.status != "ready" for p in parts)
+            if not busy or waited >= wait_s:
+                break
+            _sleep(poll_s)
+            waited += poll_s
+        with _SP_LOCK:
+            _SP_AGAIN.discard(sid)  # a part that finished before this point is in the request below
+        with db_session() as db:
+            s = db.get(PhaseSession, sid)
+            ready = [_part_view(p) for p in db.scalars(select(RecordingPart).where(
+                RecordingPart.session_id == sid, RecordingPart.status == "ready").order_by(RecordingPart.started_at))]
+            browser = [e for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid))
+                       if (e.details or {}).get("source") != "server"]
+            payload = {"session_id": sid, "phase": s.type,
+                       "started_at": ts(s.started_at) if s.started_at else (ready[0]["started_at"] if ready else ts(now())),
+                       "ended_at": ts(s.ended_at) if s.ended_at else (max([p["ended_at"] for p in ready], default=ts(now()))),
+                       "parts": [{k: p[k] for k in ("path", "started_at", "ended_at")} for p in ready],
+                       "browser_events": [{"id": e.id, "kind": e.kind, "started_at": ts(e.started_at),
+                                           "ended_at": ts(e.ended_at or e.started_at)} for e in browser]}
+        data = None
+        if ready:
+            data, _ = evaluator._bridge("/proctor/analyze", payload, evaluator.PROCTOR_BRIDGE_TIMEOUT)
+        if data is not None:
+            try:
+                coverage = data.get("coverage") or {}
+                not_checked = [str(x) for x in coverage.get("not_checked") or []]
+                thumbs = _store_server_result(sid, data)
+                _server_thumbnails(sid, thumbs, ready)
+            except Exception as e:  # noqa: BLE001 — the message may hold candidate data
+                logger.warning("server proctor: storing the result failed: %s", type(e).__name__)
+                not_checked = sorted({*not_checked, "server_video"})
+            logger.info("server proctor: events=%d checks=%d not_checked=%s", len(data.get("new_events") or []),
+                        len(data.get("checks") or []), not_checked)
+        else:
+            logger.info("server proctor: no result (parts=%d)", len(ready))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("server proctor failed: %s", type(e).__name__)
+        not_checked = ["server_video"]
+    _server_proctor_finish(sid, not_checked, coverage)
+
+
+def _upsert_server_event(db, sid: str, ne: dict, existing: dict, severity: dict) -> IntegrityEvent:
+    """Insert, or update by episode_id: the review fields of an existing event are never touched."""
+    details = {**(ne.get("details") or {}), "source": "server", "confidence": ne.get("confidence")}
+    start = datetime.fromtimestamp(float(ne["start_ts"]), tz=timezone.utc)
+    end = datetime.fromtimestamp(float(ne["end_ts"]), tz=timezone.utc)
+    e = existing.get(ne["episode_id"])
+    if e is None:
+        e = IntegrityEvent(session_id=sid, episode_id=ne["episode_id"], kind=ne["kind"],
+                           severity=severity.get(ne["kind"], "medium"), counted=bool(ne["counted"]),
+                           started_at=start, ended_at=end, details=details)
+        db.add(e)
+    else:
+        e.kind, e.severity, e.counted = ne["kind"], severity.get(ne["kind"], "medium"), bool(ne["counted"])
+        e.started_at, e.ended_at, e.details = start, end, details
+    return e
+
+
+def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
+    """Write the result: upsert server events, drop or mark stale the ones the new result lacks, write the checks on
+    browser events. Returns (event id, thumb_ts) for each server event."""
+    from .routes.room import SEVERITY  # late: routes import services
+    out: list[tuple[str, list[float]]] = []
+    with db_session() as db:
+        rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid)))
+        existing = {e.episode_id: e for e in rows if (e.details or {}).get("source") == "server"}
+        new_ids = {ne["episode_id"] for ne in data.get("new_events") or []}
+        for ne in data.get("new_events") or []:
+            e = _upsert_server_event(db, sid, ne, existing, SEVERITY)
+            db.flush()
+            existing[ne["episode_id"]] = e
+            out.append((e.id, [float(x) for x in ne.get("thumb_ts") or []][:SERVER_THUMBS]))
+        for eid, e in list(existing.items()):
+            if eid in new_ids:
+                continue
+            if e.review_status == "unreviewed":
+                shutil.rmtree(os.path.join(config.MEDIA_DIR, sid, "integrity", e.id), ignore_errors=True)
+                db.delete(e)
+            else:
+                e.details = {**(e.details or {}), "stale": True}
+        by_id = {e.id: e for e in rows}
+        for c in data.get("checks") or []:
+            e = by_id.get(str(c.get("event_id")))
+            if e is not None and (e.details or {}).get("source") != "server":
+                e.details = {**(e.details or {}), "server_check": c.get("server_check"),
+                             "server_confidence": c.get("confidence")}
+    return out
+
+
+def _server_thumbnails(sid: str, items: list[tuple[str, list[float]]], parts: list[dict]) -> None:
+    """One ffmpeg still per thumb_ts (at most 3) into MEDIA_DIR/{sid}/integrity/{event id}/{i}.jpg, like browser frames."""
+    for event_id, stamps in items:
+        if not stamps:
+            continue
+        d = os.path.join(config.MEDIA_DIR, sid, "integrity", event_id)
+        made = 0
+        for t in stamps[:SERVER_THUMBS]:
+            part = next((p for p in parts if p["started_at"] <= t <= p["ended_at"]), None) \
+                or next((p for p in reversed(parts) if p["started_at"] <= t), None)
+            if part is None:
+                continue
+            src = os.path.join(config.MEDIA_DIR, part["path"])
+            out = os.path.join(d, f"{made}.jpg")
+            try:
+                os.makedirs(d, exist_ok=True)
+                ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{max(0.0, t - part['started_at']):.2f}",
+                                     "-i", src, "-frames:v", "1", out], capture_output=True, timeout=60).returncode == 0
+            except Exception:  # noqa: BLE001 — a failed still is skipped
+                ok = False
+            if ok and os.path.exists(out) and os.path.getsize(out) > 0:
+                made += 1
+            elif os.path.exists(out):
+                os.remove(out)
+        if made:
+            with db_session() as db:
+                db.get(IntegrityEvent, event_id).frames = made
+
+
+def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> None:
+    """Clear the flag and recompute the report's integrity part in place (also after a failed check)."""
+    case_id = None
+    try:
+        with db_session() as db:
+            s = db.get(PhaseSession, sid)
+            if s is None:
+                return
+            s.live = {**(s.live or {}), "server_checking": False,
+                      "server_proctor": {"at": iso(now()), "not_checked": not_checked,
+                                         "video_s": coverage.get("video_s"), "analyzed_s": coverage.get("analyzed_s")}}
+            if s.report is not None:
+                evs = [event_dict(e) for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid))]
+                block, note = evaluator.integrity_block(evs, server_checking=False, not_checked=not_checked)
+                s.report = {**s.report, "integrity": block, "integrity_note": note}
+                touch(s.case)
+            case_id = s.case_id
+        events.publish("report_ready", case_id=case_id, session_id=sid)
+        schedule_rollup(case_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("server proctor: refreshing the report failed: %s", type(e).__name__)
 
 
 def start_post_session(sid: str, wait_s: float = 0):
@@ -514,6 +728,10 @@ def finalize_part(rid: str):
     os.remove(raw)
     with db_session() as db:
         db.get(RecordingPart, rid).status = "ready"
+        s = db.get(PhaseSession, sid)
+        analysed = s is not None and "server_proctor" in (s.live or {})
+    if analysed or _server_proctor_running(sid):  # a part that came late: the server check runs again
+        start_server_proctor(sid)
 
 
 # ─── background loop: OA sweeper, idle recordings, retention ─────────────────

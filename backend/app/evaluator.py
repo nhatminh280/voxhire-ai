@@ -29,6 +29,9 @@ KIND_LABEL = {
     "gaze_away": "look-away", "multiple_faces": "extra face", "phone_detected": "phone",
     "tab_switch": "page leave", "secondary_monitor": "second screen", "device_change": "device change",
     "key_shortcut": "shortcut", "paste_large": "large paste",
+    "video_frozen": "frozen video", "face_absent": "face absent", "recording_gap": "recording gap",
+    "speech_during_oa": "speech during the test", "other_voice": "other voice", "gaze_down_sustained": "long look-down",
+    "gaze_down": "look-down", "low_light": "low light",
 }
 FORBIDDEN = ("age", "married", "family", "religion", "health", "salary", "pregnan", "tuổi", "gia đình", "tôn giáo", "lương")
 
@@ -51,6 +54,7 @@ def llm(messages: list[dict], max_tokens: int = 300, timeout: float = 20) -> str
 FOLLOWUP_BRIDGE_TIMEOUT = 6    # seconds: the candidate waits for this answer (bridge + old LLM call together)
 FOLLOWUP_SLOW_AFTER = 1.5      # seconds: a failed bridge call slower than this leaves no room for the old LLM call
 EVALUATE_BRIDGE_TIMEOUT = 180  # seconds: a background job
+PROCTOR_BRIDGE_TIMEOUT = 960   # seconds: the route's own limit is 900, the backend waits 60 s more (controller ruling)
 
 
 def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool]:
@@ -92,13 +96,17 @@ def _verdict(score: float | None) -> str | None:
     return "pass" if score >= 70 else "borderline" if score >= 50 else "fail"
 
 
-def integrity_block(events: list[dict]) -> tuple[dict, str]:
+def integrity_block(events: list[dict], server_checking: bool = False, not_checked=()) -> tuple[dict, str]:
+    """Integrity part of a report. server_checking: the server video check is still running. not_checked: what the
+    server check could not cover (e.g. server_video, server_audio, server_voice), merged with the browser's list."""
     counted = [e for e in events if e["counted"] and e["review_status"] != "dismissed"]
     counts = Counter(e["kind"] for e in counted)
     block = {"total": len(counted), "counts": dict(counts),
              "confirmed": sum(1 for e in counted if e["review_status"] == "confirmed"),
              "unreviewed": sum(1 for e in counted if e["review_status"] == "unreviewed"),
-             "not_checked": sorted({e["details"].get("detector", "?") for e in events if e["kind"] == "detection_unsupported"})}
+             "not_checked": sorted({e["details"].get("detector", "?") for e in events if e["kind"] == "detection_unsupported"}
+                                   | set(not_checked)),
+             "server_checking": bool(server_checking)}
     if not counted:
         return block, "No moments flagged for review."
     parts = ", ".join(f"{n} {KIND_LABEL.get(k, k)}{'s' if n > 1 else ''}" for k, n in counts.most_common())
@@ -269,7 +277,7 @@ def evaluate(ctx: dict) -> dict:
     if t == "screening":
         rep["integrity"], rep["integrity_note"] = None, "Not proctored."
     else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []))
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False))
     return rep
 
 
@@ -297,7 +305,7 @@ def manual(ctx: dict) -> dict:
     if t == "screening":
         rep["integrity"], rep["integrity_note"] = None, "Not proctored."
     else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []))
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False))
     return rep
 
 
