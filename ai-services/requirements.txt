@@ -40,3 +40,9 @@ psycopg-pool==3.3.3
 # Proctoring: other_voice sensor — Kaldi fbank features for the speaker-embedding ONNX model (onnxruntime and numpy
 # already come with livekit-agents / matplotlib).
 kaldi-native-fbank==1.23.3
+
+# Proctoring: server-side video review. PyAV decodes the browser's webm recordings (already pulled in by livekit-agents,
+# pinned here to the tested version); MediaPipe Tasks runs the face / landmark / phone models on CPU (models are fetched
+# at image build by scripts/fetch_vision_models.py, never committed).
+av==19.0.2
+mediapipe==1.2.3
