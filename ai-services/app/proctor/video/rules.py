@@ -98,13 +98,27 @@ class VideoRules:
     check_pad_s: float = 2.0  # (Claude chọn)
     check_gaze_frac: float = 0.5  # (Claude chọn) a browser gaze_away is "seen" when this share of its window frames is off
     check_min_frames: int = 2  # (Claude chọn) fewer measurable frames than this in the window: the check is "unknown"
-    speech_merge_s: float = 3.0  # (Claude chọn) OA: speech segments closer than this are one speech_during_oa event
-    speech_conf: float = 0.6  # (Claude chọn) certainty of speech_during_oa (VAD only: it may be a TV or a room)
+    check_min_cover: float = 0.3  # (Claude chọn) a browser check needs frames INSIDE the event's own [start, end] worth at
+    #                               least this share of its duration (frames * 1/fps / duration); else "unknown". The padded
+    #                               window alone must never decide: an event in a recording hole is "unknown", not "not_seen".
+    speech_merge_s: float = 3.0  # (Claude chọn, accepted by the controller) OA: speech segments closer than this are one
+    #                              speech_during_oa event, and the event needs speech_min_s of speech time summed over the
+    #                              group (so many short bursts within 3 s of each other count; a lone cough does not)
+    speech_conf: float = 0.6  # (Claude chọn) certainty of speech_during_oa found with Silero (it may be a TV or the room)
+    energy_vad_conf: float = 0.45  # (Claude chọn) ... with the energy-VAD fallback (any loud sound): below counted_min_conf
     enroll_min_s: float = 10.0  # (Claude chọn) OA: other_voice runs only if this much speech is there to learn the voice
-    other_voice_conf: float = 0.55  # (Claude chọn) other_voice at the sensor's level "vua" (provisional threshold)
-    other_voice_conf_strong: float = 0.7  # (Claude chọn) ... at the level "cao"
+    other_voice_conf: float = 0.35  # (Claude chọn) other_voice at the sensor's level "vua": provisional, so NOT counted
+    other_voice_conf_strong: float = 0.45  # (Claude chọn) ... at the level "cao" (still below counted_min_conf until calibrated)
+    # audio (VAD) and sampling
+    vad_on: float = 0.5  # (Claude chọn) Silero probability that starts speech (= the plugin's activation_threshold)
+    vad_off: float = 0.35  # (Claude chọn) ... below which speech may end (= the plugin's default, activation - 0.15)
+    energy_on_db: float = -38.0  # (Claude chọn) fallback VAD: a 32 ms window louder than this starts speech
+    energy_off_db: float = -45.0  # (Claude chọn) ... and one quieter than this counts as silence
     vad_min_speech_s: float = 0.25  # (Claude chọn) a voiced stretch shorter than this is not speech (as the voice worker)
     vad_min_silence_s: float = 0.55  # (Claude chọn) silence shorter than this does not end a speech segment (as silero)
+    max_embed_s: float = 6.0  # (Claude chọn) only the first this-much of a speech segment is embedded (= voice_tap)
+    fps: float = 4.0  # (Claude chọn) frames per second for faces and gaze (= 1 / frame_period_s)
+    phone_every: int = 4  # (Claude chọn) the phone detector runs on every this-th frame (1 fps at 4 fps)
 
     def __post_init__(self):
         if not 1 <= self.phone_k <= self.phone_n:
@@ -214,8 +228,12 @@ def _event(rules: VideoRules, kind: str, start: float, end: float, hit_ts: list[
                        thumb_ts=_thumbs(start, end, hit_ts))
 
 
-def _valid_faces(f: FrameFeatures, rules: VideoRules) -> list[FaceBox]:
+def valid_faces(f: FrameFeatures, rules: VideoRules) -> list[FaceBox]:
+    """The faces of a frame that count: tall enough and scored high enough."""
     return [b for b in f.faces if b.h >= rules.face_min_h and b.score >= rules.face_min_score]
+
+
+_valid_faces = valid_faces  # the old private name, kept for the rules below
 
 
 def _center(b: FaceBox) -> tuple[float, float]:

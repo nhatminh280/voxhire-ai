@@ -2,6 +2,7 @@
 import numpy as np
 
 from app.proctor.video.analyze import AnalyzeRequest, analyze_session
+from app.proctor.video.rules import VideoRules
 from app.proctor.video.features import FaceBox, Landmarks, VisionModels
 from app.proctor.video.rules import VideoRules
 from test.proctor_video.clips import AUDIO_RATE, make_webm, silence, voice
@@ -21,7 +22,7 @@ def _state(t, script):
 def scripted_color(script):
     """The picture says what the fake models report: red = head turned, blue = a second face, green = looking down.
     The green channel flips every frame (a live picture is never identical twice)."""
-    base = {"neutral": (110, 40, 110), "red": (225, 40, 40), "blue": (40, 40, 225), "green": (40, 225, 40)}
+    base = {"neutral": (110, 40, 110), "red": (225, 40, 40), "blue": (40, 40, 225), "green": (40, 225, 40), "yellow": (225, 225, 40)}
 
     def color(t):
         r, g, b = base[_state(t, script)]
@@ -42,7 +43,7 @@ def fake_models():
         r, g, b = (float(rgb[..., i].mean()) for i in range(3))
         return Landmarks(yaw=45.0 if r > 200 else 0.0, pitch=-40.0 if g > 200 else 0.0, eye_h=0.0, eye_v=0.0)
 
-    return VisionModels(detect_faces=faces, landmark=landmark, detect_phone=lambda rgb: 0.0)
+    return VisionModels(detect_faces=faces, landmark=landmark, detect_phone=lambda rgb: 0.9 if float(rgb[..., 0].mean()) > 200 and float(rgb[..., 1].mean()) > 200 else 0.0)
 
 
 def times(seconds):
@@ -197,8 +198,9 @@ def test_oa_other_voice(tmp_path):
     assert len(other) >= 1
     start_b = 1.0 + 5 * 7.0
     assert all(abs(e.start_ts - (T0 + start_b)) < 3.5 for e in other)
-    assert all(e.counted and e.confidence >= 0.5 for e in other)
+    assert all(not e.counted and e.confidence < 0.5 and e.details["provisional"] is True for e in other)
     assert "server_audio" not in res.coverage.not_checked
+    assert "server_voice_enrol" not in res.coverage.not_checked
     assert len(kinds(res, "speech_during_oa")) == 6
 
 
@@ -235,3 +237,84 @@ def test_overlapping_parts_do_not_repeat_frames(tmp_path):
                           fake_models(), None)
     assert len(kinds(res, "gaze_away")) == 1
     assert 49.0 <= res.coverage.analyzed_s <= 51.0
+
+
+def test_other_voice_counted_follows_confidence(tmp_path):
+    from dataclasses import replace
+    length = _oa_clip(tmp_path / "a.webm")
+    rules = replace(VideoRules(), other_voice_conf=0.6, other_voice_conf_strong=0.8)
+    res = analyze_session(req([("a.webm", T0, T0 + length)], phase="oa"), str(tmp_path), fake_models(),
+                          LoudnessEmbedder(), rules)
+    other = kinds(res, "other_voice")
+    assert other and all(e.counted for e in other)
+
+
+def test_browser_check_event_in_a_hole_is_unknown(tmp_path):
+    # the part ends at T+40; events in the hole 1-10 s after it have only padding frames: no verdict, not "not_seen"
+    make_webm(tmp_path / "a.webm", times(40), size=(64, 48), color=scripted_color([]))
+    ev = [("g", "gaze_away", T0 + 41, T0 + 50), ("m", "multiple_faces", T0 + 41, T0 + 44),
+          ("short", "gaze_away", T0 + 36, T0 + 50)]  # 4 of 14 s inside: 0.29 < 0.3
+    res = analyze_session(req([("a.webm", T0, T0 + 40)], end=T0 + 60, events=ev), str(tmp_path), fake_models(), None)
+    assert {c.event_id: (c.server_check, c.confidence) for c in res.checks} == {
+        "g": ("unknown", 0.0), "m": ("unknown", 0.0), "short": ("unknown", 0.0)}
+
+
+def test_not_seen_confidence_scales_with_cover(tmp_path):
+    make_webm(tmp_path / "a.webm", times(40), size=(64, 48), color=scripted_color([]))
+    ev = [("half", "gaze_away", T0 + 30, T0 + 44), ("full", "gaze_away", T0 + 10, T0 + 20),
+          ("m_half", "multiple_faces", T0 + 30, T0 + 44)]
+    res = analyze_session(req([("a.webm", T0, T0 + 40)], end=T0 + 50, events=ev), str(tmp_path), fake_models(), None)
+    got = {c.event_id: c for c in res.checks}
+    assert got["full"].server_check == "not_seen" and got["full"].confidence == 1.0
+    assert got["half"].server_check == "not_seen" and abs(got["half"].confidence - 10 / 14) < 0.03
+    assert got["m_half"].server_check == "not_seen" and abs(got["m_half"].confidence - 10 / 14) < 0.03
+
+
+def test_oa_without_audio_track_is_not_checked(tmp_path):
+    make_webm(tmp_path / "a.webm", times(20), size=(64, 48))  # video only
+    res = analyze_session(req([("a.webm", T0, T0 + 20)], phase="oa"), str(tmp_path), fake_models(),
+                          LoudnessEmbedder())
+    assert "server_audio" in res.coverage.not_checked and "server_voice_enrol" not in res.coverage.not_checked
+    assert not kinds(res, "speech_during_oa")
+
+
+def test_oa_enrolment_not_reached_is_flagged(tmp_path):
+    pcm = np.concatenate([silence(1.0), voice(3.0), silence(1.0)])
+    make_webm(tmp_path / "a.webm", times(len(pcm) / AUDIO_RATE), size=(64, 48), audio=pcm)
+    res = analyze_session(req([("a.webm", T0, T0 + 5)], phase="oa"), str(tmp_path), fake_models(), LoudnessEmbedder())
+    assert res.coverage.not_checked == ["server_voice_enrol"]
+    assert kinds(res, "speech_during_oa")
+
+
+def test_events_spanning_a_hole_between_parts_are_marked(tmp_path):
+    # a phone seen at 16-20 s (part a) and 25-30 s (part b): the phone rule bridges the 5 s hole into one event
+    color = scripted_color([(16, 30, "yellow")])
+    make_webm(tmp_path / "a.webm", times(20), size=(64, 48), color=color)
+    make_webm(tmp_path / "b.webm", [t - 25 for t in times(50)[100:]], size=(64, 48), color=lambda t: color(t + 25))
+    res = analyze_session(req([("a.webm", T0, T0 + 20), ("b.webm", T0 + 25, T0 + 50)]), str(tmp_path),
+                          fake_models(), None)
+    phone = kinds(res, "phone_detected")
+    assert len(phone) == 1 and phone[0].details.get("spans_gap") is True
+    assert phone[0].start_ts < T0 + 20 and phone[0].end_ts > T0 + 25
+    assert not kinds(res, "recording_gap")  # the hole is 5 s, shorter than gap_s
+    assert all("spans_gap" not in e.details for e in res.new_events if e.end_ts <= T0 + 20 or e.start_ts >= T0 + 25)
+
+
+def test_energy_vad_events_are_marked_and_not_counted(tmp_path, monkeypatch):
+    from app.proctor.video import audio
+    monkeypatch.setattr(audio, "_silero_session", lambda: None)
+    length = _oa_clip(tmp_path / "a.webm", with_other=False)
+    res = analyze_session(req([("a.webm", T0, T0 + length)], phase="oa"), str(tmp_path), None, None)
+    speech = kinds(res, "speech_during_oa")
+    assert speech and all(e.details["vad"] == "energy" and e.confidence == 0.45 and not e.counted for e in speech)
+
+
+def test_overlapping_parts_audio_counts_once(tmp_path):
+    pcm = np.concatenate([silence(1.0), voice(3.0), silence(3.0)])  # speech 1-4 s; part b repeats the same sound
+    make_webm(tmp_path / "a.webm", times(len(pcm) / AUDIO_RATE), size=(64, 48), audio=pcm)
+    make_webm(tmp_path / "b.webm", times(len(pcm) / AUDIO_RATE), size=(64, 48), audio=pcm)
+    res = analyze_session(req([("a.webm", T0, T0 + 7), ("b.webm", T0 + 2, T0 + 9)], phase="oa"), str(tmp_path),
+                          None, None)
+    speech = kinds(res, "speech_during_oa")
+    assert len(speech) == 1  # the second copy (3-6 s of b = 5-8 s) lies partly after a's end: only that tail is new
+    assert speech[0].details["speech_s"] < 4.5

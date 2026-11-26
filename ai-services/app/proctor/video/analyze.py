@@ -12,9 +12,14 @@ verdict for each browser gaze_away / multiple_faces event, what was and was not 
   The OA phase also never counts sustained looking down (typing looks down).
 - Browser events: `gaze_away` is "seen" when at least `check_gaze_frac` of the measurable frames in
   [start - check_pad_s, end + check_pad_s] are off the baseline pose, `multiple_faces` when any frame there has two
-  valid faces; "unknown" when the window has no usable video (no models, no frames, too few measurable frames).
+  valid faces. The padded window only adds context: the event's own [start, end] must hold frames worth at least
+  `check_min_cover` of its duration, else the verdict is "unknown" (also with no models, no frames, too few measurable
+  frames). The "not_seen" confidence is scaled by the share of the event that was covered.
 - `not_checked`: "server_video" when the vision models are missing or the video pass failed; "server_audio" in OA when
-  the voice embedder is missing or the audio pass failed.
+  the voice embedder is missing, no part had decodable audio or the audio pass failed; "server_voice_enrol" in OA when
+  there was an embedder and audio but the candidate's voice was never learned (too little speech): other voices could
+  not be judged.
+- `details.spans_gap = True` on an event whose time covers a hole between declared parts (it includes unrecorded time).
 - `episode_id` = "srv:" + sha1(session_id | kind | round(start_ts, 1))[:16], stable across re-runs (a clash of the same kind
   within 0.1 s gets a counter in the hash, in time order, so ids stay unique and stable).
 
@@ -34,13 +39,11 @@ from pydantic import BaseModel, Field
 from app.proctor.video import audio
 from app.proctor.video.features import FrameFeatures, VisionModels, extract
 from app.proctor.video.frames import iter_frames
-from app.proctor.video.rules import ServerEvent, VideoRules, _valid_faces, detect, gaze_off_flags
+from app.proctor.video.rules import ServerEvent, VideoRules, detect, gaze_off_flags, valid_faces
 from app.proctor.voice_embed import VoiceEmbedder
 
 logger = logging.getLogger(__name__)
 
-FPS = 4.0  # sampling for faces and gaze (the phone detector runs on every 4th frame: 1 fps)
-PHONE_EVERY = 4
 CHECKED_KINDS = ("gaze_away", "multiple_faces")
 _EPS = 1e-6
 
@@ -148,7 +151,7 @@ def _analyze_video(parts: list[tuple[float, str]], models: VisionModels, rules: 
         last = float("-inf")
         for started_at, path in parts:
             first = latest = None
-            for fr in iter_frames(path, FPS, started_at):
+            for fr in iter_frames(path, rules.fps, started_at):
                 if fr.ts <= last:  # overlapping parts: never go back in time
                     continue
                 last = fr.ts
@@ -156,10 +159,10 @@ def _analyze_video(parts: list[tuple[float, str]], models: VisionModels, rules: 
                 latest = fr.ts
                 yield fr
             if first is not None:
-                out.analyzed_s += latest - first + 1.0 / FPS
+                out.analyzed_s += latest - first + 1.0 / rules.fps
 
     def stream():
-        for feat in extract(frames(), models, PHONE_EVERY):
+        for feat in extract(frames(), models, rules.phone_every):
             out.features.append(feat)
             yield feat
 
@@ -173,9 +176,15 @@ def _analyze_video(parts: list[tuple[float, str]], models: VisionModels, rules: 
 
 def _check(be: BrowserEventIn, feats: list[FrameFeatures], ts: list[float], flags: list[bool | None] | None,
            rules: VideoRules) -> Check:
+    unknown = Check(event_id=be.id, server_check="unknown", confidence=0.0)
+    # the event's own frames decide whether there is a verdict at all; the padded window only adds context
+    inside = bisect_right(ts, be.ended_at) - bisect_left(ts, be.started_at)
+    duration = max(be.ended_at - be.started_at, 0.0)
+    cover = 1.0 if duration <= 0 else min(1.0, inside / (duration * rules.fps))
+    if inside < 1 or cover < rules.check_min_cover - _EPS:
+        return unknown
     lo = bisect_left(ts, be.started_at - rules.check_pad_s)
     hi = bisect_right(ts, be.ended_at + rules.check_pad_s)
-    unknown = Check(event_id=be.id, server_check="unknown", confidence=0.0)
     if be.kind == "gaze_away":
         known = [f for f in (flags or [])[lo:hi] if f is not None]
         if len(known) < max(1, rules.check_min_frames):
@@ -183,13 +192,13 @@ def _check(be: BrowserEventIn, feats: list[FrameFeatures], ts: list[float], flag
         frac = sum(known) / len(known)
         seen = frac >= rules.check_gaze_frac - _EPS
         return Check(event_id=be.id, server_check="seen" if seen else "not_seen",
-                     confidence=round(frac if seen else 1.0 - frac, 3))
+                     confidence=round(frac if seen else (1.0 - frac) * cover, 3))
     window = feats[lo:hi]
     if len(window) < max(1, rules.check_min_frames):
         return unknown
-    frac = sum(len(_valid_faces(f, rules)) >= 2 for f in window) / len(window)
+    frac = sum(len(valid_faces(f, rules)) >= 2 for f in window) / len(window)
     return Check(event_id=be.id, server_check="seen" if frac > 0 else "not_seen",
-                 confidence=round(0.5 + 0.5 * frac if frac > 0 else 1.0, 3))
+                 confidence=round(0.5 + 0.5 * frac if frac > 0 else cover, 3))
 
 
 def browser_checks(events: list[BrowserEventIn], out: _VideoOut | None, rules: VideoRules) -> list[Check]:
@@ -237,8 +246,10 @@ def analyze_session(req: AnalyzeRequest, media_root: str, models: VisionModels |
         aud = audio_f.result() if audio_f is not None else None
     if video is not None and not video.ok:
         not_checked.append("server_video")
-    if oa and aud is None and "server_audio" not in not_checked:
-        not_checked.append("server_audio")
+    if oa and (aud is None or aud.parts_read == 0) and "server_audio" not in not_checked:
+        not_checked.append("server_audio")  # the pass failed, or no part had decodable audio: not "checked, no speech"
+    if oa and aud is not None and aud.parts_read > 0 and embedder is not None and not aud.enrolled:
+        not_checked.append("server_voice_enrol")  # the candidate's voice was never learned: other voices not judged
 
     events = recording_gaps(req, rules)
     if video is not None and video.ok:
@@ -246,6 +257,14 @@ def analyze_session(req: AnalyzeRequest, media_root: str, models: VisionModels |
     if aud is not None:
         events += aud.events
     events.sort(key=lambda e: (e.start_ts, e.kind))
+    holes, cursor = [], None
+    for p in declared:
+        if cursor is not None and p.started_at - cursor > rules.period_max_s:
+            holes.append((cursor, p.started_at))
+        cursor = p.ended_at if cursor is None else max(cursor, p.ended_at)
+    for e in events:
+        if e.kind != "recording_gap" and any(e.start_ts < h1 and e.end_ts > h0 for h0, h1 in holes):
+            e.details["spans_gap"] = True
     used: dict[tuple[str, float], int] = {}
     new_events = []
     for e in events:
