@@ -5,53 +5,508 @@ Công cụ: `ai-services/evaluation/proctor_video/` (cách chạy và cách tả
 tiếng nói). Dữ liệu OEP nằm ngoài git (`~/datasets/oep`), chỉ dùng để đo. Trích dẫn: Y. Atoum, L. Chen, A. X. Liu,
 S. D. H. Hsu, X. Liu, "Automated Online Exam Proctoring", IEEE Trans. Multimedia 19(7), 2017.
 
-## Cách đo (một lần, để so sánh được)
+Hai vòng số đo, cùng 5 video, cùng dòng đặc trưng: **vòng 1** (commit `6c17283`, README ở `86b4f3f`) và **vòng 1b** (sau review,
+commit `8921b3c`, mục "Vòng 1b"). Vòng 1b thêm mức "ngẫu nhiên" cho mọi số trúng, sửa luật cũ cho đúng trình duyệt hơn, và sửa
+các kết luận. **Đọc kết luận dưới đây, không đọc kết luận của vòng 1** (số của vòng 1 vẫn còn nguyên ở cuối, không xoá).
+
+## Kết luận (vòng 1b)
+
+Với 5 người, **chỉ có một chênh lệch về số khoảng trúng vượt mức ngẫu nhiên: các diễn viên, bên luật mới**. Mức ngẫu nhiên = cùng
+các đợt đó dời vòng tròn ngẫu nhiên trong video rồi chấm lại (200 lần, hạt giống cố định); P = tỉ lệ lần dời cho trúng bằng hoặc
+hơn số trúng thật (một phía).
+
+| Nhóm | luật cũ, trung thành | luật cũ, bản đầu | luật mới, mặc định | luật mới, giá trị đề xuất |
+|---|---|---|---|---|
+| tất cả (93 khoảng) | 16, ngẫu nhiên 18 (13-25), P 0,77 | 11, ngẫu nhiên 11 (8-16), P 0,62 | 28, ngẫu nhiên 21 (16-25), P 0,05 | 19, ngẫu nhiên 14 (10-19), P 0,11 |
+| diễn viên (48) | 7, ngẫu nhiên 5 (3-10), P 0,32 | 4, ngẫu nhiên 0 (0-1), P 0,005 | 13, ngẫu nhiên 5 (3-8), P 0,005 | 10, ngẫu nhiên 2 (1-4), P 0,005 |
+| sinh viên thật (45) | 9, ngẫu nhiên 13 (9-18), P 0,96 | 7, ngẫu nhiên 11 (7-17), P 0,96 | 15, ngẫu nhiên 15 (11-21), P 0,53 | 9, ngẫu nhiên 12 (7-16), P 0,82 |
+
+- **Sinh viên thật (nhóm gần thực tế nhất): cả cũ lẫn mới đều ở mức ngẫu nhiên** (luật mới 15 so với ngẫu nhiên 15). Các đợt dày
+  và dài, các khoảng nhãn dày (93 khoảng trong 89 phút), nên đặt các đợt đó ở chỗ nào cũng trúng chừng đó. Con số "trúng 28/93 so
+  với 11/93" của vòng 1 **không** cho thấy luật mới bắt được nhiều hơn.
+- Ở sinh viên thật, **13 trong 15 khoảng trúng của luật mới do `phone_detected` hoặc `face_absent`**, hai loại đó cũng tạo ra
+  25 trong 26 đợt báo nhầm của nhóm này (17 `face_absent` + 8 `phone_detected` + 1 `gaze_away`). Cùng một chỗ ra cả "trúng" lẫn
+  "nhầm" là dấu hiệu của đợt dài đặt gần nhãn, không phải của phát hiện đúng.
+- Ở diễn viên, luật mới vượt mức ngẫu nhiên (13 so với 5), phần lớn nhờ `phone_detected` (type 5, 5/8, **chỉ một người: subject1**)
+  và `multiple_faces` (type 2, 4/11). Luật cũ trung thành (7 so với 5) không phân biệt được với ngẫu nhiên; bản đầu của luật cũ (4
+  so với 0) vượt, nhưng bản đó là bản kém trung thành (xem dưới).
+- **Báo nhầm** (đếm trên thời gian sạch, không có khái niệm "ngẫu nhiên"): luật mới mặc định 5,07 trên 10 phút, luật cũ trung thành
+  3,38, luật cũ bản đầu 2,20. Luật mới mặc định ồn hơn luật cũ trung thành khoảng 50 %, chủ yếu do `face_absent` (17) và `phone_detected`
+  (10) ở sinh viên thật.
+- **Giá trị đề xuất không được chứng minh là tốt hơn ngẫu nhiên** (19 so với 14, P = 0,11) và được chọn trên chính 5 người này.
+  Tác dụng thật duy nhất của chúng là giảm báo nhầm (5,07 -> 2,36); cái giá là số khoảng trúng (xem `phone_k=3` bên dưới).
+- Mỗi loại đợt (luật mới, mặc định): **`multiple_faces`** chỉ có 2 đợt, 0 báo nhầm và trúng 6 khoảng (4 diễn viên + 2 sinh viên thật);
+  đây là loại sạch duy nhất, nhưng mới 2 đợt. **`gaze_down_sustained`** (pha phỏng vấn) có 6 đợt, 0 báo nhầm, trúng 13 khoảng
+  (38/93 tổng so với ngẫu nhiên 28, P 0,045): gợi ý nhưng chưa vững (chỉ 6 đợt).
+- Chưa kết luận được gì về: loại OEP là gì, âm thanh, poster, độ bền ngoài 5 người này.
+
+**Cần thêm dữ liệu để trả lời:** (1) nhiều sinh viên thật hơn có video (19 subject còn lại chỉ có `gt.txt`), và chia tập: chỉnh
+trên một nửa, kiểm trên nửa kia; (2) con người xem lại một mẫu các đợt `face_absent`/`phone_detected` trong thời gian "sạch" của sinh
+viên thật để biết chúng sai thật hay là hành vi thật chưa gán nhãn; (3) nhiều khoảng điện thoại ở nhiều người (hiện 8 khoảng, một
+người); (4) tên các loại OEP; (5) các đoạn tự quay có nhãn (poster, người thứ hai, điện thoại) cho `static`, `phone`, `multiple_faces`.
+
+## Cách đo
 
 - **Cùng một dòng đặc trưng cho cả hai bên.** Video được giải mã và đo một lần ở 4 khung/giây (điện thoại 1 khung/giây) bằng
-  đúng mô hình của server (`features.py`). Rồi **luật cũ** (`baseline.py`: `proctor.js` viết lại bằng Python, mỗi số có dẫn
-  dòng) và **luật mới** (`rules.py`, mặc định) cùng đọc dòng đó. Vậy số đo so **luật**, không so mô hình. Luật cũ trong trình
-  duyệt dùng FaceLandmarker để đếm mặt (nhiều nhất 3 mặt); bản viết lại đếm bằng bộ dò mặt BlazeFace với điểm >= 0,5 (xem
-  đầu `baseline.py`): đây là xấp xỉ, không phải bản sao.
+  đúng mô hình của server (`features.py`; vòng 1b trích đặc trưng lại từ đầu bằng mô hình ở thư mục `vision_model` và cho kết
+  quả như cũ ở mức 1e-5 độ). **Luật cũ** (`baseline.py`: `proctor.js` viết lại bằng Python, mỗi số có dẫn dòng) và **luật mới**
+  (`rules.py`, mặc định) cùng đọc dòng đó, nên số đo so **luật**, không so mô hình.
+- **Hai bản luật cũ.** Trong `proctor.js`, "không có mặt" là `n === 0` với `n` là số mặt của FaceLandmarker (dòng 219, 227).
+  **Bản trung thành** (mặc định từ vòng 1b): không có mặt = bộ mốc không ra tư thế; hai mặt đếm bằng bộ dò mặt BlazeFace điểm >= 0,5.
+  **Bản đầu** (vòng 1): mặt do bộ dò HOẶC bộ mốc thấy đều tính là có mặt; bản này làm luật cũ **yên hơn** (ít `gaze_away`) vì khung hình
+  mà bộ dò thấy mặt còn bộ mốc thì không (347 khung ở subject1, 225 ở subject11) bị coi là "có mặt". Bản trung thành đúng hơn nhưng cũng không
+  chính xác tuyệt đối: bộ mốc phía server chạy trên ảnh đơn, còn ở trình duyệt chạy theo video có bám mặt, có lẽ ít mất mặt hơn. Công
+  thức góc cúi cũng khác (xem đầu `baseline.py`).
 - **Trúng** = có ít nhất một đợt **được tính** (`counted`) chạm khoảng gian lận trong vòng +-2 s. Đợt không tính (`gaze_down`,
-  `low_light`, mặt tĩnh, độ chắc < 0,5) không bao giờ là trúng và không bao giờ là báo nhầm (HR không thấy chúng trong số đếm).
-- **Báo nhầm** = đợt được tính không chạm khoảng nào của `gt.txt` (mở rộng 2 s), đếm trên **thời gian "sạch"** = phần video
-  ngoài các khoảng gian lận (cũng mở rộng 2 s). Tỉ lệ = số đợt / 10 phút sạch.
-- **Độ lệch giờ** = giờ bắt đầu đợt sớm nhất chạm khoảng - giờ bắt đầu khoảng (dương = trễ); số giữa (median), và median của
-  giá trị tuyệt đối trong ngoặc.
-- Pha đo: `oa` (nhìn xuống kéo dài **không** tính, vì gõ phím cũng nhìn xuống). Cột "what-if" là cùng đợt nhưng `gaze_down` và
-  `gaze_down_sustained` được tính thêm: để biết nếu tính thì thu được gì và mất gì.
-- Tên loại OEP: `READ_ME.txt` không nêu ý nghĩa các số 1, 2, 3, 5, 6 và không đọc được bài báo từ máy này, nên bảng ghi
-  **"type N"**. Suy đoán từ dữ liệu (không phải sự thật đã xác nhận): type 5 hợp với điện thoại / thiết bị (5/8 khoảng được
-  `phone_detected` thấy, và không loại nào khác thấy), type 1 hợp với nhìn xuống sách / giấy (10/16 khoảng có `gaze_down`).
+  `low_light`, mặt tĩnh, độ chắc < 0,5) không bao giờ là trúng và không bao giờ là báo nhầm.
+- **Mức ngẫu nhiên**: mỗi video, mọi đợt dời cùng một số giây ngẫu nhiên (dời vòng tròn, từ 60 s đến độ dài video - 60 s), chấm lại;
+  lặp 200 lần (hạt giống 1); tổng trúng theo nhóm. P = (1 + số lần dời cho trúng >= thật) / 201, nên không bao giờ bằng 0 (nhỏ nhất
+  0,005). Không hiệu chỉnh cho việc thử nhiều giá trị trong bảng quét.
+- **Báo nhầm** = đợt được tính không chạm khoảng nào của `gt.txt` (mở rộng 2 s), trên **thời gian "sạch"** = phần video ngoài các
+  khoảng gian lận (cũng mở rộng 2 s). Tỉ lệ = số đợt / 10 phút sạch.
+- **Độ trễ** (vòng 1b) = giờ bắt đầu của đợt sớm nhất chạm khoảng trừ giờ bắt đầu khoảng, **chặn dưới ở 0** (đợt đã chạy sẵn từ
+  trước khoảng tính là 0); lấy số giữa. Vòng 1 báo độ lệch **có dấu** và giá trị tuyệt đối trong ngoặc; hai cách không so được.
+- Pha đo: `oa` (nhìn xuống kéo dài **không** tính, vì gõ phím cũng nhìn xuống). Dòng "what-if" tính thêm `gaze_down` và
+  `gaze_down_sustained`. Pha `interview` như hiện tại chỉ tính `gaze_down_sustained`.
+- Tên loại OEP: `READ_ME.txt` không nêu ý nghĩa các số 1, 2, 3, 5, 6 và không đọc được bài báo từ máy này, nên bảng ghi **"type N"**.
+  Suy đoán từ dữ liệu (chưa xác nhận): type 5 hợp với điện thoại / thiết bị (chỉ `phone_detected` thấy, 5/8, một người), type 1 hợp với
+  nhìn xuống sách / giấy (10/16 khoảng có `gaze_down`).
 
 ## Các chỗ cần đọc trước khi tin các số
 
-1. **Chỉ có 5 người** (3 diễn viên: subject 1, 2, 3; 2 sinh viên thật: subject 10, 11), tổng 89 phút video, 59 phút "sạch". Số
-   khoảng mỗi loại rất ít (type 5: 8 khoảng, **cả 8 đều của subject1**; type 6: 5). Các con số là chỉ dấu, không phải ước
-   lượng chính xác.
-2. **Diễn viên không phải ứng viên thật** và hành vi có thể giả. Nhóm "sinh viên thật" mới là nhóm gần thực tế, nhưng ở đó
-   `gt.txt` chỉ có những lần giám thị **gợi ra** gian lận. **Thời gian "sạch" của sinh viên thật có thể chứa hành vi đáng
-   nghi không được gán nhãn** (ví dụ cầm điện thoại, rời khung hình). Vì thế "báo nhầm" ở đó là **giới hạn trên**. Không
-   xem khung hình để kiểm (luật: không in khung hình).
-3. **Chỉ có webcam** (`*1.avi`), không có camera đeo mắt kính, không có poster/ảnh tĩnh trong OEP, không có `recording_gap` thật.
-   Âm thanh (`.wav`) chưa được đo (`speech_during_oa`, `other_voice` chưa có số).
-4. **Các ngưỡng đề xuất ở cuối được chọn trên chính 5 người này** (in-sample): chưa có tập kiểm riêng. Đừng coi số "đề xuất" là
-   số kỳ vọng ngoài thực tế.
-5. Hai nhóm không so được trực tiếp với nhau (khác người, khác phòng, khác cách "diễn").
+1. **Chỉ có 5 người** (3 diễn viên: subject 1, 2, 3; 2 sinh viên thật: subject 10, 11), 89 phút video, 59 phút "sạch". Số khoảng mỗi
+   loại rất ít (type 5: 8 khoảng, **cả 8 đều của subject1**; type 6: 5). Các con số là chỉ dấu.
+2. **Diễn viên không phải ứng viên thật.** Ở sinh viên thật, `gt.txt` chỉ có những lần giám thị **gợi ra** gian lận, nên thời gian "sạch"
+   có thể chứa hành vi đáng nghi chưa gán nhãn (cầm điện thoại, rời khung hình): "báo nhầm" ở đó là **giới hạn trên**. Không xem khung hình để kiểm.
+3. **Chỉ có webcam** (`*1.avi`), không có camera đeo mắt kính, không có poster trong OEP, không có `recording_gap` thật. Âm thanh chưa đo.
+4. **Các giá trị đề xuất được chọn trên chính 5 người này** (in-sample), chưa có tập kiểm riêng.
+5. Mức ngẫu nhiên giữ nguyên số và độ dài đợt; nó trả lời "đặt các đợt này bừa thì trúng bao nhiêu khoảng", không trả lời đợt nào đúng.
 
-## Vòng 1 (27/11/2026): mặc định hiện tại
+## Vòng 1b (27/11/2026, commit `8921b3c`): cùng 5 video, có mức ngẫu nhiên
 
-Commit của công cụ: `6c17283` (mã `app/proctor/video/` lúc đo = `3e752f1`, không đổi). Ngày 27/11/2026. Subject 1, 2, 3 (diễn
-viên), 10, 11 (sinh viên thật). Pha `oa`, hồ sơ `standard`, dung sai 2 s. Kết quả đầy đủ (JSON, chỉ số): `runs/2026-11-27-mac-dinh.json`.
-
-Lệnh:
+Subject 1, 2, 3 (diễn viên), 10, 11 (sinh viên thật). Pha `oa`, hồ sơ `standard`, dung sai 2 s. Kết quả đầy đủ (JSON, chỉ số):
+`runs/2026-11-27-b-mac-dinh.json` (mặc định, có quét), `runs/2026-11-27-b-de-xuat.json`, `runs/2026-11-27-b-phone-k3.json`,
+`runs/2026-11-27-b-phong-van.json`, `runs/2026-11-27-cpu.json`.
 
 ```bash
 (ulimit -v 8000000; .venv/bin/python -m evaluation.proctor_video.replay --oep ~/datasets/oep --subjects 1,2,3,10,11 \
-   --models <vision_model> --cache <cache> --scratch <scratch> --out runs/2026-11-27-mac-dinh.json --sweep ...)
+   --models <vision_model> --cache <cache> --scratch <scratch> --out runs/2026-11-27-b-mac-dinh.json --sweep ...)
 ```
 
-### Bảng chính: cũ so với mới (mặc định)
+### Bảng chính: cũ so với mới (mặc định), kèm mức ngẫu nhiên và nguồn của từng lần trúng
+
+```text
+## all: subject1, subject2, subject3, subject10, subject11
+gt intervals per type: {'1': 16, '2': 53, '3': 11, '5': 8, '6': 5}; honest time 3553 s
+|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median delay s |
+|---|---|---|---|---|---|---|---|---|---|
+| old (proctor.js port, faithful: landmarker presence) | 16/93 | 3/16 | 13/53 | 0/11 | 0/8 | 0/5 | 11/67 | 3.38 | 1.88 |
+| old (first port: detector face counts as present) | 11/93 | 0/16 | 11/53 | 0/11 | 0/8 | 0/5 | 7/67 | 2.20 | 1.76 |
+| new (server rules) | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 19/67 | 5.07 | 0.00 |
+| what-if: new + gaze_down counted | 43/93 | 11/16 | 19/53 | 4/11 | 5/8 | 4/5 | 33/67 | 5.91 | 0.28 |
+false events by kind: old {'gaze_away': 20}; old first port {'gaze_away': 13}; new {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10}
+chance level of the recall: events shifted at random (200 draws per variant)
+| variant | real hits | chance median (p10-p90) | P(chance >= real) |
+|---|---|---|---|
+| old (faithful) | 16/93 | 18 (13-25) | 0.771 |
+| old (first port) | 11/93 | 11 (8-16) | 0.622 |
+| new | 28/93 | 21 (16-25) | 0.05 |
+| what-if new + gaze_down | 43/93 | 33 (27-41) | 0.05 |
+new, per kind: face_absent: 25 counted events, 17 false, hits 6 intervals; gaze_away: 5 counted events, 3 false, hits 1 intervals; multiple_faces: 2 counted events, 0 false, hits 6 intervals; phone_detected: 25 counted events, 10 false, hits 16 intervals
+hits by the kinds that produced them, old: type 1: {'gaze_away': 3}; type 2: {'gaze_away': 7, 'multiple_faces': 6}
+hits by the kinds that produced them, new: type 1: {'phone_detected': 3}; type 2: {'face_absent': 5, 'face_absent+phone_detected': 1, 'multiple_faces': 6, 'phone_detected': 6}; type 3: {'phone_detected': 1}; type 5: {'phone_detected': 5}; type 6: {'gaze_away': 1}
+
+## actor: subject1, subject2, subject3
+gt intervals per type: {'1': 13, '2': 11, '3': 11, '5': 8, '6': 5}; honest time 1729 s
+|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median delay s |
+|---|---|---|---|---|---|---|---|---|---|
+| old (proctor.js port, faithful: landmarker presence) | 7/48 | 3/13 | 4/11 | 0/11 | 0/8 | 0/5 | 4/34 | 1.74 | 0.00 |
+| old (first port: detector face counts as present) | 4/48 | 0/13 | 4/11 | 0/11 | 0/8 | 0/5 | 2/34 | 0.00 | 0.00 |
+| new (server rules) | 13/48 | 2/13 | 4/11 | 1/11 | 5/8 | 1/5 | 7/34 | 1.39 | 0.00 |
+| what-if: new + gaze_down counted | 27/48 | 10/13 | 4/11 | 4/11 | 5/8 | 4/5 | 20/34 | 2.43 | 0.00 |
+false events by kind: old {'gaze_away': 5}; old first port {}; new {'gaze_away': 2, 'phone_detected': 2}
+chance level of the recall: events shifted at random (200 draws per variant)
+| variant | real hits | chance median (p10-p90) | P(chance >= real) |
+|---|---|---|---|
+| old (faithful) | 7/48 | 5 (3-10) | 0.318 |
+| old (first port) | 4/48 | 0 (0-1) | 0.005 |
+| new | 13/48 | 5 (3-8) | 0.005 |
+| what-if new + gaze_down | 27/48 | 18 (12-23) | 0.03 |
+new, per kind: gaze_away: 4 counted events, 2 false, hits 1 intervals; multiple_faces: 1 counted events, 0 false, hits 4 intervals; phone_detected: 7 counted events, 2 false, hits 8 intervals
+hits by the kinds that produced them, old: type 1: {'gaze_away': 3}; type 2: {'multiple_faces': 4}
+hits by the kinds that produced them, new: type 1: {'phone_detected': 2}; type 2: {'multiple_faces': 4}; type 3: {'phone_detected': 1}; type 5: {'phone_detected': 5}; type 6: {'gaze_away': 1}
+
+## real: subject10, subject11
+gt intervals per type: {'1': 3, '2': 42, '3': 0, '5': 0, '6': 0}; honest time 1824 s
+|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median delay s |
+|---|---|---|---|---|---|---|---|---|---|
+| old (proctor.js port, faithful: landmarker presence) | 9/45 | 0/3 | 9/42 | - | - | - | 7/33 | 4.93 | 9.28 |
+| old (first port: detector face counts as present) | 7/45 | 0/3 | 7/42 | - | - | - | 5/33 | 4.28 | 9.28 |
+| new (server rules) | 15/45 | 1/3 | 14/42 | - | - | - | 12/33 | 8.55 | 3.00 |
+| what-if: new + gaze_down counted | 16/45 | 1/3 | 15/42 | - | - | - | 13/33 | 9.21 | 1.76 |
+false events by kind: old {'gaze_away': 15}; old first port {'gaze_away': 13}; new {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 8}
+chance level of the recall: events shifted at random (200 draws per variant)
+| variant | real hits | chance median (p10-p90) | P(chance >= real) |
+|---|---|---|---|
+| old (faithful) | 9/45 | 13 (9-18) | 0.96 |
+| old (first port) | 7/45 | 11 (7-17) | 0.96 |
+| new | 15/45 | 15 (11-21) | 0.527 |
+| what-if new + gaze_down | 16/45 | 15 (12-22) | 0.493 |
+new, per kind: face_absent: 25 counted events, 17 false, hits 6 intervals; gaze_away: 1 counted events, 1 false, hits 0 intervals; multiple_faces: 1 counted events, 0 false, hits 2 intervals; phone_detected: 18 counted events, 8 false, hits 8 intervals
+hits by the kinds that produced them, old: type 2: {'gaze_away': 7, 'multiple_faces': 2}
+hits by the kinds that produced them, new: type 1: {'phone_detected': 1}; type 2: {'face_absent': 5, 'face_absent+phone_detected': 1, 'multiple_faces': 2, 'phone_detected': 6}
+```
+
+```text
+## per video: recall (all intervals) and false events per 10 min, old (faithful) | new
+| video | group | min | recall old | recall new | false/10 min old | false/10 min new |
+|---|---|---|---|---|---|---|
+| subject1 | actor | 14.4 | 5/22 | 10/22 | 5.85 | 2.34 |
+| subject2 | actor | 16.0 | 0/7 | 0/7 | 0.00 | 1.76 |
+| subject3 | actor | 15.3 | 2/19 | 3/19 | 0.00 | 0.00 |
+| subject10 | real | 25.6 | 6/31 | 9/31 | 3.26 | 5.22 |
+| subject11 | real | 17.6 | 3/14 | 6/14 | 6.64 | 11.95 |
+```
+
+### Đợt nào thấy khoảng nào (kể cả đợt không tính)
+
+```text
+## intervals seen by detector kind (counted or not; intervals with an event of that kind within the tolerance)
+kinds_old: type 1: {'gaze_away': 3}; type 2: {'gaze_away': 7, 'multiple_faces': 6}
+kinds_new: type 1: {'gaze_away': 4, 'gaze_down': 10, 'gaze_down_sustained': 8, 'phone_detected': 3}; type 2: {'face_absent': 6, 'gaze_away': 1, 'gaze_down': 2, 'multiple_faces': 6, 'phone_detected': 7}; type 3: {'gaze_down': 3, 'gaze_down_sustained': 2, 'phone_detected': 1}; type 5: {'phone_detected': 5}; type 6: {'gaze_away': 1, 'gaze_down': 3, 'gaze_down_sustained': 3}
+```
+
+`gaze_down` thấy **10/16** khoảng type 1 và `gaze_down_sustained` thấy 8/16, trong khi đợt được tính chỉ trúng 3/16. Tính cả hai
+(what-if): 43/93, ngẫu nhiên 33 (27-41), P 0,05; báo nhầm 5,07 -> 5,91. Tức là có tín hiệu, nhưng không mạnh hơn mức ngẫu nhiên nhiều.
+
+### Pha phỏng vấn (chỉ `gaze_down_sustained` được tính, đúng như đã làm)
+
+```text
+## all: subject1, subject2, subject3, subject10, subject11
+gt intervals per type: {'1': 16, '2': 53, '3': 11, '5': 8, '6': 5}; honest time 3553 s
+|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median delay s |
+|---|---|---|---|---|---|---|---|---|---|
+| old (proctor.js port, faithful: landmarker presence) | 16/93 | 3/16 | 13/53 | 0/11 | 0/8 | 0/5 | 11/67 | 3.38 | 1.88 |
+| old (first port: detector face counts as present) | 11/93 | 0/16 | 11/53 | 0/11 | 0/8 | 0/5 | 7/67 | 2.20 | 1.76 |
+| new (server rules) | 38/93 | 9/16 | 18/53 | 3/11 | 5/8 | 3/5 | 28/67 | 5.07 | 0.00 |
+| what-if: new + gaze_down counted | 43/93 | 11/16 | 19/53 | 4/11 | 5/8 | 4/5 | 33/67 | 5.91 | 0.28 |
+false events by kind: old {'gaze_away': 20}; old first port {'gaze_away': 13}; new {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10}
+chance level of the recall: events shifted at random (200 draws per variant)
+| variant | real hits | chance median (p10-p90) | P(chance >= real) |
+|---|---|---|---|
+| old (faithful) | 16/93 | 18 (13-25) | 0.771 |
+| old (first port) | 11/93 | 11 (8-16) | 0.622 |
+| new | 38/93 | 28 (22-35) | 0.045 |
+| what-if new + gaze_down | 43/93 | 33 (27-41) | 0.05 |
+new, per kind: face_absent: 25 counted events, 17 false, hits 6 intervals; gaze_away: 5 counted events, 3 false, hits 1 intervals; gaze_down_sustained: 6 counted events, 0 false, hits 13 intervals; multiple_faces: 2 counted events, 0 false, hits 6 intervals; phone_detected: 25 counted events, 10 false, hits 16 intervals
+hits by the kinds that produced them, old: type 1: {'gaze_away': 3}; type 2: {'gaze_away': 7, 'multiple_faces': 6}
+hits by the kinds that produced them, new: type 1: {'gaze_down_sustained': 6, 'gaze_down_sustained+phone_detected': 2, 'phone_detected': 1}; type 2: {'face_absent': 5, 'face_absent+phone_detected': 1, 'multiple_faces': 6, 'phone_detected': 6}; type 3: {'gaze_down_sustained': 2, 'phone_detected': 1}; type 5: {'phone_detected': 5}; type 6: {'gaze_away+gaze_down_sustained': 1, 'gaze_down_sustained': 2}
+```
+
+Khuyến nghị (nếu có) cho P3 là **chỉ `gaze_down_sustained`** (38/93, +10 so với 28, vẫn 5,07 báo nhầm), không phải cả `gaze_down`
+(43/93, +15, 5,91 báo nhầm). Cả hai đều chỉ vượt mức ngẫu nhiên sát (P 0,045 và 0,05). **Không** suy sang OA: người thi OEP không
+gõ code còn OA gõ phím nhìn xuống.
+
+### Giá trị đề xuất (in-sample) và cái giá của `phone_k=3`
+
+Lệnh: `--set phone_k=3 --set gaze_enter_s=5 --set eye_h_thresh+eye_v_thresh=0.4 --set face_absent_s=10` (`runs/2026-11-27-b-de-xuat.json`):
+
+```text
+## all: subject1, subject2, subject3, subject10, subject11
+gt intervals per type: {'1': 16, '2': 53, '3': 11, '5': 8, '6': 5}; honest time 3553 s
+|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median delay s |
+|---|---|---|---|---|---|---|---|---|---|
+| old (proctor.js port, faithful: landmarker presence) | 16/93 | 3/16 | 13/53 | 0/11 | 0/8 | 0/5 | 11/67 | 3.38 | 1.88 |
+| old (first port: detector face counts as present) | 11/93 | 0/16 | 11/53 | 0/11 | 0/8 | 0/5 | 7/67 | 2.20 | 1.76 |
+| new (server rules) | 19/93 | 0/16 | 13/53 | 0/11 | 5/8 | 1/5 | 11/67 | 2.36 | 0.00 |
+| what-if: new + gaze_down counted | 28/93 | 6/16 | 13/53 | 1/11 | 5/8 | 3/5 | 20/67 | 2.36 | 1.02 |
+false events by kind: old {'gaze_away': 20}; old first port {'gaze_away': 13}; new {'face_absent': 10, 'gaze_away': 1, 'phone_detected': 3}
+chance level of the recall: events shifted at random (200 draws per variant)
+| variant | real hits | chance median (p10-p90) | P(chance >= real) |
+|---|---|---|---|
+| old (faithful) | 16/93 | 18 (13-25) | 0.771 |
+| old (first port) | 11/93 | 11 (8-16) | 0.622 |
+| new | 19/93 | 14 (10-19) | 0.114 |
+| what-if new + gaze_down | 28/93 | 20 (15-25) | 0.04 |
+new, per kind: face_absent: 14 counted events, 10 false, hits 4 intervals; gaze_away: 2 counted events, 1 false, hits 1 intervals; multiple_faces: 2 counted events, 0 false, hits 6 intervals; phone_detected: 8 counted events, 3 false, hits 8 intervals
+hits by the kinds that produced them, old: type 1: {'gaze_away': 3}; type 2: {'gaze_away': 7, 'multiple_faces': 6}
+hits by the kinds that produced them, new: type 2: {'face_absent': 4, 'multiple_faces': 6, 'phone_detected': 3}; type 5: {'phone_detected': 5}; type 6: {'gaze_away': 1}
+
+## actor: subject1, subject2, subject3
+gt intervals per type: {'1': 13, '2': 11, '3': 11, '5': 8, '6': 5}; honest time 1729 s
+|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median delay s |
+|---|---|---|---|---|---|---|---|---|---|
+| old (proctor.js port, faithful: landmarker presence) | 7/48 | 3/13 | 4/11 | 0/11 | 0/8 | 0/5 | 4/34 | 1.74 | 0.00 |
+| old (first port: detector face counts as present) | 4/48 | 0/13 | 4/11 | 0/11 | 0/8 | 0/5 | 2/34 | 0.00 | 0.00 |
+| new (server rules) | 10/48 | 0/13 | 4/11 | 0/11 | 5/8 | 1/5 | 4/34 | 0.35 | 0.00 |
+| what-if: new + gaze_down counted | 19/48 | 6/13 | 4/11 | 1/11 | 5/8 | 3/5 | 13/34 | 0.35 | 0.00 |
+false events by kind: old {'gaze_away': 5}; old first port {}; new {'gaze_away': 1}
+chance level of the recall: events shifted at random (200 draws per variant)
+| variant | real hits | chance median (p10-p90) | P(chance >= real) |
+|---|---|---|---|
+| old (faithful) | 7/48 | 5 (3-10) | 0.318 |
+| old (first port) | 4/48 | 0 (0-1) | 0.005 |
+| new | 10/48 | 2 (1-4) | 0.005 |
+| what-if new + gaze_down | 19/48 | 8 (5-12) | 0.005 |
+new, per kind: gaze_away: 2 counted events, 1 false, hits 1 intervals; multiple_faces: 1 counted events, 0 false, hits 4 intervals; phone_detected: 2 counted events, 0 false, hits 5 intervals
+hits by the kinds that produced them, old: type 1: {'gaze_away': 3}; type 2: {'multiple_faces': 4}
+hits by the kinds that produced them, new: type 2: {'multiple_faces': 4}; type 5: {'phone_detected': 5}; type 6: {'gaze_away': 1}
+
+## real: subject10, subject11
+gt intervals per type: {'1': 3, '2': 42, '3': 0, '5': 0, '6': 0}; honest time 1824 s
+|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median delay s |
+|---|---|---|---|---|---|---|---|---|---|
+| old (proctor.js port, faithful: landmarker presence) | 9/45 | 0/3 | 9/42 | - | - | - | 7/33 | 4.93 | 9.28 |
+| old (first port: detector face counts as present) | 7/45 | 0/3 | 7/42 | - | - | - | 5/33 | 4.28 | 9.28 |
+| new (server rules) | 9/45 | 0/3 | 9/42 | - | - | - | 7/33 | 4.28 | 5.00 |
+| what-if: new + gaze_down counted | 9/45 | 0/3 | 9/42 | - | - | - | 7/33 | 4.28 | 5.00 |
+false events by kind: old {'gaze_away': 15}; old first port {'gaze_away': 13}; new {'face_absent': 10, 'phone_detected': 3}
+chance level of the recall: events shifted at random (200 draws per variant)
+| variant | real hits | chance median (p10-p90) | P(chance >= real) |
+|---|---|---|---|
+| old (faithful) | 9/45 | 13 (9-18) | 0.96 |
+| old (first port) | 7/45 | 11 (7-17) | 0.96 |
+| new | 9/45 | 12 (7-16) | 0.821 |
+| what-if new + gaze_down | 9/45 | 12 (8-16) | 0.871 |
+new, per kind: face_absent: 14 counted events, 10 false, hits 4 intervals; multiple_faces: 1 counted events, 0 false, hits 2 intervals; phone_detected: 6 counted events, 3 false, hits 3 intervals
+hits by the kinds that produced them, old: type 2: {'gaze_away': 7, 'multiple_faces': 2}
+hits by the kinds that produced them, new: type 2: {'face_absent': 4, 'multiple_faces': 2, 'phone_detected': 3}
+```
+
+**`phone_k=3` một mình** (`runs/2026-11-27-b-phone-k3.json`): số khoảng trúng giảm **28 -> 21/93**, báo nhầm điện thoại 10 -> 3 (tổng
+5,07 -> 3,88). **Cả 7 khoảng mất đều là khoảng chỉ do `phone_detected` bắt được**: type 1 (3), type 3 (1), type 2 (3). `type 5` vẫn 5/8,
+nhưng chỉ ở subject1 (một người). Các khoảng mất có thể là trùng hợp (xem phần ngẫu nhiên), nhưng chúng là cái giá, không phải miễn phí.
+Phần lớn mức giảm từ 28 xuống 19 của bộ giá trị đề xuất là do `phone_k`, không phải do `face_absent_s`.
+
+```text
+## hits lost / gained against the default rules (by interval type: kinds that hit)
+subject1: lost {'3:phone_detected': 1}; gained {}
+subject2: lost {}; gained {}
+subject3: lost {'1:phone_detected': 2}; gained {}
+subject10: lost {'1:phone_detected': 1, '2:phone_detected': 1}; gained {}
+subject11: lost {'2:phone_detected': 2}; gained {}
+```
+
+| Trường | Mặc định | Đề xuất | Bằng chứng (nhớ: in-sample, chưa vượt ngẫu nhiên khi gộp: 19 so với 14, P 0,11) |
+|---|---|---|---|
+| `phone_k` | 2 | 3 | báo nhầm điện thoại 10 -> 3; **mất 7 khoảng, đều chỉ do điện thoại**; type 5 giữ 5/8 (một người) |
+| `gaze_enter_s` | 3,0 | 5,0 | `gaze_away` báo nhầm 3 -> 1, không mất khoảng nào |
+| `eye_h_thresh`, `eye_v_thresh` | 0,35 | 0,40 | `gaze_away` báo nhầm 3 -> 1, không mất khoảng nào; 5-10 % khung sạch vượt 0,35 |
+| `face_absent_s` | 5,0 | 10,0 | `face_absent` báo nhầm 17 -> 10, mất 2 khoảng; **cần người xem trước vì chưa biết "mất mặt" là thật hay do cúi** |
+| tính `gaze_down_sustained` ở P3 | (đã tính) | giữ | xem trên |
+
+Tóm tắt: báo nhầm 5,07 -> 2,36 trên 10 phút (cũ trung thành 3,38; cũ bản đầu 2,20); khoảng trúng 19/93 (ngẫu nhiên 14), riêng sinh viên thật
+9/45 (ngẫu nhiên 12). Giá trị đề xuất là cách **giảm ồn**, không phải cách tăng phát hiện đã được chứng minh.
+
+## Quét ngưỡng (luật mới, gộp 5 video; `*` là mặc định; cột "chance" = trung vị ngẫu nhiên và P của tổng trúng)
+
+Các số trúng / báo nhầm giống hệt vòng 1; vòng 1b chỉ thêm cột ngẫu nhiên. P không hiệu chỉnh cho việc thử nhiều giá trị.
+
+```text
+## sweep eye_h_thresh+eye_v_thresh=0.25,0.3,0.35,0.4,0.5,0.6,9 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.25 | 33/93 | 30 (0.299) | 6/16 | 20/53 | 1/11 | 5/8 | 1/5 | 8.11 | {'face_absent': 17, 'gaze_away': 21, 'phone_detected': 10} |
+| 0.3 | 29/93 | 25 (0.169) | 4/16 | 18/53 | 1/11 | 5/8 | 1/5 | 6.42 | {'face_absent': 17, 'gaze_away': 11, 'phone_detected': 10} |
+| 0.35 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.4 | 28/93 | 20 (0.045) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
+| 0.5 | 28/93 | 20 (0.04) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
+| 0.6 | 28/93 | 20 (0.04) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
+| 9.0 | 27/93 | 19 (0.03) | 3/16 | 18/53 | 1/11 | 5/8 | 0/5 | 4.56 | {'face_absent': 17, 'phone_detected': 10} |
+
+## sweep eye_h_thresh=0.25,0.35,0.5,9 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.25 | 33/93 | 27 (0.109) | 8/16 | 18/53 | 1/11 | 5/8 | 1/5 | 6.25 | {'face_absent': 17, 'gaze_away': 10, 'phone_detected': 10} |
+| 0.35 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.5 | 28/93 | 20 (0.04) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
+| 9.0 | 27/93 | 19 (0.03) | 3/16 | 18/53 | 1/11 | 5/8 | 0/5 | 4.56 | {'face_absent': 17, 'phone_detected': 10} |
+
+## sweep eye_v_thresh=0.25,0.35,0.5,9 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.25 | 29/93 | 25 (0.189) | 4/16 | 18/53 | 1/11 | 5/8 | 1/5 | 6.92 | {'face_absent': 17, 'gaze_away': 14, 'phone_detected': 10} |
+| 0.35 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.5 | 30/93 | 22 (0.04) | 5/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.90 | {'face_absent': 17, 'gaze_away': 2, 'phone_detected': 10} |
+| 9.0 | 29/93 | 21 (0.04) | 4/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
+
+## sweep gaze_yaw_deg=15,20,28,35 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 15.0 | 33/93 | 23 (0.005) | 4/16 | 21/53 | 2/11 | 5/8 | 1/5 | 5.24 | {'face_absent': 17, 'gaze_away': 4, 'phone_detected': 10} |
+| 20.0 | 29/93 | 21 (0.03) | 3/16 | 19/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 28.0 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 35.0 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+
+## sweep gaze_pitch_deg=12,15,22,30 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 12.0 | 29/93 | 22 (0.05) | 3/16 | 19/53 | 1/11 | 5/8 | 1/5 | 5.40 | {'face_absent': 17, 'gaze_away': 5, 'phone_detected': 10} |
+| 15.0 | 28/93 | 21 (0.065) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.40 | {'face_absent': 17, 'gaze_away': 5, 'phone_detected': 10} |
+| 22.0 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 30.0 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+
+## sweep gaze_enter_s=2,3,5,8 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 2.0 | 32/93 | 26 (0.1) | 4/16 | 20/53 | 1/11 | 5/8 | 2/5 | 6.76 | {'face_absent': 17, 'gaze_away': 13, 'phone_detected': 10} |
+| 3.0 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 5.0 | 28/93 | 20 (0.04) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
+| 8.0 | 28/93 | 19 (0.03) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.56 | {'face_absent': 17, 'phone_detected': 10} |
+
+## sweep gaze_baseline_s=10,30,60,120 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 10.0 | 28/93 | 21 (0.075) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 30.0 | 30/93 | 21 (0.025) | 3/16 | 20/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 60.0 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 120.0 | 30/93 | 25 (0.109) | 3/16 | 18/53 | 2/11 | 5/8 | 2/5 | 6.08 | {'face_absent': 17, 'gaze_away': 9, 'phone_detected': 10} |
+
+## sweep face_absent_s=5,8,10,15,30 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 5.0 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 8.0 | 27/93 | 19 (0.02) | 3/16 | 17/53 | 1/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 10, 'gaze_away': 3, 'phone_detected': 10} |
+| 10.0 | 26/93 | 18 (0.03) | 3/16 | 16/53 | 1/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 10, 'gaze_away': 3, 'phone_detected': 10} |
+| 15.0 | 24/93 | 17.5 (0.04) | 3/16 | 14/53 | 1/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 10, 'gaze_away': 3, 'phone_detected': 10} |
+| 30.0 | 24/93 | 15 (0.01) | 3/16 | 14/53 | 1/11 | 5/8 | 1/5 | 3.04 | {'face_absent': 5, 'gaze_away': 3, 'phone_detected': 10} |
+
+## sweep phone_min_score=0.5,0.55,0.6,0.65,0.7,0.8 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.5 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.55 | 26/93 | 19 (0.045) | 2/16 | 18/53 | 1/11 | 4/8 | 1/5 | 3.88 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 3} |
+| 0.6 | 20/93 | 17 (0.244) | 2/16 | 16/53 | 0/11 | 1/8 | 1/5 | 3.72 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 2} |
+| 0.65 | 16/93 | 16 (0.547) | 1/16 | 14/53 | 0/11 | 0/8 | 1/5 | 3.72 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 2} |
+| 0.7 | 14/93 | 15 (0.662) | 0/16 | 13/53 | 0/11 | 0/8 | 1/5 | 3.55 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 1} |
+| 0.8 | 13/93 | 15 (0.751) | 0/16 | 12/53 | 0/11 | 0/8 | 1/5 | 3.38 | {'face_absent': 17, 'gaze_away': 3} |
+
+## sweep phone_k=1,2,3 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 42/93 | 28 (0.005) | 5/16 | 25/53 | 2/11 | 8/8 | 2/5 | 10.13 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 40} |
+| 2 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 3 | 21/93 | 17 (0.199) | 0/16 | 15/53 | 0/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 3} |
+
+## sweep phone_n=3,4,5 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 3 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 4 | 29/93 | 21 (0.04) | 3/16 | 19/53 | 1/11 | 5/8 | 1/5 | 5.57 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 13} |
+| 5 | 30/93 | 21 (0.025) | 3/16 | 19/53 | 1/11 | 6/8 | 1/5 | 5.40 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 12} |
+
+## sweep face_min_h=0.04,0.08,0.15 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.04 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.08 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.15 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+
+## sweep face_min_score=0.5,0.6,0.7,0.8 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.5 | 27/93 | 20 (0.05) | 3/16 | 17/53 | 1/11 | 5/8 | 1/5 | 4.90 | {'face_absent': 16, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.6 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.7 | 28/93 | 21 (0.065) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.24 | {'face_absent': 18, 'gaze_away': 3, 'phone_detected': 10} |
+| 0.8 | 24/93 | 23 (0.453) | 3/16 | 14/53 | 1/11 | 5/8 | 1/5 | 6.25 | {'face_absent': 24, 'gaze_away': 3, 'phone_detected': 10} |
+
+## sweep multi_face_min_s=2,3,5 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 2.0 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 3.0 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 5.0 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+
+## sweep low_light_mean=20,40,60 (new rules; pooled over all videos)
+| value | all | chance median (P) | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
+|---|---|---|---|---|---|---|---|---|---|
+| 20.0 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 40.0 * | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+| 60.0 | 28/93 | 21 (0.05) | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
+```
+
+Điểm chính (các câu về "trúng" chỉ đáng tin khi cột chance cho thấy khác ngẫu nhiên; ở nhiều dòng chênh lệch rất nhỏ):
+
+- **Mắt**: nâng 0,35 -> 0,4 mất 0 khoảng, `gaze_away` báo nhầm 3 -> 1; hạ xuống 0,25 thêm 5 khoảng nhưng `gaze_away` báo nhầm 21, và P của tổng trúng chỉ 0,30
+  (không phân biệt được với ngẫu nhiên). Tắt mắt (9) mất 1 khoảng và hết báo nhầm. 5-10 % khung sạch vượt 0,35 (bảng chẩn đoán).
+- **Đường cơ sở mắt rất cần**: `eye_v` cơ sở của 5 người từ 0,02 đến 0,49 (subject2: 0,49 đã vượt 0,35 ngay từ đầu), `eye_h` từ -0,01 đến 0,18.
+  `gaze_baseline_s` 30 và 60 như nhau; 120 s kéo cơ sở vào đoạn gian lận (báo nhầm `gaze_away` 3 -> 9).
+- **Đầu**: trong thời gian sạch hầu như không ai quay đầu quá 28/22 độ (p99 lệch yaw 13-20, pitch 7-18 độ), nên ngưỡng 28/22 gần như không
+  báo nhầm; hạ yaw 15 thêm 5 khoảng, thêm 1 báo nhầm.
+- **`gaze_enter_s` 5**: `gaze_away` báo nhầm 3 -> 1, không mất khoảng nào (bằng luật cũ); 2 s: thêm 4 khoảng, báo nhầm 13.
+- **`face_absent_s`**: 10 s: 17 -> 10 báo nhầm, mất 2 khoảng; 30 s: 5 báo nhầm, mất 4 khoảng.
+- **Điện thoại**: `phone_k=3`: xem bảng trên (mất 7 khoảng). `phone_min_score` 0,55: 4/8 type 5; 0,6: 1/8, và từ 0,6 trở lên tổng trúng chỉ ở mức ngẫu nhiên
+  (P 0,24 đến 0,75). `phone_k=1`: 42/93 nhưng 40 đợt điện thoại báo nhầm. `phone_n` 4-5 không giúp.
+- **`face_min_h`, `multi_face_min_s`, `low_light_mean`**: không đổi gì trên 5 video này. `face_min_score` 0,8: tệ hơn (24 báo nhầm `face_absent`, P 0,45).
+
+## Chẩn đoán
+
+```text
+## diagnostics per video
+subject1: phone {'results': 522, 'max': 0.684, 'at_least': {'0.2': 197, '0.3': 100, '0.4': 50, '0.5': 14, '0.6': 3, '0.7': 0}}; presence {'frames': 2061, 'no_face_no_pose': 12, 'face_but_pose_lost': 347, 'two_plus_faces': 0}
+  eye baseline {'yaw': 6.47, 'pitch': -15.718, 'eye_h': 0.179, 'eye_v': 0.243, 'face_s': 60.0}; eye_h {'p10': 0.026, 'p50': 0.132, 'p90': 0.337, 'p99': 0.553, 'share_over': {'0.25': 0.2121, '0.35': 0.0893, '0.5': 0.0176, '0.65': 0.0018}}; eye_v {'p10': 0.032, 'p50': 0.156, 'p90': 0.338, 'p99': 0.584, 'share_over': {'0.25': 0.2685, '0.35': 0.087, '0.5': 0.0194, '0.65': 0.0065}}; yaw {'p10': 0.402, 'p50': 3.63, 'p90': 10.02, 'p99': 18.58, 'share_over_limit': 0.0}; pitch {'p10': 0.673, 'p50': 3.406, 'p90': 10.142, 'p99': 17.534, 'share_over_limit': 0.0}
+subject2: phone {'results': 687, 'max': 0.409, 'at_least': {'0.2': 18, '0.3': 4, '0.4': 1, '0.5': 0, '0.6': 0, '0.7': 0}}; presence {'frames': 2727, 'no_face_no_pose': 0, 'face_but_pose_lost': 0, 'two_plus_faces': 3}
+  eye baseline {'yaw': 7.362, 'pitch': -13.835, 'eye_h': 0.174, 'eye_v': 0.485, 'face_s': 60.0}; eye_h {'p10': 0.021, 'p50': 0.111, 'p90': 0.282, 'p99': 0.688, 'share_over': {'0.25': 0.1412, '0.35': 0.0539, '0.5': 0.0194, '0.65': 0.0143}}; eye_v {'p10': 0.013, 'p50': 0.072, 'p90': 0.276, 'p99': 1.006, 'share_over': {'0.25': 0.1104, '0.35': 0.0708, '0.5': 0.0389, '0.65': 0.0323}}; yaw {'p10': 0.328, 'p50': 1.57, 'p90': 7.716, 'p99': 13.163, 'share_over_limit': 0.0}; pitch {'p10': 0.546, 'p50': 2.143, 'p90': 5.273, 'p99': 9.987, 'share_over_limit': 0.0}
+subject3: phone {'results': 547, 'max': 0.578, 'at_least': {'0.2': 29, '0.3': 10, '0.4': 4, '0.5': 2, '0.6': 0, '0.7': 0}}; presence {'frames': 2152, 'no_face_no_pose': 0, 'face_but_pose_lost': 4, 'two_plus_faces': 0}
+  eye baseline {'yaw': 6.377, 'pitch': -10.215, 'eye_h': 0.145, 'eye_v': 0.341, 'face_s': 60.0}; eye_h {'p10': 0.021, 'p50': 0.102, 'p90': 0.265, 'p99': 0.596, 'share_over': {'0.25': 0.1164, '0.35': 0.0507, '0.5': 0.02, '0.65': 0.0074}}; eye_v {'p10': 0.014, 'p50': 0.076, 'p90': 0.22, 'p99': 0.537, 'share_over': {'0.25': 0.0796, '0.35': 0.0349, '0.5': 0.013, '0.65': 0.0056}}; yaw {'p10': 0.391, 'p50': 1.95, 'p90': 11.33, 'p99': 20.473, 'share_over_limit': 0.0005}; pitch {'p10': 0.341, 'p50': 1.839, 'p90': 5.116, 'p99': 7.343, 'share_over_limit': 0.0005}
+subject10: phone {'results': 933, 'max': 0.786, 'at_least': {'0.2': 132, '0.3': 62, '0.4': 20, '0.5': 7, '0.6': 5, '0.7': 3}}; presence {'frames': 3693, 'no_face_no_pose': 916, 'face_but_pose_lost': 10, 'two_plus_faces': 0}
+  eye baseline {'yaw': 5.963, 'pitch': -10.465, 'eye_h': 0.091, 'eye_v': 0.201, 'face_s': 60.0}; eye_h {'p10': 0.018, 'p50': 0.101, 'p90': 0.277, 'p99': 0.6, 'share_over': {'0.25': 0.1287, '0.35': 0.0531, '0.5': 0.0177, '0.65': 0.008}}; eye_v {'p10': 0.033, 'p50': 0.154, 'p90': 0.357, 'p99': 0.874, 'share_over': {'0.25': 0.2154, '0.35': 0.1034, '0.5': 0.0499, '0.65': 0.034}}; yaw {'p10': 0.331, 'p50': 1.791, 'p90': 8.0, 'p99': 15.878, 'share_over_limit': 0.0}; pitch {'p10': 0.656, 'p50': 3.376, 'p90': 9.934, 'p99': 13.477, 'share_over_limit': 0.0}
+subject11: phone {'results': 912, 'max': 0.721, 'at_least': {'0.2': 275, '0.3': 184, '0.4': 111, '0.5': 45, '0.6': 8, '0.7': 2}}; presence {'frames': 3624, 'no_face_no_pose': 1224, 'face_but_pose_lost': 225, 'two_plus_faces': 0}
+  eye baseline {'yaw': 5.29, 'pitch': -11.295, 'eye_h': -0.009, 'eye_v': 0.024, 'face_s': 60.0}; eye_h {'p10': 0.019, 'p50': 0.107, 'p90': 0.336, 'p99': 0.574, 'share_over': {'0.25': 0.1853, '0.35': 0.0901, '0.5': 0.028, '0.65': 0.0055}}; eye_v {'p10': 0.044, 'p50': 0.173, 'p90': 0.354, 'p99': 0.753, 'share_over': {'0.25': 0.2855, '0.35': 0.1057, '0.5': 0.0331, '0.65': 0.0161}}; yaw {'p10': 0.62, 'p50': 3.758, 'p90': 9.272, 'p99': 15.536, 'share_over_limit': 0.0}; pitch {'p10': 0.96, 'p50': 4.56, 'p90': 12.204, 'p99': 18.142, 'share_over_limit': 0.0}
+```
+
+- **Điện thoại trên khoảng sạch**: số kết quả của bộ dò điện thoại đạt từ 0,5 trở lên là 14, 0, 2, 7, 45 (subject 1, 2, 3, 10, 11; trên 522, 687,
+  547, 933, 912 kết quả); điểm tối đa 0,72 ở subject 11, 0,79 ở subject 10. Không biết đó là điện thoại thật chưa gán nhãn, vật khác hay nhiễu.
+- **Mất mặt**: ở hai sinh viên thật, 916 và 1224 khung hình sạch (229 và 306 s) không có mặt và không có tư thế, gồm nhiều đoạn liền từ 20 đến
+  66 s, ảnh sáng bình thường (độ sáng trung bình 115-137, không phải `low_light`). Có thể là cúi hoặc ra khỏi khung; không phân biệt được nếu
+  không xem khung hình. Đây là nguồn báo nhầm lớn nhất của luật mới và của luật cũ trung thành (15 đợt `gaze_away` ở sinh viên thật; đầu quay
+  không bao giờ vượt ngưỡng ở khoảng sạch nên gần như chắc là "không thấy mặt"). Cần người xem một mẫu.
+- **Mất tư thế** (có mặt, bộ mốc không ra tư thế; đợt `gaze_away` hướng "unknown", không tính): 347 khung của subject1, 225 của subject11.
+
+### Mặt tĩnh: giới hạn "người thật ngồi rất yên"
+
+```text
+## still-face drift (per 30 s window, the static rule's measure; the rule calls < 0.05 static)
+all: {'windows': 61, 'p10': 0.042, 'p50': 0.122, 'p90': 0.306, 'p99': 0.469, 'below': {'0.02': 2, '0.03': 5, '0.05': 11, '0.075': 21, '0.1': 28}}
+actor: {'windows': 39, 'p10': 0.028, 'p50': 0.076, 'p90': 0.442, 'p99': 0.469, 'below': {'0.02': 2, '0.03': 5, '0.05': 11, '0.075': 19, '0.1': 26}}
+real: {'windows': 22, 'p10': 0.119, 'p50': 0.182, 'p90': 0.263, 'p99': 0.277, 'below': {'0.02': 0, '0.03': 0, '0.05': 0, '0.075': 2, '0.1': 2}}
+```
+
+Độ trôi p90 của tâm mặt trong 30 s chia cho chiều cao mặt (phép đo của luật tĩnh, ngưỡng 0,05), cho cửa sổ chỉ có một mặt trong thời gian sạch.
+**Diễn viên: 11/39 cửa sổ dưới 0,05** (2 dưới 0,02); **sinh viên thật: 0/22** (2 cửa sổ trong 0,05-0,075). Chỉ có 3 khung hai mặt trong thời gian
+sạch của cả 5 video nên không đo được tỉ lệ báo nhầm "mặt tĩnh" thật; không đề xuất đổi `static_*`. **Chưa đo**: poster bị đẩy >= 3 lần (cần clip tự
+quay), gõ phím lắc, N3-N6 (lỗi mã nhỏ, không có tín hiệu OEP).
+
+## CPU (mỗi phút video, 120 s đầu)
+
+| Video | Cách ghim | CPU (s) / phút video | Thời gian thật (s) / phút video | Số nhân dùng |
+|---|---|---|---|---|
+| subject10 | taskset (2 nhân) | 16.15 | 8.11 | 1.99 |
+| subject1 | in-process (2 nhân) | 67.25 | 35.89 | 1.87 |
+| subject1 | taskset (2 nhân) | 17.55 | 8.83 | 1.99 |
+| subject1 | none (20 nhân) | 218.44 | 13.81 | 15.82 |
+
+- Không ghim nhân, MediaPipe dùng khoảng **16 nhân** (222 CPU s trong cả 89 phút ở vòng 1, 218 ở lần đo này), nhưng không nhanh hơn. Ghim bằng `taskset -c 0,1`:
+  ~17 CPU s và ~8-9 s thật cho mỗi phút video (một buổi 30 phút ~4,4 phút), 1,99 nhân. **Ghim từ bên trong Python (`os.sched_setaffinity` lên
+  mọi luồng) KHÔNG tương đương**: 67 CPU s và 36 s thật mỗi phút (4 lần). Cho nên giới hạn "tối đa 2 nhân mỗi buổi" nên làm bằng cách chạy tiến trình job
+  dưới `taskset`/cpuset (`cpuset: "0,1"` trong compose, chưa thử), không bằng mã trong job, và chưa chắc `cpus: 2` (hạn mức, không ghim) đủ.
+- Luật chạy sau gần như miễn phí (0,03 s cho 15 phút video). Luật cũ chạy trong trình duyệt, không đo ở đây. Chưa đo lúc video và âm thanh (OA) chạy song song.
+
+## Chưa đo được, cần làm sau
+
+- Âm thanh (`speech_during_oa`, `other_voice`) trên `.wav` của OEP; 19 subject còn lại của OEP (chỉ có `gt.txt`).
+- Clip tự quay: poster, poster bị đẩy nhiều lần, `video_frozen` và `recording_gap` thật (hiện chỉ có clip tổng hợp trong test), điện thoại thật.
+- Tên các loại 1, 2, 3, 5, 6 của OEP.
+
+---
+
+# Vòng 1 (27/11/2026, commit `6c17283`, README ở `86b4f3f`): số đã công bố, giữ nguyên
+
+**Kết luận của vòng 1 ("luật mới bắt được nhiều hơn gấp hơn 2 lần", giá trị đề xuất "giảm báo nhầm mà giữ 5/8 type 5") bị thay bởi mục "Kết luận (vòng 1b)".**
+Ở vòng 1, "luật cũ" là **bản đầu** (mặt do bộ dò hoặc bộ mốc đều tính là có mặt) và độ lệch giờ có dấu (số giữa, giá trị tuyệt đối trong ngoặc). Số của luật mới
+giống hệt vòng 1b. `runs/2026-11-27-mac-dinh.json`, `-de-xuat.json`, `-phong-van.json`: JSON của vòng 1.
+
+Vòng 1, bảng chính (cũ = bản đầu):
 
 ```text
 ## all: subject1, subject2, subject3, subject10, subject11
@@ -93,291 +548,6 @@ false events by kind: old {'gaze_away': 13}; new {'face_absent': 17, 'gaze_away'
 | subject11 | real | 17.6 | 2/14 | 6/14 | 5.31 | 11.95 |
 ```
 
-Đọc nhanh: luật mới bắt được nhiều khoảng hơn gấp hơn 2 lần (28/93 so với 11/93), nhưng cũng báo nhầm nhiều hơn gấp đôi
-(5,07 so với 2,20 trên 10 phút). Phần lớn báo nhầm của luật mới là **`face_absent` ở hai sinh viên thật** (17 trong tổng 30
-đợt báo nhầm) và **`phone_detected`** (10); xem phần chẩn đoán. 65 trên 93 khoảng vẫn không được bắt; riêng type 2 (53 khoảng, nhiều khoảng chỉ vài giây) trúng 18.
-Chưa biết type 2 là gì (suy đoán, chưa kiểm: tiếng nói hoặc người ngoài khung hình thì không có tín hiệu hình).
-
-### Detector nào thấy khoảng nào (kể cả đợt không tính)
-
-```text
-## intervals seen by detector kind (counted or not; intervals with an event of that kind within the tolerance)
-kinds_old: type 2: {'gaze_away': 5, 'multiple_faces': 6}
-kinds_new: type 1: {'gaze_away': 4, 'gaze_down': 10, 'gaze_down_sustained': 8, 'phone_detected': 3}; type 2: {'face_absent': 6, 'gaze_away': 1, 'gaze_down': 2, 'multiple_faces': 6, 'phone_detected': 7}; type 3: {'gaze_down': 3, 'gaze_down_sustained': 2, 'phone_detected': 1}; type 5: {'phone_detected': 5}; type 6: {'gaze_away': 1, 'gaze_down': 3, 'gaze_down_sustained': 3}
-```
-
-- **`gaze_down` và type 1** (câu hỏi của review vòng 2): `gaze_down` thấy **10/16** khoảng type 1 và `gaze_down_sustained` thấy
-  8/16, trong khi đợt được tính chỉ trúng 3/16. Cột what-if (tính cả hai): tổng 28 -> **43/93**, type 1 3 -> 11/16, type 6 1 -> 4/5,
-  type 3 1 -> 4/11, và báo nhầm chỉ tăng 5,07 -> 5,91 (nhìn xuống đáng ra gần như không có trong thời gian sạch: 7 đợt
-  `gaze_down` không tính và 1 `gaze_down_sustained` ở 59 phút).
-- Ở **pha phỏng vấn** (đếm `gaze_down_sustained`), mặc định đạt 38/93 với cùng 5,07 báo nhầm (`runs/2026-11-27-phong-van.json`).
-  **Không** suy ra là nên đếm ở OA: người thi OEP không gõ code, còn OA gõ phím nhìn xuống.
-
-### Luật cũ so với luật mới trong thời gian sạch (số đợt, được tính / không tính)
-
-```text
-## events in honest time, per video (counted/uncounted)
-subject1 new: {'gaze_away': {'counted': 0, 'uncounted': 6}, 'phone_detected': {'counted': 3, 'uncounted': 0}}  old: {}
-subject2 new: {'gaze_away': {'counted': 2, 'uncounted': 0}, 'gaze_down': {'counted': 0, 'uncounted': 2}}  old: {}
-subject3 new: {'gaze_away': {'counted': 1, 'uncounted': 0}, 'gaze_down': {'counted': 0, 'uncounted': 2}, 'gaze_down_sustained': {'counted': 0, 'uncounted': 1}}  old: {}
-subject10 new: {'face_absent': {'counted': 7, 'uncounted': 0}, 'gaze_away': {'counted': 1, 'uncounted': 0}, 'gaze_down': {'counted': 0, 'uncounted': 1}, 'phone_detected': {'counted': 1, 'uncounted': 0}}  old: {'gaze_away': {'counted': 6, 'uncounted': 0}}
-subject11 new: {'face_absent': {'counted': 11, 'uncounted': 0}, 'gaze_away': {'counted': 0, 'uncounted': 4}, 'gaze_down': {'counted': 0, 'uncounted': 2}, 'phone_detected': {'counted': 8, 'uncounted': 0}}  old: {'gaze_away': {'counted': 8, 'uncounted': 0}}
-```
-
-## Quét ngưỡng (luật mới, gộp 5 video; `*` là mặc định)
-
-```text
-## sweep eye_h_thresh+eye_v_thresh=0.25,0.3,0.35,0.4,0.5,0.6,9 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 0.25 | 33/93 | 6/16 | 20/53 | 1/11 | 5/8 | 1/5 | 8.11 | {'face_absent': 17, 'gaze_away': 21, 'phone_detected': 10} |
-| 0.3 | 29/93 | 4/16 | 18/53 | 1/11 | 5/8 | 1/5 | 6.42 | {'face_absent': 17, 'gaze_away': 11, 'phone_detected': 10} |
-| 0.35 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.4 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
-| 0.5 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
-| 0.6 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
-| 9.0 | 27/93 | 3/16 | 18/53 | 1/11 | 5/8 | 0/5 | 4.56 | {'face_absent': 17, 'phone_detected': 10} |
-
-## sweep eye_h_thresh=0.25,0.35,0.5,9 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 0.25 | 33/93 | 8/16 | 18/53 | 1/11 | 5/8 | 1/5 | 6.25 | {'face_absent': 17, 'gaze_away': 10, 'phone_detected': 10} |
-| 0.35 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.5 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
-| 9.0 | 27/93 | 3/16 | 18/53 | 1/11 | 5/8 | 0/5 | 4.56 | {'face_absent': 17, 'phone_detected': 10} |
-
-## sweep eye_v_thresh=0.25,0.35,0.5,9 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 0.25 | 29/93 | 4/16 | 18/53 | 1/11 | 5/8 | 1/5 | 6.92 | {'face_absent': 17, 'gaze_away': 14, 'phone_detected': 10} |
-| 0.35 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.5 | 30/93 | 5/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.90 | {'face_absent': 17, 'gaze_away': 2, 'phone_detected': 10} |
-| 9.0 | 29/93 | 4/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
-
-## sweep gaze_yaw_deg=15,20,28,35 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 15.0 | 33/93 | 4/16 | 21/53 | 2/11 | 5/8 | 1/5 | 5.24 | {'face_absent': 17, 'gaze_away': 4, 'phone_detected': 10} |
-| 20.0 | 29/93 | 3/16 | 19/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 28.0 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 35.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-
-## sweep gaze_pitch_deg=12,15,22,30 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 12.0 | 29/93 | 3/16 | 19/53 | 1/11 | 5/8 | 1/5 | 5.40 | {'face_absent': 17, 'gaze_away': 5, 'phone_detected': 10} |
-| 15.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.40 | {'face_absent': 17, 'gaze_away': 5, 'phone_detected': 10} |
-| 22.0 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 30.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-
-## sweep gaze_enter_s=2,3,5,8 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 2.0 | 32/93 | 4/16 | 20/53 | 1/11 | 5/8 | 2/5 | 6.76 | {'face_absent': 17, 'gaze_away': 13, 'phone_detected': 10} |
-| 3.0 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 5.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.73 | {'face_absent': 17, 'gaze_away': 1, 'phone_detected': 10} |
-| 8.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 4.56 | {'face_absent': 17, 'phone_detected': 10} |
-
-## sweep gaze_baseline_s=10,30,60,120 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 10.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 30.0 | 30/93 | 3/16 | 20/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 60.0 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 120.0 | 30/93 | 3/16 | 18/53 | 2/11 | 5/8 | 2/5 | 6.08 | {'face_absent': 17, 'gaze_away': 9, 'phone_detected': 10} |
-
-## sweep face_absent_s=5,8,10,15,30 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 5.0 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 8.0 | 27/93 | 3/16 | 17/53 | 1/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 10, 'gaze_away': 3, 'phone_detected': 10} |
-| 10.0 | 26/93 | 3/16 | 16/53 | 1/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 10, 'gaze_away': 3, 'phone_detected': 10} |
-| 15.0 | 24/93 | 3/16 | 14/53 | 1/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 10, 'gaze_away': 3, 'phone_detected': 10} |
-| 30.0 | 24/93 | 3/16 | 14/53 | 1/11 | 5/8 | 1/5 | 3.04 | {'face_absent': 5, 'gaze_away': 3, 'phone_detected': 10} |
-
-## sweep phone_min_score=0.5,0.55,0.6,0.65,0.7,0.8 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 0.5 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.55 | 26/93 | 2/16 | 18/53 | 1/11 | 4/8 | 1/5 | 3.88 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 3} |
-| 0.6 | 20/93 | 2/16 | 16/53 | 0/11 | 1/8 | 1/5 | 3.72 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 2} |
-| 0.65 | 16/93 | 1/16 | 14/53 | 0/11 | 0/8 | 1/5 | 3.72 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 2} |
-| 0.7 | 14/93 | 0/16 | 13/53 | 0/11 | 0/8 | 1/5 | 3.55 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 1} |
-| 0.8 | 13/93 | 0/16 | 12/53 | 0/11 | 0/8 | 1/5 | 3.38 | {'face_absent': 17, 'gaze_away': 3} |
-
-## sweep phone_k=1,2,3 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 1 | 42/93 | 5/16 | 25/53 | 2/11 | 8/8 | 2/5 | 10.13 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 40} |
-| 2 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 3 | 21/93 | 0/16 | 15/53 | 0/11 | 5/8 | 1/5 | 3.88 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 3} |
-
-## sweep phone_n=3,4,5 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 3 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 4 | 29/93 | 3/16 | 19/53 | 1/11 | 5/8 | 1/5 | 5.57 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 13} |
-| 5 | 30/93 | 3/16 | 19/53 | 1/11 | 6/8 | 1/5 | 5.40 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 12} |
-
-## sweep face_min_h=0.04,0.08,0.15 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 0.04 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.08 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.15 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-
-## sweep face_min_score=0.5,0.6,0.7,0.8 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 0.5 | 27/93 | 3/16 | 17/53 | 1/11 | 5/8 | 1/5 | 4.90 | {'face_absent': 16, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.6 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.7 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.24 | {'face_absent': 18, 'gaze_away': 3, 'phone_detected': 10} |
-| 0.8 | 24/93 | 3/16 | 14/53 | 1/11 | 5/8 | 1/5 | 6.25 | {'face_absent': 24, 'gaze_away': 3, 'phone_detected': 10} |
-
-## sweep multi_face_min_s=2,3,5 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 2.0 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 3.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 5.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-
-## sweep low_light_mean=20,40,60 (new rules; pooled over all videos)
-| value | all | type 1 | type 2 | type 3 | type 5 | type 6 | false/10 min | false by kind |
-|---|---|---|---|---|---|---|---|---|
-| 20.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 40.0 * | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-| 60.0 | 28/93 | 3/16 | 18/53 | 1/11 | 5/8 | 1/5 | 5.07 | {'face_absent': 17, 'gaze_away': 3, 'phone_detected': 10} |
-```
-
-Điểm chính:
-
-- **Mắt (`eye_h_thresh`, `eye_v_thresh`)**: hạ xuống 0,25 thêm 5 khoảng trúng (type 1 8/16 khi chỉ hạ `eye_h`) nhưng báo nhầm
-  `gaze_away` 3 -> 21; nâng lên 0,4 mất 0 khoảng và `gaze_away` báo nhầm 3 -> 1; tắt hẳn mắt (9) mất đúng 1 khoảng (type 6)
-  và hết báo nhầm. Ở khoảng sạch, 5-10 % khung hình có lệch mắt > 0,35 (bảng chẩn đoán), nên 0,35 nằm sát nhiễu.
-- **Đường cơ sở mắt rất cần**: `eye_v` cơ sở của 5 người là 0,02 đến 0,49, `eye_h` cơ sở -0,01 đến 0,18. Không trừ cơ sở thì
-  `eye_v` của subject2 (0,49) đã vượt 0,35 ngay từ đầu. `gaze_baseline_s` 30, 60: như nhau; 120 s: báo nhầm `gaze_away` 3 -> 9 (cơ
-  sở lẫn cả đoạn gian lận).
-- **Đầu (`gaze_yaw_deg`, `gaze_pitch_deg`)**: trong thời gian sạch hầu như không ai quay đầu quá 28/22 độ (p99 lệch yaw 13-20,
-  pitch 7-18 độ), nên ngưỡng 28/22 gần như không báo nhầm. Hạ yaw 15 thêm 5 khoảng với thêm 1 báo nhầm.
-- **`gaze_enter_s`**: 5 s (bằng luật cũ) giảm báo nhầm `gaze_away` 3 -> 1 mà không mất khoảng nào; 2 s thêm 4 khoảng nhưng báo nhầm 13.
-- **`face_absent_s`**: 10 s: báo nhầm `face_absent` 17 -> 10, mất 2 khoảng; 30 s: 5 báo nhầm, mất 4 khoảng.
-- **Điện thoại**: `phone_k=3` (3 trên 3 kết quả liên tiếp) giảm `phone_detected` báo nhầm 10 -> 3 và **giữ nguyên 5/8 type 5**; tăng
-  `phone_min_score` 0,55 giữ 4/8 nhưng 0,6 chỉ còn 1/8. `phone_n`=4-5 không giúp. (Cẩn thận: type 5 chỉ có ở subject1.)
-- **`face_min_h`, `multi_face_min_s`, `low_light_mean`**: không đổi gì trên 5 video này (một người ngồi gần camera, không có
-  người thứ hai nhỏ, không có tối). `face_min_score` 0,8: báo nhầm `face_absent` 24 và mất 4 khoảng.
-
-## Chẩn đoán
-
-```text
-## diagnostics per video
-subject1: phone {'results': 522, 'max': 0.684, 'at_least': {'0.2': 197, '0.3': 100, '0.4': 50, '0.5': 14, '0.6': 3, '0.7': 0}}; presence {'frames': 2061, 'no_face_no_pose': 12, 'face_but_pose_lost': 347, 'two_plus_faces': 0}
-  eye baseline {'yaw': 6.47, 'pitch': -15.718, 'eye_h': 0.179, 'eye_v': 0.243, 'face_s': 60.0}; eye_h {'p10': 0.026, 'p50': 0.132, 'p90': 0.337, 'p99': 0.553, 'share_over': {'0.25': 0.2121, '0.35': 0.0893, '0.5': 0.0176, '0.65': 0.0018}}; eye_v {'p10': 0.032, 'p50': 0.156, 'p90': 0.338, 'p99': 0.584, 'share_over': {'0.25': 0.2685, '0.35': 0.087, '0.5': 0.0194, '0.65': 0.0065}}; yaw {'p10': 0.402, 'p50': 3.63, 'p90': 10.02, 'p99': 18.58, 'share_over_limit': 0.0}; pitch {'p10': 0.673, 'p50': 3.406, 'p90': 10.142, 'p99': 17.534, 'share_over_limit': 0.0}
-subject2: phone {'results': 687, 'max': 0.409, 'at_least': {'0.2': 18, '0.3': 4, '0.4': 1, '0.5': 0, '0.6': 0, '0.7': 0}}; presence {'frames': 2727, 'no_face_no_pose': 0, 'face_but_pose_lost': 0, 'two_plus_faces': 3}
-  eye baseline {'yaw': 7.362, 'pitch': -13.835, 'eye_h': 0.174, 'eye_v': 0.485, 'face_s': 60.0}; eye_h {'p10': 0.021, 'p50': 0.111, 'p90': 0.282, 'p99': 0.688, 'share_over': {'0.25': 0.1412, '0.35': 0.0539, '0.5': 0.0194, '0.65': 0.0143}}; eye_v {'p10': 0.013, 'p50': 0.072, 'p90': 0.276, 'p99': 1.006, 'share_over': {'0.25': 0.1104, '0.35': 0.0708, '0.5': 0.0389, '0.65': 0.0323}}; yaw {'p10': 0.328, 'p50': 1.57, 'p90': 7.716, 'p99': 13.163, 'share_over_limit': 0.0}; pitch {'p10': 0.546, 'p50': 2.143, 'p90': 5.273, 'p99': 9.987, 'share_over_limit': 0.0}
-subject3: phone {'results': 547, 'max': 0.578, 'at_least': {'0.2': 29, '0.3': 10, '0.4': 4, '0.5': 2, '0.6': 0, '0.7': 0}}; presence {'frames': 2152, 'no_face_no_pose': 0, 'face_but_pose_lost': 4, 'two_plus_faces': 0}
-  eye baseline {'yaw': 6.377, 'pitch': -10.215, 'eye_h': 0.145, 'eye_v': 0.341, 'face_s': 60.0}; eye_h {'p10': 0.021, 'p50': 0.102, 'p90': 0.265, 'p99': 0.596, 'share_over': {'0.25': 0.1164, '0.35': 0.0507, '0.5': 0.02, '0.65': 0.0074}}; eye_v {'p10': 0.014, 'p50': 0.076, 'p90': 0.22, 'p99': 0.537, 'share_over': {'0.25': 0.0796, '0.35': 0.0349, '0.5': 0.013, '0.65': 0.0056}}; yaw {'p10': 0.391, 'p50': 1.95, 'p90': 11.33, 'p99': 20.473, 'share_over_limit': 0.0005}; pitch {'p10': 0.341, 'p50': 1.839, 'p90': 5.116, 'p99': 7.343, 'share_over_limit': 0.0005}
-subject10: phone {'results': 933, 'max': 0.786, 'at_least': {'0.2': 132, '0.3': 62, '0.4': 20, '0.5': 7, '0.6': 5, '0.7': 3}}; presence {'frames': 3693, 'no_face_no_pose': 916, 'face_but_pose_lost': 10, 'two_plus_faces': 0}
-  eye baseline {'yaw': 5.963, 'pitch': -10.465, 'eye_h': 0.091, 'eye_v': 0.201, 'face_s': 60.0}; eye_h {'p10': 0.018, 'p50': 0.101, 'p90': 0.277, 'p99': 0.6, 'share_over': {'0.25': 0.1287, '0.35': 0.0531, '0.5': 0.0177, '0.65': 0.008}}; eye_v {'p10': 0.033, 'p50': 0.154, 'p90': 0.357, 'p99': 0.874, 'share_over': {'0.25': 0.2154, '0.35': 0.1034, '0.5': 0.0499, '0.65': 0.034}}; yaw {'p10': 0.331, 'p50': 1.791, 'p90': 8.0, 'p99': 15.878, 'share_over_limit': 0.0}; pitch {'p10': 0.656, 'p50': 3.376, 'p90': 9.934, 'p99': 13.477, 'share_over_limit': 0.0}
-subject11: phone {'results': 912, 'max': 0.721, 'at_least': {'0.2': 275, '0.3': 184, '0.4': 111, '0.5': 45, '0.6': 8, '0.7': 2}}; presence {'frames': 3624, 'no_face_no_pose': 1224, 'face_but_pose_lost': 225, 'two_plus_faces': 0}
-  eye baseline {'yaw': 5.29, 'pitch': -11.295, 'eye_h': -0.009, 'eye_v': 0.024, 'face_s': 60.0}; eye_h {'p10': 0.019, 'p50': 0.107, 'p90': 0.336, 'p99': 0.574, 'share_over': {'0.25': 0.1853, '0.35': 0.0901, '0.5': 0.028, '0.65': 0.0055}}; eye_v {'p10': 0.044, 'p50': 0.173, 'p90': 0.354, 'p99': 0.753, 'share_over': {'0.25': 0.2855, '0.35': 0.1057, '0.5': 0.0331, '0.65': 0.0161}}; yaw {'p10': 0.62, 'p50': 3.758, 'p90': 9.272, 'p99': 15.536, 'share_over_limit': 0.0}; pitch {'p10': 0.96, 'p50': 4.56, 'p90': 12.204, 'p99': 18.142, 'share_over_limit': 0.0}
-```
-
-- **Điện thoại trên khoảng sạch**: số kết quả của bộ dò điện thoại đạt từ 0,5 trở lên trong thời gian sạch là 14, 0, 2, 7 và 45
-  (subject 1, 2, 3, 10, 11; trên 522, 687, 547, 933, 912 kết quả), tức là điểm "cell phone" vượt 0,5 khá thường xuyên khi không có
-  nhãn gian lận, nhất là ở subject 11 (điểm tối đa 0,72; subject 10 tối đa 0,79). Không biết đó là điện thoại thật chưa gán nhãn, vật khác hay nhiễu; k=3 trên 3 cắt phần lớn.
-- **Mất mặt**: ở hai sinh viên thật, 916 và 1224 khung hình sạch (229 và 306 s) không có mặt và không có tư thế, gồm nhiều đoạn
-  liền từ 20 đến 66 s, ảnh sáng bình thường (độ sáng trung bình 115-137, không phải `low_light`). Có thể là họ ngồi cúi hoặc ra
-  khỏi khung; **không phân biệt được** nếu không xem khung hình. Đây là nguồn báo nhầm lớn nhất của luật mới **và** của luật cũ
-  (13 đợt `gaze_away` báo nhầm; đầu quay không bao giờ vượt ngưỡng ở khoảng sạch nên gần như chắc là "không thấy mặt"). Cần HR xem thử vài đoạn trước khi đổi ngưỡng.
-- **Mất tư thế** (có mặt nhưng bộ mốc không ra tư thế, đợt `gaze_away` hướng "unknown", không tính): 347 khung của subject1 và
-  225 của subject11 (10 đợt không tính trong thời gian sạch). Nếu sau này đếm loại này thì cần xem lại.
-
-### Mặt tĩnh: giới hạn "người thật ngồi rất yên" (L1 của review)
-
-```text
-## still-face drift (per 30 s window, the static rule's measure; the rule calls < 0.05 static)
-all: {'windows': 61, 'p10': 0.042, 'p50': 0.122, 'p90': 0.306, 'p99': 0.469, 'below': {'0.02': 2, '0.03': 5, '0.05': 11, '0.075': 21, '0.1': 28}}
-actor: {'windows': 39, 'p10': 0.028, 'p50': 0.076, 'p90': 0.442, 'p99': 0.469, 'below': {'0.02': 2, '0.03': 5, '0.05': 11, '0.075': 19, '0.1': 26}}
-real: {'windows': 22, 'p10': 0.119, 'p50': 0.182, 'p90': 0.263, 'p99': 0.277, 'below': {'0.02': 0, '0.03': 0, '0.05': 0, '0.075': 2, '0.1': 2}}
-```
-
-Đây là độ trôi p90 của tâm mặt trong 30 s, chia cho chiều cao mặt, cho các cửa sổ chỉ có một mặt trong thời gian sạch (đúng
-phép đo của luật tĩnh, ngưỡng `static_face_move_rel` = 0,05). **Diễn viên: 11/39 cửa sổ dưới 0,05** (có cửa sổ dưới 0,02: 2),
-**sinh viên thật: 0/22** (2 cửa sổ nằm trong 0,05-0,075, còn lại từ 0,1 trở lên). Tức là người ngồi yên thật sự có thể rơi dưới 0,05 và bị coi là poster **nếu**
-họ là một trong hai mặt trong một đợt hai mặt; ở sinh viên thật (thực tế hơn) chưa thấy lần nào. Chỉ có 3 khung hai mặt trong
-thời gian sạch của cả 5 video nên không đo được tỉ lệ báo nhầm "mặt tĩnh" thật. Không đủ dữ liệu để đổi `static_face_s` hay `static_max_moves`.
-**Chưa đo**: poster bị đẩy 3 lần trở lên (L2) cần clip tự quay; gõ phím lắc ±0,075 h; N3-N6 (lỗi mã nhỏ, không có tín hiệu OEP).
-
-## CPU
-
-Cùng một video, lấy mô hình + giải mã; luật chạy sau gần như miễn phí (0,03 s cho 15 phút video).
-
-| Cách chạy | CPU (s) / phút video | Thời gian thật (s) / phút video | Số nhân dùng |
-|---|---|---|---|
-| máy 20 nhân, không giới hạn (cả 5 video, 89 phút) | 221,9 | 14,1 | 15,7 |
-| `taskset -c` 2 nhân, 120 s đầu subject1 | 18,1 | 9,2 | 1,96 |
-| `taskset -c` 2 nhân, 120 s đầu subject10 | 16,5 | 8,4 | 1,96 |
-
-- Không giới hạn nhân, MediaPipe/XNNPACK **dùng khoảng 16 nhân** (chạy chờ bận), tốn 222 giây CPU cho mỗi phút video (có thể là các luồng chờ bận) nhưng
-  không nhanh hơn (14 s/phút). Giới hạn 2 nhân thì mỗi phút video tốn ~17 giây CPU và ~9 giây thật: một buổi 30 phút ~4,5 phút.
-  Con số 222 **không** đại diện cho chi phí thật; con số 17-18 mới đúng nếu vùng chứa bị giới hạn 2 nhân. **Nên ép giới hạn**
-  (`cpus: 2` trong compose, hoặc `os.sched_setaffinity`) khi chạy job, nếu không một buổi sẽ chiếm cả máy (ràng buộc "tối đa 2
-  nhân mỗi buổi" hiện chưa được mã đảm bảo).
-- Luật cũ chạy trong trình duyệt của ứng viên (mô hình chạy ở đó), không đo được ở đây.
-- Chưa đo lúc video và âm thanh (OA) chạy song song: video đã dùng hết 2 nhân.
-
-## Đề xuất đổi ngưỡng (chưa áp dụng; người điều phối quyết)
-
-Chạy lại với `--set phone_k=3 --set gaze_enter_s=5 --set eye_h_thresh+eye_v_thresh=0.4 --set face_absent_s=10`
-(`runs/2026-11-27-de-xuat.json`; **in-sample**, xem lưu ý 4):
-
-```text
-## all: subject1, subject2, subject3, subject10, subject11
-gt intervals per type: {'1': 16, '2': 53, '3': 11, '5': 8, '6': 5}; honest time 3553 s
-|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median offset s (abs) |
-|---|---|---|---|---|---|---|---|---|---|
-| old (proctor.js port) | 11/93 | 0/16 | 11/53 | 0/11 | 0/8 | 0/5 | 7/67 | 2.20 | 1.76 (9.24) |
-| new (server rules) | 19/93 | 0/16 | 13/53 | 0/11 | 5/8 | 1/5 | 11/67 | 2.36 | -0.24 (5.00) |
-| what-if: new + gaze_down counted | 28/93 | 6/16 | 13/53 | 1/11 | 5/8 | 3/5 | 20/67 | 2.36 | 1.02 (4.00) |
-false events by kind: old {'gaze_away': 13}; new {'face_absent': 10, 'gaze_away': 1, 'phone_detected': 3}
-
-## actor: subject1, subject2, subject3
-gt intervals per type: {'1': 13, '2': 11, '3': 11, '5': 8, '6': 5}; honest time 1729 s
-|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median offset s (abs) |
-|---|---|---|---|---|---|---|---|---|---|
-| old (proctor.js port) | 4/48 | 0/13 | 4/11 | 0/11 | 0/8 | 0/5 | 2/34 | 0.00 | -1.24 (2.00) |
-| new (server rules) | 10/48 | 0/13 | 4/11 | 0/11 | 5/8 | 1/5 | 4/34 | 0.35 | -1.62 (2.24) |
-| what-if: new + gaze_down counted | 19/48 | 6/13 | 4/11 | 1/11 | 5/8 | 3/5 | 13/34 | 0.35 | 0.00 (2.24) |
-false events by kind: old {}; new {'gaze_away': 1}
-
-## real: subject10, subject11
-gt intervals per type: {'1': 3, '2': 42, '3': 0, '5': 0, '6': 0}; honest time 1824 s
-|  | all | type 1 | type 2 | type 3 | type 5 | type 6 | all >=5 s | false/10 min | median offset s (abs) |
-|---|---|---|---|---|---|---|---|---|---|
-| old (proctor.js port) | 7/45 | 0/3 | 7/42 | - | - | - | 5/33 | 4.28 | 9.28 (11.72) |
-| new (server rules) | 9/45 | 0/3 | 9/42 | - | - | - | 7/33 | 4.28 | 5.00 (9.28) |
-| what-if: new + gaze_down counted | 9/45 | 0/3 | 9/42 | - | - | - | 7/33 | 4.28 | 5.00 (9.28) |
-false events by kind: old {'gaze_away': 13}; new {'face_absent': 10, 'phone_detected': 3}
-```
-
-Tóm tắt: báo nhầm 5,07 -> 2,36 trên 10 phút (cũ: 2,20), còn 19/93 khoảng trúng (cũ 11/93); nếu tính thêm `gaze_down`: 28/93 với 2,36.
-Riêng sinh viên thật: báo nhầm 8,55 -> 4,28 (bằng luật cũ 4,28), trúng 9/45 (cũ 7/45).
-
-| Trường | Mặc định | Đề xuất | Bằng chứng |
-|---|---|---|---|
-| `phone_k` | 2 | 3 | báo nhầm điện thoại 10 -> 3, vẫn 5/8 type 5 |
-| `gaze_enter_s` | 3,0 | 5,0 | báo nhầm `gaze_away` 3 -> 1, không mất khoảng nào (như luật cũ) |
-| `eye_h_thresh`, `eye_v_thresh` | 0,35 | 0,40 | báo nhầm `gaze_away` 3 -> 1, không mất khoảng nào; 5-10 % khung sạch vượt 0,35 |
-| `face_absent_s` | 5,0 | 10,0 | báo nhầm `face_absent` 17 -> 10, mất 2 khoảng; **cần xem tay trước vì chưa biết "mất mặt" là thật hay do cúi** |
-| tính `gaze_down` ở P3 | không | **cân nhắc** | ở cấu hình mặc định: +15 khoảng (type 1 3 -> 11/16) với +0,8 báo nhầm/10 phút; ở cấu hình đề xuất +9 khoảng, +0,0; ở OA giữ không tính |
-
-Không đề xuất đổi: `gaze_yaw_deg`, `gaze_pitch_deg`, `gaze_baseline_s`, `face_min_h`, `face_min_score`, `multi_face_min_s`,
-`low_light_mean`, `static_*` (không có tín hiệu hay không đủ dữ liệu).
-
-## Chưa đo được, cần làm sau
-
-- Âm thanh (`speech_during_oa`, `other_voice`) trên `.wav` của OEP.
-- 19 subject còn lại của OEP (chỉ có `gt.txt`); thêm sinh viên thật để có tập kiểm riêng.
-- Clip tự quay: poster/ảnh tĩnh, poster bị đẩy nhiều lần (L2), `video_frozen` và `recording_gap` thật (hiện chỉ kiểm bằng clip tổng
-  hợp trong test), điện thoại thật.
-- Giải nghĩa các loại 1, 2, 3, 5, 6 của OEP (bài báo; xem `fetch_oep.md`).
+Vòng 1, CPU: máy 20 nhân không ghim: 221,9 CPU s và 14,1 s thật mỗi phút video, 15,7 nhân (cả 5 video, 89 phút); `taskset` 2 nhân, 120 s đầu: 18,1 (subject1) và
+16,5 (subject10) CPU s, 9,2 và 8,4 s thật mỗi phút video, 1,96 nhân (lệnh chạy khi đó không được ghi lại; vòng 1b ghi lại ở `runs/2026-11-27-cpu.json`).
+Vòng 1, giá trị đề xuất: báo nhầm 5,07 -> 2,36, 19/93 trúng (cũ bản đầu 11/93), sinh viên thật 9/45 (cũ 7/45), `phone_k=3` "vẫn 5/8 type 5" (không nói 7 khoảng bị mất).
