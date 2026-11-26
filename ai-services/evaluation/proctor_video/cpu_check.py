@@ -1,8 +1,11 @@
 """CPU cost of the extraction (decode + the three MediaPipe models) on the first seconds of one video. Numbers only.
 
-Run from ai-services/ (real models need `ulimit -v 8000000`). `--cpus 0,1` pins THIS process to those cores before the
-models are loaded (`os.sched_setaffinity`, the same thing as `taskset -c 0,1`; threads created later inherit it), which is
-how the "at most 2 cores per session" limit can be kept; without it MediaPipe spreads over every core.
+Run from ai-services/ (real models need `ulimit -v 8000000`). `--cpus 0,1` runs the measurement under `taskset -c 0,1`
+(the tool re-runs itself under it): the whole process is pinned from its first instruction, which is how the "at most 2 cores
+per session" limit can be kept; without it MediaPipe spreads over every core. `--in-process` pins from inside Python instead
+(`pin_process`); that is NOT equivalent (measured: 3-4 times the CPU for the same work, threads that already exist get pinned
+late), so it is only here to show the difference. Docker's `cpuset: "0,1"` pins like `taskset`; a CPU quota (`cpus: 2`)
+does not pin anything.
 
   (ulimit -v 8000000; .venv/bin/python -m evaluation.proctor_video.cpu_check --video <avi> --models <vision_model dir> \
       --seconds 120 --cpus 0,1 --label subject1 --out cpu.json)
@@ -13,6 +16,7 @@ import argparse
 import itertools
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -25,6 +29,17 @@ from app.proctor.video.frames import iter_frames  # noqa: E402
 
 COMMAND = ("python -m evaluation.proctor_video.cpu_check --video <avi> --models <vision_model dir> --seconds {seconds} "
            "--cpus {cpus} --label {label} --out <json>")
+
+
+def pin_process(cpus: set[int]) -> None:
+    """Pin every thread of this process, and so every thread created later, to `cpus`. `sched_setaffinity(0, ...)` alone
+    pins only the calling thread: threads that already exist (the numpy/OpenBLAS pool is made at import time) keep all
+    cores, which is not what `taskset` does."""
+    for tid in os.listdir("/proc/self/task"):
+        try:
+            os.sched_setaffinity(int(tid), cpus)
+        except (OSError, ValueError):  # a thread that has just ended
+            pass
 
 
 def measure(video: str, models: VisionModels, seconds: float, fps: float = 4.0, phone_every: int = 4) -> dict:
@@ -46,17 +61,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--models", required=True, type=Path)
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument("--cpus", help="comma list of cores to pin to (default: no pinning)")
+    ap.add_argument("--in-process", action="store_true", help="pin from inside Python instead of taskset (not equivalent)")
     ap.add_argument("--label", default="video", help="a name for the result, for example subject1")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
-    if a.cpus:
-        os.sched_setaffinity(0, {int(c) for c in a.cpus.split(",")})
+    method = "none"
+    if a.cpus and a.in_process:
+        pin_process({int(c) for c in a.cpus.split(",")})
+        method = "in-process"
+    elif a.cpus:
+        wanted = {int(c) for c in a.cpus.split(",")}
+        if os.sched_getaffinity(0) != wanted:
+            taskset = shutil.which("taskset")
+            if taskset is None:
+                print("taskset not found: pinning from inside Python instead (not equivalent)", file=sys.stderr)
+                pin_process(wanted)
+                method = "in-process"
+            else:
+                os.execv(taskset, [taskset, "-c", a.cpus, sys.executable, "-m", "evaluation.proctor_video.cpu_check",
+                                   *(argv if argv is not None else sys.argv[1:])])
+        method = method if method != "none" else "taskset"
     models = VisionModels.load(str(a.models), face_min_score=0.5)
     if models is None:
         print("no vision models", file=sys.stderr)
         return 1
     result = {"label": a.label, "date": time.strftime("%Y-%m-%d"), "seconds_asked": a.seconds,
-              "cpus_pinned": a.cpus, "affinity_cores": len(os.sched_getaffinity(0)),
+              "cpus_pinned": a.cpus, "pin_method": method, "affinity_cores": len(os.sched_getaffinity(0)),
               "command": COMMAND.format(seconds=a.seconds, cpus=a.cpus or "(none)", label=a.label),
               **measure(a.video, models, a.seconds)}
     models.close()
