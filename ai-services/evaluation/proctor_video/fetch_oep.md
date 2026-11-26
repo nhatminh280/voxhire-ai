@@ -52,4 +52,6 @@ python scripts/fetch_vision_models.py --dest <model dir>      # MediaPipe models
     --sweep eye_h_thresh+eye_v_thresh=0.25,0.35,0.5,9 --sweep gaze_yaw_deg=20,28,35)
 ```
 
-The cache holds per-frame numbers only (no frames). Results are numbers and names only.
+The cache holds per-frame numbers only (no frames). Results are numbers and names only. Every recall is printed with its
+chance level (events shifted at random); read a recall only against that. The CPU cost under a core limit is measured with
+`python -m evaluation.proctor_video.cpu_check --cpus 0,1 ...` (see its docstring).

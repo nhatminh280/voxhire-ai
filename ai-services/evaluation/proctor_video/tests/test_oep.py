@@ -11,6 +11,11 @@ def test_parse_gt_mmss_crlf_and_bad_lines():
     assert bad == 3  # words, an end before its start, a line with one field; blank lines are not counted
 
 
+def test_seconds_above_59_are_a_bad_line():
+    intervals, bad = oep.parse_gt("0160 0200 1\n0100 0160 2\n0100 0130 3\n")
+    assert intervals == [(60.0, 90.0, "3")] and bad == 2
+
+
 def test_parse_gt_without_trailing_newline_and_extra_spaces():
     assert oep.parse_gt("0001  0003   6")[0] == [(1.0, 3.0, "6")]
 

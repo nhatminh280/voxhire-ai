@@ -6,9 +6,15 @@
 - A FALSE event is a counted event that overlaps no interval (widened by tol_s) but does overlap an honest span. The
   rate is false events per 10 minutes of honest time. Honest spans are the video outside the labelled intervals
   (`honest_spans`), so the rate is "false alarms while nothing labelled happens".
-- OFFSET of a hit interval = start of the earliest matching event - interval start (seconds, signed: positive = late).
+- OFFSET of a hit interval = start of the earliest matching event - interval start, CLAMPED AT 0 (seconds): it is the delay
+  until the detector has an event, and an event that was already running when the interval began (or began within the
+  tolerance before it) counts as 0, not as a large negative number.
+- CHANCE (`chance`): the same events moved by a random circular shift of each video and scored again. A recall that does
+  not beat that is what any events of the same length and number would get on these intervals.
 - CPU = process CPU seconds per minute of video.
 """
+import math
+import random
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from statistics import median
@@ -79,10 +85,6 @@ class Metrics:
         return median(self.offsets) if self.offsets else None
 
     @property
-    def median_abs_offset_s(self) -> float | None:
-        return median(abs(o) for o in self.offsets) if self.offsets else None
-
-    @property
     def cpu_s_per_video_min(self) -> float | None:
         return self.cpu_s / (self.video_s / 60.0) if self.cpu_s is not None and self.video_s else None
 
@@ -95,7 +97,7 @@ class Metrics:
             "recall_all": _r(self.recall()), "recall_all_long": _r(self.recall(long=True)),
             "false_events": self.false_events, "false_by_kind": dict(sorted(self.false_by_kind.items())),
             "honest_s": round(self.honest_s, 1), "false_per_10min": _r(self.false_per_10min, 2),
-            "median_offset_s": _r(self.median_offset_s, 2), "median_abs_offset_s": _r(self.median_abs_offset_s, 2),
+            "median_offset_s": _r(self.median_offset_s, 2),
             "offsets_n": len(self.offsets), "cpu_s_per_video_min": _r(self.cpu_s_per_video_min, 2),
         }
 
@@ -117,7 +119,7 @@ def score(events: Sequence[Event], gt_intervals: Sequence[Interval], honest_span
                 c.total += 1
                 c.hits += bool(hit_events)
         if hit_events:
-            m.offsets.append(round(min(e.start for e in hit_events) - a, 6))
+            m.offsets.append(round(max(0.0, min(e.start for e in hit_events) - a), 6))
     m.honest_s = sum(max(0.0, b - a) for a, b in honest_spans)
     false = Counter(
         e.kind for e in counted
@@ -149,15 +151,17 @@ def honest_spans(video_s: float, gt_intervals: Sequence[Interval], pad_s: float 
     return out
 
 
-def hits_by_kind(events: Sequence[Event], gt_intervals: Sequence[Interval], tol_s: float = 2.0) -> dict[str, dict[str, int]]:
+def hits_by_kind(events: Sequence[Event], gt_intervals: Sequence[Interval], tol_s: float = 2.0,
+                 counted_only: bool = False) -> dict[str, dict[str, int]]:
     """For each interval type, for each event kind: how many intervals have an event of that kind within +-tol_s.
 
-    Counted and uncounted events alike: this is a diagnostic of what the detectors SEE (for example whether `gaze_down`
-    covers a type), not of what HR is shown."""
+    By default counted and uncounted events alike: a diagnostic of what the detectors SEE (for example whether `gaze_down`
+    covers a type), not of what HR is shown. `counted_only=True` keeps what recall counts. An interval hit by two kinds
+    appears under both (use `hit_sources` for who is the only source)."""
     table: dict[str, dict[str, int]] = defaultdict(dict)
     for a, b, t in gt_intervals:
         table.setdefault(t, {})
-        for kind in {e.kind for e in events if _near(e, a, b, tol_s)}:
+        for kind in {e.kind for e in events if (e.counted or not counted_only) and _near(e, a, b, tol_s)}:
             table[t][kind] = table[t].get(kind, 0) + 1
     return {t: dict(sorted(v.items())) for t, v in sorted(table.items())}
 
@@ -190,3 +194,99 @@ def count_kinds(events: Sequence[Event], kinds: Iterable[str], min_conf: float =
     kinds = set(kinds)
     return [Event(e.kind, e.start, e.end, e.counted or (e.kind in kinds and e.confidence >= min_conf), e.confidence)
             for e in events]
+
+
+def hit_sources(events: Sequence[Event], gt_intervals: Sequence[Interval], tol_s: float = 2.0) -> dict[str, dict[str, int]]:
+    """For each interval type, the COUNTED hits grouped by the exact set of kinds that produced them
+    ({"phone_detected": 3, "face_absent+gaze_away": 1}): shows which detector a recall figure rests on."""
+    out: dict[str, dict[str, int]] = defaultdict(dict)
+    for a, b, t in gt_intervals:
+        kinds = sorted({e.kind for e in events if e.counted and _near(e, a, b, tol_s)})
+        out.setdefault(t, {})
+        if kinds:
+            key = "+".join(kinds)
+            out[t][key] = out[t].get(key, 0) + 1
+    return {t: dict(sorted(v.items())) for t, v in sorted(out.items())}
+
+
+def hit_diff(before: Sequence[Event], after: Sequence[Event], gt_intervals: Sequence[Interval], tol_s: float = 2.0
+             ) -> tuple[dict[str, int], dict[str, int]]:
+    """Intervals hit by `before` but not by `after` (lost) and the reverse (gained), counted by "type:kinds that hit"."""
+    lost: Counter = Counter()
+    gained: Counter = Counter()
+    for a, b, t in gt_intervals:
+        kb = sorted({e.kind for e in before if e.counted and _near(e, a, b, tol_s)})
+        ka = sorted({e.kind for e in after if e.counted and _near(e, a, b, tol_s)})
+        if kb and not ka:
+            lost[f"{t}:{'+'.join(kb)}"] += 1
+        if ka and not kb:
+            gained[f"{t}:{'+'.join(ka)}"] += 1
+    return dict(sorted(lost.items())), dict(sorted(gained.items()))
+
+
+# ------------------------------------------------------------------ chance
+
+@dataclass(frozen=True)
+class ChanceInput:
+    """One video as the chance test needs it."""
+
+    events: Sequence[Event]
+    gt: Sequence[Interval]
+    honest: Sequence[Span]
+    video_s: float
+
+
+@dataclass
+class Chance:
+    """Hits of the same events after random circular shifts, against the real hits."""
+
+    actual: int
+    total: int
+    draws: list[int]
+    p: float  # one-sided: (1 + draws >= actual) / (1 + n), so never 0
+
+    @property
+    def median(self) -> float:
+        return median(self.draws) if self.draws else 0.0
+
+    def quantile(self, q: float) -> int:
+        v = sorted(self.draws)
+        return v[max(0, min(len(v) - 1, math.ceil(q * len(v)) - 1))] if v else 0
+
+    def to_dict(self) -> dict:
+        return {"actual": self.actual, "total": self.total, "n": len(self.draws), "chance_median": self.median,
+                "chance_p10": self.quantile(0.1), "chance_p90": self.quantile(0.9), "p_one_sided": round(self.p, 3)}
+
+
+def shift_events(events: Sequence[Event], video_s: float, k: float) -> list[Event]:
+    """Every event moved k seconds later, wrapping round the end of the video (its length is kept)."""
+    out = []
+    for e in events:
+        start = (e.start + k) % video_s
+        out.append(Event(e.kind, start, start + (e.end - e.start), e.counted, e.confidence))
+    return out
+
+
+def _total_hits(events, v: ChanceInput, tol_s: float) -> int:
+    m = score(events, v.gt, v.honest, tol_s)
+    return sum(c.hits for c in m.per_type.values())
+
+
+def chance(videos: Sequence[ChanceInput], n: int = 200, seed: int = 1, tol_s: float = 2.0,
+           min_shift_s: float = 60.0) -> Chance:
+    """Chance level of the pooled recall: `n` draws, each shifting every video's own events by a uniform random offset in
+    [min_shift_s, video_s - min_shift_s] (a video shorter than twice that uses [0, video_s)), then scoring with the same
+    scorer. Fixed `seed`: the same input always gives the same answer. P = share of draws (plus the real run) with at
+    least as many hits as the real run."""
+    rnd = random.Random(seed)
+    actual = sum(_total_hits(v.events, v, tol_s) for v in videos)
+    total = sum(len(v.gt) for v in videos)
+    draws = []
+    for _ in range(n):
+        h = 0
+        for v in videos:
+            lo, hi = (min_shift_s, v.video_s - min_shift_s) if v.video_s > 2 * min_shift_s else (0.0, v.video_s)
+            h += _total_hits(shift_events(v.events, v.video_s, rnd.uniform(lo, hi)), v, tol_s)
+        draws.append(h)
+    p = (1 + sum(1 for d in draws if d >= actual)) / (1 + n)
+    return Chance(actual, total, draws, p)

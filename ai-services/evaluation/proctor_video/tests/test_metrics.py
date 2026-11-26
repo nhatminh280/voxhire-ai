@@ -1,12 +1,20 @@
 """score(): hits, misses, false events, offsets and CPU, on hand-made intervals (no media, no models)."""
+import random
+
 import pytest
 
 from evaluation.proctor_video.metrics import (
     Event,
     Metrics,
     honest_spans,
+    Chance,
+    ChanceInput,
+    chance,
     count_kinds,
+    hit_diff,
+    hit_sources,
     hits_by_kind,
+    shift_events,
     pool,
     score,
 )
@@ -66,19 +74,22 @@ def test_no_honest_time_gives_no_rate():
     assert score([], GT, []).false_per_10min is None
 
 
-def test_median_offset_is_signed_and_absolute():
-    gt = [(10.0, 20.0, "1"), (40.0, 50.0, "1"), (80.0, 90.0, "1")]
-    # starts 3 s late, 1 s early, exactly on time: offsets +3, -1, 0 (earliest matching event's start - gt start)
-    events = [ev("gaze_away", 13.0, 19.0), ev("gaze_away", 39.0, 45.0), ev("gaze_away", 80.0, 85.0)]
+def test_offset_is_the_delay_clamped_at_zero():
+    gt = [(10.0, 20.0, "1"), (40.0, 50.0, "1"), (80.0, 90.0, "1"), (120.0, 130.0, "1")]
+    # starts 3 s late, 1 s before the interval, exactly on time, and long before (already running): delays 3, 0, 0, 0
+    events = [ev("gaze_away", 13.0, 19.0), ev("gaze_away", 39.0, 45.0), ev("gaze_away", 80.0, 85.0),
+              ev("face_absent", 60.0, 125.0)]
     m = score(events, gt, [])
+    assert sorted(m.offsets) == [0.0, 0.0, 0.0, 3.0]
     assert m.median_offset_s == 0.0
-    assert m.median_abs_offset_s == 1.0
-    assert sorted(m.offsets) == [-1.0, 0.0, 3.0]
+    late = score([ev("gaze_away", 14.0, 19.0), ev("gaze_away", 43.0, 45.0)], gt[:2], [])
+    assert late.median_offset_s == 3.5  # delays 4 and 3
 
 
 def test_earliest_matching_event_gives_the_offset():
     m = score([ev("a", 15.0, 16.0), ev("b", 11.0, 12.0)], [(10.0, 20.0, "1")], [])
     assert m.offsets == [1.0]
+    assert m.to_dict()["median_offset_s"] == 1.0 and "median_abs_offset_s" not in m.to_dict()
 
 
 def test_long_interval_recall_ignores_short_ones():
@@ -126,3 +137,65 @@ def test_what_if_counting_a_kind_needs_confidence():
     assert base.per_type["1"].hits == 0
     m = score(count_kinds(events, ["gaze_down"]), GT, [(0.0, 600.0)])
     assert m.per_type["1"].hits == 1 and m.per_type["2"].hits == 0  # only the confident one counts; low_light was not asked for
+
+
+def test_hits_by_kind_counted_only_and_sources():
+    events = [ev("gaze_down", 12.0, 18.0, counted=False), ev("phone_detected", 14.0, 15.0), ev("face_absent", 16.0, 30.0),
+              ev("phone_detected", 101.0, 103.0)]
+    assert hits_by_kind(events, GT, counted_only=True)["1"] == {"face_absent": 1, "phone_detected": 1}
+    assert hits_by_kind(events, GT)["1"]["gaze_down"] == 1
+    assert hit_sources(events, GT) == {"1": {"face_absent+phone_detected": 1}, "2": {"phone_detected": 1}}
+
+
+def test_hit_diff_lists_lost_and_gained_by_kind():
+    before = [ev("phone_detected", 12.0, 14.0), ev("gaze_away", 101.0, 103.0)]
+    after = [ev("gaze_away", 101.0, 103.0), ev("face_absent", 51.0, 53.0)]
+    lost, gained = hit_diff(before, after, GT)
+    assert lost == {"1:phone_detected": 1} and gained == {"1:face_absent": 1}
+
+
+def test_shift_keeps_length_and_wraps():
+    out = shift_events([Event("x", 90.0, 95.0, True, 0.7)], 100.0, 25.0)
+    assert out == [Event("x", 15.0, 20.0, True, 0.7)]
+
+
+def _videos(events_for, n_videos=3, video_s=600.0, n_gt=20, seed=0):
+    rnd = random.Random(seed)
+    out = []
+    for _ in range(n_videos):
+        starts = sorted(rnd.uniform(0, video_s - 20) for _ in range(n_gt))
+        gt = [(a, a + 8.0, "1") for a in starts]
+        out.append(ChanceInput(events_for(gt, rnd, video_s), gt, [], video_s))
+    return out
+
+
+def test_chance_is_low_when_events_sit_on_the_intervals():
+    # one event on every interval: hits = 60/60 (the intervals do not overlap in a way that breaks it), chance far below
+    def on(gt, rnd, video_s):
+        return [ev("gaze_away", a, b) for a, b, _ in gt]
+    c = chance(_videos(on), n=100, seed=3)
+    assert c.actual >= 55 and c.total == 60
+    assert c.median < c.actual - 10
+    assert c.p < 0.05
+
+
+def test_chance_is_about_one_half_for_events_placed_at_random():
+    def anywhere(gt, rnd, video_s):
+        out = []
+        for _ in range(20):
+            a = rnd.uniform(0, video_s - 10)
+            out.append(ev("gaze_away", a, a + rnd.uniform(2, 8)))
+        return out
+    ps = [chance(_videos(anywhere, seed=s), n=100, seed=s).p for s in range(8)]
+    assert 0.25 < sum(ps) / len(ps) < 0.8
+    assert max(ps) < 0.97 and min(ps) > 0.01
+
+
+def test_chance_is_reproducible_and_never_zero():
+    def on(gt, rnd, video_s):
+        return [ev("gaze_away", a, b) for a, b, _ in gt]
+    v = _videos(on)
+    a, b = chance(v, n=50, seed=5), chance(v, n=50, seed=5)
+    assert a.draws == b.draws and a.p == b.p and a.p >= 1 / 51
+    d = a.to_dict()
+    assert d["n"] == 50 and d["actual"] == a.actual and d["p_one_sided"] == round(a.p, 3)

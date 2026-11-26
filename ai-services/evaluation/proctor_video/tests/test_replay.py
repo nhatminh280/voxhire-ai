@@ -1,11 +1,12 @@
 """replay: the full pipeline (decode -> features -> old + new rules -> score) on synthetic clips with fake models."""
 import json
+from dataclasses import replace
 
 import pytest
 
 from app.proctor.video.features import FaceBox, Landmarks, VisionModels
 from app.proctor.video.rules import VideoRules
-from evaluation.proctor_video import replay
+from evaluation.proctor_video import oep, replay, report
 from test.proctor_video.clips import make_webm
 
 FACE = FaceBox(0.35, 0.25, 0.30, 0.40, 0.95)
@@ -119,7 +120,7 @@ def test_oep_folder_with_incomplete_and_missing_subjects(tmp_path):
     assert out["pooled"]["actor"]["new"]["per_type"]["1"]["total"] == 1 and "real" not in out["pooled"]
     json.dumps(out)  # serialisable: numbers and names only
     text = __import__("evaluation.proctor_video.report", fromlist=["render"]).render(out)
-    assert "old (proctor.js port)" in text and "subject1" in text
+    assert "old (proctor.js port, faithful" in text and "subject1" in text
 
 
 def test_no_models_and_no_cache_skips_the_subject(tmp_path):
@@ -137,3 +138,41 @@ def test_set_overrides_the_default_rules():
     assert replay.parse_overrides([]) == VideoRules()
     with pytest.raises(ValueError):
         replay.parse_overrides(["phone_k=1,2"])
+
+
+def test_set_and_sweep_values_are_checked():
+    for bad in ("phone_k=2.7", "face_min_score=0.4", "face_min_score=1.5", "phone_min_score=0.1", "gaze_yaw_deg=-5",
+                "gaze_yaw_deg=nan", "low_light_mean=300", "phone_k=1,2.5"):
+        with pytest.raises(ValueError):
+            replay.parse_sweep(bad)
+        with pytest.raises(ValueError):
+            replay.parse_overrides([bad])
+    assert replay.parse_sweep("face_min_score=0.5,0.8") == (["face_min_score"], [0.5, 0.8])
+    assert replay.parse_sweep("phone_k=2.0,3") == (["phone_k"], [2, 3])  # a whole number written as a float is fine
+    with pytest.raises(ValueError):
+        replay.parse_overrides(["not_a_field=1"])
+    with pytest.raises(ValueError):
+        replay.parse_overrides(["phone_k=5"])  # k above n: the rules' own check
+
+
+def test_chance_in_the_output_and_the_report(clip):
+    p, labels = clip
+    r = replay.run_clip(p, labels, fake_models())
+    out = replay.build_output([r], {}, {"gaze_enter_s=3,30": replay.sweep([r], "gaze_enter_s=3,30", gaps=True, chance_n=20)},
+                              {"chance_n": 20})
+    c = out["pooled"]["all"]["chance"]
+    assert set(c) == {"old", "old_blazeface", "new", "new_down"} and c["new"]["n"] == 20
+    assert 0 < c["new"]["p_one_sided"] <= 1 and c["new"]["total"] == 4
+    assert out["sweeps"]["gaze_enter_s=3,30"][0]["chance"]["n"] == 20
+    assert out["videos"][0]["sources_new"]["look_away"] == {"gaze_away": 1}
+    assert out["videos"][0]["diff_vs_default"] is None
+    text = report.render(out)
+    assert "chance level" in text and "P(chance >= real)" in text and "faithful" in text
+
+
+def test_non_default_rules_list_the_hits_they_lose(clip):
+    p, labels = clip
+    feats = replay.run_clip(p, labels, fake_models()).feats
+    perf = {"video_s": 134.0, "cpu_s": 1.0}
+    r = replay.evaluate_video("c", "own", feats, perf, oep.load_labels(labels), replace(VideoRules(), gaze_enter_s=30.0), gaps=True)
+    assert r.diff == {"lost": {"look_away:gaze_away": 1}, "gained": {}}

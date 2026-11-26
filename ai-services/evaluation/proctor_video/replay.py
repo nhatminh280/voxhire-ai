@@ -15,6 +15,13 @@ unpacked into --scratch for the run and removed again):
 
 `--labels`: one `START END label` per line (seconds or M:SS, `#` comments). In clip mode a `recording_gap` is also read
 off the frame times (a hole of at least `gap_s` between frames), since a single file has no declared parts.
+`--set FIELD=value`: the new rules run with that value instead of the default (the report then also lists the hits lost and
+gained against the defaults, by the kinds that produced them). Values are checked: a whole number for an int field, not
+negative, inside the field's range (for example `face_min_score` 0.5-1).
+Every recall comes with its CHANCE level (`--chance-n`, `--chance-seed`): the same events moved by a random circular shift
+of each video, scored again; P = share of draws (plus the real run) with at least as many hits. A recall that does not beat
+that says nothing about detection. Old rules are reported two ways (see baseline.py): "faithful" (no face = no landmarker
+pose) and "first port" (a detector face counts as present).
 `--sweep FIELD=a,b,c`: new rules re-run with that `VideoRules` field set to each value (fields joined by `+` move
 together); repeat the flag for more sweeps. Each sweep is one-at-a-time, the other fields stay at their defaults.
 Fields that act at extraction (`phone_every`, `fps`) cannot be swept; `face_min_score` can only go UP from 0.5 (the
@@ -24,6 +31,7 @@ import argparse
 import dataclasses
 import gzip
 import json
+import math
 import subprocess
 import sys
 import time
@@ -39,11 +47,16 @@ from app.proctor.video.rules import VideoRules, detect  # noqa: E402
 from evaluation.proctor_video import diagnostics, oep  # noqa: E402
 from evaluation.proctor_video.baseline import detect_old  # noqa: E402
 from evaluation.proctor_video.metrics import (  # noqa: E402
+    Chance,
+    ChanceInput,
     Event,
     Interval,
     Metrics,
     as_events,
+    chance,
     count_kinds,
+    hit_diff,
+    hit_sources,
     hits_by_kind,
     honest_spans,
     pool,
@@ -52,6 +65,8 @@ from evaluation.proctor_video.metrics import (  # noqa: E402
 
 DETECTOR_FLOOR = 0.5  # the face detector's cut-off when extracting: the old rule's 0.5 (new rules filter at 0.6 themselves)
 CACHE_VERSION = 1
+CHANCE_N = 200
+CHANCE_SEED = 1
 DOWN_KINDS = ("gaze_down", "gaze_down_sustained")
 NO_SWEEP = {"fps", "phone_every", "frame_period_s"}
 
@@ -101,15 +116,21 @@ class VideoResult:
     honest: list[tuple[float, float]]
     feats: list[FrameFeatures]
     extra: list[Event]  # events from outside the frame rules (recording_gap read off the frame times)
-    events_old: list[Event]
+    events_old: list[Event]  # the faithful old port: no face = no landmarker pose
+    events_old_bz: list[Event]  # the first port: a detector face also counts as present (see baseline.py)
     events_new: list[Event]
     old: Metrics
+    old_bz: Metrics
     new: Metrics
     new_down: Metrics  # what-if: gaze_down and gaze_down_sustained counted too
     kinds_old: dict
-    kinds_new: dict
+    kinds_new: dict  # hits per interval type by event kind (counted and uncounted)
+    kinds_new_counted: dict  # the same, counted events only
+    sources_old: dict  # counted hits per type grouped by the exact kinds that produced them
+    sources_new: dict
     diag: dict
     cpu: dict = field(default_factory=dict)
+    diff: dict | None = None  # with non-default rules: hits lost / gained against the defaults, by "type:kinds"
 
 
 def timestamp_gaps(feats: Sequence[FrameFeatures], gap_s: float) -> list[Event]:
@@ -136,13 +157,21 @@ def evaluate_video(name: str, group: str, feats: list[FrameFeatures], perf: dict
     cpu0 = time.process_time()
     old_events = detect_old(feats, profile)
     cpu_old = time.process_time() - cpu0
+    old_bz_events = detect_old(feats, profile, presence="blazeface")
     cpu0 = time.process_time()
     new_events = as_events(detect(feats, rules, count_sustained_down=(phase != "oa")))
     cpu_new = time.process_time() - cpu0
     extra = timestamp_gaps(feats, rules.gap_s) if gaps else []
     new_events = sorted(new_events + extra, key=lambda e: (e.start, e.kind))
+    diff = None
+    if rules != VideoRules():
+        default_events = sorted(as_events(detect(feats, VideoRules(), count_sustained_down=(phase != "oa"))) + extra,
+                                key=lambda e: (e.start, e.kind))
+        lost, gained = hit_diff(default_events, new_events, gt, tol_s)
+        diff = {"lost": lost, "gained": gained}
     # the extraction cost is shared by both rule sets; the old rules ran in the candidate's browser, so its CPU is not ours
     old = score(old_events, gt, honest, tol_s, video_s=video_s)
+    old_bz = score(old_bz_events, gt, honest, tol_s, video_s=video_s)
     new = score(new_events, gt, honest, tol_s, cpu_s=perf.get("cpu_s", 0.0) + cpu_new, video_s=video_s)
     down = score(count_kinds(new_events, DOWN_KINDS), gt, honest, tol_s, video_s=video_s)
     diag = {
@@ -153,9 +182,11 @@ def evaluate_video(name: str, group: str, feats: list[FrameFeatures], perf: dict
         "events_new_in_honest": _by_kind(new_events, honest),
         "events_old_in_honest": _by_kind(old_events, honest),
     }
-    return VideoResult(name, group, video_s, perf, gt, honest, feats, extra, old_events, new_events, old, new, down,
-                       hits_by_kind(old_events, gt, tol_s), hits_by_kind(new_events, gt, tol_s), diag,
-                       {"rules_new_s": round(cpu_new, 3), "rules_old_s": round(cpu_old, 3)})
+    return VideoResult(name, group, video_s, perf, gt, honest, feats, extra, old_events, old_bz_events, new_events, old,
+                       old_bz, new, down, hits_by_kind(old_events, gt, tol_s), hits_by_kind(new_events, gt, tol_s),
+                       hits_by_kind(new_events, gt, tol_s, counted_only=True), hit_sources(old_events, gt, tol_s),
+                       hit_sources(new_events, gt, tol_s), diag,
+                       {"rules_new_s": round(cpu_new, 3), "rules_old_s": round(cpu_old, 3)}, diff)
 
 
 def result_dict(r: VideoResult) -> dict:
@@ -163,12 +194,29 @@ def result_dict(r: VideoResult) -> dict:
         "name": r.name, "group": r.group, "video_s": r.video_s, "perf": r.perf, "gt_intervals": len(r.gt),
         "gt_by_type": {t: sum(1 for g in r.gt if g[2] == t) for t in sorted({g[2] for g in r.gt})},
         "honest_s": round(sum(b - a for a, b in r.honest), 1), "cpu": r.cpu,
-        "old": r.old.to_dict(), "new": r.new.to_dict(), "new_down": r.new_down.to_dict(), "kinds_old": r.kinds_old, "kinds_new": r.kinds_new,
+        "old": r.old.to_dict(), "old_blazeface": r.old_bz.to_dict(), "new": r.new.to_dict(),
+        "new_down": r.new_down.to_dict(), "kinds_old": r.kinds_old, "kinds_new": r.kinds_new,
+        "kinds_new_counted": r.kinds_new_counted,
+        "sources_old": r.sources_old, "sources_new": r.sources_new, "diff_vs_default": r.diff,
         "events_new": _by_kind(r.events_new), "events_old": _by_kind(r.events_old), "diag": r.diag,
     }
 
 
 # ------------------------------------------------------------------ sweeps
+
+# (low, high) a swept value must lie in, beyond "finite and not negative". The extraction fixes some floors: the face
+# detector ran with its cut-off at 0.5 and the phone detector reports from 0.2.
+RANGES = {"face_min_score": (DETECTOR_FLOOR, 1.0), "phone_min_score": (0.2, 1.0), "face_min_h": (0.0, 1.0),
+          "counted_min_conf": (0.0, 1.0), "gaze_down_frac": (0.0, 1.0), "check_gaze_frac": (0.0, 1.0),
+          "check_min_cover": (0.0, 1.0), "frozen_face_drift": (0.0, 1.0), "low_light_mean": (0.0, 255.0),
+          "near_black_mean": (0.0, 255.0)}
+
+
+def _check_range(name: str, v: float) -> None:
+    lo, hi = RANGES.get(name, (0.0, math.inf))
+    if not math.isfinite(v) or not lo <= v <= hi:
+        raise ValueError(f"{name}={v:g} is outside {lo:g}..{hi:g}")
+
 
 def parse_sweep(spec: str) -> tuple[list[str], list]:
     """`a+b=1,2,3` -> (["a", "b"], [1, 2, 3]) with values typed like the `VideoRules` field. Raises ValueError."""
@@ -186,7 +234,18 @@ def parse_sweep(spec: str) -> tuple[list[str], list]:
     if len(kinds) != 1:
         raise ValueError("fields swept together must have the same type")
     cast = kinds.pop()
-    values = [cast(float(v)) if cast is int else cast(v) for v in vals.split(",") if v.strip()]
+    values = []
+    for raw in (v for v in vals.split(",") if v.strip()):
+        number = float(raw)
+        if cast is int:
+            if number != int(number):
+                raise ValueError(f"{names}: {raw} is not a whole number")
+            value = int(number)
+        else:
+            value = cast(raw)
+        for n in out_names:
+            _check_range(n, float(value))
+        values.append(value)
     if not values:
         raise ValueError("--sweep has no values")
     return out_names, values
@@ -203,16 +262,21 @@ def parse_overrides(specs: Sequence[str]) -> VideoRules:
     return replace(VideoRules(), **fields)
 
 
+def chance_input(r: VideoResult, events: Sequence[Event]) -> ChanceInput:
+    return ChanceInput(events, r.gt, r.honest, r.video_s)
+
+
 def sweep(results: Sequence[VideoResult], spec: str, base: VideoRules = VideoRules(), phase: str = "oa",
-          tol_s: float = 2.0, gaps: bool = False) -> list[dict]:
+          tol_s: float = 2.0, gaps: bool = False, chance_n: int = CHANCE_N, chance_seed: int = CHANCE_SEED) -> list[dict]:
     """Re-run the NEW rules on every video's cached features for each value; one row per value, pooled over all videos
-    and per group. The default is marked `default`."""
+    and per group, with the chance level of the pooled recall (events shifted at random). The default is marked `default`."""
     names, values = parse_sweep(spec)
     rows = []
     for v in values:
         rules = replace(base, **{n: v for n in names})
         per: dict[str, list[Metrics]] = {"all": [], "actor": [], "real": [], "own": []}
         cpu_s = 0.0
+        shifted_in: list[ChanceInput] = []
         for r in results:
             t0 = time.process_time()
             events = as_events(detect(r.feats, rules, count_sustained_down=(phase != "oa"))) + (
@@ -221,8 +285,10 @@ def sweep(results: Sequence[VideoResult], spec: str, base: VideoRules = VideoRul
             m = score(events, r.gt, r.honest, tol_s, video_s=r.video_s)
             per["all"].append(m)
             per[r.group].append(m)
+            shifted_in.append(chance_input(r, events))
         rows.append({"fields": names, "value": v, "default": all(getattr(base, n) == v for n in names),
-                     **{g: pool(ms).to_dict() for g, ms in per.items() if ms}, "rules_cpu_s": round(cpu_s, 2)})
+                     **{g: pool(ms).to_dict() for g, ms in per.items() if ms}, "rules_cpu_s": round(cpu_s, 2),
+                     "chance": chance(shifted_in, chance_n, chance_seed, tol_s).to_dict()})
     return rows
 
 
@@ -285,6 +351,14 @@ def _git(*args: str) -> str:
         return ""
 
 
+def group_chance(rs: Sequence[VideoResult], n: int, seed: int, tol_s: float) -> dict:
+    """Chance level of the pooled recall of each variant (shifted events), for one group of videos."""
+    which = {"old": "events_old", "old_blazeface": "events_old_bz", "new": "events_new"}
+    out = {k: chance([chance_input(r, getattr(r, attr)) for r in rs], n, seed, tol_s).to_dict() for k, attr in which.items()}
+    out["new_down"] = chance([chance_input(r, count_kinds(r.events_new, DOWN_KINDS)) for r in rs], n, seed, tol_s).to_dict()
+    return out
+
+
 def build_output(results: Sequence[VideoResult], skipped: dict, sweeps: dict, args: dict) -> dict:
     groups: dict[str, list[VideoResult]] = {"all": list(results)}
     for r in results:
@@ -293,7 +367,10 @@ def build_output(results: Sequence[VideoResult], skipped: dict, sweeps: dict, ar
     for g, rs in groups.items():
         drift = [v for r in rs for v in r.diag["drift_windows"]]
         pooled[g] = {
-            "subjects": [r.name for r in rs], "old": pool(r.old for r in rs).to_dict(), "new": pool(r.new for r in rs).to_dict(),
+            "subjects": [r.name for r in rs], "old": pool(r.old for r in rs).to_dict(),
+            "old_blazeface": pool(r.old_bz for r in rs).to_dict(), "new": pool(r.new for r in rs).to_dict(),
+            "chance": group_chance(rs, args.get("chance_n", CHANCE_N), args.get("chance_seed", CHANCE_SEED),
+                                   args.get("tol_s", 2.0)),
             "new_down": pool(r.new_down for r in rs).to_dict(), "drift": diagnostics.drift_summary(drift),
             "cpu": _cpu(rs),
         }
@@ -331,6 +408,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--profile", choices=("standard", "strict"), default="standard")
     ap.add_argument("--tol", type=float, default=2.0, help="seconds either side of an interval for a hit (default 2)")
     ap.add_argument("--honest-pad", type=float, default=None, help="seconds around an interval left out of the honest time")
+    ap.add_argument("--chance-n", type=int, default=CHANCE_N, help="random shifts for the chance level (default 200)")
+    ap.add_argument("--chance-seed", type=int, default=CHANCE_SEED)
     ap.add_argument("--out", type=Path, help="write the full results (numbers only) as JSON")
     a = ap.parse_args(argv)
     if a.clip and not a.labels:
@@ -349,9 +428,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         results, skipped = run_oep(a.oep, only, models, a.cache, a.scratch, base, a.phase, a.profile, a.tol, a.honest_pad)
     if models is not None:
         models.close()
-    sweeps = {s: sweep(results, s, base, a.phase, a.tol, gaps=bool(a.clip)) for s in a.sweep}
+    sweeps = {s: sweep(results, s, base, a.phase, a.tol, gaps=bool(a.clip), chance_n=a.chance_n, chance_seed=a.chance_seed) for s in a.sweep}
     out = build_output(results, skipped, sweeps, {"phase": a.phase, "profile": a.profile, "tol_s": a.tol,
-                                                  "honest_pad_s": a.honest_pad, "set": a.set, "sweeps": a.sweep})
+                                                  "honest_pad_s": a.honest_pad, "set": a.set, "sweeps": a.sweep,
+                                                  "chance_n": a.chance_n, "chance_seed": a.chance_seed})
     from evaluation.proctor_video.report import render
     print(render(out))
     if a.out:

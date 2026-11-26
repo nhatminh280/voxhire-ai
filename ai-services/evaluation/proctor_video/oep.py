@@ -37,6 +37,9 @@ def group_of(n: int) -> str:
 
 
 def _mmss(s: str) -> float:
+    """"0135" -> 95.0. Seconds above 59 are not a time: ValueError."""
+    if int(s[2:]) > 59:
+        raise ValueError("seconds above 59")
     return int(s[:2]) * 60 + int(s[2:])
 
 
@@ -48,10 +51,14 @@ def parse_gt(text: str) -> tuple[list[Interval], int]:
         if not line:
             continue
         m = _LINE.match(line)
-        if not m or _mmss(m.group(2)) < _mmss(m.group(1)):
+        try:
+            a, b = (_mmss(m.group(1)), _mmss(m.group(2))) if m else (0.0, -1.0)
+        except ValueError:
+            a, b = 0.0, -1.0
+        if b < a:
             bad += 1
             continue
-        out.append((float(_mmss(m.group(1))), float(_mmss(m.group(2))), m.group(3)))
+        out.append((float(a), float(b), m.group(3)))
     return out, bad
 
 

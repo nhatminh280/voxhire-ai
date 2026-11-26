@@ -1,4 +1,6 @@
 """The proctor.js vision rules ported to Python: same thresholds, same timers, on hand-made features."""
+import pytest
+
 from app.proctor.video.features import FaceBox, FrameFeatures
 from evaluation.proctor_video.baseline import OldRules, detect_old
 
@@ -83,6 +85,18 @@ def test_strict_profile_is_three_seconds_and_one_and_a_half():
 def test_open_episode_ends_at_the_last_frame():
     ev = run([(5, {}), (7, {"yaw": 40.0})])
     assert len(ev) == 1 and ev[0].end >= 11.5
+
+
+def test_no_face_follows_the_landmarker_not_the_detector():
+    # for 6.25 s the detector sees a face but the landmarker finds none (no pose): the browser's n is 0, so it is away
+    def lost(ts):
+        return FrameFeatures(**{**feat(ts).__dict__, "yaw": None, "pitch": None})
+    frames = [feat(i * 0.25) for i in range(20)] + [lost(5.0 + i * 0.25) for i in range(25)]
+    frames += [feat(11.25 + i * 0.25) for i in range(8)]
+    assert [e.kind for e in detect_old(frames)] == ["gaze_away"]
+    assert detect_old(frames, presence="blazeface") == []  # the first port: the detector's face made it "present"
+    with pytest.raises(ValueError):
+        detect_old(frames, presence="nope")
 
 
 def test_rules_are_the_proctor_js_numbers():
