@@ -9,6 +9,7 @@ Vietnamese). The backend runs its own code only when ``reason != "decided"``. Lo
 import asyncio
 import hmac
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -18,6 +19,8 @@ from pydantic import BaseModel
 from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
 from app.config import settings
+from app.proctor.video.analyze import AnalyzeRequest, AnalyzeResult
+from app.proctor.video.pool import AnalyzePool, PoolFailure
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +30,18 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
+# One server check of a proctored phase (decode up to ~an hour of video): the backend's own timeout is 15 minutes too
+ANALYZE_TIMEOUT_S = 900.0
+_POOL: AnalyzePool | None = None
+
+
+def _analyze_pool() -> AnalyzePool:
+    """The one worker process of this ai-services instance (created on first use)."""
+    global _POOL
+    if _POOL is None:
+        voice = settings.proctor_voice_model if settings.proctor_voice_check else ""
+        _POOL = AnalyzePool(model_dir=settings.proctor_vision_model_dir, voice_model=voice)
+    return _POOL
 
 
 def require_bridge_key(x_service_key: str | None = Header(None)) -> None:
@@ -95,3 +110,42 @@ async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
     if report is None:
         return Response(status_code=204)
     return report
+
+
+def _bad_part_path(path: str) -> bool:
+    """A part path must be a plain relative path: no empty, NUL, absolute, drive, backslash or `..` segment."""
+    if not path or "\0" in path or "\\" in path or path.startswith("/") or (len(path) > 1 and path[1] == ":"):
+        return True
+    return ".." in path.split("/")
+
+
+@router.post("/proctor/analyze", response_model=AnalyzeResult, responses={204: {"description": "no recording"}})
+async def proctor_analyze(req: AnalyzeRequest) -> Any:
+    """Server re-check of one proctored phase's recorded video (and, in OA, audio). Body: `AnalyzeRequest`; `parts[].path`
+    is relative to the media volume.
+
+    200 `AnalyzeResult`; 204 when no part file exists; 422 for a path that is absolute, has `..` or resolves outside the
+    media root (checked here AND again inside `analyze_session`); 503 on any failure, a crash of the worker or the 900 s
+    timeout (the backend then records "not checked"). The analysis runs in one spawned worker process, one at a time.
+
+    `episode_id` is stable only for the same event start (to 0.1 s): when more parts arrive, the gaze baseline can move
+    and shift an event's start, which gives it a new `episode_id`. The backend must replace the earlier server events of the
+    phase (`details.source = "server"`) instead of only inserting new ids. Logs carry ids, counts and timings only."""
+    if any(_bad_part_path(p.path) for p in req.parts):
+        raise HTTPException(status_code=422, detail="bad_part_path")
+    if not settings.proctor_media_root:
+        raise HTTPException(status_code=503, detail="media_root_not_configured")
+    root = os.path.realpath(settings.proctor_media_root)
+    present = 0
+    for p in req.parts:
+        full = os.path.realpath(os.path.join(root, p.path))
+        if os.path.commonpath([root, full]) != root:
+            raise HTTPException(status_code=422, detail="bad_part_path")
+        present += os.path.isfile(full)
+    if not present:
+        return Response(status_code=204)
+    try:
+        return await _analyze_pool().run(req, root, ANALYZE_TIMEOUT_S)
+    except PoolFailure as exc:
+        logger.warning("bridge proctor analyze: failed session=%s reason=%s", req.session_id, exc.reason)
+        raise HTTPException(status_code=503, detail="proctor_analyze_unavailable") from None
