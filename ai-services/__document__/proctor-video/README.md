@@ -482,14 +482,18 @@ quay), gõ phím lắc, N3-N6 (lỗi mã nhỏ, không có tín hiệu OEP).
 | Video | Cách ghim | CPU (s) / phút video | Thời gian thật (s) / phút video | Số nhân dùng |
 |---|---|---|---|---|
 | subject10 | taskset (2 nhân) | 16.15 | 8.11 | 1.99 |
-| subject1 | in-process (2 nhân) | 67.25 | 35.89 | 1.87 |
+| subject1 | in-process (không giới hạn BLAS) (2 nhân) | 67.25 | 35.89 | 1.87 |
 | subject1 | taskset (2 nhân) | 17.55 | 8.83 | 1.99 |
 | subject1 | none (20 nhân) | 218.44 | 13.81 | 15.82 |
+| subject1 | in-process + BLAS cap 2 (2 nhân) | 17.43 | 8.77 | 1.99 |
 
 - Không ghim nhân, MediaPipe dùng khoảng **16 nhân** (222 CPU s trong cả 89 phút ở vòng 1, 218 ở lần đo này), nhưng không nhanh hơn. Ghim bằng `taskset -c 0,1`:
-  ~17 CPU s và ~8-9 s thật cho mỗi phút video (một buổi 30 phút ~4,4 phút), 1,99 nhân. **Ghim từ bên trong Python (`os.sched_setaffinity` lên
-  mọi luồng) KHÔNG tương đương**: 67 CPU s và 36 s thật mỗi phút (4 lần). Cho nên giới hạn "tối đa 2 nhân mỗi buổi" nên làm bằng cách chạy tiến trình job
-  dưới `taskset`/cpuset (`cpuset: "0,1"` trong compose, chưa thử), không bằng mã trong job, và chưa chắc `cpus: 2` (hạn mức, không ghim) đủ.
+  ~17 CPU s và ~8-9 s thật cho mỗi phút video (một buổi 30 phút ~4,4 phút), 1,99 nhân. **Ghim từ bên trong Python (`os.sched_setaffinity` lên mọi luồng) mà không giới hạn luồng BLAS thì chậm gấp ~4 lần**
+  (67 CPU s và 36 s thật mỗi phút): nguyên nhân là nhóm luồng OpenBLAS của numpy được dựng cho 20 nhân lúc `import numpy`, rồi bị dồn vào 2 nhân và quay chờ. **Với
+  `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS` = 2 đặt trước khi import numpy, ghim trong tiến trình = `taskset`**: 17,4 CPU s và 8,8 s thật mỗi phút, 1,99 nhân
+  (dòng cuối của bảng; `--in-process` của `cpu_check` tự đặt ba biến này). Task 4 (tiến trình con của job) làm đúng cách này: giới hạn BLAS 2, rồi ghim mọi luồng trước khi nạp mô hình.
+  Cho nên giới hạn "tối đa 2 nhân mỗi buổi" làm được bằng `taskset`/cpuset (`cpuset: "0,1"` trong compose, chưa thử) hoặc bằng ghim trong tiến trình **kèm giới hạn BLAS**;
+  chưa chắc `cpus: 2` (hạn mức, không ghim) đủ.
 - Luật chạy sau gần như miễn phí (0,03 s cho 15 phút video). Luật cũ chạy trong trình duyệt, không đo ở đây. Chưa đo lúc video và âm thanh (OA) chạy song song.
 
 ## Chưa đo được, cần làm sau

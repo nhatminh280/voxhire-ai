@@ -3,24 +3,47 @@
 Run from ai-services/ (real models need `ulimit -v 8000000`). `--cpus 0,1` runs the measurement under `taskset -c 0,1`
 (the tool re-runs itself under it): the whole process is pinned from its first instruction, which is how the "at most 2 cores
 per session" limit can be kept; without it MediaPipe spreads over every core. `--in-process` pins from inside Python instead
-(`pin_process`); that is NOT equivalent (measured: 3-4 times the CPU for the same work, threads that already exist get pinned
-late), so it is only here to show the difference. Docker's `cpuset: "0,1"` pins like `taskset`; a CPU quota (`cpus: 2`)
-does not pin anything.
+(`pin_process`, every existing thread). That is equivalent ONLY when the BLAS thread pools are capped to the same number of cores
+BEFORE numpy is imported: numpy's OpenBLAS pool is sized for every core at import time, and squeezed onto 2 cores it spins
+(measured without the caps: 67 CPU s per video minute against 17.6 with taskset). `--in-process` therefore sets
+OPENBLAS_NUM_THREADS, OMP_NUM_THREADS and MKL_NUM_THREADS to the number of pinned cores before the imports below (a value
+already set from outside is kept) and records the values in the JSON (`blas_threads`). Docker's `cpuset: "0,1"` pins like
+`taskset`; a CPU quota (`cpus: 2`) does not pin anything.
 
   (ulimit -v 8000000; .venv/bin/python -m evaluation.proctor_video.cpu_check --video <avi> --models <vision_model dir> \
       --seconds 120 --cpus 0,1 --label subject1 --out cpu.json)
 
 The JSON holds the settings and the numbers (no file names, no frames).
 """
-import argparse
-import itertools
-import json
 import os
-import shutil
 import sys
-import time
-from pathlib import Path
-from typing import Sequence
+
+BLAS_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+
+
+def _cap_blas_before_numpy(argv: list[str]) -> None:
+    """With --in-process, cap the BLAS pools to the number of pinned cores. Must run before numpy is imported (the pool is
+    sized at import); a variable already set from outside is left alone."""
+    if "--in-process" not in argv:
+        return
+    cpus = next((argv[i + 1] for i, x in enumerate(argv[:-1]) if x == "--cpus"), None)
+    cpus = cpus or next((x.split("=", 1)[1] for x in argv if x.startswith("--cpus=")), None)
+    if not cpus:
+        return
+    for var in BLAS_VARS:
+        os.environ.setdefault(var, str(len(cpus.split(","))))
+
+
+if __name__ == "__main__":
+    _cap_blas_before_numpy(sys.argv[1:])
+
+import argparse  # noqa: E402
+import itertools  # noqa: E402
+import json  # noqa: E402
+import shutil  # noqa: E402
+import time  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import Sequence  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -28,7 +51,7 @@ from app.proctor.video.features import VisionModels, extract  # noqa: E402
 from app.proctor.video.frames import iter_frames  # noqa: E402
 
 COMMAND = ("python -m evaluation.proctor_video.cpu_check --video <avi> --models <vision_model dir> --seconds {seconds} "
-           "--cpus {cpus} --label {label} --out <json>")
+           "--cpus {cpus}{extra} --label {label} --out <json>")
 
 
 def pin_process(cpus: set[int]) -> None:
@@ -86,8 +109,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("no vision models", file=sys.stderr)
         return 1
     result = {"label": a.label, "date": time.strftime("%Y-%m-%d"), "seconds_asked": a.seconds,
-              "cpus_pinned": a.cpus, "pin_method": method, "affinity_cores": len(os.sched_getaffinity(0)),
-              "command": COMMAND.format(seconds=a.seconds, cpus=a.cpus or "(none)", label=a.label),
+              "cpus_pinned": a.cpus, "pin_method": method, "blas_threads": {v: os.environ.get(v) for v in BLAS_VARS}, "affinity_cores": len(os.sched_getaffinity(0)),
+              "command": COMMAND.format(seconds=a.seconds, cpus=a.cpus or "(none)", label=a.label,
+                                         extra=" --in-process" if a.in_process else ""),
               **measure(a.video, models, a.seconds)}
     models.close()
     print(json.dumps(result, indent=1))
