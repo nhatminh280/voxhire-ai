@@ -1,0 +1,10 @@
+Subject: Kết quả ứng tuyển vị trí {{ position }} tại VoxHire
+Chào {{ candidate_name }},
+
+Cảm ơn bạn đã dành thời gian tham gia các vòng phỏng vấn cho vị trí {{ position }}.
+
+Chúng tôi rất vui thông báo rằng chúng tôi muốn tiếp tục cùng bạn. Phòng Nhân sự sẽ liên hệ trong vài ngày tới về thư mời nhận việc và các bước tiếp theo.
+
+Trân trọng,
+Nguyễn Linh
+Trưởng phòng Nhân sự, VoxHire

@@ -1,0 +1,10 @@
+Subject: Reschedule request: {{ candidate }} — {{ phase_name }}
+{{ candidate }} asked for another time for the {{ phase_name }} ({{ position }}).
+
+Current time: {{ when }}
+Reason: {{ reason }}
+Proposed times:
+{% for p in proposed %}  - {{ p }}
+{% endfor %}{% if availability %}Availability: {{ availability }}
+{% endif %}
+Open the case: {{ case_link }}

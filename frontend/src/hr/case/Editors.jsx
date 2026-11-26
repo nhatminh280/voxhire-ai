@@ -1,0 +1,172 @@
+// Per-phase content editors: OA picker (SOW-03 §8), screening designer (SOW-05 §2), interview note (SOW-06).
+import { useEffect, useMemo, useState } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { hr } from '../../lib/api.js'
+import { LANG_LABEL } from '../../lib/format.js'
+import { Button, Field, Modal, NumberStepper, Pill, Segmented, Switch } from '../../components/ui.jsx'
+
+const ALL_LANGS = ['python', 'javascript', 'java', 'cpp']
+
+export function ProblemPreview({ p, onClose }) {
+  return (
+    <Modal caps={`${p.kind === 'quiz' ? 'Quiz' : 'Coding'} · as the candidate sees it`} title={p.title} onClose={onClose} wide>
+      <div className="row gap-8 mb-16"><Pill>{p.topic}</Pill><Pill>{p.difficulty}</Pill>{p.kind === 'dsa' && p.languages.map((l) => <Pill key={l} tone="ai">{LANG_LABEL[l]}</Pill>)}</div>
+      {p.kind === 'quiz' ? (
+        <div className="col gap-8">
+          <div className="md"><Markdown remarkPlugins={[remarkGfm]}>{p.question}</Markdown></div>
+          {p.options.map((o, i) => <div key={i} className={`option ${i === p.answer ? 'on' : ''}`}><span className="radio" /><span>{o}</span>{i === p.answer && <span className="right caps ok-text">answer</span>}</div>)}
+          {p.explanation && <div className="alert small"><span className="caps">why</span><span>{p.explanation}</span></div>}
+        </div>
+      ) : (
+        <div className="col gap-16">
+          <div className="md"><Markdown remarkPlugins={[remarkGfm]}>{p.statement}</Markdown></div>
+          <div className="label-mono-sm muted">{p.test_count} tests · {p.hidden_count} hidden · ~{p.est_minutes} min</div>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+function Picker({ kind, selected, onToggle, disabled }) {
+  const [items, setItems] = useState([])
+  const [topic, setTopic] = useState('')
+  const [diff, setDiff] = useState('')
+  const [preview, setPreview] = useState(null)
+  useEffect(() => { hr.get(`/bank/problems?kind=${kind}`).then(setItems).catch(() => {}) }, [kind])
+  const topics = useMemo(() => [...new Set(items.map((i) => i.topic))].sort(), [items])
+  const shown = items.filter((i) => (!topic || i.topic === topic) && (!diff || i.difficulty === diff))
+  return (
+    <div className="cradle">
+      <div className="row mb-8 wrap">
+        <select className="select" style={{ width: 160, height: 32 }} value={topic} onChange={(e) => setTopic(e.target.value)}><option value="">All topics</option>{topics.map((t) => <option key={t}>{t}</option>)}</select>
+        <select className="select" style={{ width: 130, height: 32 }} value={diff} onChange={(e) => setDiff(e.target.value)}><option value="">Any level</option><option>easy</option><option>medium</option><option>hard</option></select>
+        <span className="right label-mono-sm muted">{selected.length} selected</span>
+      </div>
+      <div className="col gap-4" style={{ maxHeight: 260, overflow: 'auto' }}>
+        {shown.map((p) => {
+          const on = selected.includes(p.ref) || selected.some((r) => r.split('@')[0] === p.id)
+          return (
+            <div key={p.ref} className="row" style={{ padding: '6px 8px', borderRadius: 8, background: on ? 'rgba(0,229,153,.06)' : 'transparent' }}>
+              <label className="check grow" style={{ minWidth: 0 }}>
+                <input type="checkbox" checked={on} disabled={disabled} onChange={() => onToggle(p.ref, on)} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</span>
+              </label>
+              <Pill tone="dim">{p.topic}</Pill><Pill tone="dim">{p.difficulty}</Pill>
+              <span className="label-mono-sm muted-2" style={{ width: 52, textAlign: 'right' }}>{kind === 'quiz' ? `${p.est_seconds}s` : `${p.est_minutes}m`}</span>
+              <button className="btn ghost sm" onClick={() => setPreview(p)}>preview</button>
+            </div>
+          )
+        })}
+      </div>
+      {preview && <ProblemPreview p={preview} onClose={() => setPreview(null)} />}
+    </div>
+  )
+}
+
+export function OaEditor({ structure, onChange, disabled }) {
+  const oa = structure.oa || {}
+  const set = (k, v) => onChange({ ...structure, oa: { ...oa, [k]: v } })
+  const toggle = (k) => (ref, on) => set(k, on ? (oa[k] || []).filter((r) => r.split('@')[0] !== ref.split('@')[0]) : [...(oa[k] || []), ref])
+  const w = oa.weights || { quiz: 40, coding: 60 }
+  const langs = oa.languages || ALL_LANGS
+  return (
+    <div className="col gap-16">
+      <div className="grid-2">
+        <div className="col gap-8">
+          <div className="row"><span className="caps grow">Quiz items</span><span className="label-mono-sm muted">minutes</span><NumberStepper value={oa.quiz_minutes ?? 15} min={0} max={90} disabled={disabled} onChange={(v) => set('quiz_minutes', v)} /></div>
+          <Picker kind="quiz" selected={oa.quiz || []} onToggle={toggle('quiz')} disabled={disabled} />
+        </div>
+        <div className="col gap-8">
+          <div className="row"><span className="caps grow">Coding tasks</span><span className="label-mono-sm muted">minutes</span><NumberStepper value={oa.coding_minutes ?? 45} min={0} max={180} disabled={disabled} onChange={(v) => set('coding_minutes', v)} /></div>
+          <Picker kind="dsa" selected={oa.coding || []} onToggle={toggle('coding')} disabled={disabled} />
+        </div>
+      </div>
+      <div className="grid-3">
+        <Field label={`Weights · quiz ${w.quiz}% / coding ${w.coding}%`}>
+          <input type="range" min="0" max="100" step="5" value={w.quiz} disabled={disabled} style={{ accentColor: 'var(--primary)' }} onChange={(e) => set('weights', { quiz: +e.target.value, coding: 100 - e.target.value })} />
+        </Field>
+        <Field label="Languages the candidate may use">
+          <div className="row wrap gap-8">{ALL_LANGS.map((l) => (
+            <label key={l} className="check small"><input type="checkbox" disabled={disabled} checked={langs.includes(l)} onChange={() => set('languages', langs.includes(l) ? langs.filter((x) => x !== l) : [...langs, l])} />{LANG_LABEL[l]}</label>
+          ))}</div>
+        </Field>
+        <ProctoringField structure={structure} onChange={onChange} disabled={disabled} />
+      </div>
+    </div>
+  )
+}
+
+export function ProctoringField({ structure, onChange, disabled }) {
+  return (
+    <Field label="Proctoring profile" hint="Signals are evidence for HR — they never stop the session.">
+      <Segmented value={structure.proctoring || 'standard'} disabled={disabled} onChange={(v) => onChange({ ...structure, proctoring: v })} options={[['standard', 'Standard'], ['strict', 'Strict'], ['off', 'Off']]} />
+    </Field>
+  )
+}
+
+const blankQ = () => ({ id: `q${Date.now().toString(36)}`, text: '', tag: 'qa', expected: '', must_ask: true, followup: 'auto', est_minutes: 3 })
+
+export function ScreeningEditor({ structure, onChange, disabled, mode, language }) {
+  const sc = structure.screening || { questions: [], followups_max: 3 }
+  const [sets, setSets] = useState([])
+  const [open, setOpen] = useState(null)
+  useEffect(() => { hr.get('/bank/sets').then(setSets).catch(() => {}) }, [])
+  const set = (patch) => onChange({ ...structure, screening: { ...sc, ...patch } })
+  const setQ = (i, patch) => set({ questions: sc.questions.map((q, j) => (j === i ? { ...q, ...patch } : q)) })
+  const move = (i, d) => { const qs = [...sc.questions]; const [x] = qs.splice(i, 1); qs.splice(i + d, 0, x); set({ questions: qs }) }
+  const total = sc.questions.reduce((n, q) => n + (+q.est_minutes || 0), 0)
+  return (
+    <div className="col gap-16">
+      <div className="row wrap">
+        <span className="caps grow">Questions · {sc.questions.length} · ~{total} min</span>
+        {mode === 'ai_led' && <span className="row gap-8 small muted">Follow-ups: up to <NumberStepper value={sc.followups_max ?? 3} min={0} max={5} disabled={disabled} onChange={(v) => set({ followups_max: v })} /></span>}
+        <select className="select" style={{ width: 230, height: 32 }} disabled={disabled} value="" onChange={(e) => { const s = sets.find((x) => x.id === e.target.value); if (s) set({ questions: s.questions.map((q, i) => ({ ...blankQ(), ...q, id: q.id || `q${i + 1}` })), source_set: s.id }) }}>
+          <option value="">Load a bank set…</option>
+          {sets.filter((s) => s.language === language).concat(sets.filter((s) => s.language !== language)).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.language})</option>)}
+        </select>
+        <Button size="sm" disabled={disabled} onClick={() => { set({ questions: [...sc.questions, blankQ()] }); setOpen(sc.questions.length) }}>+ Add</Button>
+      </div>
+      <div className="col gap-8">
+        {sc.questions.map((q, i) => (
+          <div key={q.id} className="cradle">
+            <div className="row">
+              <span className="label-mono muted" style={{ width: 24 }}>{i + 1}.</span>
+              <input className="input grow" value={q.text} disabled={disabled} placeholder="Question as spoken / shown" onChange={(e) => setQ(i, { text: e.target.value })} />
+              <Segmented value={q.tag} disabled={disabled} onChange={(v) => setQ(i, { tag: v })} options={[['qa', 'QA'], ['behavioral', 'Behavioural']]} />
+              <button className="btn ghost icon" onClick={() => setOpen(open === i ? null : i)} title="Details">{open === i ? '▾' : '▸'}</button>
+              {!disabled && <>
+                <button className="btn ghost icon" disabled={i === 0} onClick={() => move(i, -1)} title="Up">↑</button>
+                <button className="btn ghost icon" onClick={() => set({ questions: sc.questions.filter((_, j) => j !== i) })} title="Remove">✕</button>
+              </>}
+            </div>
+            {open === i && (
+              <div className="grid-2 mt-16">
+                <Field label="What a good answer covers (AI rubric, never shown to the candidate)"><textarea className="textarea" value={q.expected || ''} disabled={disabled} onChange={(e) => setQ(i, { expected: e.target.value })} /></Field>
+                <div className="col gap-16">
+                  <div className="row gap-16 wrap">
+                    <Switch checked={q.must_ask} disabled={disabled} onChange={(v) => setQ(i, { must_ask: v })} label="Must ask" />
+                    {mode === 'ai_led' && <Switch checked={q.followup !== 'off'} disabled={disabled} onChange={(v) => setQ(i, { followup: v ? 'auto' : 'off' })} label="AI may follow up" />}
+                  </div>
+                  <Field label="Estimated minutes"><NumberStepper value={+q.est_minutes || 3} min={1} max={20} disabled={disabled} onChange={(v) => setQ(i, { est_minutes: v })} /></Field>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+        {sc.questions.length === 0 && <div className="cradle muted small">No questions yet — load the “Introduction” set or add your own.</div>}
+      </div>
+    </div>
+  )
+}
+
+export function InterviewInfo({ structure, onChange, disabled }) {
+  return (
+    <div className="grid-2">
+      <div className="cradle small muted">
+        <b style={{ color: 'var(--text)' }}>No setup beforehand.</b> One panel call with up to 4 interviewers. Inside the call, interviewers switch between <span className="pill human">QA</span> and <span className="pill ai">Coding</span>; each switch or new problem opens a <b>station</b> automatically (shared Monaco notepad, notes and scorecards per interviewer).
+      </div>
+      <ProctoringField structure={structure} onChange={onChange} disabled={disabled} />
+    </div>
+  )
+}

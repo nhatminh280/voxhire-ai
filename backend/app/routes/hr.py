@@ -1,0 +1,732 @@
+"""HR routes: candidates, cases, phases, people, reschedule answers, evaluation, review, bank.
+
+Tables: candidates (rw) · cases (rw) · sessions (rw) · participants (rw) · reschedule_requests (rw)
+        integrity_events (rw review) · problems (rw) · question_sets (r) · activity_log (w)
+
+  POST /cases ─▶ candidates (dedup by email_norm | phone_norm) + cases + 3 sessions   (one transaction)
+  PUT structure ─▶ POST invite (gate: prev phase pass | skipped | override) ─▶ mails + .ics
+  PUT schedule (Change timeline) ─▶ link_version + 1 ─▶ mails ─▶ request accepted
+"""
+import asyncio
+from datetime import datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+
+from .. import bank, config, events, normalize, security
+from .. import services as sv
+from ..db import get_db
+from ..entities import (Activity, Candidate, Case, IntegrityEvent, Participant, PhaseSession, Problem,
+                      QuestionSet, RescheduleRequest, log, now)
+from ..security import Actor, require_hr
+
+router = APIRouter(prefix="/api", tags=["hr"], dependencies=[Depends(require_hr)])
+DEFAULT_MINUTES = {"oa": 60, "screening": 30, "interview": 60}
+INTRO_SET = {"en": "00000000-0000-4000-8000-000000034001", "vi": "00000000-0000-4000-8000-000000034002"}
+
+
+def get_case(db, cid: str) -> Case:
+    c = db.get(Case, cid)
+    if not c:
+        raise HTTPException(404, "case_not_found")
+    return c
+
+
+def get_session(db, sid: str) -> PhaseSession:
+    s = db.get(PhaseSession, sid)
+    if not s:
+        raise HTTPException(404, "session_not_found")
+    return s
+
+
+# ─── candidates + duplicate check (SOW-01 §4) ────────────────────────────────
+
+@router.get("/candidates/lookup")
+def lookup(email: str = "", phone: str = "", exclude_case: str = "", db=Depends(get_db)):
+    e, p = normalize.email(email), normalize.phone(phone, strict=False)
+    if not e and not p:
+        return {"flagged": False, "signals": False, "candidates": []}
+    conds = []
+    if e:
+        conds.append(Candidate.email_norm == e)
+    if p:
+        conds.append(Candidate.phone_norm == p)
+    out, flagged, signals = [], False, False
+    for cand in db.scalars(select(Candidate).where(or_(*conds))):
+        cases = []
+        for c in db.scalars(select(Case).where(Case.candidate_id == cand.id, Case.id != (exclude_case or ""))
+                            .order_by(Case.created_at.desc())):
+            conf = unrev = 0
+            kinds: dict[str, int] = {}
+            for s in c.sessions:
+                for ev in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id, IntegrityEvent.counted.is_(True))):
+                    if ev.review_status == "dismissed":
+                        continue
+                    conf += ev.review_status == "confirmed"
+                    unrev += ev.review_status == "unreviewed"
+                    kinds[ev.kind] = kinds.get(ev.kind, 0) + 1
+            reached = max([s.order for s in c.sessions if s.status not in ("draft", "canceled", "skipped")] or [0])
+            last_fail = next((s.order for s in c.sessions if s.hr_decision == "fail"), None)
+            status = "completed" if c.completed_at else (f"phase {last_fail} failed" if last_fail else "open")
+            cases.append({"interview_id": c.id, "position": c.position, "created_month": c.created_at.strftime("%Y-%m"),
+                          "status": status, "phase_reached": reached, "final_decision": c.final_decision,
+                          "integrity": {"confirmed": conf, "unreviewed": unrev, "kinds": kinds},
+                          "confirmed_at": None})
+            flagged |= conf > 0
+            signals |= unrev > 0
+        if not cases:
+            continue
+        match = [m for m, ok in (("email", e and cand.email_norm == e), ("phone", p and cand.phone_norm == p)) if ok]
+        out.append({"id": cand.id, "match": match, "full_name": cand.full_name, "cases": cases})
+    if out:
+        log(db, "candidate_lookup", detail_email=e, detail_phone=p, matches=[c["id"] for c in out])
+        db.commit()
+    return {"flagged": flagged, "signals": signals and not flagged or signals, "candidates": out}
+
+
+# ─── cases (SOW-01 §6, SOW-08) ───────────────────────────────────────────────
+
+class CandidateIn(BaseModel):
+    name: str
+    email: str | None = None
+    phone: str | None = None
+
+
+class CaseIn(BaseModel):
+    candidate: CandidateIn | None = None
+    candidate_id: str | None = None
+    override_reason: str | None = None  # "different person" from the modal
+    position: str
+    language: str = "en"
+    jd_text: str | None = None
+    cv_text: str | None = None
+
+
+def default_screening(db, lang: str) -> dict:
+    qs = db.get(QuestionSet, INTRO_SET.get(lang, INTRO_SET["en"]))
+    return {"questions": list(qs.questions) if qs else [], "followups_max": 3, "source_set": qs.id if qs else None}
+
+
+@router.post("/cases")
+def create_case(body: CaseIn, a: Actor = Depends(require_hr), db=Depends(get_db)):
+    if body.candidate_id:
+        cand = db.get(Candidate, body.candidate_id)
+        if not cand:
+            raise HTTPException(404, "candidate_not_found")
+        name = normalize.name(body.candidate.name) if body.candidate else cand.full_name
+        email = body.candidate.email if body.candidate else cand.email_norm
+        phone = body.candidate.phone if body.candidate else cand.phone_norm
+        cand.full_name = name
+    else:
+        if not body.candidate or not body.candidate.name.strip():
+            raise HTTPException(422, "candidate_required")
+        name, email, phone = normalize.name(body.candidate.name), body.candidate.email, body.candidate.phone
+        e, p = normalize.email(email), normalize.phone(phone)
+        if not e and not p:
+            raise HTTPException(422, "email_or_phone_required")
+        clash = db.scalars(select(Candidate).where(or_(Candidate.email_norm == e if e else False,
+                                                       Candidate.phone_norm == p if p else False))).first()
+        if clash and not body.override_reason:
+            raise HTTPException(409, "candidate_exists")
+        # A "different person" keeps the values on the case; the unique key stays with the first person.
+        cand = Candidate(full_name=name, email_norm=None if clash else e, phone_norm=None if clash else p)
+        db.add(cand)
+        db.flush()
+    if not body.position.strip():
+        raise HTTPException(422, "position_required")
+    c = Case(candidate_id=cand.id, candidate_name=name, candidate_email=normalize.email(email),
+             candidate_phone=normalize.phone(phone, strict=False), position=body.position.strip(),
+             language=body.language if body.language in ("en", "vi") else "en", jd_text=body.jd_text,
+             cv_text=body.cv_text, override_reason=body.override_reason)
+    db.add(c)
+    db.flush()
+    db.add(PhaseSession(id=c.id, case_id=c.id, order=1, type="oa", mode="proctored", duration_min=60,
+                        structure={"oa": {"quiz": [], "coding": [], "quiz_minutes": 15, "coding_minutes": 45,
+                                          "weights": {"quiz": 40, "coding": 60},
+                                          "languages": ["python", "javascript", "java", "cpp"]},
+                                   "proctoring": "standard"}))
+    db.add(PhaseSession(case_id=c.id, order=2, type="screening", mode="ai_led", duration_min=30,
+                        structure={"screening": default_screening(db, c.language)}))
+    db.add(PhaseSession(case_id=c.id, order=3, type="interview", mode="human_led", duration_min=60,
+                        structure={"proctoring": "standard"}))
+    log(db, "case_created", c.id, override_reason=body.override_reason, candidate_id=cand.id)
+    db.commit()
+    db.refresh(c)
+    return sv.case_dict(db, c)
+
+
+@router.get("/cases")
+def list_cases(q: str = "", db=Depends(get_db)):
+    stmt = select(Case).order_by(Case.created_at.desc())
+    if q.strip():
+        like = f"%{q.strip().lower()}%"
+        stmt = stmt.where(or_(func.lower(Case.candidate_name).like(like), func.lower(Case.candidate_email).like(like),
+                              Case.candidate_phone.like(f"%{normalize.phone(q, strict=False) or q.strip()}%"),
+                              func.lower(Case.position).like(like)))
+    out = []
+    for c in db.scalars(stmt):
+        d = sv.case_dict(db, c, full=False)
+        nxt = [s["scheduled_at"] for s in d["sessions"] if s["state"] == "invited" and s["scheduled_at"]]
+        d["next_event"] = min(nxt) if nxt else None
+        out.append(d)
+    return out
+
+
+@router.get("/cases/{cid}")
+def get_case_route(cid: str, db=Depends(get_db)):
+    c = get_case(db, cid)
+    d = sv.case_dict(db, c)
+    for s in c.sessions:
+        sd = next(x for x in d["sessions"] if x["id"] == s.id)
+        sd["links"] = links_dict(s)
+    return d
+
+
+class CaseUpdate(BaseModel):
+    name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    position: str | None = None
+    language: str | None = None
+    jd_text: str | None = None
+    cv_text: str | None = None
+    relink_candidate_id: str | None = None  # "same person" after an edited email / phone
+
+
+@router.put("/cases/{cid}")
+def update_case(cid: str, body: CaseUpdate, db=Depends(get_db)):
+    c = get_case(db, cid)
+    if body.name is not None:
+        c.candidate_name = normalize.name(body.name)
+    if body.email is not None:
+        c.candidate_email = normalize.email(body.email)
+    if body.phone is not None:
+        c.candidate_phone = normalize.phone(body.phone) if body.phone.strip() else None
+    for f in ("position", "jd_text", "cv_text"):
+        v = getattr(body, f)
+        if v is not None:
+            setattr(c, f, v)
+    if body.language in ("en", "vi"):
+        c.language = body.language
+    if body.relink_candidate_id:
+        c.candidate_id = body.relink_candidate_id
+        log(db, "candidate_relinked", c.id, candidate_id=body.relink_candidate_id)
+    else:
+        cand = c.candidate
+        cand.full_name = c.candidate_name
+        others = db.scalars(select(Candidate).where(Candidate.id != cand.id, or_(
+            Candidate.email_norm == c.candidate_email if c.candidate_email else False,
+            Candidate.phone_norm == c.candidate_phone if c.candidate_phone else False))).first()
+        if not others:
+            cand.email_norm, cand.phone_norm = c.candidate_email or cand.email_norm, c.candidate_phone or cand.phone_norm
+    db.commit()
+    return get_case_route(cid, db)
+
+
+# ─── phase content ───────────────────────────────────────────────────────────
+
+class StructureIn(BaseModel):
+    structure: dict
+    duration_min: int | None = None
+
+
+@router.put("/sessions/{sid}/structure")
+def put_structure(sid: str, body: StructureIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    sv.ensure_case_open(s.case)
+    if s.status not in ("draft", "canceled") and sv.phase_state(db, s) != "expired":
+        raise HTTPException(409, "content_locked")
+    st = dict(body.structure)
+    if s.type == "screening":
+        sc = st.get("screening") or {}
+        sc["followups_max"] = max(0, min(5, int(sc.get("followups_max", 3))))
+        for i, q in enumerate(sc.get("questions", [])):
+            q.setdefault("id", f"q{i + 1}")
+            q["followup"] = q.get("followup") if q.get("followup") in ("auto", "off") else "auto"
+            q["tag"] = q.get("tag") if q.get("tag") in ("qa", "behavioral") else "qa"
+        st["screening"] = sc
+        st.pop("proctoring", None)  # Phase 2 is never proctored (Q2)
+        if s.mode == "ai_led":
+            st["ai_assist"] = True  # the AI is the interviewer: cannot be switched off
+    elif st.get("proctoring") not in ("standard", "strict", "off"):
+        st["proctoring"] = "standard"
+    s.structure = st
+    if s.type == "oa":
+        s.duration_min = sv.oa_minutes(s)
+    elif body.duration_min:
+        s.duration_min = body.duration_min
+    log(db, "structure_saved", s.case_id, s.id)
+    db.commit()
+    return sv.session_dict(db, s)
+
+
+class ModeIn(BaseModel):
+    mode: str
+
+
+@router.put("/sessions/{sid}/mode")
+def put_mode(sid: str, body: ModeIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    if s.type != "screening" or body.mode not in ("ai_led", "human_led"):
+        raise HTTPException(422, "mode_not_switchable")
+    if s.status not in ("draft", "canceled"):
+        raise HTTPException(409, "already_scheduled")
+    s.mode = body.mode
+    if body.mode == "ai_led":
+        s.structure = {**(s.structure or {}), "ai_assist": True}
+    for p in s.participants:  # AI mode: interviewers become hidden observers
+        p.hidden = body.mode == "ai_led"
+    db.commit()
+    return sv.session_dict(db, s)
+
+
+# ─── invite / timeline / cancel / skip (SOW-08 §3) ───────────────────────────
+
+class InviteIn(BaseModel):
+    scheduled_at: datetime
+    duration_min: int | None = None
+    override_gate: bool = False
+
+
+@router.post("/sessions/{sid}/invite")
+def invite(sid: str, body: InviteIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    sv.ensure_case_open(s.case)
+    state = sv.phase_state(db, s)
+    if state not in ("ready", "not_set_up", "canceled", "expired"):
+        raise HTTPException(409, f"cannot_invite_from_{state}")
+    if not sv.content_ready(s):
+        raise HTTPException(422, "content_missing")
+    if not sv.gate_open(s):
+        if not body.override_gate:
+            raise HTTPException(409, "gate_closed")
+        s.gate_override = True
+        log(db, "gate_override", s.case_id, s.id)
+    s.scheduled_at = sv.aware(body.scheduled_at)
+    if body.duration_min and s.type != "oa":
+        s.duration_min = body.duration_min
+    if s.status in ("canceled", "invited"):
+        s.link_version += 1
+    s.status = "invited"
+    for p in s.participants:
+        if not p.revoked_at:
+            sv.rotate_invite(p, s) if not p.token_nonce else None
+    sv.mail_everyone(db, s, "phase_invite")
+    sv.touch(s.case)
+    log(db, "invited", s.case_id, s.id, scheduled_at=s.scheduled_at.isoformat())
+    db.commit()
+    events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
+    return sv.session_dict(db, s) | {"links": links_dict(s)}
+
+
+class TimelineIn(BaseModel):
+    scheduled_at: datetime
+    reason: str | None = None
+    notify: bool = True
+    request_id: str | None = None
+
+
+@router.put("/sessions/{sid}/schedule")
+def change_timeline(sid: str, body: TimelineIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    sv.ensure_case_open(s.case)
+    if s.status != "invited":
+        raise HTTPException(409, "not_invited")
+    s.scheduled_at = sv.aware(body.scheduled_at)
+    s.link_version += 1
+    if body.request_id:
+        r = db.get(RescheduleRequest, body.request_id)
+        if r and r.session_id == s.id and r.status == "open":
+            r.status, r.resolved_at = "accepted", now()
+    if body.notify:
+        sv.mail_everyone(db, s, "reschedule", reason=body.reason or "")
+    log(db, "timeline_changed", s.case_id, s.id, scheduled_at=s.scheduled_at.isoformat(), reason=body.reason)
+    db.commit()
+    events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
+    overlap = [n.order for n in s.case.sessions if n.order > s.order and n.scheduled_at and sv.aware(n.scheduled_at) <= s.scheduled_at]
+    return sv.session_dict(db, s) | {"links": links_dict(s), "overlap_warning": overlap}
+
+
+@router.post("/sessions/{sid}/cancel")
+def cancel(sid: str, db=Depends(get_db)):
+    s = get_session(db, sid)
+    if s.status != "invited":
+        raise HTTPException(409, "not_invited")
+    s.status = "canceled"
+    sv.mail_everyone(db, s, "cancel")
+    for r in db.scalars(select(RescheduleRequest).where(RescheduleRequest.session_id == sid, RescheduleRequest.status == "open")):
+        r.status, r.resolved_at = "declined", now()
+    log(db, "canceled", s.case_id, s.id)
+    db.commit()
+    events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
+    return sv.session_dict(db, s)
+
+
+class SkipIn(BaseModel):
+    reason: str = Field(min_length=3)
+
+
+@router.post("/sessions/{sid}/skip")
+def skip(sid: str, body: SkipIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    sv.ensure_case_open(s.case)
+    if s.status in ("in_progress", "evaluating", "done"):
+        raise HTTPException(409, "already_run")
+    s.status, s.skipped_reason = "skipped", body.reason
+    sv.touch(s.case)
+    log(db, "skipped", s.case_id, s.id, reason=body.reason)
+    db.commit()
+    sv.schedule_rollup(s.case_id)
+    return sv.session_dict(db, s)
+
+
+@router.delete("/sessions/{sid}/skip")
+def unskip(sid: str, db=Depends(get_db)):
+    s = get_session(db, sid)
+    if s.status != "skipped":
+        raise HTTPException(409, "not_skipped")
+    n = sv.next_phase(s)
+    if n and n.status in ("in_progress", "evaluating", "done"):
+        raise HTTPException(409, "next_phase_started")
+    s.status, s.skipped_reason = "draft", None
+    log(db, "unskipped", s.case_id, s.id)
+    db.commit()
+    return sv.session_dict(db, s)
+
+
+class ExtendIn(BaseModel):
+    minutes: int = Field(ge=1, le=120)
+
+
+@router.post("/sessions/{sid}/oa/extend")
+def extend(sid: str, body: ExtendIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    st = dict(s.oa_state or {})
+    if s.status != "in_progress" or not st.get("deadline"):
+        raise HTTPException(409, "not_running")
+    st["deadline"] = (datetime.fromisoformat(st["deadline"]) + timedelta(minutes=body.minutes)).isoformat()
+    s.oa_state = st
+    log(db, "oa_extended", s.case_id, s.id, minutes=body.minutes)
+    db.commit()
+    return {"deadline": st["deadline"]}
+
+
+@router.post("/sessions/{sid}/oa/finalize")
+def finalize(sid: str, db=Depends(get_db)):
+    s = get_session(db, sid)
+    if s.status != "in_progress":
+        raise HTTPException(409, "not_running")
+    sv.oa_submit(db, s, auto=True)
+    return sv.session_dict(db, s)
+
+
+@router.post("/sessions/{sid}/end")
+def hr_end(sid: str, db=Depends(get_db)):
+    s = get_session(db, sid)
+    if s.status not in ("in_progress", "invited"):
+        raise HTTPException(409, "not_running")
+    if s.type == "oa":
+        return finalize(sid, db)
+    s.status, s.ended_at = "evaluating", now()
+    db.commit()
+    sv.start_post_session(s.id, wait_s=3)
+    return sv.session_dict(db, s)
+
+
+@router.post("/sessions/{sid}/reevaluate")
+def reevaluate(sid: str, db=Depends(get_db)):
+    s = get_session(db, sid)
+    if s.status not in ("done", "evaluating"):
+        raise HTTPException(409, "not_finished")
+    sv.start_post_session(s.id)
+    return {"status": "pending"}
+
+
+class EvaluationIn(BaseModel):
+    text: str = ""
+    decision: str | None = None  # pass | fail | hold
+
+
+@router.put("/sessions/{sid}/evaluation")
+def evaluation(sid: str, body: EvaluationIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    sv.ensure_case_open(s.case)
+    if body.decision not in (None, "pass", "fail", "hold"):
+        raise HTTPException(422, "bad_decision")
+    if body.decision in ("pass", "fail") and len(body.text.strip()) < 3:
+        raise HTTPException(422, "evaluation_text_required")
+    s.hr_evaluation, s.hr_decision, s.hr_decided_at = body.text, body.decision, now()
+    sv.touch(s.case)
+    log(db, "evaluation", s.case_id, s.id, decision=body.decision)
+    db.commit()
+    sv.schedule_rollup(s.case_id)
+    return sv.session_dict(db, s)
+
+
+# ─── people + links (SOW-02) ─────────────────────────────────────────────────
+
+def links_dict(s: PhaseSession) -> dict:
+    return {"candidate_url": sv.candidate_url(s) if s.status not in ("draft", "skipped") else None,
+            "candidate_mail_status": s.candidate_mail_status, "candidate_mail_at": sv.iso(s.candidate_mail_at),
+            "limit": config.MAX_INTERVIEWERS, "observer_limit": config.MAX_OBSERVERS,
+            "interviewers": [{"id": p.id, "email": p.email, "label": p.label, "hidden": p.hidden, "is_hr": p.is_hr,
+                              "url": sv.interviewer_url(p) if p.token_nonce else None,
+                              "display_name": p.display_name, "joined_at": sv.iso(p.joined_at),
+                              "last_mail_status": p.last_mail_status, "last_mail_at": sv.iso(p.last_mail_at)}
+                             for p in s.participants if not p.revoked_at and not p.is_hr]}
+
+
+@router.get("/sessions/{sid}/links")
+def get_links(sid: str, db=Depends(get_db)):
+    return links_dict(get_session(db, sid))
+
+
+class InterviewersIn(BaseModel):
+    emails: list[str]
+
+
+def _add_participants(db, s: PhaseSession, rows: list[dict]):
+    hidden = s.type == "oa" or s.mode == "ai_led"
+    pool = sv.hidden_observers(s) if hidden else sv.visible_interviewers(s)
+    limit = config.MAX_OBSERVERS if hidden else config.MAX_INTERVIEWERS
+    if len([p for p in pool if not p.is_hr]) + len(rows) > limit:
+        raise HTTPException(422, "interviewer_limit")
+    created = []
+    for r in rows:
+        p = Participant(session_id=s.id, email=r.get("email"), label=r.get("label"), hidden=hidden)
+        db.add(p)
+        db.flush()
+        sv.rotate_invite(p, s)
+        s.participants.append(p)
+        created.append(p)
+        if s.status == "invited" and p.email:
+            sv.mail_interviewer(db, s, p, "invite")
+    return created
+
+
+@router.post("/sessions/{sid}/interviewers")
+def add_interviewers(sid: str, body: InterviewersIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    sv.ensure_case_open(s.case)
+    existing = {p.email for p in s.participants if not p.revoked_at}
+    emails = []
+    for e in body.emails:
+        n = normalize.email(e)
+        if n and "@" in n and n not in existing and n not in emails:
+            emails.append(n)
+    if not emails:
+        raise HTTPException(422, "no_new_emails")
+    _add_participants(db, s, [{"email": e} for e in emails])
+    log(db, "interviewers_added", s.case_id, s.id, emails=emails)
+    db.commit()
+    return links_dict(s)
+
+
+class OpenLinkIn(BaseModel):
+    label: str = Field(min_length=1)
+
+
+@router.post("/sessions/{sid}/open-links")
+def open_link(sid: str, body: OpenLinkIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    _add_participants(db, s, [{"label": body.label}])
+    db.commit()
+    return links_dict(s)
+
+
+@router.post("/sessions/{sid}/interviewers/{pid}/resend")
+def resend(sid: str, pid: str, db=Depends(get_db)):
+    s = get_session(db, sid)
+    p = db.get(Participant, pid)
+    if not p or p.session_id != sid or p.revoked_at:
+        raise HTTPException(404, "not_found")
+    sv.rotate_invite(p, s)  # old link dies
+    if s.status == "invited":
+        sv.mail_interviewer(db, s, p, "invite")
+    db.commit()
+    return links_dict(s)
+
+
+@router.delete("/sessions/{sid}/interviewers/{pid}")
+def revoke(sid: str, pid: str, db=Depends(get_db)):
+    s = get_session(db, sid)
+    p = db.get(Participant, pid)
+    if not p or p.session_id != sid:
+        raise HTTPException(404, "not_found")
+    p.revoked_at = now()
+    log(db, "interviewer_revoked", s.case_id, s.id, email=p.email, label=p.label)
+    db.commit()
+    return links_dict(s)
+
+
+# ─── reschedule requests: HR side (SOW-02 §2.4) ──────────────────────────────
+
+class DeclineIn(BaseModel):
+    note: str | None = None
+
+
+@router.post("/sessions/{sid}/reschedule-requests/{rid}/decline")
+def decline_request(sid: str, rid: str, body: DeclineIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    r = db.get(RescheduleRequest, rid)
+    if not r or r.session_id != sid or r.status != "open":
+        raise HTTPException(404, "not_found")
+    r.status, r.resolved_at, r.hr_note = "declined", now(), body.note
+    sv.mail_candidate(db, s, "request_declined", note=body.note or "")
+    db.commit()
+    events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
+    return sv.session_dict(db, s)
+
+
+# ─── integrity review (SOW-04 §6) ────────────────────────────────────────────
+
+class ReviewIn(BaseModel):
+    review_status: str
+    note: str | None = None
+
+
+@router.patch("/sessions/{sid}/integrity/{eid}")
+def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
+    if body.review_status not in ("unreviewed", "confirmed", "dismissed"):
+        raise HTTPException(422, "bad_status")
+    e = db.get(IntegrityEvent, eid)
+    if not e or e.session_id != sid:
+        raise HTTPException(404, "not_found")
+    e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
+    s = get_session(db, sid)
+    sv.touch(s.case)
+    log(db, "integrity_review", s.case_id, sid, event=eid, status=body.review_status)
+    db.commit()
+    sv.schedule_rollup(s.case_id)
+    return sv.event_dict(e)
+
+
+class BulkReviewIn(BaseModel):
+    kind: str
+    review_status: str
+    note: str | None = None
+
+
+@router.post("/sessions/{sid}/integrity/review")
+def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db)):
+    s = get_session(db, sid)
+    n = 0
+    for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.kind == body.kind)):
+        e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
+        n += 1
+    sv.touch(s.case)
+    db.commit()
+    sv.schedule_rollup(s.case_id)
+    return {"updated": n}
+
+
+# ─── bank (SOW-03 §3) ────────────────────────────────────────────────────────
+
+@router.get("/bank/problems")
+def bank_list(kind: str = "", topic: str = "", difficulty: str = "", language: str = "", status: str = "approved",
+              db=Depends(get_db)):
+    stmt = select(Problem)
+    if status != "all":
+        stmt = stmt.where(Problem.status == status)
+    if kind:
+        stmt = stmt.where(Problem.kind == kind)
+    if topic:
+        stmt = stmt.where(Problem.topic == topic)
+    if difficulty:
+        stmt = stmt.where(Problem.difficulty == difficulty)
+    out = [bank.public_problem(p, for_hr=True) for p in db.scalars(stmt.order_by(Problem.kind, Problem.topic, Problem.title))]
+    if language:
+        out = [p for p in out if p["kind"] == "quiz" and p["language"] == language or language in p.get("languages", [])]
+    return out
+
+
+@router.get("/bank/problems/{ref}")
+def bank_get(ref: str, db=Depends(get_db)):
+    p = bank.resolve(db, ref)
+    if not p:
+        raise HTTPException(404, "not_found")
+    return bank.public_problem(p, for_hr=True)
+
+
+class ProblemEdit(BaseModel):
+    title: str | None = None
+    question: str | None = None
+    options: list[str] | None = None
+    answer: int | None = None
+    statement: str | None = None
+    topic: str | None = None
+    difficulty: str | None = None
+
+
+@router.put("/bank/problems/{pid}")
+def bank_edit(pid: str, body: ProblemEdit, db=Depends(get_db)):
+    """An edit is a new draft version; pickers keep the approved one until HR approves."""
+    latest = db.scalars(select(Problem).where(Problem.id == pid).order_by(Problem.version.desc())).first()
+    if not latest:
+        raise HTTPException(404, "not_found")
+    content = dict(latest.content)
+    for f in ("question", "options", "answer", "statement", "topic", "difficulty", "title"):
+        v = getattr(body, f)
+        if v is not None:
+            content[f] = v
+    v = latest.version + 1
+    p = Problem(pk=f"{pid}@{v}", id=pid, version=v, kind=latest.kind, status="draft",
+                title=body.title or latest.title, topic=body.topic or latest.topic,
+                difficulty=body.difficulty or latest.difficulty, language=latest.language, content=content)
+    db.add(p)
+    db.commit()
+    return bank.public_problem(p, for_hr=True)
+
+
+@router.post("/bank/problems/{ref}/approve")
+def bank_approve(ref: str, db=Depends(get_db)):
+    p = db.get(Problem, ref)
+    if not p or p.status != "draft":
+        raise HTTPException(404, "no_draft")
+    for old in db.scalars(select(Problem).where(Problem.id == p.id, Problem.status == "approved")):
+        old.status = "retired"
+    p.status = "approved"
+    db.commit()
+    return bank.public_problem(p, for_hr=True)
+
+
+@router.get("/bank/sets")
+def bank_sets(db=Depends(get_db)):
+    return [{"id": q.id, "name": q.name, "language": q.language, "questions": q.questions}
+            for q in db.scalars(select(QuestionSet).where(QuestionSet.status == "approved").order_by(QuestionSet.name))]
+
+
+@router.get("/cases/{cid}/activity")
+def activity(cid: str, db=Depends(get_db)):
+    return [{"action": a.action, "actor": a.actor, "detail": a.detail, "at": sv.iso(a.at)}
+            for a in db.scalars(select(Activity).where(Activity.case_id == cid).order_by(Activity.at.desc()).limit(200))]
+
+
+# ─── live updates (SSE) ──────────────────────────────────────────────────────
+
+sse = APIRouter(prefix="/api", tags=["events"])
+
+
+@sse.get("/events")
+async def stream(request: Request, token: str):
+    c = security.decode(token)
+    if c.get("scope") != "hr":
+        raise HTTPException(403, "hr_only")
+    q = events.subscribe()
+
+    async def gen():
+        try:
+            yield "event: hello\ndata: {}\n\n"
+            while not await request.is_disconnected():
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=15)
+                    yield f"data: {msg}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            events.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

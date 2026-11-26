@@ -1,0 +1,276 @@
+// Final report (SOW-07): AI roll-up over all phases, integrity timeline with ▶ (t − 5 s) + HR review,
+// transcript jumps, Phase 3 stations + scorecards, decision history, Complete + outcome mail.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { errText, hr } from '../lib/api.js'
+import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
+import { useHrEvents } from '../lib/events.js'
+import { PHASE_TITLE } from '../lib/phase.js'
+import { Button, Card, Field, Modal, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
+import CompleteDialog from './case/CompleteDialog.jsx'
+
+function VideoModal({ jump, title, onClose }) {
+  const ref = useRef(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    const v = ref.current
+    if (!v) return undefined
+    const seek = () => { v.currentTime = jump.seek_s; v.play().catch(() => {}) }
+    v.addEventListener('loadedmetadata', seek, { once: true })
+    v.addEventListener('error', () => setErr(jump.status === 'processing' ? 'Video processing — try again in a minute.' : 'Video unavailable.'), { once: true })
+    return () => v.removeEventListener('loadedmetadata', seek)
+  }, [jump])
+  return (
+    <Modal caps={`recording · jump to ${mmss(jump.seek_s)}`} title={title} onClose={onClose} wide>
+      {err ? <div className="alert warn">{err}</div> : <video ref={ref} src={jump.url} controls style={{ width: '100%', borderRadius: 12, background: '#000' }} />}
+    </Modal>
+  )
+}
+
+const JumpBtn = ({ jump, onJump, label }) => {
+  if (!jump) return <span className="label-mono-sm muted-2" title="no recording covers this moment">no video</span>
+  if (jump.deleted) return <span className="label-mono-sm muted-2">deleted after 90 days</span>
+  return <button className="btn sm" onClick={() => onJump(jump, label)}>▶ {mmss(jump.seek_s)}</button>
+}
+
+function EventRow({ e, onJump, onReview }) {
+  const [zoom, setZoom] = useState(null)
+  return (
+    <div className="list-row" style={{ gridTemplateColumns: '1.6fr 1fr 1.6fr 1.4fr', padding: '10px 14px' }}>
+      <div className="row gap-8">
+        <Pill tone={e.severity === 'high' ? 'danger' : e.severity === 'medium' ? 'human' : 'dim'} dot>{KIND_LABEL[e.kind] || e.kind}</Pill>
+        {!e.counted && <span className="muted-2 small">listed, not counted</span>}
+      </div>
+      <div className="label-mono-sm muted">{fmtClock(e.started_at)}{e.duration_s != null ? ` · ${Math.round(e.duration_s)} s` : ''}{e.details?.length ? ` · ${e.details.length} chars` : ''}{e.details?.label ? ` · ${e.details.label}` : ''}</div>
+      <div className="row gap-8">
+        <JumpBtn jump={e.jump} onJump={onJump} label={`${KIND_LABEL[e.kind]} at ${fmtClock(e.started_at)}`} />
+        {e.frame_urls?.length > 0 && <div className="frames">{e.frame_urls.map((u, i) => <img key={u} src={u} alt={`frame ${i - 3} s`} onClick={() => setZoom(u)} />)}</div>}
+      </div>
+      <div className="row gap-4" style={{ justifyContent: 'flex-end' }}>
+        {e.counted && <>
+          <Button size="sm" variant={e.review_status === 'confirmed' ? 'danger' : ''} onClick={() => onReview(e, e.review_status === 'confirmed' ? 'unreviewed' : 'confirmed')}>{e.review_status === 'confirmed' ? '✓ Confirmed' : 'Confirm'}</Button>
+          <Button size="sm" variant={e.review_status === 'dismissed' ? 'primary' : 'ghost'} onClick={() => onReview(e, e.review_status === 'dismissed' ? 'unreviewed' : 'dismissed')}>{e.review_status === 'dismissed' ? '✓ Dismissed' : 'Dismiss'}</Button>
+        </>}
+      </div>
+      {zoom && <Modal title="Frame" onClose={() => setZoom(null)}><img src={zoom} alt="" style={{ width: '100%', borderRadius: 12 }} /></Modal>}
+    </div>
+  )
+}
+
+function Transcript({ lines, onJump }) {
+  const [open, setOpen] = useState(false)
+  if (!lines?.length) return null
+  return (
+    <div className="cradle">
+      <button className="btn ghost sm" onClick={() => setOpen(!open)}>{open ? '▾' : '▸'} Transcript · {lines.length} lines</button>
+      {open && <div className="col gap-4 mt-8" style={{ maxHeight: 360, overflow: 'auto' }}>
+        {lines.map((l, i) => (
+          <div key={i} className="row top gap-8 small">
+            <span className="label-mono-sm muted" style={{ width: 70 }}>{fmtClock(new Date(l.t * 1000).toISOString())}</span>
+            <span className={`label-mono-sm ${l.role === 'candidate' ? 'primary-text' : 'warn-text'}`} style={{ width: 110 }}>{l.speaker}</span>
+            <span className="grow">{l.text}</span>
+            {l.jump && !l.jump.deleted && <button className="btn ghost sm" onClick={() => onJump(l.jump, `${l.speaker}: ${l.text.slice(0, 40)}`)}>▶</button>}
+          </div>
+        ))}
+      </div>}
+    </div>
+  )
+}
+
+function PhaseSection({ p, onJump, onReview, onBulk }) {
+  const rep = p.report
+  const counted = p.events.filter((e) => e.counted)
+  const kinds = [...new Set(counted.map((e) => e.kind))]
+  return (
+    <Card className="col gap-16" caps={`Phase ${p.order} · ${p.mode.replace('_', ' ')}`} title={PHASE_TITLE[p.type]}
+      actions={<div className="row gap-8">
+        {p.state === 'skipped' ? <Pill tone="dim">skipped — {p.skipped_reason}</Pill> : <Pill tone={p.state === 'done' ? 'ok' : 'human'}>{p.state}</Pill>}
+        {p.hr_decision && <Pill tone={p.hr_decision === 'pass' ? 'ok' : p.hr_decision === 'fail' ? 'danger' : 'human'}>HR: {p.hr_decision}</Pill>}
+        {p.type === 'screening' && <Pill tone="dim">not proctored</Pill>}
+        {!p.ai_assist && <Pill tone="dim">AI assistance off</Pill>}
+      </div>}>
+      <span id={`phase-${p.order}`} />
+      {!rep ? <div className="muted small">{p.state === 'evaluating' ? 'Evaluating…' : 'No report yet.'}</div> : (
+        <>
+          <div className="grid-3">
+            <Score value={rep.score} label={rep.source === 'off' ? 'score (no AI)' : `score · ${rep.source}`} />
+            <div className="col gap-8 small">
+              <p>{rep.summary}</p>
+              {rep.verdict_hint && <div>AI hint: <Pill tone={rep.verdict_hint === 'pass' ? 'ok' : rep.verdict_hint === 'fail' ? 'danger' : 'human'}>{rep.verdict_hint}</Pill> <span className="muted-2">— HR decides</span></div>}
+            </div>
+            <div className="col gap-8 small">
+              {p.hr_evaluation && <div><div className="caps">HR evaluation</div><p className="pre">{p.hr_evaluation}</p></div>}
+              {Object.entries(rep.competencies || {}).filter(([, v]) => v != null).map(([k, v]) => (
+                <div key={k} className="row gap-8"><span className="label-mono-sm muted" style={{ width: 120 }}>{k.replace('_', ' ')}</span><div className="bar grow"><i style={{ width: `${v * 10}%` }} /></div><span className="label-mono-sm">{v}/10</span></div>
+              ))}
+            </div>
+          </div>
+          {(rep.strengths?.length > 0 || rep.concerns?.length > 0) && (
+            <div className="grid-2 small">
+              <div>{rep.strengths?.map((x) => <div key={x} className="ok-text">+ {x}</div>)}</div>
+              <div>{rep.concerns?.map((x) => <div key={x} className="warn-text">− {x}</div>)}</div>
+            </div>
+          )}
+          {p.oa_detail && (
+            <div className="cradle col gap-8">
+              <div className="caps">OA detail · quiz {p.oa_detail.quiz_pct ?? '—'}% · coding {p.oa_detail.coding_pct ?? '—'}%</div>
+              {p.oa_detail.coding.map((c) => (
+                <details key={c.task_id}>
+                  <summary className="small" style={{ cursor: 'pointer' }}><b style={{ color: 'var(--text)' }}>{c.title}</b> · {LANG_LABEL[c.language]} · {c.passed}/{c.total} tests · {c.runs} runs{c.compile_error ? ' · compile error' : ''}</summary>
+                  <pre className="md" style={{ fontFamily: 'var(--mono)', fontSize: 12, background: 'var(--field)', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 300 }}>{c.code || '(empty)'}</pre>
+                </details>
+              ))}
+            </div>
+          )}
+          {rep.items?.length > 0 && (
+            <table className="table">
+              <thead><tr><th>Item</th><th>Score</th><th>Evidence</th></tr></thead>
+              <tbody>{rep.items.map((it, i) => (
+                <tr key={i}>
+                  <td style={{ width: '34%' }}>{it.label}{it.tag && <span className="muted-2 small"> · {it.tag}</span>}
+                    {it.followups?.map((f, j) => <div key={j} className="small muted mt-8">↳ follow-up: {f.question}<br /><i>“{f.answer}”</i></div>)}</td>
+                  <td className="mono">{it.asked === false ? <span className="muted-2">not asked</span> : it.score ?? '—'}{it.asked !== false && it.score != null && '/10'}</td>
+                  <td className="small">
+                    <div className="muted">{it.comment}</div>
+                    {it.evidence?.map((ev, j) => <div key={j} className="row top gap-8 mt-8"><i className="grow">“{ev.text}”</i>{ev.jump && <JumpBtn jump={ev.jump} onJump={onJump} label={it.label} />}</div>)}
+                    {it.expected_missed?.length > 0 && <div className="warn-text mt-8">missed: {it.expected_missed.join('; ')}</div>}
+                  </td>
+                </tr>))}</tbody>
+            </table>
+          )}
+          {rep.stations?.length > 0 && (
+            <div className="col gap-8">
+              <div className="caps">Stations</div>
+              {rep.stations.map((st) => (
+                <details key={st.order} className="cradle">
+                  <summary style={{ cursor: 'pointer' }} className="row gap-8">
+                    <span className="bubble" style={{ width: 26, height: 26, fontSize: 11 }}>S{st.order}</span>
+                    <Pill tone={st.kind === 'coding' ? 'ai' : 'human'}>{st.kind}</Pill>
+                    <b style={{ color: 'var(--text)' }}>{st.problem_title || (st.kind === 'qa' ? 'Questions & answers' : '—')}</b>
+                    <span className="label-mono-sm muted">{st.duration_min}′ · {(st.present || []).join(', ')}</span>
+                  </summary>
+                  <div className="col gap-8 mt-8">
+                    {st.notepad && <pre style={{ fontFamily: 'var(--mono)', fontSize: 12, background: 'var(--field)', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 280 }}>{st.notepad}</pre>}
+                    {st.notes?.map((n, i) => <div key={i} className="small"><span className="warn-text label-mono-sm">{n.author}:</span> {n.text}</div>)}
+                    {st.ai_comment && <div className="muted-2 small">{st.ai_comment}</div>}
+                  </div>
+                </details>
+              ))}
+            </div>
+          )}
+          {(rep.workspace?.editor?.text || rep.workspace?.whiteboard?.text) && (
+            <details className="cradle">
+              <summary className="caps" style={{ cursor: 'pointer' }}>Free workspace (opened during the call)</summary>
+              {rep.workspace.editor?.text && <>
+                <div className="label-mono-sm muted mt-8">Editor · {rep.workspace.editor.language} · last saved by {rep.workspace.editor.by}</div>
+                <pre style={{ fontFamily: 'var(--mono)', fontSize: 12, background: 'var(--field)', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 280 }}>{rep.workspace.editor.text}</pre>
+              </>}
+              {rep.workspace.whiteboard?.text && <div className="label-mono-sm muted mt-8">Whiteboard used · {(() => { try { return JSON.parse(rep.workspace.whiteboard.text).length } catch { return '?' } })()} strokes · by {rep.workspace.whiteboard.by}</div>}
+            </details>
+          )}
+          {rep.scorecards?.length > 0 && (
+            <div className="grid-2">{rep.scorecards.map((c, i) => (
+              <div key={i} className="cradle small col gap-4">
+                <div className="row"><b style={{ color: 'var(--text)' }}>{c.author}</b><Pill tone={c.recommendation.includes('yes') ? 'ok' : 'danger'}>{c.recommendation.replace('_', ' ')}</Pill></div>
+                {Object.entries(c.ratings).map(([k, v]) => <div key={k} className="label-mono-sm muted">{k.replace('_', ' ')}: {'●'.repeat(v)}{'○'.repeat(5 - v)}</div>)}
+                {c.comment && <p className="muted">{c.comment}</p>}
+              </div>))}</div>
+          )}
+        </>
+      )}
+      {p.type !== 'screening' && p.state !== 'skipped' && (
+        <div className="col gap-8">
+          <div className="row"><span className="caps grow">Integrity · {rep?.integrity_note || `${counted.length} moments`}</span>
+            {kinds.map((k) => <Button key={k} size="sm" variant="ghost" onClick={() => onBulk(p, k)}>Dismiss all “{KIND_LABEL[k]}”</Button>)}</div>
+          {p.events.length === 0 ? <div className="muted-2 small">No moments flagged.</div> : <div className="rows">{p.events.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>}
+        </div>
+      )}
+      <Transcript lines={p.transcript} onJump={onJump} />
+      {p.recordings?.length > 0 && <div className="row wrap gap-8">{p.recordings.map((r, i) => <button key={r.id} className="btn sm ghost" onClick={() => onJump({ url: r.url, seek_s: 0, status: r.status }, `Recording part ${i + 1}`)}>▶ part {i + 1} · {r.status}</button>)}</div>}
+    </Card>
+  )
+}
+
+function Decision({ data, reload }) {
+  const toast = useToast()
+  const c = data.case
+  const [d, setD] = useState(c.final_decision || 'hold')
+  const [note, setNote] = useState(c.final_note || '')
+  const [dlg, setDlg] = useState(false)
+  const last = data.decisions.find((x) => x.completed)
+  return (
+    <Card caps="HR decision" title={c.completed_at ? `Completed · ${c.final_decision}` : 'Decision'} raised
+      actions={c.completed_at && <Button size="sm" onClick={async () => { const reason = prompt('Why reopen this case?'); if (reason) { try { await hr.post(`/cases/${c.id}/reopen`, { reason }); reload() } catch (e) { toast(errText(e), true) } } }}>Reopen case</Button>}>
+      {!c.completed_at ? (
+        <div className="col gap-12">
+          <Segmented value={d} onChange={setD} options={[['hire', 'Hire'], ['reject', 'Reject'], ['hold', 'Hold']]} />
+          <Field label={`Internal note${d === 'reject' ? ' (required)' : ''} — never mailed`}><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+          <div className="row">
+            <Button onClick={async () => { try { await hr.post(`/cases/${c.id}/decision`, { decision: d, note }); toast('Decision saved (no mail sent)'); reload() } catch (e) { toast(errText(e), true) } }}>Save</Button>
+            <Button variant="primary" disabled={d === 'hold'} onClick={() => setDlg(true)}>Complete…</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="col gap-8 small">
+          <div>Outcome mail: <span className={last?.mail_status === 'sent' ? 'ok-text' : 'warn-text'}>{last?.mail_status || '—'}</span> {last?.mail_sent_at && fmtTime(last.mail_sent_at)}</div>
+          {last?.mail_status?.startsWith('failed') && <Button size="sm" onClick={async () => { const r = await hr.post(`/cases/${c.id}/complete/resend`); toast(`Mail ${r.mail_status}`); reload() }}>Resend</Button>}
+        </div>
+      )}
+      <details className="mt-16"><summary className="caps" style={{ cursor: 'pointer' }}>History · {data.decisions.length}</summary>
+        <div className="col gap-4 mt-8">{data.decisions.map((x) => <div key={x.id} className="label-mono-sm muted">{fmtTime(x.decided_at)} · {x.decision}{x.completed ? ' · COMPLETED' : ''}{x.mail_status ? ` · mail ${x.mail_status}` : ''}{x.note ? ` — ${x.note}` : ''}</div>)}</div>
+      </details>
+      {dlg && <CompleteDialog caseId={c.id} initial={d === 'reject' ? 'reject' : 'hire'} initialNote={note} onClose={() => setDlg(false)} onDone={() => { setDlg(false); reload() }} />}
+    </Card>
+  )
+}
+
+export default function FinalReport() {
+  const { id } = useParams()
+  const toast = useToast()
+  const [data, setData] = useState(null)
+  const [video, setVideo] = useState(null)
+  const load = useCallback(() => hr.get(`/cases/${id}/report`).then(setData).catch((e) => toast(errText(e), true)), [id]) // eslint-disable-line
+  useEffect(() => { load() }, [load])
+  useHrEvents(() => load(), id)
+  const review = async (e, status) => { try { await hr.patch(`/sessions/${e.session_id}/integrity/${e.id}`, { review_status: status }); load() } catch (x) { toast(errText(x), true) } }
+  const bulk = async (p, kind) => { const note = prompt(`Dismiss every “${KIND_LABEL[kind]}” in Phase ${p.order}? Note:`); if (note !== null) { await hr.post(`/sessions/${p.id}/integrity/review`, { kind, review_status: 'dismissed', note }); load() } }
+  if (!data) return <div className="page"><div className="skeleton" style={{ height: 300 }} /></div>
+  const c = data.case
+  const r = data.rollup
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div className="grow"><Link to={`/interviews/${c.id}`} className="label-mono-sm muted">← Setup screen</Link><h1 className="mt-8">Final report · {c.candidate_name}</h1><div className="muted">{c.position}</div></div>
+        <Button onClick={() => window.print()}>Export PDF</Button>
+      </div>
+      <div className="split">
+        <div className="col gap-16">
+          <Card caps="AI summary · all phases" title={r ? `Recommendation: ${r.recommendation}` : 'No roll-up yet'} raised
+            actions={<div className="row gap-8">
+              {data.rollup_status === 'pending' && <Pill tone="ai" dot live>generating</Pill>}
+              {data.rollup_stale && <Pill tone="human">out of date</Pill>}
+              <Button size="sm" onClick={async () => { await hr.post(`/cases/${c.id}/rollup`); toast('Refreshing…'); load() }}>⟳ refresh</Button>
+            </div>}>
+            {r ? <div className="col gap-8">
+              <p>{r.summary}</p>
+              {r.risks?.length > 0 && <div className="col gap-4">{r.risks.map((x) => <div key={x} className="warn-text small">⚠ {x}</div>)}</div>}
+              <div className="label-mono-sm muted">Integrity: {r.integrity_overview} · generated {fmtTime(r.generated_at)} · {r.source}</div>
+              <div className="muted-2 small">The AI suggests; HR decides.</div>
+            </div> : <div className="muted small">It is generated automatically after each phase completes.</div>}
+          </Card>
+          {data.integrity_strip.length > 0 && (
+            <Card caps="Case integrity strip" title={`${data.integrity_strip.length} moments across Phase 1 and 3`}>
+              <div className="row wrap gap-4">{data.integrity_strip.map((e) => (
+                <button key={e.id} className={`pill ${e.review_status === 'confirmed' ? 'danger' : e.review_status === 'dismissed' ? 'dim' : 'human'}`} style={{ cursor: 'pointer' }} onClick={() => e.jump && setVideo({ jump: e.jump, title: KIND_LABEL[e.kind] })}>
+                  P{e.phase} · {KIND_LABEL[e.kind]} · {fmtClock(e.started_at)}
+                </button>))}</div>
+            </Card>
+          )}
+          {data.phases.map((p) => <PhaseSection key={p.id} p={p} onJump={(jump, title) => setVideo({ jump, title })} onReview={review} onBulk={bulk} />)}
+        </div>
+        <div className="col gap-16 sticky"><Decision data={data} reload={load} /></div>
+      </div>
+      {video && <VideoModal jump={video.jump} title={video.title} onClose={() => setVideo(null)} />}
+    </div>
+  )
+}

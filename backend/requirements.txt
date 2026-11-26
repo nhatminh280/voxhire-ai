@@ -1,37 +1,8 @@
-# Web framework
-fastapi==0.136.3
-uvicorn[standard]==0.48.0
-python-multipart==0.0.29
-
-# Settings / validation
-pydantic==2.13.4
-pydantic-settings==2.14.1
-PyYAML==6.0.3
-
-# Database (async PostgreSQL)
-SQLAlchemy[asyncio]==2.0.50
-asyncpg==0.31.0
-
-# HTTP client (calling ai-services / planning agent)
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.36
+psycopg[binary]==3.2.3
+pyjwt==2.10.1
 httpx==0.28.1
-
-# CV text extraction
-pypdf==6.12.2
-python-docx==1.2.0
-
-# LiveKit interview rooms / access tokens
-livekit-api==1.1.0
-
-# Object storage (interview recordings, CVs, reports) — S3-compatible (RustFS / MinIO / AWS S3)
-boto3==1.38.0
-
-# ClickHouse — system/runtime/timing logs
-clickhouse-connect==0.8.15
-
-# Auth — JWT tokens + bcrypt password hashing
-python-jose[cryptography]==3.3.0
-bcrypt==4.3.0
-email-validator==2.2.0
-
-# Email — candidate interview invites over SMTP (optional at runtime)
-aiosmtplib==3.0.2
+jinja2==3.1.5
+python-multipart==0.0.20

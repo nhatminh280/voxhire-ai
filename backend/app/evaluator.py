@@ -1,0 +1,299 @@
+"""AI components for the POC (SOW-09): session evaluator (report v2), roll-up, follow-up.
+
+Tables: none directly — pure functions over the ctx built by services.evidence_ctx.
+
+  ctx {type, mode, oa | answers+asked | transcript+segments+notes+scorecards, events}
+     │
+     ├─ ai_assist on  ─▶ evaluate()  ─▶ report v2 {score, verdict_hint, items[evidence t], competencies,
+     │                                             stations?, oa?, integrity (null for Phase 2), integrity_note}
+     └─ ai_assist off ─▶ manual()    ─▶ facts only (OA automatic score kept), no AI score / narrative
+  phases[] ─▶ rollup()  ─▶ {summary, recommendation hire|hold|reject, risks, integrity_overview}
+  question + expected + answer ─▶ followup() ─▶ one question | None   (budget enforced by the caller)
+
+Deterministic by default (source = "mock"). With LLM_BASE_URL set, an OpenAI-compatible
+POST /chat/completions writes the narrative / follow-up; scores always come from code here.
+"""
+import logging
+import re
+from collections import Counter
+from datetime import datetime, timezone
+
+import httpx
+
+from . import config
+
+log = logging.getLogger("evaluator")
+
+KIND_LABEL = {
+    "gaze_away": "look-away", "multiple_faces": "extra face", "phone_detected": "phone",
+    "tab_switch": "page leave", "secondary_monitor": "second screen", "device_change": "device change",
+    "key_shortcut": "shortcut", "paste_large": "large paste",
+}
+FORBIDDEN = ("age", "married", "family", "religion", "health", "salary", "pregnan", "tuổi", "gia đình", "tôn giáo", "lương")
+
+
+def llm(messages: list[dict], max_tokens: int = 300, timeout: float = 20) -> str | None:
+    if not config.LLM_BASE_URL:
+        return None
+    try:
+        r = httpx.post(f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions", timeout=timeout,
+                       headers={"Authorization": f"Bearer {config.LLM_API_KEY}"} if config.LLM_API_KEY else {},
+                       json={"model": config.LLM_MODEL, "messages": messages, "temperature": 0.3,
+                             "max_tokens": max_tokens})
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"].strip()
+    except Exception as e:  # noqa: BLE001 — every AI failure falls back
+        log.warning("llm failed: %s", e)
+        return None
+
+
+def _words(s: str) -> list[str]:
+    return re.findall(r"\w+", (s or "").lower())
+
+
+def _verdict(score: float | None) -> str | None:
+    if score is None:
+        return None
+    return "pass" if score >= 70 else "borderline" if score >= 50 else "fail"
+
+
+def integrity_block(events: list[dict]) -> tuple[dict, str]:
+    counted = [e for e in events if e["counted"] and e["review_status"] != "dismissed"]
+    counts = Counter(e["kind"] for e in counted)
+    block = {"total": len(counted), "counts": dict(counts),
+             "confirmed": sum(1 for e in counted if e["review_status"] == "confirmed"),
+             "unreviewed": sum(1 for e in counted if e["review_status"] == "unreviewed"),
+             "not_checked": sorted({e["details"].get("detector", "?") for e in events if e["kind"] == "detection_unsupported"})}
+    if not counted:
+        return block, "No moments flagged for review."
+    parts = ", ".join(f"{n} {KIND_LABEL.get(k, k)}{'s' if n > 1 else ''}" for k, n in counts.most_common())
+    return block, f"{len(counted)} moments flagged for review ({parts})."
+
+
+def _coverage(expected: str, answer: str) -> tuple[list[str], list[str]]:
+    points = [p.strip(" -•") for p in re.split(r"[;\n•]|\. ", expected or "") if p.strip(" -•")]
+    aw = set(_words(answer))
+    covered, missed = [], []
+    for p in points:
+        keys = [w for w in _words(p) if len(w) >= 5] or _words(p)
+        hit = sum(1 for k in keys if k in aw)
+        (covered if keys and hit / len(keys) >= 0.34 else missed).append(p)
+    return covered, missed
+
+
+def _score_answer(text: str, expected: str) -> tuple[int, list, list]:
+    n = len(_words(text))
+    covered, missed = _coverage(expected, text)
+    base = min(6.0, n / 10)
+    cov = 4.0 * (len(covered) / max(1, len(covered) + len(missed))) if expected else min(4.0, n / 20)
+    return round(min(10, base + cov)), covered, missed
+
+
+def _quote(text: str, n: int = 180) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + "…"
+
+
+def _narrative(kind: str, facts: str, lang: str, fallback: str) -> tuple[str, str]:
+    out = llm([{"role": "system", "content": "You write a 2-3 sentence neutral hiring evaluation summary. "
+                "Never call the candidate a cheater; never mention integrity. Language: " + ("Vietnamese" if lang == "vi" else "English")},
+               {"role": "user", "content": f"{kind} phase facts:\n{facts}"}])
+    return (out, "ai") if out else (fallback, "mock")
+
+
+def evaluate(ctx: dict) -> dict:
+    """ctx: {type, mode, language, position, oa, questions, answers, transcript, asked, segments, notes,
+    scorecards, events}. Returns report v2."""
+    t = ctx["type"]
+    rep: dict = {"version": 2, "session_type": t, "mode": ctx["mode"], "items": [], "strengths": [], "concerns": [],
+                 "competencies": {}, "generated_at": datetime.now(timezone.utc).isoformat(), "max_score": 100}
+    if t == "oa":
+        oa = ctx.get("oa") or {}
+        score = oa.get("score")
+        topics: dict[str, list[int]] = {}
+        for q in oa.get("quiz", []):
+            topics.setdefault(q["topic"] or "general", []).append(1 if q["correct"] else 0)
+        for topic, hits in topics.items():
+            s = round(10 * sum(hits) / len(hits))
+            rep["items"].append({"label": f"Quiz · {topic}", "score": s, "comment": f"{sum(hits)}/{len(hits)} correct", "asked": True, "evidence": []})
+            (rep["strengths"] if s >= 7 else rep["concerns"] if s < 5 else []).append(f"Quiz topic {topic}: {sum(hits)}/{len(hits)}")
+        for c in oa.get("coding", []):
+            s = round(10 * c["ratio"])
+            rep["items"].append({"label": f"Task · {c['title']}", "score": s, "asked": True, "evidence": [],
+                                 "comment": f"{c['passed']}/{c['total']} tests in {c['language']} · {c.get('runs', 0)} runs"
+                                 + (" · compile error" if not c.get("compiled", True) else "")})
+            (rep["strengths"] if s >= 8 else rep["concerns"] if s < 5 else []).append(f"{c['title']}: {c['passed']}/{c['total']} tests ({c['language']})")
+        qz = oa.get("quiz_pct")
+        cd = oa.get("coding_pct")
+        facts = f"score {score}; quiz {qz}%; coding {cd}%; weak: {rep['concerns']}"
+        fallback = (f"Automatic score {score}/100 (quiz {qz if qz is not None else '—'}%, coding "
+                    f"{cd if cd is not None else '—'}%). " + (f"Weak areas: {'; '.join(rep['concerns'][:3])}." if rep["concerns"] else "No weak area stood out."))
+        rep["summary"], rep["source"] = _narrative("Online assessment", facts, ctx["language"], fallback)
+        rep["oa"] = {"quiz": {"correct": sum(1 for q in oa.get("quiz", []) if q["correct"]), "total": len(oa.get("quiz", []))},
+                     "coding": [{k: c[k] for k in ("task_id", "title", "language", "passed", "total")} for c in oa.get("coding", [])]}
+        rep["competencies"] = {"problem_solving": round((cd or 0) / 10), "technical_depth": round((qz or 0) / 10)}
+    elif t == "screening":
+        scores = []
+        by_q = {a["question_id"]: a for a in ctx.get("answers", [])}
+        lines = ctx.get("transcript", [])
+        asked = ctx.get("asked", {})
+        order = sorted(asked.items(), key=lambda kv: kv[1])
+        for q in ctx.get("questions", []):
+            text, t0 = "", None
+            followups = []
+            if ctx["mode"] == "ai_led":
+                a = by_q.get(q["id"])
+                if a:
+                    text, t0 = a["text"], a.get("t")
+                f = by_q.get(f"{q['id']}#f1")
+                if f:
+                    followups.append({"question": f["question_text"], "answer": f["text"]})
+                    text = (text + " " + f["text"]).strip()
+                was_asked = a is not None
+            else:  # human: align candidate lines between this tick and the next one
+                was_asked = q["id"] in asked
+                if was_asked:
+                    start = asked[q["id"]]
+                    nxt = [v for _, v in order if v > start]
+                    end = min(nxt) if nxt else float("inf")
+                    seg = [ln for ln in lines if ln["role"] == "candidate" and start <= ln["t"] < end]
+                    text = " ".join(ln["text"] for ln in seg)
+                    t0 = seg[0]["t"] if seg else start
+            if not was_asked:
+                rep["items"].append({"label": q["text"][:90], "score": None, "asked": False, "comment": "Not asked", "evidence": []})
+                continue
+            s, cov, miss = _score_answer(text, q.get("expected", ""))
+            if not text.strip():
+                s = 0
+            scores.append(s)
+            rep["items"].append({"label": q["text"][:90], "score": s, "asked": True, "tag": q.get("tag"),
+                                 "comment": "No answer captured" if not text.strip() else f"{len(_words(text))} words",
+                                 "evidence": [{"text": _quote(text), "t": t0}] if text.strip() else [],
+                                 "expected_covered": cov, "expected_missed": miss, "followups": followups})
+            if s >= 8:
+                rep["strengths"].append(f"Strong answer: {q['text'][:60]}")
+            elif s <= 4:
+                rep["concerns"].append(f"Thin answer: {q['text'][:60]}")
+        score = round(10 * sum(scores) / len(scores)) if scores else None
+        beh = [i["score"] for i in rep["items"] if i.get("tag") == "behavioral" and i["score"] is not None]
+        qa = [i["score"] for i in rep["items"] if i.get("tag") == "qa" and i["score"] is not None]
+        avg = lambda xs: round(sum(xs) / len(xs)) if xs else None  # noqa: E731
+        rep["competencies"] = {"communication": avg(scores), "technical_depth": avg(qa), "behavioural": avg(beh)}
+        fallback = (f"{len(scores)} questions answered, average {avg(scores)}/10." if scores else "No answers were captured.")
+        rep["summary"], rep["source"] = _narrative("Screening", f"items: {[(i['label'], i['score']) for i in rep['items']]}", ctx["language"], fallback)
+    else:  # interview with stations
+        lines = ctx.get("transcript", [])
+        cards = ctx.get("scorecards", [])
+        stations = []
+        for s in ctx.get("segments", []):
+            st, en = s["t0"], s["t1"] or float("inf")
+            slice_ = [ln for ln in lines if st <= ln["t"] < en]
+            stations.append({**{k: s[k] for k in ("order", "kind", "problem_title", "present", "notepad_language")},
+                             "duration_min": round(((s["t1"] or s["t0"]) - s["t0"]) / 60, 1),
+                             "transcript": slice_[:200], "notepad": s["notepad_text"][:6000],
+                             "notes": [n for n in ctx.get("notes", []) if n["segment_id"] == s["id"]],
+                             "ai_comment": (f"{len(slice_)} transcript lines" + (f"; notepad {len(s['notepad_text'].splitlines())} lines" if s["kind"] == "coding" else ""))})
+        rating_vals = [v for c in cards for v in c["ratings"].values() if isinstance(v, (int, float))]
+        cand_words = sum(len(_words(ln["text"])) for ln in lines if ln["role"] == "candidate")
+        score = round(20 * sum(rating_vals) / len(rating_vals)) if rating_vals else (min(80, 30 + cand_words // 15) if lines else None)
+        rep["stations"] = stations
+        rep["scorecards"] = cards
+        rep["workspace"] = ctx.get("scratch") or {}
+        for c in cards:
+            for comp, v in c["ratings"].items():
+                rep["competencies"].setdefault(comp, [])
+                rep["competencies"][comp].append(v)
+        rep["competencies"] = {k: round(2 * sum(v) / len(v)) for k, v in rep["competencies"].items()}
+        recs = ", ".join(f"{c['author']}: {c['recommendation'].replace('_', ' ')}" for c in cards) or "no scorecards yet"
+        fallback = f"{len(stations)} stations; interviewers — {recs}."
+        rep["summary"], rep["source"] = _narrative("Panel interview", fallback, ctx["language"], fallback)
+    rep["score"] = rep["overall_score"] = score
+    rep["verdict_hint"] = _verdict(score)
+    if t == "screening":
+        rep["integrity"], rep["integrity_note"] = None, "Not proctored."
+    else:
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []))
+    return rep
+
+
+def manual(ctx: dict) -> dict:
+    """AI assistance off: facts only, no AI score or narrative; HR evaluates by hand."""
+    t = ctx["type"]
+    rep = {"version": 2, "session_type": t, "mode": ctx["mode"], "source": "off", "items": [], "strengths": [],
+           "concerns": [], "competencies": {}, "max_score": 100, "generated_at": datetime.now(timezone.utc).isoformat(),
+           "summary": "AI assistance is off for this phase — evaluate from the evidence below."}
+    score = None
+    if t == "oa":  # the automatic test score is grading, not AI
+        oa = ctx.get("oa") or {}
+        score = oa.get("score")
+        rep["oa"] = {"quiz": {"correct": sum(1 for q in oa.get("quiz", []) if q["correct"]), "total": len(oa.get("quiz", []))},
+                     "coding": [{k: c[k] for k in ("task_id", "title", "language", "passed", "total")} for c in oa.get("coding", [])]}
+    elif t == "interview":
+        rep["scorecards"] = ctx.get("scorecards", [])
+        rep["workspace"] = ctx.get("scratch") or {}
+        rep["stations"] = [{**{k: s[k] for k in ("order", "kind", "problem_title", "present", "notepad_language")},
+                            "duration_min": round(((s["t1"] or s["t0"]) - s["t0"]) / 60, 1), "notepad": s["notepad_text"][:6000],
+                            "notes": [n for n in ctx.get("notes", []) if n["segment_id"] == s["id"]], "transcript": []}
+                           for s in ctx.get("segments", [])]
+    rep["score"] = rep["overall_score"] = score
+    rep["verdict_hint"] = None
+    if t == "screening":
+        rep["integrity"], rep["integrity_note"] = None, "Not proctored."
+    else:
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []))
+    return rep
+
+
+def rollup(phases: list[dict], language: str) -> dict:
+    risks, confirmed, unreviewed = [], 0, 0
+    fails = [p for p in phases if p.get("hr_decision") == "fail"]
+    scored = [p["score"] for p in phases if p.get("score") is not None]
+    for p in phases:
+        integ = p.get("integrity") or {}
+        confirmed += integ.get("confirmed", 0)
+        unreviewed += integ.get("unreviewed", 0)
+        if p.get("status") == "skipped":
+            risks.append(f"Phase {p['order']} skipped: {p.get('skipped_reason')}")
+        if p.get("score") is not None and p["score"] < 50:
+            risks.append(f"Phase {p['order']} ({p['type']}) scored {p['score']}/100")
+    if confirmed:
+        risks.insert(0, f"{confirmed} integrity flag(s) confirmed by HR")
+    if fails:
+        rec = "reject"
+    elif scored and min(scored) >= 70 and not confirmed and all(p.get("hr_decision") in ("pass", None) for p in phases if p.get("status") != "skipped"):
+        rec = "hire"
+    else:
+        rec = "hold"
+    avg = round(sum(scored) / len(scored)) if scored else None
+    fallback = (f"Across {len(phases)} phases the average score is {avg if avg is not None else '—'}/100. "
+                f"{'HR failed phase ' + ', '.join(str(p['order']) for p in fails) + '. ' if fails else ''}"
+                f"Suggested: {rec}.")
+    text = llm([{"role": "system", "content": "Summarise a candidate's three hiring phases in 3 sentences. Suggest, never decide."},
+                {"role": "user", "content": str([{k: p.get(k) for k in ('order', 'type', 'status', 'score', 'summary', 'hr_evaluation', 'hr_decision')} for p in phases])}])
+    return {"summary": text or fallback, "recommendation": rec, "risks": risks,
+            "integrity_overview": f"{confirmed} confirmed, {unreviewed} unreviewed" + (" (Phase 2 not proctored)" if len(phases) > 1 else ""),
+            "phases_considered": [p["order"] for p in phases if p.get("status") in ("done", "skipped")],
+            "source": "ai" if text else "mock", "generated_at": datetime.now(timezone.utc).isoformat()}
+
+
+def followup(question: dict, answer: str, lang: str) -> str | None:
+    """One short follow-up or None (SOW-05 §3.2). Rule-breaking replies are dropped."""
+    words = _words(answer)
+    if not words:
+        return None
+    out = llm([{"role": "system", "content": "You are a screening interviewer. Given a question, what a good answer covers, "
+                "and the candidate's answer, reply with ONE short follow-up question (max 25 words) that deepens THIS answer, "
+                "or exactly NONE if the answer already covers it. No personal topics, no hints, no praise. Language: "
+                + ("Vietnamese" if lang == "vi" else "English")},
+               {"role": "user", "content": f"Question: {question['text']}\nGood answer covers: {question.get('expected', '')}\nAnswer: {answer}"}],
+              max_tokens=60, timeout=6)
+    if out is not None:
+        if out.strip().upper().startswith("NONE") or len(_words(out)) > 30 or any(f in out.lower() for f in FORBIDDEN):
+            return None
+        return out.strip()
+    covered, missed = _coverage(question.get("expected", ""), answer)
+    if len(words) >= 40 and not missed:
+        return None
+    if lang == "vi":
+        return "Bạn có thể kể một ví dụ cụ thể hơn từ trải nghiệm đó không?"
+    return "Could you give a concrete example from that experience?"

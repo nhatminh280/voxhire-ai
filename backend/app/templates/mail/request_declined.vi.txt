@@ -1,0 +1,8 @@
+Subject: Giữ nguyên giờ: {{ phase_name }}
+Chào {{ name }},
+
+Cảm ơn bạn đã báo cho chúng tôi. Rất tiếc chúng tôi cần giữ nguyên giờ hiện tại: {{ when }}.
+{% if note %}
+Ghi chú từ Phòng Nhân sự: {{ note }}
+{% endif %}
+Phòng Nhân sự {{ company }}

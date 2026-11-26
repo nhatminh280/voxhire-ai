@@ -1,0 +1,6 @@
+Subject: Chúng tôi đã nhận yêu cầu của bạn — {{ phase_name }}
+Chào {{ name }},
+
+Chúng tôi đã nhận yêu cầu đổi giờ cho {{ phase_name }}. Phòng Nhân sự sẽ phản hồi sớm. Trong lúc chờ, đường dẫn hiện tại của bạn vẫn còn hiệu lực.
+
+Phòng Nhân sự {{ company }}

@@ -1,0 +1,10 @@
+Subject: Your application for {{ position }} at VoxHire
+Dear {{ candidate_name }},
+
+Thank you for your interest in the {{ position }} position and for the time you spent with us.
+
+After careful consideration, we have decided not to continue with your application at this time. We wish you every success and hope to stay in touch for future opportunities.
+
+Best regards,
+Linh Nguyen
+HR Manager, VoxHire

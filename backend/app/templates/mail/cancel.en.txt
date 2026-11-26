@@ -1,0 +1,6 @@
+Subject: Canceled: {{ phase_name }} — {{ position }}
+Hello {{ name }},
+
+The {{ phase_name }} planned for {{ when }} has been canceled. HR will contact you if a new time is set.
+
+{{ company }} HR team
