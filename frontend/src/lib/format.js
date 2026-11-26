@@ -11,5 +11,7 @@ export const KIND_LABEL = {
   gaze_away: 'Looked away', multiple_faces: 'Another face', phone_detected: 'Phone visible', tab_switch: 'Left the page',
   secondary_monitor: 'Second screen', device_change: 'Device changed', key_shortcut: 'Shortcut', paste_large: 'Large paste',
   detection_unsupported: 'Not checked',
+  face_absent: 'Face not visible', low_light: 'Low light', gaze_down: 'Looked down', gaze_down_sustained: 'Looked down for long',
+  video_frozen: 'Video frozen', recording_gap: 'Recording gap', speech_during_oa: 'Speech during the test', other_voice: 'Another voice',
 }
 export const LANG_LABEL = { python: 'Python', javascript: 'JavaScript', java: 'Java', cpp: 'C++' }
