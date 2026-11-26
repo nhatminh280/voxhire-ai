@@ -1,8 +1,9 @@
 """Bridge for the team backend: follow-up questions (and, later, the screening evaluation) on the AI services.
 
 Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
-A decision that cannot be made (timeout, error, English) is a 200 with ``kind="none"``: the backend then runs its
-own code. Logs carry ids, kinds and counts only, never candidate words.
+A decision that cannot be made is still a 200 with ``kind="none"``; ``reason`` says why: ``decided`` (a real
+decision, a move-on included), ``unavailable`` (timeout, LLM error, fallback) or ``unsupported_lang`` (not
+Vietnamese). The backend runs its own code only when ``reason != "decided"``. Logs carry ids, kinds and counts only, never candidate words.
 """
 
 import asyncio
@@ -47,16 +48,19 @@ class BridgeQuestion(BaseModel):
 class FollowupIn(BaseModel):
     question: BridgeQuestion
     answer: str
-    lang: str = "vi"
+    lang: str  # required: a missing language must not pass as Vietnamese
+    position: str | None = None  # the role being hired, for the model's context
 
 
 @router.post("/followup", response_model=FollowupDecision)
 async def followup(body: FollowupIn) -> FollowupDecision:
-    """One follow-up decision for the answer; ``kind="none"`` on any failure or timeout (never 5xx)."""
+    """One follow-up decision for the answer; on any failure or timeout ``kind="none"`` with ``reason="unavailable"``
+    (never 5xx). ``reason`` is ``decided`` for every real decision, ``unsupported_lang`` for a non-Vietnamese session."""
     question: dict[str, Any] = body.question.model_dump()
     try:
         decision = await asyncio.wait_for(
-            asyncio.to_thread(decide_followup, question, body.answer, body.lang), FOLLOWUP_TIMEOUT_S)
+            asyncio.to_thread(decide_followup, question, body.answer, body.lang, position=body.position),
+            FOLLOWUP_TIMEOUT_S)
         logger.info("bridge followup: question=%s kind=%s answer_words=%d", body.question.id, decision.kind,
                     len(body.answer.split()))
         return decision
@@ -64,4 +68,4 @@ async def followup(body: FollowupIn) -> FollowupDecision:
         logger.warning("bridge followup: timeout question=%s", body.question.id)
     except Exception as exc:  # noqa: BLE001 - the backend falls back on none
         logger.warning("bridge followup: failed question=%s error=%s", body.question.id, type(exc).__name__)
-    return FollowupDecision()
+    return FollowupDecision(reason="unavailable")

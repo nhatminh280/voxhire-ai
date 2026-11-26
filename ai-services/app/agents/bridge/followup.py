@@ -7,8 +7,12 @@ The backend (``evaluator.followup``) hands over one main question and the candid
 * a follow-up or clarifying move (``dig``, ``clarify``, ``challenge``, ``lower``, ``rephrase``, ``redirect``) or the
   re-ask of a thin answer (``answer_reask``) -> ``follow_up`` with the line;
 * ``encourage_unknown`` -> ``encourage`` with the fixed line;
-* anything else (moving on, a refusal, a nudge, a safe fallback, an LLM failure) -> ``none``, no text. The next main
-  question's text is never returned.
+* anything else (moving on, a refusal, a nudge) -> ``none``, no text. The next main question's text is never
+  returned.
+
+``reason`` tells the backend whether to trust the answer: ``decided`` (a real decision, ``none`` included), or
+``unavailable`` (LLM error, safe fallback, timeout, any exception) / ``unsupported_lang`` (not Vietnamese): the
+backend then runs its own code.
 
 English: interview_core has no English path (Vietnamese prompts, fixed lines and detectors), so ``lang != "vi"``
 returns ``none`` without a model call and the backend uses its own code.
@@ -55,17 +59,25 @@ FOLLOWUP_MAX = 1  # the backend keeps the session budget; the bridge decides one
 TURN_DEADLINE_S = 5.0
 _FOLLOW_UP_MOVES = frozenset({"dig", "clarify", "challenge", "lower", "rephrase", "redirect", "answer_reask"})
 _FALLBACKS = frozenset({"safe_fallback", "silent_fallback"})
-_SESSION_ID = "bridge-followup"
+_SESSION_ID = "bridge-followup"  # prefix of the call-log interview id; the question id follows
+_POSITION = "vị trí ứng tuyển"  # when the backend sends no position
 
 
 class FollowupDecision(BaseModel):
-    """What the backend does next: ask ``text``, say it as encouragement, or move on."""
+    """What the backend does next: ask ``text``, say it as encouragement, or move on.
+
+    ``reason``: ``decided`` (every real decision, a move-on ``none`` and an empty answer included), ``unavailable``
+    (LLM error, safe fallback, timeout, any exception) or ``unsupported_lang``. The backend falls back to its own
+    code only when ``reason != "decided"``.
+    """
 
     text: str | None = None
     kind: Literal["follow_up", "encourage", "none"] = "none"
+    reason: Literal["decided", "unavailable", "unsupported_lang"] = "decided"
 
 
-_NONE = FollowupDecision(text=None, kind="none")
+def _none(reason: Literal["decided", "unavailable", "unsupported_lang"] = "decided") -> FollowupDecision:
+    return FollowupDecision(text=None, kind="none", reason=reason)
 
 
 def _client() -> LlmClient:
@@ -76,16 +88,17 @@ def _client() -> LlmClient:
     return LlmClient(llm, Budget(llm.budget_usd), shared_call_logger())
 
 
-def _context(question: dict[str, Any], answer: str):
+def _context(question: dict[str, Any], answer: str, position: str | None = None):
     """Q&A state with the one main question asked and the answer as the candidate's turn."""
     text = str(question["text"]).strip()
     main = QaQuestion(skill=str(question.get("tag") or "") or "chung", text=text,
                       probe=str(question.get("expected") or "").strip(),
                       question_id=str(question.get("id") or "") or None, follow_up_max=FOLLOWUP_MAX)
-    request = InterviewRequest(position="vị trí ứng tuyển", jd="", level=SeniorityLevel.junior, scheduled_at=0.0,
+    sid = f"{_SESSION_ID}:{question.get('id') or ''}"
+    request = InterviewRequest(position=" ".join((position or "").split()) or _POSITION, jd="", level=SeniorityLevel.junior, scheduled_at=0.0,
                                overrides=HrOverrides(qa_questions=[main]))
-    ctx = new_context(_SESSION_ID, request)
-    asked = QuestionLog(interview_id=_SESSION_ID, variant=ctx.variant, phase=SessionPhase.qa, turn_index=0, ts=0.0,
+    ctx = new_context(sid, request)
+    asked = QuestionLog(interview_id=sid, variant=ctx.variant, phase=SessionPhase.qa, turn_index=0, ts=0.0,
                         trigger="qa_start", text=text, source=QuestionSource.prewritten, main_index=0,
                         guard=GuardResult.not_applicable, final_source="prewritten")
     turns = [TranscriptTurn(role="agent", content=text, ts=0.0, phase=SessionPhase.qa),
@@ -94,45 +107,52 @@ def _context(question: dict[str, Any], answer: str):
         "state": InterviewState.in_qa,
         "assignment": AssignmentContract(quiz=[], qa_questions=[main], problems=[]),
         "question_log": [asked], "turn_requested_at": 2.0,
-        "transcript": TranscriptContract(interview_id=_SESSION_ID, turns=turns),
+        "transcript": TranscriptContract(interview_id=sid, turns=turns),
     })
 
 
 def _decision(reply: AgentReply) -> FollowupDecision:
-    """Map the agent's reply to a decision; a main question, a fallback line or a failed turn is ``none``."""
+    """Map the agent's reply to a decision. A failed turn or a fallback line is ``none`` / ``unavailable``; a main
+    question, a move-on or any other move is ``none`` / ``decided``."""
     log = reply.log
+    if log is not None and (log.llm_error or log.final_source in _FALLBACKS):
+        return _none("unavailable")
     text = " ".join((reply.text or "").split())
-    if reply.end_qa or not text or log is None:
-        return _NONE
-    if log.main_index is not None or log.llm_error or log.final_source in _FALLBACKS:
-        return _NONE
+    if reply.end_qa or not text or log is None or log.main_index is not None:
+        return _none()
     if log.move == ENCOURAGE_MOVE:
         return FollowupDecision(text=text, kind="encourage")
     if log.move in _FOLLOW_UP_MOVES:
         return FollowupDecision(text=text, kind="follow_up")
-    return _NONE
+    return _none()
 
 
-def decide_followup(question: dict[str, Any], answer: str, lang: str, *,
+def decide_followup(question: dict[str, Any], answer: str, lang: str, *, position: str | None = None,
                     client: LlmClient | None = None) -> FollowupDecision:
     """One follow-up decision for ``answer`` to ``question`` (keys ``id``, ``text``, ``expected``, ``tag``).
 
-    ``none`` on an empty answer, a non-Vietnamese session, an LLM failure or any other error. Blocking (one LLM
+    ``position`` (the role being hired, optional) goes into the model's context. ``none`` with ``reason`` ``decided``
+    on an empty answer; ``unsupported_lang`` for a non-Vietnamese session; ``unavailable`` on an LLM failure, a
+    fallback, an empty question or any other error. Blocking (one LLM
     call at most plus the guard): the route runs it in a worker thread under a timeout.
     """
     answer = (answer or "").strip()
     qid = str(question.get("id") or "")
-    if not answer or not str(question.get("text") or "").strip() or lang != "vi":
-        return _NONE
+    if not answer:
+        return _none()
+    if lang != "vi":
+        return _none("unsupported_lang")
+    if not str(question.get("text") or "").strip():
+        return _none("unavailable")
     try:
-        ctx = _context(question, answer)
+        ctx = _context(question, answer, position)
         agent = LiveInterview(client or _client(), InterviewRules(prompt_version=PROMPT_VERSION,
                                                                     turn_deadline_s=TURN_DEADLINE_S))
         decision = _decision(agent.next_turn(ctx, "qa_answer"))
     except InterviewUnavailable:
         logger.warning("bridge followup: interview unavailable question=%s", qid)
-        return _NONE
+        return _none("unavailable")
     except Exception as exc:  # noqa: BLE001 - the backend falls back to its own code on none
         logger.warning("bridge followup: failed question=%s error=%s", qid, type(exc).__name__)
-        return _NONE
+        return _none("unavailable")
     return decision
