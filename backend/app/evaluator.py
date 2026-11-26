@@ -55,7 +55,7 @@ def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool
     """POST to the AI bridge (ai-services /api/v1/bridge<path>). Returns (data, slow).
 
     data is the JSON object of a 2xx reply, else None (bridge off, 204, non-2xx, bad JSON, any error). slow is True only
-    after a timeout or a connection error. Logs carry the route and the error type only, never candidate text."""
+    after a timeout (a fast failure such as a refused connection is not slow: the old code can still run in time). Logs carry the route and the error type only, never candidate text."""
     if not (config.AI_SERVICES_URL and config.AI_BRIDGE_KEY):
         return None, False
     try:
@@ -72,7 +72,7 @@ def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool
             log.warning("bridge %s failed: reply is not an object", path)
             return None, False
         return data, False
-    except httpx.TransportError as e:  # timeouts and connection errors (a timeout is a TransportError too)
+    except httpx.TimeoutException as e:  # connect / read / write / pool timeout: the wait is already spent
         log.warning("bridge %s failed: %s", path, type(e).__name__)
         return None, True
     except Exception as e:  # noqa: BLE001 — every bridge failure falls back; the message may hold candidate text
@@ -137,6 +137,9 @@ def _narrative(kind: str, facts: str, lang: str, fallback: str) -> tuple[str, st
 def _bridge_screening(ctx: dict) -> dict | None:
     """The Inspector's screening grade through the bridge, or None (the caller grades it). The verdict stays ours."""
     sent = {k: v for k, v in ctx.items() if k != "events"}  # integrity marks never leave the backend
+    # decision 1A: the candidate's name (the room transcript's speaker) never leaves the backend; a copy, ctx is not changed
+    sent["transcript"] = [{**ln, "speaker": None} if isinstance(ln, dict) and ln.get("role") == "candidate" else ln
+                          for ln in ctx.get("transcript") or []]
     rep, _ = _bridge("/evaluate", sent, EVALUATE_BRIDGE_TIMEOUT)
     if rep is None:
         return None
@@ -332,7 +335,7 @@ def followup(question: dict, answer: str, lang: str, position: str | None = None
     """One short follow-up or None (SOW-05 §3.2). Rule-breaking replies are dropped.
 
     With the AI bridge on, its decision wins (a question, or a deliberate "none"). When it is unavailable or fails, the
-    code below runs unchanged; after a bridge timeout / connection error only its non-LLM tail runs (no second wait)."""
+    code below runs unchanged; after a bridge timeout only its non-LLM tail runs (no second wait)."""
     words = _words(answer)
     if not words:
         return None
