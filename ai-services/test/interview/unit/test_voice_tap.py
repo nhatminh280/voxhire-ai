@@ -781,12 +781,36 @@ async def test_close_drops_the_held_segments(caplog):
     assert "segments=0" in line
 
 
-async def test_held_segments_count_toward_the_queue_bound():
-    tap, embedder, sensor, _ = _tap(embed_defer_s=30.0, max_queue=3)
+async def test_a_full_queue_made_of_held_segments_releases_them_instead_of_dropping(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    tap, embedder, sensor, _ = _tap(embed_defer_s=0.5, max_queue=4)
     t = 0.0
-    for _ in range(5):  # quiet regions: no START between them, so nothing is released
+    for _ in range(6):  # quiet regions well under the defer apart, no START, the AI silent: the embedder is idle
         t = _region(tap, t + 1.0)
-    assert len(tap._held) == 3 and tap._dropped == 2
+        await asyncio.sleep(0.05)
+    assert tap._dropped == 0 and not any("queue full" in r.getMessage() for r in caplog.records)
+    await asyncio.sleep(0.7)
+    await _settle(tap)
+    assert len(embedder.calls) == 6 and len(sensor.segs) == 6 and not tap._held and tap._dropped == 0
+    await tap.aclose()
+
+
+async def test_held_segments_count_toward_the_queue_bound_when_the_embedder_is_behind(gate):
+    tap, embedder, sensor, _ = _tap(FakeEmbedder(gate=gate), embed_defer_s=30.0, max_queue=3)
+    t = _region(tap, 0.0)
+    tap.agent_frame(_frames(0.02)[0])  # the AI speaks: the region goes to the worker and blocks in the embedder
+    await asyncio.sleep(0.05)
+    assert len(embedder.calls) == 1
+    for _ in range(2):
+        t = _region(tap, t + 1.0)
+    tap.agent_frame(_frames(0.02)[0])  # two more waiting behind the busy embedder
+    assert len(tap._jobs) == 2 and not tap._held
+    t = _region(tap, t + 1.0)  # held: 2 + 1 = the bound
+    assert tap._dropped == 0 and len(tap._held) == 1
+    for _ in range(2):  # the embedder is really behind: the oldest queued check is lost, the hold is kept
+        t = _region(tap, t + 1.0)
+    assert len(tap._jobs) + len(tap._held) == 3 and tap._dropped == 2
+    gate.set()
     await tap.aclose()
 
 

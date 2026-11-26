@@ -128,7 +128,7 @@ Bản ghi là sinh trắc: **không vào git**, xoá sau khi đo.
 - **M6 (tải mô hình dự phòng)**: nếu nạp trước (`prewarm`) thất bại, buổi chờ tới 3 s để nạp mô hình trước khi khởi động, có thể
   làm rơi một dòng chép lời đến trước bootstrap. Thực tế gần như không xảy ra.
 - **Kết thúc đột ngột mất đoạn đang giữ**: ứng viên rời đi / job kết thúc trước khi AI nói lại thì các đoạn còn đang giữ bị bỏ, không
-  được chấm; tối đa là đoạn cuối của một câu trả lời hoặc các vùng nói nhỏ trong ≤ 8 s cuối.
+  được chấm; tối đa `max_queue` đoạn (mặc định 4), thường chỉ là đoạn cuối của câu trả lời.
 - **Buổi thật: chạy với `PROCTOR_VOICE_CHECK=false`** cho tới khi các ngưỡng được hiệu chỉnh từ các bản ghi (người dùng chốt 26/11);
   bật lại sau khi điền xong bảng hiệu chỉnh.
 - **CPU trên hạn mức 1 vCPU**: nhúng giọng chạy trong một luồng riêng nhưng vẫn tranh CPU với STT/TTS; đo thời gian nhúng và
