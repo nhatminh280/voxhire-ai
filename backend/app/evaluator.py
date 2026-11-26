@@ -15,6 +15,7 @@ POST /chat/completions writes the narrative / follow-up; scores always come from
 """
 import logging
 import re
+import time
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -47,7 +48,8 @@ def llm(messages: list[dict], max_tokens: int = 300, timeout: float = 20) -> str
         return None
 
 
-FOLLOWUP_BRIDGE_TIMEOUT = 6    # seconds: the candidate waits for this answer
+FOLLOWUP_BRIDGE_TIMEOUT = 6    # seconds: the candidate waits for this answer (bridge + old LLM call together)
+FOLLOWUP_SLOW_AFTER = 1.5      # seconds: a failed bridge call slower than this leaves no room for the old LLM call
 EVALUATE_BRIDGE_TIMEOUT = 180  # seconds: a background job
 
 
@@ -335,12 +337,15 @@ def followup(question: dict, answer: str, lang: str, position: str | None = None
     """One short follow-up or None (SOW-05 §3.2). Rule-breaking replies are dropped.
 
     With the AI bridge on, its decision wins (a question, or a deliberate "none"). When it is unavailable or fails, the
-    code below runs unchanged; after a bridge timeout only its non-LLM tail runs (no second wait)."""
+    code below runs unchanged, but its LLM call only gets what is left of the 6 s. After a bridge timeout, or a failed
+    bridge call that already took over 1.5 s, only its non-LLM tail runs (no second wait)."""
     words = _words(answer)
     if not words:
         return None
+    t0 = time.monotonic()
     reply, slow = _bridge("/followup", {"question": {k: question.get(k) for k in ("id", "text", "expected", "tag")},
                                         "answer": answer, "lang": lang, "position": position}, FOLLOWUP_BRIDGE_TIMEOUT)
+    elapsed = time.monotonic() - t0
     if reply is not None and reply.get("reason") == "decided":
         kind, text = reply.get("kind"), reply.get("text")
         if kind == "none":
@@ -348,14 +353,14 @@ def followup(question: dict, answer: str, lang: str, position: str | None = None
         if kind in ("follow_up", "encourage") and isinstance(text, str) and text.strip():
             return text.strip()
         log.warning("bridge /followup failed: unusable decision")
-    if slow:
+    if slow or elapsed > FOLLOWUP_SLOW_AFTER:
         return _followup_fixed(question, answer, lang, words)
     out = llm([{"role": "system", "content": "You are a screening interviewer. Given a question, what a good answer covers, "
                 "and the candidate's answer, reply with ONE short follow-up question (max 25 words) that deepens THIS answer, "
                 "or exactly NONE if the answer already covers it. No personal topics, no hints, no praise. Language: "
                 + ("Vietnamese" if lang == "vi" else "English")},
                {"role": "user", "content": f"Question: {question['text']}\nGood answer covers: {question.get('expected', '')}\nAnswer: {answer}"}],
-              max_tokens=60, timeout=6)
+              max_tokens=60, timeout=max(0.5, FOLLOWUP_BRIDGE_TIMEOUT - elapsed))
     if out is not None:
         if out.strip().upper().startswith("NONE") or len(_words(out)) > 30 or any(f in out.lower() for f in FORBIDDEN):
             return None
