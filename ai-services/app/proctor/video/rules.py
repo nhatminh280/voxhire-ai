@@ -22,7 +22,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field
 from statistics import median
-from typing import Iterable
+from typing import Iterable, Sequence
 
 from app.proctor.video.features import FaceBox, FrameFeatures
 
@@ -94,8 +94,17 @@ class VideoRules:
     gap_s: float = 30.0  # (Claude chọn) a longer hole in the timestamps ends every open episode
     counted_min_conf: float = 0.5  # (Claude chọn) events whose hit fraction is below this are shown but not counted
     # used by later tasks (audio, windows around browser events)
-    speech_min_s: float = 2.0  # (Claude chọn)
+    speech_min_s: float = 2.0  # (Claude chọn) OA: this much speech (VAD) makes speech_during_oa
     check_pad_s: float = 2.0  # (Claude chọn)
+    check_gaze_frac: float = 0.5  # (Claude chọn) a browser gaze_away is "seen" when this share of its window frames is off
+    check_min_frames: int = 2  # (Claude chọn) fewer measurable frames than this in the window: the check is "unknown"
+    speech_merge_s: float = 3.0  # (Claude chọn) OA: speech segments closer than this are one speech_during_oa event
+    speech_conf: float = 0.6  # (Claude chọn) certainty of speech_during_oa (VAD only: it may be a TV or a room)
+    enroll_min_s: float = 10.0  # (Claude chọn) OA: other_voice runs only if this much speech is there to learn the voice
+    other_voice_conf: float = 0.55  # (Claude chọn) other_voice at the sensor's level "vua" (provisional threshold)
+    other_voice_conf_strong: float = 0.7  # (Claude chọn) ... at the level "cao"
+    vad_min_speech_s: float = 0.25  # (Claude chọn) a voiced stretch shorter than this is not speech (as the voice worker)
+    vad_min_silence_s: float = 0.55  # (Claude chọn) silence shorter than this does not end a speech segment (as silero)
 
     def __post_init__(self):
         if not 1 <= self.phone_k <= self.phone_n:
@@ -699,7 +708,7 @@ class _Gaze(_Rule):
         if span:
             self._close(span)
 
-    def _settle(self) -> None:
+    def _compute_base(self) -> None:
         r, s = self.rules, self._samples
         if self._face_s >= r.gaze_baseline_min_s:
             def med(vals):
@@ -711,6 +720,9 @@ class _Gaze(_Rule):
         else:
             self._base, self._mode = (0.0, 0.0, 0.0, 0.0), "default"
         self._ready = True
+
+    def _settle(self) -> None:
+        self._compute_base()
         buf, self._buf, self._samples = self._buf, [], []
         for item in buf:
             if item is None:
@@ -861,6 +873,28 @@ class _Gaze(_Rule):
 
 
 # ---------------------------------------------------------------- entry point
+
+def gaze_off_flags(features: Sequence[FrameFeatures], rules: VideoRules = VideoRules()) -> list[bool | None]:
+    """Per frame: True when the head or eyes are off the baseline pose, False when in range, None when unmeasurable.
+
+    Same baseline and thresholds as the gaze rule (first `gaze_baseline_s` of face time of the whole sequence), without
+    the entry/exit smoothing: used to re-check a browser event's window frame by frame.
+    """
+    g = _Gaze(rules, [])
+    prev_ts: float | None = None
+    for f in features:
+        period = rules.frame_period_s  # the same period as `detect` gives the gaze rule
+        if prev_ts is not None and 0.0 < f.ts - prev_ts <= rules.period_max_s:
+            period = f.ts - prev_ts
+        prev_ts = f.ts
+        if f.yaw is not None and f.pitch is not None:
+            g._samples.append(f)
+            g._face_s += period
+            if g._face_s >= rules.gaze_baseline_s - _EPS:
+                break
+    g._compute_base()
+    return [g._look(f)[0] for f in features]
+
 
 def detect(features: Iterable[FrameFeatures], rules: VideoRules = VideoRules(),
            count_sustained_down: bool = True) -> list[ServerEvent]:

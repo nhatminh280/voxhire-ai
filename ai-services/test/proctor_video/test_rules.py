@@ -1048,3 +1048,14 @@ def test_round5_fields():
     assert (r.static_max_moves, r.static_moves_window_s) == (2, 600.0)
     with pytest.raises(ValueError):
         VideoRules(static_moves_window_s=0.0)
+
+
+def test_gaze_off_flags_use_the_rules_baseline():
+    from app.proctor.video.rules import gaze_off_flags
+
+    s = Stream().add(12, yaw=0.0).add(2, yaw=40.0).add(1, yaw=None, pitch=None, eye_h=None, eye_v=None)
+    flags = gaze_off_flags(s.frames, VideoRules())
+    assert flags[:48] == [False] * 48  # straight (baseline = median of the face time, 0 degrees)
+    assert flags[48:56] == [True] * 8  # 40 degrees from it, past gaze_yaw_deg
+    assert flags[56:] == [None] * 4  # nothing measurable
+    assert gaze_off_flags([], VideoRules()) == []
