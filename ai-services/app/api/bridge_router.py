@@ -1,4 +1,4 @@
-"""Bridge for the team backend: follow-up questions (and, later, the screening evaluation) on the AI services.
+"""Bridge for the team backend: follow-up questions and the screening evaluation on the AI services.
 
 Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
 A decision that cannot be made is still a 200 with ``kind="none"``; ``reason`` says why: ``decided`` (a real
@@ -11,9 +11,10 @@ import hmac
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
 from pydantic import BaseModel
 
+from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
 from app.config import settings
 
@@ -21,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 # The candidate waits for this answer; the backend's own timeout is 6 s
 FOLLOWUP_TIMEOUT_S = 4.5
+# The backend's own timeout for the screening grade is 180 s (a background job); a 503 before that lets it fall back
+EVALUATE_TIMEOUT_S = 170.0
 
 
 def require_bridge_key(x_service_key: str | None = Header(None)) -> None:
@@ -69,3 +72,22 @@ async def followup(body: FollowupIn) -> FollowupDecision:
     except Exception as exc:  # noqa: BLE001 - the backend falls back on none
         logger.warning("bridge followup: failed question=%s error=%s", body.question.id, type(exc).__name__)
     return FollowupDecision(reason="unavailable")
+
+
+@router.post("/evaluate", response_model=None)
+async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
+    """The team-shaped screening report, graded by the Inspector. The body is the backend's evidence ctx.
+
+    200 with the report; 204 when the backend should grade it itself (not a screening, no questions, nothing said);
+    503 on any failure or timeout (the backend falls back). Logs carry the error type only, never candidate words."""
+    try:
+        report = await asyncio.wait_for(asyncio.to_thread(evaluate_team_ctx, ctx), EVALUATE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("bridge evaluate: timeout")
+        raise HTTPException(status_code=503, detail="inspector_unavailable") from None
+    except Exception as exc:  # noqa: BLE001 - the backend falls back on 503
+        logger.warning("bridge evaluate: failed error=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="inspector_unavailable") from None
+    if report is None:
+        return Response(status_code=204)
+    return report
