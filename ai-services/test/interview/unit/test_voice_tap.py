@@ -664,7 +664,7 @@ async def test_close_cancels_the_worker_waiting_in_the_executor(gate):
 # ---------- the embedding is held back from the reply window (ai path) ----------
 
 async def test_embedding_waits_for_the_ai_or_the_defer_time():
-    assert EMBED_DEFER_S == 4.0
+    assert EMBED_DEFER_S == 8.0
     tap, embedder, sensor, _ = _tap(embed_defer_s=0.3)
     start_wall = wall() - 2.0 - TAIL
     _speak(tap, 0.0, 2.0)
@@ -683,7 +683,7 @@ async def test_embedding_starts_when_the_ai_speaks():
     tap, embedder, sensor, _ = _tap(speaking=agent, embed_defer_s=30.0)
     t = _speak(tap, 0.0, 2.0)
     tap._clock = lambda: wall() + 50.0  # the test clock does not move: the second segment gets a later wall time
-    t = _speak(tap, t + 1.0, 2.0)
+    t = _region(tap, t + 1.0)  # a second hold with no START between (a START would release the first one)
     await asyncio.sleep(0.1)
     assert embedder.calls == [] and len(tap._held) == 2
     agent.on = True  # the AI starts its reply: the hook is seen on the next candidate frame
@@ -691,6 +691,56 @@ async def test_embedding_starts_when_the_ai_speaks():
     await _settle(tap)
     assert len(embedder.calls) == 2 and len(sensor.segs) == 2 and not tap._held and tap._timer is None
     assert sensor.segs[0].start_ts < sensor.segs[1].start_ts  # in order
+    await tap.aclose()
+
+
+async def test_next_start_releases_the_held_segments_and_the_last_one_stays_held():
+    tap, embedder, sensor, _ = _tap(embed_defer_s=0.6)
+    _speak(tap, 0.0, 2.0)  # seg1 ends: held, due 0.6 s from now
+    await asyncio.sleep(0.2)
+    assert embedder.calls == [] and len(tap._held) == 1
+    t2 = 10.0
+    tap.speech_started(t2)  # the candidate speaks again: the reply window is not open, seg1 goes now
+    await _settle(tap)
+    assert len(embedder.calls) == 1 and not tap._held and tap._timer is None
+    tap._clock = lambda: wall() + 50.0
+    for i, f in enumerate(_frames(2.0 + TAIL), start=1):
+        tap.push(f, t2 + i * 0.02)
+    tap.speech_ended(t2 + 2.0 + TAIL)  # seg2 ends: held, due 0.6 s from now (0.8 s after seg1's end)
+    await asyncio.sleep(0.5)  # past seg1's end + defer (0.7 s), before seg2's end + defer (0.8 s)
+    await _settle(tap)
+    assert len(embedder.calls) == 1 and len(tap._held) == 1  # the newest hold is not cut short by the first one's time
+    tap.agent_frame(_frames(0.02)[0])  # the AI speaks
+    await _settle(tap)
+    assert len(embedder.calls) == 2 and len(sensor.segs) == 2 and not tap._held and tap._timer is None
+    await tap.aclose()
+
+
+async def test_held_segments_share_one_deadline_pushed_back_by_the_newest_hold():
+    tap, embedder, sensor, _ = _tap(embed_defer_s=0.3)
+    _region(tap, 0.0)  # held, due 0.3 s from now
+    await asyncio.sleep(0.2)
+    _region(tap, 10.0)  # held, the deadline moves to 0.3 s from now (0.5 s after the first)
+    assert len(tap._held) == 2
+    await asyncio.sleep(0.15)  # 0.35 s after the first hold: its own time is past, the shared one is not
+    assert embedder.calls == [] and sensor.segs == [] and len(tap._held) == 2
+    await asyncio.sleep(0.3)
+    await _settle(tap)
+    assert len(embedder.calls) == 2 and len(sensor.segs) == 2 and not tap._held and tap._timer is None
+    await tap.aclose()
+
+
+async def test_a_long_answer_of_many_segments_loses_none_and_holds_only_the_last():
+    tap, embedder, sensor, _ = _tap(embed_defer_s=30.0, max_queue=4)
+    t = 0.0
+    for _ in range(10):  # START/END pairs, the AI silent: each START frees the one before
+        t = _speak(tap, t + 0.5, 1.5)
+        await _settle(tap)
+    assert tap._dropped == 0
+    assert len(embedder.calls) == 9 and len(tap._held) == 1
+    tap.agent_frame(_frames(0.02)[0])  # the AI speaks
+    await _settle(tap)
+    assert len(embedder.calls) == 10 and not tap._held and tap._dropped == 0
     await tap.aclose()
 
 
@@ -719,9 +769,9 @@ async def test_close_drops_the_held_segments(caplog):
     caplog.set_level(logging.INFO, logger=LOGGER)
     sensor = VoiceSensor(min_enroll_s=1.0)  # enrols at once, so a signal after close would reach the feed
     tap, embedder, _, feed = _tap(FakeEmbedder([OTHER]), sensor, embed_defer_s=0.2)
-    t = 0.0
-    for _ in range(3):
-        t = _speak(tap, t + 1.0, 2.0)
+    t = _speak(tap, 1.0, 2.0)
+    for _ in range(2):  # more holds with no START between (a START would release the one before)
+        t = _region(tap, t + 1.0)
     assert len(tap._held) == 3
     await tap.aclose()
     assert not tap._held and tap._timer is None
@@ -734,9 +784,8 @@ async def test_close_drops_the_held_segments(caplog):
 async def test_held_segments_count_toward_the_queue_bound():
     tap, embedder, sensor, _ = _tap(embed_defer_s=30.0, max_queue=3)
     t = 0.0
-    for i in range(5):
-        tap._clock = lambda s=wall() + 100 * i: s
-        t = _speak(tap, t + 1.0, 2.0)
+    for _ in range(5):  # quiet regions: no START between them, so nothing is released
+        t = _region(tap, t + 1.0)
     assert len(tap._held) == 3 and tap._dropped == 2
     await tap.aclose()
 

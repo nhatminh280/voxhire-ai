@@ -15,9 +15,11 @@ Công cụ `ai-services/evaluation/voice_check/replay.py` chạy lại **cùng m
   `settings.orchestrator_vad_min_speech_s`, silence mặc định của Silero 0,55 s, cắt đuôi 0,55 s). Loại đoạn lấy từ `agent.wav`:
   cửa sổ 100 ms trên -45 dBFS = AI đang nói. Đoạn chồng lên lúc AI nói (hoặc bắt đầu trong 1,5 s sau đó) là `agent_speaking`,
   còn lại `answer`. 12 s đầu âm thanh AI (cắt khúc 3 s) là giọng tham chiếu. `--no-quiet` bỏ phần nói nhỏ.
-  Buổi thật (đường AI) hoãn việc nhúng một đoạn vừa dứt đến lúc AI bắt đầu nói hoặc `EMBED_DEFER_S` = 4 s sau khi đoạn dứt
-  (cái nào đến trước), để việc nhúng không rơi vào khoảng chờ trả lời; giờ của mốc vẫn là lúc đoạn bắt đầu. Replay dùng giờ
-  giả nên không hoãn (`embed_defer_s=0`); chế độ quan sát cũng nhúng ngay.
+  Buổi thật (đường AI) giữ các đoạn vừa dứt lại (chung một hạn chót) đến khi có một trong ba việc: AI bắt đầu nói; ứng viên
+  bắt đầu nói tiếp (VAD START tiếp theo, lúc đó chưa có câu trả lời nào đang chờ); hoặc `EMBED_DEFER_S` = 8 s sau lần giữ MỚI NHẤT
+  (mỗi đoạn mới giữ lại đẩy hạn chót lùi cho tất cả; 8 s chỉ là phương án dự phòng cho lượt AI không trả lời), để việc nhúng
+  không rơi vào khoảng chờ trả lời; giờ của mốc vẫn là lúc đoạn bắt đầu. Replay dùng giờ giả nên không hoãn
+  (`embed_defer_s=0`); chế độ quan sát cũng nhúng ngay.
 - **Chế độ quan sát** (`--observe --interviewer iv.wav [--interviewer hr.wav]`, thay cho `--agent`): phát lại như
   `worker_v2` buổi `quan_sat`: hằng số VAD của chính module đó (`_VAD_MIN_SPEECH_S` 0,25 và `_VAD_MIN_SILENCE_S` 1,2, đọc từ
   mã, không chép số), cắt đuôi 1,2 s, **không** có phần nói nhỏ. "Người phỏng vấn đang nói" và giọng tham chiếu của họ lấy từ
@@ -125,6 +127,10 @@ Bản ghi là sinh trắc: **không vào git**, xoá sau khi đo.
   đoạn. Chỉ làm mất khả năng phát hiện, chưa có test; theo dõi khi ứng viên rớt mạng.
 - **M6 (tải mô hình dự phòng)**: nếu nạp trước (`prewarm`) thất bại, buổi chờ tới 3 s để nạp mô hình trước khi khởi động, có thể
   làm rơi một dòng chép lời đến trước bootstrap. Thực tế gần như không xảy ra.
+- **Kết thúc đột ngột mất đoạn đang giữ**: ứng viên rời đi / job kết thúc trước khi AI nói lại thì các đoạn còn đang giữ bị bỏ, không
+  được chấm; tối đa là đoạn cuối của một câu trả lời hoặc các vùng nói nhỏ trong ≤ 8 s cuối.
+- **Buổi thật: chạy với `PROCTOR_VOICE_CHECK=false`** cho tới khi các ngưỡng được hiệu chỉnh từ các bản ghi (người dùng chốt 26/11);
+  bật lại sau khi điền xong bảng hiệu chỉnh.
 - **CPU trên hạn mức 1 vCPU**: nhúng giọng chạy trong một luồng riêng nhưng vẫn tranh CPU với STT/TTS; đo thời gian nhúng và
   số đoạn rớt hàng đợi (`queue_dropped` trong log cuối buổi) dưới tải.
 - **+73 MB mỗi tiến trình worker** (mô hình nạp sẵn): việc của vận hành khi tính RAM cho số worker.

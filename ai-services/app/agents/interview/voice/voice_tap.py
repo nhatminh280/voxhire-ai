@@ -25,11 +25,14 @@ speech stopped (silero ``min_silence_duration``) and its START comes late, so ``
 kept and the trailing silence is cut; a quiet-check region carries ``PRE_ROLL_S`` before and ``END_QUIET_S`` after the
 sound, both cut. The 1 s rule and the embedded audio use that speech time only.
 
-The reply-latency window: a finished candidate segment is the moment the AI is about to answer, so on the ``ai`` path its
-embedding (about 200 ms of one core) is held back until the AI starts speaking (the speaking hook, or its first TTS frame)
-or ``EMBED_DEFER_S`` after the segment ended, whichever comes first. The mark's time stays the segment's start. The observe
-modes (``expects_agent_refs=False``: nobody replies there) embed at once. Held segments count toward ``max_queue`` and are
-dropped at ``aclose`` like queued ones.
+The reply-latency window: a finished candidate segment is the moment the AI is about to answer (an answer is often several
+VAD segments, and the reply comes after the last), so on the ``ai`` path its embedding (about 200 ms of one core) is held
+back, together with every other held segment, until the first of: the AI starts speaking (the speaking hook, or its first
+TTS frame); the candidate's next VAD START (they speak again, so no reply is pending); ``EMBED_DEFER_S`` after the LATEST
+hold (one shared deadline, each new hold pushes it back). The mark's time stays the segment's start. The observe modes
+(``expects_agent_refs=False``: nobody replies there) embed at once. Held segments count toward ``max_queue`` and are
+dropped at ``aclose`` like queued ones, so segments still held at an abrupt end (the job ends before the AI speaks again)
+are not judged.
 """
 import asyncio
 import logging
@@ -56,7 +59,7 @@ AGENT_REF_S = 12.0  # the AI's reference voice is taken from the first this-much
 AGENT_CHUNK_S = 3.0  # ... cut into chunks of this length, one reference each (Claude chọn)
 MAX_REF_SOURCES = 4  # observe modes: at most this many interviewers give reference voices (Claude chọn)
 PRE_START_S = 0.3  # frames kept from before a VAD START (it comes late: min_speech_duration, a running STT request) (Claude chọn)
-EMBED_DEFER_S = 4.0  # ai path: a finished segment is embedded when the AI starts speaking or this long after it ended (Claude chọn)
+EMBED_DEFER_S = 8.0  # ai path fallback only (turns the AI does not answer): held segments go this long after the latest hold (Claude chọn)
 VAD_END_SILENCE_S = 0.55  # the VAD's trailing silence when the session's VAD does not say (silero min_silence_duration)
 _EPS = 1e-6
 
@@ -173,7 +176,8 @@ class VoiceTap:
         self._vad_tail_s = max(0.0, vad_tail_s)  # a VAD segment's trailing silence (cut from its speech time)
         # the ai path holds a finished segment back from the reply window; the observe modes embed at once
         self._defer_s = max(0.0, embed_defer_s) if expects_agent_refs else 0.0
-        self._held: deque[tuple[float, _Job]] = deque()  # (loop time it is due, job): ended segments waiting for the AI
+        self._held: deque[_Job] = deque()  # ended segments waiting for the AI, the next START or the shared deadline
+        self._deadline = 0.0  # loop time the held segments are released at: the newest hold + defer
         self._timer: asyncio.TimerHandle | None = None
         self._jobs: deque[_Job] = deque()  # candidate segments waiting to be embedded (bounded)
         self._agent_jobs: deque[_Job] = deque()  # the AI's reference chunks (at most AGENT_REF_S / AGENT_CHUNK_S)
@@ -303,6 +307,8 @@ class VoiceTap:
             self._speech_ended(now)
         self._last_mono = now
         self._poll_agent(now)
+        if self._held:  # the candidate speaks again: no reply is pending, so the reply window is not open
+            self._release_held()
         tail = self._agent_seen is not None and now - self._agent_seen < AGENT_ECHO_TAIL_S
         self._open, self._start_mono = True, now
         self._overlap = self._agent_now or tail
@@ -361,33 +367,36 @@ class VoiceTap:
                 logger.warning("voice check: embedding queue full, dropping the oldest segment (max %d)",
                                self._max_queue)
         if self._defer_s > 0.0 and not self._agent_now:
-            self._held.append((asyncio.get_running_loop().time() + self._defer_s, job))
+            self._held.append(job)
+            self._deadline = asyncio.get_running_loop().time() + self._defer_s  # the newest hold pushes it back for all
             self._arm_timer()
         else:
             self._jobs.append(job)
             self._ensure_worker()
 
     def _arm_timer(self) -> None:
-        if self._timer is not None or not self._held or self._closed:
+        """(Re)arm the one timer at the shared deadline; the old handle is cancelled."""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if not self._held or self._closed:
             return
         loop = asyncio.get_running_loop()
-        self._timer = loop.call_later(max(0.0, self._held[0][0] - loop.time()), self._on_timer)
+        self._timer = loop.call_later(max(0.0, self._deadline - loop.time()), self._on_timer)
 
     def _on_timer(self) -> None:
         self._timer = None
-        self._guarded("release_held", self._release_held, True)
+        self._guarded("release_held", self._release_held)
 
-    def _release_held(self, due_only: bool = False) -> None:
-        """Hand the held segments to the embedding queue: all of them, or (the timer) only those past their time."""
+    def _release_held(self) -> None:
+        """Hand every held segment to the embedding queue, in order, and stop the timer."""
         if self._closed:
             return
-        now = asyncio.get_running_loop().time() if due_only else 0.0
-        while self._held and (not due_only or self._held[0][0] <= now + _EPS):
-            self._jobs.append(self._held.popleft()[1])
-        if not self._held and self._timer is not None:
+        if self._timer is not None:
             self._timer.cancel()
             self._timer = None
-        self._arm_timer()
+        while self._held:
+            self._jobs.append(self._held.popleft())
         if self._jobs:
             self._ensure_worker()
 
