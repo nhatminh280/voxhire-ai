@@ -23,6 +23,7 @@ _DOTENV_SECRET_FIELDS = {
     "tts_vi_api_key",
     "internal_service_key",
     "orch_key_worker",
+    "ai_bridge_key",
 }
 
 
@@ -84,6 +85,8 @@ class Settings(BaseSettings):
     # MCP server (Interview Agent tools)
     backend_url: str = "http://backend:8000"
     internal_service_key: str = Field("", repr=False)
+    # Bridge for the team backend (/api/v1/bridge/*): the same value as the backend's AI_BRIDGE_KEY. Empty: 503.
+    ai_bridge_key: str = Field("", repr=False)
     mcp_host: str = "0.0.0.0"
     mcp_port: int = 8001
 

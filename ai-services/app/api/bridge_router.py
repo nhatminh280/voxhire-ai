@@ -1,0 +1,67 @@
+"""Bridge for the team backend: follow-up questions (and, later, the screening evaluation) on the AI services.
+
+Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
+A decision that cannot be made (timeout, error, English) is a 200 with ``kind="none"``: the backend then runs its
+own code. Logs carry ids, kinds and counts only, never candidate words.
+"""
+
+import asyncio
+import hmac
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel
+
+from app.agents.bridge.followup import FollowupDecision, decide_followup
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+# The candidate waits for this answer; the backend's own timeout is 6 s
+FOLLOWUP_TIMEOUT_S = 4.5
+
+
+def require_bridge_key(x_service_key: str | None = Header(None)) -> None:
+    """503 when the bridge has no key here, 401 when the caller's key is missing or wrong."""
+    expected = settings.ai_bridge_key
+    if not expected:
+        raise HTTPException(status_code=503, detail="bridge_not_configured")
+    given = x_service_key or ""
+    if not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="bad_service_key")
+
+
+router = APIRouter(prefix="/api/v1/bridge", tags=["bridge"], dependencies=[Depends(require_bridge_key)])
+
+
+class BridgeQuestion(BaseModel):
+    """The main question; the backend sends more keys (est_minutes, followup), which are ignored."""
+
+    id: str
+    text: str
+    expected: str | None = None
+    tag: str | None = None
+
+
+class FollowupIn(BaseModel):
+    question: BridgeQuestion
+    answer: str
+    lang: str = "vi"
+
+
+@router.post("/followup", response_model=FollowupDecision)
+async def followup(body: FollowupIn) -> FollowupDecision:
+    """One follow-up decision for the answer; ``kind="none"`` on any failure or timeout (never 5xx)."""
+    question: dict[str, Any] = body.question.model_dump()
+    try:
+        decision = await asyncio.wait_for(
+            asyncio.to_thread(decide_followup, question, body.answer, body.lang), FOLLOWUP_TIMEOUT_S)
+        logger.info("bridge followup: question=%s kind=%s answer_words=%d", body.question.id, decision.kind,
+                    len(body.answer.split()))
+        return decision
+    except asyncio.TimeoutError:
+        logger.warning("bridge followup: timeout question=%s", body.question.id)
+    except Exception as exc:  # noqa: BLE001 - the backend falls back on none
+        logger.warning("bridge followup: failed question=%s error=%s", body.question.id, type(exc).__name__)
+    return FollowupDecision()
