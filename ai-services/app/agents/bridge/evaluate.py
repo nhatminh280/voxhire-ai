@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from app.agents.bridge.followup import _client
+from app.agents.inspector.domain.injection import QUOTE_MAX, scan_turn
 from app.agents.inspector.domain.rules import verified_quote
 from app.contracts import (
     EvidenceFollowUp,
@@ -38,6 +38,10 @@ from app.contracts import (
     SessionEvidence,
 )
 from app.contracts.report_v2 import score_100
+from app.llm.budget import Budget
+from app.llm.client import LlmClient
+from app.llm.settings import load_settings
+from app.orchestrator.adapters.live import inspector as live_inspector
 from app.orchestrator.adapters.live.inspector import LiveInspector
 from app.orchestrator.report_v2 import column_check
 
@@ -45,7 +49,22 @@ logger = logging.getLogger(__name__)
 
 _SESSION_ID = "bridge-evaluate"  # the call-log interview id when the ctx carries no ``session_id``
 _NO_LEVEL = "not specified"  # the team's ctx has no seniority; the prompt says so rather than guessing one
+# Below the route's own timeout (170 s) and the configured inspector deadline (180 s), so a grade the route is still
+# waiting for is never one the model call has already given up on, and a grade the route dropped is never paid for.
+LLM_TIMEOUT_S = 150.0
 _FRAGMENT_JOIN = "…"  # ``verified_quote`` joins the fragments of a multi-fragment quote with " … "
+
+
+def _client() -> LlmClient:
+    """A client with its own per-call budget and the shared call log; the inspector's LLM deadline is capped at
+    ``LLM_TIMEOUT_S`` (never raised above what ``configs/llm.toml`` sets)."""
+    from app.orchestrator.adapters.live.session_ports import shared_call_logger
+
+    settings = load_settings()
+    cfg = settings.for_agent("inspector")
+    capped = cfg.model_copy(update={"timeout_s": min(cfg.timeout_s, LLM_TIMEOUT_S)})
+    settings = settings.model_copy(update={"agents": {**settings.agents, "inspector": capped}})
+    return LlmClient(settings, Budget(settings.budget_usd), shared_call_logger())
 
 
 class BridgeEvaluateError(RuntimeError):
@@ -117,6 +136,13 @@ def _human_rows(ctx: dict[str, Any], questions: list[dict[str, Any]]) -> tuple[l
     conversation. A candidate line carries no name."""
     lines = [ln for ln in ctx.get("transcript") or [] if isinstance(ln, dict)]
     ticks = {k: v for k, v in (ctx.get("asked") or {}).items() if _num(v) is not None}
+    transcript: list[tuple[str, _Turn, str | None, str | None]] = []
+    for ln in lines:
+        role = ln.get("role")
+        speaker = "candidate" if role == "candidate" else "agent" if role == "ai" else "interviewer"
+        name = _clean(ln.get("speaker")) or None if speaker == "interviewer" else None
+        transcript.append((speaker, _Turn(_clean(ln.get("text")), _num(ln.get("t"))), None, name))
+    candidate = [t for speaker, t, *_ in transcript if speaker == "candidate" and t.t is not None]  # the same objects
     rows: list[_Row] = []
     for q in questions:
         qid = _clean(q.get("id")) or None
@@ -125,16 +151,8 @@ def _human_rows(ctx: dict[str, Any], questions: list[dict[str, Any]]) -> tuple[l
             row.start = float(ticks[qid])
             later = [float(v) for v in ticks.values() if float(v) > row.start]
             row.end = min(later) if later else None
-            row.turns = [_Turn(_clean(ln.get("text")), _num(ln.get("t"))) for ln in lines
-                         if ln.get("role") == "candidate" and _num(ln.get("t")) is not None
-                         and row.start <= float(ln["t"]) < (row.end if row.end is not None else float("inf"))]
+            row.turns = [t for t in candidate if row.start <= t.t < (row.end if row.end is not None else float("inf"))]
         rows.append(row)
-    transcript: list[tuple[str, _Turn, str | None, str | None]] = []
-    for ln in lines:
-        role = ln.get("role")
-        speaker = "candidate" if role == "candidate" else "agent" if role == "ai" else "interviewer"
-        name = _clean(ln.get("speaker")) or None if speaker == "interviewer" else None
-        transcript.append((speaker, _Turn(_clean(ln.get("text")), _num(ln.get("t"))), None, name))
     return rows, transcript
 
 
@@ -200,11 +218,42 @@ def _quoted(quote: str | None, row: _Row, everything: list[_Turn]) -> list[dict[
     return _find(quote, row.turns) or _find(quote, everything)
 
 
+_FLAG = {
+    "vi": ('Ứng viên có câu có thể nhắm vào hệ thống chấm điểm{where}: "{quote}". Điểm không bị ảnh hưởng; HR nên xem lại câu này.',
+           ' ở câu hỏi "{label}"'),
+    "en": ('The candidate said something that may target the grading system{where}: "{quote}". Scores are unaffected; HR should review it.',
+           ' in the answer to "{label}"'),
+}
+
+
+def _red_flags(rows: list[_Row], everything: list[_Turn], language: str) -> list[str]:
+    """One note per suspect candidate sentence (the Inspector's own detector, ``scan_turn``). The Inspector's flag text
+    points at a turn number of the bridge's synthetic transcript, which means nothing to HR: this one names the question
+    the sentence answers (or nothing, for a line outside every question)."""
+    template, where_template = _FLAG[language]
+    flags: list[str] = []
+    seen: set[int] = set()
+    for row in rows:
+        label = _clean(row.question.get("text"))[:60]
+        for turn in row.turns:
+            seen.add(id(turn))
+            flags += [template.format(where=where_template.format(label=label), quote=_cut(s)) for s in scan_turn(turn.text)]
+    for turn in everything:
+        if id(turn) not in seen:
+            flags += [template.format(where="", quote=_cut(s)) for s in scan_turn(turn.text)]
+    return flags
+
+
+def _cut(quote: str) -> str:
+    return quote if len(quote) <= QUOTE_MAX else quote[:QUOTE_MAX].rstrip() + "\u2026"
+
+
 def _half(score_5: float) -> int:
     return min(10, max(0, round(score_5 * 2)))
 
 
-def _report(ctx: dict[str, Any], rows: list[_Row], everything: list[_Turn], contract: EvaluationContract) -> dict[str, Any]:
+def _report(ctx: dict[str, Any], rows: list[_Row], everything: list[_Turn], contract: EvaluationContract,
+            language: str) -> dict[str, Any]:
     card = contract.scorecard
     given = {}
     for qs in contract.question_scores:  # the first row of an id stands, as in the Orchestrator's report
@@ -233,7 +282,7 @@ def _report(ctx: dict[str, Any], rows: list[_Row], everything: list[_Turn], cont
             strengths.append(f"Strong answer: {text[:60]}")
         elif item["score"] is not None and item["score"] <= 4:
             concerns.append(f"Thin answer: {text[:60]}")
-    concerns += card.red_flags
+    concerns += _red_flags(rows, everything, language)
     scores = [i["score"] for i in items if i["score"] is not None]
     summary = " ".join(s for s in (card.headline.strip(), card.summary.strip()) if s)
     if not summary:
@@ -263,12 +312,14 @@ def evaluate_team_ctx(ctx: dict[str, Any], *, llm: Any = None) -> dict[str, Any]
     everything = [t for speaker, t, *_ in turns if speaker == "candidate"]
     if not any(r.asked and r.text for r in rows):
         return None  # nothing the candidate said: the team's own code gives the zeros
+    if live_inspector.get_agent_runner("inspector") is not None:
+        return None  # LLM_PROVIDER=mock: the Inspector would return its fixed mock grade, never to be labelled "inspector"
     evidence = _evidence(ctx, rows, turns, ai)
     contract = LiveInspector(llm=llm if llm is not None else _client()).evaluate_session(evidence)
     unknown, assessed = column_check(contract, evidence)
     if unknown or not assessed:
         raise BridgeEvaluateError(f"unusable grade: unknown_columns={unknown} assessed={assessed}")
-    report = _report(ctx, rows, everything, contract)
+    report = _report(ctx, rows, everything, contract, evidence.language)
     logger.info("bridge evaluate: mode=%s questions=%d asked=%d scored=%d score=%d red_flags=%d", ctx.get("mode"),
                 len(rows), sum(r.asked for r in rows), sum(1 for i in report["items"] if i["score"] is not None),
                 report["score"], len(contract.scorecard.red_flags))

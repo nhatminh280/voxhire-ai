@@ -9,6 +9,7 @@ Vietnamese). The backend runs its own code only when ``reason != "decided"``. Lo
 import asyncio
 import hmac
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
@@ -24,6 +25,8 @@ logger = logging.getLogger(__name__)
 FOLLOWUP_TIMEOUT_S = 4.5
 # The backend's own timeout for the screening grade is 180 s (a background job); a 503 before that lets it fall back
 EVALUATE_TIMEOUT_S = 170.0
+# Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
+_EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
 
 
 def require_bridge_key(x_service_key: str | None = Header(None)) -> None:
@@ -78,10 +81,11 @@ async def followup(body: FollowupIn) -> FollowupDecision:
 async def evaluate(ctx: dict[str, Any] = Body(...)) -> Any:
     """The team-shaped screening report, graded by the Inspector. The body is the backend's evidence ctx.
 
-    200 with the report; 204 when the backend should grade it itself (not a screening, no questions, nothing said);
+    200 with the report; 204 when the backend should grade it itself (not a screening, no questions, nothing said, or the mock LLM provider);
     503 on any failure or timeout (the backend falls back). Logs carry the error type only, never candidate words."""
     try:
-        report = await asyncio.wait_for(asyncio.to_thread(evaluate_team_ctx, ctx), EVALUATE_TIMEOUT_S)
+        report = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(_EVALUATE_POOL, evaluate_team_ctx, ctx),
+                                        EVALUATE_TIMEOUT_S)
     except asyncio.TimeoutError:
         logger.warning("bridge evaluate: timeout")
         raise HTTPException(status_code=503, detail="inspector_unavailable") from None
