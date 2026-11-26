@@ -11,7 +11,7 @@ The backend (``evaluator.followup``) hands over one main question and the candid
   returned.
 
 ``reason`` tells the backend whether to trust the answer: ``decided`` (a real decision, ``none`` included), or
-``unavailable`` (LLM error, safe fallback, timeout, any exception) / ``unsupported_lang`` (not Vietnamese): the
+``unavailable`` (LLM error, timeout, any exception) / ``unsupported_lang`` (not Vietnamese): the
 backend then runs its own code.
 
 English: interview_core has no English path (Vietnamese prompts, fixed lines and detectors), so ``lang != "vi"``
@@ -67,7 +67,7 @@ class FollowupDecision(BaseModel):
     """What the backend does next: ask ``text``, say it as encouragement, or move on.
 
     ``reason``: ``decided`` (every real decision, a move-on ``none`` and an empty answer included), ``unavailable``
-    (LLM error, safe fallback, timeout, any exception) or ``unsupported_lang``. The backend falls back to its own
+    (LLM error, timeout, any exception) or ``unsupported_lang``. The backend falls back to its own
     code only when ``reason != "decided"``.
     """
 
@@ -112,11 +112,13 @@ def _context(question: dict[str, Any], answer: str, position: str | None = None)
 
 
 def _decision(reply: AgentReply) -> FollowupDecision:
-    """Map the agent's reply to a decision. A failed turn or a fallback line is ``none`` / ``unavailable``; a main
-    question, a move-on or any other move is ``none`` / ``decided``."""
+    """Map the agent's reply to a decision. A failed LLM turn is ``none`` / ``unavailable``; a guard-blocked
+    fallback line, a main question, a move-on or any other move is ``none`` / ``decided``."""
     log = reply.log
-    if log is not None and (log.llm_error or log.final_source in _FALLBACKS):
+    if log is not None and log.llm_error:
         return _none("unavailable")
+    if log is not None and log.final_source in _FALLBACKS:  # the guard blocked the drafts: no follow-up, decided
+        return _none()
     text = " ".join((reply.text or "").split())
     if reply.end_qa or not text or log is None or log.main_index is not None:
         return _none()
@@ -132,8 +134,7 @@ def decide_followup(question: dict[str, Any], answer: str, lang: str, *, positio
     """One follow-up decision for ``answer`` to ``question`` (keys ``id``, ``text``, ``expected``, ``tag``).
 
     ``position`` (the role being hired, optional) goes into the model's context. ``none`` with ``reason`` ``decided``
-    on an empty answer; ``unsupported_lang`` for a non-Vietnamese session; ``unavailable`` on an LLM failure, a
-    fallback, an empty question or any other error. Blocking (one LLM
+    on an empty answer; ``unsupported_lang`` for a non-Vietnamese session; ``unavailable`` on an LLM failure, an empty question or any other error. Blocking (one LLM
     call at most plus the guard): the route runs it in a worker thread under a timeout.
     """
     answer = (answer or "").strip()

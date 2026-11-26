@@ -74,10 +74,13 @@ def test_llm_failure_on_a_thin_answer_is_none_not_a_reask():
     assert got == FollowupDecision(text=None, kind="none", reason="unavailable")
 
 
-def test_guard_blocking_both_drafts_is_a_safe_fallback_so_unavailable():
+def test_guard_blocking_both_drafts_is_decided_none():
+    # unsafe drafts: the safe choice is no follow-up, and the backend's unguarded LLM must not ask instead
     bad = {"move": "dig", "question": "Bạn hãy nói rõ hơn về cách kiểm tra được không?"}  # imperative: hard rule
     got = decide_followup(QUESTION, RICH, "vi", client=fake_llm(bad, bad, bad))
-    assert got == FollowupDecision(text=None, kind="none", reason="unavailable")
+    assert got == FollowupDecision(text=None, kind="none", reason="decided")
+    thin = decide_followup(QUESTION, "dạ có dùng", "vi", client=fake_llm(bad, bad, bad))
+    assert thin == FollowupDecision(text=None, kind="none", reason="decided")
 
 
 def test_any_exception_is_unavailable():

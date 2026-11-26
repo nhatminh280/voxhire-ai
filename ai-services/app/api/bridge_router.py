@@ -2,7 +2,7 @@
 
 Every call carries ``X-Service-Key`` equal to ``AI_BRIDGE_KEY``. No key configured here: 503. Wrong or missing: 401.
 A decision that cannot be made is still a 200 with ``kind="none"``; ``reason`` says why: ``decided`` (a real
-decision, a move-on included), ``unavailable`` (timeout, LLM error, fallback) or ``unsupported_lang`` (not
+decision, a move-on included), ``unavailable`` (timeout, LLM error) or ``unsupported_lang`` (not
 Vietnamese). The backend runs its own code only when ``reason != "decided"``. Logs carry ids, kinds and counts only, never candidate words.
 """
 
