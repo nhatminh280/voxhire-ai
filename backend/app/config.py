@@ -37,6 +37,9 @@ class Settings:
     LLM_BASE_URL: str = _env("LLM_BASE_URL", "")
     LLM_API_KEY: str = _env("LLM_API_KEY", "")
     LLM_MODEL: str = _env("LLM_MODEL", "")
+    # AI bridge (ai-services /api/v1/bridge/*: follow-ups and the screening grade). Off unless BOTH are set.
+    AI_SERVICES_URL: str = _env("AI_SERVICES_URL", "")
+    AI_BRIDGE_KEY: str = _env("AI_BRIDGE_KEY", "")
     # storage + bank
     MEDIA_DIR: str = _env("MEDIA_DIR", "/data/media")
     BANK_DIR: str = _env("BANK_DIR", "/app/data/bank")

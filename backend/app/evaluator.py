@@ -47,6 +47,39 @@ def llm(messages: list[dict], max_tokens: int = 300, timeout: float = 20) -> str
         return None
 
 
+FOLLOWUP_BRIDGE_TIMEOUT = 6    # seconds: the candidate waits for this answer
+EVALUATE_BRIDGE_TIMEOUT = 180  # seconds: a background job
+
+
+def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool]:
+    """POST to the AI bridge (ai-services /api/v1/bridge<path>). Returns (data, slow).
+
+    data is the JSON object of a 2xx reply, else None (bridge off, 204, non-2xx, bad JSON, any error). slow is True only
+    after a timeout or a connection error. Logs carry the route and the error type only, never candidate text."""
+    if not (config.AI_SERVICES_URL and config.AI_BRIDGE_KEY):
+        return None, False
+    try:
+        r = httpx.post(f"{config.AI_SERVICES_URL.rstrip('/')}/api/v1/bridge{path}", json=payload, timeout=timeout,
+                       headers={"X-Service-Key": config.AI_BRIDGE_KEY})
+        if r.status_code == 204:
+            log.info("bridge %s: no report (204)", path)
+            return None, False
+        if not 200 <= r.status_code < 300:
+            log.warning("bridge %s failed: status %s", path, r.status_code)
+            return None, False
+        data = r.json()
+        if not isinstance(data, dict):
+            log.warning("bridge %s failed: reply is not an object", path)
+            return None, False
+        return data, False
+    except httpx.TransportError as e:  # timeouts and connection errors (a timeout is a TransportError too)
+        log.warning("bridge %s failed: %s", path, type(e).__name__)
+        return None, True
+    except Exception as e:  # noqa: BLE001 — every bridge failure falls back; the message may hold candidate text
+        log.warning("bridge %s failed: %s", path, type(e).__name__)
+        return None, False
+
+
 def _words(s: str) -> list[str]:
     return re.findall(r"\w+", (s or "").lower())
 
@@ -101,10 +134,29 @@ def _narrative(kind: str, facts: str, lang: str, fallback: str) -> tuple[str, st
     return (out, "ai") if out else (fallback, "mock")
 
 
+def _bridge_screening(ctx: dict) -> dict | None:
+    """The Inspector's screening grade through the bridge, or None (the caller grades it). The verdict stays ours."""
+    sent = {k: v for k, v in ctx.items() if k != "events"}  # integrity marks never leave the backend
+    rep, _ = _bridge("/evaluate", sent, EVALUATE_BRIDGE_TIMEOUT)
+    if rep is None:
+        return None
+    score = rep.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not isinstance(rep.get("items"), list):
+        log.warning("bridge /evaluate failed: unusable report")
+        return None
+    rep["verdict_hint"] = _verdict(score)
+    rep["integrity"], rep["integrity_note"] = None, "Not proctored."
+    return rep
+
+
 def evaluate(ctx: dict) -> dict:
     """ctx: {type, mode, language, position, oa, questions, answers, transcript, asked, segments, notes,
     scorecards, events}. Returns report v2."""
     t = ctx["type"]
+    if t == "screening":
+        bridged = _bridge_screening(ctx)
+        if bridged is not None:
+            return bridged
     rep: dict = {"version": 2, "session_type": t, "mode": ctx["mode"], "items": [], "strengths": [], "concerns": [],
                  "competencies": {}, "generated_at": datetime.now(timezone.utc).isoformat(), "max_score": 100}
     if t == "oa":
@@ -276,11 +328,25 @@ def rollup(phases: list[dict], language: str) -> dict:
             "source": "ai" if text else "mock", "generated_at": datetime.now(timezone.utc).isoformat()}
 
 
-def followup(question: dict, answer: str, lang: str) -> str | None:
-    """One short follow-up or None (SOW-05 §3.2). Rule-breaking replies are dropped."""
+def followup(question: dict, answer: str, lang: str, position: str | None = None) -> str | None:
+    """One short follow-up or None (SOW-05 §3.2). Rule-breaking replies are dropped.
+
+    With the AI bridge on, its decision wins (a question, or a deliberate "none"). When it is unavailable or fails, the
+    code below runs unchanged; after a bridge timeout / connection error only its non-LLM tail runs (no second wait)."""
     words = _words(answer)
     if not words:
         return None
+    reply, slow = _bridge("/followup", {"question": {k: question.get(k) for k in ("id", "text", "expected", "tag")},
+                                        "answer": answer, "lang": lang, "position": position}, FOLLOWUP_BRIDGE_TIMEOUT)
+    if reply is not None and reply.get("reason") == "decided":
+        kind, text = reply.get("kind"), reply.get("text")
+        if kind == "none":
+            return None
+        if kind in ("follow_up", "encourage") and isinstance(text, str) and text.strip():
+            return text.strip()
+        log.warning("bridge /followup failed: unusable decision")
+    if slow:
+        return _followup_fixed(question, answer, lang, words)
     out = llm([{"role": "system", "content": "You are a screening interviewer. Given a question, what a good answer covers, "
                 "and the candidate's answer, reply with ONE short follow-up question (max 25 words) that deepens THIS answer, "
                 "or exactly NONE if the answer already covers it. No personal topics, no hints, no praise. Language: "
@@ -291,6 +357,11 @@ def followup(question: dict, answer: str, lang: str) -> str | None:
         if out.strip().upper().startswith("NONE") or len(_words(out)) > 30 or any(f in out.lower() for f in FORBIDDEN):
             return None
         return out.strip()
+    return _followup_fixed(question, answer, lang, words)
+
+
+def _followup_fixed(question: dict, answer: str, lang: str, words: list[str]) -> str | None:
+    """No LLM: the coverage check, then the fixed line."""
     covered, missed = _coverage(question.get("expected", ""), answer)
     if len(words) >= 40 and not missed:
         return None

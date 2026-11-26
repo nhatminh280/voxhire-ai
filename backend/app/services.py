@@ -424,7 +424,7 @@ def run_post_session(sid: str, wait_s: float = 0):
                 return
             try:
                 ctx = evidence_ctx(db, s)
-                rep = evaluator.evaluate(ctx) if ai_assist(s) else evaluator.manual(ctx)
+                rep = evaluator.evaluate({**ctx, "session_id": s.id, "jd_text": s.case.jd_text}) if ai_assist(s) else evaluator.manual(ctx)
             except Exception as e:  # noqa: BLE001 — fallback report
                 logger.exception("evaluator failed")
                 score = ((s.oa_state or {}).get("result") or {}).get("score") if s.type == "oa" else None

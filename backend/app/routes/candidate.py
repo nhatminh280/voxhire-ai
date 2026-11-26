@@ -302,7 +302,7 @@ def screening_answer(sid: str, body: ScreeningAnswerIn, a: Actor = Depends(actor
         elif slack < 2:
             reason = "time_guard"
         else:
-            followup = evaluator.followup(q, body.text, s.case.language)
+            followup = evaluator.followup(q, body.text, s.case.language, position=s.case.position)
             reason = None if followup else "answer_covers_expected"
         if followup:
             live["followups"] = used + 1
