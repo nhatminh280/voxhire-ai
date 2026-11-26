@@ -192,6 +192,17 @@ def parse_sweep(spec: str) -> tuple[list[str], list]:
     return out_names, values
 
 
+def parse_overrides(specs: Sequence[str]) -> VideoRules:
+    """`--set FIELD=value` (fields joined by + move together) -> VideoRules with those values. Raises ValueError."""
+    fields: dict = {}
+    for spec in specs:
+        names, values = parse_sweep(spec)
+        if len(values) != 1:
+            raise ValueError("--set takes exactly one value")
+        fields.update({n: values[0] for n in names})
+    return replace(VideoRules(), **fields)
+
+
 def sweep(results: Sequence[VideoResult], spec: str, base: VideoRules = VideoRules(), phase: str = "oa",
           tol_s: float = 2.0, gaps: bool = False) -> list[dict]:
     """Re-run the NEW rules on every video's cached features for each value; one row per value, pooled over all videos
@@ -314,6 +325,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--cache", type=Path, help="directory for the per-video feature cache (numbers only)")
     ap.add_argument("--scratch", type=Path, default=Path("/tmp/proctor_video_scratch"), help="where a zipped avi is unpacked")
     ap.add_argument("--sweep", action="append", default=[], metavar="FIELD=a,b,c")
+    ap.add_argument("--set", action="append", default=[], metavar="FIELD=value",
+                    help="run the new rules with this VideoRules value instead of the default (repeatable)")
     ap.add_argument("--phase", choices=("oa", "interview"), default="oa")
     ap.add_argument("--profile", choices=("standard", "strict"), default="standard")
     ap.add_argument("--tol", type=float, default=2.0, help="seconds either side of an interval for a hit (default 2)")
@@ -325,19 +338,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         for s in a.sweep:
             parse_sweep(s)
+        base = parse_overrides(a.set)
     except ValueError as exc:
         ap.error(str(exc))
     models = VisionModels.load(str(a.models), face_min_score=DETECTOR_FLOOR) if a.models else None
     if a.clip:
-        results, skipped = [run_clip(a.clip, a.labels, models, VideoRules(), a.phase, a.profile, a.tol, a.cache)], {}
+        results, skipped = [run_clip(a.clip, a.labels, models, base, a.phase, a.profile, a.tol, a.cache)], {}
     else:
         only = {int(x) for x in a.subjects.split(",")} if a.subjects else None
-        results, skipped = run_oep(a.oep, only, models, a.cache, a.scratch, VideoRules(), a.phase, a.profile, a.tol, a.honest_pad)
+        results, skipped = run_oep(a.oep, only, models, a.cache, a.scratch, base, a.phase, a.profile, a.tol, a.honest_pad)
     if models is not None:
         models.close()
-    sweeps = {s: sweep(results, s, VideoRules(), a.phase, a.tol, gaps=bool(a.clip)) for s in a.sweep}
+    sweeps = {s: sweep(results, s, base, a.phase, a.tol, gaps=bool(a.clip)) for s in a.sweep}
     out = build_output(results, skipped, sweeps, {"phase": a.phase, "profile": a.profile, "tol_s": a.tol,
-                                                  "honest_pad_s": a.honest_pad, "sweeps": a.sweep})
+                                                  "honest_pad_s": a.honest_pad, "set": a.set, "sweeps": a.sweep})
     from evaluation.proctor_video.report import render
     print(render(out))
     if a.out:
