@@ -387,8 +387,8 @@ def test_poster_with_candidate_dropouts_gives_no_counted_event():
 def test_poster_larger_than_the_face_gives_no_counted_event():
     big = FaceBox(0.70, 0.10, 0.30, 0.45, 0.95)
     s = Stream()
-    for i in range(40):  # the candidate sways, the poster is larger than their face
-        s.add(1.0, faces=[FaceBox(0.30 + 0.05 * (i % 2), 0.25, 0.25, 0.35, 0.95), big])
+    for i in range(40):  # the candidate moves, the poster is larger than their face
+        s.add(1.0, faces=[FaceBox(0.20 + 0.01 * i, 0.25, 0.25, 0.35, 0.95), big])  # sways smoothly
     assert counted(detect(s.frames), "multiple_faces") == []
 
 
@@ -694,13 +694,24 @@ def test_seated_accomplice_appearing_late_is_counted():
     assert ev.start_ts == pytest.approx(120.0) and ev.end_ts == pytest.approx(179.75)
 
 
-def test_perfectly_still_candidate_with_a_longer_stay_of_the_accomplice_is_a_known_limit():
-    # The candidate was alone for less than half of their time in view, so a perfectly still candidate looks like a
-    # poster too and the late accomplice is the only face left. Documented limit (Task 7 measures on real data).
-    s = Stream().warm(60.0)
-    for i in range(480):
+def test_perfectly_still_candidate_with_an_accomplice_present_70_percent_is_counted():
+    s = Stream().warm(60.0)  # the candidate is perfectly still and alone for 30 % of the phase
+    for _ in range(560):  # then an accomplice, just as still, for the other 70 % (140 s)
         s.add(DT, faces=[MAIN, FaceBox(0.78, 0.30, 0.08, 0.10, 0.9)])
-    assert only(detect(s.frames), "multiple_faces").counted is False
+    ev = only(detect(s.frames), "multiple_faces")
+    assert ev.counted and ev.details["static"] is False
+    assert ev.start_ts == pytest.approx(60.0) and ev.end_ts == pytest.approx(199.75)
+
+
+def test_poster_from_the_start_with_a_moving_candidate_is_uncounted_even_with_dropouts():
+    s = Stream()
+    for i in range(160):  # a poster with MORE frames than the candidate, who drops out for 1 s every 10 s
+        s.add(DT, faces=[sway(i // 4), POSTER])
+        if i % 40 == 39:
+            s.add(1.0, faces=[POSTER], **NOPOSE)
+    ev = detect(s.frames)
+    assert counted(ev, "multiple_faces") == []
+    assert any(e.kind == "multiple_faces" and e.details["static"] for e in ev)
 
 
 def test_accomplice_present_from_the_start_with_small_live_jitter_is_counted():

@@ -48,8 +48,10 @@ class VideoRules:
     static_size_ratio: float = 2.0  # (Claude chọn) a face joins a track only if its height is within this ratio
     static_drift_pct: float = 90.0  # (Claude chọn) percentile of the drift used (robust against a few jittery frames)
     static_track_keep_s: float = 60.0  # (Claude chọn) a short track unseen this long is dropped (keeps matching cheap)
-    static_candidate_sole_frac: float = 0.5  # (Claude chọn) a still track that was the only face this share of its
-    #                                          time is the candidate, not a poster
+    static_candidate_tie_frac: float = 0.9  # (Claude chọn) tracks with at least this share of the most frames tie for
+    #                                          "the candidate" (the track with the most frames, never static)
+    static_candidate_sole_frac: float = 0.5  # (Claude chọn) secondary guard: a still track that was the only face this
+    #                                          share of its time is the candidate (e.g. its track broke after a lean)
     # phone
     phone_min_score: float = 0.5  # (Claude chọn)
     phone_k: int = 2  # (Claude chọn) at least k of the last n detector results above phone_min_score
@@ -273,7 +275,8 @@ class _MultipleFaces(_SegmentRule):
     height ratio of static_size_ratio, size order irrelevant). A track is a poster when it is present >= static_face_s,
     its static_drift_pct percentile of centre drift (Chebyshev, from its median centre) divided by its median face height is
     < static_face_move_rel, it first appeared within static_face_first_s of the phase's first face frame, and it was NOT
-    mostly the only face in the frame (>= static_candidate_sole_frac of its time: that is the still candidate). This is
+    mostly the only face in the frame (>= static_candidate_sole_frac of its time: a still candidate whose track broke).
+    The candidate, the track with the most frames among those there from the start (`_candidate`), is never static. This is
     judged over the whole session in `finish`. Known limit: an accomplice who is in view from the start and holds still is
     indistinguishable from a poster and is reported uncounted. Each raw event is then re-cut on the faces left after removing poster
     tracks: the parts with >= 2 left are normal counted events; if none is left but posters were involved, the raw event is
@@ -342,16 +345,35 @@ class _MultipleFaces(_SegmentRule):
     def close(self, span):
         self._raw.append(span)
 
+    def _rel_drift(self, t: _Track) -> float:
+        """The track's drift percentile from its median centre, divided by its median face height."""
+        mx, my = median(c[0] for c in t.centers), median(c[1] for c in t.centers)
+        drift = _percentile([max(abs(c[0] - mx), abs(c[1] - my)) for c in t.centers], self.rules.static_drift_pct)
+        return drift / median(t.heights) if t.heights else math.inf
+
+    def _late(self, t: _Track) -> bool:
+        return self._first_face_ts is None or t.first_ts - self._first_face_ts > self.rules.static_face_first_s + _EPS
+
+    def _candidate(self) -> int | None:
+        """The candidate's track: the one with the most frames among the tracks there from the start. Tracks within
+        static_candidate_tie_frac of the maximum are ties (a poster has more frames than a candidate who drops out now and
+        then); a tie goes to the track that moves more (a poster only jitters), then to the larger sole-face share."""
+        r = self.rules
+        cands = [t for t in self._tracks if not self._late(t)]
+        if not cands:
+            return None
+        top = max(t.frames for t in cands)
+        near = [t for t in cands if t.frames >= r.static_candidate_tie_frac * top - _EPS]
+        return max(near, key=lambda t: (self._rel_drift(t), t.sole / t.frames, -t.id)).id
+
     def _poster_ids(self) -> set[int]:
-        r, ids = self.rules, set()
+        r, ids, candidate = self.rules, set(), self._candidate()
         for t in self._tracks:
+            if t.id == candidate or self._late(t):
+                continue  # the candidate is never static; a face that walked in after the start is not a poster
             if t.presence_s < r.static_face_s - _EPS or t.sole >= r.static_candidate_sole_frac * t.frames:
                 continue
-            if self._first_face_ts is None or t.first_ts - self._first_face_ts > r.static_face_first_s + _EPS:
-                continue  # it walked in after the start: not a poster
-            mx, my = median(c[0] for c in t.centers), median(c[1] for c in t.centers)
-            drift = _percentile([max(abs(c[0] - mx), abs(c[1] - my)) for c in t.centers], r.static_drift_pct)
-            if t.heights and drift / median(t.heights) < r.static_face_move_rel:
+            if self._rel_drift(t) < r.static_face_move_rel:
                 ids.add(t.id)
         return ids
 
