@@ -37,18 +37,27 @@ class VideoRules:
     face_min_h: float = 0.08  # (Claude chọn) a face counts only if at least this fraction of the frame height
     face_min_score: float = 0.6  # (Claude chọn) ... and with at least this detector score
     multi_face_min_s: float = 2.0  # (Claude chọn) two or more faces for at least this long make an event
-    static_face_s: float = 30.0  # (Claude chọn) a face track present this long and hardly moving is a poster
-    static_face_move_rel: float = 0.05  # (Claude chọn) the track's 90th-percentile drift from its median centre, divided
-    #                                     by its median face height, must stay below this to be static. Real people, even
-    #                                     very still ones, jitter well above 0.05 of their face height; a photo or poster
-    #                                     only shows detector jitter (about 0.02). Known limit: an extremely still human
-    #                                     (< 0.05 h) is taken as static; Task 7 measures it.
+    static_face_s: float = 30.0  # (Claude chọn) a face segment present this long and hardly moving is a poster
+    static_face_move_rel: float = 0.05  # (Claude chọn) the segment's 90th-percentile drift from its median centre,
+    #                                     divided by its median face height, must stay below this to be static. Real
+    #                                     people, even very still ones, jitter well above 0.05 of their face height; a
+    #                                     photo or poster only shows detector jitter (about 0.02). Known limit: an
+    #                                     extremely still human (< 0.05 h for 30 s) is taken as static; Task 7 measures it.
     static_size_ratio: float = 2.0  # (Claude chọn) a face joins a track only if its height is within this ratio
     static_drift_pct: float = 90.0  # (Claude chọn) percentile of the drift used (robust against a few jittery frames)
+    static_split_rel: float = 0.05  # (Claude chọn) a segment ends where its face moves to a new place and stays there
+    #                                 (a camera or poster nudge): the face and the median of the next static_level_n
+    #                                 faces both lie more than this x the face height from the median of the last
+    #                                 static_level_n. Coming back to an earlier segment's place (this close, within
+    #                                 track_relink_s) rejoins it, with everything in between (a lean, a partial cover).
+    static_level_n: int = 8  # (Claude chọn) faces in the median that gives a segment's place (2 s at 4 fps)
     track_link_rel: float = 0.5  # (Claude chọn) a face joins the previous frame's track when its centre is within this
     #                              x the track's median face height (Chebyshev)
     track_link_gap_rel: float = 1.0  # (Claude chọn) the same after a dropout (up to track_gap_s)
-    track_gap_s: float = 2.0  # (Claude chọn) a track unseen longer than this cannot be linked again
+    track_gap_s: float = 2.0  # (Claude chọn) dropouts up to this long link at track_link_gap_rel
+    track_relink_s: float = 60.0  # (Claude chọn) a track unseen longer than track_gap_s and up to this long is picked up
+    #                               again only by a face back at its last place (a poster the candidate leaned in front of)
+    track_relink_rel: float = 0.1  # (Claude chọn) "its last place": within this x the track's median face height
     # phone
     phone_min_score: float = 0.5  # (Claude chọn)
     phone_k: int = 2  # (Claude chọn) at least k of the last n detector results above phone_min_score
@@ -87,6 +96,8 @@ class VideoRules:
     def __post_init__(self):
         if not 1 <= self.phone_k <= self.phone_n:
             raise ValueError("phone_k must satisfy 1 <= phone_k <= phone_n")
+        if self.static_level_n < 1:
+            raise ValueError("static_level_n must be at least 1")
 
 
 @dataclass
@@ -202,6 +213,15 @@ def _percentile(values: list[float], pct: float) -> float:
     return v[max(0, min(len(v) - 1, math.ceil(pct / 100.0 * len(v)) - 1))]
 
 
+def _place(centers: list[tuple[float, float]]) -> tuple[float, float]:
+    """Componentwise median centre."""
+    return median(c[0] for c in centers), median(c[1] for c in centers)
+
+
+def _cheb(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+
 # ---------------------------------------------------------------- rules
 
 class _Rule:
@@ -259,6 +279,8 @@ class _Track:
         self.cx, self.cy = _center(box)
         self.last_ts = 0.0
         self.presence_s = 0.0
+        self.ts: list[float] = []  # one entry per face of the track: when, its period, centre and height
+        self.periods: list[float] = []
         self.centers: list[tuple[float, float]] = []
         self.heights: list[float] = []
 
@@ -271,15 +293,24 @@ class _MultipleFaces(_SegmentRule):
     """Two or more valid faces (h >= face_min_h, score >= face_min_score) for >= multi_face_min_s of hit time; flicker up
     to flicker_s is tolerated; ends after flicker_s with fewer than two.
 
-    Static faces (posters): every valid face is linked to a track of the previous frame when its centre is within
-    track_link_rel x the track's median face height (track_link_gap_rel after a dropout of up to track_gap_s) and its height
-    is within static_size_ratio; assignment is greedy by distance, one face per track, so size order does not matter. One
-    rule only: a track present >= static_face_s whose static_drift_pct percentile of centre drift (Chebyshev, from its
-    median centre) divided by its median face height is < static_face_move_rel is static (a photo or poster, wherever and
-    whenever it appears). This is judged over the whole session in `finish`. Each raw event is then re-cut on the faces
-    left after removing static tracks: the parts with >= 2 left are normal counted events; if fewer than 2 are left in every
-    part but static faces were involved, the raw event is reported with details.static=True, counted False.
-    Known limit: an extremely still human (< static_face_move_rel of the face height) is taken as static.
+    Tracks: every valid face is linked to a track of the previous frame when its centre is within track_link_rel x the
+    track's median face height (track_link_gap_rel after a dropout of up to track_gap_s) and its height is within
+    static_size_ratio; assignment is greedy by distance, one face per track, so size order does not matter. Faces left
+    over then pick up a track unseen for longer (up to track_relink_s) only when they are back at its last place (within
+    track_relink_rel x h): a poster the candidate leaned in front of for a few seconds stays one track.
+    Segments (in `finish`, over the whole session): a track is cut where its face moves to a new place and stays there
+    (static_split_rel, judged on medians of static_level_n faces, so one jittery frame never cuts); a piece that comes back
+    to an earlier segment's place within track_relink_s rejoins it together with everything in between, so a lean or a
+    partial cover stays inside the segment and counts in its drift; a segment shorter than static_face_s joins its nearer
+    neighbour, so a cut stands only with static_face_s on both sides. Segments are contiguous in time.
+    One static rule: a segment present >= static_face_s whose static_drift_pct percentile of centre drift (Chebyshev, from
+    its median centre) divided by its median face height is < static_face_move_rel is static (a photo or poster,
+    wherever and whenever it appears; after a camera nudge the poster is static again in its new place). Each raw event
+    is then re-cut on the faces left after removing faces in static segments: the parts with >= 2 left are normal counted
+    events; if fewer than 2 are left in every part but static faces were involved, the raw event is reported with
+    details.static=True, counted False.
+    Known limit: an extremely still human (< static_face_move_rel of the face height for static_face_s between two moves)
+    is taken as static.
     """
 
     def __init__(self, rules, out):
@@ -301,26 +332,33 @@ class _MultipleFaces(_SegmentRule):
 
     def _assign(self, f: FrameFeatures, faces: list[FaceBox], period: float) -> list[tuple[int, FaceBox]]:
         r = self.rules
-        self._tracks = [t for t in self._tracks if f.ts - t.last_ts <= r.track_gap_s or t.presence_s >= r.static_face_s]
-        options = []
-        for fi, b in enumerate(faces):
-            cx, cy = _center(b)
-            for t in self._tracks:
-                gap = f.ts - t.last_ts
-                if gap > r.track_gap_s + _EPS:
+        # short tracks are forgotten once they can no longer be picked up; long ones are kept for `finish`
+        self._tracks = [t for t in self._tracks
+                        if f.ts - t.last_ts <= r.track_relink_s + _EPS or t.presence_s >= r.static_face_s - _EPS]
+        link: dict[int, int] = {}  # face index -> track id
+        for relink in (False, True):  # continuity first, so a moving face never jumps onto a hidden poster's track
+            options = []
+            for fi, b in enumerate(faces):
+                if fi in link:
                     continue
-                rel = r.track_link_rel if gap <= 1.5 * period else r.track_link_gap_rel
-                h = t.median_h
-                d = max(abs(cx - t.cx), abs(cy - t.cy))
-                if d <= rel * h + _EPS and 1.0 / r.static_size_ratio <= b.h / h <= r.static_size_ratio:
-                    options.append((d, fi, t.id))
-        options.sort()
-        taken_f, taken_t, link = set(), set(), {}
-        for d, fi, tid in options:
-            if fi not in taken_f and tid not in taken_t:
-                taken_f.add(fi)
-                taken_t.add(tid)
-                link[fi] = tid
+                for t in self._tracks:
+                    gap = f.ts - t.last_ts
+                    if t.id in link.values() or gap > r.track_relink_s + _EPS:
+                        continue
+                    if (gap > r.track_gap_s + _EPS) != relink:
+                        continue
+                    if relink:
+                        rel = r.track_relink_rel
+                    else:
+                        rel = r.track_link_rel if gap <= 1.5 * period else r.track_link_gap_rel
+                    h = t.median_h
+                    d = _cheb(_center(b), (t.cx, t.cy))
+                    if d <= rel * h + _EPS and 1.0 / r.static_size_ratio <= b.h / h <= r.static_size_ratio:
+                        options.append((d, fi, t.id))
+            options.sort()
+            for d, fi, tid in options:
+                if fi not in link and tid not in link.values():
+                    link[fi] = tid
         by_id = {t.id: t for t in self._tracks}
         pairs = []
         for fi, b in enumerate(faces):
@@ -333,6 +371,8 @@ class _MultipleFaces(_SegmentRule):
             t.cx, t.cy = _center(b)
             t.last_ts = f.ts
             t.presence_s += period
+            t.ts.append(f.ts)
+            t.periods.append(period)
             t.centers.append((t.cx, t.cy))
             t.heights.append(b.h)
             pairs.append((t.id, b))
@@ -341,16 +381,82 @@ class _MultipleFaces(_SegmentRule):
     def close(self, span):
         self._raw.append(span)
 
-    def _rel_drift(self, t: _Track) -> float:
-        """The track's drift percentile from its median centre, divided by its median face height."""
-        mx, my = median(c[0] for c in t.centers), median(c[1] for c in t.centers)
-        drift = _percentile([max(abs(c[0] - mx), abs(c[1] - my)) for c in t.centers], self.rules.static_drift_pct)
-        return drift / median(t.heights)
+    def _rel_drift(self, centers: list[tuple[float, float]], heights: list[float]) -> float:
+        """Drift percentile from the median centre, divided by the median face height."""
+        mid = _place(centers)
+        return _percentile([_cheb(c, mid) for c in centers], self.rules.static_drift_pct) / median(heights)
 
-    def _poster_ids(self) -> set[int]:
-        r = self.rules
-        return {t.id for t in self._tracks
-                if t.presence_s >= r.static_face_s - _EPS and self._rel_drift(t) < r.static_face_move_rel}
+    def _pieces(self, t: _Track) -> list[tuple[int, int]]:
+        """Cut the track (index ranges [lo, hi)) where the face moves to a new place and stays there: the face and the
+        median of the next static_level_n faces both lie more than static_split_rel x h from the median of the last
+        static_level_n faces of the current piece. A piece needs static_level_n faces before it can be cut, and a cut needs
+        static_level_n faces after it (a move in the last ones of the track is not confirmed)."""
+        r, k, c = self.rules, self.rules.static_level_n, t.centers
+        starts = [0]
+        for i in range(1, len(c) - k + 1):
+            if i - starts[-1] < k:
+                continue
+            ref, lim = _place(c[i - k:i]), r.static_split_rel * median(t.heights[i - k:i]) + _EPS
+            if _cheb(c[i], ref) > lim and _cheb(_place(c[i:i + k]), ref) > lim:
+                starts.append(i)
+        return list(zip(starts, starts[1:] + [len(c)]))
+
+    def _segments(self, t: _Track) -> list[tuple[int, int]]:
+        """The track's segments, contiguous in time and each >= static_face_s (unless the track is shorter).
+
+        1. Returns: a piece that comes back to the place of an earlier segment ended within track_relink_s (the median
+           of its first static_level_n faces within static_split_rel x h of the median of that segment's last ones)
+           rejoins it, and the pieces in between join too (a lean, a partial cover).
+        2. Short ones: while a segment is shorter than static_face_s it joins the neighbour whose place is nearer. A cut
+           therefore stands only with static_face_s on both sides: a nudged poster is judged on each side, while a person
+           who shifts often stays in long segments that hold their moves.
+        """
+        r, k, c = self.rules, self.rules.static_level_n, t.centers
+        segs: list[tuple[int, int]] = []
+        for lo, hi in self._pieces(t):
+            start, back = _place(c[lo:lo + k]), None
+            for j in range(len(segs) - 1, -1, -1):
+                s_lo, s_hi = segs[j]
+                if t.ts[lo] - t.ts[s_hi - 1] > r.track_relink_s + _EPS:
+                    break
+                tail = slice(max(s_lo, s_hi - k), s_hi)
+                if _cheb(start, _place(c[tail])) <= r.static_split_rel * median(t.heights[tail]) + _EPS:
+                    back = j
+                    break
+            if back is None:
+                segs.append((lo, hi))
+            else:
+                segs[back:] = [(segs[back][0], hi)]
+
+        def jump(left: tuple[int, int], right: tuple[int, int]) -> float:
+            tail, head = slice(max(left[0], left[1] - k), left[1]), slice(right[0], min(right[1], right[0] + k))
+            return _cheb(_place(c[tail]), _place(c[head])) / median(t.heights[tail])
+
+        dur = [sum(t.periods[lo:hi]) for lo, hi in segs]
+        while len(segs) > 1:
+            i = min(range(len(segs)), key=lambda j: dur[j])
+            if dur[i] >= r.static_face_s - _EPS:
+                break
+            near = [(jump(segs[i - 1], segs[i]), i - 1)] if i > 0 else []
+            if i + 1 < len(segs):
+                near.append((jump(segs[i], segs[i + 1]), i + 1))
+            a, b = sorted((i, min(near)[1]))
+            segs[a:b + 1] = [(segs[a][0], segs[b][1])]
+            dur[a:b + 1] = [dur[a] + dur[b]]
+        return segs
+
+    def _static_faces(self) -> set[tuple[int, float]]:
+        """(track id, ts) of every face in a static segment: present >= static_face_s with relative drift below
+        static_face_move_rel."""
+        r, out = self.rules, set()
+        for t in self._tracks:
+            if t.presence_s < r.static_face_s - _EPS:
+                continue
+            for lo, hi in self._segments(t):
+                if (sum(t.periods[lo:hi]) >= r.static_face_s - _EPS
+                        and self._rel_drift(t.centers[lo:hi], t.heights[lo:hi]) < r.static_face_move_rel):
+                    out.update((t.id, ts) for ts in t.ts[lo:hi])
+        return out
 
     def _emit(self, span: _Span, faces_of, static: bool, posters: int = 0) -> None:
         hits = span.hits
@@ -362,10 +468,10 @@ class _MultipleFaces(_SegmentRule):
 
     def finish(self):
         super().finish()
-        r, posters = self.rules, self._poster_ids()
+        r, static = self.rules, self._static_faces()
 
         def real(f):
-            return [b for tid, b in self._ids.get(f.ts, []) if tid not in posters]
+            return [b for tid, b in self._ids.get(f.ts, []) if (tid, f.ts) not in static]
 
         def raw_faces(f):
             return [b for _, b in self._ids.get(f.ts, [])]

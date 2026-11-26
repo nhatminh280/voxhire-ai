@@ -1,4 +1,5 @@
 """Rules: synthetic feature streams at 4 fps in, server events out. No media, no models."""
+import math
 from dataclasses import replace
 
 import pytest
@@ -836,3 +837,130 @@ def test_static_rule_needs_30s_and_strict_drift_in_the_default_rules():
     for i in range(160):
         s.add(DT, faces=[MAIN, FaceBox(0.75 + (0.012 if i % 2 else -0.012), 0.30, 0.15, 0.20, 0.9)])
     assert only(detect(s.frames), "multiple_faces").counted is True
+
+
+# ================= fix round 4 =================
+PH = 0.16  # poster face height in the round-4 streams
+
+
+def walker(i):
+    """A live candidate: the box sways smoothly (0.05 of the frame, 0.125 of its height)."""
+    return FaceBox(0.30 + 0.05 * math.sin(i / 15), 0.25, 0.30, 0.40, 0.95)
+
+
+def still_poster(i, dx=0.0, dy=0.0):
+    """A poster with detector jitter of +-0.001 of the frame (0.006 of its height)."""
+    j = 0.001 if i % 2 else -0.001
+    return FaceBox(0.75 + dx + j, 0.15 + dy + j, 0.12, PH, 0.9)
+
+
+def multi(events):
+    return [e for e in events if e.kind == "multiple_faces"]
+
+
+@pytest.mark.parametrize("hidden_s, every_s", [(3.0, 20.0), (5.0, 25.0)])
+def test_poster_hidden_for_more_than_2s_at_short_intervals_stays_uncounted(hidden_s, every_s):
+    # F1: the candidate leans in front of the poster for 3-5 s every 20-25 s; it comes back where it was.
+    s = Stream()
+    for i in range(4 * 300):
+        hidden = (i * DT) % every_s < hidden_s
+        s.add(DT, faces=[walker(i)] + ([] if hidden else [still_poster(i)]))
+    ev = multi(detect(s.frames))
+    assert len(ev) >= 10 and all(e.details["static"] and not e.counted for e in ev)
+
+
+@pytest.mark.parametrize("k", [0.1, 0.2, 0.4])
+def test_poster_nudged_at_120s_then_still_stays_uncounted(k):
+    # F2: the camera is nudged at 120 s (everything moves by k x the poster's height), then holds still for 3 min.
+    s = Stream()
+    for i in range(4 * 300):
+        dy = k * PH if i * DT >= 120.0 else 0.0
+        c = walker(i)
+        s.add(DT, faces=[FaceBox(c.x, c.y + dy, c.w, c.h, c.score), still_poster(i, dy=dy)])
+    ev = multi(detect(s.frames))
+    assert ev and all(e.details["static"] and not e.counted for e in ev)
+
+
+def test_poster_nudged_twice_15s_apart_stays_uncounted():
+    s = Stream()
+    for i in range(4 * 300):
+        t = i * DT
+        dy = (0.2 * PH if t >= 120.0 else 0.0) + (0.2 * PH if t >= 135.0 else 0.0)
+        s.add(DT, faces=[walker(i), still_poster(i, dy=dy)])
+    ev = multi(detect(s.frames))
+    assert ev and all(e.details["static"] and not e.counted for e in ev)
+
+
+def test_poster_hidden_now_and_then_and_nudged_stays_uncounted():
+    s = Stream()
+    for i in range(4 * 300):
+        t = i * DT
+        hidden = t % 20.0 < 3.0
+        s.add(DT, faces=[walker(i)] + ([] if hidden else [still_poster(i, dy=0.2 * PH if t >= 120.0 else 0.0)]))
+    ev = multi(detect(s.frames))
+    assert ev and all(e.details["static"] and not e.counted for e in ev)
+
+
+def test_poster_partly_covered_now_and_then_stays_uncounted():
+    # The box shifts by 0.3 of its height for 10 s every 100 s, from the very first frame: those stretches are too short
+    # to judge alone and join the poster's segment, where they are under 10 % of the faces.
+    s = Stream()
+    for i in range(4 * 600):
+        covered = (i // 40) % 10 == 0
+        s.add(DT, faces=[walker(i), still_poster(i, dx=0.3 * PH if covered else 0.0)])
+    ev = multi(detect(s.frames))
+    assert ev and all(e.details["static"] and not e.counted for e in ev)
+
+
+def test_a_face_passing_over_a_hidden_poster_does_not_take_its_track():
+    # A candidate of the poster's size leans onto the poster's spot for 4 s every 30 s (the poster is hidden behind
+    # them): continuity comes first, so the poster's track keeps only poster faces.
+    s = Stream()
+    for i in range(4 * 300):
+        if (i * DT) % 30.0 < 4.0:
+            s.add(DT, faces=[FaceBox(0.75, 0.15, 0.12, PH, 0.95)])
+        else:
+            s.add(DT, faces=[FaceBox(0.40 + 0.03 * math.sin(i / 5), 0.25, 0.12, PH, 0.95), still_poster(i)])
+    ev = multi(detect(s.frames))
+    assert ev and not [e for e in ev if e.counted]
+
+
+def test_accomplice_coming_back_to_the_same_seat_is_counted():
+    # Relinking at the same place keeps one track, and a live jitter (0.1 of the face height) is never static.
+    s = Stream()
+    for i in range(4 * 300):
+        away = (i * DT) % 60.0 < 10.0
+        x = 0.78 + (0.01 if i % 2 else -0.01)
+        s.add(DT, faces=[walker(i)] + ([] if away else [FaceBox(x, 0.30, 0.08, 0.10, 0.85)]))
+    ev = multi(detect(s.frames))
+    assert len(ev) == 5 and all(e.counted and not e.details["static"] for e in ev)
+
+
+@pytest.mark.parametrize("sway, hold_s", [(0.04, 25.0), (0.06, 90.0), (0.075, 35.0)])
+def test_still_accomplice_who_shifts_posture_is_counted(sway, hold_s):
+    # A shift is a cut only with static_face_s on both sides; a sway above 0.05 of the face height is never static.
+    s = Stream()
+    for i in range(4 * 300):
+        n = int(i * DT // hold_s)
+        a = FaceBox(0.70 + (n % 6) * 0.03, 0.30 + sway * 0.10 * math.sin(2 * math.pi * i / 16), 0.08, 0.10, 0.85)
+        s.add(DT, faces=[walker(i), a])
+    ev = multi(detect(s.frames))
+    assert len(ev) == 1 and ev[0].counted and ev[0].start_ts == 0.0 and ev[0].end_ts == pytest.approx(299.75)
+
+
+def test_very_still_accomplice_holding_each_posture_90s_is_uncounted_known_limit():
+    # Sway 0.04 of the face height (below the 0.05 floor) for 90 s at a time: each posture is a static segment.
+    s = Stream()
+    for i in range(4 * 360):
+        n = int(i * DT // 90.0)
+        a = FaceBox(0.70 + (n % 2) * 0.03, 0.30 + 0.004 * math.sin(2 * math.pi * i / 16), 0.08, 0.10, 0.85)
+        s.add(DT, faces=[walker(i), a])
+    ev = multi(detect(s.frames))
+    assert len(ev) == 1 and ev[0].details["static"] and not ev[0].counted
+
+
+def test_round4_fields():
+    r = VideoRules()
+    assert (r.static_split_rel, r.static_level_n, r.track_relink_s, r.track_relink_rel) == (0.05, 8, 60.0, 0.1)
+    with pytest.raises(ValueError):
+        VideoRules(static_level_n=0)
