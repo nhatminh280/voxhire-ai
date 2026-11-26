@@ -8,10 +8,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# System deps occasionally needed when building wheels (agent-framework, etc.). libgl1 + libglib2.0-0: mediapipe imports
-# cv2 (opencv-contrib-python, not the headless build), which links them; python:3.12-slim has neither.
+# System deps occasionally needed when building wheels (agent-framework, etc.). libgl1 + libglib: mediapipe imports cv2
+# (opencv-contrib-python, not the headless build), which links them; python:3.12-slim has neither. The glib package is
+# libglib2.0-0t64 on Debian trixie (the current base) and libglib2.0-0 on bookworm and older, so try the new name first.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libgl1 libglib2.0-0 \
+    && apt-get install -y --no-install-recommends build-essential libgl1 \
+    && { apt-get install -y --no-install-recommends libglib2.0-0t64 || apt-get install -y --no-install-recommends libglib2.0-0; } \
     && rm -rf /var/lib/apt/lists/*
 
 # Build context is the repo ROOT (so configs/ can be bundled). Paths are

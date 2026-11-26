@@ -29,9 +29,15 @@ DETECTOR_FILE = "blaze_face_short_range.tflite"
 OBJECT_FILE = "efficientdet_lite2.tflite"
 PHONE_CATEGORY = "cell phone"
 PHONE_SCORE_FLOOR = 0.2  # (Claude chọn) the detector reports from here so the rules can pick the threshold (phone_min_score)
-IRIS_WEIGHT = 0.5  # (Claude chọn) eye_h / eye_v = IRIS_WEIGHT * iris offset + (1 - IRIS_WEIGHT) * blendshape value
+FACE_MIN_SCORE = 0.6  # = VideoRules.face_min_score: the face detector's own cut-off, set explicitly (its default is 0.5)
 MIN_LID_OPEN = 0.15  # (Claude chọn) lid gap / eye width below this: eye closed, no vertical iris offset
-IRIS_V_GAIN = 2.0  # (Claude chọn) the iris moves ~1/3 as far vertically as horizontally; measured on one OEP clip only
+# Eye direction is built from two sources on different scales, so each is divided by its typical full-turn value first
+# (Claude chọn, from the eye anatomy and one OEP clip; Task 7 tunes thresholds, not these):
+IRIS_H_FULL = 0.5  # iris centre can travel about half of the eye's half-width sideways (iris diameter ~ 0.45 of eye width)
+IRIS_V_FULL = 0.3  # and about a third of it vertically (the lids limit it)
+BLEND_FULL = 0.8  # eyeLook* blendshape difference that stands for a full turn (scores rarely go above ~0.8)
+IRIS_WEIGHT = 0.5  # weight of the iris source; the blendshape source gets 1 - IRIS_WEIGHT. With one source missing, the
+#                    other is used alone on the same normalised scale, so the output does not jump.
 
 # MediaPipe face mesh indices (478 points with iris): subject's right eye is on the image left.
 _RIGHT = {"outer": 33, "inner": 133, "upper": 159, "lower": 145, "iris": 468}
@@ -71,7 +77,8 @@ class FrameFeatures:
     eye_h: float | None
     eye_v: float | None
     phone_score: float | None  # None on frames the phone detector skipped
-    diff_prev: float  # mean abs gray difference to the previous kept frame (0-255); 0 for the first
+    diff_prev: float | None  # mean abs gray difference to the previous kept frame (0-255); 0.0 for the first frame and
+    #                          None when the frame size changed (no comparison, must not read as "frozen")
 
 
 def yaw_pitch(matrix) -> tuple[float | None, float | None]:
@@ -102,8 +109,8 @@ def _clamp(v: float) -> float:
 
 def _iris_offsets(pts: Sequence, width: int, height: int, idx: Mapping[str, int]) -> tuple[float | None, float | None]:
     """Iris centre relative to the eye centre (midpoint of the two corners), in units of half the eye width, along the eye's
-    own axes (so a tilted head does not leak into it). h > 0: toward image right; v > 0: up. v is scaled by IRIS_V_GAIN
-    because the iris moves less vertically than horizontally, and is None while the eye is nearly closed (lid gap)."""
+    own axes (so a tilted head does not leak into it), then divided by IRIS_H_FULL / IRIS_V_FULL (the typical full-turn
+    travel) and clamped to -1..1. h > 0: toward image right; v > 0: up. v is None while the eye is nearly closed."""
 
     def xy(name):
         p = pts[idx[name]]
@@ -119,10 +126,10 @@ def _iris_offsets(pts: Sequence, width: int, height: int, idx: Mapping[str, int]
     if up_dir[1] > 0:
         up_dir = -up_dir
     delta = xy("iris") - (a + b) / 2
-    h = float(np.dot(delta, ux)) / (eye_w / 2)
+    h = float(np.dot(delta, ux)) / (eye_w / 2) / IRIS_H_FULL
     v = None
     if float(np.linalg.norm(xy("upper") - xy("lower"))) / eye_w >= MIN_LID_OPEN:
-        v = _clamp(IRIS_V_GAIN * float(np.dot(delta, up_dir)) / (eye_w / 2))
+        v = _clamp(float(np.dot(delta, up_dir)) / (eye_w / 2) / IRIS_V_FULL)
     return _clamp(h), v
 
 
@@ -132,21 +139,28 @@ def _mean(values: Iterable[float | None]) -> float | None:
 
 
 def _blend(bs: Mapping[str, float], names: Sequence[tuple[str, float]]) -> float | None:
-    """Mean of the signed blendshape values that are present (name, sign)."""
-    return _mean(sign * bs[n] for n, sign in names if n in bs)
+    """Signed sum of the blendshape values that are present, e.g. out - in for one eye (None when none is present)."""
+    vals = [sign * bs[n] for n, sign in names if n in bs]
+    return sum(vals) if vals else None
 
 
 def eye_gaze(
     points: Sequence | None, blendshapes: Mapping[str, float], width: int, height: int
 ) -> tuple[float | None, float | None]:
-    """Eye direction (eye_h, eye_v) in -1..1: the mean of the iris offset and the eyeLook* blendshapes.
+    """Eye direction (eye_h, eye_v) in -1..1: a weighted mix of two sources, each first put on a -1..1 scale.
 
-    Iris offset: per eye, the iris centre (landmarks 468 / 473) relative to the midpoint of the eye corners (33-133 /
-    362-263), along the corner line for h and perpendicular to it for v, divided by half the eye width (v times
-    IRIS_V_GAIN), then averaged over both eyes. The lids (159-145 / 386-374) only tell when the eye is closed: measured
-    against the lid midpoint the vertical offset did not follow the blendshapes (the lids move with the gaze). Blendshapes (subject's left eye is on the image right): h =
-    mean(outLeft - inLeft, inRight - outRight), v = mean(upLeft - downLeft, upRight - downRight), all in 0-1 steps, so
-    the result is signed. When only one source exists it is used alone. Both are weighted IRIS_WEIGHT / (1 - IRIS_WEIGHT).
+    Iris source: per eye, the iris centre (landmarks 468 / 473) relative to the midpoint of the eye corners (33-133 /
+    362-263), along the corner line for h and perpendicular to it for v, in units of half the eye width, divided by
+    IRIS_H_FULL / IRIS_V_FULL, then averaged over both eyes. The lids (159-145 / 386-374) only tell when the eye is
+    closed: measured against the lid midpoint, the vertical offset did not follow the blendshapes (the lids move with the
+    gaze).
+
+    Blendshape source (the subject's left eye is on the image right): per eye out - in (h) and up - down (v), averaged
+    over both eyes, divided by BLEND_FULL.
+
+    Mix: IRIS_WEIGHT * iris + (1 - IRIS_WEIGHT) * blendshape, clamped. If a source is missing the other one is used alone;
+    both are on the same normalised scale, so the value does not jump when one drops out (for instance the iris v while
+    the lids narrow).
     """
     iris_h = iris_v = None
     if points is not None and len(points) >= 478:
@@ -165,14 +179,18 @@ def eye_gaze(
             _blend(blendshapes, [("eyeLookUpRight", 1), ("eyeLookDownRight", -1)]),
         ]
     )
+    if bs_h is not None:
+        bs_h = _clamp(bs_h / BLEND_FULL)
+    if bs_v is not None:
+        bs_v = _clamp(bs_v / BLEND_FULL)
 
     def combine(iris, bs):
         if iris is None and bs is None:
             return None
         if iris is None:
-            return _clamp(bs)
+            return bs
         if bs is None:
-            return _clamp(iris)
+            return iris
         return _clamp(IRIS_WEIGHT * iris + (1 - IRIS_WEIGHT) * bs)
 
     return combine(iris_h, bs_h), combine(iris_v, bs_v)
@@ -198,8 +216,10 @@ class VisionModels:
                 pass
 
     @classmethod
-    def load(cls, model_dir: str | None) -> "VisionModels | None":
-        """Load the MediaPipe models from `model_dir`, or return None (one INFO line) when any file is missing or unloadable."""
+    def load(cls, model_dir: str | None, face_min_score: float = FACE_MIN_SCORE) -> "VisionModels | None":
+        """Load the MediaPipe models from `model_dir`, or return None (one INFO line) when any file is missing or unloadable.
+
+        `face_min_score` is the face detector's own cut-off (default FACE_MIN_SCORE, the rules' face_min_score)."""
         files = [LANDMARKER_FILE, DETECTOR_FILE, OBJECT_FILE]
         if not model_dir or not os.path.isdir(model_dir):
             logger.info("proctor video: no vision model directory, server video check off (not checked)")
@@ -210,14 +230,55 @@ class VisionModels:
                         len(missing), len(files))
             return None
         try:
-            return _load_mediapipe(model_dir)
+            return _load_mediapipe(model_dir, face_min_score)
         except Exception as exc:  # corrupt file, mediapipe missing: off, not a crash
             logger.warning("proctor video: vision models failed to load (%s), server video check off (not checked)",
                            type(exc).__name__)
             return None
 
 
-def _load_mediapipe(model_dir: str) -> VisionModels:
+def _unit(v: float) -> float:
+    return max(0.0, min(1.0, v))
+
+
+def faces_from_result(result, width: int, height: int) -> list[FaceBox]:
+    """FaceDetectorResult -> FaceBox list, normalised by the image size and clamped to the frame (0-1, x + w <= 1)."""
+    out = []
+    for det in result.detections:
+        bb = det.bounding_box
+        score = det.categories[0].score if det.categories else 0.0
+        x, y = _unit(bb.origin_x / width), _unit(bb.origin_y / height)
+        w, h = _unit((bb.origin_x + bb.width) / width) - x, _unit((bb.origin_y + bb.height) / height) - y
+        out.append(FaceBox(x, y, max(0.0, w), max(0.0, h), float(score or 0.0)))
+    return out
+
+
+def blendshapes_from_categories(categories) -> dict[str, float]:
+    """A blendshape category list -> {name: score}; entries without a name are skipped."""
+    return {c.category_name: float(c.score or 0.0) for c in categories if c.category_name}
+
+
+def landmarks_from_result(result, width: int, height: int) -> Landmarks | None:
+    """FaceLandmarkerResult -> Landmarks for the first face (yaw/pitch from the matrix, eyes from landmarks + blendshapes).
+
+    None when no face was found. A missing matrix or blendshape list only leaves those parts None / empty.
+    """
+    if not result.face_landmarks:
+        return None
+    matrices = result.facial_transformation_matrixes
+    yaw, pitch = yaw_pitch(matrices[0]) if matrices is not None and len(matrices) else (None, None)
+    bs = blendshapes_from_categories(result.face_blendshapes[0]) if result.face_blendshapes else {}
+    eye_h, eye_v = eye_gaze(result.face_landmarks[0], bs, width, height)
+    return Landmarks(yaw, pitch, eye_h, eye_v)
+
+
+def phone_score_from_result(result) -> float:
+    """ObjectDetectorResult -> the highest "cell phone" score, or 0.0 when there is none."""
+    scores = [c.score for d in result.detections for c in d.categories if c.category_name == PHONE_CATEGORY and c.score]
+    return float(max(scores)) if scores else 0.0
+
+
+def _load_mediapipe(model_dir: str, face_min_score: float = FACE_MIN_SCORE) -> VisionModels:
     import mediapipe as mp
     from mediapipe.tasks.python import BaseOptions, vision
 
@@ -235,7 +296,9 @@ def _load_mediapipe(model_dir: str) -> VisionModels:
         )
     )
     detector = vision.FaceDetector.create_from_options(
-        vision.FaceDetectorOptions(base_options=path(DETECTOR_FILE), running_mode=mode)
+        vision.FaceDetectorOptions(
+            base_options=path(DETECTOR_FILE), running_mode=mode, min_detection_confidence=face_min_score
+        )
     )
     objects = vision.ObjectDetector.create_from_options(
         vision.ObjectDetectorOptions(
@@ -252,27 +315,14 @@ def _load_mediapipe(model_dir: str) -> VisionModels:
 
     def detect_faces(rgb):
         h, w = rgb.shape[:2]
-        out = []
-        for det in detector.detect(image(rgb)).detections:
-            bb = det.bounding_box
-            score = det.categories[0].score if det.categories else 0.0
-            out.append(FaceBox(bb.origin_x / w, bb.origin_y / h, bb.width / w, bb.height / h, float(score)))
-        return out
+        return faces_from_result(detector.detect(image(rgb)), w, h)
 
     def landmark(rgb):
-        res = landmarker.detect(image(rgb))
-        if not res.face_landmarks:
-            return None
         h, w = rgb.shape[:2]
-        yaw, pitch = yaw_pitch(res.facial_transformation_matrixes[0]) if res.facial_transformation_matrixes else (None, None)
-        bs = {c.category_name: float(c.score) for c in res.face_blendshapes[0]} if res.face_blendshapes else {}
-        eye_h, eye_v = eye_gaze(res.face_landmarks[0], bs, w, h)
-        return Landmarks(yaw, pitch, eye_h, eye_v)
+        return landmarks_from_result(landmarker.detect(image(rgb)), w, h)
 
     def detect_phone(rgb):
-        scores = [c.score for d in objects.detect(image(rgb)).detections for c in d.categories
-                  if c.category_name == PHONE_CATEGORY]
-        return float(max(scores)) if scores else 0.0
+        return phone_score_from_result(objects.detect(image(rgb)))
 
     return VisionModels(detect_faces, landmark, detect_phone, (landmarker.close, detector.close, objects.close))
 
@@ -286,28 +336,39 @@ def extract(frames: Iterable[Frame], models: VisionModels, phone_every: int = 4)
     """Run the models over frames lazily; one FrameFeatures per frame. The phone detector runs on frames 0, N, 2N, ...
 
     Faces are not filtered here (the rules do that later). `diff_prev` is the mean abs gray difference to the previous
-    kept frame.
+    kept frame: 0.0 for the first frame, None when the frame size changed. A frame whose models raise is skipped (not
+    yielded); the first such error is logged with its type, and the total is logged at the end, so the run goes on.
     """
     prev_gray: np.ndarray | None = None
-    count = 0
+    count = errors = 0
     for i, fr in enumerate(frames):
-        gray = _gray(fr.rgb)
-        diff = 0.0
-        if prev_gray is not None and prev_gray.shape == gray.shape:
-            diff = float(np.abs(gray.astype(np.int16) - prev_gray.astype(np.int16)).mean())
+        try:
+            gray = _gray(fr.rgb)
+            diff: float | None = 0.0
+            if prev_gray is not None:
+                if prev_gray.shape == gray.shape:
+                    diff = float(np.abs(gray.astype(np.int16) - prev_gray.astype(np.int16)).mean())
+                else:
+                    diff = None
+            lm = models.landmark(fr.rgb)
+            phone = models.detect_phone(fr.rgb) if i % max(1, phone_every) == 0 else None
+            feat = FrameFeatures(
+                ts=fr.ts,
+                brightness=fr.brightness,
+                faces=models.detect_faces(fr.rgb),
+                yaw=lm.yaw if lm else None,
+                pitch=lm.pitch if lm else None,
+                eye_h=lm.eye_h if lm else None,
+                eye_v=lm.eye_v if lm else None,
+                phone_score=phone,
+                diff_prev=diff,
+            )
+        except Exception as exc:  # one bad frame must not end the run
+            errors += 1
+            if errors == 1:
+                logger.warning("proctor video: frame skipped after %s (further errors are only counted)", type(exc).__name__)
+            continue
         prev_gray = gray
-        lm = models.landmark(fr.rgb)
-        phone = models.detect_phone(fr.rgb) if i % max(1, phone_every) == 0 else None
-        yield FrameFeatures(
-            ts=fr.ts,
-            brightness=fr.brightness,
-            faces=models.detect_faces(fr.rgb),
-            yaw=lm.yaw if lm else None,
-            pitch=lm.pitch if lm else None,
-            eye_h=lm.eye_h if lm else None,
-            eye_v=lm.eye_v if lm else None,
-            phone_score=phone,
-            diff_prev=diff,
-        )
         count += 1
-    logger.info("proctor video: features for %d frames", count)
+        yield feat
+    logger.info("proctor video: features for %d frames, %d skipped on errors", count, errors)
