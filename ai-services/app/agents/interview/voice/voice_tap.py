@@ -360,15 +360,14 @@ class VoiceTap:
             self._sensor_add(VoiceSegment(start_ts, speech_s, kind, np.zeros(1, dtype=np.float32)))
             return
         job = _Job(kind, start_ts, speech_s, frames, skip_s, min(speech_s, MAX_EMBED_S))
-        if len(self._jobs) + len(self._held) >= self._max_queue:
-            if not self._jobs:  # only the hold fills it, the embedder is idle: release, never drop (the new one is held below)
-                self._release_held()
-            else:  # the embedder is behind: the oldest queued check is lost
-                self._jobs.popleft()
-                self._dropped += 1
-                if self._dropped == 1:
-                    logger.warning("voice check: embedding queue full, dropping the oldest segment (max %d)",
-                                   self._max_queue)
+        while self._jobs and len(self._jobs) + len(self._held) >= self._max_queue:  # the embedder is behind: oldest lost
+            self._jobs.popleft()
+            self._dropped += 1
+            if self._dropped == 1:
+                logger.warning("voice check: embedding queue full, dropping the oldest segment (max %d)",
+                               self._max_queue)
+        if len(self._held) >= self._max_queue:  # only the hold fills it, the embedder is idle: release, never drop
+            self._release_held()  # (at most max_queue jobs plus the new one below: the next submit trims it)
         if self._defer_s > 0.0 and not self._agent_now:
             self._held.append(job)
             self._deadline = asyncio.get_running_loop().time() + self._defer_s  # the newest hold pushes it back for all

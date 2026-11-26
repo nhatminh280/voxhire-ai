@@ -810,7 +810,18 @@ async def test_held_segments_count_toward_the_queue_bound_when_the_embedder_is_b
     for _ in range(2):  # the embedder is really behind: the oldest queued check is lost, the hold is kept
         t = _region(tap, t + 1.0)
     assert len(tap._jobs) + len(tap._held) == 3 and tap._dropped == 2
+    for _ in range(20):  # a blocked / hung embedder: queued + held must stay bounded however many more arrive
+        t = _region(tap, t + 1.0)
+        assert len(tap._jobs) + len(tap._held) <= 3 + 1  # max_queue, +1 for the one transient job right after a release
+    queued = len(tap._jobs) + len(tap._held)
     gate.set()
+    tap.agent_frame(_frames(0.02)[0])  # the AI speaks: whatever is held goes to the worker
+    await _settle(tap)
+    assert not tap._jobs and not tap._held and tap._timer is None
+    assert len(embedder.calls) == 1 + queued and len(sensor.segs) == 1 + queued  # everything left is embedded
+    assert len(embedder.calls) + tap._dropped == 1 + 2 + 1 + 2 + 20  # every region is either embedded or counted as dropped
+    await asyncio.sleep(0.05)
+    assert len(embedder.calls) == 1 + queued  # and nothing grows afterwards
     await tap.aclose()
 
 
