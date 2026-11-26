@@ -78,7 +78,7 @@ def test_one_dropped_frame_does_not_split_multiple_faces():
 
 
 def test_static_second_face():
-    s = Stream().warm().add(40.0, faces=[MAIN, SECOND]).add(2.0)
+    s = Stream().add(40.0, faces=[MAIN, SECOND]).add(2.0)  # the poster is there from the first frame
     ev = only(detect(s.frames), "multiple_faces")
     assert ev.details["static"] is True and ev.counted is False
 
@@ -349,8 +349,8 @@ def test_accepts_a_generator():
 
 def test_rules_are_tunable_and_frozen():
     r = VideoRules()
-    assert (r.face_min_h, r.face_min_score, r.multi_face_min_s, r.static_face_s, r.static_face_move) == (
-        0.08, 0.6, 2.0, 30.0, 0.02)
+    assert (r.face_min_h, r.face_min_score, r.multi_face_min_s, r.static_face_s, r.static_face_move_rel,
+            r.static_face_first_s) == (0.08, 0.6, 2.0, 30.0, 0.15, 10.0)
     assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.5, 2, 3)
     assert (r.gaze_baseline_s, r.gaze_yaw_deg, r.gaze_pitch_deg, r.eye_h_thresh, r.eye_v_thresh) == (
         60.0, 28.0, 22.0, 0.35, 0.35)
@@ -376,7 +376,7 @@ def counted(events, kind):
 # ---------- C1: static faces per track ----------
 
 def test_poster_with_candidate_dropouts_gives_no_counted_event():
-    s = Stream().warm(10)
+    s = Stream()
     for _ in range(6):  # the candidate's face drops for 1 s every 15 s; the poster never moves
         s.add(15.0, faces=[MAIN, POSTER]).add(1.0, faces=[POSTER], **NOPOSE)
     ev = detect(s.frames)
@@ -386,7 +386,7 @@ def test_poster_with_candidate_dropouts_gives_no_counted_event():
 
 def test_poster_larger_than_the_face_gives_no_counted_event():
     big = FaceBox(0.70, 0.10, 0.30, 0.45, 0.95)
-    s = Stream().warm(10)
+    s = Stream()
     for i in range(40):  # the candidate sways, the poster is larger than their face
         s.add(1.0, faces=[FaceBox(0.30 + 0.05 * (i % 2), 0.25, 0.25, 0.35, 0.95), big])
     assert counted(detect(s.frames), "multiple_faces") == []
@@ -394,7 +394,7 @@ def test_poster_larger_than_the_face_gives_no_counted_event():
 
 def test_poster_of_similar_size_gives_no_counted_event():
     sim = FaceBox(0.70, 0.10, 0.30, 0.40, 0.95)
-    s = Stream().warm(10)
+    s = Stream()
     for i in range(40):  # the sort order of the two sizes flips from frame to frame
         s.add(1.0, faces=[FaceBox(0.35, 0.25, 0.29 + 0.02 * (i % 2), 0.40, 0.95), sim])
     assert counted(detect(s.frames), "multiple_faces") == []
@@ -409,30 +409,39 @@ def test_moving_second_person_is_still_counted_with_a_still_candidate():
 
 
 def test_real_person_next_to_a_poster_is_counted_for_their_part_only():
-    s = Stream().warm().add(40.0, faces=[MAIN, POSTER])  # a poster for 40 s (t = 60..100)
+    s = Stream()
+    for i in range(100):  # a poster from the first frame; the candidate sways slowly across the frame
+        s.add(1.0, faces=[FaceBox(0.10 + 0.004 * i, 0.25, 0.30, 0.40, 0.95), POSTER])
     for i in range(8):  # then a person walks in for 2 s at t = 100 (three faces)
         s.add(DT, faces=[MAIN, POSTER, FaceBox(0.05 + 0.02 * i, 0.3, 0.15, 0.2, 0.9)])
     s.add(2.0)
     ev = counted(detect(s.frames), "multiple_faces")
-    assert len(ev) == 1 and ev[0].start_ts == pytest.approx(100.0) and ev[0].end_ts == pytest.approx(101.75) and ev[0].details["static"] is False
+    assert len(ev) == 1 and ev[0].start_ts == pytest.approx(100.0) and ev[0].end_ts == pytest.approx(101.75)
+    assert ev[0].details["static"] is False
 
 
 def test_poster_present_exactly_static_face_s():
-    s = Stream().warm().add(30.0, faces=[MAIN, POSTER]).add(2.0)
-    assert only(detect(s.frames), "multiple_faces").details["static"] is True
-    s = Stream().warm().add(29.75, faces=[MAIN, POSTER]).add(2.0)
-    assert only(detect(s.frames), "multiple_faces").details["static"] is False
+    def run(seconds):
+        s = Stream()
+        for i in range(int(seconds / DT)):  # the candidate sways (not static); the poster is there from the first frame
+            s.add(DT, faces=[FaceBox(0.10 + 0.002 * i, 0.25, 0.30, 0.40, 0.95), POSTER])
+        for i in range(8):
+            s.add(DT, faces=[FaceBox(0.10 + 0.002 * (i + int(seconds / DT)), 0.25, 0.30, 0.40, 0.95)])
+        return only(detect(s.frames), "multiple_faces").details["static"]
+    assert run(30.0) is True
+    assert run(29.75) is False
 
 
 def test_static_drift_is_strictly_below_the_limit():
-    # centres alternate between 0.25 and 0.375 (median 0.3125, drift exactly 0.0625 = the limit): not static.
-    rules = replace(VideoRules(), static_face_move=0.0625, static_match_dist=0.2)
-    s = Stream().warm()
-    for i in range(40):
-        s.add(1.0, faces=[MAIN, FaceBox(0.1875 if i % 2 == 0 else 0.3125, 0.6, 0.125, 0.2, 0.9)])
+    # The second face (h 0.25) alternates between centres 0.25 and 0.375 (median 0.3125): drift 0.0625 = 0.25 of its height.
+    rules = replace(VideoRules(), static_face_move_rel=0.25, static_match_dist=0.2)
+    s = Stream()
+    for i in range(40):  # the candidate drifts across the frame (not static); the other face is there from the start
+        s.add(1.0, faces=[FaceBox(0.45 + 0.00625 * i, 0.25, 0.30, 0.30, 0.95),
+                          FaceBox(0.1875 if i % 2 == 0 else 0.3125, 0.6, 0.125, 0.25, 0.9)])
     assert only(detect(s.frames, rules), "multiple_faces").details["static"] is False
-    rules = replace(rules, static_face_move=0.0626)
-    assert only(detect(s.frames, rules), "multiple_faces").details["static"] is True
+    ev = only(detect(s.frames, replace(rules, static_face_move_rel=0.2501)), "multiple_faces")
+    assert ev.details["static"] is True
 
 
 # ---------- I1: gaze entry ----------
@@ -667,3 +676,90 @@ def test_confidence_exactly_half_is_counted():
     assert ev.confidence == 0.5 and ev.counted is True
     rules = replace(rules, counted_min_conf=0.51)
     assert only(detect(s.frames, rules), "phone_detected").counted is False
+
+
+# ================= fix round 2 =================
+def sway(i):
+    """The candidate's box drifting slowly across the frame (not a static track)."""
+    return FaceBox(0.10 + 0.002 * i, 0.25, 0.30, 0.40, 0.95)
+
+
+def test_seated_accomplice_appearing_late_is_counted():
+    s = Stream().warm(120.0)  # the candidate alone (and perfectly still) for two minutes
+    for i in range(240):  # 60 s: a quiet small face (h 0.10) jittering +-0.016, first seen at t = 120
+        x = 0.78 + (0.016 if i % 2 else -0.016)
+        s.add(DT, faces=[MAIN, FaceBox(x, 0.30, 0.08, 0.10, 0.9)])
+    ev = only(detect(s.frames), "multiple_faces")
+    assert ev.counted and ev.details["static"] is False
+    assert ev.start_ts == pytest.approx(120.0) and ev.end_ts == pytest.approx(179.75)
+
+
+def test_perfectly_still_candidate_with_a_longer_stay_of_the_accomplice_is_a_known_limit():
+    # The candidate was alone for less than half of their time in view, so a perfectly still candidate looks like a
+    # poster too and the late accomplice is the only face left. Documented limit (Task 7 measures on real data).
+    s = Stream().warm(60.0)
+    for i in range(480):
+        s.add(DT, faces=[MAIN, FaceBox(0.78, 0.30, 0.08, 0.10, 0.9)])
+    assert only(detect(s.frames), "multiple_faces").counted is False
+
+
+def test_accomplice_present_from_the_start_with_small_live_jitter_is_counted():
+    # relative drift: +-0.016 of the frame on a face 0.10 high is 0.16 of its height, not a poster (limit 0.15).
+    s = Stream()
+    for i in range(480):
+        x = 0.78 + (0.016 if i % 2 else -0.016)
+        s.add(DT, faces=[sway(i // 4), FaceBox(x, 0.30, 0.08, 0.10, 0.9)])
+    ev = only(detect(s.frames), "multiple_faces")
+    assert ev.counted and ev.details["static"] is False
+
+
+def test_poster_present_from_the_start_stays_uncounted_even_with_detector_jitter():
+    s = Stream()
+    for i in range(480):
+        x = 0.75 + (0.002 if i % 2 else -0.002)
+        s.add(DT, faces=[sway(i // 4), FaceBox(x, 0.30, 0.15, 0.20, 0.9)])
+    ev = only(detect(s.frames), "multiple_faces")
+    assert ev.counted is False and ev.details["static"] is True
+
+
+def test_a_poster_that_first_appears_late_is_not_static():
+    # Known design choice: a face that shows up more than static_face_first_s after the first face is a person who
+    # walked in (or a photo held up), so it is counted.
+    s = Stream().warm().add(40.0, faces=[MAIN, POSTER]).add(2.0)
+    assert only(detect(s.frames), "multiple_faces").counted is True
+
+
+def test_very_still_accomplice_from_the_start_is_uncounted_known_limit():
+    s = Stream().add(60.0, faces=[MAIN, SECOND]).add(2.0)  # both faces perfectly still from the first frame
+    ev = only(detect(s.frames), "multiple_faces")
+    assert ev.details["static"] is True and ev.counted is False
+
+
+# ---------- N2: short down-glances add up ----------
+
+def test_short_down_glances_add_up_to_a_sustained_event():
+    s = Stream().warm()
+    for _ in range(86):  # 2 s down / 1.5 s up for 5 min: no single glance reaches the 3 s entry
+        s.add(2.0, pitch=-30.0).add(1.5)
+    ev = detect(s.frames)
+    assert "gaze_down" not in kinds(ev)
+    sus = only(ev, "gaze_down_sustained")
+    assert sus.counted and sus.details["reasons"] == ["frequent"] and sus.details["down_s"] >= 60.0
+    assert sus.confidence == 1.0
+
+
+def test_honest_typist_down_glances_give_nothing():
+    s = Stream().warm()
+    for _ in range(60):  # 0.5 s down every 10 s for 10 min: 5 %
+        s.add(0.5, pitch=-30.0).add(9.5)
+    assert detect(s.frames) == []
+
+
+def test_down_glances_at_just_under_and_at_the_fraction():
+    def run(down_s):
+        s = Stream().warm()
+        for _ in range(40):  # 40 cycles of 10 s = 400 s
+            s.add(down_s, pitch=-30.0).add(10.0 - down_s)
+        return kinds(detect(s.frames))
+    assert run(1.75) == []  # 17.5 % of every window
+    assert run(2.0) == ["gaze_down_sustained"]  # exactly 20 %

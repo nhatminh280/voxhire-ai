@@ -38,8 +38,13 @@ class VideoRules:
     face_min_score: float = 0.6  # (Claude chọn) ... and with at least this detector score
     multi_face_min_s: float = 2.0  # (Claude chọn) two or more faces for at least this long make an event
     static_face_s: float = 30.0  # (Claude chọn) a face track present this long and hardly moving is a poster
-    static_face_move: float = 0.02  # (Claude chọn) its 90th-percentile centre drift must stay below this (frame fractions)
-    static_match_dist: float = 0.04  # (Claude chọn) = 2 x static_face_move: max centre jump between frames of one track
+    static_face_move_rel: float = 0.15  # (Claude chọn) its 90th-percentile centre drift, divided by its median face height,
+    #                                     must stay below this. Relative, not absolute: a distant live face is small, and
+    #                                     2 % of the frame is within what a seated person holds; a poster's drift is
+    #                                     detector jitter only (about 0.02 of its height), a live head 0.1-0.2.
+    static_face_first_s: float = 10.0  # (Claude chọn) a track first seen more than this after the first face frame of the
+    #                                    phase is never static: a poster is there from the start, a person walks in
+    static_match_dist: float = 0.04  # (Claude chọn) max centre jump (frame fractions) between frames of one track
     static_size_ratio: float = 2.0  # (Claude chọn) a face joins a track only if its height is within this ratio
     static_drift_pct: float = 90.0  # (Claude chọn) percentile of the drift used (robust against a few jittery frames)
     static_track_keep_s: float = 60.0  # (Claude chọn) a short track unseen this long is dropped (keeps matching cheap)
@@ -252,11 +257,12 @@ class _Track:
     def __init__(self, tid: int, box: FaceBox):
         self.id, self.h = tid, box.h
         self.cx, self.cy = _center(box)
-        self.last_ts = 0.0
+        self.first_ts = self.last_ts = 0.0
         self.presence_s = 0.0
         self.frames = 0
         self.sole = 0  # frames where it was the only valid face
         self.centers: list[tuple[float, float]] = []
+        self.heights: list[float] = []
 
 
 class _MultipleFaces(_SegmentRule):
@@ -265,9 +271,11 @@ class _MultipleFaces(_SegmentRule):
 
     Static faces (posters): every valid face is linked into a track by nearest centre (within static_match_dist and a
     height ratio of static_size_ratio, size order irrelevant). A track is a poster when it is present >= static_face_s,
-    its static_drift_pct percentile of centre drift (Chebyshev, from its median centre) is < static_face_move, and it was
-    NOT mostly the only face in the frame (>= static_candidate_sole_frac of its time: that is the still candidate). This is
-    judged over the whole session in `finish`. Each raw event is then re-cut on the faces left after removing poster
+    its static_drift_pct percentile of centre drift (Chebyshev, from its median centre) divided by its median face height is
+    < static_face_move_rel, it first appeared within static_face_first_s of the phase's first face frame, and it was NOT
+    mostly the only face in the frame (>= static_candidate_sole_frac of its time: that is the still candidate). This is
+    judged over the whole session in `finish`. Known limit: an accomplice who is in view from the start and holds still is
+    indistinguishable from a poster and is reported uncounted. Each raw event is then re-cut on the faces left after removing poster
     tracks: the parts with >= 2 left are normal counted events; if none is left but posters were involved, the raw event is
     reported with details.static=True, counted False.
     """
@@ -279,11 +287,14 @@ class _MultipleFaces(_SegmentRule):
         self._next_id = 0
         self._ids: dict[float, list[tuple[int, FaceBox]]] = {}  # frames with 2+ valid faces: (track id, box)
         self._raw: list[_Span] = []
+        self._first_face_ts: float | None = None  # the phase's first frame with a valid face
 
     def condition(self, f):
         return len(_valid_faces(f, self.rules)) >= 2
 
     def feed(self, f, period):
+        if self._first_face_ts is None and _valid_faces(f, self.rules):
+            self._first_face_ts = f.ts
         pairs = self._assign(f, _valid_faces(f, self.rules), period)
         if len(pairs) >= 2:
             self._ids[f.ts] = pairs
@@ -315,6 +326,7 @@ class _MultipleFaces(_SegmentRule):
                 t = by_id[link[fi]]
             else:
                 t = _Track(self._next_id, b)
+                t.first_ts = f.ts
                 self._next_id += 1
                 self._tracks.append(t)
             t.cx, t.cy = _center(b)
@@ -323,6 +335,7 @@ class _MultipleFaces(_SegmentRule):
             t.frames += 1
             t.sole += len(faces) == 1
             t.centers.append((t.cx, t.cy))
+            t.heights.append(b.h)
             pairs.append((t.id, b))
         return pairs
 
@@ -334,9 +347,11 @@ class _MultipleFaces(_SegmentRule):
         for t in self._tracks:
             if t.presence_s < r.static_face_s - _EPS or t.sole >= r.static_candidate_sole_frac * t.frames:
                 continue
+            if self._first_face_ts is None or t.first_ts - self._first_face_ts > r.static_face_first_s + _EPS:
+                continue  # it walked in after the start: not a poster
             mx, my = median(c[0] for c in t.centers), median(c[1] for c in t.centers)
             drift = _percentile([max(abs(c[0] - mx), abs(c[1] - my)) for c in t.centers], r.static_drift_pct)
-            if drift < r.static_face_move:
+            if t.heights and drift / median(t.heights) < r.static_face_move_rel:
                 ids.add(t.id)
         return ids
 
@@ -530,6 +545,7 @@ class _Gaze(_Rule):
         self._ready = False
         self._mode = "default"
         self._down: list[_Down] = []
+        self._down_frames: list[tuple[float, float]] = []  # (ts, period) of every off-and-down frame, however short its run
 
     def _look(self, f: FrameFeatures) -> tuple[bool | None, str | None]:
         r, (by, bp, bh, bv) = self.rules, self._base
@@ -552,7 +568,10 @@ class _Gaze(_Rule):
         return True, "up" if ratio > 0 else "down"
 
     def _step(self, f, period):
-        span = self.segs.feed(f, period, self._look(f)[0])
+        hit, direction = self._look(f)
+        if hit and direction == "down":
+            self._down_frames.append((f.ts, period))
+        span = self.segs.feed(f, period, hit)
         if span:
             self._close(span)
 
@@ -662,44 +681,41 @@ class _Gaze(_Rule):
                 self._down.append(_Down(ev.start_ts, ev.end_ts, ev.confidence, [f.ts for f in hits]))
 
     def _sustained(self) -> None:
-        """gaze_down_sustained from the gaze_down events: one long look, or a large share of a rolling window."""
-        r, downs = self.rules, self._down
-        if not downs:
-            return
+        """gaze_down_sustained: one gaze_down >= gaze_down_long_s, or down time >= gaze_down_frac of any rolling
+        gaze_down_window_s. The window sums the period of every off-and-down frame (not only frames inside an entered
+        gaze_down event), so many short glances down add up. Overlapping triggers merge into one event. Confidence: the
+        entered event's own confidence for a "long" trigger; 1.0 when a "frequent" trigger is involved (every counted
+        frame met the down condition)."""
+        r, frames = self.rules, self._down_frames
         pad = r.frame_period_s
-        episodes = []  # [start, end, reasons, member indexes]
-        for i, d in enumerate(downs):
+        episodes: list[list] = []  # [start, end, reasons, confidences of long members]
+        for d in self._down:
             if d.end - d.start + pad >= r.gaze_down_long_s - _EPS:
-                episodes.append([d.start, d.end, {"long"}, {i}])
+                episodes.append([d.start, d.end, {"long"}, [d.confidence]])
         need = r.gaze_down_frac * r.gaze_down_window_s
-        for i, d in enumerate(downs):
-            w_end = d.end + pad
-            w_start = w_end - r.gaze_down_window_s
-            members, total = set(), 0.0
-            for j in range(i + 1):
-                e = downs[j]
-                part = min(e.end + pad, w_end) - max(e.start, w_start)
-                if part > 0:
-                    members.add(j)
-                    total += part
+        lo, total = 0, 0.0  # frames[lo:i + 1] are the down frames inside the window ending at frame i
+        for i, (ts, period) in enumerate(frames):
+            total += period
+            w_start = ts + period - r.gaze_down_window_s
+            while frames[lo][0] < w_start - _EPS:
+                total -= frames[lo][1]
+                lo += 1
             if total >= need - _EPS:
-                start = max(w_start, min(downs[j].start for j in members))
-                episodes.append([start, d.end, {"frequent"}, members])
+                episodes.append([frames[lo][0], ts, {"frequent"}, []])
         episodes.sort(key=lambda e: e[0])
         merged: list[list] = []
         for ep in episodes:
             if merged and ep[0] <= merged[-1][1] + _EPS:
                 m = merged[-1]
-                m[1], m[2], m[3] = max(m[1], ep[1]), m[2] | ep[2], m[3] | ep[3]
+                m[1], m[2], m[3] = max(m[1], ep[1]), m[2] | ep[2], m[3] + ep[3]
             else:
                 merged.append(ep)
-        for start, end, reasons, members in merged:
-            ms = [downs[j] for j in sorted(members)]
-            hits = [t for m in ms for t in m.hits if start - _EPS <= t <= end + _EPS]
-            conf = sum(m.confidence for m in ms) / len(ms)
-            down_s = sum(m.end - m.start + pad for m in ms)
-            self.out.append(_event(r, "gaze_down_sustained", start, end, hits, conf, self.count_sustained_down,
-                                   {"reasons": sorted(reasons), "down_s": round(down_s, 2), "events": len(ms)}))
+        for start, end, reasons, confs in merged:
+            inside = [(t, p) for t, p in frames if start - _EPS <= t <= end + _EPS]
+            conf = 1.0 if "frequent" in reasons or not confs else sum(confs) / len(confs)
+            self.out.append(_event(r, "gaze_down_sustained", start, end, [t for t, _ in inside], conf,
+                                   self.count_sustained_down,
+                                   {"reasons": sorted(reasons), "down_s": round(sum(p for _, p in inside), 2)}))
 
 
 # ---------------------------------------------------------------- entry point
