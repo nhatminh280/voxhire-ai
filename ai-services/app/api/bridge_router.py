@@ -30,7 +30,8 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
-# One server check of a proctored phase (decode up to ~an hour of video): the backend's own timeout is 15 minutes too
+# One server check of a proctored phase (decode up to ~an hour of video). The backend waits 960 s, so the route answers 503
+# (at 900 s, queue time included) 60 s before the backend gives up
 ANALYZE_TIMEOUT_S = 900.0
 _POOL: AnalyzePool | None = None
 
@@ -42,6 +43,14 @@ def _analyze_pool() -> AnalyzePool:
         voice = settings.proctor_voice_model if settings.proctor_voice_check else ""
         _POOL = AnalyzePool(model_dir=settings.proctor_vision_model_dir, voice_model=voice)
     return _POOL
+
+
+def close_analyze_pool() -> None:
+    """Stop the worker process of the proctor-analyze route, if one was started (app shutdown)."""
+    global _POOL
+    pool, _POOL = _POOL, None
+    if pool is not None:
+        pool.close()
 
 
 def require_bridge_key(x_service_key: str | None = Header(None)) -> None:

@@ -19,9 +19,18 @@ def fake_analyze(req, media_root, models, embedder, rules=None) -> AnalyzeResult
         os._exit(1)
     if req.session_id == "slow":
         time.sleep(60)
+    if req.session_id == "hold":
+        time.sleep(3.0)
     if req.session_id == "boom":
         raise RuntimeError("fake failure")
     t0 = time.time()
     time.sleep(0.3)
     return _result(req, pid=os.getpid(), t0=t0, t1=time.time(), models=models is not None, embedder=embedder is not None,
                    media_root=media_root, affinity=len(os.sched_getaffinity(0)))
+
+
+def child_threads() -> dict:
+    """Runs in the child: the affinity of EVERY thread, and the BLAS thread counts it was spawned with."""
+    tids = [int(t) for t in os.listdir("/proc/self/task")]
+    return {"affinities": [len(os.sched_getaffinity(t)) for t in tids],
+            "env": {k: os.environ.get(k) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")}}

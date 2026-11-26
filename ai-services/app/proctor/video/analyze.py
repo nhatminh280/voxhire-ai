@@ -15,8 +15,9 @@ verdict for each browser gaze_away / multiple_faces event, what was and was not 
   valid faces. The padded window only adds context: the event's own [start, end] must hold frames worth at least
   `check_min_cover` of its duration, else the verdict is "unknown" (also with no models, no frames, too few measurable
   frames). The "not_seen" confidence is scaled by the share of the event that was covered.
-- `not_checked`: "server_video" when the vision models are missing or the video pass failed; "server_audio" in OA when
-  the voice embedder is missing, no part had decodable audio or the audio pass failed; "server_voice_enrol" in OA when
+- `not_checked`: "server_video" when the vision models are missing or the video pass failed; in OA, "server_audio" when no part
+  had decodable audio or the audio pass failed (nothing about speech was checked); "server_voice" when audio was decoded but
+  the voice embedder is missing (`speech_during_oa` still runs, `other_voice` could not be judged); "server_voice_enrol" when
   there was an embedder and audio but the candidate's voice was never learned (too little speech): other voices could
   not be judged.
 - `details.spans_gap = True` on an event whose time covers a hole between declared parts (it includes unrecorded time).
@@ -229,8 +230,6 @@ def analyze_session(req: AnalyzeRequest, media_root: str, models: VisionModels |
     aud: audio.AudioResult | None = None
     if models is None:
         not_checked.append("server_video")
-    if oa and embedder is None:
-        not_checked.append("server_audio")
 
     def run_audio() -> audio.AudioResult | None:
         try:
@@ -246,9 +245,11 @@ def analyze_session(req: AnalyzeRequest, media_root: str, models: VisionModels |
         aud = audio_f.result() if audio_f is not None else None
     if video is not None and not video.ok:
         not_checked.append("server_video")
-    if oa and (aud is None or aud.parts_read == 0) and "server_audio" not in not_checked:
+    if oa and (aud is None or aud.parts_read == 0):
         not_checked.append("server_audio")  # the pass failed, or no part had decodable audio: not "checked, no speech"
-    if oa and aud is not None and aud.parts_read > 0 and embedder is not None and not aud.enrolled:
+    elif oa and embedder is None:
+        not_checked.append("server_voice")  # speech was checked (speech_during_oa), other voices could not be judged
+    elif oa and not aud.enrolled:
         not_checked.append("server_voice_enrol")  # the candidate's voice was never learned: other voices not judged
 
     events = recording_gaps(req, rules)

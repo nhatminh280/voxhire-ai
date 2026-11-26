@@ -186,7 +186,7 @@ def test_oa_speech(tmp_path):
     assert len(speech) == 6
     assert abs(speech[0].start_ts - (T0 + 1.0)) < 0.7  # absolute: part start + offset in the recording
     assert all(e.counted and e.confidence == 0.6 and e.end_ts - e.start_ts >= 2.0 for e in speech)
-    assert "server_audio" in res.coverage.not_checked  # no embedder: no voice check
+    assert res.coverage.not_checked == ["server_voice"]  # audio was checked (speech events), no embedder: no voice check
     assert not kinds(res, "other_voice")
 
 

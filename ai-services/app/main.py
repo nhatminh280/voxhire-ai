@@ -6,10 +6,12 @@ Port 8001:
   /mcp/*                 ← MCP/SSE, called by the Interview Agent (LLM) during an interview
 """
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.api.assignment_router import router as assignment_router
-from app.api.bridge_router import router as bridge_router
+from app.api.bridge_router import close_analyze_pool, router as bridge_router
 from app.api.coding_assistant_router import router as coding_assistant_router
 from app.api.hr_assist_router import router as hr_assist_router
 from app.api.inspector_router import router as inspector_router
@@ -23,7 +25,15 @@ from app.observability import setup_observability
 # any agent is created so every LLM/tool call is traced.
 setup_observability()
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Nothing to start; on shutdown stop the proctor-analyze worker process so the stop does not wait for it."""
+    yield
+    close_analyze_pool()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="VoxHire AI Services",
     description="Planning Agent (REST) + Interview Agent tools (MCP)",
     version="0.1.0",

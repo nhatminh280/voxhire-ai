@@ -135,29 +135,69 @@ def test_two_requests_never_run_at_once(http):
 
 
 def test_child_is_pinned_to_two_cpus(http):
-    if not hasattr(os, "sched_getaffinity"):
-        pytest.skip("no sched_setaffinity here")
-    http.post(URL, json=body(), headers=HEAD)
+    if not hasattr(os, "sched_getaffinity") or not os.path.isdir("/proc/self/task"):
+        pytest.skip("no per-thread affinity here")
+    http.post(URL, json=body(), headers=HEAD)  # the child exists and has run an analysis
     ex = bridge_router._POOL._executor()
-    got = ex.submit(os.sched_getaffinity, 0).result(30)
-    assert len(got) == min(2, len(os.sched_getaffinity(0)))
+    got = ex.submit(proctor_fakes.child_threads).result(30)
+    want = min(2, len(os.sched_getaffinity(0)))
+    assert len(got["affinities"]) > 1  # numpy / BLAS threads exist beside the main one
+    assert set(got["affinities"]) == {want}, got["affinities"]  # EVERY thread, not only the main one
+    assert set(got["env"].values()) == {"2"}
     d = http.post(URL, json=body(), headers=HEAD).json()["new_events"][0]["details"]
-    assert d["affinity"] == len(got)
+    assert d["affinity"] == want
 
 
 def test_pin_cpus_unit(monkeypatch):
     calls = []
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {5, 3, 9, 1})
-    monkeypatch.setattr(os, "sched_setaffinity", lambda pid, cpus: calls.append(set(cpus)))
+    monkeypatch.setattr(os, "sched_setaffinity", lambda pid, cpus: calls.append((pid, set(cpus))))
+    real_listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda p: ["11", "12", "13"] if p == "/proc/self/task" else real_listdir(p))
     pool_mod.pin_cpus(2)
-    assert calls == [{1, 3}]  # the first two allowed
+    assert calls == [(11, {1, 3}), (12, {1, 3}), (13, {1, 3})]  # the first two allowed, on every thread
     monkeypatch.delattr(os, "sched_setaffinity")
     pool_mod.pin_cpus(2)  # a platform without it: no error
 
 
+def test_parent_blas_env_is_left_alone(monkeypatch):
+    monkeypatch.setenv("OMP_NUM_THREADS", "7")
+    monkeypatch.delenv("MKL_NUM_THREADS", raising=False)
+    with pool_mod._child_env(2):
+        assert os.environ["OMP_NUM_THREADS"] == "2" and os.environ["MKL_NUM_THREADS"] == "2"
+    assert os.environ["OMP_NUM_THREADS"] == "7" and "MKL_NUM_THREADS" not in os.environ
+
+
+def test_queued_request_gives_up_at_its_deadline_and_the_running_one_completes(http, monkeypatch):
+    http.post(URL, json=body("warm"), headers=HEAD)  # the child is up: spawn time must not count
+    box = {}
+    first = threading.Thread(target=lambda: box.update(r=http.post(URL, json=body("hold"), headers=HEAD)))
+    monkeypatch.setattr(bridge_router, "ANALYZE_TIMEOUT_S", 30.0)
+    first.start()  # the "hold" analysis takes 3 s and has plenty of budget
+    time.sleep(0.5)
+    monkeypatch.setattr(bridge_router, "ANALYZE_TIMEOUT_S", 1.0)  # the queued one has only 1 s in all
+    t0 = time.monotonic()
+    queued = http.post(URL, json=body("ok"), headers=HEAD)
+    waited = time.monotonic() - t0
+    assert queued.status_code == 503 and 0.8 < waited < 2.0, waited
+    first.join(30)
+    assert box["r"].status_code == 200  # the waiter never touched the running child
+    assert http.post(URL, json=body("ok"), headers=HEAD).status_code == 200
+
+
+def test_close_analyze_pool(http):
+    http.post(URL, json=body(), headers=HEAD)
+    procs = list(bridge_router._POOL._executor()._processes.values())
+    bridge_router.close_analyze_pool()
+    assert bridge_router._POOL is None
+    for p in procs:
+        p.join(5)
+        assert not p.is_alive()
+
+
 def test_long_session_bounded(tmp_path):
     """20 minutes at 4 fps through analyze_session with fake detectors: decode + features + rules, in one pass.
-    Bound (stated): under 150 s wall on this machine with the 2-thread limit (measured ~ a quarter of that)."""
+    Bound (stated): under 30 s wall (measured ~3 s here). It says nothing about real MediaPipe cost."""
     minutes = 20
     make_webm(tmp_path / "long.webm", [i * 0.25 for i in range(minutes * 60 * 4)], size=(160, 120))
     req = AnalyzeRequest(session_id="long", phase="interview", started_at=T0, ended_at=T0 + minutes * 60,
@@ -166,4 +206,4 @@ def test_long_session_bounded(tmp_path):
     res = analyze_session(req, str(tmp_path), fake_models(), None)
     wall = time.perf_counter() - t0
     assert res.coverage.analyzed_s >= minutes * 60 - 2
-    assert wall < 150, wall
+    assert wall < 30, wall
