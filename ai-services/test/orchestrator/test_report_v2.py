@@ -20,6 +20,8 @@ from app.contracts import (
     ProctorCheckpoints,
     QuestionScore,
     Recommendation,
+    ReportCriterion,
+    ReportOverall,
     ReportV2,
     ReviewSubmitted,
     ScoreCard,
@@ -32,6 +34,7 @@ from app.contracts import (
     TurnPart,
 )
 from app.agents.inspector.domain.report import build_markdown
+from app.contracts.report_v2 import score_100
 from app.orchestrator.adapters.mock import mock_ports
 from app.orchestrator.background.webhooks import build_webhooks
 from app.orchestrator.evidence_pack import build_evidence, inspector_content
@@ -912,3 +915,60 @@ def test_fallback_markdown_shows_criterion_scores_with_two_decimals_and_no_quest
     report = _with_threshold(3.0, technical_depth=3.25, problem_solving=3.25, communication=3.25)
     assert "3.25/5" in report.markdown.vi and "3.2/5" not in report.markdown.vi.replace("3.25/5", "")
     assert "Câu hỏi" not in _scored_report(None, mode="quan_sat", asked=(None, None)).markdown.vi
+
+
+# ----- score_100: the 0-100 view for the team's BE ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("score, expected", [(4.2, 84), (0, 0), (0.0, 0), (5, 100), (2.5, 50), (3.0, 60), (1.0, 20)])
+def test_score_100_is_the_score_on_a_hundred_scale(score, expected):
+    assert score_100(score) == expected
+    assert ReportCriterion(key="k", score=score, weight=0.5).score_100 == expected
+    assert ReportOverall(score=score).score_100 == expected
+
+
+def test_a_built_report_carries_score_100_next_to_every_0_5_score_which_stays():
+    report = _graded_report_ctx(_card(technical_depth=4.2, problem_solving=2.5, communication=3.0)).report_v2
+    by = {c.key: c for c in report.criteria}
+    assert (by["technical_depth"].score, by["technical_depth"].score_100) == (4.2, 84)
+    assert (by["problem_solving"].score, by["problem_solving"].score_100) == (2.5, 50)
+    assert (by["domain_knowledge"].score, by["domain_knowledge"].score_100) == (0.0, 0)  # not assessed
+    assert report.overall.score_100 == score_100(report.overall.score) and report.overall.max == 5
+    dump = report.model_dump(mode="json")
+    assert all("score_100" in c for c in dump["criteria"]) and dump["overall"]["score_100"] == report.overall.score_100
+
+
+def test_an_old_report_without_score_100_loads_and_gains_it():
+    dump = _graded_report_ctx(_card(technical_depth=4.2, problem_solving=2.5, communication=3.0)).report_v2.model_dump(mode="json")
+    for c in dump["criteria"]:
+        c.pop("score_100")
+    dump["overall"].pop("score_100")
+    old = ReportV2.model_validate(dump)
+    assert {c.key: c.score_100 for c in old.criteria}["technical_depth"] == 84
+    again = old.model_dump(mode="json")
+    assert all("score_100" in c for c in again["criteria"]) and "score_100" in again["overall"]
+    stale = {**dump, "overall": {**dump["overall"], "score_100": 7}}  # a value that disagrees is not trusted
+    assert ReportV2.model_validate(stale).overall.score_100 == score_100(stale["overall"]["score"])
+
+
+def test_per_question_scores_carry_score_100_and_none_stays_none():
+    report = _scored_report([QuestionScore(question_id="q1", score=4.2, rationale="tốt", evidence=QUOTE_A)])
+    rows = _by_id(report)
+    assert (rows["q1"]["score"], rows["q1"]["score_100"]) == (4.2, 84)
+    assert rows["q2"]["score"] is None and rows["q2"]["score_100"] is None  # asked, the grader sent none
+    dump = report.model_dump(mode="json")
+    assert [q["score_100"] for q in dump["sections"]["questions"]] == [84, None]
+    old = {**dump, "sections": {"questions": [{k: v for k, v in q.items() if k != "score_100"}
+                                              for q in dump["sections"]["questions"]]}}
+    assert [q["score_100"] for q in ReportV2.model_validate(old).sections["questions"]] == [84, None]
+    plain = _scored_report([QuestionScore(question_id="q1", score=3.0)], asked=(True, False))
+    assert "score_100" not in _by_id(plain)["q2"]  # a question not asked has no score, so no score_100 either
+    assert "score_100" not in _by_id(_scored_report(None, mode="quan_sat"))["q1"]
+
+
+def test_the_webhook_report_json_includes_score_100():
+    c = _graded(_ended_with_transcript(), SCREENING_END + WAIT)
+    done, hooks = _run(c, _done(c, SCREENING_END + 60, evaluation=_evaluation()), start_seq=0)
+    report = next(h for h in hooks if h["type"] == "report.ready")["data"]["report"]
+    assert report["overall"]["score_100"] == score_100(report["overall"]["score"])
+    assert [c["score_100"] for c in report["criteria"]] == [score_100(c["score"]) for c in report["criteria"]]
