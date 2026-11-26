@@ -100,17 +100,18 @@ def integrity_block(events: list[dict], server_checking: bool = False, not_check
     """Integrity part of a report. server_checking: the server video check is still running. not_checked: what the
     server check could not cover (e.g. server_video, server_audio, server_voice), merged with the browser's list."""
     counted = [e for e in events if e["counted"] and e["review_status"] != "dismissed"]
-    counts = Counter(e["kind"] for e in counted)
-    block = {"total": len(counted), "counts": dict(counts),
-             "confirmed": sum(1 for e in counted if e["review_status"] == "confirmed"),
-             "unreviewed": sum(1 for e in counted if e["review_status"] == "unreviewed"),
+    live = [e for e in counted if not e["details"].get("stale")]  # a stale server event stays visible, it is not counted
+    counts = Counter(e["kind"] for e in live)
+    block = {"total": len(live), "counts": dict(counts),
+             "confirmed": sum(1 for e in counted if e["review_status"] == "confirmed"),  # a stale one still feeds this
+             "unreviewed": sum(1 for e in live if e["review_status"] == "unreviewed"),
              "not_checked": sorted({e["details"].get("detector", "?") for e in events if e["kind"] == "detection_unsupported"}
                                    | set(not_checked)),
              "server_checking": bool(server_checking)}
-    if not counted:
+    if not live:
         return block, "No moments flagged for review."
     parts = ", ".join(f"{n} {KIND_LABEL.get(k, k)}{'s' if n > 1 else ''}" for k, n in counts.most_common())
-    return block, f"{len(counted)} moments flagged for review ({parts})."
+    return block, f"{len(live)} moments flagged for review ({parts})."
 
 
 def _coverage(expected: str, answer: str) -> tuple[list[str], list[str]]:
@@ -277,7 +278,8 @@ def evaluate(ctx: dict) -> dict:
     if t == "screening":
         rep["integrity"], rep["integrity_note"] = None, "Not proctored."
     else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False))
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False),
+                                                              ctx.get("server_not_checked", ()))
     return rep
 
 
@@ -305,7 +307,8 @@ def manual(ctx: dict) -> dict:
     if t == "screening":
         rep["integrity"], rep["integrity_note"] = None, "Not proctored."
     else:
-        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False))
+        rep["integrity"], rep["integrity_note"] = integrity_block(ctx.get("events", []), ctx.get("server_checking", False),
+                                                              ctx.get("server_not_checked", ()))
     return rep
 
 

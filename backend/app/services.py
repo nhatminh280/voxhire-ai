@@ -24,7 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
 from . import bank, config, evaluator, events, mail, runner, security
 from .db import db_session
@@ -234,9 +234,10 @@ def event_dict(e: IntegrityEvent) -> dict:
 
 def integrity_counts(db, sid: str) -> dict:
     evs = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.counted.is_(True))).all()
-    return {"total": sum(1 for e in evs if e.review_status != "dismissed"),
+    live = [e for e in evs if not (e.details or {}).get("stale")]  # a stale server event is not counted (it can be confirmed)
+    return {"total": sum(1 for e in live if e.review_status != "dismissed"),
             "confirmed": sum(1 for e in evs if e.review_status == "confirmed"),
-            "unreviewed": sum(1 for e in evs if e.review_status == "unreviewed")}
+            "unreviewed": sum(1 for e in live if e.review_status == "unreviewed")}
 
 
 def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
@@ -390,7 +391,8 @@ def evidence_ctx(db, s: PhaseSession) -> dict:
     lines = [{"speaker": l.speaker, "role": l.role, "text": l.text, "t": l.t}
              for l in db.scalars(select(TranscriptLine).where(TranscriptLine.session_id == s.id).order_by(TranscriptLine.t))]
     ctx = {"type": s.type, "mode": s.mode, "language": s.case.language, "position": s.case.position,
-           "events": evs, "transcript": lines, "server_checking": bool((s.live or {}).get("server_checking"))}
+           "events": evs, "transcript": lines, "server_checking": bool((s.live or {}).get("server_checking")),
+           "server_not_checked": list(((s.live or {}).get("server_proctor") or {}).get("not_checked") or [])}
     if s.type == "oa":
         ctx["oa"] = (s.oa_state or {}).get("result")
     elif s.type == "screening":
@@ -422,9 +424,14 @@ def run_post_session(sid: str, wait_s: float = 0):
             s = db.get(PhaseSession, sid)
             if s is None:
                 return
+            # once per session: a re-evaluate or another scorecard keeps the earlier check (late parts go through
+            # finalize_part), and a check that is running now is not started a second time
             checking = server_proctor_enabled(s)
+            if checking:
+                live = s.live or {}
+                checking = "server_proctor" not in live and not live.get("server_checking")
             if checking:  # the report says "server check running" from its first moment
-                s.live = {**(s.live or {}), "server_checking": True}
+                s.live = _checking_live(s.live or {})
             try:
                 ctx = evidence_ctx(db, s)
                 rep = evaluator.evaluate({**ctx, "session_id": s.id, "jd_text": s.case.jd_text}) if ai_assist(s) else evaluator.manual(ctx)
@@ -458,10 +465,33 @@ _SP_ACTIVE: set[str] = set()  # sessions whose job is running in this process
 _SP_AGAIN: set[str] = set()   # a late part arrived while the job was running: one more pass
 
 
+SERVER_PROCTOR_STUCK_S = 25 * 60  # a `server_checking` flag older than this, with no job running here, is a dead job
+
+
 def server_proctor_enabled(s: PhaseSession) -> bool:
-    """Phase 1/3, proctoring on, consent given, bridge configured (screening is never checked)."""
+    """Phase 1/3, proctoring on, AI assistance on, consent given, bridge configured (screening is never checked)."""
     return (s.type in ("oa", "interview") and (s.structure or {}).get("proctoring", "standard") != "off"
-            and s.consent_at is not None and bool(config.AI_SERVICES_URL and config.AI_BRIDGE_KEY))
+            and ai_assist(s) and s.consent_at is not None and bool(config.AI_SERVICES_URL and config.AI_BRIDGE_KEY))
+
+
+def _checking_live(live: dict) -> dict:
+    return {**live, "server_checking": True, "server_checking_since": time.time()}
+
+
+def restart_stuck_server_proctors() -> int:
+    """Start again the job of every session whose flag says "checking" but whose job is gone (the backend restarted while
+    it ran). The backend is one process, so `_SP_ACTIVE` knows every running job. Returns how many were restarted."""
+    with db_session() as db:
+        ids = [s.id for s in db.scalars(select(PhaseSession).where(PhaseSession.type.in_(("oa", "interview")),
+                                                                  PhaseSession.status.in_(("evaluating", "done"))))
+               if (s.live or {}).get("server_checking")
+               and time.time() - float((s.live or {}).get("server_checking_since") or 0) > SERVER_PROCTOR_STUCK_S]
+    n = 0
+    for sid in ids:
+        if not _server_proctor_running(sid):
+            start_server_proctor(sid)
+            n += 1
+    return n
 
 
 def _server_proctor_running(sid: str) -> bool:
@@ -504,9 +534,13 @@ def _part_view(p: RecordingPart) -> dict:
 def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
     with db_session() as db:
         s = db.get(PhaseSession, sid)
-        if s is None or not server_proctor_enabled(s):
+        if s is None:
             return
-        s.live = {**(s.live or {}), "server_checking": True}
+        if not server_proctor_enabled(s):
+            if (s.live or {}).get("server_checking"):  # a flag left by a job that can no longer run
+                s.live = {**s.live, "server_checking": False}
+            return
+        s.live = _checking_live(s.live or {})
     not_checked: list[str] = ["server_video"]
     coverage: dict = {}
     try:
@@ -542,10 +576,14 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
                 coverage = data.get("coverage") or {}
                 not_checked = [str(x) for x in coverage.get("not_checked") or []]
                 thumbs = _store_server_result(sid, data)
-                _server_thumbnails(sid, thumbs, ready)
             except Exception as e:  # noqa: BLE001 — the message may hold candidate data
                 logger.warning("server proctor: storing the result failed: %s", type(e).__name__)
                 not_checked = sorted({*not_checked, "server_video"})
+                thumbs = []
+            try:  # a thumbnail never turns a stored check into "not checked"
+                _server_thumbnails(sid, thumbs, ready)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("server proctor: thumbnails failed: %s", type(e).__name__)
             logger.info("server proctor: events=%d checks=%d not_checked=%s", len(data.get("new_events") or []),
                         len(data.get("checks") or []), not_checked)
         else:
@@ -587,13 +625,19 @@ def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
             db.flush()
             existing[ne["episode_id"]] = e
             out.append((e.id, [float(x) for x in ne.get("thumb_ts") or []][:SERVER_THUMBS]))
+        gone: list[str] = []
         for eid, e in list(existing.items()):
             if eid in new_ids:
                 continue
-            if e.review_status == "unreviewed":
-                shutil.rmtree(os.path.join(config.MEDIA_DIR, sid, "integrity", e.id), ignore_errors=True)
-                db.delete(e)
+            deleted = 0
+            if e.review_status == "unreviewed":  # conditional: HR may have reviewed it since this transaction started
+                deleted = db.execute(delete(IntegrityEvent).where(
+                    IntegrityEvent.id == e.id, IntegrityEvent.review_status == "unreviewed"),
+                    execution_options={"synchronize_session": False}).rowcount
+            if deleted:
+                gone.append(e.id)
             else:
+                db.refresh(e)
                 e.details = {**(e.details or {}), "stale": True}
         by_id = {e.id: e for e in rows}
         for c in data.get("checks") or []:
@@ -601,6 +645,8 @@ def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
             if e is not None and (e.details or {}).get("source") != "server":
                 e.details = {**(e.details or {}), "server_check": c.get("server_check"),
                              "server_confidence": c.get("confidence")}
+    for eid in gone:  # only after the commit
+        shutil.rmtree(os.path.join(config.MEDIA_DIR, sid, "integrity", eid), ignore_errors=True)
     return out
 
 
@@ -630,7 +676,9 @@ def _server_thumbnails(sid: str, items: list[tuple[str, list[float]]], parts: li
                 os.remove(out)
         if made:
             with db_session() as db:
-                db.get(IntegrityEvent, event_id).frames = made
+                ev = db.get(IntegrityEvent, event_id)
+                if ev is not None:  # deleted meanwhile (a later pass dropped it)
+                    ev.frames = made
 
 
 def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> None:
@@ -650,7 +698,7 @@ def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> 
                 s.report = {**s.report, "integrity": block, "integrity_note": note}
                 touch(s.case)
             case_id = s.case_id
-        events.publish("report_ready", case_id=case_id, session_id=sid)
+        events.publish("integrity_updated", case_id=case_id, session_id=sid)
         schedule_rollup(case_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("server proctor: refreshing the report failed: %s", type(e).__name__)
@@ -750,6 +798,7 @@ def sweep_once():
                                                                     RecordingPart.last_chunk_at < idle))]
     for rid in stale:
         finalize_part(rid)
+    restart_stuck_server_proctors()
     retention()
 
 
