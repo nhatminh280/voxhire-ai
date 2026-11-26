@@ -51,6 +51,10 @@ class VideoRules:
     #                                 static_level_n. Coming back to an earlier segment's place (this close, within
     #                                 track_relink_s) rejoins it, with everything in between (a lean, a partial cover).
     static_level_n: int = 8  # (Claude chọn) faces in the median that gives a segment's place (2 s at 4 fps)
+    static_max_moves: int = 2  # (Claude chọn) a track with more lasting moves (cuts between its segments) than this per
+    #                            static_moves_window_s of presence is a live person: none of its segments is static.
+    #                            A poster is nudged 0-2 times a session; a person shifts posture every minute or two
+    static_moves_window_s: float = 600.0  # (Claude chọn) presence per static_max_moves (shorter tracks count as this long)
     track_link_rel: float = 0.5  # (Claude chọn) a face joins the previous frame's track when its centre is within this
     #                              x the track's median face height (Chebyshev)
     track_link_gap_rel: float = 1.0  # (Claude chọn) the same after a dropout (up to track_gap_s)
@@ -98,6 +102,8 @@ class VideoRules:
             raise ValueError("phone_k must satisfy 1 <= phone_k <= phone_n")
         if self.static_level_n < 1:
             raise ValueError("static_level_n must be at least 1")
+        if self.static_moves_window_s <= 0:
+            raise ValueError("static_moves_window_s must be positive")
 
 
 @dataclass
@@ -307,10 +313,12 @@ class _MultipleFaces(_SegmentRule):
     its median centre) divided by its median face height is < static_face_move_rel is static (a photo or poster,
     wherever and whenever it appears; after a camera nudge the poster is static again in its new place). Each raw event
     is then re-cut on the faces left after removing faces in static segments: the parts with >= 2 left are normal counted
-    events; if fewer than 2 are left in every part but static faces were involved, the raw event is reported with
-    details.static=True, counted False.
-    Known limit: an extremely still human (< static_face_move_rel of the face height for static_face_s between two moves)
-    is taken as static.
+    events; the rest of the raw event (static faces involved, >= multi_face_min_s) is reported with details.static=True,
+    counted False, so every stretch with two faces on screen is shown.
+    A track with more than static_max_moves lasting moves per static_moves_window_s is a person shifting posture: none of
+    its segments is static (a poster is nudged a couple of times at most).
+    Known limit: an extremely still human (< static_face_move_rel of the face height for static_face_s, moving at most
+    static_max_moves times per static_moves_window_s) is taken as static.
     """
 
     def __init__(self, rules, out):
@@ -447,12 +455,16 @@ class _MultipleFaces(_SegmentRule):
 
     def _static_faces(self) -> set[tuple[int, float]]:
         """(track id, ts) of every face in a static segment: present >= static_face_s with relative drift below
-        static_face_move_rel."""
+        static_face_move_rel. A track that moves to a new place more than static_max_moves times per
+        static_moves_window_s of presence is a person shifting posture and has no static segment."""
         r, out = self.rules, set()
         for t in self._tracks:
             if t.presence_s < r.static_face_s - _EPS:
                 continue
-            for lo, hi in self._segments(t):
+            segs = self._segments(t)
+            if len(segs) - 1 > r.static_max_moves * max(1.0, t.presence_s / r.static_moves_window_s) + _EPS:
+                continue
+            for lo, hi in segs:
                 if (sum(t.periods[lo:hi]) >= r.static_face_s - _EPS
                         and self._rel_drift(t.centers[lo:hi], t.heights[lo:hi]) < r.static_face_move_rel):
                     out.update((t.id, ts) for ts in t.ts[lo:hi])
@@ -476,21 +488,30 @@ class _MultipleFaces(_SegmentRule):
         def raw_faces(f):
             return [b for _, b in self._ids.get(f.ts, [])]
 
-        for span in self._raw:
-            removed = max(len(self._ids[f.ts]) - len(real(f)) for f in span.hits)
-            sub, found = _Segments(self.enter_s, self.exit_s), []
+        def cut(span: _Span, keep) -> list[_Span]:
+            sub, parts = _Segments(self.enter_s, self.exit_s), []
             for f, hit in span.frames:
-                s = sub.feed(f, r.frame_period_s, bool(hit and len(real(f)) >= 2))
+                s = sub.feed(f, r.frame_period_s, bool(hit and keep(f)))
                 if s:
-                    found.append(s)
+                    parts.append(s)
             s = sub.flush()
             if s:
-                found.append(s)
-            if found:
-                for s in found:
-                    self._emit(s, real, False, removed)
-            elif removed:
+                parts.append(s)
+            return parts
+
+        for span in self._raw:
+            removed = max(len(self._ids[f.ts]) - len(real(f)) for f in span.hits)
+            found = cut(span, lambda f: len(real(f)) >= 2)
+            for s in found:
+                self._emit(s, real, False, removed)
+            if not removed:
+                continue
+            if not found:
                 self._emit(span, raw_faces, True, removed)
+                continue
+            # the rest of a mixed event (two faces on screen, but fewer than two real ones) is reported as static
+            for s in cut(span, lambda f: len(real(f)) < 2):
+                self._emit(s, raw_faces, True, max(len(self._ids[f.ts]) - len(real(f)) for f in s.hits))
 
 
 class _PoseLost(_SegmentRule):

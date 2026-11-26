@@ -948,15 +948,16 @@ def test_still_accomplice_who_shifts_posture_is_counted(sway, hold_s):
     assert len(ev) == 1 and ev[0].counted and ev[0].start_ts == 0.0 and ev[0].end_ts == pytest.approx(299.75)
 
 
-def test_very_still_accomplice_holding_each_posture_90s_is_uncounted_known_limit():
-    # Sway 0.04 of the face height (below the 0.05 floor) for 90 s at a time: each posture is a static segment.
+def test_very_still_accomplice_holding_each_posture_90s_is_counted():
+    # Sway 0.04 of the face height (below the 0.05 floor) for 90 s at a time: each posture would be a static segment, but
+    # three lasting moves in 6 min (> static_max_moves per 10 min) make the track a live person.
     s = Stream()
     for i in range(4 * 360):
         n = int(i * DT // 90.0)
         a = FaceBox(0.70 + (n % 2) * 0.03, 0.30 + 0.004 * math.sin(2 * math.pi * i / 16), 0.08, 0.10, 0.85)
         s.add(DT, faces=[walker(i), a])
     ev = multi(detect(s.frames))
-    assert len(ev) == 1 and ev[0].details["static"] and not ev[0].counted
+    assert len(ev) == 1 and ev[0].counted and not ev[0].details["static"]
 
 
 def test_round4_fields():
@@ -964,3 +965,86 @@ def test_round4_fields():
     assert (r.static_split_rel, r.static_level_n, r.track_relink_s, r.track_relink_rel) == (0.05, 8, 60.0, 0.1)
     with pytest.raises(ValueError):
         VideoRules(static_level_n=0)
+
+
+# ================= fix round 5 =================
+def still_shifter(i, hold_s, sway, x0, step, h):
+    """A very still person (sway x h) who shifts by `step` of the frame every hold_s seconds (back and forth)."""
+    n = int(i * DT // hold_s)
+    return FaceBox(x0 + (n % 2) * step, 0.25 + sway * h * math.sin(2 * math.pi * i / 16), h * 0.75, h, 0.95)
+
+
+@pytest.mark.parametrize("sway", [0.02, 0.04])
+def test_still_candidate_who_shifts_posture_does_not_hide_a_moving_accomplice(sway):
+    # G1 (probe8 A): the candidate holds still 90 s between 0.3 h shifts; an accomplice moves normally beside them.
+    s = Stream()
+    for i in range(4 * 600):
+        c = still_shifter(i, 90.0, sway, 0.30, 0.3 * 0.40, 0.40)
+        s.add(DT, faces=[c, FaceBox(0.70 + 0.04 * math.sin(i / 7), 0.30, 0.15, 0.20, 0.9)])
+    ev = multi(detect(s.frames))
+    assert len(ev) == 1 and ev[0].counted and ev[0].end_ts - ev[0].start_ts == pytest.approx(599.75)
+
+
+def test_poster_nudged_twice_far_apart_stays_uncounted():
+    # Two lasting moves in 10 min is what a nudged poster does: still static in each place.
+    s = Stream()
+    for i in range(4 * 600):
+        t = i * DT
+        dy = (0.2 * PH if t >= 200.0 else 0.0) + (0.2 * PH if t >= 400.0 else 0.0)
+        s.add(DT, faces=[walker(i), still_poster(i, dy=dy)])
+    ev = multi(detect(s.frames))
+    assert ev and all(e.details["static"] and not e.counted for e in ev)
+
+
+def test_still_accomplice_who_shifts_at_most_twice_in_10_min_is_uncounted_known_limit():
+    s = Stream()
+    for i in range(4 * 600):
+        n = min(2, int(i * DT // 200.0))  # two shifts, at 200 s and 400 s, sway 0.04 h
+        a = FaceBox(0.70 + n * 0.03, 0.30 + 0.004 * math.sin(2 * math.pi * i / 16), 0.08, 0.10, 0.85)
+        s.add(DT, faces=[walker(i), a])
+    ev = multi(detect(s.frames))
+    assert ev and all(e.details["static"] and not e.counted for e in ev)
+
+
+def test_mixed_event_reports_its_static_rest():
+    # G2: a poster for 5 min and a person walking through for 10 s at 120 s. The 10 s are counted; the poster stretches
+    # before and after are reported as static, uncounted events; nothing with two faces on screen is dropped.
+    s = Stream()
+    for i in range(4 * 300):
+        faces = [walker(i), still_poster(i)]
+        if 120.0 <= i * DT < 130.0:
+            faces.append(FaceBox(0.05 + 0.002 * (i - 480), 0.30, 0.12, 0.16, 0.9))
+        s.add(DT, faces=faces)
+    ev = multi(detect(s.frames))
+    real = [e for e in ev if e.counted]
+    assert len(real) == 1 and real[0].start_ts == pytest.approx(120.0) and real[0].end_ts == pytest.approx(129.75)
+    assert not real[0].details["static"]
+    rest = [e for e in ev if not e.counted]
+    assert [(e.start_ts, e.end_ts) for e in rest] == [(0.0, 119.75), (130.0, 299.75)]
+    assert all(e.details["static"] and e.details["static_faces"] == 1 for e in rest)
+
+
+def test_mixed_event_static_rest_with_the_move_gate_off():
+    # probe8 H 0.04 h / 35 s with the move gate opened: the counted part is the same as without the rest, and the static
+    # rest of the event (about 561 s) is now reported instead of dropped.
+    rules = replace(VideoRules(), static_max_moves=1000)
+    s = Stream()
+    for i in range(4 * 600):
+        n = int(i * DT // 35.0)
+        a = FaceBox(0.70 + (n % 6) * 0.03, 0.30 + 0.004 * math.sin(2 * math.pi * i / 16), 0.08, 0.10, 0.85)
+        s.add(DT, faces=[walker(i), a])
+    ev = multi(detect(s.frames, rules))
+    counted_s = sum(e.end_ts - e.start_ts for e in ev if e.counted)
+    static_s = sum(e.end_ts - e.start_ts for e in ev if not e.counted)
+    assert all(e.details["static"] != e.counted for e in ev)
+    assert 0 < counted_s < 60.0 and static_s > 500.0
+    covered = sorted((e.start_ts, e.end_ts) for e in ev)
+    assert covered[0][0] == 0.0 and covered[-1][1] == pytest.approx(599.75)
+    assert all(b[0] - a[1] <= 0.25 + 1e-9 for a, b in zip(covered, covered[1:]))  # back to back, no hole
+
+
+def test_round5_fields():
+    r = VideoRules()
+    assert (r.static_max_moves, r.static_moves_window_s) == (2, 600.0)
+    with pytest.raises(ValueError):
+        VideoRules(static_moves_window_s=0.0)
