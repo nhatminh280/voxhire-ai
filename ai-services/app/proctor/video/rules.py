@@ -4,19 +4,21 @@ Pure Python: no MediaPipe, no media, no I/O. `detect` reads a stream of `FrameFe
 one small state machine per kind. Every threshold is a named field of `VideoRules` (all "Claude chọn": the plan's
 defaults, tuned on the OEP dataset later, never here).
 
-Common machinery, used by every kind except the phone (which has its own k-of-n window):
+Common machinery (every kind except the phone, which has its own k-of-n window):
   - A frame either meets the kind's condition (True), does not (False) or cannot tell (None: the measurement is missing).
-  - A segment starts at the first True frame and absorbs short gaps: it ends when the time spent out of the condition
-    reaches `exit_s` (False and None frames both count as out; an unknown frame is never evidence).
-  - A frame covers its own period (the gap to the previous frame, 0.25 s at 4 fps). A segment becomes an event when
-    last_true - start + period >= `enter_s`, so "3 s" means three seconds of frames, not 12 frames plus a quarter.
+  - A segment goes IDLE -> PENDING (a run of True frames) -> ACTIVE (hit time >= `enter_s`) -> closed. Before entry only
+    blips shorter than the entry tolerance are absorbed (gaze: one frame; other kinds: `flicker_s`); once active, in-range
+    stretches shorter than `exit_s` are absorbed. False and None frames both count as out; an unknown frame is never
+    evidence.
+  - A frame covers its own period (the gap to the previous frame, 0.25 s at 4 fps), so "3 s" is 12 frames at 4 fps.
   - A timestamp gap larger than `gap_s` ends every open segment (the missing video is a `recording_gap`, handled elsewhere).
-  - `confidence` = fraction of the event's frames that met the condition x the mean detector score where there is one,
-    clamped to 0-1. An event with confidence < `counted_min_conf` is never counted.
+  - `confidence` = fraction of the event's frames (start to last hit) that met the condition: certainty only. The mean
+    detector score, where there is one, is `details.score`. Events below `counted_min_conf` are never counted.
   - `thumb_ts` = [start, middle, end]; the middle is snapped to the nearest frame that met the condition.
 Directions are in the recording's image: yaw > 0 / eye_h > 0 is "right", pitch > 0 / eye_v > 0 is "up" (recordings are not
 mirrored).
 """
+import math
 from collections import Counter
 from dataclasses import dataclass, field
 from statistics import median
@@ -32,39 +34,54 @@ class VideoRules:
     """Every constant of the server-side video check. All defaults are (Claude chọn) and tuned on OEP in Task 7."""
 
     # faces
-    face_min_h: float = 0.08  # a face counts only if at least this fraction of the frame height
-    face_min_score: float = 0.6  # ... and with at least this detector score
-    multi_face_min_s: float = 2.0  # two or more faces for at least this long make an event
-    static_face_s: float = 30.0  # a second face that does not move this long (and less than static_face_move) is static
-    static_face_move: float = 0.02  # max deviation of its centre from the median, in fractions of the frame
+    face_min_h: float = 0.08  # (Claude chọn) a face counts only if at least this fraction of the frame height
+    face_min_score: float = 0.6  # (Claude chọn) ... and with at least this detector score
+    multi_face_min_s: float = 2.0  # (Claude chọn) two or more faces for at least this long make an event
+    static_face_s: float = 30.0  # (Claude chọn) a face track present this long and hardly moving is a poster
+    static_face_move: float = 0.02  # (Claude chọn) its 90th-percentile centre drift must stay below this (frame fractions)
+    static_match_dist: float = 0.04  # (Claude chọn) = 2 x static_face_move: max centre jump between frames of one track
+    static_size_ratio: float = 2.0  # (Claude chọn) a face joins a track only if its height is within this ratio
+    static_drift_pct: float = 90.0  # (Claude chọn) percentile of the drift used (robust against a few jittery frames)
+    static_track_keep_s: float = 60.0  # (Claude chọn) a short track unseen this long is dropped (keeps matching cheap)
+    static_candidate_sole_frac: float = 0.5  # (Claude chọn) a still track that was the only face this share of its
+    #                                          time is the candidate, not a poster
     # phone
-    phone_min_score: float = 0.5
-    phone_k: int = 2  # at least k of the last n detector results above phone_min_score
-    phone_n: int = 3
+    phone_min_score: float = 0.5  # (Claude chọn)
+    phone_k: int = 2  # (Claude chọn) at least k of the last n detector results above phone_min_score
+    phone_n: int = 3  # (Claude chọn)
     # gaze
-    gaze_baseline_s: float = 60.0  # the median pose over the first this-many seconds with a face is "straight ahead"
-    gaze_baseline_min_s: float = 10.0  # with less face time than this the baseline is (0, 0)
-    gaze_yaw_deg: float = 28.0  # head turned this far from the baseline (either way)
-    gaze_pitch_deg: float = 22.0
-    eye_h_thresh: float = 0.35  # |eye_h| above this (eyes only; normalised -1..1)
-    eye_v_thresh: float = 0.35
-    gaze_enter_s: float = 3.0  # off-pose for this long makes an event
-    gaze_exit_s: float = 1.0  # back in range this long ends it; shorter blips do not reset it
-    gaze_down_conf_factor: float = 0.6  # looking down may be the keyboard: lower confidence (and never counted)
+    gaze_baseline_s: float = 60.0  # (Claude chọn) median pose over the first this-many seconds with a face = straight
+    gaze_baseline_min_s: float = 10.0  # (Claude chọn) with less face time than this the baseline is zero
+    gaze_yaw_deg: float = 28.0  # (Claude chọn) head turned this far from the baseline (either way)
+    gaze_pitch_deg: float = 22.0  # (Claude chọn)
+    eye_h_thresh: float = 0.35  # (Claude chọn) |eye_h - its baseline| above this (normalised -1..1)
+    eye_v_thresh: float = 0.35  # (Claude chọn)
+    gaze_enter_s: float = 3.0  # (Claude chọn) off-pose for this long (hit time) makes an event
+    gaze_entry_blip_s: float = 0.25  # (Claude chọn) before entry only one-frame blips are tolerated
+    gaze_exit_s: float = 1.0  # (Claude chọn) once entered, back in range this long ends it; shorter stretches are absorbed
+    gaze_down_long_s: float = 15.0  # (Claude chọn) one gaze_down this long becomes a counted gaze_down_sustained
+    gaze_down_window_s: float = 300.0  # (Claude chọn) rolling window for the share of time spent looking down
+    gaze_down_frac: float = 0.20  # (Claude chọn) share of that window that makes gaze_down_sustained
     # presence / light / freeze
-    face_absent_s: float = 5.0
-    low_light_mean: float = 40.0  # median brightness (0-255) below this: "low_light", not "face_absent"
-    frozen_s: float = 10.0
-    frozen_diff: float = 1.0  # mean abs gray difference (0-255) below this is "identical"
+    face_absent_s: float = 5.0  # (Claude chọn)
+    low_light_mean: float = 40.0  # (Claude chọn) median brightness (0-255) below this: "low_light", not "face_absent"
+    near_black_mean: float = 10.0  # (Claude chọn) median brightness below this: details.near_black (covered camera)
+    frozen_s: float = 10.0  # (Claude chọn)
+    frozen_diff: float = 1.0  # (Claude chọn) mean abs gray difference (0-255) below this is "identical"
+    frozen_face_drift: float = 0.005  # (Claude chọn) frozen also needs face boxes unmoved by less than this
     # stream
-    frame_period_s: float = 0.25  # nominal period at 4 fps
-    flicker_s: float = 0.5  # detector flicker tolerated inside multiple_faces / face_absent / video_frozen
-    gap_s: float = 30.0  # a longer hole in the timestamps ends every open episode (also: recording_gap, later task)
-    static_face_conf_factor: float = 0.5  # a static second face is probably a poster: low confidence (and never counted)
-    counted_min_conf: float = 0.5  # events below this confidence are shown but not counted
+    frame_period_s: float = 0.25  # (Claude chọn) nominal period at 4 fps
+    period_max_s: float = 1.0  # (Claude chọn) the largest gap between frames still taken as a frame period
+    flicker_s: float = 0.5  # (Claude chọn) detector flicker tolerated in multiple_faces / face_absent / video_frozen
+    gap_s: float = 30.0  # (Claude chọn) a longer hole in the timestamps ends every open episode
+    counted_min_conf: float = 0.5  # (Claude chọn) events whose hit fraction is below this are shown but not counted
     # used by later tasks (audio, windows around browser events)
-    speech_min_s: float = 2.0
-    check_pad_s: float = 2.0
+    speech_min_s: float = 2.0  # (Claude chọn)
+    check_pad_s: float = 2.0  # (Claude chọn)
+
+    def __post_init__(self):
+        if not 1 <= self.phone_k <= self.phone_n:
+            raise ValueError("phone_k must satisfy 1 <= phone_k <= phone_n")
 
 
 @dataclass
@@ -100,41 +117,54 @@ class _Span:
 
 
 class _Segments:
-    """Segment builder with enter/exit hysteresis (see the module docstring)."""
+    """Segment builder: IDLE -> PENDING (a run of True frames) -> ACTIVE (enough hit time) -> closed.
 
-    def __init__(self, enter_s: float, exit_s: float):
-        self.enter_s, self.exit_s = enter_s, exit_s
+    PENDING tolerates blips shorter than `entry_blip_s` (None: the same as `exit_s`); a longer break throws the run away
+    and a new one starts at the next True frame. The run turns ACTIVE when its hit time (True frames x their period)
+    reaches `enter_s`. ACTIVE absorbs in-range stretches shorter than `exit_s` and closes at the first longer one.
+    """
+
+    def __init__(self, enter_s: float, exit_s: float, entry_blip_s: float | None = None):
+        self.enter_s, self.exit_s, self.entry_blip_s = enter_s, exit_s, entry_blip_s
         self._reset()
 
     def _reset(self) -> None:
         self._start: float | None = None
         self._last_true = 0.0
-        self._last_period = 0.0
+        self._hit_s = 0.0
+        self._active = False
         self._frames: list[tuple[FrameFeatures, bool]] = []
 
     def feed(self, f: FrameFeatures, period: float, cond: bool | None) -> _Span | None:
         closed = None
         if self._start is not None:
             out = f.ts - self._last_true - (period if cond else 0.0)
-            if out >= self.exit_s - _EPS:
+            if self._active or self.entry_blip_s is None:
+                broken = out >= self.exit_s - _EPS
+            else:
+                broken = out > self.entry_blip_s + _EPS
+            if broken:
                 closed = self._close()
         if cond and self._start is None:
             self._start = f.ts
         if self._start is not None:
             self._frames.append((f, bool(cond)))
             if cond:
-                self._last_true, self._last_period = f.ts, period
+                self._last_true = f.ts
+                self._hit_s += period
+                if self._hit_s >= self.enter_s - _EPS:
+                    self._active = True
         return closed
 
     def flush(self) -> _Span | None:
         return self._close() if self._start is not None else None
 
     def _close(self) -> _Span | None:
-        start, last, p, frames = self._start, self._last_true, self._last_period, self._frames
+        start, last, active, frames = self._start, self._last_true, self._active, self._frames
         self._reset()
         while frames and not frames[-1][1]:
             frames.pop()  # the exit tail is not part of the event
-        if not frames or last - start + p < self.enter_s - _EPS:
+        if not frames or not active:
             return None
         return _Span(start, last, frames)
 
@@ -144,15 +174,13 @@ def _thumbs(start: float, end: float, hits: list[float]) -> list[float]:
     return [start, min(hits, key=lambda t: abs(t - mid)) if hits else mid, end]
 
 
-def _conf(fraction: float, score: float = 1.0) -> float:
-    return round(max(0.0, min(1.0, fraction * score)), 3)
-
-
-def _event(rules: VideoRules, kind: str, span_start: float, span_end: float, hit_ts: list[float], confidence: float,
+def _event(rules: VideoRules, kind: str, start: float, end: float, hit_ts: list[float], confidence: float,
            counted: bool, details: dict) -> ServerEvent:
-    return ServerEvent(kind=kind, start_ts=span_start, end_ts=span_end, confidence=confidence,
+    """`confidence` is the hit fraction (certainty); the detector score, if any, goes in `details["score"]`."""
+    confidence = round(max(0.0, min(1.0, confidence)), 3)
+    return ServerEvent(kind=kind, start_ts=start, end_ts=end, confidence=confidence,
                        counted=bool(counted and confidence >= rules.counted_min_conf - _EPS), details=details,
-                       thumb_ts=_thumbs(span_start, span_end, hit_ts))
+                       thumb_ts=_thumbs(start, end, hit_ts))
 
 
 def _valid_faces(f: FrameFeatures, rules: VideoRules) -> list[FaceBox]:
@@ -161,6 +189,12 @@ def _valid_faces(f: FrameFeatures, rules: VideoRules) -> list[FaceBox]:
 
 def _center(b: FaceBox) -> tuple[float, float]:
     return b.x + b.w / 2.0, b.y + b.h / 2.0
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    """Nearest-rank percentile."""
+    v = sorted(values)
+    return v[max(0, min(len(v) - 1, math.ceil(pct / 100.0 * len(v)) - 1))]
 
 
 # ---------------------------------------------------------------- rules
@@ -174,10 +208,14 @@ class _Rule:
 
     def brk(self) -> None:
         """A hole in the timestamps: end whatever is open."""
-        self.finish()
+        self.flush()
+
+    def flush(self) -> None:
+        raise NotImplementedError
 
     def finish(self) -> None:
-        raise NotImplementedError
+        """End of the stream."""
+        self.flush()
 
 
 class _SegmentRule(_Rule):
@@ -185,10 +223,11 @@ class _SegmentRule(_Rule):
 
     enter_s = 0.0
     exit_s = 0.0
+    entry_blip_s: float | None = None
 
     def __init__(self, rules: VideoRules, out: list[ServerEvent]):
         super().__init__(rules, out)
-        self.segs = _Segments(self.enter_s, self.exit_s)
+        self.segs = _Segments(self.enter_s, self.exit_s, self.entry_blip_s)
 
     def condition(self, f: FrameFeatures) -> bool | None:
         raise NotImplementedError
@@ -201,43 +240,161 @@ class _SegmentRule(_Rule):
         if span:
             self.close(span)
 
-    def finish(self) -> None:
+    def flush(self) -> None:
         span = self.segs.flush()
         if span:
             self.close(span)
 
 
+class _Track:
+    """A face followed across frames by nearest centre."""
+
+    def __init__(self, tid: int, box: FaceBox):
+        self.id, self.h = tid, box.h
+        self.cx, self.cy = _center(box)
+        self.last_ts = 0.0
+        self.presence_s = 0.0
+        self.frames = 0
+        self.sole = 0  # frames where it was the only valid face
+        self.centers: list[tuple[float, float]] = []
+
+
 class _MultipleFaces(_SegmentRule):
-    """Two or more valid faces. IDLE -> (2+ faces) PENDING -> (>= multi_face_min_s) event; ends after flicker_s with
-    fewer than two. Static if the second-largest face stays within static_face_move of its median centre for at least
-    static_face_s: probably a poster (counted False, confidence x static_face_conf_factor)."""
+    """Two or more valid faces (h >= face_min_h, score >= face_min_score) for >= multi_face_min_s of hit time; flicker up
+    to flicker_s is tolerated; ends after flicker_s with fewer than two.
+
+    Static faces (posters): every valid face is linked into a track by nearest centre (within static_match_dist and a
+    height ratio of static_size_ratio, size order irrelevant). A track is a poster when it is present >= static_face_s,
+    its static_drift_pct percentile of centre drift (Chebyshev, from its median centre) is < static_face_move, and it was
+    NOT mostly the only face in the frame (>= static_candidate_sole_frac of its time: that is the still candidate). This is
+    judged over the whole session in `finish`. Each raw event is then re-cut on the faces left after removing poster
+    tracks: the parts with >= 2 left are normal counted events; if none is left but posters were involved, the raw event is
+    reported with details.static=True, counted False.
+    """
 
     def __init__(self, rules, out):
         self.enter_s, self.exit_s = rules.multi_face_min_s, rules.flicker_s
         super().__init__(rules, out)
+        self._tracks: list[_Track] = []
+        self._next_id = 0
+        self._ids: dict[float, list[tuple[int, FaceBox]]] = {}  # frames with 2+ valid faces: (track id, box)
+        self._raw: list[_Span] = []
 
     def condition(self, f):
         return len(_valid_faces(f, self.rules)) >= 2
 
-    def close(self, span):
+    def feed(self, f, period):
+        pairs = self._assign(f, _valid_faces(f, self.rules), period)
+        if len(pairs) >= 2:
+            self._ids[f.ts] = pairs
+        super().feed(f, period)
+
+    def _assign(self, f: FrameFeatures, faces: list[FaceBox], period: float) -> list[tuple[int, FaceBox]]:
         r = self.rules
-        scores, centers = [], []
-        for f in span.hits:
-            faces = sorted(_valid_faces(f, r), key=lambda b: b.w * b.h, reverse=True)
-            scores.append(sorted((b.score for b in faces), reverse=True)[1])  # the weaker of the two best
-            centers.append(_center(faces[1]))
-        mx, my = median(c[0] for c in centers), median(c[1] for c in centers)
-        move = max(max(abs(c[0] - mx), abs(c[1] - my)) for c in centers)
-        static = (span.end - span.start + r.frame_period_s >= r.static_face_s - _EPS) and move < r.static_face_move
-        conf = _conf(span.fraction, sum(scores) / len(scores)) * (r.static_face_conf_factor if static else 1.0)
-        self.out.append(_event(r, "multiple_faces", span.start, span.end, [f.ts for f in span.hits], round(conf, 3),
-                               not static, {"static": static, "extra_face_move": round(move, 4),
-                                            "max_faces": max(len(_valid_faces(f, r)) for f in span.hits)}))
+        self._tracks = [t for t in self._tracks if f.ts - t.last_ts <= r.static_track_keep_s
+                        or t.presence_s >= r.static_face_s]
+        options = []
+        for fi, b in enumerate(faces):
+            cx, cy = _center(b)
+            for t in self._tracks:
+                d = max(abs(cx - t.cx), abs(cy - t.cy))
+                ratio = b.h / t.h if t.h > 0 else math.inf
+                if d <= r.static_match_dist and 1.0 / r.static_size_ratio <= ratio <= r.static_size_ratio:
+                    options.append((d, fi, t.id))
+        options.sort()
+        taken_f, taken_t, link = set(), set(), {}
+        for d, fi, tid in options:
+            if fi not in taken_f and tid not in taken_t:
+                taken_f.add(fi)
+                taken_t.add(tid)
+                link[fi] = tid
+        by_id = {t.id: t for t in self._tracks}
+        pairs = []
+        for fi, b in enumerate(faces):
+            if fi in link:
+                t = by_id[link[fi]]
+            else:
+                t = _Track(self._next_id, b)
+                self._next_id += 1
+                self._tracks.append(t)
+            t.cx, t.cy = _center(b)
+            t.h, t.last_ts = b.h, f.ts
+            t.presence_s += period
+            t.frames += 1
+            t.sole += len(faces) == 1
+            t.centers.append((t.cx, t.cy))
+            pairs.append((t.id, b))
+        return pairs
+
+    def close(self, span):
+        self._raw.append(span)
+
+    def _poster_ids(self) -> set[int]:
+        r, ids = self.rules, set()
+        for t in self._tracks:
+            if t.presence_s < r.static_face_s - _EPS or t.sole >= r.static_candidate_sole_frac * t.frames:
+                continue
+            mx, my = median(c[0] for c in t.centers), median(c[1] for c in t.centers)
+            drift = _percentile([max(abs(c[0] - mx), abs(c[1] - my)) for c in t.centers], r.static_drift_pct)
+            if drift < r.static_face_move:
+                ids.add(t.id)
+        return ids
+
+    def _emit(self, span: _Span, faces_of, static: bool, posters: int = 0) -> None:
+        hits = span.hits
+        scores = [sorted((b.score for b in faces_of(f)), reverse=True)[1] for f in hits]
+        self.out.append(_event(
+            self.rules, "multiple_faces", span.start, span.end, [f.ts for f in hits], span.fraction, not static,
+            {"static": static, "score": round(sum(scores) / len(scores), 3), "static_faces": posters,
+             "max_faces": max(len(faces_of(f)) for f in hits)}))
+
+    def finish(self):
+        super().finish()
+        r, posters = self.rules, self._poster_ids()
+
+        def real(f):
+            return [b for tid, b in self._ids.get(f.ts, []) if tid not in posters]
+
+        def raw_faces(f):
+            return [b for _, b in self._ids.get(f.ts, [])]
+
+        for span in self._raw:
+            removed = max(len(self._ids[f.ts]) - len(real(f)) for f in span.hits)
+            sub, found = _Segments(self.enter_s, self.exit_s), []
+            for f, hit in span.frames:
+                s = sub.feed(f, r.frame_period_s, bool(hit and len(real(f)) >= 2))
+                if s:
+                    found.append(s)
+            s = sub.flush()
+            if s:
+                found.append(s)
+            if found:
+                for s in found:
+                    self._emit(s, real, False, removed)
+            elif removed:
+                self._emit(span, raw_faces, True, removed)
+
+
+class _PoseLost(_SegmentRule):
+    """A valid detector face is there but the landmarker lost the pose (profile, chin on chest) for >= gaze_enter_s:
+    gaze_away with direction "unknown", never counted until Task 7 measures how often honest frames lose the pose."""
+
+    def __init__(self, rules, out):
+        self.enter_s, self.exit_s, self.entry_blip_s = rules.gaze_enter_s, rules.gaze_exit_s, rules.gaze_entry_blip_s
+        super().__init__(rules, out)
+
+    def condition(self, f):
+        return bool(_valid_faces(f, self.rules)) and f.yaw is None and f.pitch is None
+
+    def close(self, span):
+        self.out.append(_event(self.rules, "gaze_away", span.start, span.end, [f.ts for f in span.hits],
+                               span.fraction, False, {"direction": "unknown"}))
 
 
 class _FaceAbsent(_SegmentRule):
-    """No valid detector face and no landmarker pose. IDLE -> PENDING -> (>= face_absent_s) event, ended by a face back
-    for flicker_s. Classified by the median brightness: dark -> low_light (counted False), else face_absent."""
+    """No valid detector face and no landmarker pose. Event at >= face_absent_s of hit time, ended by a face back for
+    flicker_s. Classified by the median brightness: < low_light_mean -> low_light (counted False; covered=True when it is
+    near black, a covered camera), else face_absent (counted)."""
 
     def __init__(self, rules, out):
         self.enter_s, self.exit_s = rules.face_absent_s, rules.flicker_s
@@ -250,37 +407,54 @@ class _FaceAbsent(_SegmentRule):
         r = self.rules
         bright = median(f.brightness for f in span.hits)
         dark = bright < r.low_light_mean
+        details = {"median_brightness": round(bright, 1), "near_black": bright < r.near_black_mean}
+        if dark:
+            details["covered"] = bright < r.near_black_mean
         self.out.append(_event(r, "low_light" if dark else "face_absent", span.start, span.end,
-                               [f.ts for f in span.hits], _conf(span.fraction), not dark,
-                               {"median_brightness": round(bright, 1)}))
+                               [f.ts for f in span.hits], span.fraction, not dark, details))
 
 
 class _Frozen(_SegmentRule):
-    """Near-identical consecutive frames. A frame is evidence when diff_prev < frozen_diff; the first frame (diff 0.0 by
-    definition) and frames with diff_prev None (no comparison) are unknown, never evidence."""
+    """Near-identical consecutive frames: diff_prev < frozen_diff AND the valid face boxes unmoved (same count, each
+    centre drift < frozen_face_drift) from the previous frame. The first frame (diff 0.0 by definition) and frames with
+    diff_prev None (no comparison) are unknown, never evidence."""
 
     def __init__(self, rules, out):
         self.enter_s, self.exit_s = rules.frozen_s, rules.flicker_s
         super().__init__(rules, out)
-        self._seen = False
+        self._prev: FrameFeatures | None = None
+
+    def _faces_unchanged(self, a: FrameFeatures, b: FrameFeatures) -> bool:
+        fa = sorted(_valid_faces(a, self.rules), key=lambda x: x.w * x.h, reverse=True)
+        fb = sorted(_valid_faces(b, self.rules), key=lambda x: x.w * x.h, reverse=True)
+        if len(fa) != len(fb):
+            return False
+        for x, y in zip(fa, fb):
+            (ax, ay), (bx, by) = _center(x), _center(y)
+            if max(abs(ax - bx), abs(ay - by)) >= self.rules.frozen_face_drift:
+                return False
+        return True
 
     def condition(self, f):
-        first, self._seen = not self._seen, True
-        if first or f.diff_prev is None:
+        prev, self._prev = self._prev, f
+        if prev is None or f.diff_prev is None:
             return None
-        return f.diff_prev < self.rules.frozen_diff
+        return f.diff_prev < self.rules.frozen_diff and self._faces_unchanged(prev, f)
 
     def close(self, span):
-        diffs = [f.diff_prev for f in span.hits]
-        self.out.append(_event(self.rules, "video_frozen", span.start, span.end, [f.ts for f in span.hits],
-                               _conf(span.fraction), True, {"mean_diff": round(sum(diffs) / len(diffs), 3)}))
+        hits = span.hits
+        diffs = [f.diff_prev for f in hits]
+        bright = median(f.brightness for f in hits)
+        self.out.append(_event(self.rules, "video_frozen", span.start, span.end, [f.ts for f in hits], span.fraction,
+                               True, {"mean_diff": round(sum(diffs) / len(diffs), 3),
+                                      "near_black": bright < self.rules.near_black_mean}))
 
 
 class _Phone(_Rule):
     """k-of-n over the detector's own results (frames with phone_score None are not results). A result is positive at
     score >= phone_min_score. While >= k of the last n results are positive an event is open (it starts at the first
     positive in that window) and it ends at the last positive when fewer remain. Confidence = positive fraction of the
-    results in the event x their mean score."""
+    results in the event; the mean positive score is `details.score`."""
 
     def __init__(self, rules, out):
         super().__init__(rules, out)
@@ -300,59 +474,74 @@ class _Phone(_Rule):
             else:
                 self._seg.append(item)
         else:
-            self.finish()
+            self.flush()
 
     def brk(self):
-        self.finish()
+        self.flush()
         self._win = []
 
-    def finish(self):
+    def flush(self):
         seg, self._seg = self._seg, None
         if not seg:
             return
         while not seg[-1][1]:
             seg.pop()
         pos = [s for s in seg if s[1]]
-        score = sum(s[2] for s in pos) / len(pos)
         self.out.append(_event(self.rules, "phone_detected", seg[0][0], seg[-1][0], [s[0] for s in pos],
-                               _conf(len(pos) / len(seg), score), True,
-                               {"peak_score": round(max(s[2] for s in pos), 3), "detections": len(pos)}))
+                               len(pos) / len(seg), True,
+                               {"score": round(sum(s[2] for s in pos) / len(pos), 3),
+                                "peak_score": round(max(s[2] for s in pos), 3), "detections": len(pos)}))
+
+
+@dataclass
+class _Down:
+    start: float
+    end: float
+    confidence: float
+    hits: list[float]
 
 
 class _Gaze(_Rule):
     """Head or eyes away from the straight-ahead pose.
 
-    Baseline: the median yaw/pitch over the first gaze_baseline_s seconds that have a face. Frames are buffered until it is
-    known and then replayed, so a look-away in the first minute is still found. With less than gaze_baseline_min_s of face
-    time the baseline is (0, 0) ("default"); with less than gaze_baseline_s but enough, the median of what there is
-    ("short"). A frame is off when any of |yaw-b_yaw| > gaze_yaw_deg, |pitch-b_pitch| > gaze_pitch_deg, |eye_h| >
-    eye_h_thresh, |eye_v| > eye_v_thresh (strictly); missing measurements are skipped and with none the frame is unknown.
-    IDLE -> (off) PENDING -> (span >= gaze_enter_s) event; an in-range stretch shorter than gaze_exit_s does not end it.
-    Direction per off frame = the axis and sign of the largest deviation relative to its threshold; the event takes the
-    majority. "down" becomes gaze_down (counted False, confidence x gaze_down_conf_factor), the rest gaze_away.
+    Baseline: the median yaw/pitch (and eye_h/eye_v) over the first gaze_baseline_s seconds that have a pose. Frames are
+    buffered until it is known and then replayed, so a look-away in the first minute is still found. With less than
+    gaze_baseline_min_s of face time the baseline is zero ("default"); with less than gaze_baseline_s but enough, the
+    median of what there is ("short"). A frame is off when any of |yaw-b_yaw| > gaze_yaw_deg, |pitch-b_pitch| >
+    gaze_pitch_deg, |eye_h-b_eh| > eye_h_thresh, |eye_v-b_ev| > eye_v_thresh (strictly); missing parts are skipped and with
+    none left the frame is unknown.
+    Entry: IDLE -> PENDING at an off frame; only one-frame blips are tolerated; ACTIVE once the run has gaze_enter_s of
+    off frames. Exit: in range for gaze_exit_s; shorter stretches are absorbed. The hit fraction is the confidence.
+    Direction per off frame = the axis and sign of the largest deviation relative to its threshold. Inside an event the
+    direction class (down vs not down) is cut wherever it holds for >= gaze_enter_s: back-to-back events, each with its
+    majority direction. Down -> gaze_down (never counted). Sustained down-looking (one gaze_down >= gaze_down_long_s, or
+    >= gaze_down_frac of any gaze_down_window_s) adds a gaze_down_sustained event, counted unless count_sustained_down
+    is False (the OA phase, where typing looks down).
     """
 
-    def __init__(self, rules, out):
+    def __init__(self, rules, out, count_sustained_down: bool = True):
         super().__init__(rules, out)
-        self.segs = _Segments(rules.gaze_enter_s, rules.gaze_exit_s)
+        self.count_sustained_down = count_sustained_down
+        self.segs = _Segments(rules.gaze_enter_s, rules.gaze_exit_s, rules.gaze_entry_blip_s)
         self._buf: list[tuple[FrameFeatures, float] | None] = []  # None = a timestamp hole
-        self._yaws: list[float] = []
-        self._pitches: list[float] = []
+        self._samples: list[FrameFeatures] = []
         self._face_s = 0.0
-        self._base: tuple[float, float] | None = None
+        self._base = (0.0, 0.0, 0.0, 0.0)  # yaw, pitch, eye_h, eye_v
+        self._ready = False
         self._mode = "default"
+        self._down: list[_Down] = []
 
     def _look(self, f: FrameFeatures) -> tuple[bool | None, str | None]:
-        r, (by, bp) = self.rules, self._base
+        r, (by, bp, bh, bv) = self.rules, self._base
         parts = []  # (axis, deviation / threshold)
         if f.yaw is not None:
             parts.append(("h", (f.yaw - by) / r.gaze_yaw_deg))
         if f.pitch is not None:
             parts.append(("v", (f.pitch - bp) / r.gaze_pitch_deg))
         if f.eye_h is not None:
-            parts.append(("h", f.eye_h / r.eye_h_thresh))
+            parts.append(("h", (f.eye_h - bh) / r.eye_h_thresh))
         if f.eye_v is not None:
-            parts.append(("v", f.eye_v / r.eye_v_thresh))
+            parts.append(("v", (f.eye_v - bv) / r.eye_v_thresh))
         if not parts:
             return None, None
         axis, ratio = max(parts, key=lambda p: abs(p[1]))
@@ -368,87 +557,173 @@ class _Gaze(_Rule):
             self._close(span)
 
     def _settle(self) -> None:
-        r = self.rules
+        r, s = self.rules, self._samples
         if self._face_s >= r.gaze_baseline_min_s:
-            self._base = (median(self._yaws), median(self._pitches))
+            def med(vals):
+                vals = [v for v in vals if v is not None]
+                return median(vals) if vals else 0.0
+            self._base = (med(f.yaw for f in s), med(f.pitch for f in s), med(f.eye_h for f in s),
+                          med(f.eye_v for f in s))
             self._mode = "median" if self._face_s >= r.gaze_baseline_s - _EPS else "short"
         else:
-            self._base, self._mode = (0.0, 0.0), "default"
-        buf, self._buf = self._buf, []
+            self._base, self._mode = (0.0, 0.0, 0.0, 0.0), "default"
+        self._ready = True
+        buf, self._buf, self._samples = self._buf, [], []
         for item in buf:
             if item is None:
-                self._flush_segs()
+                self.flush()
             else:
                 self._step(*item)
 
     def feed(self, f, period):
-        if self._base is not None:
+        if self._ready:
             return self._step(f, period)
         self._buf.append((f, period))
         if f.yaw is not None and f.pitch is not None:
-            self._yaws.append(f.yaw)
-            self._pitches.append(f.pitch)
+            self._samples.append(f)
             self._face_s += period
             if self._face_s >= self.rules.gaze_baseline_s - _EPS:
                 self._settle()
 
-    def _flush_segs(self):
+    def flush(self):
         span = self.segs.flush()
         if span:
             self._close(span)
 
     def brk(self):
-        if self._base is None:
-            self._buf.append(None)
+        if self._ready:
+            self.flush()
         else:
-            self._flush_segs()
+            self._buf.append(None)
 
     def finish(self):
-        if self._base is None:
+        if not self._ready:
             self._settle()
-        self._flush_segs()
+        self.flush()
+        self._sustained()
+
+    def _groups(self, span: _Span) -> list[list[int]]:
+        """Indices (into span.frames) of the hit frames of each direction-class group."""
+        r = self.rules
+        runs: list[tuple[bool, list[int]]] = []  # (is_down, hit indices) of consecutive hit frames of one class
+        for i, (f, hit) in enumerate(span.frames):
+            if not hit:
+                continue
+            down = self._look(f)[1] == "down"
+            if runs and runs[-1][0] == down:
+                runs[-1][1].append(i)
+            else:
+                runs.append((down, [i]))
+        groups: list[tuple[bool, list[int]]] = []
+        lead: list[int] = []
+        for down, idx in runs:
+            solid = len(idx) * r.frame_period_s >= r.gaze_enter_s - _EPS
+            if solid and groups and groups[-1][0] == down:
+                groups[-1][1].extend(idx)
+            elif solid:
+                groups.append((down, lead + idx))
+                lead = []
+            elif groups:
+                groups[-1][1].extend(idx)
+            else:
+                lead = lead + idx
+        if not groups:
+            return [lead]
+        return [idx for _, idx in groups]
 
     def _close(self, span: _Span) -> None:
         r = self.rules
-        looks = [self._look(f)[1] for f in span.hits]
-        counts = Counter(looks)
-        direction = max(counts, key=lambda d: (counts[d], d))
-        down = direction == "down"
-        by, bp = self._base
+        by, bp, bh, bv = self._base
+        for idx in self._groups(span):
+            frames = span.frames[idx[0]:idx[-1] + 1]
+            hits = [f for f, hit in frames if hit]
+            looks = Counter(self._look(f)[1] for f in hits)
+            direction = max(looks, key=lambda d: (looks[d], d))
+            down = direction == "down"
 
-        def peak(vals):
-            vals = [abs(v) for v in vals if v is not None]
-            return round(max(vals), 3) if vals else None
+            def peak(vals):
+                vals = [abs(v) for v in vals if v is not None]
+                return round(max(vals), 3) if vals else None
 
-        hits = span.hits
-        details = {
-            "direction": direction, "baseline": self._mode,
-            "baseline_yaw": round(by, 2), "baseline_pitch": round(bp, 2),
-            "peak_yaw_dev": peak([None if f.yaw is None else f.yaw - by for f in hits]),
-            "peak_pitch_dev": peak([None if f.pitch is None else f.pitch - bp for f in hits]),
-            "peak_eye_h": peak([f.eye_h for f in hits]), "peak_eye_v": peak([f.eye_v for f in hits]),
-        }
-        conf = _conf(span.fraction) * (r.gaze_down_conf_factor if down else 1.0)
-        self.out.append(_event(r, "gaze_down" if down else "gaze_away", span.start, span.end, [f.ts for f in hits],
-                               round(conf, 3), not down, details))
+            details = {
+                "direction": direction, "baseline": self._mode,
+                "baseline_yaw": round(by, 2), "baseline_pitch": round(bp, 2),
+                "baseline_eye_h": round(bh, 3), "baseline_eye_v": round(bv, 3),
+                "peak_yaw_dev": peak([None if f.yaw is None else f.yaw - by for f in hits]),
+                "peak_pitch_dev": peak([None if f.pitch is None else f.pitch - bp for f in hits]),
+                "peak_eye_h": peak([None if f.eye_h is None else f.eye_h - bh for f in hits]),
+                "peak_eye_v": peak([None if f.eye_v is None else f.eye_v - bv for f in hits]),
+            }
+            frac = len(hits) / len(frames)
+            ev = _event(r, "gaze_down" if down else "gaze_away", hits[0].ts, hits[-1].ts, [f.ts for f in hits], frac,
+                        not down, details)
+            self.out.append(ev)
+            if down:
+                self._down.append(_Down(ev.start_ts, ev.end_ts, ev.confidence, [f.ts for f in hits]))
+
+    def _sustained(self) -> None:
+        """gaze_down_sustained from the gaze_down events: one long look, or a large share of a rolling window."""
+        r, downs = self.rules, self._down
+        if not downs:
+            return
+        pad = r.frame_period_s
+        episodes = []  # [start, end, reasons, member indexes]
+        for i, d in enumerate(downs):
+            if d.end - d.start + pad >= r.gaze_down_long_s - _EPS:
+                episodes.append([d.start, d.end, {"long"}, {i}])
+        need = r.gaze_down_frac * r.gaze_down_window_s
+        for i, d in enumerate(downs):
+            w_end = d.end + pad
+            w_start = w_end - r.gaze_down_window_s
+            members, total = set(), 0.0
+            for j in range(i + 1):
+                e = downs[j]
+                part = min(e.end + pad, w_end) - max(e.start, w_start)
+                if part > 0:
+                    members.add(j)
+                    total += part
+            if total >= need - _EPS:
+                start = max(w_start, min(downs[j].start for j in members))
+                episodes.append([start, d.end, {"frequent"}, members])
+        episodes.sort(key=lambda e: e[0])
+        merged: list[list] = []
+        for ep in episodes:
+            if merged and ep[0] <= merged[-1][1] + _EPS:
+                m = merged[-1]
+                m[1], m[2], m[3] = max(m[1], ep[1]), m[2] | ep[2], m[3] | ep[3]
+            else:
+                merged.append(ep)
+        for start, end, reasons, members in merged:
+            ms = [downs[j] for j in sorted(members)]
+            hits = [t for m in ms for t in m.hits if start - _EPS <= t <= end + _EPS]
+            conf = sum(m.confidence for m in ms) / len(ms)
+            down_s = sum(m.end - m.start + pad for m in ms)
+            self.out.append(_event(r, "gaze_down_sustained", start, end, hits, conf, self.count_sustained_down,
+                                   {"reasons": sorted(reasons), "down_s": round(down_s, 2), "events": len(ms)}))
 
 
 # ---------------------------------------------------------------- entry point
 
-def detect(features: Iterable[FrameFeatures], rules: VideoRules = VideoRules()) -> list[ServerEvent]:
-    """Run every rule over `features` (time order, one pass) and return the events sorted by start time."""
+def detect(features: Iterable[FrameFeatures], rules: VideoRules = VideoRules(),
+           count_sustained_down: bool = True) -> list[ServerEvent]:
+    """Run every rule over `features` (time order, one pass) and return the events sorted by start time.
+
+    `count_sustained_down=False` still emits `gaze_down_sustained` but uncounted (the OA phase: typing looks down).
+    """
     out: list[ServerEvent] = []
-    machines: list[_Rule] = [cls(rules, out) for cls in (_MultipleFaces, _Phone, _Gaze, _FaceAbsent, _Frozen)]
+    machines: list[_Rule] = [
+        _MultipleFaces(rules, out), _Phone(rules, out), _Gaze(rules, out, count_sustained_down),
+        _PoseLost(rules, out), _FaceAbsent(rules, out), _Frozen(rules, out),
+    ]
     prev_ts: float | None = None
-    nominal = rules.frame_period_s
     for f in features:
-        period = nominal
+        period = rules.frame_period_s
         if prev_ts is not None:
             gap = f.ts - prev_ts
             if gap > rules.gap_s:
                 for m in machines:
                     m.brk()
-            elif 0.0 < gap <= 4.0 * nominal:
+            elif 0.0 < gap <= rules.period_max_s:
                 period = gap
         prev_ts = f.ts
         for m in machines:

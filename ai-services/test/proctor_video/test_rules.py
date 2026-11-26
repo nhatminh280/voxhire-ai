@@ -50,7 +50,8 @@ def test_two_faces_2s():
     ev = only(detect(s.frames), "multiple_faces")
     assert ev.counted and ev.details["static"] is False
     assert ev.start_ts == pytest.approx(60.0) and ev.end_ts == pytest.approx(61.75)
-    assert 0.85 <= ev.confidence <= 0.95  # all frames hit x second face score 0.90
+    assert ev.confidence == 1.0  # every frame hit: the confidence is certainty only
+    assert ev.details["score"] == pytest.approx(0.90)  # the detector score is reported apart
 
 
 def test_two_faces_under_2s_is_nothing():
@@ -80,14 +81,12 @@ def test_static_second_face():
     s = Stream().warm().add(40.0, faces=[MAIN, SECOND]).add(2.0)
     ev = only(detect(s.frames), "multiple_faces")
     assert ev.details["static"] is True and ev.counted is False
-    assert ev.confidence < 0.5  # "low confidence" in the spec
 
 
 def test_moving_second_face_is_not_static():
     s = Stream().warm()
-    for i in range(40):  # 40 s, the second face drifts 6 % of the frame
-        x = 0.70 + 0.06 * (i % 2)
-        s.add(1.0, faces=[MAIN, FaceBox(x, 0.30, 0.15, 0.20, 0.90)])
+    for i in range(40):  # 40 s, the second face walks 0.35 of the frame width
+        s.add(1.0, faces=[MAIN, FaceBox(0.55 + 0.009 * i, 0.30, 0.15, 0.20, 0.90)])
     ev = only(detect(s.frames), "multiple_faces")
     assert ev.details["static"] is False and ev.counted is True
 
@@ -112,7 +111,8 @@ def test_phone_k_of_n():
     ev = only(detect(phone_stream([0.6, 0.6, 0.2]).frames), "phone_detected")
     assert ev.counted
     assert ev.start_ts == pytest.approx(8.0) and ev.end_ts == pytest.approx(9.0)
-    assert ev.confidence == pytest.approx(0.6)
+    assert ev.confidence == 1.0
+    assert ev.details["score"] == pytest.approx(0.6)
     assert ev.details["peak_score"] == pytest.approx(0.6)
     assert "phone_detected" not in kinds(detect(phone_stream([0.6, 0.2, 0.2]).frames))
 
@@ -242,12 +242,12 @@ def test_gaze_unknown_when_face_lost_does_not_extend():
 
 
 def test_gaze_confidence_is_hit_fraction_and_low_confidence_is_not_counted():
-    s = Stream().warm()
-    for _ in range(8):  # hit, miss, miss, ...: gaps of 0.5 s never reach the 1 s exit
-        s.add(DT, yaw=40.0).add(0.5)
+    s = Stream().warm().add(3.0, yaw=40.0)  # enters on 3 s of continuous look
+    for _ in range(16):  # then 0.75 s back in range (absorbed), 0.25 s off, ...
+        s.add(0.75).add(DT, yaw=40.0)
     s.add(3.0)
     ev = only(detect(s.frames), "gaze_away")
-    assert ev.confidence == pytest.approx(1 / 3, abs=0.05)
+    assert ev.confidence == pytest.approx(28 / 76, abs=0.01)
     assert ev.counted is False
 
 
@@ -361,3 +361,309 @@ def test_rules_are_tunable_and_frozen():
     s = Stream().warm().add(4.0, yaw=20.0).add(2.0)
     assert detect(s.frames) == []
     assert kinds(detect(s.frames, replace(r, gaze_yaw_deg=15.0))) == ["gaze_away"]
+
+
+# ================= fix round 1 =================
+GONE = dict(faces=[], yaw=None, pitch=None, eye_h=None, eye_v=None)
+NOPOSE = dict(yaw=None, pitch=None, eye_h=None, eye_v=None)
+POSTER = FaceBox(0.75, 0.30, 0.15, 0.20, 0.90)
+
+
+def counted(events, kind):
+    return [e for e in events if e.kind == kind and e.counted]
+
+
+# ---------- C1: static faces per track ----------
+
+def test_poster_with_candidate_dropouts_gives_no_counted_event():
+    s = Stream().warm(10)
+    for _ in range(6):  # the candidate's face drops for 1 s every 15 s; the poster never moves
+        s.add(15.0, faces=[MAIN, POSTER]).add(1.0, faces=[POSTER], **NOPOSE)
+    ev = detect(s.frames)
+    assert counted(ev, "multiple_faces") == []
+    assert any(e.kind == "multiple_faces" and e.details["static"] for e in ev)
+
+
+def test_poster_larger_than_the_face_gives_no_counted_event():
+    big = FaceBox(0.70, 0.10, 0.30, 0.45, 0.95)
+    s = Stream().warm(10)
+    for i in range(40):  # the candidate sways, the poster is larger than their face
+        s.add(1.0, faces=[FaceBox(0.30 + 0.05 * (i % 2), 0.25, 0.25, 0.35, 0.95), big])
+    assert counted(detect(s.frames), "multiple_faces") == []
+
+
+def test_poster_of_similar_size_gives_no_counted_event():
+    sim = FaceBox(0.70, 0.10, 0.30, 0.40, 0.95)
+    s = Stream().warm(10)
+    for i in range(40):  # the sort order of the two sizes flips from frame to frame
+        s.add(1.0, faces=[FaceBox(0.35, 0.25, 0.29 + 0.02 * (i % 2), 0.40, 0.95), sim])
+    assert counted(detect(s.frames), "multiple_faces") == []
+
+
+def test_moving_second_person_is_still_counted_with_a_still_candidate():
+    s = Stream().warm()  # the candidate's box never changes and they were alone for a minute
+    for i in range(40):
+        s.add(1.0, faces=[MAIN, FaceBox(0.55 + 0.009 * i, 0.30, 0.15, 0.20, 0.90)])
+    ev = detect(s.frames)
+    assert len(counted(ev, "multiple_faces")) == 1 and not ev[0].details["static"]
+
+
+def test_real_person_next_to_a_poster_is_counted_for_their_part_only():
+    s = Stream().warm().add(40.0, faces=[MAIN, POSTER])  # a poster for 40 s (t = 60..100)
+    for i in range(8):  # then a person walks in for 2 s at t = 100 (three faces)
+        s.add(DT, faces=[MAIN, POSTER, FaceBox(0.05 + 0.02 * i, 0.3, 0.15, 0.2, 0.9)])
+    s.add(2.0)
+    ev = counted(detect(s.frames), "multiple_faces")
+    assert len(ev) == 1 and ev[0].start_ts == pytest.approx(100.0) and ev[0].end_ts == pytest.approx(101.75) and ev[0].details["static"] is False
+
+
+def test_poster_present_exactly_static_face_s():
+    s = Stream().warm().add(30.0, faces=[MAIN, POSTER]).add(2.0)
+    assert only(detect(s.frames), "multiple_faces").details["static"] is True
+    s = Stream().warm().add(29.75, faces=[MAIN, POSTER]).add(2.0)
+    assert only(detect(s.frames), "multiple_faces").details["static"] is False
+
+
+def test_static_drift_is_strictly_below_the_limit():
+    # centres alternate between 0.25 and 0.375 (median 0.3125, drift exactly 0.0625 = the limit): not static.
+    rules = replace(VideoRules(), static_face_move=0.0625, static_match_dist=0.2)
+    s = Stream().warm()
+    for i in range(40):
+        s.add(1.0, faces=[MAIN, FaceBox(0.1875 if i % 2 == 0 else 0.3125, 0.6, 0.125, 0.2, 0.9)])
+    assert only(detect(s.frames, rules), "multiple_faces").details["static"] is False
+    rules = replace(rules, static_face_move=0.0626)
+    assert only(detect(s.frames, rules), "multiple_faces").details["static"] is True
+
+
+# ---------- I1: gaze entry ----------
+
+def test_two_short_glances_are_not_one_event():
+    s = Stream().warm().add(2.0, yaw=40.0).add(0.75).add(2.0, yaw=40.0).add(3.0)
+    assert "gaze_away" not in kinds(detect(s.frames))
+
+
+def test_yaw_jitter_around_the_threshold_gives_no_counted_event():
+    s = Stream().warm()
+    for _ in range(6):
+        s.add(0.5, yaw=29.0).add(0.5, yaw=27.0)
+    s.add(3.0)
+    assert counted(detect(s.frames), "gaze_away") == []
+    s = Stream().warm()
+    for _ in range(4):
+        s.add(0.75, yaw=29.0).add(0.5, yaw=27.0)
+    s.add(3.0)
+    assert counted(detect(s.frames), "gaze_away") == []
+
+
+def test_three_second_continuous_look_is_one_event_and_one_frame_blip_is_tolerated():
+    s = Stream().warm().add(3.0, yaw=40.0).add(2.0)
+    assert kinds(detect(s.frames)) == ["gaze_away"]
+    s = Stream().warm().add(1.5, yaw=40.0).add(DT).add(1.5, yaw=40.0).add(2.0)  # 3 s of off frames, one blip frame
+    assert kinds(detect(s.frames)) == ["gaze_away"]
+    s = Stream().warm().add(1.5, yaw=40.0).add(0.5).add(1.5, yaw=40.0).add(2.0)  # a two-frame gap restarts the run
+    assert kinds(detect(s.frames)) == []
+
+
+def test_in_range_stretch_of_075s_is_absorbed_after_entry():
+    s = Stream().warm().add(3.0, yaw=40.0).add(0.75).add(3.0, yaw=40.0).add(2.0)
+    ev = only(detect(s.frames), "gaze_away")
+    assert ev.end_ts == pytest.approx(60.0 + 3.0 + 0.75 + 2.75)
+
+
+def test_event_starts_at_the_run_that_qualified_not_at_an_earlier_glance():
+    s = Stream().warm().add(1.0, yaw=40.0).add(2.0).add(3.0, yaw=-40.0).add(2.0)
+    ev = only(detect(s.frames), "gaze_away")
+    assert ev.start_ts == pytest.approx(63.0) and ev.details["direction"] == "left"
+
+
+# ---------- I2: direction split ----------
+
+def test_right_then_down_is_two_events():
+    s = Stream().warm().add(5.0, yaw=40.0).add(6.0, pitch=-35.0).add(3.0)
+    ev = detect(s.frames)
+    away, down = only(ev, "gaze_away"), only(ev, "gaze_down")
+    assert away.counted and away.details["direction"] == "right" and not down.counted
+    assert away.end_ts < down.start_ts and away.start_ts == pytest.approx(60.0)
+    assert down.start_ts == pytest.approx(65.0) and down.end_ts == pytest.approx(70.75)
+
+
+def test_down_then_right_is_two_events_and_short_other_class_is_absorbed():
+    s = Stream().warm().add(6.0, pitch=-35.0).add(5.0, yaw=40.0).add(3.0)
+    ev = detect(s.frames)
+    assert only(ev, "gaze_away").details["direction"] == "right"
+    s = Stream().warm().add(6.0, pitch=-35.0).add(1.5, yaw=40.0).add(4.0, pitch=-35.0).add(3.0)
+    ev = detect(s.frames)
+    assert kinds(ev) == ["gaze_down"]  # a 1.5 s sideways glance inside a down-look is not a separate event
+
+
+# ---------- I3: sustained down-looking ----------
+
+def test_gaze_down_is_uncounted_and_its_confidence_is_certainty():
+    s = Stream().warm().add(5.0, pitch=-30.0).add(2.0)
+    ev = only(detect(s.frames), "gaze_down")
+    assert ev.counted is False and ev.confidence == 1.0
+
+
+def test_long_gaze_down_adds_a_counted_sustained_event():
+    s = Stream().warm().add(15.0, pitch=-30.0).add(2.0)
+    ev = detect(s.frames)
+    sus = only(ev, "gaze_down_sustained")
+    assert sus.counted and sus.details["reasons"] == ["long"]
+    assert sus.start_ts == pytest.approx(60.0) and sus.end_ts == pytest.approx(74.75)
+    assert only(ev, "gaze_down").counted is False
+    s = Stream().warm().add(14.75, pitch=-30.0).add(2.0)
+    assert "gaze_down_sustained" not in kinds(detect(s.frames))
+
+
+def test_frequent_gaze_down_adds_one_sustained_event():
+    s = Stream().warm()
+    for _ in range(17):  # 5 s down every 20 s: 25 % of any 300 s window
+        s.add(5.0, pitch=-30.0).add(15.0)
+    ev = detect(s.frames)
+    sus = only(ev, "gaze_down_sustained")
+    assert sus.counted and sus.details["reasons"] == ["frequent"]
+    s = Stream().warm()
+    for _ in range(20):  # 3 s down every 30 s: 10 %
+        s.add(3.0, pitch=-30.0).add(27.0)
+    assert "gaze_down_sustained" not in kinds(detect(s.frames))
+
+
+def test_sustained_down_can_be_emitted_uncounted_for_the_oa():
+    s = Stream().warm().add(20.0, pitch=-30.0).add(2.0)
+    ev = detect(s.frames, count_sustained_down=False)
+    sus = only(ev, "gaze_down_sustained")
+    assert sus.counted is False and 0.0 < sus.confidence <= 1.0
+    assert only(detect(s.frames), "gaze_down_sustained").counted is True
+
+
+# ---------- I4: confidence is certainty ----------
+
+def test_phone_at_055_with_misses_is_counted():
+    s = Stream().warm(8.0)
+    for sc in [0.55, 0.2, 0.55, 0.55, 0.2, 0.55]:
+        s.add(DT, phone_score=sc).add(0.75)
+    ev = only(detect(s.add(2.0).frames), "phone_detected")
+    assert ev.counted and ev.details["score"] == pytest.approx(0.55)
+
+
+def test_second_person_at_065_with_drops_is_counted():
+    weak = FaceBox(0.75, 0.3, 0.15, 0.2, 0.65)
+    s = Stream().warm(10)
+    for i in range(4):
+        s.add(0.75, faces=[MAIN, FaceBox(0.75 - 0.05 * i, 0.3, 0.15, 0.2, 0.65)]).add(DT)
+    ev = only(detect(s.add(2.0).frames), "multiple_faces")
+    assert ev.counted and ev.details["score"] == pytest.approx(0.65) and weak.score == 0.65
+
+
+# ---------- I5: face without pose ----------
+
+def test_face_present_but_pose_lost_is_unknown_direction_uncounted():
+    s = Stream().warm().add(20.0, **NOPOSE).add(2.0)
+    ev = only(detect(s.frames), "gaze_away")
+    assert ev.details["direction"] == "unknown" and ev.counted is False
+    assert ev.start_ts == pytest.approx(60.0) and ev.end_ts == pytest.approx(79.75)
+    s = Stream().warm().add(2.75, **NOPOSE).add(2.0)
+    assert detect(s.frames) == []
+
+
+# ---------- M1: eye baseline ----------
+
+def test_eye_baseline_removes_a_constant_offset():
+    s = Stream().add(70.0, eye_v=0.4).add(5.0, eye_v=0.45)  # this person's eyes always read "up"
+    assert detect(s.frames) == []
+    s = Stream().add(70.0, eye_v=0.4).add(4.0, eye_v=0.9).add(2.0, eye_v=0.4)
+    assert only(detect(s.frames), "gaze_away").details["direction"] == "up"
+    s = Stream().add(70.0, eye_h=-0.4).add(4.0, eye_h=0.0).add(2.0, eye_h=-0.4)  # looks right of their own straight
+    assert only(detect(s.frames), "gaze_away").details["direction"] == "right"
+
+
+# ---------- M2: frozen needs unmoved faces; covered camera ----------
+
+def test_frozen_requires_face_boxes_unchanged():
+    s = Stream().warm()
+    for i in range(44):  # a dim, still room: the picture barely changes but the face box keeps moving
+        s.add(DT, diff_prev=0.5, faces=[FaceBox(0.35 + 0.01 * (i % 2), 0.25, 0.30, 0.40, 0.95)])
+    assert "video_frozen" not in kinds(detect(s.add(2.0).frames))
+    s = Stream().warm().add(11.0, diff_prev=0.5)  # same boxes
+    assert only(detect(s.frames), "video_frozen").counted
+
+
+def test_frozen_with_no_face_and_with_a_face_that_appears():
+    s = Stream().warm().add(11.0, diff_prev=0.0, **GONE)
+    assert "video_frozen" in kinds(detect(s.frames))
+    s = Stream().warm()
+    for i in range(44):  # a face present on every other frame: not unchanged
+        s.add(DT, diff_prev=0.0, faces=[MAIN] if i % 2 else [])
+    assert "video_frozen" not in kinds(detect(s.frames))
+
+
+def test_near_black_marks_a_covered_camera_and_stays_uncounted():
+    s = Stream().warm().add(6.0, brightness=3.0, **GONE).add(2.0)
+    ev = only(detect(s.frames), "low_light")
+    assert ev.counted is False and ev.details["near_black"] is True and ev.details["covered"] is True
+    s = Stream().warm().add(6.0, brightness=25.0, **GONE).add(2.0)
+    ev = only(detect(s.frames), "low_light")
+    assert ev.details["near_black"] is False and ev.details["covered"] is False
+
+
+# ---------- M4: validation ----------
+
+def test_phone_k_n_validated():
+    for k, n in ((0, 3), (4, 3)):
+        with pytest.raises(ValueError):
+            VideoRules(phone_k=k, phone_n=n)
+    assert VideoRules(phone_k=1, phone_n=1).phone_k == 1
+
+
+# ---------- M5: exact thresholds ----------
+
+def test_yaw_exactly_at_threshold_is_not_off():
+    assert detect(Stream().warm().add(5.0, yaw=28.0).add(2.0).frames) == []
+    assert kinds(detect(Stream().warm().add(5.0, yaw=28.0625).add(2.0).frames)) == ["gaze_away"]
+
+
+def test_pitch_and_eye_exactly_at_threshold_are_not_off():
+    assert detect(Stream().warm().add(5.0, pitch=22.0).add(2.0).frames) == []
+    assert detect(Stream().warm().add(5.0, eye_h=0.35).add(2.0).frames) == []
+
+
+def test_phone_score_exactly_at_threshold_is_positive():
+    s = Stream().warm(4.0)
+    for sc in (0.5, 0.5):
+        s.add(DT, phone_score=sc).add(0.75)
+    assert kinds(detect(s.add(2.0).frames)) == ["phone_detected"]
+    s = Stream().warm(4.0)
+    for sc in (0.4999, 0.4999):
+        s.add(DT, phone_score=sc).add(0.75)
+    assert detect(s.add(2.0).frames) == []
+
+
+def test_face_exactly_at_min_height_and_score_is_valid():
+    edge = FaceBox(0.75, 0.3, 0.1, 0.08, 0.6)
+    assert kinds(detect(Stream().warm().add(3.0, faces=[MAIN, edge]).add(2.0).frames)) == ["multiple_faces"]
+    below = FaceBox(0.75, 0.3, 0.1, 0.0799, 0.6)
+    assert detect(Stream().warm().add(3.0, faces=[MAIN, below]).add(2.0).frames) == []
+    below = FaceBox(0.75, 0.3, 0.1, 0.08, 0.5999)
+    assert detect(Stream().warm().add(3.0, faces=[MAIN, below]).add(2.0).frames) == []
+
+
+def test_absent_exactly_5s_and_frozen_exactly_10s():
+    assert kinds(detect(Stream().warm().add(5.0, **GONE).add(2.0).frames)) == ["face_absent"]
+    assert kinds(detect(Stream().warm().add(10.0, diff_prev=0.0).add(2.0).frames)) == ["video_frozen"]
+    assert detect(Stream().warm().add(10.0, diff_prev=1.0).add(2.0).frames) == []  # diff is strictly below 1.0
+
+
+def test_brightness_exactly_40_is_not_low_light():
+    assert kinds(detect(Stream().warm().add(6.0, brightness=40.0, **GONE).add(2.0).frames)) == ["face_absent"]
+    assert kinds(detect(Stream().warm().add(6.0, brightness=39.9, **GONE).add(2.0).frames)) == ["low_light"]
+
+
+def test_confidence_exactly_half_is_counted():
+    rules = replace(VideoRules(), phone_n=4)
+    s = Stream().warm(4.0)
+    for sc in (0.7, 0.2, 0.2, 0.7):
+        s.add(DT, phone_score=sc).add(0.75)
+    ev = only(detect(s.add(2.0).frames, rules), "phone_detected")
+    assert ev.confidence == 0.5 and ev.counted is True
+    rules = replace(rules, counted_min_conf=0.51)
+    assert only(detect(s.frames, rules), "phone_detected").counted is False
