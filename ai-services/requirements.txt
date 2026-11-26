@@ -36,3 +36,7 @@ python-dotenv==1.2.4
 langgraph-checkpoint-postgres==3.2.0
 psycopg[binary]==3.3.6
 psycopg-pool==3.3.3
+
+# Proctoring: other_voice sensor — Kaldi fbank features for the speaker-embedding ONNX model (onnxruntime and numpy
+# already come with livekit-agents / matplotlib).
+kaldi-native-fbank==1.23.3

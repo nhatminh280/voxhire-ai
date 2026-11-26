@@ -224,6 +224,10 @@ class Settings(BaseSettings):
     proctoring_max_violations: int = 5  # no effect (was: episodes before the interview ended)
     proctoring_allow_interruptions: bool = False  # no effect (was: candidate could cut a reminder)
     proctoring_tab_return_events: bool = False  # no effect (was: the browser sends tab_return, issue #9)
+    # other_voice sensor: marks speech on the candidate's mic that is not the candidate (silent, v2 only). The model
+    # file comes from the image build (scripts/fetch_voice_model.py); empty or missing path means the sensor is off.
+    proctor_voice_check: bool = True
+    proctor_voice_model: str = ""
 
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).

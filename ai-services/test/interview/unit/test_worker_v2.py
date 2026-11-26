@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import tempfile
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,12 +27,14 @@ from app.agents.interview import agent as agent_mod
 from app.agents.interview import orchestrator_path as op
 from app.agents.interview.room import wiring as wiring_mod
 from app.agents.interview.v2 import worker_v2
+from app.agents.interview.v2.proctor_v2 import LocalProctorFeed
 from app.agents.interview.domain.transcript_log import TranscriptLog
 from app.agents.interview.orchestrator_path import OrchestratorDriver
 from app.agents.interview.v2.speakers_v2 import Speaker
 from app.agents.interview.v2.worker_v2 import run_v2_session, wait_for_candidate
 from app.agents.interview.voice import agent as voice_agent
 from app.agents.interview.voice import session as voice_session
+from app.agents.interview.voice.voice_tap import VoiceTap
 from test.interview.unit.test_orchestrator_driver_v2 import V2Client, V2Rig
 from test.interview.unit.test_orchestrator_path import view
 
@@ -509,10 +512,18 @@ class FakeTranscriber:
         self.room, self.sid, self.stt_factory = room, sid, stt_factory
         self.on_final, self.closed, self.on_failure = on_final, closed, on_failure
         self.started = False
+        self.interviewers_talking = False
+        self.voice_tap = None  # set by ``set_voice_tap`` (only when the other-voice sensor is on)
         FakeTranscriber.instances.append(self)
 
     def start(self) -> None:
         self.started = True
+
+    def set_voice_tap(self, tap) -> None:
+        self.voice_tap = tap
+
+    def interviewer_speaking(self) -> bool:
+        return self.interviewers_talking
 
 
 def quan_sat_setup(monkeypatch, state="in_qa", script=None):
@@ -639,6 +650,204 @@ async def test_quan_sat_presence_and_hr_only_marks_are_wired(monkeypatch):
     assert to and all(i.startswith("hr-s1-") for i in to)  # never iv-* or candidate-*
     client.script["tick"] = [view("awaiting_hr")]
     await finish(task)
+
+
+# ---------- quan_sat: the other-voice sensor ----------
+
+class _Embedder:
+    def embed(self, pcm, sample_rate):
+        raise AssertionError("no audio in these tests")
+
+
+@pytest.fixture
+def voice_model(tmp_path, monkeypatch):
+    """The switch on and a model path that exists; ``VoiceEmbedder.load`` is a recording fake (one embedder)."""
+    path = tmp_path / "model.onnx"
+    path.write_bytes(b"x")
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_model", str(path))
+    box = SimpleNamespace(loads=[], embedder=_Embedder())
+
+    def load(p):
+        box.loads.append(p)
+        return box.embedder
+
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(load))
+    return box
+
+
+def spy_wiring(monkeypatch) -> dict:
+    """The keyword arguments the job gave ``wire_proctoring_v2`` (the real one still runs)."""
+    seen: dict = {}
+    original = worker_v2.wire_proctoring_v2
+
+    def spy(*a, **kw):
+        seen.clear()
+        seen.update(kw)
+        return original(*a, **kw)
+
+    monkeypatch.setattr(worker_v2, "wire_proctoring_v2", spy)
+    return seen
+
+
+async def _run_quan_sat(monkeypatch, *, ctx=None, session_type="screening", end=True):
+    client, built = quan_sat_setup(monkeypatch)
+    client.session_type = session_type
+    ctx = ctx or FakeCtx()
+    ctx.room.remote_participants[CAND] = person(CAND)
+    task = run(ctx)
+    await until(lambda: FakeTranscriber.instances)
+    if end:
+        client.script["tick"] = [view("awaiting_hr")]
+        await finish(task)
+    return client, ctx, task
+
+
+async def test_quan_sat_local_feed_passed_to_proctoring(monkeypatch, voice_model):
+    wired = spy_wiring(monkeypatch)
+    _, ctx, _ = await _run_quan_sat(monkeypatch)
+    assert isinstance(wired["local"], LocalProctorFeed)
+    (tr,) = FakeTranscriber.instances
+    tap = tr.voice_tap
+    assert isinstance(tap, VoiceTap) and tap._embedder is voice_model.embedder
+    # no AI voice here: "someone else is talking" is the interviewers' own VAD (their voice can leak into the mic)
+    assert tap._agent_speaking() is False
+    tr.interviewers_talking = True
+    assert tap._agent_speaking() is True
+    assert tap._expects_agent_refs is False  # no TTS references in the observe modes
+    assert tap._vad_tail_s == worker_v2._VAD_MIN_SILENCE_S == 1.2  # this path's own VAD tail
+    assert voice_model.loads == [voice_session.settings.proctor_voice_model]
+
+
+async def test_quan_sat_human_observe_is_tapped_too(monkeypatch, voice_model):
+    wired = spy_wiring(monkeypatch)
+    await _run_quan_sat(monkeypatch, session_type="human")
+    assert isinstance(wired["local"], LocalProctorFeed)
+    assert isinstance(FakeTranscriber.instances[0].voice_tap, VoiceTap)
+
+
+async def test_quan_sat_tap_closes_with_the_job_and_logs_the_stats_once(monkeypatch, voice_model, caplog):
+    wired = spy_wiring(monkeypatch)
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        await _run_quan_sat(monkeypatch)
+    tap = FakeTranscriber.instances[0].voice_tap
+    assert tap._closed and tap._sensor is None  # vectors dropped
+    assert wired["local"].emit("other_voice", 1.0, "cao") is None  # the feed is closed
+    assert len([r for r in caplog.records if "voice check: session end" in r.getMessage()]) == 1
+
+
+async def test_quan_sat_tap_closes_when_the_job_fails(monkeypatch, voice_model, caplog):
+    async def broken(*a, **k):
+        raise RuntimeError("the view failed")
+
+    monkeypatch.setattr(worker_v2, "await_candidate_view", broken)
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        _, ctx, task = await _run_quan_sat(monkeypatch, end=False)
+        await finish(task)
+    tap = FakeTranscriber.instances[0].voice_tap
+    assert tap._closed and tap._sensor is None
+    assert len([r for r in caplog.records if "voice check: session end" in r.getMessage()]) == 1
+
+
+async def test_quan_sat_sensor_off_without_model_or_switch(monkeypatch, voice_model):
+    wired = spy_wiring(monkeypatch)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
+    await _run_quan_sat(monkeypatch)
+    assert "local" not in wired and FakeTranscriber.instances[0].voice_tap is None
+    assert voice_model.loads == []
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", True)
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "/no/such/model.onnx")
+    await _run_quan_sat(monkeypatch)
+    assert "local" not in wired and FakeTranscriber.instances[0].voice_tap is None  # (load only logs its INFO line)
+
+
+async def test_oa_no_tap(monkeypatch, voice_model):
+    wired = spy_wiring(monkeypatch)
+    forbid_voice(monkeypatch)
+    client = SessionClient("oa", None, "scheduled", script={
+        "candidate_joined": [view("precheck")], "tick": [view("in_quiz"), view("awaiting_hr")]})
+    use_client(monkeypatch, client)
+    ctx = FakeCtx()
+    ctx.room.remote_participants[CAND] = person(CAND)
+    ctx.proc = SimpleNamespace(userdata={voice_session.VOICE_EMBEDDER_KEY: _Embedder()})  # even a prewarmed one
+    await finish(run(ctx))
+    assert "local" not in wired  # oa hears nothing: no feed, no tap
+    assert voice_model.loads == []
+
+
+async def test_quan_sat_takes_the_prewarmed_embedder_without_loading(monkeypatch, voice_model):
+    prewarmed = _Embedder()
+    ctx = FakeCtx()
+    ctx.proc = SimpleNamespace(userdata={voice_session.VOICE_EMBEDDER_KEY: prewarmed})
+    wired = spy_wiring(monkeypatch)
+    await _run_quan_sat(monkeypatch, ctx=ctx)
+    assert FakeTranscriber.instances[0].voice_tap._embedder is prewarmed
+    assert isinstance(wired["local"], LocalProctorFeed)
+    assert voice_model.loads == []  # no load, no thread
+
+
+async def test_quan_sat_prewarmed_embedder_is_used_even_without_a_model_file(monkeypatch, voice_model):
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_model", "")
+    ctx = FakeCtx()
+    ctx.proc = SimpleNamespace(userdata={voice_session.VOICE_EMBEDDER_KEY: _Embedder()})
+    await _run_quan_sat(monkeypatch, ctx=ctx)
+    assert isinstance(FakeTranscriber.instances[0].voice_tap, VoiceTap)
+
+
+async def test_quan_sat_prewarmed_embedder_with_the_switch_off_is_not_used(monkeypatch, voice_model):
+    monkeypatch.setattr(voice_session.settings, "proctor_voice_check", False)
+    ctx = FakeCtx()
+    ctx.proc = SimpleNamespace(userdata={voice_session.VOICE_EMBEDDER_KEY: _Embedder()})
+    wired = spy_wiring(monkeypatch)
+    await _run_quan_sat(monkeypatch, ctx=ctx)
+    assert "local" not in wired and FakeTranscriber.instances[0].voice_tap is None
+
+
+async def test_quan_sat_slow_model_load_leaves_the_job_unchanged(monkeypatch, voice_model):
+    gate = threading.Event()
+    monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda p: gate.wait(5) and _Embedder()))
+    wired = spy_wiring(monkeypatch)
+    started = asyncio.get_running_loop().time()
+    try:
+        client, _, _ = await _run_quan_sat(monkeypatch)
+    finally:
+        gate.set()
+    assert asyncio.get_running_loop().time() - started < 2.0  # it did not wait for the load
+    (tr,) = FakeTranscriber.instances
+    assert tr.started and tr.voice_tap is None  # transcribing as ever, the sensor is off
+    assert wired["local"].emit("other_voice", 1.0, "cao") is None  # the idle feed was closed
+    assert "candidate_left" not in types(client)
+
+
+async def test_quan_sat_failing_model_load_means_sensor_off(monkeypatch, voice_model, caplog):
+    def boom(p):
+        raise RuntimeError("loader")
+
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(boom))
+    with caplog.at_level(logging.INFO, logger="interview-agent"):
+        await _run_quan_sat(monkeypatch)
+    assert FakeTranscriber.instances[0].voice_tap is None
+    assert any("load failed (RuntimeError)" in r.getMessage() for r in caplog.records)
+
+
+async def test_quan_sat_cancel_during_the_model_load_cancels_it(monkeypatch, voice_model):
+    gate = threading.Event()
+    monkeypatch.setattr(voice_session, "VOICE_MODEL_LOAD_TIMEOUT_S", 30.0)
+    monkeypatch.setattr(voice_session.VoiceEmbedder, "load", staticmethod(lambda p: gate.wait(5) and _Embedder()))
+    loads: list = []
+    original = voice_session._begin_voice_load
+    monkeypatch.setattr(voice_session, "_begin_voice_load", lambda src: (loads.append(original(src)), loads[-1])[1])
+    client, ctx, task = await _run_quan_sat(monkeypatch, end=False)
+    try:
+        await asyncio.sleep(0.05)
+        assert not task.done() and not loads[0].done()  # waiting for the model (the STT already runs)
+        assert FakeTranscriber.instances[0].started
+        task.cancel()
+        await asyncio.wait({task}, timeout=WAIT)
+        assert loads[0].cancelled()
+    finally:
+        gate.set()
 
 
 # ---------- screening/ai through the voice path ----------

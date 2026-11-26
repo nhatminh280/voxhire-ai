@@ -32,6 +32,15 @@ RUN python scripts/fetch_vi_words.py --out /app/vi_words \
     || echo "vi_words: not fetched, layer 2 runs Latin-only"
 ENV ASR_FIX_VI_WORDS=/app/vi_words/vi_words.txt
 
+# Speaker-embedding model for the other_voice proctoring sensor (WeSpeaker ResNet34 trained on VoxCeleb, CC BY 4.0:
+# credit WeSpeaker and the VoxCeleb authors, ONNX conversion by k2-fsa/sherpa-onnx; never committed). Pinned sha256 in the
+# script. A failed fetch never fails the build: the sensor is then off. Docker caches a failed step too: if the build log
+# shows "voice model: not fetched", rebuild this stage with --no-cache.
+COPY ai-services/scripts/fetch_voice_model.py ./scripts/fetch_voice_model.py
+RUN python scripts/fetch_voice_model.py --out /app/voice_model \
+    || echo "voice model: not fetched, other_voice off"
+ENV PROCTOR_VOICE_MODEL=/app/voice_model/voice_embed.onnx
+
 COPY ai-services/app ./app
 COPY ai-services/mock ./mock
 # Bundle non-secret YAML config into the image (works without volume mounts).

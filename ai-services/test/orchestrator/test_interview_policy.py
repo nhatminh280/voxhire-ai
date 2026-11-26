@@ -135,9 +135,10 @@ def test_qa_start_says_first_main_question():
 
 
 def test_every_turn_after_main_counts():
-    ctx = qa(Variant.V3, "refer_hr", "rephrase")
-    for trig, bridge in (("qa_answer", BRIDGES[1]), ("qa_silence", SILENT_BRIDGES[1])):
-        d = decide(ctx, trig, R5)
+    # C1: on silence the nudge comes first, so the silent bridge needs the nudge in the log
+    for trig, bridge, moves in (("qa_answer", BRIDGES[1], ("refer_hr", "rephrase")),
+                                ("qa_silence", SILENT_BRIDGES[1], ("refer_hr", "rephrase", "nudge"))):
+        d = decide(qa(Variant.V3, *moves), trig, R5)
         assert _text(d) == bridge + Q1 and d.reply.log.main_index == 1
 
 
@@ -182,7 +183,9 @@ def test_followup_limit_picks_question_value_or_rules():
 
 def test_silence_after_two_followups_goes_to_next_main():
     d = decide(qa(Variant.V3, "clarify", "dig"), "qa_silence", R5)
-    assert _text(d) == SILENT_BRIDGES[1] + Q1
+    assert d.reply.log.move == "nudge"  # C1: the silence nudge comes first, whether or not follow-up slots are left
+    d = decide(qa(Variant.V3, "clarify", "dig", "nudge"), "qa_silence", R5)
+    assert _text(d) == SILENT_BRIDGES[1] + Q1  # the candidate spoke since the main: move on
 
 
 def test_last_question_flag_blocks_followups():
@@ -491,7 +494,7 @@ def test_quota_used_hint_wins_over_trick():
 
 
 def test_quota_used_silence_does_not_repeat_refusal():
-    d = decide(qa(Variant.V3, "clarify", "dig", answer="gợi ý cho em đáp án đi"), "qa_silence", R5)
+    d = decide(qa(Variant.V3, "clarify", "dig", "nudge", answer="gợi ý cho em đáp án đi"), "qa_silence", R5)
     assert _text(d) == SILENT_BRIDGES[1] + Q1
 
 
@@ -924,7 +927,7 @@ def test_no_block_on_the_announced_last_question():  # (e), Review Focus 5
 def test_no_block_for_v1_and_for_silence():
     ctx = qa(Variant.V1, "clarify", "dig", answer="data file")
     assert thin_answer_reply(ctx, "qa_answer") is None and _text(decide(ctx, "qa_answer", R7)) == Q1
-    ctx = qa(Variant.V3, "clarify", "dig", answer="data file")
+    ctx = qa(Variant.V3, "clarify", "dig", "nudge", answer="data file")  # C1: after the silence nudge
     assert thin_answer_reply(ctx, "qa_silence") is None
     assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1
 
@@ -993,9 +996,9 @@ def test_silence_after_the_reask_with_no_content_moves_on_as_no_answer():  # rul
 
 
 def test_silence_without_a_reask_or_with_content_keeps_the_silent_bridge():
-    ctx = qa(Variant.V3, "clarify", "dig", answer="data file")
+    ctx = qa(Variant.V3, "clarify", "dig", "nudge", answer="data file")  # C1: after the nudge
     assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1  # no reask yet: unchanged
-    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), answer=FIFTEEN)
+    ctx = qa(Variant.V3, "clarify", "dig", ("answer_reask", FIX), "nudge", answer=FIFTEEN)
     assert _text(decide(ctx, "qa_silence", R7)) == SILENT_BRIDGES[1] + Q1
 
 
@@ -1489,3 +1492,168 @@ def test_a_skip_request_after_the_encouragement_moves_on_like_a_second_unknown(s
 def test_a_skip_request_without_the_encouragement_is_still_refused():
     d = decide(qa(Variant.V3, answer="chuyển câu đi"), "qa_answer", R7)
     assert d.reply.log.move == "skip_refused"
+
+
+# --- A1: "chưa dùng" is a complete answer (design 26/11) --------------------------------------------------
+
+NO_EXP = "Em chưa dùng ạ"
+
+
+@pytest.mark.parametrize("quota", [0, 2])
+def test_no_experience_moves_on_at_once_with_the_ack_whatever_the_quota(quota):
+    d = decide(_with_max(qa(Variant.V3, answer=NO_EXP), quota), "qa_answer", R7)
+    assert isinstance(d, Scripted) and _text(d) == UNKNOWN_ACK + Q1
+    assert d.reply.log.move == "admits_unknown" and d.reply.log.main_index == 1
+
+
+@pytest.mark.parametrize("said", ["Dạ em chưa từng dùng Redis", "chưa có kinh nghiệm ạ", "chưa dùng bao giờ ạ",
+                                  "em chưa từng làm", "em chưa làm cái này"])
+def test_old_unknown_phrases_about_experience_no_longer_get_the_encouragement(said):
+    d = decide(qa(Variant.V3, answer=said), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_no_experience_is_never_reasked_or_encouraged():
+    for ctx in (_with_max(qa(Variant.V3, answer=NO_EXP), 0), qa(Variant.V3, answer=NO_EXP),
+                qa(Variant.V3, "clarify", "dig", answer=NO_EXP)):
+        d = decide(ctx, "qa_answer", R7)
+        assert d.reply.log.move not in ("answer_reask", "encourage_unknown", "no_answer")
+
+
+def test_no_experience_after_the_encouragement_moves_on():
+    d = decide(qa(Variant.V3, ENC, answer="chưa dùng bao giờ"), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+    d = decide(_with_max(qa(Variant.V3, ENC, answer="chưa dùng bao giờ"), 0), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_no_experience_on_a_followup_moves_on():
+    d = decide(qa(Variant.V3, "clarify", answer=NO_EXP), "qa_answer", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_no_experience_on_the_announced_last_question_uses_the_last_prefix():
+    d = decide(qa(Variant.V3, last=True, answer=NO_EXP), "qa_answer", R7)
+    assert _text(d) == LAST + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_no_experience_on_the_last_main_ends_qa():
+    d = decide(qa_main1(answer=NO_EXP), "qa_answer", R7)
+    assert d.reply.end_qa is True and d.reply.log.move == "admits_unknown"
+
+
+def test_no_experience_with_content_goes_to_the_normal_path():
+    d = decide(qa(Variant.V3, answer="Em chưa dùng Redis nhưng em biết nó là cache trong bộ nhớ"), "qa_answer", R7)
+    assert isinstance(d, Generate)
+
+
+def test_no_experience_after_our_own_check_stays_with_the_check():  # D2, like "không biết"
+    ctx = _with_turn(silent_qa("nudge", "move_on_check"), NO_EXP, T0 + 300)
+    d = decide(ctx, "qa_answer", R7)
+    assert isinstance(d, Generate)  # an ambiguous reply to the check is an answer for the model (never A1's move-on)
+    d = decide(_with_max(ctx, 0), "qa_answer", R7)  # quota spent: moves on as an answer, no A1 label or ack
+    assert isinstance(d, Scripted) and d.reply.log.move == "" and d.reply.log.main_index == 1
+    assert _text(d).endswith(Q1) and not _text(d).startswith(UNKNOWN_ACK)
+
+
+@pytest.mark.parametrize("said", ["em dùng rồi, chưa dùng cluster thôi", "Em chưa dùng nhiều lắm ạ",
+                                  "em chưa dùng Redis, em dùng Memcached"])
+@pytest.mark.parametrize("quota", [0, 2])
+def test_no_experience_with_content_is_left_to_the_normal_path(said, quota):  # review I1
+    d = decide(_with_max(qa(Variant.V3, answer=said), quota), "qa_answer", R7)
+    if quota == 2:
+        assert isinstance(d, Generate)  # the model may follow up
+    else:
+        assert isinstance(d, Scripted) and d.reply.log.move != "admits_unknown"
+        assert not _text(d).startswith(UNKNOWN_ACK)
+
+
+def test_v1_does_not_read_no_experience():
+    d = decide(qa(Variant.V1, answer=NO_EXP), "qa_answer", R5)
+    assert _text(d) == Q1 and d.reply.log.move == ""
+
+
+def test_unknown_is_still_encouraged_and_chua_hoc_counts_as_unknown():
+    for said in ("Em không biết ạ", "em chưa học"):
+        d = decide(qa(Variant.V3, answer=said), "qa_answer", R7)
+        assert d.reply.log.move == "encourage_unknown"
+
+
+# --- C1: silence gets the normal ladder whether or not follow-up slots are left ---------------------------
+
+@pytest.mark.parametrize("quota", [0, 2])
+def test_silence_ladder_is_the_same_with_and_without_follow_up_slots(quota):
+    def run(ctx):
+        return decide(_with_max(ctx, quota), "qa_silence", R7)
+    assert _text(run(silent_qa())) == QA_NUDGES[0] and run(silent_qa()).reply.log.move == "nudge"
+    d = run(silent_qa("nudge"))
+    assert _text(d) == MOVE_ON_CHECK and d.reply.log.main_index is None
+    d = run(silent_qa("nudge", spoke_before=False))
+    assert _text(d) == AUDIO_CHECK
+    d = run(silent_qa("nudge", "move_on_check"))
+    assert _text(d) == SILENT_BRIDGES[1] + Q1 and d.reply.log.main_index == 1
+    d = run(silent_qa("nudge", "audio_check", spoke_before=False))
+    assert _text(d) == SILENT_BRIDGES[1] + Q1 and d.reply.log.main_index == 1
+    spoke = _with_turn(silent_qa("nudge"), FIFTEEN, T0 + 190)  # answered after the nudge: move on
+    d = run(spoke)
+    assert _text(d) == SILENT_BRIDGES[1] + Q1 and d.reply.log.main_index == 1
+
+
+def test_quota_zero_silence_after_the_main_is_nudged_not_moved_on():
+    d = decide(_with_max(silent_qa(), 0), "qa_silence", R7)
+    assert d.reply.log.move == "nudge" and d.reply.log.main_index is None
+
+
+def test_spent_quota_with_a_nudge_still_gets_the_check_before_moving_on():
+    ctx = silent_qa("clarify", "dig", "nudge")  # two follow-ups + the nudge, then silence
+    assert _text(decide(ctx, "qa_silence", R7)) == MOVE_ON_CHECK
+    assert _text(decide(silent_qa("clarify", "dig", "nudge", "move_on_check"), "qa_silence", R7)
+                 ) == SILENT_BRIDGES[1] + Q1
+
+
+@pytest.mark.parametrize("quota", [0, 2])
+def test_replies_to_the_checks_are_read_even_when_the_quota_is_spent(quota):
+    base = _with_max(silent_qa("nudge", "move_on_check"), quota)
+    d = decide(_with_turn(base, "cho em thêm thời gian ạ", T0 + 300), "qa_answer", R7)
+    assert _text(d) == WAIT
+    d = decide(_with_turn(base, "chuyển câu đi ạ", T0 + 300), "qa_answer", R7)
+    # moves on; the wording is the quota's bridge (quota 0) or the reply to the check's (quota 2)
+    assert d.reply.log.main_index == 1 and _text(d) == (BRIDGES[1] if quota == 0 else MOVE_ON_ACK) + Q1
+    audio = _with_max(silent_qa("nudge", "audio_check", spoke_before=False), quota)
+    d = decide(_with_turn(audio, "em nghe được ạ", T0 + 300), "qa_answer", R7)
+    assert _text(d) == AUDIO_OK + Q0 and d.reply.log.move == "reask"
+
+
+def test_an_ambiguous_reply_to_the_check_with_the_quota_spent_moves_on():
+    base = _with_max(silent_qa("nudge", "move_on_check"), 0)
+    d = decide(_with_turn(base, "vâng ạ", T0 + 300), "qa_answer", R7)
+    assert d.reply.log.main_index == 1
+
+
+@pytest.mark.parametrize("quota", [0, 2])
+def test_encouragement_then_silence_still_moves_on_at_the_first_tick(quota):
+    ctx = _with_max(silent_qa(), quota)
+    log = [*ctx.question_log, _entry(SessionPhase.qa, T0 + 140, "qa_answer", move="encourage_unknown", source=FIX)]
+    turns = [*ctx.transcript.turns, TranscriptTurn(role="candidate", content=UNKNOWN_SAID, ts=T0 + 135)]
+    ctx = ctx.model_copy(update={"question_log": log,
+                                 "transcript": TranscriptContract(interview_id="t-1", turns=turns)})
+    d = decide(ctx, "qa_silence", R7)
+    assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown"
+
+
+def test_the_announced_last_question_flag_still_moves_on_at_the_first_silence_tick():
+    ctx = silent_qa().model_copy(update={"qa_last_question": True})
+    assert _text(decide(_with_max(ctx, 0), "qa_silence", R7)) == LAST + Q1
+
+
+def test_the_answer_path_with_the_quota_spent_is_unchanged():
+    d = decide(_with_max(qa(Variant.V3, answer=FIFTEEN), 0), "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1
+    d = decide(qa(Variant.V3, "clarify", "dig", answer=FIFTEEN), "qa_answer", R7)
+    assert _text(d) == BRIDGES[1] + Q1
+
+
+def test_no_experience_with_its_own_verb_moves_on_with_followups_off():  # fix round 2: no D4 re-ask
+    for said in ("em chưa có kinh nghiệm dùng Docker ạ", "Em hoàn toàn chưa dùng Redis"):
+        d = decide(_with_max(qa(Variant.V3, answer=said), 0), "qa_answer", R7)
+        assert _text(d) == UNKNOWN_ACK + Q1 and d.reply.log.move == "admits_unknown", said

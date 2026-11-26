@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.agents.interview_core.detect import admits_unknown, asks_back, asks_to_skip
+from app.agents.interview_core.detect import admits_unknown, asks_back, asks_to_skip, no_experience
 
 
 @pytest.mark.parametrize("said,want", [
@@ -26,10 +26,12 @@ def test_asks_to_skip_short_only(said, want):
 @pytest.mark.parametrize("said,want", [
     ("em không biết ạ", True),
     ("phần này em chưa tìm hiểu", True),
-    ("dạ em chưa dùng bao giờ ạ", True),
+    ("dạ em chưa dùng bao giờ ạ", False),  # A1: an experience answer, see no_experience
     ("em không biết chính xác con số nhưng hệ thống chịu được khoảng 2000 request", False),  # an answer
     ("em dùng index", False),
-    ("dạ em chưa làm cái này bao giờ", True),
+    ("dạ em chưa làm cái này bao giờ", False),  # A1
+    ("em chưa học", True),
+    ("Em chưa dùng ạ", False),
     ("em không rõ phần này", True),
     # I1: refers to the question, hedges or carries content, or negates: left to the model
     ("em không rõ câu hỏi lắm", False),
@@ -44,6 +46,56 @@ def test_asks_to_skip_short_only(said, want):
 ])
 def test_admits_unknown_short_only(said, want):
     assert admits_unknown(said) is want
+
+
+# A1: "chưa dùng" is a complete answer to an experience question, not a knowledge gap
+@pytest.mark.parametrize("said,want", [
+    ("Em chưa dùng ạ", True),
+    ("Dạ em chưa từng dùng Redis", True),
+    ("chưa có kinh nghiệm ạ", True),
+    ("dạ em chưa dùng bao giờ ạ", True),
+    ("dạ em chưa làm cái này bao giờ", True),
+    ("em chưa từng làm", True),
+    ("em chưa sử dụng ạ", True),
+    ("em chưa được làm ạ", True),
+    ("Em chưa dùng Redis nhưng em biết nó là cache trong bộ nhớ", False),  # hedge / content
+    ("chưa dùng là sao ạ?", False),
+    ("em chưa dùng nhưng chắc là cache", False),
+    # review 26/11 (I1): a use word or a degree word outside the phrase = content, the normal path reads it
+    ("em dùng rồi, chưa dùng cluster thôi", False),
+    ("em có dùng, chưa dùng cluster", False),
+    ("Em chưa dùng nhiều lắm ạ", False),
+    ("em chưa dùng Redis, em dùng Memcached", False),
+    ("em chưa dùng Kafka, chỉ dùng RabbitMQ", False),
+    ("chưa sử dụng ạ, em toàn dùng MySQL", False),
+    ("em đã làm rồi, chưa dùng cái này", False),
+    # final review M4: reading / learning outside the phrase is content too
+    ("em chưa dùng, em có đọc qua", False),
+    ("chưa dùng nhưng em có tìm hiểu", False),
+    ("Chưa dùng, em mới đọc tài liệu thôi", False),
+    ("em chưa sử dụng, em có học qua", False),
+    ("Em chưa dùng ạ", True),
+    ("Dạ em chưa dùng Redis ạ", True),
+    ("em chưa có kinh nghiệm dùng Docker ạ", True),  # fix round 2: the verb belongs to the phrase
+    ("em chưa có kinh nghiệm sử dụng Redis", True),
+    ("em chưa có kinh nghiệm làm phần này", True),
+    ("chưa có kinh nghiệm làm việc với Kafka", True),
+    ("Em hoàn toàn chưa dùng Redis", True),
+    ("em chưa dùng chỉ mục bao giờ", True),
+    ("em chưa từng làm", True),
+    ("không phải em chưa dùng đâu ạ", False),  # a denial
+    ("em không biết ạ", False),  # knowledge gap, the other list
+    ("em chưa dùng Redis trong dự án nào nhưng em đã học lý thuyết về nó trên lớp và đọc tài liệu rất nhiều", False),
+    ("em chưa nghe rõ câu hỏi ạ", False),
+])
+def test_no_experience(said, want):
+    assert no_experience(said) is want
+
+
+def test_no_experience_reads_decomposed_text_like_composed_text():  # fix round 2
+    import unicodedata
+    assert no_experience(unicodedata.normalize("NFD", "Em chưa dùng ạ")) is True
+    assert no_experience(unicodedata.normalize("NFD", "em dùng rồi, chưa dùng cluster thôi")) is False
 
 
 # final review I2: an audio complaint is about hearing the question, not an admission

@@ -1,6 +1,8 @@
 """One Orchestrator-driven interview: room wiring, the tick loop, the leave sequence."""
 import asyncio
 import logging
+import os
+import threading
 from collections.abc import Callable
 
 from livekit import rtc
@@ -23,7 +25,7 @@ from app.agents.interview.room.wiring import (
     _wire_transcript,
 )
 from app.agents.interview.stt_probe import ProbedSTT
-from app.agents.interview.v2.proctor_v2 import wire_proctoring_v2
+from app.agents.interview.v2.proctor_v2 import LocalProctorFeed, wire_proctoring_v2
 from app.agents.interview.v2.room_v2 import HrMirrorV2
 from app.agents.interview.v2.speakers_v2 import wire_interviewer_presence
 from app.agents.interview.v2.worker_v2 import (
@@ -56,10 +58,13 @@ from app.agents.interview.voice.stt import (
     _vocabulary_handler,
     _whole_turn_client,
 )
+from app.agents.interview.voice.voice_tap import VAD_END_SILENCE_S, VoiceTap
 from app.asr_fix import phonetic
 from app.config import settings
 from app.infra.backend_client import BackendClient
 from app.orchestrator.config import TimingRules
+from app.proctor.voice import VoiceSensor
+from app.proctor.voice_embed import VoiceEmbedder
 
 logger = logging.getLogger("interview-agent")
 
@@ -105,6 +110,160 @@ async def _leave_orchestrator_room(
     ctx.shutdown()
 
 
+VOICE_MODEL_LOAD_TIMEOUT_S = 3.0  # how long the session start waits for the voice model before going on without it (Claude chọn)
+
+
+VOICE_EMBEDDER_KEY = "voice_embedder"  # ``proc.userdata`` key of the embedder the worker process loaded at prewarm
+PREWARM_LOAD_TIMEOUT_S = 5.0  # the prewarm gives up on the load after this long (Claude chọn; livekit allows 10 s)
+
+
+def prewarm_voice_embedder(proc) -> None:  # noqa: ANN001 (livekit JobProcess)
+    """LiveKit ``prewarm_fnc``: load the other_voice model once per worker process, so a session never waits for it.
+
+    Only with ``settings.proctor_voice_check`` and a model path; the embedder goes to ``proc.userdata`` (memory only).
+    The load runs in a daemon thread and is given up after ``PREWARM_LOAD_TIMEOUT_S`` (livekit closes a process whose
+    init takes more than 10 s, which would keep the worker from taking any job): one INFO line, no embedder, the session
+    then falls back to its own bounded load. A missing / unusable model leaves it unset after one INFO line
+    (``VoiceEmbedder.load`` logs it); a prewarm must never stop the worker, so any other error is one INFO line too."""
+    try:
+        if not settings.proctor_voice_check or not settings.proctor_voice_model:
+            return
+        path = settings.proctor_voice_model
+        box: list[VoiceEmbedder | None] = []
+        failure: list[str] = []
+
+        def _load() -> None:
+            try:
+                box.append(VoiceEmbedder.load(path))
+            except Exception as exc:  # noqa: BLE001 - reported below, once
+                failure.append(type(exc).__name__)
+
+        worker = threading.Thread(target=_load, name="voice-prewarm", daemon=True)
+        worker.start()
+        worker.join(PREWARM_LOAD_TIMEOUT_S)
+        if worker.is_alive():  # a late result is dropped: ``box`` is never read again
+            logger.info("voice check: model not loaded in %.1f s at prewarm, other_voice sensor loads per session",
+                        PREWARM_LOAD_TIMEOUT_S)
+            return
+        if failure:
+            logger.info("voice check: prewarm failed (%s), other_voice sensor loads per session", failure[0])
+            return
+        embedder = box[0] if box else None
+        if embedder is not None:
+            proc.userdata[VOICE_EMBEDDER_KEY] = embedder
+            logger.info("voice check: model loaded at prewarm")
+    except Exception as exc:  # noqa: BLE001 - the sensor is optional
+        logger.info("voice check: prewarm failed (%s), other_voice sensor loads per session", type(exc).__name__)
+
+
+def _prewarmed_embedder(ctx) -> VoiceEmbedder | None:  # noqa: ANN001 (livekit JobContext)
+    """The embedder the process loaded at prewarm, or None (tests, prewarm not run, no model). Never raises."""
+    try:
+        userdata = ctx.proc.userdata
+        return userdata.get(VOICE_EMBEDDER_KEY) if isinstance(userdata, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _start_voice_load(
+    v2: object | None, embedder: VoiceEmbedder | None = None
+) -> tuple["VoiceEmbedder | str | None", LocalProctorFeed | None]:
+    """What the other_voice sensor will use, decided at once (no await), plus the worker-local proctoring feed its marks
+    will use. ``v2`` is any marker of a v2 job (None: v1 / legacy: off); also off without ``proctor_voice_check``.
+    ``embedder`` is the process's prewarmed one: used as it is. Without one, the model path of a file that exists (a
+    missing one logs one INFO line in ``load`` and costs nothing); ``_begin_voice_load`` then starts the load. Never
+    raises. Returns ``(embedder or path or None, feed or None)``."""
+    if v2 is None or not settings.proctor_voice_check:
+        return None, None
+    try:
+        if embedder is not None:
+            return embedder, LocalProctorFeed()
+        path = settings.proctor_voice_model
+        if not path or not os.path.isfile(path):
+            VoiceEmbedder.load(path)  # answers None at once (one INFO line); nothing to wait for
+            return None, None
+        return path, LocalProctorFeed()
+    except Exception as exc:  # noqa: BLE001 - the sensor is optional
+        logger.warning("voice check: setup failed (%s), other_voice sensor off", type(exc).__name__)
+        return None, None
+
+
+def _begin_voice_load(source: "VoiceEmbedder | str | None") -> "VoiceEmbedder | asyncio.Task | None":
+    """Start loading the model in a thread when ``source`` is a path (the task is awaited later, bounded, by
+    ``_finish_voice_tap``); an embedder or None pass through. Call it right before the ``try`` that cancels the task:
+    nothing that can raise may sit between. Never raises."""
+    if not isinstance(source, str):
+        return source
+    try:
+        return asyncio.create_task(asyncio.to_thread(VoiceEmbedder.load, source))
+    except Exception as exc:  # noqa: BLE001 - the sensor is optional
+        logger.warning("voice check: setup failed (%s), other_voice sensor off", type(exc).__name__)
+        return None
+
+
+def _cancel_voice_load(load: "VoiceEmbedder | asyncio.Task | None") -> None:
+    """A session that ends before the load was awaited: the load task must not outlive it."""
+    if isinstance(load, asyncio.Future) and not load.done():
+        load.cancel()
+
+
+def _vad_tail_s(session) -> float:  # noqa: ANN001
+    """The trailing silence of a VAD segment: the session's VAD ``min_silence_duration`` (silero's default when unknown)."""
+    value = getattr(getattr(session, "vad", None), "min_silence_duration", None)
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else VAD_END_SILENCE_S
+
+
+async def _finish_voice_tap(
+    load: "VoiceEmbedder | asyncio.Task | None",
+    feed: LocalProctorFeed | None,
+    agent_speaking: Callable[[], bool],
+    session,  # noqa: ANN001
+    *,
+    vad_tail_s: float | None = None,
+    expects_agent_refs: bool = True,
+) -> VoiceTap | None:
+    """The voice tap: at once (no await) when ``load`` is the prewarmed embedder; else once the model is loaded, waiting
+    at most ``VOICE_MODEL_LOAD_TIMEOUT_S``. None (one INFO line, the feed closed unused) when the load times out, fails
+    or finds no usable model. A cancel here cancels the load. ``vad_tail_s``: the VAD's trailing silence (default: read
+    from ``session.vad``). ``expects_agent_refs=False``: observe modes, the AI never speaks (no reference warning)."""
+    if load is None or feed is None:
+        return None
+    embedder = None
+    if isinstance(load, asyncio.Future):
+        try:
+            embedder = await asyncio.wait_for(load, VOICE_MODEL_LOAD_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            logger.info("voice check: model not ready in %.1f s, other_voice sensor off", VOICE_MODEL_LOAD_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 - the sensor is optional
+            logger.info("voice check: model load failed (%s), other_voice sensor off", type(exc).__name__)
+    else:
+        embedder = load
+    tap = None
+    if embedder is not None:
+        try:
+            tail = _vad_tail_s(session) if vad_tail_s is None else vad_tail_s
+            tap = VoiceTap(embedder, VoiceSensor(), feed, agent_speaking=agent_speaking, vad_tail_s=tail,
+                           expects_agent_refs=expects_agent_refs)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("voice check: setup failed (%s), other_voice sensor off", type(exc).__name__)
+    if tap is None:
+        try:
+            feed.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return tap
+
+
+async def _close_voice_tap(tap: VoiceTap | None) -> None:
+    """Close the voice tap (pending embeddings cancelled, vectors dropped, feed closed). Never raises."""
+    if tap is None:
+        return
+    try:
+        await tap.aclose()
+    except Exception as exc:  # noqa: BLE001 - closing: the error that is going on matters more
+        logger.warning("voice check: close failed (%s)", type(exc).__name__)
+
+
 async def _cancel(task: asyncio.Task) -> None:
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
@@ -130,6 +289,11 @@ async def _run_orchestrator_session(
             "default_level": settings.orchestrator_default_level,
         }
 
+    # the other_voice sensor: the process's prewarmed embedder at once, else the model loads in the background from just
+    # before the ``try`` below (``_begin_voice_load``); the feed is needed by the proctoring wiring
+    voice_source, local_feed = _start_voice_load(v2, _prewarmed_embedder(ctx) if v2 is not None else None)
+    voice_load: "VoiceEmbedder | asyncio.Task | None" = None
+    voice_tap: VoiceTap | None = None  # attached after the connect (``_finish_voice_tap``)
     user_busy = _UserBusy()
     agent_busy = _AgentBusy()
     fixer = _build_asr_fixer(config.language)  # before the driver: it reads the fixer's in_flight and vocabulary
@@ -238,7 +402,8 @@ async def _run_orchestrator_session(
     if v2 is None:
         _wire_proctoring(ctx, closed, backend, interview_id)
     else:  # marks go only to the Orchestrator; the reader of the room's t0 feeds candidate_joined
-        t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, interview_id, driver.send_event, v2.job_id)
+        t0_box[0] = wire_proctoring_v2(ctx, proctor_closed, interview_id, driver.send_event, v2.job_id,
+                                       **({"local": local_feed} if local_feed is not None else {}))
         wire_voice_reports(session, driver, closed)
 
         @ctx.room.on("disconnected")
@@ -362,8 +527,10 @@ async def _run_orchestrator_session(
     closed_wait: asyncio.Task | None = None
     if v2 is not None:
         # F1: the keepalive starts here, before the connect and the wait for the candidate, so both are covered (nothing
-        # awaits between the driver and here). M3: it stops on any exit of the try below (``except``) or of the leave.
+        # awaits between the driver and here: the voice model loads in a task started just below, awaited in the try).
+        # M3: it stops on any exit of the try below (``except``) or of the leave.
         driver.start_keepalive()
+    voice_load = _begin_voice_load(voice_source)  # R2: the last statement before the ``try`` that cancels it
     try:
         await ctx.connect(auto_subscribe=_AUTO_SUBSCRIBE)
         if v2 is not None:  # interviewers / HR joining or leaving, told to the Orchestrator (spec 5.2)
@@ -375,6 +542,10 @@ async def _run_orchestrator_session(
                 await asyncio.to_thread(phonetic.keys, ["khởi động"])
             except Exception as exc:  # noqa: BLE001 - the fixer copes (a failed fix passes the raw words)
                 logger.warning("asr fix g2p warm-up failed: %s", type(exc).__name__)
+        # The other_voice model has been loading since the top: wait for it only a moment, then go on without the sensor
+        # (the voice agent gets its tap before the session starts, so no frame is missed).
+        voice_tap = await _finish_voice_tap(voice_load, local_feed, agent_busy, session)
+        voice.set_voice_tap(voice_tap)
         # Link the candidate explicitly: by default RoomIO links the FIRST standard participant,
         # which would be HR if they join first (then a clean leave closes nothing).
         await session.start(
@@ -409,10 +580,12 @@ async def _run_orchestrator_session(
             except asyncio.TimeoutError:
                 pass
     except BaseException:
+        _cancel_voice_load(voice_load)
         if v2 is not None:  # M3: the job failed before the leave: nothing else would stop the keepalive
             driver.mark_ended()
         await _close_turn_stt(turn_stt)
         await _close_quiet_stt(quiet_stt)  # never raises: the error goes on as it was
+        await _close_voice_tap(voice_tap)  # never raises
         await close_report_stt(report_stt)  # never raises (bounded): the requests left are cancelled
         raise
     finally:
@@ -455,5 +628,6 @@ async def _run_orchestrator_session(
     finally:
         await _close_turn_stt(turn_stt)
         await _close_quiet_stt(quiet_stt)  # after the leave: the session (and its stt_node) is gone by now
+        await _close_voice_tap(voice_tap)  # the pending embeddings are cancelled, the vectors dropped
         await close_report_stt(report_stt)
     return True

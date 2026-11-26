@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
+
 from app.agents.interview_core.text import contains_phrase, fold, has_vietnamese_marks
 from app.orchestrator.utterance import words
 
@@ -37,8 +40,21 @@ WEAK_MAX_WORDS = 4
 POLITE_PARTICLES = frozenset({"dạ", "ạ", "ơi", "nhé", "nha"})  # (Claude chọn) not counted toward WEAK_MAX_WORDS
 # R2, R3: the candidate may not ask to skip, but "em không biết" is an answer (D1, D3). Only short replies count,
 # so "em chuyển câu lệnh SQL cũ sang dùng ORM cho dễ đọc hơn" (13 words) stays a real answer.
-UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này", "chưa tìm hiểu", "chưa làm cái này",
-           "chưa làm phần này", "chưa dùng bao giờ", "chưa từng làm", "không nhớ")
+# A1: "chưa dùng" answers an experience question ("Bạn đã dùng Redis chưa?"); it is not a knowledge gap, so it has its
+# own list: the policy moves on at once, with no encouragement to guess and no re-ask (live run 24/11).
+UNKNOWN = ("không biết", "chưa biết", "không rõ", "chưa rõ phần này", "chưa tìm hiểu", "chưa học", "không nhớ")
+NO_EXPERIENCE = ("chưa dùng", "chưa từng dùng", "chưa sử dụng", "chưa từng sử dụng", "chưa làm cái này",
+                 "chưa làm phần này", "chưa từng làm", "chưa có kinh nghiệm", "chưa được làm", "chưa dùng bao giờ")
+# A1: a use word or a degree word OUTSIDE the matched phrase means the reply carries content ("em dùng rồi, chưa dùng
+# cluster thôi", "chưa dùng nhiều lắm", "chưa dùng Redis, em dùng Memcached"): the normal path reads it (review 26/11)
+# Final review M4: "đọc / tìm hiểu / học" outside the phrase is partial knowledge a follow-up can use ("em chưa dùng, em có
+# đọc qua"), so the normal path reads it too
+NO_EXPERIENCE_CONTENT = ("dùng", "sử dụng", "làm", "có kinh nghiệm", "rồi", "nhiều", "lắm", "chỉ", "toàn",
+                         "đọc", "tìm hiểu", "học")
+# Removed from the reply before that check, but never a trigger: the verb that belongs to "chưa có kinh nghiệm",
+# "hoàn toàn" (completely) and "chỉ mục" (an index) are no content
+NO_EXPERIENCE_STRIP = ("chưa có kinh nghiệm làm việc", "chưa có kinh nghiệm làm", "chưa có kinh nghiệm dùng",
+                       "chưa có kinh nghiệm sử dụng", "hoàn toàn", "chỉ mục")
 SHORT_MAX_WORDS = 8
 # I1: "không biết" about the question itself, or hedged / carrying content, is not an admission: the model rephrases
 UNKNOWN_ABOUT_QUESTION = ("câu hỏi", "hỏi gì", "hỏi phần nào", "hỏi về", "ý anh", "ý chị", "ý bạn",
@@ -86,14 +102,37 @@ def asks_to_skip(text: str) -> bool:
             and _is_short(text))
 
 
-def admits_unknown(text: str) -> bool:
-    """A short "em không biết / chưa tìm hiểu" reply: an answer, and a minus signal for the competency."""
-    if not contains_phrase(text, UNKNOWN) or not _is_short(text) or text.rstrip().endswith("?"):
+def _short_admission(text: str, phrases: tuple[str, ...]) -> bool:
+    """A short reply that holds one of ``phrases`` and is not a question, a hedge, a content answer or a denial."""
+    if not contains_phrase(text, phrases) or not _is_short(text) or text.rstrip().endswith("?"):
         return False
     if contains_phrase(text, UNKNOWN_ABOUT_QUESTION) or contains_phrase(text, UNKNOWN_HEDGES):
         return False
     spoken = [w for w in words(text) if w not in POLITE_PARTICLES]
     return spoken[:2] != ["không", "phải"]  # "không phải em không biết đâu": a denial
+
+
+def admits_unknown(text: str) -> bool:
+    """A short "em không biết / chưa tìm hiểu" reply: an answer, and a minus signal for the competency."""
+    return _short_admission(text, UNKNOWN)
+
+
+def _without_phrases(text: str, phrases: tuple[str, ...]) -> str:
+    """``text`` (lowercase; folded when it has no Vietnamese mark) with every matched phrase removed, longest first."""
+    keep_marks = has_vietnamese_marks(text)
+    rest = unicodedata.normalize("NFC", text).lower() if keep_marks else fold(text)
+    for phrase in sorted(phrases, key=len, reverse=True):
+        rest = re.sub(rf"(?<!\w){re.escape(phrase if keep_marks else fold(phrase))}(?!\w)", " ", rest)
+    return rest
+
+
+def no_experience(text: str) -> bool:
+    """A1: a short "em chưa dùng / chưa từng làm" reply: a complete answer to an experience question (a minus
+    signal too), with the same guards as ``admits_unknown``. A use or degree word outside the matched phrase
+    ("em dùng rồi, chưa dùng cluster", "chưa dùng nhiều lắm") means the reply has content: not an admission."""
+    if not _short_admission(text, NO_EXPERIENCE):
+        return False
+    return not contains_phrase(_without_phrases(text, NO_EXPERIENCE + NO_EXPERIENCE_STRIP), NO_EXPERIENCE_CONTENT)
 
 
 # Q1: the candidate puts a short question back to the agent ("Bạn muốn tôi chia sẻ điều gì?"). Whisper often drops the

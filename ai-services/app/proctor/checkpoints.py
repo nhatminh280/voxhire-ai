@@ -17,7 +17,8 @@ from app.proctor.episodes import EPISODE_GAP_S, merge_signals
 # huge value would make an over-long checkpoint_id the backend rejects on every push.
 MAX_TS = 1e11
 
-# Real ``kind`` strings emitted by frontend/src/hooks/useProctoring.js.
+# Labels of the browser's ``kind`` strings (frontend/src/hooks/useProctoring.js) and of the kinds that start in the
+# worker itself (``other_voice``); any other kind gets the generic label in ``note_for``.
 _LABELS: dict[str, str] = {
     "tab_switch": "Chuyển tab",
     "gaze_away": "Nhìn ra ngoài màn hình",
@@ -25,6 +26,7 @@ _LABELS: dict[str, str] = {
     "multiple_faces": "Phát hiện nhiều khuôn mặt",
     "phone_detected": "Phát hiện điện thoại",
     "detection_unsupported": "Trình duyệt không hỗ trợ giám sát",
+    "other_voice": "Giọng người khác",
 }
 
 

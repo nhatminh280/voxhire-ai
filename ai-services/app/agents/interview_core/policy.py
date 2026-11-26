@@ -13,7 +13,14 @@ from pydantic import BaseModel
 
 from app.contracts import AgentReply, GuardResult, InterviewContext, QaQuestion, QuestionDraft, QuestionLog
 from app.contracts import QA_SIDE_MOVES, QuestionSource, SessionPhase
-from app.agents.interview_core.detect import admits_unknown, asks_back, asks_to_skip, detect, reply_to_check
+from app.agents.interview_core.detect import (
+    admits_unknown,
+    asks_back,
+    asks_to_skip,
+    detect,
+    no_experience,
+    reply_to_check,
+)
 from app.agents.interview_core.lines import (
     answer_reask_line,
     AUDIO_CHECK,
@@ -357,6 +364,10 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
         # (the time-up flag too, Claude chọn: the FSM never asks for a turn then, this is only a guard) keeps the
         # move-on below
         said_since = {q.move for q in p.since_main}
+        if no_experience(last_said):
+            # A1: "em chưa dùng" answers an experience question: move on at once, any quota, with no encouragement to
+            # guess and no re-ask (the Inspector reads the move as a minus signal). Also after the encouragement.
+            return Scripted(reply=next_main_reply(ctx, bridge=UNKNOWN_ACK, move="admits_unknown"))
         if admits_unknown(last_said):
             # no encouragement either after a skip refusal or a "wait" on this main (it would be a second "think
             # more" line in a row, Claude chọn); then the move-on is today's
@@ -375,7 +386,18 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     # a question asked back after the chance is answered by the model (free reply), whatever the quota says
     asked_back = (switches_for(ctx.variant).followups and not ctx.qa_last_question
                   and _asks_back_free(ctx, p, trigger))
-    if (len(counted) >= followup_limit(p.current_main, rules) or ctx.qa_last_question) and not asked_back:  # I20, I29.1-2
+    # C1: on silence (V2/V3) the nudge / check ladder below runs whether or not follow-up slots are left: with
+    # follow-ups off the first silent tick used to move on at once. The announced last question keeps the quick
+    # move-on (time is short). The two checks are now reachable with the quota spent, so a reply that only the check
+    # handling below can read stays out of the quota branch: the mic answer (say the question again) and "cho em thêm
+    # thời gian" (wait). Any other reply to the checks is an answer or a skip, and the quota moves on as before.
+    followups_on = switches_for(ctx.variant).followups
+    ladder = trigger == "qa_silence" and followups_on and not ctx.qa_last_question
+    check_reply = (trigger == "qa_answer" and followups_on and not ctx.qa_last_question
+                   and (last_move == "audio_check"
+                        or (last_move == "move_on_check" and reply_to_check(last_said) == "need_time")))
+    quota_hit = len(counted) >= followup_limit(p.current_main, rules)
+    if (quota_hit or ctx.qa_last_question) and not asked_back and not ladder and not check_reply:  # I20, I29.1-2
         # Q2: before moving on, but never without content; on silence the nudge comes first
         thin = _silent_move_on(ctx, p) if trigger == "qa_silence" else thin_answer_reply(ctx, trigger)
         return Scripted(reply=thin or _next_main_refusing(ctx, trigger))
