@@ -460,6 +460,7 @@ SERVER_PROCTOR_POLL_S = 10   # seconds between looks at the parts' status
 SERVER_PROCTOR_WAIT_S = 180  # give up waiting for a part to be `ready` after this long
 SERVER_THUMBS = 3            # thumbnails per server event
 SERVER_PROCTOR_RETRY_S = (120, 600)  # after a 503 "busy" / "timeout": try again after 120 s, then after 600 s more
+# (a "too_slow" analysis, one that ran out of time with the worker free, is not retried: it ends "not checked" at once)
 SERVER_DEDUP_KINDS = ("gaze_away", "face_absent", "multiple_faces")  # kinds the browser also reports
 SERVER_DEDUP_OVERLAP = 0.5   # a server event overlapping a browser twin by this share of the shorter one is the same moment
 _sleep = time.sleep          # replaced in tests

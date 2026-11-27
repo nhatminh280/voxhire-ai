@@ -62,7 +62,7 @@ PROCTOR_BUDGET_PER_VIDEO_S = 0.35
 PROCTOR_BUDGET_MIN_S = 300.0
 PROCTOR_BUDGET_MAX_S = 2700.0
 PROCTOR_TIMEOUT_EXTRA_S = 60.0
-PROCTOR_RETRY_DETAILS = ("busy", "timeout")  # 503 details of the route worth a later retry
+PROCTOR_RETRY_DETAILS = ("busy", "timeout")  # 503 details of the route worth a later retry ("too_slow" is not)
 
 
 def proctor_budget_s(video_s: float) -> float:
