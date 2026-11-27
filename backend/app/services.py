@@ -466,6 +466,9 @@ def run_post_session(sid: str, wait_s: float = 0):
                 # the Inspector's report came through the Orchestrator (#17): rebuilt from it (as it is now, under the
                 # lock), never re-graded here; it has no integrity part (Phase 2 is not proctored)
                 rep = orch.team_report(s)
+            if rep is None:  # report_v2 was there at the first lock (so no grading) and is gone now: nothing to write
+                logger.warning("post-session: report_v2 gone at the write for session %s; nothing written", sid)
+                return
             s.report = rep
             if rep.get("integrity") is not None:  # the fallback report keeps None
                 _refresh_from_live(db, s)
