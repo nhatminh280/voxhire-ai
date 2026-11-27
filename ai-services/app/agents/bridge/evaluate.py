@@ -289,10 +289,25 @@ def _report(ctx: dict[str, Any], rows: list[_Row], everything: list[_Turn], cont
         summary = f"{len(scores)} questions graded." if scores else "No answers were graded."
     overall = score_100(card.overall_score)
     return {"version": 2, "session_type": "screening", "mode": ctx.get("mode"), "items": items, "strengths": strengths,
-            "concerns": concerns,
+            "concerns": concerns, "criteria": _criteria(card, everything), "overall_5": card.overall_score,
             "competencies": {c.name: (_half(c.score) if c.assessed else None) for c in card.competencies},
             "generated_at": datetime.now(timezone.utc).isoformat(), "max_score": 100, "summary": summary,
             "source": "inspector", "score": overall, "overall_score": overall}
+
+
+_COLUMN_LABEL = {"technical_depth": "Technical depth", "domain_knowledge": "Domain knowledge",
+                 "problem_solving": "Problem solving", "communication": "Communication", "collaboration": "Collaboration"}
+
+
+def _criteria(card: Any, everything: list[_Turn]) -> list[dict[str, Any]]:
+    """The Inspector's five columns on its own 0-5 scale (#17), each with ``score_100`` and its quote tied to the ``t`` of the
+    candidate turn that holds it (an unverified quote is dropped, the score stays)."""
+    out = []
+    for c in card.competencies:
+        out.append({"key": c.name, "label": _COLUMN_LABEL.get(c.name, c.name), "score": round(c.score, 2),
+                    "score_100": score_100(c.score), "max": 5, "weight": round(c.weight, 3), "assessed": c.assessed,
+                    "rationale": c.rationale or "", "evidence": _find(c.evidence, everything) if c.evidence else []})
+    return out
 
 
 def evaluate_team_ctx(ctx: dict[str, Any], *, llm: Any = None) -> dict[str, Any] | None:

@@ -19,7 +19,7 @@ from app.contracts.report_v2 import score_100
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REPORT_KEYS = {"version", "session_type", "mode", "items", "strengths", "concerns", "competencies", "generated_at",
-               "max_score", "summary", "source", "score", "overall_score"}
+               "max_score", "summary", "source", "score", "overall_score", "criteria", "overall_5"}
 ASKED_ITEM_KEYS = {"label", "score", "asked", "tag", "comment", "evidence", "expected_covered", "expected_missed",
                    "followups"}
 UNASKED_ITEM_KEYS = {"label", "score", "asked", "comment", "evidence"}
@@ -45,7 +45,8 @@ def _real_path(monkeypatch):
 def sheet(q1=4, q2=3, q1_quote=Q1_QUOTE, q2_quote=Q2_QUOTE) -> SessionSheet:
     return SessionSheet(
         headline="Ứng viên nắm Docker tốt.", summary="Trả lời rõ ràng, còn thiếu chiều sâu ở phần hành vi.",
-        columns=[SheetColumn(name=ScoreColumn.technical_depth, score=4, assessed=True, rationale="cơ chế rõ"),
+        columns=[SheetColumn(name=ScoreColumn.technical_depth, score=4, assessed=True, rationale="cơ chế rõ",
+                             evidence=Q1_QUOTE),
                  SheetColumn(name=ScoreColumn.communication, score=3, assessed=True, rationale="dễ hiểu")],
         questions=[SheetQuestion(question_id="q1", score=q1, rationale="Giải thích đúng.", evidence=q1_quote),
                    SheetQuestion(question_id="q2", score=q2, rationale="Có ví dụ.", evidence=q2_quote)])
@@ -107,6 +108,30 @@ def test_ai_led_shape():
     assert report["summary"].startswith("Ứng viên nắm Docker tốt.") and "hành vi" in report["summary"]
     assert "Strong answer" in report["strengths"][0] and report["concerns"] == []
     assert llm.calls[0]["agent"] == "inspector"
+
+
+def test_criteria_five_columns_with_score_100_and_quotes():
+    """#17: the five criteria on 0-5 with score_100; a column's quote is tied to the t of the turn that holds it."""
+    ctx = load("ctx_ai_led.json")
+    report = evaluate_team_ctx(ctx, llm=FakeLlm())
+    crit = {c["key"]: c for c in report["criteria"]}
+    assert list(crit) == ["technical_depth", "domain_knowledge", "problem_solving", "communication", "collaboration"]
+    td = crit["technical_depth"]
+    assert td["score"] == 4 and td["score_100"] == 80 and td["max"] == 5 and td["assessed"] and td["rationale"] == "cơ chế rõ"
+    assert len(td["evidence"]) == 1 and td["evidence"][0]["text"] == Q1_QUOTE
+    q1_t = next(a["t"] for a in ctx["answers"] if Q1_QUOTE in a["text"])
+    assert td["evidence"][0]["t"] == q1_t
+    assert crit["communication"]["evidence"] == [] and crit["communication"]["score_100"] == 60
+    assert not crit["domain_knowledge"]["assessed"]
+    assert report["overall_5"] == 3.5
+
+
+def test_criterion_quote_not_said_is_dropped():
+    ctx = load("ctx_ai_led.json")
+    s = sheet()
+    s.columns[0].evidence = "câu này ứng viên chưa từng nói"
+    report = evaluate_team_ctx(ctx, llm=FakeLlm(s))
+    assert report["criteria"][0]["evidence"] == [] and report["criteria"][0]["score"] == 4
 
 
 def test_evidence_t_is_the_matched_answers_t():
