@@ -34,8 +34,8 @@ def get_case(db, cid: str) -> Case:
     return c
 
 
-def get_session(db, sid: str) -> PhaseSession:
-    s = db.get(PhaseSession, sid)
+def get_session(db, sid: str, lock: bool = False) -> PhaseSession:
+    s = sv.lock_session(db, sid) if lock else db.get(PhaseSession, sid)
     if not s:
         raise HTTPException(404, "session_not_found")
     return s
@@ -594,11 +594,11 @@ class ReviewIn(BaseModel):
 def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
     if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")
+    s = get_session(db, sid, lock=True)  # reviews of one session one at a time; locked before any event row
     e = db.get(IntegrityEvent, eid)
     if not e or e.session_id != sid:
         raise HTTPException(404, "not_found")
     e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
-    s = get_session(db, sid)
     changed = sv.after_integrity_review(db, s, [e])  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     log(db, "integrity_review", s.case_id, sid, event=eid, status=body.review_status)
@@ -619,7 +619,7 @@ class BulkReviewIn(BaseModel):
 def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db)):
     if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True)  # as in review_event
     rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
                                                         IntegrityEvent.kind == body.kind)))
     for e in rows:

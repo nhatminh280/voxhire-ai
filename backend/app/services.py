@@ -765,7 +765,7 @@ def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> 
     case_id = None
     try:
         with db_session() as db:
-            s = db.get(PhaseSession, sid)
+            s = lock_session(db, sid)  # first, before any event row (see SESSION_LOCK)
             if s is None:
                 return
             s.live = {**(s.live or {}), "server_checking": False,
@@ -837,7 +837,16 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 
 # Row lock on the session row (Postgres; SQLite has no FOR UPDATE and ignores it). FOR NO KEY UPDATE, not FOR UPDATE:
 # inserting an integrity event takes FOR KEY SHARE on its session row, and that must never wait on a review.
+# Lock order, so no cycle is possible: HR reviews and the check's finish lock the session row first, then event rows,
+# then the case row (`touch`); the job's store step locks event rows only (the KEY SHARE of its INSERTs does not
+# conflict); run_post_session writes the session row, then the case row, and never an event row.
 SESSION_LOCK = {"key_share": True}
+
+
+def lock_session(db, sid: str) -> PhaseSession | None:
+    """The session row, re-read and locked until the commit: one HR review (or the check's finish) of a session at a
+    time, each seeing what the one before it committed."""
+    return db.get(PhaseSession, sid, with_for_update=SESSION_LOCK, populate_existing=True)
 
 
 def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) -> int:
