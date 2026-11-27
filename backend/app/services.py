@@ -835,6 +835,11 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
     return n
 
 
+# Row lock on the session row (Postgres; SQLite has no FOR UPDATE and ignores it). FOR NO KEY UPDATE, not FOR UPDATE:
+# inserting an integrity event takes FOR KEY SHARE on its session row, and that must never wait on a review.
+SESSION_LOCK = {"key_share": True}
+
+
 def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) -> int:
     """What every HR review runs before its commit: the server duplicates are decided again and the report's integrity
     part is recomputed (with the server check's own flag and not_checked list). Returns how many server events changed;
@@ -844,6 +849,9 @@ def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) 
     if n:
         db.flush()
         logger.info("integrity review: %d server events re-decided", n)
+    # the report and live state as committed now, not as loaded at the request's start: a re-evaluate (new score /
+    # summary) or the check's finish may have committed since, and the recompute writes the whole report back
+    db.refresh(s, ["report", "live"], with_for_update=SESSION_LOCK)
     live = s.live or {}
     _refresh_report_integrity(db, s, server_checking=bool(live.get("server_checking")),
                               not_checked=[str(x) for x in (live.get("server_proctor") or {}).get("not_checked") or []])
