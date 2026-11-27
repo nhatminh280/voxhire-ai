@@ -14,7 +14,8 @@ def _result(req, **details) -> AnalyzeResult:
 
 def fake_analyze(req, media_root, models, embedder, rules=None) -> AnalyzeResult:
     """`session_id` steers it: "crash" kills the process hard (like a MediaPipe abort), "slow" sleeps past the route
-    timeout, "boom" raises, "s-half" / "s-none" return fixed coverage and timing, anything else answers after 0.3 s and says which process ran it and when."""
+    timeout, "boom" raises, "s-half" / "s-none" return fixed coverage and timing, anything else answers after 0.3 s
+    and says which process ran it and when."""
     if req.session_id == "crash":
         os._exit(1)
     if req.session_id == "slow":
