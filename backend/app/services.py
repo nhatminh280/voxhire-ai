@@ -771,6 +771,14 @@ def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> 
             s.live = {**(s.live or {}), "server_checking": False,
                       "server_proctor": {"at": iso(now()), "not_checked": not_checked,
                                          "video_s": coverage.get("video_s"), "analyzed_s": coverage.get("analyzed_s")}}
+            # decide the duplicates again against every browser event: a review committed while the store step ran
+            # (the store read it unreviewed; its own re-decision did not see the new server rows yet) is honoured
+            browser = [e for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid))
+                       if (e.details or {}).get("source") != "server"]
+            n = recheck_server_duplicates(db, sid, browser)
+            if n:
+                db.flush()
+                logger.info("server proctor: %d server events re-decided at finish", n)
             if _refresh_report_integrity(db, s, server_checking=False, not_checked=not_checked):
                 touch(s.case)
             case_id = s.case_id
