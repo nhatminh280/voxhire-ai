@@ -49,6 +49,15 @@ def http(media, monkeypatch):
     pool.close()
 
 
+def assert_dead(proc, within_s: float = 5.0) -> None:
+    """The executor's manager thread reaps a killed child too; while it holds the exit status our waitpid gets ECHILD
+    and is_alive() briefly reads True, so poll instead of a single join + check."""
+    deadline = time.monotonic() + within_s
+    while proc.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not proc.is_alive()
+
+
 def test_key_required(http, monkeypatch):
     assert http.post(URL, json=body()).status_code == 401
     assert http.post(URL, json=body(), headers={"X-Service-Key": "wrong"}).status_code == 401
@@ -142,8 +151,7 @@ def test_too_slow_is_503_and_kills_child(http, monkeypatch):
     assert r.status_code == 503 and r.json()["detail"] == "too_slow"
     assert time.monotonic() - t0 < 20
     for p in procs:
-        p.join(5)
-        assert not p.is_alive()  # the stuck child was terminated, not left running
+        assert_dead(p)  # the stuck child was terminated, not left running
     assert http.post(URL, json=body("ok"), headers=HEAD).status_code == 200
 
 
@@ -259,8 +267,7 @@ def test_close_analyze_pool(http):
     bridge_router.close_analyze_pool()
     assert bridge_router._POOL is None
     for p in procs:
-        p.join(5)
-        assert not p.is_alive()
+        assert_dead(p)
 
 
 def test_long_session_bounded(tmp_path):
