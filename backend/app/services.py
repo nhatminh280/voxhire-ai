@@ -545,11 +545,16 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
             stuck = bool((s.live or {}).get("server_checking"))  # a flag left by a job that can no longer run
             if not stuck:
                 return
+            prev = (s.live or {}).get("server_proctor")  # an earlier pass's stored result (a late-part re-run was left)
         else:
             stuck = False
             s.live = _checking_live(s.live or {})
     if stuck:  # clear it the same way a finished check does: report block recomputed, integrity_updated published
-        _server_proctor_finish(sid, ["server_video"], {})
+        if isinstance(prev, dict) and isinstance(prev.get("not_checked"), list):  # its events are stored and shown
+            _server_proctor_finish(sid, [str(x) for x in prev["not_checked"]],
+                                   {k: prev.get(k) for k in ("video_s", "analyzed_s")})
+        else:
+            _server_proctor_finish(sid, ["server_video"], {})
         return
     not_checked: list[str] = ["server_video"]
     coverage: dict = {}
