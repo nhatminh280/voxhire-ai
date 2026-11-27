@@ -11,7 +11,8 @@ Memory is bounded: a part is decoded as a stream of chunks, and each 32 ms windo
 scores is kept: about 31 floats per second). The audio of a speech segment (its first `max_embed_s`) is read in a second
 streaming pass, only when the voice check will run, and embedded one segment at a time.
 
-Speech makes `speech_during_oa` (medium certainty: it may be a TV or the room). If enough speech is there to learn the
+Speech makes `speech_during_oa` (medium certainty: it may be a TV or the room; provisional and not counted unless
+`VideoRules.count_speech_during_oa`). If enough speech is there to learn the
 candidate's voice, the existing `VoiceSensor` judges each segment and the ones that sound like someone else make
 `other_voice` (provisional: low confidence, so not counted, until calibrated). Audio, voice vectors and words are never
 logged or returned; logs carry counts and durations only.
@@ -261,7 +262,7 @@ def analyze_audio(parts: list[tuple[float, str]], rules: VideoRules, embedder: V
     Every part's Opus track is decoded as a stream and cut into speech segments (time = part start + audio offset +
     position). Audio before the end of the previous part's audio (overlapping parts) is skipped, so nothing counts twice.
     Close segments become `speech_during_oa` events of at least `speech_min_s` of speech (confidence `speech_conf` with
-    Silero; `energy_vad_conf`, not counted, with the energy fallback). With an embedder and at least `enroll_min_s` of
+    Silero; `energy_vad_conf`, not counted, with the energy fallback; counted only with `count_speech_during_oa`). With an embedder and at least `enroll_min_s` of
     speech in all, each segment's head is embedded and judged by a `VoiceSensor` ("answer" segments, no AI in OA), in
     time order; each signal becomes a provisional `other_voice` event (confidence below `counted_min_conf`: not counted)."""
     result = AudioResult()
@@ -294,9 +295,12 @@ def analyze_audio(parts: list[tuple[float, str]], rules: VideoRules, embedder: V
             details = {"speech_s": round(speech_s, 2)}
             if energy:
                 details["vad"] = "energy"
+            if not rules.count_speech_during_oa:
+                details["provisional"] = True  # listed for HR, not counted (see VideoRules.count_speech_during_oa)
             result.events.append(ServerEvent(
                 kind="speech_during_oa", start_ts=start, end_ts=end, confidence=conf,
-                counted=conf >= rules.counted_min_conf - _EPS, details=details, thumb_ts=[(start + end) / 2.0]))
+                counted=rules.count_speech_during_oa and conf >= rules.counted_min_conf - _EPS, details=details,
+                thumb_ts=[(start + end) / 2.0]))
     if embedder is not None and result.speech_s >= rules.enroll_min_s - _EPS:
         result.events += _other_voice(scans, rules, embedder, result)
         result.voice_checked = True

@@ -30,9 +30,14 @@ FOLLOWUP_TIMEOUT_S = 4.5
 EVALUATE_TIMEOUT_S = 170.0
 # Its own small pool: a grade of up to ~3 minutes must never queue a 4.5 s follow-up behind it on the default executor
 _EVALUATE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bridge-evaluate")
-# One server check of a proctored phase (decode up to ~an hour of video). The backend waits 960 s, so the route answers 503
-# (at 900 s, queue time included) 60 s before the backend gives up
-ANALYZE_TIMEOUT_S = 900.0
+# One server check of a proctored phase. Its time budget (queue time included) scales with the video:
+# clamp(120 + 0.35 x video seconds, 300, 2700) s; ~0.15 s per video second was measured on 2 pinned CPUs (8.8 s per
+# minute), so 0.35 leaves room for a slower server CPU and the OA audio pass. The backend computes the same budget from
+# the parts, sends it as `budget_s` and waits 60 s longer, so the route answers 503 before the backend gives up.
+BUDGET_BASE_S = 120.0
+BUDGET_PER_VIDEO_S = 0.35
+BUDGET_MIN_S = 300.0
+BUDGET_MAX_S = 2700.0
 _POOL: AnalyzePool | None = None
 
 
@@ -43,6 +48,17 @@ def _analyze_pool() -> AnalyzePool:
         voice = settings.proctor_voice_model if settings.proctor_voice_check else ""
         _POOL = AnalyzePool(model_dir=settings.proctor_vision_model_dir, voice_model=voice)
     return _POOL
+
+
+def analyze_budget_s(req: AnalyzeRequest) -> float:
+    """The request's whole time budget in seconds: the backend's `budget_s` if sent, else computed from the parts'
+    durations; either way clamped to [BUDGET_MIN_S, BUDGET_MAX_S]."""
+    if req.budget_s is not None:
+        budget = float(req.budget_s)
+    else:
+        video_s = sum(max(0.0, p.ended_at - p.started_at) for p in req.parts)
+        budget = BUDGET_BASE_S + BUDGET_PER_VIDEO_S * video_s
+    return min(BUDGET_MAX_S, max(BUDGET_MIN_S, budget))
 
 
 def close_analyze_pool() -> None:
@@ -134,8 +150,10 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
     is relative to the media volume.
 
     200 `AnalyzeResult`; 204 when no part file exists; 422 for a path that is absolute, has `..` or resolves outside the
-    media root (checked here AND again inside `analyze_session`); 503 on any failure, a crash of the worker or the 900 s
-    timeout (the backend then records "not checked"). The analysis runs in one spawned worker process, one at a time.
+    media root (checked here AND again inside `analyze_session`); 503 on any failure: detail "busy" (the worker stayed
+    taken for the whole budget) or "timeout" (the analysis ran out of time; the backend retries both later),
+    "proctor_analyze_unavailable" for a crash of the worker or an error (the backend records "not checked"). The budget,
+    queue time included, is `analyze_budget_s`. The analysis runs in one spawned worker process, one at a time.
 
     `episode_id` is stable only for the same event start (to 0.1 s): when more parts arrive, the gaze baseline can move
     and shift an event's start, which gives it a new `episode_id`. The backend must replace the earlier server events of the
@@ -154,7 +172,9 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
     if not present:
         return Response(status_code=204)
     try:
-        return await _analyze_pool().run(req, root, ANALYZE_TIMEOUT_S)
+        return await _analyze_pool().run(req, root, analyze_budget_s(req))
     except PoolFailure as exc:
         logger.warning("bridge proctor analyze: failed session=%s reason=%s", req.session_id, exc.reason)
-        raise HTTPException(status_code=503, detail="proctor_analyze_unavailable") from None
+        # "busy" (another analysis held the worker for the whole budget) and "timeout" are worth a retry later
+        detail = exc.reason if exc.reason in ("busy", "timeout") else "proctor_analyze_unavailable"
+        raise HTTPException(status_code=503, detail=detail) from None

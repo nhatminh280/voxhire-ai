@@ -5,7 +5,18 @@ from dataclasses import replace
 import pytest
 
 from app.proctor.video.features import FaceBox, FrameFeatures
-from app.proctor.video.rules import ServerEvent, VideoRules, detect
+from app.proctor.video.rules import ServerEvent, VideoRules
+from app.proctor.video.rules import detect as _detect
+
+# The mechanism tests below were written for the rules before the 27/11 OEP change (gaze entry 3 s, eye 0.35, phone 2 of
+# 3, face_absent and video_frozen counted) and test the state machines, not the defaults. They run on these rules
+# explicitly; the shipped defaults are tested on their own (test_shipped_defaults_*).
+PRE_OEP = VideoRules(phone_k=2, gaze_enter_s=3.0, eye_h_thresh=0.35, eye_v_thresh=0.35, count_face_absent=True,
+                     count_video_frozen=True)
+
+
+def detect(features, rules=PRE_OEP, *args, **kw):
+    return _detect(features, rules, *args, **kw)
 
 DT = 0.25  # 4 fps
 MAIN = FaceBox(0.35, 0.25, 0.30, 0.40, 0.95)
@@ -362,16 +373,68 @@ def test_rules_are_tunable_and_frozen():
     assert (r.face_min_h, r.face_min_score, r.multi_face_min_s, r.static_face_s, r.static_face_move_rel) == (
         0.08, 0.6, 2.0, 30.0, 0.05)
     assert (r.track_link_rel, r.track_link_gap_rel, r.track_gap_s) == (0.5, 1.0, 2.0)
-    assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.5, 2, 3)
+    assert (r.phone_min_score, r.phone_k, r.phone_n) == (0.5, 3, 3)  # phone_k 2 -> 3 (OEP 27/11)
     assert (r.gaze_baseline_s, r.gaze_yaw_deg, r.gaze_pitch_deg, r.eye_h_thresh, r.eye_v_thresh) == (
-        60.0, 28.0, 22.0, 0.35, 0.35)
-    assert (r.gaze_enter_s, r.gaze_exit_s, r.face_absent_s, r.low_light_mean) == (3.0, 1.0, 5.0, 40.0)
+        60.0, 28.0, 22.0, 0.4, 0.4)  # eyes 0.35 -> 0.4 (OEP 27/11)
+    assert (r.gaze_enter_s, r.gaze_exit_s, r.face_absent_s, r.low_light_mean) == (5.0, 1.0, 5.0, 40.0)  # entry 3 -> 5
     assert (r.frozen_s, r.frozen_diff, r.gap_s, r.speech_min_s, r.check_pad_s) == (10.0, 1.0, 30.0, 2.0, 2.0)
+    assert (r.count_face_absent, r.count_video_frozen, r.count_speech_during_oa) == (False, False, False)
     with pytest.raises(Exception):
         r.gaze_yaw_deg = 1.0  # frozen dataclass
-    s = Stream().warm().add(4.0, yaw=20.0).add(2.0)
-    assert detect(s.frames) == []
-    assert kinds(detect(s.frames, replace(r, gaze_yaw_deg=15.0))) == ["gaze_away"]
+    s = Stream().warm().add(6.0, yaw=20.0).add(2.0)
+    assert _detect(s.frames, r) == []
+    assert kinds(_detect(s.frames, replace(r, gaze_yaw_deg=15.0))) == ["gaze_away"]
+
+
+# ---------- the shipped defaults (OEP 27/11, user decision "option A") ----------
+
+def test_shipped_defaults_gaze_needs_5s_and_eyes_past_04():
+    four = Stream().warm().add(4.75, yaw=40.0).add(2.0)
+    assert _detect(four.frames) == []  # 4.75 s: below the 5 s entry
+    five = Stream().warm().add(5.0, yaw=40.0).add(2.0)
+    ev = only(_detect(five.frames), "gaze_away")
+    assert ev.counted is True
+    eyes = Stream().warm().add(6.0, eye_h=0.38).add(2.0)
+    assert _detect(eyes.frames) == []  # 0.38 off the baseline: inside 0.4
+    eyes = Stream().warm().add(6.0, eye_h=0.45).add(2.0)
+    assert only(_detect(eyes.frames), "gaze_away").details["direction"] == "right"
+
+
+def test_shipped_defaults_phone_needs_3_of_3():
+    s = Stream().warm(4.0)
+    for sc in (0.7, 0.7, 0.2, 0.7, 0.7, 0.2):  # 2 of every 3: an event at phone_k 2, nothing at 3
+        s.add(DT, phone_score=sc).add(0.75)
+    assert kinds(_detect(s.add(2.0).frames)) == []
+    assert kinds(detect(s.frames)) == ["phone_detected"]  # (PRE_OEP: phone_k 2)
+    s = Stream().warm(4.0)
+    for sc in (0.7, 0.7, 0.7):
+        s.add(DT, phone_score=sc).add(0.75)
+    assert only(_detect(s.add(2.0).frames), "phone_detected").counted is True
+
+
+def test_shipped_defaults_face_absent_and_frozen_listed_not_counted():
+    gone = dict(faces=[], yaw=None, pitch=None, eye_h=None, eye_v=None)
+    ev = only(_detect(Stream().warm().add(8.0, brightness=130.0, **gone).add(2.0).frames), "face_absent")
+    assert ev.counted is False and ev.details["provisional"] is True
+    ev = only(_detect(Stream().warm().add(11.0, diff_prev=0.5).add(2.0).frames), "video_frozen")
+    assert ev.counted is False and ev.details["provisional"] is True
+    # with the flags on they count again, and carry no provisional mark
+    on = replace(VideoRules(), count_face_absent=True, count_video_frozen=True)
+    ev = only(_detect(Stream().warm().add(8.0, brightness=130.0, **gone).add(2.0).frames, on), "face_absent")
+    assert ev.counted is True and "provisional" not in ev.details
+    ev = only(_detect(Stream().warm().add(11.0, diff_prev=0.5).add(2.0).frames, on), "video_frozen")
+    assert ev.counted is True and "provisional" not in ev.details
+    # low light is unchanged: never counted, never provisional
+    ev = only(_detect(Stream().warm().add(8.0, brightness=15.0, **gone).add(2.0).frames), "low_light")
+    assert ev.counted is False and "provisional" not in ev.details
+
+
+def test_shipped_defaults_multiple_faces_and_sustained_down_still_counted():
+    s = Stream().warm().add(3.0, faces=[MAIN, SECOND]).add(2.0)
+    assert only(_detect(s.frames), "multiple_faces").counted is True
+    s = Stream().warm().add(20.0, pitch=-35.0).add(2.0)
+    assert only(_detect(s.frames), "gaze_down_sustained").counted is True
+    assert only(_detect(s.frames, VideoRules(), False), "gaze_down_sustained").counted is False  # OA
 
 
 # ================= fix round 1 =================
@@ -679,7 +742,7 @@ def test_brightness_exactly_40_is_not_low_light():
 
 
 def test_confidence_exactly_half_is_counted():
-    rules = replace(VideoRules(), phone_n=4)
+    rules = replace(PRE_OEP, phone_n=4)
     s = Stream().warm(4.0)
     for sc in (0.7, 0.2, 0.2, 0.7):
         s.add(DT, phone_score=sc).add(0.75)

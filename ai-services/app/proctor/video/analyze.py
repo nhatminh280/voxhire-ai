@@ -12,7 +12,8 @@ verdict for each browser gaze_away / multiple_faces event, what was and was not 
   The OA phase also never counts sustained looking down (typing looks down).
 - Browser events: `gaze_away` is "seen" when at least `check_gaze_frac` of the measurable frames in
   [start - check_pad_s, end + check_pad_s] are off the baseline pose, `multiple_faces` when any frame there has two
-  valid faces. The padded window only adds context: the event's own [start, end] must hold frames worth at least
+  valid faces that are not in a static (poster) track of the rules; when the only extra faces there are static, the
+  verdict is "seen" with `details.static = True` and confidence at most 0.5 (HR reads "seen, likely a picture"). The padded window only adds context: the event's own [start, end] must hold frames worth at least
   `check_min_cover` of its duration, else the verdict is "unknown" (also with no models, no frames, too few measurable
   frames). The "not_seen" confidence is scaled by the share of the event that was covered.
 - `not_checked`: "server_video" when the vision models are missing or the video pass failed; in OA, "server_audio" when no part
@@ -69,6 +70,7 @@ class AnalyzeRequest(BaseModel):
     ended_at: float
     parts: list[PartIn] = Field(default_factory=list)
     browser_events: list[BrowserEventIn] = Field(default_factory=list)
+    budget_s: float | None = None  # the backend's time budget for the whole request (the route clamps it)
 
 
 class NewEvent(BaseModel):
@@ -86,6 +88,7 @@ class Check(BaseModel):
     event_id: str | int
     server_check: Literal["seen", "not_seen", "unknown"]
     confidence: float
+    details: dict = Field(default_factory=dict)  # {"static": True}: the only extra faces seen were a still picture
 
 
 class Coverage(BaseModel):
@@ -139,6 +142,7 @@ class _VideoOut:
     def __init__(self) -> None:
         self.events: list[ServerEvent] = []
         self.features: list[FrameFeatures] = []
+        self.real_faces: dict[float, int] = {}  # the rules' static-track result (see rules.detect)
         self.analyzed_s = 0.0
         self.ok = True
 
@@ -168,7 +172,7 @@ def _analyze_video(parts: list[tuple[float, str]], models: VisionModels, rules: 
             yield feat
 
     try:
-        out.events = detect(stream(), rules, count_sustained_down)
+        out.events = detect(stream(), rules, count_sustained_down, out.real_faces)
     except Exception as exc:  # whatever happened, the interview and its report are untouched
         logger.warning("proctor video: analysis failed (%s)", type(exc).__name__)
         out.ok = False
@@ -176,7 +180,7 @@ def _analyze_video(parts: list[tuple[float, str]], models: VisionModels, rules: 
 
 
 def _check(be: BrowserEventIn, feats: list[FrameFeatures], ts: list[float], flags: list[bool | None] | None,
-           rules: VideoRules) -> Check:
+           rules: VideoRules, real_faces: dict[float, int] | None = None) -> Check:
     unknown = Check(event_id=be.id, server_check="unknown", confidence=0.0)
     # the event's own frames decide whether there is a verdict at all; the padded window only adds context
     inside = bisect_right(ts, be.ended_at) - bisect_left(ts, be.started_at)
@@ -197,9 +201,15 @@ def _check(be: BrowserEventIn, feats: list[FrameFeatures], ts: list[float], flag
     window = feats[lo:hi]
     if len(window) < max(1, rules.check_min_frames):
         return unknown
-    frac = sum(len(valid_faces(f, rules)) >= 2 for f in window) / len(window)
-    return Check(event_id=be.id, server_check="seen" if frac > 0 else "not_seen",
-                 confidence=round(0.5 + 0.5 * frac if frac > 0 else cover, 3))
+    two = [f for f in window if len(valid_faces(f, rules)) >= 2]
+    real = [f for f in two if (real_faces or {}).get(f.ts, 2) >= 2]  # the rules' static tracks: a picture is no person
+    frac = len(real) / len(window)
+    if frac > 0:
+        return Check(event_id=be.id, server_check="seen", confidence=round(0.5 + 0.5 * frac, 3))
+    if two:  # two faces on screen, but the extra one is a still picture (poster): seen, likely a picture
+        return Check(event_id=be.id, server_check="seen", confidence=round(min(0.5, 0.5 + 0.5 * len(two) / len(window)), 3),
+                     details={"static": True})
+    return Check(event_id=be.id, server_check="not_seen", confidence=round(cover, 3))
 
 
 def browser_checks(events: list[BrowserEventIn], out: _VideoOut | None, rules: VideoRules) -> list[Check]:
@@ -208,9 +218,10 @@ def browser_checks(events: list[BrowserEventIn], out: _VideoOut | None, rules: V
     feats = out.features if out is not None and out.ok else []
     ts = [f.ts for f in feats]
     flags = gaze_off_flags(feats, rules) if feats and any(e.kind == "gaze_away" for e in events) else None
+    real = out.real_faces if out is not None and out.ok else None
     for be in events:
         if be.kind in CHECKED_KINDS:
-            checks.append(_check(be, feats, ts, flags, rules))
+            checks.append(_check(be, feats, ts, flags, rules, real))
     return checks
 
 

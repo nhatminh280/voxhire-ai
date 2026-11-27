@@ -116,6 +116,33 @@ def test_browser_check_seen_not_seen(tmp_path):
     assert res.coverage.not_checked == []
 
 
+POSTER = FaceBox(0.05, 0.05, 0.15, 0.20, 0.90)
+
+
+def poster_models():
+    """fake_models plus a poster: the same face, never moving, on every frame."""
+    m = fake_models()
+    return VisionModels(detect_faces=lambda rgb: m.detect_faces(rgb) + [POSTER], landmark=m.landmark,
+                        detect_phone=m.detect_phone)
+
+
+def test_browser_multiple_faces_check_on_a_poster_is_seen_static(tmp_path):
+    # I3: a poster all 60 s (a static track) + a live second face at 40-44 s. The browser saw "two faces" at 20-24 s
+    # (candidate + poster) and at 40-44 s (the live second face). Only the second is a confirmed second person.
+    make_webm(tmp_path / "a.webm", times(60), size=(64, 48), color=scripted_color([(40, 44, "blue")]))
+    events = [("m_poster", "multiple_faces", T0 + 20, T0 + 24), ("m_live", "multiple_faces", T0 + 40, T0 + 44)]
+    res = analyze_session(req([("a.webm", T0, T0 + 60)], events=events), str(tmp_path), poster_models(), None)
+    checks = {c.event_id: c for c in res.checks}
+    assert checks["m_poster"].server_check == "seen"
+    assert checks["m_poster"].details == {"static": True} and checks["m_poster"].confidence == 0.5
+    assert checks["m_live"].server_check == "seen" and not checks["m_live"].details.get("static")
+    assert checks["m_live"].confidence > 0.5
+    # the server's own events agree: the poster stretch is a still face (uncounted), the live face is counted
+    mf = kinds(res, "multiple_faces")
+    assert any(e.details.get("static") and not e.counted for e in mf)
+    assert any(e.counted and not e.details.get("static") for e in mf)
+
+
 def test_gaze_check_needs_half_of_the_window(tmp_path):
     # off 10-14 s only: the window of 12-18 s (+-2 s) has 16 of 40 frames off (not seen); of 10-13 s, 16 of 28 (seen)
     make_webm(tmp_path / "a.webm", times(40), size=(64, 48), color=scripted_color([(10, 14, "red")]))
@@ -185,9 +212,15 @@ def test_oa_speech(tmp_path):
     speech = sorted(kinds(res, "speech_during_oa"), key=lambda e: e.start_ts)
     assert len(speech) == 6
     assert abs(speech[0].start_ts - (T0 + 1.0)) < 0.7  # absolute: part start + offset in the recording
-    assert all(e.counted and e.confidence == 0.6 and e.end_ts - e.start_ts >= 2.0 for e in speech)
+    # listed, not counted (OEP 27/11, option A): provisional until speech in OA is measured
+    assert all(not e.counted and e.details["provisional"] is True and e.confidence == 0.6
+               and e.end_ts - e.start_ts >= 2.0 for e in speech)
     assert res.coverage.not_checked == ["server_voice"]  # audio was checked (speech events), no embedder: no voice check
     assert not kinds(res, "other_voice")
+    on = VideoRules(count_speech_during_oa=True)  # the flag brings the old policy back: counted at confidence 0.6
+    res = analyze_session(req([("a.webm", T0, T0 + length)], phase="oa"), str(tmp_path), fake_models(), None, on)
+    speech = kinds(res, "speech_during_oa")
+    assert len(speech) == 6 and all(e.counted and "provisional" not in e.details for e in speech)
 
 
 def test_oa_other_voice(tmp_path):

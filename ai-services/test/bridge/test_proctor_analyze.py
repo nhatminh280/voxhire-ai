@@ -110,13 +110,32 @@ def test_child_crash_is_503_and_next_request_works(http):
     assert after.json()["new_events"][0]["details"]["pid"] != first  # a fresh child
 
 
+def _budget(monkeypatch, seconds):
+    monkeypatch.setattr(bridge_router, "analyze_budget_s", lambda req: seconds)
+
+
+def test_budget_scales_with_the_video():
+    def r(video_s, budget_s=None):
+        parts = [{"path": "a/p1.webm", "started_at": T0, "ended_at": T0 + video_s}]
+        return AnalyzeRequest.model_validate(body(parts=parts, budget_s=budget_s))
+    f = bridge_router.analyze_budget_s
+    assert f(r(60)) == 300.0  # 120 + 0.35 x 60 = 141 -> the 300 s floor
+    assert f(r(3600)) == 120 + 0.35 * 3600  # an hour of video: 1380 s
+    assert f(r(4 * 3600)) == 2700.0  # the 45 min ceiling
+    assert f(AnalyzeRequest.model_validate(body(parts=[]))) == 300.0
+    # the backend sends the budget it computed (the same formula) so both sides agree; it is clamped the same way
+    assert f(r(60, budget_s=1000.0)) == 1000.0
+    assert f(r(60, budget_s=5.0)) == 300.0 and f(r(60, budget_s=1e9)) == 2700.0
+
+
 def test_timeout_is_503_and_kills_child(http, monkeypatch):
-    monkeypatch.setattr(bridge_router, "ANALYZE_TIMEOUT_S", 1.5)
+    _budget(monkeypatch, 1.5)
     pool = bridge_router._POOL
     http.post(URL, json=body("ok"), headers=HEAD)  # start the child
     procs = list(pool._executor()._processes.values())
     t0 = time.monotonic()
-    assert http.post(URL, json=body("slow"), headers=HEAD).status_code == 503
+    r = http.post(URL, json=body("slow"), headers=HEAD)
+    assert r.status_code == 503 and r.json()["detail"] == "timeout"  # the backend retries "timeout" later
     assert time.monotonic() - t0 < 20
     for p in procs:
         p.join(5)
@@ -172,14 +191,15 @@ def test_queued_request_gives_up_at_its_deadline_and_the_running_one_completes(h
     http.post(URL, json=body("warm"), headers=HEAD)  # the child is up: spawn time must not count
     box = {}
     first = threading.Thread(target=lambda: box.update(r=http.post(URL, json=body("hold"), headers=HEAD)))
-    monkeypatch.setattr(bridge_router, "ANALYZE_TIMEOUT_S", 30.0)
+    _budget(monkeypatch, 30.0)
     first.start()  # the "hold" analysis takes 3 s and has plenty of budget
     time.sleep(0.5)
-    monkeypatch.setattr(bridge_router, "ANALYZE_TIMEOUT_S", 1.0)  # the queued one has only 1 s in all
+    _budget(monkeypatch, 1.0)  # the queued one has only 1 s in all
     t0 = time.monotonic()
     queued = http.post(URL, json=body("ok"), headers=HEAD)
     waited = time.monotonic() - t0
     assert queued.status_code == 503 and 0.8 < waited < 2.0, waited
+    assert queued.json()["detail"] == "busy"  # the backend retries "busy" later
     first.join(30)
     assert box["r"].status_code == 200  # the waiter never touched the running child
     assert http.post(URL, json=body("ok"), headers=HEAD).status_code == 200

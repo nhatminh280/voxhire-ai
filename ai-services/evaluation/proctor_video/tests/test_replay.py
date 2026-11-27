@@ -133,8 +133,8 @@ def test_no_models_and_no_cache_skips_the_subject(tmp_path):
 
 
 def test_set_overrides_the_default_rules():
-    r = replay.parse_overrides(["phone_k=3", "eye_h_thresh+eye_v_thresh=0.4"])
-    assert (r.phone_k, r.eye_h_thresh, r.eye_v_thresh, r.gaze_enter_s) == (3, 0.4, 0.4, 3.0)
+    r = replay.parse_overrides(["phone_k=2", "eye_h_thresh+eye_v_thresh=0.35"])  # the pre-27/11 values
+    assert (r.phone_k, r.eye_h_thresh, r.eye_v_thresh, r.gaze_enter_s) == (2, 0.35, 0.35, 5.0)  # the rest: defaults
     assert replay.parse_overrides([]) == VideoRules()
     with pytest.raises(ValueError):
         replay.parse_overrides(["phone_k=1,2"])

@@ -31,7 +31,9 @@ _EPS = 1e-9
 
 @dataclass(frozen=True)
 class VideoRules:
-    """Every constant of the server-side video check. All defaults are (Claude chọn) and tuned on OEP in Task 7."""
+    """Every constant of the server-side video check. Defaults are (Claude chọn) unless marked
+    "(chỉnh theo OEP 27/11, in-sample)": those were changed after the OEP measurement (5 subjects, chosen on the same data; see
+    __document__/proctor-video/README.md). The count_* flags are the counted policy of kinds not yet trusted."""
 
     # faces
     face_min_h: float = 0.08  # (Claude chọn) a face counts only if at least this fraction of the frame height
@@ -64,16 +66,19 @@ class VideoRules:
     track_relink_rel: float = 0.1  # (Claude chọn) "its last place": within this x the track's median face height
     # phone
     phone_min_score: float = 0.5  # (Claude chọn)
-    phone_k: int = 2  # (Claude chọn) at least k of the last n detector results above phone_min_score
+    phone_k: int = 3  # (chỉnh theo OEP 27/11, in-sample) at least k of the last n detector results above phone_min_score. Was 2: false phone
+    #                  events on OEP 10 -> 3, but 7 intervals that only the phone caught were lost (README, vòng 1b)
     phone_n: int = 3  # (Claude chọn)
     # gaze
     gaze_baseline_s: float = 60.0  # (Claude chọn) median pose over the first this-many seconds with a face = straight
     gaze_baseline_min_s: float = 10.0  # (Claude chọn) with less face time than this the baseline is zero
     gaze_yaw_deg: float = 28.0  # (Claude chọn) head turned this far from the baseline (either way)
     gaze_pitch_deg: float = 22.0  # (Claude chọn)
-    eye_h_thresh: float = 0.35  # (Claude chọn) |eye_h - its baseline| above this (normalised -1..1)
-    eye_v_thresh: float = 0.35  # (Claude chọn)
-    gaze_enter_s: float = 3.0  # (Claude chọn) off-pose for this long (hit time) makes an event
+    eye_h_thresh: float = 0.4  # (chỉnh theo OEP 27/11, in-sample) |eye_h - its baseline| above this (normalised -1..1). Was 0.35: with
+    #                            gaze_enter_s 5, false gaze_away on OEP 3 -> 1 and no interval lost
+    eye_v_thresh: float = 0.4  # (chỉnh theo OEP 27/11, in-sample) was 0.35 (as eye_h_thresh)
+    gaze_enter_s: float = 5.0  # (chỉnh theo OEP 27/11, in-sample) off-pose for this long (hit time) makes an event. Was 3: false
+    #                            gaze_away on OEP 3 -> 1 and no interval lost (also the pose-lost rule's entry)
     gaze_entry_blip_s: float = 0.25  # (Claude chọn) before entry only one-frame blips are tolerated
     gaze_exit_s: float = 1.0  # (Claude chọn) once entered, back in range this long ends it; shorter stretches are absorbed
     gaze_down_long_s: float = 15.0  # (Claude chọn) one gaze_down this long becomes a counted gaze_down_sustained
@@ -82,11 +87,16 @@ class VideoRules:
     gaze_down_min_run_s: float = 0.5  # (Claude chọn) only runs of down frames at least this long feed that window (no blinks)
     # presence / light / freeze
     face_absent_s: float = 5.0  # (Claude chọn)
+    count_face_absent: bool = False  # (chỉnh theo OEP 27/11, in-sample) face_absent is listed, NOT counted (details.provisional): on the
+    #                                  2 real OEP students 17 of its 25 counted events were false and its hits were at
+    #                                  chance (looking down at a keyboard or paper also loses the face)
     low_light_mean: float = 40.0  # (Claude chọn) median brightness (0-255) below this: "low_light", not "face_absent"
     near_black_mean: float = 10.0  # (Claude chọn) median brightness below this: details.near_black (covered camera)
     frozen_s: float = 10.0  # (Claude chọn)
     frozen_diff: float = 1.0  # (Claude chọn) mean abs gray difference (0-255) below this is "identical"
     frozen_face_drift: float = 0.005  # (Claude chọn) frozen also needs face boxes unmoved by less than this
+    count_video_frozen: bool = False  # (chỉnh theo OEP 27/11, in-sample) video_frozen is listed, NOT counted (details.provisional): OEP
+    #                                   has none, only synthetic clips; a very still candidate on VP8 may pass the guard
     # stream
     frame_period_s: float = 0.25  # (Claude chọn) nominal period at 4 fps
     period_max_s: float = 1.0  # (Claude chọn) the largest gap between frames still taken as a frame period
@@ -95,6 +105,9 @@ class VideoRules:
     counted_min_conf: float = 0.5  # (Claude chọn) events whose hit fraction is below this are shown but not counted
     # used by later tasks (audio, windows around browser events)
     speech_min_s: float = 2.0  # (Claude chọn) OA: this much speech (VAD) makes speech_during_oa
+    count_speech_during_oa: bool = False  # (chỉnh theo OEP 27/11, in-sample) speech_during_oa is listed, NOT counted
+    #                                       (details.provisional): never measured, and thinking aloud while coding
+    #                                       is common (the same reasoning as other_voice)
     check_pad_s: float = 2.0  # (Claude chọn)
     check_gaze_frac: float = 0.5  # (Claude chọn) a browser gaze_away is "seen" when this share of its window frames is off
     check_min_frames: int = 2  # (Claude chọn) fewer measurable frames than this in the window: the check is "unknown"
@@ -355,6 +368,7 @@ class _MultipleFaces(_SegmentRule):
         self._next_id = 0
         self._ids: dict[float, list[tuple[int, FaceBox]]] = {}  # frames with 2+ valid faces: (track id, box)
         self._raw: list[_Span] = []
+        self.real_faces: dict[float, int] = {}  # after finish: frames with 2+ valid faces -> how many are not static
 
     def condition(self, f):
         return len(_valid_faces(f, self.rules)) >= 2
@@ -515,6 +529,8 @@ class _MultipleFaces(_SegmentRule):
         def raw_faces(f):
             return [b for _, b in self._ids.get(f.ts, [])]
 
+        self.real_faces = {ts: sum((tid, ts) not in static for tid, _ in pairs) for ts, pairs in self._ids.items()}
+
         def cut(span: _Span, keep) -> list[_Span]:
             sub, parts = _Segments(self.enter_s, self.exit_s), []
             for f, hit in span.frames:
@@ -560,7 +576,7 @@ class _PoseLost(_SegmentRule):
 class _FaceAbsent(_SegmentRule):
     """No valid detector face and no landmarker pose. Event at >= face_absent_s of hit time, ended by a face back for
     flicker_s. Classified by the median brightness: < low_light_mean -> low_light (counted False; covered=True when it is
-    near black, a covered camera), else face_absent (counted)."""
+    near black, a covered camera), else face_absent (counted only with count_face_absent; else details.provisional)."""
 
     def __init__(self, rules, out):
         self.enter_s, self.exit_s = rules.face_absent_s, rules.flicker_s
@@ -576,8 +592,10 @@ class _FaceAbsent(_SegmentRule):
         details = {"median_brightness": round(bright, 1), "near_black": bright < r.near_black_mean}
         if dark:
             details["covered"] = bright < r.near_black_mean
+        if not dark and not r.count_face_absent:
+            details["provisional"] = True  # listed for HR, not counted (see VideoRules.count_face_absent)
         self.out.append(_event(r, "low_light" if dark else "face_absent", span.start, span.end,
-                               [f.ts for f in span.hits], span.fraction, not dark, details))
+                               [f.ts for f in span.hits], span.fraction, not dark and r.count_face_absent, details))
 
 
 class _Frozen(_SegmentRule):
@@ -611,9 +629,11 @@ class _Frozen(_SegmentRule):
         hits = span.hits
         diffs = [f.diff_prev for f in hits]
         bright = median(f.brightness for f in hits)
+        details = {"mean_diff": round(sum(diffs) / len(diffs), 3), "near_black": bright < self.rules.near_black_mean}
+        if not self.rules.count_video_frozen:
+            details["provisional"] = True  # listed for HR, not counted (see VideoRules.count_video_frozen)
         self.out.append(_event(self.rules, "video_frozen", span.start, span.end, [f.ts for f in hits], span.fraction,
-                               True, {"mean_diff": round(sum(diffs) / len(diffs), 3),
-                                      "near_black": bright < self.rules.near_black_mean}))
+                               self.rules.count_video_frozen, details))
 
 
 class _Phone(_Rule):
@@ -915,14 +935,17 @@ def gaze_off_flags(features: Sequence[FrameFeatures], rules: VideoRules = VideoR
 
 
 def detect(features: Iterable[FrameFeatures], rules: VideoRules = VideoRules(),
-           count_sustained_down: bool = True) -> list[ServerEvent]:
+           count_sustained_down: bool = True, real_faces: dict[float, int] | None = None) -> list[ServerEvent]:
     """Run every rule over `features` (time order, one pass) and return the events sorted by start time.
 
     `count_sustained_down=False` still emits `gaze_down_sustained` but uncounted (the OA phase: typing looks down).
+    `real_faces`, when given, is filled with the multiple_faces rule's static-track result: for every frame with two or
+    more valid faces, how many of them are NOT in a static segment (a frame missing from it has at most one valid face).
     """
     out: list[ServerEvent] = []
+    multi = _MultipleFaces(rules, out)
     machines: list[_Rule] = [
-        _MultipleFaces(rules, out), _Phone(rules, out), _Gaze(rules, out, count_sustained_down),
+        multi, _Phone(rules, out), _Gaze(rules, out, count_sustained_down),
         _PoseLost(rules, out), _FaceAbsent(rules, out), _Frozen(rules, out),
     ]
     prev_ts: float | None = None
@@ -940,5 +963,7 @@ def detect(features: Iterable[FrameFeatures], rules: VideoRules = VideoRules(),
             m.feed(f, period)
     for m in machines:
         m.finish()
+    if real_faces is not None:
+        real_faces.update(multi.real_faces)
     out.sort(key=lambda e: (e.start_ts, e.kind))
     return out
