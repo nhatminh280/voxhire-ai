@@ -29,7 +29,8 @@ in-sample)"). **Mọi số dưới đây đo trên chính 5 người dùng để
 | `other_voice` | không (như cũ) | | chưa hiệu chỉnh |
 
 Thêm (backend, không phải luật): đợt server `gaze_away`/`face_absent`/`multiple_faces` trùng ≥ 50 % với đợt trình duyệt cùng loại
-(hoặc `face_absent` với `gaze_away` lý do `no_face`) **không được tính lần hai** (`details.duplicate_of`). Phép đo OEP dưới đây chỉ
+(hoặc `face_absent` với `gaze_away` lý do `no_face`), hoặc bắt đầu bên trong một đợt trình duyệt cùng loại đang được tính hay trong 2 s
+(`check_pad_s`) sau khi đợt đó kết thúc, **không được tính lần hai** (`details.duplicate_of`; vẫn hiện trong danh sách). Phép đo OEP dưới đây chỉ
 chạy luật server, không có đợt trình duyệt, nên chưa thấy tác dụng của bước này.
 
 **Chạy lại trên 5 video với mặc định mới** (`runs/2026-11-27-c-mac-dinh.json` pha `oa`, `runs/2026-11-27-c-phong-van.json` pha
@@ -61,7 +62,9 @@ video trên 2 nhân ghim của máy này: phase 30 phút ~4,5 phút, 60 phút ~9
 phase một lúc**: phase thứ hai xếp hàng sau phase đang chạy. Thời hạn của một lần gọi theo độ dài video, `clamp(120 + 0,35 × giây video,
 300, 2700)` s (30 phút: 750 s; 60 phút: 1380 s; từ ~123 phút trở lên: 2700 s), tính cả thời gian xếp hàng; backend chờ thêm 60 s. Nếu
 ai-services trả `busy` hoặc `timeout`, backend thử lại sau 120 s rồi sau 600 s; hỏng cả ba lần thì "Not checked: server video check".
-Trường hợp xấu nhất cho một phase 60 phút: 3 × 1440 s + 720 s ≈ 84 phút rồi mới "not checked".
+Trường hợp xấu nhất cho một phase 60 phút: 3 × 1440 s + 720 s ≈ 84 phút rồi mới "not checked". Nếu lượt phân tích nhận được máy với
+≥ 90 % thời hạn còn lại mà vẫn quá hạn, ai-services trả `too_slow` (máy quá chậm, thử lại cũng vô ích): backend không thử lại, ghi
+"not checked" ngay. Mỗi lượt xong, ai-services ghi log `wall_per_video_min` (giây thật cho mỗi phút video) để biết tốc độ máy chủ thật.
 
 ## Kết luận (vòng 1b)
 
