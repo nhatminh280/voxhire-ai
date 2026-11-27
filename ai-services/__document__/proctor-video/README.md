@@ -64,7 +64,8 @@ phase một lúc**: phase thứ hai xếp hàng sau phase đang chạy. Thời h
 ai-services trả `busy` hoặc `timeout`, backend thử lại sau 120 s rồi sau 600 s; hỏng cả ba lần thì "Not checked: server video check".
 Trường hợp xấu nhất cho một phase 60 phút: 3 × 1440 s + 720 s ≈ 84 phút rồi mới "not checked". Nếu lượt phân tích nhận được máy với
 ≥ 90 % thời hạn còn lại mà vẫn quá hạn, ai-services trả `too_slow` (máy quá chậm, thử lại cũng vô ích): backend không thử lại, ghi
-"not checked" ngay. Mỗi lượt xong, ai-services ghi log `wall_per_video_min` (giây thật cho mỗi phút video) để biết tốc độ máy chủ thật.
+"not checked" ngay. Mỗi lượt xong, ai-services ghi log `analyzed_s` và `wall_per_analyzed_min` (giây thật cho mỗi phút video đã phân
+tích được, không tính khúc đọc không được) để biết tốc độ máy chủ thật.
 
 ## Kết luận (vòng 1b)
 

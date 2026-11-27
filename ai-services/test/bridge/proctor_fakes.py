@@ -14,7 +14,7 @@ def _result(req, **details) -> AnalyzeResult:
 
 def fake_analyze(req, media_root, models, embedder, rules=None) -> AnalyzeResult:
     """`session_id` steers it: "crash" kills the process hard (like a MediaPipe abort), "slow" sleeps past the route
-    timeout, "boom" raises, anything else answers after 0.3 s and says which process ran it and when."""
+    timeout, "boom" raises, "s-half" / "s-none" return fixed coverage and timing, anything else answers after 0.3 s and says which process ran it and when."""
     if req.session_id == "crash":
         os._exit(1)
     if req.session_id == "slow":
@@ -23,6 +23,9 @@ def fake_analyze(req, media_root, models, embedder, rules=None) -> AnalyzeResult
         time.sleep(3.0)
     if req.session_id == "boom":
         raise RuntimeError("fake failure")
+    if req.session_id in ("s-half", "s-none"):  # 2 min of video, 1 min (or nothing) of it readable, 30 s of work
+        return AnalyzeResult(new_events=[], checks=[], timing=Timing(cpu_s=0.0, wall_s=30.0),
+                             coverage=Coverage(video_s=120.0, analyzed_s=60.0 if req.session_id == "s-half" else 0.0))
     t0 = time.time()
     time.sleep(0.3)
     return _result(req, pid=os.getpid(), t0=t0, t1=time.time(), models=models is not None, embedder=embedder is not None,

@@ -181,8 +181,9 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
         # "too_slow" is told apart so the backend does not retry it
         detail = exc.reason if exc.reason in ("busy", "timeout", "too_slow") else "proctor_analyze_unavailable"
         raise HTTPException(status_code=503, detail=detail) from None
-    video_min = result.coverage.video_s / 60
-    logger.info("bridge proctor analyze: done session=%s wall_s=%.1f video_min=%.1f wall_per_video_min=%.1f",
-                req.session_id, result.timing.wall_s, video_min,
-                result.timing.wall_s / video_min if video_min > 0 else 0.0)
+    # the speed is per analysed minute: unreadable parts are declared video the worker never had to look at
+    analyzed_min = result.coverage.analyzed_s / 60
+    logger.info("bridge proctor analyze: done session=%s wall_s=%.1f video_min=%.1f analyzed_s=%.1f "
+                "wall_per_analyzed_min=%.1f", req.session_id, result.timing.wall_s, result.coverage.video_s / 60,
+                result.coverage.analyzed_s, result.timing.wall_s / analyzed_min if analyzed_min > 0 else 0.0)
     return result

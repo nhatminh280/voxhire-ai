@@ -226,12 +226,28 @@ def test_too_slow_share_is_90_percent():
     assert pool_mod.TOO_SLOW_SHARE == 0.9
 
 
-def test_success_logs_wall_per_video_minute(http, caplog):
+def _done_line(http, caplog, sid):
     caplog.set_level("INFO", logger="app.api.bridge_router")
-    assert http.post(URL, json=body("s-speed"), headers=HEAD).status_code == 200
-    line = next(r.getMessage() for r in caplog.records if "bridge proctor analyze: done" in r.getMessage())
-    assert "session=s-speed" in line and "wall_per_video_min=" in line and "video_min=" in line
+    assert http.post(URL, json=body(sid), headers=HEAD).status_code == 200
+    return next(r.getMessage() for r in caplog.records if "bridge proctor analyze: done" in r.getMessage())
+
+
+def test_success_logs_wall_per_analyzed_minute(http, caplog):
+    line = _done_line(http, caplog, "s-speed")
+    assert "session=s-speed" in line and "wall_per_analyzed_min=" in line and "video_min=" in line
+    assert "analyzed_s=" in line
     assert "a/p1.webm" not in line  # numbers and ids only, never paths
+
+
+def test_speed_is_per_analyzed_minute_not_per_declared_minute(http, caplog):
+    # N5: half the video unreadable: 30 s of work for 1 analysed minute is 30 s/min, not 15 s per declared minute
+    line = _done_line(http, caplog, "s-half")
+    assert "analyzed_s=60.0" in line and "video_min=2.0" in line and "wall_per_analyzed_min=30.0" in line
+
+
+def test_speed_with_nothing_analyzed_does_not_divide_by_zero(http, caplog):
+    line = _done_line(http, caplog, "s-none")
+    assert "analyzed_s=0.0" in line and "wall_per_analyzed_min=0.0" in line
 
 
 def test_close_analyze_pool(http):
