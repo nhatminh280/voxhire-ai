@@ -463,7 +463,8 @@ SERVER_PROCTOR_RETRY_S = (120, 600)  # after a 503 "busy" / "timeout": try again
 # (a "too_slow" analysis, one that ran out of time with the worker free, is not retried: it ends "not checked" at once)
 SERVER_DEDUP_KINDS = ("gaze_away", "face_absent", "multiple_faces")  # kinds the browser also reports
 SERVER_DEDUP_OVERLAP = 0.5   # a server event overlapping a browser twin by this share of the shorter one is the same moment
-SERVER_DEDUP_PAD_S = 2.0     # or starting inside a counted twin, or this long after its end (ai-services check_pad_s)
+SERVER_DEDUP_PAD_S = 2.0     # or, with a counted twin, either one starting inside the other or this long after its end
+# (the same as ai-services check_pad_s)
 _sleep = time.sleep          # replaced in tests
 _SP_LOCK = threading.Lock()
 _SP_ACTIVE: set[str] = set()  # sessions whose job is running in this process
@@ -631,9 +632,10 @@ def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | N
     """The browser event that already covers this server event's moment, or None.
 
     Same kind, or a server face_absent against a browser gaze_away with reason "no_face" (the browser's own no-face
-    look-away), overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or starting inside a counted one or
-    within SERVER_DEDUP_PAD_S after its end (the browser closed its episode early, the server kept its own open); the
-    largest overlap wins. A browser event HR dismissed never absorbs one (the server row counts and HR reviews it)."""
+    look-away), overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or, for a counted one, either event
+    starting inside the other or within SERVER_DEDUP_PAD_S after the other's end (one side closed its episode early, the
+    other kept its own open); the largest overlap wins. A browser event HR dismissed never absorbs one (the server row
+    counts and HR reviews it)."""
     kind = ne.get("kind")
     if kind not in SERVER_DEDUP_KINDS:
         return None
@@ -647,7 +649,8 @@ def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | N
         b0 = ts(b.started_at)
         b1 = ts(b.ended_at) if b.ended_at else b0
         share = _overlap_share(s0, s1, b0, b1)
-        starts_in = bool(b.counted) and b0 - 1e-9 <= s0 <= b1 + SERVER_DEDUP_PAD_S + 1e-9
+        starts_in = bool(b.counted) and (b0 - 1e-9 <= s0 <= b1 + SERVER_DEDUP_PAD_S + 1e-9
+                                         or s0 - 1e-9 <= b0 <= s1 + SERVER_DEDUP_PAD_S + 1e-9)
         if (share >= SERVER_DEDUP_OVERLAP - 1e-9 or starts_in) and share > best_share:
             best, best_share = b, share
     return best
