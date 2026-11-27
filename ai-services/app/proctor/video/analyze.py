@@ -207,8 +207,7 @@ def _check(be: BrowserEventIn, feats: list[FrameFeatures], ts: list[float], flag
     if frac > 0:
         return Check(event_id=be.id, server_check="seen", confidence=round(0.5 + 0.5 * frac, 3))
     if two:  # two faces on screen, but the extra one is a still picture (poster): seen, likely a picture
-        return Check(event_id=be.id, server_check="seen", confidence=round(min(0.5, 0.5 + 0.5 * len(two) / len(window)), 3),
-                     details={"static": True})
+        return Check(event_id=be.id, server_check="seen", confidence=0.5, details={"static": True})
     return Check(event_id=be.id, server_check="not_seen", confidence=round(cover, 3))
 
 
