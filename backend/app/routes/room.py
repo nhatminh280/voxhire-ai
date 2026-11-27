@@ -8,6 +8,7 @@ Tables: participants (rw join) · segments (rw) · session_notes (rw) · session
   in the call: segments (stations) · notes · scorecard · transcript lines · end
   candidate:   proctor-event (409 for Phase 2) · frames · recording parts (10 s chunks → ffmpeg remux)
 """
+import json
 import os
 from datetime import datetime, timezone
 
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .. import bank, config, events, livekit, security
+from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
 from ..entities import (IntegrityEvent, Note, Participant, PhaseSession, RecordingPart, Scorecard, Segment,
@@ -25,8 +27,9 @@ from ..security import Actor, actor
 router = APIRouter(prefix="/api/room", tags=["room"])
 SEVERITY = {"gaze_away": "high", "multiple_faces": "high", "phone_detected": "high", "tab_switch": "medium",
             "secondary_monitor": "medium", "device_change": "medium", "key_shortcut": "low", "paste_large": "medium",
-            "detection_unsupported": "low",
-            # found by the server video check (services.run_server_proctor)
+            "detection_unsupported": "low", "code_paste": "medium",
+            # found by the server video check (services.run_server_proctor); other_voice is medium on purpose (the
+            # design's severity for the server's voice check), not main's "high"
             "video_frozen": "high", "face_absent": "medium", "recording_gap": "medium", "speech_during_oa": "medium",
             "other_voice": "medium", "gaze_down_sustained": "medium", "gaze_down": "low", "low_light": "low"}
 FRAME_KINDS = ("gaze_away", "multiple_faces", "phone_detected")
@@ -135,16 +138,31 @@ def room_info(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
             "segments": [seg_dict(g, db) for g in sv._segments(db, sid)],
             "events": [sv.event_dict(e) for e in events_of(db, sid)],
             "proctored": s.type != "screening",
+            "voice": orch.hr_view(s) if a.scope == "hr" or _is_hr(a, db) else None,
             "notes": notes_of(db, sid), "my_scorecard": my_scorecard(db, sid, pid)}
 
 
 def events_of(db, sid):
-    return db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid).order_by(IntegrityEvent.started_at)).all()
+    """The integrity rows HR sees: a checkpoint merged into another one (superseded_by, #18) is left out."""
+    rows = db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid).order_by(IntegrityEvent.started_at)).all()
+    return [e for e in rows if not (e.details or {}).get("superseded_by")]
+
+
+def _is_hr(a: Actor, db) -> bool:
+    """The HR account, directly or through its own room participant (HR joins rooms via /join)."""
+    if a.scope == "hr":
+        return True
+    if a.scope == "interviewer":
+        p = db.get(Participant, a.claims.get("pid"))
+        return bool(p and p.is_hr)
+    return False
 
 
 @router.post("/{sid}/livekit")
 def livekit_token(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     s = load(sid, a, db)
+    if orch.is_voice(s):
+        return _voice_token(s, a, db)
     if s.type == "oa" or (s.type == "screening" and s.mode == "ai_led"):
         raise HTTPException(409, "no_call_for_this_phase")
     pid, name, role = who(a, db)
@@ -165,6 +183,72 @@ def livekit_token(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     hidden = a.scope == "interviewer" and db.get(Participant, pid).hidden or (a.scope == "hr")
     return livekit.token(f"vx-{sid}", f"iv-{pid[:8]}", name, publish=not hidden, hidden=hidden,
                          metadata='{"role":"interviewer"}')
+
+
+def _voice_token(s: PhaseSession, a: Actor, db) -> dict:
+    """Phase 2 AI-led by voice (#15/#16). Candidate: creates the Orchestrator session on first use, (re)dispatches the
+    worker, joins as candidate-<sid>. HR: a hidden listener hr-<sid>-<n> (gets the HR-only data messages). Nobody else."""
+    db.refresh(s, with_for_update=True)
+    if a.scope == "candidate":
+        if s.consent_at is None:
+            raise HTTPException(409, "consent_required")
+        if s.status == "invited":
+            from .candidate import window
+            if not window(s)["open"]:
+                raise HTTPException(409, "window_not_open")
+        elif s.status != "in_progress":
+            raise HTTPException(409, f"phase_{s.status}")
+        if orch.state_of(s).get("state") in orch.ENDED:
+            raise HTTPException(409, f"phase_{s.status}")
+        try:
+            osid = orch.ensure_session(s)
+            orch.rejoin_started(s)
+            orch.dispatch_worker(s)
+        except orch.OrchError as e:
+            db.commit()  # keep the stored body / attempt: the retry resends the same session
+            raise orch.unavailable(e)
+        if s.status == "invited":
+            s.status, s.started_at = "in_progress", now()
+            log(db, "screening_started", s.case_id, s.id, actor="candidate", voice=True)
+        db.commit()
+        events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
+        return livekit.token(orch.room_name(osid), f"candidate-{osid}", s.case.candidate_name,
+                             metadata=json.dumps({"role": "candidate"}))
+    if not orch.state_of(s).get("sid"):
+        raise HTTPException(409, "not_started")
+    osid = orch.state_of(s)["sid"]
+    if _is_hr(a, db):
+        ident, name, role = orch.hr_identity(s), "HR", "hr"
+    else:  # an invited observer listens too, but never on the HR-only channel (iv-*, contract 6.2)
+        pid, name, _ = who(a, db)
+        ident, role = f"iv-{osid}-{pid[:8]}", "interviewer"
+    db.commit()
+    return livekit.token(orch.room_name(osid), ident, name, publish=False, hidden=True, metadata=json.dumps({"role": role}))
+
+
+class HrQuestionIn(BaseModel):
+    text: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/{sid}/hr-questions")
+def hr_question(sid: str, body: HrQuestionIn, a: Actor = Depends(actor), db=Depends(get_db)):
+    """HR adds a question to a running AI screening (≤ 5; the AI asks it when the current one ends)."""
+    s = load(sid, a, db, ("hr", "interviewer"))
+    if not _is_hr(a, db):
+        raise HTTPException(403, "hr_only")
+    if not orch.is_voice(s) or not orch.state_of(s).get("sid"):
+        raise HTTPException(409, "not_voice_screening")
+    db.refresh(s, with_for_update=True)
+    try:
+        r = orch.add_hr_question(s, " ".join(body.text.split()), a.sub if a.scope == "hr" else "hr")
+    except orch.OrchError as e:
+        raise orch.unavailable(e)
+    if r["ok"]:
+        log(db, "hr_question_added", s.case_id, sid, actor="HR")
+    db.commit()
+    if not r["ok"]:
+        raise HTTPException(409, {"reason": "rejected", "rejected": r["rejected"]})
+    return r
 
 
 @router.post("/{sid}/end")

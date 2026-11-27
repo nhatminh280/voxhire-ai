@@ -40,6 +40,13 @@ class Settings:
     # AI bridge (ai-services /api/v1/bridge/*: follow-ups and the screening grade). Off unless BOTH are set.
     AI_SERVICES_URL: str = _env("AI_SERVICES_URL", "")
     AI_BRIDGE_KEY: str = _env("AI_BRIDGE_KEY", "")
+    # Phase 2 AI-led by voice through the Orchestrator v2 + the LiveKit worker (#15/#16). Off unless VOICE_SCREENING=1 AND
+    # every value below (and LiveKit) is set; off = the browser Web Speech flow.
+    VOICE_SCREENING: bool = _env("VOICE_SCREENING", "0") == "1"
+    ORCHESTRATOR_URL: str = _env("ORCHESTRATOR_URL", "")
+    ORCH_KEY_BACKEND: str = _env("ORCH_KEY_BACKEND", "")
+    BACKEND_WEBHOOK_KEY: str = _env("BACKEND_WEBHOOK_KEY", "")  # the Orchestrator signs its webhooks with it
+    AGENT_NAME: str = _env("AGENT_NAME", "")  # the voice worker's LiveKit agent_name (explicit dispatch)
     # storage + bank
     MEDIA_DIR: str = _env("MEDIA_DIR", "/data/media")
     BANK_DIR: str = _env("BANK_DIR", "/app/data/bank")
@@ -56,6 +63,13 @@ class Settings:
 
 settings = Settings()
 globals().update({f.name: getattr(settings, f.name) for f in fields(Settings)})
+
+
+def voice_screening() -> bool:
+    """Phase 2 AI-led runs by voice through the Orchestrator (all settings present and the switch on)."""
+    g = globals()  # the module-level aliases, so tests can monkeypatch them
+    return all(g[k] for k in ("VOICE_SCREENING", "ORCHESTRATOR_URL", "ORCH_KEY_BACKEND", "BACKEND_WEBHOOK_KEY", "AGENT_NAME",
+                              "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
 
 
 def public() -> dict:

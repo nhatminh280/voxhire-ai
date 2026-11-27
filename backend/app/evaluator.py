@@ -33,7 +33,18 @@ KIND_LABEL = {
     "speech_during_oa": "speech during the test", "other_voice": "other voice", "gaze_down_sustained": "long look-down",
     "gaze_down": "look-down", "low_light": "low light",
 }
-FORBIDDEN = ("age", "married", "family", "religion", "health", "salary", "pregnan", "tuổi", "gia đình", "tôn giáo", "lương")
+# Personal topics a follow-up must never raise (#19). Whole words only: "age" must not catch "page", "manage",
+# "language"; "health" must not catch a "health check" / "health probe" / "health endpoint".
+FORBIDDEN = re.compile(
+    r"\b(?:age|aged|married|marriage|family|religion|religious|salary|salaries|pregnan\w*|how old"
+    r"|health(?!\s*(?:-\s*)?(?:check|probe|endpoint))"
+    r"|tuổi|gia đình|tôn giáo|lương)\b",
+    re.IGNORECASE)
+
+
+def forbidden(text: str) -> bool:
+    """True when ``text`` raises a personal topic (whole-word match)."""
+    return FORBIDDEN.search(text or "") is not None
 
 
 def llm(messages: list[dict], max_tokens: int = 300, timeout: float = 20) -> str | None:
@@ -404,7 +415,7 @@ def followup(question: dict, answer: str, lang: str, position: str | None = None
                {"role": "user", "content": f"Question: {question['text']}\nGood answer covers: {question.get('expected', '')}\nAnswer: {answer}"}],
               max_tokens=60, timeout=max(0.5, FOLLOWUP_BRIDGE_TIMEOUT - elapsed))
     if out is not None:
-        if out.strip().upper().startswith("NONE") or len(_words(out)) > 30 or any(f in out.lower() for f in FORBIDDEN):
+        if out.strip().upper().startswith("NONE") or len(_words(out)) > 30 or forbidden(out):
             return None
         return out.strip()
     return _followup_fixed(question, answer, lang, words)

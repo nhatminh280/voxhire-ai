@@ -56,6 +56,8 @@ def final_report(cid: str, db=Depends(get_db)):
         evs = []
         if s.type != "screening":
             for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id).order_by(IntegrityEvent.started_at)):
+                if (e.details or {}).get("superseded_by"):
+                    continue  # merged into another checkpoint (#18)
                 d = sv.event_dict(e)
                 d["jump"] = jump(parts, sv.ts(e.started_at), 5)
                 d["frame_urls"] = [f"/api/media/frames/{e.id}/{i}?token={security.media_token('frame', e.id)}" for i in range(e.frames)]
@@ -74,6 +76,8 @@ def final_report(cid: str, db=Depends(get_db)):
                 it["evidence"] = [dict(ev, jump=jump(parts, ev.get("t"), 2)) for ev in it.get("evidence", [])]
                 items.append(it)
             rep["items"] = items
+            rep["criteria"] = [dict(c, evidence=[dict(ev, jump=jump(parts, ev.get("t"), 2)) for ev in c.get("evidence", [])])
+                               for c in rep.get("criteria", [])]
         phases.append(sv.session_dict(db, s) | {
             "report": rep, "events": evs, "transcript": lines,
             "recordings": [{"id": p.id, "started_at": sv.iso(p.started_at), "ended_at": sv.iso(p.ended_at), "status": p.status,

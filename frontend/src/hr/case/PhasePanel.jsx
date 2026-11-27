@@ -182,6 +182,65 @@ const MailStatus = ({ status, at }) => (
   <span className={`label-mono-sm ${status === 'sent' ? 'ok-text' : status.startsWith('failed') ? 'danger-text' : 'muted'}`}>✉ {status}{at && status === 'sent' ? ` ${fmtTime(at).split(', ').pop()}` : ''}</span>
 )
 
+const AI_STATE = {
+  scheduled: 'waiting for the candidate', precheck: 'mic check', in_qa: 'asking questions', in_closing: "candidate's questions",
+  disconnected: 'candidate left — waiting 5 min', awaiting_hr: 'paused — your decision', evaluating: 'grading', completed: 'graded',
+  failed: 'grading failed — your decision', canceled: 'canceled',
+}
+const AI_REASON = {
+  no_show: 'The candidate did not join.', precheck_failed: 'The microphone check did not pass in 15 minutes.',
+  candidate_left: 'The candidate left and did not come back in 5 minutes.', worker_lost: 'The AI interviewer lost its connection.',
+  evaluation_failed: 'The AI could not grade the session.', agent_failed: 'The AI interviewer failed during the session.',
+}
+const AI_CHOICE = {
+  continue: ['Continue', 'Let the candidate resume where they stopped (a new 5-minute window).'],
+  score_partial: ['Grade what we have', 'Close the session and grade the answers so far.'],
+  reschedule: ['Reschedule', 'Pick a new time; the candidate keeps the same link.'],
+  rescore: ['Grade again', 'Run the AI grading again.'],
+  cancel: ['Cancel', 'Cancel this AI session.'],
+}
+
+/** Phase 2 AI-led by voice (#15): the Orchestrator session as HR sees it, and HR's decision when it pauses. */
+function VoiceStatus({ s, reload }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(null)
+  const v = s.voice
+  if (!v?.session_id) return null
+  const d = v.hr_decision
+  const decide = async (choice) => {
+    let body = { choice }
+    if (choice === 'reschedule') {
+      const when = prompt('New date and time (YYYY-MM-DD HH:MM, Vietnam time)', toLocalInput(null).replace('T', ' '))
+      if (!when) return
+      body = { choice, new_scheduled_at: fromLocalInput(when.trim().replace(' ', 'T')) }
+    } else if (choice === 'cancel' && !confirm('Cancel this AI session?')) return
+    setBusy(choice)
+    try { await hr.post(`/sessions/${s.id}/ai-decision`, body); toast(`${AI_CHOICE[choice][0]} — sent`); reload() } catch (e) {
+      toast(e.detail?.rejected ? `Refused: ${JSON.stringify(e.detail.rejected[0])}` : errText(e), true)
+    } finally { setBusy(null) }
+  }
+  return (
+    <div className="col gap-8">
+      <div className="row wrap gap-8">
+        <span className="caps">AI interviewer</span>
+        <Pill tone={d ? 'danger' : 'ai'} dot live={['in_qa', 'in_closing'].includes(v.state)}>{AI_STATE[v.state] || v.state}</Pill>
+        {v.timer_warning && <Pill tone="human">{v.timer_warning.replace(/_/g, ' ')}</Pill>}
+        <span className="spacer" />
+        {['precheck', 'in_qa', 'in_closing', 'disconnected', 'scheduled'].includes(v.state) && <a className="btn sm" href={`/join/${s.id}?hr=1`} target="_blank" rel="noreferrer">Listen live ↗</a>}
+      </div>
+      {d && (
+        <div className="alert warn col gap-8">
+          <span>{AI_REASON[d.reason] || d.reason}</span>
+          <div className="row wrap gap-8">{(d.options || []).map((o) => (
+            <Button key={o} size="sm" variant={o === 'cancel' ? 'danger' : o === 'continue' ? 'primary' : ''} title={AI_CHOICE[o]?.[1]} loading={busy === o} disabled={!!busy} onClick={() => decide(o)}>{AI_CHOICE[o]?.[0] || o}</Button>
+          ))}</div>
+        </div>
+      )}
+      {v.notices?.length > 0 && <details className="small muted"><summary>AI notices ({v.notices.length})</summary>{v.notices.map((n, i) => <div key={i}>{n.ts ? fmtTime(new Date(n.ts * 1000).toISOString()) : ''} · {n.message || n.kind}</div>)}</details>}
+    </div>
+  )
+}
+
 function Results({ s, caseData, reload, onScheduleNext, completed }) {
   const toast = useToast()
   const [text, setText] = useState(s.hr_evaluation || '')
@@ -272,6 +331,7 @@ export default function PhasePanel({ s, caseData, reload, onScheduleNext }) {
       <div className="divider" style={{ margin: 0 }} />
       <RequestCard s={s} links={s.links} reload={reload} />
       <Schedule s={s} links={s.links} reload={reload} completed={completed} />
+      <VoiceStatus s={s} reload={reload} />
       <div className="divider" style={{ margin: 0 }} />
       <People s={s} links={s.links} reload={reload} completed={completed} />
       <Results s={s} caseData={caseData} reload={reload} onScheduleNext={onScheduleNext} completed={completed} />

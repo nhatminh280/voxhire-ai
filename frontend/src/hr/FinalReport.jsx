@@ -1,7 +1,9 @@
 // Final report (SOW-07): AI roll-up over all phases, integrity timeline with ▶ (t − 5 s) + HR review,
 // transcript jumps, Phase 3 stations + scorecards, decision history, Complete + outcome mail.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
 import { Link, useParams } from 'react-router-dom'
+import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../lib/api.js'
 import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
@@ -84,6 +86,39 @@ function Transcript({ lines, onJump }) {
   )
 }
 
+/** The Inspector's five criteria, 0–5 with the /100 value, each with quotes that jump to the recording (t − 2 s) — #17. */
+function Criteria({ rep, onJump }) {
+  const [md, setMd] = useState(false)
+  const rows = (rep.criteria || []).filter((c) => c.assessed)
+  const skipped = (rep.criteria || []).filter((c) => !c.assessed)
+  if (!rows.length) return null
+  return (
+    <div className="col gap-8">
+      <div className="row"><span className="caps">Criteria · AI grader, 0–5</span><span className="spacer" />
+        {rep.overall_5 != null && <span className="label-mono-sm">overall {Number(rep.overall_5).toFixed(2)}/5 = {rep.score}/100{rep.pass_threshold != null && ` · threshold ${rep.pass_threshold}`}</span>}</div>
+      <table className="table">
+        <thead><tr><th>Criterion</th><th>Score</th><th>Rationale and evidence</th></tr></thead>
+        <tbody>{rows.map((c) => (
+          <tr key={c.key}>
+            <td style={{ width: '22%' }}>{c.label || c.key}{c.weight != null && <div className="muted-2 small">weight {Math.round(c.weight * 100)}%</div>}</td>
+            <td className="mono" style={{ width: '14%' }}>{Number(c.score).toFixed(1)}/5<div className="muted-2 small">{c.score_100}/100</div></td>
+            <td className="small">
+              <div className="muted">{c.rationale}</div>
+              {c.evidence?.map((ev, j) => <div key={j} className="row top gap-8 mt-8"><i className="grow">“{ev.text}”</i>{ev.t != null && <JumpBtn jump={ev.jump} onJump={onJump} label={c.label} />}</div>)}
+            </td>
+          </tr>))}</tbody>
+      </table>
+      {skipped.length > 0 && <div className="small muted-2">Not assessed in this session: {skipped.map((c) => c.label || c.key).join(', ')}</div>}
+      {rep.markdown && (rep.markdown.en || rep.markdown.vi) && (
+        <div className="cradle">
+          <button className="btn ghost sm" onClick={() => setMd(!md)}>{md ? '▾' : '▸'} Full AI report</button>
+          {md && <div className="md mt-8 small"><ReactMarkdown remarkPlugins={[remarkGfm]}>{rep.markdown.vi || rep.markdown.en}</ReactMarkdown></div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PhaseSection({ p, onJump, onReview, onBulk }) {
   const rep = p.report
   const { main: counted, info } = splitEvents(p.events)
@@ -108,7 +143,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
             </div>
             <div className="col gap-8 small">
               {p.hr_evaluation && <div><div className="caps">HR evaluation</div><p className="pre">{p.hr_evaluation}</p></div>}
-              {Object.entries(rep.competencies || {}).filter(([, v]) => v != null).map(([k, v]) => (
+              {!rep.criteria?.length && Object.entries(rep.competencies || {}).filter(([, v]) => v != null).map(([k, v]) => (
                 <div key={k} className="row gap-8"><span className="label-mono-sm muted" style={{ width: 120 }}>{k.replace('_', ' ')}</span><div className="bar grow"><i style={{ width: `${v * 10}%` }} /></div><span className="label-mono-sm">{v}/10</span></div>
               ))}
             </div>
@@ -130,13 +165,14 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
               ))}
             </div>
           )}
+          <Criteria rep={rep} onJump={onJump} />
           {rep.items?.length > 0 && (
             <table className="table">
               <thead><tr><th>Item</th><th>Score</th><th>Evidence</th></tr></thead>
               <tbody>{rep.items.map((it, i) => (
                 <tr key={i}>
                   <td style={{ width: '34%' }}>{it.label}{it.tag && <span className="muted-2 small"> · {it.tag}</span>}
-                    {it.followups?.map((f, j) => <div key={j} className="small muted mt-8">↳ follow-up: {f.question}<br /><i>“{f.answer}”</i></div>)}</td>
+                    {it.followups?.map((f, j) => <div key={j} className="small muted mt-8">↳ follow-up: {f.question}{f.answer && <><br /><i>“{f.answer}”</i></>}</div>)}</td>
                   <td className="mono">{it.asked === false ? <span className="muted-2">not asked</span> : it.score ?? '—'}{it.asked !== false && it.score != null && '/10'}</td>
                   <td className="small">
                     <div className="muted">{it.comment}</div>

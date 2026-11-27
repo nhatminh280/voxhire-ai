@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
 from .. import bank, config, events, normalize, security
+from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
 from ..entities import (Activity, Candidate, Case, IntegrityEvent, Participant, PhaseSession, Problem,
@@ -428,10 +429,16 @@ def finalize(sid: str, db=Depends(get_db)):
 
 
 @router.post("/sessions/{sid}/end")
-def hr_end(sid: str, db=Depends(get_db)):
+def hr_end(sid: str, a: Actor = Depends(require_hr), db=Depends(get_db)):
     s = get_session(db, sid)
     if s.status not in ("in_progress", "invited"):
         raise HTTPException(409, "not_running")
+    if orch.state_of(s).get("sid"):
+        # an AI screening by voice runs to its end; only a paused one (awaiting HR) can be graded as it is (D15)
+        options = (orch.state_of(s).get("hr_decision") or {}).get("options") or []
+        if "score_partial" not in options:
+            raise HTTPException(409, "ai_screening_runs_to_the_end")
+        return ai_decision(sid, AiDecisionIn(choice="score_partial"), a, db)
     if s.type == "oa":
         return finalize(sid, db)
     s.status, s.ended_at = "evaluating", now()
@@ -441,12 +448,51 @@ def hr_end(sid: str, db=Depends(get_db)):
 
 
 @router.post("/sessions/{sid}/reevaluate")
-def reevaluate(sid: str, db=Depends(get_db)):
+def reevaluate(sid: str, a: Actor = Depends(require_hr), db=Depends(get_db)):
     s = get_session(db, sid)
     if s.status not in ("done", "evaluating"):
         raise HTTPException(409, "not_finished")
+    if orch.state_of(s).get("sid"):
+        # the Inspector grades it again on the Orchestrator; the new report comes back as report.updated
+        if orch.state_of(s).get("state") not in ("completed", "failed"):
+            raise HTTPException(409, "ai_not_finished")
+        return ai_decision(sid, AiDecisionIn(choice="rescore"), a, db)
     sv.start_post_session(s.id)
     return {"status": "pending"}
+
+
+# ─── Phase 2 AI-led by voice: HR decisions on the Orchestrator session (#15, contract 5.1 hr_decision) ───
+
+class AiDecisionIn(BaseModel):
+    choice: str  # continue | score_partial | cancel | reschedule | rescore
+    new_scheduled_at: datetime | None = None
+
+
+@router.post("/sessions/{sid}/ai-decision")
+def ai_decision(sid: str, body: AiDecisionIn, a: Actor = Depends(require_hr), db=Depends(get_db)):
+    s = get_session(db, sid)
+    if body.choice not in ("continue", "score_partial", "cancel", "reschedule", "rescore"):
+        raise HTTPException(422, "bad_choice")
+    if not orch.state_of(s).get("sid"):
+        raise HTTPException(409, "not_voice_screening")
+    when = sv.aware(body.new_scheduled_at).timestamp() if body.new_scheduled_at else None
+    if body.choice == "reschedule" and (not when or when <= now().timestamp()):
+        raise HTTPException(422, "new_time_required")
+    db.refresh(s, with_for_update=True)
+    try:
+        r = orch.hr_decision(s, body.choice, a.sub, when)
+    except orch.OrchError as e:
+        raise orch.unavailable(e)
+    if not r["ok"]:
+        db.commit()
+        raise HTTPException(409, {"reason": "rejected", "rejected": r["rejected"]})
+    if body.choice == "reschedule":  # the candidate has not seen any question yet: same link, new time
+        s.scheduled_at = sv.aware(body.new_scheduled_at)
+        sv.mail_candidate(db, s, "reschedule", link=sv.candidate_url(s))
+    log(db, "ai_decision", s.case_id, sid, choice=body.choice)
+    db.commit()
+    events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
+    return sv.session_dict(db, s)
 
 
 class EvaluationIn(BaseModel):

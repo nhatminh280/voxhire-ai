@@ -252,6 +252,8 @@ def session_dict(db, s: PhaseSession, full: bool = True) -> dict:
                                         "availability_text": req.availability_text, "created_at": iso(req.created_at)},
          "score": (s.report or {}).get("score"), "verdict_hint": (s.report or {}).get("verdict_hint"),
          "summary": (s.report or {}).get("summary")}
+    from . import orchestrator as orch
+    d["voice"] = orch.hr_view(s)  # Phase 2 AI-led by voice: the Orchestrator state for HR (None otherwise)
     if full:
         d["structure"] = s.structure or {}
         d["integrity"] = None if s.type == "screening" else integrity_counts(db, s.id)
@@ -300,6 +302,8 @@ def needs_action(c: Case, sessions: list[dict], last) -> list[str]:
             out.append("evaluation_pending")
         if s["state"] == "expired":
             out.append("expired")
+        if (s.get("voice") or {}).get("hr_decision"):
+            out.append("ai_needs_hr")  # the AI screening paused (no-show, left, worker lost, failed) — HR chooses
     if any(((s.get("structure") or {}) and False) for s in sessions):
         pass
     if c.rollup_status == "ready" and all(s["state"] in ("done", "skipped") for s in sessions) and not c.final_decision:
@@ -437,21 +441,28 @@ def run_post_session(sid: str, wait_s: float = 0):
             if checking:  # the report says "server check running" from its first moment
                 s.live = _checking_live(s.live or {})
             db.commit()  # before the LLM call: the flag is visible at once, and no row lock is held while it runs
-            try:
-                ctx = evidence_ctx(db, s)
-                rep = evaluator.evaluate({**ctx, "session_id": s.id, "jd_text": s.case.jd_text}) if ai_assist(s) else evaluator.manual(ctx)
-            except Exception as e:  # noqa: BLE001 — fallback report
-                logger.exception("evaluator failed")
-                score = ((s.oa_state or {}).get("result") or {}).get("score") if s.type == "oa" else None
-                rep = {"version": 2, "session_type": s.type, "mode": s.mode, "source": "fallback", "score": score,
-                       "overall_score": score, "summary": f"AI evaluation unavailable ({e}).", "items": [],
-                       "strengths": [], "concerns": [], "integrity": None, "integrity_note": ""}
+            from . import orchestrator as orch
+            rep = None
+            if not orch.state_of(s).get("report_v2"):  # a voice phase with the Inspector's report is never re-graded
+                try:
+                    ctx = evidence_ctx(db, s)
+                    rep = evaluator.evaluate({**ctx, "session_id": s.id, "jd_text": s.case.jd_text}) if ai_assist(s) else evaluator.manual(ctx)
+                except Exception as e:  # noqa: BLE001 — fallback report
+                    logger.exception("evaluator failed")
+                    score = ((s.oa_state or {}).get("result") or {}).get("score") if s.type == "oa" else None
+                    rep = {"version": 2, "session_type": s.type, "mode": s.mode, "source": "fallback", "score": score,
+                           "overall_score": score, "summary": f"AI evaluation unavailable ({e}).", "items": [],
+                           "strengths": [], "concerns": [], "integrity": None, "integrity_note": ""}
             # the write locks again, in the same order: it waits for a review / the check's finish in flight and sees
             # what they committed during the LLM call; the integrity part is computed again from the rows as they are
             # now, not from the events read before the call
             s = lock_session(db, sid)
             if s is None:
                 return
+            if orch.state_of(s).get("report_v2"):
+                # the Inspector's report came through the Orchestrator (#17): rebuilt from it (as it is now, under the
+                # lock), never re-graded here; it has no integrity part (Phase 2 is not proctored)
+                rep = orch.team_report(s)
             s.report = rep
             if rep.get("integrity") is not None:  # the fallback report keeps None
                 _refresh_from_live(db, s)

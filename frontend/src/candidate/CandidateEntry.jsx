@@ -10,6 +10,7 @@ import { Button, Card, Logo, Pill, Spinner } from '../components/ui.jsx'
 
 const OATest = lazy(() => import('./OATest.jsx'))
 const ScreeningAI = lazy(() => import('./ScreeningAI.jsx'))
+const ScreeningVoice = lazy(() => import('./ScreeningVoice.jsx'))
 const CallRoom = lazy(() => import('./CallRoom.jsx'))
 
 export function useCandidateToken(sid) {
@@ -121,7 +122,10 @@ function Lobby({ sid, token, info, reload, onStart, stream, setStream }) {
     oa: [`${info.duration_min} minutes, one sitting — the timer starts when you press Start and keeps running if you close the page.`,
       'Answer the quiz questions and solve the coding tasks in any order; your work saves automatically.',
       'Stay on this page with your face visible. Use only the built-in editor.'],
-    screening: info.mode === 'ai_led'
+    screening: info.mode === 'ai_led' && info.voice
+      ? ['An AI interviewer talks with you in a voice call; answer by speaking, as with a person.', 'It waits until you finish and may ask a short follow-up.',
+        `Find a quiet room. Planned length: about ${info.duration_min} minutes.`]
+      : info.mode === 'ai_led'
       ? ['An AI assistant reads each question aloud; answer by speaking.', 'Press Done (or the space bar) when you finish an answer. You can ask it to repeat a question.',
         'Find a quiet room. Use Chrome or Edge for the best speech recognition.']
       : ['A video call with the interviewer.', 'Find a quiet room with good light.', `Planned length: ${info.duration_min} minutes.`],
@@ -239,7 +243,7 @@ export default function CandidateEntry() {
   const props = { sid, token, info, stream, onDone: done }
   return (
     <Suspense fallback={<div className="full-center"><Spinner /></div>}>
-      {info.type === 'oa' ? <OATest {...props} /> : info.type === 'screening' && info.mode === 'ai_led' ? <ScreeningAI {...props} /> : <CallRoom {...props} />}
+      {info.type === 'oa' ? <OATest {...props} /> : info.type === 'screening' && info.mode === 'ai_led' ? (info.voice ? <ScreeningVoice {...props} /> : <ScreeningAI {...props} />) : <CallRoom {...props} />}
     </Suspense>
   )
 }

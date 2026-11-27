@@ -8,7 +8,7 @@ import { Avatar, Button, Empty, Pill, Segmented, useToast } from '../components/
 
 const NEEDS = {
   reschedule_requested: 'reschedule requested', evaluation_pending: 'evaluation pending', expired: 'invite expired',
-  decision_missing: 'decision missing', outcome_mail_failed: 'outcome mail failed',
+  decision_missing: 'decision missing', outcome_mail_failed: 'outcome mail failed', ai_needs_hr: 'AI screening paused',
 }
 
 export default function CaseList() {
