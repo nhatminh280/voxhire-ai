@@ -135,8 +135,8 @@ def oa_get(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
 
 @router.post("/{sid}/oa/start")
 def oa_start(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
-    db.refresh(s, with_for_update=True)  # one snapshot even with two tabs
+    candidate_session(sid, a, db)
+    s = sv.lock_session(db, sid, case=False)  # re-read under the lock: one snapshot even with two tabs
     if s.type != "oa":
         raise HTTPException(409, "not_oa")
     if not (s.oa_state or {}).get("snapshot"):

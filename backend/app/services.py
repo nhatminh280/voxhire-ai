@@ -882,10 +882,10 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 #   config.STRICT_LOCKS, as in the tests; logs otherwise).
 # - Event rows are locked only after that (by a flush: reviews, the finish, the store), or alone, one row and nothing
 #   else held (the room's late "end", a thumbnail count).
-# - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag; `oa_state`: the
-#   candidate's answer / code / run saves and HR's extend) lock it alone (`case=False`), re-read the column under the
-#   lock and change only their own keys, and never take the case row after it; writers of the case row only
-#   (scorecard, roll-up, decisions) lock nothing else.
+# - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag; `oa_state`: the OA
+#   start, the candidate's answer / code / run saves and HR's extend; `status`: HR's reschedule and cancel) lock it
+#   alone (`case=False`), re-read what they check and change under the lock, and never take the case row after it;
+#   writers of the case row only (scorecard, roll-up, decisions) lock nothing else.
 # - Phase 2 by voice (orchestrator.py): the webhooks lock the session row alone, or for a report (cases.changed_at)
 #   case then session with lock_session; the voice routes and the catch-up lock the session row alone and make their
 #   Orchestrator / LiveKit calls with no row lock (orchestrator.outside_row_lock), one writer of a phase at a time
@@ -899,7 +899,7 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 # they mail (under no_autoflush), then write the mail statuses (session, participant rows) in a second short
 # transaction. The only rows held are ones the transaction just INSERTed (a new interviewer mailed by
 # add-interviewers, the candidate's reschedule request, a Web Speech answer before its follow-up) with the FOR KEY
-# SHARE that takes on their parent, which no writer here waits for.
+# SHARE that takes on their parent, which no writer here waits for (every row lock is lock_session's NO KEY UPDATE).
 SESSION_LOCK = {"key_share": True}
 
 
