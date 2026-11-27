@@ -1,0 +1,330 @@
+{
+  "area": "concurrency",
+  "questions": [
+    {
+      "id": "q-0122",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "race-condition",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Two threads run the code below on a multi-core machine. Which statement about the printed value is correct?\n\n```java\npublic class Counter {\n    static int count = 0;\n\n    public static void main(String[] args) throws InterruptedException {\n        Runnable work = () -> {\n            for (int i = 0; i < 100_000; i++) {\n                count++;\n            }\n        };\n        Thread t1 = new Thread(work);\n        Thread t2 = new Thread(work);\n        t1.start();\n        t2.start();\n        t1.join();\n        t2.join();\n        System.out.println(count);\n    }\n}\n```",
+        "vi": "Hai thread chạy đoạn code dưới đây trên máy nhiều nhân. Phát biểu nào về giá trị được in ra là đúng?\n\n```java\npublic class Counter {\n    static int count = 0;\n\n    public static void main(String[] args) throws InterruptedException {\n        Runnable work = () -> {\n            for (int i = 0; i < 100_000; i++) {\n                count++;\n            }\n        };\n        Thread t1 = new Thread(work);\n        Thread t2 = new Thread(work);\n        t1.start();\n        t2.start();\n        t1.join();\n        t2.join();\n        System.out.println(count);\n    }\n}\n```"
+      },
+      "options": {
+        "en": [
+          "It is always `200000`, because `join()` waits until both threads have finished",
+          "It is always `200000`, because reading or writing an `int` field in Java is atomic",
+          "It can be less than `200000`, because `count++` is a read-modify-write that is not atomic",
+          "It can be greater than `200000`, because the two threads may apply the same increment twice"
+        ],
+        "vi": [
+          "Luôn là `200000`, vì `join()` chờ cho đến khi cả hai thread chạy xong",
+          "Luôn là `200000`, vì đọc hoặc ghi một field `int` trong Java là atomic",
+          "Có thể nhỏ hơn `200000`, vì `count++` là thao tác đọc-sửa-ghi không atomic",
+          "Có thể lớn hơn `200000`, vì hai thread có thể áp dụng cùng một lần tăng hai lần"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "`count++` reads the value, adds 1 and writes it back; if both threads read the same value, one update is lost, so the result can be below 200000 (never above, since every write is an earlier value plus 1). Atomic single reads/writes and `join()` do not make this three-step increment atomic; `AtomicInteger.incrementAndGet()` or a `synchronized` block would.",
+        "vi": "`count++` đọc giá trị, cộng 1 rồi ghi lại; nếu hai thread cùng đọc một giá trị thì một lần tăng bị mất, nên kết quả có thể dưới 200000 (không bao giờ vượt, vì mỗi lần ghi chỉ là một giá trị cũ cộng 1). Đọc/ghi đơn lẻ là atomic hay có `join()` cũng không biến phép tăng ba bước này thành atomic; cần `AtomicInteger.incrementAndGet()` hoặc khối `synchronized`."
+      },
+      "tags": [
+        "race-condition",
+        "java"
+      ],
+      "est_seconds": 60,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0123",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "counting-semaphore",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Many worker threads in a service call a third-party API that rejects a client with more than 5 requests in flight at once. Which synchronization primitive directly enforces \"at most 5 calls in progress at any moment\"?",
+        "vi": "Nhiều worker thread trong một service gọi tới một API bên thứ ba; API này từ chối client nếu có hơn 5 request đang xử lý cùng lúc. Primitive đồng bộ nào trực tiếp đảm bảo \"tại mọi thời điểm có tối đa 5 lời gọi đang chạy\"?"
+      },
+      "options": {
+        "en": [
+          "A counting semaphore set to 5: acquire before each call, release after it",
+          "One mutex shared by all workers: lock it before each call and unlock it after",
+          "A barrier for 5 threads, so that calls are started in groups of 5",
+          "A read-write lock where every call takes the read lock for its duration"
+        ],
+        "vi": [
+          "Một counting semaphore đặt bằng 5: acquire trước mỗi lời gọi, release sau đó",
+          "Một mutex dùng chung cho mọi worker: lock trước mỗi lời gọi, unlock sau đó",
+          "Một barrier cho 5 thread, để các lời gọi được bắt đầu theo từng nhóm 5",
+          "Một read-write lock, trong đó mỗi lời gọi giữ read lock suốt thời gian chạy"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "A counting semaphore holds 5 permits, so a 6th caller blocks until another caller releases one. A mutex allows only one call at a time (too strict), a barrier only makes threads wait for each other to arrive and does not cap calls already running, and a read lock can be held by any number of threads.",
+        "vi": "Counting semaphore giữ 5 permit nên lời gọi thứ 6 phải chờ đến khi có lời gọi khác trả permit. Mutex chỉ cho một lời gọi mỗi lúc (quá chặt), barrier chỉ bắt các thread chờ nhau đến đủ chứ không giới hạn số lời gọi đang chạy, còn read lock thì bao nhiêu thread cũng giữ được cùng lúc."
+      },
+      "tags": [
+        "semaphore",
+        "mutex"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0124",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "event-loop",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A Python `asyncio` server runs its event loop on a single thread, yet it serves thousands of open connections concurrently. What makes this possible?",
+        "vi": "Một server Python `asyncio` chạy event loop trên một thread duy nhất nhưng vẫn phục vụ đồng thời hàng nghìn kết nối đang mở. Điều gì giúp làm được việc đó?"
+      },
+      "options": {
+        "en": [
+          "Each `async def` function is run on its own OS thread taken from a hidden thread pool",
+          "The event loop runs coroutines in parallel on all CPU cores, bypassing the GIL",
+          "The event loop preempts each coroutine after a fixed time slice, like an OS scheduler",
+          "Awaiting I/O that is not ready suspends the coroutine, so the loop runs other ones"
+        ],
+        "vi": [
+          "Mỗi hàm `async def` chạy trên một OS thread riêng lấy từ một thread pool ẩn",
+          "Event loop chạy các coroutine song song trên mọi nhân CPU, vượt qua GIL",
+          "Event loop ngắt (preempt) mỗi coroutine sau một lát thời gian cố định, giống bộ lập lịch của OS",
+          "`await` vào I/O chưa sẵn sàng làm coroutine tạm dừng, để loop chạy các coroutine khác"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "asyncio is cooperative multitasking on one thread: at each `await` on pending I/O the coroutine suspends and the event loop resumes another coroutine whose I/O is ready. It does not create a thread per coroutine, use multiple cores, or preempt, which is why a coroutine that never awaits blocks all the others.",
+        "vi": "asyncio là đa nhiệm hợp tác (cooperative) trên một thread: tại mỗi `await` vào I/O chưa xong, coroutine tạm dừng và event loop chạy tiếp coroutine khác đã có dữ liệu. Nó không tạo thread cho mỗi coroutine, không dùng nhiều nhân, cũng không preempt, nên coroutine nào không bao giờ `await` sẽ chặn tất cả coroutine khác."
+      },
+      "tags": [
+        "async-await",
+        "python"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0125",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "lock-ordering-deadlock",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Two threads run the code below: thread 1 calls `transfer(a, b, 10)` while thread 2 calls `transfer(b, a, 5)`. Occasionally both threads hang forever. Which change removes this deadlock while keeping each transfer atomic (no other thread that uses these locks can see money debited from `src` but not yet credited to `dst`)?\n\n```python\nimport threading\n\nclass Account:\n    def __init__(self, acc_id, balance):\n        self.acc_id = acc_id\n        self.balance = balance\n        self.lock = threading.Lock()\n\ndef transfer(src, dst, amount):\n    with src.lock:\n        with dst.lock:\n            src.balance -= amount\n            dst.balance += amount\n```",
+        "vi": "Hai thread chạy đoạn code dưới đây: thread 1 gọi `transfer(a, b, 10)`, đồng thời thread 2 gọi `transfer(b, a, 5)`. Thỉnh thoảng cả hai thread treo mãi mãi. Thay đổi nào loại bỏ deadlock này mà vẫn giữ mỗi lần chuyển tiền là atomic (không thread nào khác dùng các lock này thấy được tiền đã trừ ở `src` mà chưa cộng vào `dst`)?\n\n```python\nimport threading\n\nclass Account:\n    def __init__(self, acc_id, balance):\n        self.acc_id = acc_id\n        self.balance = balance\n        self.lock = threading.Lock()\n\ndef transfer(src, dst, amount):\n    with src.lock:\n        with dst.lock:\n            src.balance -= amount\n            dst.balance += amount\n```"
+      },
+      "options": {
+        "en": [
+          "Replace each `threading.Lock()` with a `threading.RLock()`",
+          "Always lock the account with the smaller `acc_id` first, then the other one",
+          "Release `src.lock` before taking `dst.lock`, so a thread holds one lock at a time",
+          "Add a short `time.sleep()` between taking the first lock and the second one"
+        ],
+        "vi": [
+          "Thay mỗi `threading.Lock()` bằng một `threading.RLock()`",
+          "Luôn lock tài khoản có `acc_id` nhỏ hơn trước, rồi mới lock tài khoản còn lại",
+          "Nhả `src.lock` trước khi lấy `dst.lock`, để mỗi thread chỉ giữ một lock mỗi lúc",
+          "Thêm một `time.sleep()` ngắn giữa lúc lấy lock thứ nhất và lock thứ hai"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Thread 1 holds `a.lock` and waits for `b.lock` while thread 2 holds `b.lock` and waits for `a.lock`: a circular wait. One global lock order (smaller `acc_id` first) makes that cycle impossible; `RLock` only lets the same thread re-acquire, releasing early breaks atomicity, and a sleep merely changes the timing.",
+        "vi": "Thread 1 giữ `a.lock` và chờ `b.lock`, trong khi thread 2 giữ `b.lock` và chờ `a.lock`: chờ vòng tròn. Một thứ tự lock toàn cục (`acc_id` nhỏ trước) khiến vòng này không thể xảy ra; `RLock` chỉ cho cùng một thread lấy lại lock, nhả lock sớm làm mất tính atomic, còn `sleep` chỉ thay đổi thời điểm chạy."
+      },
+      "tags": [
+        "deadlock",
+        "locks",
+        "python"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0126",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "gil",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A team runs CPython 3.12 (the standard build, with the GIL). Which statement about threads in this setup is correct?",
+        "vi": "Một nhóm dùng CPython 3.12 (bản build tiêu chuẩn, có GIL). Phát biểu nào về thread trong môi trường này là đúng?"
+      },
+      "options": {
+        "en": [
+          "Threads still speed up I/O-bound work like many HTTP calls, since a thread releases the GIL while waiting",
+          "Threads make a pure-Python CPU-bound loop run about N times faster on N cores, because each thread gets its own core",
+          "The GIL makes compound updates like `counter += 1` on a shared variable thread-safe, so no lock is needed",
+          "Python threads are green threads scheduled by the interpreter, so the OS only ever sees a single thread"
+        ],
+        "vi": [
+          "Thread vẫn tăng tốc được việc nặng I/O như gọi nhiều HTTP, vì thread nhả GIL trong lúc chờ I/O",
+          "Thread giúp một vòng lặp Python thuần nặng CPU chạy nhanh khoảng N lần trên N nhân, vì mỗi thread có nhân riêng",
+          "GIL làm các cập nhật phức hợp như `counter += 1` trên biến dùng chung trở nên thread-safe, nên không cần lock",
+          "Thread Python là green thread do interpreter tự lập lịch, nên OS chỉ thấy đúng một thread"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Blocking I/O calls release the GIL, so other threads run while one waits, which is why threads help I/O-bound code. Only one thread executes Python bytecode at a time, so CPU-bound loops gain nothing (use processes); `counter += 1` is several bytecodes and can be interrupted between them; and CPython threads are real OS threads.",
+        "vi": "Các lời gọi I/O chặn sẽ nhả GIL, nên thread khác chạy được trong lúc một thread chờ, vì vậy thread có ích cho code nặng I/O. Mỗi lúc chỉ một thread chạy bytecode Python nên vòng lặp nặng CPU không nhanh hơn (nên dùng process); `counter += 1` gồm nhiều bytecode và có thể bị chen ngang giữa chúng; còn thread của CPython là OS thread thật."
+      },
+      "tags": [
+        "gil",
+        "python",
+        "threads"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0127",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "compare-and-swap",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Two threads call `tryBuy()` on the same `Stock` object at the same time. Which outcome is guaranteed?\n\n```java\nimport java.util.concurrent.atomic.AtomicInteger;\n\nclass Stock {\n    private final AtomicInteger left = new AtomicInteger(1);\n\n    boolean tryBuy() {\n        while (true) {\n            int cur = left.get();\n            if (cur == 0) return false;\n            if (left.compareAndSet(cur, cur - 1)) return true;\n        }\n    }\n}\n```",
+        "vi": "Hai thread cùng lúc gọi `tryBuy()` trên cùng một đối tượng `Stock`. Kết quả nào được đảm bảo?\n\n```java\nimport java.util.concurrent.atomic.AtomicInteger;\n\nclass Stock {\n    private final AtomicInteger left = new AtomicInteger(1);\n\n    boolean tryBuy() {\n        while (true) {\n            int cur = left.get();\n            if (cur == 0) return false;\n            if (left.compareAndSet(cur, cur - 1)) return true;\n        }\n    }\n}\n```"
+      },
+      "options": {
+        "en": [
+          "Both calls may return `true`, leaving `left` at `-1`, because `get()` and `compareAndSet()` are separate steps",
+          "One call may spin forever, because its `compareAndSet()` keeps failing after the other thread changed `left`",
+          "Exactly one call returns `true`, the other returns `false`, and `left` ends at `0`",
+          "Both calls may return `false`, because a `compareAndSet()` can fail whenever another thread runs at the same time"
+        ],
+        "vi": [
+          "Cả hai lời gọi có thể trả về `true`, để `left` thành `-1`, vì `get()` và `compareAndSet()` là hai bước tách rời",
+          "Một lời gọi có thể lặp mãi, vì `compareAndSet()` của nó cứ thất bại sau khi thread kia đã đổi `left`",
+          "Đúng một lời gọi trả về `true`, lời gọi kia trả về `false`, và `left` kết thúc bằng `0`",
+          "Cả hai lời gọi có thể trả về `false`, vì `compareAndSet()` có thể thất bại bất cứ khi nào thread khác chạy cùng lúc"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "`compareAndSet(cur, cur - 1)` succeeds only if `left` still equals `cur`, so only one thread can move it from 1 to 0; the loser's CAS fails, it re-reads `0` and returns `false`. A CAS fails only because another thread really changed the value, so both cannot fail, and the retry loop ends as soon as it sees 0.",
+        "vi": "`compareAndSet(cur, cur - 1)` chỉ thành công nếu `left` vẫn bằng `cur`, nên chỉ một thread đổi được nó từ 1 về 0; thread thua có CAS thất bại, đọc lại được `0` rồi trả về `false`. CAS chỉ thất bại khi thread khác thực sự đã đổi giá trị, nên không thể cả hai cùng thất bại, và vòng lặp kết thúc ngay khi thấy 0."
+      },
+      "tags": [
+        "atomic",
+        "cas",
+        "java"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0128",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "memory-visibility",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "The `main` thread starts a worker, waits one second, then calls `stop()`. Which statement is correct under the Java Memory Model?\n\n```java\nclass Worker implements Runnable {\n    private boolean stopped = false;\n\n    public void run() {\n        long n = 0;\n        while (!stopped) {\n            n++;\n        }\n        System.out.println(\"stopped after \" + n);\n    }\n\n    public void stop() {\n        stopped = true;\n    }\n}\n\npublic class Main {\n    public static void main(String[] args) throws InterruptedException {\n        Worker w = new Worker();\n        new Thread(w).start();\n        Thread.sleep(1000);\n        w.stop();\n    }\n}\n```",
+        "vi": "Thread `main` khởi động một worker, chờ một giây rồi gọi `stop()`. Theo Java Memory Model, phát biểu nào là đúng?\n\n```java\nclass Worker implements Runnable {\n    private boolean stopped = false;\n\n    public void run() {\n        long n = 0;\n        while (!stopped) {\n            n++;\n        }\n        System.out.println(\"stopped after \" + n);\n    }\n\n    public void stop() {\n        stopped = true;\n    }\n}\n\npublic class Main {\n    public static void main(String[] args) throws InterruptedException {\n        Worker w = new Worker();\n        new Thread(w).start();\n        Thread.sleep(1000);\n        w.stop();\n    }\n}\n```"
+      },
+      "options": {
+        "en": [
+          "The worker is guaranteed to stop within about a second, because writing a `boolean` field is atomic",
+          "The program throws an exception, because `stopped` is accessed by two threads without holding a lock",
+          "The worker may never stop, and only making `stop()` `synchronized` fixes it; `volatile` would not be enough",
+          "The worker may never stop, as nothing guarantees it sees the write; making `stopped` `volatile` fixes it"
+        ],
+        "vi": [
+          "Worker chắc chắn dừng sau khoảng một giây, vì ghi một field `boolean` là atomic",
+          "Chương trình ném exception, vì `stopped` được hai thread truy cập mà không giữ lock",
+          "Worker có thể không bao giờ dừng, và chỉ đánh dấu `stop()` là `synchronized` mới sửa được; `volatile` là chưa đủ",
+          "Worker có thể không bao giờ dừng, vì không gì đảm bảo nó thấy lần ghi; khai báo `stopped` là `volatile` sẽ sửa được"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Without `volatile` or synchronization there is no happens-before edge between the write in `stop()` and the reads in the loop, so the JIT may hoist the read out of the loop and the worker can spin forever; `volatile` guarantees visibility. Atomicity of a single write says nothing about visibility, and synchronizing only the writer is not enough because the reader must synchronize on the same lock too.",
+        "vi": "Không có `volatile` hay đồng bộ thì không có quan hệ happens-before giữa lần ghi trong `stop()` và các lần đọc trong vòng lặp, nên JIT có thể đưa phép đọc ra ngoài vòng lặp và worker quay mãi; `volatile` đảm bảo tính nhìn thấy (visibility). Một lần ghi là atomic không nói gì về visibility, còn chỉ đồng bộ phía ghi là chưa đủ vì phía đọc cũng phải đồng bộ trên cùng lock đó."
+      },
+      "tags": [
+        "volatile",
+        "java-memory-model",
+        "thread-safety"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0129",
+      "version": 1,
+      "area": "concurrency",
+      "skill": "blocking-the-event-loop",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "What does this program print (one value per line)? Ignore scheduling overhead.\n\n```python\nimport asyncio\nimport time\n\nasync def job(name, delay):\n    await asyncio.sleep(delay)\n    print(name)\n\nasync def blocking(name):\n    time.sleep(2)\n    print(name)\n\nasync def main():\n    start = time.perf_counter()\n    await asyncio.gather(job(\"A\", 1), blocking(\"B\"), job(\"C\", 1))\n    print(round(time.perf_counter() - start))\n\nasyncio.run(main())\n```",
+        "vi": "Chương trình sau in ra gì (mỗi giá trị một dòng)? Bỏ qua chi phí lập lịch.\n\n```python\nimport asyncio\nimport time\n\nasync def job(name, delay):\n    await asyncio.sleep(delay)\n    print(name)\n\nasync def blocking(name):\n    time.sleep(2)\n    print(name)\n\nasync def main():\n    start = time.perf_counter()\n    await asyncio.gather(job(\"A\", 1), blocking(\"B\"), job(\"C\", 1))\n    print(round(time.perf_counter() - start))\n\nasyncio.run(main())\n```"
+      },
+      "options": {
+        "en": [
+          "`A`, `C`, `B`, then `2`",
+          "`B`, `A`, `C`, then `3`",
+          "`B`, `A`, `C`, then `2`",
+          "`A`, `B`, `C`, then `4`"
+        ],
+        "vi": [
+          "`A`, `C`, `B`, rồi `2`",
+          "`B`, `A`, `C`, rồi `3`",
+          "`B`, `A`, `C`, rồi `2`",
+          "`A`, `B`, `C`, rồi `4`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "`gather` starts A, B, C in order. A sets a 1 s timer and yields; B's `time.sleep(2)` blocks the whole event loop, so `B` prints at t=2 and only then does C start its own 1 s timer. A's overdue timer fires next (`A` at t≈2) and C finishes at t≈3, so the total is 3 s; `await asyncio.sleep()` or `asyncio.to_thread()` would avoid blocking the loop.",
+        "vi": "`gather` khởi động A, B, C theo thứ tự. A đặt hẹn giờ 1 s rồi nhường; `time.sleep(2)` của B chặn toàn bộ event loop nên `B` được in ở t=2, và lúc đó C mới bắt đầu hẹn giờ 1 s của mình. Hẹn giờ đã quá hạn của A chạy tiếp theo (`A` ở t≈2), C xong ở t≈3, nên tổng là 3 s; dùng `await asyncio.sleep()` hoặc `asyncio.to_thread()` sẽ không chặn loop."
+      },
+      "tags": [
+        "async-await",
+        "event-loop",
+        "python"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}

@@ -1,0 +1,257 @@
+{
+  "area": "system-design",
+  "questions": [
+    {
+      "id": "q-0138",
+      "version": 1,
+      "area": "system-design",
+      "skill": "vertical-vs-horizontal-scaling",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A single API server is running at 90% CPU. The team compares two options: (1) move the service to one larger machine with 4× the CPU and RAM (vertical scaling), or (2) run the service on several machines behind a load balancer (horizontal scaling). Which statement about option (1) is correct?",
+        "vi": "Một API server duy nhất đang chạy ở mức 90% CPU. Nhóm cân nhắc hai phương án: (1) chuyển service sang một máy lớn hơn có CPU và RAM gấp 4 lần (scale dọc – vertical scaling), hoặc (2) chạy service trên nhiều máy phía sau một load balancer (scale ngang – horizontal scaling). Phát biểu nào về phương án (1) là đúng?"
+      },
+      "options": {
+        "en": [
+          "It usually needs little or no code change, but it is capped by the largest machine available and remains a single point of failure.",
+          "It removes the single point of failure, because a larger machine has more CPU cores that can take over if one fails.",
+          "It can keep growing without limit, since a cloud provider can always offer a bigger machine for the service.",
+          "It is always cheaper per unit of capacity than adding small machines, because one large machine has less overhead."
+        ],
+        "vi": [
+          "Thường cần sửa rất ít hoặc không cần sửa code, nhưng bị giới hạn bởi máy lớn nhất có thể mua và vẫn là một single point of failure.",
+          "Loại bỏ được single point of failure, vì máy lớn hơn có nhiều nhân CPU hơn để thay thế khi một nhân bị hỏng.",
+          "Có thể tăng mãi không giới hạn, vì nhà cung cấp cloud luôn có máy lớn hơn cho service đó.",
+          "Luôn rẻ hơn tính trên mỗi đơn vị năng lực so với thêm các máy nhỏ, vì một máy lớn có ít chi phí phụ hơn."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Scaling up keeps the same single-machine architecture, so the code rarely changes, but there is a largest machine you can get and that one machine is still a single point of failure. More cores do not help when the machine itself fails, and high-end hardware usually costs more per unit of capacity, not less.",
+        "vi": "Scale dọc giữ nguyên kiến trúc một máy nên hầu như không phải sửa code, nhưng luôn có một máy lớn nhất có thể dùng và máy đó vẫn là single point of failure. Nhiều nhân hơn không giúp gì khi chính cái máy hỏng, còn phần cứng cao cấp thường đắt hơn chứ không rẻ hơn tính trên mỗi đơn vị năng lực."
+      },
+      "tags": ["scalability"],
+      "est_seconds": 45,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    },
+    {
+      "id": "q-0139",
+      "version": 1,
+      "area": "system-design",
+      "skill": "load-balancer-session-state",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A web app keeps each user's login session in the memory of the server that handled the login. It is scaled from 1 to 3 instances behind a round-robin load balancer, and users now get logged out at random on some requests. Which change fixes this while still letting the load balancer send any request to any instance?",
+        "vi": "Một web app lưu session đăng nhập của mỗi người dùng trong bộ nhớ của server đã xử lý lần đăng nhập đó. App được scale từ 1 lên 3 instance phía sau một load balancer kiểu round-robin, và giờ người dùng bị đăng xuất ngẫu nhiên ở một số request. Thay đổi nào sửa được lỗi này mà vẫn cho phép load balancer gửi bất kỳ request nào tới bất kỳ instance nào?"
+      },
+      "options": {
+        "en": [
+          "Switch the load balancer's algorithm from round-robin to least-connections.",
+          "Enable sticky sessions so that each user always goes to the same instance.",
+          "Move sessions to a shared store, such as Redis, that every instance reads.",
+          "Add health checks so the load balancer skips instances that are down."
+        ],
+        "vi": [
+          "Đổi thuật toán của load balancer từ round-robin sang least-connections.",
+          "Bật sticky session để mỗi người dùng luôn được gửi tới cùng một instance.",
+          "Chuyển session sang một kho dùng chung, ví dụ Redis, mà mọi instance đều đọc được.",
+          "Thêm health check để load balancer bỏ qua các instance đang bị sập."
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "The instances are not stateless: a request that lands on a different instance from the one holding the session finds no session. A shared session store lets every instance serve every request. Sticky sessions hide the symptom but pin each user to one instance, which breaks the stated requirement, while least-connections and health checks still send users to instances that lack their session.",
+        "vi": "Các instance không stateless: request rơi vào instance khác với instance đang giữ session thì không tìm thấy session. Kho session dùng chung giúp mọi instance phục vụ được mọi request. Sticky session che được triệu chứng nhưng ghim mỗi người dùng vào một instance, trái với yêu cầu đề bài, còn least-connections hay health check vẫn gửi người dùng tới instance không có session của họ."
+      },
+      "tags": ["load-balancing", "stateless-services"],
+      "est_seconds": 45,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    },
+    {
+      "id": "q-0140",
+      "version": 1,
+      "area": "system-design",
+      "skill": "cache-write-strategies",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A service handles each write by updating the value in Redis and immediately returning success to the client. A background job copies changed entries from Redis to the database every 30 seconds. Which caching strategy is this, and what is its main risk?",
+        "vi": "Một service xử lý mỗi lệnh ghi bằng cách cập nhật giá trị trong Redis rồi trả về thành công cho client ngay. Một job chạy nền chép các entry đã thay đổi từ Redis xuống database mỗi 30 giây. Đây là chiến lược cache nào, và rủi ro chính của nó là gì?"
+      },
+      "options": {
+        "en": [
+          "Write-through; each write is slow because it waits until the database has been updated too.",
+          "Write-back (write-behind); writes already confirmed to clients can be lost if Redis fails before the next copy.",
+          "Write-around; the first read after each write always misses the cache and goes to the database.",
+          "Cache-aside; readers can see an old value from the cache until its TTL expires."
+        ],
+        "vi": [
+          "Write-through; mỗi lệnh ghi chậm vì phải chờ database cũng được cập nhật xong.",
+          "Write-back (write-behind); các lệnh ghi đã báo thành công cho client có thể bị mất nếu Redis hỏng trước lần chép tiếp theo.",
+          "Write-around; lần đọc đầu tiên sau mỗi lệnh ghi luôn miss cache và phải xuống database.",
+          "Cache-aside; người đọc có thể thấy giá trị cũ trong cache cho tới khi TTL hết hạn."
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The cache takes the write and the database is updated later in batches, which is write-back: writes are fast, but anything acknowledged and not yet copied exists only in Redis and is lost if that node crashes (unless the cache itself is persisted or replicated). Write-through updates both stores before replying, write-around writes only to the database, and cache-aside fills the cache on read misses; none of them matches this flow.",
+        "vi": "Cache nhận lệnh ghi còn database được cập nhật sau theo lô, đó là write-back: ghi nhanh, nhưng mọi thứ đã báo thành công mà chưa được chép chỉ tồn tại trong Redis và sẽ mất nếu node đó sập (trừ khi bản thân cache được lưu bền hoặc nhân bản). Write-through cập nhật cả hai nơi trước khi trả lời, write-around chỉ ghi vào database, còn cache-aside nạp cache khi đọc bị miss; không cách nào khớp với luồng này."
+      },
+      "tags": ["caching"],
+      "est_seconds": 75,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    },
+    {
+      "id": "q-0141",
+      "version": 1,
+      "area": "system-design",
+      "skill": "message-queue-visibility-timeout",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Workers pull jobs from a queue. When a worker receives a message, the queue hides it from other workers for 30 seconds; if the message is not acknowledged (deleted) within that time, it becomes visible again. One job takes 45 seconds, and the worker acknowledges it only after finishing; the timeout is never extended. Several workers are idle. What happens?",
+        "vi": "Các worker lấy job từ một queue. Khi một worker nhận một message, queue ẩn message đó khỏi các worker khác trong 30 giây; nếu message không được xác nhận (ack, tức là xoá đi) trong khoảng đó thì nó hiện lại. Một job mất 45 giây, và worker chỉ ack sau khi làm xong; thời hạn ẩn không bao giờ được gia hạn. Đang có vài worker rảnh. Chuyện gì xảy ra?"
+      },
+      "options": {
+        "en": [
+          "The queue waits for the first worker to finish, because each message is handed out only once.",
+          "The message moves to the dead-letter queue at 30 seconds and is not processed any further.",
+          "The acknowledgement at 45 seconds fails, and the queue rolls back everything the job did.",
+          "Another worker receives the message after 30 seconds, so the job is processed twice."
+        ],
+        "vi": [
+          "Queue chờ worker đầu tiên làm xong, vì mỗi message chỉ được giao ra đúng một lần.",
+          "Message bị chuyển sang dead-letter queue ở giây thứ 30 và không được xử lý thêm nữa.",
+          "Lệnh ack ở giây thứ 45 thất bại, và queue rollback mọi thứ mà job đã làm.",
+          "Một worker khác nhận message sau 30 giây, nên job bị xử lý hai lần."
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "The visibility timeout is a lease, not a lock: when it expires before the ack, the queue assumes the worker died and redelivers the message, so a second worker starts the same job while the first is still running. That is why such queues give at-least-once delivery; the fixes are a timeout longer than the job (or extending it while working) and processing that tolerates duplicates. A dead-letter queue only receives messages after repeated failed deliveries, and a queue cannot undo side effects a job already caused.",
+        "vi": "Visibility timeout là một hợp đồng thuê có hạn (lease), không phải khoá: khi hết hạn mà chưa có ack, queue coi như worker đã chết và giao lại message, nên worker thứ hai bắt đầu cùng job đó trong khi worker đầu vẫn đang chạy. Vì vậy các queue kiểu này chỉ đảm bảo at-least-once; cách sửa là đặt timeout dài hơn thời gian chạy job (hoặc gia hạn trong lúc chạy) và xử lý chịu được trùng lặp. Dead-letter queue chỉ nhận message sau nhiều lần giao thất bại, và queue không thể hoàn tác các tác dụng phụ mà job đã gây ra."
+      },
+      "tags": ["message-queue", "at-least-once"],
+      "est_seconds": 75,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    },
+    {
+      "id": "q-0142",
+      "version": 1,
+      "area": "system-design",
+      "skill": "rate-limiting-token-bucket",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "An API uses a token-bucket rate limiter per client: the bucket holds at most 10 tokens, gains 2 tokens per second, and starts full. Each request uses 1 token; a request that finds no token is rejected (not queued). A client sends 15 requests all at once at t = 0 s, then 10 requests all at once at t = 3 s. How many of the 25 requests are accepted in total?",
+        "vi": "Một API dùng rate limiter kiểu token bucket cho mỗi client: bucket chứa tối đa 10 token, được nạp thêm 2 token mỗi giây, và lúc đầu đang đầy. Mỗi request dùng 1 token; request không còn token thì bị từ chối (không xếp hàng chờ). Một client gửi 15 request cùng lúc tại t = 0 s, rồi 10 request cùng lúc tại t = 3 s. Tổng cộng bao nhiêu trong 25 request được chấp nhận?"
+      },
+      "options": {
+        "en": ["10", "18", "16", "20"],
+        "vi": ["10", "18", "16", "20"]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "At t = 0 the full bucket covers 10 requests and the other 5 are rejected, leaving 0 tokens. Over the next 3 seconds it gains 2 × 3 = 6 tokens, so 6 of the 10 later requests pass: 10 + 6 = 16. The answer 20 wrongly assumes the bucket is full again, 18 counts 4 seconds of refill instead of 3, and 10 ignores the refill.",
+        "vi": "Tại t = 0 bucket đầy cho qua 10 request, 5 request còn lại bị từ chối và bucket còn 0 token. Trong 3 giây tiếp theo bucket nhận 2 × 3 = 6 token, nên 6 trong 10 request sau được qua: 10 + 6 = 16. Đáp án 20 cho rằng bucket đã đầy lại, 18 tính 4 giây nạp thay vì 3, còn 10 bỏ qua việc nạp lại."
+      },
+      "tags": ["rate-limiting"],
+      "est_seconds": 75,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    },
+    {
+      "id": "q-0143",
+      "version": 1,
+      "area": "system-design",
+      "skill": "cap-partition-behavior",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A key-value store keeps 3 replicas (A, B, C) and provides linearizable reads and writes by requiring a majority (2 of the 3 replicas) to take part in every read and every write. A network partition cuts C off from A and B; clients on each side can reach only the replicas on their own side. What happens while the partition lasts?",
+        "vi": "Một key-value store giữ 3 replica (A, B, C) và cung cấp đọc/ghi linearizable bằng cách yêu cầu đa số (2 trên 3 replica) tham gia vào mọi lần đọc và mọi lần ghi. Một network partition cắt C khỏi A và B; client ở mỗi bên chỉ tới được các replica cùng bên với mình. Trong lúc partition còn kéo dài, chuyện gì xảy ra?"
+      },
+      "options": {
+        "en": [
+          "Clients that can reach only C get errors or timeouts, while clients reaching A or B are served normally.",
+          "All writes stop until the partition heals, because each write must be stored on every replica first.",
+          "C keeps answering reads from its local copy, and those reads are still guaranteed to be up to date.",
+          "Both sides keep accepting writes, and the store merges them after the partition without breaking linearizability."
+        ],
+        "vi": [
+          "Client chỉ tới được C nhận lỗi hoặc timeout, còn client tới được A hoặc B vẫn được phục vụ bình thường.",
+          "Mọi lệnh ghi đều dừng cho tới khi partition hết, vì mỗi lệnh ghi phải được lưu trên tất cả replica trước.",
+          "C vẫn trả lời các lệnh đọc từ bản sao cục bộ, và các lần đọc đó vẫn được đảm bảo là mới nhất.",
+          "Cả hai bên đều tiếp tục nhận ghi, và store gộp chúng lại sau partition mà không phá vỡ tính linearizable."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "A and B still form a majority, so they keep serving; C alone cannot reach a majority, so to stay consistent it must refuse requests — on the minority side the system gives up availability, which is the 'CP' choice in CAP. Writes need a majority rather than every replica, a lone C answering from its own copy could return stale data, and accepting writes on both sides and merging later is the availability-first ('AP') choice, which cannot be linearizable.",
+        "vi": "A và B vẫn là đa số nên tiếp tục phục vụ; C đứng một mình không gom được đa số, nên để giữ nhất quán nó phải từ chối request — ở phía thiểu số hệ thống hy sinh tính sẵn sàng, tức lựa chọn 'CP' trong CAP. Lệnh ghi chỉ cần đa số chứ không cần mọi replica, C tự trả lời từ bản sao của mình có thể trả dữ liệu cũ, còn nhận ghi ở cả hai bên rồi gộp sau là lựa chọn ưu tiên sẵn sàng ('AP'), không thể linearizable."
+      },
+      "tags": ["cap-theorem", "replication"],
+      "est_seconds": 120,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    },
+    {
+      "id": "q-0144",
+      "version": 1,
+      "area": "system-design",
+      "skill": "replication-lag-consistency",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A database has one primary and two replicas that copy changes asynchronously; writes go to the primary and reads are spread randomly across the replicas. After a user posts a comment, reloading the page sometimes does not show it; on later reloads it appears, then disappears again, then appears. Which approach guarantees that neither anomaly can happen for this user, while still letting replicas serve their reads?",
+        "vi": "Một database có một primary và hai replica sao chép thay đổi bất đồng bộ (asynchronous); lệnh ghi vào primary, còn lệnh đọc được rải ngẫu nhiên lên các replica. Sau khi một người dùng đăng bình luận, tải lại trang đôi khi không thấy bình luận đó; các lần tải sau nó hiện ra, rồi lại biến mất, rồi lại hiện. Cách nào đảm bảo cả hai hiện tượng này không thể xảy ra với người dùng đó, mà vẫn để replica phục vụ lượt đọc của họ?"
+      },
+      "options": {
+        "en": [
+          "Pin each user to one replica chosen by user ID, so all of that user's reads always go to the same replica.",
+          "Send the user's reads to the primary for 2 seconds after each of their writes, and to a random replica otherwise.",
+          "Add a third replica, so that each replica handles fewer reads and its replication lag becomes shorter.",
+          "Remember the log position of the newest data the user wrote or read; serve each read from a replica caught up to it, else the primary."
+        ],
+        "vi": [
+          "Ghim mỗi người dùng vào một replica chọn theo user ID, để mọi lượt đọc của người đó luôn đi tới cùng một replica.",
+          "Gửi lượt đọc của người dùng tới primary trong 2 giây sau mỗi lần họ ghi, còn lại thì tới một replica ngẫu nhiên.",
+          "Thêm replica thứ ba, để mỗi replica xử lý ít lượt đọc hơn và độ trễ sao chép ngắn lại.",
+          "Nhớ vị trí log của dữ liệu mới nhất người dùng đã ghi hoặc đã đọc; chỉ đọc từ replica đã bắt kịp vị trí đó, nếu không thì đọc primary."
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Two guarantees are missing: read-your-writes (the new comment is missing right after posting) and monotonic reads (it appears and then vanishes as reads hit replicas with different lag). Reading only from a replica that has applied at least the user's latest written or seen position gives both. Pinning to one replica fixes only the going-backwards part, a fixed 2-second window fails whenever lag exceeds 2 seconds, and extra replicas put no bound on lag.",
+        "vi": "Đang thiếu hai đảm bảo: read-your-writes (bình luận mới không thấy ngay sau khi đăng) và monotonic reads (nó hiện rồi lại biến mất khi lượt đọc rơi vào các replica có độ trễ khác nhau). Chỉ đọc từ replica đã áp dụng ít nhất tới vị trí mới nhất mà người dùng đã ghi hoặc đã thấy thì có cả hai. Ghim vào một replica chỉ sửa được việc 'quay ngược', cửa sổ cố định 2 giây hỏng khi độ trễ vượt 2 giây, còn thêm replica không đặt giới hạn nào cho độ trễ."
+      },
+      "tags": ["replication", "consistency"],
+      "est_seconds": 120,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    },
+    {
+      "id": "q-0145",
+      "version": 1,
+      "area": "system-design",
+      "skill": "sharding-rebalancing",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "User data is split across 4 shards with `shard = hash(user_id) % N`, where N is the number of shards and hash values are uniformly distributed. The team adds a 5th shard (N becomes 5) and keeps the same formula. About what fraction of existing users end up on a different shard and must be moved?",
+        "vi": "Dữ liệu người dùng được chia trên 4 shard theo công thức `shard = hash(user_id) % N`, với N là số shard và giá trị hash phân bố đều. Nhóm thêm shard thứ 5 (N thành 5) và giữ nguyên công thức. Khoảng bao nhiêu phần người dùng hiện có sẽ rơi vào shard khác và phải được di chuyển?"
+      },
+      "options": {
+        "en": ["About 20%", "About 80%", "About 25%", "About 50%"],
+        "vi": ["Khoảng 20%", "Khoảng 80%", "Khoảng 25%", "Khoảng 50%"]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "A key stays on its shard only if `h % 4 == h % 5`; in every block of 20 consecutive hash values that holds for just 4 of them (h mod 20 in 0–3), so about 80% of keys move. The intuitive 20% (only the new shard's share moves) is what consistent hashing gives, which is why it is preferred over plain modulo when shards are added.",
+        "vi": "Một key chỉ ở lại shard cũ khi `h % 4 == h % 5`; trong mỗi khối 20 giá trị hash liên tiếp, điều này chỉ đúng với 4 giá trị (h mod 20 thuộc 0–3), nên khoảng 80% key phải chuyển. Con số 20% theo trực giác (chỉ phần dành cho shard mới bị chuyển) là thứ consistent hashing đạt được, vì vậy nó được ưu tiên hơn modulo thuần khi thêm shard."
+      },
+      "tags": ["sharding", "consistent-hashing"],
+      "est_seconds": 120,
+      "source": {"kind": "original", "author": "opus-quiz-author"}
+    }
+  ]
+}

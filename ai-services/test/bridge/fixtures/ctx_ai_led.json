@@ -1,0 +1,21 @@
+{
+  "type": "screening",
+  "mode": "ai_led",
+  "language": "vi",
+  "position": "Backend Engineer",
+  "events": [
+    {"kind": "tab_leave", "t": 1700000100.0, "counted": true, "detail": "synthetic proctoring mark"}
+  ],
+  "transcript": [],
+  "questions": [
+    {"id": "q1", "text": "Bạn đã dùng Docker trong dự án nào chưa, và dùng để làm gì?", "expected": "image, container, compose", "tag": "qa", "est_minutes": 3},
+    {"id": "q2", "text": "Hãy kể về một lần bạn bất đồng ý kiến với đồng nghiệp và cách bạn xử lý.", "expected": "tình huống, vai trò, kết quả", "tag": "behavioral", "est_minutes": 3},
+    {"id": "q3", "text": "Bạn thiết kế chỉ mục cho một bảng có nhiều lượt đọc như thế nào?", "expected": "index, truy vấn", "tag": "qa", "est_minutes": 3}
+  ],
+  "answers": [
+    {"question_id": "q1", "question_text": "Bạn đã dùng Docker trong dự án nào chưa, và dùng để làm gì?", "text": "Mình dùng Docker để đóng gói dịch vụ backend và chạy cùng cơ sở dữ liệu trong môi trường phát triển của nhóm.", "t": 1700000010.0},
+    {"question_id": "q1#f1", "question_text": "Khi một container bị dừng đột ngột thì bạn kiểm tra điều gì đầu tiên?", "text": "Mình xem log của container trước rồi kiểm tra mã thoát và giới hạn bộ nhớ.", "t": 1700000040.0},
+    {"question_id": "q2", "question_text": "Hãy kể về một lần bạn bất đồng ý kiến với đồng nghiệp và cách bạn xử lý.", "text": "Có lần mình và bạn cùng nhóm khác nhau về cách chia module, hai bên ngồi lại so sánh ưu nhược điểm rồi chọn phương án đơn giản hơn.", "t": 1700000070.0}
+  ],
+  "asked": {}
+}

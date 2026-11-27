@@ -1,0 +1,188 @@
+{
+  "id": "be-good",
+  "group": "be",
+  "level": "good",
+  "position": "Backend Intern (Python/FastAPI/PostgreSQL)",
+  "plan": {
+    "seniority_level": "intern",
+    "domain": "backend",
+    "competencies": [
+      {
+        "name": "technical_depth",
+        "weight": 40
+      },
+      {
+        "name": "problem_solving",
+        "weight": 30
+      },
+      {
+        "name": "communication",
+        "weight": 20
+      },
+      {
+        "name": "domain_knowledge",
+        "weight": 10
+      }
+    ],
+    "jd_skills": [
+      {
+        "name": "python",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "fastapi",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "postgresql",
+        "column": "technical_depth",
+        "kind": "core"
+      },
+      {
+        "name": "rest api",
+        "column": "domain_knowledge",
+        "kind": "core"
+      }
+    ]
+  },
+  "transcript": {
+    "interview_id": "be-good",
+    "turns": [
+      {
+        "role": "agent",
+        "content": "Chào bạn, mình bắt đầu nhé. Trong FastAPI, khi nào bạn khai báo endpoint bằng `async def`, khi nào dùng `def` thường? Nếu trong `async def` mà gọi một thư viện đồng bộ như `requests` thì chuyện gì xảy ra?",
+        "ts": 4.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em dùng `async def` khi trong hàm có chờ I/O bằng thư viện hỗ trợ await, ví dụ asyncpg hay httpx.AsyncClient. Còn hàm `def` thường thì FastAPI tự đẩy sang threadpool, mặc định khoảng 40 luồng, nên gọi thư viện đồng bộ vẫn không chặn event loop. Nếu gọi `requests.get` ngay trong `async def` thì nó chặn cả event loop. Lúc đó mọi request khác trên worker đó phải đứng chờ. Ở chỗ thực tập, em từng gặp đúng lỗi này: một endpoint gọi API thanh toán mất 2 giây làm p95 của cả service lên gần 2 giây, em đổi sang httpx.AsyncClient thì hết. Đánh đổi là `def` thường dễ viết nhưng bị giới hạn bởi số luồng, còn async chịu tải I/O tốt hơn nhưng phải dùng thư viện async từ đầu đến cuối.",
+        "ts": 23.0,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Bạn giải thích giúp index trong PostgreSQL hoạt động như thế nào? Có trường hợp nào thêm index mà truy vấn vẫn không nhanh hơn không?",
+        "ts": 89.7,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, index mặc định của PostgreSQL là B-tree, nó giữ các giá trị đã sắp xếp kèm vị trí dòng, nên tìm theo điều kiện bằng hoặc theo khoảng chỉ mất khoảng log n bước thay vì quét cả bảng. Có mấy trường hợp index không giúp. Thứ nhất là cột ít giá trị khác nhau, ví dụ cột status chỉ có 3 giá trị, khi điều kiện lấy tới 30% bảng thì planner chọn Seq Scan vì đọc tuần tự rẻ hơn. Thứ hai là bọc cột trong hàm, như `WHERE lower(email) = ...`, thì index thường trên email không dùng được, phải tạo expression index. Thứ ba là `LIKE '%abc'` có ký tự đại diện ở đầu. Ngoài ra index cũng có giá: mỗi lần INSERT hay UPDATE phải cập nhật thêm index, nên bảng ghi nhiều thì em không thêm bừa. Em luôn kiểm bằng `EXPLAIN ANALYZE` chứ không đoán.",
+        "ts": 103.1,
+        "competency": "technical_depth",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Giả sử endpoint `GET /orders?customer_id=...` trước đây trả về trong khoảng 200 ms, nhưng khi bảng orders lên 5 triệu dòng thì mất 4 giây. Bạn điều tra và xử lý theo các bước nào?",
+        "ts": 176.9,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em sẽ tách xem chậm ở đâu trước rồi mới sửa. Bước một, em đo thời gian từng phần trong request, xem 4 giây nằm ở câu SQL hay ở phần Python serialize dữ liệu. Bước hai, nếu là SQL thì em lấy câu truy vấn thật chạy `EXPLAIN ANALYZE`, khả năng cao là thấy Seq Scan trên 5 triệu dòng vì cột customer_id chưa có index. Khi đó em tạo index trên `(customer_id, created_at)` để vừa lọc vừa sắp xếp, và dùng `CREATE INDEX CONCURRENTLY` để không khoá ghi vào bảng lúc hệ thống đang chạy. Bước ba, em kiểm có trả về quá nhiều dòng không: một khách lâu năm có thể có vài nghìn đơn, nên em thêm phân trang keyset theo created_at thay vì OFFSET, vì OFFSET lớn vẫn phải đọc bỏ qua các dòng phía trước. Cuối cùng em đo lại p95 để chắc là đã về dưới 200 ms. Em cũng để ý trường hợp customer_id không tồn tại thì trả danh sách rỗng chứ không lỗi.",
+        "ts": 193.9,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Hai request đặt hàng đến cùng lúc và cùng trừ tồn kho của một sản phẩm, đôi khi tồn kho bị âm. Bạn nghĩ nguyên nhân là gì và xử lý thế nào?",
+        "ts": 277.2,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, đây là race condition kiểu đọc rồi mới ghi: cả hai request cùng đọc thấy tồn kho là 1, cùng kiểm tra là đủ hàng, rồi cùng trừ nên còn âm 1. Em thấy có hai hướng. Hướng một là cập nhật có điều kiện trong một câu: `UPDATE products SET stock = stock - 1 WHERE id = :id AND stock >= 1`, rồi xem số dòng bị ảnh hưởng, bằng 0 thì báo hết hàng. Cách này nhanh và không giữ khoá lâu. Hướng hai là mở transaction rồi `SELECT ... FOR UPDATE` để khoá dòng sản phẩm, hợp khi phải kiểm nhiều điều kiện trước khi trừ. Nhưng giữ khoá lâu thì các request khác phải chờ, và dễ deadlock nếu khoá nhiều sản phẩm theo thứ tự khác nhau. Với đơn có nhiều sản phẩm, em sắp xếp id sản phẩm trước khi khoá để tránh deadlock. Em cũng thêm ràng buộc `CHECK (stock >= 0)` trong database làm lớp chặn cuối.",
+        "ts": 293.4,
+        "competency": "problem_solving",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Khi thiết kế REST API cho chức năng đặt hàng, bạn đặt tên endpoint và chọn status code như thế nào? Ví dụ khi tạo đơn thành công, khi dữ liệu gửi lên không hợp lệ, và khi khách bấm đặt hàng hai lần.",
+        "ts": 373.6,
+        "competency": "domain_knowledge",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, `POST /orders` tạo đơn, `GET /orders/{id}` xem đơn. Tạo xong trả 201 kèm header Location. Sai kiểu dữ liệu thì Pydantic tự trả 422. Hết hàng là lỗi nghiệp vụ, em trả 409 kèm mã lỗi. Mạng chậm khách hay bấm lại, nên client gửi `Idempotency-Key`, server lưu key với ràng buộc unique. Lần gửi trùng key trả lại đơn cũ, khách không bị trừ tiền hai lần.",
+        "ts": 394.2,
+        "competency": "domain_knowledge",
+        "phase": "qa"
+      },
+      {
+        "role": "agent",
+        "content": "Câu cuối phần hỏi đáp: bạn kể ngắn về một dự án backend bạn tâm đắc nhất, và giải thích sao cho một người không làm kỹ thuật cũng hiểu nó giải quyết vấn đề gì.",
+        "ts": 430.2,
+        "competency": "communication",
+        "phase": "qa"
+      },
+      {
+        "role": "candidate",
+        "content": "Dạ, em kể dự án đặt lịch cho tiệm cắt tóc Gió Nam mà em làm học kỳ trước. Vấn đề là tiệm nhận lịch qua tin nhắn, chủ tiệm hay ghi trùng giờ cho hai khách. Em làm một API bằng FastAPI và PostgreSQL: khách chọn giờ trống trên web, hệ thống giữ chỗ và gửi tin nhắn xác nhận. Nói đơn giản, nó giống một cuốn sổ hẹn mà hai người không thể ghi cùng một ô. Phần khó nhất là chặn đặt trùng, em dùng ràng buộc unique theo thợ và khung giờ trong database chứ không chỉ kiểm trong code. Sau hai tháng tiệm dùng, số lần đặt trùng giảm từ khoảng 10 lần một tháng xuống 0. Nếu làm lại, em sẽ viết test cho phần giờ giấc sớm hơn, vì em từng mất một buổi sửa lỗi lệch múi giờ.",
+        "ts": 447.6,
+        "competency": "communication",
+        "phase": "qa"
+      }
+    ]
+  },
+  "problem": {
+    "title": "merge_bookings",
+    "difficulty": "easy",
+    "statement": "Gộp các khung giờ đặt phòng họp chồng nhau hoặc nối tiếp nhau.\n\nMỗi khung là (bắt đầu, kết thúc) tính bằng phút, bắt đầu < kết thúc. Đầu vào chưa sắp xếp và có thể rỗng. Hai khung nối tiếp nhau, ví dụ (0, 30) và (30, 60), cũng phải gộp. Trả về danh sách đã sắp xếp theo giờ bắt đầu.\n\nVí dụ: [(60, 90), (0, 30), (20, 50)] -> [(0, 50), (60, 90)]",
+    "function_name": "merge_bookings",
+    "starter_code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    pass\n"
+  },
+  "problem_results": [
+    {
+      "index": 0,
+      "started_at": 508.0,
+      "submitted_at": 1828.0,
+      "early": true,
+      "auto_submitted": false,
+      "code": "def merge_bookings(bookings: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    if not bookings:\n        return []\n    ordered = sorted(bookings)  # không sửa danh sách gốc\n    merged = [ordered[0]]\n    for start, end in ordered[1:]:\n        last_start, last_end = merged[-1]\n        if start < last_end:  # chồng nhau thì nối vào khung trước\n            merged[-1] = (last_start, max(last_end, end))\n        else:\n            merged.append((start, end))\n    return merged\n",
+      "last_run": {
+        "passed": 9,
+        "total": 10,
+        "ts": 1788.0,
+        "failures": [
+          {
+            "input": "[(0, 30), (30, 60)]",
+            "expected": "[(0, 60)]",
+            "got": "[(0, 30), (30, 60)]"
+          }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "bands": {
+      "technical_depth": [
+        4,
+        5
+      ],
+      "problem_solving": [
+        4,
+        5
+      ],
+      "communication": [
+        4,
+        5
+      ],
+      "domain_knowledge": [
+        4,
+        5
+      ]
+    }
+  }
+}

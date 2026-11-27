@@ -1,0 +1,55 @@
+{
+  "id": "p-0010",
+  "version": 1,
+  "title": {"vi": "Băng qua cầu ván", "en": "Crossing the Plank Bridge"},
+  "statement": {
+    "vi": "Một cây cầu treo bắc qua hẻm núi được lát bằng **hai hàng ván** chạy song song theo chiều dài cầu. Mỗi hàng có `n` tấm ván, đánh số vị trí từ 1 đến `n` theo hướng đi. Chuỗi `left` mô tả hàng ván bên trái, chuỗi `right` mô tả hàng ván bên phải: ký tự thứ `i` của chuỗi (đếm từ 1) là `'0'` nếu tấm ván ở vị trí `i` của hàng đó còn chắc, và là `'1'` nếu tấm đó đã mục.\n\nMột kỹ sư kiểm tra cầu đang đứng trên tấm ván ở **vị trí 1 của hàng trái** và cần tới tấm ván ở **vị trí `n` của hàng phải**. Mỗi bước, anh ấy chuyển sang một tấm ván khác kề với tấm đang đứng theo cạnh hoặc theo góc: từ vị trí `i` của một hàng, anh ấy có thể bước tới vị trí `j` của cùng hàng hoặc của hàng kia, miễn là `|i − j| ≤ 1`. Anh ấy không được bước ra ngoài cầu và **không bao giờ được đặt chân lên tấm ván mục**. Số bước không giới hạn và được phép đi lùi.\n\nViết hàm `solution(left, right)` trả về `true` nếu kỹ sư có thể tới đích, ngược lại trả về `false` (trong Python là `True` / `False`).\n\nĐảm bảo tấm ván xuất phát và tấm ván đích đều chắc.",
+    "en": "A suspension bridge across a canyon is decked with **two rows of planks** running side by side along its length. Each row has `n` planks, at positions numbered 1 to `n` in the walking direction. The string `left` describes the left row and the string `right` describes the right row: the `i`-th character of a string (counting from 1) is `'0'` if the plank at position `i` of that row is sound, and `'1'` if it has rotted.\n\nA bridge inspector stands on the plank at **position 1 of the left row** and needs to reach the plank at **position `n` of the right row**. In one step she moves to a different plank that touches her current plank along a side or at a corner: from position `i` of one row she may step to position `j` of the same row or of the other row, as long as `|i − j| ≤ 1`. She may not step off the bridge and must **never set foot on a rotten plank**. There is no limit on the number of steps, and moving backwards is allowed.\n\nWrite a function `solution(left, right)` that returns `true` if the inspector can reach her goal and `false` otherwise (`True` / `False` in Python).\n\nThe starting plank and the goal plank are guaranteed to be sound."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: vì được bước chéo, từ một tấm chắc bất kỳ ở vị trí i luôn bước thẳng được tới mọi tấm chắc ở vị trí i + 1. Ngược lại, mỗi bước chỉ đổi vị trí nhiều nhất 1, nên nếu có vị trí i mà cả hai tấm đều mục thì không thể vượt qua. Vậy đáp án là `true` ⇔ không có chỉ số i nào với `left[i] = right[i] = '1'` (tấm đầu và tấm đích đã được đảm bảo chắc). Duyệt một lượt O(n) thời gian, O(1) bộ nhớ. BFS/DFS trên lưới 2 × n với 8 hướng (có đánh dấu đã thăm) cũng đúng và cũng O(n): chấp nhận được, nhưng nên hỏi ứng viên có nhìn ra được phép rút gọn không.\nGợi ý: (1) Thử vài cây cầu nhỏ: một vị trí trông như thế nào thì chặn đường hoàn toàn? (2) Đứng trên một tấm chắc ở vị trí i, ta tới được những tấm nào ở vị trí i + 1? (3) Có bao giờ cần đi lùi không?\nBẫy hay gặp: quên bước chéo (chỉ đi 4 hướng → trả sai `false`, ví dụ `left = 011`, `right = 100`); coi hai tấm mục chỉ chạm nhau ở góc (`left[i]` và `right[i+1]`) là bức tường; DFS/BFS không đánh dấu đã thăm (lặp vô hạn) hoặc đệ quy chỉ đi tới mà không nhớ (bùng nổ 2^n khi có vị trí bị chặn ở cuối); lệch chỉ số khi xử lý vị trí đầu / cuối hoặc nhầm đích là hàng trái; trả chuỗi `YES` / `NO` thay vì giá trị boolean.",
+    "en": "Solution: because diagonal steps are allowed, from any sound plank at position i you can step directly onto every sound plank at position i + 1. Conversely, a step changes the position by at most 1, so a position i whose two planks are both rotten can never be crossed. Hence the answer is `true` iff there is no index i with `left[i] = right[i] = '1'` (the start and goal planks are guaranteed sound). One pass, O(n) time, O(1) memory. A BFS/DFS over the 2 × n grid with 8 directions (with a visited set) is also correct and also O(n): acceptable, but ask whether the candidate sees the shortcut.\nHints: (1) Try a few small bridges: what does a position that cuts the bridge completely look like? (2) Standing on a sound plank at position i, which planks at position i + 1 can you reach? (3) Do you ever need to walk backwards?\nCommon pitfalls: forgetting diagonal steps (4-directional moves wrongly return `false`, e.g. `left = 011`, `right = 100`); treating two rotten planks that only touch at a corner (`left[i]` and `right[i+1]`) as a wall; DFS/BFS without a visited set (infinite loop) or forward-only recursion without memoisation (2^n blow-up when a blocked position sits near the end); off-by-one errors around the first / last position or taking the goal to be in the left row; returning the strings `YES` / `NO` instead of a boolean."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": ["graph-bfs-dfs", "array-string"],
+  "skills": ["grid", "graph-traversal", "strings", "observation"],
+  "signature": {"name": "solution", "params": [{"name": "left", "type": "string"}, {"name": "right", "type": "string"}], "returns": "bool"},
+  "constraints": {
+    "vi": "3 ≤ n ≤ 100; `len(left) = len(right) = n`; mỗi ký tự của `left` và `right` là `'0'` hoặc `'1'`; `left[0] = '0'` và `right[n − 1] = '0'` (chỉ số từ 0: tấm xuất phát và tấm đích đều chắc).",
+    "en": "3 ≤ n ≤ 100; `len(left) = len(right) = n`; every character of `left` and `right` is `'0'` or `'1'`; `left[0] = '0'` and `right[n − 1] = '0'` (0-based indices: the starting plank and the goal plank are sound)."
+  },
+  "limits": [
+    {"name": "n", "min": 3, "max": 100}
+  ],
+  "examples": [
+    {"inputs": ["0010", "0100"], "output": true, "explanation": {"vi": "Một lộ trình: trái 1 → trái 2 → phải 3 (bước chéo, vì trái 3 đã mục) → phải 4.", "en": "One route: left 1 → left 2 → right 3 (a diagonal step, since left 3 is rotten) → right 4."}},
+    {"inputs": ["00011", "01110"], "output": false, "explanation": {"vi": "Từ tấm xuất phát chỉ tới được trái 1, trái 2, trái 3 và phải 1. Mọi tấm còn lại kề với chúng (phải 2, phải 3, phải 4, trái 4) đều mục, nên không thể tới phải 5.", "en": "From the start she can only reach left 1, left 2, left 3 and right 1. Every other plank touching them (right 2, right 3, right 4, left 4) is rotten, so right 5 cannot be reached."}},
+    {"inputs": ["011", "100"], "output": true, "explanation": {"vi": "Hai tấm kề cạnh với tấm xuất phát (trái 2 và phải 1) đều mục, nhưng có thể bước chéo sang phải 2, rồi bước tới phải 3.", "en": "Both planks sharing a side with the start (left 2 and right 1) are rotten, but she can step diagonally onto right 2 and then onto right 3."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1598_A. Computer Game",
+    "url": "https://codeforces.com/contest/1598/problem/A",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1598A \"Computer Game\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

@@ -1,0 +1,78 @@
+{
+  "id": "p-0027",
+  "version": 1,
+  "title": {"vi": "Ba ca thi để thanh tra", "en": "Three Exams to Inspect"},
+  "statement": {
+    "vi": "Trong mùa thi cuối kỳ, một trường đại học tổ chức `n` ca thi. Ca thi thứ `i` (đánh số từ `0`) diễn ra ở phòng `rooms[i]` trong khung giờ `slots[i]`; mã phòng và mã khung giờ đều là số nguyên từ `1` đến `n`. Một phòng không bao giờ có hai ca thi trong cùng một khung giờ, nên không có hai ca nào trùng **cả** phòng **lẫn** khung giờ.\n\nBan thanh tra muốn chọn **đúng 3 ca thi khác nhau** để kiểm tra (không quan tâm thứ tự). Để mẫu kiểm tra đủ dàn trải, ba ca được chọn phải thoả **ít nhất một** trong hai điều kiện (thoả cả hai cũng được):\n\n- ba ca diễn ra ở **ba phòng đôi một khác nhau**;\n- ba ca diễn ra trong **ba khung giờ đôi một khác nhau**.\n\nViết hàm `solution(rooms, slots)` trả về số cách chọn ba ca thi thoả yêu cầu trên.",
+    "en": "During the final exam season a university runs `n` exam sessions. Session `i` (numbered from `0`) takes place in room `rooms[i]` during time slot `slots[i]`; room codes and slot codes are integers from `1` to `n`. A room never hosts two sessions in the same slot, so no two sessions share **both** the room **and** the slot.\n\nThe inspection board wants to pick **exactly 3 different sessions** to inspect (the order does not matter). To keep the sample spread out, the three chosen sessions must satisfy **at least one** of the following conditions (satisfying both is fine):\n\n- the three sessions are held in **three pairwise different rooms**;\n- the three sessions are held in **three pairwise different time slots**.\n\nWrite a function `solution(rooms, slots)` that returns the number of ways to pick three sessions that meet this requirement."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (đếm phần bù + bảng tần suất, O(n)): tổng số bộ ba là C(n, 3); đếm các bộ ba KHÔNG đạt rồi trừ đi. Một bộ ba không đạt ⇔ có hai ca chung phòng VÀ có hai ca chung khung giờ. Ba ca không thể cùng một phòng (khi đó ba khung giờ phải khác nhau vì không có cặp trùng, tức là bộ ba đạt), tương tự cho khung giờ; và cặp chung phòng không thể trùng cặp chung khung giờ. Vậy bộ ba không đạt có đúng một ca \"chốt\" p = (r, s): một ca khác cùng phòng r (khác khung giờ) và một ca khác cùng khung giờ s (khác phòng). Mỗi bộ ba xấu có đúng một chốt, nên số bộ xấu = Σ_p (cntRoom[r_p] − 1)·(cntSlot[s_p] − 1). Đáp án = C(n, 3) − Σ. Đếm tần suất bằng dict / mảng cỡ n + 1: O(n) thời gian, O(n) bộ nhớ.\nGợi ý: (1) Đếm các bộ ba KHÔNG đạt có dễ hơn không? (2) Một bộ ba không đạt trông như thế nào — ba ca có thể cùng phòng không? (3) Cố định ca dùng chung phòng với một ca và chung khung giờ với ca còn lại.\nBẫy hay gặp: bao hàm – loại trừ \"phòng khác nhau\" + \"giờ khác nhau\" − \"cả hai\" mà tính sai vế \"cả hai\" (bộ thoả cả hai điều kiện bị đếm hai lần); đếm bộ xấu theo cặp mà không cố định ca chốt (đếm trùng); quên rằng ba ca cùng phòng vẫn đạt nếu khung giờ khác nhau; n·(n − 1)·(n − 2) ≈ 8·10^15 và tổng Σ vượt 32 bit (JS vẫn đúng vì < 2^53, nhưng hỏng nếu dùng `|0` / Int32Array để cộng dồn); mảng đếm cỡ n thay vì n + 1 (mã đi tới n); quét lại cả danh sách cho từng ca (O(n²)) hoặc liệt kê bộ ba (O(n³)) quá chậm với n = 2·10^5.",
+    "en": "Solution (complementary counting + frequency tables, O(n)): there are C(n, 3) trios in total; count the trios that FAIL and subtract. A trio fails ⇔ two of its sessions share a room AND two of them share a slot. All three cannot share a room (their slots would then be pairwise different since no pair repeats, so the trio passes), likewise for slots; and the pair sharing a room cannot be the pair sharing a slot. So a failing trio has exactly one \"pivot\" session p = (r, s): one other session in room r (another slot) and one other session in slot s (another room). Every bad trio has exactly one pivot, so bad = Σ_p (cntRoom[r_p] − 1)·(cntSlot[s_p] − 1) and the answer is C(n, 3) − bad. Count frequencies with a dict / arrays of size n + 1: O(n) time, O(n) memory.\nHints: (1) Is it easier to count the trios that fail? (2) What does a failing trio look like — can all three share a room? (3) Fix the session that shares its room with one of the others and its slot with the other one.\nCommon pitfalls: inclusion–exclusion \"different rooms\" + \"different slots\" − \"both\" with a wrong \"both\" term (trios satisfying both conditions counted twice); counting bad trios by pairs without fixing the pivot (overcounting); forgetting that three sessions in one room still pass when their slots differ; n·(n − 1)·(n − 2) ≈ 8·10^15 and the sum exceed 32 bits (JS is still exact below 2^53, but breaks with `|0` or Int32Array accumulators); count arrays of size n instead of n + 1 (codes go up to n); rescanning the whole list for every session (O(n²)) or enumerating trios (O(n³)) is too slow at n = 2·10^5."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": ["hash-table", "array-string"],
+  "skills": ["hash-table", "counting", "combinatorics", "complementary-counting", "math"],
+  "signature": {"name": "solution", "params": [{"name": "rooms", "type": "list[int]"}, {"name": "slots", "type": "list[int]"}], "returns": "int"},
+  "constraints": {
+    "vi": "3 ≤ n = len(rooms) = len(slots) ≤ 2·10^5; 1 ≤ rooms[i], slots[i] ≤ n (số nguyên); các cặp (rooms[i], slots[i]) đôi một khác nhau. Đáp án không vượt C(n, 3) ≈ 1,33·10^15 (nhỏ hơn 2^53).",
+    "en": "3 ≤ n = len(rooms) = len(slots) ≤ 2·10^5; 1 ≤ rooms[i], slots[i] ≤ n (integers); the pairs (rooms[i], slots[i]) are pairwise distinct. The answer is at most C(n, 3) ≈ 1.33·10^15 (below 2^53)."
+  },
+  "limits": [
+    {"name": "n", "min": 3, "max": 200000},
+    {"name": "rooms[i]", "min": 1, "max": 200000},
+    {"name": "slots[i]", "min": 1, "max": 200000}
+  ],
+  "examples": [
+    {
+      "inputs": [[2, 2, 2, 5, 1], [1, 4, 3, 4, 4]],
+      "output": 6,
+      "explanation": {
+        "vi": "Có C(5, 3) = 10 bộ ba. Bốn bộ không đạt: {0, 1, 3}, {0, 1, 4}, {1, 2, 3}, {1, 2, 4} — mỗi bộ có hai ca chung phòng 2 và hai ca chung khung giờ 4. Sáu bộ còn lại đạt; chẳng hạn {0, 1, 2} cùng ở phòng 2 nhưng trong ba khung giờ 1, 4, 3, còn {1, 3, 4} cùng khung giờ 4 nhưng ở ba phòng 2, 5, 1.",
+        "en": "There are C(5, 3) = 10 trios. Four of them fail: {0, 1, 3}, {0, 1, 4}, {1, 2, 3}, {1, 2, 4} — each has two sessions in room 2 and two sessions in slot 4. The other six pass; for example {0, 1, 2} is all in room 2 but in the three slots 1, 4, 3, and {1, 3, 4} is all in slot 4 but in the three rooms 2, 5, 1."
+      }
+    },
+    {
+      "inputs": [[1, 1, 2], [1, 2, 1]],
+      "output": 0,
+      "explanation": {
+        "vi": "Chỉ có một bộ ba. Ca 0 và ca 1 cùng phòng 1, ca 0 và ca 2 cùng khung giờ 1: phòng không đôi một khác nhau, khung giờ cũng không, nên không có cách chọn nào.",
+        "en": "There is only one trio. Sessions 0 and 1 share room 1 and sessions 0 and 2 share slot 1: neither the rooms nor the slots are pairwise different, so there is no valid choice."
+      }
+    },
+    {
+      "inputs": [[1, 2, 1, 2, 1, 2], [1, 1, 2, 2, 3, 3]],
+      "output": 8,
+      "explanation": {
+        "vi": "Chỉ có 2 phòng nên không bộ ba nào ở ba phòng khác nhau. Bộ ba đạt phải nằm trong ba khung giờ 1, 2, 3, và ở mỗi khung giờ chọn một trong 2 phòng: 2 × 2 × 2 = 8 cách.",
+        "en": "There are only 2 rooms, so no trio uses three different rooms. A passing trio must cover the three slots 1, 2, 3, choosing one of the 2 rooms in each slot: 2 × 2 × 2 = 8 ways."
+      }
+    }
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1598_D. Training Session",
+    "url": "https://codeforces.com/contest/1598/problem/D",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1598D \"Training Session\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, new examples, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

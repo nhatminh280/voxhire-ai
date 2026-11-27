@@ -1,0 +1,56 @@
+{
+  "id": "p-0012",
+  "version": 1,
+  "title": {"vi": "Nối cuộn phim lưu trữ", "en": "Splicing the Archive Reel"},
+  "statement": {
+    "vi": "Một kho lưu trữ phim đang phục dựng một bộ phim tài liệu từ `n` đoạn phim rời. Các đoạn được lấy ra khỏi hộp lần lượt từng đoạn theo một thứ tự cố định; đoạn `i` (đánh số từ `0` theo thứ tự lấy ra) mang mốc thời gian `stamps[i]` — số giây tính từ lúc sự kiện bắt đầu đến lúc đoạn đó được quay (âm nếu đoạn được quay trước khi sự kiện bắt đầu). Nhiều đoạn có thể có cùng mốc thời gian.\n\nNgười phục dựng bắt đầu với một cuộn phim trống. Đoạn đầu tiên tự nó thành cuộn phim. Mỗi đoạn tiếp theo được nối **vào đầu** hoặc **vào cuối** cuộn phim hiện có; người phục dựng chọn riêng cho từng đoạn, và các đoạn đã nằm trên cuộn không bao giờ bị dời chỗ.\n\nKhi cả `n` đoạn đã lên cuộn, cuộn phim được chiếu từ đầu đến cuối. Hai đoạn tạo thành một **cú lệch thời gian** nếu đoạn được chiếu trước có mốc thời gian **lớn hơn hẳn** đoạn được chiếu sau; hai đoạn có cùng mốc thời gian không bao giờ tạo thành cú lệch. Ví dụ: cuộn `[2, 1, 4, 6]` có một cú lệch (`2` chiếu trước `1`), cuộn `[5, 3, 5, -1]` có bốn cú lệch.\n\nViết hàm `solution(stamps)` trả về số cú lệch thời gian **ít nhất** có thể có trên cuộn phim hoàn chỉnh.",
+    "en": "A film archive is restoring a documentary from `n` loose clips. The clips come out of a storage box one at a time, in a fixed order; clip `i` (numbered from `0` in the order it comes out) carries a timestamp `stamps[i]` — the number of seconds from the start of the event to the moment the clip was shot (negative if it was shot before the event started). Several clips may carry the same timestamp.\n\nThe restorer starts with an empty reel. The first clip simply becomes the reel. Every following clip is spliced either **onto the front** or **onto the back** of the reel built so far; the restorer decides separately for each clip, and clips already on the reel never move.\n\nOnce all `n` clips are on the reel, it is played from front to back. Two clips form a **time slip** if the one played earlier has a **strictly larger** timestamp than the one played later; clips with equal timestamps never form a time slip. For example, the reel `[2, 1, 4, 6]` has one time slip (`2` is played before `1`) and the reel `[5, 3, 5, -1]` has four.\n\nWrite a function `solution(stamps)` that returns the **smallest** possible number of time slips on the finished reel."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (tham lam + cây Fenwick, O(n log n) thời gian, O(n) bộ nhớ): khi đoạn thứ i được nối vào đầu, nó đứng trước MỌI đoạn đến trước nó và thứ tự tương đối đó không bao giờ đổi (các đoạn sau chỉ được nối ra ngoài cùng); nối vào cuối thì nó đứng sau mọi đoạn trước. Vậy số cú lệch giữa đoạn i và các đoạn trước là less_i (số đoạn trước có mốc nhỏ hơn hẳn) nếu nối vào đầu, greater_i (số đoạn trước lớn hơn hẳn) nếu nối vào cuối — không phụ thuộc cách xếp các đoạn trước, và lựa chọn này không đổi chi phí của các đoạn sau (chúng chỉ nhìn tập giá trị đã có). Mỗi cặp được tính đúng một lần, tại đoạn đến sau, nên đáp án = Σ min(less_i, greater_i). Đếm less_i / greater_i bằng cây Fenwick trên giá trị đã nén (sort + rank) — hoặc merge sort / cây thứ tự. Đáp án tới ⌊(n−1)²/4⌋ ≈ 10^10 nên cần số nguyên 64 bit.\nGợi ý: (1) Khi nối một đoạn vào đầu, nó tạo cú lệch với những đoạn nào? Cách xếp của các đoạn đã có có ảnh hưởng không? (2) Lựa chọn cho đoạn hiện tại có làm thay đổi chi phí của các đoạn đến sau không? (3) Làm sao đếm nhanh, cho mỗi tiền tố, số giá trị trước nhỏ hơn hẳn / lớn hơn hẳn giá trị hiện tại khi giá trị tới ±10^9?\nBẫy hay gặp: tính cả mốc bằng nhau là cú lệch (phải dùng < và > chặt; greater = i − less là sai khi có trùng); tham lam chỉ so đoạn mới với đoạn đang ở đầu hoặc cuối cuộn (sai: \"nhỏ hơn đoạn đầu thì nối đầu, không thì nối cuối\" cho [4, 1, 6, 2] ra 2 thay vì 1); mô phỏng cuộn rồi đếm nghịch thế, hoặc đếm less / greater bằng vòng lặp lồng nhau — O(n²); chèn vào danh sách đã sắp (bisect.insort, splice) là O(n) mỗi lần, vài giây ở n = 2·10^5 với dãy giảm dần; Fenwick đánh chỉ số theo giá trị gốc (âm, tới 10^9) mà không nén; tràn int 32 bit (đáp án vượt 2^31 − 1 từ n = 92 683); thử cả 2^(n−1) cách nối.",
+    "en": "Solution (greedy + Fenwick tree, O(n log n) time, O(n) memory): when clip i is spliced onto the front it ends up before ALL earlier clips and that relative order never changes (later clips only go to the outer ends); spliced onto the back it ends up after all of them. So the number of slips between clip i and the earlier clips is less_i (earlier clips with a strictly smaller stamp) for the front and greater_i (strictly larger) for the back — independent of how the earlier clips are arranged, and the choice does not change the cost of later clips (they only see the set of earlier values). Every pair is counted exactly once, at its later clip, so the answer is Σ min(less_i, greater_i). Count less_i / greater_i with a Fenwick tree over compressed values (sort + rank) — or merge sort / an order-statistics tree. The answer reaches ⌊(n−1)²/4⌋ ≈ 10^10, so 64-bit integers are needed.\nHints: (1) When a clip is spliced onto the front, which clips does it form slips with? Does the arrangement of the clips already on the reel matter? (2) Does the choice for the current clip change the cost of the clips that come later? (3) How can you count quickly, for every prefix, the earlier values strictly smaller / strictly larger than the current one when values reach ±10^9?\nCommon pitfalls: counting equal stamps as slips (use strict < and >; greater = i − less is wrong with ties); a greedy that only compares the new clip with the current first or last clip (wrong: \"smaller than the front clip goes to the front, otherwise to the back\" gives 2 instead of 1 on [4, 1, 6, 2]); simulating the reel and counting inversions, or counting less / greater with nested loops — O(n²); inserting into a sorted list (bisect.insort, splice) is O(n) per insert, several seconds at n = 2·10^5 on a decreasing input; a Fenwick tree indexed by the raw value (negative, up to 10^9) without compression; 32-bit overflow (the answer exceeds 2^31 − 1 from n = 92 683); trying all 2^(n−1) ways to splice."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": ["greedy", "stack-queue"],
+  "skills": ["greedy", "fenwick-tree", "coordinate-compression", "counting", "arrays"],
+  "signature": {"name": "solution", "params": [{"name": "stamps", "type": "list[int]"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 ≤ n = len(stamps) ≤ 2·10^5; −10^9 ≤ stamps[i] ≤ 10^9. Các mốc thời gian có thể trùng nhau.",
+    "en": "1 ≤ n = len(stamps) ≤ 2·10^5; −10^9 ≤ stamps[i] ≤ 10^9. Timestamps may repeat."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 200000},
+    {"name": "stamps[i]", "min": -1000000000, "max": 1000000000}
+  ],
+  "examples": [
+    {"inputs": [[4, 1, 6, 2]], "output": 1, "explanation": {"vi": "Nối 1 vào đầu, 6 vào cuối, rồi 2 vào đầu: cuộn [2, 1, 4, 6] chỉ có một cú lệch (2 chiếu trước 1). Nếu nối 2 vào cuối thì được [1, 4, 6, 2] với hai cú lệch (4 và 6 chiếu trước 2). Không cách nối nào cho 0 cú lệch.", "en": "Splice 1 onto the front, 6 onto the back, then 2 onto the front: the reel [2, 1, 4, 6] has a single time slip (2 is played before 1). Splicing 2 onto the back instead gives [1, 4, 6, 2] with two slips (4 and 6 are played before 2). No way of splicing gives 0 slips."}},
+    {"inputs": [[3, 3, 1, 5, 3, 2]], "output": 2, "explanation": {"vi": "Ví dụ: 3, rồi 3 vào cuối, 1 vào đầu, 5 vào cuối, đoạn 3 thứ ba vào đầu, 2 vào đầu: cuộn [2, 3, 1, 3, 3, 5] có hai cú lệch, (2, 1) và (3, 1). Các cặp mốc bằng nhau như (3, 3) không tính. Không thể làm ít hơn 2.", "en": "For example: 3, then 3 onto the back, 1 onto the front, 5 onto the back, the third 3 onto the front and 2 onto the front: the reel [2, 3, 1, 3, 3, 5] has two time slips, (2, 1) and (3, 1). Pairs of equal stamps such as (3, 3) do not count. Fewer than 2 slips is impossible."}},
+    {"inputs": [[-3, -8, 0, -8]], "output": 0, "explanation": {"vi": "Nối -8 vào đầu, 0 vào cuối, rồi -8 thứ hai vào đầu: cuộn [-8, -8, -3, 0] không có cú lệch nào — hai đoạn cùng mốc -8 đứng cạnh nhau không phải cú lệch, dù thứ tự lấy ra không được sắp.", "en": "Splice -8 onto the front, 0 onto the back, then the second -8 onto the front: the reel [-8, -8, -3, 0] has no time slip — the two clips with the same stamp -8 do not form one, even though the clips did not come out in sorted order."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1579_E2. Array Optimization by Deque",
+    "url": "https://codeforces.com/contest/1579/problem/E2",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1579E2 \"Array Optimization by Deque\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, new examples, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

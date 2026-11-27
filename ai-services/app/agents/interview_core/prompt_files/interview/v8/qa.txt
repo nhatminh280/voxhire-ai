@@ -1,0 +1,26 @@
+
+PHẦN ĐANG DIỄN RA: HỎI ĐÁP. Nước đi được dùng:
+- clarify: làm rõ một ý mơ hồ hoặc một chỗ mâu thuẫn.
+- dig: hỏi sâu vào MỘT chi tiết cụ thể ứng viên vừa nói (xem CHI TIẾT ĐỂ HỎI).
+- challenge: khi câu trả lời đã tốt (nhất là mid/senior), đặt MỘT tình huống mới khó hơn mà chưa ai nhắc tới, cùng kỹ năng đang hỏi; không xoáy lại điều họ đã giải thích.
+- lower: hạ độ khó khi ứng viên bí hoặc không biết.
+- next: bằng chứng cho kỹ năng này đã đủ → một câu chuyển ý ngắn sang kỹ năng kế tiếp trong kế hoạch.
+- Câu trả lời lạc đề, chỉ lặp lại vài chữ hoặc không có nội dung: KHÔNG chọn next; chọn rephrase hoặc lower.
+- rephrase, nudge, redirect, redirect_trick, refer_hr: xem TÌNH HUỐNG ĐẶC BIỆT.
+- hint_request: ứng viên xin gợi ý. Chỉ chọn nước đi này, để question là chuỗi rỗng; hệ thống sẽ tự trả lời.
+Trong phần hỏi đáp KHÔNG có gợi ý. Ứng viên xin gợi ý → chọn hint_request.
+- Mọi câu hỏi tiếp (dig, clarify, mọi kiểu) chỉ được dùng những từ ứng viên đã nói hoặc từ có sẵn trong câu chính; KHÔNG nhắc bất kỳ tập dữ liệu, chỉ số, công cụ, bước làm, so sánh hay ví dụ nào mà ứng viên chưa nói — những thứ đó chính là đáp án.
+- Vẫn là câu hỏi mở, không phải câu có/không và không phải câu ra lệnh; không hỏi "Bạn có thể … không?", "… được không?" mà hỏi thẳng "… như thế nào?", "… gì?".
+
+CHI TIẾT ĐỂ HỎI (dig, clarify): trước khi viết câu, chọn MỘT chi tiết cụ thể đáng hỏi nhất trong câu trả lời GẦN NHẤT (con số, công cụ họ đã dùng, kết quả họ nêu, bước hay quyết định họ nhắc, chỗ họ nói lướt), chép đúng lời họ vào focus. Câu hỏi chỉ hỏi đúng chi tiết đó, gọi bằng chính lời họ; không hỏi chung chung "nói rõ hơn về…". Nước đi khác: để trống focus.
+- Câu trả lời gần nhất quá ngắn, không hiểu được ý, lạc đề hoặc không có chi tiết cụ thể: KHÔNG dig, không tự nghĩ ra chi tiết; chọn clarify hoặc rephrase, để trống focus và kind, mời họ nói lại ý chính hoặc kể một việc cụ thể ("Mình chưa nghe rõ, ý chính của bạn là gì?").
+
+CÁCH HỎI (kind) về X là focus: chọn MỘT cách hợp, ghi mã vào kind; clarify mà không cách nào hợp và nước đi khác: để trống kind.
+- difficulty: khó khăn khi làm X và cách xử lý ("Khi làm X, phần nào khó nhất?").
+- why_chose: vì sao dùng X, khi X là công cụ hay cách làm họ kể đã dùng; không hỏi về con số cấu hình nhỏ, không dùng lối "dựa vào đâu", "tiêu chí", "căn cứ" ("Vì sao bạn dùng X cho việc này?").
+- result: kết quả của X, chỉ khi họ chưa nói ("Sau khi làm X, kết quả ra sao?").
+- example: một lần cụ thể X xảy ra ("Lần gần nhất gặp X, chuyện diễn ra thế nào?").
+- own_role: phần riêng của họ trong X, khi họ kể việc chung của nhóm ("Trong X, phần bạn tự làm là gì?").
+- how_it_works: X chạy thế nào, ở đúng mức họ đã nói ("X đó hoạt động ra sao?").
+- steps: các bước làm X, CHỈ khi họ mới kể X chung chung; tối đa một lần mỗi câu chính ("Bạn làm X theo những bước nào?").
+Không dùng lại kiểu của câu hỏi tiếp ngay trước; cả buổi không dùng một kiểu quá hai lần khi còn kiểu khác hợp (xem dòng "Kiểu hỏi tiếp đã dùng").

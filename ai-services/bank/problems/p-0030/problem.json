@@ -1,0 +1,121 @@
+{
+  "id": "p-0030",
+  "version": 1,
+  "title": {
+    "vi": "Đổi tuyến trên băng chuyền bưu kiện",
+    "en": "Re-routing the Parcel Belt"
+  },
+  "statement": {
+    "vi": "Một trung tâm phân loại hàng có một băng chuyền dài. Mỗi bưu kiện trên băng mang một **mã tuyến** là một số nguyên từ `1` đến `5·10^5`. Đầu ca, băng chuyền trống.\n\nTrong ca, phòng điều khiển ghi một nhật ký `log` gồm các mục, được xử lý lần lượt theo đúng thứ tự:\n\n- `[1, x]` — một bưu kiện mang mã tuyến `x` được đặt vào **cuối** băng chuyền;\n- `[2, x, y]` — tuyến `x` được chuyển hướng: **mọi bưu kiện đang nằm trên băng ngay lúc đó** mà mang mã `x` đều được đổi mã thành `y`. Bưu kiện đặt lên băng sau mục này không bị ảnh hưởng, kể cả khi nó mang mã `x`. (`x` có thể bằng `y`; khi đó không có gì thay đổi.)\n\nBưu kiện không bao giờ rời băng và không bao giờ đổi chỗ cho nhau.\n\nViết hàm `solution(log)` trả về danh sách mã tuyến của mọi bưu kiện trên băng khi kết thúc ca, theo thứ tự từ bưu kiện được đặt lên đầu tiên đến bưu kiện được đặt lên cuối cùng.",
+    "en": "A sorting hub has one long conveyor belt. Every parcel on the belt carries a **route code**, an integer from `1` to `5·10^5`. At the start of the shift the belt is empty.\n\nDuring the shift the control room writes a `log` of entries, which are processed one by one, in order:\n\n- `[1, x]` — a parcel with route code `x` is placed at the **end** of the belt;\n- `[2, x, y]` — route `x` is redirected: **every parcel that is on the belt at that moment** and carries code `x` gets its code changed to `y`. Parcels placed on the belt after this entry are not affected by it, even if they carry code `x`. (`x` may equal `y`; then nothing changes.)\n\nParcels never leave the belt and never swap places.\n\nWrite a function `solution(log)` that returns the route codes of all parcels on the belt at the end of the shift, from the first parcel placed to the last one."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải. Một mục [2, x, y] chỉ tác động lên các bưu kiện đặt TRƯỚC nó, nên xử lý nhật ký từ cuối lên đầu. Giữ f[v] = mã cuối cùng của một bưu kiện đang mang mã v tại thời điểm hiện tại của nhật ký (ban đầu f[v] = v; dùng dict hoặc mảng cỡ 5·10^5 + 1). Đi ngược: gặp [2, x, y] thì đặt f[x] = f[y] (bưu kiện mã x trở thành mã y ở đây, từ đó về sau nó đi đúng như một bưu kiện mã y); gặp [1, x] thì ghi ra f[x]; cuối cùng đảo ngược danh sách đã ghi. Thời gian O(q), bộ nhớ O(q) (hoặc O(mã lớn nhất)). Cách đi xuôi cũng được: với mỗi mã giữ danh sách vị trí bưu kiện, khi chuyển hướng thì gộp danh sách nhỏ vào danh sách lớn (đổi chủ sở hữu danh sách) — O(q log q); hoặc union-find mà mỗi mã sau khi bị chuyển hướng được trỏ sang một nút mới.\nGợi ý: (1) Một mục [2, x, y] có thể ảnh hưởng tới bưu kiện nào — các bưu kiện đứng trước nó hay sau nó trong nhật ký? (2) Nếu đã biết mã y sau mục này cuối cùng thành gì, thì mã x thành gì? (3) Lưu một ánh xạ xuôi x → y rồi cuối cùng tra từng bưu kiện thì sai ở đâu?\nBẫy hay gặp: mô phỏng trực tiếp, quét cả băng ở mỗi lần chuyển hướng: O(q·k), khoảng 6·10^10 bước ở trường hợp xấu nhất; ánh xạ xuôi x → y (hoặc union-find xuôi) chuyển hướng nhầm cả bưu kiện mã x đến SAU, và có thể lặp vô hạn với 1 → 2 → 1; đặt f[x] = y thay vì f[x] = f[y] làm sai chuỗi như 1 → 2 → 3; coi x = y là một lần chuyển thật (ví dụ gộp danh sách vào chính nó rồi xoá); chuyển danh sách vị trí mà không theo quy tắc nhỏ-vào-lớn, thành O(q·k) khi một nhóm lớn bị chuyển qua lại giữa hai mã.",
+    "en": "Solution. An entry [2, x, y] only affects parcels placed BEFORE it, so process the log backwards. Keep f[v] = the final code of a parcel that holds code v at the current point of the log (initially f[v] = v; a dict or an array of size 5·10^5 + 1). Going backwards, [2, x, y] sets f[x] = f[y] (a parcel with code x becomes y here and from then on behaves exactly like a parcel with code y), and [1, x] emits f[x]; reverse the emitted list at the end. Time O(q), memory O(q) (or O(largest code)). Forward alternatives also work: keep, for each code, the list of parcel positions and merge the smaller list into the larger one on a redirect (swap which code owns which list) — O(q log q); or a union-find where a code points to a fresh node after it is redirected.\nHints: (1) Which parcels can an entry [2, x, y] affect — the ones before it or the ones after it in the log? (2) If you already knew what code y finally turns into after this entry, what does code x turn into? (3) What goes wrong if you store a forward map x → y and resolve every parcel at the end?\nCommon pitfalls: direct simulation that scans the whole belt on every redirect is O(q·k), about 6·10^10 steps in the worst case; a forward map x → y (or a forward union-find) also redirects parcels that arrive LATER with code x, and can even loop forever on 1 → 2 → 1; setting f[x] = y instead of f[x] = f[y] breaks chains such as 1 → 2 → 3; treating x = y as a real move (e.g. merging a list into itself and then clearing it); moving position lists without the smaller-into-larger rule, which is O(q·k) when one big group bounces between two codes."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": [
+    "hash-table",
+    "array-string"
+  ],
+  "skills": [
+    "hash-table",
+    "offline-queries",
+    "reverse-processing",
+    "arrays"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "log",
+        "type": "list[list[int]]"
+      }
+    ],
+    "returns": "list[int]"
+  },
+  "constraints": {
+    "vi": "1 ≤ q ≤ 5·10^5 với q = len(log).\nMỗi mục là `[1, x]` với 1 ≤ x ≤ 5·10^5, hoặc `[2, x, y]` với 1 ≤ x, y ≤ 5·10^5.\nNhật ký có ít nhất một mục dạng `[1, x]`.",
+    "en": "1 ≤ q ≤ 5·10^5 where q = len(log).\nEvery entry is either `[1, x]` with 1 ≤ x ≤ 5·10^5, or `[2, x, y]` with 1 ≤ x, y ≤ 5·10^5.\nThe log contains at least one entry of the form `[1, x]`."
+  },
+  "limits": [
+    {
+      "name": "q = len(log)",
+      "min": 1,
+      "max": 500000
+    },
+    {
+      "name": "x, y",
+      "min": 1,
+      "max": 500000
+    },
+    {
+      "name": "entry type (log[i][0])",
+      "min": 1,
+      "max": 2
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [[1, 4], [1, 9], [1, 4], [2, 4, 7], [1, 4], [2, 9, 4], [1, 7]]
+      ],
+      "output": [7, 4, 7, 4, 7],
+      "explanation": {
+        "vi": "Băng chuyền sau từng mục: [4] → [4, 9] → [4, 9, 4] → [7, 9, 7] (cả hai bưu kiện mã 4 chuyển sang tuyến 7) → [7, 9, 7, 4] (bưu kiện mới đến vẫn giữ mã 4: lần chuyển hướng trước đó không chạm tới nó) → [7, 4, 7, 4] (bưu kiện mã 9 đổi thành 4) → [7, 4, 7, 4, 7].",
+        "en": "The belt after each entry: [4] → [4, 9] → [4, 9, 4] → [7, 9, 7] (both parcels with code 4 move to route 7) → [7, 9, 7, 4] (the newly placed parcel keeps code 4: the earlier redirect does not touch it) → [7, 4, 7, 4] (the parcel with code 9 becomes 4) → [7, 4, 7, 4, 7]."
+      }
+    },
+    {
+      "inputs": [
+        [[2, 5, 6], [1, 5], [1, 6], [2, 5, 6], [2, 6, 8], [2, 8, 8], [1, 5]]
+      ],
+      "output": [8, 8, 5],
+      "explanation": {
+        "vi": "Mục đầu tiên chuyển hướng tuyến 5 khi băng còn trống nên không đổi gì. Sau đó: [5] → [5, 6] → [6, 6] → [8, 8] (tuyến 6 lúc này gồm cả hai bưu kiện) → [8, 8] (chuyển 8 sang 8 không đổi gì) → [8, 8, 5].",
+        "en": "The first entry redirects route 5 while the belt is still empty, so nothing changes. Then: [5] → [5, 6] → [6, 6] → [8, 8] (route 6 now holds both parcels) → [8, 8] (redirecting 8 to 8 changes nothing) → [8, 8, 5]."
+      }
+    },
+    {
+      "inputs": [
+        [[1, 1], [1, 2], [2, 1, 2], [2, 2, 1], [1, 2]]
+      ],
+      "output": [1, 1, 2],
+      "explanation": {
+        "vi": "[1] → [1, 2] → [2, 2] → [1, 1]: khi hai bưu kiện đã cùng mã thì chúng luôn đổi mã cùng nhau, nên chuyển 2 về 1 không khôi phục được mã ban đầu. Bưu kiện cuối đến sau với mã 2: [1, 1, 2].",
+        "en": "[1] → [1, 2] → [2, 2] → [1, 1]: once both parcels carry the same code they always change together, so redirecting 2 back to 1 does not restore the original codes. The last parcel arrives afterwards with code 2: [1, 1, 2]."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1620_E. Replace the Numbers",
+    "url": "https://codeforces.com/contest/1620/problem/E",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1620E \"Replace the Numbers\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

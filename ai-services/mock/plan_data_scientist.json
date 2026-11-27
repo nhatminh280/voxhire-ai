@@ -1,0 +1,68 @@
+{
+  "interview_brief": "# Interview Brief — Data Scientist\n\n**Role snapshot:** 15-minute conversational screen for a Data Scientist. Focus on problem framing, modelling rigor, and communicating results.\n\n## Competencies to assess (by priority)\n- **Problem framing** (0.35): translating a business question into a measurable modelling problem.\n- **Modelling & validation** (0.35): choosing approaches, avoiding leakage, validating honestly.\n- **Communication of results** (0.3): explaining findings and uncertainty to non-technical stakeholders.\n\n## Topics & questions\n### Problem framing\n- A product team asks you to 'reduce churn'. How do you turn that into a modelling problem?\n- What metric would you optimise, and why?\n\n### Modelling & validation\n- How do you guard against data leakage in your validation setup?\n- How do you decide a model is good enough to ship?\n",
+  "evaluation_brief": "# Evaluation Brief — Data Scientist\n\nScore the candidate on these observable criteria:\n- **Problem framing** (high): quality of problem framing and metric choice.\n- **Validation rigor** (high): rigor in validation and leakage avoidance.\n- **Uncertainty communication** (medium): ability to communicate uncertainty.\n- **Reasoning clarity** (medium): clarity of reasoning.\n",
+  "assignment_brief": "ASSIGNMENT DIRECTIVE → type: cognitive · mode: n/a · ai_assistant: disabled · difficulty: medium\n\nPick the right target metric and validation design for a churn-reduction modelling task.",
+  "phases": [
+    {
+      "id": "phase-1",
+      "kind": "intro",
+      "title": "Opening",
+      "questions": [
+        {
+          "id": "intro-1",
+          "text": "Walk me through a data-science project you owned end to end — from the business question to the shipped result."
+        }
+      ]
+    },
+    {
+      "id": "phase-2",
+      "kind": "quiz",
+      "title": "Knowledge checks",
+      "questions": [
+        {
+          "id": "quiz-1",
+          "text": "In one sentence: what is data leakage in a validation setup?"
+        },
+        {
+          "id": "quiz-2",
+          "text": "Quick one: precision versus recall — when would you optimise recall?"
+        }
+      ]
+    },
+    {
+      "id": "phase-3",
+      "kind": "qa",
+      "title": "Core competency Q&A",
+      "questions": [
+        {
+          "id": "qa-1",
+          "text": "A product team asks you to 'reduce churn'. How do you turn that into a modelling problem?",
+          "competency": "Problem framing"
+        },
+        {
+          "id": "qa-2",
+          "text": "How do you guard against data leakage in your validation setup?",
+          "competency": "Modelling & validation"
+        },
+        {
+          "id": "qa-3",
+          "text": "How do you explain an uncertain result to a non-technical stakeholder?",
+          "competency": "Communication of results"
+        }
+      ]
+    },
+    {
+      "id": "phase-4",
+      "kind": "wrapup",
+      "title": "Closing",
+      "questions": [
+        {
+          "id": "wrapup-1",
+          "text": "What questions do you have about the role or the team?"
+        }
+      ]
+    }
+  ],
+  "duration_minutes": 15,
+  "source": "mock"
+}

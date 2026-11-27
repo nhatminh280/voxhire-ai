@@ -1,0 +1,611 @@
+{
+  "area": "databases",
+  "questions": [
+    {
+      "id": "q-0051",
+      "version": 1,
+      "area": "databases",
+      "skill": "sql-joins",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Given the data below, how many rows does the query return?\n\n```sql\n-- customers(id, name): (1, 'An'), (2, 'Binh'), (3, 'Chi')\n-- orders(id, customer_id): (10, 1), (11, 1), (12, 2)\nSELECT c.name, o.id\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id;\n```",
+        "vi": "Với dữ liệu dưới đây, câu truy vấn trả về bao nhiêu dòng?\n\n```sql\n-- customers(id, name): (1, 'An'), (2, 'Binh'), (3, 'Chi')\n-- orders(id, customer_id): (10, 1), (11, 1), (12, 2)\nSELECT c.name, o.id\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id;\n```"
+      },
+      "options": {
+        "en": [
+          "3",
+          "4",
+          "6",
+          "9"
+        ],
+        "vi": [
+          "3",
+          "4",
+          "6",
+          "9"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "LEFT JOIN keeps every customer: An matches two orders (2 rows), Binh matches one (1 row), and Chi has no order, so it appears once with `o.id` = NULL, giving 4. Answering 3 drops Chi as an INNER JOIN would; 9 is the cross product.",
+        "vi": "LEFT JOIN giữ mọi khách hàng: An khớp hai đơn (2 dòng), Binh khớp một đơn (1 dòng), còn Chi không có đơn nên vẫn xuất hiện một lần với `o.id` = NULL, tổng là 4. Chọn 3 là bỏ mất Chi như INNER JOIN; 9 là tích Descartes."
+      },
+      "tags": [
+        "sql",
+        "joins"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0052",
+      "version": 1,
+      "area": "databases",
+      "skill": "group-by-having",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Table `emp(name, dept, salary)`. Which query lists each department whose average salary is greater than 5000, together with that average?",
+        "vi": "Bảng `emp(name, dept, salary)`. Câu truy vấn nào liệt kê các phòng ban có lương trung bình lớn hơn 5000, kèm giá trị trung bình đó?"
+      },
+      "options": {
+        "en": [
+          "`SELECT dept, AVG(salary) FROM emp WHERE AVG(salary) > 5000 GROUP BY dept;`",
+          "`SELECT dept, AVG(salary) FROM emp WHERE salary > 5000 GROUP BY dept;`",
+          "`SELECT dept, AVG(salary) FROM emp GROUP BY dept HAVING salary > 5000;`",
+          "`SELECT dept, AVG(salary) FROM emp GROUP BY dept HAVING AVG(salary) > 5000;`"
+        ],
+        "vi": [
+          "`SELECT dept, AVG(salary) FROM emp WHERE AVG(salary) > 5000 GROUP BY dept;`",
+          "`SELECT dept, AVG(salary) FROM emp WHERE salary > 5000 GROUP BY dept;`",
+          "`SELECT dept, AVG(salary) FROM emp GROUP BY dept HAVING salary > 5000;`",
+          "`SELECT dept, AVG(salary) FROM emp GROUP BY dept HAVING AVG(salary) > 5000;`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Conditions on aggregates belong in HAVING, which is evaluated after grouping. WHERE runs before grouping, so it cannot contain `AVG` (A is an error) and B averages only the rows with salary > 5000; C is an error because `salary` is neither grouped nor aggregated.",
+        "vi": "Điều kiện trên hàm tổng hợp phải đặt trong HAVING, vốn được xét sau khi nhóm. WHERE chạy trước khi nhóm nên không chứa được `AVG` (A báo lỗi), còn B chỉ tính trung bình trên các dòng có salary > 5000; C báo lỗi vì `salary` không nằm trong GROUP BY cũng không được tổng hợp."
+      },
+      "tags": [
+        "sql",
+        "aggregation"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0053",
+      "version": 1,
+      "area": "databases",
+      "skill": "acid-atomicity",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "On a single database server, a transaction debits 100 from account A and then credits 100 to account B. The server crashes after the debit statement but before COMMIT. With an ACID-compliant database, what is the state after restart and recovery?",
+        "vi": "Trên một máy chủ CSDL duy nhất, một transaction trừ 100 ở tài khoản A rồi cộng 100 vào tài khoản B. Máy chủ bị sập sau lệnh trừ tiền nhưng trước COMMIT. Với CSDL tuân thủ ACID, sau khi khởi động lại và khôi phục, trạng thái là gì?"
+      },
+      "options": {
+        "en": [
+          "Neither change survives; both accounts keep their balances from before the transaction",
+          "A stays debited and B is not credited, because the debit was already written to disk",
+          "Both changes are applied, because the transaction had already started before the crash",
+          "The transaction stays pending until an administrator commits or rolls it back by hand"
+        ],
+        "vi": [
+          "Không thay đổi nào còn lại; cả hai tài khoản giữ số dư như trước transaction",
+          "A vẫn bị trừ còn B không được cộng, vì lệnh trừ tiền đã được ghi xuống đĩa",
+          "Cả hai thay đổi đều được áp dụng, vì transaction đã bắt đầu trước khi sập",
+          "Transaction ở trạng thái chờ cho tới khi quản trị viên tự tay commit hoặc rollback"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Atomicity means a transaction is all-or-nothing: recovery discards the effects of any transaction that never committed, even if some of its changes had already reached disk. Keeping only the debit (B) is exactly the partial state that atomicity forbids.",
+        "vi": "Tính nguyên tử (atomicity) nghĩa là transaction hoặc thực hiện trọn vẹn hoặc không gì cả: khi khôi phục, CSDL huỷ tác động của mọi transaction chưa commit, kể cả khi một phần thay đổi đã xuống đĩa. Chỉ giữ lại lệnh trừ tiền (B) chính là trạng thái dở dang mà atomicity cấm."
+      },
+      "tags": [
+        "transactions",
+        "acid"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0054",
+      "version": 1,
+      "area": "databases",
+      "skill": "index-tradeoffs",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Table `users` has 10 million rows, and a frequent query filters with `WHERE email = ?`. What is the main trade-off of adding a B-tree index on `email`?",
+        "vi": "Bảng `users` có 10 triệu dòng, và một truy vấn hay dùng lọc bằng `WHERE email = ?`. Đánh đổi chính khi thêm index B-tree trên `email` là gì?"
+      },
+      "options": {
+        "en": [
+          "Lookups by email get faster, and inserts do too, because new rows are stored in sorted order",
+          "Lookups by email get faster at no storage cost, because the index holds only row pointers",
+          "Lookups by email get faster, but writes must also maintain the index, which takes extra storage",
+          "All queries on `users` get faster, including ones that never filter or sort by email"
+        ],
+        "vi": [
+          "Tra cứu theo email nhanh hơn, và insert cũng nhanh hơn vì dòng mới được lưu theo thứ tự",
+          "Tra cứu theo email nhanh hơn mà không tốn chỗ lưu trữ, vì index chỉ chứa con trỏ tới dòng",
+          "Tra cứu theo email nhanh hơn, nhưng mỗi lần ghi phải cập nhật cả index, vốn tốn thêm chỗ lưu trữ",
+          "Mọi truy vấn trên `users` đều nhanh hơn, kể cả truy vấn không lọc hay sắp xếp theo email"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "An index is a separate sorted structure that stores keys plus row pointers, so it takes disk space and every insert (or change to `email`) must update it too. It does not keep the table rows themselves sorted, and it only helps queries that can use the `email` column.",
+        "vi": "Index là một cấu trúc riêng có thứ tự, lưu khoá kèm con trỏ tới dòng, nên tốn chỗ đĩa và mỗi lần insert (hoặc đổi `email`) đều phải cập nhật nó. Index không làm bản thân các dòng trong bảng được sắp xếp, và chỉ giúp những truy vấn dùng được cột `email`."
+      },
+      "tags": [
+        "indexing",
+        "performance"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0055",
+      "version": 1,
+      "area": "databases",
+      "skill": "normalization-basics",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Table `orders(order_id, customer_id, customer_email, total)` repeats a customer's email in every one of their orders. Changing an email means updating many rows, and missing one leaves conflicting emails for the same customer. Which schema change removes the root cause of this update anomaly?",
+        "vi": "Bảng `orders(order_id, customer_id, customer_email, total)` lặp lại email của khách hàng ở mọi đơn hàng của họ. Đổi email nghĩa là phải cập nhật nhiều dòng, và sót một dòng thì cùng một khách hàng có các email mâu thuẫn nhau. Thay đổi lược đồ nào loại bỏ gốc rễ của update anomaly này?"
+      },
+      "options": {
+        "en": [
+          "Add an index on `customer_email` so an update can find every copy faster",
+          "Keep the email only in a `customers` table and reference it through `customer_id`",
+          "Move `customer_email` into a JSON column stored inside each order row",
+          "Make `customer_email` part of the primary key of the `orders` table"
+        ],
+        "vi": [
+          "Thêm index trên `customer_email` để lệnh update tìm mọi bản sao nhanh hơn",
+          "Chỉ lưu email trong bảng `customers` và tham chiếu tới nó qua `customer_id`",
+          "Chuyển `customer_email` vào một cột JSON nằm trong mỗi dòng đơn hàng",
+          "Đưa `customer_email` vào khoá chính của bảng `orders`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The email depends on the customer, not on the order, so normalizing it into a `customers` table stores each email exactly once. An index (A) only speeds up updating the copies; A, C and D all keep the duplicated data.",
+        "vi": "Email phụ thuộc vào khách hàng chứ không phụ thuộc vào đơn hàng, nên chuẩn hoá nó sang bảng `customers` giúp mỗi email chỉ được lưu đúng một lần. Index (A) chỉ giúp cập nhật các bản sao nhanh hơn; A, C và D đều vẫn giữ dữ liệu trùng lặp."
+      },
+      "tags": [
+        "normalization",
+        "schema-design"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0056",
+      "version": 1,
+      "area": "databases",
+      "skill": "outer-join-filtering",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Which names does this query return (in any order)?\n\n```sql\n-- customers(id, name): (1, 'An'), (2, 'Binh'), (3, 'Chi')\n-- orders(id, customer_id, status): (10, 1, 'paid'), (11, 2, 'cancelled')\nSELECT c.name\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid';\n```",
+        "vi": "Câu truy vấn này trả về những tên nào (không xét thứ tự)?\n\n```sql\n-- customers(id, name): (1, 'An'), (2, 'Binh'), (3, 'Chi')\n-- orders(id, customer_id, status): (10, 1, 'paid'), (11, 2, 'cancelled')\nSELECT c.name\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid';\n```"
+      },
+      "options": {
+        "en": [
+          "An",
+          "An, Binh, Chi",
+          "An, Chi",
+          "An, Binh"
+        ],
+        "vi": [
+          "An",
+          "An, Binh, Chi",
+          "An, Chi",
+          "An, Binh"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "For Chi the LEFT JOIN produces `o.status` = NULL, and `NULL = 'paid'` is not true, so WHERE drops that row just as it drops Binh's cancelled order; a WHERE filter on the right table turns the LEFT JOIN into an inner join. Putting `AND o.status = 'paid'` in the ON clause instead would return all three names.",
+        "vi": "Với Chi, LEFT JOIN cho `o.status` = NULL, mà `NULL = 'paid'` không đúng nên WHERE loại dòng đó, giống như loại đơn bị huỷ của Binh; lọc cột của bảng bên phải trong WHERE biến LEFT JOIN thành inner join. Nếu đưa `AND o.status = 'paid'` vào mệnh đề ON thì kết quả sẽ có cả ba tên."
+      },
+      "tags": [
+        "sql",
+        "joins",
+        "null"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0057",
+      "version": 1,
+      "area": "databases",
+      "skill": "aggregate-null-handling",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What does this query return?\n\n```sql\n-- t(dept, bonus): ('A', 100), ('A', NULL), ('A', 100), ('B', NULL)\nSELECT dept, COUNT(*), COUNT(bonus), COUNT(DISTINCT bonus)\nFROM t\nGROUP BY dept\nORDER BY dept;\n```",
+        "vi": "Câu truy vấn này trả về gì?\n\n```sql\n-- t(dept, bonus): ('A', 100), ('A', NULL), ('A', 100), ('B', NULL)\nSELECT dept, COUNT(*), COUNT(bonus), COUNT(DISTINCT bonus)\nFROM t\nGROUP BY dept\nORDER BY dept;\n```"
+      },
+      "options": {
+        "en": [
+          "`A: 3, 3, 2` and `B: 1, 1, 1`",
+          "`A: 2, 2, 1` and `B: 0, 0, 0`",
+          "`A: 3, 2, 1` and `B: 1, 0, 0`",
+          "`A: 3, 2, 1` and no row for `B`"
+        ],
+        "vi": [
+          "`A: 3, 3, 2` và `B: 1, 1, 1`",
+          "`A: 2, 2, 1` và `B: 0, 0, 0`",
+          "`A: 3, 2, 1` và `B: 1, 0, 0`",
+          "`A: 3, 2, 1` và không có dòng nào cho `B`"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "`COUNT(*)` counts rows, while `COUNT(bonus)` and `COUNT(DISTINCT bonus)` skip NULLs, so group A gives 3, 2, 1. Group B still exists because it has a row; its NULL bonus is simply not counted, giving 1, 0, 0.",
+        "vi": "`COUNT(*)` đếm số dòng, còn `COUNT(bonus)` và `COUNT(DISTINCT bonus)` bỏ qua NULL, nên nhóm A cho 3, 2, 1. Nhóm B vẫn tồn tại vì có một dòng; bonus NULL của nó chỉ đơn giản là không được đếm, cho 1, 0, 0."
+      },
+      "tags": [
+        "sql",
+        "aggregation",
+        "null"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0058",
+      "version": 1,
+      "area": "databases",
+      "skill": "composite-index",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A table has a B-tree index on `(last_name, first_name)`: entries are sorted by `last_name`, then by `first_name`. For which WHERE clause do the matching index entries, for any data, always form one contiguous run that contains only matching entries, so the index can seek to the first one and read straight through?",
+        "vi": "Một bảng có index B-tree trên `(last_name, first_name)`: các mục được sắp theo `last_name`, rồi theo `first_name`. Với mệnh đề WHERE nào thì các mục index khớp điều kiện, với mọi dữ liệu, luôn nằm liền thành một dải chỉ gồm các mục khớp, để index có thể seek tới mục đầu tiên rồi đọc thẳng một mạch?"
+      },
+      "options": {
+        "en": [
+          "`WHERE first_name = 'Lan'`",
+          "`WHERE last_name LIKE '%uyen'`",
+          "`WHERE last_name > 'N' AND first_name = 'Lan'`",
+          "`WHERE last_name = 'Nguyen' AND first_name >= 'L'`"
+        ],
+        "vi": [
+          "`WHERE first_name = 'Lan'`",
+          "`WHERE last_name LIKE '%uyen'`",
+          "`WHERE last_name > 'N' AND first_name = 'Lan'`",
+          "`WHERE last_name = 'Nguyen' AND first_name >= 'L'`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "With equality on the leading column, the `'Nguyen'` entries are adjacent and sorted by `first_name`, so `first_name >= 'L'` is one tail of that block. In A and C the `first_name` matches are scattered across different last names (in C only the leading column's range is contiguous), and a leading `%` wildcard (B) gives no starting point in the sort order.",
+        "vi": "Khi cột đứng đầu so sánh bằng, các mục `'Nguyen'` nằm cạnh nhau và được sắp theo `first_name`, nên `first_name >= 'L'` là một đoạn đuôi liền của khối đó. Ở A và C, các mục khớp `first_name` nằm rải rác qua nhiều họ khác nhau (ở C chỉ dải của cột đứng đầu là liền), còn ký tự đại diện `%` ở đầu (B) không cho điểm bắt đầu nào trong thứ tự sắp xếp."
+      },
+      "tags": [
+        "indexing",
+        "b-tree"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0059",
+      "version": 1,
+      "area": "databases",
+      "skill": "n-plus-one-queries",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "`users.id` is the primary key. Each `db.query` call sends exactly one SQL statement and nothing is cached. If the first query returns 50 posts, how many statements does this code send, and which change reduces that number the most?\n\n```python\nposts = db.query(\"SELECT id, title, author_id FROM posts ORDER BY id LIMIT 50\")\nfor p in posts:\n    rows = db.query(\"SELECT name FROM users WHERE id = %s\", (p.author_id,))\n    print(p.title, rows[0].name)\n```",
+        "vi": "`users.id` là khoá chính. Mỗi lần gọi `db.query` gửi đúng một câu SQL và không có cache. Nếu truy vấn đầu tiên trả về 50 bài viết, đoạn code gửi bao nhiêu câu lệnh, và thay đổi nào giảm con số đó nhiều nhất?\n\n```python\nposts = db.query(\"SELECT id, title, author_id FROM posts ORDER BY id LIMIT 50\")\nfor p in posts:\n    rows = db.query(\"SELECT name FROM users WHERE id = %s\", (p.author_id,))\n    print(p.title, rows[0].name)\n```"
+      },
+      "options": {
+        "en": [
+          "50 statements; raise the connection pool size so the lookups run in parallel",
+          "51 statements; load all needed authors in one query (a JOIN or `WHERE id IN (...)`)",
+          "51 statements; add an index on `users.id`, the column used in every lookup",
+          "2 statements; the driver merges the repeated lookups into one batch on its own"
+        ],
+        "vi": [
+          "50 câu lệnh; tăng kích thước connection pool để các lần tra cứu chạy song song",
+          "51 câu lệnh; lấy tất cả tác giả cần thiết trong một truy vấn (JOIN hoặc `WHERE id IN (...)`)",
+          "51 câu lệnh; thêm index trên `users.id`, cột được dùng trong mỗi lần tra cứu",
+          "2 câu lệnh; driver tự gộp các lần tra cứu lặp lại thành một batch"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "This is the N+1 pattern: 1 query for the posts plus 1 per post gives 51 round trips, and fetching the authors with a JOIN or a single `IN` query cuts that to 1-2. `users.id` is already indexed as the primary key, and a bigger pool only parallelizes the same 50 lookups without reducing their count.",
+        "vi": "Đây là mẫu N+1: 1 truy vấn lấy bài viết cộng 1 truy vấn cho mỗi bài, tổng 51 lượt gọi, còn lấy tác giả bằng JOIN hoặc một truy vấn `IN` duy nhất sẽ giảm còn 1-2. `users.id` đã có index vì là khoá chính, còn pool lớn hơn chỉ chạy song song đúng 50 lần tra cứu đó chứ không giảm số lượng."
+      },
+      "tags": [
+        "orm",
+        "performance"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0060",
+      "version": 1,
+      "area": "databases",
+      "skill": "sql-vs-nosql",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Judged by how naturally the data model and access pattern fit, which workload is the strongest fit for a document database (such as MongoDB) rather than a relational database?",
+        "vi": "Xét theo mức độ phù hợp tự nhiên của mô hình dữ liệu và cách truy cập, workload nào hợp với document database (như MongoDB) hơn hẳn so với relational database?"
+      },
+      "options": {
+        "en": [
+          "A product catalog where each category has different attributes, items are read whole by id, and no transaction spans several items",
+          "A double-entry ledger where every transfer must update several accounts atomically and auditors run ad-hoc join reports",
+          "A staffing tool with many-to-many links between employees, projects and skills, queried in many different combinations",
+          "A booking system where one reservation must atomically take seats on several flight legs under strict consistency"
+        ],
+        "vi": [
+          "Danh mục sản phẩm mà mỗi loại có thuộc tính khác nhau, mỗi sản phẩm được đọc trọn theo id, và không transaction nào trải trên nhiều sản phẩm",
+          "Sổ cái kế toán kép mà mỗi lần chuyển tiền phải cập nhật nhiều tài khoản một cách nguyên tử và kiểm toán viên chạy báo cáo join tuỳ ý",
+          "Công cụ phân bổ nhân sự với quan hệ nhiều-nhiều giữa nhân viên, dự án và kỹ năng, được truy vấn theo rất nhiều tổ hợp",
+          "Hệ thống đặt vé mà một lượt đặt phải giữ chỗ trên nhiều chặng bay một cách nguyên tử, với nhất quán chặt chẽ"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Self-contained records with a varying shape, fetched whole by key, map directly onto documents and need neither joins nor cross-record transactions. The other three rely on multi-row atomic updates or many-to-many joins, which relational databases model and enforce natively.",
+        "vi": "Các bản ghi độc lập, cấu trúc thay đổi theo từng loại, được lấy trọn theo khoá, ánh xạ thẳng thành document và không cần join hay transaction xuyên bản ghi. Ba phương án còn lại dựa vào cập nhật nguyên tử nhiều dòng hoặc join nhiều-nhiều, thứ mà relational database mô hình hoá và bảo đảm sẵn."
+      },
+      "tags": [
+        "nosql",
+        "data-modeling"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0061",
+      "version": 1,
+      "area": "databases",
+      "skill": "lost-update",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "Two sessions run at PostgreSQL's default READ COMMITTED level. Each reads the stock, subtracts 1 in application code, and writes the result back. They interleave like this:\n\n```sql\n-- items: (id = 1, stock = 10)\n/* T1 */ BEGIN;\n/* T1 */ SELECT stock FROM items WHERE id = 1;  -- 10\n/* T2 */ BEGIN;\n/* T2 */ SELECT stock FROM items WHERE id = 1;  -- 10\n/* T1 */ UPDATE items SET stock = 9 WHERE id = 1;\n/* T1 */ COMMIT;\n/* T2 */ UPDATE items SET stock = 9 WHERE id = 1;\n/* T2 */ COMMIT;\n```\n\nThe final stock is 9 instead of 8. Keeping the same order of steps, which single change makes the final stock 8?",
+        "vi": "Hai phiên chạy ở mức READ COMMITTED mặc định của PostgreSQL. Mỗi phiên đọc tồn kho, trừ 1 trong code ứng dụng rồi ghi kết quả lại. Chúng xen kẽ như sau:\n\n```sql\n-- items: (id = 1, stock = 10)\n/* T1 */ BEGIN;\n/* T1 */ SELECT stock FROM items WHERE id = 1;  -- 10\n/* T2 */ BEGIN;\n/* T2 */ SELECT stock FROM items WHERE id = 1;  -- 10\n/* T1 */ UPDATE items SET stock = 9 WHERE id = 1;\n/* T1 */ COMMIT;\n/* T2 */ UPDATE items SET stock = 9 WHERE id = 1;\n/* T2 */ COMMIT;\n```\n\nTồn kho cuối cùng là 9 thay vì 8. Giữ nguyên thứ tự các bước, thay đổi duy nhất nào làm tồn kho cuối cùng thành 8?"
+      },
+      "options": {
+        "en": [
+          "Run both sessions at READ UNCOMMITTED so each sees the other's change sooner",
+          "Add a unique index on `items.id` so the two updates cannot collide",
+          "Write `UPDATE items SET stock = stock - 1 WHERE id = 1` instead of a fixed value",
+          "Enable autocommit so every statement is committed as soon as it runs"
+        ],
+        "vi": [
+          "Chạy cả hai phiên ở READ UNCOMMITTED để mỗi phiên thấy thay đổi của phiên kia sớm hơn",
+          "Thêm unique index trên `items.id` để hai lệnh update không thể va nhau",
+          "Viết `UPDATE items SET stock = stock - 1 WHERE id = 1` thay cho giá trị cố định",
+          "Bật autocommit để mỗi câu lệnh được commit ngay khi chạy xong"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "This is a lost update: T2 writes a value computed from a stale read. With `stock = stock - 1`, T2's UPDATE runs after T1 has committed, so at READ COMMITTED it works on the latest committed row (9) and writes 8. READ UNCOMMITTED behaves like READ COMMITTED in PostgreSQL (and T2 read before T1 wrote anyway), while autocommit or an index does not change the stale value T2 writes.",
+        "vi": "Đây là lost update: T2 ghi một giá trị tính từ lần đọc đã cũ. Với `stock = stock - 1`, lệnh UPDATE của T2 chạy sau khi T1 đã commit, nên ở READ COMMITTED nó làm việc trên dòng mới nhất đã commit (9) và ghi 8. READ UNCOMMITTED trong PostgreSQL hoạt động như READ COMMITTED (vả lại T2 đã đọc trước khi T1 ghi), còn autocommit hay index không thay đổi giá trị cũ mà T2 ghi."
+      },
+      "tags": [
+        "transactions",
+        "concurrency",
+        "isolation-levels"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0062",
+      "version": 1,
+      "area": "databases",
+      "skill": "query-plan-selectivity",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "Table `orders` has 1,000,000 rows and a B-tree index on `status`. Statistics are up to date (`ANALYZE` just ran). PostgreSQL produces this plan:\n\n```sql\nEXPLAIN SELECT * FROM orders WHERE status = 'done';\n--  Seq Scan on orders  (cost=0.00..20834.00 rows=970000 width=72)\n--    Filter: (status = 'done'::text)\n```\n\nWhy does the planner not use the index?",
+        "vi": "Bảng `orders` có 1.000.000 dòng và một index B-tree trên `status`. Thống kê đã được cập nhật (vừa chạy `ANALYZE`). PostgreSQL đưa ra plan sau:\n\n```sql\nEXPLAIN SELECT * FROM orders WHERE status = 'done';\n--  Seq Scan on orders  (cost=0.00..20834.00 rows=970000 width=72)\n--    Filter: (status = 'done'::text)\n```\n\nVì sao planner không dùng index?"
+      },
+      "options": {
+        "en": [
+          "The index must be rebuilt with `REINDEX` after large inserts before the planner may use it again",
+          "B-tree indexes serve only range conditions such as `<` and `>`; text equality needs a hash index",
+          "PostgreSQL uses an index only when the query also sorts by the indexed column (`ORDER BY status`)",
+          "About 97% of rows match, so one sequential pass is cheaper than ~970,000 index lookups with random reads"
+        ],
+        "vi": [
+          "Index phải được dựng lại bằng `REINDEX` sau các đợt insert lớn thì planner mới được dùng lại",
+          "Index B-tree chỉ phục vụ điều kiện khoảng như `<` và `>`; so sánh bằng trên text cần hash index",
+          "PostgreSQL chỉ dùng index khi truy vấn đồng thời sắp xếp theo cột được index (`ORDER BY status`)",
+          "Khoảng 97% số dòng khớp, nên đọc tuần tự một lượt rẻ hơn ~970.000 lần tra index kèm đọc ngẫu nhiên"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "The estimate `rows=970000` shows the predicate has very low selectivity; when most of the table qualifies, one sequential read beats jumping between index and table for almost every row, so the cost-based planner picks Seq Scan. B-trees handle equality fine, stay usable after inserts without REINDEX, and do not require ORDER BY.",
+        "vi": "Ước lượng `rows=970000` cho thấy điều kiện có độ chọn lọc (selectivity) rất thấp; khi phần lớn bảng thoả điều kiện, đọc tuần tự một lượt rẻ hơn nhảy qua lại giữa index và bảng cho gần như mọi dòng, nên planner dựa trên chi phí chọn Seq Scan. B-tree xử lý tốt phép so sánh bằng, vẫn dùng được sau insert mà không cần REINDEX, và không đòi hỏi ORDER BY."
+      },
+      "tags": [
+        "query-plan",
+        "indexing",
+        "postgresql"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0063",
+      "version": 1,
+      "area": "databases",
+      "skill": "normal-forms-bcnf",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "Relation `Training(member_id, sport, coach)`. Each coach coaches exactly one sport (a sport can have several coaches), and for each sport a member has exactly one coach. So the functional dependencies are `{member_id, sport} → coach` and `coach → sport`. Which statement is correct?",
+        "vi": "Quan hệ `Training(member_id, sport, coach)`. Mỗi huấn luyện viên chỉ dạy đúng một môn (một môn có thể có nhiều huấn luyện viên), và với mỗi môn, một hội viên có đúng một huấn luyện viên. Vậy các phụ thuộc hàm là `{member_id, sport} → coach` và `coach → sport`. Phát biểu nào đúng?"
+      },
+      "options": {
+        "en": [
+          "It violates 2NF, because `coach` depends on only part of a candidate key",
+          "It is in 2NF but violates 3NF, because of a transitive dependency through `coach`",
+          "It is in 3NF but not in BCNF, because `coach → sport` holds and `coach` is not a superkey",
+          "It is in BCNF, because every attribute belongs to at least one candidate key"
+        ],
+        "vi": [
+          "Vi phạm 2NF, vì `coach` chỉ phụ thuộc vào một phần của khoá ứng viên",
+          "Đạt 2NF nhưng vi phạm 3NF, vì có phụ thuộc bắc cầu qua `coach`",
+          "Đạt 3NF nhưng không đạt BCNF, vì có `coach → sport` mà `coach` không phải siêu khoá",
+          "Đạt BCNF, vì mọi thuộc tính đều thuộc ít nhất một khoá ứng viên"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "The candidate keys are `{member_id, sport}` and `{member_id, coach}`, so every attribute is prime and the relation satisfies 2NF and 3NF, which only restrict dependencies of non-prime attributes. BCNF additionally requires every determinant to be a superkey, and `coach` is not, so D mistakes the 3NF condition for BCNF.",
+        "vi": "Các khoá ứng viên là `{member_id, sport}` và `{member_id, coach}`, nên mọi thuộc tính đều là thuộc tính khoá và quan hệ đạt 2NF, 3NF, vốn chỉ ràng buộc phụ thuộc của thuộc tính không khoá. BCNF đòi thêm mọi vế trái của phụ thuộc hàm phải là siêu khoá, mà `coach` thì không, nên D nhầm điều kiện của 3NF thành BCNF."
+      },
+      "tags": [
+        "normalization",
+        "functional-dependencies"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0064",
+      "version": 1,
+      "area": "databases",
+      "skill": "write-skew",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "Rule: at least one doctor must stay on call. Each session runs the logic \"if at least 2 doctors are active, mark myself inactive\". Both use REPEATABLE READ in PostgreSQL and interleave like this:\n\n```sql\n-- on_call(doctor, active): ('an', true), ('binh', true)\n/* T1 */ BEGIN ISOLATION LEVEL REPEATABLE READ;\n/* T2 */ BEGIN ISOLATION LEVEL REPEATABLE READ;\n/* T1 */ SELECT count(*) FROM on_call WHERE active;  -- 2\n/* T2 */ SELECT count(*) FROM on_call WHERE active;  -- 2\n/* T1 */ UPDATE on_call SET active = false WHERE doctor = 'an';\n/* T2 */ UPDATE on_call SET active = false WHERE doctor = 'binh';\n/* T1 */ COMMIT;\n/* T2 */ COMMIT;\n```\n\nWhat happens?",
+        "vi": "Quy tắc: luôn phải có ít nhất một bác sĩ trực. Mỗi phiên chạy logic \"nếu có ít nhất 2 bác sĩ đang trực thì đánh dấu mình nghỉ\". Cả hai dùng REPEATABLE READ trong PostgreSQL và xen kẽ như sau:\n\n```sql\n-- on_call(doctor, active): ('an', true), ('binh', true)\n/* T1 */ BEGIN ISOLATION LEVEL REPEATABLE READ;\n/* T2 */ BEGIN ISOLATION LEVEL REPEATABLE READ;\n/* T1 */ SELECT count(*) FROM on_call WHERE active;  -- 2\n/* T2 */ SELECT count(*) FROM on_call WHERE active;  -- 2\n/* T1 */ UPDATE on_call SET active = false WHERE doctor = 'an';\n/* T2 */ UPDATE on_call SET active = false WHERE doctor = 'binh';\n/* T1 */ COMMIT;\n/* T2 */ COMMIT;\n```\n\nĐiều gì xảy ra?"
+      },
+      "options": {
+        "en": [
+          "Both transactions commit successfully, leaving no doctor on call",
+          "T2's UPDATE waits for T1, then fails with a serialization error after T1 commits",
+          "T2's COMMIT fails, because the count it read is no longer current",
+          "PostgreSQL detects a deadlock between the two UPDATEs and aborts one of them"
+        ],
+        "vi": [
+          "Cả hai transaction đều commit thành công, không còn bác sĩ nào trực",
+          "UPDATE của T2 chờ T1, rồi báo lỗi serialization sau khi T1 commit",
+          "COMMIT của T2 thất bại, vì số đếm nó đã đọc không còn đúng",
+          "PostgreSQL phát hiện deadlock giữa hai lệnh UPDATE và huỷ một transaction"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "This is write skew: the transactions update different rows, so there is no write-write conflict, and REPEATABLE READ (snapshot isolation) does not track that each decision was based on rows the other one changed. SERIALIZABLE would abort one of them, roughly as C describes; B only happens when both update the same row.",
+        "vi": "Đây là write skew: hai transaction cập nhật hai dòng khác nhau nên không có xung đột ghi-ghi, và REPEATABLE READ (snapshot isolation) không theo dõi việc quyết định của mỗi bên dựa trên dòng mà bên kia đã sửa. SERIALIZABLE sẽ huỷ một trong hai, gần giống mô tả ở C; B chỉ xảy ra khi cả hai cùng cập nhật một dòng."
+      },
+      "tags": [
+        "transactions",
+        "isolation-levels",
+        "concurrency"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0065",
+      "version": 1,
+      "area": "databases",
+      "skill": "join-fan-out",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "What values does this query return for order 1?\n\n```sql\n-- orders(id): 1\n-- items(order_id, price): (1, 10), (1, 20)\n-- payments(order_id, amount): (1, 5), (1, 10), (1, 15)\nSELECT o.id, SUM(i.price) AS items_total, SUM(p.amount) AS paid\nFROM orders o\nJOIN items i ON i.order_id = o.id\nJOIN payments p ON p.order_id = o.id\nGROUP BY o.id;\n```",
+        "vi": "Câu truy vấn này trả về giá trị gì cho đơn hàng 1?\n\n```sql\n-- orders(id): 1\n-- items(order_id, price): (1, 10), (1, 20)\n-- payments(order_id, amount): (1, 5), (1, 10), (1, 15)\nSELECT o.id, SUM(i.price) AS items_total, SUM(p.amount) AS paid\nFROM orders o\nJOIN items i ON i.order_id = o.id\nJOIN payments p ON p.order_id = o.id\nGROUP BY o.id;\n```"
+      },
+      "options": {
+        "en": [
+          "`items_total = 30, paid = 30`",
+          "`items_total = 90, paid = 60`",
+          "`items_total = 60, paid = 90`",
+          "`items_total = 30, paid = 60`"
+        ],
+        "vi": [
+          "`items_total = 30, paid = 30`",
+          "`items_total = 90, paid = 60`",
+          "`items_total = 60, paid = 90`",
+          "`items_total = 30, paid = 60`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Both joins match on `order_id`, so the single order expands to 2 × 3 = 6 rows: each item price appears 3 times (30 × 3 = 90) and each payment appears 2 times (30 × 2 = 60). To get 30 and 30, aggregate each child table in its own subquery or CTE before joining.",
+        "vi": "Cả hai phép join đều khớp theo `order_id`, nên một đơn hàng nở thành 2 × 3 = 6 dòng: mỗi giá sản phẩm xuất hiện 3 lần (30 × 3 = 90) và mỗi khoản thanh toán xuất hiện 2 lần (30 × 2 = 60). Muốn ra 30 và 30, hãy tổng hợp từng bảng con trong subquery hoặc CTE riêng rồi mới join."
+      },
+      "tags": [
+        "sql",
+        "joins",
+        "aggregation"
+      ],
+      "est_seconds": 135,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}

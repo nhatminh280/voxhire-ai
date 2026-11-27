@@ -1,0 +1,8 @@
+# Âm thanh và kết quả chạy: chỉ ở máy local, không commit
+data/
+runs/
+
+# Bộ thu âm: môi trường ảo
+recorder/.venv/
+recorder/__pycache__/
+recorder/.pytest_cache/

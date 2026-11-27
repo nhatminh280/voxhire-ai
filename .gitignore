@@ -32,3 +32,8 @@ frontend/public/vendor/
 
 # Local scratch
 tmp/
+
+# AI service (ai-services) — local and runtime files
+.local/
+ai-services/logs/
+ai-services/evaluation/qa_flow/out/

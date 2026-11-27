@@ -1,0 +1,490 @@
+{
+  "area": "networking",
+  "questions": [
+    {
+      "id": "q-0090",
+      "version": 1,
+      "area": "networking",
+      "skill": "tcp-vs-udp",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A voice-call app sends a small audio packet every 20 ms. Why do real-time apps like this usually carry audio over UDP rather than TCP?",
+        "vi": "Một ứng dụng gọi thoại gửi một gói âm thanh nhỏ mỗi 20 ms. Vì sao các ứng dụng thời gian thực như vậy thường truyền âm thanh qua UDP thay vì TCP?"
+      },
+      "options": {
+        "en": [
+          "UDP encrypts every datagram by default, which keeps the call content private",
+          "With TCP, a lost packet delays later ones until resent; late audio is useless",
+          "UDP guarantees in-order delivery, which smooth audio playback relies on",
+          "TCP cannot carry binary payloads such as the compressed audio frames a call uses"
+        ],
+        "vi": [
+          "UDP mặc định mã hoá mọi datagram nên nội dung cuộc gọi được giữ bí mật",
+          "Với TCP, một gói mất làm trễ các gói sau tới khi gửi lại; âm thanh đến trễ thì vô dụng",
+          "UDP đảm bảo giao đúng thứ tự, điều mà phát âm thanh mượt cần có",
+          "TCP không mang được dữ liệu nhị phân như các khung âm thanh đã nén mà cuộc gọi dùng"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "TCP is reliable and ordered, so one lost packet holds back everything after it until it is retransmitted (head-of-line blocking); for live audio it is better to just skip the lost packet. UDP itself provides neither encryption nor ordering, and TCP carries arbitrary bytes.",
+        "vi": "TCP tin cậy và giữ thứ tự, nên một gói mất sẽ chặn mọi dữ liệu phía sau cho tới khi được truyền lại (head-of-line blocking); với âm thanh trực tiếp, bỏ qua gói mất thì tốt hơn. Bản thân UDP không mã hoá cũng không đảm bảo thứ tự, còn TCP chở được byte bất kỳ."
+      },
+      "tags": [
+        "tcp",
+        "udp",
+        "real-time"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0091",
+      "version": 1,
+      "area": "networking",
+      "skill": "tcp-handshake",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A client sends a SYN to a server port where a process is listening and willing to accept. Which sequence completes the TCP three-way handshake?",
+        "vi": "Client gửi SYN tới một cổng trên server có tiến trình đang lắng nghe và sẵn sàng chấp nhận. Chuỗi nào hoàn tất bắt tay ba bước của TCP?"
+      },
+      "options": {
+        "en": [
+          "Client SYN → server ACK → client SYN",
+          "Client SYN → server SYN → client FIN",
+          "Client SYN → server SYN-ACK → client ACK",
+          "Client SYN → server RST → client ACK"
+        ],
+        "vi": [
+          "Client gửi SYN → server gửi ACK → client gửi SYN",
+          "Client gửi SYN → server gửi SYN → client gửi FIN",
+          "Client gửi SYN → server gửi SYN-ACK → client gửi ACK",
+          "Client gửi SYN → server gửi RST → client gửi ACK"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Each side must send its own SYN and have it acknowledged: the server combines its SYN with the ACK of the client's SYN (SYN-ACK), and the client's final ACK confirms the server's SYN. RST refuses a connection, and FIN closes one rather than opening it.",
+        "vi": "Mỗi bên phải gửi SYN của mình và được xác nhận: server gộp SYN của nó với ACK cho SYN của client (SYN-ACK), rồi ACK cuối của client xác nhận SYN của server. RST là từ chối kết nối, còn FIN dùng để đóng chứ không phải mở kết nối."
+      },
+      "tags": [
+        "tcp",
+        "handshake"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0092",
+      "version": 1,
+      "area": "networking",
+      "skill": "dns-resolution",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "On a Linux server, `ping 10.0.0.5` gets replies, but `ping db.internal` prints \"Name or service not known\". `db.internal` is supposed to point to 10.0.0.5. Which part is most likely failing?",
+        "vi": "Trên một server Linux, `ping 10.0.0.5` nhận được phản hồi, nhưng `ping db.internal` báo \"Name or service not known\". `db.internal` lẽ ra trỏ tới 10.0.0.5. Thành phần nào nhiều khả năng đang lỗi nhất?"
+      },
+      "options": {
+        "en": [
+          "Name resolution (DNS) for `db.internal`",
+          "IP routing between the two machines",
+          "The firewall on 10.0.0.5 blocking ICMP",
+          "The TLS certificate of `db.internal`"
+        ],
+        "vi": [
+          "Phân giải tên (DNS) cho `db.internal`",
+          "Định tuyến IP giữa hai máy",
+          "Firewall trên 10.0.0.5 chặn ICMP",
+          "Chứng chỉ TLS của `db.internal`"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Pinging the IP works, so routing and ICMP to 10.0.0.5 are fine; the error appears only when a name has to be translated into an address, so name resolution (DNS or /etc/hosts) is what fails. `ping` does not use TLS at all.",
+        "vi": "Ping bằng IP chạy được nên định tuyến và ICMP tới 10.0.0.5 vẫn ổn; lỗi chỉ xuất hiện khi phải đổi tên thành địa chỉ, tức khâu phân giải tên (DNS hoặc /etc/hosts) đang hỏng. `ping` hoàn toàn không dùng TLS."
+      },
+      "tags": [
+        "dns",
+        "troubleshooting"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0093",
+      "version": 1,
+      "area": "networking",
+      "skill": "ports-and-sockets",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Two browser tabs on your laptop (IP 192.168.1.20) each open a TCP connection to the same server `203.0.113.5:443` at the same time. What lets the laptop and the server tell the two connections apart?",
+        "vi": "Hai tab trình duyệt trên laptop của bạn (IP 192.168.1.20) cùng lúc mở hai kết nối TCP tới cùng một server `203.0.113.5:443`. Điều gì giúp laptop và server phân biệt hai kết nối này?"
+      },
+      "options": {
+        "en": [
+          "The server listens on a separate port for each tab",
+          "The router gives each tab its own IP address",
+          "The TCP sequence numbers, which serve as the connection ID",
+          "Each connection uses a different source port on the laptop"
+        ],
+        "vi": [
+          "Server lắng nghe trên một cổng riêng cho mỗi tab",
+          "Router cấp cho mỗi tab một địa chỉ IP riêng",
+          "Sequence number của TCP, vốn đóng vai trò mã kết nối",
+          "Mỗi kết nối dùng một source port khác nhau trên laptop"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "A TCP connection is identified by the 4-tuple (source IP, source port, destination IP, destination port); the OS picks a different ephemeral source port for each connection, so the tuples differ. The server keeps one listening port (443) for all clients, and sequence numbers count bytes rather than identify connections.",
+        "vi": "Một kết nối TCP được định danh bằng bộ bốn (IP nguồn, cổng nguồn, IP đích, cổng đích); hệ điều hành chọn một ephemeral port nguồn khác nhau cho mỗi kết nối nên bộ bốn khác nhau. Server chỉ dùng một cổng lắng nghe (443) cho mọi client, còn sequence number dùng để đánh số byte chứ không định danh kết nối."
+      },
+      "tags": [
+        "ports",
+        "tcp"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0094",
+      "version": 1,
+      "area": "networking",
+      "skill": "http1-vs-http2",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A team moves its REST API from HTTP/1.1 to HTTP/2 without changing any application code. Which statement about the change is correct?",
+        "vi": "Một nhóm chuyển REST API từ HTTP/1.1 sang HTTP/2 mà không sửa dòng code ứng dụng nào. Phát biểu nào về thay đổi này là đúng?"
+      },
+      "options": {
+        "en": [
+          "HTTP/2 runs over UDP instead of TCP, so the TCP handshake and its round trip disappear",
+          "Methods and status codes are redefined, so clients must switch to new request verbs",
+          "Semantics stay the same; messages become binary frames multiplexed on one connection",
+          "Responses on one connection must still return in request order, as with HTTP/1.1 pipelining"
+        ],
+        "vi": [
+          "HTTP/2 chạy trên UDP thay vì TCP nên bỏ hẳn được bước bắt tay TCP và lượt khứ hồi của nó",
+          "Method và status code được định nghĩa lại nên client phải đổi sang động từ request mới",
+          "Ngữ nghĩa giữ nguyên; message trở thành các frame nhị phân multiplex trên một kết nối",
+          "Các response trên một kết nối vẫn phải trả về đúng thứ tự request, giống pipelining của HTTP/1.1"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "HTTP/2 keeps HTTP semantics (methods, headers, status codes) and changes only the wire format: binary frames on independent streams, so many requests share one TCP connection and responses can interleave in any order. Running over UDP is HTTP/3 (QUIC), and strictly ordered responses is the HTTP/1.1 pipelining limitation that HTTP/2 removes.",
+        "vi": "HTTP/2 giữ nguyên ngữ nghĩa HTTP (method, header, status code) và chỉ đổi cách đóng gói trên đường truyền: frame nhị phân trên các stream độc lập, nên nhiều request dùng chung một kết nối TCP và response có thể xen kẽ theo thứ tự bất kỳ. Chạy trên UDP là HTTP/3 (QUIC), còn trả response đúng thứ tự là giới hạn của pipelining HTTP/1.1 mà HTTP/2 đã bỏ."
+      },
+      "tags": [
+        "http",
+        "http2"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0095",
+      "version": 1,
+      "area": "networking",
+      "skill": "ip-subnetting",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A host has the address `192.168.10.77/26`. What is its network address, and how many usable host addresses does the subnet have (excluding the network and broadcast addresses)?",
+        "vi": "Một máy có địa chỉ `192.168.10.77/26`. Địa chỉ mạng của nó là gì, và subnet này có bao nhiêu địa chỉ dùng được cho host (không tính địa chỉ mạng và địa chỉ broadcast)?"
+      },
+      "options": {
+        "en": [
+          "`192.168.10.64`, 62 usable hosts",
+          "`192.168.10.0`, 62 usable hosts",
+          "`192.168.10.64`, 64 usable hosts",
+          "`192.168.10.0`, 254 usable hosts"
+        ],
+        "vi": [
+          "`192.168.10.64`, 62 địa chỉ host dùng được",
+          "`192.168.10.0`, 62 địa chỉ host dùng được",
+          "`192.168.10.64`, 64 địa chỉ host dùng được",
+          "`192.168.10.0`, 254 địa chỉ host dùng được"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "/26 leaves 6 host bits, so each block has 2^6 = 64 addresses starting at multiples of 64; .77 falls in .64–.127, giving network .64 and broadcast .127, hence 64 − 2 = 62 usable. Choosing .0 or 254 treats the mask as /24, and 64 forgets to subtract the network and broadcast addresses.",
+        "vi": "/26 để lại 6 bit host nên mỗi khối có 2^6 = 64 địa chỉ, bắt đầu tại bội số của 64; .77 thuộc khối .64–.127 nên địa chỉ mạng là .64, broadcast là .127, còn 64 − 2 = 62 địa chỉ dùng được. Chọn .0 hoặc 254 là coi mask như /24, còn chọn 64 là quên trừ địa chỉ mạng và broadcast."
+      },
+      "tags": [
+        "ip",
+        "subnetting"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0096",
+      "version": 1,
+      "area": "networking",
+      "skill": "latency-vs-bandwidth",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A mobile app loads a screen by making 10 **sequential** API calls over an already-open HTTPS connection (the calls do not depend on each other's results). Each request and response is about 1 KB, the round-trip time (RTT) is 100 ms, the link bandwidth is 50 Mbps, and the server spends about 5 ms per call. Which single change would cut the screen's load time the most?",
+        "vi": "Một app mobile tải một màn hình bằng 10 lời gọi API **tuần tự** trên một kết nối HTTPS đã mở sẵn (các lời gọi không phụ thuộc kết quả của nhau). Mỗi request và response khoảng 1 KB, thời gian khứ hồi (RTT) là 100 ms, băng thông đường truyền 50 Mbps, server xử lý mỗi lời gọi khoảng 5 ms. Thay đổi đơn lẻ nào giảm thời gian tải màn hình nhiều nhất?"
+      },
+      "options": {
+        "en": [
+          "Upgrade the link from 50 Mbps to 500 Mbps",
+          "Compress the 1 KB payloads of every call with gzip",
+          "Make the server's processing of each call twice as fast",
+          "Combine the 10 calls into one batched request"
+        ],
+        "vi": [
+          "Nâng đường truyền từ 50 Mbps lên 500 Mbps",
+          "Nén payload 1 KB của mọi lời gọi bằng gzip",
+          "Làm server xử lý mỗi lời gọi nhanh gấp đôi",
+          "Gộp 10 lời gọi thành một request batch"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Each call costs about one RTT (100 ms) while sending 1 KB at 50 Mbps takes well under 1 ms, so the roughly 1 s total is dominated by latency, and batching removes 9 round trips (about 900 ms). More bandwidth or smaller payloads only shave the tiny transfer time, and faster processing saves about 25 ms.",
+        "vi": "Mỗi lời gọi tốn khoảng một RTT (100 ms), còn gửi 1 KB ở 50 Mbps chưa tới 1 ms, nên tổng khoảng 1 s bị chi phối bởi latency, và gộp batch bỏ được 9 lượt khứ hồi (khoảng 900 ms). Thêm băng thông hay thu nhỏ payload chỉ cắt phần thời gian truyền vốn rất nhỏ, còn xử lý nhanh gấp đôi chỉ tiết kiệm khoảng 25 ms."
+      },
+      "tags": [
+        "latency",
+        "bandwidth",
+        "performance"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0097",
+      "version": 1,
+      "area": "networking",
+      "skill": "tls-handshake",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "In an HTTPS connection, how is the application data (requests and responses) encrypted once the TLS handshake has finished?",
+        "vi": "Trong một kết nối HTTPS, dữ liệu ứng dụng (request và response) được mã hoá thế nào sau khi handshake TLS đã xong?"
+      },
+      "options": {
+        "en": [
+          "Each record is encrypted with the server's public key from its certificate",
+          "With symmetric session keys that both sides derived during the handshake",
+          "With a session key that the CA embedded in the server's certificate",
+          "With a hash of the URL and cookies, which only the server can reverse"
+        ],
+        "vi": [
+          "Mỗi record được mã hoá bằng public key của server lấy từ chứng chỉ",
+          "Bằng các khoá phiên đối xứng mà hai bên cùng dẫn xuất trong lúc handshake",
+          "Bằng khoá phiên mà CA đã nhúng sẵn trong chứng chỉ của server",
+          "Bằng giá trị hash của URL và cookie, thứ chỉ server mới đảo ngược được"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The handshake uses asymmetric cryptography (a key exchange such as ECDHE, plus the certificate's signature for authentication) only to agree on shared secrets; bulk data is then protected with fast symmetric ciphers such as AES-GCM. Public-key encryption of every record would be far too slow, a certificate carries no session key, and hashes cannot be reversed.",
+        "vi": "Handshake chỉ dùng mật mã bất đối xứng (trao đổi khoá như ECDHE, cùng chữ ký trên chứng chỉ để xác thực) nhằm thống nhất bí mật chung; sau đó dữ liệu được bảo vệ bằng mã hoá đối xứng nhanh như AES-GCM. Mã hoá từng record bằng public key thì quá chậm, chứng chỉ không chứa khoá phiên, và hash thì không đảo ngược được."
+      },
+      "tags": [
+        "tls",
+        "encryption"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0098",
+      "version": 1,
+      "area": "networking",
+      "skill": "tcp-connection-errors",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A service calls two backend hosts on port 8080. For host X, `connect()` fails immediately with \"Connection refused\". For host Y, `connect()` hangs for about a minute and then fails with \"Connection timed out\". Both hostnames resolve correctly. Which explanation fits both observations?",
+        "vi": "Một service gọi hai backend trên cổng 8080. Với host X, `connect()` lỗi ngay lập tức với \"Connection refused\". Với host Y, `connect()` treo khoảng một phút rồi lỗi \"Connection timed out\". Cả hai hostname đều phân giải đúng. Giải thích nào khớp với cả hai hiện tượng?"
+      },
+      "options": {
+        "en": [
+          "X: a firewall silently drops the SYN packets; Y: the host answers each SYN with an RST",
+          "X: the server's TLS certificate is invalid; Y: the TLS handshake is too slow to finish",
+          "X: nothing listens on 8080, so it sends RST; Y: SYNs get no reply, e.g. a firewall drops them",
+          "X: the server's accept queue is full; Y: the server process crashed right after accepting"
+        ],
+        "vi": [
+          "X: firewall âm thầm bỏ các gói tin SYN; Y: host trả lời mỗi SYN bằng một RST",
+          "X: chứng chỉ TLS của server không hợp lệ; Y: handshake TLS quá chậm nên không xong",
+          "X: không ai lắng nghe cổng 8080 nên host trả RST; Y: SYN không được phản hồi, ví dụ bị firewall bỏ",
+          "X: hàng đợi accept của server đã đầy; Y: tiến trình server bị crash ngay sau khi accept"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "\"Refused\" means a reply came back: the host's kernel answered the SYN with RST because no socket listens on that port, while a timeout means no reply ever arrived and the client kept retransmitting its SYN, typical of a firewall that drops packets (or a host that is down). `connect()` completes before any TLS begins, and if Y's server had accepted the connection, `connect()` would have succeeded instead of timing out.",
+        "vi": "\"Refused\" nghĩa là có phản hồi: kernel của host trả RST cho SYN vì không có socket nào lắng nghe cổng đó, còn timeout nghĩa là không có phản hồi nào và client cứ gửi lại SYN, điển hình khi firewall bỏ gói (hoặc host đã tắt). `connect()` xong trước khi TLS bắt đầu, và nếu server Y đã accept kết nối thì `connect()` đã thành công chứ không bị timeout."
+      },
+      "tags": [
+        "tcp",
+        "troubleshooting"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0099",
+      "version": 1,
+      "area": "networking",
+      "skill": "head-of-line-blocking",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "On a lossy mobile network, a page served over HTTP/2 sometimes freezes all of its in-flight requests at once whenever a single packet is lost. What causes this, and how does HTTP/3 address it?",
+        "vi": "Trên mạng di động hay mất gói, một trang phục vụ qua HTTP/2 đôi khi bị đứng toàn bộ các request đang chạy cùng lúc mỗi khi chỉ một gói tin bị mất. Nguyên nhân là gì, và HTTP/3 giải quyết thế nào?"
+      },
+      "options": {
+        "en": [
+          "TCP delivers one ordered byte stream, so a loss stalls every stream; QUIC orders data per stream",
+          "HTTP/2 sends only one response at a time per connection; HTTP/3 is the first version to add multiplexing",
+          "TCP drops the connection after a loss and must reconnect; HTTP/3 keeps a spare TCP connection open",
+          "The HPACK header state is lost with the packet; HTTP/3 fixes this by removing header compression"
+        ],
+        "vi": [
+          "TCP giao một luồng byte có thứ tự nên mất một gói làm đứng mọi stream; QUIC giữ thứ tự theo từng stream",
+          "HTTP/2 chỉ gửi mỗi lúc một response trên một kết nối; HTTP/3 là phiên bản đầu tiên có multiplexing",
+          "TCP đóng kết nối sau khi mất gói và phải kết nối lại; HTTP/3 giữ sẵn một kết nối TCP dự phòng",
+          "Trạng thái header HPACK mất theo gói tin; HTTP/3 khắc phục bằng cách bỏ hẳn nén header"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "HTTP/2 multiplexes streams at the HTTP layer, but they all share one TCP byte stream that must be delivered in order, so every stream waits behind the retransmitted segment (transport-level head-of-line blocking). HTTP/3 runs on QUIC over UDP, where a loss delays only the stream it belongs to; HTTP/2 already multiplexes, and HTTP/3 still compresses headers (QPACK).",
+        "vi": "HTTP/2 multiplex các stream ở tầng HTTP nhưng tất cả dùng chung một luồng byte TCP phải giao đúng thứ tự, nên mọi stream phải chờ segment được gửi lại (head-of-line blocking ở tầng transport). HTTP/3 chạy trên QUIC qua UDP, mất gói chỉ làm chậm stream chứa gói đó; HTTP/2 vốn đã multiplex, và HTTP/3 vẫn nén header (QPACK)."
+      },
+      "tags": [
+        "http2",
+        "http3",
+        "head-of-line-blocking"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0100",
+      "version": 1,
+      "area": "networking",
+      "skill": "bandwidth-delay-product",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A single TCP connection copies a large file between two data centers. The path has 1 Gbps of bandwidth and a 100 ms RTT, there is no packet loss, but the receive window is fixed at 64 KB (65,536 bytes). Roughly what throughput will this one connection reach?",
+        "vi": "Một kết nối TCP duy nhất sao chép một file lớn giữa hai data center. Đường truyền có băng thông 1 Gbps và RTT 100 ms, không mất gói, nhưng receive window bị cố định ở 64 KB (65.536 byte). Kết nối này đạt thông lượng khoảng bao nhiêu?"
+      },
+      "options": {
+        "en": [
+          "About 1 Gbps (the full link speed)",
+          "About 52 Mbps",
+          "About 0.66 Mbps",
+          "About 5.2 Mbps"
+        ],
+        "vi": [
+          "Khoảng 1 Gbps (tốc độ tối đa của đường truyền)",
+          "Khoảng 52 Mbps",
+          "Khoảng 0,66 Mbps",
+          "Khoảng 5,2 Mbps"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "The sender can have at most one window of unacknowledged data in flight per round trip, so throughput ≤ window / RTT = 65,536 B × 8 / 0.1 s ≈ 5.2 Mbps, far below the 1 Gbps link; filling the link would need a window near the bandwidth-delay product (1 Gbps × 0.1 s ≈ 12.5 MB). 0.66 forgets to convert bytes to bits, and 52 uses a 10 ms RTT.",
+        "vi": "Bên gửi chỉ được có tối đa một window dữ liệu chưa được ACK trên mỗi vòng khứ hồi, nên thông lượng ≤ window / RTT = 65.536 B × 8 / 0,1 s ≈ 5,2 Mbps, thấp xa so với đường truyền 1 Gbps; muốn lấp đầy đường truyền cần window cỡ bandwidth-delay product (1 Gbps × 0,1 s ≈ 12,5 MB). 0,66 là quên đổi byte sang bit, còn 52 là tính với RTT 10 ms."
+      },
+      "tags": [
+        "tcp",
+        "bandwidth-delay-product",
+        "throughput"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0101",
+      "version": 1,
+      "area": "networking",
+      "skill": "dns-ttl-caching",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "You move `api.example.com` to a new server by changing its A record from IP X to IP Y. The old record had a TTL of 3600 s. Twenty minutes after the change, some clients still connect to X. What explains this, and what should have been done to make the switch-over fast?",
+        "vi": "Bạn chuyển `api.example.com` sang server mới bằng cách đổi bản ghi A từ IP X sang IP Y. Bản ghi cũ có TTL 3600 s. Hai mươi phút sau khi đổi, một số client vẫn kết nối tới X. Điều gì giải thích hiện tượng này, và lẽ ra nên làm gì để việc chuyển đổi diễn ra nhanh?"
+      },
+      "options": {
+        "en": [
+          "Root servers need about 48 hours to pick up new records, and nothing can speed this up",
+          "Resolvers may cache the old answer up to the 3600 s TTL; lower the TTL an hour ahead",
+          "Clients follow the new record's TTL; giving Y a TTL of 0 at switch time would have fixed it",
+          "The A record is refreshed only once X goes offline; X should have been shut down right away"
+        ],
+        "vi": [
+          "Root server cần khoảng 48 giờ để nhận bản ghi mới, và không có cách nào làm nhanh hơn",
+          "Resolver có thể cache câu trả lời cũ tới hết TTL 3600 s; nên hạ TTL trước đó một giờ",
+          "Client làm theo TTL của bản ghi mới; đặt TTL bằng 0 cho Y lúc chuyển là đã khắc phục được",
+          "Bản ghi A chỉ được làm mới khi X ngừng hoạt động; lẽ ra nên tắt X ngay lập tức"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Recursive resolvers (and OS or browser caches) keep a record until its TTL expires, so anyone who looked up X shortly before the change may keep using it for up to an hour; lowering the TTL (e.g., to 60 s) at least one old-TTL period in advance makes caches expire quickly at switch time, and X should keep serving until then. The new record's TTL cannot shorten caches already holding the old answer, and root servers do not store your zone's records.",
+        "vi": "Resolver đệ quy (và cache của hệ điều hành hay trình duyệt) giữ bản ghi tới khi hết TTL, nên ai vừa tra ra X ngay trước khi đổi có thể tiếp tục dùng nó tới một giờ; hạ TTL (ví dụ 60 s) trước đó ít nhất một khoảng bằng TTL cũ giúp cache hết hạn nhanh vào lúc chuyển, và X nên tiếp tục phục vụ tới khi đó. TTL của bản ghi mới không rút ngắn được cache đang giữ câu trả lời cũ, còn root server không lưu bản ghi của zone bạn."
+      },
+      "tags": [
+        "dns",
+        "caching",
+        "migration"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}

@@ -1,0 +1,179 @@
+{
+  "id": "p-0026",
+  "version": 1,
+  "title": {
+    "vi": "Cắt ruy băng cho sắc nét",
+    "en": "Crisp Ribbon Cuts"
+  },
+  "statement": {
+    "vi": "Một xưởng ruy băng giữ một cuộn ruy băng gốc rất dài gồm `n` sọc nhỏ, đánh số từ `1` đến `n` từ trái sang phải. Mỗi sọc được nhuộm bằng một trong ba loại thuốc nhuộm, mã là `'a'`, `'b'` và `'c'`; chuỗi `ribbon` liệt kê mã thuốc nhuộm của các sọc theo thứ tự (`ribbon[i - 1]` là thuốc nhuộm của sọc `i`).\n\nMột **mảng đối xứng** của một đoạn ruy băng là một dãy **ít nhất hai** sọc liên tiếp mà dãy mã thuốc nhuộm đọc từ trái sang phải giống hệt đọc từ phải sang trái, ví dụ `cc`, `bab`, `abba` hay `cabac`. Một đoạn ruy băng gọi là **sắc nét** nếu nó không chứa mảng đối xứng nào. Ví dụ `acbac` sắc nét, còn `aab` (có mảng `aa`), `cbc` và `abcba` thì không.\n\nKhách hàng gửi danh sách đơn hàng `orders`. Mỗi đơn `[l, r]` đặt một bản sao các sọc từ `l` đến `r` (tính cả hai đầu) của cuộn gốc. Trước khi giao, xưởng được **nhuộm lại** các sọc của bản sao: mỗi lần nhuộm lại đổi một sọc sang một trong ba loại thuốc nhuộm bất kỳ. **Chi phí** của một đơn là số lần nhuộm lại ít nhất để bản sao trở nên sắc nét. Một sọc đơn lẻ không có dãy hai sọc nào nên có chi phí `0`.\n\nCác đơn độc lập với nhau: nhuộm lại chỉ thay đổi bản sao được giao, không bao giờ thay đổi cuộn gốc.\n\nViết hàm `solution(ribbon, orders)` trả về danh sách chi phí của từng đơn, theo đúng thứ tự trong `orders`.",
+    "en": "A ribbon workshop keeps one long master ribbon made of `n` narrow stripes, numbered `1` to `n` from left to right. Every stripe is dyed with one of three dyes, coded `'a'`, `'b'` and `'c'`; the string `ribbon` lists the dye codes in order (`ribbon[i - 1]` is the dye of stripe `i`).\n\nA **symmetric patch** of a piece of ribbon is a run of **at least two** consecutive stripes whose dye codes read the same from left to right as from right to left, for example `cc`, `bab`, `abba` or `cabac`. A piece is **crisp** if it contains no symmetric patch at all. For example, `acbac` is crisp, while `aab` (patch `aa`), `cbc` and `abcba` are not.\n\nCustomers send a list of `orders`. Each order `[l, r]` asks for a copy of stripes `l` to `r` (inclusive) of the master ribbon. Before shipping, the workshop may **re-dye** stripes of the copy: one re-dye changes one stripe to any of the three dyes. The **cost** of an order is the smallest number of re-dyes that makes the copy crisp. A single stripe has no run of two stripes, so it costs `0`.\n\nOrders are independent: re-dyeing only changes the shipped copy, never the master ribbon.\n\nWrite a function `solution(ribbon, orders)` that returns a list with the cost of every order, in the same order as `orders`."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải. Nhận xét then chốt: một đoạn sắc nét khi và chỉ khi không có hai sọc nào cách nhau 1 hoặc 2 vị trí cùng màu (mọi mảng đối xứng dài >= 2 đều có phần tâm đối xứng dài 2 hoặc 3). Chỉ có ba màu nên sọc i-2 và i-1 buộc sọc i phải là màu thứ ba, vậy đoạn sắc nét tuần hoàn chu kỳ 3 và ba sọc đầu là một hoán vị của a, b, c: với mỗi độ dài có đúng 6 đoạn sắc nét. Chi phí của [l, r] là giá trị nhỏ nhất, trên 6 hoán vị p, của số vị trí i trong [l, r] có ribbon[i] != p[i mod 3]; căn p theo vị trí tuyệt đối vẫn đúng vì tập 6 hoán vị đóng với phép quay vòng. Tính trước, với mỗi p, mảng tổng tiền tố số vị trí lệch, rồi trả lời mỗi đơn bằng min theo p của pre_p[r] - pre_p[l - 1]. Thời gian O(6 (n + m)), bộ nhớ O(6 n).\nGợi ý: (1) Nếu đoạn không có mảng đối xứng dài 2 hoặc 3 thì có thể có mảng dài hơn không? (2) Khi đã chọn hai sọc đầu của một đoạn sắc nét, mỗi sọc tiếp theo còn mấy lựa chọn? (3) Làm sao đếm số vị trí lệch so với một mẫu chu kỳ 3 cố định trên đoạn [l, r] bất kỳ trong O(1)?\nBẫy hay gặp: làm O(r - l) cho mỗi đơn (khoảng 6 n m = 2,4*10^11 bước ở trường hợp xấu nhất, quá chậm); sửa tham lam từ trái sang phải (nhuộm lại một sọc mỗi khi nó trùng một trong hai sọc ngay trước) không tối ưu, ví dụ `cca` tốn 1 (`bca`) nhưng tham lam tốn 2; chỉ thử các phép quay abc / bca / cab mà quên acb / cba / bac (`acbacb` tốn 0); chỉ kiểm hai sọc kề nhau mà bỏ sót mảng như `aba`; lệch một chỉ số với l, r đánh số từ 1 trong tổng tiền tố.",
+    "en": "Solution. Key fact: a piece is crisp if and only if no two stripes at distance 1 or 2 share a dye (every symmetric patch of length >= 2 has a symmetric centre of length 2 or 3). With only three dyes, stripes i-2 and i-1 then force stripe i to be the third dye, so a crisp piece is periodic with period 3 and its first three stripes are a permutation of a, b, c: for every length there are exactly 6 crisp pieces. The cost of [l, r] is the minimum, over the 6 permutations p, of the number of positions i in [l, r] with ribbon[i] != p[i mod 3]; aligning p to absolute positions is fine because the 6 permutations are closed under rotation. Precompute, for each p, a prefix count of mismatches and answer every order as min over p of pre_p[r] - pre_p[l - 1]. Time O(6 (n + m)), memory O(6 n).\nHints: (1) If a piece has no symmetric patch of length 2 or 3, can it still have a longer one? (2) Once the first two stripes of a crisp piece are fixed, how many choices are left for every next stripe? (3) How can you count the mismatches against a fixed period-3 pattern on any [l, r] in O(1)?\nCommon pitfalls: O(r - l) work per order (about 6 n m = 2.4*10^11 steps in the worst case, far too slow); a greedy left-to-right repair (re-dye a stripe whenever it equals one of the two previous stripes) is not optimal, e.g. `cca` costs 1 (`bca`) but that greedy pays 2; trying only the rotations abc / bca / cab and forgetting acb / cba / bac (`acbacb` costs 0); checking only neighbouring stripes and missing patches like `aba`; off-by-one errors with the 1-based l, r in the prefix sums."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": [
+    "dynamic-programming",
+    "array-string"
+  ],
+  "skills": [
+    "strings",
+    "prefix-sums",
+    "query-processing",
+    "case-analysis"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "ribbon",
+        "type": "string"
+      },
+      {
+        "name": "orders",
+        "type": "list[list[int]]"
+      }
+    ],
+    "returns": "list[int]"
+  },
+  "constraints": {
+    "vi": "1 ≤ n ≤ 2·10^5 với n = len(ribbon); mỗi ký tự của `ribbon` là `'a'`, `'b'` hoặc `'c'`.\n1 ≤ len(orders) ≤ 2·10^5; mỗi `orders[i]` là `[l, r]` với 1 ≤ l ≤ r ≤ n.",
+    "en": "1 ≤ n ≤ 2·10^5 where n = len(ribbon); every character of `ribbon` is `'a'`, `'b'` or `'c'`.\n1 ≤ len(orders) ≤ 2·10^5; every `orders[i]` is `[l, r]` with 1 ≤ l ≤ r ≤ n."
+  },
+  "limits": [
+    {
+      "name": "n = len(ribbon)",
+      "min": 1,
+      "max": 200000
+    },
+    {
+      "name": "len(orders)",
+      "min": 1,
+      "max": 200000
+    },
+    {
+      "name": "l, r",
+      "min": 1,
+      "max": 200000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        "bccab",
+        [
+          [
+            1,
+            5
+          ],
+          [
+            2,
+            3
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            4,
+            4
+          ]
+        ]
+      ],
+      "output": [
+        2,
+        1,
+        0,
+        0
+      ],
+      "explanation": {
+        "vi": "Đơn [1, 5] là cả `bccab`, có mảng đối xứng `cc`. Một lần nhuộm lại không đủ: phải đổi sọc 2 hoặc sọc 3 để phá `cc`, và bốn kết quả có thể là `bacab`, `bbcab`, `bcaab`, `bcbab` lần lượt chứa `aca`, `bb`, `aa`, `bcb`. Hai lần là đủ: sọc 1 → `a`, sọc 2 → `b` cho `abcab` sắc nét, nên chi phí là 2. Đơn [2, 3] là `cc`: nhuộm lại một sọc, ví dụ thành `ac`, chi phí 1. Đơn [3, 5] là `cab`, đã sắc nét: chi phí 0. Đơn [4, 4] là một sọc `a`: chi phí 0.",
+        "en": "Order [1, 5] is the whole `bccab`, which contains the symmetric patch `cc`. One re-dye is not enough: it must change stripe 2 or 3 to break `cc`, and the four possible results `bacab`, `bbcab`, `bcaab`, `bcbab` contain `aca`, `bb`, `aa` and `bcb` respectively. Two re-dyes suffice: stripe 1 → `a` and stripe 2 → `b` give the crisp `abcab`, so the cost is 2. Order [2, 3] is `cc`: re-dye one stripe, e.g. into `ac`, cost 1. Order [3, 5] is `cab`, already crisp: cost 0. Order [4, 4] is the single stripe `a`: cost 0."
+      }
+    },
+    {
+      "inputs": [
+        "ababa",
+        [
+          [
+            1,
+            3
+          ],
+          [
+            2,
+            4
+          ],
+          [
+            2,
+            3
+          ]
+        ]
+      ],
+      "output": [
+        1,
+        1,
+        0
+      ],
+      "explanation": {
+        "vi": "Đơn [1, 3] là `aba`: không có hai sọc kề nhau cùng màu, nhưng cả đoạn đọc xuôi ngược như nhau nên chính nó là một mảng đối xứng dài 3. Nhuộm lại sọc 3 thành `c` được `abc` sắc nét: chi phí 1. Đơn [2, 4] là `bab`, tương tự chi phí 1 (ví dụ thành `bac`). Đơn [2, 3] là `ba`, đã sắc nét: chi phí 0.",
+        "en": "Order [1, 3] is `aba`: no two neighbouring stripes share a dye, but the whole piece reads the same both ways, so it is itself a symmetric patch of length 3. Re-dyeing stripe 3 to `c` gives the crisp `abc`: cost 1. Order [2, 4] is `bab`, likewise cost 1 (e.g. into `bac`). Order [2, 3] is `ba`, already crisp: cost 0."
+      }
+    },
+    {
+      "inputs": [
+        "cccc",
+        [
+          [
+            1,
+            4
+          ],
+          [
+            3,
+            3
+          ]
+        ]
+      ],
+      "output": [
+        2,
+        0
+      ],
+      "explanation": {
+        "vi": "Sọc 1–2 và sọc 3–4 là hai mảng `cc` tách rời; mỗi lần nhuộm lại chỉ chạm tới một trong hai, nên cần ít nhất 2 lần. Nhuộm lại sọc 2 thành `a` và sọc 3 thành `b` được `cabc` sắc nét: chi phí 2. Đơn [3, 3] là một sọc đơn lẻ: chi phí 0.",
+        "en": "Stripes 1–2 and stripes 3–4 form two separate patches `cc`; one re-dye touches only one of them, so at least 2 re-dyes are needed. Re-dyeing stripe 2 to `a` and stripe 3 to `b` gives the crisp `cabc`: cost 2. Order [3, 3] is a single stripe: cost 0."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1555_D. Say No to Palindromes",
+    "url": "https://codeforces.com/contest/1555/problem/D",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1555D \"Say No to Palindromes\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

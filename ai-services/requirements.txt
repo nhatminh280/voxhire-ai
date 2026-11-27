@@ -1,0 +1,42 @@
+# v1 API only: the code imports mcp.server.fastmcp.FastMCP, which mcp 2.x
+# removed (renamed to MCPServer). Without a ceiling a fresh build pulled 2.x
+# and ai-services crashed at boot. This also constrains the transitive `mcp`
+# pulled in by livekit-agents[mcp]. Migrate to mcp 2.x before raising this.
+mcp[cli]>=1.27,<2
+httpx==0.28.1
+pydantic-settings==2.14.1
+PyYAML==6.0.3
+agent-framework==1.22.0
+fastapi
+uvicorn[standard]
+openai==3.36.1
+
+# Interview TTS — Vietnamese text normalization (numbers/dates/units + acronym
+# tagging) before synthesis. See app/infra/tts/__init__.py.
+sea-g2p==0.7.6
+
+# Judge Agent — evaluation report: markdown → PDF (pure Python, no system libraries)
+markdown==3.7
+fpdf2==2.8.7
+# Judge Agent — report charts (radar/gauge/bar). matplotlib uses the Agg backend
+# (headless) and pulls in numpy/pillow.
+matplotlib==3.9.2
+
+# Interview worker — LiveKit Agents (STT/LLM/TTS cascade + MCP client)
+livekit-agents[openai,silero,turn-detector,mcp]~=1.5
+
+# Monitoring: OpenTelemetry exporter → Arize Phoenix UI
+opentelemetry-exporter-otlp-proto-http
+
+# Orchestrator + Interview core (đồ án): FSM (langgraph), contracts/LLM layer (pydantic),
+# .env loader. `openai` is pinned above (3.x) for the shared LLM client in app/llm.
+langgraph==1.2.14
+pydantic==2.14.0
+python-dotenv==1.2.4
+langgraph-checkpoint-postgres==3.2.0
+psycopg[binary]==3.3.6
+psycopg-pool==3.3.3
+
+# Proctoring: other_voice sensor — Kaldi fbank features for the speaker-embedding ONNX model (onnxruntime and numpy
+# already come with livekit-agents / matplotlib).
+kaldi-native-fbank==1.23.3

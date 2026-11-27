@@ -1,0 +1,23 @@
+{
+  "type": "screening",
+  "mode": "human_led",
+  "language": "vi",
+  "position": "Backend Engineer",
+  "events": [
+    {"kind": "tab_leave", "t": 1700000100.0, "counted": true, "detail": "synthetic proctoring mark"}
+  ],
+  "transcript": [
+    {"speaker": "Tran Interviewer", "role": "interviewer", "text": "Chào bạn, mình bắt đầu nhé. Bạn đã dùng Docker chưa?", "t": 1700000005.0},
+    {"speaker": "Nguyen Test Candidate", "role": "candidate", "text": "Dạ rồi ạ.", "t": 1700000012.0},
+    {"speaker": "Nguyen Test Candidate", "role": "candidate", "text": "Mình dùng Docker để đóng gói dịch vụ backend và chạy cùng cơ sở dữ liệu.", "t": 1700000020.0},
+    {"speaker": "Tran Interviewer", "role": "interviewer", "text": "Cảm ơn. Câu tiếp theo, bạn xử lý bất đồng với đồng nghiệp thế nào?", "t": 1700000050.0},
+    {"speaker": "Nguyen Test Candidate", "role": "candidate", "text": "Mình thường ngồi lại so sánh ưu nhược điểm của từng phương án rồi cùng chọn.", "t": 1700000060.0}
+  ],
+  "questions": [
+    {"id": "q1", "text": "Bạn đã dùng Docker trong dự án nào chưa, và dùng để làm gì?", "expected": "image, container, compose", "tag": "qa"},
+    {"id": "q2", "text": "Hãy kể về một lần bạn bất đồng ý kiến với đồng nghiệp và cách bạn xử lý.", "expected": "tình huống, vai trò, kết quả", "tag": "behavioral"},
+    {"id": "q3", "text": "Bạn thiết kế chỉ mục cho một bảng có nhiều lượt đọc như thế nào?", "expected": "index, truy vấn", "tag": "qa"}
+  ],
+  "answers": [],
+  "asked": {"q1": 1700000005.0, "q2": 1700000050.0}
+}

@@ -1,0 +1,12 @@
+{
+  "name": "12_agent_loi",
+  "description": "Agent phỏng vấn lỗi giữa phần hỏi đáp: buổi chuyển sang lỗi, báo HR",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"do": "fail", "agent": "interview", "error": "LLM timeout"}
+  ],
+  "expect": {"state": "failed", "end_reason": "agent_failed", "hr_notices": ["scheduled", "agent_failed"]}
+}

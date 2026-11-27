@@ -1,0 +1,33 @@
+{
+  "name": "9002_B. Index of a Maximum",
+  "problem_id": "p-9002",
+  "split": "valid",
+  "cf_contest_id": 9002,
+  "cf_index": "B",
+  "cf_rating": 900,
+  "cf_tags": [
+    "implementation"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "source_url": null,
+  "input_file": "",
+  "output_file": "",
+  "tests": {
+    "public": 2,
+    "private": 3,
+    "generated": 4
+  },
+  "solutions": {
+    "correct": {
+      "source": 9,
+      "usable": 7,
+      "selected": 7
+    },
+    "incorrect": {
+      "source": 6,
+      "usable": 4,
+      "selected": 4
+    }
+  }
+}

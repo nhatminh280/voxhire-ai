@@ -1,0 +1,807 @@
+{
+  "area": "data-structures",
+  "questions": [
+    {
+      "id": "q-0031",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "dynamic-array-amortized",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A dynamic array doubles its capacity whenever it is full, copying all elements into the new buffer. Starting from an empty array, what is the tight amortized cost per `append` over n appends?",
+        "vi": "Một mảng động (dynamic array) gấp đôi dung lượng mỗi khi đầy, sao chép toàn bộ phần tử sang vùng nhớ mới. Bắt đầu từ mảng rỗng, chi phí khấu hao (amortized) chặt của mỗi lần `append` qua n lần `append` là bao nhiêu?"
+      },
+      "options": {
+        "en": [
+          "O(1) in the worst case for every single append",
+          "O(1) amortized, although a single append can cost O(n)",
+          "O(log n) amortized, because about log n resizes happen",
+          "O(n) amortized, because each resize copies the whole array"
+        ],
+        "vi": [
+          "O(1) trong trường hợp xấu nhất cho từng lần append",
+          "O(1) khấu hao, dù một lần append riêng lẻ có thể tốn O(n)",
+          "O(log n) khấu hao, vì có khoảng log n lần resize",
+          "O(n) khấu hao, vì mỗi lần resize sao chép toàn bộ mảng"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Over n appends the copies total 1 + 2 + 4 + … < 2n, so the average per append is constant, even though the append that triggers a resize costs O(n). A ignores that expensive append; C and D count resizes or copy size without summing the geometric series.",
+        "vi": "Qua n lần append, tổng số lần sao chép là 1 + 2 + 4 + … < 2n, nên trung bình mỗi lần là hằng số, dù lần append gây resize tốn O(n). A bỏ qua lần append đắt đó; C và D chỉ đếm số lần resize hoặc kích thước bản sao mà không cộng chuỗi hình học."
+      },
+      "tags": [
+        "dynamic-array",
+        "amortized-analysis"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0032",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "singly-linked-list",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A singly linked list keeps only a `head` pointer (no `tail` pointer, no stored size). Which operation runs in O(1) time?",
+        "vi": "Một danh sách liên kết đơn (singly linked list) chỉ giữ con trỏ `head` (không có con trỏ `tail`, không lưu kích thước). Thao tác nào chạy trong thời gian O(1)?"
+      },
+      "options": {
+        "en": [
+          "Reading the k-th element",
+          "Removing the last node",
+          "Inserting a new node at the front",
+          "Appending a new node at the end"
+        ],
+        "vi": [
+          "Đọc phần tử thứ k",
+          "Xoá nút cuối cùng",
+          "Chèn một nút mới vào đầu danh sách",
+          "Thêm một nút mới vào cuối danh sách"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Inserting at the front only sets `new.next = head` and `head = new`. Reading the k-th element and every operation at the end require walking from `head`, which is O(n); a `tail` pointer would make appending O(1), but removing the last node would still need its predecessor.",
+        "vi": "Chèn vào đầu chỉ cần gán `new.next = head` và `head = new`. Đọc phần tử thứ k và mọi thao tác ở cuối đều phải duyệt từ `head`, tốn O(n); có con trỏ `tail` thì append mới thành O(1), còn xoá nút cuối vẫn cần nút đứng trước nó."
+      },
+      "tags": [
+        "linked-list"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0033",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "stack-lifo",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "What does this Python code print?\n\n```python\ns = []\nfor x in [1, 2, 3]:\n    s.append(x)\na = s.pop()\ns.append(4)\nb = s.pop()\nc = s.pop()\nprint(a, b, c)\n```",
+        "vi": "Đoạn code Python sau in ra gì?\n\n```python\ns = []\nfor x in [1, 2, 3]:\n    s.append(x)\na = s.pop()\ns.append(4)\nb = s.pop()\nc = s.pop()\nprint(a, b, c)\n```"
+      },
+      "options": {
+        "en": [
+          "`1 2 3`",
+          "`3 2 1`",
+          "`3 4 1`",
+          "`3 4 2`"
+        ],
+        "vi": [
+          "`1 2 3`",
+          "`3 2 1`",
+          "`3 4 1`",
+          "`3 4 2`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "A list used with `append` / `pop()` is a stack (LIFO): `a` is 3, then 4 is pushed onto `[1, 2]` and popped as `b`, leaving 2 on top for `c`. `1 2 3` is what a FIFO queue would produce.",
+        "vi": "List dùng với `append` / `pop()` là một stack (LIFO): `a` là 3, sau đó 4 được đẩy lên `[1, 2]` rồi lấy ra làm `b`, để lại 2 trên đỉnh cho `c`. `1 2 3` là kết quả nếu dùng hàng đợi FIFO."
+      },
+      "tags": [
+        "stack",
+        "python"
+      ],
+      "est_seconds": 60,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0034",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "queue-deque",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A BFS in Python 3.12 uses a plain list as its queue: `queue.append(v)` to enqueue and `queue.pop(0)` to dequeue. Why does switching to `collections.deque` with `popleft()` make it faster on large graphs?",
+        "vi": "Một hàm BFS trong Python 3.12 dùng list thường làm hàng đợi: `queue.append(v)` để thêm vào và `queue.pop(0)` để lấy ra. Vì sao đổi sang `collections.deque` với `popleft()` lại nhanh hơn trên đồ thị lớn?"
+      },
+      "options": {
+        "en": [
+          "`list.pop(0)` shifts all remaining elements, O(n); `deque.popleft()` is O(1)",
+          "`deque` keeps its elements sorted, so the next vertex is found faster",
+          "`list.append` is O(n), while `deque.append` is O(1)",
+          "`list.pop(0)` must first search the list for the value to remove"
+        ],
+        "vi": [
+          "`list.pop(0)` dịch chuyển mọi phần tử còn lại, O(n); `deque.popleft()` là O(1)",
+          "`deque` luôn giữ các phần tử được sắp xếp, nên tìm đỉnh tiếp theo nhanh hơn",
+          "`list.append` là O(n), còn `deque.append` là O(1)",
+          "`list.pop(0)` phải tìm trong list giá trị cần xoá trước"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "A list is a contiguous array, so removing index 0 moves every other element one slot left; a deque supports O(1) operations at both ends. `list.append` is already amortized O(1), and `pop(0)` removes by index rather than searching for a value like `remove(x)`.",
+        "vi": "List là mảng liên tục, nên xoá phần tử ở chỉ số 0 phải dời mọi phần tử còn lại sang trái một ô; deque hỗ trợ thao tác O(1) ở cả hai đầu. `list.append` vốn đã là O(1) khấu hao, còn `pop(0)` xoá theo chỉ số chứ không tìm theo giá trị như `remove(x)`."
+      },
+      "tags": [
+        "queue",
+        "deque",
+        "python"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0035",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "hash-table-complexity",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A hash table uses separate chaining (each bucket is a plain linked list) with a good hash function, and it resizes to keep the load factor below a constant. Which pair gives the tight lookup cost (average case, worst case)?",
+        "vi": "Một hash table dùng separate chaining (mỗi bucket là một danh sách liên kết thường) với hàm băm tốt, và tự resize để giữ load factor dưới một hằng số. Cặp nào là chi phí tra cứu chặt (trường hợp trung bình, trường hợp xấu nhất)?"
+      },
+      "options": {
+        "en": [
+          "O(1) average, O(1) worst case",
+          "O(log n) average, O(n) worst case",
+          "O(n) average, O(n) worst case",
+          "O(1) average, O(n) worst case"
+        ],
+        "vi": [
+          "O(1) trung bình, O(1) xấu nhất",
+          "O(log n) trung bình, O(n) xấu nhất",
+          "O(n) trung bình, O(n) xấu nhất",
+          "O(1) trung bình, O(n) xấu nhất"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "With a bounded load factor the expected chain length is constant, so an average lookup is O(1); but if many keys collide into one bucket, a lookup scans a chain of up to n entries. A good hash makes that unlikely, not impossible, so the worst case is not O(1).",
+        "vi": "Khi load factor bị chặn, độ dài chuỗi kỳ vọng là hằng số nên tra cứu trung bình là O(1); nhưng nếu nhiều khoá va chạm vào cùng một bucket, tra cứu phải duyệt chuỗi dài tới n phần tử. Hàm băm tốt chỉ khiến điều đó khó xảy ra chứ không loại trừ, nên trường hợp xấu nhất không phải O(1)."
+      },
+      "tags": [
+        "hash-table",
+        "complexity"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0036",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "heap-operations",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Which operation on a binary min-heap holding n elements runs in O(1) time?",
+        "vi": "Thao tác nào trên một binary min-heap chứa n phần tử chạy trong thời gian O(1)?"
+      },
+      "options": {
+        "en": [
+          "Removing the minimum element",
+          "Reading (peeking at) the minimum element",
+          "Finding the maximum element",
+          "Checking whether a given value is present"
+        ],
+        "vi": [
+          "Xoá phần tử nhỏ nhất",
+          "Đọc (xem) phần tử nhỏ nhất",
+          "Tìm phần tử lớn nhất",
+          "Kiểm tra một giá trị cho trước có trong heap không"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The minimum always sits at the root (index 0), so peeking is O(1). Removing it needs a sift-down, O(log n); the maximum can be any leaf and an arbitrary value can be anywhere, so both need an O(n) scan.",
+        "vi": "Phần tử nhỏ nhất luôn nằm ở gốc (chỉ số 0), nên xem nó là O(1). Xoá nó cần sift-down, O(log n); phần tử lớn nhất có thể là bất kỳ lá nào và một giá trị bất kỳ có thể nằm ở đâu cũng được, nên cả hai cần duyệt O(n)."
+      },
+      "tags": [
+        "heap",
+        "priority-queue"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0037",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "graph-representation",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A road map has 1,000,000 intersections (vertices), and each intersection connects to about 4 roads (edges). Which representation needs far less memory, and why?",
+        "vi": "Một bản đồ đường có 1.000.000 giao lộ (đỉnh), mỗi giao lộ nối với khoảng 4 con đường (cạnh). Cách biểu diễn nào tốn ít bộ nhớ hơn hẳn, và vì sao?"
+      },
+      "options": {
+        "en": [
+          "Adjacency list, since it needs O(V + E) memory instead of O(V²)",
+          "Adjacency matrix, since each cell needs only a single bit",
+          "Adjacency matrix, since checking for an edge takes O(1)",
+          "Neither; for a graph this size both need about O(V + E) memory"
+        ],
+        "vi": [
+          "Danh sách kề (adjacency list), vì chỉ cần O(V + E) bộ nhớ thay vì O(V²)",
+          "Ma trận kề (adjacency matrix), vì mỗi ô chỉ cần một bit",
+          "Ma trận kề, vì kiểm tra một cạnh chỉ tốn O(1)",
+          "Như nhau; với đồ thị cỡ này cả hai đều cần khoảng O(V + E) bộ nhớ"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "The graph is sparse: an adjacency list stores about 1M vertices plus a few million edge entries, while a matrix has 10¹² cells, about 125 GB even at one bit per cell. O(1) edge checks are a speed advantage of the matrix, not a memory one.",
+        "vi": "Đồ thị này thưa: danh sách kề chỉ lưu khoảng 1 triệu đỉnh cộng vài triệu mục cạnh, còn ma trận có 10¹² ô, khoảng 125 GB dù mỗi ô chỉ một bit. Kiểm tra cạnh O(1) là lợi thế tốc độ của ma trận, không phải lợi thế bộ nhớ."
+      },
+      "tags": [
+        "graph",
+        "memory"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0038",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "bst-traversal",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "The keys `15, 9, 22, 4, 12, 30, 10` are inserted in this order into an empty binary search tree (no rebalancing). What is its **preorder** traversal?",
+        "vi": "Các khoá `15, 9, 22, 4, 12, 30, 10` được chèn theo đúng thứ tự này vào một cây nhị phân tìm kiếm (BST) rỗng (không cân bằng lại). Duyệt **preorder** (tiền thứ tự) cho ra dãy nào?"
+      },
+      "options": {
+        "en": [
+          "`4 9 10 12 15 22 30`",
+          "`15 9 22 4 12 30 10`",
+          "`15 9 4 12 10 22 30`",
+          "`4 10 12 9 30 22 15`"
+        ],
+        "vi": [
+          "`4 9 10 12 15 22 30`",
+          "`15 9 22 4 12 30 10`",
+          "`15 9 4 12 10 22 30`",
+          "`4 10 12 9 30 22 15`"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Root 15 has left child 9 (children 4 and 12, with 10 as the left child of 12) and right child 22 (right child 30); preorder visits node, then left subtree, then right subtree. A is the inorder (sorted) order, B the level order, and D the postorder.",
+        "vi": "Gốc 15 có con trái 9 (các con 4 và 12, với 10 là con trái của 12) và con phải 22 (con phải 30); preorder thăm nút, rồi cây con trái, rồi cây con phải. A là thứ tự inorder (đã sắp xếp), B là duyệt theo mức (level order), D là postorder."
+      },
+      "tags": [
+        "bst",
+        "tree-traversal"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0039",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "hash-load-factor",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A hash table uses separate chaining with a **fixed** m = 1,000 buckets and never resizes; each bucket is an unsorted linked list and keys hash uniformly. As the number of keys n grows from 1,000 to 1,000,000, how does the average lookup cost behave?",
+        "vi": "Một hash table dùng separate chaining với số bucket **cố định** m = 1.000 và không bao giờ resize; mỗi bucket là một danh sách liên kết không sắp xếp và khoá được băm đều. Khi số khoá n tăng từ 1.000 lên 1.000.000, chi phí tra cứu trung bình thay đổi thế nào?"
+      },
+      "options": {
+        "en": [
+          "It stays O(1), because computing a hash takes constant time",
+          "It grows like O(n / m), i.e. linearly in n since m is fixed",
+          "It grows like O(log n), because a uniform hash spreads keys evenly",
+          "It stays O(m), because each lookup scans every bucket"
+        ],
+        "vi": [
+          "Vẫn là O(1), vì tính hash chỉ tốn thời gian hằng số",
+          "Tăng theo O(n / m), tức tuyến tính theo n vì m cố định",
+          "Tăng theo O(log n), vì hàm băm đều phân tán khoá đồng đều",
+          "Giữ ở O(m), vì mỗi lần tra cứu duyệt mọi bucket"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The load factor α = n / m rises from 1 to 1,000, and a lookup hashes in O(1) and then scans a chain of expected length about α. Uniform hashing keeps chains equally long, not short, and a lookup touches only one bucket, never all m.",
+        "vi": "Load factor α = n / m tăng từ 1 lên 1.000, và mỗi lần tra cứu băm mất O(1) rồi duyệt một chuỗi có độ dài kỳ vọng khoảng α. Băm đều chỉ giữ các chuỗi dài bằng nhau chứ không giữ chúng ngắn, và mỗi lần tra cứu chỉ chạm một bucket, không phải cả m bucket."
+      },
+      "tags": [
+        "hash-table",
+        "load-factor"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0040",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "trie-structure",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "The words `car`, `cart`, `care`, `cat` are inserted into an empty trie with one node per character (end-of-word is a boolean flag on a node, not a separate node). Not counting the root, how many nodes does the trie contain?",
+        "vi": "Các từ `car`, `cart`, `care`, `cat` được chèn vào một trie rỗng, mỗi ký tự là một nút (đánh dấu kết thúc từ là một cờ boolean trên nút, không phải nút riêng). Không tính nút gốc, trie có bao nhiêu nút?"
+      },
+      "options": {
+        "en": [
+          "14",
+          "5",
+          "11",
+          "6"
+        ],
+        "vi": [
+          "14",
+          "5",
+          "11",
+          "6"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Shared prefixes share nodes: c → a → r, then `t` and `e` under r, plus a separate `t` under a, for 6 nodes. 14 ignores sharing, 11 shares only the first letter, and 5 wrongly merges the two different `t` nodes.",
+        "vi": "Các tiền tố chung dùng chung nút: c → a → r, rồi `t` và `e` dưới r, cộng một nút `t` riêng dưới a, tổng 6 nút. 14 là không chia sẻ gì, 11 là chỉ chia sẻ chữ cái đầu, còn 5 là gộp nhầm hai nút `t` khác nhau."
+      },
+      "tags": [
+        "trie",
+        "strings"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0041",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "union-find-use-cases",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A social app tracks which users are connected through chains of friendships, using a union-find (disjoint set union) structure. Which requirement can union-find **not** support efficiently on its own?",
+        "vi": "Một ứng dụng mạng xã hội theo dõi những người dùng nào được nối với nhau qua chuỗi quan hệ bạn bè, bằng cấu trúc union-find (disjoint set union). Yêu cầu nào union-find **không** tự hỗ trợ hiệu quả được?"
+      },
+      "options": {
+        "en": [
+          "Splitting a group when a friendship is removed",
+          "Answering whether two users belong to the same group",
+          "Merging two groups when a new friendship is added",
+          "Keeping a running count of how many groups exist"
+        ],
+        "vi": [
+          "Tách một nhóm khi một quan hệ bạn bè bị xoá",
+          "Trả lời hai người dùng có thuộc cùng nhóm hay không",
+          "Gộp hai nhóm khi có thêm một quan hệ bạn bè mới",
+          "Duy trì liên tục số lượng nhóm hiện có"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Union-find only merges sets: `find` and `union` are near-constant amortized, and a group counter simply decreases on each successful union. Removing an edge may or may not split a group, and the structure keeps no edges to decide, so deletions need another approach (e.g. rebuilding or offline processing).",
+        "vi": "Union-find chỉ hỗ trợ gộp tập hợp: `find` và `union` gần như hằng số (khấu hao), còn biến đếm số nhóm chỉ cần giảm mỗi lần union thành công. Xoá một cạnh có thể tách nhóm hoặc không, và cấu trúc này không lưu cạnh để biết, nên thao tác xoá cần cách khác (ví dụ dựng lại hoặc xử lý offline)."
+      },
+      "tags": [
+        "union-find",
+        "connectivity"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0042",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "heap-construction",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "What is the tight worst-case running time of building a binary heap from an unsorted array of n elements with bottom-up heapify (as `heapq.heapify` does in Python)?",
+        "vi": "Thời gian chạy chặt trong trường hợp xấu nhất để dựng một binary heap từ mảng chưa sắp xếp gồm n phần tử bằng heapify từ dưới lên (như `heapq.heapify` trong Python) là bao nhiêu?"
+      },
+      "options": {
+        "en": [
+          "Θ(n log n), since each of the n elements may sift down log n levels",
+          "Θ(log n), since only the path from the root is adjusted",
+          "Θ(n), since most nodes sit near the bottom and sift down only a few levels",
+          "Θ(n²), since each node may be compared with every other node"
+        ],
+        "vi": [
+          "Θ(n log n), vì mỗi phần tử trong n phần tử có thể sift-down log n mức",
+          "Θ(log n), vì chỉ điều chỉnh đường đi từ gốc",
+          "Θ(n), vì phần lớn nút nằm gần đáy và chỉ sift-down vài mức",
+          "Θ(n²), vì mỗi nút có thể bị so sánh với mọi nút khác"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "About n/2 nodes are leaves (no work), n/4 sift down at most 1 level, n/8 at most 2, and so on; the sum n·Σ h/2^(h+1) is O(n). Θ(n log n) is the cost of inserting the elements one at a time, a common mix-up.",
+        "vi": "Khoảng n/2 nút là lá (không tốn gì), n/4 nút sift-down tối đa 1 mức, n/8 tối đa 2 mức, v.v.; tổng n·Σ h/2^(h+1) là O(n). Θ(n log n) là chi phí khi chèn từng phần tử một, một nhầm lẫn hay gặp."
+      },
+      "tags": [
+        "heap",
+        "complexity"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0043",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "balanced-bst",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "The keys 1, 2, 3, …, n are inserted in increasing order into (1) a plain binary search tree and (2) an AVL tree. What are the resulting tree heights?",
+        "vi": "Các khoá 1, 2, 3, …, n được chèn theo thứ tự tăng dần vào (1) một cây nhị phân tìm kiếm thường và (2) một cây AVL. Chiều cao của hai cây sau đó là bao nhiêu?"
+      },
+      "options": {
+        "en": [
+          "Both Θ(log n)",
+          "Both Θ(n), since sorted input defeats any BST",
+          "Plain BST Θ(n log n); AVL tree Θ(log n)",
+          "Plain BST Θ(n); AVL tree Θ(log n)"
+        ],
+        "vi": [
+          "Cả hai đều Θ(log n)",
+          "Cả hai đều Θ(n), vì dữ liệu đã sắp xếp làm hỏng mọi BST",
+          "BST thường Θ(n log n); cây AVL Θ(log n)",
+          "BST thường Θ(n); cây AVL Θ(log n)"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "Each new key becomes the right child of the previous one, so the plain BST degenerates into a chain of height n − 1. An AVL tree rotates after inserts to keep sibling subtree heights within 1, which bounds its height at about 1.44·log₂ n; a height can never exceed n, so Θ(n log n) is impossible.",
+        "vi": "Mỗi khoá mới trở thành con phải của khoá trước, nên BST thường suy biến thành một chuỗi cao n − 1. Cây AVL xoay (rotation) sau khi chèn để giữ chênh lệch chiều cao hai cây con không quá 1, nên chiều cao bị chặn khoảng 1,44·log₂ n; chiều cao không thể vượt quá n nên Θ(n log n) là không thể."
+      },
+      "tags": [
+        "bst",
+        "balanced-tree"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0044",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "doubly-linked-list",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "An LRU cache combines a hash map (key → list node) with a linked list ordered by recency, so that `get` and `put` run in O(1). Why is the list **doubly** linked rather than singly linked?",
+        "vi": "Một LRU cache kết hợp hash map (key → nút trong danh sách) với một danh sách liên kết sắp theo độ mới dùng, để `get` và `put` chạy trong O(1). Vì sao danh sách là liên kết **đôi** thay vì liên kết đơn?"
+      },
+      "options": {
+        "en": [
+          "So the hash map becomes optional, since the list alone finds a key in O(1)",
+          "To unlink any node found via the hash map in O(1) using its `prev` pointer",
+          "Because a singly linked list cannot insert a node at its head in O(1)",
+          "To keep the nodes sorted by key, so eviction can use binary search"
+        ],
+        "vi": [
+          "Để có thể bỏ hash map, vì riêng danh sách đã tìm được key trong O(1)",
+          "Để gỡ một nút tìm được qua hash map trong O(1) nhờ con trỏ `prev` của nó",
+          "Vì danh sách liên kết đơn không thể chèn nút vào đầu trong O(1)",
+          "Để giữ các nút sắp theo key, nhờ đó việc loại bỏ (eviction) dùng được tìm nhị phân"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "On every access the node must move to the front, which means unlinking it from the middle; with only `next` pointers you would walk from the head to find its predecessor, O(n). Head insertion is O(1) in both kinds of list, and lookup by key still needs the hash map.",
+        "vi": "Mỗi lần truy cập, nút phải được chuyển lên đầu, tức là gỡ nó khỏi giữa danh sách; nếu chỉ có con trỏ `next` thì phải duyệt từ head để tìm nút đứng trước, O(n). Chèn vào đầu là O(1) với cả hai loại danh sách, còn tìm theo key vẫn cần hash map."
+      },
+      "tags": [
+        "linked-list",
+        "lru-cache"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0045",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "open-addressing-deletion",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A hash table uses open addressing with linear probing; a lookup probes forward from the key's home slot and stops at the first **empty** slot. Keys `A`, `B`, `C` all hash to slot 3 and were inserted in that order, landing in slots 3, 4 and 5. To delete `B`, the code simply marks slot 4 as empty. What goes wrong?",
+        "vi": "Một hash table dùng open addressing với linear probing; tra cứu dò tiến từ ô gốc của khoá và dừng ở ô **trống** đầu tiên. Các khoá `A`, `B`, `C` đều băm vào ô 3 và được chèn theo thứ tự đó, nằm ở các ô 3, 4 và 5. Để xoá `B`, code chỉ đơn giản đánh dấu ô 4 là trống. Điều gì sai?"
+      },
+      "options": {
+        "en": [
+          "A lookup for `C` now stops at empty slot 4 and wrongly reports `C` as missing",
+          "A lookup for `A` now fails, because its probe sequence passes through slot 4",
+          "Nothing; once a slot is emptied, lookups automatically skip over it",
+          "Inserting a new key that hashes to slot 3 now overwrites `A` in slot 3"
+        ],
+        "vi": [
+          "Tra cứu `C` giờ dừng ở ô trống 4 và báo nhầm là không có `C`",
+          "Tra cứu `A` giờ thất bại, vì chuỗi dò của nó đi qua ô 4",
+          "Không sao cả; khi một ô bị làm trống, tra cứu tự động bỏ qua nó",
+          "Chèn một khoá mới băm vào ô 3 giờ sẽ ghi đè lên `A` ở ô 3"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "`C`'s probe path is 3 → 4 → 5, and the newly empty slot 4 cuts it off; that is why deletions use a tombstone (\"deleted\") marker that lookups probe past and inserts may reuse. `A` is found immediately at its home slot 3, and inserts never overwrite an occupied slot.",
+        "vi": "Đường dò của `C` là 3 → 4 → 5, và ô 4 vừa bị làm trống cắt ngang nó; vì vậy thao tác xoá dùng dấu tombstone (\"đã xoá\") mà tra cứu dò vượt qua còn thao tác chèn có thể tái sử dụng. `A` được tìm thấy ngay tại ô gốc 3, và thao tác chèn không bao giờ ghi đè ô đang có khoá."
+      },
+      "tags": [
+        "hash-table",
+        "open-addressing",
+        "collision"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0046",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "dynamic-array-resizing",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A dynamic array doubles its capacity when an `append` finds it full, and halves its capacity as soon as a `pop` leaves it exactly half full (each resize copies all elements). Which statement about a worst-case sequence of n operations is true?",
+        "vi": "Một mảng động gấp đôi dung lượng khi `append` gặp mảng đầy, và giảm một nửa dung lượng ngay khi `pop` khiến mảng còn đúng một nửa (mỗi lần resize sao chép toàn bộ phần tử). Nhận định nào về một chuỗi n thao tác xấu nhất là đúng?"
+      },
+      "options": {
+        "en": [
+          "Every operation stays O(1) amortized, because doubling and halving costs cancel out",
+          "Pops become O(log n) amortized while appends remain O(1) amortized",
+          "Alternating append and pop at the boundary can resize on every operation, Θ(n²) in total",
+          "The total is Θ(n log n), because each element is copied at most log n times"
+        ],
+        "vi": [
+          "Mọi thao tác vẫn là O(1) khấu hao, vì chi phí gấp đôi và giảm nửa bù trừ cho nhau",
+          "`pop` trở thành O(log n) khấu hao còn `append` vẫn là O(1) khấu hao",
+          "Xen kẽ append và pop ngay tại ngưỡng có thể gây resize ở mọi thao tác, tổng Θ(n²)",
+          "Tổng là Θ(n log n), vì mỗi phần tử bị sao chép tối đa log n lần"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "With size = capacity = k, an append doubles the capacity to 2k (copying k), the next pop brings the size back to k = half of 2k and halves it (copying k), and the cycle repeats; with k ≈ n/2 this costs Θ(n²). The standard fix is to shrink only when the array drops to a quarter full, which restores O(1) amortized.",
+        "vi": "Khi size = capacity = k, một lần append gấp đôi dung lượng lên 2k (sao chép k), lần pop tiếp theo đưa size về k = một nửa của 2k và giảm nửa dung lượng (sao chép k), rồi chu kỳ lặp lại; với k ≈ n/2 chi phí là Θ(n²). Cách sửa chuẩn là chỉ thu nhỏ khi mảng còn một phần tư, giúp lấy lại O(1) khấu hao."
+      },
+      "tags": [
+        "dynamic-array",
+        "amortized-analysis"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0047",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "monotonic-deque",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "What does this code print, and what is its tight worst-case time complexity for a list of length n (with 1 ≤ k ≤ n)?\n\n```python\nfrom collections import deque\n\ndef f(nums, k):\n    dq, out = deque(), []\n    for i, x in enumerate(nums):\n        while dq and nums[dq[-1]] <= x:\n            dq.pop()\n        dq.append(i)\n        if dq[0] <= i - k:\n            dq.popleft()\n        if i >= k - 1:\n            out.append(nums[dq[0]])\n    return out\n\nprint(f([4, 2, 12, 3, 8, 1, 7], 3))\n```",
+        "vi": "Đoạn code sau in ra gì, và độ phức tạp thời gian chặt trong trường hợp xấu nhất với list độ dài n (1 ≤ k ≤ n) là bao nhiêu?\n\n```python\nfrom collections import deque\n\ndef f(nums, k):\n    dq, out = deque(), []\n    for i, x in enumerate(nums):\n        while dq and nums[dq[-1]] <= x:\n            dq.pop()\n        dq.append(i)\n        if dq[0] <= i - k:\n            dq.popleft()\n        if i >= k - 1:\n            out.append(nums[dq[0]])\n    return out\n\nprint(f([4, 2, 12, 3, 8, 1, 7], 3))\n```"
+      },
+      "options": {
+        "en": [
+          "`[12, 12, 12, 8, 8]`, Θ(n·k)",
+          "`[12, 12, 12, 8, 8]`, Θ(n)",
+          "`[4, 4, 12, 12, 12, 8, 8]`, Θ(n)",
+          "`[2, 2, 3, 1, 1]`, Θ(n)"
+        ],
+        "vi": [
+          "`[12, 12, 12, 8, 8]`, Θ(n·k)",
+          "`[12, 12, 12, 8, 8]`, Θ(n)",
+          "`[4, 4, 12, 12, 12, 8, 8]`, Θ(n)",
+          "`[2, 2, 3, 1, 1]`, Θ(n)"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The deque holds indices whose values decrease from front to back, so its front is the maximum of the current window: the output is the maxima of `[4, 2, 12]`, `[2, 12, 3]`, `[12, 3, 8]`, `[3, 8, 1]`, `[8, 1, 7]`. Each index is appended once and popped at most once, so the inner `while` costs O(n) in total, not O(k) per step.",
+        "vi": "Deque giữ các chỉ số có giá trị giảm dần từ đầu đến cuối, nên phần tử đầu luôn là max của cửa sổ hiện tại: kết quả là max của `[4, 2, 12]`, `[2, 12, 3]`, `[12, 3, 8]`, `[3, 8, 1]`, `[8, 1, 7]`. Mỗi chỉ số được thêm một lần và bị lấy ra tối đa một lần, nên vòng `while` bên trong tốn tổng cộng O(n), không phải O(k) mỗi bước."
+      },
+      "tags": [
+        "deque",
+        "sliding-window"
+      ],
+      "est_seconds": 165,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0048",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "union-find-optimizations",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "What does this union-find code (path compression + union by rank) print?\n\n```python\nparent = list(range(5))\nrank = [0] * 5\n\ndef find(x):\n    if parent[x] != x:\n        parent[x] = find(parent[x])\n    return parent[x]\n\ndef union(a, b):\n    ra, rb = find(a), find(b)\n    if ra == rb:\n        return\n    if rank[ra] < rank[rb]:\n        ra, rb = rb, ra\n    parent[rb] = ra\n    if rank[ra] == rank[rb]:\n        rank[ra] += 1\n\nunion(0, 1)\nunion(2, 3)\nunion(1, 3)\nunion(4, 3)\nprint(parent)\n```",
+        "vi": "Đoạn code union-find sau (path compression + union by rank) in ra gì?\n\n```python\nparent = list(range(5))\nrank = [0] * 5\n\ndef find(x):\n    if parent[x] != x:\n        parent[x] = find(parent[x])\n    return parent[x]\n\ndef union(a, b):\n    ra, rb = find(a), find(b)\n    if ra == rb:\n        return\n    if rank[ra] < rank[rb]:\n        ra, rb = rb, ra\n    parent[rb] = ra\n    if rank[ra] == rank[rb]:\n        rank[ra] += 1\n\nunion(0, 1)\nunion(2, 3)\nunion(1, 3)\nunion(4, 3)\nprint(parent)\n```"
+      },
+      "options": {
+        "en": [
+          "`[0, 0, 0, 2, 0]`",
+          "`[0, 0, 2, 0, 0]`",
+          "`[4, 0, 0, 0, 4]`",
+          "`[0, 0, 0, 0, 0]`"
+        ],
+        "vi": [
+          "`[0, 0, 0, 2, 0]`",
+          "`[0, 0, 2, 0, 0]`",
+          "`[4, 0, 0, 0, 4]`",
+          "`[0, 0, 0, 0, 0]`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "After the first three unions `parent` is `[0, 0, 0, 2, 4]` with `rank[0] = 2`. In `union(4, 3)`, `find(3)` compresses 3 to point straight at root 0, and union by rank hangs the lower-rank root 4 under 0. A forgets the path compression, B links node 3 instead of its root 2 in `union(1, 3)`, and C ignores the rank swap.",
+        "vi": "Sau ba lần union đầu, `parent` là `[0, 0, 0, 2, 4]` với `rank[0] = 2`. Trong `union(4, 3)`, `find(3)` nén đường đi để 3 trỏ thẳng tới gốc 0, và union by rank gắn gốc có rank thấp hơn là 4 vào dưới 0. A quên path compression, B gắn nút 3 thay vì gốc 2 của nó trong `union(1, 3)`, còn C bỏ qua bước đổi chỗ theo rank."
+      },
+      "tags": [
+        "union-find",
+        "path-compression"
+      ],
+      "est_seconds": 180,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0049",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "heap-top-k",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A stream delivers n numbers one at a time, and at the end you must report the k largest (k ≪ n) using only O(k) extra memory. Which approach is correct **and** runs in O(n log k) worst-case time within that memory limit?",
+        "vi": "Một luồng dữ liệu đưa tới n số, mỗi lần một số, và cuối cùng cần trả về k số lớn nhất (k ≪ n) chỉ với O(k) bộ nhớ phụ. Cách nào vừa cho kết quả đúng **vừa** chạy trong O(n log k) thời gian xấu nhất trong giới hạn bộ nhớ đó?"
+      },
+      "options": {
+        "en": [
+          "Keep a min-heap of size k; when a number exceeds the heap's top, replace the top",
+          "Keep a max-heap of size k; when a number exceeds the heap's top, replace the top",
+          "Push all n numbers into a max-heap, then pop k times",
+          "Keep a sorted array of size k and insert each number at its binary-searched position"
+        ],
+        "vi": [
+          "Giữ một min-heap kích thước k; khi một số lớn hơn đỉnh heap, thay thế đỉnh",
+          "Giữ một max-heap kích thước k; khi một số lớn hơn đỉnh heap, thay thế đỉnh",
+          "Đẩy cả n số vào một max-heap, rồi pop k lần",
+          "Giữ một mảng đã sắp xếp kích thước k và chèn mỗi số vào vị trí tìm bằng tìm nhị phân"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "The min-heap's top is the smallest of the k values kept so far, exactly the one to evict, and each step costs O(log k). A max-heap evicts the largest kept value (wrong result), pushing everything needs O(n) memory, and inserting into a sorted array shifts up to k elements, O(n·k) in the worst case.",
+        "vi": "Đỉnh min-heap là số nhỏ nhất trong k số đang giữ, đúng là phần tử cần loại, và mỗi bước tốn O(log k). Max-heap lại loại số lớn nhất đang giữ (sai kết quả), đẩy tất cả vào heap cần O(n) bộ nhớ, còn chèn vào mảng đã sắp xếp phải dời tới k phần tử, xấu nhất O(n·k)."
+      },
+      "tags": [
+        "heap",
+        "top-k",
+        "streaming"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0050",
+      "version": 1,
+      "area": "data-structures",
+      "skill": "graph-representation-tradeoffs",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A sparse directed graph has V = 10⁶ vertices and E = 5·10⁶ edges. The workload very often (1) checks whether an edge u → v exists and (2) iterates over all out-neighbors of u. Which representation gives expected O(1) for (1), O(out-degree of u) for (2), and O(V + E) memory?",
+        "vi": "Một đồ thị có hướng thưa có V = 10⁶ đỉnh và E = 5·10⁶ cạnh. Tác vụ rất thường xuyên (1) kiểm tra cạnh u → v có tồn tại không và (2) duyệt mọi đỉnh kề ra (out-neighbor) của u. Cách biểu diễn nào cho (1) kỳ vọng O(1), (2) O(bậc ra của u), và bộ nhớ O(V + E)?"
+      },
+      "options": {
+        "en": [
+          "An adjacency matrix of V × V booleans",
+          "An adjacency list keeping each vertex's out-neighbors in a sorted array",
+          "An adjacency list keeping each vertex's out-neighbors in a hash set",
+          "A single edge list holding all (u, v) pairs"
+        ],
+        "vi": [
+          "Ma trận kề gồm V × V giá trị boolean",
+          "Danh sách kề, mỗi đỉnh lưu các đỉnh kề ra trong một mảng đã sắp xếp",
+          "Danh sách kề, mỗi đỉnh lưu các đỉnh kề ra trong một hash set",
+          "Một danh sách cạnh (edge list) chứa toàn bộ các cặp (u, v)"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Per-vertex hash sets give expected O(1) membership tests, iteration proportional to each set's size, and O(V + E) memory in total. The matrix needs V² = 10¹² cells, a sorted array needs an O(log d) binary search per check that grows with degree, and an edge list scans O(E) entries for both operations.",
+        "vi": "Hash set theo từng đỉnh cho kiểm tra thuộc tập kỳ vọng O(1), duyệt tỉ lệ với kích thước mỗi tập, và tổng bộ nhớ O(V + E). Ma trận cần V² = 10¹² ô, mảng đã sắp xếp cần tìm nhị phân O(log d) mỗi lần kiểm tra và tăng theo bậc, còn edge list phải duyệt O(E) phần tử cho cả hai thao tác."
+      },
+      "tags": [
+        "graph",
+        "hash-table"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}

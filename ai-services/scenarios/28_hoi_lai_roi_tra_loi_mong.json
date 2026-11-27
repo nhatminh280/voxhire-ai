@@ -1,0 +1,103 @@
+{
+  "name": "28_hoi_lai_roi_tra_loi_mong",
+  "description": "Ứng viên hỏi \"FATAPI là gì?\", model đáp bằng lower (câu đáp lời hỏi lại, miễn phí), ứng viên nói mỏng \"Thế bạn là API\": lượt lower đó chưa phải cơ hội D4 nên agent nhắc lại câu chính một lần (không chuyển câu bằng no_answer); rồi ứng viên xin \"Bạn nhắc lại câu hỏi giúp mình\" sau cơ hội: model đáp (không chuyển câu), rồi ứng viên trả lời thật (như buổi f2032b32); buổi hoàn tất (model chạy thật với LLM giả có kịch bản)",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "lower",
+        "question": "FastAPI là framework web của Python. Nếu đơn giản hơn, bạn thường dùng Python để làm gì?"
+      },
+      {
+        "move": "clarify",
+        "question": "Mình hỏi lại ngắn gọn nhé: bạn đã dùng Python để làm việc gì trong đồ án?"
+      },
+      {
+        "move": "dig",
+        "question": "Trong việc đó, phần nào bạn thấy khó nhất?"
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v7"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3720,
+      "text": "FATAPI là gì?"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3760,
+      "text": "Thế bạn là API"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3800,
+      "text": "Bạn nhắc lại câu hỏi giúp mình"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3840,
+      "text": "em dùng python viết script xử lý dữ liệu cho đồ án"
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ xem kế hoạch thực thi rồi thêm index cho cột đang được lọc nhiều nhất"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "texts_include": [
+      "FastAPI là framework web của Python. Nếu đơn giản hơn, bạn thường dùng Python để làm gì?",
+      "Mình nhắc lại câu hỏi nhé: Bạn đã dùng python để giải quyết vấn đề gì, và vì sao chọn nó? Bạn cứ trả lời theo cách bạn hiểu là được.",
+      "Mình hỏi lại ngắn gọn nhé: bạn đã dùng Python để làm việc gì trong đồ án?"
+    ],
+    "texts_not_contain": [
+      "Không sao, mình sang câu tiếp theo nhé. CV ghi bạn biết python"
+    ]
+  }
+}

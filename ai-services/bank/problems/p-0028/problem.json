@@ -1,0 +1,121 @@
+{
+  "id": "p-0028",
+  "version": 1,
+  "title": {
+    "vi": "Xếp gọn hàng thùng",
+    "en": "Tidy Crate Row"
+  },
+  "statement": {
+    "vi": "Ở khu xuất hàng của một nhà kho, `n` thùng hàng đứng thành một hàng ngang trên băng chuyền, mỗi thùng một ô. Mỗi thùng được dán một **mã khu vực** là một chữ cái Latin thường (từ `'a'` đến `'z'`). Chuỗi `crates` mô tả hàng thùng từ trái sang phải: `crates[i]` là mã của thùng ở ô `i` (đếm từ 0).\n\nHàng thùng được gọi là **gọn** nếu đọc từ trái sang phải, các mã khu vực không bao giờ lùi lại theo thứ tự bảng chữ cái (các mã giống nhau được đứng cạnh nhau). Chẳng hạn `\"aabkz\"` là gọn, còn `\"abka\"` thì không.\n\nTrước khi xe tới, tổ bốc xếp được làm **đúng một lượt** xếp lại: họ chọn ra một nhóm thùng bất kỳ (có thể không chọn thùng nào, cũng có thể chọn tất cả), nhấc các thùng đó khỏi băng chuyền rồi đặt chúng trở lại **vào chính những ô vừa để trống**, theo thứ tự tuỳ ý. Thùng không được chọn đứng yên ở ô của nó. Ví dụ, với hàng `\"tmax\"`, nếu chọn các thùng ở ô 0, 2 và 3 (mã `t`, `a`, `x`) rồi đặt lại theo thứ tự `x`, `t`, `a` thì hàng trở thành `\"xmta\"`.\n\nViết hàm `solution(crates)` trả về **số thùng ít nhất** mà tổ bốc xếp phải chọn trong lượt đó để sau lượt, hàng thùng là gọn.",
+    "en": "At the dispatch bay of a warehouse, `n` crates stand in a row on a conveyor belt, one crate per slot. Every crate carries a **zone code**: a lowercase Latin letter (from `'a'` to `'z'`). The string `crates` describes the row from left to right: `crates[i]` is the code of the crate in slot `i` (0-based).\n\nThe row is **tidy** if, read from left to right, its zone codes never step back in alphabetical order (equal codes may stand next to each other). For instance `\"aabkz\"` is tidy, while `\"abka\"` is not.\n\nBefore the truck arrives, the loading crew may do **exactly one** reshuffle: they pick any group of crates (possibly none, possibly all), lift them off the belt and put them back **into the very slots that were just freed**, in any order they like. Crates that are not picked stay in their slots. For example, in the row `\"tmax\"`, picking the crates in slots 0, 2 and 3 (codes `t`, `a`, `x`) and putting them back in the order `x`, `t`, `a` turns the row into `\"xmta\"`.\n\nWrite `solution(crates)` that returns the **smallest number of crates** the crew has to pick in that reshuffle so that the row is tidy afterwards."
+  },
+  "interviewer_notes": {
+    "vi": "**Lời giải:** sau lượt xếp, hàng gồm đúng các thùng ban đầu và gọn, nên nó chỉ có thể là `sorted(crates)` (cùng một tập mã, xếp theo bảng chữ cái — duy nhất). Thùng không được chọn giữ nguyên mã ở ô của nó, nên chỉ những ô có `crates[i] == sorted(crates)[i]` mới được đứng yên. Ngược lại, giữ yên đúng tất cả các ô đó là được: các thùng còn lại mang đúng tập mã mà các ô còn lại cần, nên đặt lại được cho khớp. Đáp án = số chỉ số `i` mà `crates[i] != sorted(crates)[i]`. Độ phức tạp O(n log n) (hoặc O(n + 26) với đếm), bộ nhớ O(n); vì n ≤ 40 nên cách đa thức nào (sắp bằng tay O(n²), ...) cũng đủ nhanh — điều cần là nhận xét trên. Thử mọi nhóm thùng (2^n, hay theo k = 0, 1, 2, ...) cũng đúng nhưng với n = 40 thì quá giờ: nếu ứng viên làm vậy, hỏi xem hàng gọn cuối cùng trông như thế nào.\n\n**Gợi ý:** (1) Nếu lượt xếp thành công, hàng cuối cùng có thể là những chuỗi nào — có nhiều hơn một khả năng không? (2) Thùng nào có thể đứng yên? (3) Thử tay `\"cab\"`: chỉ chọn thùng `c` thì nó được đặt vào đâu?\n\n**Bẫy hay gặp:** lấy `n − (độ dài dãy con không giảm dài nhất)` — đó là bài \"rút thùng ra rồi chèn vào chỗ bất kỳ\", ở đây thùng chỉ quay về các ô vừa trống (`\"cab\"` là 3 chứ không phải 1, `\"zebra\"` là 4 chứ không phải 3); đếm số cặp kề nhau bị ngược hay số nghịch thế; trả số phép đổi chỗ ít nhất thay cho số thùng (`\"zebra\"`: 2 lần đổi nhưng 4 thùng); với mã trùng nhau, gán cho mỗi mã một ô đích duy nhất (ô đầu khối của nó) thay vì cả khối ô (`\"mamma\"` là 2 chứ không phải 4); quên rằng được chọn 0 thùng khi hàng đã gọn.",
+    "en": "**Solution:** after the reshuffle the row holds exactly the original crates and is tidy, so it can only be `sorted(crates)` (the same multiset of codes in alphabetical order — unique). A crate that is not picked keeps its code in its slot, so only slots with `crates[i] == sorted(crates)[i]` may stay put. Conversely, keeping exactly all of those slots works: the other crates carry exactly the multiset of codes the other slots need, so they can be put back to match. The answer is the number of indices `i` with `crates[i] != sorted(crates)[i]`. Complexity O(n log n) (or O(n + 26) with counting), O(n) memory; since n ≤ 40 any polynomial approach (a hand-written O(n²) sort, ...) is fast enough — what matters is the observation above. Trying every group of crates (2^n, or by k = 0, 1, 2, ...) is also correct but times out at n = 40: if the candidate does that, ask what the final tidy row looks like.\n\n**Hints:** (1) If the reshuffle succeeds, which strings can the final row be — is there more than one? (2) Which crates can stay where they are? (3) Work through `\"cab\"` by hand: if only the crate `c` is picked, where can it go?\n\n**Common pitfalls:** computing `n − (longest non-decreasing subsequence)` — that solves \"take crates out and insert them anywhere\", while here crates only go back into the freed slots (`\"cab\"` is 3, not 1; `\"zebra\"` is 4, not 3); counting adjacent descents or inversions; returning the minimum number of swaps instead of the number of crates (`\"zebra\"`: 2 swaps but 4 crates); with repeated codes, giving each code a single target slot (the first slot of its block) instead of its whole block of slots (`\"mamma\"` is 2, not 4); forgetting that picking 0 crates is allowed when the row is already tidy."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": [
+    "sorting-binary-search",
+    "array-string"
+  ],
+  "skills": [
+    "sorting",
+    "strings",
+    "counting",
+    "invariants"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "crates",
+        "type": "string"
+      }
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 ≤ n = len(crates) ≤ 40; mỗi ký tự của `crates` là một chữ cái Latin thường từ `'a'` đến `'z'` (các mã có thể trùng nhau).",
+    "en": "1 ≤ n = len(crates) ≤ 40; every character of `crates` is a lowercase Latin letter from `'a'` to `'z'` (codes may repeat)."
+  },
+  "limits": [
+    {
+      "name": "len(crates)",
+      "min": 1,
+      "max": 40
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        "zebra"
+      ],
+      "output": 4,
+      "explanation": {
+        "vi": "Hàng gọn làm từ đúng các thùng này chỉ có thể là `\"aberz\"`. Ở ô 3, thùng `r` đã đúng mã nên có thể đứng yên; ở các ô 0, 1, 2, 4, thùng đang đứng (`z`, `e`, `b`, `a`) khác mã cần có (`a`, `b`, `e`, `z`) nên cả bốn thùng phải được chọn. Chọn đúng bốn thùng đó rồi đặt lại thành `a`, `b`, `e`, `z` là xong.",
+        "en": "A tidy row made of exactly these crates can only be `\"aberz\"`. In slot 3 the crate `r` already has the right code and can stay; in slots 0, 1, 2 and 4 the crates (`z`, `e`, `b`, `a`) differ from the codes needed there (`a`, `b`, `e`, `z`), so all four must be picked. Picking exactly those four and putting them back as `a`, `b`, `e`, `z` does it."
+      }
+    },
+    {
+      "inputs": [
+        "ghost"
+      ],
+      "output": 0,
+      "explanation": {
+        "vi": "`g`, `h`, `o`, `s`, `t` đã theo đúng thứ tự bảng chữ cái: hàng đã gọn, không cần chọn thùng nào.",
+        "en": "`g`, `h`, `o`, `s`, `t` are already in alphabetical order: the row is tidy, no crate has to be picked."
+      }
+    },
+    {
+      "inputs": [
+        "mamma"
+      ],
+      "output": 2,
+      "explanation": {
+        "vi": "Hàng gọn phải là `\"aammm\"`. Chỉ ô 0 (đang là `m`, cần `a`) và ô 4 (đang là `a`, cần `m`) sai mã; chọn hai thùng đó và đổi chỗ cho nhau. Các mã trùng nhau ở ô 1, 2, 3 đã đúng nên đứng yên.",
+        "en": "The tidy row must be `\"aammm\"`. Only slot 0 (holding `m`, needs `a`) and slot 4 (holding `a`, needs `m`) are wrong; pick those two crates and swap them. The repeated codes in slots 1, 2 and 3 are already right and stay."
+      }
+    },
+    {
+      "inputs": [
+        "cab"
+      ],
+      "output": 3,
+      "explanation": {
+        "vi": "Hàng gọn phải là `\"abc\"` và cả ba ô đều đang sai mã, nên cả ba thùng phải được chọn. Không thể chỉ nhấc thùng `c` ra rồi đưa nó về cuối hàng: một thùng được chọn chỉ được đặt vào một trong những ô vừa trống.",
+        "en": "The tidy row must be `\"abc\"` and all three slots hold the wrong code, so all three crates must be picked. Lifting only `c` and moving it to the end is not allowed: a picked crate can only go back into one of the freed slots."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1552_A. Subsequence Permutation",
+    "url": "https://codeforces.com/contest/1552/problem/A",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1552A \"Subsequence Permutation\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, one function call = one test case of the original, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

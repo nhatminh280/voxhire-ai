@@ -1,0 +1,7 @@
+# API judge (judge/api) và client. Ghim đúng bản đã kiểm thử; đổi thì chạy lại test/judge và e2e.
+# Không dùng uvicorn[standard]: uvloop / httptools / watchfiles / websockets không cần cho một API nội bộ và làm to ảnh.
+fastapi==0.141.1
+starlette==1.10.0
+uvicorn==0.54.0
+pydantic==2.14.0
+httpx==0.28.1

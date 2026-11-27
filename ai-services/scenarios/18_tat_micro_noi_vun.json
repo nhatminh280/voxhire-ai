@@ -1,0 +1,94 @@
+{
+  "name": "18_tat_micro_noi_vun",
+  "description": "Ứng viên tự tắt micro khi agent chờ trả lời: nhắc một lần sau 5 s, bật lại thì nhắc lại câu hỏi; rồi nói vấp hai mảnh, câu đáp của mảnh đầu bị rút lại (model chạy thật với LLM giả có kịch bản)",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "clarify",
+        "question": "Câu này sẽ bị rút lại?"
+      },
+      {
+        "move": "clarify",
+        "question": "Mình nghe rõ, bạn nói tiếp phần python nhé?"
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v5"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "wait",
+      "s": 21
+    },
+    {
+      "type": "candidate_mic",
+      "ts": 3700,
+      "muted": true
+    },
+    {
+      "type": "tick",
+      "ts": 3706
+    },
+    {
+      "type": "candidate_mic",
+      "ts": 3720,
+      "muted": false
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3730,
+      "text": "Alo"
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3733,
+      "text": "bạn nghe mình rõ không",
+      "merge": true
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ thêm index cho cột đó"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "texts_include": [
+      "Bạn cứ thong thả suy nghĩ nhé, nghĩ tới đâu nói tới đó cũng được.",
+      "Mình nghe rõ, bạn nói tiếp phần python nhé?"
+    ],
+    "texts_exclude": [
+      "Câu này sẽ bị rút lại?"
+    ],
+    "final_sources": {
+      "reask": 1
+    }
+  }
+}

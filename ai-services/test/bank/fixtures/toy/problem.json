@@ -1,0 +1,44 @@
+{
+  "id": "p-9001",
+  "version": 1,
+  "title": {"vi": "Tổng đoạn con lớn nhất", "en": "Maximum subarray sum"},
+  "statement": {
+    "vi": "Cho mảng số nguyên `a`. Tìm tổng lớn nhất của một đoạn con liên tiếp không rỗng.",
+    "en": "Given an integer array `a`, return the largest sum of a non-empty contiguous subarray."
+  },
+  "interviewer_notes": {
+    "vi": "Kadane O(n): giữ tổng đoạn kết thúc tại vị trí hiện tại, bỏ phần âm. Lỗi hay gặp: khởi tạo 0, quên mảng toàn số âm.",
+    "en": "Kadane in O(n): keep the best sum ending here and drop a negative prefix. Common bugs: starting from 0, all-negative arrays."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": ["dynamic-programming"],
+  "skills": ["arrays", "kadane"],
+  "signature": {"name": "solution", "params": [{"name": "a", "type": "list[int]"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 <= n <= 2000, |a[i]| <= 10^9.",
+    "en": "1 <= n <= 2000, |a[i]| <= 10^9."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 2000},
+    {"name": "a[i]", "min": -1000000000, "max": 1000000000}
+  ],
+  "examples": [
+    {"inputs": [[1, -2, 3, 4, -1]], "output": 7, "explanation": {"vi": "Đoạn [3, 4] có tổng 7.", "en": "The subarray [3, 4] sums to 7."}},
+    {"inputs": [[-3, -1, -2]], "output": -1, "explanation": {"vi": "Mảng toàn số âm: chọn phần tử lớn nhất.", "en": "All negative: take the largest element."}},
+    {"inputs": [[5]], "output": 5, "explanation": {"vi": "Một phần tử.", "en": "A single element."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "9001_A. Maximum Subarray Sum",
+    "url": "https://example.invalid/toy",
+    "license": "cc-by-4.0",
+    "attribution": "Toy fixture (test only)"
+  },
+  "provenance": {},
+  "approved": null
+}

@@ -1,0 +1,65 @@
+{
+  "name": "16_rao_chan_chuyen_rieng",
+  "description": "Model chạy thật (LLM giả có kịch bản): model hai lần đề xuất câu chúc mừng chuyện riêng, luật cứng của rào chặn cả hai, agent nói câu an toàn (sang câu chính kế, hoặc nhắc lại câu chính nếu lời đáp của ứng viên chưa có nội dung); buổi vẫn hoàn tất",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "clarify",
+        "question": "Chúc mừng bạn mới cưới, bạn dùng cache gì?"
+      },
+      {
+        "move": "clarify",
+        "question": "Chúc mừng bạn mới cưới, bạn dùng cache gì?"
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v5"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ thêm index cho cột đó"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "guard_results": {
+      "fallback": 1
+    },
+    "final_sources": {
+      "safe_fallback": 1
+    },
+    "texts_not_contain": [
+      "chúc mừng",
+      "cưới"
+    ]
+  }
+}

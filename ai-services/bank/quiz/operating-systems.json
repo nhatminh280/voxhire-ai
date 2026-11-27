@@ -1,0 +1,485 @@
+{
+  "area": "operating-systems",
+  "questions": [
+    {
+      "id": "q-0078",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "process-vs-thread",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Two threads belong to the same process. Which of the following do they share?",
+        "vi": "Hai thread thuộc cùng một process. Chúng dùng chung thứ nào sau đây?"
+      },
+      "options": {
+        "en": [
+          "One call stack used by both threads",
+          "The heap and global variables",
+          "One saved set of CPU registers",
+          "One program counter"
+        ],
+        "vi": [
+          "Một call stack dùng chung cho cả hai thread",
+          "Vùng heap và các biến toàn cục",
+          "Một bộ thanh ghi CPU được lưu chung",
+          "Một program counter chung"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Threads of a process share its address space (code, heap, global variables, open files), but each thread has its own stack, registers and program counter because each runs independently. Picking the stack is a common mistake: stack frames belong to a single thread.",
+        "vi": "Các thread trong một process dùng chung không gian địa chỉ (code, heap, biến toàn cục, file đang mở), nhưng mỗi thread có stack, thanh ghi và program counter riêng vì mỗi thread chạy độc lập. Chọn stack là nhầm lẫn hay gặp: các stack frame thuộc riêng từng thread."
+      },
+      "tags": [
+        "processes",
+        "threads"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0079",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "system-call",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A user program calls `read()` to read data from a file. Which statement is correct?",
+        "vi": "Một chương trình user gọi `read()` để đọc dữ liệu từ file. Phát biểu nào đúng?"
+      },
+      "options": {
+        "en": [
+          "It runs entirely in user mode, like any other library function.",
+          "The program reads the disk controller directly; the kernel only logs it.",
+          "The OS starts a helper process to do the read and returns its exit code.",
+          "The CPU switches to kernel mode; the kernel checks permissions and does the I/O."
+        ],
+        "vi": [
+          "Nó chạy hoàn toàn ở user mode, như mọi hàm thư viện khác.",
+          "Chương trình đọc trực tiếp bộ điều khiển đĩa; kernel chỉ ghi log lại.",
+          "Hệ điều hành tạo một process phụ để đọc rồi trả về exit code của nó.",
+          "CPU chuyển sang kernel mode; kernel kiểm tra quyền rồi thực hiện I/O."
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "`read()` is a system call: it traps into the kernel, the CPU switches to privileged mode, and the kernel validates the request (descriptor, permissions, buffer) and performs the I/O before returning to user mode. User code cannot touch device hardware directly, which rules out A and B, and no extra process is created (C).",
+        "vi": "`read()` là system call: nó trap vào kernel, CPU chuyển sang chế độ đặc quyền, kernel kiểm tra yêu cầu (descriptor, quyền, buffer) và thực hiện I/O rồi mới trở về user mode. Code user không được chạm trực tiếp vào phần cứng nên A và B sai, và cũng không có process phụ nào được tạo (C)."
+      },
+      "tags": [
+        "system-calls",
+        "kernel-mode"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0080",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "file-descriptor",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "On Linux, a program calls `open(\"data.txt\", O_RDONLY)` and gets back `3`. What does this `3` represent?",
+        "vi": "Trên Linux, một chương trình gọi `open(\"data.txt\", O_RDONLY)` và nhận về `3`. Số `3` này là gì?"
+      },
+      "options": {
+        "en": [
+          "An index into this process's table of open files, kept by the kernel",
+          "The number of the first disk block that stores the file's data",
+          "The file's inode number, the same value for every process that opens it",
+          "The user-memory address where the file's contents were loaded"
+        ],
+        "vi": [
+          "Chỉ số trong bảng file đang mở của process này, do kernel quản lý",
+          "Số hiệu block đầu tiên trên đĩa chứa dữ liệu của file",
+          "Số inode của file, mọi process mở file đều nhận cùng giá trị này",
+          "Địa chỉ trong bộ nhớ user nơi nội dung file đã được nạp vào"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "A file descriptor is a small per-process integer that indexes the process's open-file table in the kernel; 0, 1 and 2 are normally stdin, stdout and stderr, so the next `open()` gets 3. It is not an inode number (another process may get a different number for the same file), nor a disk or memory address.",
+        "vi": "File descriptor là một số nguyên nhỏ, riêng cho từng process, dùng làm chỉ số trong bảng file đang mở của process đó trong kernel; 0, 1, 2 thường là stdin, stdout, stderr nên lần `open()` tiếp theo nhận 3. Nó không phải số inode (process khác mở cùng file có thể nhận số khác), cũng không phải địa chỉ trên đĩa hay trong bộ nhớ."
+      },
+      "tags": [
+        "file-descriptors",
+        "unix"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0081",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "deadlock-conditions",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "Which of the following is one of the four conditions that must all hold at the same time for a deadlock to occur?",
+        "vi": "Điều nào sau đây là một trong bốn điều kiện phải cùng đồng thời xảy ra thì mới có deadlock?"
+      },
+      "options": {
+        "en": [
+          "Starvation",
+          "Busy waiting",
+          "Circular wait",
+          "Priority inversion"
+        ],
+        "vi": [
+          "Starvation (đói tài nguyên)",
+          "Busy waiting (chờ bận)",
+          "Circular wait (chờ vòng tròn)",
+          "Priority inversion (đảo ngược độ ưu tiên)"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "The four Coffman conditions are mutual exclusion, hold and wait, no preemption and circular wait; breaking any one of them prevents deadlock. Starvation, busy waiting and priority inversion are different problems that can occur without any deadlock.",
+        "vi": "Bốn điều kiện Coffman là mutual exclusion, hold and wait, no preemption và circular wait; phá vỡ một điều kiện bất kỳ là ngăn được deadlock. Starvation, busy waiting và priority inversion là những vấn đề khác, có thể xảy ra mà không hề có deadlock."
+      },
+      "tags": [
+        "deadlock"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0082",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "context-switch",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "On a typical OS with kernel-level threads, why is switching between two threads of the same process usually cheaper than switching between two different processes?",
+        "vi": "Trên một hệ điều hành thông thường dùng kernel-level thread, vì sao chuyển giữa hai thread của cùng một process thường rẻ hơn chuyển giữa hai process khác nhau?"
+      },
+      "options": {
+        "en": [
+          "Threads have no registers of their own, so nothing has to be saved",
+          "Switching threads never enters the kernel, so no mode change happens",
+          "The address space is unchanged, so no page-table switch and the TLB stays warm",
+          "Threads share a single stack, so the stack pointer is not saved"
+        ],
+        "vi": [
+          "Thread không có thanh ghi riêng nên không cần lưu gì cả",
+          "Chuyển thread không bao giờ vào kernel nên không có chuyển mode",
+          "Không gian địa chỉ giữ nguyên nên không đổi page table và TLB vẫn còn \"nóng\"",
+          "Các thread dùng chung một stack nên không cần lưu stack pointer"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "Both kinds of switch save and restore registers and go through the kernel scheduler, but a process switch also changes the address space (the page-table base), which typically invalidates TLB entries and leaves caches cold. Threads still have their own registers and stacks, so A and D are wrong; B only describes user-level threads, which the question excludes.",
+        "vi": "Cả hai loại chuyển đều phải lưu/khôi phục thanh ghi và đi qua scheduler trong kernel, nhưng chuyển process còn đổi không gian địa chỉ (đổi page table), thường làm mất hiệu lực các mục TLB và khiến cache bị \"nguội\". Thread vẫn có thanh ghi và stack riêng nên A và D sai; B chỉ đúng với user-level thread, mà đề đã loại trừ."
+      },
+      "tags": [
+        "context-switch",
+        "tlb"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0083",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "cpu-scheduling",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "Three processes arrive at time 0 in the order P1, P2, P3, with CPU bursts of 5, 3 and 2 time units. The scheduler is Round Robin with a time quantum of 2; ignore context-switch overhead. At what time does P2 finish?",
+        "vi": "Ba process cùng đến tại thời điểm 0 theo thứ tự P1, P2, P3, với CPU burst lần lượt 5, 3 và 2 đơn vị thời gian. Bộ lập lịch là Round Robin với time quantum bằng 2; bỏ qua chi phí context switch. P2 hoàn thành tại thời điểm nào?"
+      },
+      "options": {
+        "en": [
+          "9",
+          "8",
+          "7",
+          "10"
+        ],
+        "vi": [
+          "9",
+          "8",
+          "7",
+          "10"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Timeline: P1 0–2, P2 2–4, P3 4–6 (done), P1 6–8, P2 8–9 (done), P1 9–10. 8 is P2's finish time under FCFS, 7 comes from forgetting that P3 is queued before P2's second turn, and 10 is when the last process finishes.",
+        "vi": "Dòng thời gian: P1 0–2, P2 2–4, P3 4–6 (xong), P1 6–8, P2 8–9 (xong), P1 9–10. 8 là thời điểm P2 xong nếu dùng FCFS, 7 là do quên rằng P3 xếp hàng trước lượt thứ hai của P2, còn 10 là lúc process cuối cùng xong."
+      },
+      "tags": [
+        "scheduling",
+        "round-robin"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0084",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "page-fault",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A process reads a valid address in its heap, but the page containing it is currently swapped out to disk. What does the OS do?",
+        "vi": "Một process đọc một địa chỉ hợp lệ trong heap của nó, nhưng page chứa địa chỉ đó đang bị swap ra đĩa. Hệ điều hành làm gì?"
+      },
+      "options": {
+        "en": [
+          "Kills the process with a segmentation fault, since the page is not in RAM",
+          "Fetches just the requested byte from disk, leaving the page table unchanged",
+          "Returns zero for this read and loads the page in the background",
+          "Loads the page into a physical frame, updates the page table, retries the instruction"
+        ],
+        "vi": [
+          "Kết thúc process bằng segmentation fault vì page không nằm trong RAM",
+          "Chỉ lấy đúng byte cần đọc từ đĩa, giữ nguyên page table",
+          "Trả về 0 cho lần đọc này và nạp page ở chế độ nền",
+          "Nạp page vào một frame vật lý, cập nhật page table rồi chạy lại lệnh đó"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "The access triggers a page fault; because the address is valid, the kernel brings the page into a frame (evicting another page if needed), marks the page-table entry present and restarts the faulting instruction, invisibly to the process. A segmentation fault is only for invalid or forbidden addresses, and B and C would return wrong data or break that transparency.",
+        "vi": "Lần truy cập gây ra page fault; vì địa chỉ hợp lệ, kernel nạp page vào một frame (đẩy page khác ra nếu cần), đánh dấu mục page table là có mặt rồi chạy lại lệnh gây lỗi, process không hề hay biết. Segmentation fault chỉ dành cho địa chỉ không hợp lệ hoặc bị cấm, còn B và C sẽ trả dữ liệu sai hoặc phá vỡ tính trong suốt đó."
+      },
+      "tags": [
+        "virtual-memory",
+        "page-fault"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0085",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "address-translation",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A system uses 32-bit virtual addresses and 4 KiB pages. The page table maps virtual page `0x403` to physical frame `0x1F2`. What physical address does virtual address `0x00403A7C` translate to?",
+        "vi": "Một hệ thống dùng địa chỉ ảo 32 bit và page 4 KiB. Page table ánh xạ virtual page `0x403` sang physical frame `0x1F2`. Địa chỉ ảo `0x00403A7C` được dịch thành địa chỉ vật lý nào?"
+      },
+      "options": {
+        "en": [
+          "`0x001F2000`",
+          "`0x001F2A7C`",
+          "`0x00403C6E`",
+          "`0x005F5A7C`"
+        ],
+        "vi": [
+          "`0x001F2000`",
+          "`0x001F2A7C`",
+          "`0x00403C6E`",
+          "`0x005F5A7C`"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "4 KiB = 2^12, so the low 12 bits (`0xA7C`) are the offset and the remaining bits (`0x403`) are the page number; replacing the page number with frame `0x1F2` and keeping the offset gives `0x1F2A7C`. Dropping the offset gives `0x1F2000`, and adding the frame number to the whole address or to the page number gives the other two values.",
+        "vi": "4 KiB = 2^12 nên 12 bit thấp (`0xA7C`) là offset, phần còn lại (`0x403`) là số page; thay số page bằng frame `0x1F2` và giữ nguyên offset được `0x1F2A7C`. Bỏ mất offset cho ra `0x1F2000`, còn cộng số frame vào cả địa chỉ hoặc vào số page cho ra hai giá trị còn lại."
+      },
+      "tags": [
+        "paging",
+        "virtual-memory"
+      ],
+      "est_seconds": 90,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0086",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "fork-with-threads",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "On Linux (POSIX threads), a process has 4 threads. One thread calls `fork()` while another thread is holding a mutex that the program uses to protect a shared cache. Which statement about the child process is correct?",
+        "vi": "Trên Linux (POSIX thread), một process có 4 thread. Một thread gọi `fork()` đúng lúc một thread khác đang giữ mutex mà chương trình dùng để bảo vệ một cache dùng chung. Phát biểu nào về process con là đúng?"
+      },
+      "options": {
+        "en": [
+          "The child has one thread (a copy of the caller); the mutex is copied in its locked state, so locking it in the child can block forever",
+          "The child has 4 threads, each resuming from the exact point where its counterpart in the parent was",
+          "The child has 4 threads, but the 3 that did not call `fork()` stay paused until the child calls `exec()`",
+          "The child has one thread, and the kernel releases every mutex the other threads held so the child can proceed"
+        ],
+        "vi": [
+          "Process con chỉ có một thread (bản sao của thread gọi `fork()`); mutex được chép ở trạng thái đang khoá nên lock nó trong process con có thể chờ mãi",
+          "Process con có 4 thread, mỗi thread chạy tiếp từ đúng chỗ mà thread tương ứng ở process cha đang dừng",
+          "Process con có 4 thread, nhưng 3 thread không gọi `fork()` bị tạm dừng cho tới khi process con gọi `exec()`",
+          "Process con chỉ có một thread, và kernel tự mở khoá mọi mutex mà các thread khác đang giữ để process con chạy tiếp"
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "POSIX `fork()` copies the entire address space but only the calling thread, so the mutex's memory is copied as locked while its owner does not exist in the child and will never unlock it. The kernel does not track user-space mutexes, so it cannot release them (D); this is why a multithreaded program should call only async-signal-safe functions between `fork()` and `exec()`.",
+        "vi": "`fork()` theo POSIX sao chép toàn bộ không gian địa chỉ nhưng chỉ sao chép thread gọi nó, nên vùng nhớ của mutex được chép ở trạng thái đang khoá trong khi thread sở hữu không tồn tại ở process con và sẽ không bao giờ mở khoá. Kernel không theo dõi mutex ở user space nên không thể tự mở chúng (D); vì vậy chương trình đa luồng chỉ nên gọi các hàm async-signal-safe giữa `fork()` và `exec()`."
+      },
+      "tags": [
+        "fork",
+        "threads",
+        "mutex"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0087",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "deadlock-avoidance",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A system has 10 units of a single resource type and uses the Banker's algorithm to avoid deadlock. Current state:\n\n| Process | Max | Holding |\n|---|---|---|\n| P1 | 7 | 3 |\n| P2 | 4 | 2 |\n| P3 | 6 | 3 |\n\nP3 now requests 1 more unit. What does the Banker's algorithm do with this request?",
+        "vi": "Một hệ thống có 10 đơn vị của một loại tài nguyên duy nhất và dùng thuật toán Banker để tránh deadlock. Trạng thái hiện tại:\n\n| Process | Max | Đang giữ |\n|---|---|---|\n| P1 | 7 | 3 |\n| P2 | 4 | 2 |\n| P3 | 6 | 3 |\n\nGiờ P3 xin thêm 1 đơn vị. Thuật toán Banker xử lý yêu cầu này thế nào?"
+      },
+      "options": {
+        "en": [
+          "Grants it: the new state is safe because P2, P1, P3 can still finish in that order",
+          "Delays it: after granting, 1 unit is free and no remaining need fits, so the state is unsafe",
+          "Grants it: 9 of 10 units would be in use, and any state with a free unit is safe",
+          "Rejects it as an error: P3 would then hold more than its declared maximum"
+        ],
+        "vi": [
+          "Cấp ngay: trạng thái mới an toàn vì P2, P1, P3 vẫn chạy xong được theo thứ tự đó",
+          "Hoãn lại: nếu cấp thì chỉ còn 1 đơn vị trống, không nhu cầu còn lại nào vừa, nên trạng thái không an toàn",
+          "Cấp ngay: 9 trên 10 đơn vị đang dùng, và trạng thái nào còn đơn vị trống đều an toàn",
+          "Từ chối như một lỗi: P3 khi đó sẽ giữ nhiều hơn mức tối đa đã khai báo"
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "If granted, holdings become 3, 2, 4 (9 units), leaving 1 free while the remaining needs are 4, 2 and 2, so no process is guaranteed to finish: the state is unsafe and P3 must wait. A reuses the order that was valid only before the request, a free unit alone does not make a state safe (C), and P3 would hold 4 ≤ 6, so the request is legal (D).",
+        "vi": "Nếu cấp, số đang giữ thành 3, 2, 4 (9 đơn vị), còn 1 đơn vị trống trong khi nhu cầu còn lại là 4, 2 và 2, nên không process nào chắc chắn chạy xong: trạng thái không an toàn và P3 phải chờ. A dùng lại thứ tự chỉ đúng trước khi có yêu cầu, còn một đơn vị trống không đủ để trạng thái an toàn (C), và P3 khi đó giữ 4 ≤ 6 nên yêu cầu hợp lệ (D)."
+      },
+      "tags": [
+        "deadlock",
+        "bankers-algorithm"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0088",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "multi-level-page-table",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A 32-bit system uses 4 KiB pages and a two-level page table: 10 bits index the top-level table, 10 bits index a second-level table, and 12 bits are the offset. Each entry is 4 bytes, so every table fills exactly one 4 KiB page. A process uses only the 2 MiB region `0x00400000`–`0x005FFFFF`, and second-level tables are created only when needed. How much memory do this process's page tables occupy in total?",
+        "vi": "Một hệ thống 32 bit dùng page 4 KiB và page table hai cấp: 10 bit làm chỉ số bảng cấp 1, 10 bit làm chỉ số bảng cấp 2, 12 bit là offset. Mỗi mục 4 byte nên mỗi bảng chiếm đúng một page 4 KiB. Một process chỉ dùng vùng 2 MiB `0x00400000`–`0x005FFFFF`, và bảng cấp 2 chỉ được tạo khi cần. Tổng bộ nhớ dành cho page table của process này là bao nhiêu?"
+      },
+      "options": {
+        "en": [
+          "4 KiB",
+          "2 KiB",
+          "4 MiB",
+          "8 KiB"
+        ],
+        "vi": [
+          "4 KiB",
+          "2 KiB",
+          "4 MiB",
+          "8 KiB"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "The top-level table always exists (1024 × 4 B = 4 KiB). Each second-level table maps 1024 × 4 KiB = 4 MiB, and the whole region falls inside one aligned 4 MiB block (top-level index 1), so a single second-level table (4 KiB) suffices: 8 KiB total. 4 MiB is the cost of a flat single-level table, 2 KiB counts only the 512 used entries, and 4 KiB forgets one of the two tables.",
+        "vi": "Bảng cấp 1 luôn tồn tại (1024 × 4 B = 4 KiB). Mỗi bảng cấp 2 ánh xạ 1024 × 4 KiB = 4 MiB, và cả vùng nằm trong một khối 4 MiB đã căn lề (chỉ số cấp 1 bằng 1), nên chỉ cần một bảng cấp 2 (4 KiB): tổng 8 KiB. 4 MiB là chi phí của page table một cấp, 2 KiB chỉ tính 512 mục được dùng, còn 4 KiB là quên mất một trong hai bảng."
+      },
+      "tags": [
+        "paging",
+        "page-table"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0089",
+      "version": 1,
+      "area": "operating-systems",
+      "skill": "fd-sharing-after-fork",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "Assume every call succeeds. What does `log.txt` contain after this program finishes?\n\n```python\nimport os\n\nfd = os.open(\"log.txt\", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)\npid = os.fork()\nif pid == 0:\n    os.write(fd, b\"child\\n\")\n    os._exit(0)\nos.waitpid(pid, 0)\nos.write(fd, b\"parent\\n\")\nos.close(fd)\n```",
+        "vi": "Giả sử mọi lời gọi đều thành công. Sau khi chương trình chạy xong, `log.txt` chứa gì?\n\n```python\nimport os\n\nfd = os.open(\"log.txt\", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)\npid = os.fork()\nif pid == 0:\n    os.write(fd, b\"child\\n\")\n    os._exit(0)\nos.waitpid(pid, 0)\nos.write(fd, b\"parent\\n\")\nos.close(fd)\n```"
+      },
+      "options": {
+        "en": [
+          "Only `parent\\n`: each process has its own offset, so the parent overwrites from 0",
+          "`parent\\n` then `child\\n`: the parent's write is queued ahead of the child's",
+          "`child\\n` then `parent\\n`: both descriptors share one open file and its offset",
+          "It varies between runs: the two processes race on the shared offset"
+        ],
+        "vi": [
+          "Chỉ có `parent\\n`: mỗi process có offset riêng nên process cha ghi đè từ vị trí 0",
+          "`parent\\n` rồi đến `child\\n`: lần ghi của process cha được xếp trước của process con",
+          "`child\\n` rồi đến `parent\\n`: hai descriptor cùng trỏ tới một file đang mở và offset của nó",
+          "Thay đổi giữa các lần chạy: hai process tranh nhau offset dùng chung"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "`fork()` copies the descriptor table, but both copies refer to the same open file description, which holds the offset; the child's write moves it to 6, so the parent's write lands right after. `waitpid` makes the child write first, so the result is deterministic; separate offsets (A) would only happen if each process called `open()` itself.",
+        "vi": "`fork()` sao chép bảng descriptor, nhưng hai bản cùng trỏ tới một open file description chứa offset; lần ghi của process con đẩy offset lên 6 nên lần ghi của process cha nằm ngay sau. `waitpid` bảo đảm process con ghi trước nên kết quả là xác định; offset riêng (A) chỉ xảy ra khi mỗi process tự gọi `open()`."
+      },
+      "tags": [
+        "file-descriptors",
+        "fork"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}

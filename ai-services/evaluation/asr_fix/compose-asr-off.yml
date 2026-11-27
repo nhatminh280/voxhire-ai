@@ -1,0 +1,10 @@
+# Cờ sửa lỗi ASR TẮT cho bộ live: đường gốc để so (mặc định từ d4c09d2 là bật lớp 1 + 2).
+# Chỉ là file chồng, không sửa docker-compose.yml. Chạy, từ thư mục gốc repo:
+#   docker compose -f docker-compose.yml -f docker-compose.override.yml \
+#     -f ai-services/evaluation/asr_fix/compose-asr-off.yml up -d interview-agent orchestrator
+# Kiểm tra lượt cờ tắt: báo cáo phải có `asr fix lines / turn lines` = 0 / 0.
+services:
+  interview-agent:
+    environment:
+      ASR_FIX_ENABLED: "false"
+      ASR_FIX_WHISPER_PROMPT: "off"

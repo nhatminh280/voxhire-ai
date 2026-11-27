@@ -1,0 +1,148 @@
+{
+  "id": "p-0009",
+  "version": 1,
+  "title": {
+    "vi": "Tầm phủ sóng của đoàn leo núi",
+    "en": "Expedition Signal Reach"
+  },
+  "statement": {
+    "vi": "Một đoàn thám hiểm có `n` người leo núi rải dọc một tuyến đường lên núi. Các trại trên tuyến được đánh số `0, 1, 2, …` từ chân núi lên (trại `0` là trại gốc dưới chân núi) và có bao nhiêu trại cũng được. Người thứ `i` đang ở trại `camps[i]`; nhiều người có thể ở cùng một trại và có trại không có ai.\n\nMỗi trại có ít nhất một người sẽ bật một trạm tiếp sóng vô tuyến; tin nhắn gửi từ trại gốc được chuyền lên từ trại này sang trại kế tiếp chừng nào trại đó còn có người. **Tầm phủ sóng** của đoàn là số hiệu của trại thấp nhất không có ai. Ví dụ: người ở các trại `0, 0, 2` thì tầm phủ sóng là `1`; ở các trại `1, 3` là `0`; ở các trại `2, 0, 1` là `3`.\n\nTrưởng đoàn có thể ra lệnh cho một người đi lên đúng một trại; mỗi lệnh như vậy tốn một giờ. Không ai đi xuống, và một người có thể nhận bao nhiêu lệnh cũng được.\n\nViết hàm `solution(camps)` trả về danh sách `answer` dài `n + 1`: với mỗi `k` từ `0` đến `n`, `answer[k]` là tổng số giờ ít nhất để tầm phủ sóng trở thành **đúng** `k`, hoặc `-1` nếu điều đó không bao giờ xảy ra được. Mỗi `k` được xét riêng, luôn bắt đầu từ vị trí ban đầu `camps`.",
+    "en": "An expedition has `n` climbers spread along a mountain route. The camps on the route are numbered `0, 1, 2, …` from the bottom (camp `0` is the base camp) and there are as many camps as needed. Climber `i` is currently at camp `camps[i]`; several climbers may share a camp and some camps may be empty.\n\nEvery camp with at least one climber runs a radio relay, and a message sent from the base camp is handed upward from camp to camp as long as the camps are occupied. The **signal reach** of the expedition is the number of the lowest camp that has no climber at all. For example, with climbers at camps `0, 0, 2` the reach is `1`; with climbers at camps `1, 3` it is `0`; with climbers at camps `2, 0, 1` it is `3`.\n\nThe guide can order one climber to move up by exactly one camp; every such order costs one hour. Climbers never move down, and the same climber may receive any number of orders.\n\nWrite a function `solution(camps)` that returns a list `answer` of length `n + 1`: for every `k` from `0` to `n`, `answer[k]` is the minimum total number of hours after which the signal reach is **exactly** `k`, or `-1` if that can never happen. Every `k` is considered on its own, always starting from the initial positions `camps`."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải (tham lam + ngăn xếp, O(n) thời gian và bộ nhớ): đếm cnt[v] = số người ở trại v. Tầm phủ sóng đúng k nghĩa là các trại 0..k−1 đều có người và trại k trống. Mọi người đang ở trại k phải đi lên một trại (cnt[k] giờ; lên k+1 không ảnh hưởng gì); người ở trên k không giúp được vì không đi xuống. Các trại trống dưới k được lấp từ trái sang phải bằng người \"dư\" (người thứ hai, thứ ba, ... của một trại thấp hơn): khi gặp trại v trống, lấy người dư ở trại CAO NHẤT còn lại (gần v nhất), tốn v − s giờ. Người dư được đẩy vào ngăn xếp theo thứ tự trại tăng dần nên đỉnh ngăn xếp chính là người gần nhất. Chi phí lấp 0..k−1 dùng lại cho k+1, nên answer[k] = cost(0..k−1) + cnt[k]; khi gặp trại trống mà ngăn xếp rỗng thì mọi k lớn hơn đều là −1. Vì sao lấy người gần nhất: tổng chi phí = Σ trại được lấp − Σ trại xuất phát của người được dùng; người dư nào lấy được bây giờ thì sau này vẫn lấy được, nên giữ lại người ở thấp cho sau và dùng người cao nhất là tốt nhất cho mọi tiền tố.\nGợi ý: (1) Với một k cố định, những người đang đứng ở đúng trại k phải làm gì, và tốn bao nhiêu? (2) Một trại v dưới k đang trống: ai có thể lên lấp, và chọn ai thì rẻ nhất? (3) Có dùng lại được công việc của k cho k + 1 không?\nBẫy hay gặp: quên cộng cnt[k]; dùng hàng đợi FIFO / người dư thấp nhất (tổng cuối giống nhau nhưng các k ở giữa sai); quên rằng một khi không lấp được thì mọi k lớn hơn đều −1; không có ai ở trại 0 (đáp án [0, −1, ..., −1]); tràn số 32 bit (đáp án tới ~n²/2 ≈ 2·10^10); tính lại từ đầu cho mỗi k là O(n²), quá chậm với n = 2·10^5; dùng sắp xếp + tìm kiếm nhị phân được nhưng không cần.",
+    "en": "Solution (greedy + stack, O(n) time and memory): count cnt[v] = climbers at camp v. Reach exactly k means camps 0..k−1 are all occupied and camp k is empty. Every climber at camp k must move up one camp (cnt[k] hours; going to k+1 changes nothing below); climbers above k cannot help since nobody moves down. Empty camps below k are filled left to right with \"spare\" climbers (the second, third, ... climber of a lower camp): at an empty camp v, take the spare from the HIGHEST remaining camp s (the nearest one), costing v − s hours. Spares are pushed onto a stack in increasing camp order, so the top of the stack is the nearest spare. The cost of filling 0..k−1 is reused for k+1, so answer[k] = cost(0..k−1) + cnt[k]; once an empty camp meets an empty stack, every larger k is −1. Why the nearest spare: total cost = Σ filled camps − Σ starting camps of the spares used; a spare usable now stays usable later, so keeping low spares for later and spending the highest one is optimal for every prefix.\nHints: (1) For a fixed k, what must the climbers standing exactly at camp k do, and what does it cost? (2) A camp v below k is empty: who can fill it, and which choice is cheapest? (3) Can the work done for k be reused for k + 1?\nCommon pitfalls: forgetting the cnt[k] term; using a FIFO queue / the lowest spare (the final total is the same but intermediate k are wrong); not propagating −1 once a camp cannot be filled; no climber at camp 0 (answer [0, −1, ..., −1]); 32-bit overflow (answers reach ~n²/2 ≈ 2·10^10); recomputing from scratch for every k is O(n²), too slow for n = 2·10^5; sorting + binary search also works but is not needed."
+  },
+  "level": "senior",
+  "difficulty": "hard",
+  "topics": [
+    "greedy",
+    "stack-queue"
+  ],
+  "skills": [
+    "greedy",
+    "stack",
+    "counting",
+    "prefix-sums",
+    "arrays"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "camps",
+        "type": "list[int]"
+      }
+    ],
+    "returns": "list[int]"
+  },
+  "constraints": {
+    "vi": "1 ≤ n = len(camps) ≤ 2·10^5; 0 ≤ camps[i] ≤ n. Các giá trị có thể trùng nhau. Danh sách trả về có đúng n + 1 phần tử.",
+    "en": "1 ≤ n = len(camps) ≤ 2·10^5; 0 ≤ camps[i] ≤ n. Values may repeat. The returned list has exactly n + 1 elements."
+  },
+  "limits": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 200000
+    },
+    {
+      "name": "camps[i]",
+      "min": 0,
+      "max": 200000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          0,
+          0,
+          3,
+          1,
+          0
+        ]
+      ],
+      "output": [
+        3,
+        1,
+        0,
+        3,
+        2,
+        6
+      ],
+      "explanation": {
+        "vi": "Trại 0, 1, 3 có lần lượt 3, 1, 1 người. k = 0: cả ba người ở trại 0 đi lên một trại (3 giờ). k = 1: người ở trại 1 lên trại 2 (1 giờ). k = 2: tầm phủ sóng đã là 2 (0 giờ). k = 3: thêm một người ở trại 0 lên trại 2 (2 giờ) và người ở trại 3 lên trại 4 (1 giờ): 3 giờ. k = 4: chỉ cần lấp trại 2: 2 giờ. k = 5: hai trong ba người ở trại 0 lên trại 2 và trại 4: 2 + 4 = 6 giờ.",
+        "en": "Camps 0, 1, 3 hold 3, 1, 1 climbers. k = 0: all three climbers at camp 0 move up one camp (3 hours). k = 1: the climber at camp 1 moves to camp 2 (1 hour). k = 2: the reach is already 2 (0 hours). k = 3: a second climber from camp 0 goes to camp 2 (2 hours) and the climber at camp 3 moves to camp 4 (1 hour): 3 hours. k = 4: only camp 2 must be filled: 2 hours. k = 5: two of the three climbers at camp 0 go to camps 2 and 4: 2 + 4 = 6 hours."
+      }
+    },
+    {
+      "inputs": [
+        [
+          1,
+          0,
+          1,
+          4
+        ]
+      ],
+      "output": [
+        1,
+        2,
+        0,
+        1,
+        -1
+      ],
+      "explanation": {
+        "vi": "k = 0: người ở trại 0 đi lên (1 giờ). k = 1: cả hai người ở trại 1 lên trại 2 (2 giờ). k = 2: đã đúng (0 giờ). k = 3: một trong hai người ở trại 1 lên trại 2 (1 giờ). k = 4: cần 4 người ở các trại 0..3 nhưng chỉ có 3 người ở trại ≤ 3, người ở trại 4 không đi xuống được: −1.",
+        "en": "k = 0: the climber at camp 0 moves up (1 hour). k = 1: both climbers at camp 1 move to camp 2 (2 hours). k = 2: already true (0 hours). k = 3: one of the two climbers at camp 1 moves to camp 2 (1 hour). k = 4: camps 0..3 need 4 climbers but only 3 stand at camps ≤ 3, and the climber at camp 4 cannot come down: −1."
+      }
+    },
+    {
+      "inputs": [
+        [
+          2,
+          1
+        ]
+      ],
+      "output": [
+        0,
+        -1,
+        -1
+      ],
+      "explanation": {
+        "vi": "Không ai ở trại 0 nên tầm phủ sóng đã là 0 (0 giờ), và trại 0 không bao giờ có người được vì không ai đi xuống: mọi k ≥ 1 đều −1.",
+        "en": "Nobody is at camp 0, so the reach is already 0 (0 hours), and camp 0 can never be occupied because nobody moves down: every k ≥ 1 is −1."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1619_E. MEX and Increments",
+    "url": "https://codeforces.com/contest/1619/problem/E",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1619E \"MEX and Increments\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

@@ -1,0 +1,73 @@
+{
+ "_note": "m-stt5b live session 21/11, laptop mic, 1 speaker reading /tmp script (6 answers). Same opus audio (segment dumps joined, 0.3 s gaps) to Groq whole-turn (session prompt) and AssemblyAI (session keyterms). Scripted WER: groq 16.7% terms 27/34, assemblyai 13.1% terms 30/34. Small sample (6 answers, 1 run); script WER rewards dropped restarts (q2: Groq dropped the restart and the word FastAPI). Kit recordings (22 items, runs 2026-11-20-2320 vs 2026-11-21-0135): groq 13.2% terms 81/96, assemblyai 11.9% terms 77/96.",
+ "answers": {
+  "q1": {
+   "groq": "Dự án gần nhất của em là hệ thống đặt lịch khám trong một phòng khám nhỏ. Em làm backend bằng Python, có khoảng 20 em tôi. Bệnh nhân đặt lịch trên web, còn bác sĩ xem lịch và xác nhận trên một quản trị riêng. Nhóm em có 3 người, em phụ trách API và cơ sở dữ liệu.",
+   "aai": "Dạ dự án gần nhất của em là hệ thống đặt lịch khám cho một phòng khám nhỏ em làm phần backend bằng Python có khoảng 20 endpoint bệnh nhân đặt lịch trên web còn bác sĩ xem lịch và xác nhận trên một quản trị riêng nhóm em có 3 người em phụ trách API và cơ sở dữ liệu",
+   "report": "Dạ dự án gần nhất của em là hệ thống đặt lịch khám cho một phòng khám nhỏ em làm theo phát en bằng Python có khoảng 20 em thôi Bệnh nhân đặt lịch trên web, còn bác sĩ xem lịch và xác nhận trên một quản trị riêng. Nhóm em có 3 người, em phụ trách API và cơ sở dữ liệu."
+  },
+  "q2": {
+   "groq": "Em dùng API để viết API cho hệ thống đặt lịch, vì nó nhanh và tự sinh tài liệu Swagger. Dữ liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc.",
+   "aai": "Em dùng API để viết, bộ dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger. Dữ liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc.",
+   "report": "Em dùng API để viết bộ dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger dữ liệu chính của dự án em nằm trong PostgreSQL em có tạo index cho những cột hay lọc"
+  },
+  "q3": {
+   "groq": "Em cache kết quả triển bán nặng trong Reddit hết hạn sau 10 phút và báo cáo thông kê cho chị dành bằng Celery và Ban đêm và lưu kết quả sẵn vào một bản riêng.",
+   "aai": "Em cache kết quả truy vấn này trong Redis hết hạn sau 10 phút và báo cáo thống kê cho em trên chạy nền bằng Celery vào ban đêm và lưu kết quả sẵn vào một bản riêng.",
+   "report": "Em cache kết quả truy vấn ngang trong Redis hết hạn sau 10 phút còn báo cáo thống kê thì em cho chạy nền bằng Celery vào ban đêm và lưu kết quả sẵn vào một bản riêng."
+  },
+  "q4": {
+   "groq": "Có lần API đặt lịch của em chậm hẳn và giờ cao điểm có lúc mất hơn 3 giây mới trả về. Em không đoán mò mà mở lóc ra xem trước. Thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn 200 ms, sau đó em cache trên sách 3 bác sĩ bằng Redis, nhưng em không kết dữ liệu thanh toán, chỉ sai 1 vì sai 1 lần là nó rất nguy hiểm.",
+   "aai": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đoán mò mà mở lóc lên xem trước thì thấy một câu SQL quét cả bảng trong PostgreSQL vì chưa có index. Em thêm index thời gian giảm còn 200 miligây sau đó em catch trên sách bác sĩ bằng Redis nhưng em không catch dữ liệu thanh toán chỉ sai một vì vì sai một lần là nó rất nguy hiểm.",
+   "report": "có lần API đặt lịch của em chậm hẳn và về cao điểm có lúc mất hơn 3 giây mới trả về  em không đoán mò mà mở lóc ra xem trước  thì thấy một câu SQL web cả bản trong PostgreSQL vì chưa có index Em thêm index, thời gian giảm còn 200 ms, sau đó em cash trên sách 3 bác sĩ bằng Reddit, nhưng em không kết dữ liệu thanh toán, chỉ sai 1, vì sai 1 lần là nó rất nguy hiểm."
+  },
+  "q5": {
+   "groq": "Em dùng JWT để xác thực token hết hạn sau 15 phút và có reverse token. Mật khẩu thì em băm bằng Pyscript, Bscript, không bao giờ lưu diện thô. Em cũng giới hạn số request mỗi phút cho API đăng nhập để chấm dò mật khẩu.",
+   "aai": "Em dùng JWT để xác thực token khách hàng sau 15 phút và có refresh token. Mật khẩu thì em băm bằng B script, B script không bao giờ lưu dạng thô. Em cũng giới hạn số request mỗi phút cho API đăng nhập để chống dò mật khẩu.",
+   "report": "em dùng JWT để xác thực token khách hàng sau 15 phút và có reverse token mật khẩu thì em băm bằng by script bí quyết không bao giờ lưu giản thô em cũng giới hạn số web mỗi phút cho API đăng nhập để chấm dò"
+  },
+  "q6": {
+   "groq": "Nhà em có viết Dockerfile và Docker Compose để chạy API cùng PostgreSQL ở máy local, còn CI,CD thì em thử ở Github Actions để chạy test tự động, em chưa tự triển khai lên save vào thật.",
+   "aai": "Dạ em có viết Dockerfile và Docker Compose để chạy API cùng PostgreSQL ở máy local còn CI/CD thì mấy thứ ở GitHub Actions để chạy test tự động em chưa tự triển khai lên server thật",
+   "report": "Dạ em có viết Dockerfile và Docker Compose để chạy API cùng PostgreSQL ở máy local còn CI/CD thì em mới thử ở GitHub Actions để chạy test tự động em chưa tự triển khai lên server thật"
+  }
+ },
+ "_options": {
+  "note": "Report-STT options on the 6 scripted answers of m-stt5b, AssemblyAI runs x2. Whole-session sim is optimistic: timeline built from VAD segment dumps only (no echo/noise while the AI speaks).",
+  "current_report_text": {
+   "wer": 17.4,
+   "terms": "25/34"
+  },
+  "groq_whole_turn": {
+   "wer": 16.7,
+   "terms": "27/34"
+  },
+  "option2_whole_session_one_request": {
+   "wer": [
+    15.4,
+    15.7
+   ],
+   "terms": "26/34",
+   "aai_time_s": [
+    6.4,
+    9.0
+   ],
+   "audio_s": 256
+  },
+  "option1_per_turn_cut": {
+   "wer": [
+    13.1,
+    12.5
+   ],
+   "terms": "30/34"
+  }
+ },
+ "whole_session_hyp": {
+  "q1": "Dạ dự án gần nhất của em là hệ thống đặc biệt khám cho một phòng khám nhỏ em làm phần backend bằng Python có khoảng 20 endpoint bệnh nhân đặt lịch trên web còn bác sĩ xem lịch và xác nhận trên một quản trị riêng nhóm em có 3 người em phụ trách API và cơ sở dữ liệu",
+  "q2": "Em dùng API để viết, bộ dùng phát API để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger. Dữ liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc.",
+  "q3": "Em kết quả truy vấn ngang trong Vedit hết hạn sau 10 phút và báo cáo thống kê thì em cho chạy nền bằng Celery và ban đêm và lưu kết quả sẵn vào một bản riêng.",
+  "q4": "Có lần API đặt lịch của em chậm hẳn và về thời điểm có lúc mất hơn 3 giây mới trả về. Em không đoán mò mà mở lóc lên xem trước thì thấy một câu SQL quét cả bảng trong PostgreSQL vì chưa có index em thêm index thời gian giảm còn 200 miligây sau đó em catch danh sách bác sĩ bằng Redis nhưng em không catch dữ liệu thanh toán chỉ sai một vì vì sai một lần là nó rất nguy hiểm",
+  "q5": "dùng CWT để xác thực token hết hạn sau 15 phút và có refresh token Mật khẩu thì em băm bằng B script, B script không bao giờ lưu dạng thô. Em cũng giới hạn số request mỗi phút cho API đăng nhập để chống dò mật khẩu.",
+  "q6": "Dạ em có viết Dockerfile và Docker Compose để chạy API cùng PostgreSQL ở máy local còn CI/CD thì em mới thử ở GitHub Actions để chạy test tự động em chưa từ triển khai lên xe vào thật"
+ }
+}

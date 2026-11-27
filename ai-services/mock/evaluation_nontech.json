@@ -1,0 +1,57 @@
+{
+  "candidate_name": "Le Thi Hong",
+  "position": "Data Analyst",
+  "track": "nontech",
+  "overall_score": 3.5,
+  "recommendation": "lean_hire",
+  "headline": "Sharp analytical reasoning and solid numerical fluency; structured communication seals a lean-hire.",
+  "summary": "The candidate scored well on the cognitive screen — the reasoning and numerical sections were nearly flawless — and explained her working clearly on the quantitative questions. Verbal-logic questions took noticeably longer, and one decision-quality scenario was answered impulsively. Overall a capable analytical profile with room to mature on structured decision-making.",
+  "competencies": [
+    {
+      "name": "Analytical reasoning",
+      "score": 4.2,
+      "weight": 0.3,
+      "rationale": "Decomposed multi-step problems correctly under time pressure.",
+      "evidence": "solved the workers-rate question by setting up the inverse proportion explicitly"
+    },
+    {
+      "name": "Numerical fluency",
+      "score": 4.0,
+      "weight": 0.3,
+      "rationale": "Fast, accurate percentage and ratio work; no arithmetic slips.",
+      "evidence": "computed the 200→250 price increase as 25% instantly"
+    },
+    {
+      "name": "Verbal logic",
+      "score": 3.2,
+      "weight": 0.2,
+      "rationale": "Correct but slow; re-read wordy prompts several times.",
+      "evidence": "paused noticeably on the odd-one-out and syllogism questions"
+    },
+    {
+      "name": "Decision quality",
+      "score": 3.0,
+      "weight": 0.1,
+      "rationale": "Chose the reasonable option but did not justify it against alternatives.",
+      "evidence": "answered the prioritization scenario without weighing impact vs effort"
+    },
+    {
+      "name": "Communication",
+      "score": 3.6,
+      "weight": 0.1,
+      "rationale": "Explains her reasoning step by step when invited to.",
+      "evidence": "narrated the number-series pattern clearly before answering"
+    }
+  ],
+  "strengths": [
+    "Near-flawless reasoning and numerical sections.",
+    "Transparent, step-by-step explanations."
+  ],
+  "concerns": [
+    "Verbal-logic speed under time pressure.",
+    "Decisions made without comparing alternatives."
+  ],
+  "red_flags": [],
+  "coding_eval": null,
+  "next_steps": "Short analytical case with a senior analyst; watch how she structures the decision."
+}

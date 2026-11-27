@@ -1,0 +1,57 @@
+{
+  "id": "p-0002",
+  "version": 1,
+  "title": {"vi": "Mẫu kiểm phiếu áp đảo", "en": "Landslide Sample"},
+  "statement": {
+    "vi": "Sau cuộc bầu chọn của một câu lạc bộ với năm ứng viên mang nhãn `'a'`, `'b'`, `'c'`, `'d'`, `'e'`, các lá phiếu được cất trong `n` túi niêm phong. Chuỗi `bundles[i]` liệt kê nội dung túi thứ `i`: mỗi ký tự là một lá phiếu, ghi nhãn của ứng viên được bầu.\n\nMột kiểm toán viên mở một số túi để lập **mẫu kiểm tra**: một tập con bất kỳ của các túi, mỗi túi mở tối đa một lần, và hai túi cùng nội dung vẫn là hai túi khác nhau. Mẫu được gọi là **quyết định** nếu có một ứng viên giành đa số tuyệt đối trong mẫu, tức là **hơn một nửa** tổng số lá phiếu trong các túi đã mở là bầu cho ứng viên đó. Đúng một nửa thì chưa đủ.\n\nViết hàm `solution(bundles)` trả về số túi nhiều nhất mà một mẫu quyết định có thể chứa, hoặc `0` nếu không có mẫu khác rỗng nào là quyết định.",
+    "en": "After a club election with five candidates labelled `'a'`, `'b'`, `'c'`, `'d'` and `'e'`, the ballots are kept in `n` sealed bundles. The string `bundles[i]` lists the contents of bundle `i`: each character is one ballot and names the candidate it was cast for.\n\nAn auditor opens some of the bundles to form a **sample**: any subset of the bundles, each bundle opened at most once, and two bundles with the same contents still count as two different bundles. A sample is **decisive** if some candidate wins an absolute majority in it, meaning that **more than half** of all ballots in the opened bundles were cast for that candidate. Exactly half is not enough.\n\nWrite a function `solution(bundles)` that returns the largest number of bundles a decisive sample can contain, or `0` if no non-empty sample is decisive."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: cố định ứng viên thắng c (thử cả 5). Với mỗi túi tính thặng dư d = 2·(số phiếu c) − (độ dài túi) = phiếu c − phiếu người khác. Một cách chọn quyết định cho c ⇔ tổng d của các túi được chọn > 0. Muốn chọn nhiều túi nhất thì tham lam: sắp d giảm dần, lấy tiền tố dài nhất có tổng còn > 0 (lập luận trao đổi: tổng của k túi bất kỳ ≤ tổng k giá trị d lớn nhất). Đáp án = max qua 5 ứng viên (0 nếu không ứng viên nào có tiền tố dương). Độ phức tạp O(5·(L + n log n)) với L = tổng độ dài; có thể thay sắp xếp bằng đếm vì |d| ≤ L.\nGợi ý: (1) Nếu đã biết ứng viên nào sẽ thắng thì điều kiện \"hơn hẳn\" viết lại thành gì? (2) Có thể tóm mỗi túi thành một con số duy nhất không? (3) Với các con số đó, nên chọn k túi nào?\nBẫy hay gặp: dùng ≥ 0 thay vì > 0 (hoà không phải đa số); chỉ thử ứng viên xuất hiện nhiều nhất trên toàn bộ; dừng ngay ở túi đầu tiên có d ≤ 0 (bỏ sót túi d = 0 hoặc túi âm vẫn giữ tổng dương); sắp theo tỉ lệ phiếu c / độ dài thay vì theo d (sai ở các túi âm); duyệt theo thứ tự đầu vào; `break` khỏi vòng 5 ứng viên khi một ứng viên không có túi dương; lệch 1 khi mọi túi đều chọn được; thử mọi tập con / O(n²) quá chậm với n = 2·10^5.",
+    "en": "Solution: fix the winning candidate c (try all 5). For each bundle compute the surplus d = 2·(ballots for c) − (bundle length) = ballots for c minus ballots for everyone else. A selection is decisive for c iff the sum of the selected surpluses is > 0. To take as many bundles as possible, go greedy: sort d in decreasing order and take the longest prefix whose sum stays > 0 (exchange argument: any k bundles sum to at most the k largest surpluses). The answer is the maximum over the 5 candidates (0 if no candidate has a positive prefix). O(5·(L + n log n)) with L = total length; counting sort works too since |d| ≤ L.\nHints: (1) If you already knew which candidate wins, what does \"strictly more than all the others\" become? (2) Can each bundle be summarised by a single number? (3) Given those numbers, which k bundles should you pick?\nCommon pitfalls: using ≥ 0 instead of > 0 (a tie is not a majority); only trying the globally most frequent candidate; stopping at the first bundle with d ≤ 0 (missing d = 0 bundles or negative ones that keep the sum positive); sorting by the ratio ballots/length instead of by d (wrong among negative bundles); processing bundles in input order; breaking out of the 5-candidate loop when one candidate has no positive bundle; off-by-one when every bundle can be taken; subset enumeration or O(n²) selection is too slow for n = 2·10^5."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": ["greedy", "sorting-binary-search"],
+  "skills": ["greedy", "sorting", "strings", "counting"],
+  "signature": {"name": "solution", "params": [{"name": "bundles", "type": "list[string]"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 ≤ n = len(bundles) ≤ 2·10^5; mỗi `bundles[i]` là chuỗi khác rỗng chỉ gồm các chữ `'a'`, `'b'`, `'c'`, `'d'`, `'e'`; tổng độ dài của mọi `bundles[i]` ≤ 4·10^5. Các túi có thể trùng nội dung.",
+    "en": "1 ≤ n = len(bundles) ≤ 2·10^5; every `bundles[i]` is a non-empty string made only of the letters `'a'`, `'b'`, `'c'`, `'d'`, `'e'`; the total length of all `bundles[i]` is ≤ 4·10^5. Bundles may have identical contents."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 200000},
+    {"name": "len(bundles[i])", "min": 1, "max": 400000},
+    {"name": "sum(len(bundles[i]))", "min": 1, "max": 400000}
+  ],
+  "examples": [
+    {"inputs": [["bb", "abc", "ca"]], "output": 2, "explanation": {"vi": "Mở túi 0 và 1: có 5 lá phiếu, trong đó `b` có 3, hơn một nửa. Mở cả 3 túi thì có 7 lá phiếu: `b` 3, `a` 2, `c` 2, không ai quá một nửa.", "en": "Open bundles 0 and 1: 5 ballots, 3 of them for `b`, which is more than half. Opening all 3 bundles gives 7 ballots: `b` 3, `a` 2, `c` 2, so nobody has more than half."}},
+    {"inputs": [["ab", "cd"]], "output": 0, "explanation": {"vi": "Mỗi túi chia đều 1–1 cho hai ứng viên; mở cả hai túi thì bốn ứng viên mỗi người 1 phiếu. Không mẫu khác rỗng nào có ai quá một nửa.", "en": "Each bundle is split 1–1 between two candidates; opening both gives four candidates with 1 ballot each. No non-empty sample gives anyone more than half."}},
+    {"inputs": [["aaa", "bcd", "b", "e"]], "output": 3, "explanation": {"vi": "Mở túi 0, 2, 3: có 5 lá phiếu, `a` có 3. Mở cả 4 túi thì `a` chỉ có 3 trên 8 lá phiếu, nên không thể lấy hết.", "en": "Open bundles 0, 2 and 3: 5 ballots, 3 of them for `a`. Opening all 4 bundles leaves `a` with only 3 of 8 ballots, so not every bundle can be used."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1551_C. Interesting Story",
+    "url": "https://codeforces.com/contest/1551/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1551C \"Interesting Story\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

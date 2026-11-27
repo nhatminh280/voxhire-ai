@@ -1,0 +1,409 @@
+{
+  "area": "web-apis",
+  "questions": [
+    {
+      "id": "q-0102",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "rest-resource-design",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "You are designing a REST API. Which endpoint follows common REST conventions for reading the list of orders that belong to customer 42?",
+        "vi": "Bạn đang thiết kế một REST API. Endpoint nào theo đúng quy ước REST thông dụng để đọc danh sách đơn hàng của khách hàng 42?"
+      },
+      "options": {
+        "en": [
+          "`POST /getCustomerOrders` with body `{\"customerId\": 42}`",
+          "`GET /customers/42/getOrders`",
+          "`GET /customers/42/orders`",
+          "`PUT /customers/42/orders`"
+        ],
+        "vi": [
+          "`POST /getCustomerOrders` với body `{\"customerId\": 42}`",
+          "`GET /customers/42/getOrders`",
+          "`GET /customers/42/orders`",
+          "`PUT /customers/42/orders`"
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "REST names resources with nouns in the URL and lets the HTTP method express the action, so reading a collection is `GET /customers/42/orders`. Verbs in the path (`getOrders`, `getCustomerOrders`) are RPC style, and `PUT` means replacing the collection, not reading it.",
+        "vi": "REST đặt tên resource bằng danh từ trong URL và để HTTP method thể hiện hành động, nên đọc một collection là `GET /customers/42/orders`. Đưa động từ vào path (`getOrders`, `getCustomerOrders`) là kiểu RPC, còn `PUT` nghĩa là thay thế cả collection chứ không phải đọc."
+      },
+      "tags": [
+        "rest",
+        "api-design"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0103",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "idempotent-methods",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A client calls `DELETE /items/5` twice. The first call returns `204 No Content`, the second returns `404 Not Found`. Is `DELETE` still considered idempotent in this case?",
+        "vi": "Một client gọi `DELETE /items/5` hai lần. Lần đầu trả về `204 No Content`, lần hai trả về `404 Not Found`. Trong trường hợp này `DELETE` có còn được coi là idempotent không?"
+      },
+      "options": {
+        "en": [
+          "No: an idempotent method must return the same status code and body on every call.",
+          "Yes: idempotency concerns server state, and after one call or two, item 5 is gone.",
+          "Only if the server stores the first response and replays it unchanged for the second call.",
+          "Yes: `DELETE` is a safe method, so it never changes server state."
+        ],
+        "vi": [
+          "Không: method idempotent phải trả về cùng status code và body ở mọi lần gọi.",
+          "Có: idempotent nói về trạng thái server, và sau một hay hai lần gọi thì item 5 đều đã bị xoá.",
+          "Chỉ khi server lưu response của lần đầu và trả lại nguyên vẹn response đó cho lần gọi thứ hai.",
+          "Có: `DELETE` là method safe, nên nó không bao giờ làm thay đổi trạng thái server."
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "Idempotent means sending the request N times leaves the server in the same state as sending it once; the responses may differ. `DELETE` is idempotent but not safe, since the first call does change state.",
+        "vi": "Idempotent nghĩa là gửi request N lần để lại server ở cùng trạng thái như gửi một lần; các response có thể khác nhau. `DELETE` là idempotent nhưng không safe, vì lần gọi đầu có thay đổi trạng thái."
+      },
+      "tags": [
+        "http-methods",
+        "idempotency"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0104",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "http-status-codes",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "A logged-in user sends a request with a valid, unexpired access token to delete a project owned by another team. The API's permission rules do not allow this user to delete it. Under HTTP semantics, which status code should the API return?",
+        "vi": "Một người dùng đã đăng nhập gửi request kèm access token hợp lệ, chưa hết hạn, để xoá một project của team khác. Quy tắc phân quyền của API không cho người này xoá. Theo ngữ nghĩa HTTP, API nên trả về status code nào?"
+      },
+      "options": {
+        "en": [
+          "`400 Bad Request`",
+          "`401 Unauthorized`",
+          "`409 Conflict`",
+          "`403 Forbidden`"
+        ],
+        "vi": [
+          "`400 Bad Request`",
+          "`401 Unauthorized`",
+          "`409 Conflict`",
+          "`403 Forbidden`"
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "`403` means the server knows who the client is but refuses the action. Despite its name, `401` means authentication is missing or invalid (e.g. no token or an expired one), which is not the case here; `400` is for malformed requests and `409` for a conflict with the resource's current state.",
+        "vi": "`403` nghĩa là server biết client là ai nhưng từ chối hành động. Dù tên gọi là Unauthorized, `401` nghĩa là thiếu hoặc sai thông tin xác thực (ví dụ không có token hay token hết hạn), không đúng tình huống này; `400` dành cho request sai định dạng, `409` cho xung đột với trạng thái hiện tại của resource."
+      },
+      "tags": [
+        "status-codes",
+        "authorization"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0105",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "cors-basics",
+      "difficulty": "easy",
+      "level": "junior",
+      "prompt": {
+        "en": "JavaScript on `https://app.example.com` calls `fetch(\"https://api.example.com/data\")`. The browser console shows a CORS error and the script cannot read the response. Which statement is correct?",
+        "vi": "Đoạn JavaScript trên `https://app.example.com` gọi `fetch(\"https://api.example.com/data\")`. Console của trình duyệt báo lỗi CORS và script không đọc được response. Phát biểu nào đúng?"
+      },
+      "options": {
+        "en": [
+          "The response from `api.example.com` must include an `Access-Control-Allow-Origin` header allowing `https://app.example.com`.",
+          "The frontend must add an `Access-Control-Allow-Origin` header to its `fetch` request so that the browser will accept the response.",
+          "The API server's firewall must allow the user's IP address, because CORS is enforced at the server's network layer.",
+          "Switching from `fetch` to `XMLHttpRequest` avoids the error, because CORS only applies to the Fetch API."
+        ],
+        "vi": [
+          "Response từ `api.example.com` phải có header `Access-Control-Allow-Origin` cho phép `https://app.example.com`.",
+          "Frontend phải thêm header `Access-Control-Allow-Origin` vào request `fetch` để trình duyệt chấp nhận response.",
+          "Firewall của API server phải cho phép IP của người dùng, vì CORS được thực thi ở tầng mạng phía server.",
+          "Chuyển từ `fetch` sang `XMLHttpRequest` sẽ hết lỗi, vì CORS chỉ áp dụng cho Fetch API."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "CORS is enforced by the browser based on headers in the target server's response, so the fix belongs on `api.example.com`. `Access-Control-Allow-Origin` is a response header, so adding it to the request does nothing; `XMLHttpRequest` follows the same CORS rules.",
+        "vi": "CORS do trình duyệt thực thi dựa trên header trong response của server đích, nên phải sửa ở `api.example.com`. `Access-Control-Allow-Origin` là header của response, thêm nó vào request không có tác dụng gì; `XMLHttpRequest` cũng tuân theo cùng luật CORS."
+      },
+      "tags": [
+        "cors",
+        "browser-security"
+      ],
+      "est_seconds": 45,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0106",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "http-caching",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A browser receives a `200` response to `GET /report` with the headers `Cache-Control: no-cache` and `ETag: \"v7\"`. Which statement correctly describes how a standards-compliant browser cache handles the next request to the same URL?",
+        "vi": "Trình duyệt nhận response `200` cho `GET /report` với các header `Cache-Control: no-cache` và `ETag: \"v7\"`. Phát biểu nào mô tả đúng cách cache của một trình duyệt tuân thủ chuẩn xử lý request tiếp theo tới cùng URL?"
+      },
+      "options": {
+        "en": [
+          "It must not store the response at all, so every later request downloads the full body from the server again.",
+          "It reuses the stored copy directly, without contacting the server, until the server sends a new ETag.",
+          "It may store the response but must revalidate it with the server (`If-None-Match: \"v7\"`) before reuse.",
+          "It reuses the stored copy for a default freshness period, then sends a new request without any validator."
+        ],
+        "vi": [
+          "Nó không được lưu response, nên mọi request sau đều phải tải lại toàn bộ body từ server.",
+          "Nó dùng lại ngay bản đã lưu, không cần hỏi server, cho tới khi server gửi ETag mới.",
+          "Nó có thể lưu response nhưng phải revalidate với server (`If-None-Match: \"v7\"`) trước khi dùng lại.",
+          "Nó dùng lại bản đã lưu trong một khoảng thời gian mặc định, sau đó gửi request mới không kèm validator nào."
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "`no-cache` allows storing but forbids reusing the stored copy without successful revalidation, so the browser sends a conditional request with the ETag and gets `304 Not Modified` if nothing changed. \"Never store\" is the meaning of `no-store`, a frequent mix-up.",
+        "vi": "`no-cache` cho phép lưu nhưng cấm dùng lại bản đã lưu khi chưa revalidate thành công, nên trình duyệt gửi conditional request kèm ETag và nhận `304 Not Modified` nếu nội dung không đổi. \"Không được lưu\" là nghĩa của `no-store`, hai directive này hay bị nhầm."
+      },
+      "tags": [
+        "caching",
+        "http-headers"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0107",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "offset-pagination",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "An API lists posts newest first with `GET /posts?limit=20&offset=0` for page 1 and `offset=20` for page 2, implemented as `ORDER BY created_at DESC LIMIT 20 OFFSET :offset`. Between the client loading page 1 and page 2, exactly 3 new posts are published and nothing else changes. What does the client see on page 2?",
+        "vi": "Một API liệt kê bài viết mới nhất trước bằng `GET /posts?limit=20&offset=0` cho trang 1 và `offset=20` cho trang 2, cài đặt bằng `ORDER BY created_at DESC LIMIT 20 OFFSET :offset`. Giữa lúc client tải trang 1 và trang 2, có đúng 3 bài mới được đăng và không có thay đổi nào khác. Client thấy gì ở trang 2?"
+      },
+      "options": {
+        "en": [
+          "The last 3 posts of page 1 appear again at the top of page 2.",
+          "3 older posts are skipped and are never shown to the client.",
+          "Page 2 is unaffected, because OFFSET is based on the result set of the first request.",
+          "The 3 new posts appear at the top of page 2."
+        ],
+        "vi": [
+          "3 bài cuối của trang 1 xuất hiện lại ở đầu trang 2.",
+          "3 bài cũ bị bỏ qua và không bao giờ hiện ra cho client.",
+          "Trang 2 không bị ảnh hưởng, vì OFFSET dựa trên tập kết quả của request đầu tiên.",
+          "3 bài mới xuất hiện ở đầu trang 2."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "Each request re-runs the query, and the 3 new posts push every older post down 3 positions, so offset 20 now starts at what used to be position 18 and page 2 repeats posts already seen. Skipped rows happen when rows are deleted, not inserted; cursor (keyset) pagination such as `WHERE created_at < :last_seen` avoids both.",
+        "vi": "Mỗi request chạy lại câu query, và 3 bài mới đẩy mọi bài cũ xuống 3 vị trí, nên offset 20 giờ bắt đầu từ bài trước đây ở vị trí 18 và trang 2 lặp lại bài đã xem. Bỏ sót xảy ra khi có dòng bị xoá chứ không phải khi thêm; phân trang bằng cursor (keyset) như `WHERE created_at < :last_seen` tránh được cả hai."
+      },
+      "tags": [
+        "pagination",
+        "api-design"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0108",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "session-vs-jwt",
+      "difficulty": "medium",
+      "level": "mid",
+      "prompt": {
+        "en": "A team compares two ways to authenticate API requests: (1) a random session ID in a cookie, with session data stored server-side in Redis; (2) a stateless signed JWT access token that servers check only by verifying its signature and expiry. Which statement about this trade-off is correct?",
+        "vi": "Một team so sánh hai cách xác thực request tới API: (1) session ID ngẫu nhiên trong cookie, dữ liệu session lưu phía server trong Redis; (2) JWT access token stateless có chữ ký, server chỉ kiểm tra bằng cách xác minh chữ ký và thời hạn. Phát biểu nào về sự đánh đổi này là đúng?"
+      },
+      "options": {
+        "en": [
+          "The signature encrypts the JWT payload, so the client cannot read the claims stored inside the token.",
+          "With JWTs, each API server must call the auth server on every request to check that the token is valid.",
+          "Session IDs cannot scale past one server, because session data can only be kept in that server's memory.",
+          "Revoking one JWT before expiry needs extra server state (e.g. a denylist); a session is just deleted."
+        ],
+        "vi": [
+          "Chữ ký mã hoá phần payload của JWT, nên client không đọc được các claim nằm trong token.",
+          "Với JWT, mỗi API server phải gọi auth server ở mọi request để kiểm tra token còn hợp lệ.",
+          "Session ID không thể mở rộng quá một server, vì dữ liệu session chỉ có thể nằm trong bộ nhớ của server đó.",
+          "Thu hồi một JWT trước khi hết hạn cần thêm trạng thái phía server (ví dụ denylist); session thì chỉ cần xoá."
+        ]
+      },
+      "answer": "D",
+      "explanation": {
+        "en": "A stateless JWT stays valid until `exp` because servers only verify the signature, so immediate revocation needs a denylist or short-lived tokens plus refresh; deleting a server-side session takes effect at once. A signed JWT is only base64url-encoded (readable by anyone), is verified locally with a key, and sessions scale fine with a shared store like Redis.",
+        "vi": "JWT stateless còn hiệu lực tới `exp` vì server chỉ xác minh chữ ký, nên muốn thu hồi ngay phải có denylist hoặc dùng token sống ngắn kèm refresh; còn xoá session phía server thì có tác dụng ngay. JWT có chữ ký chỉ được mã hoá base64url (ai cũng đọc được), được xác minh tại chỗ bằng key, và session vẫn scale tốt với store dùng chung như Redis."
+      },
+      "tags": [
+        "authentication",
+        "jwt",
+        "sessions"
+      ],
+      "est_seconds": 75,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0109",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "oauth2-pkce",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A mobile app (a public client that cannot keep a client secret) uses the OAuth 2.0 authorization code flow with PKCE. It generates a random `code_verifier`, sends `code_challenge = BASE64URL(SHA256(code_verifier))` in the authorization request, and later sends `code_verifier` to the token endpoint. Which attack does PKCE mainly prevent?",
+        "vi": "Một ứng dụng mobile (public client, không giữ được client secret) dùng OAuth 2.0 authorization code flow với PKCE. Ứng dụng sinh ngẫu nhiên `code_verifier`, gửi `code_challenge = BASE64URL(SHA256(code_verifier))` trong authorization request, rồi sau đó gửi `code_verifier` tới token endpoint. PKCE chủ yếu ngăn kiểu tấn công nào?"
+      },
+      "options": {
+        "en": [
+          "Malicious script injected into the app (XSS) reading an access token that has already been issued.",
+          "An attacker who intercepts the authorization code exchanging it for tokens at the token endpoint.",
+          "A phishing page that imitates the authorization server's login form to capture the user's password.",
+          "A resource server accepting an access token that was issued for a different API (audience mix-up)."
+        ],
+        "vi": [
+          "Script độc chèn vào ứng dụng (XSS) đọc một access token đã được cấp từ trước.",
+          "Kẻ tấn công chặn được authorization code rồi đổi nó lấy token tại token endpoint.",
+          "Trang phishing giả form đăng nhập của authorization server để lấy mật khẩu người dùng.",
+          "Resource server chấp nhận access token được cấp cho một API khác (nhầm audience)."
+        ]
+      },
+      "answer": "B",
+      "explanation": {
+        "en": "The token endpoint only issues tokens if the request carries the `code_verifier` whose hash matches the earlier `code_challenge`, and an attacker who steals the code (e.g. via a malicious app registered for the same redirect URI) does not have it. PKCE does not protect tokens already issued, does not stop password phishing, and audience checking is a separate validation on the resource server.",
+        "vi": "Token endpoint chỉ cấp token khi request có `code_verifier` mà hash của nó khớp với `code_challenge` gửi trước đó, và kẻ đánh cắp code (ví dụ qua một app độc đăng ký cùng redirect URI) không có giá trị này. PKCE không bảo vệ token đã cấp, không chặn phishing mật khẩu, còn kiểm tra audience là bước xác minh riêng ở resource server."
+      },
+      "tags": [
+        "oauth2",
+        "pkce",
+        "authorization"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0110",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "cors-credentials",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "This code runs in a page on `https://app.example.com`:\n\n```js\n// runs on https://app.example.com\nawait fetch(\"https://api.example.com/items/9\", {\n  method: \"PUT\",\n  credentials: \"include\",\n  headers: { \"Content-Type\": \"application/json\" },\n  body: JSON.stringify({ name: \"x\" }),\n});\n```\n\nThe server answers the preflight `OPTIONS` request with `204` and the headers `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, POST, PUT` and `Access-Control-Allow-Headers: Content-Type`. The browser still blocks the `PUT`. Why?",
+        "vi": "Đoạn code sau chạy trong một trang trên `https://app.example.com`:\n\n```js\n// runs on https://app.example.com\nawait fetch(\"https://api.example.com/items/9\", {\n  method: \"PUT\",\n  credentials: \"include\",\n  headers: { \"Content-Type\": \"application/json\" },\n  body: JSON.stringify({ name: \"x\" }),\n});\n```\n\nServer trả lời preflight `OPTIONS` bằng `204` kèm các header `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, POST, PUT` và `Access-Control-Allow-Headers: Content-Type`. Trình duyệt vẫn chặn request `PUT`. Vì sao?"
+      },
+      "options": {
+        "en": [
+          "With credentials, `*` is rejected: the server must echo the origin and send `Access-Control-Allow-Credentials: true`.",
+          "Browsers only allow `GET`, `HEAD` and `POST` across origins, so a cross-origin `PUT` can never be sent.",
+          "Because the request sends cookies, `Access-Control-Allow-Headers` must also list the `Cookie` header.",
+          "The preflight response must also include `Access-Control-Max-Age`; without it the browser treats the preflight as failed."
+        ],
+        "vi": [
+          "Khi có credentials, `*` bị từ chối: server phải trả về đúng origin và gửi `Access-Control-Allow-Credentials: true`.",
+          "Trình duyệt chỉ cho phép `GET`, `HEAD` và `POST` khác origin, nên `PUT` khác origin không bao giờ gửi được.",
+          "Vì request có gửi cookie, `Access-Control-Allow-Headers` phải liệt kê thêm header `Cookie`.",
+          "Response của preflight phải có thêm `Access-Control-Max-Age`; thiếu header này trình duyệt coi preflight là thất bại."
+        ]
+      },
+      "answer": "A",
+      "explanation": {
+        "en": "With `credentials: \"include\"`, the CORS check fails if `Access-Control-Allow-Origin` is `*`; the server must echo `https://app.example.com` and send `Access-Control-Allow-Credentials: true`. `PUT` is allowed once the preflight passes, cookies are never listed in `Allow-Headers`, and `Max-Age` only controls how long the preflight result is cached.",
+        "vi": "Với `credentials: \"include\"`, bước kiểm tra CORS thất bại nếu `Access-Control-Allow-Origin` là `*`; server phải trả về đúng `https://app.example.com` và gửi `Access-Control-Allow-Credentials: true`. `PUT` được phép khi preflight hợp lệ, cookie không bao giờ cần khai báo trong `Allow-Headers`, còn `Max-Age` chỉ quy định thời gian cache kết quả preflight."
+      },
+      "tags": [
+        "cors",
+        "preflight",
+        "cookies"
+      ],
+      "est_seconds": 150,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    },
+    {
+      "id": "q-0111",
+      "version": 1,
+      "area": "web-apis",
+      "skill": "idempotency-keys",
+      "difficulty": "hard",
+      "level": "senior",
+      "prompt": {
+        "en": "A payments API accepts `POST /payments` with an `Idempotency-Key` header chosen by the client. A client sends a payment with key `k1`; the server charges the card and commits, but the response is lost to a network timeout. The client retries with the same body and the same key `k1`. To avoid charging twice while still letting the client learn the outcome, what should the server do?",
+        "vi": "Một API thanh toán nhận `POST /payments` kèm header `Idempotency-Key` do client chọn. Client gửi một thanh toán với key `k1`; server trừ tiền thẻ và commit, nhưng response bị mất do network timeout. Client gửi lại với cùng body và cùng key `k1`. Để không trừ tiền hai lần mà client vẫn biết được kết quả, server nên làm gì?"
+      },
+      "options": {
+        "en": [
+          "Charge the card again and return `201`, since POST is not idempotent and each request is a new payment.",
+          "Charge the card again, then automatically refund the first charge so only one payment remains.",
+          "Look up `k1`, find the completed payment and return its saved response without charging again.",
+          "Return `409 Conflict` and tell the client to generate a new key and send the payment again."
+        ],
+        "vi": [
+          "Trừ tiền thẻ lần nữa và trả `201`, vì POST không idempotent nên mỗi request là một thanh toán mới.",
+          "Trừ tiền thẻ lần nữa, rồi tự động hoàn tiền lần trừ đầu để chỉ còn lại một thanh toán.",
+          "Tra `k1`, tìm thấy thanh toán đã hoàn tất và trả lại response đã lưu mà không trừ tiền lần nữa.",
+          "Trả `409 Conflict` và yêu cầu client sinh key mới rồi gửi lại thanh toán."
+        ]
+      },
+      "answer": "C",
+      "explanation": {
+        "en": "The server stores the key together with the result and replays that result on retries, which makes a non-idempotent POST safe to retry. Charging again, even with a later refund, double-charges the card, and asking for a new key turns the retry into a second payment.",
+        "vi": "Server lưu key cùng với kết quả và trả lại kết quả đó khi client gửi lại, nhờ vậy một POST không idempotent trở nên an toàn khi retry. Trừ tiền lần nữa, dù sau đó hoàn tiền, vẫn là trừ hai lần, còn bắt client sinh key mới biến lần retry thành một thanh toán thứ hai."
+      },
+      "tags": [
+        "idempotency",
+        "retries",
+        "payments"
+      ],
+      "est_seconds": 120,
+      "source": {
+        "kind": "original",
+        "author": "opus-quiz-author"
+      }
+    }
+  ]
+}

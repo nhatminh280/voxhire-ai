@@ -1,0 +1,35 @@
+{
+ "_note": "m-stt6 live session 21/11 after Task 4 (report audio = turn's own segments joined). Coverage: 16/16 committed turns submitted, 0 audio skips (2 pending-split turns now revised), 15 revised, 1 skipped empty (5-char filler). Report text vs script (6 answers): 24.3% WER, terms 29/34. Same joined-segment audio offline: Groq whole-turn 23.6% terms 30/34, AssemblyAI 22.3% terms 30/34. Harder audio than m-stt5b: q1 opening lost (candidate began while the AI was still asking; live Groq lost it too), AI asked a follow-up in the middle of q4 after the scripted pause. 1 run, 1 speaker, laptop mic.",
+ "answers": {
+  "q1": {
+   "groq": "Em là phần backend bằng Python, có khoảng 20 endpoints, bệnh nhân đặt lịch trên web, còn bác sĩ xem lịch và xác nhận trên một trang ngoại trị riêng. Nhóm em có 3 người, em cũng check API và cơ sở dữ liệu.",
+   "aai": "Em làm phần backend bằng Python có khoảng 20 endpoint bệnh nhân đặt lịch trên web còn bác sĩ xem lịch và xác nhận trên một trang quản trị riêng nhóm em có 3 người em một chat API và cơ sở dữ liệu",
+   "report": "Em là Phạm Bách En bằng Python có khoảng 20 em poi. Bệnh nhân đặt lịch trên web, còn bác sĩ xem lịch và xác nhận trên một trang quản trị riêng. Nếu em có 3 người, em cũng check API và cơ sở dữ liệu."
+  },
+  "q2": {
+   "groq": "Em dùng FastAPI để viết API cho hệ thống đặc lịch, quyền nói nhanh và tự xưng tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL, em có tạo index cho những cột hay lọc.",
+   "aai": "Em dùng FastAPI để viết API cho hệ thống đặc lịch vì nó nhanh và tự sinh tài liệu Swagger, dữ liệu chính của dự án em nằm trong PostgreSQL, em có tạo index cho những cột hay lọc.",
+   "report": "Em dùng FastAPI để viết API cho hệ thống độc lập vì nó nhanh và tự sinh tài liệu Swagger. Dự liệu chính của dự án em nằm trong PostgreSQL, em có tạo index cho những cột hay lọc"
+  },
+  "q3": {
+   "groq": "Em cache kết quả chi vấn nặng trong redis, hết hạn sau 10 phút. Còn báo cáo thống kê thì em sẽ chạy bằng CELERY vào ban đêm, rồi lưu kết quả sẵn vào một bản riêng.",
+   "aai": "Em kết kết quả truy vấn nặng trong Redis hết hạn sau 10 phút còn báo cáo thống kê thì em sẽ chạy bằng Celery vào ban đêm rồi lưu kết quả sẵn vào một bản riêng.",
+   "report": "Em cache kết quả truy vấn nặng trong Redis hết hạn sau 10 phút còn báo cáo thống kê thì em sẽ chạy bằng Celery và bằng Bem rồi lưu kết quả sẵn vào một bản riêng."
+  },
+  "q4": {
+   "groq": "Có lần API đặc định của em bị chạm hẳn và dịch cao điểm, có lúc em mất hơn 30 giây, lần 3 giây mới trở về. Em không đón mò mà mở lóc lên xem trước, thì thấy một câu SQL quét cao bản trong PostgreSQL vì chưa có index. Em thêm index thời gian giảm còn khoảng 20 ms, sau đó em cache danh sách bác sĩ bằng Redis, Nhưng em không cache dữ liệu thanh toán vì xay một lần là rất nguy hiểm.",
+   "aai": "Có lần API đặc biệt của em bị chậm hẳn và dậy có điểm, có lúc em mất hơn 30 giây là 3 giây mới trở về. Em không đóng mò mà mở lốc lên xem trước thì thấy một câu SQL với ca bản trong quá trình duyệt của em vì chưa có index. Em thêm index thời gian giảm còn khoảng 20 miligây. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+   "report": "Có lần API đặc biệt của em bị chậm hẳn và dậy có điểm, có lúc anh mất hơn 30 giây là 3 giây mới trở về. Em không đóng mò mà mở lốc lên xem trước thì thấy một câu SQL với cả bảng trong cái suy nghĩ của em vì chưa có index."
+  },
+  "q5": {
+   "groq": "Em dùng JWT để xác thực token hết hạn sau 15 phút và có refresh token. Mật khẩu thì em băm bằng vcrypt, không bao giờ lưu dạng thô. Em cũng có giới hạn số request mỗi phút cho API đăng nhập để chống dò mật khẩu. Em đã dùng docker hoặc ci cd.",
+   "aai": "Em dùng JWT để xác thực token hết hạn sau 15 phút và có refresh token. Mật khẩu thì em băm bằng bcrypt, không bao giờ lưu dạng thô. Em cũng có giới hạn số request mỗi phút cho API đăng nhập để chống dò mật khẩu. Em đã dùng Docker hoặc CI/CD.",
+   "report": "Em dùng JWT để xác thực token hết hạn sau 15 phút và có refresh token. Mật khẩu thì em băm bằng bcrypt, không bao giờ lưu dạng thô. Em cũng có giới hạn số request mỗi phút cho API đăng nhập để chống dò mật khẩu. Em đã dùng Docker hoặc CI/CD."
+  },
+  "q6": {
+   "groq": "Em có viết Docker File và Docker Compose để chạy API cùng PostgreSQL ở máy local. Còn CI,CD thì em mới thử GitHub Action để chạy test tự động, em chưa từ triển khai lên xe mà thật.",
+   "aai": "Dạ em có viết Dockerfile và Docker Compose để chạy API cùng với S3, SQL ở máy local còn CI/CD thì em mới thử GitHub Actions để chạy test tự động em chưa từng triển khai lên server thật",
+   "report": "Dạ em có viết Dockerfile và Docker Compose để chạy API cùng với S3, S3 ở máy local còn CI/CD thì em mới thử GitHub Actions để chạy test tự động em chưa được triển khai lên server thật"
+  }
+ }
+}

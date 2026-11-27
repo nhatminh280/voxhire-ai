@@ -1,0 +1,3810 @@
+[
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l01",
+  "hyp": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở lóc lên xem trước thì thấy một câu SQL với cả bản trong Post3SQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200ml. Sau đó em cache danh sách bác sĩ bằng Reddit, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {},
+  "s": 1.37
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l02",
+  "hyp": "Trước khi làm bác em, em phụ gia đình bán các xây dựng gần 4 năm nên em quen với việc tính tổng kho và đối số tuần đơn. Em xây dựng lập trình, em dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và Pass API đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm các ca, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật.",
+  "meta": {},
+  "s": 1.17
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l03",
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịp theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matriclip. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy định kỳ.",
+  "meta": {},
+  "s": 1.56
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l04",
+  "hyp": "Cái này em cân nhắc theo kỹ liệu, dưới vài triệu dòng em không dùng Spark vì dựng Luster tốn thời gian lợi ích, và anh đã chạy trên một máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50Mbps một ngày thì em chuyển sang Spark, còn lùn nào quan trọng thì em chưa bao giờ để chạy bằng tay.",
+  "meta": {},
+  "s": 1.31
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l05",
+  "hyp": "Với hệ thống RAC, em chia việc đánh giá ra 2 phần, phần thị kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và PHS. Phần trả lời của ELM thì em kiểm toàn bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào điểm tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu.",
+  "meta": {},
+  "s": 1.46
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l06",
+  "hyp": "Em phai tôn một mô hình nhỏ ở bài tóc 2.1 với chưa tới 500 mô hình dữ liệu. Ban đầu mô hình thật thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. À, em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ.",
+  "meta": {},
+  "s": 1.44
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l07",
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thận nốt cho thật chuẩn và em làm do việc cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết wrong end bằng React 18 và TypeScript đóng gói bằng Vibe. Em dùng Node.js chủ yếu để chạy công cụ đóng gói còn Fatserver thì em chưa tự viết bao giờ. Em thích ngồi với đòi bắt end kiểu như thống nhất API trước khi bắt tay vào viết.",
+  "meta": {},
+  "s": 1.01
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l08",
+  "hyp": "Trang quán chị đăng hàng của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Netsys để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ rời đất mà chỉ chia nhỏ phần dạy thái, sao cho gọn. Sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy nút trường cầm.",
+  "meta": {},
+  "s": 0.96
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l09",
+  "hyp": "Có lần sau khi deploy lên Reaction, các bot trong Kubernetes bị khởi động lại liên tục Em không quay lại bảng cũ ngay mà mở Ravana lên xem trước Thì thấy mộ nhớ tăng đều rồi bị cắt Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp Em sửa trong HEMP và thêm cảnh báo rằng bằng Prometheus Kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút",
+  "meta": {},
+  "s": 1.1
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_l10",
+  "hyp": "em làm cái bóp được 4 năm chủ yếu với teraform và Cognitive 1.28 em đang tập viết công cụ CLI nòi bộ bằng rớt vì nó nhanh và ít lỗi bộ nhớ hồi mới học rớt em đọc lỗi biên dịch suốt mấy tiếng nói với đồng nội đến rác rào mà vẫn chưa hiểu à em chưa đưa công cụ nào lên chạy thật thì thử trên máy cá nhân nhưng em sẵn sàng học thêm",
+  "meta": {},
+  "s": 1.14
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s01",
+  "hyp": "Em dùng FAT API để viết API cho hệ thống đặt lịch vì nó nhanh và tự xin tài liệu Swagger",
+  "meta": {},
+  "s": 0.85
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s02",
+  "hyp": "Dữ liệu chính của dự án em nằm trong PostgreSQL Em có tạo index cho những cọn hay lọc",
+  "meta": {},
+  "s": 0.77
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s03",
+  "hyp": "Em hay dùng Assign, Acquire trong Python để các request không phải chờ nhau",
+  "meta": {},
+  "s": 0.56
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s04",
+  "hyp": "Em thêm một lớp middleware để kiểm tra CWT trước khi request đi vào các endpoint.",
+  "meta": {},
+  "s": 0.68
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s05",
+  "hyp": "Em cache kết quả tri vấn nặng trong Reddit hết hẹn sau 10 phút",
+  "meta": {},
+  "s": 0.68
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s06",
+  "hyp": "Em chưa dùng GEDET",
+  "meta": {},
+  "s": 0.59
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s07",
+  "hyp": "Em không dùng ORM mà viết HQL thuần vì em muốn kiểm soát từng câu trí uấn.",
+  "meta": {},
+  "s": 0.65
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s08",
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá.",
+  "meta": {},
+  "s": 0.68
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s09",
+  "hyp": "Phần ngăn nhập em làm vào ALF, còn phân quyền theo vai trò thì em tự viết.",
+  "meta": {},
+  "s": 0.59
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s10",
+  "hyp": "Em dùng Pandas để làm sạch dữ liệu, chủ yếu là xử lý các chỉ trị thiếu và loại dòng trùng.",
+  "meta": {},
+  "s": 8.66
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s11",
+  "hyp": "phần tính tóm mái chọn em làm ăn 5 file nhanh hơn vòng lập thuần rất nhiều",
+  "meta": {},
+  "s": 0.65
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s12",
+  "hyp": "Em huấn luyện mô hình dự đoán khách rời bỏ bằng sidekicks lên rồi đánh giá bằng cross-validation.",
+  "meta": {},
+  "s": 70.75
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s13",
+  "hyp": "Luồn dữ liệu của em đi từ Capca vào Spark rồi mới ghi xuống kho dữ liệu.",
+  "meta": {},
+  "s": 4.54
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s14",
+  "hyp": "Em viết Reget để tách số điện thoại và email ra khỏi cục y chú",
+  "meta": {},
+  "s": 37.74
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s15",
+  "hyp": "Trong dự án GIS em phải bán đồn về các quận ở Hà Nội dữ liệu thì em xử lý trước bằng Bidas",
+  "meta": {},
+  "s": 457.94
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s16",
+  "hyp": "Dữ liệu này của em không chạy bằng Spark mà dùng Bandas vì nó chỉ có vài trăm dòng.",
+  "meta": {},
+  "s": 135.38
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s17",
+  "hyp": "Dạ đúng rồi",
+  "meta": {},
+  "s": 8.16
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s18",
+  "hyp": "Quán cà phê là nơi em viết ứng dụng quản lý đơn hàng đầu tiên bằng Python.",
+  "meta": {},
+  "s": 8.4
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s19",
+  "hyp": "Hệ thống hỏi đáp đòi bỏ em dùng RAC, tìm hẹ tài liệu liên quan rồi mới đưa cho LOM trả lời.",
+  "meta": {},
+  "s": 8.71
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s20",
+  "hyp": "Em dùng Blanched để đối các bước gọi mô hình nhưng phần quan trọng thì em tự viết rơm",
+  "meta": {},
+  "s": 8.71
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s21",
+  "hyp": "Em phai tuôn một mô hình nhỏ bằng PyTorch trên bộ dữ liệu phân loại ý định của khách hàng.",
+  "meta": {},
+  "s": 8.35
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s22",
+  "hyp": "Em lưu Embedding vào một vector database rồi tìm theo độ tương đồng cosine",
+  "meta": {},
+  "s": 8.45
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s23",
+  "hyp": "Em chưa từng triển khai mô hình lên direction mới chỉ chạy thử trên máy cá nhân",
+  "meta": {},
+  "s": 37.54
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s24",
+  "hyp": "Có, em dùng Hitching Phase",
+  "meta": {},
+  "s": 8.2
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s25",
+  "hyp": "Giao diện em biết bằng React và StyleScript nhờ có kiểu dữ liệu nên lỗi ít vặt hơn.",
+  "meta": {},
+  "s": 8.55
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s26",
+  "hyp": "Em chuyển trang quản trị Cymes GS để render phía server tốc độ tải trang nhanh hơn rõ rệt.",
+  "meta": {},
+  "s": 8.63
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s27",
+  "hyp": "Em dùng CrackQL để cronend chỉ lấy đúng những trường cần, đã phải gọi nhiều API.",
+  "meta": {},
+  "s": 8.49
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s28",
+  "hyp": "Em quản lý Stay bằng Redux, còn với biểu mẫu đơn giản thì em dùng YouStay cho gọn",
+  "meta": {},
+  "s": 8.68
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s29",
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ.",
+  "meta": {},
+  "s": 4.42
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s30",
+  "hyp": "Em không dùng thư viện giao nhiệm có sẵn mà tự viết CSS vì khách hàng muốn thiết kế riêng.",
+  "meta": {},
+  "s": 38.25
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s31",
+  "hyp": "Dạ em chưa làm việc với Netgear",
+  "meta": {},
+  "s": 4.44
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s32",
+  "hyp": "Em chơi đàn piano từ nhỏ nên đọc nốt rất nhanh, em thấy nó giúp em kiên nhẫn khi làm giáo diện.",
+  "meta": {},
+  "s": 264.05
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s33",
+  "hyp": "Em đóng gói ứng dụng mở Docker rồi chỉ khai lên Kubernetes Mỗi dịch vụ có một deployment riêng",
+  "meta": {},
+  "s": 38.25
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s34",
+  "hyp": "Quy trình CICD của em chạy trên Gitch Hub Action Mỗi lần mở là tự động chạy test",
+  "meta": {},
+  "s": 4.51
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s35",
+  "hyp": "Em dùng ngin làm reverse rc và cấu hình nsl cho tên miệng của công ty",
+  "meta": {},
+  "s": 4.65
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s36",
+  "hyp": "Khi bot bị khởi động lại liên tục, em xem lóc trước rồi mới kiểm tra giới hạn vụ nhớ",
+  "meta": {},
+  "s": 4.46
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s37",
+  "hyp": "Em không sửa trực tiếp trên server production, mọi thay đổi đều ghi qua full request",
+  "meta": {},
+  "s": 4.48
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s38",
+  "hyp": "Dạ bên em dùng Terraform ạ",
+  "meta": {},
+  "s": 4.34
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s39",
+  "hyp": "Bố em làm đốc công ở công trường nên em bên với việc bản lý tiến độ và điều phối đội nhóm.",
+  "meta": {},
+  "s": 8.51
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "nguoi1_s40",
+  "hyp": "Hôm nay em hơi rác rộng nên nếu giọng em khè thì anh chị không cảm giác em",
+  "meta": {},
+  "s": 21.3
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "live-A1-joined",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch Vì nó nhanh, tôi tự xin tài liệu Swagger Tài liệu chính của dự án em nằm trong PostgreSQL Em có tạo index cho những cột hay lọc",
+  "meta": {},
+  "s": 38.98
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "live-A1-segments",
+  "hyp": "em dùng API để viết API cho hệ thống đặt lịch vì nó nhanh rồi tự xin tài liệu Swagger liệu chính của dự án em nằm trong post createHql em có tạo index cho những cột hay lọc",
+  "meta": {},
+  "s": 22.43
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "live-A2-joined",
+  "hyp": "em em kết quả truy vấn nặng trong pdf và hết hạn xong 110 phút",
+  "meta": {},
+  "s": 38.95
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "live-A2-segments",
+  "hyp": "em kết quả truy vấn nặng trong pdf Và hết hạn sau 110 phút",
+  "meta": {},
+  "s": 25.71
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "live-A3-joined",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một cái câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200ml, sau đó em cache danh sách bác sĩ bằng Reddit, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {},
+  "s": 9.41
+ },
+ {
+  "system": "groq",
+  "mode": "plain",
+  "id": "live-A3-segments",
+  "hyp": "em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm có lúc em mất hơn 3 giây mới trả về em không đóng mò mà em mở lóc lên xem trước thì thấy một cái câu sql quét cả bản trong post.vn sql vì chưa có index Em thêm index, thời gian giảm còn khoảng 200ml, sau đó em cache danh sách bác sĩ bằng Reddit, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {},
+  "s": 40.13
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l01",
+  "hyp": "API đặt lịch chậm vào giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà mở log lên xem trước thì thấy 1 câu SQL với cả bản trong PostgreSQL vì chưa có index. Em thêm index, khoảng thời gian giảm còn 200 ms. Sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai 1 lần là rất nguy hiểm.",
+  "meta": {},
+  "s": 38.86
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l02",
+  "hyp": "Trước khi làm Backend, em phụ gia đình bán các thi dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất tuần đơn. Em xây dựng lập trình, dùng những chư duy đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka, kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật.",
+  "meta": {},
+  "s": 9.33
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l03",
+  "hyp": "Dự án em thích nhất là phân tích danh số theo khu vực cho một chủ đáng lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas, rồi vẽ bản đồ dịch theo từng nguồn để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng GLPandas, vẽ bản đồ bằng Matplotlib. Và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước, rồi mới chuyển thành chương trình chạy định kỳ.",
+  "meta": {},
+  "s": 9.28
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l04",
+  "hyp": "Cái này em cân nhắc theo kỹ liệu, dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian và lợi ích, pandas chạy trên 1 máy là đủ. Những khi dữ liệu đến liên tục từ Kafka và vượt 50mb một ngày thì em chuyển sang Spark, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay.",
+  "meta": {},
+  "s": 265.17
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l05",
+  "hyp": "Với hệ thống RAG, em chia việc đánh giá ra 2 phần, phần thì kiếm, em đo đoạn tài liệu đúng có nằm trong 5 kết quả đầu không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm toàn bộ bằng 100 câu hỏi do người thật viết, em không tin hoàn toàn vào những tự động vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy, nên mỗi tuần em vẫn đọc tay 20 câu.",
+  "meta": {},
+  "s": 9.21
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l06",
+  "hyp": "Em phai tôn một mô hình nhỏ ở VTOP 2.1 với chưa tới 500 mô hình dữ liệu. Ban đầu mô hình thật thuộc các tập quấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng LoRa chỉ khi quấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ.",
+  "meta": {},
+  "s": 22.66
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l07",
+  "hyp": "Em chơi ghi tay từ nhỏ nên quen tập thận nốt cho thật chuẩn và em làm do việc cũng vậy. Chỉnh chừng ti tiết 1, hiện em viết wrong end bằng React 18 và Tyscript đóng gói bằng Vite. Em dùng Node.js chủ yếu để chạy công cụ đóng gói còn Frontend Server thì em chưa tự viết bao giờ. Em thích ngồi với đòi backend kiểu như thống nhất API trước khi bắt tay vào viết.",
+  "meta": {},
+  "s": 14.07
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l08",
+  "hyp": "Trang quan chị đăng hẹn của em bắt đầu tải mất 6 giây, em lo trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phía máy chủ và tách các vạn lớn ra tải sau. Em không bỏ Redux mà chỉ chia nhỏ phần dạy thái, sao cho gọn, sau cùng thời gian tải còn khoảng 2 giây, nhờ GraphQL chỉ lấy nút trường cầm.",
+  "meta": {},
+  "s": 5.19
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l09",
+  "hyp": "Có lần sau khi deploy lên reverse, các bot trong Kubernetes bị khởi động lại liên tục, em không quay lại bảng cũ ngay mà mở Grafana lên xem trước, thì thấy mộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình bị giới hạn mộ nhớ quá thấp, em sửa trong HEMS và thêm cảnh báo rằng bằng Prometheus, kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút.",
+  "meta": {},
+  "s": 14.4
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_l10",
+  "hyp": "Em làm DevOps được 4 năm, chủ yếu với Teraform và Kubernetes tầng 1.28. Em đang tập viết công cụ CLI nòi bộ bằng Rust vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học Rust, em đọc lỗi biên dịch suốt mấy tiếng, nói với đồng nội đến rác rào mà vẫn chưa hiểu. Em chưa đưa công cụ nào lên chạy thật, đi thử trên máy cá nhân, nhưng em sẵn sàng học thêm.",
+  "meta": {},
+  "s": 39.41
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s01",
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger.",
+  "meta": {},
+  "s": 8.73
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s02",
+  "hyp": "Dự liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cọn hay lọc.",
+  "meta": {},
+  "s": 22.35
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s03",
+  "hyp": "Em hay dùng async, await trong Python để các request không phải chờ nhau.",
+  "meta": {},
+  "s": 4.64
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s04",
+  "hyp": "Thêm thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint.",
+  "meta": {},
+  "s": 4.58
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s05",
+  "hyp": "Em cache kết quả tri vấn nặng trong Redis, hết hẹn sau 10 phút.",
+  "meta": {},
+  "s": 4.95
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s06",
+  "hyp": "Em chưa dùng GEDET",
+  "meta": {},
+  "s": 8.26
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s07",
+  "hyp": "Em không dùng ORM mà viết SQL thuần vì em muốn kiểm soát từng câu truy vấn.",
+  "meta": {},
+  "s": 38.17
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s08",
+  "hyp": "Trước khi học lập trình, em làm ở công ty vật liệu xây dựng chuyên bán cát và đá.",
+  "meta": {},
+  "s": 8.45
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s09",
+  "hyp": "Phần ngăn nhập em làm vào auth, còn phân quyền theo vai trò thì em tự viết.",
+  "meta": {},
+  "s": 8.69
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s10",
+  "hyp": "Em dùng Pandas để làm sạch dữ liệu, chủ yếu là xử lý các chỉ trị thiếu và loại dòng trùng.",
+  "meta": {},
+  "s": 13.16
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s11",
+  "hyp": "Phần tính toán má trận em là mạng NumPy nhanh hơn vòng lập thuần rất nhiều.",
+  "meta": {},
+  "s": 4.46
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s12",
+  "hyp": "Em huấn luyện mô hình dự đoán khách rời bỏ bằng scikit-learn rồi đánh giá bằng cross-validation.",
+  "meta": {},
+  "s": 8.53
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s13",
+  "hyp": "Luồn dữ liệu của em đi từ Kafka vào Spark rồi mới ghi xuống kho dữ liệu.",
+  "meta": {},
+  "s": 8.63
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s14",
+  "hyp": "Em viết reget để tách số điện thoại và email ra khỏi cục y chú.",
+  "meta": {},
+  "s": 4.56
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s15",
+  "hyp": "Trong dự án GIS em phải bán đồn về các quận ở Hà Nội, dữ liệu thì em xử lý trước bằng Pandas.",
+  "meta": {},
+  "s": 38.48
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s16",
+  "hyp": "Dữ liệu này của em không chạy bằng spark mà dùng pandas vì nó chỉ có vài trăm dòng.",
+  "meta": {},
+  "s": 21.46
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s17",
+  "hyp": "Dạ đúng rồi.",
+  "meta": {},
+  "s": 4.27
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s18",
+  "hyp": "Quán cà phê là nơi em viết ứng dụng quản lý đơn hàng đầu tiên bằng Python.",
+  "meta": {},
+  "s": 4.42
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s19",
+  "hyp": "Hệ thống hỏi đáp đòi bỏ em dùng RAG, tìm hẹ tài liệu liên quan rồi mới đưa cho LLM trả lời.",
+  "meta": {},
+  "s": 4.75
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s20",
+  "hyp": "Em dùng LangChan để đối các bước gọi mô hình nhưng phần quan trọng thì em tự viết rơm.",
+  "meta": {},
+  "s": 8.45
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s21",
+  "hyp": "Em fine-tune một mô hình nhỏ bằng PyTorch trên bộ dữ liệu phân loại ý định của khách hàng.",
+  "meta": {},
+  "s": 8.52
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s22",
+  "hyp": "Em lưu embedding vào một vector database rồi tìm theo độ tương đồng cosine.",
+  "meta": {},
+  "s": 8.6
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s23",
+  "hyp": "Em chưa từng triển khai mô hình Lendorution mới chỉ chạy thử trên máy cá nhân.",
+  "meta": {},
+  "s": 8.46
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s24",
+  "hyp": "Có em dùng Hugging Face.",
+  "meta": {},
+  "s": 12.7
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s25",
+  "hyp": "Giao diện em biết bằng React và Tytrips nhờ có kiểu dữ liệu nên lỗi ít vặt hơn.",
+  "meta": {},
+  "s": 13.03
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s26",
+  "hyp": "Em chuyển trang quản trị Cymes.js để render phía server tốc độ tải trang nhanh hơn rõ rệt.",
+  "meta": {},
+  "s": 8.56
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s27",
+  "hyp": "Em dùng GraphQL để frontend chỉ lấy đúng những trường cần, đã phải gọi nhiều API.",
+  "meta": {},
+  "s": 8.53
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s28",
+  "hyp": "Em quản lý state bằng Redux, còn với biểu mẫu đơn giản thì em dùng useState cho gõn.",
+  "meta": {},
+  "s": 4.58
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s29",
+  "hyp": "Em xóa cache của trình việc rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ.",
+  "meta": {},
+  "s": 38.46
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s30",
+  "hyp": "Em không dùng thư viện giao nhiệm có sẵn mà tự viết CSS vì khách hàng muốn thiết kế riêng.",
+  "meta": {},
+  "s": 38.37
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s31",
+  "hyp": "Dạ em chưa làm việc với Nxt.js",
+  "meta": {},
+  "s": 4.41
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s32",
+  "hyp": "Em chơi đàn piano từ nhỏ nên đọc nốt rất nhanh, em thấy nó giúp em kiên nhẫn khi làm giáo diện.",
+  "meta": {},
+  "s": 4.57
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s33",
+  "hyp": "Em đóng gói ứng dụng của Docker rồi chỉ khai lên Kubernetes. Mỗi dịch vụ có một deployment riêng.",
+  "meta": {},
+  "s": 38.21
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s34",
+  "hyp": "Quy trình CI CD của em chạy trên GitHub Actions, mỗi lần mở là tự động chạy test.",
+  "meta": {},
+  "s": 4.56
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s35",
+  "hyp": "Em dùng Nginx làm reverse proxy và cấu hình SSL cho tên mì của công ty.",
+  "meta": {},
+  "s": 4.83
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s36",
+  "hyp": "Khi bot bị khởi động lại liên tục, em xem log trước rồi mới kiểm tra giới hạn vụ nhớ.",
+  "meta": {},
+  "s": 4.57
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s37",
+  "hyp": "Em phong suất trực tiếp trên server production, mọi thay đổi đều ghi qua pull request.",
+  "meta": {},
+  "s": 4.62
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s38",
+  "hyp": "Dạ bên em dùng teraform ạ.",
+  "meta": {},
+  "s": 8.2
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s39",
+  "hyp": "Bố em làm đốc công ở công trường nên em bên với việc bản lý tiến độ và điều phối đội nhóm.",
+  "meta": {},
+  "s": 4.57
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "nguoi1_s40",
+  "hyp": "Hôm nay em hơi rác rộng nên nếu giọng em khè thì anh chị không cảm giác em.",
+  "meta": {},
+  "s": 8.39
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "live-A1-joined",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi tự xin tài liệu Swagger. Tài liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc.",
+  "meta": {},
+  "s": 71.46
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "live-A1-segments",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nó nhanh, tôi xin tài liệu Swagger, tài liệu chính của dự án em nằm trong Post. Hãy đăng ký kênh để nhận thông tin nhất. Em có tạo index cho những cột hay lọc.",
+  "meta": {},
+  "s": 39.64
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "live-A2-joined",
+  "hyp": "Em sketch kết quả truy vấn nặng trong edit và hết hạn sau 110 phút.",
+  "meta": {},
+  "s": 8.87
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "live-A2-segments",
+  "hyp": "Cách kết quả truy vấn nặng trong Redis Và hết hạn sau 110 phút.",
+  "meta": {},
+  "s": 9.08
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "live-A3-joined",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index, thời gian giảm còn khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng Redis, nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {},
+  "s": 22.87
+ },
+ {
+  "system": "groq",
+  "mode": "vocab",
+  "id": "live-A3-segments",
+  "hyp": "API đặt lịch chậm hẳn, giờ cao điểm, có lúc mất hơn 3 giây mới trả về. Em không đóng mò mà em mở lóc lên xem trước thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Thời gian giảm khoảng 200 ms, sau đó em cache danh sách bác sĩ bằng redis, nhưng em không cache dữ liệu thanh toán vì sai 1 lần là rất nguy hiểm.",
+  "meta": {},
+  "s": 32.55
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l01",
+  "hyp": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm có lúc mất hơn ba giây mới trả về. Em không đoán mò mà mở log lên xem trước thì thấy một câu sql quét cả bản trong PostgreSQL vì chưa có index. Em thêm index khoảng thời gian giảm còn hai trăm mili giây, sau đó em catch danh sách bác sĩ bằng credit nhưng em không catch dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.66
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l02",
+  "hyp": "Trước khi làm backend, em phụ gia đình bán các xây dựng gần bốn năm nên em quen với việc tính tổng kho và đổi số tuần đơn. À em sang lập trình, em dùng những tư duy đó em viết dịch vụ bằng Python ba chấm mười hai và pass API đóng gói bằng docker đặt cache cho những dữ liệu ít đổi. Em chưa làm các ca kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.56
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l03",
+  "hyp": "Dự án em thích nhất là phân tích dân số theo khu vực cho một chủ bán lẻ. Ừm... Em xử lý khoảng hai triệu dòng bằng Bandash rồi vẽ bản đồ duyệt theo từng quận để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng gel Bandash vẽ bản đồ bằng matod clip và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupiter để thử trước rồi mới chuyển thành chương trình chạy định kỳ.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.76
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l04",
+  "hyp": "Cái này em cân nhắc theo kích thước dữ liệu dưới vài triệu dòng em không dùng start vì dựng luster tốn thời gian lợi ích. Bandat chạy trên một máy là đủ. Những khi dữ liệu đến liên tục từ capca và vượt năm mươi miga bit một ngày thì em chuyển sang spot, còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.93
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l05",
+  "hyp": "Với hệ thống rác, em chia việc đánh giá ra hai phần phần thì kiếm, em đo đoạn tài liệu đúng có nằm trong năm kết quả đầu không, dùng embedding và FairS. Phần trả lời của LLM thì em kiểm toàn bộ bằng một trăm câu hỏi do người thật viết. Em không tin hoàn toàn vào điểm tự động vì vì có câu nghe rất trôi chảy nhưng lại bịa kiểu như Hallucination ấy, nên mỗi tuần em vẫn đọc tay hai mươi câu.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 3.54
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l06",
+  "hyp": "Em phải tune một mô hình nhỏ bằng vai top hai chấm một với chưa tới năm trăm mẫu dữ liệu. Ban đầu mô hình học thuộc các tập huấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng Laura chỉ khi huấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng ML Flow. Em chưa dùng pratization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 4.08
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l07",
+  "hyp": "Em sẽ ghi tay từ nhỏ nên quen tập thường nó cho thật chuẩn và em làm giao việc cũng vậy. Chỉnh chừng chi tiết một. Hiện em viết ron e bằng React mười tám và TypeScript đóng gói bằng vai. Em dùng Node. JS chủ yếu để chạy công cụ đóng gói còn phần server thì em chưa tự viết bao giờ. Em thích ngồi với đội backend kiểu như thống nhất API trước khi bắt tay vào viết.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.65
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l08",
+  "hyp": "Chào các anh chị đơn hàng của em bắt đầu tải mất gần sáu giây. Em lau trước thì thấy window quá nặng, em chuyển sang NetJS để render từ phía máy chủ và tách các đoạn lớn ra tải sau. Em không bỏ rời đất mà chỉ chia nhỏ phần dạng thái sao cho gọn. Sau cùng thời gian tải còn khoảng hai giây nhờ graphql chỉ lấy đúng trường cần.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.82
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l09",
+  "hyp": "Có lần sau khi deployary reaction, các post trong kubenetic bị khởi động lại liên tục. Em không quay lại bản cũ ngay mà mở ra pana lên xem trước thì thấy bộ nhớ tăng đều rồi bị cắt. Nguyên nhân là một đoạn cấu hình vì giới hạn bộ nhớ quá thấp em sửa trong Hamp và thêm cảnh báo rằng bằng prometheus kiểu như báo ngay khi bot khởi động lại quá ba lần trong một phút",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.73
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_l10",
+  "hyp": "Em làm bépop được bốn năm chủ yếu với Terraform và công cụ in in in một chấm hai tám. Em đang tập viết công cụ C của in nội bộ bằng rate vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học rate em đọc lỗi biên dịch suốt mấy tiếng nói với đồng đội đến rát càu mà vẫn chưa hiểu. À em chưa đưa công cụ nào lên chạy thật thì thử trên máy cá nhân nhưng em sẵn sàng học thêm.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.62
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s01",
+  "hyp": "Em dùng phát api để viết api cho hệ thống đặt lịch vì nó nhanh và tự xin tài liệu squacker",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.86
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s02",
+  "hyp": "Dữ liệu chính của dự án em nằm trong Posttree SQL, em có tạo index cho những cột hay lọc",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 3.04
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s03",
+  "hyp": "Em hay dùng accin aquay trong byton để các request không phải chờ nhau",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.72
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s04",
+  "hyp": "Em thêm một lớp middleware để kiểm tra cwt trước khi request đi vào các endpoint",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.69
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s05",
+  "hyp": "Em cache kết quả truy vấn nặng trong reddit hết hạn sau mười phút",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.39
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s06",
+  "hyp": "Em chơi rừng nhè đét",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.24
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s07",
+  "hyp": "Em không dùng orm mà viết hql thuần vì em muốn kiểm soát từng câu truy vấn",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.57
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s08",
+  "hyp": "Trước khi học lập trình em làm ở công ty vật liệu xây dựng chuyên bán cát và đá",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.61
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s09",
+  "hyp": "Phần đăng nhập em làm bao out còn phân quyền theo vai trò thì em tự viết",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.96
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s10",
+  "hyp": "Em dùng bandas để làm sạch dữ liệu chủ yếu là xử lý các di chỉ thiếu và loại dòng trùng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.84
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s11",
+  "hyp": "Phần tính toán ma trận em làm bằng lumpai nhanh hơn vòng lặp thuần rất nhiều",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.45
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s12",
+  "hyp": "Em huấn luyện mô hình dự đoán khách rời bỏ bằng syke kice lên rồi đánh giá bằng cross validation",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.44
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s13",
+  "hyp": "Luồng dữ liệu của em đi từ caska vào spa rồi mới ghi xuống kho dữ liệu",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.98
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s14",
+  "hyp": "Em viết reget để tách số điện thoại và email ra khỏi cột ghi chú",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.42
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s15",
+  "hyp": "Trong dự án JIS em phải bán đồ nhiệt các quận ở hà nội dữ liệu thì em xử lý trước bằng bandask",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.93
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s16",
+  "hyp": "Dữ liệu này của em không chạy bằng Spark mà dùng vandat vì nó chỉ có vài trăm dòng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.25
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s17",
+  "hyp": "Dạ đúng rồi",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.13
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s18",
+  "hyp": "Quán cà phê là nơi em viết ứng dụng quản lý đơn hàng đầu tiên bằng python",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.5
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s19",
+  "hyp": "Hệ thống hỏi đáp nội bộ em dùng rác tìm hệ tài liệu liên quan rồi mới đưa cho LLM trả lời",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.52
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s20",
+  "hyp": "Em dùng lanchen để nói các bước gọi mô hình nhưng phần quan trọng thì em tự viết rôm",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.44
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s21",
+  "hyp": "Em phải tune một mô hình nhỏ bằng bài talk trên bộ dữ liệu phân loại ý định của khách hàng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.26
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s22",
+  "hyp": "Em lưu em back đinh vào một vector database rồi tìm theo độ tương đồng cosine",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.22
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s23",
+  "hyp": "Em chưa từng triển khai mô hình lên druction mới chỉ chạy thử trên máy cá nhân",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.24
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s24",
+  "hyp": "Có em dùng hutkin phase",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.08
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s25",
+  "hyp": "Giao diện em biết bằng React và TypeScript nhờ có kiểu dữ liệu nên lỗi ít vặt hơn",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.39
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s26",
+  "hyp": "Em chuyển trang quản trị cynetJS để render phía server tốc độ tải trang nhanh hơn rõ rệt",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.43
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s27",
+  "hyp": "Em dùng cracql để grồng and chỉ lấy đúng những trường cần đỡ phải gọi nhiều api",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.27
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s28",
+  "hyp": "Em quản lí state bằng redut còn với biểu mẫu đơn giản thì em dùng usetate cho gọn",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.6
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s29",
+  "hyp": "Em xót cache của trình duyệt rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bạn cũ",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.54
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s30",
+  "hyp": "Em không dùng thư viện giao diện có sẵn mà tự viết css vì khách hàng muốn thiết kế riêng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.64
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s31",
+  "hyp": "Dạ em chưa làm việc với nestie",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.61
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s32",
+  "hyp": "Em chơi đàn piano từ nhỏ nên đọc nốt rất nhanh, em thấy nó giúp em kiên nhẫn khi làm giao diện",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.22
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s33",
+  "hyp": "Em đóng gói ứng dụng vào docker rồi chỉ khai lên cubernet test mỗi dịch vụ có một deployment riêng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.52
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s34",
+  "hyp": "Quy trình cicd của em chạy trên geach hub action mỗi lần mệt là tự động chạy test",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.44
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s35",
+  "hyp": "Em dùng enjin làm reverse rc và cấu hình ssl cho tên miền của công ty",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.49
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s36",
+  "hyp": "Khi boss bị khởi động lại liên tục em xem blog trước rồi mới kiểm tra giới hạn bộ nhớ",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.27
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s37",
+  "hyp": "Em không sửa trực tiếp trên sever production, mọi thay đổi đều đi qua request",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.3
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s38",
+  "hyp": "Dạ bên em dùng teraform ạ",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.0
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s39",
+  "hyp": "Bố em làm đốc công ở công trường nên em quen với việc quản lý tiến độ và điều phối đội nhóm",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.24
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "nguoi1_s40",
+  "hyp": "Hôm nay em hơi rát họng nên nếu giọng em khè thì anh chị thông cảm giúp em",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.24
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "live-A1-joined",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch vì nó nhanh rồi tự sinh tài liệu SWATG dữ liệu chính của dự án em nằm trong a cql em có tạo index cho những cột hay lọc",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.73
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "live-A1-segments",
+  "hyp": "Em dùng api để viết api cho hệ thống đặt lịch Vì nó nhanh rồi tự xin tài liệu swapr dữ liệu chính của dự án em nằm trong post 3A Em có tạo index cho những cột hay lọc",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 5.68
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "live-A2-joined",
+  "hyp": "Em sẽ cắt kết quả truy vấn nặng trong belis và hết hạn sau một trăm mười phút",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.02
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "live-A2-segments",
+  "hyp": "Em sẽ cắt kết quả truy vấn nặng trong belis Và hết hạn sau một trăm mười phút",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 3.36
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "live-A3-joined",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm có lúc em mất hơn ba giây mới trả về em không đóng mò mà em mở log lên xem trước thì thấy một cái câu square với cả bản trong PostgreSQL vì chưa có index Em thêm index thời gian giảm vào khoảng hai trăm ms sau đó em cache danh sách bác sĩ bằng relit nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.8
+ },
+ {
+  "system": "deepgram",
+  "mode": "plain",
+  "id": "live-A3-segments",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm có lúc em mất hơn ba giây mới trả về Em không đóng mò mà em mở log lên xem trước thì thấy một cái câu sql với cả bảng trong PostgreSQL vì chưa có ndt Em thêm index thời gian giảm vào khoảng hai trăm mili giây sau đó em cache danh sách bác sĩ bằng release nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 4.71
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l01",
+  "hyp": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm có lúc mất hơn ba giây mới trả về. Em không đoán mò mà mở log lên xem trước thì thấy một câu SQL quét cả bản trong PostgreSQL vì chưa có index. Em thêm index khoảng khoảng giảm còn hai trăm mili giây, sau đó em cached ds Redis nhưng em không cached dữ liệu thanh toán vì sai một lần là rất nguy.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.23
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l02",
+  "hyp": "Trước khi làm Backend, em phụ ra ở dây điện gần bốn năm nên em quên với việc tổng code và đổi số tuần. À em sang lịch trình, em dùng những tư duy đó em viết dịch vụ bằng Python ba chấm mười hai và pass API đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm Kafka kiểu như nhiều dịch vụ gửi tên cho nhau thì em mới đọc tài liệu chứ chưa chạy thật.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.89
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l03",
+  "hyp": "Dữ án em thích nhất là phân tách doanh số theo quy cho một chuỗi bán lẻ. Ừm... Em xử lí khoảng hai triệu dòng bằng pandasch rồi vẽ bản duyệt theo từng nguồn để quản lí nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng gel pandas, vẽ bản đu bằng mat-lib và còn báo các cuối cùng em gửi quãng lí mỗi tuần. Em dùng Jupyter để thử trước rồi mới ciển thành chương tryn chạy định kỳ.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.72
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l04",
+  "hyp": "Cái này em cân nhắc theo kích thước dữ liệu dưới vài triệu dòng em không dùng stack vì dẫn luster tốn thời gian lợi ít, pandas chạy trên một mái là đủ. Những khi dữ liệu đến liên tụt từ Kafka và vượt năm mươi miga bit một ngày thì em chuyển sang Spark, còn luồng nào thì chưa bao giờ để chạy bằng tay.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.37
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l05",
+  "hyp": "Với hệThông RAG, em chia việc đánh giá ra hai phần phần thì kiếm, em đo đoạn liệu có nằm trong năm kết quả nào không, dùng embedding và FAISS. Phần trả lời của LLM thì em kiểm tổng bộ bằng một trăm câu hỏi do người thật viết. Em không tên vào điểm từ đọng vì vì có câu nghe rất trôi chảy nhưng lại bịa kiểu như Hallucination ấy, nên mỗi tuần em vẫn đọc hai câu.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.76
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l06",
+  "hyp": "Em phải tuân một mô hình nhỏ bằng ByTorch hai chấm một với chưa tới năm trăm mẫu dữ liệu, mang dầu mô hình không có các tập huấn luyện nên điểm trên dữ liệu mới rất thấp. Em giải quyết bằng Laura chỉ khi huấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow. Em chưa dùng pratization khi chỉ khai vì chất lượng câu trả lời bị giảm thấy rõ.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.94
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l07",
+  "hyp": "Em sẽ ghi tai từ nhỏ nên quên, tập từng node cho thật chuẩn và em làm giao việc cũng vậy. Chỉnh chừng ti tiết một, hiện em viết ronend bằng React mười tám và TypeScript đóng gói bằng Vite. Em dùng Node.js chủ yếu để chạy đóng gói còn phần server thì em chưa từng viết bao giờ. Em thích ngồi với đội backend kiểu như thống nhất API trước khi bắt tay vào viết.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.45
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l08",
+  "hyp": "Chào anhchị, đăng hàng của em bắt đầu tải mất gần sáu giây. Em vào trước thì thấy window quá nặng, em chuyển sang Next.js để render từ phím mái chủ và tách các đoạn lớn ra tại sao. Em không bỏ rời đất mà chỉ chia nhỏ phần dạng thay sao cho gọn. Sau cùng một nghìn hai, giờ GraphQL chỉ lấy đúng trừ cần.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.0
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l09",
+  "hyp": "Có lần sau khi deploy de Rections, các post trong Kubernetes bị khỏi đọng lại liên. Không quay lại bản cũ ngay mà mở ra plane lên xem trước thì thấy bộ nhớ tăng đều rồi bị cắt. Nguyên là một đoạn cấu hình vì giới hạn bộ nhớ quá thấp em sửa trong Helm và thêm ảnh báo rằng bằng Prometheus kiểu như báo ngay khi bot gợi đọng lại quá ba lần trong một phút",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.95
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_l10",
+  "hyp": "Em làm reverse được bốn năm chủ yếu với Terraform và khung Linux một trăm hai tám. Em đang viết cong cụ CI của in bộ bằng Rust vì nó nhanh và ít lỗi bộ nhớ. Hồi mới học Rust em đọc lỗi phiên dịch suốt mấy tiếng, nói với đồng đội đến rái cào mà vẫn chưa hiểu. À em chưa đưa cng cụ nào lên chạy thật thì thử trên web cá nhân nhưng em sẵn sàng học thêm.",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.65
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s01",
+  "hyp": "Em dùng Fast API để viết API cho hệ đặt lịch vì nó nhanh và tôi sinh tài liệu Swagger",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.5
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s02",
+  "hyp": "Dữ liệu chính của dự án em nằm trong PostgreSQL, em có index cho những cột hay lọc",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.43
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s03",
+  "hyp": "Em hay dùng async aquay trong Python để các request không phải chờ nhau",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.58
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s04",
+  "hyp": "Em thêm một lớp middleware để kịp cha JWT trước khi request đi vào các endpoint",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.53
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s05",
+  "hyp": "Em cacheth kết quả REST :H hết hạn sau mười phút",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.38
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s06",
+  "hyp": "Em chơi rìu nhòe đất",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.21
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s07",
+  "hyp": "Em không dùng ORM mà viết SQL thuần vì em muốn kiếm soát từng câu tri uấn",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.48
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s08",
+  "hyp": "Trước khi học lạp rìn em làm ở cty vlx chuyên bán cát và đá",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.33
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s09",
+  "hyp": "Phần đăng nhập em làm bao out còn phân quyển theo vai trò thì em thử viết",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.23
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s10",
+  "hyp": "Em dùng pandas để làm sạch dữ liệu và loại dòng trùng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.26
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s11",
+  "hyp": "Phần tính tóm matrận em làm bằng NumPy nhanh hơn vòng lặp thuần rất nhiều",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.51
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s12",
+  "hyp": "Em huấn luyện mô hìn giữ đón khách rời bỏ bằng syke kyst-learn rồi đánh giá bằng cross-validation",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.47
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s13",
+  "hyp": "Luồng dữ liệu của em đi từ Kafka vào Spark rồi mới đi xuống kho dữ liệu",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.24
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s14",
+  "hyp": "Em viết reguette để tắt số điện thoại và e-mail ra khỏi cột y chú",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.15
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s15",
+  "hyp": "Trong những án GIS em phải bán đồn về các quần ở hà nội dữ liệu thì em xử lí trước bằng pandasc",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.45
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s16",
+  "hyp": "Dữ liệu NETY của em không chạy bằng Spark mà dùng pandas vì nó chỉ có vài trăm dòng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.37
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s17",
+  "hyp": "Dạ đúng rồi",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.47
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s18",
+  "hyp": "Quán café là nơi em viết in dụng quẩlysci hàng đầu ti bằng Python",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.33
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s19",
+  "hyp": "HẻTorch hỏi đáp đội bộ em dùng RAG, tiệm hẹ TàI LLM rồi mới đưa cho MLM trả lời",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.26
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s20",
+  "hyp": "Em dùng LangChaine để nói các bước gọi mô hìn nhưng phần quan trong thì em biết",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.25
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s21",
+  "hyp": "Em fine tune một mô nhỏ bằng Python trên bộ dữ liệu phân loại ý của khách hàng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.23
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s22",
+  "hyp": "Em lu embedding vào một vector database rồi tiệm theo đội tương đcosine",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.4
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s23",
+  "hyp": "Em chưa từng chỉ khai mô hên lên druction mới chỉ chạy thử trên mấy cá",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.28
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s24",
+  "hyp": "Có em dùng Hugging Face",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.1
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s25",
+  "hyp": "Giao dịch em biết bằng React và TypeScript nhờ có kiểu dữ liệu nên lỗi ít vặt hơn",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.24
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s26",
+  "hyp": "Em chỉ trang cynet Jest để render ở phía server, tốc độ tải trang nhanh hơn rõ rệt",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.47
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s27",
+  "hyp": "Em dùng GraphQL để frontend chỉ lấy đúng những đường cần đỡ phải gọi nhiều API",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.84
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s28",
+  "hyp": "Em hoãn list space bằng Redux còn với mẫu đơn thì em dùng use space cho gọn",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.49
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s29",
+  "hyp": "Em xóa CSS của trynh duyệt rồi mới kim tra lại vì nhiều lần lỗi chỉ là do bạn cũ",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.39
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s30",
+  "hyp": "Em không dùng thư viện giao dịch có sẵn mà viết Sành vì có khách hàng muốn thiết cái riêng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 2.48
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s31",
+  "hyp": "Dạ em chưa làm việc với Next Jest",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.1
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s32",
+  "hyp": "Em chơi đèn piano từ nhỏ nên đọc nốt rất nhanh, em thấy nó giúp em kiên nhẫn khi làm giao",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.45
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s33",
+  "hyp": "Em đóng gói hứng đụng vào Docker rồi chỉ khai lên Kubernetes mỗi dịch vụ có một deployment riêng",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.43
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s34",
+  "hyp": "Quy cicd của em chạy trên GitHub Actions mỗi lần mệt là test",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.33
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s35",
+  "hyp": "Em dùng engineer làm reverse proxy và cấu hình SSL cho tên miền của cty",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.55
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s36",
+  "hyp": "Khi boss bị khơi đọng lại liêm tục em xem blog trước rồi mới kiêm tra liêm bưu nhớ",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.23
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s37",
+  "hyp": "Em không sửa được trên sàn và productions, mỗi thay đổi đều đi qua request",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.53
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s38",
+  "hyp": "Dạ bên em dùng Terraform ạ",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.23
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s39",
+  "hyp": "Bố em làm đc cong ở cng trường nên em bay với việc bản lí t in đ đ đ đ đ đ I nhóm",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.27
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "nguoi1_s40",
+  "hyp": "Hnay em thôi rát họng nên nếu giọng em khè thì anh chỉ dùng cám cchú em",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.3
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "live-A1-joined",
+  "hyp": "Dùng API để viết API cho đặt lịch vì nó nhanh rồi tôi sẽ sinh tài liệu Squardger dữ liệu chính của dự án em nằm trong tạo index cho những cột hay lọc",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.74
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "live-A1-segments",
+  "hyp": "Em dùng API để viết API cho hệ đặt lịch.  REST SQL Em có index cho những cột hay lọc",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 5.55
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "live-A2-joined",
+  "hyp": "Em sẽ cắt kết quả ABBBBBBBB",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.52
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "live-A2-segments",
+  "hyp": "Em sẽ cắt quả a ván nặng trong REST Và hết hạn sau một trăm mười phút",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 3.3
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "live-A3-joined",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm có lúc em mất hơn ba giây mới trả về em không đóng mò mà em mở log lên xem trước thì thấy một cái câu SQL với cả bản trong PostgreSQL vì chưa có index em thêm index thời giảm khoảng hai trăm mi giây sau đó em cachemy sách bác sỹ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 1.93
+ },
+ {
+  "system": "deepgram",
+  "mode": "vocab",
+  "id": "live-A3-segments",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm có lúc em mất hơn ba giây mới trả về Em không đóng mò mà em mở log lên xem trước thì thấy một cái câu SQL với cả bản trong PostgreSQL vì chưa có nded Em thêm index thời giảm vào khoảng hai trăm mi giây sau đó em cachemy ss bằng Redis nhưng em không cachemy sơ liệu thanh toán vì sai một lần là rất nguy",
+  "meta": {
+   "model": {
+    "92e6452b-d4f4-4abf-93fe-3d802995c287": {
+     "name": "general-nova-3",
+     "version": "2026-09-24.19075",
+     "arch": "nova-3"
+    }
+   }
+  },
+  "s": 5.47
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l01",
+  "hyp": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm có lúc mất hơn 3 giây mới trả về em không đóng mò mà mở lốc lên xem trước thì thấy một câu SQL với cả bảng trong PostgreSQL vì chưa có index em thêm index khoảng thời gian giảm còn 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì vì sai một lần là rất nguy hiểm",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 6.2
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l02",
+  "hyp": "Trước khi làm bắt em, em phụ gia đình khoảng các xây dựng gần 4 năm nên em quen với việc tính tổng kho và đối xuất tuần đơn à em sang lập trình em dùng những tư duy đó em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker đặt cache cho những dữ liệu ít đổi em chưa làm các ca kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 8.61
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l03",
+  "hyp": "Dự án em thích nhất là phân tích doanh số theo khu vực cho một chủ bán lẻ, em xử lý khoảng 2 triệu dòng bằng Pandas rồi để bản đồ dệt theo từng quận để quản lý nhìn ra chỗ nào bán yếu phần dữ liệu GIS thì em đọc bằng Geo Pandas vẽ bản đồ bằng Matplotlib và còn báo cáo cuối cùng em gửi quản lý mỗi tuần em dùng Jupyter để thử trước rồi mới chuyển hành chương trình chạy định kỳ",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.82
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l04",
+  "hyp": "Cái này em cân nhắc theo kích thước dữ liệu dưới và chịu dòng em không dùng Spark vì dựng cluster tốn thời gian, lợi ích, ban đát chạy trên một máy là đủ. À những khi dữ liệu đến liên tục từ Kafka và vượt 50 megabit một ngày thì em chuyển sang Spark còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.77
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l05",
+  "hyp": "Với hệ thống rác em chia việc đánh giá ra hai phần phần tìm kiếm em đo đòn tài liệu đúng có nằm trong năm kết quả đầu không dùng em bét đinh và phe s phần trả lời của em thì em kiểm toàn bộ bài một trăm câu hỏi do người thật viết em không tin hoàn toàn vào những tự động vì vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy nên mỗi tuần em vẫn đọc tay hai mươi câu",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 8.77
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l06",
+  "hyp": "Em pha tân một mô hình nhỏ bằng Bayes top 2.1 với chưa tới 500 mẫu dữ liệu ban đầu mô hình học thuộc cái tập huấn luyện nên điểm trên dữ liệu mới rất thấp em giải quyết bằng LoRa chỉ khi huấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow à em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.79
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l07",
+  "hyp": "Em chơi guitar từ nhỏ nên quen tập từ nốt cho thật chuẩn và em làm nhân viên của bạn chỉnh trần ti tiết một hiện em viết rong en bằng react 18 và TypeScript đóng gói bằng vai em dùng nó cho chủ yếu để chạy công cụ đóng gói còn phần server thì em chưa tự viết bao giờ em tích hợp với đầu bắt en kiểu như thống nhất API trước khi bắt tay vào viết",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.72
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l08",
+  "hyp": "Trang quan trị đơn hàng của em bắt đầu tải mất gần 6 giây em lo trước vì thấy Windows quá nặng em chuyển sang netsh để render từ phía máy chủ và tách các bản lớn ra tải sau em không bỏ rìa đất mà chỉ chia nhỏ phần dạng thái sao cho gọn sau cùng thời gian tải còn khoảng 2 giây nhờ GraphQL chỉ lấy đúng trường cần",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.83
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l09",
+  "hyp": "Có lần sau khi deploy lên Reworks, các bot trong Kubernetes bị khởi động lại liên tục em không quay lại bản cũ ngay mà mở ra Phan Na lên xem trước thì thấy bộ nhớ tăng đều rồi bị cắt nguyên nhân là một đoạn cấu hình bị giới hạn bộ nhớ quá thấp em sửa trong Helm và thêm cảnh báo bằng Prometheus kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 6.46
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_l10",
+  "hyp": "Em là bé bốc được 4 năm chủ yếu với Terraform và Kubernetes 1.28 em đang tập viết công cụ C ở qua ai nọ bộ bằng Red vì nó nhanh và ít lỗi bộ nhớ hồi mới học Red em đọc lỗi viên dịch suốt mấy tiếng nói với đồng đội đến rác cào mà vẫn chưa hiểu em chưa đưa công cụ nào lên chạy thật vì thử trên máy cá nhân nhưng em sẵn sàng học thêm",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.85
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s01",
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.49
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s02",
+  "hyp": "Dữ liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc?",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.61
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s03",
+  "hyp": "Em hay dùng axit aqua trong bathing để các rìu quét không phải chờ nhau.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.49
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s04",
+  "hyp": "Em thêm một lớp mít đầu que để kiểm tra CWT trước khi rìu quét đi vào các endpoint.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.54
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s05",
+  "hyp": "Em kết quả truy vấn nặng trong Reddit hết hạn sau 10 phút.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.32
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s06",
+  "hyp": "Em chưa dùng nghề đấy.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.21
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s07",
+  "hyp": "Em không dùng ORM mà viết SQL thuần vì em muốn kiểm soát từng câu truy vấn.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.51
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s08",
+  "hyp": "Trước khi học lập trình em làm ở công ty vật liệu xây dựng chuyên bán cát và đá.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.39
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s09",
+  "hyp": "Phần ăn nhập em làm qua ốp ao còn phân quyền theo vai trò thì em tự viết.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.22
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s10",
+  "hyp": "Em dùng Pandas để làm sạch dữ liệu chủ yếu là xử lý các chỉ chỉ thiếu và loại dòng trùng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.27
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s11",
+  "hyp": "Phần tính toán mà chợ em làm bằng NumPy nhanh hơn vòng lặp thuần rất nhiều.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.28
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s12",
+  "hyp": "Em huấn luyện mô hình dự đoán khách rời bỏ bằng scikit-learn rồi đánh giá bằng cross-validation.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.45
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s13",
+  "hyp": "Nguồn dữ liệu của em đi từ Kafka vào Spark rồi mới ghi xuống kho dữ liệu.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.22
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s14",
+  "hyp": "Em viết reggae để tắt số điện thoại và email ra khỏi cuộc ghi chú.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.18
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s15",
+  "hyp": "Trong dự án GIS em phải bán đồn về các quận ở Hà Nội dữ liệu thì em xử lý trước bằng Pandas.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.27
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s16",
+  "hyp": "Dữ liệu này của em không chạy bằng Spark mà dùng Pandas vì nó chỉ có vài trăm dòng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.2
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s17",
+  "hyp": "Dạ đúng rồi.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.99
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s18",
+  "hyp": "Quán cà phê là nơi em viết ứng dụng quản lý đơn hàng đầu tiên bằng Python.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.19
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s19",
+  "hyp": "Hệ thống hỏi đáp đòi bảo em dùng Brat tìm hệ tài liệu liên quan rồi mới đưa cho em trả lời.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.25
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s20",
+  "hyp": "Em dùng lan chen để nói các bước cọ mô hình nhưng phần quan trọng thì em tự viết rơm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.22
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s21",
+  "hyp": "Em phai tuôn một mô hình nhỏ bằng vai thót trên bộ dữ liệu phân loại ý định của khách hàng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.32
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s22",
+  "hyp": "Em lưu em béc đinh vào một vector database rồi tìm theo đối tượng động cô xin.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.33
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s23",
+  "hyp": "Em chưa từng triển khai mô hình lên đầu rất sành mới chỉ chạy thử trên máy cá nhân.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.23
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s24",
+  "hyp": "Có em dùng hết kinh phay.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.99
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s25",
+  "hyp": "Do vậy em biết bằng React và TypeScript nhờ có kiểu dữ liệu nên lỗi ít và hơn.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.3
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s26",
+  "hyp": "Em chuyển trang quản trị CMS.js để render phía server tốc độ tải trang nhanh hơn rõ rệt.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.19
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s27",
+  "hyp": "Em dùng cờ rát kêu eo để cron em chỉ lấy đúng những trường cần đỡ phải gọi nhiều API.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.62
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s28",
+  "hyp": "Em quản lý stay bằng rì rết còn với biểu mẫu đơn giản thì em dùng use stay cho gọn.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.22
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s29",
+  "hyp": "Em xóa cache của trình duyệt rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.22
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s30",
+  "hyp": "Em không dùng thư viện giao diện có sẵn mà tự viết CSS vì khách hàng muốn thiết kế riêng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.46
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s31",
+  "hyp": "Dạ em chưa làm việc với Net GS.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.08
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s32",
+  "hyp": "Em chơi đàn piano từ nhỏ nên đọc nốt rất nhanh em thấy nó giúp em kiên nhẫn khi làm giao diện.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.18
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s33",
+  "hyp": "Em đóng gói ứng dụng vào Docker rồi chỉ khai lên Kubernetes, mỗi dịch vụ có một deployment riêng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.62
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s34",
+  "hyp": "Quy trình CICD của em chạy trên GitHub Action, mỗi lần merge là tự động chạy test.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.28
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s35",
+  "hyp": "Em dùng Enjin làm reverse proxy và cấu hình SSL cho tên miền của công ty.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.43
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s36",
+  "hyp": "Khi bot bị khởi động lại liên tục em xem lốc trước rồi mới kiểm tra giới hạn bộ nhớ.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.3
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s37",
+  "hyp": "Em không sửa trực tiếp trên server production, mọi thay đổi đều đi qua pull request.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.37
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s38",
+  "hyp": "Dạ bên em dùng Terraform ạ.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.16
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s39",
+  "hyp": "Bố em làm đốc công ở công trường nên em bé mới bị quản lý tiến độ và điều phối đội nhóm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.29
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "nguoi1_s40",
+  "hyp": "Hôm nay em hơi rát họng nên nếu giọng em hề thì anh chị không cảm giác em.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.28
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "live-A1-joined",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger dữ liệu chính của dự án em nằm trong PostgreSQL em có tạo index cho những cột hay lọc",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 8.65
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "live-A1-segments",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nói nhanh rồi tự xin tài liệu soát gờ dữ liệu chính của dự án em nằm trong post Uh, create HQL. Em có tạo index cho những cột hay lọc.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 20.55
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "live-A2-joined",
+  "hyp": "Em sẽ kết kết quả truy vấn này trong Vedit và hết hạn xong 110 phút.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.54
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "live-A2-segments",
+  "hyp": "Em sẽ kết kết quả truy vấn này trong bài viết. Và hết hạn sau 110 phút",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 10.36
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "live-A3-joined",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không nóng mò mà em mở lóc lên xem trước thì thấy một cái câu SQL quét cả bảng trong PostgreSQL vì chưa có index. Em thêm index thời gian giảm còn khoảng 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 6.06
+ },
+ {
+  "system": "assemblyai",
+  "mode": "plain",
+  "id": "live-A3-segments",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không nóng mò mà em mở lóc lên xem trước thì thấy một cái câu SQL quét k bảng trong PostgreSQL vì chưa có index. Em thêm em đét thời gian giảm còn khoảng 200 miligây sau đó em cache danh sách bác sĩ bằng Reddit nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 15.79
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l01",
+  "hyp": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm có lúc mất hơn 3 giây mới trả về em không đóng mò mà mở lốc lên xem trước thì thấy một câu SQL với cả bảng trong PostgreSQL vì chưa có index em thêm index khoảng thời gian giảm còn 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì vì sai một lần là rất nguy hiểm",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.85
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l02",
+  "hyp": "Trước khi làm bắt em, em phụ gia đình khoảng các xây dựng gần 4 năm nên em quen với việc tính tổng kho và rối sốt từng đơn à em sẽ lập trình em dùng những tư duy đó em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker đặt cache cho những dữ liệu ít đổi em chưa làm Kafka kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 8.47
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l03",
+  "hyp": "Dự án em thích nhất là phân tích doanh số theo khu vực cho một chủ bán lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas rồi để bản đồ dệt theo từng quận để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng Geo Pandas vẽ bản đồ bằng Matplotlib và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước rồi mới chuyển hành chương trình chạy định kỳ.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 8.01
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l04",
+  "hyp": "Cái này em cân nhắc theo kích thước dữ liệu dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian, lợi ích. Pandas chạy trên một máy là đủ. À những khi dữ liệu đến liên tục từ Kafka và vượt 50 megabit một ngày thì em chuyển sang Spark. Còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.75
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l05",
+  "hyp": "Với hệ thống RAG em chia việc đánh giá ra 2 phần phần tìm kiếm em đo độ tài liệu đúng có nằm trong 5 kết quả đầu không dùng em bét đinh và phê s phần trả lời của em thì em kiểm toàn bộ 3100 câu hỏi do người thật viết em không tin hoàn toàn vào những tự động vì vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy nên mỗi tuần em vẫn đọc tay 20 câu",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 8.22
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l06",
+  "hyp": "Em pha tân một mô hình nhỏ bằng PyTorch 2.1 với chưa tới 500 mẫu dữ liệu ban đầu mô hình học thuộc cái tập huấn luyện nên điểm trên dữ liệu mới rất thấp em giải quyết bằng LoRa chỉ khi huấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow à em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.77
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l07",
+  "hyp": "Em chơi guitar từ nhỏ nên quen tập từ nói cho thật chuẩn và em làm nhân viên cũng vậy. Chỉnh trần ti tiết một hiện em viết frontend bằng React 18 và TypeScript đóng gói bằng Vite em dùng Node.js chủ yếu để chạy công cụ đóng gói còn phần server thì em chưa tự viết bao giờ em tích hợp với đầu bắt end kiểu như thống nhất API trước khi bắt tay vào viết",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.8
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l08",
+  "hyp": "Trang quan trị đơn hàng của em bắt đầu tải mất gần 6 giây em lo trước thì thấy Windows quá nặng em chuyển sang Next.js để render từ phía máy chủ và tách các bảng lớn ra tải sau em không bỏ rì đất mà chỉ chia nhỏ phần dạng thái sao cho gọn sau cùng thời gian tải còn khoảng 2 giây nhờ GraphQL chỉ lấy đúng trường cần",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.75
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l09",
+  "hyp": "Có lần sau khi deploy lên production các bot trong Kubernetes bị khởi động lại liên tục em không quay lại bản cũ ngay mà mở Grafana lên xem trước thì thấy bộ nhớ tăng đều rồi bị cắt nguyên nhân là một đoạn cấu hình bị giới hạn bộ nhớ quá thấp em sửa trong Helm và thêm cảnh báo bằng Prometheus kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.79
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_l10",
+  "hyp": "Em là DevOps được 4 năm chủ yếu với Terraform và Kubernetes 1.28 em đang tập viết công cụ C O I N O bằng Rust vì nó nhanh và ít lỗi bộ nhớ hồi mới học Rust em đọc lỗi viên dịch suốt mấy tiếng nói với đồng đội đến rát cào mà vẫn chưa hiểu em chưa đưa công cụ nào lên chạy thật vì thử trên máy cá nhân nhưng em sẵn sàng học thêm",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.81
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s01",
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.93
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s02",
+  "hyp": "Dữ liệu chính của dự án em nằm trong PostgreSQL. Em có tạo index cho những cột hay lọc?",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.87
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s03",
+  "hyp": "Em hay dùng async/await trong Python để các request không phải chờ nhau.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.8
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s04",
+  "hyp": "Em thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.84
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s05",
+  "hyp": "Em cache kết quả truy vấn nặng trong Redis hết hạn sau 10 phút.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.64
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s06",
+  "hyp": "Em chưa dùng ghép đét.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.63
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s07",
+  "hyp": "Em không dùng ORM mà viết SQL thuần vì em muốn kiểm soát từng câu truy vấn.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.3
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s08",
+  "hyp": "Trước khi học lập trình em làm ở công ty vật liệu xây dựng chuyên bán cát và đá.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.69
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s09",
+  "hyp": "Phần đăng nhập em làm qua OAuth còn phân quyền theo vai trò thì em tự viết.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.67
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s10",
+  "hyp": "Em dùng Pandas để làm sạch dữ liệu chủ yếu là xử lý các chỉ chỉ thiếu và loại dòng trùng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.65
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s11",
+  "hyp": "Phần tính toán mà chọn em làm bằng NumPy nhanh hơn vòng lặp thuần rất nhiều.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.7
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s12",
+  "hyp": "Em huấn luyện mô hình dự đoán khách rời bỏ bằng scikit-learn rồi đánh giá bằng cross-validation.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.83
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s13",
+  "hyp": "Nguồn dữ liệu của em đi từ Kafka vào Spark rồi mới ghi xuống kho dữ liệu.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.61
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s14",
+  "hyp": "Em viết regex để tách số điện thoại và email ra khỏi cuộc ghi chú.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.65
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s15",
+  "hyp": "Trong dự án GIS em phải bán đồn về các quận ở Hà Nội dữ liệu thì em xử lý trước bằng Pandas.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.63
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s16",
+  "hyp": "Dữ liệu này của em không chạy bằng Spark mà dùng Pandas vì nó chỉ có vài trăm dòng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.92
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s17",
+  "hyp": "Dạ đúng rồi",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.46
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s18",
+  "hyp": "Quán cà phê là nơi em viết ứng dụng quản lý đơn hàng đầu tiên bằng Python.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.28
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s19",
+  "hyp": "Hệ thống hỏi đáp nội bộ em dùng RAG tìm hệ tài liệu liên quan rồi mới đưa cho em trả lời.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.68
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s20",
+  "hyp": "Em dùng LangChain để nói các bước cọ mô hình nhưng phần quan trọng thì em tự viết rơm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.61
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s21",
+  "hyp": "Em pha tuôn một mô hình nhỏ bằng PyTorch trên bộ dữ liệu phân loại ý định của khách hàng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.72
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s22",
+  "hyp": "Em lưu em bép đinh vào một vector database rồi tìm theo đối tượng đọc cô xin.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.63
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s23",
+  "hyp": "Em chưa từng triển khai mô hình lên production mới chỉ chạy thử trên máy cá nhân.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.63
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s24",
+  "hyp": "Có em dùng Hugging Face",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.44
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s25",
+  "hyp": "Do vậy em biết bằng React và TypeScript nhờ có kiểu dữ liệu nên lỗi ít và hơn.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.67
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s26",
+  "hyp": "Em triển trang quản trị CMS.js để render phía server tốc độ tải trang nhanh hơn rõ rệt.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.26
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s27",
+  "hyp": "Em dùng GraphQL để frontend chỉ lấy đúng những trường cần đỡ phải gọi nhiều API.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.66
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s28",
+  "hyp": "Em quản lý state bằng Redux còn với biểu mẫu đơn giản thì em dùng useState cho gọn.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.71
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s29",
+  "hyp": "Em xóa cache của trình duyệt rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.62
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s30",
+  "hyp": "Em không dùng thư viện giao diện có sẵn mà tự viết CSS vì khách hàng muốn thiết kế riêng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.14
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s31",
+  "hyp": "Dạ em chưa làm việc với Next.js",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.4
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s32",
+  "hyp": "Em chơi đàn piano từ nhỏ nên đọc nốt rất nhanh em thấy nó giúp em kiên nhẫn khi làm giao diện.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.6
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s33",
+  "hyp": "Em đóng gói ứng dụng vào Docker rồi chỉ khai lên Kubernetes, mỗi dịch vụ có một deployment riêng.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.88
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s34",
+  "hyp": "Quy trình CI/CD của em chạy trên GitHub Actions, mỗi lần merge là tự động chạy test.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.64
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s35",
+  "hyp": "Em dùng Nginx làm reverse proxy và cấu hình SSL cho tên miền của công ty.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.63
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s36",
+  "hyp": "Khi bot bị khởi động lại liên tục em xem log trước rồi mới kiểm tra giới hạn bộ nhớ.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.16
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s37",
+  "hyp": "Em không sửa trực tiếp trên server production, mọi thay đổi đều đi qua pull request.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.68
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s38",
+  "hyp": "Dạ bên em dùng Terraform ạ.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.53
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s39",
+  "hyp": "Bố em làm đốc công ở công trường nên em biết về việc quản lý tiến độ và điều phối đội nhóm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.69
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "nguoi1_s40",
+  "hyp": "Hôm nay em hơi rát họng nên nếu giọng em hề thì anh chị không cảm giúp em.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.61
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "live-A1-joined",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger dữ liệu chính của dự án em nằm trong PostgreSQL em có tạo index cho những cột hay lọc",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 5.11
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "live-A1-segments",
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch. Vì nói nhanh rồi tự xin tài liệu soát gờ dữ liệu chính của dự án em nằm trong post Uh, create SQL. Em có tạo index cho những cột hay là không?",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 18.95
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "live-A2-joined",
+  "hyp": "Em sẽ kết kết quả truy vấn này trong Vedit và hết hạn xong 110 phút.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 4.98
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "live-A2-segments",
+  "hyp": "Em sẽ kết kết quả truy vấn này trong Vedit. Và hết thảy sau 110 phút",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 9.3
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "live-A3-joined",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không nóng mò mà em mở lóc lên xem trước thì thấy một cái câu SQL quét cả bảng trong PostgreSQL vì chưa có index. Em thêm index thời gian giảm còn khoảng 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 7.98
+ },
+ {
+  "system": "assemblyai",
+  "mode": "vocab",
+  "id": "live-A3-segments",
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không nóng mò mà em mở lóc lên xem trước thì thấy một cái câu SQL quét k bảng trong PostgreSQL vì chưa có index. Em thêm index thời gian giảm còn khoảng 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm.",
+  "meta": {
+   "model": "assemblyai-stt-3-7"
+  },
+  "s": 14.87
+ }
+]

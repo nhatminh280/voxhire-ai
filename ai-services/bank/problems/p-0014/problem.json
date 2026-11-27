@@ -1,0 +1,153 @@
+{
+ "id": "p-0014",
+ "version": 1,
+ "title": {
+  "vi": "Lịch buồng thu",
+  "en": "Recording Booth Schedule"
+ },
+ "statement": {
+  "vi": "Một phòng thu podcast đã đặt buồng thu trong `n` ngày liên tiếp, đánh số từ `1` đến `n`. Có đúng `n` tập cần thu, **mỗi ngày thu đúng một tập**, nên ngày nào cũng được dùng bởi đúng một tập.\n\nTập thứ `i` có một ngày mốc `days[i]` và một loại `kinds[i]`:\n\n- `kinds[i] == 'L'` (*muộn nhất*): khách mời rời đi sau ngày `days[i]`, nên tập `i` phải thu vào một ngày `d` với `d ≤ days[i]`.\n- `kinds[i] == 'E'` (*sớm nhất*): kịch bản đến ngày `days[i]` mới xong, nên tập `i` phải thu vào một ngày `d` với `d ≥ days[i]`.\n\nNgày mốc tính theo cùng lịch với đợt đặt buồng nhưng có thể nằm ngoài đợt đó: có thể bằng `0`, âm (rất lâu trước khi đợt bắt đầu) hoặc lớn hơn `n` (rất lâu sau khi đợt kết thúc).\n\nViết hàm `solution(days, kinds)` trả về `true` (`True` trong Python) nếu có thể gán cho `n` tập `n` ngày thu khác nhau từ `1` đến `n` sao cho tập nào cũng thoả điều kiện của nó, ngược lại trả về `false` (`False` trong Python). Ở đây `n = len(days) = len(kinds)`.",
+  "en": "A podcast studio has booked its recording booth for `n` consecutive days, numbered `1` to `n`. Exactly `n` episodes must be recorded, **one episode per day**, so every day is used by exactly one episode.\n\nEpisode `i` comes with a reference day `days[i]` and a kind `kinds[i]`:\n\n- `kinds[i] == 'L'` (*latest*): the guest leaves after day `days[i]`, so episode `i` must be recorded on a day `d` with `d ≤ days[i]`.\n- `kinds[i] == 'E'` (*earliest*): the script is only ready on day `days[i]`, so episode `i` must be recorded on a day `d` with `d ≥ days[i]`.\n\nReference days use the same calendar as the booking but may fall outside it: they can be `0`, negative (long before the booking starts) or larger than `n` (long after it ends).\n\nWrite a function `solution(days, kinds)` that returns `true` (`True` in Python) if the `n` episodes can be given `n` different recording days from `1` to `n` such that every episode's condition holds, and `false` (`False` in Python) otherwise. Here `n = len(days) = len(kinds)`."
+ },
+ "interviewer_notes": {
+  "vi": "Lời giải (tham lam + sắp xếp, O(n log n) thời gian, O(n) bộ nhớ): tách các tập theo loại. Nếu có lịch hợp lệ thì có một lịch hợp lệ trong đó mọi tập 'L' đều thu trước mọi tập 'E': khi một tập 'E' nằm ở ngày sớm hơn một tập 'L', đổi chỗ hai ngày đó vẫn hợp lệ cho cả hai (tập 'L' lùi về sớm hơn, tập 'E' dời muộn hơn). Vậy m tập 'L' nhận các ngày 1..m, các tập 'E' nhận các ngày m+1..n. Trong mỗi nhóm, thứ tự đã sắp là tối ưu (lại lập luận đổi chỗ): sắp ngày mốc của các tập 'L' tăng dần và cho tập nhỏ thứ j ngày j, sắp ngày mốc của các tập 'E' tăng dần và cho tập nhỏ thứ j ngày m + j. Đáp án = (L_j ≥ j với mọi j) và (E_j ≤ m + j với mọi j). Cách O(n) khác: có tập 'L' dưới 1 hoặc tập 'E' trên n thì false; ngược lại kẹp giá trị vào 1..n, đếm, và kiểm với mọi k: #('L' có ngày ≤ k) ≤ k và #('E' có ngày ≥ k) ≤ n − k + 1.\nGợi ý: (1) Nếu một tập 'E' thu vào ngày sớm hơn một tập 'L', có đổi ngày của hai tập được không? (2) Nếu chỉ có các tập 'L' cần xếp vào ngày 1..m, tập nào nên nhận ngày 1? (3) Ngày mốc nằm ngoài 1..n có nghĩa gì với từng loại?\nBẫy hay gặp: sắp mọi tập chung theo ngày mốc rồi phát ngày theo thứ tự đó (sai khi hai loại trùng ngày mốc: days = [2, 2], kinds = \"EL\" là true); cho mỗi tập 'L' ngày muộn nhất nó được phép (days = [1, 3, 3], kinds = \"LEL\" là true); chỉ kiểm từng tập riêng lẻ có ngày hợp lệ trong 1..n (quên rằng các ngày phải khác nhau: hai tập 'L' cùng ngày mốc 1); lệch một ở biên ('L' có ngày 0, 'E' có ngày n + 1); trong JavaScript, Array.prototype.sort mặc định so sánh số như chuỗi — cần (a, b) => a − b; xếp từng ngày bằng cách quét tuyến tính tìm tập tốt nhất còn lại, hoặc ghép cặp hai phía tổng quát, là O(n²) trở lên — quá chậm với n = 2·10^5.",
+  "en": "Solution (greedy + sorting, O(n log n) time, O(n) memory): split the episodes by kind. If any valid schedule exists, there is one where every 'L' episode is recorded before every 'E' episode: when an 'E' sits on an earlier day than an 'L', swapping their two days keeps both valid (the 'L' moves earlier, the 'E' moves later). So the m 'L' episodes take days 1..m and the 'E' episodes take days m+1..n. Inside each group the sorted order is optimal (exchange argument again): sort the 'L' reference days ascending and give the j-th smallest day j, sort the 'E' reference days ascending and give the j-th smallest day m + j. Answer = (L_j ≥ j for every j) and (E_j ≤ m + j for every j). O(n) alternative: an 'L' below 1 or an 'E' above n means false; otherwise clamp the values into 1..n, count them, and check that for every k, #('L' with day ≤ k) ≤ k and #('E' with day ≥ k) ≤ n − k + 1.\nHints: (1) If an 'E' episode is recorded on an earlier day than an 'L' episode, can you swap their days? (2) With only 'L' episodes to place on days 1..m, which one should get day 1? (3) What does a reference day outside 1..n mean for each kind?\nCommon pitfalls: sorting all episodes together by reference day and handing out days in that order (wrong on ties between kinds: days = [2, 2], kinds = \"EL\" is true); giving every 'L' episode its latest allowed day (days = [1, 3, 3], kinds = \"LEL\" is true); only checking that each episode alone has some allowed day in 1..n (ignores that days are distinct: two 'L' with reference day 1); off-by-one at the borders ('L' with day 0, 'E' with day n + 1); JavaScript's default Array.prototype.sort compares numbers as strings — it needs (a, b) => a − b; filling the days one by one with a linear scan for the best remaining episode, or a general bipartite matching, is O(n²) or worse and too slow for n = 2·10^5."
+ },
+ "level": "mid",
+ "difficulty": "medium",
+ "topics": [
+  "greedy",
+  "sorting-binary-search"
+ ],
+ "skills": [
+  "greedy",
+  "sorting",
+  "exchange-argument",
+  "scheduling"
+ ],
+ "signature": {
+  "name": "solution",
+  "params": [
+   {
+    "name": "days",
+    "type": "list[int]"
+   },
+   {
+    "name": "kinds",
+    "type": "string"
+   }
+  ],
+  "returns": "bool"
+ },
+ "constraints": {
+  "vi": "1 ≤ n = len(days) ≤ 2·10^5; −10^9 ≤ days[i] ≤ 10^9 (giá trị có thể trùng nhau và có thể nằm ngoài 1..n); len(kinds) = n và mỗi ký tự của `kinds` là `'E'` hoặc `'L'`.",
+  "en": "1 ≤ n = len(days) ≤ 2·10^5; −10^9 ≤ days[i] ≤ 10^9 (values may repeat and may lie outside 1..n); len(kinds) = n and every character of `kinds` is `'E'` or `'L'`."
+ },
+ "limits": [
+  {
+   "name": "n",
+   "min": 1,
+   "max": 200000
+  },
+  {
+   "name": "days[i]",
+   "min": -1000000000,
+   "max": 1000000000
+  }
+ ],
+ "examples": [
+  {
+   "inputs": [
+    [
+     4,
+     -1,
+     2,
+     3
+    ],
+    "LELE"
+   ],
+   "output": true,
+   "explanation": {
+    "vi": "Tập 0 và 2 loại 'L' (muộn nhất ngày 4 và ngày 2), tập 1 và 3 loại 'E' (sớm nhất ngày −1 và ngày 3). Ngày 1 → tập 2, ngày 2 → tập 0, ngày 3 → tập 1, ngày 4 → tập 3 thoả mọi điều kiện: 1 ≤ 2, 2 ≤ 4, 3 ≥ −1, 4 ≥ 3.",
+    "en": "Episodes 0 and 2 are 'L' (latest days 4 and 2), episodes 1 and 3 are 'E' (earliest days −1 and 3). Day 1 → episode 2, day 2 → episode 0, day 3 → episode 1, day 4 → episode 3 meets every condition: 1 ≤ 2, 2 ≤ 4, 3 ≥ −1, 4 ≥ 3."
+   }
+  },
+  {
+   "inputs": [
+    [
+     1,
+     3,
+     1
+    ],
+    "LEL"
+   ],
+   "output": false,
+   "explanation": {
+    "vi": "Tập 0 và tập 2 đều phải thu vào một ngày ≤ 1, nhưng chỉ có một ngày như vậy (ngày 1).",
+    "en": "Episodes 0 and 2 must both be recorded on a day ≤ 1, but there is only one such day (day 1)."
+   }
+  },
+  {
+   "inputs": [
+    [
+     -5,
+     9,
+     2,
+     6,
+     7
+    ],
+    "ELELL"
+   ],
+   "output": true,
+   "explanation": {
+    "vi": "Ngày mốc nằm ngoài 1..5 vẫn hợp lệ. Ba tập 'L' (tập 1, 3, 4; muộn nhất ngày 9, 6, 7) nhận các ngày 1, 2, 3; hai tập 'E' (tập 0 và 2; sớm nhất ngày −5 và 2) nhận ngày 4 và 5.",
+    "en": "Reference days outside 1..5 are allowed. The three 'L' episodes (1, 3, 4; latest days 9, 6, 7) take days 1, 2, 3; the two 'E' episodes (0 and 2; earliest days −5 and 2) take days 4 and 5."
+   }
+  },
+  {
+   "inputs": [
+    [
+     2,
+     4,
+     1
+    ],
+    "LEE"
+   ],
+   "output": false,
+   "explanation": {
+    "vi": "Tập 1 không thể thu trước ngày 4, nhưng đợt đặt buồng chỉ có các ngày 1..3.",
+    "en": "Episode 1 cannot be recorded before day 4, but the booking only covers days 1..3."
+   }
+  }
+ ],
+ "checker": {
+  "type": "exact"
+ },
+ "languages": [
+  "python",
+  "javascript"
+ ],
+ "memory_mb": 256,
+ "source": {
+  "dataset": "deepmind/code_contests",
+  "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+  "original_id": "1607_D. Blue-Red Permutation",
+  "url": "https://codeforces.com/contest/1607/problem/D",
+  "license": "cc-by-4.0",
+  "attribution": "Adapted from Codeforces problem 1607D \"Blue-Red Permutation\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+ },
+ "provenance": {
+  "problem.json": "opus-author",
+  "adapter.py": "opus-author",
+  "refs/ref_a.py": "opus-author",
+  "refs/ref_a.js": "opus-author",
+  "gen/generator.py": "opus-author",
+  "gen/validator.py": "opus-author",
+  "wrong/slow.py": "opus-author",
+  "wrong/slow.js": "opus-author",
+  "io_contract.md": "opus-author",
+  "refs/brute.py": "opus-clean-brute",
+  "variant/solution_check.py": "sonnet-clean-variant"
+ },
+ "approved": null
+}

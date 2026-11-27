@@ -1,0 +1,142 @@
+{
+  "id": "p-0029",
+  "version": 1,
+  "title": {
+    "vi": "Hạn mức nhiệt độ",
+    "en": "Thermostat Budget"
+  },
+  "statement": {
+    "vi": "Một toà văn phòng thông minh có `n` phòng; phòng `i` (đánh số từ 0) có bộ điều nhiệt đặt ở nhiệt độ nguyên `setpoints[i]`. Để tiết kiệm điện, quy định mới của toà nhà yêu cầu **tổng nhiệt độ đặt của mọi phòng** **không vượt quá `cap`**.\n\nQuản lý toà nhà chỉnh các bộ điều nhiệt từ một bảng điều khiển trung tâm. Mỗi thao tác trên bảng là một trong hai loại:\n\n- **Hạ** — chọn một phòng và giảm nhiệt độ đặt của phòng đó đúng 1 độ.\n- **Đồng bộ** — chọn hai phòng `i` và `j` rồi gán nhiệt độ đặt của phòng `i` bằng nhiệt độ đặt hiện tại của phòng `j`.\n\nBảng điều khiển chấp nhận mọi số nguyên, nên nhiệt độ đặt có thể về 0 hoặc xuống dưới 0.\n\nViết hàm `solution(setpoints, cap)` trả về **số thao tác ít nhất** để sau đó tổng nhiệt độ đặt của mọi phòng không vượt quá `cap`. Nếu tổng đã không vượt quá `cap` thì đáp án là `0`.",
+    "en": "A smart office building has `n` rooms, and room `i` (0-based) has a thermostat set to the integer temperature `setpoints[i]`. To save energy, the building's new policy requires the **sum of all setpoints** to be **at most `cap`**.\n\nThe facility manager adjusts the thermostats from a central control panel. Every action on the panel is one of the following:\n\n- **Lower** — choose one room and lower its setpoint by exactly 1 degree.\n- **Sync** — choose two rooms `i` and `j` and set the setpoint of room `i` to the current setpoint of room `j`.\n\nThe panel accepts any integer setpoint, so a setpoint may reach zero or go below zero.\n\nWrite a function `solution(setpoints, cap)` that returns the **minimum number of actions** after which the sum of all setpoints is at most `cap`. If the sum is already at most `cap`, the answer is `0`."
+  },
+  "interviewer_notes": {
+    "vi": "**Lời giải:** gọi `m` là nhiệt độ nhỏ nhất. (1) Chỉ cần Hạ phòng nhỏ nhất, và Hạ TRƯỚC khi Đồng bộ: mỗi lần Hạ phòng nhỏ nhất trước khi chép nó sang `j` phòng khác làm tổng giảm `j + 1`, còn Hạ một phòng khác chỉ giảm 1 (một phòng bị ghi đè thì mọi lần Hạ trước đó trên nó là phí). (2) Nếu ghi đè `j` phòng thì nên chọn `j` phòng có nhiệt độ lớn nhất. Vậy sắp tăng dần thành `b`; với mỗi `j` từ 0 đến `n − 1`, tổng cuối là `P_j + (j + 1)·x`, với `P_j` = tổng `b[1..n−1−j]` (phần giữ nguyên) và `x` là nhiệt độ mới của phòng nhỏ nhất. `x` lớn nhất hợp lệ là `⌊(cap − P_j) / (j + 1)⌋`, nên số thao tác là `j + max(0, m − x)`; đáp án là giá trị nhỏ nhất qua mọi `j` (với `j = 0`, `x ≥ m` đúng khi tổng đã ≤ `cap`, cho đáp án 0). Dùng tổng tiền tố: O(n log n) cho sắp xếp + O(n) cho phép quét, bộ nhớ O(n). Cách khác cũng được: tìm nhị phân trên đáp án hoặc trên số lần Hạ cho từng `j` (thêm một thừa số log).\n\n**Gợi ý:** (1) Nếu cuối cùng có vài phòng bị Đồng bộ, nên chép giá trị nào vào chúng, và nên Hạ trước hay sau khi chép? (2) Phòng nào đáng bị ghi đè nhất? (3) Khi đã cố định số phòng `j` bị ghi đè, tính số lần Hạ cần thiết trong O(1) thế nào?\n\n**Bẫy hay gặp:** `cap − P_j` có thể âm và phải làm tròn XUỐNG (về −∞): phép `/` của C++/Java/JS cắt về 0 nên lệch 1 (`[3, 8, 4, 9]`, `cap = 2`: đáp án 6, cắt về 0 cho 5); tràn số 32 bit (tổng tới 2·10^14, `cap` tới 10^15); quên phương án chỉ Hạ (`j = 0`) hoặc ghi đè mọi phòng (`j = n − 1`), hoặc quên trả 0 khi tổng đã ≤ `cap`; Hạ nhiều phòng khác nhau thay vì chỉ phòng nhỏ nhất; Đồng bộ trước rồi mới Hạ; mô phỏng từng lần Hạ (tới ~10^9 lần) → quá giờ; tính lại tổng từ đầu cho mỗi `j` → O(n²), quá giờ ở n = 2·10^5; dùng số thực rồi `ceil` / `floor` — ở đây vẫn đúng vì mọi giá trị < 2^53 nhưng dễ sai dấu với số âm.",
+    "en": "**Solution:** let `m` be the smallest setpoint. (1) Only the smallest room ever needs Lowers, and they should come BEFORE the Syncs: each Lower on the minimum before it is copied onto `j` other rooms cuts the sum by `j + 1`, while a Lower on any other room cuts it by 1 (and Lowers on a room that is later overwritten are wasted). (2) If `j` rooms are overwritten, they should be the `j` largest. So sort ascending into `b`; for each `j` from 0 to `n − 1` the final sum is `P_j + (j + 1)·x`, where `P_j` = sum of `b[1..n−1−j]` (the untouched rooms) and `x` is the new value of the smallest room. The largest valid `x` is `⌊(cap − P_j) / (j + 1)⌋`, so the cost is `j + max(0, m − x)`; the answer is the minimum over all `j` (for `j = 0`, `x ≥ m` holds exactly when the sum is already ≤ `cap`, giving 0). With prefix sums this is O(n log n) for the sort plus an O(n) scan, O(n) memory. Binary search on the answer, or on the number of Lowers for each `j`, also works (one extra log factor).\n\n**Hints:** (1) If some rooms end up synced, which value should be copied into them, and should you Lower before or after copying? (2) Which rooms are most worth overwriting? (3) Once the number `j` of overwritten rooms is fixed, how do you get the required number of Lowers in O(1)?\n\n**Common pitfalls:** `cap − P_j` can be negative and must be rounded DOWN (toward −∞): `/` in C++/Java/JS truncates toward zero and is off by one (`[3, 8, 4, 9]`, `cap = 2`: the answer is 6, truncation gives 5); 32-bit overflow (the sum reaches 2·10^14, `cap` up to 10^15); forgetting the Lower-only option (`j = 0`) or overwriting every room (`j = n − 1`), or forgetting to return 0 when the sum is already ≤ `cap`; lowering several different rooms instead of only the minimum; syncing first and lowering afterwards; simulating Lowers one at a time (up to ~10^9 of them) → time limit; recomputing the kept sum from scratch for every `j` → O(n²), too slow for n = 2·10^5; floating-point division with `ceil` / `floor` — still exact here because every value is < 2^53, but easy to get wrong with negative numbers."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": [
+    "greedy",
+    "sorting-binary-search"
+  ],
+  "skills": [
+    "greedy",
+    "sorting",
+    "prefix-sums",
+    "floor-division"
+  ],
+  "signature": {
+    "name": "solution",
+    "params": [
+      {
+        "name": "setpoints",
+        "type": "list[int]"
+      },
+      {
+        "name": "cap",
+        "type": "int"
+      }
+    ],
+    "returns": "int"
+  },
+  "constraints": {
+    "vi": "1 ≤ n = len(setpoints) ≤ 2·10^5; 1 ≤ setpoints[i] ≤ 10^9; 1 ≤ cap ≤ 10^15. Các phòng có thể có cùng nhiệt độ đặt.",
+    "en": "1 ≤ n = len(setpoints) ≤ 2·10^5; 1 ≤ setpoints[i] ≤ 10^9; 1 ≤ cap ≤ 10^15. Several rooms may have the same setpoint."
+  },
+  "limits": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 200000
+    },
+    {
+      "name": "setpoints[i]",
+      "min": 1,
+      "max": 1000000000
+    },
+    {
+      "name": "cap",
+      "min": 1,
+      "max": 1000000000000000
+    }
+  ],
+  "examples": [
+    {
+      "inputs": [
+        [
+          7,
+          2,
+          9
+        ],
+        4
+      ],
+      "output": 3,
+      "explanation": {
+        "vi": "Hạ phòng 1 từ 2 xuống 1 (1 thao tác), rồi Đồng bộ phòng 0 và phòng 2 theo phòng 1 (2 thao tác): nhiệt độ thành `[1, 1, 1]`, tổng 3 ≤ 4. Hai thao tác là không đủ: hai lần Đồng bộ cho tốt nhất `[2, 2, 2]` (tổng 6), một lần Hạ và một lần Đồng bộ cho tốt nhất `[7, 1, 1]` (tổng 9), hai lần Hạ cho tổng 16.",
+        "en": "Lower room 1 from 2 to 1 (1 action), then Sync rooms 0 and 2 to room 1 (2 actions): the setpoints become `[1, 1, 1]`, sum 3 ≤ 4. Two actions are not enough: two Syncs give at best `[2, 2, 2]` (sum 6), one Lower and one Sync give at best `[7, 1, 1]` (sum 9), and two Lowers give a sum of 16."
+      }
+    },
+    {
+      "inputs": [
+        [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        1
+      ],
+      "output": 3,
+      "explanation": {
+        "vi": "Hạ phòng 0 hai lần (xuống −1), rồi Đồng bộ phòng 1 theo phòng 0: `[−1, −1, 1, 1, 1]`, tổng 1 ≤ 1, tổng cộng 3 thao tác. Mọi phòng bằng nhau nên Đồng bộ ngay từ đầu không đổi gì; với 2 thao tác tổng giảm được nhiều nhất 2 (từ 5 xuống 3), vẫn lớn hơn 1.",
+        "en": "Lower room 0 twice (down to −1), then Sync room 1 to room 0: `[−1, −1, 1, 1, 1]`, sum 1 ≤ 1, 3 actions in total. All rooms are equal, so a Sync at the start changes nothing; with 2 actions the sum drops by at most 2 (from 5 to 3), which is still above 1."
+      }
+    },
+    {
+      "inputs": [
+        [
+          4,
+          6,
+          3
+        ],
+        13
+      ],
+      "output": 0,
+      "explanation": {
+        "vi": "Tổng hiện tại là 4 + 6 + 3 = 13, đã không vượt quá `cap = 13` (điều kiện là ≤), nên không cần thao tác nào.",
+        "en": "The current sum is 4 + 6 + 3 = 13, which is already at most `cap = 13` (the condition is ≤), so no action is needed."
+      }
+    }
+  ],
+  "checker": {
+    "type": "exact"
+  },
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1622_C. Set or Decrease",
+    "url": "https://codeforces.com/contest/1622/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1622C \"Set or Decrease\" via the DeepMind CodeContests dataset (CC BY 4.0); story, names and examples rewritten, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

@@ -1,0 +1,22 @@
+# Build-context ignore for ai-services/Dockerfile only (BuildKit reads <Dockerfile>.dockerignore).
+# The context is the repo root; never send secrets or heavy folders into it.
+.env
+.env.*
+.git
+.claude/
+.superpowers/
+**/.pytest_cache/
+**/node_modules
+**/.venv
+**/__pycache__
+**/dist
+data/
+tmp/
+docs/
+.local/
+backend/
+frontend/
+code-runner/
+ai-services/logs/
+ai-services/evaluation/asr_fix/data/
+ai-services/app/asr_fix/data/

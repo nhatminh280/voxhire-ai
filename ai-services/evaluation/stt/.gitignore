@@ -1,0 +1,14 @@
+# Audio data, raw results and the venv are not committed
+.venv/
+data/
+runs/
+__pycache__/
+.pytest_cache/
+# Full manifests carry transcripts: local only, rebuilt by prepare.py
+manifest.jsonl
+manifest.gigaspeech2.jsonl
+manifest.fleurs.jsonl
+manifest.techtest.jsonl
+# Bundle for the Kaggle Dataset (holds transcripts-derived prompts): local only
+kaggle_bundle.zip
+kaggle_bundle_bo_moi.zip

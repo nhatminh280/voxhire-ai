@@ -1,0 +1,98 @@
+# Stack judge (project riêng `voxhire-judge`, không chung gì với docker-compose.yml của team). Chạy qua scripts/up.sh prod|pipeline.
+# judge-runner (Task 3) chạy mã ứng viên, không mạng, không khoá. judge-api (Task 4, uid 10002) giữ khoá dịch vụ, nghe 127.0.0.1:8765 và nói chuyện
+# với runner qua socket trong volume judge-sock.
+#
+# judge-runner chạy mã không tin cậy cùng uid với chính nó (10001): mọi cờ dưới đây là hàng rào, đừng bỏ cờ nào.
+#   - network_mode none, ipc none, rootfs chỉ đọc, cap_drop ALL, no-new-privileges, pids / mem / cpu có trần;
+#   - /work là tmpfs thuộc uid runner mode 0750 (run_tests từ chối chạy nếu không đúng thế) và KHÔNG chứa gì khác (không có socket ở đây);
+#   - không env_file, không khoá: runner không cần bí mật nào;
+#   - KHÔNG có healthcheck: nó chạy như `docker exec` dưới uid 10001, ngoài sandbox và dumpable (ứng viên cùng uid đọc được /proc/<pid>/{mem,environ,maps}
+#     của nó, ghi được khi ptrace_scope = 0). `/health` của judge-api ping socket; judge-api dùng `depends_on: condition: service_started`.
+#     Người vận hành cần `docker exec` vào runner thì chỉ dùng `-u 10002` (xem README).
+#
+# judge-api: rootfs chỉ đọc, không cap, không root, pids 128, bộ nhớ 768m (một khe chấm; overlay pipeline: 4 khe, 1536m: xem "Bộ nhớ của API" trong
+# README). Khoá `JUDGE_KEY` chỉ đến từ judge/.env.judge (scripts/new-key.sh), không bao giờ nằm trong file này. `required: false` để `config` / `down`
+# chạy được khi chưa có khoá; thiếu khoá thì API TỪ CHỐI khởi động (up.sh cảnh báo). Cổng chỉ publish ở 127.0.0.1.
+name: voxhire-judge
+
+services:
+  judge-runner:
+    image: voxhire-judge:runtime
+    pull_policy: never # ảnh do scripts/build.sh dựng (gắn JUDGE_BUILD_ID); up.sh gọi nó trước khi `up`
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    command: ["python", "-m", "judge.runner.server"]
+    user: "10001:10000"
+    network_mode: none
+    ipc: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: "2"
+    tmpfs:
+      - /work:rw,nosuid,size=512m,uid=10001,gid=10000,mode=0750
+    volumes:
+      - judge-sock:/run/judge
+    environment:
+      JUDGE_WORKERS: "1" # chấm thật phải tuần tự (xem server.py); chỉ overlay pipeline được nâng lên
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    restart: unless-stopped
+
+  judge-api:
+    image: voxhire-judge:runtime
+    pull_policy: never # cùng ảnh với runner (do scripts/build.sh dựng)
+    command:
+      - python
+      - -m
+      - uvicorn
+      - judge.api.app:app_from_env
+      - --factory
+      - --host
+      - 0.0.0.0 # trong container; cổng chỉ ra host qua 127.0.0.1:8765 bên dưới
+      - --port
+      - "8000"
+      - --no-access-log # log từng yêu cầu do API tự ghi (chỉ số đếm)
+      - --no-server-header
+      - --timeout-keep-alive
+      - "5"
+    user: "10002:10000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: "1"
+    env_file:
+      - path: .env.judge
+        required: false
+    environment:
+      JUDGE_API_CONCURRENCY: "1" # số yêu cầu chấm cùng lúc; chấm thật nối tiếp (runner một worker)
+      JUDGE_MAX_BODY_BYTES: "16777216" # 16 MiB; body vào khuếch đại tới ~70 lần khi parse (xem README "Bộ nhớ của API"); quá thì 413
+    ports:
+      - "127.0.0.1:8765:8000"
+    volumes:
+      - judge-sock:/run/judge
+    depends_on:
+      judge-runner:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)"]
+      interval: 15s
+      timeout: 8s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    restart: unless-stopped
+
+volumes:
+  judge-sock:

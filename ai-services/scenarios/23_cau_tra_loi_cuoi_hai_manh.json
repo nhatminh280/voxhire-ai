@@ -1,0 +1,22 @@
+{
+  "name": "23_cau_tra_loi_cuoi_hai_manh",
+  "description": "Câu chính cuối của phần hỏi đáp được trả lời làm hai mảnh cách nhau 1,5 giây: phần làm bài chỉ mở ở lần kiểm tra sau khi ứng viên nói xong, nên cả hai mảnh nằm trong phần hỏi đáp (R5)",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"type": "tick", "ts": 4150},
+    {"type": "candidate_spoke", "ts": 4160, "text": "Em dùng Python để viết các script xử lý dữ liệu"},
+    {"type": "candidate_spoke", "ts": 4180, "text": "Em sẽ xem kế hoạch thực thi của truy vấn"},
+    {"type": "candidate_spoke", "ts": 4181.5, "text": "rồi thêm chỉ mục cho cột đang lọc"},
+    {"type": "tick", "ts": 4182},
+    {"type": "tick", "ts": 4183.5},
+    {"do": "items", "passed": 3, "total": 3}
+  ],
+  "expect": {
+    "state": "completed",
+    "problems": 2,
+    "state_at": [[580, "in_qa"], [581.5, "in_qa"], [582, "in_qa"], [583.5, "in_coding"]]
+  }
+}

@@ -1,0 +1,178 @@
+[
+  {
+    "id": "p01",
+    "name": "Backend Engineer (Python)",
+    "jd_text": "Vị trí: Backend Engineer (Python), từ 2 năm kinh nghiệm. Xây dựng và vận hành API cho nền tảng đặt lịch khám trực tuyến. Yêu cầu: thành thạo Python và FastAPI, hiểu async/await và middleware; làm việc với PostgreSQL, SQL và ORM; biết Redis; xác thực bằng JWT, OAuth. Ưu tiên: Docker, Kafka, SQLAlchemy, thiết kế REST API, Git, Linux.",
+    "cv_fields": {
+      "summary": "Backend developer 3 năm làm API cho ứng dụng đặt lịch và thanh toán.",
+      "skills": [
+        "Python",
+        "FastAPI",
+        "PostgreSQL",
+        "Redis",
+        "SQLAlchemy",
+        "Docker",
+        "Git",
+        "Linux"
+      ],
+      "experience": "Công ty phần mềm y tế, 3 năm: xây dịch vụ đặt lịch, tích hợp thanh toán.",
+      "education": "Cử nhân Công nghệ thông tin"
+    },
+    "vocabulary_realistic": [
+      "Python",
+      "FastAPI",
+      "async/await",
+      "middleware",
+      "PostgreSQL",
+      "SQL",
+      "ORM",
+      "Redis",
+      "JWT",
+      "OAuth",
+      "API",
+      "Docker",
+      "Kafka",
+      "SQLAlchemy",
+      "REST API",
+      "Git",
+      "Linux"
+    ]
+  },
+  {
+    "id": "p02",
+    "name": "Data Engineer / Analyst",
+    "jd_text": "Vị trí: Data Engineer/Analyst. Xây dựng luồng dữ liệu cho báo cáo bán hàng và phân tích khách hàng theo khu vực. Yêu cầu: Python, pandas, NumPy, scikit-learn cho phân tích và mô hình dự đoán; Spark và Kafka cho dữ liệu lớn; kinh nghiệm với dữ liệu không gian (GIS) là lợi thế. Ưu tiên: SQL, Airflow, Jupyter, matplotlib, Tableau.",
+    "cv_fields": {
+      "summary": "Data analyst 2 năm, chuyển sang data engineering.",
+      "skills": [
+        "Python",
+        "pandas",
+        "NumPy",
+        "scikit-learn",
+        "SQL",
+        "Jupyter",
+        "Spark"
+      ],
+      "experience": "Công ty bán lẻ, 2 năm: làm báo cáo, dựng mô hình dự đoán khách rời bỏ, xử lý dữ liệu địa lý (GIS).",
+      "education": "Cử nhân Thống kê"
+    },
+    "vocabulary_realistic": [
+      "Python",
+      "pandas",
+      "NumPy",
+      "scikit-learn",
+      "Spark",
+      "Kafka",
+      "GIS",
+      "SQL",
+      "Airflow",
+      "Jupyter",
+      "matplotlib",
+      "Tableau"
+    ]
+  },
+  {
+    "id": "p03",
+    "name": "AI Engineer (LLM)",
+    "jd_text": "Vị trí: AI Engineer (LLM). Xây dựng trợ lý hỏi đáp nội bộ cho doanh nghiệp. Yêu cầu: kinh nghiệm với LLM và RAG; dùng LangChain hoặc công cụ tương đương; huấn luyện và fine-tune mô hình bằng PyTorch; làm việc với embedding và vector database. Ưu tiên: Hugging Face, Transformers, FAISS, MLflow, Python.",
+    "cv_fields": {
+      "summary": "AI engineer 2 năm, tập trung vào hệ thống hỏi đáp trên tài liệu.",
+      "skills": [
+        "Python",
+        "PyTorch",
+        "LangChain",
+        "Hugging Face",
+        "FAISS",
+        "embedding"
+      ],
+      "experience": "Startup AI, 2 năm: xây chatbot hỏi đáp tài liệu, thử nghiệm LLM mã nguồn mở.",
+      "education": "Thạc sĩ Khoa học máy tính"
+    },
+    "vocabulary_realistic": [
+      "LLM",
+      "RAG",
+      "LangChain",
+      "fine-tune",
+      "PyTorch",
+      "embedding",
+      "vector database",
+      "Hugging Face",
+      "Transformers",
+      "FAISS",
+      "MLflow",
+      "Python"
+    ]
+  },
+  {
+    "id": "p04",
+    "name": "Frontend Developer (React)",
+    "jd_text": "Vị trí: Lập trình viên frontend (React). Phát triển trang quản trị và trang khách hàng cho sàn thương mại điện tử. Yêu cầu: React, TypeScript, Next.js; quản lý trạng thái bằng Redux; thành thạo CSS; làm việc với GraphQL và API. Ưu tiên: Node.js, Tailwind, Jest, Vite, HTML.",
+    "cv_fields": {
+      "summary": "Frontend developer 3 năm, quen làm trang quản trị và trang bán hàng.",
+      "skills": [
+        "React",
+        "TypeScript",
+        "Redux",
+        "CSS",
+        "HTML",
+        "Vite",
+        "Node.js"
+      ],
+      "experience": "Công ty thương mại điện tử, 3 năm: xây trang quản trị đơn hàng, tối ưu tốc độ tải trang.",
+      "education": "Cử nhân Kỹ thuật phần mềm"
+    },
+    "vocabulary_realistic": [
+      "React",
+      "TypeScript",
+      "Next.js",
+      "Redux",
+      "CSS",
+      "GraphQL",
+      "API",
+      "frontend",
+      "Node.js",
+      "Tailwind",
+      "Jest",
+      "Vite",
+      "HTML"
+    ]
+  },
+  {
+    "id": "p05",
+    "name": "DevOps Engineer",
+    "jd_text": "Vị trí: DevOps Engineer. Vận hành hạ tầng và quy trình triển khai cho các dịch vụ web. Yêu cầu: Docker, Kubernetes, deployment; xây dựng CI/CD với GitHub Actions; cấu hình Nginx, reverse proxy, SSL; quản lý hạ tầng bằng Terraform; quy trình pull request và kiểm soát production. Ưu tiên: Prometheus, Grafana, Helm, Ansible, Linux, viết công cụ nội bộ bằng Rust.",
+    "cv_fields": {
+      "summary": "DevOps engineer 4 năm, vận hành hệ thống chạy trên Kubernetes.",
+      "skills": [
+        "Docker",
+        "Kubernetes",
+        "GitHub Actions",
+        "Nginx",
+        "Terraform",
+        "Linux",
+        "Prometheus"
+      ],
+      "experience": "Công ty fintech, 4 năm: dựng CI/CD, chuyển dịch vụ lên Kubernetes, giám sát hệ thống.",
+      "education": "Cử nhân Mạng máy tính"
+    },
+    "vocabulary_realistic": [
+      "Docker",
+      "Kubernetes",
+      "deployment",
+      "CI/CD",
+      "GitHub Actions",
+      "Nginx",
+      "reverse proxy",
+      "SSL",
+      "Terraform",
+      "pull request",
+      "production",
+      "Prometheus",
+      "Grafana",
+      "Helm",
+      "Ansible",
+      "Linux",
+      "Rust"
+    ]
+  }
+]

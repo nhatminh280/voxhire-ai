@@ -1,0 +1,15 @@
+{
+  "name": "06_bai_het_han_luc_rot_mang",
+  "description": "Bài 1 (15 phút) hết hạn đúng lúc đang rớt mạng: vào lại thì bài đó tự nộp, sang bài kế",
+  "request": {"candidate_name": "Ứng viên A", "position": "Backend Intern", "jd": "Python, SQL, Docker", "cv": "Đồ án dùng Python và SQL", "level": "intern", "scheduled_at": 3600},
+  "steps": [
+    {"type": "candidate_joined", "ts": 3600},
+    {"type": "precheck_result", "ts": 3660, "passed": true, "consent": true},
+    {"do": "quiz", "right": 8},
+    {"do": "qa", "text": "Em sẽ xem kế hoạch thực thi của truy vấn rồi thêm chỉ mục phù hợp"},
+    {"do": "wait", "s": 680},
+    {"do": "leave", "for_s": 290},
+    {"do": "items", "passed": 3, "total": 3}
+  ],
+  "expect": {"state": "completed", "problems": 2, "auto_submitted": [true, false]}
+}

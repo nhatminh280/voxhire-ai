@@ -1,0 +1,15 @@
+import sys
+
+data = sys.stdin.read().split()
+t = int(data[0])
+pos = 1
+for _ in range(t):
+    n = int(data[pos])
+    a = [int(x) for x in data[pos + 1 : pos + 1 + n]]
+    pos += 1 + n
+    xs = a[:-1] if n > 1 else a
+    best = cur = xs[0]
+    for x in xs[1:]:
+        cur = max(x, cur + x)
+        best = max(best, cur)
+    print(best)

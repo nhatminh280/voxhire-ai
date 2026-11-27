@@ -1,0 +1,10 @@
+# Kết quả build và mọi thứ giống dữ liệu: không commit (dữ liệu nguồn nằm ngoài repo, BANK_DATA_DIR)
+dist/
+/raw/
+/work/
+/data/
+*.parquet
+*.part
+candidates.csv
+__pycache__/
+*.pyc

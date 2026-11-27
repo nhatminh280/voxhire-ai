@@ -1,0 +1,324 @@
+[
+ {
+  "id": "nguoi1_l01",
+  "form": "wav",
+  "s": 7.73,
+  "kb": 843.8,
+  "hyp": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm có lúc mất hơn 3 giây mới trả về em không đóng mò mà mở lốc lên xem trước thì thấy một câu SQL với cả bảng trong PostgreSQL vì chưa có index em thêm index khoảng thời gian giảm còn 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì vì sai một lần là rất nguy hiểm"
+ },
+ {
+  "id": "nguoi1_l01",
+  "form": "opus",
+  "s": 7.13,
+  "kb": 107.8,
+  "hyp": "Có lần API đặt lịch của em chậm hẳn vào giờ cao điểm có lúc mất hơn 3 giây mới trả về em không đóng mò mà mở lốc lên xem trước thì thấy một câu SQL với cả bảng trong PostgreSQL vì chưa có index em thêm index khoảng thời gian giảm còn 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì vì sai một lần là rất nguy hiểm"
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "wav",
+  "s": 6.46,
+  "kb": 740.7,
+  "hyp": "Trước khi làm bắt em, em phụ gia đình khoảng các xây dựng gần 4 năm nên em quen với việc tính tổng kho và rối sốt từng đơn à em sẽ lập trình em dùng những tư duy đó em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker đặt cache cho những dữ liệu ít đổi em chưa làm Kafka kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật"
+ },
+ {
+  "id": "nguoi1_l02",
+  "form": "opus",
+  "s": 5.86,
+  "kb": 94.4,
+  "hyp": "Trước khi làm bắt em, em phụ gia đình, bán các xây dựng gần 4 năm nên em quen với việc tính tổng kho và đói sốt tuần đơn. À em xây lập trình, em dùng những chu vi đó, em viết dịch vụ bằng Python 3.12 và FastAPI đóng gói bằng Docker, đặt cache cho những dữ liệu ít đổi. Em chưa làm các ca kiểu như nhiều dịch vụ gửi tin cho nhau thì em mới đọc tài liệu chứ chưa chạy thật."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "wav",
+  "s": 6.48,
+  "kb": 755.7,
+  "hyp": "Dự án em thích nhất là phân tích doanh số theo khu vực cho một chủ bán lẻ. Em xử lý khoảng 2 triệu dòng bằng Pandas rồi để bản đồ dệt theo từng quận để quản lý nhìn ra chỗ nào bán yếu. Phần dữ liệu GIS thì em đọc bằng Geo Pandas vẽ bản đồ bằng Matplotlib và còn báo cáo cuối cùng em gửi quản lý mỗi tuần. Em dùng Jupyter để thử trước rồi mới chuyển hành chương trình chạy định kỳ."
+ },
+ {
+  "id": "nguoi1_l03",
+  "form": "opus",
+  "s": 5.82,
+  "kb": 96.6,
+  "hyp": "Dự án em thích nhất là phân tích doanh số theo khu vực cho một chủ bán lẻ, em xử lý khoảng 2 triệu dòng bằng pandas rồi vẽ bản đồ dệt theo từng nguồn liệu quản lý nhìn ra chỗ nào bán yếu phần dữ liệu GIS thì em đọc bằng Geo Pandas vẽ bản đồ bằng Matplotlib và còn báo cáo cuối cùng em gửi quản lý mỗi tuần em dùng Jupyter để thử trước rồi mới chuyển hành chương trình chạy định kỳ"
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "wav",
+  "s": 6.51,
+  "kb": 617.0,
+  "hyp": "Cái này em cân nhắc theo kích thước dữ liệu dưới vài triệu dòng em không dùng Spark vì dựng cluster tốn thời gian, lợi ích. Pandas chạy trên một máy là đủ. À những khi dữ liệu đến liên tục từ Kafka và vượt 50 megabit một ngày thì em chuyển sang Spark. Còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l04",
+  "form": "opus",
+  "s": 5.71,
+  "kb": 78.9,
+  "hyp": "Cái này em cân nhắc theo cái thức dữ liệu dưới vài triệu dòng em không dùng Spark vì dựng list tốn thời gian lợi ích và anh đã chạy trên một máy là đủ. À những khi dữ liệu đến liên tục từ Kafka và vượt 50 megabit một ngày thì em chuyển sang Spark còn luồng nào quan trọng thì em chưa bao giờ để chạy bằng tay."
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "wav",
+  "s": 6.56,
+  "kb": 817.6,
+  "hyp": "Với hệ thống RAG em chia việc đánh giá ra 2 phần phần tìm kiếm em đo độ tài liệu đúng có nằm trong 5 kết quả đầu không dùng em bét đinh và phê s phần trả lời của em thì em kiểm toàn bộ 3100 câu hỏi do người thật viết em không tin hoàn toàn vào những tự động vì vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy nên mỗi tuần em vẫn đọc tay 20 câu"
+ },
+ {
+  "id": "nguoi1_l05",
+  "form": "opus",
+  "s": 7.21,
+  "kb": 104.2,
+  "hyp": "Với hệ thống RAG em chia việc đánh giá ra hai phần phần tìm kiếm em đo độ tài liệu đúng có nằm trong năm kết quả đầu không dùng em mét đinh và phê s phần trả lời của em thì em kiểm toàn bộ bằng một trăm câu hỏi do người thật viết em không tin hoàn toàn vào những tự động vì vì có câu nghe rất trôi chảy nhưng lại bị kiểu như hallucination ấy nên mỗi tuần em vẫn đọc tay hai mươi câu"
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "wav",
+  "s": 6.26,
+  "kb": 654.5,
+  "hyp": "Em pha tân một mô hình nhỏ bằng PyTorch 2.1 với chưa tới 500 mẫu dữ liệu ban đầu mô hình học thuộc cái tập huấn luyện nên điểm trên dữ liệu mới rất thấp em giải quyết bằng LoRa chỉ khi huấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow à em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ"
+ },
+ {
+  "id": "nguoi1_l06",
+  "form": "opus",
+  "s": 7.07,
+  "kb": 83.5,
+  "hyp": "Em pha tơn một mô hình nhỏ bằng Python 2.1 với chưa tới 500 mẫu dữ liệu ban đầu mô hình học thuộc các tập huấn luyện nên điểm trên dữ liệu mới rất thấp em giải quyết bằng LoRa chỉ khi huấn luyện một phần nhỏ tham số và theo dõi các lần chạy bằng MLflow à em chưa dùng quantization khi triển khai vì chất lượng câu trả lời bị giảm thấy rõ"
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "wav",
+  "s": 7.86,
+  "kb": 690.1,
+  "hyp": "Em chơi guitar từ nhỏ nên quen tập từ nốt cho thật chuẩn và em làm nhân viên cũng vậy. Chỉnh trần ti tiết một hiện em viết frontend bằng React 18 và TypeScript đóng gói bằng Vite em dùng Node.js chủ yếu để chạy công cụ đóng gói còn phần server thì em chưa tự viết bao giờ em tích hợp với đầu bắt end kiểu như thống nhất API trước khi bắt tay vào viết"
+ },
+ {
+  "id": "nguoi1_l07",
+  "form": "opus",
+  "s": 7.08,
+  "kb": 87.7,
+  "hyp": "Em chơi guitar từ nhỏ nên quen tập từ nốt cho thật chuẩn và em làm giao diện cũng vậy. Chỉnh trần ti tiết một hiện em viết frontend bằng React 18 và TypeScript đóng gói tầng vai em dùng Node.js chủ yếu để chạy công cụ đóng gói còn phần server thì em chưa từng viết bao giờ em thích ngồi với đội backend kiểu như thống nhất API trước khi bắt tay vào viết"
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "wav",
+  "s": 6.28,
+  "kb": 622.6,
+  "hyp": "Trang quan trị đơn hàng của em bắt đầu tải mất gần 6 giây em lo trước thì thấy Windows quá nặng em chuyển sang Next.js để render từ phía máy chủ và tách các bảng lớn ra tải sau em không bỏ rìa đất mà chỉ chia nhỏ phần dạng thái sao cho gọn sau cùng thời gian tải còn khoảng 2 giây nhờ GraphQL chỉ lấy đúng trường cần"
+ },
+ {
+  "id": "nguoi1_l08",
+  "form": "opus",
+  "s": 5.52,
+  "kb": 80.1,
+  "hyp": "Trong anh chị đơn hàng của em bắt đầu tải mất gần 6 giây em lo trước thì thấy Windows quá nặng em chuyển sang Next.js để render từ phía máy chủ và tách các bảng lớn ra tải sau em không bỏ rì đất mà chỉ chia nhỏ phần dạng thái sao cho gọn sau cùng thời gian tải còn khoảng 2 giây nhờ GraphQL chỉ lấy đúng trường cần"
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "wav",
+  "s": 9.64,
+  "kb": 817.6,
+  "hyp": "Có lần sau khi deploy lên production các bot trong Kubernetes bị khởi động lại liên tục em không quay lại bản cũ ngay mà mở Grafana lên xem trước thì thấy bộ nhớ tăng đều rồi bị cắt nguyên nhân là một đoạn cấu hình bị giới hạn bộ nhớ quá thấp em sửa trong Helm và thêm cảnh báo bằng Prometheus kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút."
+ },
+ {
+  "id": "nguoi1_l09",
+  "form": "opus",
+  "s": 5.63,
+  "kb": 104.6,
+  "hyp": "Có lần sau khi deploy lên production các bot trong Kubernetes bị khởi động lại liên tục em không quay lại bản cũ ngay mà mở Grafana lên xem trước thì thấy bộ nhớ tăng đều rồi bị cát nguyên nhân là một đoạn cấu hình bị giới hạn bộ nhớ quá thấp em sửa trong Helm và thêm cảnh báo bằng Prometheus kiểu như báo ngay khi bot khởi động lại quá 3 lần trong 1 phút"
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "wav",
+  "s": 7.85,
+  "kb": 695.7,
+  "hyp": "Em là DevOps được 4 năm chủ yếu với Terraform và Kubernetes 1.28 em đang tập viết công cụ C O I N O bằng Rust vì nó nhanh và ít lỗi bộ nhớ hồi mới học Rust em đọc lỗi viên dịch suốt mấy tiếng nói với đồng đội đến rát cào mà vẫn chưa hiểu em chưa đưa công cụ nào lên chạy thật vì thử trên máy cá nhân nhưng em sẵn sàng học thêm"
+ },
+ {
+  "id": "nguoi1_l10",
+  "form": "opus",
+  "s": 7.82,
+  "kb": 89.0,
+  "hyp": "Em làm DevOps được 4 năm chủ yếu với Terraform và Kubernetes 1.28 em đang tập viết công cụ CLI nào bộ bằng Rust vì nó nhanh và ít lỗi bộ nhớ hồi mới học Rust em đọc lỗi biên dịch suốt mấy tiếng nói với đồng đội đến rác cào mà vẫn chưa hiểu em chưa đưa công cụ nào lên chạy thật vì thử trên máy cá nhân nhưng em sẵn sàng học thêm"
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "wav",
+  "s": 5.89,
+  "kb": 255.1,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s01",
+  "form": "opus",
+  "s": 7.21,
+  "kb": 32.4,
+  "hyp": "Em dùng FastAPI để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "wav",
+  "s": 4.58,
+  "kb": 219.5,
+  "hyp": "Em thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s04",
+  "form": "opus",
+  "s": 3.8,
+  "kb": 27.6,
+  "hyp": "Em thêm một lớp middleware để kiểm tra JWT trước khi request đi vào các endpoint."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "wav",
+  "s": 5.69,
+  "kb": 182.0,
+  "hyp": "Trước khi học lập trình em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s08",
+  "form": "opus",
+  "s": 4.21,
+  "kb": 23.0,
+  "hyp": "Trước khi học lập trình em làm ở công ty vật liệu xây dựng chuyên bán cát và đá."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "wav",
+  "s": 5.84,
+  "kb": 167.0,
+  "hyp": "Phần tính toán mà chọn em làm bằng NumPy nhanh hơn vòng lặp thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s11",
+  "form": "opus",
+  "s": 3.81,
+  "kb": 21.2,
+  "hyp": "Phần tính toán mà anh chở em làm bằng NumPy nhanh hơn vòng lặp thuần rất nhiều."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "wav",
+  "s": 4.96,
+  "kb": 133.2,
+  "hyp": "Em viết regex để tách số điện thoại và email ra khỏi cuộc ghi chú."
+ },
+ {
+  "id": "nguoi1_s14",
+  "form": "opus",
+  "s": 3.99,
+  "kb": 16.9,
+  "hyp": "Em viết regex để tách số điện thoại và email ra khỏi cuộc ghi chú."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "wav",
+  "s": 5.92,
+  "kb": 200.7,
+  "hyp": "Hệ thống hỏi đáp nội bộ em dùng RAG tìm hệ tài liệu liên quan rồi mới đưa cho em trả lời."
+ },
+ {
+  "id": "nguoi1_s19",
+  "form": "opus",
+  "s": 5.17,
+  "kb": 26.0,
+  "hyp": "Hệ thống hỏi đáp đòi bảo em dùng RAG tìm hệ tài liệu liên quan rồi mới đưa cho em em trả lời."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "wav",
+  "s": 5.67,
+  "kb": 152.0,
+  "hyp": "Em lưu em bép đinh vào một vector database rồi tìm theo đối tượng đọc cô xin."
+ },
+ {
+  "id": "nguoi1_s22",
+  "form": "opus",
+  "s": 3.85,
+  "kb": 19.4,
+  "hyp": "Em lưu em embedding vào một vector database rồi tìm theo đối tượng đọc câu xin."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "wav",
+  "s": 4.39,
+  "kb": 174.5,
+  "hyp": "Em triển trang quản trị CMS.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s26",
+  "form": "opus",
+  "s": 4.04,
+  "kb": 22.6,
+  "hyp": "Em chuyển trang quản trị CMS.js để render phía server tốc độ tải trang nhanh hơn rõ rệt."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "wav",
+  "s": 5.66,
+  "kb": 182.0,
+  "hyp": "Em xóa cache của trình duyệt rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s29",
+  "form": "opus",
+  "s": 5.7,
+  "kb": 23.1,
+  "hyp": "Em xóa cache của trình duyệt rồi mới kiểm tra lại vì nhiều lần lỗi chỉ là do bản cũ."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "wav",
+  "s": 5.84,
+  "kb": 217.6,
+  "hyp": "Em đóng gói ứng dụng vào Docker rồi chỉ khai lên Kubernetes, mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "nguoi1_s33",
+  "form": "opus",
+  "s": 4.09,
+  "kb": 28.0,
+  "hyp": "Em đóng gói ứng dụng vào Docker rồi chỉ khai lên Kubernetes, mỗi dịch vụ có một deployment riêng."
+ },
+ {
+  "id": "live-A1",
+  "form": "wav",
+  "s": 6.52,
+  "kb": 864.0,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch vì nó nhanh và tự sinh tài liệu Swagger dữ liệu chính của dự án em nằm trong PostgreSQL em có tạo index cho những cột hay lọc"
+ },
+ {
+  "id": "live-A1",
+  "form": "opus",
+  "s": 5.34,
+  "kb": 71.5,
+  "hyp": "Em dùng API để viết API cho hệ thống đặt lịch vì nó nhanh rồi tự sinh tài liệu Swagger dữ liệu chính của dự án em nằm trong PostgreSQL em có tạo index cho những cột hay lọc"
+ },
+ {
+  "id": "live-A3",
+  "form": "wav",
+  "s": 6.55,
+  "kb": 1285.5,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không nóng mò mà em mở lốc lên xem trước thì thấy một cái câu SQL quét cả bảng trong PostgreSQL vì chưa có index. Em thêm index thời gian giảm còn khoảng 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "live-A3",
+  "form": "opus",
+  "s": 7.3,
+  "kb": 108.3,
+  "hyp": "Em có lần API đặt lịch của em chậm hẳn rồi giờ cao điểm, có lúc em mất hơn 3 giây mới trả về. Em không nóng mò mà em mở lốc lên xem trước thì thấy một cái câu SQL quét cả bảng trong PostgreSQL vì chưa có index. Em thêm index thời gian giảm còn khoảng 200 miligây sau đó em cache danh sách bác sĩ bằng Redis nhưng em không cache dữ liệu thanh toán vì sai một lần là rất nguy hiểm."
+ },
+ {
+  "id": "m3-T1",
+  "form": "wav",
+  "s": 6.25,
+  "kb": 806.3,
+  "hyp": "Tạo API để viết API cho hệ thống đặt lịch, chuyển hóa nhanh và vệ sinh tài liệu dữ liệu chính của dự án em nằm trong sờ ri ép quê eo em có tạo index cho những cột hay lọc câu hai em test kết quả"
+ },
+ {
+  "id": "m3-T1",
+  "form": "opus",
+  "s": 5.39,
+  "kb": 67.2,
+  "hyp": "Tạo API để viết API cho hệ thống đặt lịch, chuyển hóa nhanh và tự sinh tài liệu. Dữ liệu chính của dự án em nằm trong sờ ri ép kêu em có tạo index cho những cột hay lọc. Câu 2 em test kết quả"
+ }
+]

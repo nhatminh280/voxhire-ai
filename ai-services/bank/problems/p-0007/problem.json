@@ -1,0 +1,57 @@
+{
+  "id": "p-0007",
+  "version": 1,
+  "title": {"vi": "Robot soạn hàng trên ray", "en": "Rail Picker"},
+  "statement": {
+    "vi": "Một kho hàng nhỏ có một lối đi thẳng với **26 thùng** đặt sát nhau thành một hàng. Mỗi thùng dán một nhãn là một chữ cái thường, không có hai thùng trùng nhãn, nên mỗi chữ từ `'a'` đến `'z'` là nhãn của đúng một thùng. Chuỗi `aisle` liệt kê nhãn các thùng tính từ cửa nhập hàng đi vào trong: `aisle[0]` là thùng gần cửa nhất, `aisle[1]` là thùng kế tiếp, cứ thế đến `aisle[25]` là thùng xa nhất. Hai thùng cạnh nhau cách nhau đúng 1 mét.\n\nMột robot soạn hàng chạy trên đường ray dọc lối đi. Với mỗi đơn hàng, robot nhận chuỗi `picks`: mỗi ký tự là nhãn của một thùng, và robot phải dừng ở các thùng đó lần lượt theo đúng thứ tự trong chuỗi (một thùng có thể xuất hiện nhiều lần, kể cả nhiều lần liên tiếp). Lúc bắt đầu, robot đã đỗ sẵn trước thùng đầu tiên của đơn nên không tốn quãng đường nào để tới đó, và việc lấy hàng không làm robot di chuyển. Giữa hai lần dừng liên tiếp, robot chạy thẳng trên ray từ thùng này sang thùng kia, không đi vòng. Hai đầu lối đi không nối với nhau.\n\nViết hàm `solution(aisle, picks)` trả về tổng quãng đường (tính bằng mét) mà robot chạy để hoàn thành đơn hàng.",
+    "en": "A small warehouse has a single straight aisle with **26 bins** standing side by side in one row. Every bin carries a label that is one lowercase letter, and no two bins share a label, so each letter from `'a'` to `'z'` labels exactly one bin. The string `aisle` lists the labels from the loading door inwards: `aisle[0]` is the bin closest to the door, `aisle[1]` the next one, and so on up to `aisle[25]`, the farthest bin. Neighbouring bins are exactly 1 metre apart.\n\nA picking robot runs on a rail along the aisle. For each order it receives the string `picks`: every character is the label of a bin, and the robot must stop at those bins one after another, in exactly the order of the string (a bin may appear several times, also several times in a row). At the start the robot is already parked in front of the first bin of the order, so reaching it costs nothing, and taking items does not move the robot. Between two consecutive stops it drives straight along the rail from one bin to the other, without detours. The two ends of the aisle are not connected.\n\nWrite a function `solution(aisle, picks)` that returns the total distance, in metres, that the robot drives to complete the order."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: lập bảng vị trí `pos[c]` = chỉ số của nhãn `c` trong `aisle` (dict hoặc mảng 26 ô, O(26)), rồi cộng `|pos[picks[i]] − pos[picks[i−1]]|` với i = 1..len(picks)−1. Trên một đường thẳng, quãng ngắn nhất giữa hai thùng chính là hiệu vị trí, nên không cần tìm đường. Độ phức tạp O(26 + n) thời gian, O(26) bộ nhớ. Gọi `aisle.index` trong vòng lặp là O(26·n), vẫn qua vì n ≤ 50, nhưng nên hỏi ứng viên cách bỏ lần quét lặp lại.\nGợi ý: (1) Quãng đường giữa hai lần dừng liên tiếp phụ thuộc vào những gì? (2) Làm sao biết thùng có nhãn `c` nằm ở đâu mà không phải quét cả lối đi mỗi lần? (3) Robot có bao giờ lợi khi đi vòng không?\nBẫy hay gặp: cộng thêm quãng từ cửa (vị trí 0) tới thùng đầu tiên (đề nói không tính); dùng khoảng cách trong bảng chữ cái (`ord(b) − ord(a)`) thay cho vị trí trong `aisle`; coi lối đi là vòng tròn (min(d, 26 − d)); vòng lặp lệch 1 làm mất bước đầu hoặc bước cuối; khử trùng lặp bằng `set` làm mất thứ tự hoặc mất các lần quay lại; với len(picks) = 1 vẫn truy cập `picks[1]`. Viết tìm kiếm đường đi (BFS/DFS từng bước) là thừa — nếu không nhớ trạng thái thì còn bị hàm mũ.\nHỏi thêm: nhiều đơn hàng trên cùng một lối đi thì tiền xử lý gì; kho là lưới 2 chiều (khoảng cách Manhattan); nếu robot được tự chọn thứ tự dừng thì quãng ngắn nhất là bao nhiêu (vị trí lớn nhất − nhỏ nhất).",
+    "en": "Solution: build a position table `pos[c]` = index of label `c` in `aisle` (a dict or a 26-slot array, O(26)), then add `|pos[picks[i]] − pos[picks[i−1]]|` for i = 1..len(picks)−1. On a straight line the shortest drive between two bins is the difference of their positions, so no path search is needed. O(26 + n) time, O(26) memory. Calling `aisle.index` inside the loop is O(26·n) and still passes since n ≤ 50, but it is worth asking how to avoid the repeated scan.\nHints: (1) What does the distance between two consecutive stops depend on? (2) How can you find the bin labelled `c` without scanning the whole aisle every time? (3) Can a detour ever help the robot?\nCommon pitfalls: adding the distance from the door (position 0) to the first bin (the statement says it is free); using the alphabetical distance (`ord(b) − ord(a)`) instead of the position in `aisle`; treating the aisle as a circle (min(d, 26 − d)); off-by-one loops that drop the first or the last move; de-duplicating with a `set`, which loses the order and the revisits; reading `picks[1]` when len(picks) = 1. Searching for paths step by step (BFS/DFS) is unnecessary, and exponential without memoisation.\nFollow-ups: many orders on the same aisle (what to precompute); a 2-D warehouse grid (Manhattan distance); if the robot could choose the order of the stops, what is the shortest drive (largest position − smallest position)."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": ["hash-table", "array-string"],
+  "skills": ["hash-table", "strings", "implementation"],
+  "signature": {"name": "solution", "params": [{"name": "aisle", "type": "string"}, {"name": "picks", "type": "string"}], "returns": "int"},
+  "constraints": {
+    "vi": "`len(aisle) = 26` và `aisle` chứa mỗi chữ cái thường từ `'a'` đến `'z'` đúng một lần; `1 ≤ len(picks) ≤ 50` và `picks` chỉ gồm các chữ cái thường `'a'`–`'z'` (có thể lặp lại).",
+    "en": "`len(aisle) = 26` and `aisle` contains every lowercase letter from `'a'` to `'z'` exactly once; `1 ≤ len(picks) ≤ 50` and `picks` consists only of the lowercase letters `'a'`–`'z'` (repetitions allowed)."
+  },
+  "limits": [
+    {"name": "len(aisle)", "min": 26, "max": 26},
+    {"name": "len(picks)", "min": 1, "max": 50}
+  ],
+  "examples": [
+    {"inputs": ["nopqrstuvwxyzabcdefghijklm", "box"], "output": 22, "explanation": {"vi": "Đánh số vị trí từ cửa, bắt đầu từ 0: `b` ở vị trí 14, `o` ở 1, `x` ở 10. Robot chạy từ `b` sang `o` hết |1 − 14| = 13 m, rồi từ `o` sang `x` hết |10 − 1| = 9 m: tổng 22 m.", "en": "Counting positions from the door starting at 0: `b` is at 14, `o` at 1 and `x` at 10. The robot drives |1 − 14| = 13 m from `b` to `o`, then |10 − 1| = 9 m from `o` to `x`: 22 m in total."}},
+    {"inputs": ["bcdefghijklmnopqrstuvwxyza", "abba"], "output": 50, "explanation": {"vi": "`b` là thùng gần cửa nhất (vị trí 0), còn `a` là thùng xa nhất (vị trí 25). Hai đầu lối đi không nối nhau, nên dù `a` và `b` đứng cạnh nhau trong bảng chữ cái, mỗi lần chạy giữa chúng vẫn mất 25 m. `a`→`b`: 25 m, `b`→`b`: 0 m (cùng một thùng), `b`→`a`: 25 m; tổng 50 m.", "en": "`b` is the bin closest to the door (position 0) and `a` is the farthest one (position 25). The ends of the aisle are not connected, so although `a` and `b` are neighbours in the alphabet, every drive between them takes 25 m. `a`→`b`: 25 m, `b`→`b`: 0 m (same bin), `b`→`a`: 25 m; 50 m in total."}},
+    {"inputs": ["nopqrstuvwxyzabcdefghijklm", "noon"], "output": 2, "explanation": {"vi": "`n` ở vị trí 0, `o` ở vị trí 1: 1 + 0 + 1 = 2 m.", "en": "`n` is at position 0 and `o` at position 1: 1 + 0 + 1 = 2 m."}},
+    {"inputs": ["bcdefghijklmnopqrstuvwxyza", "q"], "output": 0, "explanation": {"vi": "Đơn chỉ có một lần dừng và robot đã đỗ sẵn ở đó: 0 m.", "en": "The order has a single stop and the robot is already parked there: 0 m."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1607_A. Linear Keyboard",
+    "url": "https://codeforces.com/contest/1607/problem/A",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1607A \"Linear Keyboard\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

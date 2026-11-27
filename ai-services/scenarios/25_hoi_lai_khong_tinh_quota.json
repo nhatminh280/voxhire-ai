@@ -1,0 +1,94 @@
+{
+  "name": "25_hoi_lai_khong_tinh_quota",
+  "description": "Ứng viên hỏi lại hai lần ở câu hỏi đáp đầu (như buổi 6bcd61df): hai lượt agent giải thích không tính vào quota hỏi tiếp, nên lượt trả lời thật sau đó vẫn được hỏi tiếp thay vì bị chuyển câu; buổi hoàn tất (model chạy thật với LLM giả có kịch bản)",
+  "request": {
+    "candidate_name": "Ứng viên A",
+    "position": "Backend Intern",
+    "jd": "Python, SQL, Docker",
+    "cv": "Đồ án dùng Python và SQL",
+    "level": "intern",
+    "scheduled_at": 3600
+  },
+  "variant": "V3",
+  "live_interview": {
+    "turns": [
+      {
+        "move": "clarify",
+        "question": "Mình muốn nghe bạn kể về một lần bạn dùng Python để xử lý dữ liệu, bạn thử kể nhé?"
+      },
+      {
+        "move": "clarify",
+        "question": "Ví dụ như bạn dùng nó để làm việc gì trong đồ án của mình?"
+      },
+      {
+        "move": "dig",
+        "question": "Trong việc đó, phần nào bạn thấy khó nhất?"
+      }
+    ],
+    "guards": [],
+    "prompt_version": "v7"
+  },
+  "steps": [
+    {
+      "type": "candidate_joined",
+      "ts": 3600
+    },
+    {
+      "type": "precheck_result",
+      "ts": 3660,
+      "passed": true,
+      "consent": true
+    },
+    {
+      "do": "quiz",
+      "right": 8
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3720,
+      "text": "Bạn muốn tôi chia sẻ điều gì?"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3760,
+      "text": "ý bạn là sao"
+    },
+    {
+      "do": "wait",
+      "s": 15
+    },
+    {
+      "type": "candidate_spoke",
+      "ts": 3800,
+      "text": "em dùng python viết script xử lý dữ liệu cho đồ án"
+    },
+    {
+      "do": "qa",
+      "text": "mình sẽ xem kế hoạch thực thi rồi thêm index cho cột đang được lọc nhiều nhất"
+    },
+    {
+      "do": "items",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "expect": {
+    "state": "completed",
+    "texts_include": [
+      "Mình muốn nghe bạn kể về một lần bạn dùng Python để xử lý dữ liệu, bạn thử kể nhé?",
+      "Ví dụ như bạn dùng nó để làm việc gì trong đồ án của mình?",
+      "Trong việc đó, phần nào bạn thấy khó nhất?"
+    ],
+    "texts_not_contain": [
+      "Mình nhắc lại câu hỏi nhé"
+    ]
+  }
+}

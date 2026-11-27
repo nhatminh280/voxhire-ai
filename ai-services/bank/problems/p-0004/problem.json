@@ -1,0 +1,56 @@
+{
+  "id": "p-0004",
+  "version": 1,
+  "title": {"vi": "Hai bó hoa sinh đôi", "en": "Twin Bouquets"},
+  "statement": {
+    "vi": "Một tiệm hoa vừa nhận một xô hoa. Xô hoa được mô tả bằng chuỗi `flowers`: ký tự `flowers[i]` là **mã giống** của bông hoa thứ `i` (một chữ cái Latin thường từ `'a'` đến `'z'`). Hai bông có cùng mã là cùng một giống.\n\nChủ tiệm muốn bó **hai bó hoa sinh đôi** để bày ở hai bên cửa:\n\n- mỗi bông hoa được cắm vào nhiều nhất một bó (có thể còn bông không dùng tới);\n- trong cùng một bó, không có hai bông nào cùng giống;\n- hai bó có **số bông bằng nhau**.\n\nViết hàm `solution(flowers)` trả về **số bông lớn nhất mà mỗi bó có thể có**. Hai bó rỗng luôn là một cách bó hợp lệ, nên đáp án ít nhất là `0`.\n\nVí dụ: với `flowers = \"abca\"` có thể bó `a, b` và `a, c`, mỗi bó 2 bông.",
+    "en": "A flower shop has just received a bucket of flowers. The bucket is described by the string `flowers`: the character `flowers[i]` is the **variety code** of the `i`-th flower (a lowercase Latin letter from `'a'` to `'z'`). Two flowers with the same code are of the same variety.\n\nThe owner wants to tie **two twin bouquets** for the two sides of the shop entrance:\n\n- every flower goes into at most one bouquet (some flowers may stay unused);\n- within one bouquet, no two flowers are of the same variety;\n- both bouquets contain **the same number of flowers**.\n\nWrite a function `solution(flowers)` that returns the **largest possible number of flowers in each bouquet**. Two empty bouquets are always allowed, so the answer is at least `0`.\n\nFor example, with `flowers = \"abca\"` the bouquets can be `a, b` and `a, c`, two flowers each."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: đếm số bông của từng giống (mảng 26 ô hoặc hash map). Một giống có c bông chỉ dùng được tối đa min(c, 2) bông (mỗi bó nhiều nhất một bông của giống đó). Gọi U = Σ min(c, 2). Đáp án = ⌊U / 2⌋. Cận trên: tổng số bông dùng được ≤ U và hai bó bằng nhau nên 2k ≤ U. Đạt được: giống có ≥ 2 bông thì mỗi bó một bông; các giống chỉ có 1 bông chia xen kẽ cho hai bó; nếu U lẻ thì bỏ một bông lẻ. Độ phức tạp O(n) thời gian, O(26) bộ nhớ.\nGợi ý: (1) Một giống có 5 bông thì dùng được nhiều nhất bao nhiêu bông? (2) Khi đã biết tập bông được dùng, có luôn chia đều cho hai bó được không? (3) Nếu số bông dùng được là số lẻ thì sao?\nBẫy hay gặp: cộng c // 2 (đếm cặp) thay vì min(c, 2) — sai với \"qqqq\" (đúng 1); coi giống có số bông lẻ ≥ 3 là \"bông lẻ\" (dùng c % 2) — sai với \"kkkm\" (đúng 1); trả về min(n // 2, số giống) — sai với \"ttttu\" (đúng 1); quên làm tròn xuống khi U lẻ; chia bông lần lượt theo thứ tự xuất hiện bằng một luật tham lam phụ thuộc thứ tự (dễ sai ở chuỗi đã sắp xếp / gom nhóm); vét cạn mọi cách chia là hàm mũ, quá chậm với n = 50.",
+    "en": "Solution: count the flowers of each variety (a 26-slot array or a hash map). A variety with c flowers can contribute at most min(c, 2) flowers (each bouquet holds at most one of them). Let U = Σ min(c, 2). The answer is ⌊U / 2⌋. Upper bound: at most U flowers can be used and the bouquets are equal, so 2k ≤ U. Achievable: a variety with ≥ 2 flowers puts one in each bouquet; varieties with a single flower are dealt alternately to the two bouquets; if U is odd, drop one single flower. O(n) time, O(26) memory.\nHints: (1) If a variety has 5 flowers, how many of them can be used at most? (2) Once you know which flowers are used, can they always be split evenly? (3) What if the number of usable flowers is odd?\nCommon pitfalls: adding c // 2 (counting pairs) instead of min(c, 2) — wrong on \"qqqq\" (answer 1); treating a variety with an odd count ≥ 3 as a leftover single (using c % 2) — wrong on \"kkkm\" (answer 1); returning min(n // 2, number of varieties) — wrong on \"ttttu\" (answer 1); forgetting to round down when U is odd; dealing flowers in input order with an order-dependent greedy rule (tends to break on sorted / grouped strings); enumerating every split is exponential, far too slow for n = 50."
+  },
+  "level": "junior",
+  "difficulty": "easy",
+  "topics": ["hash-table", "greedy", "array-string"],
+  "skills": ["hash-table", "counting", "greedy", "strings"],
+  "signature": {"name": "solution", "params": [{"name": "flowers", "type": "string"}], "returns": "int"},
+  "constraints": {
+    "vi": "1 ≤ len(flowers) ≤ 50; `flowers` chỉ gồm các chữ cái Latin thường từ `'a'` đến `'z'`.",
+    "en": "1 ≤ len(flowers) ≤ 50; `flowers` consists only of lowercase Latin letters `'a'` to `'z'`."
+  },
+  "limits": [
+    {"name": "len(flowers)", "min": 1, "max": 50}
+  ],
+  "examples": [
+    {"inputs": ["mmmmnp"], "output": 2, "explanation": {"vi": "Có 4 bông giống `m` nhưng mỗi bó chỉ chứa được một bông `m`, nên chỉ dùng được 2 bông `m`. Ví dụ bó thứ nhất `m, n`, bó thứ hai `m, p`: mỗi bó 2 bông. Muốn mỗi bó 3 bông thì mỗi bó phải có đủ ba giống `m`, `n`, `p`, tức cần 2 bông `n`, nhưng chỉ có 1.", "en": "There are 4 flowers of variety `m`, but each bouquet can hold only one `m`, so only 2 of them are usable. For example, the first bouquet `m, n` and the second `m, p`: 2 flowers each. Three flowers per bouquet would need all three varieties `m`, `n`, `p` in both bouquets, i.e. 2 flowers `n`, but there is only 1."}},
+    {"inputs": ["peonyrose"], "output": 4, "explanation": {"vi": "Giống `e` và `o` mỗi giống có 2 bông; các giống `p`, `n`, `y`, `r`, `s` mỗi giống 1 bông. Ví dụ bó thứ nhất `e, o, p, n`, bó thứ hai `e, o, y, r` (bông `s` không dùng): mỗi bó 4 bông. Hai bó 5 bông cần 10 bông mà xô chỉ có 9.", "en": "Varieties `e` and `o` have 2 flowers each; `p`, `n`, `y`, `r`, `s` have 1 each. For example, the first bouquet `e, o, p, n` and the second `e, o, y, r` (flower `s` unused): 4 flowers each. Two bouquets of 5 would need 10 flowers, but the bucket has only 9."}},
+    {"inputs": ["q"], "output": 0, "explanation": {"vi": "Chỉ có một bông: không thể chia cho hai bó có cùng số bông khác 0, nên hai bó đều rỗng.", "en": "There is a single flower: it cannot be split into two bouquets of the same non-zero size, so both bouquets stay empty."}},
+    {"inputs": ["hhh"], "output": 1, "explanation": {"vi": "Cả 3 bông cùng giống `h`: mỗi bó chỉ chứa được một bông `h`, nên mỗi bó 1 bông và còn một bông không dùng.", "en": "All 3 flowers are of variety `h`: each bouquet can hold only one `h`, so each bouquet gets 1 flower and one flower stays unused."}}
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1551_B1. Wonderful Coloring - 1",
+    "url": "https://codeforces.com/contest/1551/problem/B1",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1551B1 \"Wonderful Coloring - 1\" via the DeepMind CodeContests dataset (CC BY 4.0); story rewritten, input/output and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null
+}

@@ -1,0 +1,85 @@
+{
+  "id": "p-0023",
+  "version": 1,
+  "title": {"vi": "Dấu chữ V trên bảng đèn", "en": "Chevron Stamps on a Light Board"},
+  "statement": {
+    "vi": "Trong tủ kính một cửa hàng có tấm bảng đèn gồm `n` hàng và `m` cột bóng đèn. Hàng được đánh số `0` đến `n − 1` từ trên xuống dưới, cột được đánh số `0` đến `m − 1` từ trái sang phải. Bảng được cho dưới dạng `panel`, một danh sách `n` chuỗi cùng độ dài `m`: `panel[r][c]` là `'#'` nếu bóng ở hàng `r`, cột `c` đang sáng và `'.'` nếu bóng đó đang tắt.\n\nMỗi tối bảng bắt đầu với mọi bóng đều tắt, và người trang trí chỉ dùng một **con dấu chữ V** để bật đèn. Mỗi lần ấn dấu, người đó chọn một bóng làm **đỉnh** `(r, c)` và một **độ dài cánh** `d ≥ 1`, rồi bật đúng `2d + 1` bóng sau:\n\n- chính bóng đỉnh `(r, c)`;\n- các bóng `(r − h, c − h)` và `(r − h, c + h)` với mọi `h = 1, 2, …, d`.\n\nNói cách khác, mỗi lần ấn vẽ một chữ \"V\": hai cánh cùng độ dài `d` đi chéo lên từ đỉnh, một cánh lên phía trái, một cánh lên phía phải. Chỉ được ấn khi cả `2d + 1` bóng đều nằm trong bảng. Ấn đè lên bóng đã sáng thì bóng vẫn sáng.\n\nNgười trang trí đã ấn dấu một số lần (có thể không lần nào), và **mỗi** lần ấn đều dùng độ dài cánh ít nhất là `min_arm` (các lần ấn khác nhau có thể dùng độ dài khác nhau).\n\nViết hàm `solution(panel, min_arm)` trả về `true` nếu bảng `panel` có thể là kết quả của các lần ấn như vậy — mỗi bóng sáng được bật bởi ít nhất một lần ấn và không lần ấn nào chạm vào bóng đang tắt — và trả về `false` nếu không thể (trong Python là `True` / `False`).",
+    "en": "A shop window holds a light board with `n` rows and `m` columns of lamps. Rows are numbered `0` to `n − 1` from top to bottom and columns `0` to `m − 1` from left to right. The board is given as `panel`, a list of `n` strings of the same length `m`: `panel[r][c]` is `'#'` if the lamp in row `r`, column `c` is lit and `'.'` if it is dark.\n\nEvery evening the board starts with all lamps dark, and the decorator lights it using only a **chevron stamp**. One press of the stamp picks a **tip** lamp `(r, c)` and an **arm length** `d ≥ 1`, and switches on exactly these `2d + 1` lamps:\n\n- the tip `(r, c)` itself;\n- `(r − h, c − h)` and `(r − h, c + h)` for every `h = 1, 2, …, d`.\n\nIn other words, a press draws a \"V\": two arms of the same length `d` rise diagonally from the tip, one towards the upper left and one towards the upper right. A press is only allowed if all of its `2d + 1` lamps are on the board. Pressing over a lamp that is already lit leaves it lit.\n\nThe decorator made some number of presses (possibly none), and **every** press used an arm length of at least `min_arm` (different presses may use different arm lengths).\n\nWrite a function `solution(panel, min_arm)` that returns `true` if the board `panel` can be the result of such presses — every lit lamp switched on by at least one press, and no press touching a dark lamp — and `false` otherwise (`True` / `False` in Python)."
+  },
+  "interviewer_notes": {
+    "vi": "Lời giải: một lần ấn hợp lệ (cánh ≥ min_arm, cả 2d + 1 bóng của nó đều đang sáng) không bao giờ làm hỏng bảng, nên chỉ cần hỏi: hợp của TẤT CẢ các chữ V hợp lệ có phủ hết bóng sáng không. Với một đỉnh cố định, chữ V dài nhất (dừng ở mức h đầu tiên mà một trong hai bóng (r − h, c − h), (r − h, c + h) tắt hoặc nằm ngoài bảng) chứa mọi chữ V ngắn hơn cùng đỉnh. Vậy: với mỗi bóng sáng (r, c), tính L = số mức liên tiếp mà cả hai cánh đều sáng; nếu L ≥ min_arm thì đánh dấu 2L + 1 bóng của chữ V đó. Đáp án true ⇔ mọi bóng sáng đều được đánh dấu. Độ phức tạp O(n · m · min(n, m)) thời gian, O(n · m) bộ nhớ (ở đây tối đa 10 · 19 · 10 bước).\nGợi ý: (1) Thêm một chữ V nằm trọn trên các bóng sáng có bao giờ làm hỏng kết quả không? (2) Với một đỉnh cố định, nên chọn độ dài cánh nào? (3) Một bóng sáng có cần tự làm đỉnh không, hay chỉ cần nằm trên cánh của một chữ V khác?\nBẫy hay gặp: đòi mỗi bóng sáng tự là đỉnh có cánh ≥ min_arm (bóng nằm trên cánh của chữ V khác thì không cần); chỉ đánh dấu đúng min_arm mức thay vì cả chữ V dài nhất (bỏ sót phần trên của chữ V dài); đo hai cánh riêng rồi lấy max thay vì min (hai cánh phải dài bằng nhau); đếm bóng sáng dọc cánh mà không dừng ở bóng tắt đầu tiên; lệch 1 (tính cả đỉnh vào độ dài cánh, dùng > thay vì ≥); quên kiểm biên c − h ≥ 0 / r − h ≥ 0 — trong Python chỉ số âm quay vòng sang cột / hàng cuối nên không báo lỗi mà cho sai; nhầm hàng với cột khi n ≠ m; thử mọi tập con các chữ V (thời gian mũ, quá chậm khi bảng dày).",
+    "en": "Solution: a valid press (arm ≥ min_arm, all of its 2d + 1 lamps lit) can never spoil the board, so the only question is whether the union of ALL valid chevrons covers every lit lamp. For a fixed tip, the longest chevron (stop at the first level h where (r − h, c − h) or (r − h, c + h) is dark or off the board) contains every shorter chevron with that tip. So: for every lit lamp (r, c), compute L = the number of consecutive levels on which both arms are lit; if L ≥ min_arm, mark the 2L + 1 lamps of that chevron. The answer is true iff every lit lamp is marked. O(n · m · min(n, m)) time and O(n · m) memory (at most 10 · 19 · 10 steps here).\nHints: (1) Can adding a chevron that lies entirely on lit lamps ever make things worse? (2) For a fixed tip, which arm length should you pick? (3) Does a lit lamp have to be a tip itself, or is it enough that it lies on the arm of some other chevron?\nCommon pitfalls: requiring every lit lamp to be the tip of an arm ≥ min_arm chevron (lamps on another chevron's arm need not be); marking only min_arm levels instead of the whole longest chevron (misses the top of long chevrons); measuring the two arms separately and taking the max instead of the min (both arms have the same length); counting lit lamps along an arm without stopping at the first dark one; off-by-one (counting the tip as an arm level, using > instead of ≥); missing the bounds checks c − h ≥ 0 / r − h ≥ 0 — in Python a negative index silently wraps to the last column / row and gives a wrong answer instead of an error; mixing up rows and columns when n ≠ m; trying every subset of chevrons (exponential, far too slow on dense boards)."
+  },
+  "level": "mid",
+  "difficulty": "medium",
+  "topics": ["array-string", "greedy"],
+  "skills": ["grid", "greedy", "implementation", "simulation"],
+  "signature": {
+    "name": "solution",
+    "params": [{"name": "panel", "type": "list[string]"}, {"name": "min_arm", "type": "int"}],
+    "returns": "bool"
+  },
+  "constraints": {
+    "vi": "1 ≤ min_arm ≤ n = len(panel) ≤ 10; 1 ≤ m ≤ 19; mọi `panel[r]` có độ dài đúng bằng `m`; mỗi ký tự là `'.'` hoặc `'#'`.",
+    "en": "1 ≤ min_arm ≤ n = len(panel) ≤ 10; 1 ≤ m ≤ 19; every `panel[r]` has length exactly `m`; every character is `'.'` or `'#'`."
+  },
+  "limits": [
+    {"name": "n", "min": 1, "max": 10},
+    {"name": "m", "min": 1, "max": 19},
+    {"name": "min_arm", "min": 1, "max": 10}
+  ],
+  "examples": [
+    {
+      "inputs": [["#.#.#", ".#.#.", "....."], 1],
+      "output": true,
+      "explanation": {
+        "vi": "Ấn với đỉnh (1, 1), cánh 1: bật (1, 1), (0, 0), (0, 2). Ấn với đỉnh (1, 3), cánh 1: bật (1, 3), (0, 2), (0, 4). Bóng (0, 2) được bật hai lần và vẫn sáng; hai lần ấn cho đúng các bóng đang sáng, hàng dưới cùng vẫn tắt.",
+        "en": "Press with tip (1, 1), arm 1: lights (1, 1), (0, 0), (0, 2). Press with tip (1, 3), arm 1: lights (1, 3), (0, 2), (0, 4). Lamp (0, 2) is lit twice and stays lit; the two presses give exactly the lit lamps, and the bottom row stays dark."
+      }
+    },
+    {
+      "inputs": [["#...#.", ".#.#..", "..#...", "...#.."], 1],
+      "output": false,
+      "explanation": {
+        "vi": "Một lần ấn với đỉnh (2, 2), cánh 2 giải thích mọi bóng sáng trừ (3, 3). Bóng này ở hàng dưới cùng nên chỉ có thể là đỉnh của một lần ấn (cánh luôn nằm phía trên đỉnh), nhưng bóng chéo phía trên bên phải của nó là (2, 4) đang tắt, nên không đặt được lần ấn nào có cánh ≥ 1 tại đó.",
+        "en": "A press with tip (2, 2), arm 2 explains every lit lamp except (3, 3). That lamp is on the bottom row, so it can only be the tip of a press (arms always lie above their tip), but its upper-right diagonal neighbour (2, 4) is dark, so no press with arm ≥ 1 fits there."
+      }
+    },
+    {
+      "inputs": [["#.....#.", ".#...#..", "..#.#...", "...#....", "........"], 3],
+      "output": true,
+      "explanation": {
+        "vi": "Một lần ấn với đỉnh (3, 3), cánh 3 bật đúng 7 bóng này, và 3 ≥ min_arm. Chẳng hạn bóng (2, 2) không thể tự làm đỉnh của một lần ấn cánh 3, nhưng không cần: nó nằm trên cánh trái của chữ V lớn. Nếu min_arm = 4 thì đáp án là false.",
+        "en": "One press with tip (3, 3), arm 3 lights exactly these 7 lamps, and 3 ≥ min_arm. Lamp (2, 2), for instance, cannot be the tip of an arm-3 press by itself, but it does not need to be: it lies on the left arm of the big V. With min_arm = 4 the answer would be false."
+      }
+    }
+  ],
+  "checker": {"type": "exact"},
+  "languages": ["python", "javascript"],
+  "memory_mb": 256,
+  "source": {
+    "dataset": "deepmind/code_contests",
+    "revision": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+    "original_id": "1579_C. Ticks",
+    "url": "https://codeforces.com/contest/1579/problem/C",
+    "license": "cc-by-4.0",
+    "attribution": "Adapted from Codeforces problem 1579C \"Ticks\" via the DeepMind CodeContests dataset (CC BY 4.0); story, names, cell symbol ('*' -> '#') and examples rewritten, input/output meaning and constraints unchanged."
+  },
+  "provenance": {
+    "problem.json": "opus-author",
+    "adapter.py": "opus-author",
+    "refs/ref_a.py": "opus-author",
+    "refs/ref_a.js": "opus-author",
+    "gen/generator.py": "opus-author",
+    "gen/validator.py": "opus-author",
+    "wrong/slow.py": "opus-author",
+    "wrong/slow.js": "opus-author",
+    "io_contract.md": "opus-author",
+    "refs/brute.py": "opus-clean-brute",
+    "variant/solution_check.py": "sonnet-clean-variant"
+  },
+  "approved": null,
+  "step6_exclusions": [
+    {"solution": "correct/028", "reason": "Sai trên bảng hẹp/cao hợp lệ (edge/017 n=10, m=3; edge/019; large/001, 005, 006) — brute viết độc lập khớp ref_a trên đúng các test này; 39/40 lời giải đúng khác qua. Theo nguyên tắc người dùng 17/11/2026: code chỉ cần qua test, sai thì trượt."}
+  ]
+}
