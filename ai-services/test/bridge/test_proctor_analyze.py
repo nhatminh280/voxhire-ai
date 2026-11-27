@@ -129,7 +129,7 @@ def test_budget_scales_with_the_video():
 
 
 def test_too_slow_is_503_and_kills_child(http, monkeypatch):
-    _budget(monkeypatch, 1.5)
+    _budget(monkeypatch, 4.0)  # the lock must come with >= 3.6 s left: a 0.4 s margin for a loaded CI host
     pool = bridge_router._POOL
     http.post(URL, json=body("ok"), headers=HEAD)  # start the child
     procs = list(pool._executor()._processes.values())
