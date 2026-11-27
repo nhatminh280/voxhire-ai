@@ -9,7 +9,9 @@ answers 503, the pool is rebuilt, and the API keeps serving.
 - The child pins every one of its threads to at most `cpus` (2) CPUs BEFORE it creates the MediaPipe models (threads
   inherit the affinity), and is spawned with OPENBLAS/OMP/MKL_NUM_THREADS = `cpus` (numpy's BLAS threads start at import). The models and the voice embedder are loaded once per child and reused.
 - Timeout: one deadline per request covers the wait for the lock too (a waiter that runs out of time answers 503 and never
-  touches the running child); the stuck running child is killed and the pool rebuilt. Crash (`BrokenProcessPool`): the pool is rebuilt.
+  touches the running child); the stuck running child is killed and the pool rebuilt. A run that got the lock with at
+  least `TOO_SLOW_SHARE` of its budget left and still overran is "too_slow" (a retry would not help), else "timeout".
+  Crash (`BrokenProcessPool`): the pool is rebuilt.
 - Privacy: only the request (ids, paths, times) goes to the child and the result (events, no frames) comes back.
 """
 import asyncio
@@ -30,6 +32,7 @@ from app.proctor.video.analyze import AnalyzeRequest, AnalyzeResult
 logger = logging.getLogger(__name__)
 
 MAX_CPUS = 2
+TOO_SLOW_SHARE = 0.9  # (Claude chọn) budget share left when the lock was taken: an overrun then is the analysis itself
 
 
 class PoolFailure(Exception):
@@ -154,8 +157,9 @@ class AnalyzePool:
                 if attempt:
                     raise PoolFailure("worker_crashed") from None
 
-    def _run_blocking(self, req: AnalyzeRequest, media_root: str, deadline: float) -> dict:
-        """`deadline` (time.monotonic) covers the whole request: the wait for the lock AND the analysis."""
+    def _run_blocking(self, req: AnalyzeRequest, media_root: str, deadline: float, budget: float) -> dict:
+        """`deadline` (time.monotonic) covers the whole request: the wait for the lock AND the analysis; `budget` is its
+        whole length, to tell a queue-caused overrun ("timeout") from a too slow analysis ("too_slow")."""
         if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):  # one analysis at a time
             raise PoolFailure("busy")  # a waiter that gives up never touches the running child
         try:
@@ -166,7 +170,7 @@ class AnalyzePool:
                 return self._submit(req.model_dump_json(), media_root).result(remaining)
             except FuturesTimeout:
                 self._discard(kill=True)
-                raise PoolFailure("timeout") from None
+                raise PoolFailure("too_slow" if remaining >= TOO_SLOW_SHARE * budget else "timeout") from None
             except BrokenProcessPool:
                 self._discard(kill=True)
                 raise PoolFailure("worker_crashed") from None
@@ -179,7 +183,8 @@ class AnalyzePool:
 
     async def run(self, req: AnalyzeRequest, media_root: str, timeout: float) -> AnalyzeResult:
         """Analyse one phase in the child. `timeout` is the budget of the whole request, queue time included. Raises
-        `PoolFailure` on timeout, a busy worker, a crash of the child or any error inside it."""
+        `PoolFailure` on timeout / too_slow, a busy worker, a crash of the child or any error inside it."""
         deadline = time.monotonic() + timeout
-        data = await asyncio.get_running_loop().run_in_executor(self._waiters, self._run_blocking, req, media_root, deadline)
+        data = await asyncio.get_running_loop().run_in_executor(self._waiters, self._run_blocking, req, media_root, deadline,
+                                                                timeout)
         return AnalyzeResult.model_validate(data)

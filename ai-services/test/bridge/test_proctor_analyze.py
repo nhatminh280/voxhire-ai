@@ -128,14 +128,15 @@ def test_budget_scales_with_the_video():
     assert f(r(60, budget_s=5.0)) == 300.0 and f(r(60, budget_s=1e9)) == 2700.0
 
 
-def test_timeout_is_503_and_kills_child(http, monkeypatch):
+def test_too_slow_is_503_and_kills_child(http, monkeypatch):
     _budget(monkeypatch, 1.5)
     pool = bridge_router._POOL
     http.post(URL, json=body("ok"), headers=HEAD)  # start the child
     procs = list(pool._executor()._processes.values())
     t0 = time.monotonic()
     r = http.post(URL, json=body("slow"), headers=HEAD)
-    assert r.status_code == 503 and r.json()["detail"] == "timeout"  # the backend retries "timeout" later
+    # the worker was free (the whole budget left at the start): the analysis itself is too slow, a retry would not help
+    assert r.status_code == 503 and r.json()["detail"] == "too_slow"
     assert time.monotonic() - t0 < 20
     for p in procs:
         p.join(5)
@@ -203,6 +204,34 @@ def test_queued_request_gives_up_at_its_deadline_and_the_running_one_completes(h
     first.join(30)
     assert box["r"].status_code == 200  # the waiter never touched the running child
     assert http.post(URL, json=body("ok"), headers=HEAD).status_code == 200
+
+
+def test_queued_request_that_then_overruns_is_timeout(http, monkeypatch):
+    # m-new-1: the lock came with under 90 % of the budget left, so the queue ate the time: "timeout" (retried later)
+    http.post(URL, json=body("warm"), headers=HEAD)
+    box = {}
+    first = threading.Thread(target=lambda: box.update(r=http.post(URL, json=body("hold"), headers=HEAD)))
+    _budget(monkeypatch, 30.0)
+    first.start()  # holds the worker for 3 s
+    time.sleep(0.5)
+    _budget(monkeypatch, 4.0)  # gets the lock after ~2.5 s, with ~1.5 s (under 90 %) left, then overruns
+    r = http.post(URL, json=body("slow"), headers=HEAD)
+    assert r.status_code == 503 and r.json()["detail"] == "timeout"
+    first.join(30)
+    assert box["r"].status_code == 200
+    assert http.post(URL, json=body("ok"), headers=HEAD).status_code == 200
+
+
+def test_too_slow_share_is_90_percent():
+    assert pool_mod.TOO_SLOW_SHARE == 0.9
+
+
+def test_success_logs_wall_per_video_minute(http, caplog):
+    caplog.set_level("INFO", logger="app.api.bridge_router")
+    assert http.post(URL, json=body("s-speed"), headers=HEAD).status_code == 200
+    line = next(r.getMessage() for r in caplog.records if "bridge proctor analyze: done" in r.getMessage())
+    assert "session=s-speed" in line and "wall_per_video_min=" in line and "video_min=" in line
+    assert "a/p1.webm" not in line  # numbers and ids only, never paths
 
 
 def test_close_analyze_pool(http):

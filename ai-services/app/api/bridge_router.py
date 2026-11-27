@@ -151,9 +151,10 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
 
     200 `AnalyzeResult`; 204 when no part file exists; 422 for a path that is absolute, has `..` or resolves outside the
     media root (checked here AND again inside `analyze_session`); 503 on any failure: detail "busy" (the worker stayed
-    taken for the whole budget) or "timeout" (the analysis ran out of time; the backend retries both later),
-    "proctor_analyze_unavailable" for a crash of the worker or an error (the backend records "not checked"). The budget,
-    queue time included, is `analyze_budget_s`. The analysis runs in one spawned worker process, one at a time.
+    taken for the whole budget) or "timeout" (the analysis ran out of time after waiting in the queue; the backend
+    retries both later), "too_slow" (it got the worker with at least 90 % of the budget left and still ran out of time:
+    not retried), "proctor_analyze_unavailable" for a crash of the worker or an error (the backend records "not
+    checked"). The budget, queue time included, is `analyze_budget_s`. The analysis runs in one spawned worker process, one at a time.
 
     `episode_id` is stable only for the same event start (to 0.1 s): when more parts arrive, the gaze baseline can move
     and shift an event's start, which gives it a new `episode_id`. The backend must replace the earlier server events of the
@@ -172,9 +173,15 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
     if not present:
         return Response(status_code=204)
     try:
-        return await _analyze_pool().run(req, root, analyze_budget_s(req))
+        result = await _analyze_pool().run(req, root, analyze_budget_s(req))
     except PoolFailure as exc:
         logger.warning("bridge proctor analyze: failed session=%s reason=%s", req.session_id, exc.reason)
-        # "busy" (another analysis held the worker for the whole budget) and "timeout" are worth a retry later
-        detail = exc.reason if exc.reason in ("busy", "timeout") else "proctor_analyze_unavailable"
+        # "busy" (another analysis held the worker for the whole budget) and "timeout" are worth a retry later;
+        # "too_slow" is told apart so the backend does not retry it
+        detail = exc.reason if exc.reason in ("busy", "timeout", "too_slow") else "proctor_analyze_unavailable"
         raise HTTPException(status_code=503, detail=detail) from None
+    video_min = result.coverage.video_s / 60
+    logger.info("bridge proctor analyze: done session=%s wall_s=%.1f video_min=%.1f wall_per_video_min=%.1f",
+                req.session_id, result.timing.wall_s, video_min,
+                result.timing.wall_s / video_min if video_min > 0 else 0.0)
+    return result
