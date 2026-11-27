@@ -159,6 +159,14 @@ def _running(s: PhaseSession) -> dict:
     return dict(st)
 
 
+def _locked_running(db, sid: str) -> tuple[PhaseSession, dict]:
+    """The session row locked (alone, services.SESSION_LOCK) and oa_state re-read under it, still running: a save that
+    lands after a submit is refused (409, as a late save always was) instead of erasing submitted_at and result. The
+    caller changes only its own key of the dict returned and writes it back."""
+    s = sv.lock_session(db, sid, case=False)
+    return s, _running(s)
+
+
 class AnswerIn(BaseModel):
     ref: str
     answer: int | None
@@ -166,8 +174,8 @@ class AnswerIn(BaseModel):
 
 @router.put("/{sid}/oa/answers")
 def oa_answer(sid: str, body: AnswerIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
-    st = _running(s)
+    candidate_session(sid, a, db)
+    s, st = _locked_running(db, sid)
     answers = dict(st.get("answers", {}))
     answers[body.ref] = body.answer
     st["answers"] = answers
@@ -184,8 +192,8 @@ class CodeIn(BaseModel):
 
 @router.put("/{sid}/oa/code")
 def oa_code(sid: str, body: CodeIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = candidate_session(sid, a, db)
-    st = _running(s)
+    candidate_session(sid, a, db)
+    s, st = _locked_running(db, sid)
     drafts = {k: dict(v) for k, v in st.get("drafts", {}).items()}
     drafts.setdefault(body.ref, {})[body.language] = body.code
     lang = dict(st.get("language", {}))
@@ -212,7 +220,8 @@ def oa_run(sid: str, body: CodeIn, a: Actor = Depends(actor), db=Depends(get_db)
         raise HTTPException(404, "task_not_found")
     if body.language not in st["snapshot"]["languages"]:
         raise HTTPException(422, "language_not_allowed")
-    result = runner.grade(task, body.language, body.code, only_visible=True)
+    result = runner.grade(task, body.language, body.code, only_visible=True)  # seconds: before the lock
+    s, st = _locked_running(db, sid)  # submitted or timed out meanwhile: 409, the run is not counted
     runs = dict(st.get("runs", {}))
     runs[body.ref] = runs.get(body.ref, 0) + 1
     st["runs"] = runs

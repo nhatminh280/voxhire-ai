@@ -370,7 +370,9 @@ def oa_submit(db, s: PhaseSession, auto: bool):
     if (s.oa_state or {}).get("submitted_at"):  # submitted meanwhile (the candidate and the sweeper at once)
         db.commit()  # nothing to write: let the locks go
         return
-    st.update(submitted_at=now().isoformat(), auto=auto, result=result)  # the answers that were graded
+    graded = {k: st[k] for k in ("answers", "drafts", "language") if k in st}  # the answers that were graded
+    # merged into oa_state as it is under the lock: a Run counted or an extend committed meanwhile is kept
+    st = {**(s.oa_state or {}), **graded, "submitted_at": now().isoformat(), "auto": auto, "result": result}
     s.oa_state = st
     s.status, s.ended_at = "evaluating", now()
     touch(s.case)

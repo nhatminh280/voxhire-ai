@@ -402,9 +402,12 @@ class ExtendIn(BaseModel):
 
 @router.post("/sessions/{sid}/oa/extend")
 def extend(sid: str, body: ExtendIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    # the session row alone (SESSION_LOCK), oa_state re-read under it: an extend never erases a submit committed meanwhile
+    s = sv.lock_session(db, sid, case=False)
+    if not s:
+        raise HTTPException(404, "session_not_found")
     st = dict(s.oa_state or {})
-    if s.status != "in_progress" or not st.get("deadline"):
+    if s.status != "in_progress" or not st.get("deadline") or st.get("submitted_at"):
         raise HTTPException(409, "not_running")
     st["deadline"] = (datetime.fromisoformat(st["deadline"]) + timedelta(minutes=body.minutes)).isoformat()
     s.oa_state = st
