@@ -365,10 +365,12 @@ def oa_submit(db, s: PhaseSession, auto: bool):
     st = dict(s.oa_state or {})
     if st.get("submitted_at"):
         return
-    st["submitted_at"], st["auto"] = now().isoformat(), auto
-    s.oa_state = st
-    st = dict(st)
-    st["result"] = oa_grade(db, s)
+    result = oa_grade(db, s)  # the code runner, before any row lock (it can take seconds)
+    s = lock_session(db, s.id)  # case row, then session row (see SESSION_LOCK)
+    if (s.oa_state or {}).get("submitted_at"):  # submitted meanwhile (the candidate and the sweeper at once)
+        db.commit()  # nothing to write: let the locks go
+        return
+    st.update(submitted_at=now().isoformat(), auto=auto, result=result)  # the answers that were graded
     s.oa_state = st
     s.status, s.ended_at = "evaluating", now()
     touch(s.case)
@@ -687,6 +689,7 @@ def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
     from .routes.room import SEVERITY  # late: routes import services
     out: list[tuple[str, list[float]]] = []
     with db_session() as db:
+        lock_session(db, sid)  # first, before any event row (SESSION_LOCK): a review waits for the store, no cycle
         rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid)))
         existing = {e.episode_id: e for e in rows if (e.details or {}).get("source") == "server"}
         new_ids = {ne["episode_id"] for ne in data.get("new_events") or []}
@@ -765,7 +768,7 @@ def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> 
     case_id = None
     try:
         with db_session() as db:
-            s = lock_session(db, sid)  # first, before any event row (see SESSION_LOCK)
+            s = lock_session(db, sid)  # first: case row, session row, then event rows (see SESSION_LOCK)
             if s is None:
                 return
             s.live = {**(s.live or {}), "server_checking": False,
@@ -843,18 +846,42 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
     return n
 
 
-# Row lock on the session row (Postgres; SQLite has no FOR UPDATE and ignores it). FOR NO KEY UPDATE, not FOR UPDATE:
-# inserting an integrity event takes FOR KEY SHARE on its session row, and that must never wait on a review.
-# Lock order, so no cycle is possible: HR reviews and the check's finish lock the session row first, then event rows,
-# then the case row (`touch`); the job's store step locks event rows only (the KEY SHARE of its INSERTs does not
-# conflict); run_post_session writes the session row, then the case row, and never an event row.
+# Row locks (Postgres; SQLite has no FOR UPDATE and ignores them). ONE order everywhere, so no wait cycle can form:
+#   1. the case row, 2. the session row, 3. event rows.
+# - Every transaction that writes the case row and a session row (HR reviews, the check's finish, the grading's two
+#   writes, the evaluation PUT, invite, skip, OA submit), and the check's store step, takes 1 then 2 with `lock_session`
+#   as its first statement. It has to be an explicit lock: a flush writes `cases` before `sessions` whatever the order
+#   of the assignments, and an autoflush can write `sessions` first, so the flush alone gives no order.
+# - Event rows are locked only after that (by a flush: reviews, the finish, the store), or alone, one row and nothing
+#   else held (the room's late "end", a thumbnail count).
+# - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag) lock it alone
+#   (`case=False`) and never take the case row after it; writers of the case row only (scorecard, roll-up, decisions)
+#   lock nothing else.
+# FOR NO KEY UPDATE, not FOR UPDATE, on both rows: an INSERT that references a row (an integrity event, a scorecard, a
+# participant -> the session; a case decision -> the case) takes FOR KEY SHARE on it, which NO KEY UPDATE lets through,
+# so the candidate's events never wait for a lock holder. No lock is held across a slow call: the grading commits its
+# "checking" flag before the LLM call and locks again to write; OA submit runs the code before it locks.
 SESSION_LOCK = {"key_share": True}
 
 
-def lock_session(db, sid: str) -> PhaseSession | None:
-    """The session row, re-read and locked until the commit: one HR review (or the check's finish) of a session at a
-    time, each seeing what the one before it committed."""
+def lock_session(db, sid: str, case: bool = True) -> PhaseSession | None:
+    """The session row, re-read and locked until the commit, with its case row locked (and re-read) first unless
+    case=False: one HR review, grading write or check step of a session at a time, each seeing what the one before it
+    committed. Call it as the transaction's first statement, before any change (see SESSION_LOCK)."""
+    if case:
+        cid = db.scalar(select(PhaseSession.case_id).where(PhaseSession.id == sid))
+        if cid is None:
+            return None
+        db.get(Case, cid, with_for_update=SESSION_LOCK, populate_existing=True)
     return db.get(PhaseSession, sid, with_for_update=SESSION_LOCK, populate_existing=True)
+
+
+def _refresh_from_live(db, s: PhaseSession) -> bool:
+    """`_refresh_report_integrity` with the server check's own flag and not_checked list from the stored `live`."""
+    live = s.live or {}
+    return _refresh_report_integrity(db, s, server_checking=bool(live.get("server_checking")),
+                                     not_checked=[str(x) for x in (live.get("server_proctor") or {}).get("not_checked")
+                                                  or []])
 
 
 def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) -> int:
@@ -866,12 +893,11 @@ def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) 
     if n:
         db.flush()
         logger.info("integrity review: %d server events re-decided", n)
-    # the report and live state as committed now, not as loaded at the request's start: a re-evaluate (new score /
-    # summary) or the check's finish may have committed since, and the recompute writes the whole report back
+    # the report and live state as committed now, not as loaded: the recompute writes the whole report back. On Postgres
+    # this re-read is redundant (the route's lock_session already holds the row, so nothing can have committed since);
+    # it is kept for SQLite, which has no row locks, where it is what keeps a re-grade / finish committed meanwhile
     db.refresh(s, ["report", "live"], with_for_update=SESSION_LOCK)
-    live = s.live or {}
-    _refresh_report_integrity(db, s, server_checking=bool(live.get("server_checking")),
-                              not_checked=[str(x) for x in (live.get("server_proctor") or {}).get("not_checked") or []])
+    _refresh_from_live(db, s)
     return n
 
 

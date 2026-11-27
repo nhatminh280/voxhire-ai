@@ -292,7 +292,7 @@ class InviteIn(BaseModel):
 
 @router.post("/sessions/{sid}/invite")
 def invite(sid: str, body: InviteIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True)  # it writes the case row and the session row: locked first, in order
     sv.ensure_case_open(s.case)
     state = sv.phase_state(db, s)
     if state not in ("ready", "not_set_up", "canceled", "expired"):
@@ -370,7 +370,7 @@ class SkipIn(BaseModel):
 
 @router.post("/sessions/{sid}/skip")
 def skip(sid: str, body: SkipIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True)  # as in invite
     sv.ensure_case_open(s.case)
     if s.status in ("in_progress", "evaluating", "done"):
         raise HTTPException(409, "already_run")
@@ -451,7 +451,7 @@ class EvaluationIn(BaseModel):
 
 @router.put("/sessions/{sid}/evaluation")
 def evaluation(sid: str, body: EvaluationIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True)  # as in invite
     sv.ensure_case_open(s.case)
     if body.decision not in (None, "pass", "fail", "hold"):
         raise HTTPException(422, "bad_decision")
@@ -594,7 +594,7 @@ class ReviewIn(BaseModel):
 def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
     if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")
-    s = get_session(db, sid, lock=True)  # reviews of one session one at a time; locked before any event row
+    s = get_session(db, sid, lock=True)  # case row, session row, then event rows; reviews of a session one at a time
     e = db.get(IntegrityEvent, eid)
     if not e or e.session_id != sid:
         raise HTTPException(404, "not_found")
