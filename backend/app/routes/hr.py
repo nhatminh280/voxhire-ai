@@ -478,19 +478,24 @@ def ai_decision(sid: str, body: AiDecisionIn, a: Actor = Depends(require_hr), db
     when = sv.aware(body.new_scheduled_at).timestamp() if body.new_scheduled_at else None
     if body.choice == "reschedule" and (not when or when <= now().timestamp()):
         raise HTTPException(422, "new_time_required")
-    db.refresh(s, with_for_update=True)
-    try:
-        r = orch.hr_decision(s, body.choice, a.sub, when)
-    except orch.OrchError as e:
-        raise orch.unavailable(e)
-    if not r["ok"]:
+    resched = body.choice == "reschedule"
+    with orch.phase_guard(sid):  # one Orchestrator writer of the phase; the session row alone, never across the calls
+        sv.lock_session(db, sid, case=False)
+        try:
+            r = orch.outside_row_lock(db, s, lambda s: orch.hr_decision(s, body.choice, a.sub, when))
+        except orch.OrchError as e:
+            raise orch.unavailable(e)
+        if not r["ok"]:
+            db.commit()
+            raise HTTPException(409, {"reason": "rejected", "rejected": r["rejected"]})
+        if resched:  # the candidate has not seen any question yet: same link, new time
+            s.scheduled_at = sv.aware(body.new_scheduled_at)
+        log(db, "ai_decision", s.case_id, sid, choice=body.choice)
         db.commit()
-        raise HTTPException(409, {"reason": "rejected", "rejected": r["rejected"]})
-    if body.choice == "reschedule":  # the candidate has not seen any question yet: same link, new time
-        s.scheduled_at = sv.aware(body.new_scheduled_at)
-        sv.mail_candidate(db, s, "reschedule", link=sv.candidate_url(s))
-    log(db, "ai_decision", s.case_id, sid, choice=body.choice)
-    db.commit()
+    if resched:  # after the commit, as invite: no row is written (so none locked) while SMTP runs
+        with db.no_autoflush:
+            sv.mail_candidate(db, s, "reschedule", link=sv.candidate_url(s))
+        db.commit()
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s)
 

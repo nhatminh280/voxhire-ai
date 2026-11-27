@@ -882,6 +882,10 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 #   candidate's answer / code / run saves and HR's extend) lock it alone (`case=False`), re-read the column under the
 #   lock and change only their own keys, and never take the case row after it; writers of the case row only
 #   (scorecard, roll-up, decisions) lock nothing else.
+# - Phase 2 by voice (orchestrator.py): the webhooks lock the session row alone, or for a report (cases.changed_at)
+#   case then session with lock_session; the voice routes and the catch-up lock the session row alone and make their
+#   Orchestrator / LiveKit calls with no row lock (orchestrator.outside_row_lock), one writer of a phase at a time
+#   under orchestrator.phase_guard (in-process, always taken before any row lock). The AI reschedule mails after commit.
 # FOR NO KEY UPDATE, not FOR UPDATE, on both rows: an INSERT that references a row (an integrity event, a scorecard, a
 # participant -> the session; a case decision -> the case) takes FOR KEY SHARE on it, which NO KEY UPDATE lets through,
 # so the candidate's events never wait for a lock holder. No lock is held across a slow call: the grading commits its

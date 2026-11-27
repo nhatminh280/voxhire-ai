@@ -366,12 +366,13 @@ class PrecheckIn(BaseModel):
 def voice_precheck(sid: str, body: PrecheckIn, a: Actor = Depends(actor), db=Depends(get_db)):
     """The mic check of the room page. 409 ai_not_ready until the worker has seen the candidate (the page retries)."""
     s = _voice_session(sid, a, db)
-    db.refresh(s, with_for_update=True)
-    try:
-        state = orch.precheck(s, body.passed, body.detail)
-    except orch.OrchError as e:
-        raise orch.unavailable(e)
-    db.commit()
+    with orch.phase_guard(sid):  # one Orchestrator writer of the phase; no row lock across the calls
+        sv.lock_session(db, sid, case=False)
+        try:
+            state = orch.outside_row_lock(db, s, lambda s: orch.precheck(s, body.passed, body.detail))
+        except orch.OrchError as e:
+            raise orch.unavailable(e)
+        db.commit()
     if state == "scheduled":
         raise HTTPException(409, "ai_not_ready")
     log(db, "voice_precheck", s.case_id, s.id, actor="candidate", passed=body.passed)
