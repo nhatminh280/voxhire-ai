@@ -61,6 +61,33 @@ def test_missing_models_none(tmp_path, caplog):
         assert VisionModels.load(str(tmp_path / "nope")) is None
 
 
+def test_missing_system_library_is_named_in_the_log(tmp_path, caplog, monkeypatch):
+    # C1: in a slim image libmediapipe.so cannot find libEGL; the one log line names the library (not candidate data)
+    from app.proctor.video import features as feat_mod
+    for name in ("face_landmarker.task", "blaze_face_short_range.tflite", "efficientdet_lite2.tflite"):
+        (tmp_path / name).write_bytes(b"x")
+
+    def boom(model_dir, face_min_score):
+        raise OSError("/usr/local/lib/python3.12/site-packages/mediapipe/tasks/c/libmediapipe.so: "
+                      "libEGL.so.1: cannot open shared object file: No such file or directory")
+
+    monkeypatch.setattr(feat_mod, "_load_mediapipe", boom)
+    with caplog.at_level(logging.INFO):
+        assert VisionModels.load(str(tmp_path)) is None
+    line = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING][-1]
+    assert "OSError" in line and "libEGL.so.1" in line
+    assert "/usr/local" not in line and "site-packages" not in line  # the library name only, never a path
+
+    def other(model_dir, face_min_score):
+        raise RuntimeError("corrupt /some/path/model.task")
+
+    monkeypatch.setattr(feat_mod, "_load_mediapipe", other)
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert VisionModels.load(str(tmp_path)) is None
+    assert "/some/path" not in caplog.text and "RuntimeError" in caplog.text
+
+
 def test_partial_models_none(tmp_path):
     (tmp_path / "face_landmarker.task").write_bytes(b"x")
     assert VisionModels.load(str(tmp_path)) is None

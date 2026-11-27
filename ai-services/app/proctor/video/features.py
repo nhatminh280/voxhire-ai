@@ -15,6 +15,7 @@ Coordinates and signs (the same for the recording as the camera saw it, not mirr
 import logging
 import math
 import os
+import re
 from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator, Mapping, Sequence
 
@@ -232,9 +233,20 @@ class VisionModels:
         try:
             return _load_mediapipe(model_dir, face_min_score)
         except Exception as exc:  # corrupt file, mediapipe missing: off, not a crash
-            logger.warning("proctor video: vision models failed to load (%s), server video check off (not checked)",
-                           type(exc).__name__)
+            logger.warning("proctor video: vision models failed to load (%s%s), server video check off (not checked)",
+                           type(exc).__name__, _missing_library(exc))
             return None
+
+
+_LIB_RE = re.compile(r"(?<![\w/.+-])(lib[\w.+-]*\.so(?:\.\d+)*)\s*:\s*cannot open shared object file")
+
+
+def _missing_library(exc: Exception) -> str:
+    """", missing libEGL.so.1" for a loader OSError (a system library name, never a path), else ""."""
+    if not isinstance(exc, OSError):
+        return ""
+    m = _LIB_RE.search(str(exc))
+    return f", missing {m.group(1)}" if m else ""
 
 
 def _unit(v: float) -> float:

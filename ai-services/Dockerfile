@@ -11,8 +11,10 @@ WORKDIR /app
 # System deps occasionally needed when building wheels (agent-framework, etc.). libgl1 + libglib: mediapipe imports cv2
 # (opencv-contrib-python, not the headless build), which links them; python:3.12-slim has neither. The glib package is
 # libglib2.0-0t64 on Debian trixie (the current base) and libglib2.0-0 on bookworm and older, so try the new name first.
+# libegl1 + libgles2: mediapipe's tasks library (libmediapipe.so, every vision task) needs libEGL.so.1 and libGLESv2.so.2,
+# which the wheel does not bundle and libgl1 does not pull in; without them the vision models never load.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libgl1 \
+    && apt-get install -y --no-install-recommends build-essential libgl1 libegl1 libgles2 \
     && { apt-get install -y --no-install-recommends libglib2.0-0t64 || apt-get install -y --no-install-recommends libglib2.0-0; } \
     && rm -rf /var/lib/apt/lists/*
 
@@ -55,6 +57,14 @@ ENV PROCTOR_VISION_MODEL_DIR=/app/vision_model
 
 COPY ai-services/app ./app
 COPY ai-services/mock ./mock
+
+# Smoke check: when the vision models were fetched, load them once (MediaPipe + its system libraries). A failure prints
+# one line and never fails the build: the server video check is then off ("not checked").
+RUN if [ -d /app/vision_model ]; then \
+      python -c "from app.proctor.video.features import VisionModels as V; import sys; sys.exit(0 if V.load('/app/vision_model') is not None else 1)" \
+        && echo "vision models: load check ok" \
+        || echo "vision models: present but failed to load in this image, server video check off (see the warning above)"; \
+    fi
 # Bundle non-secret YAML config into the image (works without volume mounts).
 COPY configs ./configs
 
