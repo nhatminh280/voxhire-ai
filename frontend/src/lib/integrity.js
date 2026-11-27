@@ -8,11 +8,34 @@ export const isServerEvent = (e) => e?.details?.source === 'server'
 export const isStale = (e) => !!e?.details?.stale
 
 // "Server: seen (confidence 92%)" on a browser event; '' when the server did not look at it (or it is a server event).
+// "seen, likely a picture": the server saw two faces there, but the extra one was a still picture (a poster).
 export function formatServerCheck(details) {
   if (!details || details.source === 'server' || !('server_check' in details)) return ''
-  const word = { seen: 'seen', not_seen: 'not seen' }[details.server_check] || 'not checked'
+  let word = { seen: 'seen', not_seen: 'not seen' }[details.server_check] || 'not checked'
   const c = word === 'not checked' ? '' : pct(details.server_confidence)
+  if (word === 'seen' && details.server_static) word = 'seen, likely a picture'
   return `Server: ${word}${c ? ` (confidence ${c})` : ''}`
+}
+
+// The kind pill's tone: by severity when counted; an uncounted or outdated (stale) row looks secondary.
+export function pillTone(e) {
+  if (!e?.counted || isStale(e)) return 'dim'
+  return e.severity === 'high' ? 'danger' : e.severity === 'medium' ? 'human' : 'dim'
+}
+
+// Why an uncounted server row is only listed ('' when there is nothing more to say than "listed, not counted").
+export function infoReason(e) {
+  if (!e || e.counted) return ''
+  if (e.details?.duplicate_of) return 'same moment as a browser event'
+  if (e.details?.provisional) return 'provisional, not counted yet'
+  return ''
+}
+
+// Before printing: open every closed group (details elements) so the PDF shows their rows; returns the undo.
+export function openForPrint(groups) {
+  const closed = [...groups].filter((g) => !g.open)
+  for (const g of closed) g.open = true
+  return () => { for (const g of closed) g.open = false }
 }
 
 // The label HR reads for an event: a still face is a picture, not a second person.
@@ -37,6 +60,7 @@ const NOT_CHECKED_LABEL = {
   face: 'look-away check in the browser',
   window_management: 'second-screen check in the browser',
   usb: 'USB check in the browser',
+  '?': 'a browser check',  // a detection_unsupported event that did not name its detector
 }
 
 // Tokens of `integrity.not_checked` as plain words; an unknown token loses its underscores.

@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router-dom'
 import { errText, hr } from '../lib/api.js'
 import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
-import { eventLabel, formatServerCheck, isServerEvent, isStale, notCheckedText, pct, splitEvents } from '../lib/integrity.js'
+import { eventLabel, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, splitEvents } from '../lib/integrity.js'
 import { PHASE_TITLE } from '../lib/phase.js'
 import { Button, Card, Field, Modal, Pill, Score, Segmented, useToast } from '../components/ui.jsx'
 import CompleteDialog from './case/CompleteDialog.jsx'
@@ -38,13 +38,13 @@ function EventRow({ e, onJump, onReview }) {
   const [zoom, setZoom] = useState(null)
   const serverCheck = formatServerCheck(e.details)
   return (
-    <div className="list-row" style={{ opacity: e.counted ? 1 : 0.6, gridTemplateColumns: '1.6fr 1fr 1.6fr 1.4fr', padding: '10px 14px' }}>
+    <div className="list-row" style={{ opacity: e.counted ? (isStale(e) ? 0.8 : 1) : 0.6, gridTemplateColumns: '1.6fr 1fr 1.6fr 1.4fr', padding: '10px 14px' }}>
       <div className="col gap-4">
         <div className="row gap-8 wrap">
-          <Pill tone={e.counted ? (e.severity === 'high' ? 'danger' : e.severity === 'medium' ? 'human' : 'dim') : 'dim'} dot>{eventLabel(e)}</Pill>
+          <Pill tone={pillTone(e)} dot>{eventLabel(e)}</Pill>
           {isServerEvent(e) && <Pill tone="ai">server</Pill>}
           {isStale(e) && <span className="label-mono-sm warn-text" title="a newer server check no longer found this moment">outdated</span>}
-          {!e.counted && <span className="muted-2 small">listed, not counted</span>}
+          {!e.counted && <span className="muted-2 small">listed, not counted{infoReason(e) ? ` · ${infoReason(e)}` : ''}</span>}
         </div>
         {serverCheck && <div className="label-mono-sm muted-2">{serverCheck}</div>}
       </div>
@@ -195,7 +195,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
           {p.events.length === 0 ? <div className="muted-2 small">No moments flagged.</div> : <>
             {counted.length > 0 && <div className="rows">{counted.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>}
             {info.length > 0 && (
-              <details>
+              <details data-print-open>
                 <summary className="caps" style={{ cursor: 'pointer' }}>For information · {info.length}</summary>
                 <div className="rows mt-8">{info.map((e) => <EventRow key={e.id} e={e} onJump={onJump} onReview={onReview} />)}</div>
               </details>
@@ -250,6 +250,14 @@ export default function FinalReport() {
   const load = useCallback(() => hr.get(`/cases/${id}/report`).then(setData).catch((e) => toast(errText(e), true)), [id]) // eslint-disable-line
   useEffect(() => { load() }, [load])
   useHrEvents(() => load(), id) // any live event reloads: report_ready, and integrity_updated after the server video check
+  useEffect(() => { // Export PDF: the "For information" groups print open, then go back to how HR left them
+    let restore = null
+    const before = () => { restore = openForPrint(document.querySelectorAll('details[data-print-open]')) }
+    const after = () => { restore?.(); restore = null }
+    window.addEventListener('beforeprint', before)
+    window.addEventListener('afterprint', after)
+    return () => { window.removeEventListener('beforeprint', before); window.removeEventListener('afterprint', after) }
+  }, [])
   const review = async (e, status) => { try { await hr.patch(`/sessions/${e.session_id}/integrity/${e.id}`, { review_status: status }); load() } catch (x) { toast(errText(x), true) } }
   const bulk = async (p, kind) => { const note = prompt(`Dismiss every “${KIND_LABEL[kind]}” in Phase ${p.order}? Note:`); if (note !== null) { await hr.post(`/sessions/${p.id}/integrity/review`, { kind, review_status: 'dismissed', note }); load() } }
   if (!data) return <div className="page"><div className="skeleton" style={{ height: 300 }} /></div>
