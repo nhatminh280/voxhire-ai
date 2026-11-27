@@ -633,7 +633,7 @@ def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | N
     Same kind, or a server face_absent against a browser gaze_away with reason "no_face" (the browser's own no-face
     look-away), overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or starting inside a counted one or
     within SERVER_DEDUP_PAD_S after its end (the browser closed its episode early, the server kept its own open); the
-    largest overlap wins."""
+    largest overlap wins. A browser event HR dismissed never absorbs one (the server row counts and HR reviews it)."""
     kind = ne.get("kind")
     if kind not in SERVER_DEDUP_KINDS:
         return None
@@ -642,7 +642,7 @@ def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | N
     for b in browser:
         same = b.kind == kind or (kind == "face_absent" and b.kind == "gaze_away"
                                   and (b.details or {}).get("reason") == "no_face")
-        if not same or b.started_at is None:
+        if not same or b.started_at is None or b.review_status == "dismissed":
             continue
         b0 = ts(b.started_at)
         b1 = ts(b.ended_at) if b.ended_at else b0
