@@ -582,6 +582,9 @@ def decline_request(sid: str, rid: str, body: DeclineIn, db=Depends(get_db)):
 
 # ─── integrity review (SOW-04 §6) ────────────────────────────────────────────
 
+REVIEW_STATUSES = ("unreviewed", "confirmed", "dismissed")
+
+
 class ReviewIn(BaseModel):
     review_status: str
     note: str | None = None
@@ -589,7 +592,7 @@ class ReviewIn(BaseModel):
 
 @router.patch("/sessions/{sid}/integrity/{eid}")
 def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
-    if body.review_status not in ("unreviewed", "confirmed", "dismissed"):
+    if body.review_status not in REVIEW_STATUSES:
         raise HTTPException(422, "bad_status")
     e = db.get(IntegrityEvent, eid)
     if not e or e.session_id != sid:
@@ -614,6 +617,8 @@ class BulkReviewIn(BaseModel):
 
 @router.post("/sessions/{sid}/integrity/review")
 def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db)):
+    if body.review_status not in REVIEW_STATUSES:
+        raise HTTPException(422, "bad_status")
     s = get_session(db, sid)
     rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
                                                         IntegrityEvent.kind == body.kind)))
