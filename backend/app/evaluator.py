@@ -54,7 +54,21 @@ def llm(messages: list[dict], max_tokens: int = 300, timeout: float = 20) -> str
 FOLLOWUP_BRIDGE_TIMEOUT = 6    # seconds: the candidate waits for this answer (bridge + old LLM call together)
 FOLLOWUP_SLOW_AFTER = 1.5      # seconds: a failed bridge call slower than this leaves no room for the old LLM call
 EVALUATE_BRIDGE_TIMEOUT = 180  # seconds: a background job
-PROCTOR_BRIDGE_TIMEOUT = 960   # seconds: the route's own limit is 900, the backend waits 60 s more (controller ruling)
+# The server video check's time budget scales with the video; ai-services clamps and uses the same formula
+# (bridge_router.analyze_budget_s). The backend sends its budget along and waits PROCTOR_TIMEOUT_EXTRA_S longer, so the
+# route answers 503 before the backend gives up. ~0.15 s per video second was measured on 2 pinned CPUs.
+PROCTOR_BUDGET_BASE_S = 120.0
+PROCTOR_BUDGET_PER_VIDEO_S = 0.35
+PROCTOR_BUDGET_MIN_S = 300.0
+PROCTOR_BUDGET_MAX_S = 2700.0
+PROCTOR_TIMEOUT_EXTRA_S = 60.0
+PROCTOR_RETRY_DETAILS = ("busy", "timeout")  # 503 details of the route worth a later retry
+
+
+def proctor_budget_s(video_s: float) -> float:
+    """clamp(120 + 0.35 x video seconds, 300, 2700): the route's whole budget for one phase, queue time included."""
+    return min(PROCTOR_BUDGET_MAX_S, max(PROCTOR_BUDGET_MIN_S,
+                                         PROCTOR_BUDGET_BASE_S + PROCTOR_BUDGET_PER_VIDEO_S * max(0.0, video_s)))
 
 
 def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool]:
@@ -62,28 +76,42 @@ def _bridge(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool
 
     data is the JSON object of a 2xx reply, else None (bridge off, 204, non-2xx, bad JSON, any error). slow is True only
     after a timeout (a fast failure such as a refused connection is not slow: the old code can still run in time). Logs carry the route and the error type only, never candidate text."""
+    data, slow, _ = _bridge_detail(path, payload, timeout)
+    return data, slow
+
+
+def _bridge_detail(path: str, payload: dict, timeout: float) -> tuple[dict | None, bool, str | None]:
+    """`_bridge` plus, for a 503, the reply's `detail` when it is a short string (for example "busy"), else None."""
     if not (config.AI_SERVICES_URL and config.AI_BRIDGE_KEY):
-        return None, False
+        return None, False, None
     try:
         r = httpx.post(f"{config.AI_SERVICES_URL.rstrip('/')}/api/v1/bridge{path}", json=payload, timeout=timeout,
                        headers={"X-Service-Key": config.AI_BRIDGE_KEY})
         if r.status_code == 204:
             log.info("bridge %s: no report (204)", path)
-            return None, False
+            return None, False, None
         if not 200 <= r.status_code < 300:
-            log.warning("bridge %s failed: status %s", path, r.status_code)
-            return None, False
+            detail = None
+            if r.status_code == 503:
+                try:
+                    body = r.json()
+                    detail = body.get("detail") if isinstance(body, dict) else None
+                except Exception:  # noqa: BLE001 — not JSON
+                    detail = None
+                detail = detail if isinstance(detail, str) and len(detail) <= 40 else None
+            log.warning("bridge %s failed: status %s%s", path, r.status_code, f" ({detail})" if detail else "")
+            return None, False, detail
         data = r.json()
         if not isinstance(data, dict):
             log.warning("bridge %s failed: reply is not an object", path)
-            return None, False
-        return data, False
+            return None, False, None
+        return data, False, None
     except httpx.TimeoutException as e:  # connect / read / write / pool timeout: the wait is already spent
         log.warning("bridge %s failed: %s", path, type(e).__name__)
-        return None, True
+        return None, True, None
     except Exception as e:  # noqa: BLE001 — every bridge failure falls back; the message may hold candidate text
         log.warning("bridge %s failed: %s", path, type(e).__name__)
-        return None, False
+        return None, False, None
 
 
 def _words(s: str) -> list[str]:

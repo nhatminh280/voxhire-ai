@@ -459,6 +459,9 @@ def run_post_session(sid: str, wait_s: float = 0):
 SERVER_PROCTOR_POLL_S = 10   # seconds between looks at the parts' status
 SERVER_PROCTOR_WAIT_S = 180  # give up waiting for a part to be `ready` after this long
 SERVER_THUMBS = 3            # thumbnails per server event
+SERVER_PROCTOR_RETRY_S = (120, 600)  # after a 503 "busy" / "timeout": try again after 120 s, then after 600 s more
+SERVER_DEDUP_KINDS = ("gaze_away", "face_absent", "multiple_faces")  # kinds the browser also reports
+SERVER_DEDUP_OVERLAP = 0.5   # a server event overlapping a browser twin by this share of the shorter one is the same moment
 _sleep = time.sleep          # replaced in tests
 _SP_LOCK = threading.Lock()
 _SP_ACTIVE: set[str] = set()  # sessions whose job is running in this process
@@ -537,10 +540,15 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
         if s is None:
             return
         if not server_proctor_enabled(s):
-            if (s.live or {}).get("server_checking"):  # a flag left by a job that can no longer run
-                s.live = {**s.live, "server_checking": False}
-            return
-        s.live = _checking_live(s.live or {})
+            stuck = bool((s.live or {}).get("server_checking"))  # a flag left by a job that can no longer run
+            if not stuck:
+                return
+        else:
+            stuck = False
+            s.live = _checking_live(s.live or {})
+    if stuck:  # clear it the same way a finished check does: report block recomputed, integrity_updated published
+        _server_proctor_finish(sid, ["server_video"], {})
+        return
     not_checked: list[str] = ["server_video"]
     coverage: dict = {}
     try:
@@ -570,7 +578,16 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
                                            "ended_at": ts(e.ended_at or e.started_at)} for e in browser]}
         data = None
         if ready:
-            data, _ = evaluator._bridge("/proctor/analyze", payload, evaluator.PROCTOR_BRIDGE_TIMEOUT)
+            budget = evaluator.proctor_budget_s(sum(max(0.0, p["ended_at"] - p["started_at"]) for p in ready))
+            payload["budget_s"] = budget  # the route uses the same budget, so both sides agree
+            for wait in (0, *SERVER_PROCTOR_RETRY_S):  # one analysis at a time there: "busy" / "timeout" get a retry
+                if wait:
+                    logger.info("server proctor: analysis %s, retry in %d s", detail, wait)
+                    _sleep(wait)
+                data, _, detail = evaluator._bridge_detail("/proctor/analyze", payload,
+                                                           budget + evaluator.PROCTOR_TIMEOUT_EXTRA_S)
+                if data is not None or detail not in evaluator.PROCTOR_RETRY_DETAILS:
+                    break
         if data is not None:
             try:
                 coverage = data.get("coverage") or {}
@@ -594,6 +611,37 @@ def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
     _server_proctor_finish(sid, not_checked, coverage)
 
 
+def _overlap_share(a0: float, a1: float, b0: float, b1: float) -> float:
+    """Overlap of [a0, a1] and [b0, b1] as a share of the shorter one (a point inside the other is 1.0)."""
+    shorter = min(a1 - a0, b1 - b0)
+    inter = min(a1, b1) - max(a0, b0)
+    if shorter <= 0:
+        return 1.0 if inter >= 0 else 0.0
+    return max(0.0, inter) / shorter
+
+
+def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | None:
+    """The browser event that already covers this server event's moment, or None.
+
+    Same kind, or a server face_absent against a browser gaze_away with reason "no_face" (the browser's own no-face
+    look-away), overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event; the largest overlap wins."""
+    kind = ne.get("kind")
+    if kind not in SERVER_DEDUP_KINDS:
+        return None
+    s0, s1 = float(ne["start_ts"]), float(ne["end_ts"])
+    best, best_share = None, 0.0
+    for b in browser:
+        same = b.kind == kind or (kind == "face_absent" and b.kind == "gaze_away"
+                                  and (b.details or {}).get("reason") == "no_face")
+        if not same or b.started_at is None:
+            continue
+        b0 = ts(b.started_at)
+        share = _overlap_share(s0, s1, b0, ts(b.ended_at) if b.ended_at else b0)
+        if share >= SERVER_DEDUP_OVERLAP - 1e-9 and share > best_share:
+            best, best_share = b, share
+    return best
+
+
 def _upsert_server_event(db, sid: str, ne: dict, existing: dict, severity: dict) -> IntegrityEvent:
     """Insert, or update by episode_id: the review fields of an existing event are never touched."""
     details = {**(ne.get("details") or {}), "source": "server", "confidence": ne.get("confidence")}
@@ -612,7 +660,8 @@ def _upsert_server_event(db, sid: str, ne: dict, existing: dict, severity: dict)
 
 
 def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
-    """Write the result: upsert server events, drop or mark stale the ones the new result lacks, write the checks on
+    """Write the result: upsert server events (one that repeats a browser event's moment is stored uncounted with
+    details.duplicate_of, see `_browser_twin`), drop or mark stale the ones the new result lacks, write the checks on
     browser events. Returns (event id, thumb_ts) for each server event."""
     from .routes.room import SEVERITY  # late: routes import services
     out: list[tuple[str, list[float]]] = []
@@ -620,7 +669,11 @@ def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
         rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid)))
         existing = {e.episode_id: e for e in rows if (e.details or {}).get("source") == "server"}
         new_ids = {ne["episode_id"] for ne in data.get("new_events") or []}
+        browser = [e for e in rows if (e.details or {}).get("source") != "server"]
         for ne in data.get("new_events") or []:
+            twin = _browser_twin(ne, browser)
+            if twin is not None:  # the browser event counts this moment (its server_check carries the confirmation)
+                ne = {**ne, "counted": False, "details": {**(ne.get("details") or {}), "duplicate_of": twin.id}}
             e = _upsert_server_event(db, sid, ne, existing, SEVERITY)
             db.flush()
             existing[ne["episode_id"]] = e
@@ -643,8 +696,11 @@ def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
         for c in data.get("checks") or []:
             e = by_id.get(str(c.get("event_id")))
             if e is not None and (e.details or {}).get("source") != "server":
-                e.details = {**(e.details or {}), "server_check": c.get("server_check"),
-                             "server_confidence": c.get("confidence")}
+                d = {k: v for k, v in (e.details or {}).items() if k != "server_static"}
+                d.update(server_check=c.get("server_check"), server_confidence=c.get("confidence"))
+                if (c.get("details") or {}).get("static"):  # seen, but the only extra face was a still picture
+                    d["server_static"] = True
+                e.details = d
     for eid in gone:  # only after the commit
         shutil.rmtree(os.path.join(config.MEDIA_DIR, sid, "integrity", eid), ignore_errors=True)
     return out
