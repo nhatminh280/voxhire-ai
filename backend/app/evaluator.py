@@ -173,9 +173,12 @@ def _narrative(kind: str, facts: str, lang: str, fallback: str) -> tuple[str, st
     return (out, "ai") if out else (fallback, "mock")
 
 
+_NOT_FOR_GRADER = ("events", "server_checking", "server_not_checked")  # integrity data: kept out of the grader's ctx
+
+
 def _bridge_screening(ctx: dict) -> dict | None:
     """The Inspector's screening grade through the bridge, or None (the caller grades it). The verdict stays ours."""
-    sent = {k: v for k, v in ctx.items() if k != "events"}  # integrity marks never leave the backend
+    sent = {k: v for k, v in ctx.items() if k not in _NOT_FOR_GRADER}  # integrity marks never leave the backend
     # decision 1A: the candidate's name (the room transcript's speaker) never leaves the backend; a copy, ctx is not changed
     sent["transcript"] = [{**ln, "speaker": None} if isinstance(ln, dict) and ln.get("role") == "candidate" else ln
                           for ln in ctx.get("transcript") or []]
