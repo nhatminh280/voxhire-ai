@@ -24,7 +24,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, event, select, text
+from sqlalchemy.orm import Session
 
 from . import bank, config, evaluator, events, mail, runner, security
 from .db import db_session
@@ -877,7 +878,8 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 #   as its first locking statement, before any write (plain reads may come first: oa_submit's load, the grading's
 #   evidence). It has to be an explicit lock: a flush writes `cases` before `sessions` whatever the order of the
 #   assignments, and an autoflush can write `sessions` first, so the flush alone gives no order. lock_session checks
-#   that nothing is pending when it is called (raises with config.STRICT_LOCKS, as in the tests; logs otherwise).
+#   that nothing is pending, and that nothing was flushed in the transaction, when it is called (raises with
+#   config.STRICT_LOCKS, as in the tests; logs otherwise).
 # - Event rows are locked only after that (by a flush: reviews, the finish, the store), or alone, one row and nothing
 #   else held (the room's late "end", a thumbnail count).
 # - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag; `oa_state`: the
@@ -901,23 +903,46 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 SESSION_LOCK = {"key_share": True}
 
 
+# lock_session's guard against a write already flushed before it (an explicit flush, or a query that autoflushed):
+# nothing is pending by then, so each db session marks a flush made before its first lock_session, until the
+# transaction ends
+@event.listens_for(Session, "after_flush")
+def _flushed_before_lock(db, _ctx):
+    if not db.info.get("locked"):
+        db.info["flushed_unlocked"] = True
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _lock_marks_end(db, tx):
+    if tx.parent is None:  # the commit / rollback of the whole transaction, not a savepoint
+        db.info.pop("locked", None)
+        db.info.pop("flushed_unlocked", None)
+
+
 def lock_session(db, sid: str, case: bool = True) -> PhaseSession | None:
     """The session row, re-read and locked until the commit, with its case row locked (and re-read) first unless
     case=False: one HR review, grading write or check step of a session at a time, each seeing what the one before it
     committed. Call it as the transaction's first locking statement, before any change (see SESSION_LOCK): a pending
-    change could be flushed by its first SELECT, before the locks. That raises with config.STRICT_LOCKS (the tests) and
-    is only logged otherwise, so a missed caller in production keeps today's behaviour instead of failing every call."""
+    change could be flushed by its first SELECT, before the locks, and one already flushed was written before them.
+    Both raise with config.STRICT_LOCKS (the tests) and are only logged otherwise, so a missed caller in production
+    keeps today's behaviour instead of failing every call."""
     pending = len(db.new) + len(db.dirty) + len(db.deleted)
     if pending:
         logger.warning("lock_session with %d pending change(s) for session %s", pending, sid)
         if config.STRICT_LOCKS:
             raise RuntimeError("lock_session called with pending changes (see SESSION_LOCK)")
+    if db.info.get("flushed_unlocked"):
+        logger.warning("lock_session after a write flushed in its transaction for session %s", sid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_session called after a write was flushed (see SESSION_LOCK)")
     if case:
         cid = db.scalar(select(PhaseSession.case_id).where(PhaseSession.id == sid))
         if cid is None:
             return None
         db.get(Case, cid, with_for_update=SESSION_LOCK, populate_existing=True)
-    return db.get(PhaseSession, sid, with_for_update=SESSION_LOCK, populate_existing=True)
+    s = db.get(PhaseSession, sid, with_for_update=SESSION_LOCK, populate_existing=True)
+    db.info["locked"] = True  # a flush from now on follows the order
+    return s
 
 
 def _refresh_from_live(db, s: PhaseSession) -> bool:
