@@ -861,24 +861,35 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 #   1. the case row, 2. the session row, 3. event rows.
 # - Every transaction that writes the case row and a session row (HR reviews, the check's finish, the grading's two
 #   writes, the evaluation PUT, invite, skip, OA submit), and the check's store step, takes 1 then 2 with `lock_session`
-#   as its first statement. It has to be an explicit lock: a flush writes `cases` before `sessions` whatever the order
-#   of the assignments, and an autoflush can write `sessions` first, so the flush alone gives no order.
+#   as its first locking statement, before any write (plain reads may come first: oa_submit's load, the grading's
+#   evidence). It has to be an explicit lock: a flush writes `cases` before `sessions` whatever the order of the
+#   assignments, and an autoflush can write `sessions` first, so the flush alone gives no order. lock_session checks
+#   that nothing is pending when it is called (raises with config.STRICT_LOCKS, as in the tests; logs otherwise).
 # - Event rows are locked only after that (by a flush: reviews, the finish, the store), or alone, one row and nothing
 #   else held (the room's late "end", a thumbnail count).
-# - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag) lock it alone
-#   (`case=False`) and never take the case row after it; writers of the case row only (scorecard, roll-up, decisions)
-#   lock nothing else.
+# - Writers of the session row only (`live`: the room's checklist and scratch, the job's flag; `oa_state`: the
+#   candidate's answer / code / run saves and HR's extend) lock it alone (`case=False`), re-read the column under the
+#   lock and change only their own keys, and never take the case row after it; writers of the case row only
+#   (scorecard, roll-up, decisions) lock nothing else.
 # FOR NO KEY UPDATE, not FOR UPDATE, on both rows: an INSERT that references a row (an integrity event, a scorecard, a
 # participant -> the session; a case decision -> the case) takes FOR KEY SHARE on it, which NO KEY UPDATE lets through,
 # so the candidate's events never wait for a lock holder. No lock is held across a slow call: the grading commits its
-# "checking" flag before the LLM call and locks again to write; OA submit runs the code before it locks.
+# "checking" flag before the LLM call and locks again to write; OA submit and the candidate's Run run the code before
+# they lock; invite commits before it sends its mails.
 SESSION_LOCK = {"key_share": True}
 
 
 def lock_session(db, sid: str, case: bool = True) -> PhaseSession | None:
     """The session row, re-read and locked until the commit, with its case row locked (and re-read) first unless
     case=False: one HR review, grading write or check step of a session at a time, each seeing what the one before it
-    committed. Call it as the transaction's first statement, before any change (see SESSION_LOCK)."""
+    committed. Call it as the transaction's first locking statement, before any change (see SESSION_LOCK): a pending
+    change could be flushed by its first SELECT, before the locks. That raises with config.STRICT_LOCKS (the tests) and
+    is only logged otherwise, so a missed caller in production keeps today's behaviour instead of failing every call."""
+    pending = len(db.new) + len(db.dirty) + len(db.deleted)
+    if pending:
+        logger.warning("lock_session with %d pending change(s) for session %s", pending, sid)
+        if config.STRICT_LOCKS:
+            raise RuntimeError("lock_session called with pending changes (see SESSION_LOCK)")
     if case:
         cid = db.scalar(select(PhaseSession.case_id).where(PhaseSession.id == sid))
         if cid is None:
