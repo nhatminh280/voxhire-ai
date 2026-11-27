@@ -494,7 +494,8 @@ def ai_decision(sid: str, body: AiDecisionIn, a: Actor = Depends(require_hr), db
         db.commit()
     if resched:  # after the commit, as invite: no row is written (so none locked) while SMTP runs
         with db.no_autoflush:
-            sv.mail_candidate(db, s, "reschedule", link=sv.candidate_url(s))
+            # reschedule.*.txt reads `reason` (StrictUndefined); hr_decision carries none (contract 5.1)
+            sv.mail_candidate(db, s, "reschedule", link=sv.candidate_url(s), reason="")
         db.commit()
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s)
