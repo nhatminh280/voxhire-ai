@@ -35,8 +35,8 @@ def get_case(db, cid: str) -> Case:
     return c
 
 
-def get_session(db, sid: str, lock: bool = False) -> PhaseSession:
-    s = sv.lock_session(db, sid) if lock else db.get(PhaseSession, sid)
+def get_session(db, sid: str, lock: bool = False, case: bool = True) -> PhaseSession:
+    s = sv.lock_session(db, sid, case=case) if lock else db.get(PhaseSession, sid)
     if not s:
         raise HTTPException(404, "session_not_found")
     return s
@@ -333,7 +333,9 @@ class TimelineIn(BaseModel):
 
 @router.put("/sessions/{sid}/schedule")
 def change_timeline(sid: str, body: TimelineIn, db=Depends(get_db)):
-    s = get_session(db, sid)
+    # the session row alone, re-read under its lock: a candidate start (or another HR action) that commits first is
+    # seen, and refused below like any running phase
+    s = get_session(db, sid, lock=True, case=False)
     sv.ensure_case_open(s.case)
     if s.status != "invited":
         raise HTTPException(409, "not_invited")
@@ -356,7 +358,7 @@ def change_timeline(sid: str, body: TimelineIn, db=Depends(get_db)):
 
 @router.post("/sessions/{sid}/cancel")
 def cancel(sid: str, db=Depends(get_db)):
-    s = get_session(db, sid)
+    s = get_session(db, sid, lock=True, case=False)  # as in change_timeline
     if s.status != "invited":
         raise HTTPException(409, "not_invited")
     s.status = "canceled"
