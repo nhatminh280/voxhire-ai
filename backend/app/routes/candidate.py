@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from .. import bank, config, evaluator, events, runner
+from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
 from ..entities import Answer, PhaseSession, RescheduleRequest, log, now
@@ -76,7 +77,8 @@ def entry(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
             "candidate_name": c.candidate_name, "position": c.position, "language": c.language, "company": config.COMPANY_NAME,
             "duration_min": s.duration_min, "window": window(s), "consented": s.consent_at is not None,
             "proctoring": proctoring, "ai_vision": proctoring != "off" and sv.ai_assist(s), "retention_days": config.RETENTION_DAYS,
-            "can_reschedule": reschedule_allowed(db, s)[0], "case_completed": bool(c.completed_at)}
+            "can_reschedule": reschedule_allowed(db, s)[0], "case_completed": bool(c.completed_at),
+            "voice": orch.is_voice(s)}
 
 
 class ConsentIn(BaseModel):
@@ -237,8 +239,11 @@ def screening_start(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     s = candidate_session(sid, a, db)
     if s.type != "screening" or s.mode != "ai_led":
         raise HTTPException(409, "not_ai_screening")
+    if orch.is_voice(s):
+        raise HTTPException(409, "voice_mode")  # this phase runs in the LiveKit room (ScreeningVoice)
     if s.status == "invited":
         require_started_ok(s)
+        orch.lock_web_speech(s)
         s.status, s.started_at = "in_progress", now()
         log(db, "screening_started", s.case_id, s.id, actor="candidate")
         db.commit()
@@ -302,7 +307,7 @@ def screening_answer(sid: str, body: ScreeningAnswerIn, a: Actor = Depends(actor
         elif slack < 2:
             reason = "time_guard"
         else:
-            followup = evaluator.followup(q, body.text, s.case.language)
+            followup = evaluator.followup(q, body.text, s.case.language, position=s.case.position)
             reason = None if followup else "answer_covers_expected"
         if followup:
             live["followups"] = used + 1
@@ -325,6 +330,44 @@ def screening_end(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     sv.start_post_session(s.id, wait_s=2)
     return {"ok": True}
+
+
+# ─── Phase 2 AI mode by voice (#15/#16): the LiveKit room + the Orchestrator ───
+# The room token comes from POST /api/room/:sid/livekit (it creates the Orchestrator session and dispatches the worker).
+
+def _voice_session(sid: str, a: Actor, db) -> PhaseSession:
+    s = candidate_session(sid, a, db)
+    if not orch.is_voice(s) or not orch.state_of(s).get("sid"):
+        raise HTTPException(409, "not_voice_screening")
+    return s
+
+
+@router.get("/{sid}/screening/voice")
+def voice_status(sid: str, a: Actor = Depends(actor), db=Depends(get_db)):
+    """Phase status, AI state, progress and deadline — nothing HR-only (contract 4.2)."""
+    return orch.candidate_view(_voice_session(sid, a, db))
+
+
+class PrecheckIn(BaseModel):
+    passed: bool
+    detail: str = Field(default="", max_length=200)
+
+
+@router.post("/{sid}/screening/voice/precheck")
+def voice_precheck(sid: str, body: PrecheckIn, a: Actor = Depends(actor), db=Depends(get_db)):
+    """The mic check of the room page. 409 ai_not_ready until the worker has seen the candidate (the page retries)."""
+    s = _voice_session(sid, a, db)
+    db.refresh(s, with_for_update=True)
+    try:
+        state = orch.precheck(s, body.passed, body.detail)
+    except orch.OrchError as e:
+        raise orch.unavailable(e)
+    db.commit()
+    if state == "scheduled":
+        raise HTTPException(409, "ai_not_ready")
+    log(db, "voice_precheck", s.case_id, s.id, actor="candidate", passed=body.passed)
+    db.commit()
+    return orch.candidate_view(s)
 
 
 # ─── reschedule requests (SOW-02 §2.4) ───────────────────────────────────────

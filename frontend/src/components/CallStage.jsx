@@ -91,7 +91,7 @@ export function useData(room, topic, fn) {
   }, [room, topic])
 }
 
-export const isCandidate = (p) => p?.identity === 'candidate'
+export const isCandidate = (p) => p?.identity === 'candidate' || !!p?.identity?.startsWith('candidate-')
 export const remotes = (room) => (room ? [...room.remoteParticipants.values()] : [])
 
 function Tile({ p, local, big, label }) {

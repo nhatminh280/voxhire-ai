@@ -10,6 +10,6 @@ export const fromLocalInput = (v) => new Date(new Date(v + ':00Z').getTime() - 7
 export const KIND_LABEL = {
   gaze_away: 'Looked away', multiple_faces: 'Another face', phone_detected: 'Phone visible', tab_switch: 'Left the page',
   secondary_monitor: 'Second screen', device_change: 'Device changed', key_shortcut: 'Shortcut', paste_large: 'Large paste',
-  detection_unsupported: 'Not checked',
+  detection_unsupported: 'Not checked', other_voice: 'Other voice', code_paste: 'Code pasted',
 }
 export const LANG_LABEL = { python: 'Python', javascript: 'JavaScript', java: 'Java', cpp: 'C++' }
