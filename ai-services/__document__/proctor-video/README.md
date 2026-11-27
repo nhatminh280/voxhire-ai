@@ -42,8 +42,10 @@ hoặc chồng / cách trong 2 s, đợt trình duyệt vừa được xem: hế
 `counted=False` và ghi `duplicate_of`. Ví dụ: trình duyệt `multiple_faces` 200-204, server 203-260 (lưu là trùng); HR bỏ qua đợt 4 s ->
 đợt server 57 s được tính; HR bỏ "bỏ qua" -> đợt server lại là trùng, khoảnh khắc đó chỉ đếm một lần. Trạng thái HR trên dòng server giữ
 nguyên. Dòng lưu trước khi có `server_counted` không được xét lại. Khi job xong, backend xét lại lần nữa với mọi đợt trình duyệt (một lần
-HR xem lưu đúng lúc job đang ghi vẫn được tính). Hai lần HR xem cùng một phiên chạy lần lượt (khoá dòng phiên). Mỗi lần HR xem, phần
-integrity của report được tính lại từ report đang lưu (không ghi đè điểm của một lần chấm lại vừa xong) và luôn phát `integrity_updated`.
+HR xem lưu đúng lúc job đang ghi vẫn được tính). Hai lần HR xem cùng một phiên chạy lần lượt; mọi bước ghi cùng hồ sơ / phiên (HR xem,
+chấm, job) khoá theo một thứ tự duy nhất (dòng hồ sơ, dòng phiên, rồi dòng đợt), nên không có deadlock, và bước chấm không giữ khoá trong
+lúc gọi LLM. Mỗi lần HR xem, phần integrity của report được tính lại từ report đang lưu (không ghi đè điểm của một lần chấm lại vừa xong)
+và luôn phát `integrity_updated`; bước chấm cũng tính lại phần này lúc ghi report.
 Phép đo OEP dưới đây chỉ chạy luật server, không có đợt trình duyệt, nên chưa thấy tác dụng của bước này.
 
 **Chạy lại trên 5 video với mặc định mới** (`runs/2026-11-27-c-mac-dinh.json` pha `oa`, `runs/2026-11-27-c-phong-van.json` pha
