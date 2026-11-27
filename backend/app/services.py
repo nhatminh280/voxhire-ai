@@ -642,16 +642,15 @@ def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | N
 
     A `_twin_kind` browser event overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or, for a counted
     one, either event starting inside the other or within SERVER_DEDUP_PAD_S after the other's end (one side closed its
-    episode early, the other kept its own open); the largest overlap wins. A browser event HR dismissed never absorbs
-    one (the server row counts and HR reviews it). Used by the job and again after every HR review (`recheck_server_duplicates`)."""
+    episode early, the other kept its own open); the largest overlap wins, a tie goes to the earlier start (then the
+    smaller id), whatever the order of `browser`. A browser event HR dismissed never absorbs one (the server row counts
+    and HR reviews it). Used by the job and again after every HR review (`recheck_server_duplicates`)."""
     kind = ne.get("kind")
     if kind not in SERVER_DEDUP_KINDS:
         return None
     s0, s1 = float(ne["start_ts"]), float(ne["end_ts"])
     best, best_share = None, -1.0
-    for b in browser:
-        if not _twin_kind(kind, b):
-            continue
+    for b in sorted((b for b in browser if _twin_kind(kind, b)), key=lambda b: (ts(b.started_at), str(b.id or ""))):
         if b.review_status == "dismissed":
             continue
         b0 = ts(b.started_at)
