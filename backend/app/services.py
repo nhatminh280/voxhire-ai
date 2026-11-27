@@ -423,7 +423,7 @@ def run_post_session(sid: str, wait_s: float = 0):
         time.sleep(wait_s)  # let the last transcript lines / chunks arrive
     try:
         with db_session() as db:
-            s = db.get(PhaseSession, sid)
+            s = lock_session(db, sid)  # case row, then session row (see SESSION_LOCK); held for a few ms
             if s is None:
                 return
             # once per session: a re-evaluate or another scorecard keeps the earlier check (late parts go through
@@ -434,6 +434,7 @@ def run_post_session(sid: str, wait_s: float = 0):
                 checking = "server_proctor" not in live and not live.get("server_checking")
             if checking:  # the report says "server check running" from its first moment
                 s.live = _checking_live(s.live or {})
+            db.commit()  # before the LLM call: the flag is visible at once, and no row lock is held while it runs
             try:
                 ctx = evidence_ctx(db, s)
                 rep = evaluator.evaluate({**ctx, "session_id": s.id, "jd_text": s.case.jd_text}) if ai_assist(s) else evaluator.manual(ctx)
@@ -443,7 +444,15 @@ def run_post_session(sid: str, wait_s: float = 0):
                 rep = {"version": 2, "session_type": s.type, "mode": s.mode, "source": "fallback", "score": score,
                        "overall_score": score, "summary": f"AI evaluation unavailable ({e}).", "items": [],
                        "strengths": [], "concerns": [], "integrity": None, "integrity_note": ""}
+            # the write locks again, in the same order: it waits for a review / the check's finish in flight and sees
+            # what they committed during the LLM call; the integrity part is computed again from the rows as they are
+            # now, not from the events read before the call
+            s = lock_session(db, sid)
+            if s is None:
+                return
             s.report = rep
+            if rep.get("integrity") is not None:  # the fallback report keeps None
+                _refresh_from_live(db, s)
             if s.status == "evaluating":
                 s.status = "done"
             touch(s.case)
