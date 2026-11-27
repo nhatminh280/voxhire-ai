@@ -599,12 +599,11 @@ def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
     if not e or e.session_id != sid:
         raise HTTPException(404, "not_found")
     e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
-    changed = sv.after_integrity_review(db, s, [e])  # server duplicates decided again, report integrity recomputed
+    sv.after_integrity_review(db, s, [e])  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     log(db, "integrity_review", s.case_id, sid, event=eid, status=body.review_status)
     db.commit()
-    if changed:
-        events.publish("integrity_updated", case_id=s.case_id, session_id=sid)
+    events.publish("integrity_updated", case_id=s.case_id, session_id=sid)  # always: the counts / block moved
     sv.schedule_rollup(s.case_id)
     return sv.event_dict(e)
 
@@ -624,11 +623,10 @@ def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db)):
                                                         IntegrityEvent.kind == body.kind)))
     for e in rows:
         e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
-    changed = sv.after_integrity_review(db, s, rows)  # server duplicates decided again, report integrity recomputed
+    sv.after_integrity_review(db, s, rows)  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     db.commit()
-    if changed:
-        events.publish("integrity_updated", case_id=s.case_id, session_id=sid)
+    events.publish("integrity_updated", case_id=s.case_id, session_id=sid)  # as in review_event
     sv.schedule_rollup(s.case_id)
     return {"updated": len(rows)}
 

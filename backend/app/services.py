@@ -860,7 +860,7 @@ def lock_session(db, sid: str) -> PhaseSession | None:
 def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) -> int:
     """What every HR review runs before its commit: the server duplicates are decided again and the report's integrity
     part is recomputed (with the server check's own flag and not_checked list). Returns how many server events changed;
-    the caller publishes integrity_updated after the commit when it is more than 0."""
+    the caller publishes integrity_updated after the commit (always, so other open HR tabs reload)."""
     db.flush()
     n = recheck_server_duplicates(db, s.id, reviewed)
     if n:
