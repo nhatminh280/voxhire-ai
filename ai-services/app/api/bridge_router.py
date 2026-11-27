@@ -154,7 +154,8 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
     taken for the whole budget) or "timeout" (the analysis ran out of time after waiting in the queue; the backend
     retries both later), "too_slow" (it got the worker with at least 90 % of the budget left and still ran out of time:
     not retried), "proctor_analyze_unavailable" for a crash of the worker or an error (the backend records "not
-    checked"). The budget, queue time included, is `analyze_budget_s`. The analysis runs in one spawned worker process, one at a time.
+    checked"). The budget, queue time included, is `analyze_budget_s`. The analysis runs in one spawned worker process,
+    one at a time.
 
     `episode_id` is stable only for the same event start (to 0.1 s): when more parts arrive, the gaze baseline can move
     and shift an event's start, which gives it a new `episode_id`. The backend must replace the earlier server events of the
