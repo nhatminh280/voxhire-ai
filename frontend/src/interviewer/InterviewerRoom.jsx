@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { RoomEvent } from 'livekit-client'
 import { client, errText } from '../lib/api.js'
 import { fmtClock, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { PHASE_TITLE } from '../lib/phase.js'
@@ -106,6 +107,77 @@ function Checklist({ questions, asked, onToggle, readOnly }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+const AI_STATE = {
+  scheduled: 'waiting for the candidate', precheck: 'mic check', in_qa: 'questions', in_closing: "candidate's questions",
+  disconnected: 'candidate left — waiting', awaiting_hr: 'paused — HR decides', evaluating: 'grading', completed: 'graded',
+  failed: 'failed — HR decides', canceled: 'canceled',
+}
+const HRQ_STATUS = { queued: 'queued', asked: 'asked', not_reached: 'not reached' }
+
+/** Phase 2 AI-led by voice, HR side (#16): the AI's state and progress, HR's own questions, notices. */
+function VoicePanel({ api, sid, voice, questions, room, isHr }) {
+  const toast = useToast()
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [live, setLive] = useState(null) // ui:hr_questions items from the worker (HR-only channel)
+  useNow()
+  // The worker publishes its HR-only messages without a topic (undefined or "" depending on the SDK), so not via useData.
+  useEffect(() => {
+    if (!room) return undefined
+    const dec = new TextDecoder()
+    const h = (payload, p, _kind, topic) => {
+      if (topic || !p?.identity?.startsWith('agent-')) return
+      try {
+        const m = JSON.parse(dec.decode(payload))
+        if (m.type === 'ui:hr_questions') setLive(m.items || [])
+        // ui:proctor_* are ignored: Phase 2 is not proctored (C7, #18)
+      } catch { /* not JSON */ }
+    }
+    room.on(RoomEvent.DataReceived, h)
+    return () => room.off(RoomEvent.DataReceived, h)
+  }, [room])
+  const progress = voice?.progress
+  const cur = (progress?.parts || []).find((x) => x.status === 'current')
+  const left = progress?.deadline ? progress.deadline - Date.now() / 1000 : null
+  const add = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const r = await api.post(`/room/${sid}/hr-questions`, { text })
+      setText('')
+      if (r.hr_questions) setLive(r.hr_questions)
+      toast('Question queued — the AI asks it after the current one')
+    } catch (er) {
+      const why = er.detail?.rejected?.[0]?.reason || er.detail?.rejected?.[0] || errText(er)
+      toast(`Not added: ${typeof why === 'string' ? why : JSON.stringify(why)}`, true)
+    } finally { setBusy(false) }
+  }
+  const mine = live || Object.entries(voice?.hr_questions || {}).map(([id, t]) => ({ id, text: t, status: 'queued' }))
+  return (
+    <section className="col gap-8">
+      <div className="row"><span className="caps">AI interviewer</span><span className="spacer" />
+        <Pill tone={voice?.state === 'awaiting_hr' || voice?.state === 'failed' ? 'danger' : 'ai'} dot live={['in_qa', 'in_closing'].includes(voice?.state)}>{AI_STATE[voice?.state] || voice?.state || 'not started'}</Pill></div>
+      {cur && <div className="small muted">{cur.phase === 'closing' ? "Candidate's questions" : cur.index ? `Question ${cur.index} of ${cur.total}` : 'Greeting'}{left != null && left > 0 && ` · ${mmss(left)} left`}{voice?.timer_warning === '2m_left' && ' · 2 minutes left'}</div>}
+      <ul className="checklist">
+        {questions.map((q, i) => (
+          <li key={q.id} className={(cur?.phase === 'qa' && i < (cur.index || 0) - 1) || cur?.phase === 'closing' ? 'done' : ''}>
+            <span className="label-mono-sm muted">Q{i + 1}</span> {q.text}{q.must_ask && <> <Pill tone="human">must ask</Pill></>}
+          </li>
+        ))}
+      </ul>
+      {isHr && <>
+        <div className="caps mt-8">Your questions ({mine.length}/5)</div>
+        {mine.map((q) => <div key={q.id} className="small row gap-8"><Pill tone="dim">{HRQ_STATUS[q.status] || q.status}</Pill><span className="grow">{q.text}</span></div>)}
+        <form className="col gap-8" onSubmit={add}>
+          <textarea className="textarea" rows={2} maxLength={500} placeholder="Add a question for the AI to ask" value={text} onChange={(e) => setText(e.target.value)} disabled={busy || !['in_qa', 'precheck', 'scheduled'].includes(voice?.state)} />
+          <Button size="sm" variant="primary" loading={busy} disabled={text.trim().length < 3 || mine.length >= 5 || !['in_qa', 'precheck', 'scheduled'].includes(voice?.state)}>Add question</Button>
+        </form>
+      </>}
+      {voice?.notices?.length > 0 && <div className="col gap-4 mt-8">{voice.notices.slice(-4).map((n, i) => <div key={i} className="small muted">{n.ts ? fmtClock(new Date(n.ts * 1000).toISOString()) : ''} · {n.message || n.kind}</div>)}</div>}
+    </section>
   )
 }
 
@@ -224,7 +296,8 @@ export default function InterviewerRoom({ sid, token, onInvalid }) {
   useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id) }, [load])
 
   const s = info?.session
-  const callPhase = s && !(s.type === 'oa' || (s.type === 'screening' && s.mode === 'ai_led'))
+  const voice = s?.type === 'screening' && s?.mode === 'ai_led' ? s.voice : null // AI-led by voice: HR listens in the room
+  const callPhase = s && (!!voice?.session_id || !(s.type === 'oa' || (s.type === 'screening' && s.mode === 'ai_led')))
   const hidden = !!info?.me?.hidden
   const phase3 = s?.type === 'interview'
   const ended = s && ENDED.includes(s.status)
@@ -316,7 +389,7 @@ export default function InterviewerRoom({ sid, token, onInvalid }) {
         <div className="spacer" />
         {running ? <span className="timer" title="Time since the call started">{dur(s.started_at, null)}</span> : <Pill tone="human">waiting for the candidate</Pill>}
         <span className="label-mono-sm muted-2">{s.duration_min} min planned</span>
-        {!readOnly && <Button variant="danger" disabled={!running} onClick={() => setConfirmEnd(true)}>End interview</Button>}
+        {!readOnly && !voice && <Button variant="danger" disabled={!running} onClick={() => setConfirmEnd(true)}>End interview</Button>}
       </header>
       <div className="room">
         <aside className="room-side">
@@ -332,7 +405,8 @@ export default function InterviewerRoom({ sid, token, onInvalid }) {
               </>}
             </section>
           )}
-          {s.type === 'screening' && (
+          {voice && <VoicePanel api={api} sid={sid} voice={info.voice || voice} questions={info.questions || []} room={room} isHr={!!info.voice} />}
+          {s.type === 'screening' && !voice && (
             <section className="col gap-8">
               <div className="row"><span className="caps">Questions</span><span className="spacer" /><span className="label-mono-sm muted">{Object.keys(info.asked).length} / {info.questions.length} asked</span></div>
               <Checklist questions={info.questions} asked={info.asked} onToggle={toggleAsked} readOnly={readOnly} />
@@ -351,7 +425,7 @@ export default function InterviewerRoom({ sid, token, onInvalid }) {
               {room && !readOnly && <WorkspaceButton ws={ws} setWs={setWs} />}
             </CallControls>
             {error && state !== 'error' && <div className="alert warn"><span>{error}</span></div>}
-          </> : <Empty>This phase has no call. {s.type === 'oa' ? 'The integrity feed below updates live.' : ''}</Empty>}
+          </> : <Empty>{voice ? 'The AI screening has not started yet — the call opens when the candidate joins.' : <>This phase has no call. {s.type === 'oa' ? 'The integrity feed below updates live.' : ''}</>}</Empty>}
           {both && <Segmented value={tab} onChange={setTab} options={[['problem', 'Problem notepad'], ['workspace', 'Workspace']]} />}
           {showProblem && (
             <div className="work-split">
