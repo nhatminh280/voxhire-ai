@@ -191,7 +191,8 @@ class AskedIn(BaseModel):
 
 @router.put("/{sid}/questions/{qid}/asked")
 def asked(sid: str, qid: str, body: AskedIn, a: Actor = Depends(actor), db=Depends(get_db)):
-    s = load(sid, a, db, ("hr", "interviewer"))
+    load(sid, a, db, ("hr", "interviewer"))
+    s = sv.lock_session(db, sid, case=False)  # `live` is rewritten whole: re-read under the lock (the check's flag)
     live = dict(s.live or {})
     am = dict(live.get("asked", {}))
     if body.asked:
@@ -506,6 +507,7 @@ def save_scratch(sid: str, body: ScratchIn, a: Actor = Depends(actor), db=Depend
         raise HTTPException(409, "no_workspace_in_oa")
     if body.tool not in ("editor", "whiteboard"):
         raise HTTPException(422, "bad_tool")
+    s = sv.lock_session(db, sid, case=False)  # as in asked
     live = dict(s.live or {})
     ws = dict(live.get("scratch", {}))
     ws[body.tool] = {"text": body.text, "language": body.language, "by": who(a, db)[1], "at": now().isoformat()}

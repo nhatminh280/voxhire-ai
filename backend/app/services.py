@@ -550,7 +550,7 @@ def _part_view(p: RecordingPart) -> dict:
 
 def _server_proctor_pass(sid: str, poll_s: float, wait_s: float) -> None:
     with db_session() as db:
-        s = db.get(PhaseSession, sid)
+        s = lock_session(db, sid, case=False)  # `live` is rewritten whole below: no other writer in between
         if s is None:
             return
         if not server_proctor_enabled(s):
