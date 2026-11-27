@@ -31,9 +31,18 @@ in-sample)"). **Mọi số dưới đây đo trên chính 5 người dùng để
 Thêm (backend, không phải luật): đợt server `gaze_away`/`face_absent`/`multiple_faces` trùng ≥ 50 % với đợt trình duyệt cùng loại
 (hoặc `face_absent` với `gaze_away` lý do `no_face`), hoặc, với đợt trình duyệt đang được tính, đợt này bắt đầu bên trong đợt kia hay trong
 2 s (`check_pad_s`) sau khi đợt kia kết thúc (xét cả hai chiều: server bắt đầu trong / ngay sau đợt trình duyệt, hoặc trình duyệt bắt đầu
-trong / ngay sau đợt server), **không được tính lần hai** (`details.duplicate_of`; vẫn hiện trong danh sách). Đợt trình duyệt HR đã bỏ qua
-(`dismissed`) không bao giờ "nuốt" đợt server: đợt server vẫn được tính để HR xem lại. Dòng của trình duyệt không bao giờ bị sửa. Phép đo
-OEP dưới đây chỉ chạy luật server, không có đợt trình duyệt, nên chưa thấy tác dụng của bước này.
+trong / ngay sau đợt server), **không được tính lần hai** (`details.duplicate_of`; vẫn hiện trong danh sách). Khi hai đợt trình duyệt
+chồng như nhau, đợt bắt đầu sớm hơn thắng. Đợt trình duyệt HR đã bỏ qua (`dismissed`) không bao giờ "nuốt" đợt server: đợt server khi đó
+được tính theo giá trị riêng của nó (một đợt server vốn không tính, như `face_absent` tạm thời, vẫn không tính) để HR xem lại. Job không
+bao giờ đổi `counted` hay trạng thái HR của dòng trình duyệt (chỉ ghi thêm `server_check` vào `details`).
+
+Quyết định trùng **được xét lại mỗi lần HR xem** (sửa một đợt hoặc xem hàng loạt theo loại). Job lưu giá trị riêng của detector vào
+`details.server_counted`. Sau khi lưu trạng thái HR, backend chạy lại cùng luật (`_browser_twin`) cho các đợt server (không `stale`) trỏ tới,
+hoặc chồng / cách trong 2 s, đợt trình duyệt vừa được xem: hết trùng thì `counted = server_counted` và bỏ `duplicate_of`; trùng lại thì
+`counted=False` và ghi `duplicate_of`. Ví dụ: trình duyệt `multiple_faces` 200-204, server 203-260 (lưu là trùng); HR bỏ qua đợt 4 s ->
+đợt server 57 s được tính; HR bỏ "bỏ qua" -> đợt server lại là trùng, khoảnh khắc đó chỉ đếm một lần. Trạng thái HR trên dòng server giữ
+nguyên. Dòng lưu trước khi có `server_counted` không được xét lại. Mỗi lần HR xem, phần integrity của report được tính lại; có dòng server
+đổi thì phát `integrity_updated`. Phép đo OEP dưới đây chỉ chạy luật server, không có đợt trình duyệt, nên chưa thấy tác dụng của bước này.
 
 **Chạy lại trên 5 video với mặc định mới** (`runs/2026-11-27-c-mac-dinh.json` pha `oa`, `runs/2026-11-27-c-phong-van.json` pha
 `interview`; cache đặc trưng trích lại từ đầu, và chạy lại mặc định cũ cho lại đúng 28/93 và 5,07 của vòng 1b):
