@@ -376,6 +376,8 @@ def oa_submit(db, s: PhaseSession, auto: bool):
         return
     graded = {k: st[k] for k in ("answers", "drafts", "language") if k in st}  # the answers that were graded
     # merged into oa_state as it is under the lock: a Run counted or an extend committed meanwhile is kept
+    runs = (s.oa_state or {}).get("runs") or {}  # and the result counts that Run too (the count read under the lock)
+    result = {**result, "coding": [{**c, "runs": runs.get(c["task_id"], c["runs"])} for c in result["coding"]]}
     st = {**(s.oa_state or {}), **graded, "submitted_at": now().isoformat(), "auto": auto, "result": result}
     s.oa_state = st
     s.status, s.ended_at = "evaluating", now()
