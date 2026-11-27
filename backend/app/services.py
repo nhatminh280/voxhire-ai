@@ -888,9 +888,14 @@ def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> i
 #   under orchestrator.phase_guard (in-process, always taken before any row lock). The AI reschedule mails after commit.
 # FOR NO KEY UPDATE, not FOR UPDATE, on both rows: an INSERT that references a row (an integrity event, a scorecard, a
 # participant -> the session; a case decision -> the case) takes FOR KEY SHARE on it, which NO KEY UPDATE lets through,
-# so the candidate's events never wait for a lock holder. No lock is held across a slow call: the grading commits its
-# "checking" flag before the LLM call and locks again to write; OA submit and the candidate's Run run the code before
-# they lock; invite commits before it sends its mails.
+# so the candidate's events never wait for a lock holder. No lock is held across a slow call (LLM, code runner,
+# Orchestrator, LiveKit, SMTP): the grading commits its "checking" flag before the LLM call and locks again to write;
+# OA submit and the candidate's Run run the code before they lock; the voice routes use outside_row_lock; invite,
+# reschedule, cancel, the AI reschedule, the request decline and the interviewer resend commit their change before
+# they mail (under no_autoflush), then write the mail statuses (session, participant rows) in a second short
+# transaction. The only rows held are ones the transaction just INSERTed (a new interviewer mailed by
+# add-interviewers, the candidate's reschedule request, a Web Speech answer before its follow-up) with the FOR KEY
+# SHARE that takes on their parent, which no writer here waits for.
 SESSION_LOCK = {"key_share": True}
 
 

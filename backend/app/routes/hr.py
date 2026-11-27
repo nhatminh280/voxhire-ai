@@ -343,10 +343,12 @@ def change_timeline(sid: str, body: TimelineIn, db=Depends(get_db)):
         r = db.get(RescheduleRequest, body.request_id)
         if r and r.session_id == s.id and r.status == "open":
             r.status, r.resolved_at = "accepted", now()
-    if body.notify:
-        sv.mail_everyone(db, s, "reschedule", reason=body.reason or "")
     log(db, "timeline_changed", s.case_id, s.id, scheduled_at=s.scheduled_at.isoformat(), reason=body.reason)
-    db.commit()
+    db.commit()  # time, link version and request first (as invite): no row is locked while the mails go out
+    if body.notify:
+        with db.no_autoflush:
+            sv.mail_everyone(db, s, "reschedule", reason=body.reason or "")
+        db.commit()  # the session's and participants' mail status
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     overlap = [n.order for n in s.case.sessions if n.order > s.order and n.scheduled_at and sv.aware(n.scheduled_at) <= s.scheduled_at]
     return sv.session_dict(db, s) | {"links": links_dict(s), "overlap_warning": overlap}
@@ -358,11 +360,13 @@ def cancel(sid: str, db=Depends(get_db)):
     if s.status != "invited":
         raise HTTPException(409, "not_invited")
     s.status = "canceled"
-    sv.mail_everyone(db, s, "cancel")
     for r in db.scalars(select(RescheduleRequest).where(RescheduleRequest.session_id == sid, RescheduleRequest.status == "open")):
         r.status, r.resolved_at = "declined", now()
     log(db, "canceled", s.case_id, s.id)
-    db.commit()
+    db.commit()  # as invite: the cancel first, no row locked while the mails go out
+    with db.no_autoflush:
+        sv.mail_everyone(db, s, "cancel")
+    db.commit()  # the session's and participants' mail status
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s)
 
@@ -600,9 +604,11 @@ def resend(sid: str, pid: str, db=Depends(get_db)):
     if not p or p.session_id != sid or p.revoked_at:
         raise HTTPException(404, "not_found")
     sv.rotate_invite(p, s)  # old link dies
+    db.commit()  # as invite: the new token first, the participant row not locked while the mail goes out
     if s.status == "invited":
-        sv.mail_interviewer(db, s, p, "invite")
-    db.commit()
+        with db.no_autoflush:
+            sv.mail_interviewer(db, s, p, "invite")
+        db.commit()  # its mail status
     return links_dict(s)
 
 
@@ -631,8 +637,10 @@ def decline_request(sid: str, rid: str, body: DeclineIn, db=Depends(get_db)):
     if not r or r.session_id != sid or r.status != "open":
         raise HTTPException(404, "not_found")
     r.status, r.resolved_at, r.hr_note = "declined", now(), body.note
-    sv.mail_candidate(db, s, "request_declined", note=body.note or "")
-    db.commit()
+    db.commit()  # as invite: the request row is not locked while the mail goes out
+    with db.no_autoflush:
+        sv.mail_candidate(db, s, "request_declined", note=body.note or "")
+    db.commit()  # the session's mail status
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s)
 
