@@ -313,10 +313,12 @@ def invite(sid: str, body: InviteIn, db=Depends(get_db)):
     for p in s.participants:
         if not p.revoked_at:
             sv.rotate_invite(p, s) if not p.token_nonce else None
-    sv.mail_everyone(db, s, "phase_invite")
     sv.touch(s.case)
     log(db, "invited", s.case_id, s.id, scheduled_at=s.scheduled_at.isoformat())
-    db.commit()
+    db.commit()  # status, link version and tokens; the locks go before SMTP (10 s per mail when it is slow)
+    with db.no_autoflush:  # no row written (locked) while the mails go out: the statuses are flushed at the commit
+        sv.mail_everyone(db, s, "phase_invite")
+    db.commit()  # the session's and participants' mail status (session-only: no case lock needed)
     events.publish("phase_changed", case_id=s.case_id, session_id=s.id)
     return sv.session_dict(db, s) | {"links": links_dict(s)}
 
