@@ -596,9 +596,12 @@ def review_event(sid: str, eid: str, body: ReviewIn, db=Depends(get_db)):
         raise HTTPException(404, "not_found")
     e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
     s = get_session(db, sid)
+    changed = sv.after_integrity_review(db, s, [e])  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     log(db, "integrity_review", s.case_id, sid, event=eid, status=body.review_status)
     db.commit()
+    if changed:
+        events.publish("integrity_updated", case_id=s.case_id, session_id=sid)
     sv.schedule_rollup(s.case_id)
     return sv.event_dict(e)
 
@@ -612,14 +615,17 @@ class BulkReviewIn(BaseModel):
 @router.post("/sessions/{sid}/integrity/review")
 def bulk_review(sid: str, body: BulkReviewIn, db=Depends(get_db)):
     s = get_session(db, sid)
-    n = 0
-    for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid, IntegrityEvent.kind == body.kind)):
+    rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid,
+                                                        IntegrityEvent.kind == body.kind)))
+    for e in rows:
         e.review_status, e.review_note, e.reviewed_at = body.review_status, body.note, now()
-        n += 1
+    changed = sv.after_integrity_review(db, s, rows)  # server duplicates decided again, report integrity recomputed
     sv.touch(s.case)
     db.commit()
+    if changed:
+        events.publish("integrity_updated", case_id=s.case_id, session_id=sid)
     sv.schedule_rollup(s.case_id)
-    return {"updated": n}
+    return {"updated": len(rows)}
 
 
 # ─── bank (SOW-03 §3) ────────────────────────────────────────────────────────

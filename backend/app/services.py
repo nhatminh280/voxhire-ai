@@ -628,23 +628,31 @@ def _overlap_share(a0: float, a1: float, b0: float, b1: float) -> float:
     return max(0.0, inter) / shorter
 
 
+def _twin_kind(kind: str, b: IntegrityEvent) -> bool:
+    """The browser event `b` can repeat a server event of `kind`: the same kind, or a server face_absent against a
+    browser gaze_away with reason "no_face" (the browser's own no-face look-away)."""
+    if kind not in SERVER_DEDUP_KINDS or b.started_at is None:
+        return False
+    return b.kind == kind or (kind == "face_absent" and b.kind == "gaze_away"
+                              and (b.details or {}).get("reason") == "no_face")
+
+
 def _browser_twin(ne: dict, browser: list[IntegrityEvent]) -> IntegrityEvent | None:
     """The browser event that already covers this server event's moment, or None.
 
-    Same kind, or a server face_absent against a browser gaze_away with reason "no_face" (the browser's own no-face
-    look-away), overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or, for a counted one, either event
-    starting inside the other or within SERVER_DEDUP_PAD_S after the other's end (one side closed its episode early, the
-    other kept its own open); the largest overlap wins. A browser event HR dismissed never absorbs one (the server row
-    counts and HR reviews it)."""
+    A `_twin_kind` browser event overlapping by at least SERVER_DEDUP_OVERLAP of the shorter event, or, for a counted
+    one, either event starting inside the other or within SERVER_DEDUP_PAD_S after the other's end (one side closed its
+    episode early, the other kept its own open); the largest overlap wins. A browser event HR dismissed never absorbs
+    one (the server row counts and HR reviews it). Used by the job and again after every HR review (`recheck_server_duplicates`)."""
     kind = ne.get("kind")
     if kind not in SERVER_DEDUP_KINDS:
         return None
     s0, s1 = float(ne["start_ts"]), float(ne["end_ts"])
     best, best_share = None, -1.0
     for b in browser:
-        same = b.kind == kind or (kind == "face_absent" and b.kind == "gaze_away"
-                                  and (b.details or {}).get("reason") == "no_face")
-        if not same or b.started_at is None or b.review_status == "dismissed":
+        if not _twin_kind(kind, b):
+            continue
+        if b.review_status == "dismissed":
             continue
         b0 = ts(b.started_at)
         b1 = ts(b.ended_at) if b.ended_at else b0
@@ -685,9 +693,11 @@ def _store_server_result(sid: str, data: dict) -> list[tuple[str, list[float]]]:
         new_ids = {ne["episode_id"] for ne in data.get("new_events") or []}
         browser = [e for e in rows if (e.details or {}).get("source") != "server"]
         for ne in data.get("new_events") or []:
+            # server_counted: the detector's own value, kept so a review can restore it (`recheck_server_duplicates`)
+            ne = {**ne, "details": {**(ne.get("details") or {}), "server_counted": bool(ne["counted"])}}
             twin = _browser_twin(ne, browser)
             if twin is not None:  # the browser event counts this moment (its server_check carries the confirmation)
-                ne = {**ne, "counted": False, "details": {**(ne.get("details") or {}), "duplicate_of": twin.id}}
+                ne = {**ne, "counted": False, "details": {**ne["details"], "duplicate_of": twin.id}}
             e = _upsert_server_event(db, sid, ne, existing, SEVERITY)
             db.flush()
             existing[ne["episode_id"]] = e
@@ -762,16 +772,83 @@ def _server_proctor_finish(sid: str, not_checked: list[str], coverage: dict) -> 
             s.live = {**(s.live or {}), "server_checking": False,
                       "server_proctor": {"at": iso(now()), "not_checked": not_checked,
                                          "video_s": coverage.get("video_s"), "analyzed_s": coverage.get("analyzed_s")}}
-            if s.report is not None:
-                evs = [event_dict(e) for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid))]
-                block, note = evaluator.integrity_block(evs, server_checking=False, not_checked=not_checked)
-                s.report = {**s.report, "integrity": block, "integrity_note": note}
+            if _refresh_report_integrity(db, s, server_checking=False, not_checked=not_checked):
                 touch(s.case)
             case_id = s.case_id
         events.publish("integrity_updated", case_id=case_id, session_id=sid)
         schedule_rollup(case_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("server proctor: refreshing the report failed: %s", type(e).__name__)
+
+
+def _refresh_report_integrity(db, s: PhaseSession, server_checking: bool, not_checked: list[str]) -> bool:
+    """Recompute the report's integrity part in place from the stored events. False when there is nothing to refresh (no
+    report yet, or a screening phase, which is not proctored)."""
+    if s.report is None or s.type == "screening":
+        return False
+    evs = [event_dict(e) for e in db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == s.id))]
+    block, note = evaluator.integrity_block(evs, server_checking=server_checking, not_checked=not_checked)
+    s.report = {**s.report, "integrity": block, "integrity_note": note}
+    return True
+
+
+def _near(kind: str, s0: float, s1: float, b: IntegrityEvent) -> bool:
+    """The browser event could be this server event's twin: a `_twin_kind`, overlapping or within SERVER_DEDUP_PAD_S."""
+    if not _twin_kind(kind, b):
+        return False
+    b0 = ts(b.started_at)
+    b1 = ts(b.ended_at) if b.ended_at else b0
+    return b0 - SERVER_DEDUP_PAD_S - 1e-9 <= s1 and s0 <= b1 + SERVER_DEDUP_PAD_S + 1e-9
+
+
+def recheck_server_duplicates(db, sid: str, reviewed: list[IntegrityEvent]) -> int:
+    """After HR reviewed events: decide again, with `_browser_twin`, whether each server event that points at, or lies
+    near, a reviewed browser event repeats a browser event's moment (dismissing the twin makes the server event count,
+    un-dismissing it makes it a duplicate again). Only `counted` (back to details.server_counted, the detector's own
+    value, when it is no longer a duplicate) and details.duplicate_of change. Review fields and browser rows are never
+    touched; a stale server event, or one stored before server_counted existed, is left as is. Returns how many
+    changed."""
+    rb = [e for e in reviewed if (e.details or {}).get("source") != "server" and e.started_at is not None]
+    if not rb:
+        return 0
+    rb_ids = {e.id for e in rb}
+    rows = list(db.scalars(select(IntegrityEvent).where(IntegrityEvent.session_id == sid)))
+    browser = [e for e in rows if (e.details or {}).get("source") != "server"]
+    n = 0
+    for e in rows:
+        d = e.details or {}
+        if d.get("source") != "server" or d.get("stale") or "server_counted" not in d or e.started_at is None:
+            continue
+        s0 = ts(e.started_at)
+        s1 = ts(e.ended_at) if e.ended_at else s0
+        if d.get("duplicate_of") not in rb_ids and not any(_near(e.kind, s0, s1, b) for b in rb):
+            continue
+        twin = _browser_twin({"kind": e.kind, "start_ts": s0, "end_ts": s1}, browser)
+        counted = False if twin is not None else bool(d["server_counted"])
+        dup = twin.id if twin is not None else None
+        if counted == bool(e.counted) and dup == d.get("duplicate_of"):
+            continue
+        nd = {k: v for k, v in d.items() if k != "duplicate_of"}
+        if dup is not None:
+            nd["duplicate_of"] = dup
+        e.counted, e.details = counted, nd
+        n += 1
+    return n
+
+
+def after_integrity_review(db, s: PhaseSession, reviewed: list[IntegrityEvent]) -> int:
+    """What every HR review runs before its commit: the server duplicates are decided again and the report's integrity
+    part is recomputed (with the server check's own flag and not_checked list). Returns how many server events changed;
+    the caller publishes integrity_updated after the commit when it is more than 0."""
+    db.flush()
+    n = recheck_server_duplicates(db, s.id, reviewed)
+    if n:
+        db.flush()
+        logger.info("integrity review: %d server events re-decided", n)
+    live = s.live or {}
+    _refresh_report_integrity(db, s, server_checking=bool(live.get("server_checking")),
+                              not_checked=[str(x) for x in (live.get("server_proctor") or {}).get("not_checked") or []])
+    return n
 
 
 def start_post_session(sid: str, wait_s: float = 0):
