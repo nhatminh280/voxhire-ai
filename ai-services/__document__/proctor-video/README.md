@@ -29,9 +29,11 @@ in-sample)"). **Mọi số dưới đây đo trên chính 5 người dùng để
 | `other_voice` | không (như cũ) | | chưa hiệu chỉnh |
 
 Thêm (backend, không phải luật): đợt server `gaze_away`/`face_absent`/`multiple_faces` trùng ≥ 50 % với đợt trình duyệt cùng loại
-(hoặc `face_absent` với `gaze_away` lý do `no_face`), hoặc bắt đầu bên trong một đợt trình duyệt cùng loại đang được tính hay trong 2 s
-(`check_pad_s`) sau khi đợt đó kết thúc, **không được tính lần hai** (`details.duplicate_of`; vẫn hiện trong danh sách). Phép đo OEP dưới đây chỉ
-chạy luật server, không có đợt trình duyệt, nên chưa thấy tác dụng của bước này.
+(hoặc `face_absent` với `gaze_away` lý do `no_face`), hoặc, với đợt trình duyệt đang được tính, đợt này bắt đầu bên trong đợt kia hay trong
+2 s (`check_pad_s`) sau khi đợt kia kết thúc (xét cả hai chiều: server bắt đầu trong / ngay sau đợt trình duyệt, hoặc trình duyệt bắt đầu
+trong / ngay sau đợt server), **không được tính lần hai** (`details.duplicate_of`; vẫn hiện trong danh sách). Đợt trình duyệt HR đã bỏ qua
+(`dismissed`) không bao giờ "nuốt" đợt server: đợt server vẫn được tính để HR xem lại. Dòng của trình duyệt không bao giờ bị sửa. Phép đo
+OEP dưới đây chỉ chạy luật server, không có đợt trình duyệt, nên chưa thấy tác dụng của bước này.
 
 **Chạy lại trên 5 video với mặc định mới** (`runs/2026-11-27-c-mac-dinh.json` pha `oa`, `runs/2026-11-27-c-phong-van.json` pha
 `interview`; cache đặc trưng trích lại từ đầu, và chạy lại mặc định cũ cho lại đúng 28/93 và 5,07 của vòng 1b):
