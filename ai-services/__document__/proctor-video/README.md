@@ -7,7 +7,61 @@ S. D. H. Hsu, X. Liu, "Automated Online Exam Proctoring", IEEE Trans. Multimedia
 
 Hai vòng số đo, cùng 5 video, cùng dòng đặc trưng: **vòng 1** (commit `6c17283`, README ở `86b4f3f`) và **vòng 1b** (sau review,
 commit `8921b3c`, mục "Vòng 1b"). Vòng 1b thêm mức "ngẫu nhiên" cho mọi số trúng, sửa luật cũ cho đúng trình duyệt hơn, và sửa
-các kết luận. **Đọc kết luận dưới đây, không đọc kết luận của vòng 1** (số của vòng 1 vẫn còn nguyên ở cuối, không xoá).
+các kết luận. **Đọc kết luận dưới đây, không đọc kết luận của vòng 1** (số của vòng 1 vẫn còn nguyên ở cuối, không xoá). Mục đầu tiên,
+**"Mặc định đang dùng (vòng 2)"**, là bộ giá trị code chạy hiện nay và số đo của nó; các bảng "mặc định" của vòng 1b là bộ cũ.
+
+## Mặc định đang dùng (vòng 2, 27/11, sau review cuối; người dùng chọn phương án A)
+
+Đây là đúng những gì code đang chạy (`app/proctor/video/rules.py`, `VideoRules`; mỗi giá trị đổi ghi "(chỉnh theo OEP 27/11,
+in-sample)"). **Mọi số dưới đây đo trên chính 5 người dùng để chọn giá trị (in-sample), chưa có tập kiểm riêng**; đọc cùng mục
+"Các chỗ cần đọc trước khi tin các số".
+
+| Loại | Được tính? | Giá trị | Vì sao (số của vòng 1b) |
+|---|---|---|---|
+| `multiple_faces` (không tĩnh) | có | như cũ | 2 đợt, 0 báo nhầm, trúng 6 khoảng; loại sạch duy nhất |
+| `recording_gap` | có | như cũ | sự thật lấy từ giờ của các khúc ghi |
+| `gaze_down_sustained` | chỉ pha phỏng vấn | như cũ | OA không tính (gõ phím nhìn xuống) |
+| `phone_detected` | có | `phone_k` 2 -> **3** (3 trên 3) | báo nhầm điện thoại 10 -> 3; **mất 7 khoảng chỉ do điện thoại bắt** |
+| `gaze_away` | có | `gaze_enter_s` 3 -> **5**, `eye_h_thresh`/`eye_v_thresh` 0,35 -> **0,4** | báo nhầm `gaze_away` 3 -> 1, không mất khoảng nào |
+| `face_absent` | **không** (`details.provisional`) | `count_face_absent=False` | ở sinh viên thật 17/25 đợt là báo nhầm, trúng ở mức ngẫu nhiên; cúi nhìn bàn phím/giấy cũng mất mặt |
+| `speech_during_oa` | **không** (`details.provisional`) | `count_speech_during_oa=False` | chưa đo; nghĩ to khi code là chuyện thường |
+| `video_frozen` | **không** (`details.provisional`) | `count_video_frozen=False` | OEP không có đợt nào, chỉ có clip tổng hợp; người ngồi rất yên trên VP8 có thể lọt qua điều kiện |
+| `other_voice` | không (như cũ) | | chưa hiệu chỉnh |
+
+Thêm (backend, không phải luật): đợt server `gaze_away`/`face_absent`/`multiple_faces` trùng ≥ 50 % với đợt trình duyệt cùng loại
+(hoặc `face_absent` với `gaze_away` lý do `no_face`) **không được tính lần hai** (`details.duplicate_of`). Phép đo OEP dưới đây chỉ
+chạy luật server, không có đợt trình duyệt, nên chưa thấy tác dụng của bước này.
+
+**Chạy lại trên 5 video với mặc định mới** (`runs/2026-11-27-c-mac-dinh.json` pha `oa`, `runs/2026-11-27-c-phong-van.json` pha
+`interview`; cache đặc trưng trích lại từ đầu, và chạy lại mặc định cũ cho lại đúng 28/93 và 5,07 của vòng 1b):
+
+| Nhóm (pha OA) | luật cũ, trung thành | mặc định vòng 1b | **mặc định mới** | báo nhầm / 10 phút: cũ trung thành, 1b, **mới** |
+|---|---|---|---|---|
+| tất cả (93 khoảng) | 16, ngẫu nhiên 18 (13-25), P 0,77 | 28, ngẫu nhiên 21 (16-25), P 0,05 | **15, ngẫu nhiên 4 (2-7), P 0,005** | 3,38, 5,07, **0,68** |
+| diễn viên (48) | 7, ngẫu nhiên 5 (3-10), P 0,32 | 13, ngẫu nhiên 5 (3-8), P 0,005 | **10, ngẫu nhiên 2 (1-4), P 0,005** | 1,74, 1,39, **0,35** |
+| sinh viên thật (45) | 9, ngẫu nhiên 13 (9-18), P 0,96 | 15, ngẫu nhiên 15 (11-21), P 0,53 | **5, ngẫu nhiên 1,5 (0-3), P 0,025** | 4,93, 8,55, **0,99** |
+
+- Đợt được tính (OA, cả 5 video): `phone_detected` 8 (3 báo nhầm, trúng 8 khoảng), `multiple_faces` 2 (0 báo nhầm, trúng 6), `gaze_away`
+  2 (1 báo nhầm, trúng 1). Báo nhầm: 4 đợt trong 59 phút sạch (1 `gaze_away`, 3 `phone_detected`), tức khoảng **2 cờ trong một buổi sạch
+  30 phút** (vòng 1b: khoảng 15; trên sinh viên thật khoảng 25). Đây vẫn là **giới hạn trên** (thời gian "sạch" của sinh viên thật có
+  thể có hành vi chưa gán nhãn).
+- So với bộ "đề xuất" của vòng 1b (19/93, 2,36; khi đó `face_absent` còn được tính với `face_absent_s=10`): mất thêm **4 khoảng, đều do
+  `face_absent`**, đổi lại bớt 10 đợt `face_absent` báo nhầm. Các đợt `face_absent` vẫn hiện trong "For information" kèm ảnh.
+- **Vì sao bây giờ "vượt ngẫu nhiên"**: mức ngẫu nhiên giữ số và độ dài đợt; còn ít đợt được tính và các đợt ngắn, nên dời bừa thì
+  hầu như không trúng (trung vị 4). Vậy P nhỏ nói rằng **vài đợt còn lại rơi đúng chỗ nhiều hơn ngẫu nhiên**, không nói rằng bắt được
+  nhiều: recall 15/93 thấp hơn 28/93 của vòng 1b và gần bằng luật cũ (16/93). Ở sinh viên thật chỉ có 5 khoảng trúng (2 `multiple_faces`,
+  3 `phone_detected`), quá ít để tin; và vẫn là in-sample.
+- **Pha phỏng vấn** (thêm `gaze_down_sustained`): 19/93, ngẫu nhiên 7 (4-10), P 0,005, báo nhầm 0,68. `gaze_down_sustained` còn **4 đợt,
+  trúng 4 khoảng** (vòng 1b: 6 đợt, trúng 13): `gaze_enter_s=5` làm các đợt nhìn xuống ngắn hơn 5 s không còn nuôi luật "nhìn xuống kéo
+  dài". Đây là cái giá của giá trị mới ở P3, chưa chỉnh riêng.
+- Chưa đo được ở đây: tác dụng của bước bỏ trùng với trình duyệt, âm thanh, poster, `video_frozen` thật.
+
+**HR chờ bao lâu.** Report ra ngay; nhãn "Checking video…" kéo dài = chờ các khúc ghi xong (0-150 s) + phân tích (~8-9 s thật cho mỗi phút
+video trên 2 nhân ghim của máy này: phase 30 phút ~4,5 phút, 60 phút ~9 phút; máy chủ chậm hơn thì lâu hơn). ai-services chỉ phân tích **một
+phase một lúc**: phase thứ hai xếp hàng sau phase đang chạy. Thời hạn của một lần gọi theo độ dài video, `clamp(120 + 0,35 × giây video,
+300, 2700)` s (30 phút: 750 s; 60 phút: 1380 s; từ ~123 phút trở lên: 2700 s), tính cả thời gian xếp hàng; backend chờ thêm 60 s. Nếu
+ai-services trả `busy` hoặc `timeout`, backend thử lại sau 120 s rồi sau 600 s; hỏng cả ba lần thì "Not checked: server video check".
+Trường hợp xấu nhất cho một phase 60 phút: 3 × 1440 s + 720 s ≈ 84 phút rồi mới "not checked".
 
 ## Kết luận (vòng 1b)
 
