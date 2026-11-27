@@ -119,7 +119,8 @@ def outside_row_lock(db, s: PhaseSession, fn, keep_on_error: bool = False):
     (releasing it), runs fn on the row as it is in memory (no flush meanwhile), drops that copy, locks the row again
     and writes onto the fresh row the orch keys fn changed: what other writers committed meanwhile (other keys of
     ``live``, other columns) is kept. An OrchError is raised after that, the orch keys kept only with keep_on_error.
-    Returns fn's result; ``s`` is the fresh, locked row afterwards (same object)."""
+    Only those orch keys are written back: any other change fn makes to ``s`` (another ``live`` key, another column) is
+    dropped with the copy. Returns fn's result; ``s`` is the fresh, locked row afterwards (same object)."""
     from .services import lock_session
     sid, before = s.id, state_of(s)
     db.commit()
