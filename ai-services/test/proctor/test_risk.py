@@ -129,9 +129,16 @@ def test_r2_gaze_down_sustained_counts_only_in_interview():
     assert run(evs, phase="screening").findings == []
 
 
-def test_r2_gaze_away_and_down_sustained_share_the_pool_in_interview():
+def test_r2_gaze_away_and_down_sustained_are_counted_apart():
     evs = gazes(2) + gazes(2, start=240, kind="gaze_down_sustained")
-    assert finding(run(evs, phase="interview"), "R2").level == "medium"
+    assert run(evs, phase="interview").findings == []
+
+
+def test_r2_down_sustained_has_its_own_label():
+    r = run(gazes(4, kind="gaze_down_sustained"), phase="interview")
+    assert "Cúi nhìn xuống" in finding(r, "R2").text
+    r = run(gazes(8, gap=30, kind="gaze_down_sustained"), phase="interview", language="en")
+    assert finding(r, "R2").level == "high" and "Looking down" in finding(r, "R2").text
 
 
 def test_r2_tabs_and_gazes_are_not_mixed():
@@ -316,6 +323,13 @@ def test_r6_from_parts_while_server_is_checking():
     assert "R6" in rules(run([], recording_parts=parts, server_checking=True))
 
 
+def test_r6_server_gaps_need_more_than_60s_in_total():
+    assert run([ev("recording_gap", 600, 35, id="g1", source="server")]).findings == []
+    r = run([ev("recording_gap", 600, 35, id="g1", source="server"), ev("recording_gap", 1200, 35, id="g2", source="server")])
+    f = finding(r, "R6")
+    assert f.level == "medium" and f.event_ids == ["g1", "g2"]
+
+
 def test_r6_parts_are_not_used_once_the_server_has_checked():
     parts = [{"started_at": T0, "ended_at": T0 + 1000}, {"started_at": T0 + 1100, "ended_at": T0 + HOUR}]
     assert run([], recording_parts=parts).findings == []
@@ -373,9 +387,14 @@ def test_r7_tab_switch_outside_windows_is_nothing():
     assert run([ev("tab_switch", 500, 5)], phase="screening", answer_windows=windows()).findings == []
 
 
-def test_r7_unanswered_question_is_skipped_and_other_phases_do_not_use_it():
+def test_r7_window_without_an_end_runs_to_the_end_of_the_session():
     w = [AnswerWindow(question_id="q", asked_at=T0 + 100, start=None, end=None)]
-    assert run([ev("tab_switch", 150, 5)], phase="screening", answer_windows=w).findings == []
+    assert rules(run([ev("tab_switch", 150, 5)], phase="screening", answer_windows=w)) == ["R7"]
+    assert rules(run([ev("tab_switch", 3000, 5)], phase="screening", answer_windows=w)) == ["R7"]
+    assert run([ev("tab_switch", 50, 5)], phase="screening", answer_windows=w).findings == []
+
+
+def test_r7_other_phases_do_not_use_answer_windows():
     assert "R7" not in rules(run([ev("tab_switch", 150, 5)], phase="oa", answer_windows=windows()))
 
 
@@ -399,6 +418,11 @@ def test_ai_assist_off_but_server_checked_is_covered():
 
 def test_detection_unsupported_face_makes_coverage_insufficient():
     r = run([ev("detection_unsupported", 0, 0, counted=False, details={"detector": "face"})], not_checked=NO_SERVER)
+    assert r.level == "insufficient" and "face" in r.coverage.not_checked
+
+
+def test_browser_face_in_merged_not_checked_without_server_check_is_insufficient():
+    r = run(not_checked=["face", "server_video", "usb"])
     assert r.level == "insufficient" and "face" in r.coverage.not_checked
 
 

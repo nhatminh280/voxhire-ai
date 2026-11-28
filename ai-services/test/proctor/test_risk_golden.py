@@ -79,10 +79,11 @@ def test_detectors_failed_is_insufficient_not_low():
 
 
 def test_oa_trial_29_11_browser_face_unsupported_but_server_checked_has_full_coverage():
-    r = run([ev("detection_unsupported", 0, 0, counted=False, details={"detector": "face"})], not_checked=["server_audio", "usb"])
+    merged = ["face", "server_audio", "usb", "window_management"]  # what the backend sends: browser detectors | server list
+    r = run([ev("detection_unsupported", 0, 0, counted=False, details={"detector": "face"})], not_checked=merged)
     assert r.level == "low"
     assert r.coverage.checked == ["face", "focus", "recording"]
-    assert set(r.coverage.not_checked) == {"server_audio", "usb"}
+    assert set(r.coverage.not_checked) == {"server_audio", "usb", "window_management"}
 
 
 def test_server_still_checking_is_provisional_and_flagged():

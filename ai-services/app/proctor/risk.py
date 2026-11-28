@@ -40,7 +40,7 @@ CONTEXT_MIN_FRAME_S = 60.0  # (Claude chọn) a frame shorter than this says not
 GAZE_TOTAL_SHARE = 0.15  # over this share of the session -> medium
 # R6: missing video
 RECORDING_GAP_S = 60.0  # more than this much video missing, against the length of the session
-# R7: tab switch while answering (phase 2)
+# R7: tab switch while answering (phase 2); a window without an end runs to the end of the session
 ANSWER_TAB_MEDIUM_QUESTIONS = 1  # (Claude chọn)
 ANSWER_TAB_HIGH_QUESTIONS = 2  # (Claude chọn)
 
@@ -76,6 +76,7 @@ _T = {
         "r7": "Chuyển tab trong lúc trả lời {n} câu hỏi.",
         "label_tab": "Chuyển tab",
         "label_gaze": "Nhìn ra ngoài màn hình",
+        "label_down": "Cúi nhìn xuống lâu",
         "none": "Không có dấu hiệu đáng chú ý trong các bộ dò đã chạy.",
         "insufficient": "Chưa đủ dữ liệu: chưa kiểm được {names}.",
         "more": "Và {n} phát hiện khác.",
@@ -108,6 +109,7 @@ _T = {
         "r7": "Tab switches while answering {n} question(s).",
         "label_tab": "Tab switches",
         "label_gaze": "Looking away from the screen",
+        "label_down": "Looking down for a long time",
         "none": "Nothing notable in the detectors that ran.",
         "insufficient": "Insufficient data: could not check {names}.",
         "more": "And {n} more finding(s).",
@@ -227,7 +229,10 @@ class _Brain:
 
     def r2(self) -> None:
         self.burst(self.of("tab_switch"), TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH, self.t["label_tab"])
-        self.burst(self.gaze(), GAZE_MEDIUM, GAZE_HIGH, self.t["label_gaze"])
+        # one kind per burst: looking away and looking down are never added together
+        self.burst(self.gaze_away(), GAZE_MEDIUM, GAZE_HIGH, self.t["label_gaze"])
+        if "gaze_down_sustained" in GAZE_KINDS[self.req.phase]:
+            self.burst(self.of("gaze_down_sustained"), GAZE_MEDIUM, GAZE_HIGH, self.t["label_down"])
 
     def r3(self) -> None:
         tabs = self.of("tab_switch")
@@ -304,7 +309,8 @@ class _Brain:
         req = self.req
         gaps = self.of("recording_gap")
         if gaps:
-            self.add("R6", "medium", self._gap_text([(g.start, g.end) for g in gaps]), gaps)
+            if sum(g.end - g.start for g in gaps) > RECORDING_GAP_S:  # same threshold as the parts branch below
+                self.add("R6", "medium", self._gap_text([(g.start, g.end) for g in gaps]), gaps)
             return
         if _server_checked(req) or not req.recording_parts:
             return
@@ -332,9 +338,10 @@ class _Brain:
         hit: list[_Ev] = []
         questions = 0
         for w in self.req.answer_windows:
-            if w.end is None or w.end < w.asked_at:
+            end = w.end if w.end is not None else self.req.ended_at  # (Claude chọn) the candidate left mid-answer
+            if end < w.asked_at:
                 continue
-            in_window = [e for e in tabs if e.start <= w.end and e.end >= w.asked_at]
+            in_window = [e for e in tabs if e.start <= end and e.end >= w.asked_at]
             if in_window:
                 questions += 1
                 hit += in_window
@@ -363,9 +370,11 @@ def _coverage(req: RiskRequest) -> Coverage:
     HR dismissed: a detector that did not run stays not run."""
     unsupported = {str((e.details or {}).get("detector") or "") for e in req.events if e.kind == "detection_unsupported"}
     server_ok = _server_checked(req)
-    face_ran = (req.ai_assist and "face" not in unsupported) or server_ok
+    # `not_checked` is the browser + server list merged by the backend: a browser "face" in it does not matter once the server
+    # checked the video
+    face_ran = server_ok or (req.ai_assist and "face" not in unsupported and "face" not in req.not_checked)
     ok = {
-        "face": face_ran and "face" not in req.not_checked,
+        "face": face_ran,
         "focus": True,  # tab-switch detection always runs in the browser (no detector can be "unsupported")
         "recording": bool(req.recording_parts) and "recording" not in req.not_checked,
     }
