@@ -113,7 +113,8 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   const [now, setNow] = useState(Date.now())
   const [canPlay, setCanPlay] = useState(true)
   const [endedAt, setEndedAt] = useState(null) // when this page first saw the session end
-  const [quietSince, setQuietSince] = useState(null) // since when the AI has not been speaking (after the end)
+  const [spoken, setSpoken] = useState(false) // the AI was seen speaking after the end (its goodbye has started)
+  const [quietSince, setQuietSince] = useState(null) // since when the AI has not been speaking, once it has spoken
   const ended = status && status.status !== 'in_progress'
   const recState = useRecorder({ sid, token, stream, enabled: !!room && !ended })
 
@@ -132,10 +133,11 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   // The session ends in the same step the AI is told to say goodbye: keep the live screen (and the AI's voice) until it is done.
   useEffect(() => { if (ended && endedAt == null) setEndedAt(Date.now()) }, [ended, endedAt])
   useEffect(() => {
-    if (!ended) return
-    setQuietSince((q) => (agent.state === 'speaking' ? null : q ?? Date.now()))
-  }, [ended, agent.state])
-  const done = !!ended && endedAt != null && farewellDone({ endedAt, now, agentPresent: agent.present, agentState: agent.state, quietSince })
+    if (!ended || endedAt == null) return
+    if (agent.state === 'speaking') { setSpoken(true); setQuietSince(null); return }
+    if (spoken) { const t = Date.now(); setQuietSince((q) => q ?? t) }
+  }, [ended, endedAt, agent.state, spoken])
+  const done = !!ended && endedAt != null && farewellDone({ endedAt, now, agentPresent: agent.present, agentState: agent.state, quietSince, spoken })
   useEffect(() => { if (done) { const t = setTimeout(onDone, 5000); return () => clearTimeout(t) } return undefined }, [done, onDone])
   useEffect(() => {
     if (!room) return undefined
