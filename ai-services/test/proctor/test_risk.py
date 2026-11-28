@@ -1,5 +1,5 @@
 """Rules R1-R7, level, coverage, HR review and wording of the proctor risk brain."""
-from app.proctor.risk_models import AnswerWindow, FocusMark, Station
+from app.proctor.risk_models import AnswerWindow, FocusMark, Station, TaskResult
 from app.proctor.risk import assess
 from test.proctor.risk_helpers import HOUR, T0, ev, req, rules, run
 
@@ -175,6 +175,17 @@ def test_r3_copy_or_cut_then_tab_switch_within_30s_is_medium():
     assert run([ev("clipboard", 100, 0, details={"key": "devtools"}), ev("tab_switch", 110, 5)]).findings == []
 
 
+def test_r3_copy_then_tab_switch_with_the_frontend_event_shape():
+    copy = ev("key_shortcut", 100, 0, id="k", counted=True, source="browser", details={"key": "copy"})
+    r = run([copy, ev("tab_switch", 120, 4, id="t")])
+    assert finding(r, "R3").level == "medium" and finding(r, "R3").event_ids == ["k", "t"]
+    cut = ev("key_shortcut", 100, 0, id="k", details={"key": "cut"})
+    assert "R3" in rules(run([cut, ev("tab_switch", 125, 4)]))
+    devtools = ev("key_shortcut", 100, 0, id="k", details={"key": "devtools"})
+    assert run([devtools, ev("tab_switch", 110, 4)]).findings == []
+    assert run([ev("key_shortcut", 100, 0, id="k", details={"key": "paste"}), ev("tab_switch", 110, 4)]).findings == []
+
+
 def test_r3_one_finding_per_combination_with_all_pairs():
     evs = [ev("tab_switch", 100, 5, id="t1"), ev("paste_large", 120, 0, id="p1"),
            ev("tab_switch", 1000, 5, id="t2"), ev("paste_large", 1010, 0, id="p2")]
@@ -217,6 +228,39 @@ def test_r4_interview_stations():
     evs = [ev("tab_switch", 10 + i * 70, 60, id=f"t{i}") for i in range(3)]  # 180 s of 600 s = 30 %
     f = finding(run(evs, phase="interview", stations=stations), "R4")
     assert f.level == "medium" and "coding" in f.text
+
+
+def r4a_req(events, passed=True, **kw):
+    focus = [FocusMark(task_id="code", at=T0), FocusMark(task_id="mcq", at=T0 + 2000)]
+    return run(events, focus=focus, task_results=[TaskResult(task_id="code", all_passed=passed)], **kw)
+
+
+def test_r4a_paste_in_a_coding_task_that_passed_all_tests_is_high():
+    r = r4a_req([ev("paste_large", 500, 0, id="p")])
+    f = finding(r, "R4")
+    assert f.level == "high" and f.event_ids == ["p"] and r.level == "high" and f.t == T0 + 500
+
+
+def test_r4a_not_when_tests_did_not_pass():
+    assert r4a_req([ev("paste_large", 500, 0)], passed=False).findings == []
+
+
+def test_r4a_not_when_the_paste_is_in_another_task():
+    assert r4a_req([ev("paste_large", 2500, 0)]).findings == []
+
+
+def test_r4a_not_without_focus_marks():
+    r = run([ev("paste_large", 500, 0)], task_results=[TaskResult(task_id="code", all_passed=True)])
+    assert r.findings == []
+
+
+def test_r4a_not_in_other_phases_and_dismissed_paste_removes_it():
+    assert "R4" not in rules(run([ev("paste_large", 500, 0)], phase="interview", task_results=[TaskResult(task_id="code", all_passed=True)],
+                                 focus=[FocusMark(task_id="code", at=T0)]))
+    p = ev("paste_large", 500, 0, id="p")
+    assert r4a_req([p]).level == "high"
+    r = r4a_req([p.model_copy(update={"review_status": "dismissed"})])
+    assert r.findings == [] and r.level == "low"
 
 
 def test_r4_tiny_frames_are_skipped():
@@ -368,9 +412,10 @@ def test_detection_unsupported_is_read_even_when_dismissed():
     assert run([e], not_checked=NO_SERVER).level == "insufficient"
 
 
-def test_focus_detector_unsupported_is_missing():
-    r = run([ev("detection_unsupported", 0, 0, counted=False, details={"detector": "focus"})])
-    assert r.level == "insufficient" and "focus" in r.coverage.not_checked
+def test_focus_is_always_checked_whatever_the_detector_names_say():
+    e = ev("detection_unsupported", 0, 0, counted=False, details={"detector": "focus"})
+    r = run([e])
+    assert r.level == "low" and "focus" in r.coverage.checked
 
 
 def test_informational_detectors_do_not_make_coverage_insufficient():
@@ -381,7 +426,7 @@ def test_informational_detectors_do_not_make_coverage_insufficient():
 
 
 def test_never_low_when_a_required_detector_is_missing():
-    for kw in (dict(ai_assist=False, not_checked=NO_SERVER), dict(recording_parts=[]), dict(not_checked=["focus"])):
+    for kw in (dict(ai_assist=False, not_checked=NO_SERVER), dict(recording_parts=[])):
         assert run(**kw).level == "insufficient"
 
 

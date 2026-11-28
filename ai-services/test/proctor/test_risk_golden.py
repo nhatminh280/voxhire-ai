@@ -72,10 +72,10 @@ def test_a_phone_seen_is_medium():
 
 def test_detectors_failed_is_insufficient_not_low():
     unsupported = [ev("detection_unsupported", 0, 0, id="u1", counted=False, details={"detector": "face"}),
-                   ev("detection_unsupported", 0, 0, id="u2", counted=False, details={"detector": "focus"})]
+                   ev("detection_unsupported", 0, 0, id="u2", counted=False, details={"detector": "usb"})]
     r = run(unsupported, not_checked=NO_SERVER)
     assert r.level == "insufficient"
-    assert {"face", "focus"} <= set(r.coverage.not_checked)
+    assert "face" in r.coverage.not_checked and "usb" in r.coverage.not_checked
 
 
 def test_oa_trial_29_11_browser_face_unsupported_but_server_checked_has_full_coverage():

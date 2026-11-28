@@ -53,6 +53,13 @@ class FocusMark(BaseModel):
     at: float
 
 
+class TaskResult(BaseModel):
+    """OA: whether the candidate's last run of task `task_id` passed every test."""
+
+    task_id: str
+    all_passed: bool = False
+
+
 class RiskRequest(BaseModel):
     phase: Literal["oa", "screening", "interview"]
     language: Literal["vi", "en"] = "vi"
@@ -66,6 +73,7 @@ class RiskRequest(BaseModel):
     stations: list[Station] = Field(default_factory=list)
     focus: list[FocusMark] = Field(default_factory=list)
     answer_windows: list[AnswerWindow] = Field(default_factory=list)
+    task_results: list[TaskResult] = Field(default_factory=list)  # OA only
 
 
 class Finding(BaseModel):

@@ -45,6 +45,8 @@ ANSWER_TAB_MEDIUM_QUESTIONS = 1  # (Claude chọn)
 ANSWER_TAB_HIGH_QUESTIONS = 2  # (Claude chọn)
 
 # Detectors the level cannot go without (missing -> coverage incomplete -> never "low"), (Claude chọn). Others are listed only.
+# "face" is missing when the browser detector did not run and the server did not check the video; "recording" when there are
+# no parts. "focus" (tab switches) always runs in the browser, so it is always checked.
 REQUIRED = ("face", "focus", "recording")
 SERVER_VIDEO = "server_video"
 # gaze kinds read per phase: nothing in phase 2 (the looking kinds are listed only there); sustained looking down only in phase 3
@@ -67,6 +69,7 @@ _T = {
         "r4_task": "bài {id}",
         "r4_exam": "Bài thi",
         "r4_station": "phần {kind}",
+        "r4a": "Dán nội dung lớn vào bài code đã qua hết test ({n} lần).",
         "r5": "Nhìn ra ngoài màn hình tổng cộng {p}% thời gian buổi.",
         "r6": "Không có hình đoạn {a}-{b} (thiếu {s} giây).",
         "r6_more": " Và {n} đoạn khác.",
@@ -98,6 +101,7 @@ _T = {
         "r4_task": "task {id}",
         "r4_exam": "The exam",
         "r4_station": "{kind} part",
+        "r4a": "Large paste into a coding task that passed all tests ({n} time(s)).",
         "r5": "Looked away from the screen for {p}% of the session in total.",
         "r6": "No video from {a} to {b} ({s} seconds missing).",
         "r6_more": " And {n} more gap(s).",
@@ -247,12 +251,29 @@ class _Brain:
             return [(t["r4_station"].format(kind=s.kind or i + 1), [(s.t0, s.t1)]) for i, s in enumerate(req.stations)]
         if not req.focus:
             return [(t["r4_exam"], [(req.started_at, req.ended_at)])]
+        return [(t["r4_task"].format(id=task), frs) for task, frs in self.task_frames().items()]
+
+    def task_frames(self) -> dict[str, list[tuple[float, float]]]:
+        """OA: the time frames of each task, from the focus marks (a frame runs to the next mark or the end of the exam)."""
+        req = self.req
         marks = sorted(req.focus, key=lambda m: m.at)
         by_task: dict[str, list[tuple[float, float]]] = {}
         for i, m in enumerate(marks):
             end = marks[i + 1].at if i + 1 < len(marks) else req.ended_at
             by_task.setdefault(m.task_id, []).append((max(m.at, req.started_at), min(end, req.ended_at)))
-        return [(t["r4_task"].format(id=task), frs) for task, frs in by_task.items()]
+        return by_task
+
+    def r4a(self) -> None:
+        """A counted large paste while on a task whose tests all passed (OA; needs focus marks to place the paste)."""
+        req = self.req
+        if req.phase != "oa" or not req.focus:
+            return
+        passed = {r.task_id for r in req.task_results if r.all_passed}
+        frames = self.task_frames()
+        hits = [p for p in self.of("paste_large")
+                if any(a <= p.start <= b for task in passed for a, b in frames.get(task, []))]
+        if hits:
+            self.add("R4", "high", self.t["r4a"].format(n=len(hits)), hits)
 
     def r4(self) -> None:
         evs = self.of("tab_switch") + self.gaze_away()
@@ -345,7 +366,7 @@ def _coverage(req: RiskRequest) -> Coverage:
     face_ran = (req.ai_assist and "face" not in unsupported) or server_ok
     ok = {
         "face": face_ran and "face" not in req.not_checked,
-        "focus": "focus" not in unsupported and "focus" not in req.not_checked,
+        "focus": True,  # tab-switch detection always runs in the browser (no detector can be "unsupported")
         "recording": bool(req.recording_parts) and "recording" not in req.not_checked,
     }
     others = [n for n in [*req.not_checked, *sorted(unsupported)] if n and n not in REQUIRED]
@@ -360,7 +381,7 @@ def _names(t: dict, names: list[str]) -> str:
 def assess(req: RiskRequest) -> RiskResult:
     """Risk level, reasons, findings and coverage of one phase, from its integrity events."""
     brain = _Brain(req)
-    for rule in (brain.r1, brain.r2, brain.r3, brain.r4, brain.r5, brain.r6, brain.r7):
+    for rule in (brain.r1, brain.r2, brain.r3, brain.r4, brain.r4a, brain.r5, brain.r6, brain.r7):
         rule()
     findings = sorted(brain.findings, key=lambda f: (-_RANK[f.level], f.t, f.rule))
     coverage = _coverage(req)
