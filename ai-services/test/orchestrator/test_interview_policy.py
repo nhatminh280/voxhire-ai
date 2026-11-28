@@ -1348,7 +1348,10 @@ def test_short_real_attempt_after_the_encouragement_is_not_a_thin_answer():
 
 
 def test_short_real_attempt_after_the_encouragement_with_the_quota_spent_moves_on_normally():
-    ctx = qa(Variant.V3, ENC, "clarify", "dig", answer=SHORT_TRY)
+    # the encouragement is no longer the latest line (follow-ups came after it): the short answer to the last
+    # follow-up first gets "keep going" (keep_going), once; then it moves on normally
+    assert _move(qa(Variant.V3, ENC, "clarify", "dig", answer=SHORT_TRY)) == "keep_going"
+    ctx = qa(Variant.V3, ENC, "clarify", "dig", ("keep_going", FIX), answer=SHORT_TRY)
     d = decide(ctx, "qa_answer", R7)
     assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.move not in ("no_answer", "answer_reask")
 

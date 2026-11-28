@@ -101,6 +101,20 @@ def test_a_second_short_answer_after_keep_going_also_moves_on():
     assert reply.log.main_index == 1 and reply.text.endswith(Q1)  # once per main question
 
 
+def test_encouraged_earlier_then_a_short_followup_answer_keeps_going():
+    # the encouragement is not the latest line any more: the design 1 bug must not come back on this path
+    ctx = session(("cand", "em không biết"), ("agent", "encourage_unknown", "Bạn cứ thử đoán xem."), ("cand", LONG),
+                  ("agent", "dig", FOLLOW_UP), ("cand", SHORT))
+    assert _reply(decide(ctx, "qa_answer", R)).log.move == KEEP_GOING_MOVE
+
+
+def test_short_attempt_right_after_the_encouragement_keeps_its_kl_handling():
+    ctx = session(("cand", "em không biết"), ("agent", "encourage_unknown", "Bạn cứ thử đoán xem."),
+                  ("cand", "chắc là dùng cache ạ"), follow_up_max=0)
+    d = decide(ctx, "qa_answer", R)
+    assert _reply(d).log.move != KEEP_GOING_MOVE and _reply(d).log.main_index == 1
+
+
 def test_long_followup_answer_moves_on():
     answer = "Em dùng công cụ explain để xem kế hoạch"  # more than 5 content words
     reply = _reply(decide(after_followup(answer), "qa_answer", R))

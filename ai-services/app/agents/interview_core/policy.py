@@ -350,12 +350,12 @@ def _keep_going_due(ctx: InterviewContext, p: QaProgress, last_move: str, found:
     """The answer to the agent's latest line is too short to be the last word on this main question: say
     ``KEEP_GOING`` once. Only called on ``qa_answer`` where the quota branch is about to move on. The "không biết",
     "chưa dùng", skip and question-back replies were handled before; a thin answer keeps its re-ask (Q2) and a
-    short attempt after the encouragement (KL) is a normal answer."""
+    short attempt right after the encouragement (KL: the latest line is the encouragement) is a normal answer."""
     last_said = _last_candidate_text(ctx)
     return (switches_for(ctx.variant).followups and not ctx.qa_time_up
             and not any(q.move == KEEP_GOING_MOVE for q in p.since_main)
             and last_move not in ("move_on_check", "audio_check") and not found and not asks_back(last_said)
-            and _encouraged_last(p) is None and thin_answer_reply(ctx, "qa_answer") is None
+            and last_move != ENCOURAGE_MOVE and thin_answer_reply(ctx, "qa_answer") is None
             and _content_words_after_agent(ctx) < KEEP_GOING_WORDS)
 
 
