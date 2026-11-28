@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown'
 import { Link, useParams } from 'react-router-dom'
 import remarkGfm from 'remark-gfm'
 import { errText, hr } from '../lib/api.js'
+import { candidateQuestionsOf } from '../lib/candidateQuestions.js'
 import { fmtClock, fmtTime, KIND_LABEL, LANG_LABEL, mmss } from '../lib/format.js'
 import { useHrEvents } from '../lib/events.js'
 import { eventLabel, formatServerCheck, infoReason, isServerEvent, isStale, notCheckedText, openForPrint, pct, pillTone, splitEvents } from '../lib/integrity.js'
@@ -116,6 +117,26 @@ function Criteria({ rep, onJump }) {
         </div>
       )}
     </div>
+  )
+}
+
+/** Phase 2 AI-led: what the candidate asked at the end. The AI said HR would reply by email. Opens for print. */
+function CandidateQuestions({ p, onJump }) {
+  const qs = candidateQuestionsOf(p)
+  if (!qs.length) return null
+  return (
+    <details className="cradle" open data-print-open>
+      <summary className="caps" style={{ cursor: 'pointer' }}>Candidate's questions · {qs.length}</summary>
+      <div className="muted-2 small mt-8">The AI told the candidate HR will reply by email.</div>
+      <div className="col gap-8 mt-8">
+        {qs.map((q, i) => (
+          <div key={i} className="row top gap-8 small">
+            <span className="grow">{q.text}</span>
+            {q.jump && !q.jump.deleted && <button className="btn ghost sm" onClick={() => onJump(q.jump, `Candidate's question: ${q.text.slice(0, 40)}`)}>▶</button>}
+          </div>
+        ))}
+      </div>
+    </details>
   )
 }
 
@@ -239,6 +260,7 @@ function PhaseSection({ p, onJump, onReview, onBulk }) {
           </>}
         </div>
       )}
+      <CandidateQuestions p={p} onJump={onJump} />
       <Transcript lines={p.transcript} onJump={onJump} />
       {p.recordings?.length > 0 && <div className="row wrap gap-8">{p.recordings.map((r, i) => <button key={r.id} className="btn sm ghost" onClick={() => onJump({ url: r.url, seek_s: 0, status: r.status }, `Recording part ${i + 1}`)}>▶ part {i + 1} · {r.status}</button>)}</div>}
     </Card>

@@ -52,6 +52,7 @@ COLUMNS = ("technical_depth", "domain_knowledge", "problem_solving", "communicat
 COLUMN_LABEL = {"technical_depth": "Technical depth", "domain_knowledge": "Domain knowledge",
                 "problem_solving": "Problem solving", "communication": "Communication", "collaboration": "Collaboration"}
 PASS_THRESHOLD = 3.5  # = 70/100, the team's "pass" line (evaluator._verdict)
+CANDIDATE_QUESTIONS_MAX, CANDIDATE_QUESTION_CHARS = 20, 1000  # HR's "candidate's questions" list
 CANDIDATE_PROGRESS_KEYS = ("phase", "parts", "deadline")  # what the candidate page may see (contract 4.2)
 
 
@@ -379,6 +380,13 @@ def hr_view(s: PhaseSession) -> dict | None:
             "has_report": bool(o.get("report_v2")), "dropped_checkpoints": o.get("dropped_checkpoints", 0)}
 
 
+def candidate_questions(s: PhaseSession) -> list[dict]:
+    """What the candidate asked in the closing part, for HR's report: ``t`` is the epoch second (like TranscriptLine.t)."""
+    o = state_of(s)
+    t0 = float(o.get("t0") or 0)
+    return [{"text": q["text"], "t": t0 + float(q["t"])} for q in o.get("candidate_questions") or [] if t0]
+
+
 # ─── webhooks (contract 5.3) ─────────────────────────────────────────────────
 
 def _resolve_t0(s: PhaseSession) -> float:
@@ -422,6 +430,7 @@ def _apply_state(db, s: PhaseSession, data: dict):
 def _apply_transcript(db, s: PhaseSession, data: dict):
     t0 = _t0(s)
     db.execute(delete(TranscriptLine).where(TranscriptLine.session_id == s.id))
+    questions = []  # what the candidate asked in the closing part: HR answers by email (kept in live["orch"], no column)
     for turn in data.get("transcript") or []:
         sp = turn.get("speaker")
         start = turn.get("start_s") if turn.get("start_s") is not None else turn.get("end_s") or 0
@@ -429,7 +438,10 @@ def _apply_transcript(db, s: PhaseSession, data: dict):
                               sp == "candidate" else (turn.get("name") or "Interviewer"),
                               role="ai" if sp == "agent" else "candidate" if sp == "candidate" else "interviewer",
                               text=(turn.get("text") or "")[:4000], t=t0 + float(start)))
-    put(s, transcript_source=data.get("transcript_source"))
+        asked = (turn.get("text") or "").strip()[:CANDIDATE_QUESTION_CHARS]
+        if sp == "candidate" and turn.get("section") == "closing" and asked and len(questions) < CANDIDATE_QUESTIONS_MAX:
+            questions.append({"text": asked, "t": float(start)})  # seconds since t0
+    put(s, transcript_source=data.get("transcript_source"), candidate_questions=questions)
 
 
 def _apply_checkpoint(db, s: PhaseSession, cp: dict):

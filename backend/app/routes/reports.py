@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from .. import config, mail, security
+from .. import orchestrator as orch
 from .. import services as sv
 from ..db import get_db
 from ..entities import (Case, CaseDecision, IntegrityEvent, RecordingPart, TranscriptLine, log, now)
@@ -80,6 +81,7 @@ def final_report(cid: str, db=Depends(get_db)):
                                for c in rep.get("criteria", [])]
         phases.append(sv.session_dict(db, s) | {
             "report": rep, "events": evs, "transcript": lines,
+            "candidate_questions": [dict(q, jump=jump(parts, q["t"], 2)) for q in orch.candidate_questions(s)],
             "recordings": [{"id": p.id, "started_at": sv.iso(p.started_at), "ended_at": sv.iso(p.ended_at), "status": p.status,
                             "url": f"/api/media/recordings/{p.id}?token={security.media_token('rec', p.id)}"} for p in parts],
             "oa_detail": (s.oa_state or {}).get("result") if s.type == "oa" else None})
