@@ -48,6 +48,7 @@ from app.contracts import (
     clean_asr,
     session_body_hash,
 )
+from app.contracts.events import SPEECH_S_MAX
 from app.orchestrator.actions import END_STATES, actions_from_trace, v2_actions
 from app.orchestrator.api.auth import allowed_for_session
 from app.orchestrator.config import JobSettings, TimingRules
@@ -240,6 +241,9 @@ class SessionStore(SweepMixin):
         self._held_asr: dict[str, list[dict]] = {}
         # Pieces (``TurnPart``) of the held lines, flat in arrival order: a line sent without pieces is one piece with no ref.
         self._held_parts: dict[str, list[TurnPart]] = {}
+        # When the first held line began speaking (``ts - speech_s`` of the worker's own duration); present only when one
+        # of the held lines carried it. The merged turn starts there, not at its last line.
+        self._held_start: dict[str, float] = {}
         # C1: ids whose ``open_sessions`` row could not be written (the registry was down); ``sweep_due`` writes
         # them again first, so one failed write cannot strand a session. In memory: a restart reads the registry.
         self._unindexed: set[str] = set()
@@ -422,6 +426,9 @@ class SessionStore(SweepMixin):
                     held_parts = self._take_held_parts(interview_id)
                     body = {"type": "candidate_spoke", "text": text,
                             "ts": max(at, self._held_at.pop(interview_id, at))}
+                    started = self._held_start.pop(interview_id, None)
+                    if started is not None:
+                        body["speech_s"] = round(body["ts"] - started, 3)
                     first = self._parse(body)  # without asr: a held line is never lost over audit data
                     if held_asr:
                         first = first.model_copy(update={"asr": clean_asr(held_asr)})
@@ -437,6 +444,9 @@ class SessionStore(SweepMixin):
                         held.extend(x.model_dump(mode="json") for x in ev.asr)
                         del held[ASR_MAX_SEGMENTS:]  # bounded: the first segments are kept (Claude chọn)
                     self._held_at[interview_id] = now
+                    if ev.speech_s is not None:  # the earliest start of the held lines stays
+                        started = ev.ts - ev.speech_s
+                        self._held_start[interview_id] = min(started, self._held_start.get(interview_id, started))
                     return await self._reply(interview_id, await self._view(session, index=True), backend=False,
                                              event_id=ev.event_id)
                 elif ev.type == "candidate_spoke" and interview_id in self._held:
@@ -444,6 +454,11 @@ class SessionStore(SweepMixin):
                     text, held_asr = self._take_held(interview_id, ev.text)
                     held_parts = self._take_held_parts(interview_id, ev.parts or [TurnPart(ref=None, text=ev.text)])
                     update: dict[str, Any] = {"text": text, "parts": held_parts}  # held pieces, then this event's own
+                    starts = [x for x in (self._held_start.pop(interview_id, None),
+                                          None if ev.speech_s is None else ev.ts - ev.speech_s) if x is not None]
+                    if starts and 0 <= ev.ts - min(starts) <= SPEECH_S_MAX:  # the merged turn began with its first line
+                        update["speech_s"] = ev.ts - min(starts)
+                        event = {**event, "speech_s": update["speech_s"]}
                     asr = clean_asr(held_asr + [x.model_dump(mode="json") for x in ev.asr or []])
                     if asr:  # held segments first, then this event's own, trimmed to the cap
                         update["asr"] = asr
@@ -618,7 +633,7 @@ class SessionStore(SweepMixin):
         """Drop the memory the store keeps for ``sid`` (not its lock: a call queued on it must meet the same lock as a
         later ``create_v2``; nor ``_waiting``, which the waiting call itself counts down). A worker call still waiting for
         its turn is woken: it finds no checkpoint, saves no reply and ends with ``KeyError``."""
-        for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._held_parts, self._webhook_hw, self._indexed,
+        for per_id in (self._outbox, self._held, self._held_at, self._held_asr, self._held_parts, self._held_start, self._webhook_hw, self._indexed,
                        self._watch, self._turn_jobs, self._views, self._queued, self._enqueue_failures):
             per_id.pop(sid, None)
         for ids in (self._unindexed, self._unsynced, self._ungraded, self._finished_marked):
@@ -782,6 +797,7 @@ class SessionStore(SweepMixin):
             self._held_at.pop(interview_id, None)
             self._held_asr.pop(interview_id, None)
             self._held_parts.pop(interview_id, None)
+            self._held_start.pop(interview_id, None)
         if backend:
             if view.actions:
                 self._outbox.setdefault(interview_id, []).extend(view.actions)  # no empty entries

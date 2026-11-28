@@ -693,6 +693,52 @@ async def test_early_speech_does_not_skip_review_of_last_item(store, clock):
     assert (await _candidate_lines(store)).count("em nộp bài nhé dạ độ phức tạp O(n) ạ") == 1
 
 
+async def _held_start_turn(store, clock, early, answer):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    clock.advance(5)  # the review question is out; the candidate answers over it
+    t_early = clock()
+    await store.send("i1", {**EARLY, **early})
+    clock.advance(10)
+    t_answer = clock()
+    await store.send("i1", {**ANSWER, **answer})
+    turns = [t for t in (await _state(store)).transcript.turns if t.role == "candidate"]
+    assert len(turns) == 1 and turns[0].ts == t_answer
+    return turns[0], t_early, t_answer
+
+
+async def test_held_lines_keep_the_first_lines_speech_start(store, clock):
+    turn, t_early, _ = await _held_start_turn(store, clock, {"speech_s": 3}, {"speech_s": 4})
+    assert turn.started_at == pytest.approx(t_early - 3, abs=1e-6)  # the held line began first
+
+
+async def test_held_lines_without_a_start_take_the_closing_lines(store, clock):
+    turn, _, t_answer = await _held_start_turn(store, clock, {}, {"speech_s": 4})
+    assert turn.started_at == pytest.approx(t_answer - 4, abs=1e-6)
+
+
+async def test_held_lines_with_a_start_and_a_closing_line_without_one(store, clock):
+    turn, t_early, _ = await _held_start_turn(store, clock, {"speech_s": 3}, {})
+    assert turn.started_at == pytest.approx(t_early - 3, abs=1e-6)
+
+
+async def test_held_lines_with_a_bad_start_are_kept(store, clock):
+    turn, _, _ = await _held_start_turn(store, clock, {"speech_s": -1}, {"speech_s": "x"})
+    assert turn.started_at is None and turn.content == "em nộp bài nhé dạ độ phức tạp O(n) ạ"
+
+
+async def test_a_held_line_flushed_by_a_leaving_candidate_keeps_its_start(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    clock.advance(5)
+    t_early = clock()
+    await store.send("i1", {**EARLY, "speech_s": 3})
+    clock.advance(2)
+    await store.send("i1", {"type": "candidate_left"})
+    (turn,) = [t for t in (await _state(store)).transcript.turns if t.role == "candidate"]
+    assert turn.started_at == pytest.approx(t_early - 3, abs=1e-6) and turn.started_at <= turn.ts
+
+
 async def test_held_lines_apply_once_in_arrival_order(store, clock):
     await _in_coding(store, clock)
     await store.send("i1", SUBMIT)

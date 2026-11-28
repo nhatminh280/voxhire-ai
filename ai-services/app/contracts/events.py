@@ -5,6 +5,7 @@ Part of the ``app.contracts`` package; see ``app/contracts/__init__.py``.
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
@@ -124,6 +125,7 @@ class PartSubmitted(_Event):
 
 
 MAX_TURN_PARTS = 20
+SPEECH_S_MAX = 600  # ``CandidateSpoke.speech_s``: the longest answer start the Orchestrator believes (seconds)
 _PARTS_ADAPTER: TypeAdapter[list[TurnPart]] = TypeAdapter(list[TurnPart])
 
 
@@ -136,11 +138,23 @@ class CandidateSpoke(_Event):
     asr: list[AsrSegment] | None = Field(None, max_length=ASR_MAX_SEGMENTS)
     # The committed pieces of ``text`` (each with the ref a later ``transcript_revised`` names); None: the worker sends none
     parts: list[TurnPart] | None = Field(None, max_length=MAX_TURN_PARTS)
+    # How long the candidate had been speaking when the worker sent this turn (seconds, 0..SPEECH_S_MAX): a duration, so
+    # no clock skew between the worker's machine and the Orchestrator's. The turn starts at ``ts - speech_s``. None: unknown
+    speech_s: float | None = None
 
     @field_validator("asr", mode="before")
     @classmethod
     def _clean_asr(cls, value: Any) -> Any:
         return clean_asr(value)  # oversize asr is trimmed, malformed asr dropped: never a reason to refuse the turn
+
+    @field_validator("speech_s", mode="before")
+    @classmethod
+    def _clean_speech_s(cls, value: Any) -> Any:
+        # like ``asr`` / ``parts``: a wrong type or an impossible duration (a bad VAD time) is dropped, never a reason to
+        # refuse the candidate's turn
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value) if math.isfinite(value) and 0 <= value <= SPEECH_S_MAX else None
 
     @model_validator(mode="before")
     @classmethod

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.contracts import ClosedPart, EndReason, InterviewContext, InterviewState as S, SessionPhase
+from app.contracts import ClosedPart, EndReason, InterviewContext, InterviewState as S, SessionPhase, TranscriptTurn
 from app.orchestrator.fsm import ai_speaks, follow_up_turns, planned_qa
 from app.orchestrator.hr_decision import hr_decision_of
 from app.orchestrator.progress import progress_v2
@@ -114,14 +114,23 @@ def _secs(ctx: InterviewContext, ts: float) -> float:
     return round(ts - t0_of(ctx), 1)
 
 
+def turn_start(turn: TranscriptTurn, heard: list[float]) -> float | None:
+    """When ``turn`` began, epoch seconds: the earliest of the speech start the worker sent (``started_at``), its first ASR
+    fragment's arrival (``heard``) and the turn's own time. None for a turn with no time. A worker that sends no start
+    leaves the last two, the approximation before ``speech_s`` existed (F26)."""
+    if turn.ts is None:
+        return None
+    return min(x for x in (turn.started_at, turn.ts, *heard) if x is not None)
+
+
 def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
     """``data`` of ``session.answer_recorded`` for main question ``k``: ids and times only, no candidate text.
 
     ``asked_at_s`` is the AI turn that asked it; ``answer_start_s`` / ``answer_end_s`` are the first and last
     candidate turn between it and the next main question (or the end of the part), ``None`` when there is none.
-    They are an approximation (F26): the worker sends no per-segment ASR times, so the start is the first ASR
-    fragment's arrival time when the turn has one, else the turn's own time, and a merged turn (S4) is restamped
-    to its last fragment. Follow-ups are the genuine follow-up lines in that span (``follow_up_turns``: no re-ask, rephrase,
+    The start is the worker's real speech start when it sent one (``speech_s``), else an approximation (F26): the
+    first ASR fragment's arrival time when the turn has one, else the turn's own time; the end is the turn's own time,
+    and a merged turn (S4) is restamped to its last fragment. Follow-ups are the genuine follow-up lines in that span (``follow_up_turns``: no re-ask, rephrase,
     refusal or side line, so the planned question text never leaks through them).
     """
     planned = planned_qa(ctx)
@@ -149,7 +158,7 @@ def answer_record(ctx: InterviewContext, k: int) -> dict[str, Any]:
     if answers:
         first = answers[0]
         fragments = [e.ts for e in ctx.asr_log if e.turn_index == first]
-        record["answer_start_s"] = _secs(ctx, min([turns[first].ts, *fragments]))
+        record["answer_start_s"] = _secs(ctx, turn_start(turns[first], fragments))
         record["answer_end_s"] = _secs(ctx, turns[answers[-1]].ts)
     record["follow_ups"] = [{"text": turns[i].content, "asked_at_s": _secs(ctx, turns[i].ts)}
                             for i in follow_up_turns(ctx, asked.turn_index, stop) if turns[i].ts is not None]

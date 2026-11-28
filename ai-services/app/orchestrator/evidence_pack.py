@@ -32,7 +32,7 @@ from app.contracts import (
     SessionEvidence,
     post_session_text,
 )
-from app.orchestrator.background.webhooks import answer_record, t0_of
+from app.orchestrator.background.webhooks import answer_record, t0_of, turn_start
 from app.orchestrator.fsm import ai_speaks, planned_qa
 from app.orchestrator.store.v2_build import effective_weights
 
@@ -99,12 +99,12 @@ def _secs(t0: float, ts: float | None) -> float | None:
 def _transcript(ctx: InterviewContext, t0: float) -> list[EvidenceTurn]:
     if ctx.transcript is None:
         return []
-    first_heard: dict[int, float] = {}  # a candidate turn starts at its first ASR fragment, as answer_record does
+    first_heard: dict[int, float] = {}  # a candidate turn starts at its speech start or its first ASR fragment, as answer_record does
     for entry in ctx.asr_log:
         first_heard[entry.turn_index] = min(entry.ts, first_heard.get(entry.turn_index, entry.ts))
     out: list[EvidenceTurn] = []
     for i, turn in enumerate(ctx.transcript.turns):
-        start = turn.ts if turn.ts is None else min(turn.ts, first_heard.get(i, turn.ts))
+        start = turn_start(turn, [first_heard[i]] if i in first_heard else [])
         out.append(EvidenceTurn(
             turn=i, speaker=turn.role, name=turn.name if turn.role == "interviewer" else None,
             text=post_session_text(turn, ctx.report_texts),

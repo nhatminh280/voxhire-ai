@@ -34,6 +34,9 @@ class TranscriptTurn(BaseModel):
     content: str
     name: str | None = None  # who spoke, only for an interviewer turn (the name they typed at the door)
     ts: float | None = None
+    # Candidate turns only: when the candidate began speaking (the Orchestrator's clock), the earliest of a merged turn.
+    # None: the worker did not say (an old one, a rejoin); readers fall back to ``ts``.
+    started_at: float | None = None
     # Which competency this turn was probing (set by the adaptive orchestrator).
     competency: str | None = None
     phase: SessionPhase | None = None  # which part of the session this turn belongs to
