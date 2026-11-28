@@ -53,6 +53,13 @@ COLUMN_LABEL = {"technical_depth": "Technical depth", "domain_knowledge": "Domai
                 "problem_solving": "Problem solving", "communication": "Communication", "collaboration": "Collaboration"}
 PASS_THRESHOLD = 3.5  # = 70/100, the team's "pass" line (evaluator._verdict)
 CANDIDATE_QUESTIONS_MAX, CANDIDATE_QUESTION_CHARS = 20, 1000  # HR's "candidate's questions" list
+# Copy of `_DONE_ASKING` / `_DONE_SHORT` / `is_done_asking` in ai-services `app/orchestrator/fsm/phase2_ai.py` (the backend
+# cannot import ai-services): the candidate says they have no (more) questions. KEEP IN SYNC with that file.
+_DONE_ASKING = ("không có câu hỏi", "không còn câu hỏi", "hết câu hỏi", "không có thắc mắc",
+                "không còn thắc mắc", "no more questions", "no questions", "that's all", "nothing else")
+_DONE_SHORT = frozenset({"không", "dạ không", "không ạ", "dạ không ạ", "không có", "dạ không có",
+                         "dạ không có ạ", "không có ạ", "hết rồi", "dạ hết rồi", "hết rồi ạ", "no",
+                         "no thanks", "no thank you", "nope"})
 CANDIDATE_PROGRESS_KEYS = ("phase", "parts", "deadline")  # what the candidate page may see (contract 4.2)
 
 
@@ -227,7 +234,7 @@ def ensure_session(s: PhaseSession) -> str:
     o = state_of(s)
     if o.get("sid") and o.get("state") == "canceled" and s.status == "invited":
         o = put(s, sid=None, body=None, state=None, last_seq=0, report_v2=None, hr_decision=None, progress=None,
-                answers={}, hr_questions={}, t0=None, notices=[])  # re-invited after a canceled run: a fresh attempt
+                answers={}, hr_questions={}, t0=None, notices=[], candidate_questions=[])  # re-invited after a canceled run: a fresh attempt
     if o.get("sid") and o.get("created"):
         return o["sid"]
     attempt = int(o.get("attempt") or 0) + (0 if o.get("sid") else 1)
@@ -427,11 +434,22 @@ def _apply_state(db, s: PhaseSession, data: dict):
     log(db, "ai_state", s.case_id, s.id, actor="ai", to=to, reason=reason)
 
 
+def _is_done_asking(text: str) -> bool:
+    """The candidate says they have no (more) questions (mirror of ai-services `is_done_asking`)."""
+    low = " ".join(text.lower().replace(",", " ").replace(".", " ").replace("!", " ").split())
+    if "?" in low:
+        return False
+    return low in _DONE_SHORT or any(p in low for p in _DONE_ASKING)
+
+
 def _apply_transcript(db, s: PhaseSession, data: dict):
     t0 = _t0(s)
     db.execute(delete(TranscriptLine).where(TranscriptLine.session_id == s.id))
     questions = []  # what the candidate asked in the closing part: HR answers by email (kept in live["orch"], no column)
-    for turn in data.get("transcript") or []:
+    turns = data.get("transcript") or []
+    last_agent_closing = max((i for i, t in enumerate(turns) if t.get("speaker") == "agent" and t.get("section") == "closing"),
+                             default=-1)
+    for i, turn in enumerate(turns):
         sp = turn.get("speaker")
         start = turn.get("start_s") if turn.get("start_s") is not None else turn.get("end_s") or 0
         db.add(TranscriptLine(session_id=s.id, speaker="AI interviewer" if sp == "agent" else s.case.candidate_name if
@@ -439,7 +457,9 @@ def _apply_transcript(db, s: PhaseSession, data: dict):
                               role="ai" if sp == "agent" else "candidate" if sp == "candidate" else "interviewer",
                               text=(turn.get("text") or "")[:4000], t=t0 + float(start)))
         asked = (turn.get("text") or "").strip()[:CANDIDATE_QUESTION_CHARS]
-        if sp == "candidate" and turn.get("section") == "closing" and asked and len(questions) < CANDIDATE_QUESTIONS_MAX:
+        # a closing turn the agent answered after is kept; the last one (no reply) is dropped when it says "no questions"
+        if (sp == "candidate" and turn.get("section") == "closing" and asked and len(questions) < CANDIDATE_QUESTIONS_MAX
+                and (i < last_agent_closing or not _is_done_asking(asked))):
             questions.append({"text": asked, "t": float(start)})  # seconds since t0
     put(s, transcript_source=data.get("transcript_source"), candidate_questions=questions)
 
