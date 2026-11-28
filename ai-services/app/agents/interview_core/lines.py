@@ -47,6 +47,9 @@ ENCOURAGE_UNKNOWN = (
     "Không sao, bạn thử suy nghĩ thêm một chút, hoặc đoán theo cách bạn hiểu cũng được nhé.",
     "Bạn cứ thử đoán xem, nói hướng nghĩ của mình cũng được, không cần đúng hoàn toàn đâu.",
 )
+# A too-short answer to the last follow-up of a main question: keep listening once instead of moving on (the candidate
+# was probably thinking aloud and paused); the brief's own text
+KEEP_GOING = "Bạn cứ nói tiếp nhé, mình đang nghe."
 # D4, D5: no content after the quota or an LLM "next": say the question once more, then move on (Claude chọn)
 ANSWER_REASK = "Mình nhắc lại câu hỏi nhé: {main} Bạn cứ trả lời theo cách bạn hiểu là được."
 
