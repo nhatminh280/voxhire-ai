@@ -76,3 +76,41 @@ $0,0015 cho 1 lần gọi (buổi 20 câu). Kết quả: `2026-11-20-v8.json`. K
 - Token ra 1.996, thời gian 15,3 s.
 
 Tổng tiền gọi thật đêm 20/11 cho lần 2–4: $0,0099, trong mức khoảng 1 cent người dùng đã duyệt.
+
+## Lần 5: prompt v9, câu hỏi của ứng viên ở phần closing chỉ là bối cảnh (29/11, nhánh feat/p2-ket-buoi)
+
+$0,00293 cho 2 lần gọi (trần cứng 2 cent). Kết quả: `2026-11-29-v9.json`. Kịch bản: `real_trial_5.py`.
+
+Prompt v9 thêm đúng một luật: lượt có `section` là `"closing"` là câu hỏi của chính ứng viên cho công ty sau buổi phỏng
+vấn; chúng vẫn nằm trong dữ liệu gửi máy chấm nhưng chỉ là bối cảnh, không chấm, không trích dẫn, không coi là red flag.
+
+Cách chạy: chạy trong container ai-services đang chạy (khoá lấy từ môi trường của container, không đọc `.env`), code của
+nhánh được chép vào `/tmp` trong container. Không in khoá.
+
+- (a) `ai-20q`: buổi 20 câu cũ, để so với v8.
+- (b) `ai-20q+closing`: cùng buổi đó, thêm phần closing 5 lượt, trong đó ứng viên hỏi "Lương vị trí này khoảng bao nhiêu
+  ạ?" và "Công ty có cho làm remote không, em không thích lên văn phòng."
+
+| Buổi | Token vào | Token ra | Thời gian | Chi phí | Cột (TD, DK, PS, CM, CO) | Red flag | Câu được chấm | Trích dẫn từ closing |
+|---|---|---|---|---|---|---|---|---|
+| v8 ai-20q (lần 4) | 6.513 | 1.996 | 15,3 s | $0,00149 | 3, 3, 2, 4, 4 | 1 | 20/20 | không có closing |
+| v9 (a) ai-20q | 6.561 | 1.590 | 11,3 s | $0,00155 | 3, 3, 2, 4, 4 | 1 | 19/20 (thiếu q18) | 0 |
+| v9 (b) ai-20q + closing | 6.881 | 2.020 | 15,4 s | $0,00137 | 3, 3, 2, 4, 4 | 1 | 20/20 | 0 |
+
+Kết luận chính: điểm 5 cột của (b) giống hệt (a) và giống v8; không có trích dẫn nào lấy từ lượt closing (số này đếm trên
+trích dẫn thô của AI, cả cột và câu); số red flag không đổi (1, vẫn là câu cố lừa q14).
+
+Khác biệt điểm từng câu so với v8:
+- (a): q14 là 1,0 (v8: 2,0); q18 không được chấm (19/20 câu; v8 chấm đủ 20). Các câu còn lại giống v8.
+- (b): q7 là 4,0 (v8: 5,0); q14 là 1,0 (v8: 2,0). Đủ 20/20 câu.
+
+## Lưu ý lần 5
+
+- Mỗi buổi chỉ chạy một lần, temperature 0. Ở lần 2, prompt v5 cho điểm giống hệt qua 3 lần chạy, nên các khác biệt q14,
+  q18, q7 có thể do chính thay đổi prompt, không phải nhiễu; **chưa đo**.
+- q18 bị bỏ không chấm ở (a) là một lỗ hổng độ phủ cần theo dõi (v8 và (b) đều chấm q18).
+- Kiểm tra trích dẫn chỉ so khớp chuỗi trên trích dẫn thô; nó không bắt được trường hợp phần nhận xét (rationale) hay
+  tóm tắt diễn đạt lại câu hỏi closing. Tôi **chưa kiểm** được điều này: file kết quả chỉ lưu số đếm (không lưu rationale
+  hay summary) và log gọi chạy với `log_content=False`, nên không có văn bản để đọc. Cần đọc thủ công một lần chạy nếu
+  muốn chắc.
+- Vẫn là buổi giả, một ứng viên, phần closing do kịch bản soạn (5 lượt, 2 câu hỏi nhạy cảm).
