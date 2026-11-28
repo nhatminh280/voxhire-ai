@@ -7,6 +7,7 @@ import { client, errText } from '../lib/api.js'
 import { mmss } from '../lib/format.js'
 import { useMicLevel } from '../lib/media.js'
 import { useRecorder } from '../lib/recorder.js'
+import { farewellDone } from '../lib/voiceEnd.js'
 import { CallControls, useLiveKit } from '../components/CallStage.jsx'
 import { Button, Pill, Spinner } from '../components/ui.jsx'
 import { CandidateBar, StatusPage } from './CandidateEntry.jsx'
@@ -111,6 +112,8 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   const [err, setErr] = useState(null)
   const [now, setNow] = useState(Date.now())
   const [canPlay, setCanPlay] = useState(true)
+  const [endedAt, setEndedAt] = useState(null) // when this page first saw the session end
+  const [quietSince, setQuietSince] = useState(null) // since when the AI has not been speaking (after the end)
   const ended = status && status.status !== 'in_progress'
   const recState = useRecorder({ sid, token, stream, enabled: !!room && !ended })
 
@@ -126,7 +129,14 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
     return () => clearInterval(id)
   }, [room, poll])
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
-  useEffect(() => { if (ended) { const t = setTimeout(onDone, 5000); return () => clearTimeout(t) } return undefined }, [ended, onDone])
+  // The session ends in the same step the AI is told to say goodbye: keep the live screen (and the AI's voice) until it is done.
+  useEffect(() => { if (ended && endedAt == null) setEndedAt(Date.now()) }, [ended, endedAt])
+  useEffect(() => {
+    if (!ended) return
+    setQuietSince((q) => (agent.state === 'speaking' ? null : q ?? Date.now()))
+  }, [ended, agent.state])
+  const done = !!ended && endedAt != null && farewellDone({ endedAt, now, agentPresent: agent.present, agentState: agent.state, quietSince })
+  useEffect(() => { if (done) { const t = setTimeout(onDone, 5000); return () => clearTimeout(t) } return undefined }, [done, onDone])
   useEffect(() => {
     if (!room) return undefined
     const f = () => setCanPlay(room.canPlaybackAudio)
@@ -163,8 +173,8 @@ export default function ScreeningVoice({ sid, token, info, stream, onDone }) {
   }, [api, sid])
 
   if (conn === 'error') return <StatusPage tone="danger" icon="!" title="Could not join the interview" actions={<Button onClick={() => location.reload()}>Try again</Button>}>{error}</StatusPage>
-  if (ended) return <StatusPage title="Thank you!">The interview has ended. HR will contact you about the next steps by email.</StatusPage>
-  if (status?.state === 'awaiting_hr') return <StatusPage tone="warn" icon="‖" title={ui.paused}>{ui.pausedBody}</StatusPage>
+  if (done) return <StatusPage title="Thank you!">The interview has ended. HR will contact you about the next steps by email.</StatusPage>
+  if (!ended && status?.state === 'awaiting_hr') return <StatusPage tone="warn" icon="‖" title={ui.paused}>{ui.pausedBody}</StatusPage>
 
   const label = progressLabel(status?.progress, ui)
   const deadline = status?.progress?.deadline ? status.progress.deadline * 1000 - now : null
