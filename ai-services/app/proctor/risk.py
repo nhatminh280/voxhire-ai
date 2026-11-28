@@ -188,9 +188,6 @@ class _Brain:
     def of(self, *kinds: str) -> list[_Ev]:
         return [e for e in self.evs if e.kind in kinds]
 
-    def gaze(self) -> list[_Ev]:
-        return self.of(*GAZE_KINDS[self.req.phase])
-
     def gaze_away(self) -> list[_Ev]:
         return self.of("gaze_away") if "gaze_away" in GAZE_KINDS[self.req.phase] else []
 
@@ -337,8 +334,11 @@ class _Brain:
         tabs = self.of("tab_switch")
         hit: list[_Ev] = []
         questions = 0
-        for w in self.req.answer_windows:
-            end = w.end if w.end is not None else self.req.ended_at  # (Claude chọn) the candidate left mid-answer
+        windows = sorted(self.req.answer_windows, key=lambda w: w.asked_at)
+        for i, w in enumerate(windows):
+            # (Claude chọn) a window without an end (unanswered, or the candidate left mid-answer) runs to the next question,
+            # so one tab switch is never counted for two questions; only the last one runs to the end of the session
+            end = w.end if w.end is not None else (windows[i + 1].asked_at if i + 1 < len(windows) else self.req.ended_at)
             if end < w.asked_at:
                 continue
             in_window = [e for e in tabs if e.start <= end and e.end >= w.asked_at]

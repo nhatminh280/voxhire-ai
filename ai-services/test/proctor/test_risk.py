@@ -394,6 +394,19 @@ def test_r7_window_without_an_end_runs_to_the_end_of_the_session():
     assert run([ev("tab_switch", 50, 5)], phase="screening", answer_windows=w).findings == []
 
 
+def test_r7_open_window_ends_at_the_next_question_so_one_tab_switch_counts_once():
+    w = [AnswerWindow(question_id="q0", asked_at=T0 + 100, start=None, end=None),
+         AnswerWindow(question_id="q1", asked_at=T0 + 1100, start=T0 + 1110, end=T0 + 1200)]
+    r = run([ev("tab_switch", 1150, 5, id="t")], phase="screening", answer_windows=w)
+    assert finding(r, "R7").level == "medium" and finding(r, "R7").event_ids == ["t"]
+    assert "1 câu" in finding(r, "R7").text
+    # still counted for the open question when it falls inside it
+    r = run([ev("tab_switch", 500, 5, id="a"), ev("tab_switch", 1150, 5, id="b")], phase="screening", answer_windows=w)
+    assert finding(r, "R7").level == "high"
+    # unsorted input gives the same result
+    assert run([ev("tab_switch", 1150, 5)], phase="screening", answer_windows=w[::-1]).level == "medium"
+
+
 def test_r7_other_phases_do_not_use_answer_windows():
     assert "R7" not in rules(run([ev("tab_switch", 150, 5)], phase="oa", answer_windows=windows()))
 
