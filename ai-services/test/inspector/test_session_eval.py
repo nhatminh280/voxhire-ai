@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v8"
+    assert PROMPT_VERSION == "inspector-session-v9"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -614,3 +614,18 @@ def test_score_flag_and_ac_all_use_one_decision_whether_a_problem_is_scored():
     assert not _by_name(contract)["problem_solving"].assessed
     assert len(contract.scorecard.red_flags) == 1
     assert json.loads(build_messages(ev)[1]["content"])["code_status"] == [{"problem_id": "p1", "ac": None}]
+
+
+def test_closing_turns_are_context_only_and_stay_in_the_content():
+    import json
+
+    evidence = screening()
+    evidence.transcript.append(
+        EvidenceTurn(turn=2, speaker="candidate", text="Luong vi tri nay khoang bao nhieu a?", start_s=95, end_s=99, section="closing")
+    )
+    system, user = (m["content"] for m in build_messages(evidence))
+    assert 'section "closing"' in system
+    assert "never score them" in system and "never quote them" in system and "red flag" in system
+    content = json.loads(user)
+    assert content["transcript"][-1]["section"] == "closing"  # context stays in the input, it is not dropped
+    assert "Luong vi tri nay" in user
