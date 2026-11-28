@@ -234,7 +234,7 @@ def ensure_session(s: PhaseSession) -> str:
     o = state_of(s)
     if o.get("sid") and o.get("state") == "canceled" and s.status == "invited":
         o = put(s, sid=None, body=None, state=None, last_seq=0, report_v2=None, hr_decision=None, progress=None,
-                answers={}, hr_questions={}, t0=None, notices=[], candidate_questions=[])  # re-invited after a canceled run: a fresh attempt
+                answers={}, hr_questions={}, t0=None, notices=[], candidate_questions=[], closing_end=None)  # re-invited after a canceled run: a fresh attempt
     if o.get("sid") and o.get("created"):
         return o["sid"]
     attempt = int(o.get("attempt") or 0) + (0 if o.get("sid") else 1)
@@ -422,6 +422,8 @@ def _apply_state(db, s: PhaseSession, data: dict):
     kw = {"state": to, "hr_decision": data.get("hr_decision") if to in ("awaiting_hr", "failed") else None}
     if data.get("progress"):
         kw["progress"] = data["progress"]
+    if data.get("from") == "in_closing":
+        kw["closing_end"] = reason  # "part_done": a candidate turn ended the closing part; "time_up"/"end_requested": not
     put(s, **kw)
     if to in RUNNING and s.status == "invited":
         s.status, s.started_at = "in_progress", s.started_at or now()
@@ -447,8 +449,10 @@ def _apply_transcript(db, s: PhaseSession, data: dict):
     db.execute(delete(TranscriptLine).where(TranscriptLine.session_id == s.id))
     questions = []  # what the candidate asked in the closing part: HR answers by email (kept in live["orch"], no column)
     turns = data.get("transcript") or []
-    last_agent_closing = max((i for i, t in enumerate(turns) if t.get("speaker") == "agent" and t.get("section") == "closing"),
-                             default=-1)
+    closing_end = state_of(s).get("closing_end")
+    is_closing = lambda t, who: t.get("speaker") == who and t.get("section") == "closing"  # noqa: E731
+    last_agent_closing = max((i for i, t in enumerate(turns) if is_closing(t, "agent")), default=-1)
+    last_candidate_closing = max((i for i, t in enumerate(turns) if is_closing(t, "candidate")), default=-1)
     for i, turn in enumerate(turns):
         sp = turn.get("speaker")
         start = turn.get("start_s") if turn.get("start_s") is not None else turn.get("end_s") or 0
@@ -457,9 +461,17 @@ def _apply_transcript(db, s: PhaseSession, data: dict):
                               role="ai" if sp == "agent" else "candidate" if sp == "candidate" else "interviewer",
                               text=(turn.get("text") or "")[:4000], t=t0 + float(start)))
         asked = (turn.get("text") or "").strip()[:CANDIDATE_QUESTION_CHARS]
-        # a closing turn the agent answered after is kept; the last one (no reply) is dropped when it says "no questions"
-        if (sp == "candidate" and turn.get("section") == "closing" and asked and len(questions) < CANDIDATE_QUESTIONS_MAX
-                and (i < last_agent_closing or not _is_done_asking(asked))):
+        if not (is_closing(turn, "candidate") and asked and len(questions) < CANDIDATE_QUESTIONS_MAX):
+            continue
+        if i < last_agent_closing:
+            keep = True  # an agent closing line answered it
+        elif closing_end == "part_done":
+            keep = i != last_candidate_closing  # the turn that ended the part is the "I'm done" signal, whatever its words
+        elif closing_end is None:
+            keep = not _is_done_asking(asked)  # no state_changed seen: fall back to the phrase list
+        else:
+            keep = True  # cut off by time or HR: a question nobody answered
+        if keep:
             questions.append({"text": asked, "t": float(start)})  # seconds since t0
     put(s, transcript_source=data.get("transcript_source"), candidate_questions=questions)
 
