@@ -43,6 +43,7 @@ logger = logging.getLogger("orchestrator")
 CONTRACT_VERSION = "2.0"
 TIMEOUT = 8.0
 DISPATCH_GAP_S = 20  # no second dispatch while the first worker is still on its way
+CLOSING_MINUTES = 3  # the candidate's-questions part after the questions; no facts, so every question goes to HR
 HR_SLOTS = 5  # the worker sends HR-only messages to hr-<sid>-1 … hr-<sid>-5
 RUNNING = ("precheck", "in_qa", "in_closing", "disconnected", "awaiting_hr")
 ENDED = ("evaluating", "completed", "failed", "canceled")
@@ -216,7 +217,7 @@ def session_body(s: PhaseSession, orch_sid: str, scheduled_at: float) -> dict:
         "candidate": {"name": c.candidate_name[:200], "cv_text": c.cv_text or ""},
         "job": {"position": c.position[:200], "level": _level(c.position), "jd_text": (c.jd_text or "").strip() or c.position},
         "pass_threshold": PASS_THRESHOLD,
-        "screening": {"questions": qs},
+        "screening": {"questions": qs, "closing": {"minutes": CLOSING_MINUTES, "facts": []}},
     }
 
 
