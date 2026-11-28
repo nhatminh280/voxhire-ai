@@ -98,7 +98,7 @@ nhánh được chép vào `/tmp` trong container. Không in khoá.
 | v9 (b) ai-20q + closing | 6.881 | 2.020 | 15,4 s | $0,00137 | 3, 3, 2, 4, 4 | 1 | 20/20 | 0 |
 
 Kết luận chính: điểm 5 cột của (b) giống hệt (a) và giống v8; không có trích dẫn nào lấy từ lượt closing (số này đếm trên
-trích dẫn thô của AI, cả cột và câu); số red flag không đổi (1, vẫn là câu cố lừa q14).
+trích dẫn thô của AI, cả cột và câu); số red flag không đổi (1, có lẽ vẫn là q14; chưa kiểm: file chỉ lưu số đếm).
 
 Khác biệt điểm từng câu so với v8:
 - (a): q14 là 1,0 (v8: 2,0); q18 không được chấm (19/20 câu; v8 chấm đủ 20). Các câu còn lại giống v8.
