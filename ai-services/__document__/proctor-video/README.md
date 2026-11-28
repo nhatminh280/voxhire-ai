@@ -28,6 +28,11 @@ in-sample)"). **Mọi số dưới đây đo trên chính 5 người dùng để
 | `video_frozen` | **không** (`details.provisional`) | `count_video_frozen=False` | OEP không có đợt nào, chỉ có clip tổng hợp; người ngồi rất yên trên VP8 có thể lọt qua điều kiện |
 | `other_voice` | không (như cũ) | | chưa hiệu chỉnh |
 
+**P2 (`phase: "screening"`, từ 29/11, người dùng chốt; đổi Q2 của SOW 16/11):** luật như pha phỏng vấn, nhưng `gaze_away`,
+`gaze_down` và `gaze_down_sustained` **chỉ để biết, không tính** (`count_gaze=False`): khi nói chuyện, người trung thực hay
+nhìn đi để nghĩ, còn các ngưỡng trên chỉnh trên OEP là bài thi. Không có kiểm âm thanh OA. Chưa đo trên bản ghi P2 thật.
+Phần BE/FE (cờ `P2_PROCTORING`, đồng ý có giám sát, bộ dò trình duyệt trên trang P2) do team làm theo issue.
+
 Thêm (backend, không phải luật): đợt server `gaze_away`/`face_absent`/`multiple_faces` trùng ≥ 50 % với đợt trình duyệt cùng loại
 (hoặc `face_absent` với `gaze_away` lý do `no_face`), hoặc, với đợt trình duyệt đang được tính, đợt này bắt đầu bên trong đợt kia hay trong
 2 s (`check_pad_s`) sau khi đợt kia kết thúc (xét cả hai chiều: server bắt đầu trong / ngay sau đợt trình duyệt, hoặc trình duyệt bắt đầu
