@@ -283,3 +283,24 @@ def test_orchestrator_answer_after_keep_going_moves_on_and_the_line_is_no_follow
     assert ctx.question_log[-1].main_index == 1
     record = answer_record(ctx, 0)
     assert len(record["follow_ups"]) == 1 and KEEP_GOING not in str(record)
+
+
+def test_orchestrator_merged_long_continuation_retracts_keep_going_and_moves_on():
+    from app.contracts import CandidateSpoke
+
+    runner, send, ctx, t = _runner_to_followup()
+    ctx = send(ctx, CandidateSpoke(ts=t + 10, text=SHORT))
+    assert _agent_lines(ctx)[-1] == KEEP_GOING
+    ctx = send(ctx, CandidateSpoke(ts=t + 12, text="làm sạch dữ liệu trước khi nạp vào kho", merge=True))
+    assert KEEP_GOING_MOVE not in [q.move for q in ctx.question_log]
+    assert ctx.question_log[-1].main_index == 1
+
+
+def test_orchestrator_merged_short_continuation_says_keep_going_once_again():
+    from app.contracts import CandidateSpoke
+
+    runner, send, ctx, t = _runner_to_followup()
+    ctx = send(ctx, CandidateSpoke(ts=t + 10, text=SHORT))
+    ctx = send(ctx, CandidateSpoke(ts=t + 12, text="ừ", merge=True))
+    assert [q.move for q in ctx.question_log].count(KEEP_GOING_MOVE) == 1
+    assert _agent_lines(ctx)[-1] == KEEP_GOING
