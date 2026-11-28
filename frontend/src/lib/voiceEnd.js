@@ -14,3 +14,9 @@ export function farewellDone({ endedAt, now, agentPresent, agentState, quietSinc
   if (spoken) return agentState !== 'speaking' && quietSince != null && now - quietSince >= FAREWELL_QUIET_MS
   return now - endedAt >= FAREWELL_PRESPEECH_MS
 }
+
+/** Which status line the live screen shows: once the session has ended, listening/thinking give way to a neutral text. */
+export function statusKey({ aiState, ended }) {
+  if (ended && (aiState === 'listening' || aiState === 'thinking')) return 'ending'
+  return aiState
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { farewellDone, FAREWELL_QUIET_MS, FAREWELL_CAP_MS, FAREWELL_PRESPEECH_MS } from './voiceEnd.js'
+import { farewellDone, statusKey, FAREWELL_QUIET_MS, FAREWELL_CAP_MS, FAREWELL_PRESPEECH_MS } from './voiceEnd.js'
 
 const T0 = 100000
 const base = { endedAt: T0, agentPresent: true, quietSince: null, spoken: false }
@@ -24,3 +24,11 @@ test('AI never speaks: not done at 4.9 s, done at 5 s', () => {
   assert.ok(farewellDone({ ...base, now: T0 + 5000, agentState: 'listening' }))
 })
 test('not spoken yet, quiet-looking state never counts as finished', () => assert.ok(!farewellDone({ ...base, now: T0 + 3000, agentState: 'listening', quietSince: T0 })))
+
+test('status text: listening/thinking become neutral once ended, speaking and joining stay', () => {
+  assert.equal(statusKey({ aiState: 'listening', ended: true }), 'ending')
+  assert.equal(statusKey({ aiState: 'thinking', ended: true }), 'ending')
+  assert.equal(statusKey({ aiState: 'speaking', ended: true }), 'speaking')
+  assert.equal(statusKey({ aiState: 'joining', ended: true }), 'joining')
+  assert.equal(statusKey({ aiState: 'listening', ended: false }), 'listening')
+})
