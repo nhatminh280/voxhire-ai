@@ -454,11 +454,14 @@ class SessionStore(SweepMixin):
                     text, held_asr = self._take_held(interview_id, ev.text)
                     held_parts = self._take_held_parts(interview_id, ev.parts or [TurnPart(ref=None, text=ev.text)])
                     update: dict[str, Any] = {"text": text, "parts": held_parts}  # held pieces, then this event's own
-                    starts = [x for x in (self._held_start.pop(interview_id, None),
-                                          None if ev.speech_s is None else ev.ts - ev.speech_s) if x is not None]
-                    if starts and 0 <= ev.ts - min(starts) <= SPEECH_S_MAX:  # the merged turn began with its first line
-                        update["speech_s"] = ev.ts - min(starts)
-                        event = {**event, "speech_s": update["speech_s"]}
+                    own = None if ev.speech_s is None else ev.ts - ev.speech_s
+                    known = [x for x in (self._held_start.pop(interview_id, None), own) if x is not None]
+                    # the merged turn began with its first line; one too far back to believe leaves the closing line's own
+                    for start in (min(known) if known else None, own):
+                        if start is not None and 0 <= ev.ts - start <= SPEECH_S_MAX:
+                            update["speech_s"] = ev.ts - start
+                            event = {**event, "speech_s": update["speech_s"]}
+                            break
                     asr = clean_asr(held_asr + [x.model_dump(mode="json") for x in ev.asr or []])
                     if asr:  # held segments first, then this event's own, trimmed to the cap
                         update["asr"] = asr

@@ -1125,3 +1125,14 @@ async def test_held_line_with_malformed_asr_is_kept(store, clock):
     v = await store.send("i1", {"type": "candidate_left"})
     assert v.state == "disconnected" and (await _candidate_lines(store)).count("em nộp bài nhé") == 1
     assert (await _state(store)).asr_log == []
+
+
+async def test_held_start_too_far_back_leaves_the_closing_lines_own(store, clock):
+    await _in_coding(store, clock)
+    await store.send("i1", SUBMIT)
+    await store.send("i1", {**EARLY, "speech_s": 550})  # valid: held, started 550 s before
+    clock.advance(100)  # the closing line arrives 100 s later: combined 650 > 600
+    t_answer = clock()
+    await store.send("i1", {**ANSWER, "speech_s": 4})
+    (turn,) = [t for t in (await _state(store)).transcript.turns if t.role == "candidate"]
+    assert turn.started_at == pytest.approx(t_answer - 4, abs=1e-6)
