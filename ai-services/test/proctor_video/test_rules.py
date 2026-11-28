@@ -619,6 +619,16 @@ def test_sustained_down_can_be_emitted_uncounted_for_the_oa():
     assert only(detect(s.frames), "gaze_down_sustained").counted is True
 
 
+def test_count_gaze_false_lists_every_gaze_kind_uncounted():
+    s = Stream().warm().add(4.0, yaw=40.0).add(5.0).add(20.0, pitch=-30.0).add(2.0)
+    ev = detect(s.frames, count_gaze=False)
+    for kind in ("gaze_away", "gaze_down", "gaze_down_sustained"):
+        assert [e.counted for e in ev if e.kind == kind] == [False] * len([e for e in ev if e.kind == kind]) != []
+    live = detect(s.frames)
+    assert [e.counted for e in live if e.kind == "gaze_away"] == [True]
+    assert [e.counted for e in live if e.kind == "gaze_down_sustained"] == [True]
+
+
 # ---------- I4: confidence is certainty ----------
 
 def test_phone_at_055_with_misses_is_counted():

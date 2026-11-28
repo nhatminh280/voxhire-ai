@@ -9,7 +9,8 @@ verdict for each browser gaze_away / multiple_faces event, what was and was not 
 - `recording_gap`: every hole of at least `gap_s` between the phase start, the declared parts and the phase end. With no
   parts, the whole phase is one hole.
 - OA only: the audio check (`audio.analyze_audio`): `speech_during_oa`, and `other_voice` when there is enough speech.
-  The OA phase also never counts sustained looking down (typing looks down).
+  The OA phase also never counts sustained looking down (typing looks down). The screening phase (a spoken
+  conversation) lists every gaze kind but counts none; otherwise it is checked like the interview.
 - Browser events: `gaze_away` is "seen" when at least `check_gaze_frac` of the measurable frames in
   [start - check_pad_s, end + check_pad_s] are off the baseline pose, `multiple_faces` when any frame there has two
   valid faces that are not in a static (poster) track of the rules; when the only extra faces there are static, the
@@ -65,7 +66,7 @@ class BrowserEventIn(BaseModel):
 
 class AnalyzeRequest(BaseModel):
     session_id: str
-    phase: Literal["oa", "interview"]
+    phase: Literal["oa", "interview", "screening"]
     started_at: float
     ended_at: float
     parts: list[PartIn] = Field(default_factory=list)
@@ -148,7 +149,7 @@ class _VideoOut:
 
 
 def _analyze_video(parts: list[tuple[float, str]], models: VisionModels, rules: VideoRules,
-                   count_sustained_down: bool) -> _VideoOut:
+                   count_sustained_down: bool, count_gaze: bool = True) -> _VideoOut:
     """One pass over every part in order: frames -> features -> rules, as one stream."""
     out = _VideoOut()
 
@@ -172,7 +173,7 @@ def _analyze_video(parts: list[tuple[float, str]], models: VisionModels, rules: 
             yield feat
 
     try:
-        out.events = detect(stream(), rules, count_sustained_down, out.real_faces)
+        out.events = detect(stream(), rules, count_sustained_down, out.real_faces, count_gaze)
     except Exception as exc:  # whatever happened, the interview and its report are untouched
         logger.warning("proctor video: analysis failed (%s)", type(exc).__name__)
         out.ok = False
@@ -249,7 +250,8 @@ def analyze_session(req: AnalyzeRequest, media_root: str, models: VisionModels |
             return None
 
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="proctor-analyze") as pool:
-        video_f = pool.submit(_analyze_video, readable, models, rules, not oa) if models is not None else None
+        video_f = pool.submit(_analyze_video, readable, models, rules, not oa,
+                               req.phase != "screening") if models is not None else None
         audio_f = pool.submit(run_audio) if oa else None
         video = video_f.result() if video_f is not None else None
         aud = audio_f.result() if audio_f is not None else None

@@ -102,6 +102,15 @@ def test_200_with_fake_analyze(http, media):
     assert d["models"] is False and d["embedder"] is False  # the fake ref loads no models
 
 
+@pytest.mark.parametrize("phase", ["oa", "interview", "screening"])
+def test_every_proctored_phase_is_accepted(http, phase):
+    assert http.post(URL, json=body(phase=phase), headers=HEAD).status_code == 200
+
+
+def test_unknown_phase_is_422(http):
+    assert http.post(URL, json=body(phase="coding"), headers=HEAD).status_code == 422
+
+
 def test_bad_body_is_422(http):
     assert http.post(URL, json={"session_id": "s"}, headers=HEAD).status_code == 422
 
