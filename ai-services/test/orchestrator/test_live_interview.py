@@ -579,7 +579,8 @@ def test_llm_next_with_enough_content_moves_on_as_before():
 
 
 def test_llm_next_on_the_last_question_is_not_blocked():
-    ctx = qa(answer="data file").model_copy(update={"qa_last_question": True})
+    keep_going = _entry(SessionPhase.qa, T0 + 140, "qa_answer", source=QuestionSource.fixed, move="keep_going")
+    ctx = qa(answer="data file", log_extra=[keep_going]).model_copy(update={"qa_last_question": True})  # said once
     assert make_live(Fake([("next", "Sang câu khác.")])).next_turn(ctx, "qa_answer").text == LAST + Q1
 
 

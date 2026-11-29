@@ -127,6 +127,11 @@ def _text(d):
     return d.reply.text
 
 
+def _move(ctx, trigger="qa_answer"):
+    d = decide(ctx, trigger, R7)
+    return d.reply.log.move if isinstance(d, Scripted) and d.reply.log else ""
+
+
 # --- Q&A -------------------------------------------------------------------
 
 def test_qa_start_says_first_main_question():
@@ -919,7 +924,9 @@ def test_content_adds_up_over_several_answers():
 
 
 def test_no_block_on_the_announced_last_question():  # (e), Review Focus 5
-    d = decide(qa(Variant.V3, last=True, answer="data file"), "qa_answer", R7)
+    # a too-short answer is first met with "bạn cứ nói tiếp nhé" (keep_going), once; then no re-ask, the move-on
+    assert _move(qa(Variant.V3, last=True, answer="data file")) == "keep_going"
+    d = decide(qa(Variant.V3, ("keep_going", FIX), last=True, answer="data file"), "qa_answer", R7)
     assert _text(d) == LAST + Q1
     assert thin_answer_reply(qa(Variant.V3, "clarify", "dig", last=True, answer="data file"), "qa_answer") is None
 
@@ -1053,7 +1060,7 @@ def test_lower_then_no_content_on_the_last_main_ends_qa():
 
 
 def test_lower_then_no_content_on_the_announced_last_question_is_not_blocked():
-    d = decide(qa(Variant.V3, "lower", last=True, answer="data file"), "qa_answer", R7)
+    d = decide(qa(Variant.V3, "lower", ("keep_going", FIX), last=True, answer="data file"), "qa_answer", R7)  # once
     assert _text(d) == LAST + Q1
 
 
@@ -1341,7 +1348,10 @@ def test_short_real_attempt_after_the_encouragement_is_not_a_thin_answer():
 
 
 def test_short_real_attempt_after_the_encouragement_with_the_quota_spent_moves_on_normally():
-    ctx = qa(Variant.V3, ENC, "clarify", "dig", answer=SHORT_TRY)
+    # the encouragement is no longer the latest line (follow-ups came after it): the short answer to the last
+    # follow-up first gets "keep going" (keep_going), once; then it moves on normally
+    assert _move(qa(Variant.V3, ENC, "clarify", "dig", answer=SHORT_TRY)) == "keep_going"
+    ctx = qa(Variant.V3, ENC, "clarify", "dig", ("keep_going", FIX), answer=SHORT_TRY)
     d = decide(ctx, "qa_answer", R7)
     assert _text(d) == BRIDGES[1] + Q1 and d.reply.log.move not in ("no_answer", "answer_reask")
 

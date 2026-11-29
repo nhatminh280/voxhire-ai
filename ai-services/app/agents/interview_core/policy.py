@@ -31,6 +31,7 @@ from app.agents.interview_core.lines import (
     ENCOURAGE_UNKNOWN,
     HINT_REFUSAL_NEXT,
     HINT_REFUSAL_QA,
+    KEEP_GOING,
     MOVE_ON_ACK,
     MOVE_ON_CHECK,
     QA_NUDGES,
@@ -70,6 +71,11 @@ THIN_ANSWER_WORDS = 12
 # KL: or the encouragement said on the first "không biết" (design 25/11: one or the other, never both)
 ENCOURAGE_MOVE = "encourage_unknown"
 CHANCE_MOVES = frozenset({"answer_reask", "lower", ENCOURAGE_MOVE})
+# A too-short answer to the last question of a main (the quota is spent, or it is the announced last question) is
+# answered once with a fixed "keep talking" line instead of moving on: fewer content words than this (Claude chọn,
+# tune after a real run). The line is a side line: no follow-up slot, no chance (D4), never a follow-up in the report.
+KEEP_GOING_MOVE = "keep_going"
+KEEP_GOING_WORDS = 5
 
 
 class Silent(BaseModel):
@@ -332,11 +338,44 @@ def _qa_silence_v2(ctx: InterviewContext, p: QaProgress, fresh: list[QuestionLog
     return Scripted(reply=fixed_reply(MOVE_ON_CHECK, "move_on_check"))
 
 
+def _content_words_after_agent(ctx: InterviewContext) -> int:
+    """Content words (no filler, no particle) of the candidate turns after the agent's latest Q&A line."""
+    turns = ctx.transcript.turns if ctx.transcript else []
+    start = max((i for i, t in enumerate(turns) if t.role == "agent" and t.phase == SessionPhase.qa), default=-1)
+    return sum(1 for t in turns[start + 1:] if t.role == "candidate"
+               for w in words(t.content) if w not in FILLERS and w not in PARTICLES)
+
+
+def _keep_going_due(ctx: InterviewContext, p: QaProgress, last_move: str, found: frozenset[str]) -> bool:
+    """The answer to the agent's latest line is too short to be the last word on this main question: say
+    ``KEEP_GOING`` once. Only called on ``qa_answer`` where the quota branch is about to move on. The "không biết",
+    "chưa dùng", skip and question-back replies were handled before; a thin answer keeps its re-ask (Q2) and a
+    short attempt right after the encouragement (KL: the latest line is the encouragement) is a normal answer."""
+    last_said = _last_candidate_text(ctx)
+    return (switches_for(ctx.variant).followups and not ctx.qa_time_up
+            and not any(q.move == KEEP_GOING_MOVE for q in p.since_main)
+            and last_move not in ("move_on_check", "audio_check") and not found and not asks_back(last_said)
+            and last_move != ENCOURAGE_MOVE and thin_answer_reply(ctx, "qa_answer") is None
+            and _content_words_after_agent(ctx) < KEEP_GOING_WORDS)
+
+
+def _kept_going_last(p: QaProgress) -> QuestionLog | None:
+    """The latest line of this main question when it is ``KEEP_GOING`` (a ``unclear`` line after it is skipped)."""
+    last = next((q for q in reversed(p.since_main) if q.move != "unclear"), None)
+    return last if last is not None and last.move == KEEP_GOING_MOVE else None
+
+
 def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
     p = qa_progress(ctx)
     last_said = _last_candidate_text(ctx)
     if trigger == "qa_answer" and is_unclear(last_said):  # R1: filler is not an answer, every variant
         return Scripted(reply=fixed_reply(UNCLEAR, "unclear"))
+    kept = _kept_going_last(p)
+    if (trigger == "qa_silence" and kept is not None and switches_for(ctx.variant).followups
+            and not _spoke_after(ctx, kept.ts) and not any(q.move == "reask" and q.ts > kept.ts for q in p.since_main)):
+        # silent after "bạn cứ nói tiếp nhé" (it counts as the nudge): move on at the first tick, like after the KL
+        # encouragement; on the last question the Q&A ends. Not after a rejoin re-ask (M5: the ladder restarts)
+        return Scripted(reply=next_main_reply(ctx, bridge=bridge_for(ctx, "qa_silence")))
     if ctx.qa_last_asked and trigger == "qa_silence":  # silent on the announced last question
         if any(_is_silence_nudge(q) for q in p.since_main):
             return Scripted(reply=AgentReply(end_qa=True))
@@ -398,6 +437,8 @@ def _qa(ctx: InterviewContext, trigger: str, rules: InterviewRules) -> Decision:
                         or (last_move == "move_on_check" and reply_to_check(last_said) == "need_time")))
     quota_hit = len(counted) >= followup_limit(p.current_main, rules)
     if (quota_hit or ctx.qa_last_question) and not asked_back and not ladder and not check_reply:  # I20, I29.1-2
+        if trigger == "qa_answer" and _keep_going_due(ctx, p, last_move, found):
+            return Scripted(reply=fixed_reply(KEEP_GOING, KEEP_GOING_MOVE))
         # Q2: before moving on, but never without content; on silence the nudge comes first
         thin = _silent_move_on(ctx, p) if trigger == "qa_silence" else thin_answer_reply(ctx, trigger)
         return Scripted(reply=thin or _next_main_refusing(ctx, trigger))
