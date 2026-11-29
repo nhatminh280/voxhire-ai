@@ -231,6 +231,12 @@ class Settings(BaseSettings):
     # file comes from the image build (scripts/fetch_voice_model.py); empty or missing path means the sensor is off.
     proctor_voice_check: bool = True
     proctor_voice_model: str = ""
+    # Server-side video review of proctored phases: directory with the MediaPipe model files from the image build
+    # (scripts/fetch_vision_models.py). Empty or missing files mean the check is off ("not checked").
+    proctor_vision_model_dir: str = ""
+    # The team backend's media volume as ai-services sees it (read-only mount); `parts[].path` of the bridge route is
+    # relative to it. Empty: the route answers 503.
+    proctor_media_root: str = ""
 
     # ========== ORCHESTRATOR ==========
     # Voice worker -> AI Orchestrator (defaults in configs/ai-services.yml).
