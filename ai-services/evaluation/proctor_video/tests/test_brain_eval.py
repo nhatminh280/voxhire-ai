@@ -229,3 +229,34 @@ def test_main_stops_when_the_cache_is_not_dense(tmp_path, capsys):
     write_cache(cache / "subject1.json.gz", 40, phone_every=4)
     assert be.main(["--oep", str(root), "--cache", str(cache), "--subjects", "1"]) == 2
     assert "cannot use the cache" in capsys.readouterr().err
+
+
+def test_main_reads_two_cache_directories_and_records_the_set_values(tmp_path):
+    root = tmp_path / "oep"
+    for n in (1, 4):
+        (root / f"subject{n}").mkdir(parents=True)
+        (root / f"subject{n}" / "gt.txt").write_text("0010\t0030\t2\n")
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    write_cache(a / "subject1.json.gz", 2000)
+    write_cache(b / "subject4.json.gz", 2000)
+    out = tmp_path / "out.json"
+    rc = be.main(["--oep", str(root), "--cache", str(a), "--cache", str(b), "--seg", "300", "--chance-n", "3",
+                  "--set", "phone_k=2", "--out", str(out)])
+    assert rc == 0
+    data = json.loads(out.read_text())
+    assert set(data["videos"]) == {"subject1", "subject4"}
+    assert data["args"]["rules"].endswith("with phone_k=2")
+    assert data["caveats"][0].startswith("2 videos (2 actors, 0 real students)") and "phone_k=2" in data["caveats"][1]
+
+
+def test_main_rejects_a_bad_set_value(tmp_path, capsys):
+    root = tmp_path / "oep"
+    (root / "subject1").mkdir(parents=True)
+    (root / "subject1" / "gt.txt").write_text("0010\t0030\t2\n")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    write_cache(cache / "subject1.json.gz", 40)
+    assert be.main(["--oep", str(root), "--cache", str(cache), "--set", "phone_k=9"]) == 2
+    assert "cannot use the cache" in capsys.readouterr().err

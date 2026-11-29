@@ -25,7 +25,10 @@ From those features:
 Run from ai-services/ (reads ~/datasets/oep only for the labels):
 
   .venv/bin/python -m evaluation.proctor_video.brain_eval --oep ~/datasets/oep --cache <dense cache dir> \
-      --subjects 1,2,3,10,11 [--seg 600,300] [--chance-n 200] --out runs/<name>.json
+      --subjects 1,2,3,10,11 [--seg 600,300] [--chance-n 200] [--set FIELD=value ...] --out runs/<name>.json
+
+`--cache` may be repeated (the features of some subjects in another directory); `--set` runs other `VideoRules` values (the same
+flag as `replay --set`).
 """
 import argparse
 import bisect
@@ -72,6 +75,18 @@ CAVEATS = [
     "OEP interval types are unnamed numbers; the actors were told to cheat, the real students' cheats were induced",
     "one segment is one assess call, as if the segment were a whole phase; an event belongs to the segment its start is in",
 ]
+
+
+def caveats(videos: Sequence["VideoData"], rules_set: Sequence[str] = ()) -> list[str]:
+    """CAVEATS as they are for the 5 option-A videos; with another number of videos or `--set` values the first two lines
+    (counts and in-sample) are written for this run instead."""
+    if len(videos) == 5 and not rules_set:
+        return list(CAVEATS)
+    actors = sum(1 for v in videos if v.group == "actor")
+    rules = (f"rules with {', '.join(rules_set)} instead of the option-A defaults (whether they were chosen on these same "
+             "videos is for the run's report to say)" if rules_set else "the server rules (option A) as they are")
+    return [f"{len(videos)} videos ({actors} actors, {len(videos) - actors} real students); few clean segments, so every rate "
+            "rests on a handful of segments", rules, *CAVEATS[2:]]
 
 
 # ------------------------------------------------------------------ features
@@ -348,12 +363,16 @@ def run_config(videos: Sequence[VideoData], phase: str, seg_s: float, chance_n: 
     return {"phase": phase, "segment_s": seg_s, "segments": rows, "groups": groups, "per_video": per_video}
 
 
-def load_videos(oep_root: Path, cache: Path, subjects: set[int] | None, rules: VideoRules = VideoRules()) -> list[VideoData]:
+def load_videos(oep_root: Path, cache: Path | Sequence[Path], subjects: set[int] | None,
+                rules: VideoRules = VideoRules()) -> list[VideoData]:
+    """Every selected subject; its cache file is looked up in each cache directory in turn (several when the features were
+    extracted in separate runs)."""
+    caches = [cache] if isinstance(cache, Path) else list(cache)
     out = []
     for d in oep.subject_dirs(oep_root, subjects):
-        path = cache / f"{d.name}.json.gz"
-        if not path.is_file():
-            raise FileNotFoundError(f"no dense cache for {d.name}: {path}")
+        path = next((c / f"{d.name}.json.gz" for c in caches if (c / f"{d.name}.json.gz").is_file()), None)
+        if path is None:
+            raise FileNotFoundError(f"no dense cache for {d.name}: {caches[0] / (d.name + '.json.gz')}")
         feats, perf = load_dense(path)
         video_s = perf.get("video_s") or feats[-1].ts + 1.0 / rules.fps
         out.append(VideoData(d.name, oep.group_of(oep.subject_number(d.name)), float(video_s), oep.load_gt(d),
@@ -369,7 +388,8 @@ def _git(*args: str) -> str:
         return ""
 
 
-def build_output(videos: Sequence[VideoData], segs_s: Sequence[float], chance_n: int, seed: int) -> dict:
+def build_output(videos: Sequence[VideoData], segs_s: Sequence[float], chance_n: int, seed: int,
+                 rules_set: Sequence[str] = ()) -> dict:
     configs = {f"{p}_{int(s)}": run_config(videos, p, s, chance_n, seed) for p in PHASES for s in segs_s}
     info = {v.name: {"group": v.group, "video_s": round(v.video_s, 1), "gt_intervals": len(v.gt),
                      "counted_events_by_kind": {p: dict(sorted(Counter(e.kind for e in v.events[p] if e.counted).items()))
@@ -377,8 +397,9 @@ def build_output(videos: Sequence[VideoData], segs_s: Sequence[float], chance_n:
     extra = {p: {g: honest_false(vs, p) for g, vs in groups_of(videos).items()} for p in PHASES}
     return {"commit": _git("rev-parse", "--short", "HEAD"), "date": time.strftime("%Y-%m-%d"),
             "args": {"segments_s": list(segs_s), "chance_n": chance_n, "chance_seed": seed, "min_overlap_s": MIN_OVERLAP_S,
-                     "rules": "VideoRules() defaults (option A)", "phone_every": PHONE_EVERY},
-            "caveats": CAVEATS, "videos": info, "honest_false": extra, "configs": configs}
+                     "rules": "VideoRules() defaults (option A)" + (f" with {', '.join(rules_set)}" if rules_set else ""),
+                     "phone_every": PHONE_EVERY},
+            "caveats": caveats(videos, rules_set), "videos": info, "honest_false": extra, "configs": configs}
 
 
 def render(out: dict) -> str:
@@ -399,7 +420,10 @@ def render(out: dict) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--oep", type=Path, required=True, help="OEP root (only the labels are read)")
-    ap.add_argument("--cache", type=Path, required=True, help="directory with the dense feature cache (phone_every=1)")
+    ap.add_argument("--cache", type=Path, required=True, action="append",
+                    help="directory with the dense feature cache (phone_every=1); repeat to read several")
+    ap.add_argument("--set", action="append", default=[], metavar="FIELD=value",
+                    help="run the rules with this VideoRules value instead of the default (repeatable; `replay --set`)")
     ap.add_argument("--subjects", help="comma list of subject numbers (default: every one with a cache file)")
     ap.add_argument("--seg", default=",".join(str(int(s)) for s in SEGMENTS_S), help="segment lengths in seconds (default 3600,600,300,120,60)")
     ap.add_argument("--chance-n", type=int, default=CHANCE_N)
@@ -408,13 +432,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     a = ap.parse_args(argv)
     only = {int(x) for x in a.subjects.split(",")} if a.subjects else None
     if only is None:
-        only = {oep.subject_number(p.name.split(".")[0]) for p in a.cache.glob("subject*.json.gz")}
+        only = {oep.subject_number(p.name.split(".")[0]) for c in a.cache for p in c.glob("subject*.json.gz")}
     try:
-        videos = load_videos(a.oep, a.cache, only)
+        rules = replay.parse_overrides(a.set)
+        videos = load_videos(a.oep, a.cache, only, rules)
     except (ValueError, FileNotFoundError) as exc:
         print(f"cannot use the cache: {exc}", file=sys.stderr)
         return 2
-    out = build_output(videos, [float(x) for x in a.seg.split(",")], a.chance_n, a.chance_seed)
+    out = build_output(videos, [float(x) for x in a.seg.split(",")], a.chance_n, a.chance_seed, a.set)
     print(render(out))
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)

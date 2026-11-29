@@ -325,6 +325,150 @@ biết số cao đó là báo nhầm hay điện thoại thật chưa gán nhãn
   không dùng được cho sản phẩm.
 - Không có luật hay ngưỡng nào đổi vì số này; mọi quyết định đổi luật (điện thoại, `multiple_faces`) thuộc về người dùng.
 
+## Chỉnh ngưỡng có kiểm chéo theo người (24 người, 29/11)
+
+Số liệu: `runs/2026-11-29-cv.json` (công cụ `evaluation/proctor_video/cv_tune.py`), `runs/2026-11-29-cv-brain.json` (bộ não với cấu hình đề xuất) và
+`runs/2026-11-29-cv-brain-option-a.json` (bộ não với phương án A, cùng 24 người, để so). Chỉ số đếm, không có khung hình. Commit đo: JSON ghi `bc6417c` (cha của commit chứa công cụ này, `c3230b8`).
+**Không có luật nào đổi trong sản phẩm**: đây là đo và đề xuất; quyết định đổi thuộc về người dùng.
+
+**Tóm tắt.** Ngưỡng chọn theo kiểm chéo (chọn trên 3 phần, đo trên phần thứ 4, gộp 4 phần) **không vượt ngẫu nhiên trên người chưa từng thấy**: 28/564 trúng, ngẫu nhiên 25
+(20-32), P 0,32, báo nhầm 1,71 mỗi 10 phút sạch. Diễn viên 12/301 (ngẫu nhiên 16, P 0,88); sinh viên thật 16/263 (ngẫu nhiên 9, P 0,065, báo nhầm 0,76).
+Phương án A hiện tại trên cùng 24 người: 68/564 (ngẫu nhiên 51, P 0,015, báo nhầm 3,39) nhưng 11 trong 17 lần "vượt ngẫu nhiên" của nó nằm ở 5 người đã dùng để chỉnh nó.
+Luật cũ của trình duyệt: 216/564 (ngẫu nhiên 187, P 0,005, báo nhầm 5,57); ở sinh viên thật 103/263 (ngẫu nhiên 98,5, P 0,33, báo nhầm 7,92).
+Kiểm chéo **giảm báo nhầm một nửa** (3,39 xuống 1,71; sinh viên thật 1,52 xuống 0,76) **bằng cách bỏ gần hết số trúng** (68 xuống 28; sinh viên thật 23 xuống 16): nó không tìm được ngưỡng nào vừa
+im vừa bắt được. Bỏ `subject21`-`24` (nhãn nghi thiếu) thì ước lượng ngoài-phần là 38/485, ngẫu nhiên 21, P 0,015, báo nhầm 0,95, **nhưng phương án A trên 20 người đó cũng 44/485, ngẫu nhiên 26,5,
+P 0,015, báo nhầm 1,29**: chỉnh theo người không thêm khả năng bắt, chỉ bớt vài báo nhầm.
+
+### Cách làm
+
+- **Kiểm chéo 4 phần theo người**, hạt giống 20261129 (`make_folds`), phân tầng để mỗi phần có cả diễn viên lẫn sinh viên thật (diễn viên: 1-9, 17, 20-24; sinh viên thật: 10-16, 18, 19):
+
+  | phần | người (6 mỗi phần) | diễn viên / thật |
+  |---|---|---|
+  | 0 | 9, 13, 16, 20, 22, 23 | 4 / 2 |
+  | 1 | 2, 7, 8, 11, 19, 24 | 4 / 2 |
+  | 2 | 1, 3, 4, 6, 10, 18 | 4 / 2 |
+  | 3 | 5, 12, 14, 15, 17, 21 | 3 / 3 |
+
+  5 người từng dùng để chỉnh phương án A (1, 2, 3, 10, 11) nay chỉ là 5 người trong 24; khi họ nằm trong phần kiểm thì cấu hình chọn không thấy họ.
+- **Mục tiêu (Claude chọn).** Trên các phần học: cực đại **số trúng thừa = số trúng - trung vị mức ngẫu nhiên** (dời vòng, đúng phương pháp của `metrics.chance`; cùng 200 lần dời cho mọi cấu hình),
+  với ràng buộc **đợt được tính nhầm <= 1,0 mỗi 10 phút sạch**, gộp trên các phần học. Hoà: ít đợt nhầm hơn; rồi ít núm đổi so với A hơn; rồi thứ tự lưới.
+- **Lưới** (55 062 cấu hình = 46 x 21 x 19 x 3; mỗi loại đợt là một thành phần độc lập nên mỗi lựa chọn chỉ cần chạy luật một lần, `decomposition_check` xác nhận ghép lại đúng bằng `detect`: 12 cấu hình x 24 video, 0 lệch; dòng điện thoại thưa mỗi khung thứ 4, pha `oa`):
+
+  | thành phần | núm quét | số lựa chọn |
+  |---|---|---|
+  | `gaze_away` | `gaze_enter_s` 3/5/8 x `eye_h_thresh`+`eye_v_thresh` (đổi cùng nhau) 0,35/0,4/0,5/0,6/9 x `gaze_yaw_deg` 28/35/45, thêm "tắt" | 45 + 1 |
+  | `phone_detected` | (`phone_k`, `phone_n`) = (2,3)/(3,3)/(3,4)/(4,4) x `phone_min_score` 0,5/0,6/0,7/0,8/0,9, thêm "tắt" | 20 + 1 |
+  | `multiple_faces` | `multi_face_min_s` 2/5/10 x `static_face_move_rel` 0,05/0,1/0,2 x `static_face_s` 15/30, thêm "tắt" | 18 + 1 |
+  | `face_absent` | không tính (A) / tính với `face_absent_s` 5 / 15 | 3 |
+
+  Mặc định A có mặt trong mọi thành phần. "Tắt" là phép đo (loại đợt đó có đáng giữ không), không phải cờ sản phẩm; không phần nào chọn "tắt". Không quét: `gaze_pitch_deg`, `face_min_h/score`, `gaze_baseline_s`, `static_max_moves` v.v.
+- Kiểm tra lại công cụ: phương án A cho đúng 15/93 và 0,68 nhầm (5 người) và 53/471 và 4,12 nhầm (19 người) như `replay` 29/11; mức ngẫu nhiên 47 so với 46 do cách rút dời khác nhau (cùng phân phối, khác thứ tự rút);
+  luật cũ 200/471, 6,16 nhầm đúng như cũ. (Cả hai lần đo dùng cache đặc trưng "dày" thưa xuống như `brain_eval`.)
+
+### Ước lượng ngoài-phần (gộp 4 phần), 24 người
+
+| cấu hình | nhóm | trúng / tổng | ngẫu nhiên (p10-p90) | trúng thừa | P | nhầm (đợt) | nhầm / 10 phút sạch |
+|---|---|---|---|---|---|---|---|
+| **chỉnh theo kiểm chéo** (ngoài-phần) | tất cả | **28/564** | 25 (20-32) | **+3** | **0,32** | 48 | **1,71** |
+| | diễn viên | 12/301 | 16 (11-20) | -4 | 0,88 | 39 | 2,42 |
+| | sinh viên thật | 16/263 | 9 (6-14) | +7 | 0,065 | 9 | 0,76 |
+| phương án A hiện tại | tất cả | 68/564 | 51 (42-59) | +17 | 0,015 | 95 | 3,39 |
+| | diễn viên | 45/301 | 37 (30-44) | +8 | 0,095 | 77 | 4,77 |
+| | sinh viên thật | 23/263 | 13 (9-18) | +10 | 0,04 | 18 | 1,52 |
+| luật cũ trình duyệt (bản trung thành) | tất cả | 216/564 | 187 (175-204) | +29 | 0,005 | 156 | 5,57 |
+| | diễn viên | 113/301 | 90 (82-97) | +23 | 0,005 | 62 | 3,84 |
+| | sinh viên thật | 103/263 | 98,5 (86-110) | +4,5 | 0,33 | 94 | 7,92 |
+
+Phương án A và luật cũ không có tham số học nên số "gộp 4 phần" của chúng bằng số trên cả 24 người. **Phần của phương án A không phải ngoài-mẫu**: trên 5 người đã dùng để chỉnh nó, +11
+(15 so với 4); trên 19 người còn lại, +6 (53 so với 47, P 0,17). Luật cũ: 16/93 trên 5 người, 200/471 trên 19 người (+31,5, P 0,005, báo nhầm 6,16).
+
+Từng phần (cấu hình chọn trên 3 phần kia; "học" = số trúng thừa và báo nhầm / 10 phút ngay trên phần học, "kiểm" = trên phần giữ lại):
+
+| phần | cấu hình chọn (cái khác mặc định) | học: trúng thừa, nhầm/10 phút | kiểm: trúng / ngẫu nhiên | kiểm: nhầm/10 phút | A trên phần này: trúng / ngẫu nhiên, nhầm/10 phút |
+|---|---|---|---|---|---|
+| 0 | gaze vào 3 s, mắt 0,5; phone (2,3) điểm 0,7; multi min 5 s, move 0,1 | +15, 0,95 | 2/120 / 3 | 1,39 | 16 / 16, 3,91 |
+| 1 | gaze mắt 0,5; phone (3,4); multi min 10 s | +17, 0,96 | 10/129 / 10 | 4,55 | 12 / 11, 5,69 |
+| 2 | gaze vào 3 s, mắt 0,5, yaw 35; phone (2,3) điểm 0,7; multi min 10 s | +13, 0,89 | 4/180 / 3 | 0,45 | 14 / 6, 0,60 |
+| 3 | gaze vào 8 s; phone (3,3) điểm 0,8; multi min 5 s, static 15 s | +7, 0,53 | 12/135 / 8 | 0,83 | 26 / 18, 3,46 |
+
+Đọc bảng này.
+
+- **Trúng thừa trên phần học là +7 đến +17, trên phần kiểm là -1 đến +4 (tổng +3).** Ngưỡng tìm trên 18 người "học" thuộc về 18 người đó: đó là lý do ở 5 người trước đây cũng thế (+11 in-sample, +6 held-out với A).
+- **Cấu hình chọn không ổn định giữa các phần**: bốn phần chọn bốn bộ gaze khác nhau, ba bộ điện thoại khác nhau, ba bộ `multiple_faces` khác nhau. Điều **chung** cho cả 8 lần chọn (4 chính + 4 bỏ 21-24): `multi_face_min_s` >= 5 s (không phải 2 s) và
+  không tính `face_absent` (8/8); 6/8 giữ `gaze_yaw_deg` 28; 6/8 đưa ngưỡng mắt lên 0,5-0,6. `gaze_enter_s` và bộ điện thoại không đồng nhất.
+- **Ràng buộc "nhầm <= 1,0" trên phần học không chuyển sang phần kiểm**: học 0,53-0,96, kiểm 0,45-4,55 (gộp 1,71). Phần 1 có `subject24`; 25 trong 28 đợt nhầm của phần đó thuộc diễn viên.
+  Nghĩa là 1,0 chỉ đúng cho người đã thấy.
+- **Cấu hình chọn trên cả 24 người** (dùng để đề xuất; nhớ ước lượng ngoài-phần ở trên là của **quy trình** này, không phải của chính cấu hình):
+
+  | núm | đề xuất | A hiện tại |
+  |---|---|---|
+  | `multi_face_min_s` | **5,0** | 2,0 |
+  | `static_face_s` | **15,0** | 30,0 |
+  | `static_face_move_rel` | **0,1** | 0,05 |
+  | `phone_k`, `phone_n` | **4, 4** | 3, 3 |
+  | `eye_h_thresh`, `eye_v_thresh` | **0,5** | 0,4 |
+
+  còn lại như A (`gaze_enter_s` 5, `gaze_yaw_deg` 28, `phone_min_score` 0,5, không tính `face_absent`). Trên chính 24 người dùng để chọn: 36/564, ngẫu nhiên 20 (14-27), +16, P 0,015, nhầm 0,96 (diễn viên 20/301, +8, 1,36; thật 16/263, +8, 0,42):
+  **lạc quan**, so với +3 ngoài-phần. Chỉ 1/4 phần chọn cùng bộ `gaze` với nó và 0/4 cùng bộ điện thoại hay `multiple_faces`.
+
+### Nhạy cảm: bỏ `subject21`-`24` (nhãn nghi thiếu), 20 người
+
+Cùng quy trình, cùng 4 phần (bỏ 4 người đó), chọn lại từ đầu trên các người còn lại.
+
+| cấu hình | nhóm | trúng / tổng | ngẫu nhiên (p10-p90) | trúng thừa | P | nhầm / 10 phút sạch |
+|---|---|---|---|---|---|---|
+| **chỉnh theo kiểm chéo** (ngoài-phần) | tất cả | **38/485** | 21 (14-27) | **+17** | **0,015** | **0,95** |
+| | diễn viên | 17/222 | 10 (6-14) | +7 | 0,015 | 0,79 |
+| | sinh viên thật | 21/263 | 11 (7-16) | +10 | 0,035 | 1,10 |
+| phương án A hiện tại | tất cả | 44/485 | 26,5 (20-34) | +17,5 | 0,015 | 1,29 |
+| | diễn viên | 21/222 | 13 (8-17) | +8 | 0,025 | 1,06 |
+| | sinh viên thật | 23/263 | 13 (9-18) | +10 | 0,04 | 1,52 |
+| luật cũ trình duyệt | tất cả | 145/485 | 124 (111-139) | +21 | 0,03 | 4,95 |
+| | diễn viên | 42/222 | 26 (20-33) | +16 | 0,005 | 1,85 |
+| | sinh viên thật | 103/263 | 98,5 (86-110) | +4,5 | 0,33 | 7,92 |
+
+- **Bỏ 4 video đó thì có tín hiệu**: +17 (P 0,015) ngoài-phần, ở cả diễn viên và sinh viên thật. Nhưng **phương án A cũng +17,5 trên cùng 20 người** (và báo nhầm cao hơn: 1,29 so với 0,95). Chỉnh theo kiểm chéo
+  không bắt thêm khoảng nào; chỉ bớt 8 đợt nhầm (30 xuống 22). Phần của A chịu ảnh hưởng của 5 người đã chỉnh nó (11 trong 17,5), nên so sánh này nghiêng có lợi cho A; dù vậy trên phần 2 (có `subject1`, `3`, `10`) cả hai cấu hình
+  cho đúng 14/180, tức tín hiệu dựa nhiều vào vài người.
+- **Cấu hình chọn trên 20 người**: `multi_face_min_s` 5,0; `phone_k`/`phone_n` 4/4; `eye_h_thresh`/`eye_v_thresh` 0,6; `gaze_enter_s` 3,0; còn lại như A. Trên 20 người dùng để chọn: 37/485, ngẫu nhiên 16, +21, P 0,01, nhầm 0,52. Ổn định hơn: 2/4 phần cùng bộ `gaze` và cùng bộ điện thoại, 4/4 cùng bộ `multiple_faces`.
+- So hai bảng: sự khác biệt giữa "không vượt ngẫu nhiên" (24 người) và "vượt ngẫu nhiên" (20 người) **nằm hết ở 4 video nhãn nghi thiếu**: chúng chiếm 79 khoảng nhãn, 48 trong 280 phút sạch, và 65 trong 95 đợt nhầm của A (13,6 mỗi 10 phút sạch ở 4 video đó). Chưa ai xem lại các đợt đó, nên không biết đó là báo nhầm hay hành vi thật chưa gán nhãn.
+
+### Bộ não rủi ro với cấu hình đề xuất (cả 24 người, `brain_eval`, pha `oa`, đoạn 1 và 5 phút)
+
+**Cấu hình đề xuất được chọn trên chính 24 video này, nên phần này là trong-mẫu, không phải ngoài-phần.** Lấy cùng 24 video chạy với phương án A để so.
+
+| đoạn | nhóm | `high` khi sạch: đề xuất / A | medium+ khi sạch: đề xuất / A | medium+ khi có gian lận (ngẫu nhiên p90, P): đề xuất | A |
+|---|---|---|---|---|---|
+| 1 phút | tất cả (sạch 182, gian lận 237) | **2/182** / 7/182 | 10/182 / 26/182 | 23/237 (19, p90 22, **P 0,10**) | 38/237 (34, p90 39, P 0,21) |
+| 1 phút | diễn viên (103 / 134) | 2/103 / 7/103 | 8/103 / 19/103 | 12/134 (12, p90 15, P 0,60) | 24/134 (25, p90 29, P 0,74) |
+| 1 phút | sinh viên thật (79 / 103) | 0/79 / 0/79 | 2/79 / 7/79 | 11/103 (7, p90 9, **P 0,03**) | 14/103 (10, p90 12, P 0,015) |
+| 5 phút | tất cả (sạch 9, gian lận 77) | 1/9 / 2/9 | 1/9 / 3/9 | 20/77 (19, p90 20, P 0,26) | 32/77 (31, p90 33, P 0,49) |
+
+(5 phút: chỉ 9 đoạn sạch, 2 của sinh viên thật: các tỉ lệ ở dòng này gần như không mang thông tin.)
+
+- Cấu hình chỉnh làm bộ não **yên hơn** (`high` khi sạch 7 xuống 2; medium+ khi sạch 26 xuống 10) nhưng **không bắt thêm**: medium+ khi có gian lận 23/237 ngẫu nhiên 19 (P 0,10); chỉ sinh viên thật còn dấu hiệu (11 so với 7, P 0,03).
+  Hai `high` nhầm còn lại đều là R1 điện thoại ở diễn viên.
+- **`phone_detected` nhầm mỗi phút sạch** (đúng định nghĩa mục 3 ở trên, 24 người, 280 phút sạch): cấu hình đề xuất **0,089** (25 đợt; diễn viên 0,130 = 21 đợt trong 161 phút; sinh viên thật **0,034** = 4 đợt trong 119 phút);
+  phương án A 0,143 (40 đợt; diễn viên 0,198; sinh viên thật 0,067). Ngoại suy Poisson cho buổi sạch 30 phút (luật "2 điện thoại trong 5 phút"): P(`high`) sinh viên thật **12 %** (A 35 %), diễn viên 72 % (A 91 %).
+  Diễn viên vẫn cao vì `subject24`: 15 trong 25 đợt điện thoại nhầm của cấu hình đề xuất (A: 19 trong 40), rồi `subject23` 2.
+
+### Giới hạn
+
+- **Loại OEP chỉ là số**, chưa biết loại nào là điện thoại hay người thứ hai; **không có sự kiện trình duyệt** (chuyển tab, dán, đổi thiết bị) nên các luật đọc chúng không chạy.
+- **Cỡ mẫu nhỏ ở mỗi phần**: 6 người, 120-180 khoảng nhãn mỗi phần; trúng ở mỗi phần chỉ là vài đến vài chục. P của từng phần không dùng để quyết định; chỉ số gộp 4 phần có ý nghĩa hơn nhưng cũng chỉ là 564 khoảng của 24 người (9 sinh viên thật).
+- **Chất lượng nhãn `subject21`-`24`**: nghi thiếu nhãn (chiếm phần lớn đợt nhầm); kết quả đổi hẳn khi bỏ chúng (+3 so với +17). Chưa xem lại bằng mắt người.
+- **Chọn từ 55 062 cấu hình**: trúng thừa trên phần học là cực đại của một số lớn phép thử, nên lạc quan; chính phần kiểm chéo là số chống lại điều đó. Cấu hình cuối chọn trên cả 24 người chưa được kiểm trên ai: ước lượng ngoài-phần là của quy trình chọn, không phải của chính cấu hình.
+- **Ràng buộc 1,0 nhầm/10 phút** (Claude chọn) quyết định hầu hết kết quả: nó ép chọn ngưỡng chặt, nên mất số trúng. Chưa thử mức ràng buộc khác (2,0, 3,0) hay mục tiêu khác (F1, hay đếm đợt trong bài thi dài).
+- **Phương án A một phần là trong-mẫu** (5 trong 24 người), nên so với A trên cả 24 người nghiêng có lợi cho A; con số công bằng cho A là 53/471 trên 19 người held-out (+6, P 0,17).
+- **Mức ngẫu nhiên**: 200 lần dời, cùng bộ dời cho mọi cấu hình, riêng cho từng video (không bằng từng bit với lần rút của `replay`; cùng phân phối). P không hiệu chỉnh cho nhiều bảng.
+- Pha `oa`; các pha khác (`interview`, `screening`) không đo ở đây. Đợt `gaze_down_sustained` không tính ở `oa`.
+- Không đo độ trễ, CPU hay ảnh hưởng của hạ tần số; tất cả đọc từ cache đặc trưng đã có.
+
+**Kết luận một dòng.** Trên người chưa thấy, ngưỡng chỉnh theo kiểm chéo không bắt được gian lận hơn ngẫu nhiên (+3/564, P 0,32), chỉ làm yên hơn phương án A (nhầm 1,71 so với 3,39 mỗi 10 phút);
+phần có tín hiệu (+17, P 0,015 khi bỏ 4 video nhãn nghi thiếu) thì phương án A hiện tại cũng đã có (+17,5), nên **không có lý do số liệu để đổi ngưỡng ngoài mục đích bớt báo nhầm**. Điều duy nhất ổn định ở cả 8 lần chọn là `multi_face_min_s` >= 5 s (và
+`face_absent` luôn được giữ không tính, như A); tác dụng riêng của `multi_face_min_s` chưa được tách ra đo.
+
 ## Cách đo
 
 - **Cùng một dòng đặc trưng cho cả hai bên.** Video được giải mã và đo một lần ở 4 khung/giây (điện thoại 1 khung/giây) bằng
