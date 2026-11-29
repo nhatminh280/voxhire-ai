@@ -18,7 +18,7 @@ in-sample)"). **Mọi số dưới đây đo trên chính 5 người dùng để
 
 | Loại | Được tính? | Giá trị | Vì sao (số của vòng 1b) |
 |---|---|---|---|
-| `multiple_faces` (không tĩnh) | có | như cũ | 2 đợt, 0 báo nhầm, trúng 6 khoảng; loại sạch duy nhất |
+| `multiple_faces` (không tĩnh) | có | như cũ; tối thiểu 5 s (trước 2 s, 29/11) | 2 đợt, 0 báo nhầm, trúng 6 khoảng; loại sạch duy nhất. 5 s: kiểm chéo 24 người OEP, 8/8 lần chọn >= 5 s, báo nhầm 47 -> 15 (số đo `runs/2026-11-29-multiface5.json` và mục CV nằm trên nhánh feat/bo-nao-do = PR #36) |
 | `recording_gap` | có | như cũ | sự thật lấy từ giờ của các khúc ghi |
 | `gaze_down_sustained` | chỉ pha phỏng vấn | như cũ | OA không tính (gõ phím nhìn xuống) |
 | `phone_detected` | có | `phone_k` 2 -> **3** (3 trên 3) | báo nhầm điện thoại 10 -> 3; **mất 7 khoảng chỉ do điện thoại bắt** |
