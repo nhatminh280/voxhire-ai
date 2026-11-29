@@ -186,6 +186,31 @@ def test_oa_does_not_count_sustained_down(tmp_path):
     assert len(live) == 1 and live[0].counted
 
 
+def test_screening_lists_gaze_but_never_counts_it(tmp_path):
+    script = [(5, 13, "red"), (20, 45, "green"), (52, 56, "blue")]
+    make_webm(tmp_path / "a.webm", times(70), size=(64, 48), color=scripted_color(script))
+    parts = [("a.webm", T0, T0 + 70)]
+    scr = analyze_session(req(parts, phase="screening"), str(tmp_path), fake_models(), None)
+    live = analyze_session(req(parts, phase="interview"), str(tmp_path), fake_models(), None)
+    gaze = ("gaze_away", "gaze_down", "gaze_down_sustained")
+    for kind in gaze:
+        assert kinds(scr, kind), kind  # still listed for HR
+        assert not any(e.counted for e in kinds(scr, kind)), kind
+    assert any(e.counted for e in kinds(live, "gaze_away")) and any(e.counted for e in kinds(live, "gaze_down_sustained"))
+    # everything else behaves as in the interview
+    rest = lambda r: [(e.kind, e.start_ts, e.end_ts, e.counted) for e in r.new_events if e.kind not in gaze]
+    assert rest(scr) == rest(live) and kinds(scr, "multiple_faces")
+    assert not kinds(scr, "speech_during_oa")
+    assert not {"server_audio", "server_voice", "server_voice_enrol"} & set(scr.coverage.not_checked)
+
+
+def test_screening_recording_gap_is_counted(tmp_path):
+    res = analyze_session(req([("a.webm", 0.0, 100.0)], phase="screening", start=0.0, end=200.0), str(tmp_path),
+                          None, None)
+    gap = kinds(res, "recording_gap")
+    assert len(gap) == 1 and gap[0].counted
+
+
 def _oa_clip(path, with_other=True):
     """Candidate voice (5 x 3 s, loud) and, last, a quieter other voice (3 s); 4 s of silence between."""
     pieces = [silence(1.0)]

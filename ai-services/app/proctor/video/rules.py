@@ -702,12 +702,14 @@ class _Gaze(_Rule):
     direction class (down vs not down) is cut wherever it holds for >= gaze_enter_s: back-to-back events, each with its
     majority direction. Down -> gaze_down (never counted). Sustained down-looking (one gaze_down >= gaze_down_long_s, or
     >= gaze_down_frac of any gaze_down_window_s) adds a gaze_down_sustained event, counted unless count_sustained_down
-    is False (the OA phase, where typing looks down).
+    is False (the OA phase, where typing looks down). count_gaze=False (the screening phase, where honest people look
+    away to think) lists every gaze kind but counts none.
     """
 
-    def __init__(self, rules, out, count_sustained_down: bool = True):
+    def __init__(self, rules, out, count_sustained_down: bool = True, count_gaze: bool = True):
         super().__init__(rules, out)
-        self.count_sustained_down = count_sustained_down
+        self.count_gaze = count_gaze
+        self.count_sustained_down = count_sustained_down and count_gaze
         self.segs = _Segments(rules.gaze_enter_s, rules.gaze_exit_s, rules.gaze_entry_blip_s)
         self._buf: list[tuple[FrameFeatures, float] | None] = []  # None = a timestamp hole
         self._samples: list[FrameFeatures] = []
@@ -849,7 +851,7 @@ class _Gaze(_Rule):
             }
             frac = len(hits) / len(frames)
             ev = _event(r, "gaze_down" if down else "gaze_away", hits[0].ts, hits[-1].ts, [f.ts for f in hits], frac,
-                        not down, details)
+                        self.count_gaze and not down, details)
             self.out.append(ev)
             if down:
                 self._down.append(_Down(ev.start_ts, ev.end_ts, ev.confidence, [f.ts for f in hits]))
@@ -935,17 +937,20 @@ def gaze_off_flags(features: Sequence[FrameFeatures], rules: VideoRules = VideoR
 
 
 def detect(features: Iterable[FrameFeatures], rules: VideoRules = VideoRules(),
-           count_sustained_down: bool = True, real_faces: dict[float, int] | None = None) -> list[ServerEvent]:
+           count_sustained_down: bool = True, real_faces: dict[float, int] | None = None,
+           count_gaze: bool = True) -> list[ServerEvent]:
     """Run every rule over `features` (time order, one pass) and return the events sorted by start time.
 
     `count_sustained_down=False` still emits `gaze_down_sustained` but uncounted (the OA phase: typing looks down).
+    `count_gaze=False` emits every gaze kind (gaze_away, gaze_down, gaze_down_sustained) but uncounted (the screening
+    phase: a conversation, people look away to think).
     `real_faces`, when given, is filled with the multiple_faces rule's static-track result: for every frame with two or
     more valid faces, how many of them are NOT in a static segment (a frame missing from it has at most one valid face).
     """
     out: list[ServerEvent] = []
     multi = _MultipleFaces(rules, out)
     machines: list[_Rule] = [
-        multi, _Phone(rules, out), _Gaze(rules, out, count_sustained_down),
+        multi, _Phone(rules, out), _Gaze(rules, out, count_sustained_down, count_gaze),
         _PoseLost(rules, out), _FaceAbsent(rules, out), _Frozen(rules, out),
     ]
     prev_ts: float | None = None
