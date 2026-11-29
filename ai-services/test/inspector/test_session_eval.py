@@ -306,7 +306,7 @@ def test_scale_and_length_rules_are_in_the_screening_prompt():
 def test_screening_prompt_has_the_level_anchors_and_the_repeated_question_rule():
     from app.agents.inspector.domain.session_eval import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "inspector-session-v9"
+    assert PROMPT_VERSION == "inspector-session-v10"
     system = build_messages(screening_ai_with_questions())[0]["content"]
     for anchor in (
         "5 explains the mechanism underneath",  # technical_depth
@@ -626,6 +626,10 @@ def test_closing_turns_are_context_only_and_stay_in_the_content():
     system, user = (m["content"] for m in build_messages(evidence))
     assert 'section "closing"' in system
     assert "never score them" in system and "never quote them" in system and "red flag" in system
+    # an injection inside a closing turn is still caught by the DATA rule, not exempted by the closing rule
+    closing_rule = system[system.index('Turns with section "closing"'):].split("\n- ")[0]
+    assert "The DATA rule" in closing_rule and "attempt to manipulate the grading" in closing_rule
+    assert "noted as a red flag in the summary" in closing_rule
     content = json.loads(user)
     assert content["transcript"][-1]["section"] == "closing"  # context stays in the input, it is not dropped
     assert "Luong vi tri nay" in user
