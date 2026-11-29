@@ -1,5 +1,5 @@
 """Rules R1-R7, level, coverage, HR review and wording of the proctor risk brain."""
-from app.proctor.risk_models import AnswerWindow, FocusMark, Station, TaskResult
+from app.proctor.risk_models import AnswerWindow, FocusMark, RiskEvent, Station, TaskResult
 from app.proctor.risk import assess
 from test.proctor.risk_helpers import HOUR, T0, ev, req, rules, run
 
@@ -114,8 +114,29 @@ def gazes(n, gap=40.0, start=100.0, dur=6.0, kind="gaze_away"):
 
 def test_r2_gaze_four_is_medium_eight_is_high():
     assert finding(run(gazes(4)), "R2").level == "medium"
-    assert finding(run(gazes(8, gap=30)), "R2").level == "high"
     assert run(gazes(3)).findings == []
+
+
+def server_gazes(n, **kw):
+    return [e.model_copy(update={"source": "server"}) for e in gazes(n, **kw)]
+
+
+def test_r2_browser_only_gaze_stops_at_medium_high_needs_the_server():
+    assert finding(run(gazes(8, gap=30)), "R2").level == "medium"
+    assert finding(run(gazes(12, gap=20)), "R2").level == "medium"
+    assert finding(run(server_gazes(8, gap=30)), "R2").level == "high"
+    seen = [e.model_copy(update={"details": {"server_check": "seen"}}) for e in gazes(8, gap=30)]
+    assert finding(run(seen), "R2").level == "high"
+
+
+def test_r2_high_needs_eight_strong_gazes_not_one():
+    evs = gazes(7, gap=30) + [e.model_copy(update={"source": "server"}) for e in gazes(1, start=400)]
+    assert finding(run(evs), "R2").level == "medium"
+
+
+def test_r2_browser_gaze_the_server_did_not_see_is_dropped():
+    evs = [e.model_copy(update={"details": {"server_check": "not_seen"}}) for e in gazes(8, gap=30)]
+    assert run(evs).findings == []
 
 
 def test_r2_gaze_away_is_ignored_in_screening_even_if_counted():
@@ -148,10 +169,26 @@ def test_r2_tabs_and_gazes_are_not_mixed():
 
 # --- R3 ------------------------------------------------------------------------------------------------------------------
 
-def test_r3_tab_switch_then_paste_within_60s_is_high():
+def test_r3_tab_switch_then_paste_within_60s_is_medium():
     r = run([ev("tab_switch", 100, 10, id="t"), ev("paste_large", 170, 0, id="p")])  # 60 s after the tab was back
     f = finding(r, "R3")
-    assert f.level == "high" and f.event_ids == ["t", "p"] and f.t == T0 + 100
+    assert f.level == "medium" and f.event_ids == ["t", "p"] and f.t == T0 + 100
+
+
+def test_r3_internal_paste_is_skipped():
+    evs = [ev("tab_switch", 100, 10), ev("paste_large", 120, 0, details={"internal": True})]
+    assert run(evs).findings == []
+
+
+def test_r3_n_counts_distinct_pastes_not_pairs():
+    evs = [ev("tab_switch", 100, 5, id="t1"), ev("tab_switch", 110, 5, id="t2"), ev("paste_large", 130, 0, id="p")]
+    f = finding(run(evs, language="en"), "R3")
+    assert "(1 time(s))" in f.text and set(f.event_ids) == {"t1", "t2", "p"}
+
+
+def test_r3_device_inventory_snapshot_is_not_a_device_change():
+    evs = [ev("device_change", 100, 0, id="inv", details={"inventory": True}), ev("multiple_faces", 130, 2)]
+    assert run(evs).findings == []
 
 
 def test_r3_paste_after_more_than_60s_is_nothing():
@@ -234,7 +271,11 @@ def test_r4_interview_stations():
     stations = [Station(t0=T0, t1=T0 + 600, kind="coding"), Station(t0=T0 + 600, t1=T0 + 3600, kind="qa")]
     evs = [ev("tab_switch", 10 + i * 70, 60, id=f"t{i}") for i in range(3)]  # 180 s of 600 s = 30 %
     f = finding(run(evs, phase="interview", stations=stations), "R4")
-    assert f.level == "medium" and "coding" in f.text
+    assert f.level == "medium" and "bài code" in f.text
+    f = finding(run(evs, phase="interview", stations=[Station(t0=T0, t1=T0 + 600, kind="qa")], language="en"), "R4")
+    assert "Q&A part" in f.text
+    f = finding(run(evs, phase="interview", stations=[Station(t0=T0, t1=T0 + 600, kind="weird")]), "R4")
+    assert "Phần 1" in f.text and "weird" not in f.text
 
 
 def r4a_req(events, passed=True, **kw):
@@ -242,10 +283,14 @@ def r4a_req(events, passed=True, **kw):
     return run(events, focus=focus, task_results=[TaskResult(task_id="code", all_passed=passed)], **kw)
 
 
-def test_r4a_paste_in_a_coding_task_that_passed_all_tests_is_high():
+def test_r4a_paste_in_a_coding_task_that_passed_all_tests_is_medium():
     r = r4a_req([ev("paste_large", 500, 0, id="p")])
     f = finding(r, "R4")
-    assert f.level == "high" and f.event_ids == ["p"] and r.level == "high" and f.t == T0 + 500
+    assert f.level == "medium" and f.event_ids == ["p"] and r.level == "medium" and f.t == T0 + 500
+
+
+def test_r4a_internal_paste_is_skipped():
+    assert r4a_req([ev("paste_large", 500, 0, details={"internal": True})]).findings == []
 
 
 def test_r4a_not_when_tests_did_not_pass():
@@ -265,7 +310,7 @@ def test_r4a_not_in_other_phases_and_dismissed_paste_removes_it():
     assert "R4" not in rules(run([ev("paste_large", 500, 0)], phase="interview", task_results=[TaskResult(task_id="code", all_passed=True)],
                                  focus=[FocusMark(task_id="code", at=T0)]))
     p = ev("paste_large", 500, 0, id="p")
-    assert r4a_req([p]).level == "high"
+    assert r4a_req([p]).level == "medium"
     r = r4a_req([p.model_copy(update={"review_status": "dismissed"})])
     assert r.findings == [] and r.level == "low"
 
@@ -541,3 +586,57 @@ def test_assess_is_pure_and_deterministic():
     before = q.model_dump()
     a, b = assess(q), assess(q)
     assert a == b and q.model_dump() == before
+
+
+# --- final review (29/11) ------------------------------------------------------------------------------------------------
+
+def test_m4_one_tab_switch_spanning_two_answers_counts_for_the_one_it_starts_in():
+    w = [AnswerWindow(question_id="q0", asked_at=T0 + 100, start=T0 + 110, end=T0 + 200),
+         AnswerWindow(question_id="q1", asked_at=T0 + 210, start=T0 + 220, end=T0 + 300)]
+    r = run([ev("tab_switch", 150, 100, id="t")], phase="screening", answer_windows=w)  # 150-250 reaches into q1
+    assert finding(r, "R7").level == "medium" and "1 câu" in finding(r, "R7").text
+    assert run([ev("tab_switch", 50, 100)], phase="screening", answer_windows=w).findings == []  # starts before the question
+
+
+def test_c1_server_checked_flag_is_required_and_never_inferred():
+    assert run(server_checked=False, ai_assist=False).level == "insufficient"
+    assert run(server_checked=True, ai_assist=False).level == "low"
+    assert run(server_checked=True, server_checking=True, ai_assist=False).level == "insufficient"
+    assert run(server_checked=True, ai_assist=False, not_checked=NO_SERVER).level == "insufficient"
+    assert run(server_checked=True, ai_assist=False, recording_parts=[]).level == "insufficient"
+
+
+def test_r6_from_parts_when_the_server_check_never_ran():
+    parts = [{"started_at": T0, "ended_at": T0 + 1000}, {"started_at": T0 + 1100, "ended_at": T0 + HOUR}]
+    assert "R6" in rules(run([], recording_parts=parts, server_checked=False))
+
+
+def test_i1_marker_forms_both_count():
+    usb = ev("detection_unsupported", 0, 0, counted=False, details={"detector": "usb"})
+    assert run([usb], browser=False).level == "low"
+    assert run([], browser=False).level == "insufficient"
+
+
+def test_i5_details_keep_only_known_keys():
+    e = RiskEvent(id="x", kind="device_change", started_at=T0, details={
+        "devices": ["Minh's AirPods"], "added": ["x"], "text": "secret", "key": "copy", "inventory": True, "server_check": "seen"})
+    assert e.details == {"key": "copy", "inventory": True, "server_check": "seen"}
+
+
+def test_m2_voice_enrol_has_a_label_and_the_unknown_detector_mark_is_dropped():
+    r = run(not_checked=["server_voice_enrol", "?"])
+    assert "?" not in r.coverage.not_checked and "server_voice_enrol" in r.coverage.not_checked
+    assert "server học giọng" in r.note
+    assert "server voice enrolment" in run(not_checked=["server_voice_enrol"], language="en").note
+
+
+def test_m3_missing_coverage_reason_keeps_its_slot_with_many_findings():
+    evs = [ev("phone_detected", 100, 3, id="p"), ev("multiple_faces", 300, 6, id="m"),
+           ev("tab_switch", 1000, 2, id="a"), ev("tab_switch", 1030, 2, id="b"), ev("tab_switch", 1060, 2, id="c"),
+           ev("gaze_away", 2000, 600, id="g")]  # R1 x2, R2, R4 (whole exam 1h: 16.7 % no), R5 over 15 %
+    evs += [ev("device_change", 3000, 0, id="d"), ev("multiple_faces", 3010, 1, id="m2"),
+            ev("tab_switch", 3100, 5, id="t"), ev("paste_large", 3120, 0, id="pp"),
+            ev("key_shortcut", 3300, 0, id="k", details={"key": "copy"}), ev("tab_switch", 3310, 2, id="t3")]
+    r = run(evs, recording_parts=[])
+    assert len(r.findings) >= 5 and len(r.reasons) == 5
+    assert "chưa kiểm được" in r.reasons[-1].lower()

@@ -13,14 +13,20 @@ def ev(kind, at, dur=0.0, id=None, **kw):
     )
 
 
-def req(events=(), **kw):
-    """A request with full coverage by default; override any field."""
+def marker():
+    """What the frontend sends at the start of every browser proctor run (uncounted device snapshot)."""
+    return ev("device_change", 0, id="inventory", counted=False, details={"inventory": True})
+
+
+def req(events=(), browser=True, **kw):
+    """A request with full coverage by default (browser proctor ran, server checked the video); override any field.
+    `browser=False` leaves out the start-of-run marker."""
     base = dict(
-        phase="oa", language="vi", started_at=T0, ended_at=T0 + HOUR, ai_assist=True,
+        phase="oa", language="vi", started_at=T0, ended_at=T0 + HOUR, ai_assist=True, server_checked=True,
         recording_parts=[{"started_at": T0, "ended_at": T0 + HOUR}],
     )
     base.update(kw)
-    return RiskRequest(events=list(events), **base)
+    return RiskRequest(events=([marker()] if browser else []) + list(events), **base)
 
 
 def run(events=(), **kw):

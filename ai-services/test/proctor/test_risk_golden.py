@@ -6,15 +6,71 @@ NO_SERVER = ["server_video"]
 
 
 def long_honest_oa(**kw):
-    """3-hour OA: glances at the keyboard (listed only), a few gaze_away spread out, a valid second monitor, two tab switches."""
+    """3-hour OA as the backend stores it: the browser has no up/down, so every glance at the keyboard is a counted
+    ``gaze_away`` (head_turned); a valid second monitor, two tab switches, an uncounted ``face_absent``."""
     n = 3 * HOUR
-    events = [ev("gaze_down", 120 + i * 300, 8, id=f"gd{i}", counted=False) for i in range(30)]
-    events += [ev("gaze_away", 900 + i * 1500, 7, id=f"ga{i}") for i in range(7)]
+    events = [ev("gaze_away", 120 + i * 270, 6, id=f"gd{i}", details={"reason": "head_turned"}) for i in range(38)]
+    events += [ev("gaze_away", 900 + i * 1500, 7, id=f"ga{i}", details={"reason": "head_turned"}) for i in range(7)]
     events += [ev("tab_switch", 2000, 4, id="ts1"), ev("tab_switch", 7000, 3, id="ts2")]
     events += [ev("secondary_monitor", 5, 0, id="sm", counted=False), ev("face_absent", 3000, 6, id="fa", counted=False)]
     events += [ev("device_change", 40, 0, id="dc")]
     kw.setdefault("not_checked", ["usb", "window_management"])
     return run(events, started_at=T0, ended_at=T0 + n, recording_parts=[{"started_at": T0, "ended_at": T0 + n}], **kw)
+
+
+def keyboard_burst(**details):
+    """8 glances at the keyboard in a coding spurt: 6 s each, 35 s apart, counted browser gaze_away."""
+    return [ev("gaze_away", 1000 + i * 35, 6, id=f"kb{i}", details={"reason": "head_turned", **details}) for i in range(8)]
+
+
+def test_honest_keyboard_burst_is_not_high():
+    r = run(keyboard_burst())
+    assert r.level == "medium" and finding_levels(r) == ["medium"]
+
+
+def test_keyboard_burst_the_server_did_not_see_is_dropped():
+    r = run(keyboard_burst(server_check="not_seen"))
+    assert r.level == "low" and r.findings == []
+
+
+def test_keyboard_burst_the_server_saw_is_high():
+    assert run(keyboard_burst(server_check="seen")).level == "high"
+
+
+def test_poster_seen_as_other_faces_in_the_browser_makes_no_r1():
+    poster = [ev("multiple_faces", 300 + i * 600, 3, id=f"mf{i}", details={"server_check": "seen", "server_static": True})
+              for i in range(3)]
+    r = run(poster)
+    assert r.findings == [] and r.level == "low"
+    unseen = [ev("multiple_faces", 300 + i * 600, 3, id=f"mu{i}", details={"server_check": "not_seen"}) for i in range(3)]
+    assert run(unseen).findings == []
+    real = [ev("multiple_faces", 300 + i * 600, 3, id=f"mr{i}", details={"server_check": "seen"}) for i in range(3)]
+    assert run(real).level == "high"
+
+
+def test_coverage_never_trusts_silence_about_the_server():
+    unsupported = ev("detection_unsupported", 5, 0, counted=False, details={"detector": "face"})
+    assert run([unsupported], server_checked=False).level == "insufficient"
+    assert run(ai_assist=False, server_checked=False).level == "insufficient"
+    assert run(server_checked=True, ai_assist=False).level == "low"
+
+
+def test_p2_today_no_browser_events_no_server_check_is_insufficient():
+    r = run(browser=False, server_checked=False, phase="screening")
+    assert r.level == "insufficient" and {"face", "focus"} <= set(r.coverage.not_checked)
+
+
+def test_no_browser_marker_means_focus_and_browser_face_are_not_checked():
+    r = run(browser=False, server_checked=False)
+    assert r.level == "insufficient" and "focus" in r.coverage.not_checked and "face" in r.coverage.not_checked
+    r = run(browser=False, server_checked=True)  # the server covers face; tab switches still need the browser
+    assert r.level == "insufficient" and r.coverage.not_checked[0] == "focus"
+    usb_marker = ev("detection_unsupported", 0, 0, counted=False, details={"detector": "usb"})
+    assert run([usb_marker], browser=False, server_checked=False).coverage.checked == ["face", "focus", "recording"]
+
+
+def finding_levels(r):
+    return [f.level for f in r.findings]
 
 
 def test_honest_long_oa_is_low_not_high():
@@ -51,9 +107,9 @@ def test_p2_tab_switch_during_two_answers_is_high():
     assert r.level == "high" and rules(r) == ["R7"]
 
 
-def test_tab_switch_then_pasted_code_is_high():
+def test_tab_switch_then_pasted_code_is_medium_until_internal_pastes_are_tagged():
     r = run([ev("tab_switch", 1200, 20, id="t"), ev("paste_large", 1235, 0, id="p", severity="high")])
-    assert r.level == "high" and "R3" in rules(r)
+    assert r.level == "medium" and "R3" in rules(r)
 
 
 def test_dense_tab_switches_are_high():

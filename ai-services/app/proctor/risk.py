@@ -33,6 +33,8 @@ GAZE_MEDIUM, GAZE_HIGH = 4, 8
 TAB_THEN_PASTE_S = 60.0
 DEVICE_THEN_FACE_OR_GAZE_S = 60.0
 COPY_THEN_TAB_S = 30.0
+PASTE_LEVEL = "medium"  # (user 29/11) R3 tab-then-paste and R4a: not "high" until the FE tags the editor's own pastes
+# (details.internal), because a candidate pasting their own code looks the same
 # R4: share of a task / station frame taken up by tab switches or looking away
 CONTEXT_SHARE = 0.30
 CONTEXT_MIN_FRAME_S = 60.0  # (Claude chọn) a frame shorter than this says nothing (two glances in a 20 s task)
@@ -45,10 +47,11 @@ ANSWER_TAB_MEDIUM_QUESTIONS = 1  # (Claude chọn)
 ANSWER_TAB_HIGH_QUESTIONS = 2  # (Claude chọn)
 
 # Detectors the level cannot go without (missing -> coverage incomplete -> never "low"), (Claude chọn). Others are listed only.
-# "face" is missing when the browser detector did not run and the server did not check the video; "recording" when there are
-# no parts. "focus" (tab switches) always runs in the browser, so it is always checked.
+# "face" is missing unless the server checked the video (`server_checked`) or the browser detector ran; "focus" (tab switches)
+# unless the browser proctor ran (see `_browser_ran`); "recording" when there are no parts.
 REQUIRED = ("face", "focus", "recording")
 SERVER_VIDEO = "server_video"
+UNKNOWN_DETECTOR = "?"  # the backend's name for an unsupported event with no detector: not shown to HR
 # gaze kinds read per phase: nothing in phase 2 (the looking kinds are listed only there); sustained looking down only in phase 3
 GAZE_KINDS = {"oa": ("gaze_away",), "screening": (), "interview": ("gaze_away", "gaze_down_sustained")}
 _COPY_KEYS = ("copy", "cut")
@@ -68,7 +71,9 @@ _T = {
         "r4": "{what}: chuyển tab hoặc nhìn ra ngoài chiếm {p}% thời gian.",
         "r4_task": "bài {id}",
         "r4_exam": "Bài thi",
-        "r4_station": "phần {kind}",
+        "r4_station": "{kind}",
+        "station_kinds": {"coding": "Phần bài code", "qa": "Phần hỏi đáp"},
+        "station_n": "Phần {i}",
         "r4a": "Dán nội dung lớn vào bài code đã qua hết test ({n} lần).",
         "r5": "Nhìn ra ngoài màn hình tổng cộng {p}% thời gian buổi.",
         "r6": "Không có hình đoạn {a}-{b} (thiếu {s} giây).",
@@ -86,7 +91,7 @@ _T = {
         "note_prov": "Server đang kiểm video, kết quả này là tạm thời.",
         "note_end": "Chỉ để HR xem lại; hệ thống không kết luận gian lận.",
         "cov": {"face": "dò mặt / hướng nhìn", "focus": "chuyển tab", "recording": "ghi hình", "server_video": "server kiểm video",
-                "server_audio": "server kiểm âm thanh", "server_voice": "server dò giọng", "usb": "thiết bị USB",
+                "server_audio": "server kiểm âm thanh", "server_voice": "server dò giọng", "server_voice_enrol": "server học giọng ứng viên", "usb": "thiết bị USB",
                 "window_management": "màn hình phụ"},
     },
     "en": {
@@ -101,7 +106,9 @@ _T = {
         "r4": "{what}: tab switches or looking away took {p}% of the time.",
         "r4_task": "task {id}",
         "r4_exam": "The exam",
-        "r4_station": "{kind} part",
+        "r4_station": "{kind}",
+        "station_kinds": {"coding": "Coding part", "qa": "Q&A part"},
+        "station_n": "Part {i}",
         "r4a": "Large paste into a coding task that passed all tests ({n} time(s)).",
         "r5": "Looked away from the screen for {p}% of the session in total.",
         "r6": "No video from {a} to {b} ({s} seconds missing).",
@@ -119,7 +126,7 @@ _T = {
         "note_prov": "The server is still checking the video; this result is provisional.",
         "note_end": "For HR to review; the system does not conclude cheating.",
         "cov": {"face": "face / gaze detection", "focus": "tab switching", "recording": "recording", "server_video": "server video check",
-                "server_audio": "server audio check", "server_voice": "server voice check", "usb": "USB devices",
+                "server_audio": "server audio check", "server_voice": "server voice check", "server_voice_enrol": "server voice enrolment", "usb": "USB devices",
                 "window_management": "second screen"},
     },
 }
@@ -135,16 +142,32 @@ class _Ev:
     end: float
     confirmed: bool
     key: str
+    seen: bool  # from the server, or a browser event the server saw (details.server_check == "seen")
+    internal: bool  # a paste of text copied inside the editor
+    inventory: bool  # the device snapshot at the start of a browser run
+
+
+def _from_server(e: RiskEvent) -> bool:
+    return e.source == "server" or (e.details or {}).get("source") == "server"
 
 
 def _usable(e: RiskEvent) -> bool:
     d = e.details or {}
-    return e.counted and e.review_status != "dismissed" and not d.get("stale") and not d.get("duplicate_of")
+    if not (e.counted and e.review_status != "dismissed" and not d.get("stale") and not d.get("duplicate_of")):
+        return False
+    if not _from_server(e):  # the server's verdict on a browser event (user 29/11): a picture, or nothing there
+        if e.kind == "multiple_faces" and d.get("server_static"):
+            return False
+        if e.kind in ("gaze_away", "multiple_faces") and d.get("server_check") == "not_seen":
+            return False
+    return True
 
 
 def _norm(e: RiskEvent) -> _Ev:
+    d = e.details or {}
     end = e.ended_at if e.ended_at is not None and e.ended_at >= e.started_at else e.started_at
-    return _Ev(e.id, e.kind, e.started_at, end, e.review_status == "confirmed", str((e.details or {}).get("key") or ""))
+    return _Ev(e.id, e.kind, e.started_at, end, e.review_status == "confirmed", str(d.get("key") or ""),
+               _from_server(e) or d.get("server_check") == "seen", bool(d.get("internal")), bool(d.get("inventory")))
 
 
 def _union_s(intervals: list[tuple[float, float]]) -> float:
@@ -170,6 +193,18 @@ def _clock(seconds: float) -> str:
 
 def _pct(x: float) -> int:
     return int(round(x * 100))
+
+
+def _best_window(evs: list[_Ev]) -> list[_Ev]:
+    """The most events of one kind that start within ``BURST_WINDOW_S`` of each other (the earliest on a tie)."""
+    best: list[_Ev] = []
+    lo = 0
+    for hi in range(len(evs)):
+        while evs[hi].start - evs[lo].start > BURST_WINDOW_S:
+            lo += 1
+        if hi - lo + 1 > len(best):
+            best = evs[lo:hi + 1]
+    return best
 
 
 def _level_by_count(n: int, medium: int, high: int) -> str | None:
@@ -212,37 +247,43 @@ class _Brain:
         if level:
             self.add("R1", level, self.t["r1_phone"].format(n=len(phones)), phones)
 
-    def burst(self, evs: list[_Ev], medium: int, high: int, label: str) -> None:
-        best: list[_Ev] = []
-        lo = 0
-        for hi in range(len(evs)):
-            while evs[hi].start - evs[lo].start > BURST_WINDOW_S:
-                lo += 1
-            if hi - lo + 1 > len(best):
-                best = evs[lo:hi + 1]
-        level = _level_by_count(len(best), medium, high)
-        if level:
-            self.add("R2", level, self.t["r2"].format(label=label, n=len(best), m=round(BURST_WINDOW_S / 60)), best)
+    def burst(self, evs: list[_Ev], medium: int, high: int, label: str, strong: list[_Ev] | None = None) -> None:
+        """One kind per burst. ``strong`` (default: all) are the events that may carry the level to high: browser-only
+        gaze reaches medium at most (user 29/11), because the browser cannot tell looking down at the keyboard from looking
+        away."""
+        best = _best_window(evs)
+        best_strong = _best_window(evs if strong is None else strong)
+        if len(best_strong) >= high:
+            level, shown = "high", best_strong
+        elif len(best) >= medium:
+            level, shown = "medium", best
+        else:
+            return
+        self.add("R2", level, self.t["r2"].format(label=label, n=len(shown), m=round(BURST_WINDOW_S / 60)), shown)
 
     def r2(self) -> None:
         self.burst(self.of("tab_switch"), TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH, self.t["label_tab"])
         # one kind per burst: looking away and looking down are never added together
-        self.burst(self.gaze_away(), GAZE_MEDIUM, GAZE_HIGH, self.t["label_gaze"])
+        away = self.gaze_away()
+        self.burst(away, GAZE_MEDIUM, GAZE_HIGH, self.t["label_gaze"], strong=[e for e in away if e.seen])
         if "gaze_down_sustained" in GAZE_KINDS[self.req.phase]:
             self.burst(self.of("gaze_down_sustained"), GAZE_MEDIUM, GAZE_HIGH, self.t["label_down"])
 
     def r3(self) -> None:
         tabs = self.of("tab_switch")
-        pairs = _pairs(tabs, self.of("paste_large"), TAB_THEN_PASTE_S)
+        pastes = [p for p in self.of("paste_large") if not p.internal]
+        pairs = _pairs(tabs, pastes, TAB_THEN_PASTE_S)
         if pairs:
-            self.add("R3", "high", self.t["r3_paste"].format(s=round(TAB_THEN_PASTE_S), n=len(pairs)), _flat(pairs))
-        pairs = _pairs(self.of("device_change"), self.of("multiple_faces") + self.gaze_away(), DEVICE_THEN_FACE_OR_GAZE_S)
+            self.add("R3", PASTE_LEVEL, self.t["r3_paste"].format(s=round(TAB_THEN_PASTE_S), n=_second_count(pairs)), _flat(pairs))
+        changes = [e for e in self.of("device_change") if not e.inventory]
+        pairs = _pairs(changes, self.of("multiple_faces") + self.gaze_away(), DEVICE_THEN_FACE_OR_GAZE_S)
         if pairs:
-            self.add("R3", "medium", self.t["r3_device"].format(s=round(DEVICE_THEN_FACE_OR_GAZE_S), n=len(pairs)), _flat(pairs))
+            self.add("R3", "medium", self.t["r3_device"].format(s=round(DEVICE_THEN_FACE_OR_GAZE_S), n=_second_count(pairs)),
+                     _flat(pairs))
         copies = [e for e in self.evs if e.kind in _COPY_KEYS or (e.kind != "paste_large" and e.key in _COPY_KEYS)]
         pairs = _pairs(copies, tabs, COPY_THEN_TAB_S)
         if pairs:
-            self.add("R3", "medium", self.t["r3_copy"].format(s=round(COPY_THEN_TAB_S), n=len(pairs)), _flat(pairs))
+            self.add("R3", "medium", self.t["r3_copy"].format(s=round(COPY_THEN_TAB_S), n=_second_count(pairs)), _flat(pairs))
 
     def frames(self) -> list[tuple[str, list[tuple[float, float]]]]:
         """(label, time frames) the share rule R4 looks at; none in phase 2."""
@@ -250,7 +291,8 @@ class _Brain:
         if req.phase == "screening":
             return []
         if req.phase == "interview":
-            return [(t["r4_station"].format(kind=s.kind or i + 1), [(s.t0, s.t1)]) for i, s in enumerate(req.stations)]
+            return [(t["r4_station"].format(kind=t["station_kinds"].get(s.kind) or t["station_n"].format(i=i + 1)), [(s.t0, s.t1)])
+                    for i, s in enumerate(req.stations)]
         if not req.focus:
             return [(t["r4_exam"], [(req.started_at, req.ended_at)])]
         return [(t["r4_task"].format(id=task), frs) for task, frs in self.task_frames().items()]
@@ -273,9 +315,9 @@ class _Brain:
         passed = {r.task_id for r in req.task_results if r.all_passed}
         frames = self.task_frames()
         hits = [p for p in self.of("paste_large")
-                if any(a <= p.start <= b for task in passed for a, b in frames.get(task, []))]
+                if not p.internal and any(a <= p.start <= b for task in passed for a, b in frames.get(task, []))]
         if hits:
-            self.add("R4", "high", self.t["r4a"].format(n=len(hits)), hits)
+            self.add("R4", PASTE_LEVEL, self.t["r4a"].format(n=len(hits)), hits)
 
     def r4(self) -> None:
         evs = self.of("tab_switch") + self.gaze_away()
@@ -341,7 +383,7 @@ class _Brain:
             end = w.end if w.end is not None else (windows[i + 1].asked_at if i + 1 < len(windows) else self.req.ended_at)
             if end < w.asked_at:
                 continue
-            in_window = [e for e in tabs if e.start <= end and e.end >= w.asked_at]
+            in_window = [e for e in tabs if w.asked_at <= e.start <= end]  # a tab switch belongs to the window it starts in
             if in_window:
                 questions += 1
                 hit += in_window
@@ -355,30 +397,41 @@ def _pairs(firsts: list[_Ev], seconds: list[_Ev], max_gap: float) -> list[tuple[
     return [(a, b) for a in firsts for b in seconds if b.id != a.id and a.start <= b.start <= a.end + max_gap]
 
 
+def _second_count(pairs: list[tuple[_Ev, _Ev]]) -> int:
+    """How many distinct second events (pastes, tab switches ...) the pairs hold: two tab switches before one paste is one."""
+    return len({b.id for _, b in pairs})
+
+
 def _flat(pairs: list[tuple[_Ev, _Ev]]) -> list[_Ev]:
     return [e for pair in pairs for e in pair]
 
 
 def _server_checked(req: RiskRequest) -> bool:
-    """The server looked at the video: it finished (not still checking), did not report ``server_video`` as not checked, and
-    there is a recording to look at (Claude chọn: silence alone, with no recording, is not a check)."""
-    return not req.server_checking and SERVER_VIDEO not in req.not_checked and bool(req.recording_parts)
+    """The server looked at the video: the backend says so (``server_checked``, never inferred from a missing
+    ``server_video``), it is not still checking, did not list ``server_video`` as not checked, and a recording exists."""
+    return req.server_checked and not req.server_checking and SERVER_VIDEO not in req.not_checked and bool(req.recording_parts)
+
+
+def _browser_ran(req: RiskRequest) -> bool:
+    """The browser proctor ran: the frontend sends a device snapshot or an unsupported-USB marker (uncounted) at the start of
+    every run. Without one, nothing proves the tab-switch or face detectors were ever on (proctoring off, the request lost)."""
+    return any((e.kind == "detection_unsupported" and (e.details or {}).get("detector") == "usb")
+               or (e.kind == "device_change" and (e.details or {}).get("inventory")) for e in req.events)
 
 
 def _coverage(req: RiskRequest) -> Coverage:
     """Required detectors (face, focus, recording) that ran, and everything that did not. Read from every event, also those
     HR dismissed: a detector that did not run stays not run."""
     unsupported = {str((e.details or {}).get("detector") or "") for e in req.events if e.kind == "detection_unsupported"}
-    server_ok = _server_checked(req)
-    # `not_checked` is the browser + server list merged by the backend: a browser "face" in it does not matter once the server
-    # checked the video
-    face_ran = server_ok or (req.ai_assist and "face" not in unsupported and "face" not in req.not_checked)
+    browser = _browser_ran(req)
+    # a browser "face" in `not_checked` does not matter once the server checked the video
+    face_ran = _server_checked(req) or (browser and req.ai_assist and "face" not in unsupported and "face" not in req.not_checked)
     ok = {
         "face": face_ran,
-        "focus": True,  # tab-switch detection always runs in the browser (no detector can be "unsupported")
+        "focus": browser,  # tab switches come from the browser only
         "recording": bool(req.recording_parts) and "recording" not in req.not_checked,
     }
-    others = [n for n in [*req.not_checked, *sorted(unsupported)] if n and n not in REQUIRED]
+    others = [n for n in [*req.not_checked, *sorted(unsupported)] if n and n not in REQUIRED and n != UNKNOWN_DETECTOR]
     not_checked = [n for n in REQUIRED if not ok[n]] + list(dict.fromkeys(others))
     return Coverage(checked=[n for n in REQUIRED if ok[n]], not_checked=not_checked)
 
@@ -398,11 +451,12 @@ def assess(req: RiskRequest) -> RiskResult:
     level = findings[0].level if findings else ("insufficient" if missing else "low")
     t = brain.t
     reasons = [f.text for f in findings]
-    if len(reasons) > MAX_REASONS:
-        reasons = reasons[:MAX_REASONS - 1] + [t["more"].format(n=len(reasons) - MAX_REASONS + 1)]
+    slots = MAX_REASONS - (1 if missing else 0)  # the last slot is kept for the missing-coverage reason
+    if len(reasons) > slots:
+        reasons = reasons[:slots - 1] + [t["more"].format(n=len(reasons) - slots + 1)]
     if not findings:
         reasons = [t["insufficient"].format(names=_names(t, missing)) if missing else t["none"]]
-    elif missing and len(reasons) < MAX_REASONS:
+    elif missing:
         reasons.append(t["insufficient"].format(names=_names(t, missing)))
     note = [t["note_level"].format(l=t["level"][level])]
     if coverage.not_checked:

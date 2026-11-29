@@ -82,3 +82,12 @@ def test_log_has_no_event_details(http, caplog):
     logged = "\n".join(rec.getMessage() for rec in caplog.records)
     assert "bridge integrity" in logged
     assert "very secret clipboard words" not in logged
+
+
+def test_event_details_other_than_the_whitelist_are_dropped(http):
+    marker = event(0, kind="device_change", details={"inventory": True, "devices": ["Minh's AirPods"]})
+    payload = body([marker], server_checked=True)
+    clean = body([event(0, kind="device_change", details={"inventory": True})], server_checked=True)
+    r = http.post(URL, json=payload, headers=HEAD)
+    assert r.status_code == 200 and r.json() == http.post(URL, json=clean, headers=HEAD).json()
+    assert r.json()["level"] == "low"

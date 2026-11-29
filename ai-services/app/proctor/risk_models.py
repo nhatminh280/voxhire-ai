@@ -5,9 +5,14 @@ events the backend already stored, plus the time frames the rules need. Extra ke
 """
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Level = Literal["low", "medium", "high", "insufficient"]
+
+# The only `details` keys that cross the bridge (no device labels, no text; they can carry personal data). The backend
+# whitelists the same keys; this is the belt and braces.
+DETAIL_KEYS = frozenset({"detector", "key", "reason", "stale", "duplicate_of", "server_check", "server_static", "internal",
+                         "inventory", "source"})
 
 
 class RiskEvent(BaseModel):
@@ -22,6 +27,11 @@ class RiskEvent(BaseModel):
     started_at: float
     ended_at: float | None = None
     details: dict = Field(default_factory=dict)
+
+    @field_validator("details")
+    @classmethod
+    def _keep_known_keys(cls, v: dict) -> dict:
+        return {k: x for k, x in v.items() if k in DETAIL_KEYS}
 
 
 class AnswerWindow(BaseModel):
@@ -66,7 +76,8 @@ class RiskRequest(BaseModel):
     started_at: float
     ended_at: float
     ai_assist: bool = True
-    server_checking: bool = False
+    server_checking: bool = False  # the server is still checking the video: the result is provisional
+    server_checked: bool = False  # the server finished and covered the video. Never inferred: the backend must say so
     not_checked: list[str] = Field(default_factory=list)
     events: list[RiskEvent] = Field(default_factory=list)
     recording_parts: list[RecordingPart] = Field(default_factory=list)
