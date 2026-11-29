@@ -453,6 +453,36 @@ Cùng quy trình, cùng 4 phần (bỏ 4 người đó), chọn lại từ đầ
   phương án A 0,143 (40 đợt; diễn viên 0,198; sinh viên thật 0,067). Ngoại suy Poisson cho buổi sạch 30 phút (luật "2 điện thoại trong 5 phút"): P(`high`) sinh viên thật **12 %** (A 35 %), diễn viên 72 % (A 91 %).
   Diễn viên vẫn cao vì `subject24`: 15 trong 25 đợt điện thoại nhầm của cấu hình đề xuất (A: 19 trong 40), rồi `subject23` 2.
 
+### Tác dụng riêng của `multi_face_min_s` 2 s thành 5 s (đo 29/11, `runs/2026-11-29-multiface5.json`, `-multiface5-brain.json`; công cụ `multiface_effect.py`)
+
+Người dùng chốt chỉ đổi núm này (cái duy nhất cả 8 lần chọn của kiểm chéo cùng chọn: >= 5 s trong 8/8, đúng 5 s trong 6/8, 10 s trong 2/8). Đây là phương án A so với phương án A chỉ đổi
+`multi_face_min_s` 5,0, cùng đặc trưng, cùng bộ dời ngẫu nhiên, pha `oa`. **Trong-mẫu cho núm này** (giá trị chọn khi đã nhìn cả 24 người).
+
+| tập | cấu hình | trúng / tổng | ngẫu nhiên (p90) | trúng thừa | P | nhầm / 10 phút sạch | trong đó `multiple_faces` nhầm |
+|---|---|---|---|---|---|---|---|
+| 24 người | A | 68/564 | 51 (59) | +17 | 0,015 | 3,39 | 47 |
+| | A + 5 s | 61/564 | 42 (50) | +19 | 0,010 | 2,25 | 15 |
+| bỏ 21-24 (20 người) | A | 44/485 | 26,5 (34) | +17,5 | 0,015 | 1,29 | 6 |
+| | A + 5 s | 42/485 | 23 (29) | +19 | 0,010 | 1,08 | 1 |
+| sinh viên thật (9) | A | 23/263 | 13 (18) | +10 | 0,04 | 1,52 | 6 |
+| | A + 5 s | 22/263 | 11 (15) | +11 | 0,010 | 1,10 | 1 |
+| diễn viên (15) | A | 45/301 | 37 (44) | +8 | 0,095 | 4,77 | 41 |
+| | A + 5 s | 39/301 | 31 (38) | +8 | 0,095 | 3,10 | 14 |
+| diễn viên, bỏ 21-24 (11) | A | 21/222 | 13 (17) | +8 | 0,025 | 1,06 | 0 |
+| | A + 5 s | 20/222 | 12 (17) | +8 | 0,025 | 1,06 | 0 |
+
+Bộ não, đoạn 1 phút, 24 người (A: `runs/2026-11-29-cv-brain-option-a.json`; A + 5 s: `runs/2026-11-29-multiface5-brain.json`):
+
+| nhóm | `high` khi sạch A / A + 5 s | medium+ khi sạch | medium+ khi có gian lận (ngẫu nhiên, p90, P): A | A + 5 s |
+|---|---|---|---|---|
+| tất cả (182 sạch, 237 gian lận) | 7/182 / **3/182** | 26 / 25 | 38 (34, 39, 0,21) | 37 (33, 38, 0,22) |
+| diễn viên | 7/103 / 3/103 | 19 / 18 | 24 (25, 29, 0,74) | 23 (24, 28, 0,74) |
+| sinh viên thật | 0/79 / 0/79 | 7 / 7 | 14 (10, 12, 0,015) | 14 (10, 12, 0,015) |
+
+Đọc: **5 s cắt báo nhầm `multiple_faces` từ 47 xuống 15 (24 người; sinh viên thật 6 xuống 1)**, tổng nhầm 3,39 xuống 2,25 mỗi 10 phút, `high` nhầm của bộ não 7 xuống 3 (4 `high` do `multiple_faces` biến mất, còn 1),
+**mất 7 trong 68 lần trúng** (6 ở diễn viên, 1 ở sinh viên thật; bỏ 21-24 chỉ mất 2), trúng thừa không giảm (+19 so với +17) vì mức ngẫu nhiên cũng giảm. Ở đoạn 1 phút, medium+ khi có gian lận không đổi (37 so với 38).
+Còn tồn tại: 15 đợt `multiple_faces` nhầm (14 ở diễn viên) và `phone_detected` không đổi. Giới hạn: giá trị chọn trên chính các video này; tác dụng ở sinh viên thật dựa trên 6 so với 1 đợt nhầm.
+
 ### Giới hạn
 
 - **Loại OEP chỉ là số**, chưa biết loại nào là điện thoại hay người thứ hai; **không có sự kiện trình duyệt** (chuyển tab, dán, đổi thiết bị) nên các luật đọc chúng không chạy.
