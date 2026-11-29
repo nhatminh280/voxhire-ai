@@ -123,6 +123,61 @@ trên một nửa, kiểm trên nửa kia; (2) con người xem lại một mẫ
 viên thật để biết chúng sai thật hay là hành vi thật chưa gán nhãn; (3) nhiều khoảng điện thoại ở nhiều người (hiện 8 khoảng, một
 người); (4) tên các loại OEP; (5) các đoạn tự quay có nhãn (poster, người thứ hai, điện thoại) cho `static`, `phone`, `multiple_faces`.
 
+## Bộ não rủi ro (`app/proctor/risk.py`) trên video OEP (đo 29/11, `runs/2026-11-29-brain-oep.json`)
+
+Bộ não trước giờ chỉ được thử trên kịch bản viết tay. Đây là lần đầu chạy trên video thật. Công cụ: `evaluation/proctor_video/brain_eval.py`
+(**luật điện thoại đổi 29/11 (2 lần trong 5 phút mới cao), số trên đo với luật mới**; chỉ đọc cache đặc trưng "dày" của 5 video, điện thoại mỗi khung; thưa xuống mỗi khung thứ 4 như sản phẩm; chạy lại đúng 15/93 khoảng
+trúng và 4 đợt báo nhầm của mặc định phương án A). Cách đo:
+
+- Luật server (phương án A, pha `oa`) cho đợt; mỗi đợt thành `RiskEvent` như backend lưu (nguồn `server`, `counted` theo luật, chưa duyệt).
+- Mỗi video cắt thành các đoạn liên tiếp (đoạn cuối ngắn hơn nửa đoạn thì gộp vào đoạn trước). Mỗi đoạn là **một lần gọi `assess`**
+  như một pha: `server_checked`, `ai_assist`, 1 khúc ghi, không có gì "chưa kiểm", cộng **một dấu hiệu trình duyệt**
+  (`detection_unsupported`, detector `usb`) để độ phủ đầy đủ. Tức là **giả lập "trình duyệt chạy mà không thấy gì"**: đây là tín hiệu **chỉ
+  của server**. Đợt thuộc đoạn nào theo giờ bắt đầu.
+- Đoạn "có gian lận" nếu chồng một khoảng nhãn >= 5 s, ngược lại "sạch". Mức ngẫu nhiên: dời vòng cả dãy đợt của mỗi video, đánh giá lại
+  (200 lần, như recall).
+
+**Phát hiện đầu tiên: gần như không có đoạn sạch dài.** Nhãn OEP phủ gần hết video, nên đoạn 10 phút sạch: **0**, đoạn 5 phút: **1**
+(sinh viên thật). Vì vậy "tỉ lệ báo cao nhầm" ở 10 và 5 phút **không đo được**. Để có mẫu, thêm đoạn 2 phút (8 đoạn sạch) và 1 phút (40
+đoạn sạch), và thêm "cả video là một pha" (5 pha, đều có gian lận).
+
+| Độ dài đoạn | Đoạn sạch / có gian lận | `high` khi sạch (báo cao nhầm) | medium+ khi sạch | medium+ khi có gian lận (ngẫu nhiên: trung vị, p90, P) | `high` khi có gian lận (ngẫu nhiên) |
+|---|---|---|---|---|---|
+| cả video (5 pha) | 0 / 5 | - | - | 3/5 (3, 3, P 1,0) | 2/5 (2, P 0,995) |
+| 10 phút | 0 / 10 | - | - | 4/10 (4,5, 5, P 0,995) | 2/10 (2, P 0,995) |
+| 5 phút | 1 / 17 | 0/1 | 0/1 | 6/17 (5, 6, P 0,27) | 2/17 (2, P 0,72) |
+| 2 phút | 8 / 37 | **0/8** | 1/8 | 6/37 (6, 7, P 0,53) | 2/37 (1, P 0,45) |
+| 1 phút | 40 / 49 | **0/40** | 2/40 | 7/49 (4, 6, P 0,045) | 2/49 (1, P 0,05) |
+
+Chỉ sinh viên thật (subject10, 11): 1 phút: sạch 23, `high` khi sạch 0/23, medium+ khi sạch 2/23; có gian lận 21, medium+ 4/21 (ngẫu
+nhiên 2, p90 3, P 0,10); 2 phút: sạch 6, medium+ khi sạch 1/6; có gian lận 16, medium+ 4/16 (ngẫu nhiên 3, P 0,45). Diễn viên: 1 phút sạch
+17, medium+ khi sạch 0/17; có gian lận 28, medium+ 3/28 (ngẫu nhiên 2, P 0,41). Pha `interview` (thêm `gaze_down_sustained` được tính) cho
+**đúng cùng số** ở mọi độ dài: chỉ có 4 đợt `gaze_down_sustained` (2 ở subject2, 2 ở subject3) và R2 cần 4 đợt trong 5 phút.
+
+**Luật nào ra `high`, `medium`.** Chỉ có R1, vì OEP không có sự kiện trình duyệt và chỉ 12 đợt được tính (5 video, 89 phút): `high` đều do
+**2 đợt `phone_detected` trong vòng 5 phút** (luật cũ: bất kỳ 2 đợt trong đoạn / cả pha; số cũ của đoạn 10 phút: `high` 3/10, cả video 3/5, vì subject10
+có 1 đợt nhầm giây 4 + 1 đợt trúng giây 597 cách nhau 593 s, giờ chỉ còn `medium`), `medium` do 1 đợt `phone_detected` hay một `multiple_faces` >= 5 s. `high` trên
+đoạn sạch: **không có** (nên không có luật nào để kể). `medium` trên đoạn sạch: 2 (1 phút, cả hai ở subject11), đều R1: một `phone_detected` báo nhầm
+(giây 60) và một `multiple_faces` giây 0-7 là **đợt trúng thật** nằm trong đoạn "sạch" 0-60 s chỉ vì các khoảng nhãn ở đó đều ngắn hơn 5 s
+(4 s, 2 s, 4 s), tức là 1/2 "báo nhầm medium" thực ra là bắt đúng.
+
+**Độ dài đoạn vẫn là cái bẫy, nhưng luật mới giảm nhiều.** `high` cần 2 đợt điện thoại, mà trong **3552 s "thời gian sạch"** có **3 đợt
+`phone_detected` báo nhầm** (subject10 giây 4; subject11 giây 60 và 895) và 1 `gaze_away`: 0,051 điện thoại nhầm mỗi phút sạch. Đoạn
+1 phút khó có 2 cái (0/40). Với một buổi sạch (nếu các đợt độc lập, Poisson, **chỉ từ 3 đợt**, khoảng tin cậy rất rộng; ngoại suy chứ không
+phải số đo): kỳ vọng 0,5 / 1,5 / 3,0 đợt nhầm trong 10 / 30 / 60 phút. Xác suất >= 1 đợt (`medium`): 40 % / 78 % / 95 %. Xác suất `high`:
+luật cũ (2 đợt bất kỳ) 9 % / 45 % / 81 %; **luật mới (2 đợt trong một cửa sổ 5 phút, mô phỏng 20 000 lần) 7,5 % / 23 % / 42 %**. Tức là
+luật mới giảm khoảng một nửa nhưng một buổi sạch dài 60 phút vẫn có thể lên `high` (nếu tỉ lệ 0,051 là thật); trên OEP, hai đợt nhầm của
+subject11 cách nhau 835 s nên đúng là chỉ còn `medium`.
+
+**Kết luận.** Với tín hiệu chỉ-server, bộ não gần như không nói gì ở đoạn 5-10 phút (phần lớn `low`: 6/10 ở 10 phút, 11/17 ở 5 phút), và ở
+mức đoạn không hơn ngẫu nhiên có ý nghĩa (P 0,27-0,99 ở 10/5/2 phút; chỉ 1 phút ra P 0,045 với 7/49, mẫu nhỏ). Báo cao nhầm chưa thấy ở
+đoạn ngắn nhưng phép ngoại suy cho thấy có thể rất thường ở buổi dài. Luật điện thoại đã đổi như đề xuất (29/11): các đợt thật gần nhau (subject1: giây 325 và 334; subject11: giây 812 và 846) vẫn `high`.
+
+**Giới hạn:** 5 video (3 diễn viên, 2 sinh viên thật), vài chục đoạn; **in-sample** (luật server chỉnh trên đúng 5 video này); **OEP không có
+sự kiện trình duyệt** nên R2 chuyển tab, R3, R4a, R7 không bao giờ chạy; dấu hiệu `usb` chỉ để độ phủ đầy đủ; loại OEP chỉ là số;
+"sạch" nghĩa là không có nhãn (sinh viên thật có thể có hành vi chưa gán nhãn); mỗi đoạn được xử lý như một pha nên R4 (tỉ lệ thời gian)
+tính trên đoạn; mức ngẫu nhiên nhạy với độ dài đoạn (đoạn càng dài càng toàn "có gian lận", dời bừa gần như không đổi).
+
 ## Cách đo
 
 - **Cùng một dòng đặc trưng cho cả hai bên.** Video được giải mã và đo một lần ở 4 khung/giây (điện thoại 1 khung/giây) bằng
