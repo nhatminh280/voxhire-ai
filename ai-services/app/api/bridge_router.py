@@ -19,6 +19,8 @@ from pydantic import BaseModel
 from app.agents.bridge.evaluate import evaluate_team_ctx
 from app.agents.bridge.followup import FollowupDecision, decide_followup
 from app.config import settings
+from app.proctor.risk import assess
+from app.proctor.risk_models import RiskRequest, RiskResult
 from app.proctor.video.analyze import AnalyzeRequest, AnalyzeResult
 from app.proctor.video.pool import AnalyzePool, PoolFailure
 
@@ -38,6 +40,8 @@ BUDGET_BASE_S = 120.0
 BUDGET_PER_VIDEO_S = 0.35
 BUDGET_MIN_S = 300.0
 BUDGET_MAX_S = 2700.0
+# A phase's integrity log above this many events is refused with 413 (Claude chọn): a real session has a few dozen
+MAX_INTEGRITY_EVENTS = 2000
 _POOL: AnalyzePool | None = None
 
 
@@ -186,4 +190,21 @@ async def proctor_analyze(req: AnalyzeRequest) -> Any:
     logger.info("bridge proctor analyze: done session=%s wall_s=%.1f video_min=%.1f analyzed_s=%.1f "
                 "wall_per_analyzed_min=%.1f", req.session_id, result.timing.wall_s, result.coverage.video_s / 60,
                 result.coverage.analyzed_s, result.timing.wall_s / analyzed_min if analyzed_min > 0 else 0.0)
+    return result
+
+
+@router.post("/integrity", response_model=RiskResult)
+def integrity(req: RiskRequest) -> RiskResult:
+    """Risk level, reasons, findings and coverage of one phase from the backend's stored integrity events. Body:
+    `RiskRequest` (times are epoch seconds; extra keys are ignored; no candidate name or media). Pure and fast: no model,
+    no file, no LLM.
+
+    200 `RiskResult`; 422 for a malformed body; 413 (`too_many_events`) above `MAX_INTEGRITY_EVENTS` events. Logs carry
+    the phase, counts and the level only, never an event's `details`."""
+    if len(req.events) > MAX_INTEGRITY_EVENTS:
+        logger.warning("bridge integrity: too many events phase=%s events=%d", req.phase, len(req.events))
+        raise HTTPException(status_code=413, detail="too_many_events")
+    result = assess(req)
+    logger.info("bridge integrity: phase=%s events=%d level=%s provisional=%s findings=%d", req.phase, len(req.events),
+                result.level, result.provisional, len(result.findings))
     return result
