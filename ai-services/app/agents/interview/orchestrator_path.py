@@ -173,6 +173,16 @@ def _asr_body(asr: list[dict] | None) -> dict:
         return {}
 
 
+def _speech_body(started_at: float | None, now: float) -> dict:
+    """The ``speech_s`` key of a candidate_spoke body: how long the candidate had been speaking (since their first
+    "speaking" of the turn) when it goes out. A duration, not a time: the Orchestrator subtracts it from its own clock, so
+    the two machines' clocks never meet. Nothing to send without a start, or with one in the future (a clock that went
+    backwards); the Orchestrator drops an impossible value anyway, this only keeps the body honest."""
+    if started_at is None or now < started_at:
+        return {}
+    return {"speech_s": round(now - started_at, 2)}
+
+
 def _parts_body(texts: list[str], refs: list[str | None]) -> dict:
     """``parts`` of a candidate_spoke: one piece per committed turn it carries (its ref, its text as sent), in order,
     so the pieces joined with a space are the event's text. None at all when no piece has a ref (report STT off)."""
@@ -340,6 +350,7 @@ class OrchestratorDriver:
         self._merge_buf: list[str] = []
         self._merge_asr: list[dict] = []  # the held fragments' asr segments, in order (parallel to _merge_buf)
         self._merge_refs: list[str | None] = []  # the held fragments' refs (report STT), parallel to _merge_buf
+        self._merge_speech_at: float | None = None  # when the first held fragment's speech began (None: not known)
         # ASR fixer vocabulary: the session's terms fetched in the background (refresh_vocabulary), pushed to
         # ``on_vocabulary`` when they change; ``_bg`` keeps the fetch tasks alive until they finish.
         self._on_vocabulary = on_vocabulary
@@ -374,6 +385,10 @@ class OrchestratorDriver:
         # on_candidate_turn consumes it, when it is empty or dropped, and on drop / rejoin). A fragment
         # held for merging belongs to the same turn, so a hold does not reset it.
         self._turn_speech_at: float | None = None
+        # Where ``speech_s`` is measured from: the first "speaking" since the last send OR hold took it. Unlike
+        # ``_turn_speech_at`` (kept across holds for R4/R4c), it is consumed by a hold, so the answer after a held merge
+        # starts from its own first "speaking". Follows ``_turn_speech_at`` otherwise (undo, close, cut re-seed).
+        self._speech_s_at: float | None = None
         # a kept (non-hallucinated) transcript arrived for the open turn: its speech start is real
         self._turn_has_text = False
         # R4b: ``(gen, [cut say, the says that were dropped after it])`` of the reply the candidate cut, kept
@@ -430,6 +445,8 @@ class OrchestratorDriver:
         self._user_speaking_at = now
         if self._turn_speech_at is None:  # only the first one since the last turn closed
             self._turn_speech_at = now
+        if self._speech_s_at is None:  # only the first one since the last send or hold
+            self._speech_s_at = now
 
     def note_user_text(self) -> None:
         """A kept (non-hallucinated) FINAL transcript arrived: the speech so far is a real turn."""
@@ -470,14 +487,19 @@ class OrchestratorDriver:
         self._words_settled()
 
     def _undo_turn_start(self) -> None:
-        at = self._turn_speech_at
-        if self._turn_has_text or at is None:
+        if self._turn_has_text:
             return
         user_at = self._user_speaking_at
-        self._turn_speech_at = user_at if user_at is not None and user_at > at else None
+        at = self._turn_speech_at
+        if at is not None:
+            self._turn_speech_at = user_at if user_at is not None and user_at > at else None
+        at = self._speech_s_at
+        if at is not None:
+            self._speech_s_at = user_at if user_at is not None and user_at > at else None
 
     def _close_turn_speech(self) -> None:
         self._turn_speech_at = None
+        self._speech_s_at = None
         self._turn_has_text = False
 
     def note_dropped_turn(self) -> None:
@@ -1003,6 +1025,7 @@ class OrchestratorDriver:
         self._merge_buf.clear()
         self._merge_asr.clear()
         self._merge_refs.clear()
+        self._merge_speech_at = None
 
     @_never_raise
     async def on_candidate_turn(self, text: str, asr: list[dict] | None = None, ref: str | None = None) -> None:
@@ -1026,6 +1049,9 @@ class OrchestratorDriver:
             self._merge_buf.append(text)
             self._merge_asr.extend(asr or [])
             self._merge_refs.append(ref)
+            if self._merge_speech_at is None:  # the held fragments are one answer: it began with the first of them
+                self._merge_speech_at = self._speech_s_at
+            self._speech_s_at = None  # taken: the next answer measures from its own first "speaking"
             # The held text is already taken by the merge, so it is no unsent FINAL any more (a stale flag
             # would keep the turn pending). Not _close_turn_speech(): R4 keeps _turn_speech_at across holds
             # on purpose.
@@ -1034,7 +1060,7 @@ class OrchestratorDriver:
             return
         merge = self._continuation  # R4: read now, a later cut belongs to the next reply
         self._continuation = False
-        turn_at = self._turn_speech_at
+        turn_at, speech_at = self._turn_speech_at, self._speech_s_at
         self._close_turn_speech()  # this turn closes: the next starts afresh
         if merge:
             # the expiry counts to when the turn's speech STARTED, not to when it arrived and not to its
@@ -1052,7 +1078,7 @@ class OrchestratorDriver:
             if self.ended:
                 return
             logger.info("candidate turn sent (%d chars)", len(text))  # I3: length only, never the words
-            resp = await self._send_turn(text, merge=merge, asr=asr, ref=ref)
+            resp = await self._send_turn(text, merge=merge, asr=asr, ref=ref, speech_at=speech_at)
         finally:
             if self._turn_open:  # every normal path closed it already; this covers an exception / cancel
                 self._turn_open = False
@@ -1066,18 +1092,20 @@ class OrchestratorDriver:
         self._turn_failures = 0
 
     async def _send_turn(self, text: str, merge: bool = False, asr: list[dict] | None = None,
-                         ref: str | None = None) -> tuple[dict, bool] | None:
+                         ref: str | None = None, speech_at: float | None = None) -> tuple[dict, bool] | None:
         """Send the turn, then each merged continuation, under one hold of the send lock.
 
         Returns ``(response, False)``, ``(held response, True)`` when a merge send failed, or None when
         the first send failed. The window closes in the same synchronous step that finds the buffer
         empty, so a fragment is either in the buffer being merged or starts its own turn. ``merge`` marks
-        the first send as the continuation of the previous turn (R4)."""
+        the first send as the continuation of the previous turn (R4). ``speech_at``: when the candidate began speaking
+        this turn; the held fragments send their own (the first one's), the server keeps the earliest."""
         started = self._clock()
         fragments = 1
-        body = {"type": "candidate_spoke", "text": text, **({"merge": True} if merge else {}), **_asr_body(asr),
-                **_parts_body([text], [ref])}
         async with self._send_lock:
+            # the duration is measured here, not before the wait for the lock: the server stamps the event when it arrives
+            body = {"type": "candidate_spoke", "text": text, **({"merge": True} if merge else {}), **_asr_body(asr),
+                    **_parts_body([text], [ref]), **_speech_body(speech_at, self._clock())}
             try:
                 resp = await self._post(body)
             except Exception as exc:  # noqa: BLE001 - the caller decides what a failure means
@@ -1094,9 +1122,10 @@ class OrchestratorDriver:
                 held, self._merge_buf = self._merge_buf, []
                 held_asr, self._merge_asr = self._merge_asr, []
                 held_refs, self._merge_refs = self._merge_refs, []
+                held_at, self._merge_speech_at = self._merge_speech_at, None
                 fragments += len(held)
                 merge_body = {"type": "candidate_spoke", "text": " ".join(held), "merge": True, **_asr_body(held_asr),
-                              **_parts_body(held, held_refs)}
+                              **_parts_body(held, held_refs), **_speech_body(held_at, self._clock())}
                 try:
                     nxt = await self._post(merge_body)
                 except Exception as exc:  # noqa: BLE001 - the held response is still the answer so far
@@ -1452,14 +1481,15 @@ class OrchestratorDriver:
             # event gave it); anything recorded before the cut (a noise, a turn already
             # consumed) does not belong to this turn
             user_at, issued = self._user_speaking_at, self._reply_issued_at
-            resumed_at, resumed_text = self._turn_speech_at, self._turn_has_text
+            resumed_at, resumed_text, resumed_s = self._turn_speech_at, self._turn_has_text, self._speech_s_at
             self._close_turn_speech()
             if user_at is not None and issued is not None and user_at >= issued:
-                self._turn_speech_at = self._cut_candidate_at
+                self._turn_speech_at = self._speech_s_at = self._cut_candidate_at
             elif resumed_at is not None:
                 # the candidate resumed after their turn closed but before this say was issued: that speech is
                 # the continuation, and the merge expiry counts from its start, not from the observed cut
                 self._turn_speech_at = self._cut_candidate_at = resumed_at
+                self._speech_s_at = resumed_s  # None when a hold already took it
                 self._turn_has_text = resumed_text
             self._continuation, self._cut_gap_s, self._cut_seen_at = True, gap, self._clock()
             logger.info("reply cut off by the candidate %.1f s after playback began: "

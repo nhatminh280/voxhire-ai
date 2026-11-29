@@ -223,10 +223,23 @@ def _expect(c: InterviewContext, *states: InterviewState) -> None:
 
 
 def _append_turn(c: InterviewContext, role: str, text: str, ts: float, name: str | None = None,
-                 parts: list[TurnPart] | None = None) -> int:
+                 parts: list[TurnPart] | None = None, started_at: float | None = None) -> int:
     c.transcript.turns.append(TranscriptTurn(role=role, content=text, ts=ts, phase=phase_of(c), name=name,
-                                             parts=list(parts or [])))
+                                             parts=list(parts or []), started_at=started_at))
     return len(c.transcript.turns) - 1
+
+
+def _speech_start(c: InterviewContext, e: CandidateSpoke, before: int | None = None) -> float | None:
+    """When the candidate began speaking the turn ``e`` carries: ``e.ts - e.speech_s`` (the worker sends a duration, so
+    the two machines' clocks never meet), never earlier than the AI line just before it (a wild VAD time must not put
+    the answer ahead of the question) and never later than ``e.ts``. ``before``: only the turns ahead of that index
+    count as "before it" (a merge, whose turn is already in the transcript). None when the worker sent no duration."""
+    if e.speech_s is None:
+        return None
+    turns = c.transcript.turns if before is None else c.transcript.turns[:before]
+    asked = next((t.ts for t in reversed(turns) if t.role == "agent" and t.ts is not None), None)
+    start = e.ts - e.speech_s
+    return min(e.ts, start if asked is None else max(start, asked))
 
 
 def _pauses_while_away(c: InterviewContext) -> bool:

@@ -26,6 +26,7 @@ from app.contracts import (
 from app.orchestrator.config import TimingRules
 from app.orchestrator.fsm.common import (
     _append_turn,
+    _speech_start,
     _expect,
     _finish,
     IN_SESSION,
@@ -254,6 +255,13 @@ def _merge_into_last(c: InterviewContext, e: CandidateSpoke) -> int | None:
         turns[last].parts = (turns[last].parts or [TurnPart(ref=None, text=turns[last].content)]) \
             + (e.parts or [TurnPart(ref=None, text=e.text)])
     turns[last].content += " " + e.text
+    # the turn began with its FIRST part: the earliest start stays. A turn the worker gave no start began no later than
+    # its own time (before this restamp), which bounds the continuation's start
+    new = _speech_start(c, e, before=last)
+    if new is not None and turns[last].started_at is None and turns[last].ts is not None:
+        new = min(new, turns[last].ts)
+    known = [x for x in (turns[last].started_at, new) if x is not None]
+    turns[last].started_at = min(known) if known else None
     turns[last].ts = e.ts
     return n
 
@@ -263,14 +271,15 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
     if silent(c):
         if not observe(c):
             raise Rejected("an oa session has no conversation")
-        _append_turn(c, "candidate", e.text, e.ts, parts=e.parts)  # quan_sat: only the transcript, nobody answers
+        # quan_sat: only the transcript, nobody answers
+        _append_turn(c, "candidate", e.text, e.ts, parts=e.parts, started_at=_speech_start(c, e))
         _log_asr(c, e)
         c.last_candidate_at = e.ts
         return []
     if c.state == S.in_closing:
         retracted = _merge_into_last(c, e) if e.merge else None  # M8: one question in fragments, one answer
         if retracted is None:
-            _append_turn(c, "candidate", e.text, e.ts, parts=e.parts)
+            _append_turn(c, "candidate", e.text, e.ts, parts=e.parts, started_at=_speech_start(c, e))
         _log_asr(c, e)
         c.last_candidate_at, c.silence_due = e.ts, None
         head: list[Effect] = [ReplyRetracted(lines=retracted)] if retracted else []
@@ -280,7 +289,7 @@ def _spoke(c: InterviewContext, e: CandidateSpoke, r: TimingRules) -> list[Effec
     answers_review = c.post_problem_open and _review_asked(c)  # checked before this turn is added
     retracted = _merge_into_last(c, e) if e.merge else None
     if retracted is None:
-        _append_turn(c, "candidate", e.text, e.ts, parts=e.parts)
+        _append_turn(c, "candidate", e.text, e.ts, parts=e.parts, started_at=_speech_start(c, e))
     _log_asr(c, e)
     effects = _react_to_speech(c, e, r, answers_review, c.transcript.turns[-1].content)
     return [ReplyRetracted(lines=retracted), *effects] if retracted else effects

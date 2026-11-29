@@ -3894,3 +3894,135 @@ async def test_dropped_held_fragments_drop_their_refs():
     await rig.driver.on_candidate_turn("B", ref="j-t2")
     await first
     assert rig.driver._merge_buf == [] and rig.driver._merge_refs == []
+
+
+# ---------- speech_s: how long the candidate had been speaking when the turn went out ----------
+
+
+async def test_the_turn_body_carries_the_speech_duration():
+    rig, bodies = _real_client_rig()
+    rig.clock.t = 2.0
+    rig.driver.note_user_speaking()  # the first "speaking" of the turn
+    rig.clock.t = 3.0
+    rig.driver.note_user_speaking()  # a later pause inside the same answer does not move the start
+    rig.clock.t = 9.126
+    await rig.driver.on_candidate_turn("lời ứng viên")
+    assert bodies[0]["speech_s"] == 7.13 and bodies[0]["text"] == "lời ứng viên"
+
+
+async def test_no_speaking_event_means_no_speech_s():
+    rig, bodies = _real_client_rig()
+    rig.clock.t = 9.0
+    await rig.driver.on_candidate_turn("lời ứng viên")  # a rejoin / an old wiring: nothing noted
+    assert "speech_s" not in bodies[0]
+
+
+async def test_a_start_after_now_is_not_sent():
+    rig, bodies = _real_client_rig()
+    rig.clock.t = 10.0
+    rig.driver.note_user_speaking()
+    rig.clock.t = 4.0  # the clock went backwards: never a negative duration
+    await rig.driver.on_candidate_turn("lời ứng viên")
+    assert "speech_s" not in bodies[0]
+
+
+async def test_a_continuation_after_a_cut_sends_its_own_speech_start():
+    rig, bodies = _real_client_rig()
+    rig.clock.t = 1.0
+    rig.driver.note_user_speaking()
+    rig.clock.t = 3.0
+    await rig.driver.on_candidate_turn("phần một")  # the turn began at 1.0
+    rig.clock.t = 4.0
+    rig.driver.note_user_speaking()  # the candidate goes on (the reply was cut): the server keeps the earliest start
+    rig.driver._continuation, rig.driver._cut_seen_at, rig.driver._cut_candidate_at = True, 3.5, 3.5
+    rig.clock.t = 6.0
+    await rig.driver.on_candidate_turn("phần hai")
+    assert [(b.get("merge", False), b["speech_s"]) for b in bodies] == [(False, 2.0), (True, 2.0)]
+
+
+async def test_fragments_held_in_flight_send_the_speech_start_of_the_first_held_one():
+    rig, bodies = _real_client_rig(delay=0.05)
+    rig.clock.t = 1.0
+    rig.driver.note_user_speaking()
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)  # the first send is in flight, its start consumed
+    rig.clock.t = 5.0
+    rig.driver.note_user_speaking()  # the next fragment starts here ...
+    rig.clock.t = 6.0
+    await rig.driver.on_candidate_turn("bạn nghe")  # ... and is held for merging
+    rig.clock.t = 8.0
+    rig.driver.note_user_speaking()  # a later fragment does not move it
+    rig.clock.t = 9.0
+    await rig.driver.on_candidate_turn("rõ không")
+    rig.clock.t = 10.0
+    await first
+    assert bodies[0]["speech_s"] == 0.0
+    assert bodies[1]["merge"] is True and bodies[1]["text"] == "bạn nghe rõ không"
+    assert bodies[1]["speech_s"] == 5.0  # 10.0 - 5.0, from the first held fragment
+
+
+async def test_a_held_fragment_with_no_speaking_event_sends_no_speech_s():
+    rig, bodies = _real_client_rig(delay=0.05)
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)
+    await rig.driver.on_candidate_turn("bạn nghe")
+    await first
+    assert "speech_s" not in bodies[1]
+
+
+async def _held_merge_then_a_later_turn(rig):
+    rig.clock.t = 1.0
+    rig.driver.note_user_speaking()
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)
+    rig.clock.t = 5.0
+    rig.driver.note_user_speaking()  # the next fragment starts ...
+    rig.clock.t = 6.0
+    await rig.driver.on_candidate_turn("ban nghe")  # ... and is held, then merged
+    rig.clock.t = 10.0
+    await first
+    # the reply played to the end (nothing cut it); the candidate answers again
+    rig.clock.t = 28.0
+    rig.driver.note_user_speaking()
+    rig.clock.t = 45.0
+    await rig.driver.on_candidate_turn("cau tra loi tiep theo")
+
+
+async def test_the_turn_after_a_held_merge_measures_speech_s_from_its_own_first_speaking():
+    rig, bodies = _real_client_rig(delay=0.05)
+    await _held_merge_then_a_later_turn(rig)
+    assert [b["text"] for b in bodies] == ["Alo", "ban nghe", "cau tra loi tiep theo"]
+    assert [b["speech_s"] for b in bodies] == [0.0, 5.0, 17.0]
+
+
+async def test_an_empty_segment_after_a_held_merge_undoes_only_its_own_start():
+    rig, bodies = _real_client_rig(delay=0.05)
+    rig.clock.t = 1.0
+    rig.driver.note_user_speaking()
+    first = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)
+    rig.clock.t = 5.0
+    rig.driver.note_user_speaking()
+    await rig.driver.on_candidate_turn("ban nghe")  # held
+    await first
+    rig.clock.t = 20.0
+    rig.driver.note_user_speaking()  # a cough ...
+    rig.driver.note_segment_empty()  # ... no transcript: not the start of the answer
+    rig.clock.t = 28.0
+    rig.driver.note_user_speaking()
+    rig.clock.t = 45.0
+    await rig.driver.on_candidate_turn("cau tra loi")
+    assert bodies[-1]["speech_s"] == 17.0
+
+
+async def test_a_wait_for_the_send_lock_does_not_shorten_speech_s():
+    rig, bodies = _real_client_rig()
+    rig.clock.t = 1.0
+    rig.driver.note_user_speaking()
+    await rig.driver._send_lock.acquire()  # a tick or another event holds the lock
+    sending = asyncio.create_task(rig.driver.on_candidate_turn("Alo"))
+    await asyncio.sleep(0.01)
+    rig.clock.t = 9.0  # the wait: the body is built when the lock is taken
+    rig.driver._send_lock.release()
+    await sending
+    assert bodies[0]["speech_s"] == 8.0
