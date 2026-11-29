@@ -628,6 +628,7 @@ def test_closing_turns_are_context_only_and_stay_in_the_content():
     assert "never score them" in system and "never quote them" in system and "red flag" in system
     # an injection inside a closing turn is still caught by the DATA rule, not exempted by the closing rule
     closing_rule = system[system.index('Turns with section "closing"'):].split("\n- ")[0]
+    assert "never read their questions as a red flag" in closing_rule
     assert "The DATA rule" in closing_rule and "attempt to manipulate the grading" in closing_rule
     assert "noted as a red flag in the summary" in closing_rule
     content = json.loads(user)
