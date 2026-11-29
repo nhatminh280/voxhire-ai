@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 MULTI_FACE_MIN_S = 5.0  # multiple_faces lasting at least this long -> medium
 MULTI_FACE_HIGH_COUNT = 3  # (Claude chọn: any counted episode, not only the long ones) this many episodes in the session -> high
 PHONE_MEDIUM_COUNT = 1  # (Claude chọn) a counted phone_detected (3 of 3 detector runs, about 3 s) -> medium
-PHONE_HIGH_COUNT = 2  # (Claude chọn) two or more -> high
+PHONE_HIGH_COUNT = 2  # (user 29/11) this many phones within BURST_WINDOW_S of each other -> high; scattered ones stay medium
 # R2: bursts of one kind inside a sliding window
 BURST_WINDOW_S = 300.0  # 5 minutes
 TAB_SWITCH_MEDIUM, TAB_SWITCH_HIGH = 3, 6
@@ -64,6 +64,7 @@ _T = {
         "r1_faces_long": "Có nhiều khuôn mặt trong khung hình kéo dài {s} giây.",
         "r1_faces_many": "Nhiều khuôn mặt xuất hiện {n} lần trong buổi.",
         "r1_phone": "Thấy điện thoại {n} lần.",
+        "r1_phone_burst": "Thấy điện thoại {n} lần trong vòng {m} phút.",
         "r2": "{label}: {n} lần trong vòng {m} phút.",
         "r3_paste": "Chuyển tab rồi dán nội dung lớn trong vòng {s} giây ({n} lần).",
         "r3_device": "Đổi mic / camera rồi có nhiều khuôn mặt hoặc nhìn ra ngoài trong vòng {s} giây ({n} lần).",
@@ -99,6 +100,7 @@ _T = {
         "r1_faces_long": "More than one face in view for {s} seconds.",
         "r1_faces_many": "More than one face appeared {n} times in the session.",
         "r1_phone": "A phone was seen {n} time(s).",
+        "r1_phone_burst": "A phone was seen {n} times within {m} minutes.",
         "r2": "{label}: {n} times within {m} minutes.",
         "r3_paste": "Tab switch followed by a large paste within {s} seconds ({n} time(s)).",
         "r3_device": "Mic / camera change followed by extra faces or looking away within {s} seconds ({n} time(s)).",
@@ -243,9 +245,12 @@ class _Brain:
                     else self.t["r1_faces_long"].format(s=round(longest)))
             self.add("R1", level, text, faces)
         phones = self.of("phone_detected")
-        level = _level_by_count(len(phones), PHONE_MEDIUM_COUNT, PHONE_HIGH_COUNT)
-        if level:
-            self.add("R1", level, self.t["r1_phone"].format(n=len(phones)), phones)
+        burst = _best_window(phones)
+        if len(burst) >= PHONE_HIGH_COUNT:
+            text = self.t["r1_phone_burst"].format(n=len(burst), m=round(BURST_WINDOW_S / 60))
+            self.add("R1", "high", text, burst)
+        elif len(phones) >= PHONE_MEDIUM_COUNT:
+            self.add("R1", "medium", self.t["r1_phone"].format(n=len(phones)), phones)
 
     def burst(self, evs: list[_Ev], medium: int, high: int, label: str, strong: list[_Ev] | None = None) -> None:
         """One kind per burst. ``strong`` (default: all) are the events that may carry the level to high: browser-only
