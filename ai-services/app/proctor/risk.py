@@ -375,6 +375,7 @@ class _Brain:
             return
         tabs = self.of("tab_switch")
         hit: list[_Ev] = []
+        used: set[str] = set()
         questions = 0
         windows = sorted(self.req.answer_windows, key=lambda w: w.asked_at)
         for i, w in enumerate(windows):
@@ -383,7 +384,10 @@ class _Brain:
             end = w.end if w.end is not None else (windows[i + 1].asked_at if i + 1 < len(windows) else self.req.ended_at)
             if end < w.asked_at:
                 continue
-            in_window = [e for e in tabs if w.asked_at <= e.start <= end]  # a tab switch belongs to the window it starts in
+            # a tab switch overlapping the window counts, but only for the first window it overlaps: one episode is never
+            # counted for two questions
+            in_window = [e for e in tabs if e.id not in used and e.start <= end and e.end >= w.asked_at]
+            used.update(e.id for e in in_window)
             if in_window:
                 questions += 1
                 hit += in_window

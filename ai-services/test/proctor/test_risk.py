@@ -590,12 +590,22 @@ def test_assess_is_pure_and_deterministic():
 
 # --- final review (29/11) ------------------------------------------------------------------------------------------------
 
-def test_m4_one_tab_switch_spanning_two_answers_counts_for_the_one_it_starts_in():
+def test_m4_one_tab_switch_spanning_two_answers_counts_once():
     w = [AnswerWindow(question_id="q0", asked_at=T0 + 100, start=T0 + 110, end=T0 + 200),
          AnswerWindow(question_id="q1", asked_at=T0 + 210, start=T0 + 220, end=T0 + 300)]
     r = run([ev("tab_switch", 150, 100, id="t")], phase="screening", answer_windows=w)  # 150-250 reaches into q1
     assert finding(r, "R7").level == "medium" and "1 câu" in finding(r, "R7").text
-    assert run([ev("tab_switch", 50, 100)], phase="screening", answer_windows=w).findings == []  # starts before the question
+    assert finding(run([ev("tab_switch", 95, 105, id="t")], phase="screening", answer_windows=w), "R7").level == "medium"
+    assert run([ev("tab_switch", 50, 40)], phase="screening", answer_windows=w).findings == []  # ends before the question
+
+
+def test_r7_one_switch_from_before_the_first_question_covering_two_counts_once():
+    w = [AnswerWindow(question_id="q0", asked_at=T0 + 100, start=T0 + 110, end=T0 + 200),
+         AnswerWindow(question_id="q1", asked_at=T0 + 210, start=T0 + 220, end=T0 + 300)]
+    r = run([ev("tab_switch", 50, 500, id="t")], phase="screening", answer_windows=w)  # 50-550 covers both answers
+    assert finding(r, "R7").level == "medium" and "1 câu" in finding(r, "R7").text and finding(r, "R7").event_ids == ["t"]
+    r = run([ev("tab_switch", 50, 500, id="t"), ev("tab_switch", 250, 5, id="u")], phase="screening", answer_windows=w)
+    assert finding(r, "R7").level == "high"  # the second, separate switch is in q1
 
 
 def test_c1_server_checked_flag_is_required_and_never_inferred():
